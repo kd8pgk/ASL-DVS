@@ -252,7 +252,7 @@
     structure, hidden code, SHA-256), then saved to Downloads with an atomic
     `.nb-partial-` write and a no-overwrite link. Cookies are sent only on a
     401/403 **Retry with sign-in** for one file, held in memory, and dropped.
-    No link menu and no right-click menu; the list is the only way in.
+    The right-click menu (0.21.0, tabs) has no download entry; the list is the only way in.
   - Three written exceptions now: the **Screenshot** (0.13.0), user-started
     downloads (0.15.0) and the **Add to menu** launcher (0.18.0). Each writes
     outside the RAM folder only after a deliberate user action, and nothing
@@ -284,6 +284,26 @@
     elements is untrusted: `sanitizeItem` cleans it and rules are made only
     from the browser's own stored list, never from a string a page sends. A
     page's own site cannot be blocked from the panel.
+  - **Tabs (0.21.0, `src/tabs.js`, `createTab`/`activate`/`closeTab` in
+    `src/main.js`).** Opened only from a right-click menu the main process
+    builds from Electron's `context-menu` params (never from a string a page
+    sends): **Open link in new tab**, **Open link in background tab** (links),
+    **Open image in new tab** (http/https images). Entries exist only for
+    `http`/`https` addresses that are not on the block list, and show the
+    host. No Copy, no page menu. Up to 8 tabs (`MAX_TABS`); the strip sits
+    under the toolbar and shows from two tabs on. Each tab is its own
+    `WebContentsView` on the same non-persistent session with every guard of
+    the first one (`createTab`); `st.view` is the active tab's view, and
+    `error`, `pendingCert`, `pendingLeave` and `blockedSite` are saved per tab.
+    A background tab loads nothing until it is opened. An image tab is served
+    by the main process (`nbimg://f/`, no cookies, no referer, first-bytes
+    check, size caps, own token map `st.tabImages`); the address bar shows the
+    picture's address. Closing a tab, or leaving a site in one, clears that
+    site's storage unless another tab holds the same site (`othersHoldSite`)
+    or it is allowed. The watchdog samples every tab; **✕** closes all tabs
+    but one. Page leaving prompts and pop-up handling act on the active tab; a
+    background tab may not leave its site. Ctrl+W closes, Ctrl+Tab and
+    Ctrl+Shift+Tab switch. Nothing about tabs is saved.
   - **Add to menu (0.18.0, `src/launcher.js`).** Same as Node Controller
     Desktop's launcher, shown only when running from an AppImage: copies the
     AppImage to `~/.local/share/null-browser/`, writes
@@ -309,7 +329,7 @@
   - Third-party cookies are accepted and dropped: never stored, never sent.
     Script pop-ups are accepted and dropped (a hidden, muted window whose
     requests are all cancelled, closed after 3 s); a clicked new-tab link opens
-    in the same page. **Allow for this site** (until it closes) lets that
+    in the same page (tabs open only from the right-click menu, below). **Allow for this site** (until it closes) lets that
     site's pop-ups open for real and keeps its third-party cookies, in memory,
     for sign-ins.
   - A site's own cookies and storage (local storage, IndexedDB, service
@@ -336,7 +356,8 @@
     the copy/cut/paste events before page code runs. `clipKey` drops
     Ctrl+C/X/V, Ctrl+Insert, Shift+Insert and Shift+Delete in pages, allowed
     pop-ups and the toolbar; the toolbar also drops paste, drop and
-    middle-click. There is no context menu.
+    middle-click. There is no page context menu and no Copy entry; the only
+    right-click menu is the browser's own tab menu (below).
   - Slow line (0.11.0, `src/slow.js`, `src/vieworder.js`): a **Line** row
     with Slow (Auto/On/Off), Images (On/Off), Save-Data and Read ahead
     (both off by default); nothing is saved. In slow mode image requests are

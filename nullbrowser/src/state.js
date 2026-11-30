@@ -3,7 +3,7 @@ const { createBlocklist } = require('./blocklist');
 const crypto = require('node:crypto');
 
 const st = {
-  win: null, view: null, ses: null, lastInput: 0, commits: 0,
+  win: null, view: null, tabs: [], activeTab: null, tabSeq: 0, ctxAt: 0, tabImages: new Map(), ses: null, lastInput: 0, commits: 0,
   leaving: 0, unsticking: null, notice: '', error: null, pendingCert: null,
   allowHttp: new Set(), upgraded: new Set(), trusted: new Set(),
   allowedSites: new Set(), litterbugIds: new Set(), blockedSite: '', nextPopup: '',

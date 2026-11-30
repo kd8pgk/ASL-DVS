@@ -68,6 +68,43 @@
     $('bm').textContent = list.length ? `★ ${list.length}` : '☆';
   }
 
+  function renderTabs(tabs) {
+    const strip = $('tabstrip');
+    const list = tabs || [];
+    show(strip, list.length > 1);
+    strip.textContent = '';
+    if (list.length < 2) return;
+    for (const t of list) {
+      const box = document.createElement('div');
+      box.className = 'tab' + (t.active ? ' active' : '') + (t.image ? ' image' : '');
+      box.setAttribute('role', 'tab');
+      box.setAttribute('aria-selected', t.active ? 'true' : 'false');
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'tab-name';
+      name.title = t.full || t.label;
+      name.textContent = t.loading ? `\u2026 ${t.label}` : t.label;
+      name.addEventListener('click', () => window.nb.tabSwitch(t.id));
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'tab-x';
+      x.setAttribute('aria-label', `Close ${t.label}`);
+      x.textContent = '\u2715';
+      x.addEventListener('click', () => window.nb.tabClose(t.id));
+      box.appendChild(name);
+      box.appendChild(x);
+      strip.appendChild(box);
+    }
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'tab-new';
+    add.title = 'New blank tab';
+    add.setAttribute('aria-label', 'New tab');
+    add.textContent = '+';
+    add.addEventListener('click', () => window.nb.tabNew());
+    strip.appendChild(add);
+  }
+
   function show(el, on) {
     el.hidden = !on;
   }
@@ -129,11 +166,12 @@
     renderPop(s.pop || {});
     renderDownloads(s.dl || {});
     const dlRows = (s.dl && s.dl.asking ? 1 : 0) + (s.dl && s.dl.queue && s.dl.queue.length ? 1 : 0) + (s.view && s.view.asking ? 1 : 0);
-    const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + dlRows;
+    const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + dlRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
     document.documentElement.style.setProperty('--top', `${44 + 34 * rows}px`);
     show($('blank'), s.blank);
     show($('blank-ram'), !s.ram);
     renderBookmarks(s.bookmarks || []);
+    renderTabs(s.tabs);
     renderError(s.error);
   }
 

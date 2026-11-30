@@ -194,6 +194,18 @@ function tokenFor(url) {
   return `nbimg://f/${token}`;
 }
 
+function tabImageUrl(url) {
+  if (!/^https?:/i.test(url)) return '';
+  const token = crypto.randomBytes(12).toString('hex');
+  st.tabImages.set(token, url);
+  return `nbimg://f/${token}`;
+}
+
+function dropTabImage(nb) {
+  const t = String(nb || '').split('/').pop();
+  st.tabImages.delete(t);
+}
+
 function resetPage() {
   st.viewFetch.clear();
   st.viewBytes = 0;
@@ -226,7 +238,7 @@ async function apply() {
 }
 
 async function picture(token) {
-  const url = st.viewFetch.get(token);
+  const url = st.viewFetch.get(token) || st.tabImages.get(token);
   const fail = (status) => new Response('', { status });
   if (!url) return fail(404);
   if (!line.images) return fail(204);
@@ -285,4 +297,4 @@ function register(fromShell) {
   });
 }
 
-module.exports = { collectFn, viewState, headersFor, resetPage, apply, picture, register, setTier };
+module.exports = { tabImageUrl, dropTabImage, collectFn, viewState, headersFor, resetPage, apply, picture, register, setTier };
