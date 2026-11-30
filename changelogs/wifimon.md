@@ -1,6 +1,17 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_59_0_20261130.py`. Newest entries first.
+Current file: `wifimon_v5_60_0_20261130.py`. Newest entries first.
+
+## 5.60.0 (2026-11-30)
+
+The Driver check card can now update firmware and refresh the package lists. This is a release: there are new routes and new page script. The kernel and DKMS drivers stay report-only.
+
+- **Update firmware.** An adapter marked "update available" with a firmware package waiting gets an **Update firmware** button. It runs `apt-get install --only-upgrade` on that adapter's pending firmware packages only. The names are worked out on the node from the check and must be on a fixed list (brcm80211, realtek, atheros, iwlwifi, mediatek, ralink, misc-nonfree); the page never sends a package name. New firmware loads at the next reboot, and the card says so. Nothing reboots by itself.
+- **Refresh package lists.** A separate button runs `apt-get update` (after a confirmation, since it uses the node's internet link), then the check runs again.
+- **Refused when.** The supply voltage is low, another apt or dpkg job holds its lock, the package system has broken packages (`dpkg --audit`), another wifimon change is running or waiting to be kept, or no firmware update is waiting. When the adapter carries the node's only network link, the page asks a second time.
+- **Safe for the watchdog.** The no-connection shutdown timer is paused while the job runs, the same pause wifimon uses for its own network changes.
+- **How it runs.** A one-at-a-time systemd job (`wifimon-drivers`) like the Install card, with its output shown under the card and the check re-run when it ends. Routes: `POST /api/drivers/start` (login, confirm required, local network only) and `POST /api/drivers/status` (login).
+- **Not in this release.** A kernel update button (planned as its own button later) and any DKMS update.
 
 ## 5.59.0 (2026-11-30)
 

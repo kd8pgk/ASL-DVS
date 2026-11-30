@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.59.0"
+APP_VERSION = "5.60.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -6459,11 +6459,173 @@ def _drv_public() -> Dict[str, object]:
             _DRV_CACHE["at"] = now
         return dict(_DRV_CACHE["data"])
 
+_DRVJ_LOG = os.path.join(_INSTALL_DIR, "drivers.log")
+_DRVJ_UNIT = "wifimon-drivers"
+_DRVJ_TIMEOUT = 1800
+_DRVJ_LOCK = threading.Lock()
+_DRVJ: Dict[str, object] = {"mode": None, "running": False, "rc": None, "started": 0.0, "message": ""}
+_DRV_ALLOWED = frozenset(p for _, pkgs in DRV_FIRMWARE for p in pkgs)
+
+def _drvj_read_log() -> str:
+    try:
+        with open(_DRVJ_LOG, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+def _apt_locked() -> bool:
+    for path in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock"):
+        try:
+            fd = os.open(path, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+    return False
+
+def _default_route_devs() -> List[str]:
+    rc, out = _tg_run(["ip", "-4", "route", "show", "table", "main", "default"])
+    devs: List[str] = []
+    for line in out.splitlines() if rc == 0 else []:
+        m = re.search(r"dev (\S+)", line)
+        if m and not m.group(1).startswith("wg") and m.group(1) not in devs:
+            devs.append(m.group(1))
+    return devs
+
+def _drvj_start(mode: str, device: Optional[str], link_ok: bool) -> Tuple[int, Dict[str, object]]:
+    if mode not in ("refresh", "firmware"):
+        return 400, {"error": "Pick refresh or firmware."}
+    if not (shutil.which("dpkg") and shutil.which("apt-get") and shutil.which("systemd-run")):
+        return 409, {"error": "This needs a Debian-based system with dpkg, apt-get and systemd-run."}
+    if _volt_flag() is True:
+        return 409, {"error": "Refused: the supply voltage is low. Fix the power first."}
+    if _apt_locked():
+        return 409, {"error": "Refused: another package job is running. Try again when it finishes."}
+    packages: List[str] = []
+    if mode == "firmware":
+        with _DRV_LOCK:
+            _DRV_CACHE["data"] = None
+        data = _drv_public()
+        rows = [r for r in data.get("adapters", []) if device in (None, r.get("device"))]
+        if device is not None and not rows:
+            return 400, {"error": "That adapter is not on this node."}
+        for r in rows:
+            for f in r.get("firmware", []):
+                if f.get("pending") and f.get("package") in _DRV_ALLOWED and f["package"] not in packages:
+                    packages.append(str(f["package"]))
+        if not packages:
+            return 409, {"error": "No firmware update is waiting."}
+        if not link_ok:
+            defaults = _default_route_devs()
+            names = [str(r.get("device")) for r in rows]
+            if len(defaults) == 1 and defaults[0] in names:
+                return 409, {"error": "This adapter carries the only network link of this node.",
+                             "needs_link_ok": True}
+    try:
+        audit = subprocess.run(["dpkg", "--audit"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return 409, {"error": "Refused: could not check the package system (dpkg --audit)."}
+    if (audit.stdout or "").strip():
+        return 409, {"error": "Refused: the package system has unfinished or broken packages. Fix them first.\n"
+                     + audit.stdout.strip()}
+    if not _action_lock.acquire(blocking=False):
+        return 409, {"error": "Another change is running. Try again when it finishes."}
+    try:
+        with _change_lock:
+            busy = _pending is not None
+        if busy:
+            _action_lock.release()
+            return 409, {"error": "A change is still waiting to be kept or undone. Finish that one first."}
+        os.makedirs(_INSTALL_DIR, mode=0o700, exist_ok=True)
+        open(_DRVJ_LOG, "w").close()
+        subprocess.run(["systemctl", "stop", _DRVJ_UNIT], capture_output=True, timeout=30)
+        subprocess.run(["systemctl", "reset-failed", _DRVJ_UNIT], capture_output=True, timeout=30)
+        if mode == "refresh":
+            cmd = "apt-get update; echo WIFIMON_RC=$?"
+        else:
+            cmd = ("DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "
+                   "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
+                   + " ".join(packages) + "; echo WIFIMON_RC=$?")
+        start = subprocess.run(["systemd-run", f"--unit={_DRVJ_UNIT}", "-p", "RemainAfterExit=yes",
+                                "-p", f"StandardOutput=append:{_DRVJ_LOG}",
+                                "-p", f"StandardError=append:{_DRVJ_LOG}",
+                                "--setenv=DEBIAN_FRONTEND=noninteractive", "/bin/sh", "-c", cmd],
+                               capture_output=True, text=True, timeout=30)
+        if start.returncode != 0:
+            _action_lock.release()
+            return 409, {"error": "Could not start the job: " + (start.stderr or start.stdout).strip()}
+    except Exception as exc:
+        _action_lock.release()
+        return 409, {"error": "Could not start the job: %s" % exc}
+    label = "Refreshing the package lists..." if mode == "refresh" else "Updating " + ", ".join(packages) + "..."
+    with _DRVJ_LOCK:
+        _DRVJ.update(mode=mode, running=True, rc=None, started=time.time(), message=label)
+    _grace_start("driver " + mode)
+    threading.Thread(target=_drvj_watch, args=(_DRVJ_UNIT,), daemon=True, name="driverjob").start()
+    log.info("Driver job started: %s %s", mode, " ".join(packages))
+    return 200, {"ok": True, "message": label}
+
+def _drvj_watch(unit: str) -> None:
+    rc = None
+    message = ""
+    t0 = time.time()
+    try:
+        while True:
+            time.sleep(2)
+            _grace_start("driver job running")
+            found = re.findall(r"WIFIMON_RC=(\d+)", _drvj_read_log())
+            if found:
+                rc = int(found[-1])
+                message = "Finished OK." if rc == 0 else "Failed (exit %d). See the output." % rc
+                break
+            if time.time() - t0 > 10:
+                st = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", unit],
+                                    capture_output=True, text=True, timeout=10).stdout.strip()
+                if st in ("inactive", "failed"):
+                    message = "The job ended without a result."
+                    break
+            if time.time() - t0 > _DRVJ_TIMEOUT:
+                subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
+                message = "Timed out. The job was stopped."
+                break
+    except Exception as exc:
+        message = "Driver job watcher error: %s" % exc
+    finally:
+        with _DRV_LOCK:
+            _DRV_CACHE["data"] = None
+        with _DRVJ_LOCK:
+            _DRVJ.update(running=False, rc=rc, message=message)
+        _action_lock.release()
+
+def _drvj_status() -> Dict[str, object]:
+    with _DRVJ_LOCK:
+        job = dict(_DRVJ)
+    return {"job": job, "output": _drvj_read_log()[-16000:]}
+
+def _handle_drivers_start(h, body: Dict[str, object]) -> None:
+    if body.get("confirm") is not True:
+        h._json(400, {"error": "This needs confirmation."})
+        return
+    device = body.get("device")
+    if device is not None and (not isinstance(device, str) or not _IFACE_RE.match(device)):
+        h._json(400, {"error": "Bad adapter name."})
+        return
+    mode = body.get("mode")
+    code, obj = _drvj_start(mode if isinstance(mode, str) else "", device, body.get("link_ok") is True)
+    h._json(code, obj)
+
 _PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip",
                   "Forwarded", "Via", "Cf-Connecting-Ip", "Cf-Ray", "Cf-Visitor", "Cf-Ipcountry")
 _CONTROL_PATHS = frozenset({"/api/radio", "/api/device/disconnect", "/api/device/switch",
                             "/api/device/mode", "/api/device/forget", "/api/service/restart",
-                            "/api/install/start", "/api/lanscan/start"})
+                            "/api/install/start", "/api/lanscan/start", "/api/drivers/start"})
 
 def _source_allowed(ip: str) -> bool:
     try:
@@ -6862,6 +7024,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, _lanscan_public())
         elif path == "/api/drivers":
             self._json(200, _drv_public())
+        elif path == "/api/drivers/status":
+            self._json(200, _drvj_status())
+        elif path == "/api/drivers/start":
+            _handle_drivers_start(self, body)
         elif path == "/api/network/connect":
             self._handle_net_connect(body)
         elif path == "/api/network/add":
@@ -8386,9 +8552,11 @@ a.btnlink:hover{border-color:var(--blue)}
     <section class="card" id="card-drivers" aria-labelledby="dr-h">
       <h2 id="dr-h">Driver check</h2>
       <p class="muted" style="margin:0 0 8px">Looks at each WiFi adapter's driver and firmware and says whether a newer version is waiting. It only reads: it installs nothing. It compares with the package lists the node last downloaded, so it can't see updates published since.</p>
-      <div class="actions"><button type="button" id="dr-start">Check drivers</button></div>
+      <div class="actions"><button type="button" id="dr-start">Check drivers</button><button type="button" id="dr-refresh">Refresh package lists</button></div>
       <p class="note" id="dr-note" hidden></p>
       <div id="dr-out"></div>
+      <p class="note" id="dr-job" hidden></p>
+      <pre class="pre" id="dr-log" role="log" aria-live="polite" hidden style="max-height:240px;overflow:auto"></pre>
     </section>
     <section class="card" id="card-lanscan" aria-labelledby="ls-h">
       <h2 id="ls-h">Find nodes on the network</h2>
@@ -10208,10 +10376,60 @@ a.btnlink:hover{border-color:var(--blue)}
         line.textContent = l;
         box.appendChild(line);
       });
+      if ((a.firmware || []).some((f) => f.pending)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Update firmware";
+        btn.disabled = drBusy;
+        btn.addEventListener("click", () => drUpdate(a, false));
+        box.appendChild(btn);
+      }
       out.appendChild(box);
     });
     if (!(d.adapters || []).length) out.textContent = "No WiFi adapter found.";
   }
+  let drBusy = false, drTimer = null;
+  function drJobRender(r) {
+    const job = r.job || {};
+    drBusy = !!job.running;
+    $("dr-start").disabled = drBusy;
+    $("dr-refresh").disabled = drBusy;
+    const note = $("dr-job"), log = $("dr-log");
+    if (job.mode) {
+      note.hidden = false;
+      note.textContent = job.message || "";
+      log.hidden = false;
+      log.textContent = r.output || "";
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+  async function drJobPoll() {
+    clearTimeout(drTimer);
+    let running = false;
+    try {
+      const r = await api("/api/drivers/status", {});
+      if (r.status === 200) { drJobRender(r.data); running = !!(r.data.job || {}).running; }
+    } catch (e) {}
+    if (running) drTimer = setTimeout(drJobPoll, 2000);
+    else if (drWasRunning) { drWasRunning = false; drCheck(); }
+    if (running) drWasRunning = true;
+  }
+  let drWasRunning = false;
+  async function drUpdate(a, linkOk) {
+    const names = (a.firmware || []).filter((f) => f.pending).map((f) => f.package + " " + f.installed + " to " + f.available);
+    if (!linkOk && !confirm("Update the firmware for " + a.device + " with apt?\n\n" + names.join("\n") + "\n\nThis changes system software on this node. A reboot is needed to load new firmware.")) return;
+    const r = await post("/api/drivers/start", { mode: "firmware", device: a.device, confirm: true, link_ok: !!linkOk });
+    if (r && r.status === 409 && r.data.needs_link_ok) {
+      if (confirm(a.device + " carries the only network link of this node. The firmware loads at the next reboot, so the link should stay up now, but a failed update could still cut this page off. Go on?")) return drUpdate(a, true);
+      return;
+    }
+    if (r && r.status < 300) drJobPoll();
+  }
+  $("dr-refresh").addEventListener("click", async () => {
+    if (!confirm("Download the package lists with apt update? This uses the node's internet link.")) return;
+    const r = await post("/api/drivers/start", { mode: "refresh", confirm: true });
+    if (r && r.status < 300) drJobPoll();
+  });
   async function drCheck() {
     $("dr-start").disabled = true;
     $("dr-note").hidden = false;
@@ -10226,6 +10444,7 @@ a.btnlink:hover{border-color:var(--blue)}
     $("dr-start").disabled = false;
   }
   $("dr-start").addEventListener("click", drCheck);
+  drJobPoll();
 
   const TABS = ["status", "networks", "devices", "watchdogs", "system"];
   let curTab = "status";
