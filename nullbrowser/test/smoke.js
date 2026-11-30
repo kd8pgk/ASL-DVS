@@ -1187,8 +1187,11 @@ async function main() {
   await pick('link-new');
   await rightClick(50, 40);
   await waitFor(async () => (await tState()).tabs.length === 2, 'a link opens in a new tab');
-  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/two`, 'the new tab shows the link');
+  await waitFor(async () => (await tabViews())[1].url === `http://127.0.0.1:${portA}/two`, 'the new tab loads the link in the background');
+  assert.equal((await tState()).url, `http://127.0.0.1:${portA}/tabs`, 'the original tab stays in front');
   await tw.waitForSelector('#tabstrip:not([hidden])');
+  await tw.locator('#tabstrip .tab-name').nth(1).click();
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/two`, 'switching to the new tab');
   assert.equal(await tw.locator('#tabstrip .tab').count(), 2);
   const topTabs = await tabRun.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.find((v) => v.getVisible()).getBounds().y);
   assert.equal(topTabs, 44 + 34, 'the page starts under the strip');
@@ -1200,11 +1203,13 @@ async function main() {
   await waitFor(async () => (await tState()).tabs.length === 3, 'a link opens in a background tab');
   const afterBg = await tState();
   assert.equal(afterBg.tabs.filter((t) => t.active)[0].id, afterBg.tabs[0].id, 'the background tab does not take over');
-  assert.equal(afterBg.tabs[2].full, `http://127.0.0.1:${portA}/two`);
-  assert.equal((await tabViews())[2].url, '', 'a background tab loads nothing until it is opened');
+  await waitFor(async () => (await tState()).tabs[2].full === `http://127.0.0.1:${portA}/two`, 'the background tab shows its address once loaded');
+  await waitFor(async () => (await tabViews())[2].url === `http://127.0.0.1:${portA}/two`, 'a background tab loads while it waits');
   await pick('img-new');
   await rightClick(50, 150);
   await waitFor(async () => (await tState()).tabs.length === 4, 'an image opens in a new tab');
+  assert.equal((await tState()).tabs.filter((t) => t.active)[0].id, (await tState()).tabs[0].id, 'the image tab stays in the background');
+  await tw.locator('#tabstrip .tab-name').nth(3).click();
   await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/pic.png`, 'the image tab shows the picture address');
   const imgDoc = await tabRun.evaluate(async ({ BrowserWindow }) => {
     const v = BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.find((x) => x.getVisible());

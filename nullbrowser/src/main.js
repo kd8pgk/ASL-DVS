@@ -724,6 +724,19 @@ function activate(tab) {
   push();
 }
 
+function startInBackground(tab) {
+  const wc = tab.view.webContents;
+  if (tab.pendingImage) {
+    tab.pendingImage = false;
+    tab.image = PV.tabImageUrl(tab.src);
+    if (tab.image) wc.loadURL(tab.image).catch(() => {});
+  } else if (tab.pending) {
+    const url = tab.pending;
+    tab.pending = '';
+    wc.loadURL(url).catch(() => {});
+  }
+}
+
 function openTab(init, background) {
   if (!T.canOpen(st.tabs.length)) {
     say(`At most ${T.MAX_TABS} tabs. Close one first.`);
@@ -731,6 +744,7 @@ function openTab(init, background) {
   }
   const tab = createTab(init);
   if (!background) activate(tab);
+  else startInBackground(tab);
   push();
   return tab;
 }
@@ -794,8 +808,7 @@ function contextMenu(params) {
   const items = plan.map((it) => ({
     label: T.menuLabel(it),
     click: () => {
-      if (it.id === 'img-new') openTab({ image: it.url }, false);
-      else if (it.id === 'link-new') openTab({ url: it.url }, false);
+      if (it.id === 'img-new') openTab({ image: it.url }, true);
       else openTab({ url: it.url }, true);
     },
   }));

@@ -295,7 +295,7 @@
     `WebContentsView` on the same non-persistent session with every guard of
     the first one (`createTab`); `st.view` is the active tab's view, and
     `error`, `pendingCert`, `pendingLeave` and `blockedSite` are saved per tab.
-    A background tab loads nothing until it is opened. An image tab is served
+    Every new tab opens in the background (0.21.2) and loads there; the page you were on stays in front. An image tab is served
     by the main process (`nbimg://f/`, no cookies, no referer, first-bytes
     check, size caps, own token map `st.tabImages`); the address bar shows the
     picture's address. Closing a tab, or leaving a site in one, clears that
