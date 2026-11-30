@@ -20,13 +20,13 @@
    "version": "0.3.7"
   },
   "confgetter": {
-   "blob": "642d7d1bbe5b35a3232542760d2511364c63d3dc",
-   "commit": "9a072e68b31244b0597aea801080fc5a7f7c6ae8",
-   "file": "confgetter_v1_0_2_20261027.sh",
-   "landed": "2026-10-27T16:05:51Z",
-   "promoted": "2026-11-10T16:05:51Z",
+   "blob": "21189106ebbd633fbc5316bd29414bc0e1231ebb",
+   "commit": "26f2b0e8f03e2df05010800c29f95f230a0b8365",
+   "file": "confgetter_v1_0_3_20261116.sh",
+   "landed": "2026-11-16T09:26:52Z",
+   "promoted": "2026-11-30T09:26:52Z",
    "reason": "age",
-   "version": "1.0.2"
+   "version": "1.0.3"
   },
   "confputter": {
    "blob": "bb0aa7346d27d63e3a7b578bb77dbe240fb0b534",
@@ -155,13 +155,13 @@
    "version": "3.1"
   },
   "wifimon": {
-   "blob": "4d5a92db4e82cf681e793d0b0b76a8cef6e3e57d",
-   "commit": "73168d3618ad104e641f2d384acf3c3573c46002",
-   "file": "wifimon_v5_54_0_20261113.py",
-   "landed": "2026-11-13T04:57:48Z",
-   "promoted": "2026-11-23T17:34:46Z",
+   "blob": "98c1b2020f770cbe6e9a824c55d0ace1e400571d",
+   "commit": "84cf9a3e45ce7041bbac4ad36c44127103cd8d90",
+   "file": "wifimon_v5_56_0_20261113.py",
+   "landed": "2026-11-13T13:34:54Z",
+   "promoted": "2026-11-30T12:51:25Z",
    "reason": "count",
-   "version": "5.54.0"
+   "version": "5.56.0"
   }
  }
 }
