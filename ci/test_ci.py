@@ -5202,7 +5202,7 @@ class WifimonTabsTests(unittest.TestCase):
         self.assertEqual(len(cards), len(set(cards)))
         for card in ("card-status", "card-saved", "card-scan", "card-radio", "card-wifidevs", "card-wired",
                      "card-hotspot", "card-country", "card-watchdog", "card-tunnel", "card-alerts",
-                     "card-service", "card-install", "card-log"):
+                     "card-service", "card-install", "card-log", "card-drivers"):
             self.assertIn(card, cards)
         chunks = main.split('<div class="tabp"')[1:]
         self.assertEqual(sum(c.count("<section") for c in chunks), len(cards))
@@ -5213,6 +5213,57 @@ class WifimonTabsTests(unittest.TestCase):
         for banner in ('id="banner"', 'id="pending"', 'id="job"', 'id="hs-banner"', 'id="rep-banner"'):
             self.assertIn(banner, page)
             self.assertNotIn(banner, main)
+
+
+class WifimonDriverCheckTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.wm = load_wifimon()
+
+    def check(self, dev, pend, dkms=(), origin="kernel", kernel_pending=None, installed=None):
+        wm = self.wm
+        with mock.patch.object(wm, "_drv_module_origin", lambda d: (origin, "1.0")), \
+                mock.patch.object(wm, "_drv_pkg_version", lambda p: (installed or {}).get(p)):
+            return wm._drv_check_one(dev, pend, list(dkms), "6.12.25+rpt-rpi-v8", kernel_pending)
+
+    def test_pending_firmware_means_update(self):
+        dev = {"device": "wlan0", "driver": "brcmfmac", "bus": "sdio"}
+        row = self.check(dev, {"firmware-brcm80211": "1:20240709-2"}, installed={"firmware-brcm80211": "1:20230625-2"})
+        self.assertEqual(row["verdict"], "update")
+        self.assertTrue(row["firmware"][0]["pending"])
+
+    def test_nothing_pending_is_ok(self):
+        dev = {"device": "wlan0", "driver": "brcmfmac"}
+        row = self.check(dev, {}, installed={"firmware-brcm80211": "1:20240709-2"})
+        self.assertEqual(row["verdict"], "ok")
+        self.assertFalse(row["firmware"][0]["pending"])
+
+    def test_pending_kernel_means_update_for_in_kernel_driver(self):
+        row = self.check({"device": "wlan0", "driver": "mt76x2u"}, {}, kernel_pending="linux-image-rpi-v8 6.12.34")
+        self.assertEqual(row["verdict"], "update")
+
+    def test_unreadable_package_list_is_unknown(self):
+        row = self.check({"device": "wlan0", "driver": "brcmfmac"}, None)
+        self.assertEqual(row["verdict"], "unknown")
+
+    def test_dkms_built_for_another_kernel_is_update(self):
+        d = [{"name": "rtl88x2bu", "version": "5.13", "kernel": "6.1.0-old", "state": "installed"}]
+        row = self.check({"device": "wlan1", "driver": "88x2bu"}, {}, dkms=d, origin="dkms")
+        self.assertEqual(row["verdict"], "update")
+        d[0]["kernel"] = "6.12.25+rpt-rpi-v8"
+        row = self.check({"device": "wlan1", "driver": "88x2bu"}, {}, dkms=d, origin="dkms")
+        self.assertEqual(row["verdict"], "ok")
+
+    def test_apt_simulation_is_parsed(self):
+        wm = self.wm
+        out = ("Inst firmware-brcm80211 [1:20230625-2] (1:20240709-2 Debian:stable [all])\n"
+               "Inst linux-image-6.12 (6.12.34 Raspberry Pi:stable [arm64])\nConf foo (1 x)\n")
+        with mock.patch.object(wm, "_tg_run", lambda argv, timeout=10: (0, out)):
+            self.assertEqual(wm._drv_pending(), {"firmware-brcm80211": "1:20240709-2", "linux-image-6.12": "6.12.34"})
+
+    def test_page_has_the_card_and_the_route_needs_a_login(self):
+        self.assertIn('id="card-drivers"', self.wm._PAGE_HTML)
+        self.assertIn('"/api/drivers"', self.wm._PAGE_HTML)
 
 
 class Wifimon553Tests(unittest.TestCase):

@@ -1,6 +1,16 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_58_0_20261123.py`. Newest entries first.
+Current file: `wifimon_v5_59_0_20261130.py`. Newest entries first.
+
+## 5.59.0 (2026-11-30)
+
+New **Driver check** card on the Devices tab. This is a release: there is a new route and a new page script. It only reads; nothing is installed or changed.
+
+- **What it does.** The Check drivers button looks at each WiFi adapter and says "up to date", "update available" or "can't tell". For each adapter it shows where the driver comes from (the kernel, or an add-on built with DKMS), the driver version where the module reports one, and the firmware package that belongs to it (brcm80211, realtek, atheros, iwlwifi, mediatek, ralink) with its installed version and the newer one when there is one.
+- **How it decides.** It asks apt for a simulated upgrade (`apt-get -s dist-upgrade`, no lock, nothing downloaded) and reads which firmware or kernel packages it would change. A driver in the kernel counts as behind when a kernel update is waiting. A DKMS driver counts as behind when it is not built for the running kernel; DKMS drivers have no source to compare with, and the card says so.
+- **Honest limits.** It compares with the package lists the node last downloaded and shows how old they are, with a note to run `apt update` when they are over a week old. It does not go to the internet itself. It also says when a newer kernel is installed and a reboot is needed.
+- **Route.** `POST /api/drivers` (login). The answer is kept for 60 seconds so a second click is free.
+- **Nothing else changes.** Older tools ignore the new route.
 
 ## 5.58.0 (2026-11-23)
 
