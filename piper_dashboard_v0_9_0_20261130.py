@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 
 import argparse
 import configparser
@@ -10,6 +10,7 @@ import hmac
 import http.client
 import io
 import importlib
+import importlib.metadata
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import sys
 import sysconfig
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
@@ -726,6 +728,179 @@ def install_voice(key):
     job_set(msg="installed " + key)
 
 
+PYPI_URL = "https://pypi.org/pypi/piper-tts/json"
+LIC_CACHE = {"t": 0.0, "key": None, "data": None}
+LIC_LOCK = threading.Lock()
+LIC_TTL = 3600
+LIC_MAX_BYTES = 256 * 1024
+LIC_MAX_VOICES = 60
+LIC_RESTRICTED = re.compile(r"(?i)non[- ]?commercial|\bcc[- ]by[- ]nc|\bby-nc|research[- ](use[- ])?only|no commercial|not for commercial")
+LIC_COPYLEFT = re.compile(r"(?i)\ba?l?gpl\b|general public licen[sc]e|share[- ]?alike|\bcc[- ]by[- ]sa|\bby-sa")
+LIC_OPEN = re.compile(r"(?i)\bmit\b|apache|\bbsd\b|\bcc0\b|\bcc[- ]by(?![- ]n)|creative commons attribution|public domain|\bisc\b|unlicense")
+DATASET_LICENSES = {
+    "ljspeech": "Public domain (LJ Speech)",
+    "libritts": "CC BY 4.0 (LibriTTS)",
+    "libritts_r": "CC BY 4.0 (LibriTTS-R)",
+    "vctk": "CC BY 4.0 (VCTK)",
+    "mls": "CC BY 4.0 (Multilingual LibriSpeech)",
+    "cmu_arctic": "BSD-style (CMU Arctic)",
+    "l2arctic": "CC BY-NC 4.0 (L2-ARCTIC)",
+}
+
+
+def lic_verdict(text):
+    t = str(text or "")
+    if not t.strip():
+        return "unknown"
+    if LIC_RESTRICTED.search(t):
+        return "restricted"
+    if LIC_COPYLEFT.search(t):
+        return "copyleft"
+    if LIC_OPEN.search(t):
+        return "open"
+    return "unknown"
+
+
+def lic_clean(text, limit=160):
+    t = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    return t[:limit]
+
+
+def lic_fetch(url):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=10) as r:
+        raw = r.read(LIC_MAX_BYTES + 1)
+    if len(raw) > LIC_MAX_BYTES:
+        raise RuntimeError("reply too large")
+    return raw.decode("utf-8", errors="replace")
+
+
+def lic_engine_local():
+    try:
+        meta = importlib.metadata.distribution("piper-tts").metadata
+    except Exception:
+        return None
+    text = meta.get("License-Expression") or ""
+    if not text:
+        first = (meta.get("License") or "").strip().splitlines()
+        text = first[0] if first else ""
+    classes = [c.split("::")[-1].strip() for c in (meta.get_all("Classifier") or []) if c.startswith("License ::")]
+    return {"version": lic_clean(meta.get("Version"), 40),
+            "license": lic_clean(text or "; ".join(classes))}
+
+
+def lic_engine_online():
+    j = json.loads(lic_fetch(PYPI_URL))
+    info = j.get("info") or {}
+    text = info.get("license_expression") or ""
+    if not text:
+        first = str(info.get("license") or "").strip().splitlines()
+        text = first[0] if first else ""
+    return {"version": lic_clean(info.get("version"), 40), "license": lic_clean(text),
+            "url": lic_clean(info.get("home_page") or info.get("package_url"), 200)}
+
+
+def lic_engine():
+    out = {"local": lic_engine_local(), "online": None, "note": ""}
+    try:
+        out["online"] = lic_engine_online()
+    except Exception as e:
+        out["note"] = "online check failed: %s" % type(e).__name__
+    lic = ""
+    if out["local"] and out["local"]["license"]:
+        lic = out["local"]["license"]
+    elif out["online"]:
+        lic = out["online"]["license"]
+    out["verdict"] = lic_verdict(lic)
+    out["license"] = lic
+    both = [x["license"] for x in (out["local"], out["online"]) if x and x["license"]]
+    if len(set(both)) > 1:
+        out["note"] = (out["note"] + " installed and latest releases differ").strip()
+    return out
+
+
+def lic_card_fields(card):
+    lic = ""
+    m = re.search(r"(?im)^[\s*#>_-]*licen[sc]e[\s*_]*[:\-]\s*(.+)$", card)
+    if m:
+        lic = m.group(1)
+    else:
+        m = re.search(r"(?im)^#+\s*licen[sc]e\s*\n+\s*(\S.*)$", card)
+        if m:
+            lic = m.group(1)
+    ds = ""
+    m = re.search(r"(?im)^[\s*#>_-]*dataset[\s*_]*[:\-]\s*(.+)$", card)
+    if m:
+        ds = m.group(1)
+    return lic_clean(lic), lic_clean(ds, 80), bool(LIC_RESTRICTED.search(card))
+
+
+def lic_voice_dir(key):
+    lang_code, vname, quality = key.split("-")
+    return "%s/%s/%s/%s" % (lang_code.split("_")[0], lang_code, vname, quality)
+
+
+def lic_voice(name, online_ok):
+    stem = name[:-5]
+    row = {"name": name, "dataset": "", "license": "", "source": "", "verdict": "unknown", "url": "", "note": ""}
+    try:
+        cfg = json.loads((Path(CFG["voices"]) / (name + ".json")).read_text(encoding="utf-8"))
+        row["dataset"] = lic_clean(cfg.get("dataset"), 80)
+    except (ValueError, OSError, AttributeError):
+        pass
+    hint = False
+    if VOICE_KEY.match(stem):
+        base = CFG["voices_base"].rstrip("/")
+        folder = lic_voice_dir(stem)
+        if base.startswith("https://"):
+            row["url"] = base.replace("/resolve/", "/tree/") + "/" + folder
+        if online_ok:
+            try:
+                card = lic_fetch(base + "/" + folder + "/MODEL_CARD")
+                lic, ds, hint = lic_card_fields(card)
+                if ds and not row["dataset"]:
+                    row["dataset"] = ds
+                if lic:
+                    row["license"], row["source"] = lic, "model card"
+            except urllib.error.HTTPError as e:
+                row["note"] = "no model card (HTTP %d)" % e.code
+            except Exception as e:
+                row["note"] = "model card check failed: %s" % type(e).__name__
+                online_ok = False
+    else:
+        row["note"] = "name is not a catalog voice"
+    if not row["license"]:
+        ds = re.sub(r"[^a-z0-9_]+", "_", row["dataset"].lower()).strip("_")
+        for k, v in DATASET_LICENSES.items():
+            if ds == k or ds.startswith(k + "_"):
+                row["license"], row["source"] = v, "built-in table, verify"
+                break
+    row["verdict"] = lic_verdict(row["license"])
+    if hint and row["verdict"] in ("open", "unknown"):
+        row["verdict"] = "restricted"
+        row["note"] = (row["note"] + " model card mentions a non-commercial or research-only term").strip()
+    if row["verdict"] == "unknown":
+        row["note"] = (row["note"] + " check the model card").strip()
+    return row, online_ok
+
+
+def license_report(force=False):
+    names = tuple(v["name"] for v in list_voices(CFG["voices"]))
+    with LIC_LOCK:
+        if (LIC_CACHE["data"] is not None and not force and LIC_CACHE["key"] == names
+                and time.time() - LIC_CACHE["t"] < LIC_TTL):
+            return LIC_CACHE["data"]
+        online_ok = True
+        rows = []
+        for n in names[:LIC_MAX_VOICES]:
+            row, online_ok = lic_voice(n, online_ok)
+            rows.append(row)
+        data = {"engine": lic_engine(), "voices": rows, "skipped": max(0, len(names) - LIC_MAX_VOICES),
+                "offline": not online_ok, "checked": int(time.time())}
+        LIC_CACHE.update(t=time.time(), key=names, data=data)
+        return data
+
+
 HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -834,6 +1009,15 @@ a { color: var(--blue); }
 .orow button { width: auto; margin: 0; padding: .15rem .55rem; font-size: .72rem; color: var(--blue); border-color: var(--blue-dim); }
 .orow button.air, .orow button.del { color: var(--red); border-color: var(--red-dim); }
 #clist { max-height: 260px; overflow: auto; margin-top: .5rem; }
+#lictxt { font-size: .8rem; opacity: .75; margin: .4rem 0; }
+#licout { margin-top: .5rem; }
+.lrow { padding: .3rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; overflow-wrap: anywhere; }
+.lrow small { display: block; opacity: .75; }
+.lv { display: inline-block; padding: 0 .4rem; border-radius: 3px; border: 1px solid var(--border2); font-size: .72rem; margin-right: .4rem; }
+.lv-open { color: var(--green); border-color: var(--green); }
+.lv-copyleft { color: var(--blue); border-color: var(--blue-dim); }
+.lv-restricted { color: var(--red); border-color: var(--red-dim); }
+.lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
 </style></head><body>
@@ -869,6 +1053,11 @@ a { color: var(--blue); }
 <div><label for="cq">Search</label><input id="cq" type="text" placeholder="lessac, medium..."></div>
 </div>
 <div id="clist"></div>
+</fieldset>
+<fieldset id="liccard"><legend>License check</legend>
+<div id="lictxt">Rough check of the installed engine and voices: local package data, PyPI, and each voice's model card. Not legal advice.</div>
+<button id="blic" class="sec">Check licenses</button>
+<div id="licout"></div>
 </fieldset>
 <fieldset id="updbox" hidden><legend>Self-update</legend>
 <label for="updfile">New piper_dashboard.py</label>
@@ -1212,6 +1401,56 @@ $('src').onchange = () => {
 };
 $('txt').oninput = () => { $('txtcount').textContent = $('txt').value.length + ' / 100000'; };
 $('clang').onchange = renderCat;
+function licRow(box, verdict, title, lines, url) {
+  const d = document.createElement('div');
+  d.className = 'lrow';
+  const v = document.createElement('span');
+  v.className = 'lv lv-' + verdict;
+  v.textContent = verdict;
+  d.appendChild(v);
+  d.appendChild(document.createTextNode(title));
+  lines.filter(Boolean).forEach(t => {
+    const s = document.createElement('small');
+    s.textContent = t;
+    d.appendChild(s);
+  });
+  if (url && url.indexOf('https://') === 0) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = 'model folder';
+    d.appendChild(a);
+  }
+  box.appendChild(d);
+}
+function renderLic(r) {
+  const box = $('licout');
+  box.textContent = '';
+  const e = r.engine;
+  const el = e.local, eo = e.online;
+  licRow(box, e.verdict, 'Engine piper-tts: ' + (e.license || 'license not found'), [
+    el ? 'installed ' + el.version + ': ' + (el.license || 'no license field') : 'not installed (or no package data)',
+    eo ? 'latest on PyPI ' + eo.version + ': ' + (eo.license || 'no license field') : '',
+    e.note], '');
+  if (!r.voices.length) box.appendChild(document.createTextNode('No installed voices.'));
+  r.voices.forEach(v => licRow(box, v.verdict, v.name + ': ' + (v.license || 'license not found'), [
+    v.dataset ? 'dataset: ' + v.dataset : '',
+    v.source ? 'source: ' + v.source : '',
+    v.note], v.url));
+  if (r.skipped) box.appendChild(document.createTextNode(r.skipped + ' more voices not checked (limit).'));
+  if (r.offline) box.appendChild(document.createTextNode('Online lookups failed; showing local and built-in data only.'));
+}
+$('blic').onclick = async () => {
+  $('blic').disabled = true;
+  $('licout').textContent = 'Checking...';
+  try {
+    renderLic(await getJSON('/api/license?refresh=1'));
+  } catch (e) {
+    $('licout').textContent = 'License check failed: ' + e.message;
+  }
+  $('blic').disabled = false;
+};
 $('cq').oninput = renderCat;
 
 $('bcat').onclick = async () => {
@@ -1736,6 +1975,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, job_snapshot())
         elif path == "/api/catalog":
             self.handle_catalog()
+        elif path == "/api/license":
+            self.handle_license()
         elif path.startswith("/audio/"):
             p = safe_join(CFG["outdir"], unquote(path[len("/audio/"):]))
             if p is None:
@@ -1847,6 +2088,15 @@ class Handler(BaseHTTPRequestHandler):
                 "installed": (e["key"] + ".onnx") in have} for e in data.values()]
         out.sort(key=lambda e: e["key"])
         self._json(200, out)
+
+    def handle_license(self):
+        force = "refresh" in parse_qs(urlparse(self.path).query)
+        try:
+            data = license_report(force)
+        except Exception as e:
+            return self._json(500, {"error": "license check failed: %s: %s" % (type(e).__name__, e),
+                                    "message": "license check failed: %s" % type(e).__name__})
+        self._json(200, data)
 
     def handle_install_engine(self):
         if ENGINE_ERR is None:
@@ -2187,6 +2437,26 @@ def run_selftests():
             return fn(*a)
 
     class PureTests(unittest.TestCase):
+        def test_license_verdicts(self):
+            self.assertEqual(M.lic_verdict("MIT"), "open")
+            self.assertEqual(M.lic_verdict("CC BY 4.0"), "open")
+            self.assertEqual(M.lic_verdict("GPL-3.0-or-later"), "copyleft")
+            self.assertEqual(M.lic_verdict("CC BY-NC 4.0"), "restricted")
+            self.assertEqual(M.lic_verdict("Research use only"), "restricted")
+            self.assertEqual(M.lic_verdict("see our terms"), "unknown")
+            self.assertEqual(M.lic_verdict(""), "unknown")
+
+        def test_license_card_fields(self):
+            card = "# Model card\n\n* Dataset: LJSpeech\n* License: CC BY 4.0\n"
+            self.assertEqual(M.lic_card_fields(card), ("CC BY 4.0", "LJSpeech", False))
+            card = "# Card\n\n## License\n\nResearch use only\n"
+            self.assertEqual(M.lic_card_fields(card)[0], "Research use only")
+            self.assertTrue(M.lic_card_fields("data is non-commercial")[2])
+            self.assertEqual(M.lic_card_fields("nothing here"), ("", "", False))
+
+        def test_license_voice_dir(self):
+            self.assertEqual(M.lic_voice_dir("en_US-lessac-medium"), "en/en_US/lessac/medium")
+
         def test_safe_name_rules(self):
             self.assertTrue(M.SAFE_NAME.match("a.b-c_d.txt"))
             for bad in ("../x", "a b", "", "a/b", "x" * 129):
@@ -2412,6 +2682,49 @@ def run_selftests():
             b = r.read()
             c.close()
             return r.status, (b if raw else json.loads(b)), dict(r.getheaders())
+
+        def test_license_report(self):
+            vd = self.tmp + "/v"
+            for n in ("en_US-lessac-medium", "en_GB-odd-low"):
+                open(os.path.join(vd, n + ".onnx"), "w").write("x")
+                open(os.path.join(vd, n + ".onnx.json"), "w").write(
+                    json.dumps({"dataset": "ljspeech" if "lessac" in n else "mystery"}))
+            pypi = json.dumps({"info": {"version": "1.8.0", "license": "GPL-3.0-or-later", "home_page": "http://example.test"}})
+
+            def fake(url):
+                if "pypi.org" in url:
+                    return pypi
+                if "lessac" in url:
+                    return "* License: CC BY-NC 4.0\n"
+                raise urllib.error.HTTPError(url, 404, "nf", {}, None)
+            try:
+                c, j, _ = self.call("GET", "/api/license", auth=False)
+                self.assertEqual(c, 401)
+                with mock.patch.object(M, "lic_fetch", fake):
+                    c, j, _ = self.call("GET", "/api/license?refresh=1")
+                self.assertEqual(c, 200, j)
+                self.assertEqual(j["engine"]["online"]["license"], "GPL-3.0-or-later")
+                rows = {r["name"]: r for r in j["voices"]}
+                self.assertEqual(rows["en_US-lessac-medium.onnx"]["verdict"], "restricted")
+                self.assertEqual(rows["en_US-lessac-medium.onnx"]["source"], "model card")
+                self.assertEqual(rows["en_GB-odd-low.onnx"]["verdict"], "unknown")
+                self.assertIn("404", rows["en_GB-odd-low.onnx"]["note"])
+                self.assertEqual(rows["a.onnx"]["note"], "name is not a catalog voice check the model card")
+
+                def down(url):
+                    raise OSError("down")
+                with mock.patch.object(M, "lic_fetch", down):
+                    c, j, _ = self.call("GET", "/api/license?refresh=1")
+                self.assertEqual(c, 200, j)
+                self.assertTrue(j["offline"])
+                rows = {r["name"]: r for r in j["voices"]}
+                self.assertEqual(rows["en_US-lessac-medium.onnx"]["verdict"], "open")
+                self.assertEqual(rows["en_US-lessac-medium.onnx"]["source"], "built-in table, verify")
+            finally:
+                for n in ("en_US-lessac-medium", "en_GB-odd-low"):
+                    for ext in (".onnx", ".onnx.json"):
+                        os.unlink(os.path.join(vd, n + ext))
+                M.LIC_CACHE.update(t=0.0, key=None, data=None)
 
         def test_login_gate_and_headers(self):
             xhr = {"X-Requested-With": "XMLHttpRequest"}

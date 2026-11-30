@@ -1,6 +1,17 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_8_1_20261121.py`.
+Current file: `piper_dashboard_v0_9_0_20261130.py`.
+
+## 0.9.0 (2026-11-30)
+
+License check card. This is a release: a new route and a new card.
+
+- **License check card.** The Install engine / voices panel has a new **License check** card with a **Check licenses** button. Nothing runs until it is pressed. It is a rough check, not legal advice.
+- **Engine.** Reads the installed `piper-tts` package data and the latest release on PyPI, and shows both when they differ (older Piper releases were MIT; current ones are GPL-3.0-or-later).
+- **Installed voices.** For each installed voice it reads the dataset from the voice's `.onnx.json`, fetches the voice's `MODEL_CARD` from the voice catalog URL and looks for a license line. If the card has none, a small built-in dataset table is used and marked "verify". Each row is open, copyleft, restricted (non-commercial or research-only) or unknown, with a link to the voice's model folder.
+- **Offline and limits.** If an online lookup fails, the rest of the check uses local and built-in data only and says so. At most 60 voices are checked; fetches are capped at 256 KB and 10 seconds. Results are cached for an hour in memory.
+- **Route.** `GET /api/license` (login required; `?refresh=1` skips the cache).
+- **Tests.** Embedded tests cover the verdicts, the card parser, the route with mocked lookups, and the offline fallback.
 
 ## 0.8.1 (2026-11-21)
 
