@@ -36,7 +36,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -5441,7 +5441,7 @@ SCHEDULE_MIN_MIN = 3
 SCHEDULE_FORMATS = ("ulaw", "pcm")
 SCHEDULE_NAME_MAX = 40
 SCHEDULE_DAY_NAMES = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-STEP_TIMEOUT = {"connect": 120, "start": 15, "stop": 30, "disconnect": 60}
+STEP_TIMEOUT = {"connect": 120, "start": 15, "stop": 30, "disconnect": 60, "return": 120}
 LINK_CHECK_SEC = 5
 LINK_LOST_CHECKS = 2
 RETRY_SEC = 30
@@ -5489,6 +5489,23 @@ def _norm_days(raw):
 
 def _target_keys(f):
     return {k: f[k] for k in ("mode", "num", "module", "net", "label") if k in f}
+
+
+def _norm_return_target(raw, target, check_target):
+    rt = raw.get("return_target")
+    if not isinstance(rt, dict) or not rt.get("mode") or not str(rt.get("num") or "").strip():
+        return {}
+    if check_target:
+        try:
+            out = _target_keys(_tune_fav(rt))
+        except ValueError as exc:
+            raise ValueError("Return to: " + str(exc))
+    else:
+        out = _target_keys(rt)
+    same = ("mode", "num", "module", "net")
+    if all(out.get(k) == target.get(k) for k in same):
+        return {}
+    return out
 
 
 def schedule_norm_entry(raw, check_target=True):
@@ -5542,10 +5559,14 @@ def schedule_norm_entry(raw, check_target=True):
         days = []
     else:
         days = _norm_days(raw.get("days", raw.get("day")))
-    return {"id": eid, "name": name, "enabled": _parse_bool(raw.get("enabled", True)),
-            "days": days, "start": _hm_text(start), "end": _hm_text(end),
-            "duration_min": (end - start) % 1440, "target": target, "format": fmt, "rev": rev,
-            "kind": kind, "date": date, "record": _parse_bool(raw.get("record", True))}
+    out = {"id": eid, "name": name, "enabled": _parse_bool(raw.get("enabled", True)),
+           "days": days, "start": _hm_text(start), "end": _hm_text(end),
+           "duration_min": (end - start) % 1440, "target": target, "format": fmt, "rev": rev,
+           "kind": kind, "date": date, "record": _parse_bool(raw.get("record", True))}
+    ret = _norm_return_target(raw, target, check_target)
+    if ret:
+        out["return_target"] = ret
+    return out
 
 
 def _special_window(e):
@@ -5810,8 +5831,12 @@ class CurrentLinkActions(RealActions):
         return True, "the link was left as it is", None
 
 
+def _return_name(t):
+    return str(t.get("label") or ((t.get("mode") or "") + " " + str(t.get("num") or "")).strip())
+
+
 def run_sequence(entry, actions, end_at, abort, set_state, now_fn, sleep_fn, timeouts=None, window=None, start_at=None):
-    timeouts = timeouts or STEP_TIMEOUT
+    timeouts = dict(STEP_TIMEOUT, **(timeouts or {}))
     steps = []
 
     def do(name, fn, *args):
@@ -5884,6 +5909,16 @@ def run_sequence(entry, actions, end_at, abort, set_state, now_fn, sleep_fn, tim
         result, detail = "disconnect_failed", f"the link was not dropped: {msg}"
     if not rec and result == "ok":
         detail = "linked, not recorded"
+    ret = entry.get("return_target")
+    if ret and ok and result not in ("aborted", "link_lost") and not abort.is_set():
+        set_state("returning")
+        rok, rmsg, _ = do("return", actions.connect, dict(entry, target=dict(ret), name=_return_name(ret)))
+        if not rok:
+            note = f"return link failed: {rmsg}"
+            detail = f"{detail}; {note}" if detail else note
+        else:
+            note = f"returned to {_return_name(ret)}"
+            detail = f"{detail}; {note}" if detail else note
     return done(result, detail)
 
 
@@ -7353,7 +7388,7 @@ async function oldNodesRemove() {
   setMsg('rn-msg', await post('/api/oldnodes/remove', {}));
   loadRecNode();
 }
-const STATE_TXT = {idle: 'Idle.', connecting: 'Connecting...', recording: 'Recording', linked: 'Linked (not recording)', stopping: 'Stopping the recording...', disconnecting: 'Disconnecting...'};
+const STATE_TXT = {idle: 'Idle.', connecting: 'Connecting...', recording: 'Recording', linked: 'Linked (not recording)', stopping: 'Stopping the recording...', disconnecting: 'Disconnecting...', returning: 'Linking the return node...'};
 const RESULT_TXT = {ok: 'done', connect_failed: 'could not connect', start_failed: 'could not start', link_lost: 'link dropped',
   stop_failed: 'did not stop cleanly', write_failed: 'could not write the file', disconnect_failed: 'did not disconnect', aborted: 'stopped early', interrupted: 'interrupted by a restart',
   missed: 'missed', error: 'failed'};
@@ -7399,7 +7434,7 @@ function renderNextUp(d) {
   line('nu-name', nxt.name);
   line('nu-when', nuLabel(p));
   const n = nuParse(d.now_at);
-  const meta = [schedTarget(nxt.target), nxt.record === false ? 'Link only' : nxt.format === 'pcm' ? 'PCM' : 'u-law', nxt.duration_min ? nxt.duration_min + ' min' : '']
+  const meta = [schedTarget(nxt.target), nxt.record === false ? 'Link only' : nxt.format === 'pcm' ? 'PCM' : 'u-law', nxt.duration_min ? nxt.duration_min + ' min' : '', nxt.return_target ? 'then ' + schedTarget(nxt.return_target) : '']
     .concat(n ? [nuIn(nuMins(p) - nuMins(n))] : []).filter(Boolean).join(' \u00b7 ');
   line('nu-meta', meta);
 }
@@ -7437,7 +7472,7 @@ async function loadSchedule() {
       const tr = document.createElement('tr');
       tr.className = 'sched-entry' + (e.done ? ' sched-done' : '') + (e.enabled ? '' : ' sched-off');
       const cell = (lines) => { const td = document.createElement('td'); lines.forEach((v, i) => { const x = document.createElement('div'); x.textContent = v || ''; if (i) x.className = 'muted small'; td.appendChild(x); }); tr.appendChild(td); };
-      cell([e.name + (e.enabled ? '' : ' (off)'), schedTarget(e.target) + (e.record === false ? ' | link only' : '')]);
+      cell([e.name + (e.enabled ? '' : ' (off)'), schedTarget(e.target) + (e.record === false ? ' | link only' : '') + (e.return_target ? ' | then ' + schedTarget(e.return_target) : '')]);
       cell([(e.kind === 'special' ? 'Special ' + e.date : schedDays(e.days)) + ' ' + e.start + '-' + e.end + ' ' + (e.format === 'pcm' ? 'PCM' : 'u-law'), 'Next: ' + (e.now ? 'now' : e.next)]);
       const tr2 = document.createElement('tr');
       const act = document.createElement('td');
@@ -7643,6 +7678,38 @@ function schedFieldsShow() {
   $('sc-mod-w').classList.toggle('hidden', !f.mod);
   $('cd-sched-form').dataset.mode = m;
 }
+function schedReturnShow() {
+  const m = $('sc-rmode').value, f = SC_FIELDS[m];
+  $('sc-rnum-w').classList.toggle('hidden', !f);
+  $('sc-rnet-w').classList.toggle('hidden', !(f && f.net));
+  $('sc-rmod-w').classList.toggle('hidden', !(f && f.mod));
+  if (f) $('sc-rnum-l').textContent = f.num;
+}
+function schedReturnNetFill(want) {
+  const sel = $('sc-rnet'), nets = schedSrc ? schedSrc.nets : [];
+  sel.innerHTML = '';
+  addOption(sel, '', nets.length ? 'Network...' : 'Add a DMR network on the Setup tab first');
+  nets.forEach((n) => addOption(sel, n, n));
+  if (want && !nets.includes(want)) addOption(sel, want, want + ' (not in the list)');
+  sel.value = want || '';
+}
+function schedReturnSet(t) {
+  t = t || {};
+  $('sc-rmode').value = t.mode && SC_FIELDS[t.mode] ? t.mode : '';
+  schedReturnShow();
+  let num = t.num || '', mod = t.module || '';
+  if (t.mode === 'DSTAR') { const dp = schedDstar(num); num = dp[0]; mod = mod || dp[1]; }
+  $('sc-rnum').value = num; $('sc-rmod').value = mod;
+  schedReturnNetFill(t.net || '');
+}
+function schedReturnValue() {
+  const m = $('sc-rmode').value, f = SC_FIELDS[m];
+  if (!f) return {};
+  const t = {mode: m, num: $('sc-rnum').value.trim()};
+  if (f.net) t.net = $('sc-rnet').value;
+  if (f.mod && $('sc-rmod').value.trim()) t.module = $('sc-rmod').value.trim().toUpperCase();
+  return t;
+}
 function schedNetFill(want) {
   const sel = $('sc-net'), nets = schedSrc ? schedSrc.nets : [];
   sel.innerHTML = '';
@@ -7673,6 +7740,7 @@ async function loadSchedSources() {
   tzFill(d);
   schedPickFill();
   schedNetFill($('sc-net').value);
+  schedReturnNetFill($('sc-rnet').value);
   $('sc-src').textContent = 'Favorites to pick from, read only: Node Talker ' + (d.talker_found ? d.talker.length : 'not found')
     + ', Node Controller ' + (d.controller_found ? d.controller.length : 'not found') + '. A pick is copied into the entry; it does not stay linked.';
 }
@@ -7704,10 +7772,11 @@ function schedClear(keepMsg) {
   $('sc-num').value = ''; $('sc-mod').value = ''; schedNetFill('');
   $('sc-format').value = 'pcm'; $('sc-enabled').checked = true;
   $('sc-record').checked = true; schedRecordUi();
+  schedReturnSet(null);
   if (!keepMsg) note('sc-msg', '', '');
 }
 function schedEntry(e, on) {
-  return {id: e.id, name: e.name, enabled: on, days: e.days, start: e.start, end: e.end, target: e.target, format: e.format, kind: e.kind || 'regular', date: e.date || '', record: e.record !== false};
+  return {id: e.id, name: e.name, enabled: on, days: e.days, start: e.start, end: e.end, target: e.target, format: e.format, kind: e.kind || 'regular', date: e.date || '', record: e.record !== false, return_target: e.return_target || {}};
 }
 function schedRecordUi() {
   $('sc-format').disabled = !$('sc-record').checked;
@@ -7730,7 +7799,7 @@ function schedFormEntry() {
   const sp = $('sc-special').checked;
   return {name: $('sc-name').value.trim(), enabled: $('sc-enabled').checked, days: sp ? [] : schedDaysValue(), start: hmGet('sc-start'),
     end: hmGet('sc-end'), target: target, format: $('sc-format').value, kind: sp ? 'special' : 'regular', date: sp ? $('sc-date').value : '',
-    record: $('sc-record').checked};
+    record: $('sc-record').checked, return_target: schedReturnValue()};
 }
 async function recStart() {
   $('rec-start').disabled = true;
@@ -7767,6 +7836,7 @@ function schedEdit(e) {
   schedLabel = e.target.label || '';
   $('sc-format').value = e.format; $('sc-enabled').checked = e.enabled;
   $('sc-record').checked = e.record !== false; schedRecordUi();
+  schedReturnSet(e.return_target);
   showTab('connect');
   note('sc-msg', '', 'Change it and press Set.');
   $('cd-sched-form').scrollIntoView();
@@ -7811,6 +7881,9 @@ async function tzSave() {
 }
 function schedInit() {
   Object.keys(SC_FIELDS).forEach((m) => addOption($('sc-mode'), m, modeName(m)));
+  addOption($('sc-rmode'), '', 'Nothing');
+  Object.keys(SC_FIELDS).forEach((m) => addOption($('sc-rmode'), m, modeName(m)));
+  $('sc-rmode').addEventListener('change', schedReturnShow);
   hmInit('sc-start'); hmInit('sc-end');
   $('sc-tz').addEventListener('change', tzSave);
   schedClear();
@@ -8002,6 +8075,10 @@ html[data-theme="light"] *{text-shadow:none!important}
 <div class="row"><label>Format <select id="sc-format"><option value="pcm">PCM (best; becomes an MP3 after recording when Convert is on)</option><option value="ulaw">u-law (half the size, noisier)</option></select></label>
 <label><input type="checkbox" id="sc-enabled" checked> On</label>
 <label><input type="checkbox" id="sc-record" checked> Record</label></div>
+<div class="row"><label>Return to after <select id="sc-rmode" aria-label="Return to after the window"></select></label>
+<label id="sc-rnum-w" class="hidden"><span id="sc-rnum-l">Node</span> <input type="text" id="sc-rnum" maxlength="40" style="width:150px"></label>
+<label id="sc-rnet-w" class="hidden">Network <select id="sc-rnet"></select></label>
+<label id="sc-rmod-w" class="hidden">Module <input type="text" id="sc-rmod" maxlength="2" style="width:48px;text-transform:uppercase"></label></div>
 <div class="row"><button id="sc-set" class="btn primary" type="button">Set</button><button id="sc-clear" class="btn" type="button">Clear</button></div>
 <div id="sc-msg" class="msg"></div>
 <div id="sc-src" class="muted small"></div>

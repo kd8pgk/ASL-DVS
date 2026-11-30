@@ -1,6 +1,18 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_18_0_20261123.py`. Newest entries first.
+Current file: `noderecorder_v0_19_0_20261130.py`. Newest entries first.
+
+## 0.19.0 (2026-11-30)
+
+A schedule entry can return to a second node when its window ends. This is a release: the stored entry, the schedule sequence and the page changed.
+
+- **Return to after.** The "Schedule a recording" card has a **Return to after** row (Nothing, or any mode a target can use: ASL, EchoLink, DMR, STFU, YSF, P25, NXDN, D-STAR, M17). When the window ends and the entry's own link has been dropped, Node Recorder links the return node the same way it links a target, with the same 120 s connect wait. It is saved per entry as `return_target`; an entry without one behaves as before, and an older Node Recorder ignores the key.
+- **What counts.** It works for recorded windows and for link-only windows (the Record checkbox off). It is skipped when the window was stopped, when Node Recorder was stopping, when the link was lost (the retry links the target again), and when the entry's own link did not drop. A return node equal to the target is not saved.
+- **A failed return does not change the result.** The window's result stays as it was; the detail gains "return link failed: ...", or "returned to ..." when it worked. The state reads "Linking the return node..." while it runs, and `busy` stays true until it ends.
+- **The link stays.** The return link is an ordinary link: Disconnect Links, the next entry's connect or a live tune handles it afterwards.
+- **Display.** The schedule table shows "| then NODE" and Next up shows "then NODE".
+- **Already there.** A schedule entry that links without recording came in 0.17.7 (the Record checkbox).
+- Tests: new `ci/test_noderecorder_return.py`.
 
 ## 0.18.0 (2026-11-23)
 
