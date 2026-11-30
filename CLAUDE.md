@@ -507,6 +507,13 @@
     policy header; pictures come from the app's fetcher on the fake host
     `nbpic.invalid` (no cookies, first-bytes check, size caps). The layout level
     turns JavaScript off in the page view.
+  - **Downloads (0.9.0, `DlChecks.kt`, `DlList.kt`, `DlGuard.kt`,
+    `DlSheet.kt`, `DlScripts.kt`).** The desktop list, probes, checks and queue,
+    asked each run and off until allowed; the page scan is the desktop
+    `scanFn` read with `evaluateJavascript` (main page only). Files are
+    fetched with no cookies into memory (100 MB a file), checked, and saved
+    to Downloads like the screenshot; the old PDF/audio/video "Open?" flow for
+    a tapped file is unchanged.
   - **What WebView does not give an app a supported way to control, and so
     is not attempted:** disabling the JIT compiler, passing Chromium
     command-line switches (closing the ones the desktop build closes, such

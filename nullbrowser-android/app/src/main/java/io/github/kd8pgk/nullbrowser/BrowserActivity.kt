@@ -95,6 +95,9 @@ class BrowserActivity : Activity() {
     private lateinit var pop: PopGuard
     private lateinit var popSheet: PopSheet
     private lateinit var viewGuard: ViewGuard
+    private lateinit var dl: DlGuard
+    private lateinit var dlSheet: DlSheet
+    private var storageWaiting: (() -> Unit)? = null
     private lateinit var viewBtn: Button
     private var popNoticed = false
     private var starvedActive = 0
@@ -169,6 +172,13 @@ class BrowserActivity : Activity() {
         viewGuard.imagesOn = { line.images }
         viewBtn.setOnClickListener { showViewDialog() }
         renderView()
+        dl = DlGuard(web, { showNotice(it) }, { bytes, name, mime -> writeToDownloads(bytes, name, mime) }) { runOnUiThread { if (::dlSheet.isInitialized) dlSheet.refresh() } }
+        dl.userAgent = web.settings.userAgentString
+        dlSheet = DlSheet(this, dl, { href -> withStorage { dl.downloadOne(href) } }, { withStorage { dl.downloadAll() } }, { dl.scan(true) })
+        findViewById<Button>(R.id.dlBtn).setOnClickListener {
+            dlSheet.show()
+            if (dl.allowed) dl.scan(true)
+        }
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -210,6 +220,7 @@ class BrowserActivity : Activity() {
                 loadingHost = Uri.parse(url).host
                 hideError()
                 pop.resetPage()
+                dl.resetPage()
                 popNoticed = false
                 view.evaluateJavascript(NoClip.JS, null)
                 view.evaluateJavascript(LessInfo.JS, null)
@@ -221,6 +232,7 @@ class BrowserActivity : Activity() {
                 view.evaluateJavascript(NoClip.JS, null)
                 view.evaluateJavascript(LessInfo.JS, null)
                 pop.applyCss(view, url)
+                dl.scan(dlSheet.isShowing())
                 line.pageFinished()
                 refreshUi()
             }
@@ -417,17 +429,53 @@ class BrowserActivity : Activity() {
     }
 
     private fun askView() {
-        if (isDestroyed || !viewGuard.asking) return
+        if (isDestroyed) return
+        if (!viewGuard.asking) {
+            askDownloads()
+            return
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle("How much of each page?")
             .setMessage("Pictures only shows just the pictures of a page, in one column. The answer lasts until Null Browser closes; nothing is saved.")
-            .setPositiveButton("Pictures only") { _, _ -> viewGuard.setTier(0) }
-            .setNegativeButton("Full page") { _, _ -> viewGuard.setTier(4) }
+            .setPositiveButton("Pictures only") { _, _ ->
+                viewGuard.setTier(0)
+                askDownloads()
+            }
+            .setNegativeButton("Full page") { _, _ ->
+                viewGuard.setTier(4)
+                askDownloads()
+            }
             .setNeutralButton("Choose…") { _, _ ->
                 viewGuard.setTier(4)
                 showViewDialog()
+                askDownloads()
             }
             .show()
+    }
+
+    private fun askDownloads() {
+        if (isDestroyed || !dl.asking) return
+        web.post {
+            if (isDestroyed) return@post
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Allow downloads this run?")
+                .setMessage("Downloads are off unless you allow them. Nothing is saved; the answer lasts until Null Browser closes.")
+                .setPositiveButton("Allow downloads") { _, _ -> dl.answer(true) }
+                .setNegativeButton("Not now") { _, _ -> dl.answer(false) }
+                .show()
+        }
+    }
+
+    private fun storageReady(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun withStorage(action: () -> Unit) {
+        if (storageReady()) {
+            action()
+            return
+        }
+        storageWaiting = action
+        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_DL_STORAGE)
     }
 
     private fun showViewDialog() {
@@ -603,11 +651,11 @@ class BrowserActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun writeToDownloads(bytes: ByteArray, name: String): String? {
+    private fun writeToDownloads(bytes: ByteArray, name: String, mime: String = "application/pdf"): String? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -620,12 +668,23 @@ class BrowserActivity : Activity() {
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         if (!dir.exists() && !dir.mkdirs()) return null
         val unique = ShotCheck.uniqueName(name) { File(dir, it).exists() } ?: return null
-        File(dir, unique).writeBytes(bytes)
+        val tmp = File(dir, ".nb-partial-" + System.nanoTime())
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(File(dir, unique))) {
+            tmp.delete()
+            return null
+        }
         return unique
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_DL_STORAGE) {
+            val action = storageWaiting
+            storageWaiting = null
+            if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) action?.invoke() else showNotice("Saving a file needs storage permission. It was not kept.")
+            return
+        }
         if (requestCode != REQ_SHOT_STORAGE || pendingShot == null) return
         if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             saveShot()
@@ -823,6 +882,8 @@ class BrowserActivity : Activity() {
         pending = null
         askBar.visibility = View.GONE
         pop.resetRun()
+        dl.wipe()
+        askDownloads()
         line.clearAhead()
         line.stop()
         upgradedHosts.clear()
@@ -895,6 +956,7 @@ class BrowserActivity : Activity() {
     companion object {
         private const val REQ_SHOT_STORAGE = 71
         private const val REQ_POP_IMPORT = 72
+        private const val REQ_DL_STORAGE = 73
         private const val MAX_STARVED = 3
         private const val STARVE_MS = 3000L
     }
@@ -961,6 +1023,8 @@ class BrowserActivity : Activity() {
 
     override fun onDestroy() {
         if (::popSheet.isInitialized) popSheet.dismiss()
+        if (::dlSheet.isInitialized) dlSheet.dismiss()
+        if (::dl.isInitialized) dl.shutdown()
         if (::pop.isInitialized) pop.cancelPick()
         if (::line.isInitialized) line.shutdown()
         if (::web.isInitialized) {

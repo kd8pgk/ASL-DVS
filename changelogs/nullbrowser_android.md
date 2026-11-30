@@ -1,6 +1,19 @@
 # Null Browser Mobile changelog
 
-Current version: `0.8.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.9.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.9.0 (2026-11-30)
+
+**Downloads**, a list of the page's files you can save, as in the desktop build (0.15.0 to 0.20.0).
+
+- **Asked at each start** after the View question: **Allow downloads** or **Not now**. Nothing is saved; the answer lasts until the app closes. Until you allow them nothing is fetched or listed. **Tools → Downloads** opens a full-screen sheet.
+- **Files on this page.** PDF, MP3, WAV, WebM, MP4, JPG, PNG, GIF, MPEG and WebP. A link is listed when its path ends in a file type, when its `download` name or `type` names one, or when a query value does (`?file=song.mp3`). A picture inside a link is that link's thumbnail and is not listed. The list shows at most 200 files and says when there are more.
+- **Links with no file type** (a CDN address, `/get?id=42`): when you open the sheet each gets one 512-byte check with no cookies and no referer, 4 at a time, 5 seconds each, at most 100 links per scan (a sibling host such as `cdn.` first, then the same host, then loose pictures and media, then other sites). It is listed only if its first bytes are one of the ten types and any `Content-Type` agrees. Opening the sheet therefore contacts the sites behind those links.
+- **Download** on a line, or **Download all N files…** after a warning. One file at a time, with no cookies; a 401 or 403 answer offers **Retry with sign-in** for that file, which sends that site's cookies once. **Cancel**, **Remove** and **Clear finished** are in the queue.
+- **Checked before saving**, in memory, the same checks as desktop: it must match its type (PDF pages, MP4 boxes, WebM header, MP3 frames, WAV size, JPG markers, PNG chunks, GIF trailer, WebP data, MPEG start codes) and hold no hidden code (no program, script, web page markup or PDF action that runs code); its SHA-256 is checked again before it is written. For JPG, PNG, GIF and WebP the script and program-header search covers only the first and last kilobyte, so chance bytes in compressed data do not refuse a big picture.
+- **Saved** to Downloads (the media store from Android 10, a temporary file renamed into place on Android 8 and 9, which ask for storage permission once). An existing file is never replaced. Limits: 100 MB a file and 1 GB a batch (phone memory; desktop allows 512 MB and 2 GB).
+- **Known limits.** The page is read from the page view, so links inside frames of other sites are not listed; the sheet lists the main page only. The saved name shown is the one asked for; Android may add a number if it is taken. The PDF, audio and video "Open?" question for a file you tap is unchanged.
+- **Tests.** Unit tests for the checks of every type, the false-refusal rule for big pictures, the list builder (hints, tiers, caps), the JSON read from the page and the queue. The fetching, saving and the sheet are compiled by CI but not yet run on a phone.
 
 ## 0.8.0 (2026-11-28)
 
