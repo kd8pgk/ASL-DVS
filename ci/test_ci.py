@@ -5266,6 +5266,98 @@ class WifimonDriverCheckTests(unittest.TestCase):
         self.assertIn('"/api/drivers"', self.wm._PAGE_HTML)
 
 
+class WifimonDriverJobTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.wm = load_wifimon()
+
+    def setUp(self):
+        self.addCleanup(mock.patch.stopall)
+        wm = self.wm
+        data = {"adapters": [{"device": "wlan0", "firmware": [
+            {"package": "firmware-brcm80211", "installed": "1", "available": "2", "pending": True}]}]}
+        mock.patch.object(wm, "_drv_public", lambda: data).start()
+        mock.patch.object(wm, "_volt_flag", lambda: False).start()
+        mock.patch.object(wm, "_apt_locked", lambda: False).start()
+        mock.patch.object(wm.shutil, "which", lambda n: "/usr/bin/" + n).start()
+        mock.patch.object(wm, "_default_route_devs", lambda: ["eth0"]).start()
+        self.data = data
+
+    def test_bad_mode_is_refused(self):
+        self.assertEqual(self.wm._drvj_start("kernel", None, False)[0], 400)
+
+    def test_low_voltage_is_refused(self):
+        with mock.patch.object(self.wm, "_volt_flag", lambda: True):
+            code, obj = self.wm._drvj_start("refresh", None, False)
+        self.assertEqual(code, 409)
+        self.assertIn("voltage", obj["error"])
+
+    def test_apt_lock_is_refused(self):
+        with mock.patch.object(self.wm, "_apt_locked", lambda: True):
+            code, obj = self.wm._drvj_start("firmware", None, False)
+        self.assertEqual(code, 409)
+        self.assertIn("another package job", obj["error"])
+
+    def test_no_pending_firmware_is_refused(self):
+        self.data["adapters"][0]["firmware"][0]["pending"] = False
+        code, obj = self.wm._drvj_start("firmware", None, False)
+        self.assertEqual(code, 409)
+        self.assertIn("No firmware update", obj["error"])
+
+    def test_unknown_adapter_is_refused(self):
+        self.assertEqual(self.wm._drvj_start("firmware", "wlan9", False)[0], 400)
+
+    def test_only_link_needs_a_second_yes(self):
+        with mock.patch.object(self.wm, "_default_route_devs", lambda: ["wlan0"]):
+            code, obj = self.wm._drvj_start("firmware", "wlan0", False)
+        self.assertEqual(code, 409)
+        self.assertTrue(obj["needs_link_ok"])
+
+    def test_package_outside_the_list_is_never_used(self):
+        self.data["adapters"][0]["firmware"][0]["package"] = "evil; rm -rf /"
+        code, obj = self.wm._drvj_start("firmware", None, False)
+        self.assertEqual(code, 409)
+        self.assertIn("No firmware update", obj["error"])
+
+    def test_good_start_runs_apt_with_only_the_named_package(self):
+        wm = self.wm
+        calls = []
+
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return R()
+
+        started = []
+        with mock.patch.object(wm.subprocess, "run", run), mock.patch.object(wm.os, "makedirs"), \
+                mock.patch("builtins.open", mock.mock_open()), \
+                mock.patch.object(wm.threading, "Thread", lambda **kw: mock.Mock(start=lambda: started.append(1))), \
+                mock.patch.object(wm, "_grace_start"):
+            code, obj = wm._drvj_start("firmware", "wlan0", False)
+        try:
+            self.assertEqual(code, 200, obj)
+            cmd = [c for c in calls if c and c[0] == "systemd-run"][0][-1]
+            self.assertIn("--only-upgrade", cmd)
+            self.assertTrue(cmd.split("--force-confold ")[1].startswith("firmware-brcm80211;"))
+        finally:
+            if wm._action_lock.locked():
+                wm._action_lock.release()
+
+    def test_start_needs_confirm(self):
+        out = []
+        h = mock.Mock(_json=lambda c, o: out.append((c, o)))
+        self.wm._handle_drivers_start(h, {"mode": "refresh"})
+        self.assertEqual(out[0][0], 400)
+
+    def test_page_has_the_buttons(self):
+        for needle in ('id="dr-refresh"', '"/api/drivers/start"', "Update firmware"):
+            self.assertIn(needle, self.wm._PAGE_HTML)
+
+
 class Wifimon553Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
