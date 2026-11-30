@@ -96,6 +96,14 @@ class BrowserActivity : Activity() {
     private lateinit var popSheet: PopSheet
     private lateinit var viewGuard: ViewGuard
     private lateinit var dl: DlGuard
+    private lateinit var keeper: SiteKeeper
+    private lateinit var watchdog: Watchdog
+    private lateinit var bmSheet: BookmarkSheet
+    private val bookmarks = BookmarkList()
+    private var leaveDialog: android.app.AlertDialog? = null
+
+    @Volatile
+    private var topSite = ""
     private lateinit var dlSheet: DlSheet
     private var storageWaiting: (() -> Unit)? = null
     private lateinit var viewBtn: Button
@@ -163,7 +171,11 @@ class BrowserActivity : Activity() {
         web.settings.userAgentString = LessInfo.userAgent(web.settings.userAgentString)
         line = SlowLine(web) { renderLine() }
         pop = PopGuard(web, { showNotice(it) }) { if (::popSheet.isInitialized) popSheet.refresh() }
-        popSheet = PopSheet(this, pop) { chooseBlockList() }
+        keeper = SiteKeeper(web)
+        watchdog = Watchdog { site, why -> runOnUiThread { flagSite(site, why) } }
+        popSheet = PopSheet(this, pop, { chooseBlockList() }, { siteInfo() }, { toggleSite() })
+        bmSheet = BookmarkSheet(this, bookmarks, { navigate(it) }) { chooseBookmarks() }
+        findViewById<Button>(R.id.bmBtn).setOnClickListener { bmSheet.show() }
         pop.onPicked = { popSheet.show() }
         findViewById<Button>(R.id.popBtn).setOnClickListener { popSheet.show() }
         viewBtn = findViewById(R.id.viewBtn)
@@ -174,6 +186,7 @@ class BrowserActivity : Activity() {
         renderView()
         dl = DlGuard(web, { showNotice(it) }, { bytes, name, mime -> writeToDownloads(bytes, name, mime) }) { runOnUiThread { if (::dlSheet.isInitialized) dlSheet.refresh() } }
         dl.userAgent = web.settings.userAgentString
+        dl.onFakeFile = { href -> watchdog.noteFakeFile(Sites.siteOfHost(Sites.hostOfUrl(href))) }
         dlSheet = DlSheet(this, dl, { href -> withStorage { dl.downloadOne(href) } }, { withStorage { dl.downloadAll() } }, { dl.scan(true) })
         findViewById<Button>(R.id.dlBtn).setOnClickListener {
             dlSheet.show()
@@ -195,7 +208,12 @@ class BrowserActivity : Activity() {
                     return true
                 }
                 if (here.isNotEmpty() && Sites.siteOfHost(target) != Sites.siteOfHost(here)) {
-                    pop.logPop("jump", Sites.siteOfHost(here), target, if (request.hasGesture()) "tapped" else "went")
+                    if (!request.isRedirect) {
+                        pop.logPop("jump", Sites.siteOfHost(here), target, "asked")
+                        askLeave(here, url.toString())
+                        return true
+                    }
+                    pop.logPop("jump", Sites.siteOfHost(here), target, "went")
                 }
                 val up = upgradeIfNeeded(url)
                 if (up != null) {
@@ -209,7 +227,7 @@ class BrowserActivity : Activity() {
                 return false
             }
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = pop.intercept(request) ?: viewGuard.interceptPicture(request) ?: viewGuard.interceptMain(request) ?: line.intercept(request)
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = noteRequest(request) ?: pop.intercept(request) ?: viewGuard.interceptPicture(request) ?: viewGuard.interceptMain(request) ?: line.intercept(request)
 
             override fun onPageCommitVisible(view: WebView, url: String) {
                 pop.applyCss(view, url)
@@ -221,6 +239,8 @@ class BrowserActivity : Activity() {
                 hideError()
                 pop.resetPage()
                 dl.resetPage()
+                topSite = Sites.siteOfHost(Sites.hostOfUrl(url))
+                keeper.applyThirdParty(topSite)
                 popNoticed = false
                 view.evaluateJavascript(NoClip.JS, null)
                 view.evaluateJavascript(LessInfo.JS, null)
@@ -279,6 +299,7 @@ class BrowserActivity : Activity() {
                 val from = Sites.siteOfHost(Sites.hostOfUrl(view.url))
                 if (!isUserGesture && starvedActive >= MAX_STARVED) {
                     pop.logPop("window", from, "", "dropped")
+                    watchdog.notePopupCapped(from)
                     return false
                 }
                 val temp = WebView(this@BrowserActivity)
@@ -313,7 +334,7 @@ class BrowserActivity : Activity() {
                             pop.noteBlocked(listed)
                             showNotice("Blocked a pop-up to $host (it is on your block list).")
                         } else if (request.url.scheme == "http" || request.url.scheme == "https") {
-                            navigate(request.url.toString())
+                            jump(request.url.toString())
                         }
                         closeTemp()
                         return true
@@ -519,6 +540,8 @@ class BrowserActivity : Activity() {
 
     private fun navigate(target: String) {
         val uri = Uri.parse(target)
+        val leaving = Sites.hostOfUrl(web.url)
+        if (leaving.isNotEmpty() && Sites.siteOfHost(leaving) != Sites.siteOfHost(uri.host)) keeper.clearSite(leaving)
         hideError()
         blank.visibility = View.GONE
         web.visibility = View.VISIBLE
@@ -707,7 +730,10 @@ class BrowserActivity : Activity() {
         Thread {
             val file = fetchDownload(rec)
             val ok = file != null && contentMatches(rec.kind, readHead(file))
-            if (file != null && !ok) file.delete()
+            if (file != null && !ok) {
+                file.delete()
+                watchdog.noteFakeFile(Sites.siteOfHost(Sites.hostOfUrl(rec.url)))
+            }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 pending = null
@@ -882,6 +908,9 @@ class BrowserActivity : Activity() {
         pending = null
         askBar.visibility = View.GONE
         pop.resetRun()
+        keeper.clearAllowed()
+        watchdog.reset()
+        leaveDialog?.dismiss()
         dl.wipe()
         askDownloads()
         line.clearAhead()
@@ -957,8 +986,60 @@ class BrowserActivity : Activity() {
         private const val REQ_SHOT_STORAGE = 71
         private const val REQ_POP_IMPORT = 72
         private const val REQ_DL_STORAGE = 73
+        private const val REQ_BM_IMPORT = 74
         private const val MAX_STARVED = 3
         private const val STARVE_MS = 3000L
+    }
+
+    private fun noteRequest(request: WebResourceRequest): WebResourceResponse? {
+        if (!request.isForMainFrame) {
+            val host = request.url.host
+            if (host != null && host != Gallery.PIC_HOST) watchdog.noteSubresource(topSite, host)
+        }
+        return null
+    }
+
+    private fun siteInfo(): Pair<String, Boolean> {
+        val site = Sites.siteOfHost(Sites.hostOfUrl(web.url))
+        return Pair(site, site.isNotEmpty() && keeper.isAllowed(site))
+    }
+
+    private fun toggleSite() {
+        val site = Sites.siteOfHost(Sites.hostOfUrl(web.url))
+        if (site.isEmpty()) return
+        val on = keeper.toggle(site)
+        showNotice(if (on) "Allowed $site until Null Browser closes: its data is kept when you leave it, and its third-party cookies are accepted." else "$site is no longer allowed.")
+    }
+
+    private fun flagSite(site: String, why: String) {
+        if (isDestroyed || keeper.isAllowed(site)) return
+        val here = Sites.hostOfUrl(web.url)
+        keeper.clearSite(if (Sites.siteOfHost(here) == site) here else site)
+        showNotice("Cleared $site's cookies and storage: it $why. The page stays open.")
+    }
+
+    private fun jump(url: String) {
+        val here = Sites.hostOfUrl(web.url)
+        if (here.isNotEmpty() && Sites.siteOfHost(Sites.hostOfUrl(url)) != Sites.siteOfHost(here)) askLeave(here, url) else navigate(url)
+    }
+
+    private fun askLeave(here: String, url: String) {
+        if (isDestroyed || leaveDialog?.isShowing == true) return
+        val cleared = if (keeper.isAllowed(Sites.siteOfHost(here))) "" else " Its cookies and storage are cleared."
+        leaveDialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Leave $here for ${Sites.hostOfUrl(url)}?")
+            .setMessage("You are leaving $here.$cleared")
+            .setPositiveButton("Go") { _, _ -> navigate(url) }
+            .setNegativeButton("Stay", null)
+            .show()
+    }
+
+    private fun chooseBookmarks() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQ_BM_IMPORT)
     }
 
     private fun chooseBlockList() {
@@ -972,8 +1053,10 @@ class BrowserActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_POP_IMPORT || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK || (requestCode != REQ_POP_IMPORT && requestCode != REQ_BM_IMPORT)) return
         val uri = data?.data ?: return
+        val bookmarkImport = requestCode == REQ_BM_IMPORT
+        val limit = if (bookmarkImport) Bookmarks.MAX_FILE_BYTES else BlockRules.MAX_FILE_BYTES
         Thread {
             val text = try {
                 contentResolver.openInputStream(uri)?.use { input ->
@@ -983,7 +1066,7 @@ class BrowserActivity : Activity() {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        if (out.size() > BlockRules.MAX_FILE_BYTES) return@use null
+                        if (out.size() > limit) return@use null
                     }
                     out.toString("UTF-8")
                 }
@@ -992,8 +1075,24 @@ class BrowserActivity : Activity() {
             }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                if (text == null) showNotice("That block list could not be read, or it is too big.") else pop.importText(text)
-                popSheet.show()
+                if (bookmarkImport) {
+                    if (text == null) {
+                        showNotice("That bookmarks file could not be read, or it is too big.")
+                    } else {
+                        val found = Bookmarks.parse(text)
+                        val (added, full) = bookmarks.import(found)
+                        showNotice(
+                            if (added > 0) "$added bookmark${if (added == 1) "" else "s"} imported${if (full) " (the list is now full)" else ""}."
+                            else if (full) "The bookmarks list is full."
+                            else if (found.isNotEmpty()) "Those bookmarks were already imported."
+                            else "No bookmarks were found in that file.",
+                        )
+                    }
+                    bmSheet.show()
+                } else {
+                    if (text == null) showNotice("That block list could not be read, or it is too big.") else pop.importText(text)
+                    popSheet.show()
+                }
             }
         }.start()
     }
@@ -1024,6 +1123,8 @@ class BrowserActivity : Activity() {
     override fun onDestroy() {
         if (::popSheet.isInitialized) popSheet.dismiss()
         if (::dlSheet.isInitialized) dlSheet.dismiss()
+        if (::bmSheet.isInitialized) bmSheet.dismiss()
+        leaveDialog?.dismiss()
         if (::dl.isInitialized) dl.shutdown()
         if (::pop.isInitialized) pop.cancelPick()
         if (::line.isInitialized) line.shutdown()

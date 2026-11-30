@@ -31,6 +31,7 @@ class DlGuard(
     var list: List<DlEntry> = emptyList()
         private set
     var userAgent = ""
+    var onFakeFile: ((String) -> Unit)? = null
     val queue = DlQueue()
 
     private val ui = Handler(Looper.getMainLooper())
@@ -302,6 +303,7 @@ class DlGuard(
         val sha = DlChecks.sha256(bytes)
         val check = DlChecks.check(kind, bytes, sha)
         if (!check.ok) {
+            if (check.reason.startsWith("not really") || check.reason.startsWith("it contains")) onFakeFile?.invoke(item.entry.href)
             queue.addBytes(bytes.size.toLong())
             queue.finish(item, false, "", check.reason, false)
             return

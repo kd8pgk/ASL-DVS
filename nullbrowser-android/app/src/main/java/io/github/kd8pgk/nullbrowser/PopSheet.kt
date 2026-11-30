@@ -13,7 +13,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-class PopSheet(private val activity: Activity, private val guard: PopGuard, private val importList: () -> Unit) {
+class PopSheet(
+    private val activity: Activity,
+    private val guard: PopGuard,
+    private val importList: () -> Unit,
+    private val siteState: () -> Pair<String, Boolean>,
+    private val toggleSite: () -> Unit,
+) {
     private val dialog = Dialog(activity, R.style.Theme_NullBrowser)
     private val foundBox = LinearLayout(activity)
     private val logBox = LinearLayout(activity)
@@ -21,6 +27,7 @@ class PopSheet(private val activity: Activity, private val guard: PopGuard, priv
     private val noteView = TextView(activity)
     private val countsView = TextView(activity)
     private val pickButton = Button(activity)
+    private val allowButton = Button(activity)
 
     private fun dp(n: Int): Int = (n * activity.resources.displayMetrics.density).toInt()
 
@@ -113,6 +120,13 @@ class PopSheet(private val activity: Activity, private val guard: PopGuard, priv
         }
         actionLine.addView(pickButton)
         actionLine.addView(button("Import list…") { importList() })
+        allowButton.isAllCaps = false
+        allowButton.minWidth = 0
+        allowButton.setOnClickListener {
+            toggleSite()
+            render()
+        }
+        actionLine.addView(allowButton)
         actions.addView(actionLine)
         content.addView(actions)
 
@@ -166,6 +180,9 @@ class PopSheet(private val activity: Activity, private val guard: PopGuard, priv
     private fun render() {
         val st = guard.state()
         pickButton.text = if (st.picking) "Stop picking" else "Pick"
+        val (site, on) = siteState()
+        allowButton.text = if (on) "Stop allowing $site" else if (site.isEmpty()) "Allow this site" else "Allow $site"
+        allowButton.isEnabled = site.isNotEmpty()
         noteView.text = st.note
         noteView.visibility = if (st.note.isEmpty()) View.GONE else View.VISIBLE
 

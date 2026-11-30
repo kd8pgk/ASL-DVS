@@ -1,6 +1,18 @@
 # Null Browser Mobile changelog
 
-Current version: `0.9.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.10.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.10.0 (2026-11-30)
+
+The rest of what the desktop build does that Android's page view allows: leaving a site asks, a site's data does not outlive your visit, the watchdog, **Allow this site**, and bookmark import.
+
+- **Leaving a site asks.** A link you tap, or a page's own jump, to another site opens **Leave a.test for b.test?** with **Go** and **Stay**; it also says that the site's cookies and storage are cleared. A server redirect (the same journey) does not ask. A jump to a host on your block list is refused without asking, as before. A tapped new-window link asks the same way.
+- **A site's data does not outlive your visit to it.** When you go to a different site (by **Go**, or by typing an address) the site being left has its cookies and its stored data (local storage and the like) cleared. Android's page view offers no per-site cache clear, so the cache is not cleared; and a cookie with a path other than `/` may stay. Back and forward between sites do not clear.
+- **Allow this site** (Tools → Pop-ups → **Allow <site>**, until the app closes). An allowed site's data is kept when you leave it, the watchdog leaves it alone, and its third-party cookies are accepted (for sign-ins). ✕ takes every allowance away.
+- **Watchdog.** A site is cleared, with a notice naming it and why, when it sends two disguised files in two minutes (from the downloads list or the Open question), keeps opening pop-ups after the cap (3 at once) three times in thirty seconds, or has its page contact fifteen different hosts in ten seconds. The page stays open. The desktop build's crash and idle-CPU signals are not here: a crashed page already starts the app afresh with everything cleared, and Android gives an app no way to read the page process's CPU.
+- **Bookmarks** (Tools → Bookmarks). **Import…** reads a bookmarks export (the `.html` file Chrome, Firefox, Edge and Safari write) through Android's file picker; only `http` and `https` links are taken, up to 500, each once. Tap **Open**, or **Remove**. The list is kept only until the app closes; nothing is written. ✕ keeps it, as on desktop.
+- **Pop-ups accepted-but-starved** was already done in 0.7.0 and is no longer listed as planned.
+- **Tests.** Unit tests for the watchdog rules (with a fake clock) and the bookmark reader and list. The leave question, the clearing and the sheets are compiled by CI but not yet run on a phone.
 
 ## 0.9.0 (2026-11-30)
 
