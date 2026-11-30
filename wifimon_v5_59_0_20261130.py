@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.58.0"
+APP_VERSION = "5.59.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -6292,6 +6292,173 @@ def _lanscan_public() -> Dict[str, object]:
     out["ports"] = [{"port": p, "name": n} for p, n in LANSCAN_PORTS]
     return out
 
+DRV_CACHE_SECS = 60
+DRV_FIRMWARE = (
+    ("brcmfmac", ("firmware-brcm80211",)),
+    ("rtl", ("firmware-realtek",)),
+    ("r8", ("firmware-realtek",)),
+    ("ath", ("firmware-atheros",)),
+    ("carl9170", ("firmware-atheros",)),
+    ("iwlwifi", ("firmware-iwlwifi",)),
+    ("mt7", ("firmware-mediatek", "firmware-misc-nonfree")),
+    ("mwifiex", ("firmware-misc-nonfree",)),
+    ("rt2", ("firmware-ralink", "firmware-misc-nonfree")),
+    ("rt3", ("firmware-ralink", "firmware-misc-nonfree")),
+    ("rt5", ("firmware-ralink", "firmware-misc-nonfree")),
+)
+_DRV_LOCK = threading.Lock()
+_DRV_CACHE: Dict[str, object] = {"at": 0.0, "data": None}
+
+def _drv_pending() -> Optional[Dict[str, str]]:
+    rc, out = _tg_run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "dist-upgrade"], timeout=40)
+    if rc != 0 and "Inst " not in out:
+        return None
+    pend: Dict[str, str] = {}
+    for line in out.splitlines():
+        m = re.match(r"Inst (\S+) (?:\[([^\]]+)\] )?\((\S+) ", line)
+        if m:
+            pend[m.group(1)] = m.group(3)
+    return pend
+
+def _drv_pkg_version(pkg: str) -> Optional[str]:
+    rc, out = _tg_run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Version}", pkg])
+    if rc != 0:
+        return None
+    m = re.match(r"ii\s+(\S+)", out.strip())
+    return m.group(1) if m else None
+
+def _drv_lists_age() -> Optional[float]:
+    newest = 0.0
+    try:
+        for name in os.listdir("/var/lib/apt/lists"):
+            try:
+                newest = max(newest, os.stat("/var/lib/apt/lists/" + name).st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        return None
+    return max(0.0, time.time() - newest) if newest else None
+
+def _drv_module_origin(driver: str) -> Tuple[str, Optional[str]]:
+    rc, out = _tg_run(["modinfo", "-F", "filename", driver], timeout=5)
+    path = out.splitlines()[0].strip() if rc == 0 and out.strip() else ""
+    rc, ver = _tg_run(["modinfo", "-F", "version", driver], timeout=5)
+    version = ver.splitlines()[0].strip() if rc == 0 and ver.strip() else None
+    if not path:
+        return "unknown", version
+    if "/updates/dkms/" in path or "/extra/" in path or "/updates/" in path:
+        return "dkms", version
+    return "kernel", version
+
+def _drv_dkms() -> List[Dict[str, str]]:
+    rc, out = _tg_run(["dkms", "status"], timeout=10)
+    rows: List[Dict[str, str]] = []
+    if rc != 0:
+        return rows
+    for line in out.splitlines():
+        m = re.match(r"([^/,\s]+)/([^,\s]+),\s*([^,]+),\s*([^:]+):\s*(\S+)", line.strip())
+        if m:
+            rows.append({"name": m.group(1), "version": m.group(2), "kernel": m.group(3).strip(),
+                         "state": m.group(5)})
+    return rows
+
+def _drv_firmware_for(driver: str) -> List[str]:
+    for prefix, pkgs in DRV_FIRMWARE:
+        if driver.startswith(prefix):
+            return list(pkgs)
+    return []
+
+def _drv_check_one(dev: Dict[str, object], pend: Optional[Dict[str, str]], dkms: List[Dict[str, str]],
+                   running: str, kernel_pending: Optional[str]) -> Dict[str, object]:
+    driver = str(dev.get("driver") or "")
+    row: Dict[str, object] = {"device": dev.get("device"), "driver": driver or None, "bus": dev.get("bus"),
+                              "product": dev.get("product"), "usb_id": dev.get("usb_id"),
+                              "origin": "unknown", "module_version": None, "firmware": [], "dkms": [],
+                              "verdict": "unknown", "notes": []}
+    notes: List[str] = row["notes"]
+    if not driver:
+        notes.append("No driver is bound to this adapter.")
+        return row
+    origin, mver = _drv_module_origin(driver)
+    row["origin"] = origin
+    row["module_version"] = mver
+    update = False
+    known = origin != "unknown"
+    for pkg in _drv_firmware_for(driver):
+        inst = _drv_pkg_version(pkg)
+        if inst is None:
+            continue
+        cand = pend.get(pkg) if pend is not None else None
+        row["firmware"].append({"package": pkg, "installed": inst, "available": cand,
+                                "pending": bool(cand)})
+        if cand:
+            update = True
+            notes.append("Firmware package %s has a newer version (%s)." % (pkg, cand))
+    if origin == "kernel":
+        if kernel_pending:
+            update = True
+            notes.append("The kernel that carries this driver has an update waiting (%s)." % kernel_pending)
+        else:
+            notes.append("The driver is part of the running kernel (%s)." % running)
+    if origin == "dkms":
+        mine = [d for d in dkms if d["name"].replace("-", "_") in (driver, driver.replace("-", "_"))
+                or driver.replace("-", "_") in d["name"].replace("-", "_")
+                or d["name"].replace("-", "_") in driver.replace("-", "_")]
+        row["dkms"] = mine
+        if not mine:
+            notes.append("This is an add-on driver, but DKMS does not list it. Nothing can be compared.")
+            known = False
+        for d in mine:
+            if d["kernel"] != running or d["state"] != "installed":
+                update = True
+                notes.append("DKMS driver %s %s is %s for kernel %s, not the running one." % (
+                    d["name"], d["version"], d["state"], d["kernel"]))
+            else:
+                notes.append("DKMS driver %s %s is built for the running kernel. There is no source to compare it with." % (
+                    d["name"], d["version"]))
+    if pend is None:
+        notes.append("The package list could not be read, so firmware updates are unknown.")
+        known = False
+    row["verdict"] = "update" if update else ("ok" if known else "unknown")
+    return row
+
+def _drv_build() -> Dict[str, object]:
+    running = os.uname().release
+    pend = _drv_pending()
+    kernel_pending = None
+    if pend:
+        for pkg, ver in pend.items():
+            if pkg.startswith("linux-image") or pkg.startswith("raspi-firmware") or pkg.startswith("raspberrypi-kernel"):
+                kernel_pending = "%s %s" % (pkg, ver)
+                break
+    try:
+        mods = sorted(d for d in os.listdir("/lib/modules") if d[:1].isdigit())
+    except OSError:
+        mods = []
+    reboot = False
+    if mods and running in mods:
+        newer = [m for m in mods if m != running]
+        key = lambda v: [int(x) if x.isdigit() else x for x in re.split(r"[.+\-]", v)]
+        try:
+            reboot = any(key(m) > key(running) for m in newer)
+        except TypeError:
+            reboot = False
+    dkms = _drv_dkms()
+    devs = _wifi_devices()
+    rows = [_drv_check_one(d, pend, dkms, running, kernel_pending) for d in devs]
+    age = _drv_lists_age()
+    return {"checked": time.time(), "kernel": running, "kernel_update": kernel_pending,
+            "reboot_needed": reboot, "lists_age": age, "adapters": rows,
+            "stale_lists": age is None or age > 7 * 86400}
+
+def _drv_public() -> Dict[str, object]:
+    with _DRV_LOCK:
+        now = time.time()
+        if _DRV_CACHE["data"] is None or now - float(_DRV_CACHE["at"]) > DRV_CACHE_SECS:
+            _DRV_CACHE["data"] = _drv_build()
+            _DRV_CACHE["at"] = now
+        return dict(_DRV_CACHE["data"])
+
 _PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip",
                   "Forwarded", "Via", "Cf-Connecting-Ip", "Cf-Ray", "Cf-Visitor", "Cf-Ipcountry")
 _CONTROL_PATHS = frozenset({"/api/radio", "/api/device/disconnect", "/api/device/switch",
@@ -6693,6 +6860,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(code, obj)
         elif path == "/api/lanscan/status":
             self._json(200, _lanscan_public())
+        elif path == "/api/drivers":
+            self._json(200, _drv_public())
         elif path == "/api/network/connect":
             self._handle_net_connect(body)
         elif path == "/api/network/add":
@@ -8213,6 +8382,13 @@ a.btnlink:hover{border-color:var(--blue)}
     <section class="card" id="card-wired" aria-labelledby="eth-h">
       <h2 id="eth-h">Wired (Ethernet)</h2>
       <div id="r-eth"><p class="muted">Loading…</p></div>
+    </section>
+    <section class="card" id="card-drivers" aria-labelledby="dr-h">
+      <h2 id="dr-h">Driver check</h2>
+      <p class="muted" style="margin:0 0 8px">Looks at each WiFi adapter's driver and firmware and says whether a newer version is waiting. It only reads: it installs nothing. It compares with the package lists the node last downloaded, so it can't see updates published since.</p>
+      <div class="actions"><button type="button" id="dr-start">Check drivers</button></div>
+      <p class="note" id="dr-note" hidden></p>
+      <div id="dr-out"></div>
     </section>
     <section class="card" id="card-lanscan" aria-labelledby="ls-h">
       <h2 id="ls-h">Find nodes on the network</h2>
@@ -9997,6 +10173,59 @@ a.btnlink:hover{border-color:var(--blue)}
     else $("ls-start").disabled = false;
   });
   lsPoll();
+
+  function drAge(sec) {
+    if (sec === null || sec === undefined) return "never";
+    if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + " min ago";
+    if (sec < 172800) return Math.round(sec / 3600) + " h ago";
+    return Math.round(sec / 86400) + " days ago";
+  }
+  function drRender(d) {
+    const note = $("dr-note"), out = $("dr-out");
+    out.textContent = "";
+    note.hidden = false;
+    let msg = "Running kernel " + d.kernel + ". Package lists refreshed " + drAge(d.lists_age) + ".";
+    if (d.stale_lists) msg += " They are old: run apt update on the node for a fair answer.";
+    if (d.reboot_needed) msg += " A newer kernel is installed: reboot to use it.";
+    note.textContent = msg;
+    (d.adapters || []).forEach((a) => {
+      const box = document.createElement("div");
+      box.style.cssText = "margin:8px 0";
+      const t = document.createElement("strong");
+      const label = a.verdict === "update" ? "update available" : (a.verdict === "ok" ? "up to date" : "can't tell");
+      t.textContent = a.device + " (" + (a.driver || "no driver") + (a.product ? ", " + a.product : "") + "): " + label;
+      box.appendChild(t);
+      const lines = [];
+      if (a.origin === "kernel") lines.push("Driver: in the kernel" + (a.module_version ? ", version " + a.module_version : ""));
+      else if (a.origin === "dkms") lines.push("Driver: add-on (DKMS)" + (a.module_version ? ", version " + a.module_version : ""));
+      (a.firmware || []).forEach((f) => {
+        lines.push("Firmware " + f.package + " " + f.installed + (f.pending ? " (newer: " + f.available + ")" : " (current)"));
+      });
+      (a.notes || []).forEach((n) => lines.push(n));
+      lines.forEach((l) => {
+        const line = document.createElement("div");
+        line.className = "muted";
+        line.textContent = l;
+        box.appendChild(line);
+      });
+      out.appendChild(box);
+    });
+    if (!(d.adapters || []).length) out.textContent = "No WiFi adapter found.";
+  }
+  async function drCheck() {
+    $("dr-start").disabled = true;
+    $("dr-note").hidden = false;
+    $("dr-note").textContent = "Checking…";
+    try {
+      const r = await api("/api/drivers", {});
+      if (r.status === 200) drRender(r.data);
+      else $("dr-note").textContent = r.data.message || r.data.error || ("Status " + r.status);
+    } catch (e) {
+      $("dr-note").textContent = "Lost contact with the node.";
+    }
+    $("dr-start").disabled = false;
+  }
+  $("dr-start").addEventListener("click", drCheck);
 
   const TABS = ["status", "networks", "devices", "watchdogs", "system"];
   let curTab = "status";
