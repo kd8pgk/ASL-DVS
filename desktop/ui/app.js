@@ -205,6 +205,29 @@
     });
   }
 
+  function cardHead(id, name, cls, count, held, extra) {
+    const closed = lay.collapsed.includes(id);
+    const head = el('div', 'head');
+    const tog = el('button', 'tog');
+    tog.type = 'button';
+    tog.setAttribute('aria-expanded', String(!closed));
+    tog.setAttribute('aria-label', `${closed ? 'Show' : 'Hide'} ${name}`);
+    tog.title = closed ? 'Show' : 'Hide';
+    tog.textContent = closed ? '▸' : '▾';
+    const flip = () => window.nc.toggleCard(id);
+    tog.addEventListener('click', flip);
+    const title = el('span', `${cls}${closed && held ? ' held' : ''}`, name);
+    title.addEventListener('click', flip);
+    head.append(tog, title);
+    if (closed) head.append(el('span', 'count', count));
+    if (extra) head.append(extra);
+    return head;
+  }
+
+  function countText(n, one, many) {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+
   function renderSlots() {
     const box = $('slots-box');
     box.textContent = '';
@@ -212,7 +235,10 @@
     for (const sl of lay.slots) {
       const sec = el('section', `sec slot${lay.view === 'slots' && lay.focus === sl.slot ? ' focus' : ''}`);
       sec.dataset.slot = sl.slot;
-      sec.append(el('div', 'sec-head', `${sl.label} slot`));
+      const id = `slot:${sl.slot}`;
+      const closed = lay.collapsed.includes(id);
+      sec.classList.toggle('closed', closed);
+      sec.append(cardHead(id, `${sl.label} slot`, 'title', countText(sl.pages.length, 'page', 'pages'), sl.pages.some((pg) => pg.selected && lay.view === 'slots' && lay.focus === sl.slot)));
       const ul = el('ul', 'entries');
       if (!sl.pages.length) ul.append(el('li', 'hint', 'Drop a page here'));
       for (const pg of sl.pages) {
@@ -220,8 +246,11 @@
         const out = smallButton('×', 'Take out of this slot', () => window.nc.unslot(src));
         ul.append(entry(src, tabText(pg.label), pg.selected ? 'sel' : '', out));
       }
-      sec.append(ul);
-      dropTarget(sec, (src) => window.nc.dropTab({ ...argOf(src), slot: sl.slot }));
+      if (!closed) sec.append(ul);
+      dropTarget(sec, (src) => {
+        if (closed) window.nc.toggleCard(id);
+        window.nc.dropTab({ ...argOf(src), slot: sl.slot });
+      });
       box.append(sec);
     }
   }
@@ -245,18 +274,15 @@
     }
     for (const n of nodes) {
       const grp = el('div', 'group');
-      const head = el('div', 'group-head');
-      head.append(el('span', 'group-name', nodeLabel(n)));
-      const edit = el('button', '', 'Edit');
+      const edit = el('button', 'btn', 'Edit');
       edit.type = 'button';
       edit.addEventListener('click', async () => {
         nodes = await window.nc.listNodes();
         openDialog(nodes.find((x) => x.id === n.id) || n);
       });
-      head.append(edit);
-      grp.append(head);
       const ul = el('ul', 'entries');
       let count = 0;
+      let held = false;
       for (const p of pages) {
         if (p.id === 'instmon') continue;
         const key = `${n.id}:${p.id}`;
@@ -265,22 +291,27 @@
         const down = Boolean(lay && lay.down.includes(key));
         if (!tab && down) continue;
         count += 1;
+        if (tab && tab.shown) held = true;
         const close = tab ? smallButton('×', 'Close this page', () => window.nc.closeTab(tab.key)) : null;
         ul.append(entry({ nodeId: n.id, pageId: p.id }, p.external ? `${p.label} ↗` : p.label, entryClasses(tab, down, p), close, !p.single && !p.external, key));
       }
       if (!count) ul.append(el('li', 'hint', 'Nothing is running on this node.'));
-      grp.append(ul);
+      const id = `node:${n.id}`;
+      const closed = lay.collapsed.includes(id);
+      grp.classList.toggle('closed', closed);
+      grp.append(cardHead(id, nodeLabel(n), 'group-name', countText(count, 'page', 'pages'), held, edit));
+      if (!closed) grp.append(ul);
       box.append(grp);
     }
     const lhs = lay ? lay.tabs.filter((t) => t.kind === 'lh' && !t.slot) : [];
     if (lhs.length) {
       const grp = el('div', 'group');
-      const head = el('div', 'group-head');
-      head.append(el('span', 'group-name', 'Last Heard'));
-      grp.append(head);
+      const closed = lay.collapsed.includes('lh');
+      grp.classList.toggle('closed', closed);
+      grp.append(cardHead('lh', 'Last Heard', 'group-name', countText(lhs.length, 'panel', 'panels'), lhs.some((t) => t.shown)));
       const ul = el('ul', 'entries');
       for (const lh of lhs) ul.append(entry({ key: lh.key }, lh.label, entryClasses(lh, false, {}), smallButton('×', `Close ${lh.label}`, () => window.nc.closeTab(lh.key)), true, lh.key));
-      grp.append(ul);
+      if (!closed) grp.append(ul);
       box.append(grp);
     }
   }
@@ -304,9 +335,14 @@
   function renderSplits() {
     const list = lay ? lay.splits : [];
     $('splits-box').hidden = list.length === 0;
+    const closed = lay ? lay.collapsed.includes('splits') : false;
+    const head = $('splits-head');
+    head.textContent = '';
+    if (lay) head.append(cardHead('splits', 'Saved splits', 'title', countText(list.length, 'split', 'splits'), false));
     const ul = $('splits');
     ul.textContent = '';
-    for (const sp of list) {
+    ul.hidden = closed;
+    for (const sp of closed ? [] : list) {
       const li = el('li', 'split-row');
       const b = el('button', 'split-name', sp.name);
       b.type = 'button';
@@ -574,6 +610,7 @@
       lay.view,
       lay.focus,
       lay.slots,
+      lay.collapsed,
       lay.down,
       lay.splits,
       lay.tabs.map((t) => [t.key, t.slot, t.shown, t.idle, t.status]),

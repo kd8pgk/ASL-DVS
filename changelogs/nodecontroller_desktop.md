@@ -1,6 +1,17 @@
 # Node Controller Desktop changelog
 
-Current version: `0.13.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.13.1`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.13.1 (2026-11-30)
+
+Sidebar cards can be hidden down to their title.
+
+- **Show / hide.** Each card has an arrow beside its title: the Left, Right and Lower slots, every node's page list, the Last Heard group and Saved splits. Hiding a card leaves one line with the title and a count (for example "2 pages"). The arrow or the title toggles it. Each card folds on its own. Install Monitor is not a card and stays shown.
+- **Node Edit button.** It stays on the title line of a hidden node group.
+- **Focus.** A hidden card that holds the page on screen shows an amber dot after its title. Pages in a hidden slot stay in the layout and on screen.
+- **Drops.** Dropping a page on a hidden slot opens it.
+- **Kept.** The hidden cards are saved with the layout and come back after a restart. The crash reset opens every card again, like the rest of the layout. A card for a deleted node is dropped.
+- **Nodes.** No change to any node tool.
 
 ## 0.13.0 (2026-11-26)
 

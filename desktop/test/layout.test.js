@@ -460,3 +460,19 @@ test('the window fits the screen: never bigger than the work area, maximized whe
   assert.deepEqual(L.windowSize({ width: 800, height: 480 }), { width: 800, height: 480, minWidth: 800, minHeight: 480, maximize: true });
   assert.deepEqual(L.windowSize(null), { width: 1280, height: 800, minWidth: 900, minHeight: 560, maximize: false });
 });
+
+test('cards fold and unfold, unknown ids are ignored, and the folded list is saved and cleaned on restore', () => {
+  let s = L.emptyState();
+  assert.deepEqual(s.collapsed, []);
+  s = L.toggleCard(s, 'slot:right');
+  s = L.toggleCard(s, 'node:a');
+  s = L.toggleCard(s, 'bogus');
+  assert.deepEqual(s.collapsed, ['slot:right', 'node:a']);
+  s = L.toggleCard(s, 'slot:right');
+  assert.deepEqual(s.collapsed, ['node:a']);
+  const saved = JSON.parse(JSON.stringify(L.serialize({ ...s, collapsed: ['node:a', 'lh', 'splits', 'slot:nope', 5] })));
+  assert.deepEqual(saved.collapsed, ['node:a', 'lh', 'splits']);
+  const back = L.restore({ ...saved, collapsed: ['node:a', 'node:gone', 'lh', 'lh', 'x'] }, NODES, PAGES);
+  assert.deepEqual(back.collapsed, ['node:a', 'lh']);
+  assert.deepEqual(L.restore({ tabs: [] }, NODES, PAGES).collapsed, []);
+});

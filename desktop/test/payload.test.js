@@ -59,3 +59,10 @@ test('three slots give three panes with strips, stacks and dividers', () => {
   assert.ok(p.dividers.length >= 1);
   assert.ok(p.panes.every((x) => x.zoom > 0 && x.zoom <= 1));
 });
+
+test('the folded cards pass through to the sidebar', () => {
+  const b = base();
+  b.ls = L.toggleCard(b.ls, 'slot:lower');
+  assert.deepEqual(buildPayload(b).collapsed, ['slot:lower']);
+  assert.deepEqual(buildPayload(base()).collapsed, []);
+});

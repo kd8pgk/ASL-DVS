@@ -32,6 +32,7 @@ function buildPayload({ ls, nodes, splits, rt, grid: g, down, overlay, restart }
     view: ls.view,
     ratio: ls.ratio,
     focus: ls.focus,
+    collapsed: ls.collapsed || [],
     down,
     canSplit: L.canSplit(ls),
     canBack: L.canBack(ls),

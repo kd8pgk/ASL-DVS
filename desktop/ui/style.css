@@ -209,3 +209,13 @@ dialog label.check { display: flex; align-items: center; gap: .4rem; color: var(
 .zoom .zoom-pct { min-width: 3.2rem; color: var(--muted); border-color: var(--border2); text-transform: none; font-weight: normal; letter-spacing: 0; }
 .zoom .zoom-pct.set { color: var(--amber); border-color: var(--amber-dim); }
 .zoom-chip { padding: .05rem .5rem; font-size: var(--fs-xs); color: var(--amber); border-color: var(--amber-dim); text-transform: none; letter-spacing: 0; }
+
+.head { display: flex; align-items: center; gap: .4rem; padding: .2rem .1rem; min-height: 26px; }
+.head .tog { flex: none; width: 20px; height: 20px; padding: 0; border-color: var(--border2); color: var(--muted); font-size: var(--fs-xs); line-height: 1; text-transform: none; letter-spacing: 0; }
+.head .title { flex: 1; min-width: 0; font-size: var(--fs-xs); letter-spacing: .28em; text-transform: uppercase; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; user-select: none; }
+.head .group-name { cursor: pointer; user-select: none; }
+.head .count { flex: none; font-size: var(--fs-xs); color: var(--muted); border: 1px solid var(--border2); border-radius: 10px; padding: 0 .45rem; }
+.head .btn { padding: .05rem .5rem; font-size: var(--fs-xs); }
+.head .held::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: .45rem; border-radius: 50%; background: var(--amber); box-shadow: 0 0 6px var(--amber); vertical-align: middle; }
+.slot.closed { padding-bottom: .1rem; }
+.splits-head { padding: 0; }

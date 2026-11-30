@@ -183,6 +183,10 @@ function registerIpc(ctx) {
     }
     return { ok: true };
   });
+  ipcMain.handle('cards:toggle', (e, id) => {
+    if (fromShell(e) && str(id)) update(L.toggleCard(S.ls, id));
+    return { ok: true };
+  });
   ipcMain.handle('splits:save', (e, name) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
     const made = PR.fromState(S.ls, name);

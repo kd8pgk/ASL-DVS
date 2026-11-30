@@ -52,7 +52,24 @@ function emptyState() {
     focus: 'left',
     ratio: 0.5,
     zooms: {},
+    collapsed: [],
   };
+}
+
+const CARD_FIXED = ['lh', 'splits'];
+
+function cardOk(id, nodes) {
+  if (typeof id !== 'string') return false;
+  if (CARD_FIXED.includes(id)) return true;
+  if (id.startsWith('slot:')) return SLOTS.includes(id.slice(5));
+  if (id.startsWith('node:')) return !nodes || nodes.some((n) => n.id === id.slice(5));
+  return false;
+}
+
+function toggleCard(s, id) {
+  if (!cardOk(id)) return s;
+  const cur = s.collapsed || [];
+  return { ...s, collapsed: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] };
 }
 
 function keyOf(nodeId, pageId) {
@@ -369,6 +386,7 @@ function serialize(s) {
     view: s.view,
     focus: s.focus,
     ratio: s.ratio,
+    collapsed: (s.collapsed || []).filter((id) => cardOk(id)),
   };
 }
 
@@ -421,6 +439,7 @@ function restore(saved, nodes, pages) {
     view: src.view === 'slots' ? 'slots' : 'single',
     focus: src.focus,
     ratio: Number.isFinite(src.ratio) ? Math.min(0.9, Math.max(0.1, src.ratio)) : 0.5,
+    collapsed: Array.isArray(src.collapsed) ? [...new Set(src.collapsed.filter((id) => cardOk(id, nodes)))] : [],
   });
 }
 
@@ -449,6 +468,7 @@ module.exports = {
   stepZoom,
   grid,
   emptyState,
+  toggleCard,
   keyOf,
   slotOf,
   occupied,

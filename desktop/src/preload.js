@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('nc', {
   unslot: (arg) => ipcRenderer.invoke('tabs:unslot', arg),
   zoomTab: (arg) => ipcRenderer.invoke('tabs:zoom', arg),
   setView: (view) => ipcRenderer.invoke('tabs:view', view),
+  toggleCard: (id) => ipcRenderer.invoke('cards:toggle', id),
   saveSplit: (name) => ipcRenderer.invoke('splits:save', name),
   applySplit: (id) => ipcRenderer.invoke('splits:apply', id),
   removeSplit: (id) => ipcRenderer.invoke('splits:remove', id),

@@ -208,8 +208,14 @@ async function main() {
   assert.match(await win.textContent('.pane-msg[data-empty]'), /Add a node/);
   assert.equal(await win.locator('#views button[data-view="single"]').isDisabled(), true);
   assert.equal(await win.locator('#views button[data-view="slots"]').isDisabled(), true);
-  assert.deepEqual(await win.locator('.slot .sec-head').allTextContents(), ['Left slot', 'Right slot', 'Lower slot']);
+  assert.deepEqual(await win.locator('.slot .head .title').allTextContents(), ['Left slot', 'Right slot', 'Lower slot']);
   assert.equal(await win.locator('.slot .hint').count(), 3);
+  await win.locator('.slot[data-slot="lower"] .tog').click();
+  await waitFor(async () => (await win.locator('.slot[data-slot="lower"] .count').count()) === 1, 'lower slot folded');
+  assert.equal(await win.locator('.slot[data-slot="lower"] .hint').count(), 0);
+  assert.equal(await win.locator('.slot[data-slot="lower"] .count').textContent(), '0 pages');
+  await win.locator('.slot[data-slot="lower"] .title').click();
+  await waitFor(async () => (await win.locator('.slot[data-slot="lower"] .hint').count()) === 1, 'lower slot unfolded');
   assert.equal(await win.locator('#save-split').isDisabled(), true);
   assert.equal(await win.locator('#restart').isHidden(), true);
 
@@ -634,7 +640,7 @@ async function main() {
   await closeAll();
   await waitFor(async () => (await views(app)).length === 0, 'tabs closed again');
 
-  await win.click('.group-head button');
+  await win.click('.group .head .btn');
   await win.fill('#f-host', 'https://127.0.0.1');
   await win.fill('#f-port-talker', String(tlsPort));
   await win.fill('#f-port-controller', String(tlsPort2));
@@ -681,7 +687,7 @@ async function main() {
   await win.waitForFunction(() => /SysMon on Stub answers on http, not https/.test(document.getElementById('notice').textContent));
   await closeAll();
 
-  await win.click('.group-head button');
+  await win.click('.group .head .btn');
   await win.uncheck('#f-https');
   await win.fill('#f-port-nodemon', String(tlsPort2));
   await win.click('#f-save');
@@ -700,7 +706,7 @@ async function main() {
   await waitFor(async () => (await visible()).some((v) => v.url === `https://127.0.0.1:${tlsPort2}/`), 'after the reset the page loads on https again');
   await closeAll();
 
-  await win.click('.group-head button');
+  await win.click('.group .head .btn');
   assert.equal(await win.locator('#f-scheme-row').isVisible(), true);
   const remembered = await win.textContent('#f-schemes');
   assert.match(remembered, /SysMon on http/);
@@ -718,7 +724,7 @@ async function main() {
       return { error: 'Not allowed.' };
     });
   });
-  await win.click('.group-head button');
+  await win.click('.group .head .btn');
   await win.click('#f-delete');
   await win.waitForSelector('#f-error:not([hidden])');
   assert.equal(await win.textContent('#f-error'), 'Not allowed.');
