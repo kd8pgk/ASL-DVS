@@ -1,6 +1,18 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_75_20261122.py`. Newest entries first.
+Current file: `44helper_v0_1_76_20261130.py`. Newest entries first.
+
+## 0.1.76 (2026-11-30)
+
+The ASL3 tab can install `chan_svx`, a channel driver that connects a node straight to an SVXReflector. This is stage 1 of 3: the module is installed, not yet set up or loaded. It is a release: new steps that change the node.
+
+- **Two optional steps after "Install node database / TTS utilities":** *chan_svx: check this node* (read only: Debian release, processor type, `asl3-asterisk` and `asl3-chan-svx` versions, module file, `modules.conf` and `svx.conf` state, and whether a package exists for the node) and *chan_svx: install the SVXReflector channel driver*.
+- **Source and pinning.** The package is `asl3-chan-svx` 0.3.2 by SA7AUX (GPL-2), from [f5vmr/asl-chan-svx](https://github.com/f5vmr/asl-chan-svx). It is a third-party package, not part of AllStarLink, so the step asks first. The download is fixed to one commit of that repository, and each of the four builds (Debian 12 or 13, arm64 or amd64) has its SHA-256 pinned in 44helper; a file that differs is not installed. A newer package needs a new 44helper release.
+- **What it will and will not do.** It needs `asl3-asterisk` installed and 64-bit Debian 12 or 13. On 32-bit (armhf) it stops and says a 64-bit OS is needed; there is no 32-bit build. It installs `chan_svx.so`, `/usr/bin/svxmixer` and `/etc/asterisk/svx.conf.sample`; the package adds only a commented `load` line to `modules.conf`. Nothing is loaded, no reflector is contacted, `rpt.conf` and `svx.conf` are not touched. The module was built for `asl3-asterisk` 22.9.0; on another Asterisk it refuses to load when enabled later.
+- **Uninstall** also purges `asl3-chan-svx`.
+- The later install steps move up by two (Appliance 12, Allmon3 steps 13 to 16, asl-menu 17, Restore point 18). The Magic Box bundle plan is unchanged: it does not run these steps.
+- Stages 2 and 3 (write `svx.conf`, enable the module and set `rxchannel`, verify with `svx show`) come in following releases.
+- Tests: `ci/test_h44_chan_svx.py` (new), and the recorded ASL3 step lists in `ci/golden/h44_stepcards.json`.
 
 ## 0.1.75.1 (2026-11-23)
 

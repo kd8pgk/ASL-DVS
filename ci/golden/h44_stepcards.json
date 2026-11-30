@@ -40,12 +40,12 @@
   "length": 11269
  },
  "asl3:install:bookworm": {
-  "sha256": "e396a3aad17a0f6c266502ebc54ba2b39d61d5bcc587b1af8919972d9433e4dc",
-  "length": 19485
+  "sha256": "16c3415043e2d3d35950c5c4ad51123c59ec5c9f4cf3f226d038bf504bc1b52d",
+  "length": 25702
  },
  "asl3:install:bookworm (fresh)": {
-  "sha256": "397737afe6e35d13f12209cb34a06293f6addd0d4359cb4708501bdbcb96d4f6",
-  "length": 19439
+  "sha256": "f812249f34aea54567bbf6ed962f9f1ea89f3a03dcc95369e060c2e119c3f64a",
+  "length": 25640
  },
  "asl3:install:empty": {
   "sha256": "8c179179e97f9f18cc3b1097fa28b585a25e37c34e5c9e6016305f4e1808c09c",
@@ -56,28 +56,28 @@
   "length": 6477
  },
  "asl3:install:trixie": {
-  "sha256": "c0be71c0d886f25ee42838eb87684e1eb23c2900919513994351f71aa2d568fd",
-  "length": 19309
+  "sha256": "b1ee89451dcecce5543c60bc63c9d8953c203326750e423b83c5fe558f4c5306",
+  "length": 25502
  },
  "asl3:install:trixie (fresh)": {
-  "sha256": "d7a783dce9bcbd9e493f291e9e41857df3bf3bc0a38c09158c91bf60d2162353",
-  "length": 19263
+  "sha256": "d78a33c438adb745ffc7d0c8934dbaf9b127ec044deabce38ffd72dc84f24013",
+  "length": 25440
  },
  "asl3:purge:bookworm": {
-  "sha256": "f5cba458a713a19e873f6ee90c08aa25aad56910f28dfcb10834797ffa31f3c2",
-  "length": 15782
+  "sha256": "dfc90c1af9e7d3f5532f701c6cab89a910d712825d777de5e2b9ff9de64c2f16",
+  "length": 15818
  },
  "asl3:purge:bookworm (fresh)": {
-  "sha256": "a690da0cce2581312f22691e41ed38ad80c2420019dc300a78fbe3b2db99516a",
-  "length": 15748
+  "sha256": "69c53f75756edf9f6aeb2b7f4742889b9706df1dfd608962d383fc4ddf56802d",
+  "length": 15784
  },
  "asl3:purge:trixie": {
-  "sha256": "7294eed724b085106c8545a9fbdc1066256869d0be6a3dc7ae81697a086f14ca",
-  "length": 15650
+  "sha256": "2db1dd5ee600f8948c560007659bbe157a90d7cb45ed559e693739aa50dfce91",
+  "length": 15686
  },
  "asl3:purge:trixie (fresh)": {
-  "sha256": "55a2ea776b222d4f7f884e39639e74ff34aaef932820df853193e58f2ff325c5",
-  "length": 15616
+  "sha256": "33ea0f5bd8c700fe078c3e32497d71705b75fe5f484f9a2729edd206ee94ab95",
+  "length": 15652
  },
  "cf:install:empty": {
   "sha256": "8c179179e97f9f18cc3b1097fa28b585a25e37c34e5c9e6016305f4e1808c09c",

@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.75.1"
+APP_VERSION = "0.1.76"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -2952,6 +2952,55 @@ def _asl3_appliance_cmd(distro_deb_suffix: str) -> str:
     return opts + ("asl3-appliance asl3-appliance-pi" if _system().get("board") == "pi"
                    else "asl3-appliance asl3-appliance-pc")
 
+_SVX_CHAN_VERSION = "0.3.2"
+_SVX_CHAN_COMMIT = "ff8a3f38b19d0d9e4dee39d19049e84ac8045308"
+_SVX_CHAN_BASE = f"https://raw.githubusercontent.com/f5vmr/asl-chan-svx/{_SVX_CHAN_COMMIT}/debs"
+_SVX_CHAN_SHA256 = {
+    ("bookworm", "amd64"): "07a7fa210c7481aeb616f689c7d2d564b1b01d78b4c1d46c0d39571d28fbc817",
+    ("bookworm", "arm64"): "de90fb9fb9e22c82d579a8cdecba5b92a70bca034122a72e71012fc24aed73ec",
+    ("trixie", "amd64"): "0b79a426d12c30d428d9c566e30741bacbe203d1ab1ee284da1e6b8a443d4862",
+    ("trixie", "arm64"): "0382d54dd6439316c9a42c4d34f9bba53bf361539b041ce0da1653199c403748",
+}
+_SVX_CHAN_WHO = (
+    "if [ \"$ar\" = armhf ]; then echo 'This is a 32-bit system (armhf). chan_svx has no 32-bit build: it needs "
+    "64-bit Raspberry Pi OS (arm64), for example on a Pi Zero 2 W, 3, 4 or 5.'; fi; "
+)
+_SVX_CHAN_SYS = "cn=$(. /etc/os-release; echo \"$VERSION_CODENAME\"); ar=$(dpkg --print-architecture); "
+
+_SVX_CHAN_CHECK_CMD = (
+    _SVX_CHAN_SYS +
+    "echo \"Debian: $cn   architecture: $ar\"; "
+    "v=$(dpkg-query -W -f='${Version}' asl3-asterisk 2>/dev/null); echo \"asl3-asterisk: ${v:-not installed}\"; "
+    "v=$(dpkg-query -W -f='${Version}' asl3-chan-svx 2>/dev/null); echo \"asl3-chan-svx: ${v:-not installed}\"; "
+    "m=$(ls /usr/lib/*/asterisk/modules/chan_svx.so 2>/dev/null | head -1); echo \"module file: ${m:-not found}\"; "
+    "echo \"modules.conf: $(grep -i 'chan_svx' /etc/asterisk/modules.conf 2>/dev/null | head -1 || true)\"; "
+    "if [ -f /etc/asterisk/svx.conf ]; then echo '/etc/asterisk/svx.conf: present'; "
+    "else echo '/etc/asterisk/svx.conf: not created yet'; fi; "
+    + _SVX_CHAN_WHO +
+    "case \"$cn-$ar\" in bookworm-arm64|bookworm-amd64|trixie-arm64|trixie-amd64) "
+    "echo \"Verdict: a chan_svx package exists for this node (version " + _SVX_CHAN_VERSION + ").\";; "
+    "*) echo 'Verdict: no chan_svx package for this node (Debian 12 or 13 on arm64 or amd64 only).';; esac; true"
+)
+
+_SVX_CHAN_INSTALL_CMD = (
+    _SVX_CHAN_SYS +
+    "case \"$cn-$ar\" in "
+    + "".join(f"{c}-{a}) sha={s};; " for (c, a), s in _SVX_CHAN_SHA256.items()) +
+    "*) echo \"chan_svx has packages for Debian 12 or 13 on arm64 or amd64 only. This node is $cn $ar. "
+    "Nothing was changed.\"; " + _SVX_CHAN_WHO + "exit 1;; esac; "
+    "dpkg-query -W -f='${Status}' asl3-asterisk 2>/dev/null | grep -q 'install ok installed' || "
+    "{ echo 'asl3-asterisk is not installed. Run Install ASL3 core first. Nothing was changed.'; exit 1; }; "
+    "d=$(mktemp -d) && chmod 755 \"$d\" && f=\"$d/asl3-chan-svx_" + _SVX_CHAN_VERSION + "~${cn}_${ar}.deb\" && "
+    "u=\"" + _SVX_CHAN_BASE + "/asl3-chan-svx_" + _SVX_CHAN_VERSION + "%7E${cn}_${ar}.deb\" && "
+    "echo \"Downloading $u\" && "
+    "{ wget -q -O \"$f\" \"$u\" || { echo 'Download failed. Nothing was changed.'; rm -rf \"$d\"; exit 1; }; } && "
+    "{ echo \"$sha  $f\" | sha256sum -c - || { echo 'The file does not match the SHA-256 pinned in 44helper. "
+    "It was not installed.'; rm -rf \"$d\"; exit 1; }; } && "
+    "sudo DEBIAN_FRONTEND=noninteractive apt install -y -o Dpkg::Options::=\"--force-confdef\" "
+    "-o Dpkg::Options::=\"--force-confold\" \"$f\"; rc=$?; rm -rf \"$d\"; "
+    "if [ $rc -eq 0 ]; then echo 'chan_svx is installed. It is not loaded yet: the next steps set it up.'; fi; exit $rc"
+)
+
 def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
     return [
         {"id": "prereqs", "num": 1, "title": "Install prerequisites",
@@ -2984,7 +3033,27 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
          "cmd": "sudo DEBIAN_FRONTEND=noninteractive apt install -y "
                 "-o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" "
                 "asl3-update-nodelist asl3-tts"},
-        {"id": "install_appliance", "num": 10, "title": "(Optional) Full ASL3 Appliance branding/firewall defaults",
+        {"id": "svx_chan_check", "num": 10, "title": "(Optional) chan_svx: check this node",
+         "cmd": _SVX_CHAN_CHECK_CMD, "timeout": 60,
+         "note": "Read-only. chan_svx is a channel driver that connects an ASL3 node straight to an SVXReflector, "
+                 "with no USRP bridge or SvxLink process between. It is a third-party package, not part of "
+                 "AllStarLink. This shows the Debian release, the processor type (it needs 64-bit: arm64 or amd64), "
+                 "whether asl3-asterisk is installed and whether chan_svx is already there."},
+        {"id": "svx_chan_install", "num": 11, "title": "(Optional) chan_svx: install the SVXReflector channel driver",
+         "cmd": _SVX_CHAN_INSTALL_CMD, "timeout": 300,
+         "confirm_text": ("Install chan_svx?\n\nThis is a third-party package (asl3-chan-svx " + _SVX_CHAN_VERSION +
+                          " by SA7AUX, GPL-2), not part of AllStarLink. It is downloaded from the f5vmr/asl-chan-svx "
+                          "repository, checked against a SHA-256 pinned in 44helper, and installed with apt. It "
+                          "installs the module and a sample config; it does not load or connect until you set it up."),
+         "note": "Downloads asl3-chan-svx " + _SVX_CHAN_VERSION + " for this Debian release and processor from "
+                 "github.com/f5vmr/asl-chan-svx (a fixed commit), refuses it if its SHA-256 differs from the value "
+                 "pinned in 44helper, and installs it with apt (which also pulls libopus0 and libssl3). Needs "
+                 "64-bit Debian 12 or 13 with asl3-asterisk. It adds /usr/lib/<arch>/asterisk/modules/chan_svx.so, "
+                 "/usr/bin/svxmixer and /etc/asterisk/svx.conf.sample, and puts a commented load line in "
+                 "modules.conf. Nothing is loaded, no reflector is contacted and rpt.conf is not changed. The "
+                 "module was built for asl3-asterisk 22.9.0: if the node runs another Asterisk, Asterisk refuses "
+                 "to load it when you enable it later, and nothing else is affected."},
+        {"id": "install_appliance", "num": 12, "title": "(Optional) Full ASL3 Appliance branding/firewall defaults",
          "cmd": _asl3_appliance_cmd(distro_deb_suffix),
          "timeout": 900,
          "note": "Optional. Applies appliance branding, web rules and pre-configured firewall defaults. "
@@ -2993,9 +3062,9 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "asl3-appliance plus asl3-appliance-pi on a Pi, or asl3-appliance plus asl3-appliance-pc on a PC. "
                  "The Pi package pulls in apache2 for its fallback-AP WiFi-setup feature. AllStarLink's current docs "
                  "describe this path for Debian 13 only. Skip this step if you don't want appliance branding."},
-        {"id": "allmon3_delete_default", "num": 11, "title": "Remove default Allmon3 account",
+        {"id": "allmon3_delete_default", "num": 13, "title": "Remove default Allmon3 account",
          "cmd": "sudo allmon3-passwd --delete allmon3"},
-        {"id": "allmon3_set_admin", "num": 12, "title": "Set Allmon3 admin password",
+        {"id": "allmon3_set_admin", "num": 14, "title": "Set Allmon3 admin password",
          "fields": [
              {"id": "username", "label": "Username", "type": "text", "default": "admin"},
              {"id": "password", "label": "Password", "type": "password", "default": ""},
@@ -3009,18 +3078,18 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "will briefly appear in the shell's process list (ps) and, depending on shell config, in "
                  "command history — acceptable for a one-time node setup step, but don't reuse a sensitive "
                  "password here."},
-        {"id": "enable_allmon3", "num": 13, "title": "Enable Allmon3 service",
+        {"id": "enable_allmon3", "num": 15, "title": "Enable Allmon3 service",
          "cmd": "sudo systemctl enable --now allmon3"},
-        {"id": "enable_astdb_timer", "num": 14, "title": "Enable node database updater timer",
+        {"id": "enable_astdb_timer", "num": 16, "title": "Enable node database updater timer",
          "cmd": "sudo systemctl enable --now asl3-update-astdb.timer"},
-        {"id": "run_asl_menu", "num": 15, "title": "Configure node settings (asl-menu)",
+        {"id": "run_asl_menu", "num": 17, "title": "Configure node settings (asl-menu)",
          "cmd": "sudo asl-menu",
          "manual": True,
          "note": "INTERACTIVE — full-screen console menu, not a one-shot command. This engine has no stdin "
                  "channel to drive it, so it is not run via the Run button here. SSH into the node (or use "
                  "the Cockpit terminal at the address shown for the Cockpit-socket step above) and run "
                  "`sudo asl-menu` there to complete Node Settings / radio interface configuration."},
-        _config_save_step("asl3_save_restore", 16),
+        _config_save_step("asl3_save_restore", 18),
     ]
 
 _ASL3_INSTALL_BOOKWORM: list[dict] = _asl3_install_steps("deb12")
@@ -3035,9 +3104,9 @@ def _asl3_purge_steps() -> list[dict]:
                  "v0.0.44 — see purge_cockpit below, the optional step that replaces it."},
         {"id": "purge_packages", "num": 2, "title": "Purge ASL3 and Allmon3 packages",
          "cmd": _purge_installed_cmd("asl3 asl3-appliance asl3-appliance-pi asl3-appliance-pc asl3-pi-appliance "
-                                     "asl3-update-nodelist asl3-tts allmon3"),
+                                     "asl3-update-nodelist asl3-tts allmon3 asl3-chan-svx"),
          "note": "Reverses install_asl3_core/install_allmon3/install_node_utils and the optional "
-                 "install_appliance step. `purge` (not `remove`) also drops each package's own config "
+                 "svx_chan_install and install_appliance steps. `purge` (not `remove`) also drops each package's own config "
                  "files. Only the packages this node has are purged: apt refuses the whole command when it names a "
                  "package its repositories don't know (Debian 12 has no asl3-appliance, Debian 13 no asl3-appliance-pi on a PC). Cockpit packages moved out of this list in v0.0.44 (now a shared "
                  "cross-tab step) — see purge_cockpit below."},
@@ -3055,7 +3124,7 @@ def _asl3_purge_steps() -> list[dict]:
          "auto": False,
          "note": "NOT run automatically as part of a normal purge pass — this deletes rpt.conf and any other "
                  "Asterisk/ASL3 config, including node number, callsign, and radio-interface settings entered "
-                 "through asl-menu (install step 12), which `apt purge` does not always remove on its own. Only "
+                 "through asl-menu (install step 17), which `apt purge` does not always remove on its own. Only "
                  "run this if you actually want a completely clean slate for a fresh install; skip it if you "
                  "plan to reinstall onto the same node identity."},
         _cockpit_purge_step(7),
