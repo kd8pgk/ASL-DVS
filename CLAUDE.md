@@ -373,7 +373,7 @@
     `navigator.connection`, `deviceMemory`, `hardwareConcurrency` and
     `getBattery` and gives only low-entropy UA data. Screen, time zone and
     fonts are not touched: changing them would be faking.
-  - JavaScript JIT off (`--jitless`) and GPU acceleration off (no graphics
+  - JavaScript JIT off (0.21.1: `--no-opt --no-maglev --no-sparkplug --regexp-interpret-all --wasm-jitless`, not `--jitless`, which removes WebAssembly) and GPU acceleration off (no graphics
     driver caches on disk). The user agent is plain Chromium; nothing else is
     disguised. It is private, not anonymous.
   - The packaged app refuses debugging and certificate switches.
@@ -407,7 +407,7 @@
 - **Faster JavaScript.** A toolbar button (**JIT: Off**/**JIT: On**) asks
   first, then restarts Null Browser as a whole new process with the JIT
   compiler on or off for that run only; nothing is written to disk to
-  remember the choice, so the next start is `--jitless` again.
+  remember the choice, so the next start is JIT off again.
 - **Packaged (0.5.0).** `npm run dist` builds a Linux AppImage
   (`electron-builder`, normal compression, the same fuses as the desktop app).
   `build/afterPack.js` renames the real binary to `nullbrowser-bin` and puts a

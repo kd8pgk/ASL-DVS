@@ -29,7 +29,7 @@ const SWITCHES = [
   'dns-over-https-mode=off',
 ];
 
-const JS_FLAGS = '--jitless';
+const JS_FLAGS = '--no-opt --no-maglev --no-sparkplug --regexp-interpret-all --wasm-jitless';
 const FAST_JS_ARG = '--nb-fast-js';
 
 function relaunchExec(env, execPath, packaged, isFile) {
