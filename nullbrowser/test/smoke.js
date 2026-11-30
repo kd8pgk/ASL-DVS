@@ -1203,7 +1203,7 @@ async function main() {
   await waitFor(async () => (await tState()).tabs.length === 3, 'a link opens in a background tab');
   const afterBg = await tState();
   assert.equal(afterBg.tabs.filter((t) => t.active)[0].id, afterBg.tabs[0].id, 'the background tab does not take over');
-  assert.equal(afterBg.tabs[2].full, `http://127.0.0.1:${portA}/two`);
+  await waitFor(async () => (await tState()).tabs[2].full === `http://127.0.0.1:${portA}/two`, 'the background tab shows its address once loaded');
   await waitFor(async () => (await tabViews())[2].url === `http://127.0.0.1:${portA}/two`, 'a background tab loads while it waits');
   await pick('img-new');
   await rightClick(50, 150);
