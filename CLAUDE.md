@@ -523,12 +523,16 @@
     machinery (the packaged launcher, `rammaid*`) does not apply either:
     every Android app already gets its own OS-sandboxed private storage, so
     there is no shared `$HOME` for it to leak into in the first place.
-  - **Planned, not dropped:** bookmark import, the per-site leave-and-clear
-    storage behavior, pop-ups accepted-but-starved instead of refused
-    outright, and the watchdog's other four signals (crash-loop, repeated
-    disguised files, the pop-up cap kept being hit, request fan-out) all
-    have a workable Android equivalent and are later versions, the same way
-    they were later versions of the desktop build.
+  - **Leave prompt, per-site clear, watchdog, Allow this site and bookmarks
+    (0.10.0, `Watchdog.kt`, `SiteKeeper.kt`, `Bookmarks.kt`,
+    `BookmarkSheet.kt`).** Cross-site taps and page jumps ask **Go / Stay**; the
+    site being left has its cookies and stored data cleared (not the cache, which
+    WebView cannot scope), unless allowed; the watchdog keeps three of the
+    desktop signals (disguised files, the pop-up cap, request fan-out) and
+    clears the site; bookmarks are imported from a browser export and kept in
+    memory only. The crash and idle-CPU signals are not here (a crash recreates
+    the screen and clears everything; WebView cannot report the page process's
+    CPU).
 - **No libraries beyond the Kotlin standard library** (and JUnit for tests),
   like Node Talker Mobile; this is why file hand-off uses a small hand-written
   `ContentProvider` (`DownloadProvider.kt`) instead of AndroidX's

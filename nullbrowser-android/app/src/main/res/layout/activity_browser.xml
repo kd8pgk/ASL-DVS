@@ -175,6 +175,13 @@
                 android:textColor="@color/text" />
 
             <Button
+                android:id="@+id/bmBtn"
+                style="?android:attr/buttonStyleSmall"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/bookmarks" />
+
+            <Button
                 android:id="@+id/dlBtn"
                 style="?android:attr/buttonStyleSmall"
                 android:layout_width="wrap_content"
