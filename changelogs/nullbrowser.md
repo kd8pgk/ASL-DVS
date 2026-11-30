@@ -1,6 +1,14 @@
 # Null Browser changelog
 
-Current version: `0.21.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.21.1`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.21.1 (2026-11-30)
+
+**WebAssembly works again.** Some sites need it and refused to load.
+
+- **Why it was missing.** `--jitless` turns WebAssembly off completely in Chromium's JavaScript engine, so `WebAssembly` did not exist on any page.
+- **What changed.** JavaScript is still never compiled to machine code (no optimizing compilers, regular expressions interpreted), and WebAssembly now runs on the engine's interpreter (`--wasm-jitless`), so no page-supplied code is turned into machine code either. WebAssembly pages are slower than in other browsers; the **JIT: On** button still restarts with everything compiled.
+- **Tests.** The flag set is checked as a unit, and the smoke test instantiates a small WebAssembly module in the page.
 
 ## 0.21.0 (2026-11-30)
 

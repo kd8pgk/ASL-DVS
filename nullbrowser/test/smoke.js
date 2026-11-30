@@ -408,7 +408,8 @@ async function main() {
   assert.equal(await win.evaluate(() => document.fonts.check('16px "Readex Pro"')), true, 'the shared Readex Pro font is loaded from the app');
   assert.match(await win.evaluate(() => getComputedStyle(document.body).fontFamily), /Readex Pro/);
   const inside = await app.evaluate(({ app: a2 }) => ({ home: process.env.HOME, user: a2.getPath('userData'), jit: a2.commandLine.getSwitchValue('js-flags') }));
-  assert.equal(inside.jit, '--jitless', 'JIT is off');
+  assert.equal(inside.jit, '--no-opt --no-maglev --no-sparkplug --regexp-interpret-all --wasm-jitless', 'JIT is off');
+  assert.equal(await pageEval(`(async () => { try { const m = await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11])); return m.instance.exports.add(2, 3); } catch (e) { return String(e); } })()`), 5, 'WebAssembly runs (interpreted) with the JIT off');
   assert.ok(inside.home.startsWith(ramBase) && inside.user.startsWith(ramBase), 'home and the Chromium profile are in the RAM folder');
   const ramDirs = fs.readdirSync(ramBase).filter((n) => n.startsWith('null-browser-'));
   assert.equal(ramDirs.length, 1);
@@ -1148,7 +1149,7 @@ async function main() {
   const fastState = await fastWin.evaluate(() => window.nb.state());
   assert.equal(fastState.fastJs, true, 'the marker switches JIT back on for this run');
   assert.match(await fastWin.textContent('#fastjs'), /JIT: On/);
-  assert.equal(await fast.evaluate(({ app: a2 }) => a2.commandLine.getSwitchValue('js-flags')), '', 'no --jitless is passed this run');
+  assert.equal(await fast.evaluate(({ app: a2 }) => a2.commandLine.getSwitchValue('js-flags')), '', 'no JS flags are passed this run');
   const openedBefore = fs.readFileSync(openLog, 'utf8').trim().split('\n').length;
   await fastWin.click('#ramopen');
   await waitFor(() => fs.readFileSync(openLog, 'utf8').trim().split('\n').length === openedBefore + 1, 'the RAM folder is handed to the file manager');

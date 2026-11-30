@@ -79,7 +79,8 @@ test('the user agent says Chromium, not Electron or Null Browser, and nothing el
 });
 
 test('JIT is off, and the packaged app refuses debugging and certificate switches', () => {
-  assert.equal(P.JS_FLAGS, '--jitless');
+  assert.equal(P.JS_FLAGS, '--no-opt --no-maglev --no-sparkplug --regexp-interpret-all --wasm-jitless');
+  assert.ok(!P.JS_FLAGS.includes('--jitless '), 'plain --jitless would remove WebAssembly');
   assert.deepEqual(P.unsafeSwitches(['--remote-debugging-port=9222', '--ignore-certificate-errors', '--js-flags=--expose-gc', '--disable-gpu']), ['remote-debugging-port', 'ignore-certificate-errors', 'js-flags']);
   assert.ok(P.SWITCHES.includes('disable-background-networking'));
   assert.ok(P.SWITCHES.includes('dns-over-https-mode=off'), 'no automatic DNS-over-HTTPS probe to Google at idle');
