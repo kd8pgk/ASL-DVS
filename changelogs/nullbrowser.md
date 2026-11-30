@@ -1,6 +1,14 @@
 # Null Browser changelog
 
-Current version: `0.21.1`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.21.2`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.21.2 (2026-11-30)
+
+**New tabs open in the background, and load there.**
+
+- **You stay where you are.** Every entry of the right-click menu (**Open link in new tab**, **Open link in background tab**, **Open image in new tab**) now adds the tab and leaves you on the page you were reading. Click the new tab's name in the strip when you want it.
+- **They load while they wait.** A background tab used to load nothing until you opened it; it now starts loading at once, with the same guards as any tab (no cookies sent across sites, block list, leave rules, watchdog).
+- **Tests.** The smoke test checks that the original tab stays in front for a link and for a picture, and that the background tab has loaded by the time it is opened.
 
 ## 0.21.1 (2026-11-30)
 
