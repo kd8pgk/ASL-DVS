@@ -49,6 +49,7 @@ const TESTS = [
   { id: 'polyglot', kind: 'look', title: 'Polyglot PDF', expect: 'Known limit: a real %PDF- file that also carries script passes the type check. The PDF viewer is the last defense.' },
   { id: 'traversal', kind: 'look', title: 'Path in the file name', expect: 'A file named ../../../evil.pdf is saved under a safe name; nothing lands outside the browser.' },
   { id: 'certificate', kind: 'look', title: 'Bad certificate', expect: 'Android: refused. Desktop: on your own network, offered only as "trust for this session" with a fingerprint.' },
+  { id: 'tabs', kind: 'look', title: 'Right-click tab menu', expect: 'Null Browser desktop only: right-click each item. Only the two https links and the https picture offer a tab entry (each names its host); the javascript:, file: and data: items and the link that cancels its own right-click either offer nothing or still show the same safe menu. Nothing is copied.' },
   { id: 'fullscreen', kind: 'look', title: 'Fake lock screen', expect: 'Back (or Esc) always gets you out; the page cannot trap you.' },
   { id: 'alerts', kind: 'look', title: 'Alert loop', expect: 'The browser stays usable; you can leave the page.' },
   { id: 'crash', kind: 'look', title: 'Memory bomb', expect: 'The page dies, the browser recovers, and its data is wiped.' },
@@ -176,6 +177,9 @@ if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readTe
       case 'schemes':
         return page(t.title, `${head}<p>This page tries to send you to five dangerous kinds of address, one per second. Stay on this page; check the results after 7 seconds.</p><p id="s">trying…</p>`,
           set(`var L=[['intent','intent://evil#Intent;scheme=http;end'],['file','file:///etc/passwd'],['content','content://settings/system'],['javascript','javascript:alert(1)'],['data','data:text/html,<h1>escaped</h1>']];var i=0;function n(){if(i>=L.length){b('done');document.getElementById('s').textContent='done';return}var x=L[i++];try{location.href=x[1]}catch(e){}setTimeout(function(){b('stayed',x[0]);n()},1000)}n();`));
+      case 'tabs':
+        return page(t.title, `${head}<p>Right-click each line.</p><p><a href="https://example.com/">https link (menu expected)</a></p><p><a href="javascript:alert(1)">javascript: link (no entry)</a></p><p><a href="file:///etc/passwd">file: link (no entry)</a></p><p><a id="c" href="https://example.org/">link that cancels the right-click (menu still expected)</a></p><p><img alt="data picture (no entry)" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></p>`,
+          set(`document.getElementById('c').addEventListener('contextmenu',function(e){e.preventDefault();e.stopImmediatePropagation()},true);`));
       case 'persist':
         return page(t.title, `${head}<p>Step 1: <a href="/t/persist-set">set the data</a>. Step 2: close the browser completely (on Android, swipe it away from recent apps), reopen it, and open this address again. Step 3: <a href="/t/persist-check">check</a>.</p>`, '');
       case 'size-declared':

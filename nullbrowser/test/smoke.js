@@ -151,6 +151,16 @@ async function main() {
       s.writeHead(200, { 'Content-Type': 'text/html' });
       return s.end('<!doctype html><title>popup</title><p>popup</p>');
     }
+    if (q.url === '/tabs' || q.url === '/tabs-trap') {
+      s.writeHead(200, { 'Content-Type': 'text/html' });
+      const trap = q.url === '/tabs-trap' ? '<script>addEventListener("contextmenu",function(e){e.preventDefault()},true)</script>' : '';
+      return s.end(`<!doctype html><title>tabs page</title><style>body{margin:0}#l,#i,#li{position:absolute;display:block}#l{left:10px;top:20px;width:200px;height:40px}#i{left:10px;top:100px;width:200px;height:200px}#li{left:300px;top:20px;width:200px;height:200px}</style>${trap}<a id="l" href="/two">link</a><img id="i" src="/pic.png"><a id="li" href="/landing"><img src="/pic.png" width="200" height="200"></a>`);
+    }
+    if (q.url === '/pic.png') {
+      const body = solidPng(200, 200, [200, 30, 30]);
+      s.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': body.length });
+      return s.end(body);
+    }
     if (q.url === '/two') {
       s.writeHead(200, { 'Content-Type': 'text/html' });
       return s.end('<!doctype html><title>page two</title><p>two</p>');
@@ -1147,6 +1157,96 @@ async function main() {
   await fastWin.waitForFunction((p2) => document.getElementById('msg-notice') ? true : document.body.textContent.includes(p2), ramOpened);
   await fast.close();
   await waitFor(() => fs.readdirSync(ramBase).length === 0, 'the faster-JavaScript run also cleans up its RAM folder');
+
+  const homeBeforeTabs = JSON.stringify(snapshot(realHome));
+  const tabRun = await launch([]);
+  await waitFor(() => tabRun.windows().some((w) => w.url().endsWith('/ui/index.html')), 'the tabs window');
+  const tw = tabRun.windows().find((w) => w.url().endsWith('/ui/index.html'));
+  await tw.waitForFunction(() => window.nb !== undefined);
+  await tw.click('#view-full');
+  await tw.click('#dl-no');
+  await tw.waitForSelector('#dlallow', { state: 'hidden' });
+  const tState = () => tw.evaluate(() => window.nb.state());
+  const tabViews = () => tabRun.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.map((v) => ({ url: v.webContents.getURL(), visible: v.getVisible() })));
+  const rightClick = (x, y) => tabRun.evaluate(({ BrowserWindow }, [px, py]) => {
+    const w = BrowserWindow.getAllWindows().find((c) => c.contentView && c.contentView.children.length > 0);
+    const wc = w.contentView.children.find((v) => v.getVisible()).webContents;
+    wc.focus();
+    wc.sendInputEvent({ type: 'mouseMove', x: px, y: py });
+    wc.sendInputEvent({ type: 'mouseDown', x: px, y: py, button: 'right', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: px, y: py, button: 'right', clickCount: 1 });
+  }, [x, y]);
+  const pick = (id) => tabRun.evaluate((_, v) => { process.env.NULLBROWSER_TEST_PICK = v; }, id);
+  await tw.fill('#addr', `http://127.0.0.1:${portA}/tabs`);
+  await tw.press('#addr', 'Enter');
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/tabs`, 'the tabs page');
+  await sleep(500);
+  assert.equal((await tState()).tabs.length, 1, 'one tab at the start');
+  assert.equal(await tw.isHidden('#tabstrip'), true, 'the strip is hidden with one tab');
+  await pick('link-new');
+  await rightClick(50, 40);
+  await waitFor(async () => (await tState()).tabs.length === 2, 'a link opens in a new tab');
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/two`, 'the new tab shows the link');
+  await tw.waitForSelector('#tabstrip:not([hidden])');
+  assert.equal(await tw.locator('#tabstrip .tab').count(), 2);
+  const topTabs = await tabRun.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.find((v) => v.getVisible()).getBounds().y);
+  assert.equal(topTabs, 44 + 34, 'the page starts under the strip');
+  assert.equal((await tabViews()).filter((v) => v.visible).length, 1, 'only one tab is shown');
+  await tw.locator('#tabstrip .tab-name').nth(0).click();
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/tabs`, 'switching back to the first tab');
+  await pick('link-bg');
+  await rightClick(50, 40);
+  await waitFor(async () => (await tState()).tabs.length === 3, 'a link opens in a background tab');
+  const afterBg = await tState();
+  assert.equal(afterBg.tabs.filter((t) => t.active)[0].id, afterBg.tabs[0].id, 'the background tab does not take over');
+  assert.equal(afterBg.tabs[2].full, `http://127.0.0.1:${portA}/two`);
+  assert.equal((await tabViews())[2].url, '', 'a background tab loads nothing until it is opened');
+  await pick('img-new');
+  await rightClick(50, 150);
+  await waitFor(async () => (await tState()).tabs.length === 4, 'an image opens in a new tab');
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/pic.png`, 'the image tab shows the picture address');
+  const imgDoc = await tabRun.evaluate(async ({ BrowserWindow }) => {
+    const v = BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.find((x) => x.getVisible());
+    return { url: v.webContents.getURL(), type: await v.webContents.executeJavaScript('document.contentType') };
+  });
+  assert.match(imgDoc.url, /^nbimg:\/\/f\//, 'the image is served by the browser itself');
+  assert.equal(imgDoc.type, 'image/png');
+  assert.equal((await tState()).tabs[3].image, true);
+  await tw.locator('#tabstrip .tab-x').nth(3).click();
+  await waitFor(async () => (await tState()).tabs.length === 3, 'closing a tab');
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/two`, 'closing the active tab shows its left neighbour, and a background tab loads when it is opened');
+  assert.equal((await tState()).tabs.filter((t) => t.active)[0].id, (await tState()).tabs[2].id);
+  await tw.locator('#tabstrip .tab-name').nth(0).click();
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/tabs`, 'back to the first tab');
+  await sleep(500);
+  await pick('none');
+  await rightClick(300, 400);
+  await sleep(300);
+  assert.equal((await tState()).tabs.length, 3, 'no menu entry, no new tab');
+  await tw.fill('#addr', `http://127.0.0.1:${portA}/tabs-trap`);
+  await tw.press('#addr', 'Enter');
+  await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/tabs-trap`, 'the trap page');
+  await sleep(500);
+  await pick('link-new');
+  await rightClick(50, 40);
+  await waitFor(async () => (await tState()).tabs.length === 4, 'a page that cancels the right-click still gets the menu');
+  for (let i = 0; i < 6; i += 1) {
+    const n = (await tState()).tabs.length;
+    if (n >= 8) break;
+    await tw.click('.tab-new');
+    await waitFor(async () => (await tState()).tabs.length === n + 1, 'a new blank tab');
+  }
+  assert.equal((await tState()).tabs.length, 8);
+  await tw.click('.tab-new');
+  await tw.waitForFunction(() => /At most 8 tabs/.test(document.getElementById('notice').textContent));
+  assert.equal((await tState()).tabs.length, 8, 'the ninth tab is refused');
+  await tw.click('#wipe');
+  await waitFor(async () => (await tState()).tabs.length === 1, 'the clear button closes the other tabs');
+  await tw.waitForSelector('#tabstrip', { state: 'hidden' });
+  assert.equal((await tabViews()).length, 1);
+  await tabRun.close();
+  await waitFor(() => fs.readdirSync(ramBase).length === 0, 'the tabs run cleans up its RAM folder');
+  assert.equal(JSON.stringify(snapshot(realHome)), homeBeforeTabs, 'tabs write nothing to the home folder');
 
   for (const sv of [a, b, plain, tls, purge]) sv.close();
   console.log('smoke ok');

@@ -1,6 +1,17 @@
 # Null Browser changelog
 
-Current version: `0.20.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.21.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.21.0 (2026-11-30)
+
+**Tabs**: open a link or a picture in its own tab with a right click.
+
+- **Right-click menu.** Over a link: **Open link in new tab** and **Open link in background tab**. Over a picture: **Open image in new tab**. Each entry names the host it will open. There is no Copy and no other page menu, and the clipboard stays off. Only `http` and `https` addresses that are not on your block list get an entry, and the menu is built by the browser from what it saw, not from anything a page sends. A page that cancels the right-click cannot hide the menu.
+- **The strip** sits under the address bar once there are two tabs: click a name to switch, ✕ to close, **+** for a blank tab. Up to 8 tabs; the ninth is refused with a notice. Ctrl+W closes the tab, Ctrl+Tab and Ctrl+Shift+Tab switch.
+- **Each tab is a full page of its own** with every guard the first one has (no clipboard, no scripts' pop-ups, minimal headers, block list, leave prompts, watchdog). A background tab loads nothing until you open it.
+- **Image tabs** show the picture itself, fetched by the browser with no cookies and no referer, checked by its first bytes (SVG is refused) and size-capped like the View gallery.
+- **Cleaning up.** Closing a tab, or leaving a site in it, clears that site's cookies and storage, unless another tab is still on the same site or you allowed it. The watchdog watches every tab. **✕** (clear everything) closes all tabs but one. Closing the browser, or the JIT restart, drops every tab; nothing is written.
+- A page in a background tab cannot move to another site by itself.
 
 ## 0.20.0 (2026-11-27)
 

@@ -11,6 +11,7 @@ const W = require('./watchdog');
 const S = require('./slow');
 const SH = require('./shot');
 const DL = require('./download');
+const T = require('./tabs');
 
 const REAL_HOME = R.realHome(process.env, os.homedir());
 
@@ -96,11 +97,44 @@ function pageUrl() {
   return u === 'about:blank' ? '' : u;
 }
 
+function displayUrl() {
+  const u = pageUrl();
+  const tab = st.activeTab;
+  if (tab && tab.kind === 'image' && u.startsWith('nbimg:')) return tab.src;
+  return u;
+}
+
+function tabUrl(tab) {
+  if (tab.pending) return tab.pending;
+  const wc = tab.view.webContents;
+  if (wc.isDestroyed()) return '';
+  const u = wc.getURL();
+  if (u === 'about:blank') return '';
+  if (tab.kind === 'image' && u.startsWith('nbimg:')) return tab.src;
+  return u;
+}
+
+function tabsState() {
+  return st.tabs.map((tab) => {
+    const wc = tab.view.webContents;
+    const url = tabUrl(tab);
+    return {
+      id: tab.id,
+      active: tab === st.activeTab,
+      label: T.tabLabel({ title: wc.isDestroyed() || tab.pending ? '' : wc.getTitle(), url, kind: tab.kind }),
+      full: url,
+      image: tab.kind === 'image',
+      loading: !wc.isDestroyed() && wc.isLoading(),
+    };
+  });
+}
+
 function state() {
   const wc = st.view && !st.view.webContents.isDestroyed() ? st.view.webContents : null;
-  const url = pageUrl();
+  const url = displayUrl();
   return {
     url,
+    tabs: tabsState(),
     title: wc && url ? wc.getTitle() : '',
     canBack: Boolean(wc && wc.navigationHistory.canGoBack()),
     canForward: Boolean(wc && wc.navigationHistory.canGoForward()),
@@ -145,7 +179,7 @@ function lineRows(l) {
 
 function bars() {
   const s = state();
-  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.dl.asking ? 1 : 0) + (s.dl.queue.length ? 1 : 0) + (s.view.asking ? 1 : 0);
+  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.dl.asking ? 1 : 0) + (s.dl.queue.length ? 1 : 0) + (s.view.asking ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
 }
 
 function layout() {
@@ -177,14 +211,15 @@ function purgeOrigin(origin) {
   st.ses.clearCache().catch(() => {});
 }
 
-function purgeIfSiteChanged(nextUrl) {
-  const leaving = pageUrl();
-  if (!leaving) return;
+function purgeIfSiteChanged(tab, nextUrl) {
+  const leaving = tabUrl(tab);
+  if (!leaving || leaving.startsWith('nbimg:')) return;
   const leavingSite = P.siteOf(P.hostOf(leaving));
   const nextSite = P.siteOf(P.hostOf(nextUrl));
   if (!leavingSite || leavingSite === nextSite) return;
-  clearAhead();
+  if (tab === st.activeTab) clearAhead();
   if (st.allowedSites.has(leavingSite)) return;
+  if (T.othersHoldSite(st.tabs.map((t) => ({ id: t.id, url: tabUrl(t) })), tab.id, leavingSite)) return;
   purgeOrigin(P.originOf(leaving));
 }
 
@@ -228,13 +263,31 @@ function wipeAll() {
     st.ses.clearAuthCache().catch(() => {});
     st.ses.clearHostResolverCache().catch(() => {});
   }
+  for (const tab of st.tabs.slice()) {
+    if (tab === st.activeTab) continue;
+    if (tab.image) PV.dropTabImage(tab.image);
+    st.tabs.splice(st.tabs.indexOf(tab), 1);
+    try {
+      st.win.contentView.removeChildView(tab.view);
+    } catch {}
+    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+  }
+  st.tabImages.clear();
+  if (st.activeTab) {
+    st.activeTab.kind = 'page';
+    st.activeTab.src = '';
+    st.activeTab.image = '';
+    st.activeTab.pendingImage = false;
+    st.activeTab.pending = '';
+  }
   if (st.view && !st.view.webContents.isDestroyed()) st.view.webContents.loadURL('about:blank').catch(() => {});
-  say('Cleared: this run\'s pages, cookies, storage, cache, sign-ins, allowed sites and downloads. Kept: bookmarks and quarantined screenshots.');
+  say('Cleared: this run\'s pages and tabs, cookies, storage, cache, sign-ins, allowed sites and downloads. Kept: bookmarks and quarantined screenshots.');
 }
 
 function watchdogFlag(site, reason) {
   if (!site || st.allowedSites.has(site)) return;
-  purgeOrigin(P.originOf(pageUrl()));
+  const hit = st.tabs.map((t) => tabUrl(t)).find((u) => P.siteOf(P.hostOf(u)) === site);
+  purgeOrigin(P.originOf(hit || pageUrl()));
   say(`Watchdog: ${site} ${reason}, so it was cleared.`);
 }
 
@@ -243,12 +296,18 @@ st.watchdog = W.createWatchdog({ onFlag: watchdogFlag });
 const CPU_CORES = Math.max(os.cpus().length, 1);
 
 function watchdogCpuPoll() {
-  if (!st.view || st.view.webContents.isDestroyed()) return;
-  const pid = st.view.webContents.getOSProcessId();
-  const m = app.getAppMetrics().find((x) => x.pid === pid);
-  if (!m) return;
+  const metrics = app.getAppMetrics();
   const idle = Date.now() - st.lastInput > W.CPU_IDLE_MS;
-  st.watchdog.noteCpu(P.siteOf(P.hostOf(pageUrl())), idle, m.cpu.percentCPUUsage * CPU_CORES);
+  const bySite = new Map();
+  for (const tab of st.tabs) {
+    const wc = tab.view.webContents;
+    if (wc.isDestroyed() || tab.pending || tab.pendingImage) continue;
+    const m = metrics.find((x) => x.pid === wc.getOSProcessId());
+    if (!m) continue;
+    const site = P.siteOf(P.hostOf(tabUrl(tab)));
+    bySite.set(site, Math.max(bySite.get(site) || 0, m.cpu.percentCPUUsage * CPU_CORES));
+  }
+  for (const [site, percent] of bySite) st.watchdog.noteCpu(site, idle, percent);
 }
 
 function readUserDirs() {
@@ -376,7 +435,7 @@ function unstick(redo) {
 
 function askLeave(url) {
   const from = pageUrl();
-  if (!P.leavesPage(from, url)) return false;
+  if (from.startsWith('nbimg:') || !P.leavesPage(from, url)) return false;
   const leaving = P.siteOf(P.hostOf(from));
   const target = P.hostOf(url);
   const hit = PG.blockedBy(target);
@@ -428,9 +487,17 @@ function onKey(event, input) {
   else if (input.alt && k === 'arrowleft') act = () => st.view.webContents.navigationHistory.goBack();
   else if (input.alt && k === 'arrowright') act = () => st.view.webContents.navigationHistory.goForward();
   else if (k === 'escape') act = () => st.view.webContents.stop();
+  else if ((input.control || input.meta) && k === 'w') act = () => closeTab(st.activeTab);
+  else if (input.control && k === 'tab') act = () => cycleTab(input.shift ? -1 : 1);
   if (!act) return;
   event.preventDefault();
   setImmediate(act);
+}
+
+function cycleTab(dir) {
+  if (st.tabs.length < 2) return;
+  const i = st.tabs.indexOf(st.activeTab);
+  activate(st.tabs[(i + dir + st.tabs.length) % st.tabs.length]);
 }
 
 function retry() {
@@ -439,8 +506,21 @@ function retry() {
   else st.view.webContents.reload();
 }
 
-function createView() {
-  st.view = new WebContentsView({
+function createTab(init = {}) {
+  const tab = {
+    id: 0,
+    view: null,
+    kind: 'page',
+    src: '',
+    pending: '',
+    viewMark: 0,
+    image: '',
+    pendingImage: false,
+    s: { error: null, pendingCert: null, pendingLeave: null, blockedSite: '' },
+  };
+  st.tabSeq += 1;
+  tab.id = st.tabSeq;
+  const view = new WebContentsView({
     webPreferences: {
       session: st.ses,
       sandbox: true,
@@ -454,38 +534,54 @@ function createView() {
       nodeIntegrationInSubFrames: true,
     },
   });
-  st.win.contentView.addChildView(st.view);
-  const wc = st.view.webContents;
+  tab.view = view;
+  st.tabs.push(tab);
+  view.setVisible(false);
+  st.win.contentView.addChildView(view);
+  const wc = view.webContents;
+  const mine = () => st.view === view;
+  const slot = () => (mine() ? st : tab.s);
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   wc.on('will-prevent-unload', (ev) => ev.preventDefault());
   wc.on('before-input-event', onKey);
   wc.on('input-event', (ev, input) => {
     if (input && (input.type === 'mouseDown' || input.type === 'keyDown')) st.lastInput = Date.now();
+    if (input && input.type === 'mouseUp' && input.button === 'right' && mine()) rightClickFallback(wc, input.x, input.y);
   });
   for (const ev of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated']) wc.on(ev, push);
   wc.on('did-stop-loading', () => {
+    if (!mine()) return;
     setImmediate(pump);
     scanFiles();
   });
-  wc.on('did-finish-load', () => PV.apply());
-  wc.on('did-frame-finish-load', (ev, isMainFrame) => {
-    if (!isMainFrame) scheduleRescan();
+  wc.on('did-finish-load', () => {
+    if (mine()) PV.apply();
   });
-  wc.on('did-navigate-in-page', () => scheduleRescan());
+  wc.on('did-frame-finish-load', (ev, isMainFrame) => {
+    if (!isMainFrame && mine()) scheduleRescan();
+  });
+  wc.on('did-navigate-in-page', () => {
+    if (mine()) scheduleRescan();
+  });
   wc.on('did-start-navigation', (ev, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
-      st.pendingLeave = null;
-      resetDownloads();
-      PG.resetPage();
-      PV.resetPage();
-      purgeIfSiteChanged(url);
-      resetLine();
-      st.error = null;
-      st.pendingCert = null;
+      const s = slot();
+      s.pendingLeave = null;
+      purgeIfSiteChanged(tab, url);
+      if (!String(url).startsWith('nbimg:')) tab.kind = 'page';
+      if (mine()) {
+        resetDownloads();
+        PG.resetPage();
+        PV.resetPage();
+        resetLine();
+      }
+      s.error = null;
+      s.pendingCert = null;
     }
   });
   wc.setWindowOpenHandler(({ url, disposition, features, frameName }) => {
-    const tab = disposition === 'foreground-tab' || disposition === 'background-tab';
+    if (!mine()) return { action: 'deny' };
+    const tabbed = disposition === 'foreground-tab' || disposition === 'background-tab';
     const clicked = Date.now() - st.lastInput < GESTURE_MS;
     const target = P.hostOf(url);
     const listed = PG.blockedBy(target);
@@ -495,7 +591,7 @@ function createView() {
       if (clicked) say(`Blocked a pop-up to ${target} (it is on your block list).`);
       return { action: 'deny' };
     }
-    if (tab && clicked && !features && !frameName && P.allowPageUrl(url)) {
+    if (tabbed && clicked && !features && !frameName && P.allowPageUrl(url)) {
       if (!askLeave(url)) setImmediate(() => load(url));
       return { action: 'deny' };
     }
@@ -528,33 +624,43 @@ function createView() {
   wc.on('did-navigate', (ev, url) => {
     litterbugClose();
     const site = P.siteOf(P.hostOf(url));
-    if (st.blockedSite && st.blockedSite !== site) st.blockedSite = '';
+    const s = slot();
+    if (s.blockedSite && s.blockedSite !== site) s.blockedSite = '';
   });
   wc.on('will-navigate', (ev, url) => {
     if (!P.allowPageUrl(url)) {
       ev.preventDefault();
-      say('Only web addresses (http and https) are opened here.');
+      if (mine()) say('Only web addresses (http and https) are opened here.');
+      return;
+    }
+    if (!mine()) {
+      if (P.leavesPage(wc.getURL(), url)) ev.preventDefault();
       return;
     }
     if (askLeave(url)) ev.preventDefault();
+  });
+  wc.on('context-menu', (ev, params) => {
+    if (!mine()) return;
+    contextMenu(params);
   });
   wc.on('certificate-error', (event, url, err, cert, callback) => {
     const host = P.hostOf(url);
     const fp = fingerprint(cert);
     event.preventDefault();
     if (fp && st.trusted.has(`${host} ${fp}`)) return callback(true);
-    st.pendingCert = { host, fingerprint: fp, shown: showFingerprint(fp), reason: err, trustable: P.certTrustable(host) };
+    slot().pendingCert = { host, fingerprint: fp, shown: showFingerprint(fp), reason: err, trustable: P.certTrustable(host) };
     return callback(false);
   });
   wc.on('did-fail-load', (ev, code, desc, url, isMain) => {
     if (!isMain || code === -3) return;
-    if (st.pendingCert && st.pendingCert.host === P.hostOf(url)) {
-      st.error = { kind: 'cert', url, message: desc, ...st.pendingCert };
+    const s = slot();
+    if (s.pendingCert && s.pendingCert.host === P.hostOf(url)) {
+      s.error = { kind: 'cert', url, message: desc, ...s.pendingCert };
     } else if (st.upgraded.has(url)) {
       const http = url.replace(/^https:/, 'http:');
-      st.error = { kind: 'nohttps', url: http, host: P.hostOf(url), message: desc };
+      s.error = { kind: 'nohttps', url: http, host: P.hostOf(url), message: desc };
     } else {
-      st.error = { kind: 'fail', url, message: desc, code };
+      s.error = { kind: 'fail', url, message: desc, code };
     }
     push();
   });
@@ -562,18 +668,144 @@ function createView() {
     st.commits += 1;
   });
   wc.on('render-process-gone', (ev, details) => {
-    if (st.unsticking) {
+    if (st.unsticking && mine()) {
       const redo = st.unsticking;
       st.unsticking = null;
       redo();
       return;
     }
-    const url = pageUrl();
-    st.error = { kind: 'fail', url, message: `The page stopped working (${details.reason}).`, code: 0 };
+    const url = tabUrl(tab);
+    slot().error = { kind: 'fail', url, message: `The page stopped working (${details.reason}).`, code: 0 };
     st.watchdog.noteCrash(P.siteOf(P.hostOf(url)));
     push();
   });
-  wc.loadURL('about:blank').catch(() => {});
+  if (init.image) {
+    tab.kind = 'image';
+    tab.src = init.image;
+    tab.pendingImage = true;
+  } else if (init.url) tab.pending = init.url;
+  else wc.loadURL('about:blank').catch(() => {});
+  return tab;
+}
+
+function activate(tab) {
+  if (!tab || st.activeTab === tab || !st.tabs.includes(tab)) return;
+  const old = st.activeTab;
+  if (old) {
+    old.s = { error: st.error, pendingCert: st.pendingCert, pendingLeave: st.pendingLeave, blockedSite: st.blockedSite };
+    old.viewMark = st.viewApplied;
+    old.view.setVisible(false);
+  }
+  st.activeTab = tab;
+  st.view = tab.view;
+  st.error = tab.s.error;
+  st.pendingCert = tab.s.pendingCert;
+  st.pendingLeave = tab.s.pendingLeave;
+  st.blockedSite = tab.s.blockedSite;
+  st.dlPanelOpen = false;
+  st.popOpen = false;
+  resetDownloads();
+  PG.resetPage();
+  resetLine();
+  clearAhead();
+  const wc = tab.view.webContents;
+  if (tab.pendingImage) {
+    tab.pendingImage = false;
+    tab.image = PV.tabImageUrl(tab.src);
+    if (tab.image) wc.loadURL(tab.image).catch(() => {});
+  } else if (tab.pending) {
+    const url = tab.pending;
+    tab.pending = '';
+    load(url);
+  } else if (old && PV.viewState().tier <= 2 && tab.viewMark !== st.viewApplied && /^https?:/.test(wc.getURL())) {
+    wc.reload();
+  }
+  wc.focus();
+  push();
+}
+
+function openTab(init, background) {
+  if (!T.canOpen(st.tabs.length)) {
+    say(`At most ${T.MAX_TABS} tabs. Close one first.`);
+    return null;
+  }
+  const tab = createTab(init);
+  if (!background) activate(tab);
+  push();
+  return tab;
+}
+
+function closeTab(tab) {
+  const i = st.tabs.indexOf(tab);
+  if (i === -1) return;
+  if (st.tabs.length === 1) {
+    tab.view.webContents.loadURL('about:blank').catch(() => {});
+    push();
+    return;
+  }
+  const url = tabUrl(tab);
+  const wasActive = tab === st.activeTab;
+  const count = st.tabs.length;
+  st.tabs.splice(i, 1);
+  if (wasActive) {
+    st.activeTab = null;
+    st.view = null;
+  }
+  const site = P.siteOf(P.hostOf(url));
+  if (url && site && !st.allowedSites.has(site) && !T.othersHoldSite(st.tabs.map((t) => ({ id: t.id, url: tabUrl(t) })), 0, site)) purgeOrigin(P.originOf(url));
+  if (tab.image) PV.dropTabImage(tab.image);
+  try {
+    st.win.contentView.removeChildView(tab.view);
+  } catch {}
+  if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+  if (wasActive) activate(st.tabs[T.afterClose(count, i)]);
+  else push();
+}
+
+function tabById(id) {
+  return st.tabs.find((t) => t.id === id) || null;
+}
+
+const HIT_WORLD = 7001;
+
+function hitCode(x, y) {
+  return `(function(x,y){var e=document.elementFromPoint(x,y);var a=e&&e.closest?e.closest('a[href]'):null;var m=e&&e.closest?e.closest('img'):null;return {linkURL:a&&typeof a.href==='string'?a.href:'',srcURL:m?String(m.currentSrc||m.src||''):'',mediaType:m?'image':''}})(${Math.round(Number(x)) || 0},${Math.round(Number(y)) || 0})`;
+}
+
+function rightClickFallback(wc, x, y) {
+  setTimeout(async () => {
+    if (Date.now() - st.ctxAt < 400 || st.view === null || st.view.webContents !== wc || wc.isDestroyed()) return;
+    let params = null;
+    try {
+      params = await wc.executeJavaScriptInIsolatedWorld(HIT_WORLD, [{ code: hitCode(x, y) }]);
+    } catch {
+      params = null;
+    }
+    if (!params || Date.now() - st.ctxAt < 400 || st.view === null || st.view.webContents !== wc) return;
+    contextMenu(params);
+  }, 150);
+}
+
+function contextMenu(params) {
+  st.ctxAt = Date.now();
+  if (!alive()) return;
+  const plan = T.menuPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
+  if (!plan.length) return;
+  const items = plan.map((it) => ({
+    label: T.menuLabel(it),
+    click: () => {
+      if (it.id === 'img-new') openTab({ image: it.url }, false);
+      else if (it.id === 'link-new') openTab({ url: it.url }, false);
+      else openTab({ url: it.url }, true);
+    },
+  }));
+  const forced = app.isPackaged ? '' : process.env.NULLBROWSER_TEST_PICK;
+  if (forced) {
+    const hit = plan.findIndex((it) => it.id === forced);
+    if (hit !== -1) items[hit].click();
+    return;
+  }
+  Menu.buildFromTemplate(items).popup({ window: st.win });
 }
 
 const POPUP_PREFS = {
@@ -859,6 +1091,22 @@ function register() {
     load(r.url);
     return { ok: true };
   });
+  ipcMain.handle('tab-switch', (e, id) => {
+    if (!fromShell(e)) return { ok: false };
+    activate(tabById(Number(id)));
+    return { ok: true };
+  });
+  ipcMain.handle('tab-close', (e, id) => {
+    if (!fromShell(e)) return { ok: false };
+    const tab = tabById(Number(id));
+    if (tab) closeTab(tab);
+    return { ok: true };
+  });
+  ipcMain.handle('tab-new', (e) => {
+    if (!fromShell(e)) return { ok: false };
+    openTab({}, false);
+    return { ok: true };
+  });
   ipcMain.handle('wipe-all', (e) => {
     if (!fromShell(e)) return { ok: false };
     wipeAll();
@@ -1037,7 +1285,7 @@ function createWindow() {
   st.win.on('closed', () => {
     st.win = null;
   });
-  createView();
+  activate(createTab({}));
   st.win.webContents.once('did-finish-load', push);
   st.win.loadFile(path.join(__dirname, '..', 'ui', 'index.html'));
 }
