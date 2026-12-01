@@ -291,7 +291,9 @@
     **Open image in new tab** (http/https images). Entries exist only for
     `http`/`https` addresses that are not on the block list, and show the
     host. No Copy, no page menu. Up to 8 tabs (`MAX_TABS`); the strip sits
-    under the toolbar and shows from two tabs on. Each tab is its own
+    under the toolbar and shows from two tabs on. A background tab follows
+    the **Line** row (0.22.0): with Images Off or slow mode it fetches no
+    pictures, fonts or pings until it is opened. Each tab is its own
     `WebContentsView` on the same non-persistent session with every guard of
     the first one (`createTab`); `st.view` is the active tab's view, and
     `error`, `pendingCert`, `pendingLeave` and `blockedSite` are saved per tab.
@@ -326,7 +328,9 @@
   - https first (public http is upgraded; "Open anyway (not secure)" when a site
     has none). Certificate errors are refused; only hosts on a private network
     may be trusted, and only until it closes.
-  - Third-party cookies are accepted and dropped: never stored, never sent.
+  - Third-party cookies are accepted and dropped: never stored, never sent;
+    in a frame from another site `document.cookie` reads empty and
+    `cookieStore` is gone (0.22.0, `src/nocookie.js`).
     Script pop-ups are accepted and dropped (a hidden, muted window whose
     requests are all cancelled, closed after 3 s); a clicked new-tab link opens
     in the same page (tabs open only from the right-click menu, below). **Allow for this site** (until it closes) lets that
@@ -334,8 +338,11 @@
     for sign-ins.
   - A site's own cookies and storage (local storage, IndexedDB, service
     workers, cache) do not outlive your visit to it either: navigating to a
-    different site's address or a link to one clears the site being left,
-    scoped to its own origin, the moment the new page starts loading. Staying
+    different site's address or a link to one clears the site being left
+    (0.22.0, `src/siteclear.js`: every origin of the site that loaded a page
+    or frame, the bare site and `www.`, every cookie of its domain, and what
+    frames from other sites stored under it), the moment the new page starts
+    loading. Staying
     on one site, redirects included, is unaffected. **Allow for this site**
     exempts it from this too, for as long as it stays allowed.
   - A watchdog (`src/watchdog.js`) clears a site the same way, with a notice

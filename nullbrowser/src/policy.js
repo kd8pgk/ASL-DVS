@@ -329,6 +329,7 @@ module.exports = {
   hostOf,
   originOf,
   isPrivateHost,
+  isIp,
   siteOf,
   isThirdParty,
   normalizeInput,
