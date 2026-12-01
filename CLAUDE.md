@@ -447,11 +447,20 @@
   Keep using these names for anything new of the same kind, in `nullbrowser/`
   only; nothing in `desktop/` is renamed.
 
-## Desktop Downloader (`downloader/`)
+## Null Downloader (`downloader/`)
 
-- **Desktop Downloader** is a separate download manager in `downloader/`, an
-  Electron app in JavaScript, independent of Null Browser (nothing shared at
-  run time). Linux AppImage. Not on the stable/testing channels.
+- **Null Downloader** (named Desktop Downloader until 0.7.0) is a separate
+  download manager in `downloader/`, an Electron app in JavaScript, independent
+  of Null Browser (nothing shared at run time). Linux AppImage. Not on the
+  stable/testing channels.
+- **Naming (0.8.0).** Only what the user sees says "Null Downloader" (window,
+  logo, messages, menu entry name, `NullDownloader-X.Y.Z.AppImage`). System
+  names stay, like the `asl_dvs` rule: `downloader/`, `changelogs/downloader.md`,
+  tags `downloader-vX.Y.Z`, executable, `.desktop` file and window class
+  `desktopdownloader`, `~/.local/share/desktop-downloader/`, the RAM folder
+  `desktop-downloader-<uid>` (Null Browser finds the socket there), `dsdl:`, and
+  the data folder `~/.config/Desktop Downloader/` (set with `app.setPath`, since
+  the app name no longer gives it).
 - **One file at a time**, in the order of the queue (`src/queue.js`). Files are
   fetched by `src/fetch.js` straight into a file (never held in memory), resumed
   with `Range` + `If-Range`, retried without giving up while the line is down,
@@ -548,7 +557,7 @@
   publishes the AppImage on `main` as a pre-release `downloader-vX.Y.Z`.
 - **After a build is merged, post its AppImage link** (check the release
   exists first):
-  `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/DesktopDownloader-X.Y.Z.AppImage`
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/NullDownloader-X.Y.Z.AppImage`
 
 ## Attack lab (`attacklab/`)
 

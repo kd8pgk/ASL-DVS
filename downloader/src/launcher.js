@@ -55,7 +55,7 @@ function desktopEntry({ exec, version }) {
   return [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=Desktop Downloader',
+    'Name=Null Downloader',
     'Comment=Downloads one file at a time, resumes after drops, checks each file before release',
     `Exec=${cmd} %u`,
     `TryExec=${String(exec).replace(/%/g, '%%')}`,

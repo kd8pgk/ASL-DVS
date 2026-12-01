@@ -73,11 +73,11 @@ jobs:
         run: |
           v=$(node -p "require('./downloader/package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          ls -l downloader/dist/DesktopDownloader-$v.AppImage
+          ls -l downloader/dist/NullDownloader-$v.AppImage
       - uses: actions/upload-artifact@v4
         with:
-          name: DesktopDownloader-${{ steps.img.outputs.version }}
-          path: downloader/dist/DesktopDownloader-${{ steps.img.outputs.version }}.AppImage
+          name: NullDownloader-${{ steps.img.outputs.version }}
+          path: downloader/dist/NullDownloader-${{ steps.img.outputs.version }}.AppImage
       - name: Publish the test build
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
@@ -85,9 +85,9 @@ jobs:
           V: ${{ steps.img.outputs.version }}
         run: |
           tag="downloader-v$V"
-          title="Desktop Downloader $V (test build)"
+          title="Null Downloader $V (test build)"
           notes="Linux test build, one AppImage. Not signed. See changelogs/downloader.md."
-          f="downloader/dist/DesktopDownloader-$V.AppImage"
+          f="downloader/dist/NullDownloader-$V.AppImage"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" "$f" --clobber
             gh release edit "$tag" --title "$title" --notes "$notes"

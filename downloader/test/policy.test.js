@@ -99,3 +99,17 @@ test('Downloads comes from user-dirs.dirs, or ~/Downloads', () => {
   assert.equal(P.downloadsFromUserDirs('XDG_DOWNLOAD_DIR="$HOME/Hent"\n', '/home/a'), '/home/a/Hent');
   assert.equal(P.downloadsFromUserDirs('', '/home/a'), '/home/a/Downloads');
 });
+
+test('the app is called Null Downloader, but keeps its data folder and system names', () => {
+  const main = src('src/main.js');
+  assert.match(main, /app\.setName\('Null Downloader'\);\napp\.setPath\('userData', path\.join\(app\.getPath\('appData'\), 'Desktop Downloader'\)\);/);
+  const pkg = JSON.parse(src('package.json'));
+  assert.equal(pkg.productName, 'Null Downloader');
+  assert.equal(pkg.build.linux.artifactName, 'NullDownloader-${version}.${ext}');
+  assert.equal(pkg.build.linux.executableName, 'desktopdownloader');
+  assert.equal(pkg.build.appId, 'io.github.kd8pgk.desktopdownloader');
+  assert.equal(pkg.desktopName, 'desktopdownloader.desktop');
+  assert.match(src('ui/index.html'), /<title>Null Downloader<\/title>/);
+  assert.match(src('src/launcher.js'), /'Name=Null Downloader'/);
+  assert.match(src('src/ram.js'), /const PREFIX = 'desktop-downloader-';/);
+});

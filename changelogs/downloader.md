@@ -1,6 +1,18 @@
-# Desktop Downloader changelog
+# Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.7.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.8.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.8.0 (2026-12-01)
+
+**Desktop Downloader is now Null Downloader.**
+
+- **What you see changes:** the window title and logo, the start page, the messages, the applications-menu entry (**Add to menu**) and the AppImage, now `NullDownloader-X.Y.Z.AppImage`.
+- **What stays, so nothing breaks:**
+  - **Your data:** `~/.config/Desktop Downloader/`, holding your queue, followed feeds and disk staging, is kept and used as before.
+  - **Hand-off:** the RAM folder `/dev/shm/desktop-downloader-<uid>/` (where Null Browser 0.22.0 finds the hand-off socket) and `dsdl:` links.
+  - **System names:** the executable, `.desktop` file and window class `desktopdownloader`, the installed copy in `~/.local/share/desktop-downloader/`, the repository folder `downloader/`, this changelog's file name and the release tags `downloader-vX.Y.Z`.
+- **Updating the menu entry:** if you added the app to your menu before, press **Remove from menu** and **Add to menu** once to update the entry's name. The app never rewrites it on its own.
+- **Null Browser 0.22.0** still says **Send link to Desktop Downloader** in its right-click menu; that is the same app.
 
 ## 0.7.0 (2026-12-01)
 

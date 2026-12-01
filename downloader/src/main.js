@@ -20,7 +20,8 @@ const SI = require('./sites');
 const G = require('./gutenberg');
 const LV = require('./librivox');
 
-app.setName('Desktop Downloader');
+app.setName('Null Downloader');
+app.setPath('userData', path.join(app.getPath('appData'), 'Desktop Downloader'));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-features', P.DISABLED_FEATURES.join(','));
 for (const sw of P.SWITCHES) {
@@ -790,7 +791,7 @@ function createWindow() {
     height: 680,
     minWidth: 640,
     minHeight: 420,
-    title: 'Desktop Downloader',
+    title: 'Null Downloader',
     backgroundColor: '#0d1117',
     icon: path.join(__dirname, '..', 'ui', 'icon.png'),
     show: true,
