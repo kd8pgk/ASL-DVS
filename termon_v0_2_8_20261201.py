@@ -24,7 +24,6 @@ import struct
 import syslog
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
@@ -32,7 +31,7 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 DATE_STR = "2026-11-13"
 APP_NAME = "Terminal Monitor"
 SERVICE_NAME = "termon.service"
@@ -149,16 +148,51 @@ def _clean_env(**extra):
     return env
 
 
-def atomic_write(path, content, mode=0o644):
+def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
+    import os
+    import secrets
+    import stat
+    path = os.fspath(path)
+    if isinstance(data, str):
+        data = data.encode("utf-8")
     folder = os.path.dirname(path) or "."
-    os.makedirs(folder, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix="." + os.path.basename(path) + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        st = None
+    if skip_same and st is not None:
+        try:
+            with open(path, "rb") as fh:
+                if fh.read() == data:
+                    return False
+        except OSError:
+            pass
+    tmp = os.path.join(folder, ".%s.%s.tmp" % (os.path.basename(path), secrets.token_hex(6)))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        if st is not None and os.geteuid() == 0:
+            os.fchown(fd, st.st_uid, st.st_gid)
+        if mode is not None:
+            os.fchmod(fd, mode)
+        elif st is not None:
+            os.fchmod(fd, stat.S_IMODE(st.st_mode))
+        else:
+            os.fchmod(fd, new_mode)
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    try:
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -166,6 +200,20 @@ def atomic_write(path, content, mode=0o644):
         except OSError:
             pass
         raise
+    try:
+        dfd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+    return True
+
+
+def _atomic_write(path, content, mode=0o644):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    atomic_write(path, content, mode)
 
 
 _CFG_LOCK = threading.Lock()
@@ -223,7 +271,7 @@ def save_config(cfg):
                 return
     except OSError:
         pass
-    atomic_write(CONFIG_PATH, content, mode=0o644)
+    _atomic_write(CONFIG_PATH, content, mode=0o644)
 
 
 def _remember_monitor(prog):
@@ -942,6 +990,8 @@ def _run_install(jid, pkg):
 
 
 def firewall_backend():
+    import shutil
+    import subprocess
     try:
         if shutil.which("firewall-cmd") and subprocess.run(
                 ["firewall-cmd", "--state"], capture_output=True, text=True, timeout=10).stdout.strip() == "running":
@@ -949,71 +999,91 @@ def firewall_backend():
         if shutil.which("ufw") and "Status: active" in subprocess.run(
                 ["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout:
             return "ufw"
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.TimeoutExpired):
         pass
     return "none"
 
 
-def _fw_run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
-
-
 def open_firewall_port(port, proto="tcp"):
-    spec = f"{port}/{proto}"
+    import re
+    import subprocess
+    spec = "%d/%s" % (port, proto)
     backend = firewall_backend()
-    try:
-        if backend == "firewalld":
-            zone = _fw_run(["firewall-cmd", "--get-default-zone"])
-            check = ["firewall-cmd", f"--zone={zone}", f"--query-port={spec}"]
-            if _fw_run(["firewall-cmd", f"--zone={zone}", "--get-target"]) == "ACCEPT" or _fw_run(check) == "yes":
-                return "=", f"{spec} is already open in firewalld zone {zone}"
-            _fw_run(["firewall-cmd", f"--zone={zone}", f"--add-port={spec}"])
-            _fw_run(["firewall-cmd", "--permanent", f"--zone={zone}", f"--add-port={spec}"])
-            if _fw_run(check) == "yes":
-                return "+", f"opened {spec} in firewalld zone {zone} (now and after a reboot)"
-            return "!", f"could not open {spec} in firewalld zone {zone}"
-        if backend == "ufw":
-            allow = rf"^{port}/{proto}\s+ALLOW"
-            status = _fw_run(["ufw", "status", "verbose"])
-            if "Default: allow (incoming)" in status or re.search(allow, status, re.M):
-                return "=", f"{spec} is already open in ufw"
-            _fw_run(["ufw", "allow", spec])
-            if re.search(allow, _fw_run(["ufw", "status", "verbose"]), re.M):
-                return "+", f"opened {spec} in ufw"
-            return "!", f"could not open {spec} in ufw"
-    except (OSError, subprocess.SubprocessError) as exc:
-        return "!", f"could not open {spec} in {backend}: {exc}"
-    return "=", f"no active firewall (ufw or firewalld), so {spec} is not blocked"
+    if backend == "firewalld":
+        zone = subprocess.run(["firewall-cmd", "--get-default-zone"],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+        check = ["firewall-cmd", "--zone=" + zone, "--query-port=" + spec]
+        target = subprocess.run(["firewall-cmd", "--zone=" + zone, "--get-target"],
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+        if target == "ACCEPT" or subprocess.run(check, capture_output=True, text=True,
+                                                timeout=10).stdout.strip() == "yes":
+            return "=", "%s is already open in firewalld zone %s" % (spec, zone)
+        subprocess.run(["firewall-cmd", "--zone=" + zone, "--add-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, "--add-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        if subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes":
+            return "+", "opened %s in firewalld zone %s (now and after a reboot)" % (spec, zone)
+        return "!", "could not open %s in firewalld zone %s" % (spec, zone)
+    if backend == "ufw":
+        allow = r"^%d/%s\s+ALLOW" % (port, proto)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if "Default: allow (incoming)" in status or re.search(allow, status, re.M):
+            return "=", "%s is already open in ufw" % spec
+        subprocess.run(["ufw", "allow", spec], capture_output=True, text=True, timeout=10)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if re.search(allow, status, re.M):
+            return "+", "opened %s in ufw" % spec
+        return "!", "could not open %s in ufw" % spec
+    return "=", "no active firewall (ufw or firewalld), so %s is not blocked" % spec
 
 
 def close_firewall_port(port, proto="tcp"):
-    spec = f"{port}/{proto}"
+    import re
+    import subprocess
+    spec = "%d/%s" % (port, proto)
     backend = firewall_backend()
+    if backend == "firewalld":
+        zone = subprocess.run(["firewall-cmd", "--get-default-zone"],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+        check = ["firewall-cmd", "--zone=" + zone, "--query-port=" + spec]
+        was_open = subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes"
+        subprocess.run(["firewall-cmd", "--zone=" + zone, "--remove-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, "--remove-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        if subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes":
+            return "!", "could not close %s in firewalld zone %s" % (spec, zone)
+        if was_open:
+            return "-", "closed %s in firewalld zone %s" % (spec, zone)
+        return "=", "%s was not open in firewalld zone %s" % (spec, zone)
+    if backend == "ufw":
+        allow = r"^%d/%s\s+ALLOW" % (port, proto)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if not re.search(allow, status, re.M):
+            return "=", "%s was not open in ufw" % spec
+        subprocess.run(["ufw", "--force", "delete", "allow", spec], capture_output=True, text=True, timeout=10)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if re.search(allow, status, re.M):
+            return "!", "could not close %s in ufw" % spec
+        if "Default: allow (incoming)" in status:
+            return "!", "closed %s in ufw, but ufw's default allows incoming traffic, so it stays reachable" % spec
+        return "-", "closed %s in ufw" % spec
+    return "=", "no active firewall (ufw or firewalld), so there is no %s rule to close" % spec
+
+
+def _fw_open(port):
     try:
-        if backend == "firewalld":
-            zone = _fw_run(["firewall-cmd", "--get-default-zone"])
-            check = ["firewall-cmd", f"--zone={zone}", f"--query-port={spec}"]
-            was_open = _fw_run(check) == "yes"
-            _fw_run(["firewall-cmd", f"--zone={zone}", f"--remove-port={spec}"])
-            _fw_run(["firewall-cmd", "--permanent", f"--zone={zone}", f"--remove-port={spec}"])
-            if _fw_run(check) == "yes":
-                return "!", f"could not close {spec} in firewalld zone {zone}"
-            return ("-", f"closed {spec} in firewalld zone {zone}") if was_open else \
-                ("=", f"{spec} was not open in firewalld zone {zone}")
-        if backend == "ufw":
-            allow = rf"^{port}/{proto}\s+ALLOW"
-            if not re.search(allow, _fw_run(["ufw", "status", "verbose"]), re.M):
-                return "=", f"{spec} was not open in ufw"
-            _fw_run(["ufw", "--force", "delete", "allow", spec])
-            status = _fw_run(["ufw", "status", "verbose"])
-            if re.search(allow, status, re.M):
-                return "!", f"could not close {spec} in ufw"
-            if "Default: allow (incoming)" in status:
-                return "!", f"closed {spec} in ufw, but ufw's default allows incoming traffic, so it stays reachable"
-            return "-", f"closed {spec} in ufw"
+        return open_firewall_port(port)
     except (OSError, subprocess.SubprocessError) as exc:
-        return "!", f"could not close {spec} in {backend}: {exc}"
-    return "=", f"no active firewall (ufw or firewalld), so {spec} was not blocked"
+        return "!", f"could not open {port}/tcp in the firewall: {exc}"
+
+
+def _fw_close(port):
+    try:
+        return close_firewall_port(port)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "!", f"could not close {port}/tcp in the firewall: {exc}"
 
 
 def _port_free(port):
@@ -1203,7 +1273,7 @@ class Privileged:
         with self._lock:
             table = {str(pid): rec[2] for pid, rec in self._procs.items()}
         try:
-            atomic_write(self.pids_path, json.dumps(table), mode=0o600)
+            _atomic_write(self.pids_path, json.dumps(table), mode=0o600)
         except OSError as exc:
             log(f"cannot record running terminals: {exc}")
 
@@ -1229,7 +1299,7 @@ class Privileged:
                 except OSError:
                     pass
         try:
-            atomic_write(self.pids_path, "{}", mode=0o600)
+            _atomic_write(self.pids_path, "{}", mode=0o600)
         except OSError:
             pass
         return killed
@@ -1372,7 +1442,7 @@ class Privileged:
                 except OSError as exc:
                     raise PrivError(500, f"Could not save the config: {exc}")
                 audit(f"port: changed from {cur} to {port} (requested from {who})")
-                for action, number in ((open_firewall_port, port), (close_firewall_port, cur)):
+                for action, number in ((_fw_open, port), (_fw_close, cur)):
                     mark, msg = action(number)
                     if mark == "=":
                         log(f"firewall: {msg}")
@@ -1456,7 +1526,7 @@ class Privileged:
                 raise PrivError(500, f"Could not apply the change: {exc}")
         if os.path.exists(SYSTEMD_SERVICE_PATH):
             try:
-                atomic_write(SYSTEMD_SERVICE_PATH, _web_unit_text(name), mode=0o644)
+                _atomic_write(SYSTEMD_SERVICE_PATH, _web_unit_text(name), mode=0o644)
             except OSError as exc:
                 raise PrivError(500, f"Could not rewrite the unit: {exc}")
             _systemctl("daemon-reload")
@@ -3633,15 +3703,15 @@ def install_service():
             sys.exit("Could not create the HTTPS certificate (is openssl installed?). "
                      "Install it, or set https = false in " + CONFIG_PATH + ".")
         _chown_tls(cfg["web_user"])
-    atomic_write(HELPER_SERVICE_PATH, _helper_unit_text(), mode=0o644)
-    atomic_write(SYSTEMD_SERVICE_PATH, _web_unit_text(cfg["web_user"]), mode=0o644)
+    _atomic_write(HELPER_SERVICE_PATH, _helper_unit_text(), mode=0o644)
+    _atomic_write(SYSTEMD_SERVICE_PATH, _web_unit_text(cfg["web_user"]), mode=0o644)
     _report_talker()
     _systemctl("daemon-reload")
     for unit in (HELPER_SERVICE, SERVICE_NAME):
         r = _systemctl("enable", "--now", unit)
         if r.returncode != 0:
             sys.exit((r.stderr or r.stdout).strip() or f"systemctl enable {unit} failed")
-    mark, fw_msg = open_firewall_port(cfg["port"])
+    mark, fw_msg = _fw_open(cfg["port"])
     print(f"  Firewall: {fw_msg}" + ("  (open it by hand, or the page will not answer from the LAN)" if mark == "!" else ""))
     print(f"{APP_NAME} v{VERSION} installed and started.\n"
           f"  The web page runs as '{cfg['web_user']}'; the root helper starts the terminals.\n"
@@ -3654,7 +3724,7 @@ def uninstall_service():
     _require_root("--uninstall")
     _refuse_inside_termon("--uninstall")
     _remove_existing()
-    mark, fw_msg = close_firewall_port(load_config()["port"])
+    mark, fw_msg = _fw_close(load_config()["port"])
     print(f"Firewall: {fw_msg}")
     print(f"{APP_NAME} removed. Config kept at {CONFIG_PATH}. The '{load_config()['web_user']}' user is kept.")
 
