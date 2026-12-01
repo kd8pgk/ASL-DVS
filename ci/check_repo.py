@@ -65,6 +65,38 @@ JS_COPIES = (
     ("nulldownloader/src/store.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
     ("nullreader/ui/app.js", "nulldownloader/ui/app.js", ("$",)),
 )
+PY_COPIES = (
+    ("noderecorder", "nodetalker", (
+        "log_event", "_parse_bool", "_norm_int", "_norm_node", "_norm_gain", "_norm_notch", "_cfg_get",
+        "_remove_quiet", "_atomic_write", "_read_shadow_hash", "_crypt_verify", "_verify_root_password",
+        "_root_backend_available", "_pw_stamp", "_is_lan", "_sd_notify", "_http_responsive", "_ulaw_byte",
+        "_samples", "ulaw_encode", "frame_db", "tune_value", "apply_gain", "fade_out", "fade_in", "peak_db",
+        "_hp_section", "_notch_section", "paced_loop", "udp_socket", "AmiRefused", "_squash",
+        "_is_node_name", "_find_stanza", "_strip_comment", "_backup_rpt", "_write_rpt", "_write_failed",
+        "allmon_follow", "_changed", "_reset_installed", "disconnect_all_status", "_reset_step",
+        "_reset_bg", "quick_links", "pi_read_temp", "pi_read_throttled", "pi_flags", "pi_sample", "pi_loop",
+        "pi_snapshot", "iax_bindport", "ast_cli_fast", "ast_cli", "ilink", "rpt_links",
+        "_lstats_invalidate", "_file_key", "_label", "_server_key", "_mode_of", "_mode_safe", "_clean_tg",
+        "dstar_tune_str", "_norm_m17_fav", "_norm_gain_opt", "_norm_fav", "_norm_net", "nets_public",
+        "fav_target", "fav_name", "_fav_section", "_fav_gain_tail", "_fav_line", "parse_fav_conf",
+        "dashboard_conf", "main_node", "_json_favs", "_write_fav_doc", "fav_doc", "fav_load", "nets_load",
+        "favcfg", "nets_save", "nets_import", "_norm_callsign", "digital_save", "_ini_read", "_ports_of",
+        "bridge_nodes", "callsign_now", "port_open", "port_open_cached", "_read_local_key", "local_key",
+        "dash_call", "_connect_node", "m17_current", "_has_m17", "nc_running", "dvs_path", "dvs",
+        "_svc_active", "_gateway_up", "service_states", "_linked", "_solo_load", "_m17_ini_text",
+        "_m17_park", "_m17_present", "m17_lookup", "is_private", "perm_links", "drop_link", "_leave",
+        "_busy", "_guard_owner", "_guard_drop", "guard_loop", "_hide", "_nc_old", "nc_dvs_current",
+        "nc_dvs_target", "_has_dvs", "solo_disconnect", "solo_status", "digital_info", "wait_link",
+        "_link_outcome", "_set_active", "_clear_active", "_fav_at", "fav_disconnect",
+        "_fav_disconnect_impl", "_still_linked", "drop_peers", "_host_url", "_list_text", "_ysf_rows",
+        "_tg_host_rows", "_stfu_rows", "_dstar_rows", "_m17_rows", "_tune_paths", "tune_list",
+        "_astdb_rows", "_echodb_rows", "_tune_fav", "_tune_connect_impl", "tune_connect", "tune_disconnect",
+        "_tune_disconnect_impl", "tuned_text", "_dvs_label", "astdb_name", "svx_events", "_svx_ready",
+        "_svx_send", "_svx_saved_rows", "_svx_link_bridge", "svx_release", "svx_text", "svx_now",
+        "_bridge_tune", "_default_tune_mode", "tuned_now", "_has_line", "Server", "_write_launcher",
+        "_remove_launcher_if_unused", "_systemctl", "_replace_link", "setup_pending", "setup_mark",
+        "_print_digital")),
+)
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
 SH_TITLE_RE = re.compile(r"^#\s*\S+\.sh\s+v\S+")
@@ -687,6 +719,26 @@ def js_top_blocks(text):
     return out
 
 
+def check_py_copies(rev, head_tools):
+    for copy, ref, names in PY_COPIES:
+        for ref_path in head_tools.get(ref, [])[-1:]:
+            try:
+                theirs = top_functions(show(rev, ref_path) or "")
+            except SyntaxError:
+                continue
+            for path in head_tools.get(copy, []):
+                try:
+                    mine = top_functions(show(rev, path) or "")
+                except SyntaxError:
+                    continue
+                for name in names:
+                    if name not in theirs:
+                        if name in mine:
+                            fail(f"{ref_path}: no longer has {name}; update PY_COPIES in ci/check_repo.py")
+                    elif mine.get(name) != theirs[name]:
+                        fail(f"{path}: {name} differs from {ref_path}; the copy is kept exact, so change both (CLAUDE.md)")
+
+
 def check_js_copies():
     for copy, ref, names in JS_COPIES:
         if not (os.path.isfile(copy) and os.path.isfile(ref)):
@@ -782,6 +834,7 @@ def main():
             if parse_tool(path)[0] in SHARED_LOOK_TOOLS:
                 check_shared_look(path, show(args.head, path))
     check_shared_code(args.head, head_tools)
+    check_py_copies(args.head, head_tools)
 
     readme = read("README.md") if os.path.isfile("README.md") else ""
     changed = [p for p in added + modified if os.path.isfile(p)]

@@ -569,6 +569,25 @@ class CheckTests(unittest.TestCase):
         self.shared("\n\ndef helper():\n    return 2\n")
         self.assertCheck(False, "differs from shared/confio.py")
 
+    def pair(self, talker_def, recorder_def):
+        t = self.r.build("nodetalker", "1.0.0", None)
+        self.r.write(t, tool_text("1.0.0") + talker_def)
+        r = self.r.build("noderecorder", "1.0.0", None)
+        self.r.write(r, tool_text("1.0.0") + recorder_def)
+        self.r.commit("pair", T0 + DAY)
+
+    def test_py_copy_matches(self):
+        self.pair("\n\ndef log_event():\n    return 1\n", "\n\ndef log_event():\n    return 1\n")
+        self.assertCheck(True)
+
+    def test_py_copy_drift(self):
+        self.pair("\n\ndef log_event():\n    return 1\n", "\n\ndef log_event():\n    return 2\n")
+        self.assertCheck(False, "log_event differs from nodetalker_v1_0_0")
+
+    def test_py_copy_reference_lost(self):
+        self.pair("", "\n\ndef log_event():\n    return 1\n")
+        self.assertCheck(False, "update PY_COPIES")
+
     def test_shared_copy_missing(self):
         self.shared("")
         self.assertCheck(False, "must carry helper")
