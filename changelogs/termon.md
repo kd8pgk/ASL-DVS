@@ -1,6 +1,13 @@
 # Terminal Monitor (termon) changelog
 
-Current file: `termon_v0_2_7_20261201.py`. Newest entries first.
+Current file: `termon_v0_2_8_20261201.py`. Newest entries first.
+
+## 0.2.8 (2026-12-01)
+
+Shared file writing and firewall code. This is a release: these functions changed.
+
+- **File writes** use the shared `atomic_write` from `shared/confio.py` through a small `_atomic_write` that still makes the folder first. A rewritten file keeps its owner, the temporary file gets a random name and is never followed through a link, and the folder is synced after the rename.
+- **Firewall** opening and closing use the shared `firewall_backend`, `open_firewall_port` and `close_firewall_port`. A failing `ufw` or `firewall-cmd` is still reported as a firewall message instead of stopping the install or the port change (`_fw_open` and `_fw_close` catch it). The message for no active firewall when closing now reads "so there is no 7878/tcp rule to close".
 
 ## 0.2.7 (2026-12-01)
 
