@@ -107,7 +107,8 @@ async function main() {
   await waitFor(() => child.exitCode !== null, 10000);
   await waitFor(() => !fs.existsSync(ram), 10000);
   const written = walk(home).map((p) => p.slice(home.length + 1)).filter((p) => !p.startsWith(`.config${path.sep}Desktop Downloader`) && p !== '.config');
-  assert.deepEqual(written, [], 'only the app data folder is written in home');
+  const systemCache = /^(\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts|\.local\/share\/pki|\.local\/share\/pki\/nssdb(\/(cert9\.db|key4\.db|pkcs11\.txt))?)$/;
+  assert.deepEqual(written.filter((p) => !systemCache.test(p)), [], 'only the app data folder and the system font and certificate caches are written in home');
   fs.rmSync(home, { recursive: true, force: true });
   console.log('package ok');
 }
