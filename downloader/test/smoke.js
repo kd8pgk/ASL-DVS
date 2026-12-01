@@ -179,7 +179,7 @@ async function main() {
   });
   const written = walk(home).map((p) => p.slice(home.length + 1));
   console.log(`written in home: ${written.filter((p) => !p.startsWith('.config/Desktop Downloader/')).join(', ')}`);
-  const systemCache = /^(\.config|\.config\/Desktop Downloader|\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts)$/;
+  const systemCache = /^(\.config|\.config\/Desktop Downloader|\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts|\.local\/share\/pki|\.local\/share\/pki\/nssdb(\/(cert9\.db|key4\.db|pkcs11\.txt))?)$/;
   assert.deepEqual(written.filter((p) => !p.startsWith('.config/Desktop Downloader/') && !systemCache.test(p)), [], 'only the data folder and the system font cache are written in home');
   console.log('smoke ok');
 }
