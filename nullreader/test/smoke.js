@@ -1,6 +1,7 @@
 const { _electron } = require('playwright');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const BM = require('./bookmaker');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -76,7 +77,7 @@ async function startPibrary() {
   const dir = path.join(tmp, 'pibrary');
   for (const d of ['config', 'staged', 'lib/books/Sea', 'lib/pdf']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'fixtures', 'book.txt'), path.join(dir, 'lib', 'books', 'Sea', 'keeper.txt'));
-  fs.writeFileSync(path.join(dir, 'lib', 'books', 'later.epub'), 'PK');
+  fs.writeFileSync(path.join(dir, 'lib', 'books', 'later.epub'), BM.makeEpub({ title: 'Shelf Copy' }));
   fs.writeFileSync(path.join(dir, 'lib', 'pdf', 'manual.pdf'), '%PDF-1.4\n%%EOF\n');
   const port = 20000 + Math.floor(Math.random() * 20000);
   fs.writeFileSync(path.join(dir, 'config', 'pibrary.conf'), `[pibrary]\nport = ${port}\nauth_enabled = true\nlibrary_root = ${path.join(dir, 'lib')}\n`);
@@ -212,9 +213,12 @@ async function main() {
     assert.equal(await win.inputValue('#pib-pass'), '', 'the password field is emptied');
     const names = await win.locator('#pib-list li.book .mlabel').allTextContents();
     assert.deepEqual(names.sort(), ['keeper.txt', 'later.epub', 'manual.pdf']);
-    assert.equal(await win.locator('#pib-list li.book.off').count(), 2, 'EPUB and PDF wait for a later version');
+    assert.equal(await win.locator('#pib-list li.book.off').count(), 1, 'only the PDF waits for a later version');
     assert.match(await win.textContent('#pib-note'), /each browser/, 'an SD-card Pibrary keeps no places, and says so');
-    await win.click('#pib-list li.book:not(.off) .mlabel');
+    await win.click('#pib-list li.book:has-text("later.epub") .mlabel');
+    await waitFor(async () => (await win.title()) === 'later.epub - Null Reader', 'the Pibrary EPUB open');
+    assert.match(await win.textContent('#info'), /^Shelf Copy \u00b7 EPUB/);
+    await win.click('#pib-list li.book:has-text("keeper.txt") .mlabel');
     await waitFor(async () => (await win.title()) === 'keeper.txt - Null Reader', 'the Pibrary book open');
     assert.deepEqual(await win.evaluate(() => Array.from(document.querySelectorAll('#doc > *')).map((e) => {
       const c = Array.from(e.classList).filter((x) => x !== 'marked').join('.');
@@ -245,6 +249,31 @@ async function main() {
   } else {
     console.log('note: no pibrary_v*.py next to nullreader/, so the Pibrary part was skipped');
   }
+
+  fs.writeFileSync(path.join(secret, 'keeper.epub'), BM.makeEpub());
+  await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'keeper.epub'));
+  await win.waitForSelector('#doc figure.img img', { state: 'attached' });
+  assert.equal(await win.title(), 'keeper.epub - Null Reader');
+  assert.deepEqual(await win.locator('#doc h1, #doc h2').allTextContents(), ['Chapter I', 'Chapter II']);
+  await waitFor(() => win.evaluate(() => {
+    const im = document.querySelector('#doc figure.img img');
+    im.scrollIntoView();
+    return im.complete && im.naturalWidth === 1;
+  }), 'the EPUB picture shown from memory');
+  assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontWeight), '300');
+  assert.equal(await win.locator('#doc script').count(), 0);
+  assert.equal(await win.evaluate(() => document.querySelector('#doc p em, #doc p i') !== null), true);
+  await win.selectOption('#mode', 'written');
+  await win.waitForSelector('#doc .l');
+  await win.selectOption('#mode', 'formatted');
+  await win.waitForSelector('#doc figure.img', { state: 'attached' });
+  fs.writeFileSync(path.join(secret, 'watch.cbz'), BM.makeCbz());
+  await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'watch.cbz'));
+  await waitFor(async () => (await win.locator('#doc.comic figure.img img').count()) === 3, 'the comic pages');
+  assert.equal(await win.isDisabled('#mode'), true);
+  fs.writeFileSync(path.join(secret, 'locked.epub'), BM.makeEpub({ drm: 'adobe' }));
+  r = await win.evaluate((p) => window.nr.openPath(p, 'formatted'), path.join(secret, 'locked.epub'));
+  assert.match(r.error, /DRM/);
 
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'server.log'));
   await win.waitForSelector('#doc.mono .l');

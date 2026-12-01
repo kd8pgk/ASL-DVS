@@ -5,7 +5,7 @@ const net = require('node:net');
 const TIMEOUT_MS = 15000;
 const MAX_JSON = 8 * 1024 * 1024;
 const POS_LIMIT = 9999999;
-const TEXT_EXTS = ['.txt', '.md', '.markdown'];
+const TEXT_EXTS = ['.txt', '.md', '.markdown', '.epub', '.fb2', '.odt', '.docx', '.rtf', '.mobi', '.azw3', '.cbz'];
 const KINDS = ['book', 'pdf'];
 
 function privateIp(ip) {

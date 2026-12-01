@@ -95,7 +95,7 @@ test('connect, list the shelf, fetch a book and keep the place on Pibrary', asyn
   const login = f.seen.find((s) => s.url === '/api/login' && s.body.includes('"pw"'));
   assert.equal(login.xrw, 'XMLHttpRequest');
   const shelf = await c.shelf();
-  assert.deepEqual(shelf.items.map((i) => [i.kind, i.name, i.text]), [['book', 'a.txt', true], ['book', 'b.epub', false], ['pdf', 'c.pdf', false]]);
+  assert.deepEqual(shelf.items.map((i) => [i.kind, i.name, i.text]), [['book', 'a.txt', true], ['book', 'b.epub', true], ['pdf', 'c.pdf', false]]);
   assert.ok(f.seen.filter((s) => s.url.startsWith('/api/lib/')).every((s) => s.cookie === 'pibrary_session=abc'));
   const item = shelf.items[0];
   const got = await c.fetchBook(item, 1024);

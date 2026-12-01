@@ -8,6 +8,7 @@ const T = require('./text');
 const M = require('./markdown');
 const B = require('./bookmarks');
 const PB = require('./pibrary');
+const F = require('./formats');
 
 app.setName('Null Reader');
 
@@ -53,7 +54,7 @@ app.disableHardwareAcceleration();
 
 const BOOKMARKS = B.storePath(REAL_CONFIG);
 const OPEN_FILTERS = [
-  { name: 'Text and Markdown', extensions: ['txt', 'text', 'md', 'markdown', 'log', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'nfo', 'srt'] },
+  { name: 'Books and text', extensions: ['epub', 'fb2', 'zip', 'odt', 'docx', 'rtf', 'mobi', 'azw3', 'azw', 'prc', 'cbz', 'txt', 'text', 'md', 'markdown', 'log', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'nfo', 'srt'] },
   { name: 'All files', extensions: ['*'] },
 ];
 
@@ -108,6 +109,7 @@ function marksView() {
 }
 
 function layout(book, mode) {
+  if (book.kind === 'rich' && (mode !== 'written' || book.comic)) return { blocks: book.blocks };
   if (mode === 'written' || book.kind === 'mono') return T.formatPlain(book.text);
   if (book.kind === 'markdown') return M.formatMarkdown(book.text);
   return T.formatProse(book.text);
@@ -118,7 +120,7 @@ function bookView(mode) {
   if (!b) return null;
   const m = mode === 'written' ? 'written' : 'formatted';
   const out = layout(b, m);
-  return { name: b.name, kind: b.kind, encoding: b.encoding, size: b.size, length: b.text.length, mode: m, blocks: out.blocks, marks: marksView(), from: b.from ? 'pibrary' : 'file' };
+  return { name: b.name, kind: b.kind, encoding: b.encoding, size: b.size, length: b.text.length, mode: m, blocks: out.blocks, marks: marksView(), from: b.from ? 'pibrary' : 'file', title: b.title || '', comic: Boolean(b.comic) };
 }
 
 function readBook(file) {
@@ -130,7 +132,7 @@ function readBook(file) {
     return { error: 'the file could not be found' };
   }
   if (!stat.isFile()) return { error: 'that is not a file' };
-  if (stat.size > T.MAX_BYTES) return { error: `the file is larger than ${T.MAX_BYTES / 1024 / 1024} MB` };
+  if (stat.size > F.MAX_RICH_BYTES) return { error: `the file is larger than ${F.MAX_RICH_BYTES / 1024 / 1024} MB` };
   let buf;
   try {
     buf = fs.readFileSync(file);
@@ -141,9 +143,14 @@ function readBook(file) {
 }
 
 function bookFromBuffer(buf, fileName) {
-  if (T.looksBinary(buf)) return { error: 'this is not a text file; PDF and EPUB come in a later version' };
-  const { text, encoding } = T.decode(buf);
   const name = B.baseName(fileName);
+  const rich = F.readRich(buf, name);
+  if (rich && rich.error) return { error: rich.error };
+  if (rich) return { book: { name, kind: 'rich', format: rich.label, title: rich.title, comic: Boolean(rich.comic), encoding: rich.label, size: buf.length, hash: B.hashOf(buf), text: rich.text, blocks: rich.blocks } };
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return { error: 'PDF opens in a later version of Null Reader' };
+  if (T.looksBinary(buf)) return { error: 'this is not a text file or a book Null Reader can read' };
+  if (buf.length > T.MAX_BYTES) return { error: `a text file larger than ${T.MAX_BYTES / 1024 / 1024} MB is not opened` };
+  const { text, encoding } = T.decode(buf);
   const kind = T.kindOfName(name) === 'unknown' ? 'prose' : T.kindOfName(name);
   return { book: { name, kind, encoding, size: buf.length, hash: B.hashOf(buf), text: T.normalize(text) } };
 }
@@ -191,7 +198,7 @@ function shelfItem(kind, id) {
 }
 
 async function fetchShelfBook(item) {
-  const r = await pib.fetchBook(item, T.MAX_BYTES);
+  const r = await pib.fetchBook(item, F.MAX_RICH_BYTES);
   if (r.error) return r;
   const got = bookFromBuffer(r.buf, item.name);
   if (got.error) return got;

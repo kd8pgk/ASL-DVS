@@ -1,6 +1,22 @@
 # Null Reader changelog
 
-Current version: `0.2.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.3.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.3.0 (2026-12-01)
+
+**E-books (phase 2).** Null Reader reads e-book files with its own readers (no libraries), shown in Readex Pro Light like text, with the book's headings, emphasis, lists, quotes, tables and pictures. Bookmarks, both views, the Pibrary shelf and reading places work for them as for text.
+
+- **EPUB 2 and 3.** Chapters in the book's reading order (the spine; parts marked non-linear, such as the navigation page, are left out), a section break between chapters, the book's title from its metadata. Scripts, styles, forms, embedded frames and page-number markers are dropped; a link to a web address is shown (address on hover) but never followed.
+- **Kindle MOBI and AZW3** (also `.azw`, `.prc`): PalmDOC-compressed and uncompressed books, with their pictures and page breaks. Books with Huffman (HUFF/CDIC) compression say so and are not opened yet.
+- **FictionBook** (`.fb2`, `.fb2.zip`): cover, nested sections, epigraphs, poems (kept line by line), notes.
+- **Word** (`.docx`) and **OpenDocument** (`.odt`): headings (by style name, in any language's style ids), bold and italic, lists, quotes, tables and pictures.
+- **RTF**: code pages, Unicode, bold and italic, outline headings and lists; embedded pictures and objects are skipped.
+- **Comics** (`.cbz`): the pages in natural order (`page2` before `page10`), one under the other, with the title from `ComicInfo.xml`.
+- **DRM is refused**, with a plain message: an EPUB with Adobe rights or encrypted content (font obfuscation alone is fine), and a Kindle book with its encryption flag set.
+- **Pictures** stay in memory: only JPEG, PNG, GIF and WebP, checked by their first bytes (never SVG), at most 16 MB each and 160 MB a book, shown from `data:` addresses (the page policy allows `img-src data:`; the page still makes no network request).
+- **Safety.** Archives are read in memory with limits on files (20,000), size (64 MB a file, 256 MB unpacked in all; a zip bomb stops at its stated size), encrypted entries and zip64 refused, and every unpacked size checked against the archive's own record. The XML reader never reads a DOCTYPE's entities (no outside files, no entity expansion), caps nodes and depth, and copes with broken markup. Books up to 64 MB open; text files stay at 32 MB.
+- **Pibrary:** EPUB, Kindle, FictionBook, Word, OpenDocument, RTF and comic books on the Books shelf now open; only PDFs wait for phase 3.
+- **As written** shows a book's plain text (not for comics).
 
 ## 0.2.0 (2026-12-01)
 

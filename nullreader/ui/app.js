@@ -85,10 +85,20 @@ function blockEl(b) {
     case 'li': {
       e = el('div', 'li');
       e.style.marginLeft = `${(b.depth || 0) * 1.4}em`;
-      e.appendChild(el('span', 'mk', b.mark || '\u2022'));
+      e.appendChild(el('span', 'mk', b.mark == null ? '\u2022' : b.mark));
       const body = el('span');
       runsInto(body, b.runs);
       e.appendChild(body);
+      break;
+    }
+    case 'img': {
+      e = el('figure', 'img');
+      const im = el('img');
+      im.alt = b.alt || '';
+      im.decoding = 'async';
+      im.loading = 'lazy';
+      if (/^data:image\/(jpeg|png|gif|webp);base64,/.test(b.src || '')) im.src = b.src;
+      e.appendChild(im);
       break;
     }
     case 'row':
@@ -130,8 +140,9 @@ function render(v, at) {
   document.title = `${v.name} - Null Reader`;
   $('name').title = v.name;
   $('mark').disabled = false;
-  $('info').textContent = `${v.encoding} \u00b7 ${sizeText(v.size)}${v.kind === 'markdown' ? ' \u00b7 Markdown' : ''}`;
-  $('mode').disabled = v.kind === 'mono';
+  $('info').textContent = `${v.title ? `${v.title} \u00b7 ` : ''}${v.encoding} \u00b7 ${sizeText(v.size)}${v.kind === 'markdown' ? ' \u00b7 Markdown' : ''}`;
+  $('mode').disabled = v.kind === 'mono' || v.comic;
+  doc.classList.toggle('comic', Boolean(v.comic));
   applyLook();
   drawMarks();
   goTo(at || 0);
