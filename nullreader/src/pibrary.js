@@ -55,7 +55,7 @@ function textBook(name) {
 }
 
 function posKey(it) {
-  return `book:${it.rel}:${it.size}`;
+  return it.kind === 'pdf' ? `book:@pdf/${it.rel}:${it.size}` : `book:${it.rel}:${it.size}`;
 }
 
 function posScale(at, length) {
@@ -76,7 +76,7 @@ function cleanItem(it, kind) {
   const name = String(it.name || '');
   const size = Number(it.size);
   if (!id || id.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(id) || !rel || rel.length > 1024 || !name || !Number.isSafeInteger(size) || size < 0) return null;
-  return { kind, id, rel: rel.replace(/[\u0000-\u001f\u007f]/g, ''), name: name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255), size, text: kind === 'book' && textBook(name) };
+  return { kind, id, rel: rel.replace(/[\u0000-\u001f\u007f]/g, ''), name: name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 255), size, text: kind === 'pdf' || (kind === 'book' && textBook(name)) };
 }
 
 function cookieFrom(headers) {
@@ -213,7 +213,7 @@ function createClient(opts = {}) {
     await loadPositions();
     for (const it of out.items) {
       const e = s.positions && s.positions[posKey(it)];
-      if (it.kind === 'book' && e && !e.del && e.d > 0) it.pct = Math.round((e.t / e.d) * 100);
+      if (e && !e.del && e.d > 0) it.pct = Math.round((e.t / e.d) * 100);
     }
     out.posNote = s.posNote;
     return out;

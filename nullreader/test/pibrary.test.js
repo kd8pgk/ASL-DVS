@@ -95,7 +95,7 @@ test('connect, list the shelf, fetch a book and keep the place on Pibrary', asyn
   const login = f.seen.find((s) => s.url === '/api/login' && s.body.includes('"pw"'));
   assert.equal(login.xrw, 'XMLHttpRequest');
   const shelf = await c.shelf();
-  assert.deepEqual(shelf.items.map((i) => [i.kind, i.name, i.text]), [['book', 'a.txt', true], ['book', 'b.epub', true], ['pdf', 'c.pdf', false]]);
+  assert.deepEqual(shelf.items.map((i) => [i.kind, i.name, i.text]), [['book', 'a.txt', true], ['book', 'b.epub', true], ['pdf', 'c.pdf', true]]);
   assert.ok(f.seen.filter((s) => s.url.startsWith('/api/lib/')).every((s) => s.cookie === 'pibrary_session=abc'));
   const item = shelf.items[0];
   const got = await c.fetchBook(item, 1024);
@@ -147,7 +147,9 @@ test('shelf items are checked like any input', () => {
   assert.equal(PB.cleanItem({ id: 'ab', rel: '', name: 'x', size: 1 }, 'book'), null);
   assert.equal(PB.cleanItem({ id: 'ab', rel: 'x', name: 'x', size: -1 }, 'book'), null);
   assert.equal(PB.cleanItem({ id: 'ab', rel: 'a\u0000b.md', name: 'b.md', size: 1 }, 'book').rel, 'ab.md');
-  assert.equal(PB.cleanItem({ id: 'ab', rel: 'x.txt', name: 'x.txt', size: 1 }, 'pdf').text, false);
+  assert.equal(PB.cleanItem({ id: 'ab', rel: 'x.pdf', name: 'x.pdf', size: 1 }, 'pdf').text, true);
+  assert.equal(PB.cleanItem({ id: 'ab', rel: 'x.exe', name: 'x.exe', size: 1 }, 'book').text, false);
+  assert.equal(PB.posKey({ kind: 'pdf', rel: 'm.pdf', size: 3 }), 'book:@pdf/m.pdf:3');
   assert.equal(PB.cookieFrom({ 'set-cookie': ['__Host-pibrary_session=zz; Secure; Path=/'] }), '__Host-pibrary_session=zz');
 });
 

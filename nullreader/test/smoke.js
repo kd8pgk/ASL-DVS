@@ -2,6 +2,7 @@ const { _electron } = require('playwright');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const BM = require('./bookmaker');
+const PM = require('./pdfmaker');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -78,7 +79,7 @@ async function startPibrary() {
   for (const d of ['config', 'staged', 'lib/books/Sea', 'lib/pdf']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'fixtures', 'book.txt'), path.join(dir, 'lib', 'books', 'Sea', 'keeper.txt'));
   fs.writeFileSync(path.join(dir, 'lib', 'books', 'later.epub'), BM.makeEpub({ title: 'Shelf Copy' }));
-  fs.writeFileSync(path.join(dir, 'lib', 'pdf', 'manual.pdf'), '%PDF-1.4\n%%EOF\n');
+  fs.writeFileSync(path.join(dir, 'lib', 'pdf', 'manual.pdf'), PM.bookPdf());
   const port = 20000 + Math.floor(Math.random() * 20000);
   fs.writeFileSync(path.join(dir, 'config', 'pibrary.conf'), `[pibrary]\nport = ${port}\nauth_enabled = true\nlibrary_root = ${path.join(dir, 'lib')}\n`);
   const salt = crypto.randomBytes(16);
@@ -109,6 +110,8 @@ async function main() {
 
   const app = await launch(book);
   const win = await app.firstWindow();
+  const pageErrors = [];
+  win.on('pageerror', (e) => pageErrors.push(String(e && e.message)));
   await win.waitForSelector('#doc p');
   assert.equal(await win.evaluate(() => typeof window.require), 'undefined', 'no Node in the page');
   assert.equal(ramDirs().length, 1, 'one RAM folder');
@@ -213,7 +216,10 @@ async function main() {
     assert.equal(await win.inputValue('#pib-pass'), '', 'the password field is emptied');
     const names = await win.locator('#pib-list li.book .mlabel').allTextContents();
     assert.deepEqual(names.sort(), ['keeper.txt', 'later.epub', 'manual.pdf']);
-    assert.equal(await win.locator('#pib-list li.book.off').count(), 1, 'only the PDF waits for a later version');
+    assert.equal(await win.locator('#pib-list li.book.off').count(), 0, 'every book on the shelf opens');
+    await win.click('#pib-list li.book:has-text("manual.pdf") .mlabel');
+    await win.waitForSelector('#doc.pdf .pg canvas', { timeout: 20000 });
+    assert.equal(await win.title(), 'manual.pdf - Null Reader');
     assert.match(await win.textContent('#pib-note'), /each browser/, 'an SD-card Pibrary keeps no places, and says so');
     await win.click('#pib-list li.book:has-text("later.epub") .mlabel');
     await waitFor(async () => (await win.title()) === 'later.epub - Null Reader', 'the Pibrary EPUB open');
@@ -271,6 +277,37 @@ async function main() {
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'watch.cbz'));
   await waitFor(async () => (await win.locator('#doc.comic figure.img img').count()) === 3, 'the comic pages');
   assert.equal(await win.isDisabled('#mode'), true);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 720));
+  if (await win.isVisible('#pib')) await win.click('#pibbtn');
+  if (await win.isVisible('#marks')) await win.click('#marksbtn');
+  fs.writeFileSync(path.join(secret, 'sample.pdf'), PM.bookPdf());
+  await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'sample.pdf'));
+  await win.waitForSelector('#doc.pdf .pg canvas', { timeout: 20000 });
+  assert.match(await win.textContent('#info'), /^Sample Book \u00b7 PDF \u00b7 3 pages/);
+  assert.equal(await win.isVisible('#pdfmode'), true);
+  assert.equal(await win.isVisible('#mode'), false);
+  const ink = await win.evaluate(() => {
+    const c = document.querySelector('#doc.pdf .pg canvas');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let dark = 0;
+    for (let k = 0; k < d.length; k += 4) if (d[k] < 100 && d[k + 3] > 0) dark += 1;
+    return dark;
+  });
+  assert.ok(ink > 500, `the page is drawn with its text (${ink} dark pixels)`);
+  assert.equal(await win.evaluate(() => fetch('https://example.com/').then(() => 'loaded', () => 'blocked')), 'blocked');
+  await win.click('#mark');
+  await waitFor(async () => (await win.locator('#here li').count()) === 1, 'a PDF bookmark');
+  assert.equal(await win.textContent('#here .mlabel'), 'Page 1');
+  await win.selectOption('#pdfmode', 'reflow');
+  await win.waitForSelector('#doc h1, #doc h2');
+  assert.deepEqual(await win.locator('#doc h1, #doc h2').allTextContents(), ['Chapter One', 'Chapter Two']);
+  assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontWeight), '300');
+  assert.match(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontFamily), /Readex Pro/);
+  assert.equal(await win.evaluate(() => Array.from(document.querySelectorAll('#doc p')).some((p) => /running head/.test(p.textContent))), false);
+  await win.selectOption('#pdfmode', 'pages');
+  await win.waitForSelector('#doc.pdf .pg canvas', { timeout: 20000 });
+  await win.click('#here li button:has-text("Remove")');
+
   fs.writeFileSync(path.join(secret, 'locked.epub'), BM.makeEpub({ drm: 'adobe' }));
   r = await win.evaluate((p) => window.nr.openPath(p, 'formatted'), path.join(secret, 'locked.epub'));
   assert.match(r.error, /DRM/);
@@ -280,6 +317,7 @@ async function main() {
   assert.match(await win.evaluate(() => getComputedStyle(document.querySelector('#doc .l')).fontFamily), /monospace/);
   assert.equal(await win.isDisabled('#mode'), true);
 
+  assert.deepEqual(pageErrors, [], 'no errors in the page');
   await app.close();
   await waitFor(() => ramDirs().length === 0, 'the RAM folder removed on quit');
   assert.deepEqual(added().filter((p) => p !== '.config'), ['.config/null-reader', '.config/null-reader/bookmarks.json'], 'nothing else in the real home after quitting');

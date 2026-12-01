@@ -56,7 +56,7 @@ async function main() {
   for (const [k, v] of Object.entries(EXPECT_FUSES)) assert.equal(got[k], v, `fuse ${k}`);
 
   const files = asarFiles().filter((f) => !f.endsWith('/') && f !== '/');
-  const allowed = /^\/(package\.json|src|ui|src\/[a-z]+\.js|ui\/(app\.js|index\.html|style\.css|icon\.png|fonts|fonts\/readex-pro-(300|300-ext|400|700)\.woff2|fonts\/OFL\.txt))$/;
+  const allowed = /^\/(package\.json|src|ui|src\/[a-z]+\.js|ui\/(app\.js|reflow\.js|index\.html|style\.css|icon\.png|fonts|fonts\/readex-pro-(300|300-ext|400|700)\.woff2|fonts\/OFL\.txt|vendor|vendor\/pdfjs(\/[A-Za-z0-9_.-]+){0,2}))$/;
   for (const f of files) assert.match(f, allowed, `unexpected file in the app archive: ${f}`);
   assert.ok(files.includes('/src/main.js') && files.includes('/ui/index.html'));
   assert.equal(files.some((f) => f.includes('node_modules') || f.includes('/test/')), false);
@@ -74,7 +74,8 @@ async function main() {
 
   const realHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nr-pkg-home-'));
   const env = { ...process.env, HOME: realHome, XDG_CONFIG_HOME: path.join(realHome, '.config'), XDG_CACHE_HOME: path.join(realHome, '.cache') };
-  const book = path.join(__dirname, 'fixtures', 'book.txt');
+  const book = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nr-pkg-pdf-')), 'sample.pdf');
+  fs.writeFileSync(book, require('./pdfmaker').bookPdf());
   const child = spawn(bin, ['--no-sandbox', book], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   child.stderr.on('data', (d) => {
@@ -83,6 +84,8 @@ async function main() {
   await waitFor(() => err.includes('shell-ready') || child.exitCode !== null, 20000);
   assert.ok(err.includes('shell-ready'), `the packaged window did not load its page:\n${err.slice(-600)}`);
   assert.equal(/Failed to load/.test(err), false, `the packaged app reported a load failure:\n${err.slice(-600)}`);
+  await waitFor(() => err.includes('pdf-ready 3') || child.exitCode !== null, 30000).catch(() => {});
+  assert.ok(err.includes('pdf-ready 3'), `the packaged app did not open the PDF with its bundled pdf.js:\n${err.slice(-600)}`);
   await sleep(4000);
   assert.equal(child.exitCode, null, 'the packaged app should still be running');
   assert.deepEqual(fs.readdirSync(realHome), [], 'the real home folder is untouched from the very first start, with a file open');

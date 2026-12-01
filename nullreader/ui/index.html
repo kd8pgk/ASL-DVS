@@ -19,6 +19,10 @@
       <option value="written">As written</option>
     </select>
   </label>
+  <select id="pdfmode" hidden aria-label="PDF view" title="Pages shows the PDF as printed; Reflow shows its text in Readex Pro">
+    <option value="pages">Pages</option>
+    <option value="reflow">Reflow</option>
+  </select>
   <label class="lbl" for="weight">Text
     <select id="weight" title="Font weight">
       <option value="300">Light</option>
@@ -58,7 +62,7 @@
   <main id="page" tabindex="-1">
     <div id="empty" class="empty">
       <h1>Null Reader</h1>
-      <p>Open a book (EPUB, Kindle, FictionBook, Word, OpenDocument, RTF, comic) or a text or Markdown file, drop one here, or pick a book from your Pibrary.</p>
+      <p>Open a book (PDF, EPUB, Kindle, FictionBook, Word, OpenDocument, RTF, comic) or a text or Markdown file, drop one here, or pick a book from your Pibrary.</p>
       <p class="hint">Null Reader runs in a RAM folder and keeps nothing when it closes except the bookmarks you make.<br>A bookmark keeps the file's name, a fingerprint of its contents and your place, never the folder it is in.</p>
     </div>
     <article id="doc" hidden></article>
@@ -79,6 +83,7 @@
   <span id="info"></span>
 </footer>
 <div id="drop" hidden>Drop to open</div>
+<script src="reflow.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

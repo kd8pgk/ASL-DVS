@@ -9,6 +9,10 @@ const M = require('./markdown');
 const B = require('./bookmarks');
 const PB = require('./pibrary');
 const F = require('./formats');
+const PDF_UNIT = 10000;
+const MAX_PDF_BYTES = 128 * 1024 * 1024;
+const VENDOR = path.join(__dirname, '..', 'ui', 'vendor', 'pdfjs');
+const ASSET_DIRS = { standardFontDataUrl: 'standard_fonts', cMapUrl: 'cmaps', wasmUrl: 'wasm' };
 
 app.setName('Null Reader');
 
@@ -54,7 +58,7 @@ app.disableHardwareAcceleration();
 
 const BOOKMARKS = B.storePath(REAL_CONFIG);
 const OPEN_FILTERS = [
-  { name: 'Books and text', extensions: ['epub', 'fb2', 'zip', 'odt', 'docx', 'rtf', 'mobi', 'azw3', 'azw', 'prc', 'cbz', 'txt', 'text', 'md', 'markdown', 'log', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'nfo', 'srt'] },
+  { name: 'Books and text', extensions: ['pdf', 'epub', 'fb2', 'zip', 'odt', 'docx', 'rtf', 'mobi', 'azw3', 'azw', 'prc', 'cbz', 'txt', 'text', 'md', 'markdown', 'log', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'ini', 'conf', 'nfo', 'srt'] },
   { name: 'All files', extensions: ['*'] },
 ];
 
@@ -108,7 +112,12 @@ function marksView() {
   };
 }
 
+function lenOf(b) {
+  return b.kind === 'pdf' ? b.length || 0 : b.text.length;
+}
+
 function layout(book, mode) {
+  if (book.kind === 'pdf') return { blocks: [] };
   if (book.kind === 'rich' && (mode !== 'written' || book.comic)) return { blocks: book.blocks };
   if (mode === 'written' || book.kind === 'mono') return T.formatPlain(book.text);
   if (book.kind === 'markdown') return M.formatMarkdown(book.text);
@@ -120,7 +129,7 @@ function bookView(mode) {
   if (!b) return null;
   const m = mode === 'written' ? 'written' : 'formatted';
   const out = layout(b, m);
-  return { name: b.name, kind: b.kind, encoding: b.encoding, size: b.size, length: b.text.length, mode: m, blocks: out.blocks, marks: marksView(), from: b.from ? 'pibrary' : 'file', title: b.title || '', comic: Boolean(b.comic) };
+  return { name: b.name, kind: b.kind, encoding: b.encoding, size: b.size, length: lenOf(b), mode: m, blocks: out.blocks, marks: marksView(), from: b.from ? 'pibrary' : 'file', title: b.title || '', comic: Boolean(b.comic) };
 }
 
 function readBook(file) {
@@ -132,7 +141,7 @@ function readBook(file) {
     return { error: 'the file could not be found' };
   }
   if (!stat.isFile()) return { error: 'that is not a file' };
-  if (stat.size > F.MAX_RICH_BYTES) return { error: `the file is larger than ${F.MAX_RICH_BYTES / 1024 / 1024} MB` };
+  if (stat.size > MAX_PDF_BYTES) return { error: `the file is larger than ${MAX_PDF_BYTES / 1024 / 1024} MB` };
   let buf;
   try {
     buf = fs.readFileSync(file);
@@ -144,10 +153,11 @@ function readBook(file) {
 
 function bookFromBuffer(buf, fileName) {
   const name = B.baseName(fileName);
-  const rich = F.readRich(buf, name);
+  const rich = buf.subarray(0, 1024).includes('%PDF-') ? null : F.readRich(buf, name);
   if (rich && rich.error) return { error: rich.error };
   if (rich) return { book: { name, kind: 'rich', format: rich.label, title: rich.title, comic: Boolean(rich.comic), encoding: rich.label, size: buf.length, hash: B.hashOf(buf), text: rich.text, blocks: rich.blocks } };
-  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return { error: 'PDF opens in a later version of Null Reader' };
+  if (buf.subarray(0, 1024).includes('%PDF-')) return { book: { name, kind: 'pdf', encoding: 'PDF', size: buf.length, hash: B.hashOf(buf), text: '', bytes: buf, length: 0 } };
+  if (buf.length > F.MAX_RICH_BYTES) return { error: `a book larger than ${F.MAX_RICH_BYTES / 1024 / 1024} MB is not opened` };
   if (T.looksBinary(buf)) return { error: 'this is not a text file or a book Null Reader can read' };
   if (buf.length > T.MAX_BYTES) return { error: `a text file larger than ${T.MAX_BYTES / 1024 / 1024} MB is not opened` };
   const { text, encoding } = T.decode(buf);
@@ -176,7 +186,7 @@ function flushPlace() {
   if (!b || !b.from || !p || p.sent) return Promise.resolve();
   p.sent = true;
   st.placeSent = Date.now();
-  return pib.savePlace(b.from, p.at, b.text.length).then((r) => {
+  return pib.savePlace(b.from, p.at, lenOf(b)).then((r) => {
     if (r && r.note) send('pib-note', r.note);
   }, () => {});
 }
@@ -184,7 +194,7 @@ function flushPlace() {
 function notePlace(at) {
   const b = st.book;
   if (!b || !b.from) return;
-  st.place = { at: Math.max(0, Math.min(b.text.length, Math.floor(Number(at) || 0))), sent: false };
+  st.place = { at: Math.max(0, Math.min(lenOf(b), Math.floor(Number(at) || 0))), sent: false };
   if (st.placeTimer) return;
   const wait = Math.max(0, PLACE_EVERY_MS - (Date.now() - st.placeSent));
   st.placeTimer = setTimeout(() => {
@@ -198,7 +208,7 @@ function shelfItem(kind, id) {
 }
 
 async function fetchShelfBook(item) {
-  const r = await pib.fetchBook(item, F.MAX_RICH_BYTES);
+  const r = await pib.fetchBook(item, item.kind === 'pdf' ? MAX_PDF_BYTES : F.MAX_RICH_BYTES);
   if (r.error) return r;
   const got = bookFromBuffer(r.buf, item.name);
   if (got.error) return got;
@@ -248,7 +258,7 @@ ipcMain.handle('marks', () => marksView());
 
 ipcMain.handle('mark-add', (e, at, pct, label) => {
   if (!st.book) return { error: 'open a file first' };
-  const r = B.add(marks(), { hash: st.book.hash, name: st.book.name, size: st.book.size, at: Math.max(0, Math.min(st.book.text.length, Math.floor(Number(at) || 0))), pct, label });
+  const r = B.add(marks(), { hash: st.book.hash, name: st.book.name, size: st.book.size, at: Math.max(0, Math.min(lenOf(st.book), Math.floor(Number(at) || 0))), pct, label });
   if (r.error) return { error: r.error, marks: marksView() };
   try {
     setMarks(r.list);
@@ -325,8 +335,38 @@ ipcMain.handle('pib-open', async (e, kind, id, mode) => {
   const got = await fetchShelfBook(item);
   if (got.error) return { error: got.error };
   setBook(got.book);
-  const at = pib.placeOf(item, got.book.text.length);
-  return { view: bookView(mode), at: at > 0 ? at : 0, resumed: at > 0 };
+  const frac = pib.placeOf(item, 1000000) / 1000000;
+  const at = got.book.kind === 'pdf' ? 0 : Math.round(Math.max(0, frac) * lenOf(got.book));
+  return { view: bookView(mode), at, frac: frac > 0 ? frac : 0, resumed: frac > 0 };
+});
+
+ipcMain.handle('pdf-data', () => {
+  const b = st.book;
+  if (!b || b.kind !== 'pdf') return null;
+  return new Uint8Array(b.bytes);
+});
+
+ipcMain.handle('pdf-pages', (e, pages) => {
+  const b = st.book;
+  const n = Math.floor(Number(pages));
+  if (!b || b.kind !== 'pdf' || !(n > 0) || n > 100000) return 0;
+  b.length = n * PDF_UNIT;
+  process.stderr.write(`pdf-ready ${n}\n`);
+  return b.length;
+});
+
+ipcMain.handle('pdf-asset', (e, kind, filename) => {
+  const dir = ASSET_DIRS[String(kind)];
+  const name = String(filename || '');
+  if (!dir || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) return null;
+  const file = path.join(VENDOR, dir, name);
+  try {
+    const st2 = fs.statSync(file);
+    if (!st2.isFile() || st2.size > 16 * 1024 * 1024) return null;
+    return new Uint8Array(fs.readFileSync(file));
+  } catch {
+    return null;
+  }
 });
 
 ipcMain.handle('pib-place', (e, at) => {

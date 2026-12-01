@@ -156,3 +156,7 @@ main { flex: 1; min-width: 0; overflow-y: auto; outline: none; position: relativ
 #doc figure.img img { max-width: 100%; height: auto; border-radius: 3px; }
 #doc.comic { max-width: 60em; }
 #doc.comic h4 { font-size: .7em; color: var(--muted); font-weight: 400; margin: 1.4em 0 .4em; }
+#doc.pdf { max-width: none; padding: 1em 1em 40vh; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#doc.pdf .pg { flex: none; background: #fff; box-shadow: 0 0 0 1px var(--border), 0 4px 16px rgba(0,0,0,.5); }
+#doc.pdf .pg canvas { display: block; width: 100%; height: 100%; }
+#doc.pdf .pg.marked { box-shadow: 0 0 0 2px var(--amber), 0 4px 16px rgba(0,0,0,.5); }

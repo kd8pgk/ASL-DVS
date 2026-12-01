@@ -1,6 +1,26 @@
 # Null Reader changelog
 
-Current version: `0.3.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.4.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.4.0 (2026-12-01)
+
+**PDF (phase 3), with pdf.js bundled.** PDFs open from your files or from the Pibrary PDF shelf, in two views (the **View** switch shows **Pages** and **Reflow** for a PDF).
+
+- **Pages** shows the PDF as printed, page under page, drawn by pdf.js. Only the pages near the screen are drawn (at most 14 kept at a time), so long PDFs stay light. A− / A+ zoom (50% to 300%), Ctrl+0 resets.
+- **Reflow** shows the PDF's text in Readex Pro Light like a book: printed lines are joined into paragraphs that fit the window, larger lines become headings, running heads and footers that repeat on most pages and page numbers are dropped, and a word hyphenated at the end of a printed line is put back together. A paragraph carried over a page break stays one paragraph. A scanned PDF with no text says so and stays on Pages.
+- **Places are page-based** (a page and a position on it), so a bookmark, the percent read and the place kept on Pibrary work in both views. A bookmark made on Pages is labelled with its page ("Page 12").
+- **Pibrary:** the PDF shelf opens now (every book on the shelf opens). A PDF's reading place is kept on Pibrary under `book:@pdf/<path>:<size>`, so Pibrary needs no change.
+- **pdf.js 6.5.438** (Mozilla, Apache 2.0) is bundled in `ui/vendor/pdfjs/` (about 5 MB: the library and its worker, the standard fonts, CMaps for CJK text and the JPEG 2000, JBIG2 and colour-profile decoders). `MANIFEST.json` lists every file's SHA-256 and a test fails if one changes or appears. Left out: the PDF script runner (QuickJS), the scripting sandbox and the plain-JavaScript decoder fallbacks.
+- **Locked down the same way:**
+  - pdf.js runs in the page with no `eval`, no XFA forms, no annotation layer (no links or form fields from the PDF), and never runs a PDF's JavaScript.
+  - Its fonts, CMaps and decoders are not fetched by the page: the app hands them over on request, by plain file name, only from those three folders (`pdf-asset`). The page policy gains no `connect-src`.
+  - The page still makes no network request.
+  - A PDF with a password says so and is not opened.
+- **Sizes:** PDFs up to 128 MB; e-books stay at 64 MB and text at 32 MB.
+- **Tests:**
+  - `test/pdfmaker.js` builds sample PDFs, and Reflow is tested on text that pdf.js extracted from one (`test/fixtures/sample-items.json`).
+  - The smoke test draws a page and checks its ink, switches to Reflow (headings, Light weight, no running head), bookmarks page 1, and opens a PDF from the real Pibrary.
+  - The packaged test opens a PDF through the bundled pdf.js inside the AppImage.
 
 ## 0.3.0 (2026-12-01)
 
