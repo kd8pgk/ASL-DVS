@@ -1,6 +1,14 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_16_1_20261201.py`. Newest entries first.
+Current file: `nodetalker_v0_16_2_20261201.py`. Newest entries first.
+
+## 0.16.2 (2026-12-01)
+
+One shared password check. This is a release: the login's password check changed.
+
+- **One password check for every tool.** The check already held a lock around `crypt(3)`; it is now the shared `CryptCheck` from `shared/confio.py`, the same code as the other tools.
+- **Shared `CryptCheck`** (`shared/confio.py`): finds libcrypt once (`libcrypt.so.1`, `.so.2`, `.so`, the system's own name, then `libc.so.6`), refuses a locked or empty account hash (`!` or `*`) and a password with a NUL byte without calling `crypt(3)`, and logs once per hash type when libcrypt does not know the root password's hash (for example yescrypt `$y$` on an old libxcrypt) instead of refusing every login silently. `_crypt_verify` is now a one-line wrapper around it.
+- Shared code: `_parse_ip` and `page_answers` are now copied from `shared/confio.py` (they import what they use themselves; same behaviour).
 
 ## 0.16.1 (2026-12-01)
 

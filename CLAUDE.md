@@ -213,6 +213,10 @@
   `desktop/ui/fonts/` (the same woff2 data the tools embed) and the shared
   variables in `desktop/ui/style.css`; `ci/check_repo.py` checks the shared
   lines. The data folder keeps the name `Node Controller`.
+- **Copies.** `desktopDirFrom`, `execQuote`, `readText`, `writeAtomic` and
+  `unsafeSwitches` are exact copies from `nullbrowser/src/` (`JS_COPIES`). The
+  rest of its policy lists stay its own: unlike Null Browser it refuses
+  `proxy-server` (the owner's choice).
 - **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
   `npm run dist`, `xvfb-run -a npm run check-package` in `desktop/`, plus
   `python3 ci/check_repo.py --base origin/main`. The `desktop` workflow builds

@@ -1,6 +1,14 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_106_20261123.py`. Newest entries first.
+Current file: `sysmon_v6_13_107_20261201.py`. Newest entries first.
+
+## 6.13.107 (2026-12-01)
+
+One shared password check. This is a release: the login's password check changed.
+
+- **Two logins at once can no longer mix up their password checks.** `crypt(3)` hands back its answer in one buffer shared by the whole process, and the check did not hold a lock around it, so two logins checked at the same moment could read each other's result: in a narrow race a right password could be refused, or a wrong one accepted. The check now runs under a lock and copies the answer before letting go.
+- **Shared `CryptCheck`** (`shared/confio.py`): finds libcrypt once (`libcrypt.so.1`, `.so.2`, `.so`, the system's own name, then `libc.so.6`), refuses a locked or empty account hash (`!` or `*`) and a password with a NUL byte without calling `crypt(3)`, and logs once per hash type when libcrypt does not know the root password's hash (for example yescrypt `$y$` on an old libxcrypt) instead of refusing every login silently. `_crypt_verify` is now a one-line wrapper around it.
+- Shared code: `_glob_pyc`, `_prune_pyc`, `_pyc_for`, `_read_wifimon_shutdown_state`, `_ws_frame` and `_WSProtocolError` are now copied from `shared/confio.py` (they import what they use themselves; same behaviour), and the firewall functions are now checked against it too.
 
 ## 6.13.106 (2026-11-23)
 

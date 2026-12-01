@@ -3,9 +3,9 @@ USED_BY = {
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
     "http_get": ("44helper",),
     "fill_secrets": ("44helper", "confputter"),
-    "firewall_backend": ("sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
-    "open_firewall_port": ("sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
-    "close_firewall_port": ("sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
+    "firewall_backend": ("nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
+    "open_firewall_port": ("nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
+    "close_firewall_port": ("nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
     "system_profile": ("44helper", "wifimon"),
     "allmon3_sync": ("44helper", "nodecontrol", "nodecontrol_pi02w", "nodetalker", "noderecorder"),
     "suitelog_redact": ("nodetalker", "instmon"),
@@ -73,6 +73,15 @@ USED_BY = {
     "Warm": ("nodetalker", "noderecorder"),
     "etag_stable": ("nodetalker", "noderecorder"),
     "ami_read_many": ("nodemon",),
+    "CryptCheck": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "termon", "piper_dashboard"),
+    "_glob_pyc": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "44helper", "instmon", "wifimon"),
+    "_prune_pyc": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "44helper", "instmon", "wifimon"),
+    "_pyc_for": ("sysmon", "sysmon_pi02w", "44helper", "instmon", "wifimon"),
+    "_read_wifimon_shutdown_state": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
+    "_parse_ip": ("nodetalker", "noderecorder", "nodemon"),
+    "page_answers": ("nodetalker", "noderecorder", "nodemon"),
+    "_ws_frame": ("sysmon", "44helper"),
+    "_WSProtocolError": ("sysmon", "44helper"),
 }
 
 
@@ -1707,3 +1716,156 @@ def with_work_ms(cls):
     cls.end_headers = end_headers
     return cls
 
+
+class CryptCheck:
+    def __init__(self, warn=None):
+        import threading
+        self.warn = warn
+        self.lock = threading.Lock()
+        self.fn = None
+        self.name = ""
+        self.warned = set()
+
+    def say(self, text):
+        if self.warn is not None:
+            try:
+                self.warn(text)
+            except Exception:
+                pass
+
+    def load(self):
+        import ctypes
+        import ctypes.util
+        for name in ("libcrypt.so.1", "libcrypt.so.2", "libcrypt.so",
+                     ctypes.util.find_library("crypt"), "libc.so.6"):
+            if not name:
+                continue
+            try:
+                fn = ctypes.CDLL(name).crypt
+                fn.restype = ctypes.c_char_p
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+            except (OSError, AttributeError):
+                continue
+            self.name = name
+            return fn
+        self.say("_crypt_verify: no usable libcrypt found on this system")
+        return False
+
+    def verify(self, password, stored_hash):
+        import hmac
+        if not isinstance(password, str) or not isinstance(stored_hash, str):
+            return False
+        if not stored_hash or stored_hash[0] in "!*":
+            return False
+        try:
+            secret = password.encode("utf-8", "surrogateescape")
+            salt = stored_hash.encode("utf-8", "surrogateescape")
+        except UnicodeError:
+            return False
+        if b"\0" in secret or b"\0" in salt:
+            return False
+        with self.lock:
+            if self.fn is None:
+                self.fn = self.load()
+            if self.fn is False:
+                return False
+            try:
+                out = self.fn(secret, salt)
+            except Exception as exc:
+                self.say(f"_crypt_verify: crypt(3) call failed: {exc}")
+                return False
+        if not out or out.startswith(b"*"):
+            self.unsupported(stored_hash)
+            return False
+        return hmac.compare_digest(out, salt)
+
+    def unsupported(self, stored_hash):
+        parts = stored_hash.split("$")
+        kind = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
+        with self.lock:
+            if kind in self.warned:
+                return
+            self.warned.add(kind)
+        self.say(f"Password hash type ${kind}$ was not accepted by {self.name or 'libcrypt'}; "
+                 "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.")
+
+
+def _glob_pyc(dir_path: str, name: str = "*") -> list:
+    import glob
+    import os
+    return glob.glob(os.path.join(dir_path, "__pycache__", f"{name}.*.pyc"))
+
+
+def _prune_pyc(dir_path: str) -> None:
+    import os
+    for pyc in _glob_pyc(dir_path):
+        name = os.path.basename(pyc).split(".", 1)[0]
+        if not os.path.exists(os.path.join(dir_path, name + ".py")):
+            try:
+                os.remove(pyc)
+            except OSError:
+                pass
+
+
+def _pyc_for(src: str) -> list:
+    import os
+    name = os.path.splitext(os.path.basename(src))[0]
+    return _glob_pyc(os.path.dirname(src), name)
+
+
+def _read_wifimon_shutdown_state() -> dict:
+    import json
+    path = str(globals().get("WIFIMON_SHUTDOWN_STATE_FILE", "/run/wifimon/shutdown_state.json"))
+    try:
+        with open(path, "r") as f:
+            d = json.load(f)
+        if not isinstance(d, dict) or not d.get("active"):
+            return {"active": False}
+        return {
+            "active":  True,
+            "reason":  str(d.get("reason", "")),
+            "trigger": str(d.get("trigger", "")),
+            "since":   d.get("since"),
+        }
+    except (OSError, ValueError):
+        return {"active": False}
+
+
+def _parse_ip(text):
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(str(text).strip().strip("[]"))
+    except ValueError:
+        return None
+    return ip.ipv4_mapped or ip if ip.version == 6 else ip
+
+
+def page_answers(path, port=80, timeout=0.5):
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("HEAD", path)
+        return conn.getresponse().status < 400
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def _ws_frame(opcode: int, payload: bytes = b"") -> bytes:
+    import struct
+    n = len(payload)
+    b0 = 0x80 | opcode
+    if n < 126:
+        hdr = struct.pack("!BB", b0, n)
+    elif n < 65536:
+        hdr = struct.pack("!BBH", b0, 126, n)
+    else:
+        hdr = struct.pack("!BBQ", b0, 127, n)
+    return hdr + payload
+
+
+class _WSProtocolError(Exception):
+    def __init__(self, code: int, msg: str) -> None:
+        super().__init__(msg)
+        self.code = code

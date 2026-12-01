@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.78"
+APP_VERSION = "0.1.79"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -269,40 +269,85 @@ def _read_shadow_hash(account: str):
         log(f"WARNING: _read_shadow_hash: {exc}")
     return None
 
-_libcrypt_handle = None
 
-def _crypt_verify(password: str, stored_hash: str) -> bool:
-    global _libcrypt_handle
-    if _libcrypt_handle is None:
+class CryptCheck:
+    def __init__(self, warn=None):
+        import threading
+        self.warn = warn
+        self.lock = threading.Lock()
+        self.fn = None
+        self.name = ""
+        self.warned = set()
+
+    def say(self, text):
+        if self.warn is not None:
+            try:
+                self.warn(text)
+            except Exception:
+                pass
+
+    def load(self):
         import ctypes
         import ctypes.util
-        found = None
         for name in ("libcrypt.so.1", "libcrypt.so.2", "libcrypt.so",
                      ctypes.util.find_library("crypt"), "libc.so.6"):
             if not name:
                 continue
             try:
-                lib = ctypes.CDLL(name)
-                lib.crypt.restype  = ctypes.c_char_p
-                lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-                found = lib
-                break
+                fn = ctypes.CDLL(name).crypt
+                fn.restype = ctypes.c_char_p
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
             except (OSError, AttributeError):
                 continue
-        _libcrypt_handle = found if found is not None else False
-        if _libcrypt_handle is False:
-            log("WARNING: _crypt_verify: no usable libcrypt found on this system")
-    if _libcrypt_handle is False:
+            self.name = name
+            return fn
+        self.say("_crypt_verify: no usable libcrypt found on this system")
         return False
-    try:
-        result = _libcrypt_handle.crypt(password.encode("utf-8", "surrogateescape"),
-                                         stored_hash.encode("utf-8", "surrogateescape"))
-    except Exception as exc:
-        log(f"WARNING: _crypt_verify: crypt(3) call failed: {exc}")
-        return False
-    if result is None:
-        return False
-    return hmac.compare_digest(result.decode("utf-8", "surrogateescape"), stored_hash)
+
+    def verify(self, password, stored_hash):
+        import hmac
+        if not isinstance(password, str) or not isinstance(stored_hash, str):
+            return False
+        if not stored_hash or stored_hash[0] in "!*":
+            return False
+        try:
+            secret = password.encode("utf-8", "surrogateescape")
+            salt = stored_hash.encode("utf-8", "surrogateescape")
+        except UnicodeError:
+            return False
+        if b"\0" in secret or b"\0" in salt:
+            return False
+        with self.lock:
+            if self.fn is None:
+                self.fn = self.load()
+            if self.fn is False:
+                return False
+            try:
+                out = self.fn(secret, salt)
+            except Exception as exc:
+                self.say(f"_crypt_verify: crypt(3) call failed: {exc}")
+                return False
+        if not out or out.startswith(b"*"):
+            self.unsupported(stored_hash)
+            return False
+        return hmac.compare_digest(out, salt)
+
+    def unsupported(self, stored_hash):
+        parts = stored_hash.split("$")
+        kind = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
+        with self.lock:
+            if kind in self.warned:
+                return
+            self.warned.add(kind)
+        self.say(f"Password hash type ${kind}$ was not accepted by {self.name or 'libcrypt'}; "
+                 "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.")
+
+
+_crypt = CryptCheck(lambda text: log("WARNING: " + text))
+
+
+def _crypt_verify(password, stored_hash):
+    return _crypt.verify(password, stored_hash)
 
 def _verify_root_password(password: str) -> bool:
     if not password:
@@ -689,14 +734,17 @@ def _write_launcher() -> None:
     print(f"  [+] Wrote launcher {_LAUNCHER_PATH}")
 
 def _pyc_for(src: str) -> list:
+    import os
     name = os.path.splitext(os.path.basename(src))[0]
     return _glob_pyc(os.path.dirname(src), name)
 
 def _glob_pyc(dir_path: str, name: str = "*") -> list:
-    import glob as _g
-    return _g.glob(os.path.join(dir_path, "__pycache__", f"{name}.*.pyc"))
+    import glob
+    import os
+    return glob.glob(os.path.join(dir_path, "__pycache__", f"{name}.*.pyc"))
 
 def _prune_pyc(dir_path: str) -> None:
+    import os
     for pyc in _glob_pyc(dir_path):
         name = os.path.basename(pyc).split(".", 1)[0]
         if not os.path.exists(os.path.join(dir_path, name + ".py")):
@@ -6670,6 +6718,7 @@ def _ws_accept_key(key: str) -> str:
     return base64.b64encode(hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()).decode("ascii")
 
 def _ws_frame(opcode: int, payload: bytes = b"") -> bytes:
+    import struct
     n = len(payload)
     b0 = 0x80 | opcode
     if n < 126:

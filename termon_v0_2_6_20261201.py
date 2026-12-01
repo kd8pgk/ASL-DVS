@@ -3,13 +3,10 @@
 import argparse
 import base64
 import configparser
-import ctypes
-import ctypes.util
 import fcntl
 import gzip
 import hashlib
 import grp
-import hmac
 import http.cookies
 import io
 import ipaddress
@@ -35,7 +32,7 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 DATE_STR = "2026-11-13"
 APP_NAME = "Terminal Monitor"
 SERVICE_NAME = "termon.service"
@@ -332,41 +329,84 @@ def _host_ok(values):
     return is_ip or name == "localhost" or name in _OWN_NAMES or name in _EXTRA_HOSTS
 
 
-_crypt_fn = None
+class CryptCheck:
+    def __init__(self, warn=None):
+        import threading
+        self.warn = warn
+        self.lock = threading.Lock()
+        self.fn = None
+        self.name = ""
+        self.warned = set()
 
+    def say(self, text):
+        if self.warn is not None:
+            try:
+                self.warn(text)
+            except Exception:
+                pass
 
-def _libcrypt():
-    global _crypt_fn
-    if _crypt_fn is None:
-        _crypt_fn = False
-        names = ["libcrypt.so.1", "libcrypt.so.2", "libcrypt.so", ctypes.util.find_library("crypt")]
-        for name in names:
+    def load(self):
+        import ctypes
+        import ctypes.util
+        for name in ("libcrypt.so.1", "libcrypt.so.2", "libcrypt.so",
+                     ctypes.util.find_library("crypt"), "libc.so.6"):
             if not name:
                 continue
             try:
-                lib = ctypes.CDLL(name)
-                fn = lib.crypt
+                fn = ctypes.CDLL(name).crypt
                 fn.restype = ctypes.c_char_p
                 fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-                _crypt_fn = fn
-                break
             except (OSError, AttributeError):
                 continue
-        if _crypt_fn is False:
-            log("login: no usable libcrypt found, and python-pam is not installed")
-    return _crypt_fn
+            self.name = name
+            return fn
+        self.say("_crypt_verify: no usable libcrypt found on this system")
+        return False
+
+    def verify(self, password, stored_hash):
+        import hmac
+        if not isinstance(password, str) or not isinstance(stored_hash, str):
+            return False
+        if not stored_hash or stored_hash[0] in "!*":
+            return False
+        try:
+            secret = password.encode("utf-8", "surrogateescape")
+            salt = stored_hash.encode("utf-8", "surrogateescape")
+        except UnicodeError:
+            return False
+        if b"\0" in secret or b"\0" in salt:
+            return False
+        with self.lock:
+            if self.fn is None:
+                self.fn = self.load()
+            if self.fn is False:
+                return False
+            try:
+                out = self.fn(secret, salt)
+            except Exception as exc:
+                self.say(f"_crypt_verify: crypt(3) call failed: {exc}")
+                return False
+        if not out or out.startswith(b"*"):
+            self.unsupported(stored_hash)
+            return False
+        return hmac.compare_digest(out, salt)
+
+    def unsupported(self, stored_hash):
+        parts = stored_hash.split("$")
+        kind = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
+        with self.lock:
+            if kind in self.warned:
+                return
+            self.warned.add(kind)
+        self.say(f"Password hash type ${kind}$ was not accepted by {self.name or 'libcrypt'}; "
+                 "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.")
+
+
+_crypt = CryptCheck(log)
 
 
 def _crypt_verify(password, stored_hash):
-    if not stored_hash or stored_hash[0] in "!*":
-        return False
-    fn = _libcrypt()
-    if not fn:
-        return False
-    out = fn(password.encode("utf-8"), stored_hash.encode("ascii", "replace"))
-    if not out:
-        return False
-    return hmac.compare_digest(out.decode("ascii", "replace"), stored_hash)
+    return _crypt.verify(password, stored_hash)
 
 
 def _shadow_hash(account):

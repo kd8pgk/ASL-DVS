@@ -585,6 +585,57 @@ def load_confio():
     return mod
 
 
+class CryptCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.warned = []
+        self.cc = load_confio().CryptCheck(self.warned.append)
+        if self.cc.load() is False:
+            self.skipTest("no libcrypt on this machine")
+        out = self.cc.load()(b"right horse", b"$6$abcdefgh$")
+        if not out or not out.startswith(b"$6$"):
+            self.skipTest("libcrypt has no SHA-512 crypt")
+        self.hash = out.decode()
+
+    def test_right_and_wrong(self):
+        self.assertTrue(self.cc.verify("right horse", self.hash))
+        self.assertFalse(self.cc.verify("wrong horse", self.hash))
+        self.assertEqual(self.warned, [])
+
+    def test_refused_without_crypt(self):
+        for stored in ("", "!", "*", "!" + self.hash, "*LK*"):
+            self.assertFalse(self.cc.verify("right horse", stored))
+        self.assertFalse(self.cc.verify("right horse\0x", self.hash))
+        self.assertFalse(self.cc.verify(None, self.hash))
+        self.assertFalse(self.cc.verify("right horse", None))
+        self.assertFalse(self.cc.verify("\ud800", self.hash))
+
+    def test_unknown_hash_type_warns_once(self):
+        for _ in range(3):
+            self.assertFalse(self.cc.verify("x", "$zz$abcdefgh$xyz"))
+        self.assertEqual(len([w for w in self.warned if "$zz$" in w]), 1)
+
+    def test_no_library(self):
+        self.cc.fn = False
+        self.assertFalse(self.cc.verify("right horse", self.hash))
+
+    def test_threads_never_cross(self):
+        import threading
+        bad = []
+
+        def run(pw, want):
+            for _ in range(200):
+                if self.cc.verify(pw, self.hash) != want:
+                    bad.append(pw)
+
+        ts = [threading.Thread(target=run, args=(("right horse", True) if i % 2 else ("wrong horse", False)))
+              for i in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(bad, [])
+
+
 class AtomicWriteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
