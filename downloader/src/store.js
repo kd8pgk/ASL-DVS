@@ -7,7 +7,11 @@ const Q = require('./quarantine');
 const FILE = 'queue.json';
 const FORMAT = 1;
 const MAX_ITEMS = 500;
-const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page']);
+const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book']);
+const SITES = new Set(['gutenberg', 'librivox']);
+const MAX_CHAPTERS = 500;
+const MAX_CREDIT = 8192;
+const MAX_EPISODES = 500;
 const MAX_PAGE_FILES = 200;
 const RESTART = new Set(['fetching', 'checking']);
 const VERDICTS = new Set(['', 'clean', 'program', 'held']);
@@ -35,7 +39,72 @@ function cleanPage(raw) {
     seen.add(link.url);
     files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true });
   }
-  return { files, others: count(raw.others), total: Math.max(count(raw.total), files.length) };
+  const feeds = [];
+  for (const f of Array.isArray(raw.feeds) ? raw.feeds.slice(0, 10) : []) {
+    if (!f || typeof f !== 'object') continue;
+    const link = P.normalizeLink(f.href);
+    if (link.error || feeds.some((x) => x.href === link.url)) continue;
+    feeds.push({ href: link.url, title: text(f.title, 200) || link.host, host: link.host });
+  }
+  return { files, feeds, others: count(raw.others), total: Math.max(count(raw.total), files.length) };
+}
+
+function lines(v, max) {
+  return typeof v === 'string' ? v.replace(/\r\n?/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '').slice(0, max) : '';
+}
+
+function cleanBook(raw) {
+  if (!raw || typeof raw !== 'object' || !SITES.has(raw.site)) return null;
+  const link = (v) => {
+    const n = P.normalizeLink(v);
+    return n.error ? '' : n.url;
+  };
+  const formats = [];
+  for (const f of Array.isArray(raw.formats) ? raw.formats.slice(0, 12) : []) {
+    if (!f || typeof f !== 'object') continue;
+    const key = text(f.key, 20);
+    if (!/^[a-z0-9-]+$/.test(key) || formats.some((x) => x.key === key)) continue;
+    const url = link(f.url);
+    if (key !== 'chapters' && !url) continue;
+    const ext = /^\.[a-z0-9]{2,5}$/.test(f.ext) ? f.ext : '';
+    formats.push({ key, label: text(f.label, 80), ext, url, size: count(f.size) });
+  }
+  const chapters = [];
+  for (const c of Array.isArray(raw.chapters) ? raw.chapters.slice(0, MAX_CHAPTERS) : []) {
+    if (!c || typeof c !== 'object') continue;
+    const url = link(c.url);
+    if (!url) continue;
+    chapters.push({ number: count(c.number) || chapters.length + 1, title: text(c.title, 200) || 'Section', url, seconds: count(c.seconds), readers: (Array.isArray(c.readers) ? c.readers : []).map((r) => text(r, 120)).filter(Boolean).slice(0, 5) });
+  }
+  return {
+    site: raw.site,
+    id: count(raw.id),
+    title: text(raw.title, 300) || 'Untitled',
+    authors: (Array.isArray(raw.authors) ? raw.authors : []).map((a) => text(a, 120)).filter(Boolean).slice(0, 10),
+    language: text(raw.language, 40),
+    rights: text(raw.rights, 300),
+    source: link(raw.source),
+    totalSeconds: count(raw.totalSeconds),
+    formats,
+    chapters,
+  };
+}
+
+function cleanFeedItem(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.episodes)) return null;
+  const link = P.normalizeLink(raw.url);
+  if (link.error) return null;
+  const episodes = [];
+  const keys = new Set();
+  for (const e of raw.episodes.slice(0, MAX_EPISODES)) {
+    if (!e || typeof e !== 'object') continue;
+    const u = P.normalizeLink(e.url);
+    const key = text(e.key, 500);
+    if (u.error || !key || keys.has(key)) continue;
+    keys.add(key);
+    episodes.push({ key, title: text(e.title, 200) || 'Episode', date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : '', url: u.url, type: text(e.type, 80), size: count(e.size), duration: count(e.duration) });
+  }
+  return { url: link.url, title: text(raw.title, 200) || link.host, episodes, total: Math.max(count(raw.total), episodes.length) };
 }
 
 function cleanItem(raw) {
@@ -52,6 +121,10 @@ function cleanItem(raw) {
   if (state === 'ready' && (!sha || !verdict)) state = 'waiting';
   const page = state === 'page' ? cleanPage(raw.page) : null;
   if (state === 'page' && !page) return null;
+  const feed = state === 'feed' ? cleanFeedItem(raw.feed) : null;
+  if (state === 'feed' && !feed) return null;
+  const book = state === 'book' ? cleanBook(raw.book) : null;
+  if (state === 'book' && !book) return null;
   const saved = state === 'released' && typeof raw.saved === 'string' && path.isAbsolute(raw.saved) ? raw.saved.slice(0, 4096) : '';
   return {
     id,
@@ -71,7 +144,11 @@ function cleanItem(raw) {
     serverName: text(raw.serverName, 300),
     type: text(raw.type, 200),
     asFile: raw.asFile === true,
+    fixedName: raw.fixedName ? Q.safeFileName(text(raw.fixedName, 300)) : '',
+    credit: lines(raw.credit, MAX_CREDIT),
     page,
+    feed,
+    book,
   };
 }
 

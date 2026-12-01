@@ -111,3 +111,17 @@ test('checkFile and hashFile read from disk', async () => {
   assert.equal(await Q.hashFile(f), Q.sha256(pdf()));
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('books: EPUB and Kindle are named for what they are; a program dressed as a book is held', () => {
+  const epub = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(26), Buffer.from('mimetypeapplication/epub+zip'), Buffer.alloc(200)]);
+  assert.deepEqual(Q.checkBuffer('Austen - Pride.epub', 'application/epub+zip', epub, true), { verdict: 'clean', label: 'EPUB', reason: '' });
+  const kindle = Buffer.concat([Buffer.alloc(60), Buffer.from('BOOKMOBI'), Buffer.alloc(200)]);
+  assert.equal(Q.checkBuffer('Pride.azw3', '', kindle, true).label, 'Kindle');
+  const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(200)]);
+  assert.equal(Q.checkBuffer('a.zip', '', zip, true).label, 'ZIP');
+  const r = Q.checkBuffer('Pride.epub', '', elf(), true);
+  assert.equal(r.verdict, 'held');
+  assert.match(r.reason, /named as a \.epub file but it is a Linux program/);
+  assert.equal(Q.checkBuffer('chapter.mp3', '', pe(), true).verdict, 'held');
+  assert.equal(Q.checkBuffer('tool', '', elf(), true).verdict, 'program', 'a program with no book or media name still only needs a second click');
+});

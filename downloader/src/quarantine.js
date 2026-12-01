@@ -243,6 +243,7 @@ function uniqueName(name, exists) {
 const PEEK_BYTES = 64 * 1024;
 const FULL_CHECK_BYTES = 512 * 1024 * 1024;
 const EICAR = Buffer.from('X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*', 'latin1');
+const DOC_EXTS = new Set(['.epub', '.mobi', '.azw', '.azw3', '.txt', '.html', '.htm', '.pdf', '.zip', '.mp3', '.m4a', '.m4b', '.ogg', '.opus', '.flac', '.wav', '.mp4', '.m4v', '.webm', '.mkv', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.doc', '.docx', '.odt', '.rtf', '.csv', '.json', '.xml']);
 const HIDDEN_CHARS = /[­؜᠎​-‏‪-‮⁠-⁩﻿]/g;
 
 const OTHER_KINDS = [
@@ -269,6 +270,8 @@ function programOf(head) {
 }
 
 function otherLabel(head) {
+  if (startsWith(head, [0x50, 0x4b, 0x03, 0x04]) && head.length >= 58 && head.toString('latin1', 30, 58) === 'mimetypeapplication/epub+zip') return 'EPUB';
+  if (head.length >= 68 && head.toString('latin1', 60, 68) === 'BOOKMOBI') return 'Kindle';
   for (const k of OTHER_KINDS) if (startsWith(head, k.bytes)) return k.label;
   if (head.length >= 0x8006 && head.toString('latin1', 0x8001, 0x8006) === 'CD001') return 'disk image';
   const sample = head.subarray(0, 4096);
@@ -285,6 +288,8 @@ function checkBuffer(name, type, buf, whole) {
   const prog = programOf(head);
   if (prog) {
     if (named) return { verdict: 'held', label: KINDS[named].label, reason: `it is named like a ${KINDS[named].label} but it is ${prog}` };
+    const ext = path.extname(String(name || '')).toLowerCase();
+    if (DOC_EXTS.has(ext)) return { verdict: 'held', label: 'program', reason: `it is named as a ${ext} file but it is ${prog}` };
     return { verdict: 'program', label: 'program', reason: `it is ${prog}` };
   }
   if (named) {

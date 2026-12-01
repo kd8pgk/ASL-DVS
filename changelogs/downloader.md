@@ -1,6 +1,57 @@
 # Desktop Downloader changelog
 
-Current version: `0.5.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.7.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.7.0 (2026-12-01)
+
+**Project Gutenberg and LibriVox.** Two public-domain libraries, read from their own catalogues.
+
+- **Project Gutenberg.** A book link (`gutenberg.org/ebooks/<number>`) becomes a **book** row.
+  - **One lookup:** the app fetches only that book's catalogue record (`/ebooks/<number>.rdf`), never the web page. It lists title, author, language, the rights line and the formats with their sizes, smallest first: EPUB without images, EPUB 3 with images, Kindle (KF8), the older Kindle format, plain text and HTML. Only files on gutenberg.org are listed.
+  - **File name:** `Author - Title.epub` (or `.azw3`, `.mobi`, `.txt`, `.html`).
+  - **Being a good guest:** a direct file link still downloads as a file, and nothing is fetched that you did not pick. After more than 10 Gutenberg books in one run, a notice passes on Project Gutenberg's request that larger collections come from a mirror or its offline catalogue.
+- **LibriVox.** A book page (`librivox.org/<book-name>/`) is read once to find its LibriVox number, then the catalogue API (`/api/feed/audiobooks/?id=…&format=json&extended=1`) gives title, author, running time, readers and files. The row offers:
+  - **Chapter by chapter** (picked first): one MP3 per chapter, named `Author - Title - 01 - Chapter title.mp3`, each resuming on its own.
+  - **Whole book**: one ZIP of MP3s.
+
+  Only files on archive.org, where LibriVox keeps them, are listed. A LibriVox RSS link still works as a feed (0.6.0).
+- **Credit file (ticked).** **Save a credit file** writes `… - credit.txt` beside the released book:
+  - **Project Gutenberg:** title, author, eBook number, source, language, rights, and a note about copyright outside the USA and the Project Gutenberg licence.
+  - **LibriVox:** title, author, readers and the public-domain statement.
+
+  For chapters it goes with the first chapter. The text is written by the app from the catalogue, never downloaded, and saved without overwriting.
+- **Books in quarantine.** An EPUB (a ZIP whose first entry says `application/epub+zip`) is labelled **EPUB**, and a Kindle book (`BOOKMOBI`) **Kindle**. A program named like a book, document, song, video or archive (`.epub`, `.mp3`, `.zip` and so on) is now **held**, not only offered as a program.
+- **Services that forbid downloading** (YouTube, Netflix, Spotify, Disney+, Prime Video, Hulu, Max, TikTok, Twitch) are declined with a note, whether typed, dropped or handed over by another app.
+  - For YouTube the note points to the legal route for your own videos: the Download button in YouTube Studio, or Google Takeout.
+  - YouTube Studio's own download links (`googlevideo.com`) are not blocked.
+- **Not checked against the live sites.** This build's readers follow Project Gutenberg's documented RDF layout and LibriVox's documented API. The sites could not be reached from where it was built, so their current responses and policies are still to be checked.
+- **Tests.**
+  - Unit tests for link matching, the not-allowed list, both catalogue formats (from samples written to the documented layouts), names, credit files, the saved book row, and EPUB, Kindle and disguised-program checks.
+  - The smoke test maps both sites to a local stand-in. It declines a YouTube link, downloads a Gutenberg EPUB with its credit file, and downloads a LibriVox book chapter by chapter, with one chapter resuming after a drop.
+
+## 0.6.0 (2026-12-01)
+
+**Podcasts and RSS feeds.**
+
+- **A feed link is read as a feed.** When a link answers with an RSS 2.0 or Atom feed (up to 5 MB), the row says **feed** and lists its episodes that have a file. This is recognised by the feed's own first element, whatever type the server gives it.
+  - **What is listed:** the newest 500 episodes, newest first, with date, size and length.
+  - **What is left out:** only `http`/`https` enclosures are taken. `javascript:`, `file:`, `data:` and links with a password are dropped, and a repeated episode is listed once.
+  - **The feed is read as text.** Nothing in it runs, and custom XML entities are never expanded.
+- **Choose episodes…** gives **Newest**, **Newest 5**, **Tick all**, **Tick none** and **Queue ticked**. Ticked episodes join the queue right after the feed, oldest first, and download one at a time like any file.
+- **Tidy names.** An episode is saved as `Show - YYYY-MM-DD - Title.ext`. The extension comes from the link, or from the file type when the link has none.
+- **Follow.**
+  - **Following a feed** adds its new episodes to the queue when the app starts and every 6 hours. What is already listed when you follow is not downloaded unless you tick it.
+  - **Limits:** a check queues at most 20 new episodes (the newest), and waits until nothing else is downloading, keeping one file at a time. A check that takes over 2 minutes stops and tries again later.
+  - **Public feeds only:** a feed that asks for a sign-in can't be followed, and the panel says so.
+  - **Quarantine:** new episodes still wait in quarantine for you to release.
+- **Feeds panel.** The **Feeds** button lists the feeds you follow, with when each was last checked and any problem, plus **Check now**, **Check all now** and **Unfollow**.
+  - The list is kept in `feeds.json` in the data folder: private (0600), written atomically, and cleaned when read back. A damaged file is set aside.
+  - It holds only each feed's address, title, which episodes were already seen, and when it was checked.
+- **Pages that link their feed** (`<link rel="alternate" type="application/rss+xml">` or Atom) show **Open feed: *title*** on the page row.
+- **Download the feed itself** saves the feed file instead, like **Download the page itself**.
+- **Tests.**
+  - Unit tests for RSS and Atom (CDATA, entities, relative links, dates and durations, duplicates, the 500 cap, refused links, and an entity bomb that stays unexpanded), episode names, which episodes are new, the 20-per-check cap, when a feed is due, and the saved list.
+  - The smoke test opens a show page's feed, ticks two episodes and releases one under its tidy name, follows the feed, publishes a new episode and checks it is queued, then restarts and checks that the start-up check queues nothing already seen.
 
 ## 0.5.0 (2026-12-01)
 

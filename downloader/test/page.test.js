@@ -57,3 +57,10 @@ test('entities and attributes are read the way a browser would', () => {
   assert.equal(PG.extOf('/a/b.TAR.GZ'), 'gz');
   assert.equal(PG.extOf('/a/'), '');
 });
+
+test('a page that links its feed offers it, apart from its files', () => {
+  const html = '<head><link rel="alternate" type="application/rss+xml" title="The Show" href="/feed.xml"><link rel="alternate" type="text/html" href="/x"><link rel="stylesheet" href="s.css"><link rel="alternate" type="application/atom+xml" href="https://ex.com/atom"></head><a href="ep.mp3">ep</a>';
+  const r = PG.filesOn(html, 'https://ex.com/show/');
+  assert.deepEqual(r.feeds, [{ href: 'https://ex.com/feed.xml', title: 'The Show', host: 'ex.com' }, { href: 'https://ex.com/atom', title: 'atom', host: 'ex.com' }]);
+  assert.deepEqual(r.files.map((f) => f.name), ['ep.mp3']);
+});

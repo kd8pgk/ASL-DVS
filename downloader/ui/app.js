@@ -16,7 +16,131 @@ const STATE_TEXT = {
   cancelled: 'cancelled',
   room: 'needs room',
   page: 'page',
+  feed: 'feed',
+  book: 'book',
 };
+
+const bookChoice = new Map();
+
+function bookChooser(item) {
+  const book = item.book;
+  const box = el('div', 'picker book-pick');
+  const choice = bookChoice.get(item.id) || { key: book.formats[0] ? book.formats[0].key : '', credit: false };
+  bookChoice.set(item.id, choice);
+  const list = el('div', 'formats');
+  list.setAttribute('role', 'radiogroup');
+  list.setAttribute('aria-label', 'Format');
+  for (const f of book.formats) {
+    const label = el('label', 'format');
+    const r = el('input');
+    r.type = 'radio';
+    r.name = `fmt-${item.id}`;
+    r.value = f.key;
+    r.checked = choice.key === f.key;
+    r.addEventListener('change', () => {
+      choice.key = f.key;
+    });
+    const facts = f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : f.size ? size(f.size) : '';
+    label.append(r, el('span', 'pname', f.label), el('span', 'host', facts));
+    list.appendChild(label);
+  }
+  const bar = el('div', 'picker-bar');
+  const credit = el('label', 'tick');
+  const c = el('input');
+  c.type = 'checkbox';
+  c.checked = choice.credit;
+  c.addEventListener('change', () => {
+    choice.credit = c.checked;
+  });
+  credit.append(c, el('span', '', 'Save a credit file (title, author, licence, source)'));
+  const go = btn('Queue', 'primary', 'Add the chosen format to the queue, right after this row', () => {
+    window.dd.bookQueue(item.id, choice.key, choice.credit).then(() => {
+      bookChoice.delete(item.id);
+      refresh();
+    });
+  });
+  bar.append(go, credit);
+  box.append(list, bar);
+  return box;
+}
+
+let feedsOpen = false;
+
+function following(url) {
+  return Boolean(last && Array.isArray(last.feeds) && last.feeds.some((f) => f.url === url));
+}
+
+function clock(secs) {
+  if (!(secs > 0)) return '';
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+
+function episodePicker(item) {
+  const state = picks.get(item.id);
+  const box = el('div', 'picker');
+  const eps = (item.feed && item.feed.episodes) || [];
+  const count = el('span', 'hint');
+  const queueBtn = btn('Queue ticked', 'primary', 'Add the ticked episodes to the queue, oldest first, right after this feed', () => {
+    window.dd.feedPick(item.id, [...state.ticked]).then(() => {
+      state.ticked.clear();
+      picks.delete(item.id);
+      refresh();
+    });
+  });
+  const update = () => {
+    count.textContent = `${state.ticked.size} of ${eps.length} ticked`;
+    queueBtn.disabled = state.ticked.size === 0;
+    for (const c of box.querySelectorAll('input[type=checkbox]')) c.checked = state.ticked.has(c.value);
+  };
+  const bar = el('div', 'picker-bar');
+  bar.append(
+    btn('Newest', '', 'Tick the newest episode', () => {
+      state.ticked.clear();
+      if (eps[0]) state.ticked.add(eps[0].key);
+      update();
+    }),
+    btn('Newest 5', '', 'Tick the five newest episodes', () => {
+      state.ticked.clear();
+      for (const e of eps.slice(0, 5)) state.ticked.add(e.key);
+      update();
+    }),
+    btn('Tick all', '', '', () => {
+      for (const e of eps) state.ticked.add(e.key);
+      update();
+    }),
+    btn('Tick none', '', '', () => {
+      state.ticked.clear();
+      update();
+    }),
+    queueBtn,
+    count,
+  );
+  box.appendChild(bar);
+  const list = el('ul', 'picker-list');
+  for (const e of eps) {
+    const li = el('li');
+    const label = el('label');
+    const c = el('input');
+    c.type = 'checkbox';
+    c.value = e.key;
+    c.addEventListener('change', () => {
+      if (c.checked) state.ticked.add(e.key);
+      else state.ticked.delete(e.key);
+      update();
+    });
+    const facts = [e.date, e.size ? size(e.size) : '', clock(e.duration)].filter(Boolean).join(' · ');
+    label.append(c, el('span', 'pname', e.title), el('span', 'host', facts));
+    label.title = e.url;
+    li.appendChild(label);
+    list.appendChild(li);
+  }
+  if (!eps.length) list.appendChild(el('li', 'hint', 'This feed lists no episodes with a file.'));
+  box.appendChild(list);
+  update();
+  return box;
+}
 
 function signinForm(item) {
   const f = el('form', 'signin');
@@ -202,6 +326,18 @@ function actions(item, index, count) {
       render(last);
     }));
     add(btn('Download the page itself', '', 'Save the page as a file instead', () => act(window.dd.pageAsFile(item.id))));
+    for (const f of (item.page && item.page.feeds) || []) add(btn(`Open feed: ${f.title}`, 'warn', `Read the feed at ${f.href}`, () => act(window.dd.pageFeed(item.id, f.href))));
+  }
+  if (s === 'feed') {
+    const open = picks.has(item.id);
+    add(btn(open ? 'Hide episodes' : 'Choose episodes…', 'primary', 'Tick the episodes to download', () => {
+      if (open) picks.delete(item.id);
+      else picks.set(item.id, { ticked: new Set() });
+      render(last);
+    }));
+    const on = item.feed && following(item.feed.url);
+    add(btn(on ? 'Unfollow' : 'Follow', on ? '' : 'warn', on ? 'Stop adding new episodes of this feed' : 'Add new episodes of this feed to the queue when the app starts and every 6 hours', () => act(on ? window.dd.feedUnfollow(item.feed.url) : window.dd.feedFollow(item.id))));
+    add(btn('Download the feed itself', '', 'Save the feed file instead', () => act(window.dd.pageAsFile(item.id))));
   }
   if (s === 'failed' || s === 'login' || s === 'room') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
   if (s === 'ready') add(releaseButton(item));
@@ -211,7 +347,7 @@ function actions(item, index, count) {
   }
   if (['waiting', 'fetching', 'paused', 'failed', 'login', 'room'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
   if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
-  if (['released', 'failed', 'login', 'cancelled', 'room', 'page'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  if (['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
   if (s === 'login' && forms.has(item.id)) {
     const wrap = el('div', 'actions-wide');
     wrap.append(box, signinForm(item));
@@ -220,6 +356,16 @@ function actions(item, index, count) {
   if (s === 'page' && picks.has(item.id)) {
     const wrap = el('div', 'actions-wide');
     wrap.append(box, pagePicker(item));
+    return wrap;
+  }
+  if (s === 'book' && item.book) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, bookChooser(item));
+    return wrap;
+  }
+  if (s === 'feed' && picks.has(item.id)) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, episodePicker(item));
     return wrap;
   }
   return box;
@@ -268,6 +414,22 @@ function info(item) {
     bad = item.state === 'failed' || (item.state === 'ready' && item.verdict === 'held');
   }
   if (item.state === 'login') why = `${item.reason} Sign in with your browser, or paste a sign-in for this file.`;
+  if (item.state === 'book' && item.book) {
+    why = '';
+    const b = item.book;
+    const kind = b.site === 'gutenberg' ? `Project Gutenberg eBook #${b.id}` : `LibriVox audiobook${b.chapters.length ? `, ${b.chapters.length} chapters` : ''}${b.totalSeconds ? `, ${clock(b.totalSeconds)}` : ''}`;
+    const parts = [kind, b.authors.length ? `by ${b.authors.join('; ')}` : '', b.language, b.rights].filter(Boolean);
+    li.appendChild(el('div', 'meta', `${parts.join(' · ').replace(/\.+$/, '')}.${item.reason ? ` ${item.reason[0].toUpperCase()}${item.reason.slice(1)}.` : ''}`));
+  }
+  if (item.state === 'feed' && item.feed) {
+    why = '';
+    const n = item.feed.episodes.length;
+    const newest = n ? item.feed.episodes[0].date : '';
+    li.appendChild(el('div', 'meta', `A podcast or RSS feed: ${n} episode${n === 1 ? '' : 's'} with a file${newest ? `, newest ${newest}` : ''}.${following(item.feed.url) ? ' Following.' : ''}${item.reason ? ` ${item.reason}.` : ''}`));
+  }
+  if (item.state === 'page' && item.page && item.page.feeds && item.page.feeds.length) {
+    li.appendChild(el('div', 'hint', `This page links ${item.page.feeds.length === 1 ? 'a feed' : `${item.page.feeds.length} feeds`}: ${item.page.feeds.map((f) => f.title).join(', ')}.`));
+  }
   if (item.state === 'page' && item.page) {
     why = '';
     li.appendChild(el('div', 'meta', `A web page, not a file: ${item.page.total} file link${item.page.total === 1 ? '' : 's'}${item.page.total > item.page.files.length ? ` (the first ${item.page.files.length} listed)` : ''}${item.page.others ? `, ${item.page.others} other link${item.page.others === 1 ? '' : 's'} left out` : ''}.${item.reason ? ` ${item.reason}.` : ''}`));
@@ -284,8 +446,8 @@ function rowFor(old, item, index, count) {
   li.dataset.id = String(item.id);
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
-  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, wait]);
-  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0]);
+  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, item.feed ? item.feed.episodes.length : 0, item.feed ? following(item.feed.url) : false, wait]);
+  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);
     if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);
@@ -322,6 +484,7 @@ function render(s) {
   $('all').textContent = s.stopped ? 'Resume all' : 'Pause all';
   $('all').classList.toggle('warn', s.stopped);
   $('notice').textContent = s.notice || '';
+  renderFeeds(s);
   const inc = s.incoming || [];
   $('incoming').hidden = inc.length === 0;
   const key = JSON.stringify(inc.map((x) => x.id));
@@ -379,6 +542,12 @@ document.addEventListener('drop', (e) => {
 
 $('incoming-add').addEventListener('click', () => act(window.dd.incomingAnswer(true)));
 $('incoming-ignore').addEventListener('click', () => act(window.dd.incomingAnswer(false)));
+$('feedsbtn').addEventListener('click', () => {
+  feedsOpen = !feedsOpen;
+  $('feedsbtn').setAttribute('aria-expanded', feedsOpen ? 'true' : 'false');
+  render(last);
+});
+$('feeds-check').addEventListener('click', () => act(window.dd.feedCheck('')));
 $('launcher').addEventListener('click', () => {
   const p = $('launcher').dataset.installed ? window.dd.removeLauncher() : window.dd.addLauncher();
   p.then((r) => {
@@ -393,3 +562,32 @@ refresh();
 setInterval(() => {
   if (last && last.items.some((i) => i.retrying)) render(last);
 }, 1000);
+
+function renderFeeds(s) {
+  const list = s.feeds || [];
+  $('feedsbtn').textContent = list.length ? `Feeds (${list.length})` : 'Feeds';
+  $('feeds').hidden = !feedsOpen;
+  if (!feedsOpen) return;
+  const key = JSON.stringify(list);
+  if ($('feeds-list').dataset.key === key) return;
+  $('feeds-list').dataset.key = key;
+  $('feeds-check').disabled = list.length === 0;
+  if (!list.length) {
+    $('feeds-list').replaceChildren(el('li', 'hint', 'No feeds followed. Add a feed link above, then press Follow on it.'));
+    return;
+  }
+  $('feeds-list').replaceChildren(...list.map((f) => {
+    const li = el('li');
+    li.dataset.url = f.url;
+    const when = f.checking ? 'checking now…' : f.checked ? `checked ${new Date(f.checked).toLocaleString()}` : 'not checked yet';
+    const text = el('div', 'feed-text');
+    text.append(el('b', '', f.title), el('span', 'host', `${f.host} · ${when}`));
+    if (f.note) text.appendChild(el('span', 'reason', f.note));
+    const acts = el('div', 'actions');
+    const check = btn('Check now', '', 'Look for new episodes now', () => act(window.dd.feedCheck(f.url)));
+    check.disabled = f.checking;
+    acts.append(check, btn('Unfollow', 'danger', 'Stop adding new episodes', () => act(window.dd.feedUnfollow(f.url))));
+    li.append(text, acts);
+    return li;
+  }));
+}

@@ -494,6 +494,27 @@
   `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` at the app (keeping any
   other handler after it); **Remove from menu** undoes all of it. No
   `child_process`.
+- **Podcasts and feeds (0.6.0, `src/feed.js`, `src/feeds.js`).** An RSS or
+  Atom answer (5 MB at most, recognised by its root element) lists its
+  episodes (newest 500); ticked ones are queued with `fixedName`
+  `Show - YYYY-MM-DD - Title.ext`. **Follow** keeps the feed in `feeds.json`
+  (0600, atomic; address, title, seen keys, last check, nothing else) and
+  queues new episodes at start and every 6 hours, at most 20 per check, only
+  when no download is running (**Check now** runs at once). Feeds are read as
+  text; entities are never expanded. Legal sources only: no extractor for a
+  service whose terms forbid downloading (YouTube and the like), and no DRM.
+- **Libraries (0.7.0, `src/gutenberg.js`, `src/librivox.js`, `src/sites.js`).**
+  A Project Gutenberg book link is read from its catalogue record only
+  (`/ebooks/<n>.rdf`, files on gutenberg.org only); a LibriVox book page is read
+  once for its number, then its API (files on archive.org only). Formats are
+  offered smallest first; LibriVox chapter by chapter first. Nothing is fetched
+  that the user did not pick, there is no Follow or bulk download for Gutenberg
+  (its rules ask robots to use mirrors), and after 10 Gutenberg books a run the
+  app says so. The ticked credit file is written by the app on release, never
+  downloaded. `NOT_ALLOWED` in `src/sites.js` declines services whose terms
+  forbid downloading; a new site reader is added only after its terms are
+  checked. The readers follow the documented formats and still need checking
+  against the live sites (they could not be reached from the build session).
 - **Copies of Null Browser code stay exact.** The slow-line meter and backoff
   (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
   switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
@@ -504,7 +525,11 @@
   restarts and staging on disk when RAM is short (0.2.0); 3 page links and
   sign-in (0.3.0); 4 Add to menu, a `dsdl:` link scheme and command-line
   hand-off (0.4.0); 5 the Null Browser hand-off over a socket in the RAM
-  folder, with Null Browser 0.22.0 (0.5.0). All five phases are built.
+  folder, with Null Browser 0.22.0 (0.5.0). Media plan (legal sources only):
+  A podcasts and RSS (0.6.0); B Project Gutenberg and LibriVox with a ticked
+  credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube; C HLS for
+  open streams with DRM refused; D Null Browser offers media from allowed
+  sites.
 - **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
   the page, permissions denied, no navigation, no cookies sent except one the
   user pastes for one file, GPU acceleration
