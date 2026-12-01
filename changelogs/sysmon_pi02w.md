@@ -1,6 +1,13 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_95_20261123.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_96_20261130.py`. Newest entries first.
+
+## 6.13.96-pi02w (2026-11-30)
+
+A Setup card on the M17 tab to set the callsign. This is a release: a route gains an action and the page logic changed.
+
+- **New Setup card on the M17 tab**, between Installation and Configuration. One Callsign field (upper-cased, 3 to 7 letters and digits with at least one digit) with **Save** and **Save & restart**. It writes `Callsign=` in the `[M17 Network]` section of `USRP2M17.ini` (same rules and same line rewrite as 44helper's Set callsign for `m17_call`: the first word is replaced, anything after it, quotes and a trailing comment are kept; the line is replaced in place, or added under the section header when it is missing; every other line is left as it is) and, with **Save & restart**, restarts `usrp2m17`.
+- `/api/m17` POST gains the action `set_callsign` (root only, the callsign is checked on the server too); GET carries the current `callsign`.
 
 ## 6.13.95-pi02w (2026-11-23)
 
