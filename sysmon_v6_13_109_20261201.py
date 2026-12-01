@@ -43,7 +43,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.108"
+VERSION      = "6.13.109"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -14104,8 +14104,6 @@ def _set_tls_note(note: str) -> None:
 _AUTH_ACCOUNT        = "root"
 _SESSION_COOKIE_NAME = "asl_dvs_session"
 _SHARED_AUTH_DIR     = Path("/run/asl_dvs")
-_SHARED_AUTH_FILE    = _SHARED_AUTH_DIR / "auth_session.json"
-_shared_auth_proc_lock = threading.Lock()
 
 def read_shadow_hash(account, warn=None):
     try:
@@ -14236,53 +14234,162 @@ def verify_password(password, account, check, warn=None, fallback=True):
 def _verify_root_password(password):
     return verify_password(password, _AUTH_ACCOUNT, _crypt, log.warning)
 
-def _shared_auth_mutate(mutator) -> dict:
+def auth_shared_mutate(mutator, warn=None):
+    import fcntl
+    import json
+    import os
+    folder = str(globals().get("_SHARED_AUTH_DIR", "/run/asl_dvs"))
     try:
-        _SHARED_AUTH_DIR.mkdir(parents=True, exist_ok=True)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
         try:
-            os.chmod(_SHARED_AUTH_DIR, 0o700)
-        except Exception:
+            os.chmod(folder, 0o700)
+        except OSError:
             pass
-        with _shared_auth_proc_lock:
-            fd = os.open(str(_SHARED_AUTH_FILE), os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(os.path.join(folder, "auth_session.json"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                chunks = []
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
                 try:
-                    chunks = []
-                    while True:
-                        chunk = os.read(fd, 65536)
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                    raw = b"".join(chunks)
-                    try:
-                        data = json.loads(raw) if raw else {}
-                    except (json.JSONDecodeError, ValueError):
-                        data = {}
-                    if not isinstance(data, dict):
-                        data = {}
-                    data.setdefault("sessions", {})
-                    data.setdefault("failures", {})
-                    data.setdefault("locked",   {})
-                    mutator(data)
-                    out = json.dumps(data).encode()
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    os.ftruncate(fd, 0)
-                    os.write(fd, out)
-                    os.fsync(fd)
-                    return data
-                finally:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    data = json.loads(raw) if raw else {}
+                except ValueError:
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                data.setdefault("sessions", {})
+                data.setdefault("failures", {})
+                data.setdefault("locked", {})
+                mutator(data)
+                out = json.dumps(data).encode()
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.ftruncate(fd, 0)
+                os.write(fd, out)
+                os.fsync(fd)
+                return data
             finally:
-                os.close(fd)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
     except Exception as exc:
-        log.warning("_shared_auth_mutate: %s", exc)
-        data = {"sessions": {}, "failures": {}, "locked": {}}
+        kept = auth_shared_mutate.__dict__
+        if "memory" not in kept:
+            kept["memory"] = {"sessions": {}, "failures": {}, "locked": {}}
+            if warn:
+                warn("auth_shared_mutate: %s; sessions are kept in memory for this tool only" % exc)
+        data = kept["memory"]
         try:
             mutator(data)
         except Exception:
             pass
         return data
+
+def auth_sess_load(d):
+    def num(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
+    d["meta"] = meta
+    store = {}
+    for key, rec in meta.items():
+        idle = d["sessions"].get(key)
+        if (isinstance(rec, dict) and num(idle) and all(num(rec.get(f)) for f in ("abs", "born", "renew"))
+                and isinstance(rec.get("stamp"), str)):
+            store[key] = {"idle": float(idle), "abs": rec["abs"], "born": rec["born"], "renew": rec["renew"],
+                          "stamp": rec["stamp"], "ip": ""}
+    return store
+
+def auth_sess_save(d, store, now):
+    def num(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    old_meta = d.get("meta") or {}
+    legacy = {k: v for k, v in d["sessions"].items() if k not in old_meta and num(v) and v > now}
+    d["sessions"] = legacy
+    d["meta"] = {}
+    for key, rec in store.items():
+        d["sessions"][key] = rec["idle"]
+        d["meta"][key] = {"abs": rec["abs"], "born": rec["born"], "renew": rec["renew"], "stamp": rec["stamp"]}
+
+def auth_issue(policy, stamp, warn=None):
+    import time
+    box = {}
+    def mut(d):
+        now = time.time()
+        store = auth_sess_load(d)
+        box["result"] = sess_new(store, policy, now, stamp)
+        auth_sess_save(d, store, now)
+    auth_shared_mutate(mut, warn)
+    return box["result"]
+
+def auth_check(token, policy, stamp, touch=True, warn=None):
+    import time
+    if not token:
+        return False, 0
+    box = {"ok": False, "renew": False, "age": 0}
+    def mut(d):
+        now = time.time()
+        store = auth_sess_load(d)
+        ok, renew, age = sess_check(store, token, policy, now, stamp, touch)
+        legacy = d["sessions"].get(token)
+        if (not ok and token not in d["meta"] and isinstance(legacy, (int, float))
+                and not isinstance(legacy, bool) and legacy > now):
+            d["sessions"].pop(token, None)
+            store[sess_digest(token)] = {"idle": now + policy["idle"], "abs": 0, "born": now, "renew": now,
+                                         "stamp": stamp, "ip": ""}
+            ok, renew, age = True, True, int(policy["idle"])
+        box.update(ok=ok, renew=renew, age=age)
+        auth_sess_save(d, store, now)
+    auth_shared_mutate(mut, warn)
+    return box["ok"], (box["age"] if box["ok"] and box["renew"] else 0)
+
+def auth_revoke_all(warn=None):
+    box = {"n": 0}
+    def mut(d):
+        box["n"] = len(d["sessions"])
+        d["sessions"] = {}
+        d["meta"] = {}
+    auth_shared_mutate(mut, warn)
+    return box["n"]
+
+def auth_lock_wait(ip, wan=False, warn=None):
+    import time
+    box = {"wait": 0.0}
+    def mut(d):
+        now = time.time()
+        d.setdefault("lock", {})
+        wait = lock_wait(d["lock"], ip, now, wan)
+        legacy = d["locked"].get(ip)
+        if isinstance(legacy, (int, float)) and not isinstance(legacy, bool) and legacy > now:
+            wait = max(wait, legacy - now)
+        box["wait"] = wait
+    auth_shared_mutate(mut, warn)
+    return box["wait"]
+
+def auth_lock_fail(ip, wan=False, warn=None):
+    import time
+    box = {"wait": 0.0, "wan": 0}
+    def mut(d):
+        now = time.time()
+        d.setdefault("lock", {})
+        wait = lock_fail(d["lock"], ip, now, wan)
+        if wait > 0:
+            d["locked"][ip] = now + wait
+        box["wait"] = wait
+        box["wan"] = len(d["lock"].get("wan", ()))
+    auth_shared_mutate(mut, warn)
+    return box["wait"], box["wan"]
+
+def auth_lock_ok(ip, warn=None):
+    def mut(d):
+        d.setdefault("lock", {})
+        lock_ok(d["lock"], ip)
+        d["failures"].pop(ip, None)
+        d["locked"].pop(ip, None)
+    auth_shared_mutate(mut, warn)
 
 def sess_policy(tier):
     if tier == "standard":
@@ -14424,106 +14531,30 @@ def _pw_stamp() -> str:
         _stamp_cache[1] = value
     return _stamp_cache[1]
 
-def _is_num(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-def _sess_load(d: dict) -> dict:
-    meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
-    d["meta"] = meta
-    store = {}
-    for key, rec in meta.items():
-        idle = d["sessions"].get(key)
-        if (isinstance(rec, dict) and _is_num(idle) and all(_is_num(rec.get(f)) for f in ("abs", "born", "renew"))
-                and isinstance(rec.get("stamp"), str)):
-            store[key] = {"idle": float(idle), "abs": rec["abs"], "born": rec["born"], "renew": rec["renew"],
-                          "stamp": rec["stamp"], "ip": ""}
-    return store
-
-def _sess_save(d: dict, store: dict, now: float) -> None:
-    old_meta = d.get("meta") or {}
-    legacy = {k: v for k, v in d["sessions"].items() if k not in old_meta and _is_num(v) and v > now}
-    d["sessions"] = legacy
-    d["meta"] = {}
-    for key, rec in store.items():
-        d["sessions"][key] = rec["idle"]
-        d["meta"][key] = {"abs": rec["abs"], "born": rec["born"], "renew": rec["renew"], "stamp": rec["stamp"]}
-
 def _issue_session():
-    box = {}
-    def _mut(d):
-        now = time.time()
-        store = _sess_load(d)
-        box["result"] = sess_new(store, _SESS_POLICY, now, _pw_stamp())
-        _sess_save(d, store, now)
-    _shared_auth_mutate(_mut)
-    return box["result"]
+    return auth_issue(_SESS_POLICY, _pw_stamp(), _log)
 
 def _check_session(token: str, touch: bool = True) -> bool:
     _sess_local.renew = 0
-    if not token:
-        return False
-    box = {"ok": False, "renew": False, "age": 0}
-    def _mut(d):
-        now = time.time()
-        store = _sess_load(d)
-        ok, renew, age = sess_check(store, token, _SESS_POLICY, now, _pw_stamp(), touch)
-        legacy = d["sessions"].get(token)
-        if not ok and token not in d["meta"] and _is_num(legacy) and legacy > now:
-            d["sessions"].pop(token, None)
-            store[sess_digest(token)] = {"idle": now + _SESS_POLICY["idle"], "abs": 0, "born": now, "renew": now,
-                                         "stamp": _pw_stamp(), "ip": ""}
-            ok, renew, age = True, True, int(_SESS_POLICY["idle"])
-        box.update(ok=ok, renew=renew, age=age)
-        _sess_save(d, store, now)
-    _shared_auth_mutate(_mut)
-    if box["ok"] and box["renew"]:
-        _sess_local.renew = box["age"]
-    return box["ok"]
+    ok, age = auth_check(token, _SESS_POLICY, _pw_stamp(), touch, _log)
+    if ok and age:
+        _sess_local.renew = age
+    return ok
 
 def _revoke_all_sessions() -> int:
-    box = {"n": 0}
-    def _mut(d):
-        box["n"] = len(d["sessions"])
-        d["sessions"] = {}
-        d["meta"] = {}
-    _shared_auth_mutate(_mut)
-    return box["n"]
-
-def _lock_wait_for(d: dict, ip: str, now: float) -> float:
-    d.setdefault("lock", {})
-    wait = lock_wait(d["lock"], ip, now)
-    legacy = d["locked"].get(ip)
-    if _is_num(legacy) and legacy > now:
-        wait = max(wait, legacy - now)
-    return wait
+    return auth_revoke_all(_log)
 
 def _login_is_locked(ip: str):
-    box = {"until": None}
-    def _mut(d):
-        now = time.time()
-        wait = _lock_wait_for(d, ip, now)
-        if wait > 0:
-            box["until"] = now + wait
-    _shared_auth_mutate(_mut)
-    return box["until"]
+    wait = auth_lock_wait(ip, False, _log)
+    return time.time() + wait if wait > 0 else None
 
 def _login_record_failure(ip: str) -> None:
-    def _mut(d):
-        now = time.time()
-        d.setdefault("lock", {})
-        wait = lock_fail(d["lock"], ip, now)
-        if wait > 0:
-            d["locked"][ip] = now + wait
-            _log(f"login: IP {ip} locked out for {int(wait)}s after repeated failed attempts")
-    _shared_auth_mutate(_mut)
+    wait, _ = auth_lock_fail(ip, False, _log)
+    if wait > 0:
+        _log(f"login: IP {ip} locked out for {int(wait)}s after repeated failed attempts")
 
 def _login_record_success(ip: str) -> None:
-    def _mut(d):
-        d.setdefault("lock", {})
-        lock_ok(d["lock"], ip)
-        d["failures"].pop(ip, None)
-        d["locked"].pop(ip, None)
-    _shared_auth_mutate(_mut)
+    auth_lock_ok(ip, _log)
 
 def tls_lan_ips():
     import re
