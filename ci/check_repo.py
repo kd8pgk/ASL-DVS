@@ -46,7 +46,7 @@ JS_COPIES = (
     ("downloader/src/quarantine.js", "nullbrowser/src/download.js",
      ("KINDS", "IMAGE_KINDS", "EXT_KIND", "kindOfPath", "kindOfMime", "kindOfHead", "startsWith", "mp4Boxes",
       "structureOk", "PROGRAM_PATTERNS", "WEB_TAGS", "peAt", "edgesOf", "hiddenCodeReason", "sha256", "uniqueName")),
-    ("downloader/src/policy.js", "nullbrowser/src/policy.js", ("UNSAFE_SWITCHES", "unsafeSwitches")),
+    ("downloader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
     ("downloader/src/policy.js", "nullbrowser/src/shot.js", ("downloadsFromUserDirs",)),
     ("downloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
 )

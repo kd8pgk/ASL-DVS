@@ -26,6 +26,15 @@ test('debugging switches are refused in the packaged app', () => {
   assert.match(src('src/main.js'), /if \(app\.isPackaged\) \{\s+const bad = P\.unsafeSwitches/);
 });
 
+test('Chromium background services are off, so the idle app talks to no one', () => {
+  for (const sw of ['disable-background-networking', 'disable-component-update', 'disable-domain-reliability', 'no-pings', 'dns-over-https-mode=off']) assert.ok(P.SWITCHES.includes(sw), sw);
+  for (const f of ['OptimizationHints', 'CertificateTransparencyComponentUpdater', 'NetworkTimeServiceQuerying', 'DnsOverHttpsUpgrade', 'AsyncDns']) assert.ok(P.DISABLED_FEATURES.includes(f), f);
+  const main = src('src/main.js');
+  assert.match(main, /appendSwitch\('disable-features', P\.DISABLED_FEATURES\.join\(','\)\)/);
+  assert.match(main, /for \(const sw of P\.SWITCHES\)/);
+  assert.ok(main.includes('ses.setSpellCheckerEnabled(false);') && main.includes('ses.setSpellCheckerLanguages([]);'), 'no dictionary download');
+});
+
 test('the window is locked down', () => {
   const main = src('src/main.js');
   for (const s of ['sandbox: true', 'contextIsolation: true', 'nodeIntegration: false', 'devTools: false', 'webviewTag: false', "setWindowOpenHandler(() => ({ action: 'deny' }))", "on('will-navigate', (e) => e.preventDefault())", 'setPermissionRequestHandler((wc, perm, cb) => cb(false))', "credentials: 'omit'", 'useSessionCookies: false', "redirect: 'manual'"]) {

@@ -1,5 +1,36 @@
 const path = require('node:path');
 
+const DISABLED_FEATURES = [
+  'Translate',
+  'MediaRouter',
+  'OptimizationHints',
+  'OptimizationGuideModelDownloading',
+  'AutofillServerCommunication',
+  'CertificateTransparencyComponentUpdater',
+  'InterestFeedContentSuggestions',
+  'PrivacySandboxSettings4',
+  'NetworkTimeServiceQuerying',
+  'Prerender2',
+  'SpareRendererForSitePerProcess',
+  'DnsOverHttpsUpgrade',
+  'AsyncDns',
+];
+
+const SWITCHES = [
+  'disable-background-networking',
+  'disable-component-update',
+  'disable-default-apps',
+  'disable-sync',
+  'disable-domain-reliability',
+  'disable-client-side-phishing-detection',
+  'disable-breakpad',
+  'disable-gpu-shader-disk-cache',
+  'disable-gpu-program-cache',
+  'no-pings',
+  'no-default-browser-check',
+  'dns-over-https-mode=off',
+];
+
 const UNSAFE_SWITCHES = [
   'remote-debugging-port',
   'remote-debugging-pipe',
@@ -64,4 +95,4 @@ function splitLinks(text) {
   return String(text || '').split(/\s+/).map((s) => s.trim()).filter(Boolean);
 }
 
-module.exports = { UNSAFE_SWITCHES, unsafeSwitches, downloadsFromUserDirs, normalizeLink, splitLinks };
+module.exports = { DISABLED_FEATURES, SWITCHES, UNSAFE_SWITCHES, unsafeSwitches, downloadsFromUserDirs, normalizeLink, splitLinks };

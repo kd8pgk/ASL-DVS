@@ -12,6 +12,12 @@ const { releaseFile } = require('./release');
 
 app.setName('Desktop Downloader');
 app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-features', P.DISABLED_FEATURES.join(','));
+for (const sw of P.SWITCHES) {
+  const eq = sw.indexOf('=');
+  if (eq === -1) app.commandLine.appendSwitch(sw);
+  else app.commandLine.appendSwitch(sw.slice(0, eq), sw.slice(eq + 1));
+}
 
 if (app.isPackaged) {
   const bad = P.unsafeSwitches(process.argv.slice(1));
@@ -204,6 +210,8 @@ function registerIpc() {
 }
 
 function harden(ses) {
+  ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerLanguages([]);
   ses.setPermissionRequestHandler((wc, perm, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
