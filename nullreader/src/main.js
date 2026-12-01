@@ -7,6 +7,7 @@ const R = require('./ram');
 const T = require('./text');
 const M = require('./markdown');
 const B = require('./bookmarks');
+const PB = require('./pibrary');
 
 app.setName('Null Reader');
 
@@ -56,7 +57,9 @@ const OPEN_FILTERS = [
   { name: 'All files', extensions: ['*'] },
 ];
 
-const st = { win: null, book: null, marks: null, marksProblem: '', closing: false, cleaned: false };
+const st = { win: null, book: null, marks: null, marksProblem: '', pibAddr: '', closing: false, cleaned: false, shelf: [], place: null, placeSent: 0, placeTimer: null, quitting: false };
+const pib = PB.createClient();
+const PLACE_EVERY_MS = 15000;
 
 function cleanup() {
   if (st.cleaned) return;
@@ -70,14 +73,29 @@ function marks() {
   if (!st.marks) {
     const r = B.load(BOOKMARKS);
     st.marks = r.list;
+    st.pibAddr = r.pibrary || '';
     st.marksProblem = r.problem;
   }
   return st.marks;
 }
 
 function setMarks(list) {
-  B.save(BOOKMARKS, list);
+  B.save(BOOKMARKS, list, { pibrary: st.pibAddr });
   st.marks = list;
+}
+
+function setPibAddr(origin) {
+  marks();
+  if (st.pibAddr === origin) return '';
+  const before = st.pibAddr;
+  st.pibAddr = origin;
+  try {
+    B.save(BOOKMARKS, st.marks, { pibrary: origin });
+  } catch {
+    st.pibAddr = before;
+    return 'the address could not be saved';
+  }
+  return '';
 }
 
 function marksView() {
@@ -100,7 +118,7 @@ function bookView(mode) {
   if (!b) return null;
   const m = mode === 'written' ? 'written' : 'formatted';
   const out = layout(b, m);
-  return { name: b.name, kind: b.kind, encoding: b.encoding, size: b.size, length: b.text.length, mode: m, blocks: out.blocks, marks: marksView() };
+  return { name: b.name, kind: b.kind, encoding: b.encoding, size: b.size, length: b.text.length, mode: m, blocks: out.blocks, marks: marksView(), from: b.from ? 'pibrary' : 'file' };
 }
 
 function readBook(file) {
@@ -119,18 +137,66 @@ function readBook(file) {
   } catch {
     return { error: 'the file could not be read' };
   }
+  return bookFromBuffer(buf, path.basename(file));
+}
+
+function bookFromBuffer(buf, fileName) {
   if (T.looksBinary(buf)) return { error: 'this is not a text file; PDF and EPUB come in a later version' };
   const { text, encoding } = T.decode(buf);
-  const name = B.baseName(path.basename(file));
+  const name = B.baseName(fileName);
   const kind = T.kindOfName(name) === 'unknown' ? 'prose' : T.kindOfName(name);
   return { book: { name, kind, encoding, size: buf.length, hash: B.hashOf(buf), text: T.normalize(text) } };
+}
+
+function setBook(book) {
+  flushPlace();
+  st.book = book;
+  st.place = null;
 }
 
 function openPath(file, mode) {
   const r = readBook(file);
   if (r.error) return { error: r.error };
-  st.book = r.book;
+  setBook(r.book);
   return { view: bookView(mode) };
+}
+
+function flushPlace() {
+  clearTimeout(st.placeTimer);
+  st.placeTimer = null;
+  const b = st.book;
+  const p = st.place;
+  if (!b || !b.from || !p || p.sent) return Promise.resolve();
+  p.sent = true;
+  st.placeSent = Date.now();
+  return pib.savePlace(b.from, p.at, b.text.length).then((r) => {
+    if (r && r.note) send('pib-note', r.note);
+  }, () => {});
+}
+
+function notePlace(at) {
+  const b = st.book;
+  if (!b || !b.from) return;
+  st.place = { at: Math.max(0, Math.min(b.text.length, Math.floor(Number(at) || 0))), sent: false };
+  if (st.placeTimer) return;
+  const wait = Math.max(0, PLACE_EVERY_MS - (Date.now() - st.placeSent));
+  st.placeTimer = setTimeout(() => {
+    st.placeTimer = null;
+    flushPlace();
+  }, wait);
+}
+
+function shelfItem(kind, id) {
+  return st.shelf.find((it) => it.kind === kind && it.id === id) || null;
+}
+
+async function fetchShelfBook(item) {
+  const r = await pib.fetchBook(item, T.MAX_BYTES);
+  if (r.error) return r;
+  const got = bookFromBuffer(r.buf, item.name);
+  if (got.error) return got;
+  got.book.from = item;
+  return got;
 }
 
 function fileFromArgv(argv, cwd) {
@@ -207,17 +273,74 @@ ipcMain.handle('mark-go', async (e, id, mode) => {
   const m = marks().find((b) => b.id === String(id || ''));
   if (!m) return { error: 'that bookmark is gone' };
   if (st.book && st.book.hash === m.hash) return { at: m.at };
+  const twins = st.shelf.filter((it) => it.kind === 'book' && it.text && it.size === m.size).slice(0, 3);
+  for (const it of twins) {
+    const got = await fetchShelfBook(it);
+    if (got.book && got.book.hash === m.hash) {
+      setBook(got.book);
+      return { view: bookView(mode), at: m.at };
+    }
+  }
   const r = await dialog.showOpenDialog(st.win, { title: `Find "${m.name}"`, properties: ['openFile'], filters: OPEN_FILTERS });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   const got = readBook(r.filePaths[0]);
   if (got.error) return { error: got.error };
   if (got.book.hash !== m.hash) return { error: `that file is not the one bookmarked as "${m.name}" (its contents differ), so it was not opened` };
-  st.book = got.book;
+  setBook(got.book);
   return { view: bookView(mode), at: m.at };
 });
 
+ipcMain.handle('pib-state', () => {
+  marks();
+  return { saved: st.pibAddr, origin: pib.state().origin };
+});
+
+ipcMain.handle('pib-connect', async (e, address, password) => {
+  const r = await pib.connect(String(address || ''), String(password || ''));
+  if (r.error) return { error: r.error };
+  const note = setPibAddr(r.origin);
+  const shelf = await pib.shelf();
+  st.shelf = shelf.items || [];
+  return { origin: r.origin, shelf, note };
+});
+
+ipcMain.handle('pib-shelf', async () => {
+  const shelf = await pib.shelf();
+  if (shelf.relogin) pib.disconnect();
+  st.shelf = shelf.items || st.shelf;
+  return { origin: pib.state().origin, shelf };
+});
+
+ipcMain.handle('pib-open', async (e, kind, id, mode) => {
+  const item = shelfItem(String(kind || ''), String(id || ''));
+  if (!item) return { error: 'that book is no longer on the shelf; refresh the list' };
+  if (!item.text) return { error: 'this kind of book opens in a later version of Null Reader' };
+  const got = await fetchShelfBook(item);
+  if (got.error) return { error: got.error };
+  setBook(got.book);
+  const at = pib.placeOf(item, got.book.text.length);
+  return { view: bookView(mode), at: at > 0 ? at : 0, resumed: at > 0 };
+});
+
+ipcMain.handle('pib-place', (e, at) => {
+  notePlace(at);
+  return true;
+});
+
+ipcMain.handle('pib-disconnect', () => {
+  flushPlace();
+  pib.disconnect();
+  st.shelf = [];
+  return { saved: st.pibAddr };
+});
+
+ipcMain.handle('pib-forget', () => {
+  const note = setPibAddr('');
+  return { saved: st.pibAddr, note };
+});
+
 ipcMain.handle('close-book', () => {
-  st.book = null;
+  setBook(null);
   return { marks: marksView() };
 });
 
@@ -291,6 +414,13 @@ if (!primary) {
   });
 
   app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', (e) => {
+    if (st.quitting || !st.book || !st.book.from || !st.place || st.place.sent) return;
+    e.preventDefault();
+    st.quitting = true;
+    const done = () => app.quit();
+    Promise.race([flushPlace(), new Promise((r) => setTimeout(r, 2000))]).then(done, done);
+  });
   app.on('quit', cleanup);
   process.on('exit', cleanup);
 }

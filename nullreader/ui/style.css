@@ -135,6 +135,20 @@ main { flex: 1; min-width: 0; overflow-y: auto; outline: none; position: relativ
 .marks .actions { display: flex; gap: .3rem; margin-top: .3rem; }
 .marks .actions button { padding: .1rem .45rem; font-size: var(--fs-xs); }
 .marks input { width: 100%; font-family: var(--sans); font-size: var(--fs-sm); color: var(--text); background: var(--bg); border: 1px solid var(--amber); border-radius: 4px; padding: .25rem .4rem; }
-#marksbtn[aria-expanded="true"] { color: var(--amber); border-color: var(--amber); }
+#pibbtn[aria-expanded="true"], #marksbtn[aria-expanded="true"] { color: var(--amber); border-color: var(--amber); }
 #foot { flex: none; display: flex; gap: .8rem; padding: .2rem .7rem; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 #drop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(13,17,23,.85); border: 3px dashed var(--amber); color: var(--amber); font-size: var(--fs-logo); pointer-events: none; }
+.pib { flex: none; width: 300px; max-width: 40%; overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface); padding: .6rem .7rem; }
+.pib h2 { margin: 0 0 .4rem; font-size: var(--fs-md); color: var(--amber); }
+.pib .field { display: flex; flex-direction: column; gap: .2rem; font-size: var(--fs-sm); color: var(--muted); margin-bottom: .45rem; }
+.pib input { width: 100%; font-family: var(--sans); font-size: var(--fs-sm); color: var(--text); background: var(--bg); border: 1px solid var(--border2); border-radius: 4px; padding: .3rem .45rem; }
+.pib input:focus { outline: none; border-color: var(--amber); }
+.pib .actions { display: flex; gap: .35rem; margin: .3rem 0 .5rem; }
+.pib .actions button { padding: .2rem .6rem; font-size: var(--fs-xs); }
+.pib ul { list-style: none; margin: .4rem 0 0; padding: 0; }
+.pib .dir { margin-top: .6rem; font-size: var(--fs-xs); color: var(--amber); letter-spacing: .04em; overflow-wrap: anywhere; }
+.pib li.book { padding: .35rem 0; border-bottom: 1px solid var(--border); }
+.pib li.book.off .mlabel { color: var(--muted); cursor: default; }
+.pib li.book.off .mlabel:hover { color: var(--muted); }
+.pib li.book.current .mlabel { color: var(--amber); }
+#doc .resume { font-size: var(--fs-sm); }

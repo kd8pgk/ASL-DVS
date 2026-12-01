@@ -1,6 +1,16 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_17_4_20261123.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_18_0_20261201.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.18.0 (2026-12-01)
+
+**A Books shelf, for Null Reader.** This is a release: a new media type, and the page and the server changed.
+
+- **Books tab.** A fourth library folder, `books/`, beside `movies/`, `audio/` and `pdf/` (made at start like the others), for text and e-book files: `.txt`, `.md`, `.markdown`, `.epub`, `.fb2`, `.odt`, `.docx`, `.rtf`, `.mobi`, `.azw3` and `.cbz`. It lists, searches, uploads, renames, moves, trashes, finds duplicates and imports like the other tabs.
+- **Opening a book in the browser.** Text and Markdown open in a new tab as plain text. Every other book file is always sent as a download (`Content-Disposition: attachment`, `application/octet-stream`), so an e-book that carries HTML or XML is never shown as a page from Pibrary's own address. Null Reader 0.2.0 reads them all from the shelf.
+- **Reading places.** `/api/positions` accepts `book:<path>:<size>` keys beside `movie:` and `audio:`, so Null Reader can keep your place in a book on the node (`t` is the place, `d` the length, in the same units).
+- **Import.** A top folder named `ebooks`, `e-books` or `texts` on an import drive goes to Books; `books` now takes both PDFs and books, each to its own tab (before, `books/` was read as PDFs only).
+- Nothing else changes.
 
 ## 0.17.4 (2026-11-23)
 

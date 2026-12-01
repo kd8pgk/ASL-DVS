@@ -29,14 +29,14 @@ test('the file is written privately and read back the same', () => {
   B.save(file, list);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
-  assert.deepEqual(B.load(file), { list, problem: '' });
+  assert.deepEqual(B.load(file), { list, pibrary: '', problem: '' });
   assert.deepEqual(fs.readdirSync(path.dirname(file)), [B.FILE]);
 });
 
 test('no file means no bookmarks and nothing is written by reading', () => {
   const d = dir();
   const file = path.join(d, 'null-reader', B.FILE);
-  assert.deepEqual(B.load(file), { list: [], problem: '' });
+  assert.deepEqual(B.load(file), { list: [], pibrary: '', problem: '' });
   assert.deepEqual(fs.readdirSync(d), []);
 });
 

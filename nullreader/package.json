@@ -1,8 +1,8 @@
 {
   "name": "null-reader",
   "productName": "Null Reader",
-  "version": "0.1.0",
-  "description": "A private reader for text and Markdown in Readex Pro: runs in a RAM folder and keeps nothing but its bookmarks",
+  "version": "0.2.0",
+  "description": "A private reader for text and Markdown in Readex Pro that can read books from your Pibrary: runs in a RAM folder and keeps nothing but its bookmarks",
   "private": true,
   "main": "src/main.js",
   "scripts": {

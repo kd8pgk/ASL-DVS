@@ -3,6 +3,8 @@ const SIZES = [14, 15, 16, 17, 19, 21, 23, 26, 29, 33];
 const view = { mode: 'formatted', weight: '300', size: 4, book: null, blocks: [], marks: { here: [], others: [], problem: '' }, editing: '' };
 let noticeTimer = null;
 let posTimer = null;
+let placeTimer = null;
+const pib = { origin: '', saved: '', items: [], note: '', open: null };
 
 function notice(text, bad) {
   const n = $('notice');
@@ -375,6 +377,143 @@ $('marksbtn').addEventListener('click', async () => {
 $('page').addEventListener('scroll', () => {
   clearTimeout(posTimer);
   posTimer = setTimeout(showWhere, 80);
+  if (view.book && view.book.from === 'pibrary') {
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(() => window.nr.pibPlace(currentAt()), 1500);
+  }
+});
+
+function sizeOf(n) {
+  return sizeText(n);
+}
+
+function dirOf(rel) {
+  const k = rel.lastIndexOf('/');
+  return k > 0 ? rel.slice(0, k) : '';
+}
+
+function drawPib() {
+  const on = Boolean(pib.origin);
+  $('pib-form').hidden = on;
+  $('pib-shelf').hidden = !on;
+  $('pib-forget').hidden = !pib.saved;
+  $('pib-origin').textContent = pib.origin;
+  $('pib-note').hidden = !pib.note;
+  $('pib-note').textContent = pib.note ? `Reading places: ${pib.note}` : '';
+  const ul = $('pib-list');
+  ul.replaceChildren();
+  if (!on) return;
+  const f = $('pib-filter').value.trim().toLowerCase();
+  const items = pib.items.filter((it) => !f || it.rel.toLowerCase().includes(f)).sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }));
+  let dir = null;
+  for (const it of items.slice(0, 1000)) {
+    const d = dirOf(it.rel);
+    if (d !== dir) {
+      dir = d;
+      if (d) ul.appendChild(el('li', 'dir', `${d}/`));
+    }
+    const li = el('li', `book${it.text ? '' : ' off'}${pib.open && pib.open.kind === it.kind && pib.open.id === it.id ? ' current' : ''}`);
+    const label = el('span', 'mlabel', it.name);
+    if (it.text) {
+      label.tabIndex = 0;
+      label.title = 'Read this book';
+      label.addEventListener('click', () => openShelf(it));
+      label.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') openShelf(it);
+      });
+    } else {
+      label.title = it.kind === 'pdf' ? 'PDF opens in a later version' : 'This kind of book opens in a later version';
+    }
+    li.appendChild(label);
+    const meta = [sizeOf(it.size)];
+    if (it.pct != null) meta.push(`${it.pct}% read`);
+    if (!it.text) meta.push(it.kind === 'pdf' ? 'PDF: later version' : 'later version');
+    li.appendChild(el('span', 'mmeta', meta.join(' \u00b7 ')));
+    ul.appendChild(li);
+  }
+  if (!items.length) ul.appendChild(el('li', 'hint', f ? 'Nothing matches.' : 'No books on this Pibrary yet. Put them in its Books tab.'));
+}
+
+function shelfResult(r) {
+  if (r.error) {
+    notice(r.error, true);
+    if (r.relogin) {
+      pib.origin = '';
+      drawPib();
+    }
+    return;
+  }
+  pib.origin = r.origin;
+  pib.items = r.shelf.items || [];
+  pib.note = r.shelf.posNote || '';
+  if (r.shelf.error) notice(r.shelf.error, true);
+  else if (r.shelf.noBooks) notice('This Pibrary has no Books tab yet (it needs Pibrary 0.18.0); only PDFs are listed.');
+  else if (r.shelf.offline) notice('The Pibrary library drive is offline.');
+  if (r.shelf.relogin) pib.origin = '';
+  drawPib();
+}
+
+async function openShelf(it) {
+  notice(`Fetching ${it.name}\u2026`);
+  const r = await window.nr.pibOpen(it.kind, it.id, view.mode);
+  if (r.error) {
+    notice(r.error, true);
+    return;
+  }
+  pib.open = { kind: it.kind, id: it.id };
+  render(r.view, r.at);
+  notice(r.resumed ? `Continued where you left off (${pctOf(r.at)}%), from Pibrary.` : `${it.name}, from Pibrary.`);
+  drawPib();
+}
+
+async function togglePib(open) {
+  const show = typeof open === 'boolean' ? open : $('pib').hidden;
+  $('pib').hidden = !show;
+  $('pibbtn').setAttribute('aria-expanded', String(show));
+  if (!show) return;
+  const s = await window.nr.pibState();
+  pib.saved = s.saved;
+  pib.origin = s.origin;
+  if (!$('pib-addr').value) $('pib-addr').value = s.saved ? s.saved.replace(/^http:\/\//, '') : '';
+  drawPib();
+  if (!pib.origin) ($('pib-addr').value ? $('pib-pass') : $('pib-addr')).focus();
+}
+
+$('pibbtn').addEventListener('click', () => togglePib());
+$('pib-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  $('pib-connect').disabled = true;
+  notice('Connecting to Pibrary\u2026');
+  const r = await window.nr.pibConnect($('pib-addr').value, $('pib-pass').value);
+  $('pib-connect').disabled = false;
+  if (r.error) {
+    notice(r.error, true);
+    return;
+  }
+  $('pib-pass').value = '';
+  pib.saved = r.origin;
+  notice(r.note || '');
+  shelfResult(r);
+});
+$('pib-refresh').addEventListener('click', async () => shelfResult(await window.nr.pibShelf()));
+$('pib-disconnect').addEventListener('click', async () => {
+  const r = await window.nr.pibDisconnect();
+  pib.origin = '';
+  pib.items = [];
+  pib.saved = r.saved;
+  drawPib();
+});
+$('pib-forget').addEventListener('click', async () => {
+  const r = await window.nr.pibForget();
+  pib.saved = r.saved;
+  $('pib-addr').value = '';
+  if (r.note) notice(r.note, true);
+  drawPib();
+});
+$('pib-filter').addEventListener('input', drawPib);
+window.nr.onPibNote((n) => {
+  pib.note = n;
+  drawPib();
 });
 
 document.addEventListener('keydown', (ev) => {
@@ -383,6 +522,7 @@ document.addEventListener('keydown', (ev) => {
   if (k === 'o') openDialog();
   else if (k === 'd') addMark();
   else if (k === 'b') $('marksbtn').click();
+  else if (k === 'l') togglePib();
   else if (k === '=' || k === '+') resize(1);
   else if (k === '-') resize(-1);
   else if (k === '0') {

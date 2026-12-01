@@ -59,33 +59,48 @@ function load(file) {
   let text;
   try {
     const st = fs.lstatSync(file);
-    if (!st.isFile()) return { list: [], problem: 'the bookmarks file is not a plain file, so it was not read' };
+    if (!st.isFile()) return { list: [], pibrary: '', problem: 'the bookmarks file is not a plain file, so it was not read' };
     if (st.size > MAX_FILE_BYTES) throw new Error('too big');
     text = fs.readFileSync(file, 'utf8');
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { list: [], problem: '' };
-    if (!(err && err.message === 'too big')) return { list: [], problem: 'the bookmarks file could not be read' };
+    if (err && err.code === 'ENOENT') return { list: [], pibrary: '', problem: '' };
+    if (!(err && err.message === 'too big')) return { list: [], pibrary: '', problem: 'the bookmarks file could not be read' };
     text = null;
   }
   try {
     if (text === null) throw new Error('too big');
     const data = JSON.parse(text);
     if (!data || data.version !== 1 || !Array.isArray(data.bookmarks)) throw new Error('shape');
-    return { list: cleanList(data.bookmarks), problem: '' };
+    return { list: cleanList(data.bookmarks), pibrary: cleanOrigin(data.pibrary), problem: '' };
   } catch {
     const aside = `${file}.damaged`;
     try {
       fs.renameSync(file, aside);
     } catch {}
-    return { list: [], problem: 'the bookmarks file was damaged and was set aside as bookmarks.json.damaged' };
+    return { list: [], pibrary: '', problem: 'the bookmarks file was damaged and was set aside as bookmarks.json.damaged' };
   }
 }
 
-function save(file, list) {
+function cleanOrigin(value) {
+  const v = String(value || '');
+  if (!v || v.length > 300) return '';
+  try {
+    const u = new URL(v);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.origin !== v) return '';
+    return u.origin;
+  } catch {
+    return '';
+  }
+}
+
+function save(file, list, extra = {}) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = path.join(dir, `.${FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
-  const body = `${JSON.stringify({ version: 1, bookmarks: cleanList(list) }, null, 1)}\n`;
+  const data = { version: 1, bookmarks: cleanList(list) };
+  const origin = cleanOrigin(extra.pibrary);
+  if (origin) data.pibrary = origin;
+  const body = `${JSON.stringify(data, null, 1)}\n`;
   const fd = fs.openSync(tmp, 'wx', 0o600);
   try {
     fs.writeSync(fd, body);
@@ -127,4 +142,4 @@ function hashOf(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-module.exports = { FILE, MAX_BOOKMARKS, MAX_PER_BOOK, MAX_LABEL, cleanText, baseName, cleanEntry, cleanList, storePath, load, save, add, remove, rename, hashOf };
+module.exports = { cleanOrigin, FILE, MAX_BOOKMARKS, MAX_PER_BOOK, MAX_LABEL, cleanText, baseName, cleanEntry, cleanList, storePath, load, save, add, remove, rename, hashOf };

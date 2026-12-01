@@ -24,6 +24,11 @@ test('the window is locked down', () => {
   const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
   for (const s of ['sandbox: true', 'contextIsolation: true', 'nodeIntegration: false', 'devTools: false', 'webviewTag: false', "setWindowOpenHandler(() => ({ action: 'deny' }))", 'cb(false)', 'disableHardwareAcceleration()']) assert.ok(main.includes(s), s);
   assert.equal(/\bnet\b\s*[,}]|require\('node:(http|https|net|dgram)'\)/.test(main), false, 'no network module');
+  for (const f of fs.readdirSync(path.join(root, 'src'))) {
+    const t = fs.readFileSync(path.join(root, 'src', f), 'utf8');
+    const netty = /require\('node:(http|https|net|dgram|tls)'\)|\bnet\.request\b|\bfetch\(/.test(t);
+    assert.equal(netty, f === 'pibrary.js', `${f}: only the Pibrary client may talk to the network`);
+  }
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@electron/fuses', 'electron', 'electron-builder']);

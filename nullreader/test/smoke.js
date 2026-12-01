@@ -1,4 +1,6 @@
 const { _electron } = require('playwright');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -54,6 +56,41 @@ const launch = (file) => _electron.launch({ executablePath: require('electron'),
 let baseline = new Set();
 const added = () => walk(home).filter((p) => !baseline.has(p));
 const ramDirs = () => fs.readdirSync(ramBase).filter((n) => n.startsWith('null-reader-'));
+
+
+function newestPibrary() {
+  const repo = path.join(root, '..');
+  const files = fs.readdirSync(repo).filter((n) => /^pibrary_v[\d_]+\.py$/.test(n));
+  const key = (n) => n.match(/\d+/g).slice(0, 3).map(Number);
+  files.sort((a, b) => {
+    const x = key(a);
+    const y = key(b);
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+  });
+  return files.length ? path.join(repo, files[files.length - 1]) : '';
+}
+
+async function startPibrary() {
+  const file = newestPibrary();
+  if (!file) return null;
+  const dir = path.join(tmp, 'pibrary');
+  for (const d of ['config', 'staged', 'lib/books/Sea', 'lib/pdf']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'book.txt'), path.join(dir, 'lib', 'books', 'Sea', 'keeper.txt'));
+  fs.writeFileSync(path.join(dir, 'lib', 'books', 'later.epub'), 'PK');
+  fs.writeFileSync(path.join(dir, 'lib', 'pdf', 'manual.pdf'), '%PDF-1.4\n%%EOF\n');
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  fs.writeFileSync(path.join(dir, 'config', 'pibrary.conf'), `[pibrary]\nport = ${port}\nauth_enabled = true\nlibrary_root = ${path.join(dir, 'lib')}\n`);
+  const salt = crypto.randomBytes(16);
+  const dk = crypto.scryptSync('shelf-pass', salt, 32, { N: 16384, r: 8, p: 1 });
+  fs.writeFileSync(path.join(dir, 'config', 'pibrary.auth'), `scrypt$16384$8$1$${salt.toString('base64')}$${dk.toString('base64')}`);
+  const child = spawn('python3', [file], { env: { ...process.env, PIBRARY_CONFIG_DIR: path.join(dir, 'config'), PIBRARY_STAGE_DIR: path.join(dir, 'staged') }, stdio: 'ignore' });
+  const http = require('node:http');
+  await waitFor(() => new Promise((r) => http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
+    res.resume();
+    r(res.statusCode === 200);
+  }).on('error', () => r(false))), 'Pibrary to start', 20000);
+  return { child, port };
+}
 
 async function main() {
   const book = path.join(secret, 'book.txt');
@@ -158,6 +195,57 @@ async function main() {
   assert.equal(await win.locator('#here li').count(), 0);
   assert.equal(await win.locator('#others li').count(), 1, 'the other book\'s bookmark is listed');
 
+  const pibServer = await startPibrary();
+  if (pibServer) {
+    await win.click('#pibbtn');
+    await win.fill('#pib-addr', '8.8.8.8');
+    await win.fill('#pib-pass', 'shelf-pass');
+    await win.click('#pib-connect');
+    await waitFor(async () => /own network/.test(await win.textContent('#notice')), 'a public address refused');
+    await win.fill('#pib-addr', `127.0.0.1:${pibServer.port}`);
+    await win.fill('#pib-pass', 'wrong');
+    await win.click('#pib-connect');
+    await waitFor(async () => /wrong password/.test(await win.textContent('#notice')), 'a wrong password refused');
+    await win.fill('#pib-pass', 'shelf-pass');
+    await win.click('#pib-connect');
+    await waitFor(() => win.isVisible('#pib-shelf'), 'the Pibrary shelf');
+    assert.equal(await win.inputValue('#pib-pass'), '', 'the password field is emptied');
+    const names = await win.locator('#pib-list li.book .mlabel').allTextContents();
+    assert.deepEqual(names.sort(), ['keeper.txt', 'later.epub', 'manual.pdf']);
+    assert.equal(await win.locator('#pib-list li.book.off').count(), 2, 'EPUB and PDF wait for a later version');
+    assert.match(await win.textContent('#pib-note'), /each browser/, 'an SD-card Pibrary keeps no places, and says so');
+    await win.click('#pib-list li.book:not(.off) .mlabel');
+    await waitFor(async () => (await win.title()) === 'keeper.txt - Null Reader', 'the Pibrary book open');
+    assert.deepEqual(await win.evaluate(() => Array.from(document.querySelectorAll('#doc > *')).map((e) => {
+      const c = Array.from(e.classList).filter((x) => x !== 'marked').join('.');
+      return e.tagName + (c ? `.${c}` : '');
+    })), shape);
+    await waitFor(async () => (await win.locator('#here li').count()) === 1, 'the bookmark of the same book found by its contents');
+    const store = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(store.pibrary, `http://127.0.0.1:${pibServer.port}`, 'the address is kept with the bookmarks');
+    const holds = (dir) => {
+      const hits = [];
+      const scan = (x) => {
+        for (const n of fs.readdirSync(x)) {
+          const q = path.join(x, n);
+          const st = fs.lstatSync(q);
+          if (st.isDirectory()) scan(q);
+          else if (st.isFile() && fs.readFileSync(q).includes('shelf-pass')) hits.push(q);
+        }
+      };
+      scan(dir);
+      return hits;
+    };
+    assert.deepEqual(holds(home), [], 'no password in the real home');
+    for (const d of ramDirs()) assert.deepEqual(holds(path.join(ramBase, d)), [], 'no password in the RAM folder either');
+    await win.click('#pib-disconnect');
+    await waitFor(() => win.isVisible('#pib-form'), 'disconnected');
+    assert.equal(await win.inputValue('#pib-addr'), `127.0.0.1:${pibServer.port}`);
+    pibServer.child.kill('SIGTERM');
+  } else {
+    console.log('note: no pibrary_v*.py next to nullreader/, so the Pibrary part was skipped');
+  }
+
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'server.log'));
   await win.waitForSelector('#doc.mono .l');
   assert.match(await win.evaluate(() => getComputedStyle(document.querySelector('#doc .l')).fontFamily), /monospace/);
@@ -166,6 +254,7 @@ async function main() {
   await app.close();
   await waitFor(() => ramDirs().length === 0, 'the RAM folder removed on quit');
   assert.deepEqual(added().filter((p) => p !== '.config'), ['.config/null-reader', '.config/null-reader/bookmarks.json'], 'nothing else in the real home after quitting');
+  assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).pibrary || !newestPibrary(), 'the Pibrary address is still there');
 
   fs.renameSync(book, path.join(moved, 'renamed.txt'));
   const app2 = await launch(path.join(moved, 'renamed.txt'));

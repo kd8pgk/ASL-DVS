@@ -19,6 +19,17 @@ contextBridge.exposeInMainWorld('nr', {
   markRename: (id, label) => ipcRenderer.invoke('mark-rename', String(id || ''), String(label || '')),
   markGo: (id, mode) => ipcRenderer.invoke('mark-go', String(id || ''), String(mode || '')),
   closeBook: () => ipcRenderer.invoke('close-book'),
+  pibState: () => ipcRenderer.invoke('pib-state'),
+  pibConnect: (address, password) => ipcRenderer.invoke('pib-connect', String(address || ''), String(password || '')),
+  pibShelf: () => ipcRenderer.invoke('pib-shelf'),
+  pibOpen: (kind, id, mode) => ipcRenderer.invoke('pib-open', String(kind || ''), String(id || ''), String(mode || '')),
+  pibPlace: (at) => ipcRenderer.invoke('pib-place', Number(at)),
+  pibDisconnect: () => ipcRenderer.invoke('pib-disconnect'),
+  pibForget: () => ipcRenderer.invoke('pib-forget'),
+  onPibNote: (fn) => {
+    ipcRenderer.removeAllListeners('pib-note');
+    ipcRenderer.on('pib-note', (e, n) => fn(String(n || '')));
+  },
   onOpenFile: (fn) => {
     ipcRenderer.removeAllListeners('open-file');
     ipcRenderer.on('open-file', (e, p) => fn(String(p || '')));

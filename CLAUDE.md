@@ -575,13 +575,22 @@
   (`src/markdown.js`) is built as plain text runs, never HTML. Logs, CSV and code
   stay line for line in the monospace font. Every block carries its offset in
   the text, so a bookmark works in either view.
-- **Plan:** 1 text, Markdown, bookmarks, RAM (0.1.0); 2 its own readers for
+- **Pibrary (0.2.0, `src/pibrary.js`).** Reads the Books tab (Pibrary 0.18.0)
+  and lists PDFs. Only private, 44.x, `.local`-style or plain node addresses;
+  the client checks `/api/health` is a Pibrary before it sends the password.
+  The address is saved in `bookmarks.json` (`pibrary`); the password and cookie
+  live in memory only. Books are fetched into memory. The reading place is synced
+  to Pibrary's `/api/positions` (`book:<rel>:<size>`; the owner chose this),
+  which Pibrary keeps only for a USB library. Only the main process makes these
+  requests, only to the connected origin; the page stays blocked from the
+  network. Disconnect forgets the login here and does not call `/api/logout`.
+- **Plan:** 1 text, Markdown, bookmarks, RAM (0.1.0); 1b Pibrary (0.2.0); 2 its own readers for
   EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ (zip via Node's zlib); 3 PDF
   with **pdf.js bundled** (the owner approved this one library, vendored, used
   only by Null Reader, with a Reflow mode in Readex Pro). No DjVu, CBR or CB7;
   DRM is refused.
-- **Lockdown**, like the other apps: every network request cancelled (only
-  `file:` loads), sandbox on, no Node in the page, no devtools, permissions
+- **Lockdown**, like the other apps: every page request cancelled (only
+  `file:` loads; the main process talks only to the connected Pibrary), sandbox on, no Node in the page, no devtools, permissions
   denied, no navigation or new windows, GPU acceleration off, debugging
   switches refused when packaged, no updater, telemetry, crash reporter or log.
 - **Copies:** `DISABLED_FEATURES`, `SWITCHES`, `UNSAFE_SWITCHES`,

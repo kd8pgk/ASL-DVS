@@ -1,6 +1,18 @@
 # Null Reader changelog
 
-Current version: `0.1.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.2.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.2.0 (2026-12-01)
+
+**Books from your Pibrary.** Null Reader can now read from a Pibrary on your network. Needs Pibrary 0.18.0 for the Books tab; an older Pibrary still lists its PDFs.
+
+- **Pibrary panel** (the Pibrary button, Ctrl+L). Type the address, for example `192.168.1.20:9000` (port 9000 is assumed), and the Pibrary password, then press Connect. The shelf lists Books and PDFs by folder, with a filter, and shows how far you have read each book. Text and Markdown books open now; EPUB, other e-book files and PDFs are listed but greyed until the versions that read them.
+- **Only your own network.** The address must be a private address (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, link-local, IPv6 ULA), a 44.x AMPRNet address, a `.local`, `.lan`, `.home.arpa` or `.internal` name, or a plain node name. Null Reader first checks that the address really is a Pibrary (its `/api/health` and its server name) and only then sends the password.
+- **What is kept.** The Pibrary address is saved beside your bookmarks in `bookmarks.json` (only after a connection worked; **Forget address** removes it). The password and the login cookie are held in memory only, never written, not even to the RAM folder, and are gone when Null Reader closes or you press **Disconnect** (which only forgets the login here; it does not sign Pibrary out in your browsers). A book is fetched into memory and opened there; nothing is saved to disk.
+- **Your place is kept on Pibrary.** While you read a Pibrary book, your place is sent to Pibrary's reading places (`/api/positions`, key `book:<path>:<size>`) at most every 15 seconds, when you open another book and when you quit; opening the book again on any computer continues there. Pibrary keeps reading places only when its library is on a USB drive; on an SD-card library the panel says so and nothing is sent.
+- **Bookmarks** work the same for a Pibrary book (by its contents). Going to a bookmark of a book that is not open first looks for it on the connected Pibrary shelf (same size, then the same contents) before asking you to find the file.
+- **Network.** The page itself still makes no request at all; only the app's main process talks, and only to the one Pibrary address you connected to, with no redirects followed and a 15-second time-out. Answers are size-capped (book files at 32 MB).
+- **Tests:** a stand-in Pibrary for the client, and the smoke test drives the real Pibrary from this repository (connect, wrong password, a public address refused, the shelf, opening a book, the address saved and the password nowhere on disk).
 
 ## 0.1.0 (2026-12-01)
 
