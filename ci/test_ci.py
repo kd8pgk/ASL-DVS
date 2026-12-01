@@ -397,6 +397,49 @@ class CheckTests(unittest.TestCase):
         self.r.commit("c", T0 + 3 * DAY)
         self.assertCheck(True)
 
+    def downloader(self, ver, log_ver=None, extra="x"):
+        self.r.write("downloader/package.json", '{\n  "name": "x",\n  "version": "%s"\n}\n' % ver)
+        self.r.write("downloader/src/main.js", extra + "\n")
+        v = log_ver or ver
+        self.r.write("changelogs/downloader.md", f"# log\n\nCurrent version: `{v}`.\n\n## {v} (2026-12-01)\n\n- x\n")
+
+    def test_downloader_first_bump_and_comments(self):
+        self.downloader("0.1.0")
+        self.r.commit("a", T0 + DAY)
+        self.assertCheck(True)
+        self.r.git("checkout", "-q", "main")
+        self.r.git("merge", "-q", "pr")
+        self.r.git("checkout", "-q", "pr")
+        self.downloader("0.1.0", extra="y")
+        self.r.commit("b", T0 + 2 * DAY)
+        self.assertCheck(False, "downloader/ changed but version 0.1.0 is not newer than 0.1.0")
+        self.downloader("0.1.1", log_ver="0.1.0", extra="y")
+        self.r.commit("c", T0 + 3 * DAY)
+        self.assertCheck(False, "changelogs/downloader.md: the 'Current version'")
+        self.downloader("0.1.1", extra="y")
+        self.r.write("downloader/ui/app.js", "const a = 1; // note\n")
+        self.r.commit("d", T0 + 4 * DAY)
+        self.assertCheck(False, "downloader/ files carry no comments")
+
+    def test_downloader_copies_stay_exact(self):
+        ref = "const SAMPLES = 3;\n\nfunction backoffMs(attempt) {\n  return Math.min(32000, 2000 * 2 ** Math.max(0, attempt - 1));\n}\n"
+        names = ("KB", "SLOW_BPS", "FAST_BPS", "SLOW_TTFB_MS", "MIN_SAMPLE_BYTES", "createMeter", "isActive", "header", "parseContentRange")
+        stub = "".join(f"const {n} = 1;\n" if n.isupper() else f"function {n}() {{\n  return 1;\n}}\n" for n in names)
+        self.r.write("nullbrowser/src/slow.js", stub + ref)
+        self.r.write("downloader/src/slow.js", stub + ref)
+        self.nullbrowser("0.1.0")
+        self.downloader("0.1.0")
+        self.r.commit("a", T0 + DAY)
+        self.assertCheck(True)
+        self.r.write("downloader/src/slow.js", stub + ref.replace("32000", "64000"))
+        self.downloader("0.1.0")
+        self.r.commit("b", T0 + 2 * DAY)
+        self.assertCheck(False, "downloader/src/slow.js: backoffMs differs from nullbrowser/src/slow.js")
+        self.r.write("downloader/src/slow.js", stub + ref)
+        self.r.write("nullbrowser/src/slow.js", stub + ref.replace("const SAMPLES = 3;", "const SAMPLES = 4;"))
+        self.r.commit("c", T0 + 3 * DAY)
+        self.assertCheck(False, "downloader/src/slow.js: SAMPLES differs from nullbrowser/src/slow.js")
+
     def test_desktop_changelog(self):
         self.desktop("0.1.0", log_ver="0.0.9")
         self.r.commit("a", T0 + DAY)

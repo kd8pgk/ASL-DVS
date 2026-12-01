@@ -1,0 +1,545 @@
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog, net } = require('electron');
+const P = require('./policy');
+const R = require('./ram');
+const S = require('./slow');
+const F = require('./fetch');
+const Q = require('./quarantine');
+const QU = require('./queue');
+const ST = require('./store');
+const PG = require('./page');
+const L = require('./launcher');
+const { releaseFile } = require('./release');
+
+app.setName('Desktop Downloader');
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-features', P.DISABLED_FEATURES.join(','));
+for (const sw of P.SWITCHES) {
+  const eq = sw.indexOf('=');
+  if (eq === -1) app.commandLine.appendSwitch(sw);
+  else app.commandLine.appendSwitch(sw.slice(0, eq), sw.slice(eq + 1));
+}
+
+if (app.isPackaged) {
+  const bad = P.unsafeSwitches(process.argv.slice(1));
+  if (bad.length) {
+    process.stderr.write(`Refused: --${bad.join(', --')} is not allowed in this build.\n`);
+    app.exit(2);
+  }
+}
+
+const dev = !app.isPackaged;
+const base = R.ramBase(dev ? process.env.DD_RAM_BASE || '' : '');
+const HOME = os.homedir();
+const meter = S.createMeter();
+const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
+const secrets = new Map();
+const incoming = [];
+const MAX_INCOMING = 50;
+let incomingSeq = 0;
+const launcherNow = L.launcherEnv({ packaged: app.isPackaged, env: process.env, home: HOME });
+const SIGNIN_HEADERS = ['Cookie', 'Authorization'];
+const KEEP_SECRET = new Set(['waiting', 'fetching', 'paused', 'failed', 'login', 'room']);
+const PENDING = new Set(['waiting', 'fetching', 'checking', 'paused', 'failed', 'login', 'room', 'ready']);
+const fakeRamFree = dev && Number(process.env.DD_RAM_FREE) > 0 ? Number(process.env.DD_RAM_FREE) : 0;
+
+function userDirsText() {
+  const cfg = process.env.XDG_CONFIG_HOME && path.isAbsolute(process.env.XDG_CONFIG_HOME) ? process.env.XDG_CONFIG_HOME : path.join(HOME, '.config');
+  try {
+    return fs.readFileSync(path.join(cfg, 'user-dirs.dirs'), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function defaultDest() {
+  if (dev && process.env.DD_DOWNLOADS && path.isAbsolute(process.env.DD_DOWNLOADS)) return process.env.DD_DOWNLOADS;
+  return P.downloadsFromUserDirs(userDirsText(), HOME);
+}
+
+function slowNow() {
+  return S.isActive(st.mode, meter.isSlow());
+}
+
+function stageOf(item) {
+  return item.stage === 'disk' ? st.disk : st.ram;
+}
+
+function partOf(item) {
+  return path.join(stageOf(item).sub.dlq, `${item.id}.part`);
+}
+
+function heldOf(item) {
+  return path.join(stageOf(item).sub.quarantine, `${item.id}.bin`);
+}
+
+function discard(item) {
+  for (const where of [st.ram, st.disk]) {
+    for (const f of [path.join(where.sub.dlq, `${item.id}.part`), path.join(where.sub.quarantine, `${item.id}.bin`)]) {
+      try {
+        fs.rmSync(f, { force: true });
+      } catch {}
+    }
+  }
+}
+
+function roomFor(item) {
+  if (item.stage === 'disk') return (bytes) => R.hasRoom(st.disk.dir, bytes);
+  if (fakeRamFree) return (bytes) => R.hasRoom(st.ram.dir, bytes, () => fakeRamFree);
+  return (bytes) => R.hasRoom(st.ram.dir, bytes);
+}
+
+function openDisk(dir) {
+  const sub = {};
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  for (const name of R.SUBS) {
+    sub[name] = path.join(dir, name);
+    fs.mkdirSync(sub[name], { recursive: true, mode: 0o700 });
+  }
+  return { dir, sub };
+}
+
+async function moveToDisk(item) {
+  const from = path.join(st.ram.sub.dlq, `${item.id}.part`);
+  const to = path.join(st.disk.sub.dlq, `${item.id}.part`);
+  if (fs.existsSync(from)) {
+    await fs.promises.copyFile(from, to);
+    fs.chmodSync(to, 0o600);
+    fs.rmSync(from, { force: true });
+  }
+}
+
+function netOpen({ url, headers }) {
+  const req = net.request({ method: 'GET', url, session: st.ses, credentials: 'omit', useSessionCookies: false, redirect: 'manual' });
+  for (const [k, v] of Object.entries(headers || {})) {
+    try {
+      req.setHeader(k, v);
+    } catch {}
+  }
+  return req;
+}
+
+function runItem(item, notify) {
+  item.file = partOf(item);
+  const handle = F.fetchToFile(item, {
+    open: netOpen,
+    meter,
+    slow: slowNow,
+    room: roomFor(item),
+    secret: () => secrets.get(item.id) || null,
+    onProgress: () => notify(),
+  });
+  const promise = handle.promise.then(async (r) => {
+    if (!r.ok) {
+      if (r.aborted) return null;
+      if (r.login) {
+        if (r.refused) secrets.delete(item.id);
+        return { state: 'login', reason: r.reason };
+      }
+      if (r.room && item.stage !== 'disk') return { state: 'room', reason: `${r.reason}. Stage it on disk instead, or free some memory and retry.` };
+      if (r.room) return { state: 'failed', reason: 'not enough room on the disk either' };
+      return { state: 'failed', reason: r.reason };
+    }
+    if (!item.asFile && PG.isPage(item.type, item.got)) {
+      try {
+        const html = fs.readFileSync(item.file).toString('utf8');
+        const page = PG.filesOn(html, item.finalUrl || item.url);
+        discard(item);
+        return { state: 'page', page, got: 0, total: 0, validator: '', reason: '' };
+      } catch (err) {
+        return { state: 'failed', reason: `the page could not be read (${err.code || err.message})` };
+      }
+    }
+    queue.setChecking(item.id);
+    const name = Q.safeFileName(item.serverName || Q.nameFromUrl(item.finalUrl || item.url));
+    const held = heldOf(item);
+    try {
+      fs.renameSync(item.file, held);
+      const sha = await Q.hashFile(held);
+      const check = await Q.checkFile(held, name, item.type);
+      return { state: 'ready', name, sha, verdict: check.verdict, label: check.label, reason: check.reason, total: check.size, got: check.size };
+    } catch (err) {
+      return { state: 'failed', reason: `the quarantine check failed (${err.code || err.message})` };
+    }
+  });
+  return { promise, abort: handle.abort };
+}
+
+const queue = QU.createQueue(runItem, { discard });
+
+function saveNow() {
+  if (!st.data || !st.ram) return;
+  if (st.saveTimer) clearTimeout(st.saveTimer);
+  st.saveTimer = null;
+  try {
+    ST.save(st.data, { items: queue.records(), seq: queue.seq(), stopped: queue.isStopped(), mode: st.mode, dest: st.destPicked ? st.dest : '' });
+  } catch (err) {
+    st.notice = `The queue could not be saved (${err.code || err.message}).`;
+  }
+}
+
+function saveSoon() {
+  if (st.closing || st.saveTimer) return;
+  st.saveTimer = setTimeout(saveNow, 2000);
+}
+
+function restore() {
+  const { data, problem } = ST.load(st.data);
+  const notes = [];
+  if (problem) notes.push(`Note: ${problem}.`);
+  if (!data) return notes;
+  st.mode = data.mode;
+  if (data.dest) {
+    st.dest = data.dest;
+    st.destPicked = true;
+  }
+  const lost = ST.reconcile(data.items, { part: partOf, held: heldOf });
+  ST.orphans([st.ram.sub.dlq, st.ram.sub.quarantine, st.disk.sub.dlq, st.disk.sub.quarantine], data.items.filter((i) => PENDING.has(i.state)));
+  queue.restore(data.items, data.seq, data.stopped);
+  const left = data.items.filter((i) => PENDING.has(i.state)).length;
+  if (left) notes.push(`${left} item${left === 1 ? '' : 's'} picked up from the last run${data.stopped ? ' (the queue is paused)' : ''}.`);
+  if (lost.length) notes.push(`${lost.length} partial or checked file${lost.length === 1 ? ' was' : 's were'} gone from the RAM folder (cleared by a restart?) and download${lost.length === 1 ? 's' : ''} again from the start.`);
+  return notes;
+}
+
+function ramInUse() {
+  return queue.records().some((i) => i.stage !== 'disk' && PENDING.has(i.state) && (i.got > 0 || i.state === 'ready'));
+}
+
+function lineInfo() {
+  return { mode: st.mode, slow: slowNow(), meterSlow: meter.isSlow(), rate: meter.rate() };
+}
+
+function state() {
+  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host }) => ({ id, url, host })) };
+}
+
+function offer(links, how) {
+  let taken = 0;
+  let dropped = 0;
+  for (const raw of Array.isArray(links) ? links.slice(0, MAX_INCOMING) : []) {
+    if (typeof raw !== 'string') continue;
+    const n = P.normalizeLink(raw);
+    if (n.error || incoming.some((x) => x.url === n.url)) continue;
+    if (incoming.length >= MAX_INCOMING) {
+      dropped += 1;
+      continue;
+    }
+    incomingSeq += 1;
+    incoming.push({ id: incomingSeq, url: n.url, host: n.host });
+    taken += 1;
+  }
+  if (!taken && !dropped) return;
+  say(`${taken} link${taken === 1 ? '' : 's'} came from ${how}. Nothing is added until you say so.${dropped ? ` ${dropped} more were left out (${MAX_INCOMING} can wait at once).` : ''}`);
+  if (st.win) {
+    if (st.win.isMinimized()) st.win.restore();
+    st.win.show();
+    st.win.focus();
+  }
+}
+
+function answerIncoming(add) {
+  const list = incoming.splice(0, incoming.length);
+  if (!add) {
+    say(`${list.length} link${list.length === 1 ? '' : 's'} from another app ignored.`);
+    return 0;
+  }
+  return addLinks(list.map((x) => x.url).join('\n')).added;
+}
+
+function launcherReply(extra = {}) {
+  return { ...extra, status: L.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
+}
+
+function push() {
+  if (st.pushTimer) return;
+  st.pushTimer = setTimeout(() => {
+    st.pushTimer = null;
+    if (st.win && !st.win.isDestroyed()) st.win.webContents.send('state', state());
+  }, 120);
+}
+
+queue.onChange(push);
+queue.onChange(saveSoon);
+queue.onChange(() => {
+  for (const id of [...secrets.keys()]) {
+    const it = queue.get(id);
+    if (!it || !KEEP_SECRET.has(it.state)) secrets.delete(id);
+  }
+});
+
+function setSignin(id, name, value) {
+  const item = queue.get(id);
+  if (!item || item.state !== 'login') return { ok: false, message: 'This file is not waiting for a sign-in.' };
+  if (!SIGNIN_HEADERS.includes(name)) return { ok: false, message: 'Choose Cookie or Authorization.' };
+  const v = typeof value === 'string' ? value.trim() : '';
+  if (!v) return { ok: false, message: 'Paste the value first.' };
+  if (v.length > 8192) return { ok: false, message: 'That value is too long (8 KB at most).' };
+  if (/[\r\n\0]/.test(v)) return { ok: false, message: 'The value must be on one line.' };
+  const clean = name === 'Cookie' ? v.replace(/^cookie:\s*/i, '') : v.replace(/^authorization:\s*/i, '');
+  secrets.set(id, { name, value: clean });
+  queue.resume(id);
+  say(`Retrying ${item.name} with the sign-in you pasted. It is kept in memory only, sent only to ${item.host}, and forgotten when the file is done or the app closes.`);
+  return { ok: true };
+}
+
+
+function say(text) {
+  st.notice = text;
+  push();
+}
+
+function addLinks(text) {
+  const links = P.splitLinks(text);
+  const good = [];
+  const bad = [];
+  for (const l of links) {
+    const n = P.normalizeLink(l);
+    if (n.error) bad.push(`${l.slice(0, 60)}: ${n.error}`);
+    else good.push({ url: n.url, host: n.host, name: Q.safeFileName(Q.nameFromUrl(n.url)) });
+  }
+  const room = QU.MAX_ITEMS - queue.snapshot().length;
+  const added = queue.add(good.slice(0, Math.max(0, room)));
+  const parts = [];
+  if (added.length) parts.push(`${added.length} added to the queue.`);
+  if (good.length > added.length) parts.push(`The queue is full (${QU.MAX_ITEMS}).`);
+  if (bad.length) parts.push(`Not added: ${bad.slice(0, 3).join('; ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}.`);
+  say(parts.join(' ') || 'No link found.');
+  return { added: added.length, refused: bad.length };
+}
+
+async function release(id, confirmed) {
+  const item = queue.get(id);
+  if (!item || item.state !== 'ready') return { ok: false };
+  if (item.verdict !== 'clean' && !confirmed) return { ok: false, ask: true };
+  try {
+    const saved = await releaseFile(heldOf(item), st.dest, item.name, item.sha);
+    discard(item);
+    queue.markReleased(id, saved);
+    say(`${path.basename(saved)} saved to ${st.dest}.`);
+    return { ok: true };
+  } catch (err) {
+    say(`${item.name} was not saved: ${err.message}`);
+    return { ok: false };
+  }
+}
+
+function registerIpc() {
+  ipcMain.handle('state', () => state());
+  ipcMain.handle('add', (e, text) => addLinks(text));
+  ipcMain.handle('pause', (e, id) => queue.pause(id));
+  ipcMain.handle('resume', (e, id) => queue.resume(id));
+  ipcMain.handle('cancel', (e, id) => queue.cancel(id));
+  ipcMain.handle('remove', (e, id) => queue.remove(id));
+  ipcMain.handle('move', (e, id, delta) => queue.move(id, delta < 0 ? -1 : 1));
+  ipcMain.handle('pause-all', () => queue.pauseAll());
+  ipcMain.handle('resume-all', () => queue.resumeAll());
+  ipcMain.handle('clear-finished', () => queue.clearFinished());
+  ipcMain.handle('release', (e, id, confirmed) => release(id, Boolean(confirmed)));
+  ipcMain.handle('line-mode', (e, mode) => {
+    if (['auto', 'on', 'off'].includes(mode)) st.mode = mode;
+    saveSoon();
+    push();
+    return lineInfo();
+  });
+  ipcMain.handle('open', async (e, id) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'released' || item.verdict !== 'clean' || !item.saved) return false;
+    const err = await shell.openPath(item.saved);
+    if (err) say(`Could not open ${item.name}: ${err}`);
+    return !err;
+  });
+  ipcMain.handle('show', (e, id) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'released' || !item.saved) return false;
+    shell.showItemInFolder(item.saved);
+    return true;
+  });
+  ipcMain.handle('incoming-answer', (e, add) => answerIncoming(add === true));
+  ipcMain.handle('launcher-status', () => launcherReply().status);
+  ipcMain.handle('launcher-install', () => {
+    let r;
+    try {
+      const icon = fs.readFileSync(path.join(__dirname, '..', 'ui', 'icon.png'));
+      r = L.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
+    } catch (err) {
+      r = { error: `The launcher could not be added (${err && err.code ? err.code : 'error'}).` };
+    }
+    if (r.error) {
+      say(r.error);
+      return launcherReply({ ok: false });
+    }
+    say(`Added to your applications menu${r.shortcut ? ' and desktop' : ''}. dsdl: links now open here, and always ask before anything is added.`);
+    return launcherReply({ ok: true });
+  });
+  ipcMain.handle('launcher-remove', () => {
+    try {
+      L.removeLauncher({ paths: launcherNow.launcherPaths() });
+    } catch (err) {
+      say(`The launcher could not be removed (${err && err.code ? err.code : 'error'}).`);
+      return launcherReply({ ok: false });
+    }
+    say('Removed from your applications menu and desktop; dsdl: links no longer open here.');
+    return launcherReply({ ok: true });
+  });
+  ipcMain.handle('open-browser', async (e, id) => {
+    const item = queue.get(id);
+    if (!item) return false;
+    const link = P.normalizeLink(item.url);
+    if (link.error) return false;
+    try {
+      await shell.openExternal(link.url);
+      say(`Opened ${link.host} in your browser. Sign in there, then use Add sign-in, or download it from the browser.`);
+      return true;
+    } catch {
+      say('Your default browser could not be opened.');
+      return false;
+    }
+  });
+  ipcMain.handle('set-signin', (e, id, name, value) => setSignin(id, String(name || ''), value));
+  ipcMain.handle('forget-signin', (e, id) => {
+    const had = secrets.delete(id);
+    push();
+    return had;
+  });
+  ipcMain.handle('page-pick', (e, id, hrefs) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'page' || !item.page || !Array.isArray(hrefs)) return 0;
+    const wanted = new Set(hrefs.filter((h) => typeof h === 'string'));
+    const picked = item.page.files.filter((f) => wanted.has(f.href)).map((f) => ({ url: f.href, host: f.host, name: f.name }));
+    const added = queue.addAfter(id, picked);
+    if (added.length) {
+      item.reason = `${(item.picked || 0) + added.length} queued from this page`;
+      item.picked = (item.picked || 0) + added.length;
+    }
+    say(added.length ? `${added.length} file${added.length === 1 ? '' : 's'} from ${item.host} added to the queue.` : 'Nothing ticked.');
+    return added.length;
+  });
+  ipcMain.handle('page-as-file', (e, id) => queue.asFile(id));
+  ipcMain.handle('stage-disk', async (e, id) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'room') return false;
+    try {
+      await moveToDisk(item);
+    } catch (err) {
+      say(`${item.name} could not be moved to disk: ${err.code || err.message}`);
+      return false;
+    }
+    say(`${item.name} is staged on disk in ${st.disk.dir}; it is still checked there before release.`);
+    return queue.setStage(id, 'disk');
+  });
+  ipcMain.handle('choose-folder', async () => {
+    if (!st.win) return st.dest;
+    const r = await dialog.showOpenDialog(st.win, { title: 'Save released files in', defaultPath: st.dest, properties: ['openDirectory', 'createDirectory'] });
+    if (!r.canceled && r.filePaths[0]) {
+      st.dest = r.filePaths[0];
+      st.destPicked = true;
+      saveSoon();
+      push();
+    }
+    return st.dest;
+  });
+}
+
+function harden(ses) {
+  ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerLanguages([]);
+  ses.setPermissionRequestHandler((wc, perm, cb) => cb(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.setDevicePermissionHandler(() => false);
+}
+
+function createWindow() {
+  st.win = new BrowserWindow({
+    width: 980,
+    height: 680,
+    minWidth: 640,
+    minHeight: 420,
+    title: 'Desktop Downloader',
+    backgroundColor: '#0d1117',
+    icon: path.join(__dirname, '..', 'ui', 'icon.png'),
+    show: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      devTools: false,
+      spellcheck: false,
+      webviewTag: false,
+    },
+  });
+  st.win.webContents.on('will-navigate', (e) => e.preventDefault());
+  st.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  st.win.webContents.once('did-finish-load', () => {
+    process.stderr.write('shell-ready\n');
+    push();
+  });
+  st.win.on('closed', () => {
+    st.win = null;
+  });
+  st.win.loadFile(path.join(__dirname, '..', 'ui', 'index.html'));
+}
+
+function cleanup() {
+  if (st.closing) return;
+  saveNow();
+  st.closing = true;
+  try {
+    queue.stopAll();
+  } catch {}
+  if (st.ram && !ramInUse()) R.removeRamDir(st.ram.dir);
+}
+
+app.on('web-contents-created', (e, contents) => {
+  contents.on('will-attach-webview', (ev) => ev.preventDefault());
+  contents.on('will-navigate', (ev) => ev.preventDefault());
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+});
+
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    app.quit();
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}
+
+const primary = app.requestSingleInstanceLock({ links: L.linksFromArgv(process.argv.slice(1)) });
+if (!primary) {
+  app.exit(0);
+} else {
+  app.on('second-instance', (e, argv, cwd, data) => {
+    const links = data && Array.isArray(data.links) ? data.links : L.linksFromArgv(Array.isArray(argv) ? argv.slice(1) : []);
+    if (links.length && st.ram) offer(links, 'another app');
+    else if (st.win) {
+      if (st.win.isMinimized()) st.win.restore();
+      st.win.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    st.ram = R.openRamDir(base.dir);
+    st.data = app.getPath('userData');
+    st.disk = openDisk(path.join(st.data, 'staging'));
+    st.dest = defaultDest();
+    st.ses = session.fromPartition('desktop-downloader-net');
+    harden(session.defaultSession);
+    harden(st.ses);
+    const notes = restore();
+    registerIpc();
+    createWindow();
+    if (!base.ram) notes.push('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');
+    if (notes.length) say(notes.join(' '));
+    const first = L.linksFromArgv(process.argv.slice(1));
+    if (first.length) offer(first, 'the command line');
+  });
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', cleanup);
+  app.on('quit', cleanup);
+  process.on('exit', cleanup);
+}

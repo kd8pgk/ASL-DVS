@@ -435,6 +435,77 @@
   Keep using these names for anything new of the same kind, in `nullbrowser/`
   only; nothing in `desktop/` is renamed.
 
+## Desktop Downloader (`downloader/`)
+
+- **Desktop Downloader** is a separate download manager in `downloader/`, an
+  Electron app in JavaScript, independent of Null Browser (nothing shared at
+  run time). Linux AppImage. Not on the stable/testing channels.
+- **One file at a time**, in the order of the queue (`src/queue.js`). Files are
+  fetched by `src/fetch.js` straight into a file (never held in memory), resumed
+  with `Range` + `If-Range`, retried without giving up while the line is down,
+  and fetched in 256 KB pieces on a slow line.
+- **RAM folder and quarantine.** Partial files (`dlq/`) and finished files
+  (`quarantine/`) live in a fixed per-user RAM folder,
+  `/dev/shm/desktop-downloader-<uid>/` (0700, never a link or another user's
+  folder; `src/ram.js`). Every file is checked there (`src/quarantine.js`) and
+  reaches the chosen folder only when the user presses Release
+  (`src/release.js`: hash checked before and after, no overwrite, never
+  executable). Any file type is allowed: a program needs a second click, a file
+  whose first bytes do not match its name is held and needs a second click.
+- **Kept across restarts (0.2.0, `src/store.js`).** The queue is saved in
+  `queue.json` in the data folder (0600, atomic, at most every 2 s and on quit)
+  and cleaned like new input when read back; a damaged file is set aside. No
+  sign-in, cookie or header is ever written there. The RAM folder is kept on quit
+  while it holds partial or checked files and removed once nothing waits in it;
+  after a reboot the lost files start again. A file too big for RAM stops as
+  **needs room**; **Stage on disk** continues it in
+  `~/.config/Desktop Downloader/staging/` (0700), with the same quarantine.
+- **Page links and sign-in (0.3.0, `src/page.js`).** An HTML answer is read
+  as text (never run) and its file links listed; what is queued comes only from
+  that stored list, never from a string the window sends. A 401/403 file offers
+  **Open in browser** (`shell.openExternal`, http/https only), a greyed **Open
+  in Null Browser**, and **Add sign-in…**: a Cookie or Authorization value held
+  in memory only (`secrets` in `src/main.js`), never in `queue.json`, sent only
+  to the link's own origin (a redirect to another origin is re-requested without
+  it) and dropped when the file is done or the app closes.
+- **Hand-off and launcher (0.4.0, `src/launcher.js`).** Links come from the
+  command line, a second start (`requestSingleInstanceLock` data) or a `dsdl:`
+  link, and always wait in an **Add to queue?** card; nothing from outside is
+  queued without the user. **Add to menu** (AppImage only) works like the desktop
+  app's launcher, adds `MimeType=x-scheme-handler/dsdl;` and points
+  `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` at the app (keeping any
+  other handler after it); **Remove from menu** undoes all of it. No
+  `child_process`.
+- **Copies of Null Browser code stay exact.** The slow-line meter and backoff
+  (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
+  switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
+  from `nullbrowser/src/`; `JS_COPIES` in `ci/check_repo.py` fails a copy that
+  differs. Change the Null Browser original and the copy in the same pull
+  request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
+- **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
+  restarts and staging on disk when RAM is short (0.2.0); 3 page links and
+  sign-in (0.3.0); 4 Add to menu, a `dsdl:` link scheme and command-line
+  hand-off (0.4.0); 5 a socket in the RAM folder
+  for a Null Browser hand-off, then that Null Browser release.
+- **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
+  the page, permissions denied, no navigation, no cookies sent except one the
+  user pastes for one file, GPU acceleration
+  off, debugging switches refused when packaged, no listening port, no updater,
+  telemetry or crash reporter.
+- **Version** is `version` in `downloader/package.json` (`X.Y.Z`); any change
+  under `downloader/` raises it and adds an entry at the top of
+  `changelogs/downloader.md` with its "Current version" line updated. No
+  comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
+  `electron`, `electron-builder` and `@electron/fuses`); Electron 44.x; the
+  shared look in `downloader/ui/style.css`.
+- **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
+  `npm run dist`, `xvfb-run -a npm run check-package` in `downloader/`, plus
+  `python3 ci/check_repo.py --base origin/main`. The `downloader` workflow
+  publishes the AppImage on `main` as a pre-release `downloader-vX.Y.Z`.
+- **After a build is merged, post its AppImage link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/DesktopDownloader-X.Y.Z.AppImage`
+
 ## Attack lab (`attacklab/`)
 
 - **A test server that attacks the two Null Browsers with harmless

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
+<title>Desktop Downloader</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <span class="logo">Desktop Downloader</span>
+  <span class="spacer"></span>
+  <label class="lbl" for="mode">Line
+    <select id="mode" title="Slow line: fetch in small pieces so a drop loses little">
+      <option value="auto">Auto</option>
+      <option value="on">Slow</option>
+      <option value="off">Fast</option>
+    </select>
+  </label>
+  <button id="all" type="button" title="Stop the queue after the current file, or start it again">Pause all</button>
+  <button id="clear" type="button" title="Take saved and cancelled files off the list">Clear finished</button>
+  <button id="launcher" type="button" hidden>Add to menu</button>
+</header>
+<form id="addform" autocomplete="off">
+  <input id="link" type="text" spellcheck="false" placeholder="Paste or drop a link (several, separated by spaces or lines)" aria-label="Link">
+  <button id="addbtn" class="primary" type="submit">Add</button>
+</form>
+<div class="linecard">
+  <span>Line: <b id="linestate">fast</b></span>
+  <span>Speed: <b id="linerate">-</b></span>
+  <span class="spacer"></span>
+  <span>Save to</span>
+  <span id="dest" class="dest"></span>
+  <button id="folder" type="button">Folder&hellip;</button>
+</div>
+<div id="notice" role="status" aria-live="polite"></div>
+<section id="incoming" class="incoming" hidden aria-labelledby="incoming-h">
+  <h2 id="incoming-h">Add to queue?</h2>
+  <p class="hint">These links came from another app. Check where they lead before adding them.</p>
+  <ul id="incoming-list"></ul>
+  <div class="actions">
+    <button id="incoming-add" class="primary" type="button">Add</button>
+    <button id="incoming-ignore" class="danger" type="button">Ignore</button>
+  </div>
+</section>
+<main>
+  <div id="empty" class="empty">
+    <h1>Desktop Downloader</h1>
+    <p>Paste a link above. Files download one at a time, resume after a drop,<br>and wait in a RAM quarantine until you release them.</p>
+  </div>
+  <ul id="list"></ul>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
