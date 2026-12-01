@@ -187,6 +187,7 @@ class Sandbox(unittest.TestCase):
         self.ast = os.path.join(self.root, "asterisk")
         os.makedirs(self.ast)
         self.lib = os.path.join(self.root, "lib")
+        self.svxdir = os.path.join(self.root, "svxlink")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -204,6 +205,7 @@ class Sandbox(unittest.TestCase):
 
     def adapt(self, text):
         return (text.replace("/etc/asterisk", self.ast).replace("/usr/lib", self.lib)
+                .replace("/usr/local/etc/svxlink", self.svxdir)
                 .replace('pwd.getpwnam("asterisk")', "pwd.getpwuid(os.getuid())"))
 
     def backups(self, name):
@@ -404,9 +406,18 @@ class Wired(Sandbox):
         self.put("modules.conf", "[modules]\nautoload = no\nload = chan_svx.so\n")
         self.put("rpt.conf", RPT_CONF)
 
-    def run_py(self, source, node):
+        self.sbin = os.path.join(self.root, "sbin")
+        os.makedirs(self.sbin)
+        with open(os.path.join(self.sbin, "systemctl"), "w") as f:
+            f.write("#!/bin/bash\n[ \"$1 $3\" = \"is-active svxlink-usrp\" ] && [ -n \"$FAKE_USRP_ACTIVE\" ] && exit 0\nexit 3\n")
+        os.chmod(os.path.join(self.sbin, "systemctl"), 0o755)
+
+    def run_py(self, source, node, active=False):
+        env = dict(os.environ, NODE=node, PATH=self.sbin + os.pathsep + os.environ["PATH"])
+        if active:
+            env["FAKE_USRP_ACTIVE"] = "1"
         return subprocess.run([sys.executable, "-I", "-c", self.adapt(source)], capture_output=True, text=True,
-                              env=dict(os.environ, NODE=node), timeout=60)
+                              env=env, timeout=60)
 
 
 class ChanSvxRptScript(Wired):
@@ -426,6 +437,37 @@ class ChanSvxRptScript(Wired):
         self.assertEqual(len(self.backups("rpt.conf")), 1)
         self.assertEqual(os.stat(self.path("rpt.conf")).st_mode, before)
         self.assertIn("applies at its next restart", r.stdout)
+
+    def test_warns_when_the_usrp_bridge_is_replaced_while_svxlink_usrp_runs(self):
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Warning: this node used the USRP bridge (USRP/127.0.0.1:34001:32001)", r.stdout)
+        self.assertIn("sudo systemctl disable --now svxlink-usrp", r.stdout)
+        self.assertIn("rxchannel = SVX/1999", self.get("rpt.conf"))
+
+    def test_no_warning_when_svxlink_usrp_is_not_running(self):
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Warning", r.stdout)
+
+    def test_no_stop_warning_for_a_node_that_was_not_on_the_bridge(self):
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1998", active=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("USRP bridge", r.stdout)
+
+    def test_warns_when_both_log_in_with_the_same_reflector_login(self):
+        os.makedirs(self.svxdir)
+        with open(os.path.join(self.svxdir, "svxlink.conf"), "w") as f:
+            f.write('[ReflectorLogic]\nCALLSIGN="old-n"\nHOSTS=r.example.org\n')
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1998", active=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("same login", r.stdout)
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=True)
+        self.assertIn("logs in to its reflector as OLD-N, the same login", r.stdout)
+        os.remove(os.path.join(self.svxdir, "svxlink.conf"))
+        self.put("svx.conf", self.get("svx.conf").replace("login = OLD-N", "login = NEW-N"))
+        self.put("rpt.conf", RPT_CONF)
+        self.assertNotIn("same login", self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=True).stdout)
 
     def test_a_node_with_a_radio_interface_is_told_what_it_loses(self):
         r = self.go("1998")
@@ -591,6 +633,28 @@ class ChanSvxVerifyCommand(Sandbox):
         self.assertIn("drop", st["svx_chan_restart"]["confirm_text"])
         self.assertNotIn("confirm_text", st["svx_chan_verify"])
         self.assertIn("astres.sh", st["svx_chan_restart"]["cmd"])
+
+
+class ChanSvxExperimentalLabel(unittest.TestCase):
+    def test_every_chan_svx_step_says_optional_and_experimental(self):
+        for distro in ("bookworm", "trixie"):
+            wanted = [x for x in h._ASL3_SCRIPTS["install"][distro] if x["id"].startswith("svx_chan_")]
+            self.assertEqual(len(wanted), 8)
+            for st in wanted:
+                self.assertTrue(st["title"].startswith("(Optional, experimental) chan_svx:"), st["id"])
+                self.assertTrue(st["note"].startswith("Experimental:"), st["id"])
+                self.assertIn("spare node", st["note"], st["id"])
+        purge = {x["id"]: x for x in h._ASL3_SCRIPTS["purge"]["trixie"]}
+        self.assertTrue(purge["purge_svx_conf"]["title"].startswith("(Optional, experimental)"))
+
+    def test_the_steps_that_change_the_node_say_experimental_when_they_ask(self):
+        st = {x["id"]: x for x in h._ASL3_SCRIPTS["install"]["trixie"]}
+        for sid in ("svx_chan_install", "svx_chan_rpt"):
+            self.assertIn("Experimental.", st[sid]["confirm_text"], sid)
+
+    def test_none_is_in_the_bundle_install_plan(self):
+        for ids in h._BLD_INSTALL_STEPS.values():
+            self.assertFalse([i for i in ids if "svx_chan" in i])
 
 
 if __name__ == "__main__":
