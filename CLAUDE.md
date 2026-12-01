@@ -435,6 +435,54 @@
   Keep using these names for anything new of the same kind, in `nullbrowser/`
   only; nothing in `desktop/` is renamed.
 
+## Desktop Downloader (`downloader/`)
+
+- **Desktop Downloader** is a separate download manager in `downloader/`, an
+  Electron app in JavaScript, independent of Null Browser (nothing shared at
+  run time). Linux AppImage. Not on the stable/testing channels.
+- **One file at a time**, in the order of the queue (`src/queue.js`). Files are
+  fetched by `src/fetch.js` straight into a file (never held in memory), resumed
+  with `Range` + `If-Range`, retried without giving up while the line is down,
+  and fetched in 256 KB pieces on a slow line.
+- **RAM folder and quarantine.** Partial files (`dlq/`) and finished files
+  (`quarantine/`) live in a fixed per-user RAM folder,
+  `/dev/shm/desktop-downloader-<uid>/` (0700, never a link or another user's
+  folder; `src/ram.js`). Every file is checked there (`src/quarantine.js`) and
+  reaches the chosen folder only when the user presses Release
+  (`src/release.js`: hash checked before and after, no overwrite, never
+  executable). Any file type is allowed: a program needs a second click, a file
+  whose first bytes do not match its name is held and needs a second click.
+- **Copies of Null Browser code stay exact.** The slow-line meter and backoff
+  (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
+  switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
+  from `nullbrowser/src/`; `JS_COPIES` in `ci/check_repo.py` fails a copy that
+  differs. Change the Null Browser original and the copy in the same pull
+  request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
+- **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
+  restarts (`queue.json` in the data folder, no sign-in ever written; partial
+  files stay in RAM, so a reboot restarts them from 0) and staging on disk when
+  RAM is short; 3 page links and sign-in (open the page in the default browser or
+  Null Browser, or a pasted header for one file, in memory only); 4 Add to menu,
+  a `dsdl:` link scheme and command-line hand-off; 5 a socket in the RAM folder
+  for a Null Browser hand-off, then that Null Browser release.
+- **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
+  the page, permissions denied, no navigation, no cookies sent, GPU acceleration
+  off, debugging switches refused when packaged, no listening port, no updater,
+  telemetry or crash reporter.
+- **Version** is `version` in `downloader/package.json` (`X.Y.Z`); any change
+  under `downloader/` raises it and adds an entry at the top of
+  `changelogs/downloader.md` with its "Current version" line updated. No
+  comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
+  `electron`, `electron-builder` and `@electron/fuses`); Electron 44.x; the
+  shared look in `downloader/ui/style.css`.
+- **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
+  `npm run dist`, `xvfb-run -a npm run check-package` in `downloader/`, plus
+  `python3 ci/check_repo.py --base origin/main`. The `downloader` workflow
+  publishes the AppImage on `main` as a pre-release `downloader-vX.Y.Z`.
+- **After a build is merged, post its AppImage link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/DesktopDownloader-X.Y.Z.AppImage`
+
 ## Attack lab (`attacklab/`)
 
 - **A test server that attacks the two Null Browsers with harmless

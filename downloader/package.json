@@ -1,0 +1,66 @@
+{
+  "name": "desktop-downloader",
+  "productName": "Desktop Downloader",
+  "version": "0.1.0",
+  "description": "A download manager for slow lines: one file at a time, resumed after drops, checked in a RAM quarantine before release",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "smoke": "node test/smoke.js",
+    "dist": "electron-builder --linux AppImage --publish never",
+    "check-package": "node test/package.js"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "electron": "44.11.5",
+    "electron-builder": "26.18.0"
+  },
+  "author": "kd8pgk",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "build": {
+    "appId": "io.github.kd8pgk.desktopdownloader",
+    "productName": "Desktop Downloader",
+    "copyright": "kd8pgk",
+    "asar": true,
+    "electronLanguages": [
+      "en-US"
+    ],
+    "files": [
+      "src/**/*",
+      "ui/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "afterPack": "build/afterPack.js",
+    "appImage": {
+      "executableArgs": []
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Network",
+      "artifactName": "DesktopDownloader-${version}.${ext}",
+      "executableName": "desktopdownloader",
+      "icon": "build/icon.png",
+      "syncDesktopName": true
+    },
+    "publish": null,
+    "compression": "normal"
+  },
+  "desktopName": "desktopdownloader.desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kd8pgk/ASL-DVS.git",
+    "directory": "downloader"
+  }
+}

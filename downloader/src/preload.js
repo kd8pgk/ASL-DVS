@@ -1,0 +1,23 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('dd', {
+  state: () => ipcRenderer.invoke('state'),
+  add: (text) => ipcRenderer.invoke('add', String(text || '')),
+  pause: (id) => ipcRenderer.invoke('pause', Number(id)),
+  resume: (id) => ipcRenderer.invoke('resume', Number(id)),
+  cancel: (id) => ipcRenderer.invoke('cancel', Number(id)),
+  remove: (id) => ipcRenderer.invoke('remove', Number(id)),
+  move: (id, delta) => ipcRenderer.invoke('move', Number(id), Number(delta)),
+  pauseAll: () => ipcRenderer.invoke('pause-all'),
+  resumeAll: () => ipcRenderer.invoke('resume-all'),
+  clearFinished: () => ipcRenderer.invoke('clear-finished'),
+  release: (id, confirmed) => ipcRenderer.invoke('release', Number(id), Boolean(confirmed)),
+  open: (id) => ipcRenderer.invoke('open', Number(id)),
+  show: (id) => ipcRenderer.invoke('show', Number(id)),
+  lineMode: (mode) => ipcRenderer.invoke('line-mode', String(mode)),
+  chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  onState: (fn) => {
+    ipcRenderer.removeAllListeners('state');
+    ipcRenderer.on('state', (e, s) => fn(s));
+  },
+});

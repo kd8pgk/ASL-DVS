@@ -1,0 +1,207 @@
+const $ = (id) => document.getElementById(id);
+const armed = new Map();
+let last = null;
+
+const STATE_TEXT = {
+  waiting: 'waiting',
+  fetching: 'downloading',
+  paused: 'paused',
+  checking: 'checking',
+  ready: 'in quarantine',
+  released: 'saved',
+  failed: 'failed',
+  login: 'sign-in',
+  cancelled: 'cancelled',
+};
+
+function size(n) {
+  if (!(n > 0)) return '0 B';
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function rate(n) {
+  return n > 0 ? `${size(n)}/s` : '-';
+}
+
+function left(item) {
+  if (!(item.rate > 0) || !(item.total > item.got)) return '';
+  const s = Math.round((item.total - item.got) / item.rate);
+  if (s < 60) return `${s} s left`;
+  if (s < 3600) return `${Math.round(s / 60)} min left`;
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min left`;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function btn(label, cls, title, fn) {
+  const b = el('button', cls, label);
+  b.type = 'button';
+  if (title) b.title = title;
+  b.addEventListener('click', fn);
+  return b;
+}
+
+function act(p) {
+  Promise.resolve(p).then(refresh, refresh);
+}
+
+function releaseButton(item) {
+  const key = `r${item.id}`;
+  if (item.verdict === 'clean') return btn('Release', 'primary', 'Save it to the folder above', () => act(window.dd.release(item.id, false)));
+  const first = item.verdict === 'program' ? 'Release program' : 'Release anyway';
+  if (armed.get(key)) {
+    return btn('Click again to release', 'danger', 'Save it to the folder above even so', () => {
+      armed.delete(key);
+      act(window.dd.release(item.id, true));
+    });
+  }
+  return btn(first, 'warn', 'Asks once more before saving', () => {
+    armed.set(key, true);
+    setTimeout(() => {
+      armed.delete(key);
+      render(last);
+    }, 5000);
+    render(last);
+  });
+}
+
+function actions(item, index, count) {
+  const box = el('div', 'actions');
+  const add = (b) => box.appendChild(b);
+  const s = item.state;
+  if (s === 'waiting' || s === 'paused') {
+    const up = btn('Up', '', 'Move up the queue', () => act(window.dd.move(item.id, -1)));
+    up.disabled = index === 0;
+    const down = btn('Down', '', 'Move down the queue', () => act(window.dd.move(item.id, 1)));
+    down.disabled = index === count - 1;
+    add(up);
+    add(down);
+  }
+  if (s === 'waiting' || s === 'fetching') add(btn('Pause', '', 'Keep what has arrived and move on', () => act(window.dd.pause(item.id))));
+  if (s === 'paused') add(btn('Resume', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
+  if (s === 'failed' || s === 'login') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
+  if (s === 'ready') add(releaseButton(item));
+  if (s === 'released') {
+    if (item.verdict === 'clean') add(btn('Open', 'primary', 'Open with your usual app', () => act(window.dd.open(item.id))));
+    add(btn('Show in folder', '', '', () => act(window.dd.show(item.id))));
+  }
+  if (['waiting', 'fetching', 'paused', 'failed', 'login'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
+  if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
+  if (['released', 'failed', 'login', 'cancelled'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  return box;
+}
+
+function row(item, index, count) {
+  const li = el('li', `item${item.state === 'fetching' ? ' current' : ''}`);
+  li.dataset.id = String(item.id);
+  li.dataset.state = item.state;
+  const top = el('div', 'top');
+  top.appendChild(el('span', 'name', item.name || item.url));
+  top.appendChild(el('span', 'host', item.host));
+  const label = item.state === 'ready' ? (item.verdict === 'clean' ? 'ready' : item.verdict === 'program' ? 'program' : 'held') : STATE_TEXT[item.state] || item.state;
+  top.appendChild(el('span', `badge ${item.state}${item.state === 'ready' ? ` ${item.verdict}` : ''}`, label));
+  li.appendChild(top);
+
+  const bar = el('div', 'progress');
+  const fill = el('span');
+  if (item.state === 'ready' || item.state === 'released' || item.state === 'checking') {
+    bar.classList.add('done');
+    fill.style.width = '100%';
+  } else if (item.total > 0) {
+    fill.style.width = `${Math.min(100, (item.got * 100) / item.total).toFixed(1)}%`;
+  } else if (item.state === 'fetching') {
+    bar.classList.add('unknown');
+  }
+  bar.appendChild(fill);
+  li.appendChild(bar);
+
+  const meta = [];
+  if (item.total > 0) meta.push(`${size(item.got)} of ${size(item.total)}`);
+  else if (item.got > 0) meta.push(size(item.got));
+  if (item.state === 'fetching') {
+    if (item.rate > 0) meta.push(rate(item.rate));
+    const l = left(item);
+    if (l) meta.push(l);
+  }
+  if (item.label) meta.push(item.label);
+  if (item.saved) meta.push(item.saved);
+  if (meta.length) li.appendChild(el('div', 'meta', meta.join(' · ')));
+
+  let why = '';
+  let bad = false;
+  if (item.retrying) why = `${item.retrying.reason}; trying again in ${Math.max(1, Math.round((item.retrying.at - Date.now()) / 1000))} s`;
+  else if (item.reason) {
+    why = item.reason;
+    bad = item.state === 'failed' || (item.state === 'ready' && item.verdict === 'held');
+  }
+  if (item.state === 'login') why = `${item.reason} Signing in is coming in a later version.`;
+  if (why) li.appendChild(el('div', `reason${bad ? ' bad' : ''}`, why));
+  if (item.sha && (item.state === 'ready' || item.state === 'released')) li.appendChild(el('div', 'hash', `SHA-256 ${item.sha}`));
+  li.appendChild(actions(item, index, count));
+  return li;
+}
+
+function render(s) {
+  if (!s) return;
+  last = s;
+  const list = $('list');
+  const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest('li') : null;
+  const keep = focused ? focused.dataset.id : '';
+  list.replaceChildren(...s.items.map((it, i) => row(it, i, s.items.length)));
+  if (keep) {
+    const again = list.querySelector(`li[data-id="${keep}"] button`);
+    if (again) again.focus();
+  }
+  $('empty').hidden = s.items.length > 0;
+  $('linestate').textContent = s.line.slow ? 'slow (small pieces)' : 'fast';
+  $('linestate').className = s.line.slow ? 'slow' : 'fast';
+  $('linerate').textContent = rate(s.line.rate);
+  $('mode').value = s.line.mode;
+  $('dest').textContent = s.dest;
+  $('dest').title = s.dest;
+  $('all').textContent = s.stopped ? 'Resume all' : 'Pause all';
+  $('all').classList.toggle('warn', s.stopped);
+  $('notice').textContent = s.notice || '';
+}
+
+function refresh() {
+  return window.dd.state().then(render);
+}
+
+$('addform').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('link').value;
+  if (!text.trim()) return;
+  window.dd.add(text).then((r) => {
+    if (r && r.added) $('link').value = '';
+    refresh();
+  });
+});
+
+$('mode').addEventListener('change', () => act(window.dd.lineMode($('mode').value)));
+$('all').addEventListener('click', () => act(last && last.stopped ? window.dd.resumeAll() : window.dd.pauseAll()));
+$('clear').addEventListener('click', () => act(window.dd.clearFinished()));
+$('folder').addEventListener('click', () => act(window.dd.chooseFolder()));
+
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  const text = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').split('\n').filter((l) => !l.startsWith('#')).join('\n');
+  if (text.trim()) act(window.dd.add(text));
+});
+
+window.dd.onState(render);
+refresh();
+setInterval(() => {
+  if (last && last.items.some((i) => i.retrying)) render(last);
+}, 1000);

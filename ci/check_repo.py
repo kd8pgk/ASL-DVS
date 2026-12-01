@@ -35,7 +35,22 @@ DESKTOP_VERSION_RE = re.compile(r'^\s*"version":\s*"([^"]+)"', re.M)
 NULLBROWSER_DIR = "nullbrowser/"
 NULLBROWSER_PACKAGE = "nullbrowser/package.json"
 NULLBROWSER_LOG = "changelogs/nullbrowser.md"
-JS_APP_DIRS = (DESKTOP_DIR, NULLBROWSER_DIR)
+DOWNLOADER_DIR = "downloader/"
+DOWNLOADER_PACKAGE = "downloader/package.json"
+DOWNLOADER_LOG = "changelogs/downloader.md"
+JS_APP_DIRS = (DESKTOP_DIR, NULLBROWSER_DIR, DOWNLOADER_DIR)
+JS_COPIES = (
+    ("downloader/src/slow.js", "nullbrowser/src/slow.js",
+     ("KB", "SLOW_BPS", "FAST_BPS", "SLOW_TTFB_MS", "MIN_SAMPLE_BYTES", "SAMPLES",
+      "createMeter", "isActive", "header", "parseContentRange", "backoffMs")),
+    ("downloader/src/quarantine.js", "nullbrowser/src/download.js",
+     ("KINDS", "IMAGE_KINDS", "EXT_KIND", "kindOfPath", "kindOfMime", "kindOfHead", "startsWith", "mp4Boxes",
+      "structureOk", "PROGRAM_PATTERNS", "WEB_TAGS", "peAt", "edgesOf", "hiddenCodeReason", "sha256", "uniqueName")),
+    ("downloader/src/policy.js", "nullbrowser/src/policy.js", ("UNSAFE_SWITCHES", "unsafeSwitches")),
+    ("downloader/src/policy.js", "nullbrowser/src/shot.js", ("downloadsFromUserDirs",)),
+    ("downloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
+)
+JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
 SH_TITLE_RE = re.compile(r"^#\s*\S+\.sh\s+v\S+")
 JS_FUNC_RE = re.compile(r"(\(\s*(?:async\s+)?)?\bfunction\s+([A-Za-z_][\w]*)\s*\(")
@@ -571,6 +586,7 @@ def js_comment_lines(text):
 
 DESKTOP_STYLE = "desktop/ui/style.css"
 NULLBROWSER_STYLE = "nullbrowser/ui/style.css"
+DOWNLOADER_STYLE = "downloader/ui/style.css"
 
 
 def check_desktop_look(path, text):
@@ -626,6 +642,42 @@ def check_desktop(base, paths):
 
 def check_nullbrowser(base, paths):
     check_js_app(base, paths, NULLBROWSER_DIR, NULLBROWSER_PACKAGE, NULLBROWSER_LOG)
+
+
+def check_downloader(base, paths):
+    check_js_app(base, paths, DOWNLOADER_DIR, DOWNLOADER_PACKAGE, DOWNLOADER_LOG)
+
+
+def js_top_blocks(text):
+    lines = text.split("\n")
+    out = {}
+    i = 0
+    while i < len(lines):
+        m = JS_TOP_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1) or m.group(2)
+        j = i
+        if not (m.group(2) and lines[i].rstrip().endswith(";")):
+            while j + 1 < len(lines) and not re.match(r"^[}\]]", lines[j]):
+                j += 1
+        out.setdefault(name, "\n".join(lines[i:j + 1]))
+        i = j + 1
+    return out
+
+
+def check_js_copies():
+    for copy, ref, names in JS_COPIES:
+        if not (os.path.isfile(copy) and os.path.isfile(ref)):
+            continue
+        mine = js_top_blocks(read(copy))
+        theirs = js_top_blocks(read(ref))
+        for name in names:
+            if name not in theirs:
+                fail(f"{copy}: {ref} no longer has {name}; update the copy list in ci/check_repo.py")
+            elif mine.get(name) != theirs[name]:
+                fail(f"{copy}: {name} differs from {ref}; the downloader keeps an exact copy, so change both (CLAUDE.md)")
 
 
 def check_launchers():
@@ -729,7 +781,7 @@ def main():
             check_shell(path)
         elif path.startswith(JS_APP_DIRS) and "/node_modules/" not in path and "/dist/" not in path and path.endswith((".js", ".css", ".html")):
             check_desktop_comments(path, text)
-            if path in (DESKTOP_STYLE, NULLBROWSER_STYLE):
+            if path in (DESKTOP_STYLE, NULLBROWSER_STYLE, DOWNLOADER_STYLE):
                 check_desktop_look(path, text)
         elif path.startswith("channels/") and path.endswith(".json"):
             if path == STABLE_FILE:
@@ -827,6 +879,8 @@ def main():
     check_android_app(base, added + modified + deleted, NULLBROWSER_ANDROID_DIR, NULLBROWSER_ANDROID_GRADLE, NULLBROWSER_ANDROID_LOG)
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
+    check_downloader(base, [p for p in added + modified + deleted if not p.startswith("downloader/node_modules/")])
+    check_js_copies()
 
     for n in notes:
         print(f"note: {n}")
