@@ -42,6 +42,7 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> end
 const ELF = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), crypto.randomBytes(4000)]);
 const BIG = crypto.randomBytes(400 * 1024);
 const BIG2 = crypto.randomBytes(600 * 1024);
+const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), crypto.randomBytes(3000)]);
 const log = [];
 let live = 0;
 let maxLive = 0;
@@ -105,6 +106,25 @@ const server = http.createServer((req, res) => {
     if (req.url === '/slow.bin') return serveRange(req, res, BIG2);
     if (req.url.startsWith('/trickle')) return trickle(req, res);
     if (req.url === '/roomy.bin') return serveRange(req, res, BIG);
+    if (req.url === '/files/') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end('<!doctype html><title>Files</title><a href="a.zip">A</a> <a href="b.pdf">B</a> <a href="/about">About</a><img src="pic.png"><script>location="/elsewhere"</script>');
+    }
+    if (req.url === '/files/a.zip') return serveRange(req, res, ZIP);
+    if (req.url === '/files/b.pdf') return serveRange(req, res, PDF);
+    if (req.url === '/files/pic.png') return serveRange(req, res, ZIP);
+    if (req.url === '/private.bin' || req.url === '/private-away') {
+      if (req.headers.cookie !== 'sid=ok') {
+        res.writeHead(401);
+        return res.end();
+      }
+      if (req.url === '/private-away') {
+        res.writeHead(302, { location: `http://localhost:${server.address().port}/landing.bin` });
+        return res.end();
+      }
+      return serveRange(req, res, BIG);
+    }
+    if (req.url === '/landing.bin') return serveRange(req, res, BIG2);
     res.writeHead(404);
     return res.end();
   }, 300);
@@ -280,6 +300,50 @@ async function main() {
   await app2.close();
   await waitFor(() => !fs.existsSync(ram), 'the RAM folder is removed on quit once nothing waits in it', 10000);
   assert.deepEqual(saved().items, []);
+
+  log.length = 0;
+  const app3 = await launch();
+  const w3 = await app3.firstWindow();
+  await w3.waitForSelector('#addform');
+  await w3.fill('#link', `${base}/files/`);
+  await w3.click('#addbtn');
+  await waitFor(async () => ((await itemOf(w3, 9)) || {}).state === 'page', 'a page link is read as a page');
+  const page = (await itemOf(w3, 9)).page;
+  assert.deepEqual(page.files.map((f) => f.name), ['a.zip', 'b.pdf', 'pic.png']);
+  assert.equal(page.others, 1);
+  assert.equal(log.some((l) => l.url === '/elsewhere'), false, 'the page script never ran');
+  assert.equal(fs.readdirSync(path.join(ram, 'dlq')).length, 0, 'the page itself is not kept');
+  await win2Click(w3, 9, 'Choose files…');
+  for (const n of ['a.zip', 'b.pdf']) await w3.locator(`#list li[data-id="9"] input[type=checkbox][value="${base}/files/${n}"]`).check();
+  assert.match(await w3.locator('#list li[data-id="9"] .picker-bar').textContent(), /2 of 3 ticked/);
+  await win2Click(w3, 9, 'Queue ticked');
+  await waitFor(async () => ((await itemOf(w3, 11)) || {}).state === 'ready', 'the picked files download');
+  assert.deepEqual((await stateOf(w3)).items.map((i) => [i.id, i.name]), [[9, 'files'], [10, 'a.zip'], [11, 'b.pdf']]);
+  assert.equal((await itemOf(w3, 10)).label, 'ZIP');
+  await win2Click(w3, 9, 'Download the page itself');
+  await waitFor(async () => (await itemOf(w3, 9)).state === 'ready', 'the page downloads as a file when asked');
+  assert.equal((await itemOf(w3, 9)).label, 'text');
+
+  await w3.fill('#link', `${base}/private.bin ${base}/private-away`);
+  await w3.click('#addbtn');
+  await waitFor(async () => ((await itemOf(w3, 13)) || {}).state === 'login', 'both private files ask for a sign-in');
+  assert.equal((await itemOf(w3, 12)).state, 'login');
+  assert.equal(await w3.locator('#list li[data-id="12"] button', { hasText: 'Open in Null Browser' }).isDisabled(), true);
+  assert.equal(await w3.locator('#list li[data-id="12"] button', { hasText: /^Open in browser$/ }).count(), 1);
+  for (const id of [12, 13]) {
+    await win2Click(w3, id, 'Add sign-in…');
+    await w3.locator(`#list li[data-id="${id}"] form.signin select`).selectOption('Cookie');
+    await w3.locator(`#list li[data-id="${id}"] form.signin input`).fill('Cookie: sid=ok');
+    await w3.locator(`#list li[data-id="${id}"] form.signin button[type=submit]`).click();
+  }
+  await waitFor(async () => ['ready'].includes(((await itemOf(w3, 12)) || {}).state) && ((await itemOf(w3, 13)) || {}).state === 'ready', 'both download with the sign-in', 30000);
+  assert.equal(log.filter((l) => l.url === '/private.bin').pop().cookie, 'sid=ok', 'the sign-in reached its own site');
+  assert.equal(log.filter((l) => l.url === '/landing.bin').pop().cookie, '', 'and was not sent to the other site the redirect led to');
+  assert.equal((await stateOf(w3)).items.some((i) => i.signin), false, 'the sign-in is forgotten once the file is done');
+  await app3.close();
+  const raw = fs.readFileSync(path.join(dataDir, 'queue.json'), 'utf8');
+  assert.equal(raw.includes('sid=ok'), false, 'no sign-in in the saved queue');
+  assert.equal(raw.includes('"page"'), true);
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];

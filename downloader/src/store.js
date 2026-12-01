@@ -7,7 +7,8 @@ const Q = require('./quarantine');
 const FILE = 'queue.json';
 const FORMAT = 1;
 const MAX_ITEMS = 500;
-const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room']);
+const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page']);
+const MAX_PAGE_FILES = 200;
 const RESTART = new Set(['fetching', 'checking']);
 const VERDICTS = new Set(['', 'clean', 'program', 'held']);
 const MODES = new Set(['auto', 'on', 'off']);
@@ -23,6 +24,20 @@ function count(v) {
   return Number.isSafeInteger(n) && n >= 0 ? n : 0;
 }
 
+function cleanPage(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.files)) return null;
+  const files = [];
+  const seen = new Set();
+  for (const f of raw.files.slice(0, MAX_PAGE_FILES)) {
+    if (!f || typeof f !== 'object') continue;
+    const link = P.normalizeLink(f.href);
+    if (link.error || seen.has(link.url)) continue;
+    seen.add(link.url);
+    files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true });
+  }
+  return { files, others: count(raw.others), total: Math.max(count(raw.total), files.length) };
+}
+
 function cleanItem(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = count(raw.id);
@@ -35,6 +50,8 @@ function cleanItem(raw) {
   const sha = SHA_RE.test(String(raw.sha || '')) ? raw.sha : '';
   const verdict = VERDICTS.has(raw.verdict) ? raw.verdict : '';
   if (state === 'ready' && (!sha || !verdict)) state = 'waiting';
+  const page = state === 'page' ? cleanPage(raw.page) : null;
+  if (state === 'page' && !page) return null;
   const saved = state === 'released' && typeof raw.saved === 'string' && path.isAbsolute(raw.saved) ? raw.saved.slice(0, 4096) : '';
   return {
     id,
@@ -53,6 +70,8 @@ function cleanItem(raw) {
     stage: STAGES.has(raw.stage) ? raw.stage : 'ram',
     serverName: text(raw.serverName, 300),
     type: text(raw.type, 200),
+    asFile: raw.asFile === true,
+    page,
   };
 }
 

@@ -177,3 +177,21 @@ test('records keep what a restart needs and drop what is live only', () => {
   q.stopAll();
   assert.equal(q.isStopped(), true);
 });
+
+test('a page becomes a file on request, and picked files queue right after it', async () => {
+  const f = fakeRun();
+  const gone = [];
+  const q = createQueue(f.run, { discard: (i) => gone.push(i.id) });
+  const [p, later] = q.add([{ url: 'https://a/page' }, { url: 'https://a/later' }]);
+  await tick();
+  f.calls[0].done({ state: 'page', page: { files: [], others: 0, total: 0 } });
+  await tick();
+  q.pauseAll();
+  const picked = q.addAfter(p.id, [{ url: 'https://a/x.zip' }, { url: 'https://a/y.zip' }]);
+  assert.deepEqual(q.snapshot().map((i) => i.id), [p.id, picked[0].id, picked[1].id, later.id]);
+  assert.equal(q.asFile(later.id), false);
+  assert.equal(q.asFile(p.id), true);
+  assert.equal(q.get(p.id).asFile, true);
+  assert.equal(q.get(p.id).state, 'waiting');
+  assert.deepEqual(gone, [p.id]);
+});

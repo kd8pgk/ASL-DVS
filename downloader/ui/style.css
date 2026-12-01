@@ -106,7 +106,7 @@ main { flex: 1; overflow-y: auto; padding: 0 .6rem .8rem; }
 .badge { font-size: var(--fs-xs); font-weight: bold; letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--border2); border-radius: 3px; padding: 0 .35rem; color: var(--muted); white-space: nowrap; }
 .badge.fetching, .badge.checking { color: var(--blue); border-color: var(--blue-dim); }
 .badge.ready.clean, .badge.released { color: var(--green); border-color: var(--green-dim); }
-.badge.ready.program, .badge.paused, .badge.login, .badge.room { color: var(--amber); border-color: var(--amber-dim); }
+.badge.ready.program, .badge.paused, .badge.login, .badge.room, .badge.page { color: var(--amber); border-color: var(--amber-dim); }
 .badge.ready.held, .badge.failed { color: var(--red); border-color: var(--red-dim); }
 .progress { height: 6px; border-radius: 3px; background: var(--bg); border: 1px solid var(--border); margin: .45rem 0 .3rem; overflow: hidden; }
 .progress span { display: block; height: 100%; width: 0; background: var(--blue); transition: width .3s; }
@@ -118,3 +118,15 @@ main { flex: 1; overflow-y: auto; padding: 0 .6rem .8rem; }
 .hash { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; margin-top: .15rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
 .actions button { padding: .2rem .55rem; font-size: var(--fs-xs); }
+.hint { font-size: var(--fs-xs); color: var(--muted); margin-top: .2rem; overflow-wrap: anywhere; }
+.signin { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; padding: .5rem; border: 1px dashed var(--amber-dim); border-radius: 4px; }
+.signin input { flex: 1; min-width: 12rem; font-family: var(--mono); font-size: var(--fs-sm); color: var(--text); background: var(--bg); border: 1px solid var(--border2); border-radius: 4px; padding: .3rem .45rem; }
+.signin input:focus { outline: none; border-color: var(--amber); }
+.signin .hint, .signin .reason { flex-basis: 100%; }
+.signin button { padding: .2rem .55rem; font-size: var(--fs-xs); }
+.picker { margin-top: .5rem; border: 1px solid var(--border2); border-radius: 4px; background: var(--bg); }
+.picker-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .4rem; border-bottom: 1px solid var(--border); }
+.picker-bar button { padding: .2rem .55rem; font-size: var(--fs-xs); }
+.picker-list { list-style: none; margin: 0; padding: .2rem .4rem; max-height: 260px; overflow-y: auto; }
+.picker-list label { display: flex; align-items: center; gap: .45rem; padding: .2rem 0; cursor: pointer; min-width: 0; }
+.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }

@@ -17,6 +17,11 @@ contextBridge.exposeInMainWorld('dd', {
   lineMode: (mode) => ipcRenderer.invoke('line-mode', String(mode)),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   stageDisk: (id) => ipcRenderer.invoke('stage-disk', Number(id)),
+  openBrowser: (id) => ipcRenderer.invoke('open-browser', Number(id)),
+  setSignin: (id, name, value) => ipcRenderer.invoke('set-signin', Number(id), String(name || ''), String(value || '')),
+  forgetSignin: (id) => ipcRenderer.invoke('forget-signin', Number(id)),
+  pagePick: (id, hrefs) => ipcRenderer.invoke('page-pick', Number(id), Array.isArray(hrefs) ? hrefs.map(String).slice(0, 200) : []),
+  pageAsFile: (id) => ipcRenderer.invoke('page-as-file', Number(id)),
   onState: (fn) => {
     ipcRenderer.removeAllListeners('state');
     ipcRenderer.on('state', (e, s) => fn(s));

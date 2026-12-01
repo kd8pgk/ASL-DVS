@@ -1,6 +1,22 @@
 # Desktop Downloader changelog
 
-Current version: `0.2.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.3.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.3.0 (2026-12-01)
+
+**Page links and sign-in.**
+
+- **A link to a web page** (an HTML answer up to 2 MB) is no longer saved as a file. The app reads the page once, as text: no script, style or picture of it is run or loaded. The row says **page** and how many file links it found. **Choose files…** lists them (up to 200), with **Tick all**, **Tick none** and **Queue ticked**. The ticked files join the queue right after the page, in the page's order, and download one at a time like any other. **Download the page itself** saves the page as a file instead.
+  - **What counts as a file:** links with a file extension (archives, disk images, packages, programs, documents, audio, video, pictures, signatures and checksums), links marked `download`, and pictures, video, audio and embeds on the page. `<base href>` is followed. Page-like links (no extension, `.html`, `.php` and similar) are counted as "other links" and left out, so a file with no extension (such as `SHA256SUMS`) is left out too. `javascript:`, `mailto:`, `file:` and links with a password are never listed.
+  - **The list comes from the app's own reading of the page.** What gets queued is taken from that stored list, never from text the window sends. The list is kept across restarts and cleaned again when read back.
+- **Sign-in.** A file that answers 401 or 403 shows **sign-in** with three ways on:
+  - **Open in browser** opens the link in your default browser (only an `http`/`https` link) so you can sign in there.
+  - **Open in Null Browser** is shown but greyed out until Null Browser can take a link from another app.
+  - **Add sign-in…** takes a Cookie or Authorization value for that one file (a password field; a pasted `Cookie:` or `Authorization:` prefix is dropped; one line, up to 8 KB) and retries.
+- **The pasted sign-in** is kept in memory only, never written to `queue.json` or anywhere else, and forgotten when the file is done, cancelled or removed, on **Forget sign-in**, or when the app closes. After a restart the file asks again.
+  - It is sent only to the link's own site (scheme, host and port). If a redirect leads to another site, the app drops the request and asks that site afresh without the sign-in, rather than letting it follow.
+  - A sign-in the site refuses is forgotten at once.
+- **Tests.** Unit tests for the page reader (base links, entities, comments and scripts ignored, odd schemes refused, the 200 cap), for a sign-in kept on its own site and dropped across a redirect, and for page items surviving a restart. The smoke test reads a page, ticks two of its three files and downloads them, saves the page itself, and signs in to two private files, one of which redirects to another site that must not see the cookie. It checks that the saved queue holds no sign-in.
 
 ## 0.2.0 (2026-12-01)
 

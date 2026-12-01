@@ -263,3 +263,44 @@ test('the meter hears every transfer, so Auto can switch to slow pieces', async 
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test('a pasted sign-in goes only to the link\'s own site, never across a redirect', async () => {
+  const seen = [];
+  const other = http.createServer((req, res) => {
+    seen.push({ where: 'other', cookie: req.headers.cookie || '', auth: req.headers.authorization || '' });
+    serveRange(req, res, BODY);
+  });
+  const otherBase = await listen(other);
+  const server = http.createServer((req, res) => {
+    seen.push({ where: req.url, cookie: req.headers.cookie || '', auth: req.headers.authorization || '' });
+    if (req.headers.cookie !== 'sid=ok') {
+      res.writeHead(401);
+      return res.end();
+    }
+    if (req.url === '/same') {
+      res.writeHead(302, { location: '/file' });
+      return res.end();
+    }
+    if (req.url === '/away') {
+      res.writeHead(302, { location: `${otherBase}/cdn/file` });
+      return res.end();
+    }
+    return serveRange(req, res, BODY);
+  });
+  const base = await listen(server);
+  const secret = () => ({ name: 'Cookie', value: 'sid=ok' });
+  const none = await run(job(`${base}/file`));
+  assert.equal(none.login, true);
+  assert.equal(none.refused, false);
+  assert.equal((await run(job(`${base}/same`), { secret })).ok, true);
+  assert.deepEqual(seen.slice(-2).map((s) => [s.where, s.cookie]), [['/same', 'sid=ok'], ['/file', 'sid=ok']], 'kept on the same site');
+  assert.equal((await run(job(`${base}/away`), { secret })).ok, true);
+  const last = seen[seen.length - 1];
+  assert.deepEqual(last, { where: 'other', cookie: '', auth: '' }, 'dropped when the redirect leaves the site');
+  const wrong = await run(job(`${base}/file`), { secret: () => ({ name: 'Cookie', value: 'sid=bad' }) });
+  assert.equal(wrong.login, true);
+  assert.equal(wrong.refused, true);
+  assert.match(wrong.reason, /refused the sign-in/);
+  server.close();
+  other.close();
+});

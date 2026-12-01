@@ -139,125 +139,145 @@ function fetchToFile(job, deps) {
       if (stall) clearTimeout(stall);
       stall = setTimeout(once(() => retry('the line stalled', gotHere > 0)), stallMs);
     };
-    try {
-      req = open({ url, headers });
-    } catch {
-      finish({ ok: false, reason: 'the address could not be opened' });
-      return;
-    }
-    const mine = req;
-    armStall();
-    mine.on('redirect', (status, method, location) => {
-      if (dead || req !== mine) return;
-      const problem = redirectProblem(url, location);
-      hops += 1;
-      if (problem || hops > MAX_HOPS) {
-        once(() => finish({ ok: false, reason: problem || 'too many redirects' }))();
+    const secret = typeof deps.secret === 'function' ? deps.secret() : null;
+    const home = new URL(job.url).origin;
+    const send = (target, withSecret) => {
+      const h = { ...headers };
+      if (withSecret && secret) h[secret.name] = secret.value;
+      let r;
+      try {
+        r = open({ url: target, headers: h });
+      } catch {
+        finish({ ok: false, reason: 'the address could not be opened' });
         return;
       }
-      url = new URL(location, url).href;
-      job.finalUrl = url;
-      mine.followRedirect();
-    });
-    mine.on('response', (res) => {
-      if (dead || settled || req !== mine) return;
-      meter.wait(now() - t0);
-      const h = res.headers || {};
-      const code = res.statusCode;
-      if (code === 401 || code === 403) return once(() => finish({ ok: false, login: true, reason: 'This site asks for a sign-in.' }))();
-      if (code === 416) {
-        if (job.total && job.got >= job.total) return once(() => finish({ ok: true }))();
-        return once(() => {
-          restart();
-          retry('the site refused the resume point', false);
-        })();
-      }
-      if (code === 408 || code === 429 || code >= 500) return once(() => retry(`the site answered ${code}`, false))();
-      if (code < 200 || code >= 300) return once(() => finish({ ok: false, reason: `the site answered ${code}` }))();
-      if (code === 206) {
-        const cr = S.parseContentRange(S.header(h, 'content-range'));
-        if (!cr || cr.start !== job.got) {
+      req = r;
+      wire(r, withSecret);
+      r.end();
+    };
+    armStall();
+    send(url, true);
+
+    function wire(mine, withSecret) {
+      mine.on('redirect', (status, method, location) => {
+        if (dead || req !== mine) return;
+        const problem = redirectProblem(url, location);
+        hops += 1;
+        if (problem || hops > MAX_HOPS) {
+          once(() => finish({ ok: false, reason: problem || 'too many redirects' }))();
+          return;
+        }
+        url = new URL(location, url).href;
+        job.finalUrl = url;
+        if (withSecret && secret && new URL(url).origin !== home) {
+          req = null;
+          try {
+            mine.abort();
+          } catch {}
+          send(url, false);
+          return;
+        }
+        mine.followRedirect();
+      });
+      mine.on('response', (res) => {
+        if (dead || settled || req !== mine) return;
+        meter.wait(now() - t0);
+        const h = res.headers || {};
+        const code = res.statusCode;
+        if (code === 401 || code === 403) return once(() => finish({ ok: false, login: true, refused: Boolean(secret), reason: secret ? 'The site refused the sign-in.' : 'This site asks for a sign-in.' }))();
+        if (code === 416) {
+          if (job.total && job.got >= job.total) return once(() => finish({ ok: true }))();
           return once(() => {
             restart();
-            retry('the site sent the wrong part', false);
+            retry('the site refused the resume point', false);
           })();
         }
-        if (cr.total) job.total = cr.total;
-      } else {
-        if (asked && !asked.endsWith('-')) ranged = false;
-        if (job.got > 0) restart();
-        const len = Number(S.header(h, 'content-length'));
-        job.total = len > 0 ? len : 0;
-      }
-      const cd = Q.dispositionName(S.header(h, 'content-disposition'));
-      if (cd) job.serverName = cd;
-      job.type = S.header(h, 'content-type') || job.type || '';
-      job.validator = S.header(h, 'etag') || S.header(h, 'last-modified') || job.validator || '';
-      if (job.total && !room(job.total - job.got)) {
-        return once(() => finish({ ok: false, room: true, reason: 'not enough room in the RAM folder for this file' }))();
-      }
-      onProgress(job);
-      res.on('data', (c) => {
-        if (dead || settled || req !== mine) return;
-        try {
-          fs.writeSync(fd, c, 0, c.length, job.got);
-        } catch (err) {
-          once(() => finish({ ok: false, reason: `the RAM folder is full or could not be written (${err.code || err.message})` }))();
-          return;
+        if (code === 408 || code === 429 || code >= 500) return once(() => retry(`the site answered ${code}`, false))();
+        if (code < 200 || code >= 300) return once(() => finish({ ok: false, reason: `the site answered ${code}` }))();
+        if (code === 206) {
+          const cr = S.parseContentRange(S.header(h, 'content-range'));
+          if (!cr || cr.start !== job.got) {
+            return once(() => {
+              restart();
+              retry('the site sent the wrong part', false);
+            })();
+          }
+          if (cr.total) job.total = cr.total;
+        } else {
+          if (asked && !asked.endsWith('-')) ranged = false;
+          if (job.got > 0) restart();
+          const len = Number(S.header(h, 'content-length'));
+          job.total = len > 0 ? len : 0;
         }
-        job.got += c.length;
-        gotHere += c.length;
-        winBytes += c.length;
-        sinceRoom += c.length;
-        armStall();
-        const t = now();
-        if (t - winStart >= WINDOW_MS) {
-          meter.transfer(winBytes, t - winStart);
-          job.rate = Math.round((winBytes * 1000) / (t - winStart));
-          winStart = t;
-          winBytes = 0;
-          onProgress(job);
+        const cd = Q.dispositionName(S.header(h, 'content-disposition'));
+        if (cd) job.serverName = cd;
+        job.type = S.header(h, 'content-type') || job.type || '';
+        job.validator = S.header(h, 'etag') || S.header(h, 'last-modified') || job.validator || '';
+        if (job.total && !room(job.total - job.got)) {
+          return once(() => finish({ ok: false, room: true, reason: 'not enough room in the RAM folder for this file' }))();
         }
-        if (sinceRoom >= ROOM_EVERY_BYTES) {
-          sinceRoom = 0;
-          if (!room(ROOM_EVERY_BYTES)) once(() => finish({ ok: false, room: true, reason: 'the RAM folder is running out of room' }))();
-        }
+        onProgress(job);
+        res.on('data', (c) => {
+          if (dead || settled || req !== mine) return;
+          try {
+            fs.writeSync(fd, c, 0, c.length, job.got);
+          } catch (err) {
+            once(() => finish({ ok: false, reason: `the RAM folder is full or could not be written (${err.code || err.message})` }))();
+            return;
+          }
+          job.got += c.length;
+          gotHere += c.length;
+          winBytes += c.length;
+          sinceRoom += c.length;
+          armStall();
+          const t = now();
+          if (t - winStart >= WINDOW_MS) {
+            meter.transfer(winBytes, t - winStart);
+            job.rate = Math.round((winBytes * 1000) / (t - winStart));
+            winStart = t;
+            winBytes = 0;
+            onProgress(job);
+          }
+          if (sinceRoom >= ROOM_EVERY_BYTES) {
+            sinceRoom = 0;
+            if (!room(ROOM_EVERY_BYTES)) once(() => finish({ ok: false, room: true, reason: 'the RAM folder is running out of room' }))();
+          }
+        });
+        res.on('end', once(() => {
+          const t = now();
+          if (winBytes && t > winStart) {
+            meter.transfer(winBytes, t - winStart);
+            job.rate = Math.round((winBytes * 1000) / Math.max(1, t - winStart));
+          }
+          if (job.total && job.got > job.total) {
+            restart();
+            retry('the file came out longer than the site said', false);
+            return;
+          }
+          const pieceAsk = code === 206 && asked && !asked.endsWith('-');
+          const more = job.total ? job.got < job.total : pieceAsk && gotHere >= piece;
+          if (more && pieceAsk && gotHere > 0) {
+            tries = 0;
+            onProgress(job);
+            req = null;
+            attempt();
+            return;
+          }
+          if (job.total && job.got < job.total) {
+            retry('the line dropped', gotHere > 0);
+            return;
+          }
+          finish({ ok: true });
+        }));
+        const broken = once(() => retry('the line dropped', gotHere > 0));
+        res.on('aborted', broken);
+        res.on('error', broken);
       });
-      res.on('end', once(() => {
-        const t = now();
-        if (winBytes && t > winStart) {
-          meter.transfer(winBytes, t - winStart);
-          job.rate = Math.round((winBytes * 1000) / Math.max(1, t - winStart));
-        }
-        if (job.total && job.got > job.total) {
-          restart();
-          retry('the file came out longer than the site said', false);
-          return;
-        }
-        const pieceAsk = code === 206 && asked && !asked.endsWith('-');
-        const more = job.total ? job.got < job.total : pieceAsk && gotHere >= piece;
-        if (more && pieceAsk && gotHere > 0) {
-          tries = 0;
-          onProgress(job);
-          req = null;
-          attempt();
-          return;
-        }
-        if (job.total && job.got < job.total) {
-          retry('the line dropped', gotHere > 0);
-          return;
-        }
-        finish({ ok: true });
-      }));
-      const broken = once(() => retry('the line dropped', gotHere > 0));
-      res.on('aborted', broken);
-      res.on('error', broken);
-    });
-    mine.on('error', (err) => {
-      if (dead || req !== mine) return;
-      once(() => retry(`the line dropped (${(err && err.code) || 'network error'})`, gotHere > 0))();
-    });
-    mine.end();
+      mine.on('error', (err) => {
+        if (dead || req !== mine) return;
+        once(() => retry(`the line dropped (${(err && err.code) || 'network error'})`, gotHere > 0))();
+      });
+    }
   }
 
   attempt();

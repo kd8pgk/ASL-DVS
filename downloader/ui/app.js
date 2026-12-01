@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const armed = new Map();
+const forms = new Set();
+const picks = new Map();
 let last = null;
 
 const STATE_TEXT = {
@@ -13,7 +15,98 @@ const STATE_TEXT = {
   login: 'sign-in',
   cancelled: 'cancelled',
   room: 'needs room',
+  page: 'page',
 };
+
+function signinForm(item) {
+  const f = el('form', 'signin');
+  f.autocomplete = 'off';
+  const kind = el('select');
+  kind.setAttribute('aria-label', 'Header');
+  for (const n of ['Cookie', 'Authorization']) {
+    const o = el('option', '', n);
+    o.value = n;
+    kind.appendChild(o);
+  }
+  const value = el('input');
+  value.type = 'password';
+  value.spellcheck = false;
+  value.placeholder = 'Paste the value (for example from your browser\'s developer tools)';
+  value.setAttribute('aria-label', 'Sign-in value');
+  const go = el('button', 'primary', 'Retry with sign-in');
+  go.type = 'submit';
+  const note = el('div', 'hint', `Kept in memory only, sent only to ${item.host}, never written to disk, and forgotten when the file is done or the app closes.`);
+  const err = el('div', 'reason bad');
+  f.append(kind, value, go, note, err);
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    window.dd.setSignin(item.id, kind.value, value.value).then((r) => {
+      if (r && r.ok) {
+        value.value = '';
+        forms.delete(item.id);
+        refresh();
+      } else {
+        err.textContent = (r && r.message) || 'Not accepted.';
+      }
+    });
+  });
+  setTimeout(() => value.focus(), 0);
+  return f;
+}
+
+function pagePicker(item) {
+  const state = picks.get(item.id);
+  const box = el('div', 'picker');
+  const files = (item.page && item.page.files) || [];
+  const count = el('span', 'hint');
+  const queueBtn = btn('Queue ticked', 'primary', 'Add the ticked files to the queue, right after this page', () => {
+    window.dd.pagePick(item.id, [...state.ticked]).then(() => {
+      state.ticked.clear();
+      picks.delete(item.id);
+      refresh();
+    });
+  });
+  const update = () => {
+    count.textContent = `${state.ticked.size} of ${files.length} ticked`;
+    queueBtn.disabled = state.ticked.size === 0;
+    for (const c of box.querySelectorAll('input[type=checkbox]')) c.checked = state.ticked.has(c.value);
+  };
+  const bar = el('div', 'picker-bar');
+  bar.append(
+    btn('Tick all', '', '', () => {
+      for (const f of files) state.ticked.add(f.href);
+      update();
+    }),
+    btn('Tick none', '', '', () => {
+      state.ticked.clear();
+      update();
+    }),
+    queueBtn,
+    count,
+  );
+  box.appendChild(bar);
+  const list = el('ul', 'picker-list');
+  for (const f of files) {
+    const li = el('li');
+    const label = el('label');
+    const c = el('input');
+    c.type = 'checkbox';
+    c.value = f.href;
+    c.addEventListener('change', () => {
+      if (c.checked) state.ticked.add(f.href);
+      else state.ticked.delete(f.href);
+      update();
+    });
+    label.append(c, el('span', 'pname', f.name), el('span', 'host', `${f.host}${f.media ? ' · on the page' : ''}`));
+    label.title = f.href;
+    li.appendChild(label);
+    list.appendChild(li);
+  }
+  if (!files.length) list.appendChild(el('li', 'hint', 'No file links were found on this page.'));
+  box.appendChild(list);
+  update();
+  return box;
+}
 
 function size(n) {
   if (!(n > 0)) return '0 B';
@@ -89,6 +182,27 @@ function actions(item, index, count) {
   if (s === 'waiting' || s === 'fetching') add(btn('Pause', '', 'Keep what has arrived and move on', () => act(window.dd.pause(item.id))));
   if (s === 'paused') add(btn('Resume', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
   if (s === 'room') add(btn('Stage on disk', 'warn', 'Download it to a private folder on disk instead of RAM; it is still checked there before release', () => act(window.dd.stageDisk(item.id))));
+  if (s === 'login') {
+    add(btn('Open in browser', '', 'Open the link in your default browser to sign in', () => act(window.dd.openBrowser(item.id))));
+    const nb = btn('Open in Null Browser', '', 'Null Browser cannot take a link from another app yet', () => {});
+    nb.disabled = true;
+    add(nb);
+    add(btn(forms.has(item.id) ? 'Hide sign-in' : 'Add sign-in…', 'warn', 'Paste a Cookie or Authorization value for this one file', () => {
+      if (forms.has(item.id)) forms.delete(item.id);
+      else forms.add(item.id);
+      render(last);
+    }));
+  }
+  if (item.signin && s !== 'login') add(btn('Forget sign-in', '', 'Drop the pasted sign-in now', () => act(window.dd.forgetSignin(item.id))));
+  if (s === 'page') {
+    const open = picks.has(item.id);
+    add(btn(open ? 'Hide files' : 'Choose files…', 'primary', 'Tick the files on this page to queue', () => {
+      if (open) picks.delete(item.id);
+      else picks.set(item.id, { ticked: new Set() });
+      render(last);
+    }));
+    add(btn('Download the page itself', '', 'Save the page as a file instead', () => act(window.dd.pageAsFile(item.id))));
+  }
   if (s === 'failed' || s === 'login' || s === 'room') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
   if (s === 'ready') add(releaseButton(item));
   if (s === 'released') {
@@ -97,7 +211,17 @@ function actions(item, index, count) {
   }
   if (['waiting', 'fetching', 'paused', 'failed', 'login', 'room'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
   if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
-  if (['released', 'failed', 'login', 'cancelled', 'room'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  if (['released', 'failed', 'login', 'cancelled', 'room', 'page'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  if (s === 'login' && forms.has(item.id)) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, signinForm(item));
+    return wrap;
+  }
+  if (s === 'page' && picks.has(item.id)) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, pagePicker(item));
+    return wrap;
+  }
   return box;
 }
 
@@ -143,7 +267,12 @@ function info(item) {
     why = item.reason;
     bad = item.state === 'failed' || (item.state === 'ready' && item.verdict === 'held');
   }
-  if (item.state === 'login') why = `${item.reason} Signing in is coming in a later version.`;
+  if (item.state === 'login') why = `${item.reason} Sign in with your browser, or paste a sign-in for this file.`;
+  if (item.state === 'page' && item.page) {
+    why = '';
+    li.appendChild(el('div', 'meta', `A web page, not a file: ${item.page.total} file link${item.page.total === 1 ? '' : 's'}${item.page.total > item.page.files.length ? ` (the first ${item.page.files.length} listed)` : ''}${item.page.others ? `, ${item.page.others} other link${item.page.others === 1 ? '' : 's'} left out` : ''}.${item.reason ? ` ${item.reason}.` : ''}`));
+  }
+  if (item.signin) li.appendChild(el('div', 'hint', 'A pasted sign-in is held in memory for this file.'));
   if (why) li.appendChild(el('div', `reason${bad ? ' bad' : ''}`, why));
   if (item.sha && (item.state === 'ready' || item.state === 'released')) li.appendChild(el('div', 'hash', `SHA-256 ${item.sha}`));
   return li;
@@ -155,8 +284,8 @@ function rowFor(old, item, index, count) {
   li.dataset.id = String(item.id);
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
-  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, wait]);
-  const actKey = JSON.stringify([item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`))]);
+  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, wait]);
+  const actKey = JSON.stringify([item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);
     if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);
@@ -165,7 +294,7 @@ function rowFor(old, item, index, count) {
   }
   if (li.dataset.actKey !== actKey) {
     const fresh = actions(item, index, count);
-    if (li.lastChild && li.lastChild.classList.contains('actions')) li.replaceChild(fresh, li.lastChild);
+    if (li.lastChild && (li.lastChild.classList.contains('actions') || li.lastChild.classList.contains('actions-wide'))) li.replaceChild(fresh, li.lastChild);
     else li.appendChild(fresh);
     li.dataset.actKey = actKey;
   }

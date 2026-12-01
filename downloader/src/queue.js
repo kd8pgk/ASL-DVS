@@ -1,5 +1,5 @@
 const MAX_ITEMS = 500;
-const FINAL = new Set(['released', 'failed', 'login', 'cancelled', 'room']);
+const FINAL = new Set(['released', 'failed', 'login', 'cancelled', 'room', 'page']);
 const STOPPABLE = new Set(['waiting', 'fetching', 'paused', 'ready', 'failed', 'login', 'room']);
 const RESUMABLE = new Set(['paused', 'failed', 'login', 'room']);
 const LIVE_ONLY = ['file', 'rate', 'retrying'];
@@ -152,6 +152,25 @@ function createQueue(run, opts = {}) {
       notify();
       loop();
       return true;
+    },
+    asFile(id) {
+      const item = find(id);
+      if (!item || item.state !== 'page') return false;
+      Object.assign(item, { state: 'waiting', asFile: true, got: 0, total: 0, validator: '', reason: '', page: null });
+      discard(item);
+      notify();
+      loop();
+      return true;
+    },
+    addAfter(id, entries) {
+      const at = items.findIndex((i) => i.id === id);
+      const added = this.add(entries);
+      if (at >= 0) {
+        for (const it of added) items.splice(items.indexOf(it), 1);
+        items.splice(at + 1, 0, ...added);
+        notify();
+      }
+      return added;
     },
     setStage(id, stage) {
       const item = find(id);

@@ -9,6 +9,7 @@ const F = require('./fetch');
 const Q = require('./quarantine');
 const QU = require('./queue');
 const ST = require('./store');
+const PG = require('./page');
 const { releaseFile } = require('./release');
 
 app.setName('Desktop Downloader');
@@ -33,6 +34,9 @@ const base = R.ramBase(dev ? process.env.DD_RAM_BASE || '' : '');
 const HOME = os.homedir();
 const meter = S.createMeter();
 const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
+const secrets = new Map();
+const SIGNIN_HEADERS = ['Cookie', 'Authorization'];
+const KEEP_SECRET = new Set(['waiting', 'fetching', 'paused', 'failed', 'login', 'room']);
 const PENDING = new Set(['waiting', 'fetching', 'checking', 'paused', 'failed', 'login', 'room', 'ready']);
 const fakeRamFree = dev && Number(process.env.DD_RAM_FREE) > 0 ? Number(process.env.DD_RAM_FREE) : 0;
 
@@ -120,15 +124,29 @@ function runItem(item, notify) {
     meter,
     slow: slowNow,
     room: roomFor(item),
+    secret: () => secrets.get(item.id) || null,
     onProgress: () => notify(),
   });
   const promise = handle.promise.then(async (r) => {
     if (!r.ok) {
       if (r.aborted) return null;
-      if (r.login) return { state: 'login', reason: r.reason };
+      if (r.login) {
+        if (r.refused) secrets.delete(item.id);
+        return { state: 'login', reason: r.reason };
+      }
       if (r.room && item.stage !== 'disk') return { state: 'room', reason: `${r.reason}. Stage it on disk instead, or free some memory and retry.` };
       if (r.room) return { state: 'failed', reason: 'not enough room on the disk either' };
       return { state: 'failed', reason: r.reason };
+    }
+    if (!item.asFile && PG.isPage(item.type, item.got)) {
+      try {
+        const html = fs.readFileSync(item.file).toString('utf8');
+        const page = PG.filesOn(html, item.finalUrl || item.url);
+        discard(item);
+        return { state: 'page', page, got: 0, total: 0, validator: '', reason: '' };
+      } catch (err) {
+        return { state: 'failed', reason: `the page could not be read (${err.code || err.message})` };
+      }
     }
     queue.setChecking(item.id);
     const name = Q.safeFileName(item.serverName || Q.nameFromUrl(item.finalUrl || item.url));
@@ -191,7 +209,7 @@ function lineInfo() {
 }
 
 function state() {
-  return { items: queue.snapshot(), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '' };
+  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '' };
 }
 
 function push() {
@@ -204,6 +222,28 @@ function push() {
 
 queue.onChange(push);
 queue.onChange(saveSoon);
+queue.onChange(() => {
+  for (const id of [...secrets.keys()]) {
+    const it = queue.get(id);
+    if (!it || !KEEP_SECRET.has(it.state)) secrets.delete(id);
+  }
+});
+
+function setSignin(id, name, value) {
+  const item = queue.get(id);
+  if (!item || item.state !== 'login') return { ok: false, message: 'This file is not waiting for a sign-in.' };
+  if (!SIGNIN_HEADERS.includes(name)) return { ok: false, message: 'Choose Cookie or Authorization.' };
+  const v = typeof value === 'string' ? value.trim() : '';
+  if (!v) return { ok: false, message: 'Paste the value first.' };
+  if (v.length > 8192) return { ok: false, message: 'That value is too long (8 KB at most).' };
+  if (/[\r\n\0]/.test(v)) return { ok: false, message: 'The value must be on one line.' };
+  const clean = name === 'Cookie' ? v.replace(/^cookie:\s*/i, '') : v.replace(/^authorization:\s*/i, '');
+  secrets.set(id, { name, value: clean });
+  queue.resume(id);
+  say(`Retrying ${item.name} with the sign-in you pasted. It is kept in memory only, sent only to ${item.host}, and forgotten when the file is done or the app closes.`);
+  return { ok: true };
+}
+
 
 function say(text) {
   st.notice = text;
@@ -276,6 +316,40 @@ function registerIpc() {
     shell.showItemInFolder(item.saved);
     return true;
   });
+  ipcMain.handle('open-browser', async (e, id) => {
+    const item = queue.get(id);
+    if (!item) return false;
+    const link = P.normalizeLink(item.url);
+    if (link.error) return false;
+    try {
+      await shell.openExternal(link.url);
+      say(`Opened ${link.host} in your browser. Sign in there, then use Add sign-in, or download it from the browser.`);
+      return true;
+    } catch {
+      say('Your default browser could not be opened.');
+      return false;
+    }
+  });
+  ipcMain.handle('set-signin', (e, id, name, value) => setSignin(id, String(name || ''), value));
+  ipcMain.handle('forget-signin', (e, id) => {
+    const had = secrets.delete(id);
+    push();
+    return had;
+  });
+  ipcMain.handle('page-pick', (e, id, hrefs) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'page' || !item.page || !Array.isArray(hrefs)) return 0;
+    const wanted = new Set(hrefs.filter((h) => typeof h === 'string'));
+    const picked = item.page.files.filter((f) => wanted.has(f.href)).map((f) => ({ url: f.href, host: f.host, name: f.name }));
+    const added = queue.addAfter(id, picked);
+    if (added.length) {
+      item.reason = `${(item.picked || 0) + added.length} queued from this page`;
+      item.picked = (item.picked || 0) + added.length;
+    }
+    say(added.length ? `${added.length} file${added.length === 1 ? '' : 's'} from ${item.host} added to the queue.` : 'Nothing ticked.');
+    return added.length;
+  });
+  ipcMain.handle('page-as-file', (e, id) => queue.asFile(id));
   ipcMain.handle('stage-disk', async (e, id) => {
     const item = queue.get(id);
     if (!item || item.state !== 'room') return false;
