@@ -1,6 +1,19 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_77_20261130.py`. Newest entries first.
+Current file: `44helper_v0_1_78_20261201.py`. Newest entries first.
+
+## 0.1.78 (2026-12-01)
+
+chan_svx stage 3 of 3: the ASL3 tab can point a node at the reflector connection, restart Asterisk and check that it connected. This is a release: new steps that change `rpt.conf` and restart Asterisk.
+
+- **chan_svx: point a node at the connection (rpt.conf).** Takes a node number. In that node's own stanza it comments out the current `rxchannel` (marked, so it can be put back) and adds `rxchannel = SVX/<node>`. It stops with nothing changed unless `svx.conf` already has a section with that number, `modules.conf` already loads `chan_svx` and `rpt.conf` has a stanza for the node. A node that used a radio interface (SimpleUSB, usbradio and so on) or the USRP bridge stops using it once Asterisk restarts; the step says which device it was. It asks first, and it does not restart Asterisk.
+- **chan_svx: restart Asterisk.** Asks first, because every node on the machine drops its calls and links for a few seconds. Uses `astres.sh` when it exists, else `systemctl restart asterisk`, then reports whether Asterisk came back.
+- **chan_svx: check the connection.** Read only. Shows the Asterisk version, whether the module is loaded (and, when it is not, the `chan_svx` and compile-time lines from the Asterisk log, which is how a build made for another Asterisk shows), and `svx show`, then counts the connections that say `CONNECTED`. It ends in error when the module is not loaded, no node uses it or none is connected yet; right after a restart, wait about 10 seconds and run it again.
+- **chan_svx: switch a node back (rpt.conf).** Puts the commented old `rxchannel` back and removes the `SVX/` line, for one node. Stops with nothing changed when no saved line is found.
+- **Uninstall switches nodes back first.** A new first step in the uninstall list does the same for every node the rpt.conf step changed, so removing the package never leaves a node pointing at a module that is gone. It changes nothing when there is nothing to switch back.
+- **Backups are never overwritten.** The `.44h-<date>` copies of `svx.conf`, `modules.conf` and `rpt.conf` (stages 2 and 3) get a number added when two changes happen in the same second.
+- The later install steps move up by four (Appliance 18, Allmon3 steps 19 to 22, asl-menu 23, Restore point 24).
+- Tests: `ci/test_h44_chan_svx.py` now also runs both rpt.conf scripts against temporary files (replace, node without a stanza line, radio node, repeat, refusals, round trip back to the original text) and the check command against a stubbed `asterisk`.
 
 ## 0.1.77 (2026-11-30)
 
