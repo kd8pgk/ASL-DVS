@@ -1,6 +1,13 @@
 # Terminal Monitor (termon) changelog
 
-Current file: `termon_v0_2_6_20261201.py`. Newest entries first.
+Current file: `termon_v0_2_7_20261201.py`. Newest entries first.
+
+## 0.2.7 (2026-12-01)
+
+Shared login, notify and launcher code. This is a release: these functions changed.
+
+- **One password check path.** `_verify_account_password` is now a one-line wrapper around the shared `verify_password` and `read_shadow_hash` (`shared/confio.py`): PAM first when the `pam` module is installed, then `/etc/shadow` through the shared `CryptCheck`. A PAM error is logged and the login is refused, as before. A `pam` module that fails to load for another reason than not being installed is now logged and skipped instead of ending the check.
+- **systemd notify** (`sd_notify`) is the shared `sd_notify`: a 2-second send timeout and a True/False answer. A failed notify is no longer written to the log (the watchdog would repeat it every few seconds).
 
 ## 0.2.6 (2026-12-01)
 

@@ -118,7 +118,6 @@ function isPrivateHost(host) {
   const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (!h) return true;
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.lan') || h.endsWith('.home.arpa')) return true;
-  if (!h.includes('.') && !h.includes(':')) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
@@ -126,8 +125,17 @@ function isPrivateHost(host) {
   }
   if (h.includes(':')) {
     if (h === '::' || h === '::1') return true;
-    return /^(fc|fd|fe8|fe9|fea|feb)/.test(h) || h.startsWith('::ffff:');
+    const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (dotted) return isPrivateHost(dotted[1]);
+    const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+    if (hex) {
+      const hi = parseInt(hex[1], 16);
+      const lo = parseInt(hex[2], 16);
+      return isPrivateHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    return /^f[cd]/.test(h) || /^fe[89ab]/.test(h);
   }
+  if (!h.includes('.')) return true;
   return false;
 }
 

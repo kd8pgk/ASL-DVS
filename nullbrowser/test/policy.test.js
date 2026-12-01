@@ -34,8 +34,9 @@ test('https first: public http is upgraded, private addresses and allowed hosts 
 });
 
 test('private hosts are the LAN ones', () => {
-  for (const h of ['192.168.0.196', '10.1.2.3', '172.20.0.1', '127.0.0.1', 'magicbox.local', 'nas.lan', 'localhost', '::1', 'fd00::1', 'printer']) assert.equal(P.isPrivateHost(h), true, h);
-  for (const h of ['example.com', '8.8.8.8', '172.32.0.1', '2001:4860::8888']) assert.equal(P.isPrivateHost(h), false, h);
+  for (const h of ['192.168.0.196', '10.1.2.3', '172.20.0.1', '127.0.0.1', 'magicbox.local', 'nas.lan', 'localhost', '::1', 'fd00::1', 'printer', '::ffff:192.168.1.5', '::ffff:c0a8:105']) assert.equal(P.isPrivateHost(h), true, h);
+  for (const h of ['example.com', '8.8.8.8', '172.32.0.1', '2001:4860::8888', '::ffff:8.8.8.8', '::ffff:808:808']) assert.equal(P.isPrivateHost(h), false, h);
+  assert.equal(P.certTrustable('::ffff:808:808'), false);
   assert.equal(P.certTrustable('192.168.1.1'), true);
   assert.equal(P.certTrustable('example.com'), false);
 });

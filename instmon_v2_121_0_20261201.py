@@ -40,7 +40,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.120.0"
+VERSION ="2.121.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -183,16 +183,21 @@ WIFI_MENU_OLD_DIRS = ("/home/pi",)
 
 _AUTH_ACCOUNT = "root"
 
-def _read_shadow_hash(account):
+def read_shadow_hash(account, warn=None):
     try:
-        with open("/etc/shadow", "r") as fh:
+        with open("/etc/shadow", "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 parts = line.rstrip("\n").split(":")
                 if len(parts) >= 2 and parts[0] == account:
                     return parts[1]
     except Exception as exc:
-        log_event(f"_read_shadow_hash: {exc}", "warn")
+        if warn is not None:
+            warn(f"_read_shadow_hash: {exc}")
     return None
+
+
+def _read_shadow_hash(account):
+    return read_shadow_hash(account, lambda text: log_event(text, "warn"))
 
 
 class CryptCheck:
@@ -274,24 +279,38 @@ _crypt = CryptCheck(lambda text: log_event(text, "warn"))
 def _crypt_verify(password, stored_hash):
     return _crypt.verify(password, stored_hash)
 
-def _verify_root_password(password):
-    if not password:
+def verify_password(password, account, check, warn=None, fallback=True):
+    def say(text):
+        if warn is not None:
+            try:
+                warn(text)
+            except Exception:
+                pass
+    if not isinstance(password, str) or not password:
         return False
     try:
-        import pam as _pam_mod
-        return bool(_pam_mod.pam().authenticate(_AUTH_ACCOUNT, password, service="login"))
+        import pam
     except ImportError:
-        pass
+        pam = None
     except Exception as exc:
-        log_event(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}", "warn")
-    try:
-        stored = _read_shadow_hash(_AUTH_ACCOUNT)
-        if not stored or stored[0] in ("!", "*"):
-            return False
-        return _crypt_verify(password, stored)
-    except Exception as exc:
-        log_event(f"_verify_root_password: shadow fallback failed: {exc}", "warn")
+        say(f"_verify_root_password: the pam module failed to load: {exc}")
+        pam = None
+    if pam is not None:
+        try:
+            return bool(pam.pam().authenticate(account, password, service="login"))
+        except Exception as exc:
+            if not fallback:
+                say(f"_verify_root_password: PAM check errored, login refused: {exc}")
+                return False
+            say(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}")
+    stored = read_shadow_hash(account, say)
+    if not stored:
         return False
+    return check.verify(password, stored)
+
+
+def _verify_root_password(password):
+    return verify_password(password, _AUTH_ACCOUNT, _crypt, lambda text: log_event(text, "warn"))
 
 def sess_policy(tier):
     if tier == "standard":
@@ -3971,11 +3990,13 @@ def _quiesce_format_results(results):
 
 _WATCHDOG_LOCK_TIMEOUT = 15.0
 
-def _sd_notify(message):
+def sd_notify(message):
+    import os
+    import socket
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return False
-    if addr.startswith("@"):
+    if addr[0] == "@":
         addr = "\0" + addr[1:]
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
@@ -3985,6 +4006,10 @@ def _sd_notify(message):
         return True
     except (OSError, ValueError):
         return False
+
+
+def _sd_notify(state):
+    return sd_notify(state)
 
 def _instmon_responsive():
     acquired = _diskimg_job_lock.acquire(timeout=_WATCHDOG_LOCK_TIMEOUT)
@@ -16499,13 +16524,76 @@ def parse_multipart (raw ,boundary ):
         result [field_name ]=(filename ,value )
     return result 
 
-def _write_launcher() -> None:
-    tmp = _LAUNCHER_PATH + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(_LAUNCHER_CODE)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, _LAUNCHER_PATH)
-    print(f"  [+] Wrote launcher {_LAUNCHER_PATH}")
+def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
+    import os
+    import secrets
+    import stat
+    path = os.fspath(path)
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    folder = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        st = None
+    if skip_same and st is not None:
+        try:
+            with open(path, "rb") as fh:
+                if fh.read() == data:
+                    return False
+        except OSError:
+            pass
+    tmp = os.path.join(folder, ".%s.%s.tmp" % (os.path.basename(path), secrets.token_hex(6)))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        if st is not None and os.geteuid() == 0:
+            os.fchown(fd, st.st_uid, st.st_gid)
+        if mode is not None:
+            os.fchmod(fd, mode)
+        elif st is not None:
+            os.fchmod(fd, stat.S_IMODE(st.st_mode))
+        else:
+            os.fchmod(fd, new_mode)
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+    return True
+
+
+def launcher_write(path, code):
+    atomic_write(path, code, 0o755)
+    print(f"  [+] Wrote launcher {path}")
+
+
+def _write_launcher():
+    launcher_write(_LAUNCHER_PATH, _LAUNCHER_CODE)
 
 def _pyc_for(src: str) -> list:
     import os
@@ -16527,26 +16615,33 @@ def _prune_pyc(dir_path: str) -> None:
             except OSError:
                 pass
 
-def _remove_launcher_if_unused() -> None:
-    if not os.path.exists(_LAUNCHER_PATH):
-        return
-    unit_dir = _SYSTEMD_UNIT_DIR
+def launcher_remove(path, unit_dir):
+    import os
+    if not os.path.exists(path):
+        return False
     try:
         names = os.listdir(unit_dir)
     except OSError:
-        return
+        return False
     for n in names:
         p = os.path.join(unit_dir, n)
         try:
-            if os.path.isfile(p) and _LAUNCHER_PATH in open(p, errors="replace").read():
-                return
+            if os.path.isfile(p):
+                with open(p, errors="replace") as fh:
+                    if path in fh.read():
+                        return False
         except OSError:
             continue
     try:
-        os.remove(_LAUNCHER_PATH)
+        os.remove(path)
     except FileNotFoundError:
-        return
-    print(f"  [-] Removed {_LAUNCHER_PATH} (no other service uses it)")
+        return False
+    print(f"  [-] Removed {path} (no other service uses it)")
+    return True
+
+
+def _remove_launcher_if_unused():
+    launcher_remove(_LAUNCHER_PATH, _SYSTEMD_UNIT_DIR)
 
 def suitelog_redact(text, salt):
     import hashlib

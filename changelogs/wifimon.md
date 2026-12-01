@@ -1,6 +1,14 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_61_0_20261201.py`. Newest entries first.
+Current file: `wifimon_v5_62_0_20261201.py`. Newest entries first.
+
+## 5.62.0 (2026-12-01)
+
+Shared login, notify and launcher code. This is a release: these functions changed.
+
+- **systemd notify** is the shared `sd_notify`: a 2-second send timeout and a True/False answer. A failed notify is no longer written to the log (the watchdog would repeat it every few seconds).
+- **Launcher** writes go through the shared `launcher_write`, an atomic write with a random temporary name, instead of a fixed `asl_dvs_launch.py.tmp` that two installs at once could both use; `launcher_remove` is the shared removal. The launcher text is unchanged.
+- The login check is unchanged: wifimon keeps its own PAM call (service `wifimon`) before the shared `/etc/shadow` check.
 
 ## 5.61.0 (2026-12-01)
 

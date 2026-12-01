@@ -113,7 +113,7 @@ function realConfig(env, home, adopted) {
 }
 
 function removeRamDir(dir) {
-  if (!dir || !path.basename(dir).startsWith(PREFIX)) return false;
+  if (!dir || !path.isAbsolute(dir) || !path.basename(dir).startsWith(PREFIX)) return false;
   try {
     fs.rmSync(dir, { recursive: true, force: true });
     return !fs.existsSync(dir);

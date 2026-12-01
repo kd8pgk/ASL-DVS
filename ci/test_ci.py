@@ -569,6 +569,25 @@ class CheckTests(unittest.TestCase):
         self.shared("\n\ndef helper():\n    return 2\n")
         self.assertCheck(False, "differs from shared/confio.py")
 
+    def pair(self, talker_def, recorder_def):
+        t = self.r.build("nodetalker", "1.0.0", None)
+        self.r.write(t, tool_text("1.0.0") + talker_def)
+        r = self.r.build("noderecorder", "1.0.0", None)
+        self.r.write(r, tool_text("1.0.0") + recorder_def)
+        self.r.commit("pair", T0 + DAY)
+
+    def test_py_copy_matches(self):
+        self.pair("\n\ndef log_event():\n    return 1\n", "\n\ndef log_event():\n    return 1\n")
+        self.assertCheck(True)
+
+    def test_py_copy_drift(self):
+        self.pair("\n\ndef log_event():\n    return 1\n", "\n\ndef log_event():\n    return 2\n")
+        self.assertCheck(False, "log_event differs from nodetalker_v1_0_0")
+
+    def test_py_copy_reference_lost(self):
+        self.pair("", "\n\ndef log_event():\n    return 1\n")
+        self.assertCheck(False, "update PY_COPIES")
+
     def test_shared_copy_missing(self):
         self.shared("")
         self.assertCheck(False, "must carry helper")
@@ -634,6 +653,112 @@ class CryptCheckTests(unittest.TestCase):
         for t in ts:
             t.join()
         self.assertEqual(bad, [])
+
+
+class SharedLoginTests(unittest.TestCase):
+    def setUp(self):
+        self.c = load_confio()
+        self.warned = []
+
+    class Check:
+        def __init__(self):
+            self.seen = []
+
+        def verify(self, password, stored):
+            self.seen.append((password, stored))
+            return password == "pw" and stored == "$6$x$y"
+
+    def fake_pam(self, result=None, error=None):
+        import types
+        def authenticate(account, password, service="login"):
+            if error is not None:
+                raise error
+            return result
+        mod = types.ModuleType("pam")
+        mod.pam = lambda: types.SimpleNamespace(authenticate=authenticate)
+        return mock.patch.dict(sys.modules, {"pam": mod})
+
+    def no_pam(self):
+        return mock.patch.dict(sys.modules, {"pam": None})
+
+    def shadow(self, text):
+        return mock.patch("builtins.open", mock.mock_open(read_data=text))
+
+    def test_shadow_fallback_without_pam(self):
+        chk = self.Check()
+        with self.no_pam(), self.shadow("root:$6$x$y:1::::::\nbob:!:1::::::\n"):
+            self.assertTrue(self.c.verify_password("pw", "root", chk, self.warned.append))
+            self.assertFalse(self.c.verify_password("bad", "root", chk))
+            self.assertFalse(self.c.verify_password("pw", "nobody", chk))
+        self.assertFalse(self.c.verify_password("", "root", chk))
+        self.assertFalse(self.c.verify_password(None, "root", chk))
+
+    def test_pam_answer_is_final(self):
+        chk = self.Check()
+        with self.fake_pam(result=False), self.shadow("root:$6$x$y:1::::::\n"):
+            self.assertFalse(self.c.verify_password("pw", "root", chk))
+        with self.fake_pam(result=True):
+            self.assertTrue(self.c.verify_password("anything", "root", chk))
+        self.assertEqual(chk.seen, [])
+
+    def test_pam_error_falls_back_or_refuses(self):
+        chk = self.Check()
+        with self.fake_pam(error=RuntimeError("boom")), self.shadow("root:$6$x$y:1::::::\n"):
+            self.assertTrue(self.c.verify_password("pw", "root", chk, self.warned.append))
+            self.assertFalse(self.c.verify_password("pw", "root", chk, self.warned.append, fallback=False))
+        self.assertTrue(any("shadow fallback" in w for w in self.warned))
+        self.assertTrue(any("login refused" in w for w in self.warned))
+
+    def test_unreadable_shadow_warns(self):
+        with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+            self.assertIsNone(self.c.read_shadow_hash("root", self.warned.append))
+        self.assertTrue(self.warned and "denied" in self.warned[0])
+
+
+class SharedNotifyLauncherTests(unittest.TestCase):
+    def setUp(self):
+        self.c = load_confio()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sd_notify(self):
+        import socket
+        path = os.path.join(self.dir, "notify")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        srv.bind(path)
+        try:
+            with mock.patch.dict(os.environ, {"NOTIFY_SOCKET": path}):
+                self.assertTrue(self.c.sd_notify("READY=1"))
+            self.assertEqual(srv.recv(64), b"READY=1")
+            with mock.patch.dict(os.environ, {"NOTIFY_SOCKET": os.path.join(self.dir, "gone")}):
+                self.assertFalse(self.c.sd_notify("READY=1"))
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertFalse(self.c.sd_notify("READY=1"))
+        finally:
+            srv.close()
+
+    def test_launcher_write_and_remove(self):
+        import io
+        import contextlib
+        path = os.path.join(self.dir, "launch.py")
+        units = os.path.join(self.dir, "units")
+        os.mkdir(units)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.c.launcher_write(path, "print(1)\n")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o755)
+            with open(path) as fh:
+                self.assertEqual(fh.read(), "print(1)\n")
+            with open(os.path.join(units, "a.service"), "w") as fh:
+                fh.write("ExecStart=/usr/bin/python3 " + path + "\n")
+            self.assertFalse(self.c.launcher_remove(path, units))
+            self.assertTrue(os.path.exists(path))
+            os.remove(os.path.join(units, "a.service"))
+            self.assertTrue(self.c.launcher_remove(path, units))
+            self.assertFalse(os.path.exists(path))
+            self.assertFalse(self.c.launcher_remove(path, units))
 
 
 class AtomicWriteTests(unittest.TestCase):

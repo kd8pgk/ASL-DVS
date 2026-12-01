@@ -68,6 +68,11 @@
   `USED_BY` is copied unchanged into every tool listed there (a tool's own
   wrapper may call it); `ci/check_repo.py` fails a tool whose copy differs.
   Change the reference first, then copy it into every listed tool.
+- **Copies between two tools** that use their own globals (and so cannot live
+  in `shared/confio.py`) are listed in `PY_COPIES` in `ci/check_repo.py`:
+  Node Recorder keeps exact copies of the Node Talker functions named there.
+  Change Node Talker's first, then the copy, in the same pull request; a
+  function that has to differ on purpose comes off the list.
 - **Login sessions follow one model** (`sess_*` and `lock_*` in
   `shared/confio.py`; each tool moves onto them in its own release). Two
   tiers: **standard** (12 h idle, no hard cap) and **strict** (2 h idle, 12 h
@@ -213,8 +218,8 @@
   `desktop/ui/fonts/` (the same woff2 data the tools embed) and the shared
   variables in `desktop/ui/style.css`; `ci/check_repo.py` checks the shared
   lines. The data folder keeps the name `Node Controller`.
-- **Copies.** `desktopDirFrom`, `execQuote`, `readText`, `writeAtomic` and
-  `unsafeSwitches` are exact copies from `nullbrowser/src/` (`JS_COPIES`). The
+- **Copies.** `desktopDirFrom`, `execQuote`, `readText`, `writeAtomic`,
+  `unsafeSwitches` and `isPrivateHost` are exact copies from `nullbrowser/src/` (`JS_COPIES`). The
   rest of its policy lists stay its own: unlike Null Browser it refuses
   `proxy-server` (the owner's choice).
 - **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
@@ -637,7 +642,8 @@
   denied, no navigation or new windows, GPU acceleration off, debugging
   switches refused when packaged, no updater, telemetry, crash reporter or log.
 - **Copies:** `DISABLED_FEATURES`, `SWITCHES`, `UNSAFE_SWITCHES`,
-  `unsafeSwitches` and `ramBase` are exact copies from `nullbrowser/src/`
+  `unsafeSwitches`, `ramBase`, `ownerTag`, `prelaunchDir` and `alive` are exact
+  copies from `nullbrowser/src/`, and `removeRamDir` from `nulldownloader/src/`
   (`JS_COPIES`). The `rammaid*` names stay in `nullbrowser/` only.
 - **Version** is `version` in `nullreader/package.json` (`X.Y.Z`); any change
   under `nullreader/` raises it and adds an entry at the top of

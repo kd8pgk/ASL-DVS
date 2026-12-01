@@ -32,7 +32,7 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 DATE_STR = "2026-11-13"
 APP_NAME = "Terminal Monitor"
 SERVICE_NAME = "termon.service"
@@ -418,25 +418,51 @@ def _shadow_hash(account):
     return None
 
 
-def _verify_account_password(account, password):
+def read_shadow_hash(account, warn=None):
     try:
-        import pam as _pam
+        with open("/etc/shadow", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.rstrip("\n").split(":")
+                if len(parts) >= 2 and parts[0] == account:
+                    return parts[1]
+    except Exception as exc:
+        if warn is not None:
+            warn(f"_read_shadow_hash: {exc}")
+    return None
+
+
+def verify_password(password, account, check, warn=None, fallback=True):
+    def say(text):
+        if warn is not None:
+            try:
+                warn(text)
+            except Exception:
+                pass
+    if not isinstance(password, str) or not password:
+        return False
+    try:
+        import pam
     except ImportError:
-        _pam = None
-    if _pam is not None:
+        pam = None
+    except Exception as exc:
+        say(f"_verify_root_password: the pam module failed to load: {exc}")
+        pam = None
+    if pam is not None:
         try:
-            return bool(_pam.pam().authenticate(account, password, service="login"))
+            return bool(pam.pam().authenticate(account, password, service="login"))
         except Exception as exc:
-            log(f"login: PAM check failed: {exc!r}")
-            return False
-    try:
-        stored = _shadow_hash(account)
-    except OSError as exc:
-        log(f"login: cannot read /etc/shadow ({exc}); the helper must run as root")
+            if not fallback:
+                say(f"_verify_root_password: PAM check errored, login refused: {exc}")
+                return False
+            say(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}")
+    stored = read_shadow_hash(account, say)
+    if not stored:
         return False
-    if stored is None:
-        return False
-    return _crypt_verify(password, stored)
+    return check.verify(password, stored)
+
+
+def _verify_account_password(account, password):
+    return verify_password(password, account, _crypt, log, fallback=False)
 
 
 def sess_policy(tier):
@@ -3458,18 +3484,22 @@ class LimitedServer(ThreadingHTTPServer):
             self._slots.release()
 
 
-def sd_notify(msg):
+def sd_notify(message):
+    import os
+    import socket
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
-        return
+        return False
     if addr[0] == "@":
         addr = "\0" + addr[1:]
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
-            s.connect(addr)
-            s.sendall(msg.encode("utf-8"))
-    except OSError as exc:
-        log(f"sd_notify failed: {exc}")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2)
+            sock.connect(addr)
+            sock.sendall(message.encode("utf-8"))
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _start_watchdog():

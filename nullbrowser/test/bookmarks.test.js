@@ -59,3 +59,8 @@ test('only the first MAX_FILE_BYTES of a huge file are scanned', () => {
   const html = `${pad}<a href="https://late.test/">late</a>`;
   assert.deepEqual(B.parseBookmarks(html), []);
 });
+
+test('numbered and named entities in titles are decoded once', () => {
+  const found = B.parseBookmarks('<a href="https://e.test/">Tom&#39;s &amp;amp; &#x263A; &lt;b&gt;</a>');
+  assert.equal(found[0].title, "Tom's &amp; \u263a <b>");
+});

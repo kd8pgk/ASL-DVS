@@ -1,6 +1,14 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_107_20261201.py`. Newest entries first.
+Current file: `sysmon_v6_13_108_20261201.py`. Newest entries first.
+
+## 6.13.108 (2026-12-01)
+
+Shared login, notify and launcher code. This is a release: these functions changed.
+
+- **One password check path.** `_verify_root_password` and `_read_shadow_hash` are now one-line wrappers around the shared `verify_password` and `read_shadow_hash` (`shared/confio.py`): PAM first when the `pam` module is installed, then `/etc/shadow` through the shared `CryptCheck`. A PAM error is logged and the `/etc/shadow` check is tried, as before. A `pam` module that fails to load for another reason than not being installed is now logged and skipped instead of ending the check.
+- **systemd notify** is the shared `sd_notify`: a 2-second send timeout and a True/False answer. A failed notify is no longer written to the log (the watchdog would repeat it every few seconds).
+- **Launcher** writes go through the shared `launcher_write`, an atomic write with a random temporary name, instead of a fixed `asl_dvs_launch.py.tmp` that two installs at once could both use; `launcher_remove` is the shared removal. The launcher text is unchanged.
 
 ## 6.13.107 (2026-12-01)
 

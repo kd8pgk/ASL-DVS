@@ -1,5 +1,5 @@
 USED_BY = {
-    "atomic_write": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
+    "atomic_write": ("instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
     "http_get": ("44helper",),
     "fill_secrets": ("44helper", "confputter"),
@@ -82,6 +82,11 @@ USED_BY = {
     "page_answers": ("nodetalker", "noderecorder", "nodemon"),
     "_ws_frame": ("sysmon", "44helper"),
     "_WSProtocolError": ("sysmon", "44helper"),
+    "read_shadow_hash": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "44helper", "termon", "piper_dashboard"),
+    "verify_password": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "44helper", "termon", "piper_dashboard"),
+    "sd_notify": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "termon", "piper_dashboard"),
+    "launcher_write": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "piper_dashboard"),
+    "launcher_remove": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "piper_dashboard"),
 }
 
 
@@ -1869,3 +1874,94 @@ class _WSProtocolError(Exception):
     def __init__(self, code: int, msg: str) -> None:
         super().__init__(msg)
         self.code = code
+
+
+def read_shadow_hash(account, warn=None):
+    try:
+        with open("/etc/shadow", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.rstrip("\n").split(":")
+                if len(parts) >= 2 and parts[0] == account:
+                    return parts[1]
+    except Exception as exc:
+        if warn is not None:
+            warn(f"_read_shadow_hash: {exc}")
+    return None
+
+
+def verify_password(password, account, check, warn=None, fallback=True):
+    def say(text):
+        if warn is not None:
+            try:
+                warn(text)
+            except Exception:
+                pass
+    if not isinstance(password, str) or not password:
+        return False
+    try:
+        import pam
+    except ImportError:
+        pam = None
+    except Exception as exc:
+        say(f"_verify_root_password: the pam module failed to load: {exc}")
+        pam = None
+    if pam is not None:
+        try:
+            return bool(pam.pam().authenticate(account, password, service="login"))
+        except Exception as exc:
+            if not fallback:
+                say(f"_verify_root_password: PAM check errored, login refused: {exc}")
+                return False
+            say(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}")
+    stored = read_shadow_hash(account, say)
+    if not stored:
+        return False
+    return check.verify(password, stored)
+
+
+def sd_notify(message):
+    import os
+    import socket
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return False
+    if addr[0] == "@":
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2)
+            sock.connect(addr)
+            sock.sendall(message.encode("utf-8"))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def launcher_write(path, code):
+    atomic_write(path, code, 0o755)
+    print(f"  [+] Wrote launcher {path}")
+
+
+def launcher_remove(path, unit_dir):
+    import os
+    if not os.path.exists(path):
+        return False
+    try:
+        names = os.listdir(unit_dir)
+    except OSError:
+        return False
+    for n in names:
+        p = os.path.join(unit_dir, n)
+        try:
+            if os.path.isfile(p):
+                with open(p, errors="replace") as fh:
+                    if path in fh.read():
+                        return False
+        except OSError:
+            continue
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return False
+    print(f"  [-] Removed {path} (no other service uses it)")
+    return True

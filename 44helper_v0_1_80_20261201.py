@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.79"
+APP_VERSION = "0.1.80"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -258,16 +258,21 @@ def fill_secrets(text, current, supplied=None, is_json=False):
     return "\n".join(out), resolved, unresolved
 
 
-def _read_shadow_hash(account: str):
+def read_shadow_hash(account, warn=None):
     try:
-        with open("/etc/shadow", "r") as fh:
+        with open("/etc/shadow", "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 parts = line.rstrip("\n").split(":")
                 if len(parts) >= 2 and parts[0] == account:
                     return parts[1]
     except Exception as exc:
-        log(f"WARNING: _read_shadow_hash: {exc}")
+        if warn is not None:
+            warn(f"_read_shadow_hash: {exc}")
     return None
+
+
+def _read_shadow_hash(account):
+    return read_shadow_hash(account, lambda text: log("WARNING: " + text))
 
 
 class CryptCheck:
@@ -349,24 +354,38 @@ _crypt = CryptCheck(lambda text: log("WARNING: " + text))
 def _crypt_verify(password, stored_hash):
     return _crypt.verify(password, stored_hash)
 
-def _verify_root_password(password: str) -> bool:
-    if not password:
+def verify_password(password, account, check, warn=None, fallback=True):
+    def say(text):
+        if warn is not None:
+            try:
+                warn(text)
+            except Exception:
+                pass
+    if not isinstance(password, str) or not password:
         return False
     try:
-        import pam as _pam_mod
-        return bool(_pam_mod.pam().authenticate(_AUTH_ACCOUNT, password, service="login"))
+        import pam
     except ImportError:
-        pass
+        pam = None
     except Exception as exc:
-        log(f"WARNING: _verify_root_password: PAM check errored, trying shadow fallback: {exc}")
-    try:
-        stored = _read_shadow_hash(_AUTH_ACCOUNT)
-        if not stored or stored[0] in ("!", "*"):
-            return False
-        return _crypt_verify(password, stored)
-    except Exception as exc:
-        log(f"WARNING: _verify_root_password: shadow fallback failed: {exc}")
+        say(f"_verify_root_password: the pam module failed to load: {exc}")
+        pam = None
+    if pam is not None:
+        try:
+            return bool(pam.pam().authenticate(account, password, service="login"))
+        except Exception as exc:
+            if not fallback:
+                say(f"_verify_root_password: PAM check errored, login refused: {exc}")
+                return False
+            say(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}")
+    stored = read_shadow_hash(account, say)
+    if not stored:
         return False
+    return check.verify(password, stored)
+
+
+def _verify_root_password(password):
+    return verify_password(password, _AUTH_ACCOUNT, _crypt, lambda text: log("WARNING: " + text))
 
 def sess_policy(tier):
     if tier == "standard":
@@ -725,13 +744,13 @@ StandardError=journal
 WantedBy=multi-user.target
 """
 
-def _write_launcher() -> None:
-    tmp = _LAUNCHER_PATH + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(_LAUNCHER_CODE)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, _LAUNCHER_PATH)
-    print(f"  [+] Wrote launcher {_LAUNCHER_PATH}")
+def launcher_write(path, code):
+    atomic_write(path, code, 0o755)
+    print(f"  [+] Wrote launcher {path}")
+
+
+def _write_launcher():
+    launcher_write(_LAUNCHER_PATH, _LAUNCHER_CODE)
 
 def _pyc_for(src: str) -> list:
     import os
@@ -753,26 +772,33 @@ def _prune_pyc(dir_path: str) -> None:
             except OSError:
                 pass
 
-def _remove_launcher_if_unused() -> None:
-    if not os.path.exists(_LAUNCHER_PATH):
-        return
-    unit_dir = _SYSTEMD_UNIT_DIR
+def launcher_remove(path, unit_dir):
+    import os
+    if not os.path.exists(path):
+        return False
     try:
         names = os.listdir(unit_dir)
     except OSError:
-        return
+        return False
     for n in names:
         p = os.path.join(unit_dir, n)
         try:
-            if os.path.isfile(p) and _LAUNCHER_PATH in open(p, errors="replace").read():
-                return
+            if os.path.isfile(p):
+                with open(p, errors="replace") as fh:
+                    if path in fh.read():
+                        return False
         except OSError:
             continue
     try:
-        os.remove(_LAUNCHER_PATH)
+        os.remove(path)
     except FileNotFoundError:
-        return
-    print(f"  [-] Removed {_LAUNCHER_PATH} (no other service uses it)")
+        return False
+    print(f"  [-] Removed {path} (no other service uses it)")
+    return True
+
+
+def _remove_launcher_if_unused():
+    launcher_remove(_LAUNCHER_PATH, _SYSTEMD_UNIT_DIR)
 
 def firewall_backend():
     import shutil
@@ -35142,23 +35168,26 @@ _HB_PROBE_SEC = 15.0
 _HB_HTTP_STALL_SEC = 45.0
 _HB_HTTP_OK_AT = time.monotonic()
 
-def _sd_notify(state: str) -> bool:
+def sd_notify(message):
+    import os
+    import socket
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return False
     if addr[0] == "@":
         addr = "\0" + addr[1:]
     try:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2)
             sock.connect(addr)
-            sock.sendall(state.encode())
-        finally:
-            sock.close()
+            sock.sendall(message.encode("utf-8"))
         return True
-    except OSError as exc:
-        log(f"sd_notify {state} failed: {exc}")
+    except (OSError, ValueError):
         return False
+
+
+def _sd_notify(state):
+    return sd_notify(state)
 
 def _hb_children_running() -> bool:
     me = str(os.getpid())
