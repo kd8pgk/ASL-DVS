@@ -12,6 +12,7 @@ const STATE_TEXT = {
   failed: 'failed',
   login: 'sign-in',
   cancelled: 'cancelled',
+  room: 'needs room',
 };
 
 function size(n) {
@@ -87,15 +88,16 @@ function actions(item, index, count) {
   }
   if (s === 'waiting' || s === 'fetching') add(btn('Pause', '', 'Keep what has arrived and move on', () => act(window.dd.pause(item.id))));
   if (s === 'paused') add(btn('Resume', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
-  if (s === 'failed' || s === 'login') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
+  if (s === 'room') add(btn('Stage on disk', 'warn', 'Download it to a private folder on disk instead of RAM; it is still checked there before release', () => act(window.dd.stageDisk(item.id))));
+  if (s === 'failed' || s === 'login' || s === 'room') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
   if (s === 'ready') add(releaseButton(item));
   if (s === 'released') {
     if (item.verdict === 'clean') add(btn('Open', 'primary', 'Open with your usual app', () => act(window.dd.open(item.id))));
     add(btn('Show in folder', '', '', () => act(window.dd.show(item.id))));
   }
-  if (['waiting', 'fetching', 'paused', 'failed', 'login'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
+  if (['waiting', 'fetching', 'paused', 'failed', 'login', 'room'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
   if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
-  if (['released', 'failed', 'login', 'cancelled'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  if (['released', 'failed', 'login', 'cancelled', 'room'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
   return box;
 }
 
@@ -130,6 +132,7 @@ function info(item) {
     if (l) meta.push(l);
   }
   if (item.label) meta.push(item.label);
+  if (item.stage === 'disk' && item.state !== 'released') meta.push('staged on disk');
   if (item.saved) meta.push(item.saved);
   if (meta.length) li.appendChild(el('div', 'meta', meta.join(' · ')));
 
@@ -152,7 +155,7 @@ function rowFor(old, item, index, count) {
   li.dataset.id = String(item.id);
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
-  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, wait]);
+  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, wait]);
   const actKey = JSON.stringify([item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`))]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);

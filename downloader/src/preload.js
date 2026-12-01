@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('dd', {
   show: (id) => ipcRenderer.invoke('show', Number(id)),
   lineMode: (mode) => ipcRenderer.invoke('line-mode', String(mode)),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  stageDisk: (id) => ipcRenderer.invoke('stage-disk', Number(id)),
   onState: (fn) => {
     ipcRenderer.removeAllListeners('state');
     ipcRenderer.on('state', (e, s) => fn(s));

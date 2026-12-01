@@ -1,6 +1,8 @@
 const MAX_ITEMS = 500;
-const FINAL = new Set(['released', 'failed', 'login', 'cancelled']);
-const STOPPABLE = new Set(['waiting', 'fetching', 'paused', 'ready', 'failed', 'login']);
+const FINAL = new Set(['released', 'failed', 'login', 'cancelled', 'room']);
+const STOPPABLE = new Set(['waiting', 'fetching', 'paused', 'ready', 'failed', 'login', 'room']);
+const RESUMABLE = new Set(['paused', 'failed', 'login', 'room']);
+const LIVE_ONLY = ['file', 'rate', 'retrying'];
 
 function createQueue(run, opts = {}) {
   const items = [];
@@ -68,7 +70,7 @@ function createQueue(run, opts = {}) {
       for (const e of entries) {
         if (items.length >= MAX_ITEMS) break;
         seq += 1;
-        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '' };
+        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
         items.push(item);
         added.push(item);
       }
@@ -88,7 +90,7 @@ function createQueue(run, opts = {}) {
     },
     resume(id) {
       const item = find(id);
-      if (!item || (item.state !== 'paused' && item.state !== 'failed' && item.state !== 'login')) return false;
+      if (!item || !RESUMABLE.has(item.state)) return false;
       item.state = 'waiting';
       item.reason = '';
       notify();
@@ -109,7 +111,7 @@ function createQueue(run, opts = {}) {
       const i = items.findIndex((x) => x.id === id);
       if (i < 0 || !FINAL.has(items[i].state)) return false;
       const [item] = items.splice(i, 1);
-      if (item.state === 'failed' || item.state === 'login') discard(item);
+      if (item.state === 'failed' || item.state === 'login' || item.state === 'room') discard(item);
       notify();
       return true;
     },
@@ -140,7 +142,26 @@ function createQueue(run, opts = {}) {
     },
     stopAll() {
       stopped = true;
-      if (current && current.item.state === 'fetching') stopCurrent(current.item.id, 'paused');
+      if (current && current.item.state === 'fetching') stopCurrent(current.item.id, 'waiting');
+    },
+    restore(list, nextSeq, wasStopped) {
+      if (current || items.length) return false;
+      for (const it of list.slice(0, MAX_ITEMS)) items.push({ rate: 0, ...it });
+      seq = Math.max(Number(nextSeq) || 0, ...items.map((i) => i.id), 0);
+      stopped = Boolean(wasStopped);
+      notify();
+      loop();
+      return true;
+    },
+    setStage(id, stage) {
+      const item = find(id);
+      if (!item || item.state !== 'room') return false;
+      item.stage = stage;
+      item.state = 'waiting';
+      item.reason = '';
+      notify();
+      loop();
+      return true;
     },
     setChecking(id) {
       const item = find(id);
@@ -157,6 +178,14 @@ function createQueue(run, opts = {}) {
     },
     get: find,
     isStopped: () => stopped,
+    seq: () => seq,
+    records() {
+      return items.map((i) => {
+        const out = { ...i };
+        for (const k of LIVE_ONLY) delete out[k];
+        return out;
+      });
+    },
     busy: () => Boolean(current),
     snapshot() {
       return items.map(({ file, validator, ...rest }) => rest);

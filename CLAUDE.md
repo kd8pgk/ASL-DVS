@@ -452,6 +452,14 @@
   (`src/release.js`: hash checked before and after, no overwrite, never
   executable). Any file type is allowed: a program needs a second click, a file
   whose first bytes do not match its name is held and needs a second click.
+- **Kept across restarts (0.2.0, `src/store.js`).** The queue is saved in
+  `queue.json` in the data folder (0600, atomic, at most every 2 s and on quit)
+  and cleaned like new input when read back; a damaged file is set aside. No
+  sign-in, cookie or header is ever written there. The RAM folder is kept on quit
+  while it holds partial or checked files and removed once nothing waits in it;
+  after a reboot the lost files start again. A file too big for RAM stops as
+  **needs room**; **Stage on disk** continues it in
+  `~/.config/Desktop Downloader/staging/` (0700), with the same quarantine.
 - **Copies of Null Browser code stay exact.** The slow-line meter and backoff
   (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
   switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
@@ -459,9 +467,7 @@
   differs. Change the Null Browser original and the copy in the same pull
   request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
 - **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
-  restarts (`queue.json` in the data folder, no sign-in ever written; partial
-  files stay in RAM, so a reboot restarts them from 0) and staging on disk when
-  RAM is short; 3 page links and sign-in (open the page in the default browser or
+  restarts and staging on disk when RAM is short (0.2.0); 3 page links and sign-in (open the page in the default browser or
   Null Browser, or a pasted header for one file, in memory only); 4 Add to menu,
   a `dsdl:` link scheme and command-line hand-off; 5 a socket in the RAM folder
   for a Null Browser hand-off, then that Null Browser release.

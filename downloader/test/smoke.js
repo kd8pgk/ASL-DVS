@@ -59,6 +59,29 @@ function serveRange(req, res, body, extra = {}) {
   res.end(body);
 }
 
+const SLOWBODY = crypto.randomBytes(900 * 1024);
+
+function trickle(req, res) {
+  const m = /^bytes=(\d+)-$/.exec(req.headers.range || '');
+  const start = m ? Number(m[1]) : 0;
+  const head = { etag: '"t1"', 'content-length': SLOWBODY.length - start };
+  if (m) head['content-range'] = `bytes ${start}-${SLOWBODY.length - 1}/${SLOWBODY.length}`;
+  res.writeHead(m ? 206 : 200, head);
+  let at = start;
+  const t = setInterval(() => {
+    if (res.destroyed) return clearInterval(t);
+    const next = Math.min(SLOWBODY.length, at + 16 * 1024);
+    res.write(SLOWBODY.subarray(at, next));
+    at = next;
+    if (at >= SLOWBODY.length) {
+      clearInterval(t);
+      res.end();
+    }
+    return undefined;
+  }, 100);
+  res.on('close', () => clearInterval(t));
+}
+
 const server = http.createServer((req, res) => {
   log.push({ url: req.url, range: req.headers.range || '', cookie: req.headers.cookie || '' });
   live += 1;
@@ -80,10 +103,16 @@ const server = http.createServer((req, res) => {
       return serveRange(req, res, BIG, { 'content-disposition': 'attachment; filename="../sneaky.bin"' });
     }
     if (req.url === '/slow.bin') return serveRange(req, res, BIG2);
+    if (req.url.startsWith('/trickle')) return trickle(req, res);
+    if (req.url === '/roomy.bin') return serveRange(req, res, BIG);
     res.writeHead(404);
     return res.end();
   }, 300);
 });
+
+async function win2Click(w, id, text) {
+  await w.locator(`#list li[data-id="${id}"] button`, { hasText: new RegExp(`^${text}$`) }).click();
+}
 
 async function states(win) {
   return win.$$eval('#list li', (els) => els.map((e) => e.dataset.state));
@@ -172,7 +201,85 @@ async function main() {
   await waitFor(async () => (await states(win)).length === 1, 'clear finished keeps the unreleased one');
 
   await app.close();
-  await waitFor(() => !fs.existsSync(ram), 'the RAM folder is removed on quit', 10000);
+  const dataDir = path.join(home, '.config', 'Desktop Downloader');
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'queue.json'), 'utf8'));
+  assert.ok(fs.existsSync(path.join(ram, 'quarantine', '4.bin')), 'a checked file waiting for release stays in RAM after quit');
+  assert.deepEqual(saved().items.map((i) => [i.id, i.state]), [[4, 'ready']]);
+  assert.equal(fs.statSync(path.join(dataDir, 'queue.json')).mode & 0o777, 0o600);
+
+  const launch = (extra = {}) => _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox'], env: { ...env, ...extra } });
+  const stateOf = (w) => w.evaluate(() => window.dd.state());
+  const itemOf = async (w, id) => (await stateOf(w)).items.find((i) => i.id === id);
+
+  let app2 = await launch();
+  let w2 = await app2.firstWindow();
+  await w2.waitForSelector('#addform');
+  await waitFor(async () => (await states(w2))[0] === 'ready', 'the checked file is back after a restart');
+  assert.match(await w2.textContent('#notice'), /1 item picked up/);
+  assert.equal(await w2.inputValue('#mode'), 'auto');
+
+  log.length = 0;
+  await w2.fill('#link', `${base}/trickle-a.bin`);
+  await w2.click('#addbtn');
+  await waitFor(async () => ((await itemOf(w2, 6)) || {}).got > 200 * 1024, 'half the slow file has arrived');
+  await app2.close();
+  const partA = path.join(ram, 'dlq', '6.part');
+  const kept = fs.statSync(partA).size;
+  assert.ok(kept > 200 * 1024 && kept < SLOWBODY.length, `the partial file stays in RAM (${kept} bytes)`);
+  assert.equal(saved().items.find((i) => i.id === 6).validator, '"t1"');
+
+  log.length = 0;
+  app2 = await launch();
+  w2 = await app2.firstWindow();
+  await w2.waitForSelector('#addform');
+  await waitFor(async () => ((await itemOf(w2, 6)) || {}).state === 'ready', 'the slow file finishes after the restart', 30000);
+  const resumed = log.filter((l) => l.url === '/trickle-a.bin');
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0].range, `bytes=${kept}-`, 'it resumed from the last byte on disk, not from the start');
+  await win2Click(w2, 6, 'Release');
+  await waitFor(async () => (await itemOf(w2, 6)).state === 'released', 'the resumed file released');
+  assert.deepEqual(fs.readFileSync(path.join(dest, 'trickle-a.bin')), SLOWBODY, 'the resumed file is byte for byte right');
+
+  await w2.fill('#link', `${base}/trickle-b.bin`);
+  await w2.click('#addbtn');
+  await waitFor(async () => ((await itemOf(w2, 7)) || {}).got > 100 * 1024, 'part of the next slow file has arrived');
+  await app2.close();
+  fs.rmSync(ram, { recursive: true, force: true });
+
+  log.length = 0;
+  app2 = await launch();
+  w2 = await app2.firstWindow();
+  await w2.waitForSelector('#addform');
+  await waitFor(async () => /gone from the RAM folder/.test(await w2.textContent('#notice')), 'the lost files are reported');
+  assert.ok(['waiting', 'fetching', 'checking'].includes((await itemOf(w2, 4)).state), 'a checked file lost with the RAM folder goes back in the queue');
+  await waitFor(async () => ((await itemOf(w2, 4)) || {}).state === 'ready', 'the lost checked file downloads again', 30000);
+  await waitFor(async () => ((await itemOf(w2, 7)) || {}).state === 'ready', 'the lost slow file downloads again', 40000);
+  assert.equal(log.find((l) => l.url === '/trickle-b.bin').range, '', 'after a reboot the lost file starts from the beginning');
+  await app2.close();
+
+  app2 = await launch({ DD_RAM_FREE: String(64 * 1024 * 1024 + 100 * 1024) });
+  w2 = await app2.firstWindow();
+  await w2.waitForSelector('#addform');
+  await w2.fill('#link', `${base}/roomy.bin`);
+  await w2.click('#addbtn');
+  await waitFor(async () => ((await itemOf(w2, 8)) || {}).state === 'room', 'a file too big for RAM waits for room');
+  assert.match((await itemOf(w2, 8)).reason, /not enough room in the RAM folder/);
+  await win2Click(w2, 8, 'Stage on disk');
+  await waitFor(async () => ((await itemOf(w2, 8)) || {}).state === 'ready', 'the staged file is checked on disk', 30000);
+  assert.ok(fs.existsSync(path.join(dataDir, 'staging', 'quarantine', '8.bin')), 'it waits in the disk quarantine');
+  assert.equal(fs.statSync(path.join(dataDir, 'staging')).mode & 0o777, 0o700);
+  assert.match(await w2.locator('#list li[data-id="8"]').textContent(), /staged on disk/);
+  await win2Click(w2, 8, 'Release');
+  await waitFor(async () => (await itemOf(w2, 8)).state === 'released', 'the staged file released');
+  assert.deepEqual(fs.readFileSync(path.join(dest, 'roomy.bin')), BIG);
+  assert.deepEqual(fs.readdirSync(path.join(dataDir, 'staging', 'quarantine')), [], 'nothing left in the disk quarantine');
+
+  for (const id of [4, 7]) await win2Click(w2, id, id === 4 ? 'Release' : 'Delete');
+  await waitFor(async () => (await stateOf(w2)).items.every((i) => ['released', 'cancelled'].includes(i.state)), 'everything finished');
+  await w2.click('#clear');
+  await app2.close();
+  await waitFor(() => !fs.existsSync(ram), 'the RAM folder is removed on quit once nothing waits in it', 10000);
+  assert.deepEqual(saved().items, []);
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];

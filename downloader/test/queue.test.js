@@ -128,3 +128,52 @@ test('the snapshot leaves out the partial file path and validator', () => {
   assert.equal('file' in s, false);
   assert.equal('validator' in s, false);
 });
+
+test('restore brings back order, numbering and the paused flag', async () => {
+  const f = fakeRun();
+  const q = createQueue(f.run);
+  q.restore([{ id: 4, url: 'https://a/4', state: 'ready', verdict: 'clean' }, { id: 9, url: 'https://a/9', state: 'waiting', got: 20 }], 3, false);
+  await tick();
+  assert.deepEqual(states(q), ['ready', 'fetching']);
+  assert.equal(f.calls[0].item.got, 20);
+  const [added] = q.add([{ url: 'https://a/new' }]);
+  assert.equal(added.id, 10, 'new numbers never reuse an old file name');
+  assert.equal(q.restore([], 0, false), false, 'restore only into an empty queue');
+  const p = createQueue(fakeRun().run);
+  p.restore([{ id: 1, url: 'https://a/1', state: 'waiting' }], 1, true);
+  await tick();
+  assert.deepEqual(states(p), ['waiting'], 'a queue paused before the restart stays paused');
+  assert.equal(p.isStopped(), true);
+});
+
+test('a file that needs room waits for the user, then runs from disk', async () => {
+  const f = fakeRun();
+  const gone = [];
+  const q = createQueue(f.run, { discard: (i) => gone.push(i.id) });
+  const [a] = q.add([{ url: 'https://a/1' }]);
+  await tick();
+  assert.equal(a.stage, 'ram');
+  f.calls[0].done({ state: 'room', reason: 'not enough room' });
+  await tick();
+  assert.deepEqual(states(q), ['room']);
+  assert.equal(q.setStage(a.id, 'disk'), true);
+  await tick();
+  assert.equal(f.calls[1].item.stage, 'disk');
+  assert.equal(q.setStage(a.id, 'disk'), false);
+  f.calls[1].done({ state: 'room', reason: 'x' });
+  await tick();
+  assert.equal(q.remove(a.id), true);
+  assert.deepEqual(gone, [a.id]);
+});
+
+test('records keep what a restart needs and drop what is live only', () => {
+  const q = createQueue(fakeRun().run);
+  q.pauseAll();
+  const [a] = q.add([{ url: 'https://a/1' }]);
+  Object.assign(a, { file: '/x', rate: 5, retrying: { at: 1 }, validator: '"v"' });
+  const r = q.records()[0];
+  assert.equal(r.validator, '"v"');
+  for (const k of ['file', 'rate', 'retrying']) assert.equal(k in r, false, k);
+  q.stopAll();
+  assert.equal(q.isStopped(), true);
+});

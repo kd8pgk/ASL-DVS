@@ -1,6 +1,18 @@
 # Desktop Downloader changelog
 
-Current version: `0.1.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.2.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.2.0 (2026-12-01)
+
+**The queue is kept across restarts, and a file too big for RAM can be staged on disk.**
+
+- **Kept across restarts.** The queue (links, order, states, bytes received, validators, hashes and verdicts), the paused-all flag, the Line setting and a folder chosen with **Folder…** are saved in `queue.json` in the app's data folder (`~/.config/Desktop Downloader/`, private, 0600). It is written atomically (a temporary file, synced, then renamed) at most every 2 s while the queue changes, and once more on quit. A sign-in, cookie or header is never written; nothing of that kind exists yet, and the file format leaves no place for one.
+- **Picks up where it stopped.** Closing the app no longer removes the RAM folder while it holds partial or checked files. At the next start each partial file resumes from its last byte on disk (`Range` with `If-Range`), and a checked file waiting for release is still there. The file that was downloading goes back in line first; a queue that was paused stays paused. The notice says how many items were picked up.
+- **After a reboot.** The RAM folder is gone, so each partial file starts again from the beginning and a checked file downloads again; the notice says how many. A file caught in the middle of its check goes back to being a finished download and is checked again. Files no item points at are removed.
+- **Damaged queue file.** A `queue.json` that cannot be read is set aside as `queue.json.bad-<time>` and the app starts with an empty queue, saying so. What is read back is cleaned like new input: only `http`/`https` links, known states, whole numbers, absolute folders, names cleaned again.
+- **Needs room.** A file larger than the free room in RAM (less the 64 MB reserve) stops with **needs room** instead of failing. **Stage on disk** moves what has arrived into a private folder on disk (`~/.config/Desktop Downloader/staging/`, 0700) and continues there; it is still checked in a quarantine there before release, and survives a reboot. **Retry** tries RAM again. A staged file says **staged on disk**.
+- **The RAM folder** is removed on quit once nothing waits in it.
+- **Tests.** Unit tests for saving, loading, cleaning, the damaged-file case and matching the saved queue to the files that survived; the smoke test now closes and reopens the app mid-download (it resumes from the exact byte), clears the RAM folder between runs as a reboot would (the files start again), and stages a file on disk when RAM is short.
 
 ## 0.1.0 (2026-12-01)
 

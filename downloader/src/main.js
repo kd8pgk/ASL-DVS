@@ -8,6 +8,7 @@ const S = require('./slow');
 const F = require('./fetch');
 const Q = require('./quarantine');
 const QU = require('./queue');
+const ST = require('./store');
 const { releaseFile } = require('./release');
 
 app.setName('Desktop Downloader');
@@ -31,7 +32,9 @@ const dev = !app.isPackaged;
 const base = R.ramBase(dev ? process.env.DD_RAM_BASE || '' : '');
 const HOME = os.homedir();
 const meter = S.createMeter();
-const st = { win: null, ram: null, ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null };
+const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
+const PENDING = new Set(['waiting', 'fetching', 'checking', 'paused', 'failed', 'login', 'room', 'ready']);
+const fakeRamFree = dev && Number(process.env.DD_RAM_FREE) > 0 ? Number(process.env.DD_RAM_FREE) : 0;
 
 function userDirsText() {
   const cfg = process.env.XDG_CONFIG_HOME && path.isAbsolute(process.env.XDG_CONFIG_HOME) ? process.env.XDG_CONFIG_HOME : path.join(HOME, '.config');
@@ -51,19 +54,52 @@ function slowNow() {
   return S.isActive(st.mode, meter.isSlow());
 }
 
+function stageOf(item) {
+  return item.stage === 'disk' ? st.disk : st.ram;
+}
+
 function partOf(item) {
-  return path.join(st.ram.sub.dlq, `${item.id}.part`);
+  return path.join(stageOf(item).sub.dlq, `${item.id}.part`);
 }
 
 function heldOf(item) {
-  return path.join(st.ram.sub.quarantine, `${item.id}.bin`);
+  return path.join(stageOf(item).sub.quarantine, `${item.id}.bin`);
 }
 
 function discard(item) {
-  for (const f of [partOf(item), heldOf(item)]) {
-    try {
-      fs.rmSync(f, { force: true });
-    } catch {}
+  for (const where of [st.ram, st.disk]) {
+    for (const f of [path.join(where.sub.dlq, `${item.id}.part`), path.join(where.sub.quarantine, `${item.id}.bin`)]) {
+      try {
+        fs.rmSync(f, { force: true });
+      } catch {}
+    }
+  }
+}
+
+function roomFor(item) {
+  if (item.stage === 'disk') return (bytes) => R.hasRoom(st.disk.dir, bytes);
+  if (fakeRamFree) return (bytes) => R.hasRoom(st.ram.dir, bytes, () => fakeRamFree);
+  return (bytes) => R.hasRoom(st.ram.dir, bytes);
+}
+
+function openDisk(dir) {
+  const sub = {};
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  for (const name of R.SUBS) {
+    sub[name] = path.join(dir, name);
+    fs.mkdirSync(sub[name], { recursive: true, mode: 0o700 });
+  }
+  return { dir, sub };
+}
+
+async function moveToDisk(item) {
+  const from = path.join(st.ram.sub.dlq, `${item.id}.part`);
+  const to = path.join(st.disk.sub.dlq, `${item.id}.part`);
+  if (fs.existsSync(from)) {
+    await fs.promises.copyFile(from, to);
+    fs.chmodSync(to, 0o600);
+    fs.rmSync(from, { force: true });
   }
 }
 
@@ -83,13 +119,15 @@ function runItem(item, notify) {
     open: netOpen,
     meter,
     slow: slowNow,
-    room: (bytes) => R.hasRoom(st.ram.dir, bytes),
+    room: roomFor(item),
     onProgress: () => notify(),
   });
   const promise = handle.promise.then(async (r) => {
     if (!r.ok) {
       if (r.aborted) return null;
       if (r.login) return { state: 'login', reason: r.reason };
+      if (r.room && item.stage !== 'disk') return { state: 'room', reason: `${r.reason}. Stage it on disk instead, or free some memory and retry.` };
+      if (r.room) return { state: 'failed', reason: 'not enough room on the disk either' };
       return { state: 'failed', reason: r.reason };
     }
     queue.setChecking(item.id);
@@ -109,6 +147,45 @@ function runItem(item, notify) {
 
 const queue = QU.createQueue(runItem, { discard });
 
+function saveNow() {
+  if (!st.data || !st.ram) return;
+  if (st.saveTimer) clearTimeout(st.saveTimer);
+  st.saveTimer = null;
+  try {
+    ST.save(st.data, { items: queue.records(), seq: queue.seq(), stopped: queue.isStopped(), mode: st.mode, dest: st.destPicked ? st.dest : '' });
+  } catch (err) {
+    st.notice = `The queue could not be saved (${err.code || err.message}).`;
+  }
+}
+
+function saveSoon() {
+  if (st.closing || st.saveTimer) return;
+  st.saveTimer = setTimeout(saveNow, 2000);
+}
+
+function restore() {
+  const { data, problem } = ST.load(st.data);
+  const notes = [];
+  if (problem) notes.push(`Note: ${problem}.`);
+  if (!data) return notes;
+  st.mode = data.mode;
+  if (data.dest) {
+    st.dest = data.dest;
+    st.destPicked = true;
+  }
+  const lost = ST.reconcile(data.items, { part: partOf, held: heldOf });
+  ST.orphans([st.ram.sub.dlq, st.ram.sub.quarantine, st.disk.sub.dlq, st.disk.sub.quarantine], data.items.filter((i) => PENDING.has(i.state)));
+  queue.restore(data.items, data.seq, data.stopped);
+  const left = data.items.filter((i) => PENDING.has(i.state)).length;
+  if (left) notes.push(`${left} item${left === 1 ? '' : 's'} picked up from the last run${data.stopped ? ' (the queue is paused)' : ''}.`);
+  if (lost.length) notes.push(`${lost.length} partial or checked file${lost.length === 1 ? ' was' : 's were'} gone from the RAM folder (cleared by a restart?) and download${lost.length === 1 ? 's' : ''} again from the start.`);
+  return notes;
+}
+
+function ramInUse() {
+  return queue.records().some((i) => i.stage !== 'disk' && PENDING.has(i.state) && (i.got > 0 || i.state === 'ready'));
+}
+
 function lineInfo() {
   return { mode: st.mode, slow: slowNow(), meterSlow: meter.isSlow(), rate: meter.rate() };
 }
@@ -126,6 +203,7 @@ function push() {
 }
 
 queue.onChange(push);
+queue.onChange(saveSoon);
 
 function say(text) {
   st.notice = text;
@@ -181,6 +259,7 @@ function registerIpc() {
   ipcMain.handle('release', (e, id, confirmed) => release(id, Boolean(confirmed)));
   ipcMain.handle('line-mode', (e, mode) => {
     if (['auto', 'on', 'off'].includes(mode)) st.mode = mode;
+    saveSoon();
     push();
     return lineInfo();
   });
@@ -197,12 +276,25 @@ function registerIpc() {
     shell.showItemInFolder(item.saved);
     return true;
   });
+  ipcMain.handle('stage-disk', async (e, id) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'room') return false;
+    try {
+      await moveToDisk(item);
+    } catch (err) {
+      say(`${item.name} could not be moved to disk: ${err.code || err.message}`);
+      return false;
+    }
+    say(`${item.name} is staged on disk in ${st.disk.dir}; it is still checked there before release.`);
+    return queue.setStage(id, 'disk');
+  });
   ipcMain.handle('choose-folder', async () => {
     if (!st.win) return st.dest;
     const r = await dialog.showOpenDialog(st.win, { title: 'Save released files in', defaultPath: st.dest, properties: ['openDirectory', 'createDirectory'] });
     if (!r.canceled && r.filePaths[0]) {
       st.dest = r.filePaths[0];
       st.destPicked = true;
+      saveSoon();
       push();
     }
     return st.dest;
@@ -250,10 +342,13 @@ function createWindow() {
 }
 
 function cleanup() {
+  if (st.closing) return;
+  saveNow();
+  st.closing = true;
   try {
     queue.stopAll();
   } catch {}
-  if (st.ram) R.removeRamDir(st.ram.dir);
+  if (st.ram && !ramInUse()) R.removeRamDir(st.ram.dir);
 }
 
 app.on('web-contents-created', (e, contents) => {
@@ -283,17 +378,21 @@ if (!primary) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     st.ram = R.openRamDir(base.dir);
-    for (const name of R.SUBS) R.emptyDir(st.ram.sub[name]);
+    st.data = app.getPath('userData');
+    st.disk = openDisk(path.join(st.data, 'staging'));
     st.dest = defaultDest();
     st.ses = session.fromPartition('desktop-downloader-net');
     harden(session.defaultSession);
     harden(st.ses);
+    const notes = restore();
     registerIpc();
     createWindow();
-    if (!base.ram) say('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');
+    if (!base.ram) notes.push('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');
+    if (notes.length) say(notes.join(' '));
   });
 
   app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', cleanup);
   app.on('quit', cleanup);
   process.on('exit', cleanup);
 }
