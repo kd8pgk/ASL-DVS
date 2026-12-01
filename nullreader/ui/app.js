@@ -85,10 +85,20 @@ function blockEl(b) {
     case 'li': {
       e = el('div', 'li');
       e.style.marginLeft = `${(b.depth || 0) * 1.4}em`;
-      e.appendChild(el('span', 'mk', b.mark || '\u2022'));
+      e.appendChild(el('span', 'mk', b.mark == null ? '\u2022' : b.mark));
       const body = el('span');
       runsInto(body, b.runs);
       e.appendChild(body);
+      break;
+    }
+    case 'img': {
+      e = el('figure', 'img');
+      const im = el('img');
+      im.alt = b.alt || '';
+      im.decoding = 'async';
+      im.loading = 'lazy';
+      if (/^data:image\/(jpeg|png|gif|webp);base64,/.test(b.src || '')) im.src = b.src;
+      e.appendChild(im);
       break;
     }
     case 'row':
@@ -113,7 +123,14 @@ function applyLook() {
   doc.classList.toggle('mono', Boolean(view.book && view.book.kind === 'mono'));
 }
 
-function render(v, at) {
+function render(v, at, frac) {
+  pdfClose();
+  if (v.kind === 'pdf') {
+    pdfOpen(v, at, frac);
+    return;
+  }
+  $('pdfmode').hidden = true;
+  $('mode').hidden = false;
   view.book = v;
   view.blocks = v.blocks;
   view.mode = v.mode;
@@ -130,8 +147,9 @@ function render(v, at) {
   document.title = `${v.name} - Null Reader`;
   $('name').title = v.name;
   $('mark').disabled = false;
-  $('info').textContent = `${v.encoding} \u00b7 ${sizeText(v.size)}${v.kind === 'markdown' ? ' \u00b7 Markdown' : ''}`;
-  $('mode').disabled = v.kind === 'mono';
+  $('info').textContent = `${v.title ? `${v.title} \u00b7 ` : ''}${v.encoding} \u00b7 ${sizeText(v.size)}${v.kind === 'markdown' ? ' \u00b7 Markdown' : ''}`;
+  $('mode').disabled = v.kind === 'mono' || v.comic;
+  doc.classList.toggle('comic', Boolean(v.comic));
   applyLook();
   drawMarks();
   goTo(at || 0);
@@ -168,6 +186,13 @@ function findIndex(at) {
 function goTo(at) {
   const kids = blockEls();
   if (!kids.length) return;
+  if (pdfPagesShown()) {
+    const unit = window.NRReflow.UNIT;
+    const pg = kids[Math.min(kids.length - 1, Math.floor(at / unit))];
+    $('page').scrollTop = Math.max(0, pg.offsetTop + ((at % unit) / unit) * pg.offsetHeight - 12);
+    showWhere();
+    return;
+  }
   if (!at) {
     $('page').scrollTop = 0;
   } else {
@@ -199,7 +224,14 @@ function currentIndex() {
 
 function currentAt() {
   const i = currentIndex();
-  return i < 0 ? 0 : Number(blockEls()[i].dataset.at);
+  if (i < 0) return 0;
+  const e = blockEls()[i];
+  if (pdfPagesShown()) {
+    const unit = window.NRReflow.UNIT;
+    const into = Math.max(0, Math.min(0.9999, ($('page').scrollTop + 12 - e.offsetTop) / Math.max(1, e.offsetHeight)));
+    return i * unit + Math.floor(into * unit);
+  }
+  return Number(e.dataset.at);
 }
 
 function pctOf(at) {
@@ -307,13 +339,198 @@ async function go(id) {
   else goTo(r.at);
 }
 
+const PDF_ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+let pdfLib = null;
+
+class AppData {
+  async fetch({ kind, filename }) {
+    const d = await window.nr.pdfAsset(kind, filename);
+    if (!d) throw new Error(`missing ${kind} ${filename}`);
+    return d;
+  }
+}
+
+function pdfPagesShown() {
+  return Boolean(view.pdf && view.pdf.mode === 'pages');
+}
+
+function pdfClose() {
+  const p = view.pdf;
+  if (!p) return;
+  view.pdf = null;
+  p.closed = true;
+  if (p.observer) p.observer.disconnect();
+  if (p.task) {
+    try {
+      Promise.resolve(p.task.destroy()).catch(() => {});
+    } catch {}
+  }
+  $('doc').classList.remove('pdf');
+}
+
+async function loadPdfLib() {
+  if (!pdfLib) {
+    pdfLib = await import('./vendor/pdfjs/pdf.min.mjs');
+    pdfLib.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.mjs';
+  }
+  return pdfLib;
+}
+
+async function pdfOpen(v, at, frac) {
+  const p = { v, mode: view.pdfMode || 'pages', zoom: 4, doc: null, sizes: [], rendered: new Map(), reflow: null, closed: false, observer: null };
+  view.pdf = p;
+  view.book = v;
+  view.blocks = [];
+  view.marks = v.marks;
+  $('mode').hidden = true;
+  $('pdfmode').hidden = false;
+  $('pdfmode').value = p.mode;
+  $('empty').hidden = true;
+  $('name').textContent = v.name;
+  $('name').title = v.name;
+  document.title = `${v.name} - Null Reader`;
+  $('mark').disabled = true;
+  $('doc').replaceChildren();
+  $('doc').hidden = false;
+  $('where').textContent = 'Opening\u2026';
+  try {
+    const lib = await loadPdfLib();
+    const data = await window.nr.pdfData();
+    if (p.closed) return;
+    if (!data) throw new Error('no data');
+    p.task = lib.getDocument({
+      data,
+      BinaryDataFactory: AppData,
+      useWorkerFetch: false,
+      cMapUrl: 'cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: 'fonts/',
+      wasmUrl: 'wasm/',
+      isEvalSupported: false,
+      enableXfa: false,
+      useSystemFonts: false,
+      disableAutoFetch: true,
+    });
+    const doc = await p.task.promise;
+    if (p.closed) return;
+    p.doc = doc;
+    for (let n = 1; n <= doc.numPages; n += 1) {
+      const page = await doc.getPage(n);
+      const vp = page.getViewport({ scale: 1 });
+      p.sizes.push({ w: vp.width, h: vp.height });
+      if (p.closed) return;
+    }
+    v.length = await window.nr.pdfPages(doc.numPages);
+    let title = '';
+    try {
+      const meta = await doc.getMetadata();
+      title = String((meta && meta.info && meta.info.Title) || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    } catch {}
+    v.title = title;
+    $('info').textContent = `${title ? `${title} \u00b7 ` : ''}PDF \u00b7 ${doc.numPages} page${doc.numPages === 1 ? '' : 's'} \u00b7 ${sizeText(v.size)}`;
+    $('mark').disabled = false;
+    const start = frac > 0 ? Math.floor(frac * v.length) : at || 0;
+    await pdfShow(start);
+  } catch (err) {
+    if (p.closed) return;
+    const msg = String((err && err.message) || '');
+    notice(/password/i.test(msg) ? 'this PDF is locked with a password, which Null Reader does not ask for' : 'this PDF could not be read', true);
+    $('where').textContent = '';
+  }
+}
+
+async function pdfShow(at) {
+  const p = view.pdf;
+  if (!p || !p.doc) return;
+  if (p.observer) p.observer.disconnect();
+  p.rendered.clear();
+  const doc = $('doc');
+  doc.replaceChildren();
+  if (p.mode === 'reflow') {
+    doc.classList.remove('pdf');
+    if (!p.reflow) {
+      const pages = [];
+      for (let n = 1; n <= p.doc.numPages; n += 1) {
+        $('where').textContent = `Reflowing page ${n} of ${p.doc.numPages}\u2026`;
+        const page = await p.doc.getPage(n);
+        const tc = await page.getTextContent();
+        if (p.closed || view.pdf !== p) return;
+        pages.push({ height: p.sizes[n - 1].h, items: tc.items.map((i) => ({ str: i.str, x: i.transform[4], y: i.transform[5], h: i.height, w: i.width, eol: i.hasEOL })) });
+      }
+      p.reflow = window.NRReflow.reflow(pages);
+    }
+    if (!p.reflow.length) notice('this PDF has no text to reflow (it may be scanned pictures); showing the pages');
+    if (!p.reflow.length) {
+      p.mode = 'pages';
+      $('pdfmode').value = 'pages';
+      return pdfShow(at);
+    }
+    const frag = document.createDocumentFragment();
+    for (const b of p.reflow) frag.appendChild(blockEl(b));
+    doc.appendChild(frag);
+    applyLook();
+    drawMarks();
+    goTo(at);
+    return;
+  }
+  doc.classList.add('pdf');
+  const width = Math.max(200, Math.min($('page').clientWidth - 32, 1000)) * PDF_ZOOMS[p.zoom];
+  const frag = document.createDocumentFragment();
+  p.sizes.forEach((sz, i) => {
+    const pg = el('div', 'pg');
+    pg.dataset.at = String(i * window.NRReflow.UNIT);
+    pg.dataset.n = String(i + 1);
+    pg.style.width = `${Math.round(width)}px`;
+    pg.style.height = `${Math.round((width * sz.h) / sz.w)}px`;
+    frag.appendChild(pg);
+  });
+  doc.appendChild(frag);
+  p.observer = new IntersectionObserver((entries) => {
+    for (const en of entries) if (en.isIntersecting) pdfDraw(p, Number(en.target.dataset.n));
+  }, { root: $('page'), rootMargin: '150% 0px' });
+  for (const pg of doc.children) p.observer.observe(pg);
+  drawMarks();
+  goTo(at);
+}
+
+async function pdfDraw(p, n) {
+  if (p.closed || view.pdf !== p || p.rendered.has(n)) return;
+  const pg = $('doc').children[n - 1];
+  if (!pg) return;
+  p.rendered.set(n, Date.now());
+  const page = await p.doc.getPage(n);
+  const scale = pg.clientWidth / p.sizes[n - 1].w;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const vp = page.getViewport({ scale: scale * dpr });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(vp.width);
+  canvas.height = Math.floor(vp.height);
+  try {
+    await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  } catch {
+    p.rendered.delete(n);
+    return;
+  }
+  if (p.closed || view.pdf !== p || !pg.isConnected) return;
+  pg.replaceChildren(canvas);
+  if (p.rendered.size > 14) {
+    const keep = currentIndex() + 1;
+    const far = Array.from(p.rendered.keys()).sort((a, b) => Math.abs(b - keep) - Math.abs(a - keep)).slice(0, p.rendered.size - 14);
+    for (const k of far) {
+      const other = $('doc').children[k - 1];
+      if (other) other.replaceChildren();
+      p.rendered.delete(k);
+    }
+  }
+}
+
 async function addMark() {
   if (!view.book) return;
   const i = currentIndex();
   const at = currentAt();
   const pct = pctOf(at);
-  const head = headingBefore(i);
-  const label = head || `Place at ${pct}%`;
+  const head = pdfPagesShown() ? `Page ${i + 1}` : headingBefore(i);
+  const label = head || (view.pdf ? `Page ${Math.floor(at / window.NRReflow.UNIT) + 1}` : `Place at ${pct}%`);
   const r = await window.nr.markAdd(at, pct, label);
   if (r.marks) view.marks = r.marks;
   if (r.error) notice(r.error, true);
@@ -354,6 +571,12 @@ async function setMode(mode) {
 
 function resize(step) {
   const at = currentAt();
+  if (pdfPagesShown()) {
+    const p = view.pdf;
+    p.zoom = Math.max(0, Math.min(PDF_ZOOMS.length - 1, step === 0 ? 4 : p.zoom + step));
+    pdfShow(at);
+    return;
+  }
   view.size = Math.max(0, Math.min(SIZES.length - 1, view.size + step));
   applyLook();
   if (view.book) goTo(at);
@@ -361,6 +584,13 @@ function resize(step) {
 
 $('open').addEventListener('click', openDialog);
 $('mode').addEventListener('change', () => setMode($('mode').value));
+$('pdfmode').addEventListener('change', () => {
+  view.pdfMode = $('pdfmode').value;
+  if (!view.pdf) return;
+  const at = currentAt();
+  view.pdf.mode = view.pdfMode;
+  pdfShow(at);
+});
 $('weight').addEventListener('change', () => {
   view.weight = $('weight').value;
   applyLook();
@@ -461,7 +691,7 @@ async function openShelf(it) {
     return;
   }
   pib.open = { kind: it.kind, id: it.id };
-  render(r.view, r.at);
+  render(r.view, r.at, r.frac);
   notice(r.resumed ? `Continued where you left off (${pctOf(r.at)}%), from Pibrary.` : `${it.name}, from Pibrary.`);
   drawPib();
 }

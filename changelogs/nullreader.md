@@ -1,6 +1,42 @@
 # Null Reader changelog
 
-Current version: `0.2.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.4.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.4.0 (2026-12-01)
+
+**PDF (phase 3), with pdf.js bundled.** PDFs open from your files or from the Pibrary PDF shelf, in two views (the **View** switch shows **Pages** and **Reflow** for a PDF).
+
+- **Pages** shows the PDF as printed, page under page, drawn by pdf.js. Only the pages near the screen are drawn (at most 14 kept at a time), so long PDFs stay light. A− / A+ zoom (50% to 300%), Ctrl+0 resets.
+- **Reflow** shows the PDF's text in Readex Pro Light like a book: printed lines are joined into paragraphs that fit the window, larger lines become headings, running heads and footers that repeat on most pages and page numbers are dropped, and a word hyphenated at the end of a printed line is put back together. A paragraph carried over a page break stays one paragraph. A scanned PDF with no text says so and stays on Pages.
+- **Places are page-based** (a page and a position on it), so a bookmark, the percent read and the place kept on Pibrary work in both views. A bookmark made on Pages is labelled with its page ("Page 12").
+- **Pibrary:** the PDF shelf opens now (every book on the shelf opens). A PDF's reading place is kept on Pibrary under `book:@pdf/<path>:<size>`, so Pibrary needs no change.
+- **pdf.js 6.5.438** (Mozilla, Apache 2.0) is bundled in `ui/vendor/pdfjs/` (about 5 MB: the library and its worker, the standard fonts, CMaps for CJK text and the JPEG 2000, JBIG2 and colour-profile decoders). `MANIFEST.json` lists every file's SHA-256 and a test fails if one changes or appears. Left out: the PDF script runner (QuickJS), the scripting sandbox and the plain-JavaScript decoder fallbacks.
+- **Locked down the same way:**
+  - pdf.js runs in the page with no `eval`, no XFA forms, no annotation layer (no links or form fields from the PDF), and never runs a PDF's JavaScript.
+  - Its fonts, CMaps and decoders are not fetched by the page: the app hands them over on request, by plain file name, only from those three folders (`pdf-asset`). The page policy gains no `connect-src`.
+  - The page still makes no network request.
+  - A PDF with a password says so and is not opened.
+- **Sizes:** PDFs up to 128 MB; e-books stay at 64 MB and text at 32 MB.
+- **Tests:**
+  - `test/pdfmaker.js` builds sample PDFs, and Reflow is tested on text that pdf.js extracted from one (`test/fixtures/sample-items.json`).
+  - The smoke test draws a page and checks its ink, switches to Reflow (headings, Light weight, no running head), bookmarks page 1, and opens a PDF from the real Pibrary.
+  - The packaged test opens a PDF through the bundled pdf.js inside the AppImage.
+
+## 0.3.0 (2026-12-01)
+
+**E-books (phase 2).** Null Reader reads e-book files with its own readers (no libraries), shown in Readex Pro Light like text, with the book's headings, emphasis, lists, quotes, tables and pictures. Bookmarks, both views, the Pibrary shelf and reading places work for them as for text.
+
+- **EPUB 2 and 3.** Chapters in the book's reading order (the spine; parts marked non-linear, such as the navigation page, are left out), a section break between chapters, the book's title from its metadata. Scripts, styles, forms, embedded frames and page-number markers are dropped; a link to a web address is shown (address on hover) but never followed.
+- **Kindle MOBI and AZW3** (also `.azw`, `.prc`): PalmDOC-compressed and uncompressed books, with their pictures and page breaks. Books with Huffman (HUFF/CDIC) compression say so and are not opened yet.
+- **FictionBook** (`.fb2`, `.fb2.zip`): cover, nested sections, epigraphs, poems (kept line by line), notes.
+- **Word** (`.docx`) and **OpenDocument** (`.odt`): headings (by style name, in any language's style ids), bold and italic, lists, quotes, tables and pictures.
+- **RTF**: code pages, Unicode, bold and italic, outline headings and lists; embedded pictures and objects are skipped.
+- **Comics** (`.cbz`): the pages in natural order (`page2` before `page10`), one under the other, with the title from `ComicInfo.xml`.
+- **DRM is refused**, with a plain message: an EPUB with Adobe rights or encrypted content (font obfuscation alone is fine), and a Kindle book with its encryption flag set.
+- **Pictures** stay in memory: only JPEG, PNG, GIF and WebP, checked by their first bytes (never SVG), at most 16 MB each and 160 MB a book, shown from `data:` addresses (the page policy allows `img-src data:`; the page still makes no network request).
+- **Safety.** Archives are read in memory with limits on files (20,000), size (64 MB a file, 256 MB unpacked in all; a zip bomb stops at its stated size), encrypted entries and zip64 refused, and every unpacked size checked against the archive's own record. The XML reader never reads a DOCTYPE's entities (no outside files, no entity expansion), caps nodes and depth, and copes with broken markup. Books up to 64 MB open; text files stay at 32 MB.
+- **Pibrary:** EPUB, Kindle, FictionBook, Word, OpenDocument, RTF and comic books on the Books shelf now open; only PDFs wait for phase 3.
+- **As written** shows a book's plain text (not for comics).
 
 ## 0.2.0 (2026-12-01)
 

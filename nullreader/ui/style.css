@@ -100,7 +100,7 @@ main { flex: 1; min-width: 0; overflow-y: auto; outline: none; position: relativ
   color: var(--text-bright);
   overflow-wrap: break-word;
 }
-#doc p { margin: 0 0 1em; }
+#doc p { margin: 0 0 1em; white-space: pre-line; }
 #doc h1, #doc h2, #doc h3, #doc h4 { font-weight: 700; color: var(--amber); line-height: 1.3; margin: 1.8em 0 .8em; letter-spacing: .02em; }
 #doc h1 { font-size: 1.5em; }
 #doc h2 { font-size: 1.3em; }
@@ -152,3 +152,11 @@ main { flex: 1; min-width: 0; overflow-y: auto; outline: none; position: relativ
 .pib li.book.off .mlabel:hover { color: var(--muted); }
 .pib li.book.current .mlabel { color: var(--amber); }
 #doc .resume { font-size: var(--fs-sm); }
+#doc figure.img { margin: 1.2em 0; text-align: center; }
+#doc figure.img img { max-width: 100%; height: auto; border-radius: 3px; }
+#doc.comic { max-width: 60em; }
+#doc.comic h4 { font-size: .7em; color: var(--muted); font-weight: 400; margin: 1.4em 0 .4em; }
+#doc.pdf { max-width: none; padding: 1em 1em 40vh; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#doc.pdf .pg { flex: none; background: #fff; box-shadow: 0 0 0 1px var(--border), 0 4px 16px rgba(0,0,0,.5); }
+#doc.pdf .pg canvas { display: block; width: 100%; height: 100%; }
+#doc.pdf .pg.marked { box-shadow: 0 0 0 2px var(--amber), 0 4px 16px rgba(0,0,0,.5); }

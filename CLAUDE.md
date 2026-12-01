@@ -591,11 +591,28 @@
   which Pibrary keeps only for a USB library. Only the main process makes these
   requests, only to the connected origin; the page stays blocked from the
   network. Disconnect forgets the login here and does not call `/api/logout`.
+- **E-books (0.3.0).** Own readers, no libraries: `src/zip.js` (in memory,
+  capped, encrypted and zip64 refused), `src/xml.js` (tolerant XML/HTML, never
+  reads DOCTYPE entities), `src/html.js` (HTML to blocks), `src/ebook.js` (EPUB,
+  FB2, ODT, DOCX, CBZ), `src/rtf.js`, `src/mobi.js` (PalmDOC; HUFF/CDIC not yet),
+  `src/formats.js` (sniffs and dispatches), `src/blocks.js` (blocks, offsets into
+  a plain text, pictures as checked `data:` URIs). DRM is refused, never removed.
+  `test/bookmaker.js` builds the fixture books.
 - **Plan:** 1 text, Markdown, bookmarks, RAM (0.1.0); 1b Pibrary (0.2.0); 2 its own readers for
-  EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ (zip via Node's zlib); 3 PDF
-  with **pdf.js bundled** (the owner approved this one library, vendored, used
-  only by Null Reader, with a Reflow mode in Readex Pro). No DjVu, CBR or CB7;
-  DRM is refused.
+  EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ (0.3.0); 3 PDF
+  with **pdf.js bundled** (0.4.0; the owner approved this one library, vendored,
+  used only by Null Reader, with a Reflow mode in Readex Pro). No DjVu, CBR or
+  CB7; DRM is refused.
+- **PDF (0.4.0).** pdf.js 6.5.438 in `ui/vendor/pdfjs/`, pinned by
+  `MANIFEST.json` (SHA-256 of every file, checked by `test/pdf.test.js`); to
+  update it, replace the files from the npm package and rewrite the manifest in
+  the same pull request. No QuickJS, sandbox or plain-JS fallbacks. It runs in
+  the page with `isEvalSupported: false`, `enableXfa: false`, no annotation
+  layer and no PDF scripts; its fonts, CMaps and wasm come from the main process
+  (`pdf-asset`, file names only, three folders), never by fetch, so the page
+  policy has no `connect-src`. Reflow is `ui/reflow.js` (also loaded by the unit
+  tests). PDF places are page-based (`PDF_UNIT` 10000 per page); a Pibrary PDF's
+  place uses the key `book:@pdf/<rel>:<size>`.
 - **Lockdown**, like the other apps: every page request cancelled (only
   `file:` loads; the main process talks only to the connected Pibrary), sandbox on, no Node in the page, no devtools, permissions
   denied, no navigation or new windows, GPU acceleration off, debugging
@@ -607,7 +624,8 @@
   under `nullreader/` raises it and adds an entry at the top of
   `changelogs/nullreader.md` with its "Current version" line updated. No
   comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
-  `electron`, `electron-builder` and `@electron/fuses`) until pdf.js; Electron
+  `electron`, `electron-builder` and `@electron/fuses`) except the vendored
+  pdf.js; Electron
   44.x; the shared look in `nullreader/ui/style.css`.
 - **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
   `npm run dist`, `xvfb-run -a npm run check-package` in `nullreader/`, plus
