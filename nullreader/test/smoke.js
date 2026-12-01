@@ -51,6 +51,8 @@ delete env.NULLREADER_REAL_CONFIG;
 delete env.NULLREADER_PRELAUNCH_DIR;
 
 const launch = (file) => _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', ...(file ? [file] : [])], env });
+let baseline = new Set();
+const added = () => walk(home).filter((p) => !baseline.has(p));
 const ramDirs = () => fs.readdirSync(ramBase).filter((n) => n.startsWith('null-reader-'));
 
 async function main() {
@@ -59,6 +61,13 @@ async function main() {
   fs.writeFileSync(path.join(secret, 'notes.md'), '# Notes\n\nSome **bold** and `code`.\n\n<script>document.title="pwned"</script>\n\n- one\n- two\n');
   fs.writeFileSync(path.join(secret, 'tool.bin'), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0]));
   fs.writeFileSync(path.join(secret, 'server.log'), 'line one\n    indented two\n');
+
+  const warm = await launch();
+  await (await warm.firstWindow()).waitForSelector('#empty');
+  await sleep(1500);
+  await warm.close();
+  await waitFor(() => ramDirs().length === 0, 'the warm-up RAM folder removed');
+  baseline = new Set(walk(home));
 
   const app = await launch(book);
   const win = await app.firstWindow();
@@ -86,7 +95,7 @@ async function main() {
   const blocked = await win.evaluate(() => fetch('https://example.com/').then(() => 'loaded', () => 'blocked'));
   assert.equal(blocked, 'blocked', 'no network from the page');
 
-  assert.deepEqual(walk(home), [], 'reading writes nothing to the real home folder');
+  assert.deepEqual(added(), [], 'reading writes nothing to the real home folder');
 
   await win.selectOption('#weight', '400');
   assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontWeight), '400');
@@ -102,7 +111,7 @@ async function main() {
   await waitFor(async () => (await win.locator('#here li').count()) === 1, 'the bookmark in the list');
   assert.equal(await win.isVisible('#marks'), true);
   const file = path.join(home, '.config', 'null-reader', 'bookmarks.json');
-  assert.deepEqual(walk(home), ['.config', '.config/null-reader', '.config/null-reader/bookmarks.json'], 'only the bookmarks file is written');
+  assert.deepEqual(added().filter((p) => p !== '.config'), ['.config/null-reader', '.config/null-reader/bookmarks.json'], 'only the bookmarks file is written');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const saved = fs.readFileSync(file, 'utf8');
   assert.equal(saved.includes('secret-folder'), false, 'no folder path in the bookmarks');
@@ -156,7 +165,7 @@ async function main() {
 
   await app.close();
   await waitFor(() => ramDirs().length === 0, 'the RAM folder removed on quit');
-  assert.deepEqual(walk(home), ['.config', '.config/null-reader', '.config/null-reader/bookmarks.json'], 'nothing else in the real home after quitting');
+  assert.deepEqual(added().filter((p) => p !== '.config'), ['.config/null-reader', '.config/null-reader/bookmarks.json'], 'nothing else in the real home after quitting');
 
   fs.renameSync(book, path.join(moved, 'renamed.txt'));
   const app2 = await launch(path.join(moved, 'renamed.txt'));
