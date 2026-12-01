@@ -21,7 +21,8 @@ const G = require('./gutenberg');
 const LV = require('./librivox');
 
 app.setName('Null Downloader');
-app.setPath('userData', path.join(app.getPath('appData'), 'Desktop Downloader'));
+R.moveLegacyDir(path.join(app.getPath('appData'), 'Desktop Downloader'), path.join(app.getPath('appData'), 'Null Downloader'));
+app.setPath('userData', path.join(app.getPath('appData'), 'Null Downloader'));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-features', P.DISABLED_FEATURES.join(','));
 for (const sw of P.SWITCHES) {
@@ -610,7 +611,7 @@ function registerIpc() {
       say(r.error);
       return launcherReply({ ok: false });
     }
-    say(`Added to your applications menu${r.shortcut ? ' and desktop' : ''}. dsdl: links now open here, and always ask before anything is added.`);
+    say(`Added to your applications menu${r.shortcut ? ' and desktop' : ''}. nulldl: links (and the older dsdl: links) now open here, and always ask before anything is added.`);
     return launcherReply({ ok: true });
   });
   ipcMain.handle('launcher-remove', () => {
@@ -620,7 +621,7 @@ function registerIpc() {
       say(`The launcher could not be removed (${err && err.code ? err.code : 'error'}).`);
       return launcherReply({ ok: false });
     }
-    say('Removed from your applications menu and desktop; dsdl: links no longer open here.');
+    say('Removed from your applications menu and desktop; nulldl: and dsdl: links no longer open here.');
     return launcherReply({ ok: true });
   });
   ipcMain.handle('open-nullbrowser', async (e, id) => {
@@ -630,7 +631,7 @@ function registerIpc() {
     if (link.error) return false;
     try {
       await shell.openExternal(`nullbrowser:${link.url}`);
-      say(`Asked Null Browser to open ${link.host}. Sign in there, then use Send link with sign-in to Desktop Downloader on the file's link.`);
+      say(`Asked Null Browser to open ${link.host}. Sign in there, then use Send link with sign-in to Null Downloader on the file's link.`);
       return true;
     } catch {
       say('Null Browser could not be opened.');
@@ -860,7 +861,7 @@ if (!primary) {
     st.data = app.getPath('userData');
     st.disk = openDisk(path.join(st.data, 'staging'));
     st.dest = defaultDest();
-    st.ses = session.fromPartition('desktop-downloader-net');
+    st.ses = session.fromPartition('null-downloader-net');
     harden(session.defaultSession);
     harden(st.ses);
     const notes = restore();

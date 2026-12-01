@@ -35,22 +35,22 @@ DESKTOP_VERSION_RE = re.compile(r'^\s*"version":\s*"([^"]+)"', re.M)
 NULLBROWSER_DIR = "nullbrowser/"
 NULLBROWSER_PACKAGE = "nullbrowser/package.json"
 NULLBROWSER_LOG = "changelogs/nullbrowser.md"
-DOWNLOADER_DIR = "downloader/"
-DOWNLOADER_PACKAGE = "downloader/package.json"
-DOWNLOADER_LOG = "changelogs/downloader.md"
+DOWNLOADER_DIR = "nulldownloader/"
+DOWNLOADER_PACKAGE = "nulldownloader/package.json"
+DOWNLOADER_LOG = "changelogs/nulldownloader.md"
 JS_APP_DIRS = (DESKTOP_DIR, NULLBROWSER_DIR, DOWNLOADER_DIR)
 JS_COPIES = (
-    ("downloader/src/slow.js", "nullbrowser/src/slow.js",
+    ("nulldownloader/src/slow.js", "nullbrowser/src/slow.js",
      ("KB", "SLOW_BPS", "FAST_BPS", "SLOW_TTFB_MS", "MIN_SAMPLE_BYTES", "SAMPLES",
       "createMeter", "isActive", "header", "parseContentRange", "backoffMs")),
-    ("downloader/src/quarantine.js", "nullbrowser/src/download.js",
+    ("nulldownloader/src/quarantine.js", "nullbrowser/src/download.js",
      ("KINDS", "IMAGE_KINDS", "EXT_KIND", "kindOfPath", "kindOfMime", "kindOfHead", "startsWith", "mp4Boxes",
       "structureOk", "PROGRAM_PATTERNS", "WEB_TAGS", "peAt", "edgesOf", "hiddenCodeReason", "sha256", "uniqueName")),
-    ("downloader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
-    ("downloader/src/policy.js", "nullbrowser/src/shot.js", ("downloadsFromUserDirs",)),
-    ("downloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
-    ("downloader/src/page.js", "nullbrowser/src/download.js", ("displayOf",)),
-    ("downloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
+    ("nulldownloader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
+    ("nulldownloader/src/policy.js", "nullbrowser/src/shot.js", ("downloadsFromUserDirs",)),
+    ("nulldownloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
+    ("nulldownloader/src/page.js", "nullbrowser/src/download.js", ("displayOf",)),
+    ("nulldownloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
@@ -588,7 +588,7 @@ def js_comment_lines(text):
 
 DESKTOP_STYLE = "desktop/ui/style.css"
 NULLBROWSER_STYLE = "nullbrowser/ui/style.css"
-DOWNLOADER_STYLE = "downloader/ui/style.css"
+DOWNLOADER_STYLE = "nulldownloader/ui/style.css"
 
 
 def check_desktop_look(path, text):
@@ -881,7 +881,7 @@ def main():
     check_android_app(base, added + modified + deleted, NULLBROWSER_ANDROID_DIR, NULLBROWSER_ANDROID_GRADLE, NULLBROWSER_ANDROID_LOG)
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
-    check_downloader(base, [p for p in added + modified + deleted if not p.startswith("downloader/node_modules/")])
+    check_downloader(base, [p for p in added + modified + deleted if not p.startswith("nulldownloader/node_modules/")])
     check_js_copies()
 
     for n in notes:

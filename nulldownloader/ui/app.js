@@ -508,7 +508,7 @@ function showLauncher(st) {
   }
   b.hidden = false;
   b.textContent = st.installed ? 'Remove from menu' : 'Add to menu';
-  b.title = st.installed ? 'Take Null Downloader out of your applications menu and desktop, and stop dsdl: links opening here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open dsdl: links here';
+  b.title = st.installed ? 'Take Null Downloader out of your applications menu and desktop, and stop nulldl: and dsdl: links opening here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open nulldl: and dsdl: links here';
   b.dataset.installed = st.installed ? '1' : '';
 }
 

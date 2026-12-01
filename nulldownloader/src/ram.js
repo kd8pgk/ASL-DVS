@@ -3,7 +3,8 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const PREFIX = 'desktop-downloader-';
+const PREFIX = 'null-downloader-';
+const LEGACY_PREFIX = 'desktop-downloader-';
 const SUBS = ['dlq', 'quarantine'];
 const RESERVE_BYTES = 64 * 1024 * 1024;
 
@@ -46,7 +47,22 @@ function makeDir(dir) {
   return ours(dir);
 }
 
+function moveLegacyDir(oldDir, newDir) {
+  try {
+    if (fs.existsSync(newDir)) return false;
+    const st = fs.lstatSync(oldDir);
+    if (!st.isDirectory() || st.isSymbolicLink()) return false;
+    if (uid() >= 0 && st.uid !== uid()) return false;
+    fs.renameSync(oldDir, newDir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function openRamDir(base) {
+  const tag = uid() >= 0 ? uid() : 'u';
+  moveLegacyDir(path.join(base, `${LEGACY_PREFIX}${tag}`), path.join(base, `${PREFIX}${tag}`));
   let dir = path.join(base, `${PREFIX}${uid() >= 0 ? uid() : 'u'}`);
   let fixed = true;
   if (!makeDir(dir)) {
@@ -103,4 +119,4 @@ function hasRoom(dir, bytes, free = freeBytes) {
   return free(dir) - RESERVE_BYTES >= Math.max(0, bytes);
 }
 
-module.exports = { PREFIX, SUBS, RESERVE_BYTES, ramBase, openRamDir, emptyDir, removeRamDir, freeBytes, hasRoom };
+module.exports = { PREFIX, LEGACY_PREFIX, moveLegacyDir, SUBS, RESERVE_BYTES, ramBase, openRamDir, emptyDir, removeRamDir, freeBytes, hasRoom };

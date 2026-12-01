@@ -315,12 +315,13 @@
     `nullbrowser:` links (`Exec=… %u`, `MimeType=x-scheme-handler/nullbrowser;`,
     and that scheme in `~/.config/mimeapps.list`, keeping any other handler
     after it); **Remove from menu** gives it back.
-  - **Hand-off with Desktop Downloader (0.22.0, `src/handoff.js`).** The
-    right-click menu on a link adds **Send link to Desktop Downloader** and
+  - **Hand-off with Null Downloader (0.22.0, renamed in 0.23.0, `src/handoff.js`).** The
+    right-click menu on a link adds **Send link to Null Downloader** and
     **Send link with *host* sign-in…** (that site's cookies from the in-memory
     session, one line, 8 KB at most), sent over the downloader's socket
-    (`/dev/shm/desktop-downloader-<uid>/hand.sock`), never written; with no
-    downloader running a link without a sign-in goes out as a `dsdl:` link and a
+    (`/dev/shm/null-downloader-<uid>/hand.sock`, then the old
+    `desktop-downloader-<uid>` one), never written; with no
+    downloader running a link without a sign-in goes out as a `nulldl:` link and a
     sign-in is never sent. A link given at start or by a second start
     (`nullbrowser:` or plain http/https) only shows an **Open / Ignore** bar;
     nothing from outside loads without the user.
@@ -447,27 +448,30 @@
   Keep using these names for anything new of the same kind, in `nullbrowser/`
   only; nothing in `desktop/` is renamed.
 
-## Null Downloader (`downloader/`)
+## Null Downloader (`nulldownloader/`)
 
 - **Null Downloader** (named Desktop Downloader until 0.7.0) is a separate
-  download manager in `downloader/`, an Electron app in JavaScript, independent
+  download manager in `nulldownloader/`, an Electron app in JavaScript, independent
   of Null Browser (nothing shared at run time). Linux AppImage. Not on the
   stable/testing channels.
-- **Naming (0.8.0).** Only what the user sees says "Null Downloader" (window,
-  logo, messages, menu entry name, `NullDownloader-X.Y.Z.AppImage`). System
-  names stay, like the `asl_dvs` rule: `downloader/`, `changelogs/downloader.md`,
-  tags `downloader-vX.Y.Z`, executable, `.desktop` file and window class
-  `desktopdownloader`, `~/.local/share/desktop-downloader/`, the RAM folder
-  `desktop-downloader-<uid>` (Null Browser finds the socket there), `dsdl:`, and
-  the data folder `~/.config/Desktop Downloader/` (set with `app.setPath`, since
-  the app name no longer gives it).
+- **Naming (0.8.0).** Renamed throughout: folder `nulldownloader/`,
+  `changelogs/nulldownloader.md`, workflow and tags `nulldownloader-vX.Y.Z`,
+  package `null-downloader`, app id `io.github.kd8pgk.nulldownloader`,
+  executable, `.desktop` file, icon and window class `nulldownloader`, installed
+  copy `~/.local/share/null-downloader/`, RAM folder `null-downloader-<uid>`,
+  data folder `~/.config/Null Downloader/`, scheme `nulldl:`. Kept for old
+  installs: the first start renames the old data and RAM folders
+  (`moveLegacyDir` in `src/ram.js`, never over an existing folder), `dsdl:` stays
+  accepted and registered, **Add to menu** removes the old `desktopdownloader`
+  entries, and Null Browser 0.23.0 tries the old socket after the new one. The
+  old names are `LEGACY_*` in `src/ram.js` and `src/launcher.js`.
 - **One file at a time**, in the order of the queue (`src/queue.js`). Files are
   fetched by `src/fetch.js` straight into a file (never held in memory), resumed
   with `Range` + `If-Range`, retried without giving up while the line is down,
   and fetched in 256 KB pieces on a slow line.
 - **RAM folder and quarantine.** Partial files (`dlq/`) and finished files
   (`quarantine/`) live in a fixed per-user RAM folder,
-  `/dev/shm/desktop-downloader-<uid>/` (0700, never a link or another user's
+  `/dev/shm/null-downloader-<uid>/` (0700, never a link or another user's
   folder; `src/ram.js`). Every file is checked there (`src/quarantine.js`) and
   reaches the chosen folder only when the user presses Release
   (`src/release.js`: hash checked before and after, no overwrite, never
@@ -480,7 +484,7 @@
   while it holds partial or checked files and removed once nothing waits in it;
   after a reboot the lost files start again. A file too big for RAM stops as
   **needs room**; **Stage on disk** continues it in
-  `~/.config/Desktop Downloader/staging/` (0700), with the same quarantine.
+  `~/.config/Null Downloader/staging/` (0700), with the same quarantine.
 - **Page links and sign-in (0.3.0, `src/page.js`).** An HTML answer is read
   as text (never run) and its file links listed; what is queued comes only from
   that stored list, never from a string the window sends. A 401/403 file offers
@@ -496,11 +500,12 @@
   The window never sees the cookie. **Open in Null Browser** is on once
   `x-scheme-handler/nullbrowser` is registered. It is not a network port.
 - **Hand-off and launcher (0.4.0, `src/launcher.js`).** Links come from the
-  command line, a second start (`requestSingleInstanceLock` data) or a `dsdl:`
+  command line, a second start (`requestSingleInstanceLock` data) or a `nulldl:`
+  (or old `dsdl:`)
   link, and always wait in an **Add to queue?** card; nothing from outside is
   queued without the user. **Add to menu** (AppImage only) works like the desktop
-  app's launcher, adds `MimeType=x-scheme-handler/dsdl;` and points
-  `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` at the app (keeping any
+  app's launcher, adds `MimeType=x-scheme-handler/nulldl;x-scheme-handler/dsdl;`
+  and points both schemes in `~/.config/mimeapps.list` at the app (keeping any
   other handler after it); **Remove from menu** undoes all of it. No
   `child_process`.
 - **Podcasts and feeds (0.6.0, `src/feed.js`, `src/feeds.js`).** An RSS or
@@ -532,7 +537,7 @@
   request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
 - **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
   restarts and staging on disk when RAM is short (0.2.0); 3 page links and
-  sign-in (0.3.0); 4 Add to menu, a `dsdl:` link scheme and command-line
+  sign-in (0.3.0); 4 Add to menu, a link scheme (`dsdl:`, now `nulldl:`) and command-line
   hand-off (0.4.0); 5 the Null Browser hand-off over a socket in the RAM
   folder, with Null Browser 0.22.0 (0.5.0). Media plan (legal sources only):
   A podcasts and RSS (0.6.0); B Project Gutenberg and LibriVox with a ticked
@@ -545,19 +550,20 @@
   off, debugging switches refused when packaged, no listening port (only the
   user-only hand-off Unix socket), no updater,
   telemetry or crash reporter.
-- **Version** is `version` in `downloader/package.json` (`X.Y.Z`); any change
-  under `downloader/` raises it and adds an entry at the top of
-  `changelogs/downloader.md` with its "Current version" line updated. No
+- **Version** is `version` in `nulldownloader/package.json` (`X.Y.Z`); any change
+  under `nulldownloader/` raises it and adds an entry at the top of
+  `changelogs/nulldownloader.md` with its "Current version" line updated. No
   comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
   `electron`, `electron-builder` and `@electron/fuses`); Electron 44.x; the
   shared look in `downloader/ui/style.css`.
 - **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
-  `npm run dist`, `xvfb-run -a npm run check-package` in `downloader/`, plus
-  `python3 ci/check_repo.py --base origin/main`. The `downloader` workflow
-  publishes the AppImage on `main` as a pre-release `downloader-vX.Y.Z`.
+  `npm run dist`, `xvfb-run -a npm run check-package` in `nulldownloader/`, plus
+  `python3 ci/check_repo.py --base origin/main`. The `nulldownloader` workflow
+  publishes the AppImage on `main` as a pre-release `nulldownloader-vX.Y.Z`
+  (releases up to 0.7.0 are `downloader-vX.Y.Z`, `DesktopDownloader-X.Y.Z.AppImage`).
 - **After a build is merged, post its AppImage link** (check the release
   exists first):
-  `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/NullDownloader-X.Y.Z.AppImage`
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/nulldownloader-vX.Y.Z/NullDownloader-X.Y.Z.AppImage`
 
 ## Attack lab (`attacklab/`)
 

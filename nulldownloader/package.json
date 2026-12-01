@@ -1,5 +1,5 @@
 {
-  "name": "desktop-downloader",
+  "name": "null-downloader",
   "productName": "Null Downloader",
   "version": "0.8.0",
   "description": "A download manager for slow lines: one file at a time, resumed after drops, checked in a RAM quarantine before release",
@@ -20,7 +20,7 @@
   "author": "kd8pgk",
   "license": "SEE LICENSE IN ../LICENSE",
   "build": {
-    "appId": "io.github.kd8pgk.desktopdownloader",
+    "appId": "io.github.kd8pgk.nulldownloader",
     "productName": "Null Downloader",
     "copyright": "kd8pgk",
     "asar": true,
@@ -50,17 +50,17 @@
       ],
       "category": "Network",
       "artifactName": "NullDownloader-${version}.${ext}",
-      "executableName": "desktopdownloader",
+      "executableName": "nulldownloader",
       "icon": "build/icon.png",
       "syncDesktopName": true
     },
     "publish": null,
     "compression": "normal"
   },
-  "desktopName": "desktopdownloader.desktop",
+  "desktopName": "nulldownloader.desktop",
   "repository": {
     "type": "git",
     "url": "https://github.com/kd8pgk/ASL-DVS.git",
-    "directory": "downloader"
+    "directory": "nulldownloader"
   }
 }

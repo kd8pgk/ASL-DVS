@@ -4,5 +4,5 @@ desktop/node_modules/
 desktop/dist/
 nullbrowser/node_modules/
 nullbrowser/dist/
-downloader/node_modules/
-downloader/dist/
+nulldownloader/node_modules/
+nulldownloader/dist/

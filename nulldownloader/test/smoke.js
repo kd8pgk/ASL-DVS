@@ -13,6 +13,11 @@ const dest = path.join(tmp, 'Downloads');
 const home = path.join(tmp, 'home');
 fs.mkdirSync(ramBase);
 fs.mkdirSync(home);
+const oldData = path.join(home, '.config', 'Desktop Downloader');
+fs.mkdirSync(oldData, { recursive: true });
+fs.writeFileSync(path.join(oldData, 'feeds.json'), '{"format":1,"feeds":[]}');
+const oldRam = path.join(ramBase, `desktop-downloader-${process.getuid()}`);
+fs.mkdirSync(path.join(oldRam, 'dlq'), { recursive: true, mode: 0o700 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor(fn, what, ms = 20000) {
@@ -189,8 +194,11 @@ async function main() {
 
   assert.equal(await win.evaluate(() => typeof window.require), 'undefined', 'no Node in the page');
   assert.equal(await win.evaluate(() => typeof window.dd.add), 'function');
-  const ram = path.join(ramBase, `desktop-downloader-${process.getuid()}`);
+  const ram = path.join(ramBase, `null-downloader-${process.getuid()}`);
   assert.ok(fs.statSync(ram).isDirectory(), 'the RAM folder exists');
+  assert.equal(fs.existsSync(oldRam), false, 'the old Desktop Downloader RAM folder was moved to the new name');
+  assert.equal(fs.existsSync(oldData), false, 'the old Desktop Downloader data folder was moved');
+  assert.equal(fs.readFileSync(path.join(home, '.config', 'Null Downloader', 'feeds.json'), 'utf8'), '{"format":1,"feeds":[]}', 'with its contents');
   assert.equal(fs.statSync(ram).mode & 0o777, 0o700);
   assert.match(await win.textContent('#dest'), /Downloads$/);
 
@@ -262,7 +270,7 @@ async function main() {
   await waitFor(async () => (await states(win)).length === 1, 'clear finished keeps the unreleased one');
 
   await app.close();
-  const dataDir = path.join(home, '.config', 'Desktop Downloader');
+  const dataDir = path.join(home, '.config', 'Null Downloader');
   const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'queue.json'), 'utf8'));
   assert.ok(fs.existsSync(path.join(ram, 'quarantine', '4.bin')), 'a checked file waiting for release stays in RAM after quit');
   assert.deepEqual(saved().items.map((i) => [i.id, i.state]), [[4, 'ready']]);
@@ -386,11 +394,11 @@ async function main() {
   assert.equal(raw.includes('sid=ok'), false, 'no sign-in in the saved queue');
   assert.equal(raw.includes('"page"'), true);
 
-  const fakeImage = path.join(tmp, 'DesktopDownloader-test.AppImage');
+  const fakeImage = path.join(tmp, 'NullDownloader-test.AppImage');
   fs.writeFileSync(fakeImage, 'not really an AppImage');
   const lhome = path.join(tmp, 'lhome');
   fs.mkdirSync(path.join(lhome, 'Desktop'), { recursive: true });
-  const app4 = await _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', `dsdl:${base}/report.pdf`], env: { ...env, DD_TEST_APPIMAGE: fakeImage, DD_TEST_HOME: lhome } });
+  const app4 = await _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', `nulldl:${base}/report.pdf`], env: { ...env, DD_TEST_APPIMAGE: fakeImage, DD_TEST_HOME: lhome } });
   const w4 = await app4.firstWindow();
   await w4.waitForSelector('#addform');
   const before = (await stateOf(w4)).items.length;
@@ -414,14 +422,14 @@ async function main() {
   await w4.click('#launcher');
   await waitFor(async () => (await w4.textContent('#launcher')) === 'Remove from menu', 'added to the menu');
   const share = path.join(lhome, '.local', 'share');
-  assert.equal(fs.readFileSync(path.join(share, 'desktop-downloader', 'DesktopDownloader.AppImage'), 'utf8'), 'not really an AppImage');
-  assert.match(fs.readFileSync(path.join(share, 'applications', 'desktopdownloader.desktop'), 'utf8'), /MimeType=x-scheme-handler\/dsdl;/);
-  assert.ok(fs.existsSync(path.join(lhome, 'Desktop', 'desktopdownloader.desktop')));
-  assert.match(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8'), /x-scheme-handler\/dsdl=desktopdownloader\.desktop/);
+  assert.equal(fs.readFileSync(path.join(share, 'null-downloader', 'NullDownloader.AppImage'), 'utf8'), 'not really an AppImage');
+  assert.match(fs.readFileSync(path.join(share, 'applications', 'nulldownloader.desktop'), 'utf8'), /MimeType=x-scheme-handler\/nulldl;x-scheme-handler\/dsdl;/);
+  assert.ok(fs.existsSync(path.join(lhome, 'Desktop', 'nulldownloader.desktop')));
+  assert.match(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8'), /x-scheme-handler\/nulldl=nulldownloader\.desktop\nx-scheme-handler\/dsdl=nulldownloader\.desktop/);
   await w4.click('#launcher');
   await waitFor(async () => (await w4.textContent('#launcher')) === 'Add to menu', 'removed from the menu');
-  assert.equal(fs.existsSync(path.join(share, 'applications', 'desktopdownloader.desktop')), false);
-  assert.equal(fs.existsSync(path.join(lhome, 'Desktop', 'desktopdownloader.desktop')), false);
+  assert.equal(fs.existsSync(path.join(share, 'applications', 'nulldownloader.desktop')), false);
+  assert.equal(fs.existsSync(path.join(lhome, 'Desktop', 'nulldownloader.desktop')), false);
   assert.equal(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8').includes('dsdl'), false);
 
   const sock = path.join(ram, 'hand.sock');
@@ -572,9 +580,9 @@ async function main() {
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];
   });
   const written = walk(home).map((p) => p.slice(home.length + 1));
-  console.log(`written in home: ${written.filter((p) => !p.startsWith('.config/Desktop Downloader/')).join(', ')}`);
-  const systemCache = /^(\.config|\.config\/Desktop Downloader|\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts|\.local\/share\/pki|\.local\/share\/pki\/nssdb(\/(cert9\.db|key4\.db|pkcs11\.txt))?)$/;
-  assert.deepEqual(written.filter((p) => !p.startsWith('.config/Desktop Downloader/') && !systemCache.test(p)), [], 'only the data folder and the system font cache are written in home');
+  console.log(`written in home: ${written.filter((p) => !p.startsWith('.config/Null Downloader/')).join(', ')}`);
+  const systemCache = /^(\.config|\.config\/Null Downloader|\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts|\.local\/share\/pki|\.local\/share\/pki\/nssdb(\/(cert9\.db|key4\.db|pkcs11\.txt))?)$/;
+  assert.deepEqual(written.filter((p) => !p.startsWith('.config/Null Downloader/') && !systemCache.test(p)), [], 'only the data folder and the system font cache are written in home');
   console.log('smoke ok');
 }
 
