@@ -322,6 +322,30 @@ function render(s) {
   $('all').textContent = s.stopped ? 'Resume all' : 'Pause all';
   $('all').classList.toggle('warn', s.stopped);
   $('notice').textContent = s.notice || '';
+  const inc = s.incoming || [];
+  $('incoming').hidden = inc.length === 0;
+  const key = JSON.stringify(inc.map((x) => x.id));
+  if ($('incoming-list').dataset.key !== key) {
+    $('incoming-list').dataset.key = key;
+    $('incoming-list').replaceChildren(...inc.map((x) => {
+      const li = el('li');
+      li.append(el('b', 'host', x.host), el('span', 'inc-url', x.url));
+      return li;
+    }));
+    $('incoming-add').textContent = inc.length === 1 ? 'Add it' : `Add all ${inc.length}`;
+  }
+}
+
+function showLauncher(st) {
+  const b = $('launcher');
+  if (!st || !st.available) {
+    b.hidden = true;
+    return;
+  }
+  b.hidden = false;
+  b.textContent = st.installed ? 'Remove from menu' : 'Add to menu';
+  b.title = st.installed ? 'Take Desktop Downloader out of your applications menu and desktop, and stop dsdl: links opening here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open dsdl: links here';
+  b.dataset.installed = st.installed ? '1' : '';
 }
 
 function refresh() {
@@ -351,6 +375,17 @@ document.addEventListener('drop', (e) => {
   const text = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').split('\n').filter((l) => !l.startsWith('#')).join('\n');
   if (text.trim()) act(window.dd.add(text));
 });
+
+$('incoming-add').addEventListener('click', () => act(window.dd.incomingAnswer(true)));
+$('incoming-ignore').addEventListener('click', () => act(window.dd.incomingAnswer(false)));
+$('launcher').addEventListener('click', () => {
+  const p = $('launcher').dataset.installed ? window.dd.removeLauncher() : window.dd.addLauncher();
+  p.then((r) => {
+    showLauncher(r && r.status);
+    refresh();
+  });
+});
+window.dd.launcherStatus().then(showLauncher);
 
 window.dd.onState(render);
 refresh();

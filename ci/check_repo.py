@@ -50,6 +50,7 @@ JS_COPIES = (
     ("downloader/src/policy.js", "nullbrowser/src/shot.js", ("downloadsFromUserDirs",)),
     ("downloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
     ("downloader/src/page.js", "nullbrowser/src/download.js", ("displayOf",)),
+    ("downloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")

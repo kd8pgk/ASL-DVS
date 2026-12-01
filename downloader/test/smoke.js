@@ -344,6 +344,45 @@ async function main() {
   const raw = fs.readFileSync(path.join(dataDir, 'queue.json'), 'utf8');
   assert.equal(raw.includes('sid=ok'), false, 'no sign-in in the saved queue');
   assert.equal(raw.includes('"page"'), true);
+
+  const fakeImage = path.join(tmp, 'DesktopDownloader-test.AppImage');
+  fs.writeFileSync(fakeImage, 'not really an AppImage');
+  const lhome = path.join(tmp, 'lhome');
+  fs.mkdirSync(path.join(lhome, 'Desktop'), { recursive: true });
+  const app4 = await _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', `dsdl:${base}/report.pdf`], env: { ...env, DD_TEST_APPIMAGE: fakeImage, DD_TEST_HOME: lhome } });
+  const w4 = await app4.firstWindow();
+  await w4.waitForSelector('#addform');
+  const before = (await stateOf(w4)).items.length;
+  await waitFor(async () => !(await w4.locator('#incoming').isHidden()), 'a link from the command line waits to be confirmed');
+  assert.match(await w4.textContent('#incoming-list'), new RegExp(`${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/report\\.pdf`));
+  assert.equal((await stateOf(w4)).items.length, before, 'nothing is added before you say so');
+  const second = require('node:child_process').spawnSync(require('electron'), [root, '--no-sandbox', `dsdl://${base}/files/b.pdf`, `${base}/roomy.bin`, 'file:///etc/passwd'], { env, timeout: 30000, encoding: 'utf8' });
+  assert.equal(second.status, 0, 'a second start hands its links over and exits');
+  await waitFor(async () => (await stateOf(w4)).incoming.length === 3, 'the second start\'s links join the confirm list');
+  await waitFor(async () => (await w4.textContent('#incoming-add')) === 'Add all 3', 'the confirm button counts the links');
+  await w4.click('#incoming-ignore');
+  await waitFor(async () => (await stateOf(w4)).incoming.length === 0, 'ignored');
+  assert.equal((await stateOf(w4)).items.length, before, 'ignored links are not queued');
+  const third = require('node:child_process').spawnSync(require('electron'), [root, '--no-sandbox', `dsdl:${base}/report.pdf`], { env, timeout: 30000, encoding: 'utf8' });
+  assert.equal(third.status, 0);
+  await waitFor(async () => (await stateOf(w4)).incoming.length === 1, 'another link offered');
+  await w4.click('#incoming-add');
+  await waitFor(async () => (await stateOf(w4)).items.length === before + 1, 'a confirmed link is queued');
+
+  assert.equal(await w4.textContent('#launcher'), 'Add to menu');
+  await w4.click('#launcher');
+  await waitFor(async () => (await w4.textContent('#launcher')) === 'Remove from menu', 'added to the menu');
+  const share = path.join(lhome, '.local', 'share');
+  assert.equal(fs.readFileSync(path.join(share, 'desktop-downloader', 'DesktopDownloader.AppImage'), 'utf8'), 'not really an AppImage');
+  assert.match(fs.readFileSync(path.join(share, 'applications', 'desktopdownloader.desktop'), 'utf8'), /MimeType=x-scheme-handler\/dsdl;/);
+  assert.ok(fs.existsSync(path.join(lhome, 'Desktop', 'desktopdownloader.desktop')));
+  assert.match(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8'), /x-scheme-handler\/dsdl=desktopdownloader\.desktop/);
+  await w4.click('#launcher');
+  await waitFor(async () => (await w4.textContent('#launcher')) === 'Add to menu', 'removed from the menu');
+  assert.equal(fs.existsSync(path.join(share, 'applications', 'desktopdownloader.desktop')), false);
+  assert.equal(fs.existsSync(path.join(lhome, 'Desktop', 'desktopdownloader.desktop')), false);
+  assert.equal(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8').includes('dsdl'), false);
+  await app4.close();
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];

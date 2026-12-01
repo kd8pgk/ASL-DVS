@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('dd', {
   forgetSignin: (id) => ipcRenderer.invoke('forget-signin', Number(id)),
   pagePick: (id, hrefs) => ipcRenderer.invoke('page-pick', Number(id), Array.isArray(hrefs) ? hrefs.map(String).slice(0, 200) : []),
   pageAsFile: (id) => ipcRenderer.invoke('page-as-file', Number(id)),
+  incomingAnswer: (add) => ipcRenderer.invoke('incoming-answer', add === true),
+  launcherStatus: () => ipcRenderer.invoke('launcher-status'),
+  addLauncher: () => ipcRenderer.invoke('launcher-install'),
+  removeLauncher: () => ipcRenderer.invoke('launcher-remove'),
   onState: (fn) => {
     ipcRenderer.removeAllListeners('state');
     ipcRenderer.on('state', (e, s) => fn(s));

@@ -468,6 +468,14 @@
   in memory only (`secrets` in `src/main.js`), never in `queue.json`, sent only
   to the link's own origin (a redirect to another origin is re-requested without
   it) and dropped when the file is done or the app closes.
+- **Hand-off and launcher (0.4.0, `src/launcher.js`).** Links come from the
+  command line, a second start (`requestSingleInstanceLock` data) or a `dsdl:`
+  link, and always wait in an **Add to queue?** card; nothing from outside is
+  queued without the user. **Add to menu** (AppImage only) works like the desktop
+  app's launcher, adds `MimeType=x-scheme-handler/dsdl;` and points
+  `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` at the app (keeping any
+  other handler after it); **Remove from menu** undoes all of it. No
+  `child_process`.
 - **Copies of Null Browser code stay exact.** The slow-line meter and backoff
   (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
   switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
@@ -476,8 +484,8 @@
   request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
 - **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
   restarts and staging on disk when RAM is short (0.2.0); 3 page links and
-  sign-in (0.3.0); 4 Add to menu,
-  a `dsdl:` link scheme and command-line hand-off; 5 a socket in the RAM folder
+  sign-in (0.3.0); 4 Add to menu, a `dsdl:` link scheme and command-line
+  hand-off (0.4.0); 5 a socket in the RAM folder
   for a Null Browser hand-off, then that Null Browser release.
 - **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
   the page, permissions denied, no navigation, no cookies sent except one the

@@ -10,6 +10,7 @@ const Q = require('./quarantine');
 const QU = require('./queue');
 const ST = require('./store');
 const PG = require('./page');
+const L = require('./launcher');
 const { releaseFile } = require('./release');
 
 app.setName('Desktop Downloader');
@@ -35,6 +36,10 @@ const HOME = os.homedir();
 const meter = S.createMeter();
 const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
 const secrets = new Map();
+const incoming = [];
+const MAX_INCOMING = 50;
+let incomingSeq = 0;
+const launcherNow = L.launcherEnv({ packaged: app.isPackaged, env: process.env, home: HOME });
 const SIGNIN_HEADERS = ['Cookie', 'Authorization'];
 const KEEP_SECRET = new Set(['waiting', 'fetching', 'paused', 'failed', 'login', 'room']);
 const PENDING = new Set(['waiting', 'fetching', 'checking', 'paused', 'failed', 'login', 'room', 'ready']);
@@ -209,7 +214,44 @@ function lineInfo() {
 }
 
 function state() {
-  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '' };
+  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host }) => ({ id, url, host })) };
+}
+
+function offer(links, how) {
+  let taken = 0;
+  let dropped = 0;
+  for (const raw of Array.isArray(links) ? links.slice(0, MAX_INCOMING) : []) {
+    if (typeof raw !== 'string') continue;
+    const n = P.normalizeLink(raw);
+    if (n.error || incoming.some((x) => x.url === n.url)) continue;
+    if (incoming.length >= MAX_INCOMING) {
+      dropped += 1;
+      continue;
+    }
+    incomingSeq += 1;
+    incoming.push({ id: incomingSeq, url: n.url, host: n.host });
+    taken += 1;
+  }
+  if (!taken && !dropped) return;
+  say(`${taken} link${taken === 1 ? '' : 's'} came from ${how}. Nothing is added until you say so.${dropped ? ` ${dropped} more were left out (${MAX_INCOMING} can wait at once).` : ''}`);
+  if (st.win) {
+    if (st.win.isMinimized()) st.win.restore();
+    st.win.show();
+    st.win.focus();
+  }
+}
+
+function answerIncoming(add) {
+  const list = incoming.splice(0, incoming.length);
+  if (!add) {
+    say(`${list.length} link${list.length === 1 ? '' : 's'} from another app ignored.`);
+    return 0;
+  }
+  return addLinks(list.map((x) => x.url).join('\n')).added;
+}
+
+function launcherReply(extra = {}) {
+  return { ...extra, status: L.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
 }
 
 function push() {
@@ -315,6 +357,33 @@ function registerIpc() {
     if (!item || item.state !== 'released' || !item.saved) return false;
     shell.showItemInFolder(item.saved);
     return true;
+  });
+  ipcMain.handle('incoming-answer', (e, add) => answerIncoming(add === true));
+  ipcMain.handle('launcher-status', () => launcherReply().status);
+  ipcMain.handle('launcher-install', () => {
+    let r;
+    try {
+      const icon = fs.readFileSync(path.join(__dirname, '..', 'ui', 'icon.png'));
+      r = L.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
+    } catch (err) {
+      r = { error: `The launcher could not be added (${err && err.code ? err.code : 'error'}).` };
+    }
+    if (r.error) {
+      say(r.error);
+      return launcherReply({ ok: false });
+    }
+    say(`Added to your applications menu${r.shortcut ? ' and desktop' : ''}. dsdl: links now open here, and always ask before anything is added.`);
+    return launcherReply({ ok: true });
+  });
+  ipcMain.handle('launcher-remove', () => {
+    try {
+      L.removeLauncher({ paths: launcherNow.launcherPaths() });
+    } catch (err) {
+      say(`The launcher could not be removed (${err && err.code ? err.code : 'error'}).`);
+      return launcherReply({ ok: false });
+    }
+    say('Removed from your applications menu and desktop; dsdl: links no longer open here.');
+    return launcherReply({ ok: true });
   });
   ipcMain.handle('open-browser', async (e, id) => {
     const item = queue.get(id);
@@ -438,12 +507,14 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-const primary = app.requestSingleInstanceLock();
+const primary = app.requestSingleInstanceLock({ links: L.linksFromArgv(process.argv.slice(1)) });
 if (!primary) {
   app.exit(0);
 } else {
-  app.on('second-instance', () => {
-    if (st.win) {
+  app.on('second-instance', (e, argv, cwd, data) => {
+    const links = data && Array.isArray(data.links) ? data.links : L.linksFromArgv(Array.isArray(argv) ? argv.slice(1) : []);
+    if (links.length && st.ram) offer(links, 'another app');
+    else if (st.win) {
       if (st.win.isMinimized()) st.win.restore();
       st.win.focus();
     }
@@ -463,6 +534,8 @@ if (!primary) {
     createWindow();
     if (!base.ram) notes.push('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');
     if (notes.length) say(notes.join(' '));
+    const first = L.linksFromArgv(process.argv.slice(1));
+    if (first.length) offer(first, 'the command line');
   });
 
   app.on('window-all-closed', () => app.quit());

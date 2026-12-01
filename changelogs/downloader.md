@@ -1,6 +1,24 @@
 # Desktop Downloader changelog
 
-Current version: `0.3.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.4.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.4.0 (2026-12-01)
+
+**Hand-off: links from other apps, and Add to menu.**
+
+- **Links from other apps.** The app now takes links on its command line (`DesktopDownloader <link> …`), and as `dsdl:` links (`dsdl:https://…`, `dsdl://https://…`, or with the link percent-encoded). If it is already running, a second start hands its links to the running copy and exits, so they join the same queue.
+  - Only `http`/`https` links are taken. Anything else, including a `dsdl:` link that does not wrap one, is dropped. At most 50 links wait at once.
+- **Nothing is added until you say so.** Links from outside appear in an **Add to queue?** card, each with its host and full address. **Add** queues them all; **Ignore** drops them all. A page or another program can offer a link, but only you can queue it.
+- **Add to menu** (shown only when running from an AppImage), the same way as Node Controller Desktop and Null Browser:
+  - The AppImage is copied to `~/.local/share/desktop-downloader/`.
+  - `~/.local/share/applications/desktopdownloader.desktop` is written, with `Exec=… %u` and `MimeType=x-scheme-handler/dsdl;`.
+  - The icon goes under `~/.local/share/icons/hicolor/256x256/apps/`, and the same launcher goes in the Desktop folder (from `user-dirs.dirs`).
+  - `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` is pointed at Desktop Downloader. Your other entries there stay as they are, and an app that already had `dsdl:` stays listed after it as a fallback.
+  - The app starts no other program to do this.
+- **Remove from menu** takes all of that away and gives `dsdl:` back to whatever had it before. The AppImage you ran is never touched.
+- **Tests.**
+  - Unit tests for the menu entry (and refusing a path it cannot quote safely), `mimeapps.list` handling (ours first, others kept, removed cleanly, idempotent), install and remove in a scratch home, and reading links from arguments.
+  - The smoke test starts the app with a `dsdl:` link, starts a second copy with three more arguments (one of them a `file:` link that is dropped), ignores them, accepts another, and adds and removes the menu entry in a scratch home.
 
 ## 0.3.0 (2026-12-01)
 
