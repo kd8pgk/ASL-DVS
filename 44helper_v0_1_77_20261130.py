@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.76"
+APP_VERSION = "0.1.77"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -3001,6 +3001,211 @@ _SVX_CHAN_INSTALL_CMD = (
     "if [ $rc -eq 0 ]; then echo 'chan_svx is installed. It is not loaded yet: the next steps set it up.'; fi; exit $rc"
 )
 
+_SVX_CHAN_CONF_PY = r"""import datetime
+import os
+import pwd
+import re
+import sys
+import tempfile
+
+F = "/etc/asterisk/svx.conf"
+SAMPLE = "/etc/asterisk/svx.conf.sample"
+RPT = "/etc/asterisk/rpt.conf"
+section = os.environ.get("SECTION", "")
+host = os.environ.get("HOST", "")
+port = os.environ.get("PORT", "")
+login = os.environ.get("LOGIN", "").upper()
+key = os.environ.get("KEY", "")
+call = os.environ.get("CALL", "").upper()
+tg = os.environ.get("TG", "")
+mon = ", ".join(x for x in os.environ.get("MON", "").split(",") if x)
+
+
+def stop(msg):
+    print("STOPPED: " + msg + " Nothing was changed.")
+    sys.exit(1)
+
+
+def find(lines, name):
+    start = None
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*\[" + re.escape(name) + r"\]\s*$", line):
+            start = i
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if re.match(r"^\s*\[", lines[j]):
+            end = j
+            break
+    return start, end
+
+
+def set_key(lines, name, k, v):
+    start, end = find(lines, name)
+    for i in range(start + 1, end):
+        if re.match(r"^\s*" + k + r"\s*=", lines[i]):
+            lines[i] = "%-8s = %s" % (k, v)
+            return
+    at = end
+    while at > start + 1 and not lines[at - 1].strip():
+        at -= 1
+    lines.insert(at, "%-8s = %s" % (k, v))
+
+
+def drop_key(lines, name, k):
+    start, end = find(lines, name)
+    for i in range(start + 1, end):
+        if re.match(r"^\s*" + k + r"\s*=", lines[i]):
+            del lines[i]
+            return
+
+
+def value(lines, name, k):
+    start, end = find(lines, name)
+    for i in range(start + 1, end):
+        m = re.match(r"^\s*" + k + r"\s*=\s*([^;]*?)\s*(;.*)?$", lines[i])
+        if m:
+            return m.group(1)
+    return ""
+
+
+if not os.path.isdir("/etc/asterisk"):
+    stop("There is no /etc/asterisk folder: ASL3 is not installed.")
+existed = os.path.exists(F)
+if not existed and not os.path.exists(SAMPLE):
+    stop("chan_svx is not installed (no svx.conf.sample). Run the chan_svx install step first.")
+try:
+    owner = pwd.getpwnam("asterisk")
+except KeyError:
+    stop("There is no asterisk user on this node.")
+
+lines = []
+if existed:
+    with open(F, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+else:
+    lines = ["; svx.conf written by 44helper for chan_svx.", "; Optional keys: see /etc/asterisk/svx.conf.sample", ""]
+
+for i, line in enumerate(lines):
+    m = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+    if m and m.group(1) != section and value(lines, m.group(1), "login").upper() == login:
+        stop("The login " + login + " is already used by section [" + m.group(1) + "]. Each section needs a login of its own.")
+
+created = find(lines, section) is None
+if created:
+    if lines and lines[-1].strip():
+        lines.append("")
+    lines.append("[" + section + "]")
+for k, v in (("host", host), ("port", port), ("login", login), ("password", key), ("callsign", call), ("tg", tg)):
+    set_key(lines, section, k, v)
+if mon:
+    set_key(lines, section, "monitor", mon)
+else:
+    drop_key(lines, section, "monitor")
+text = "\n".join(lines).rstrip("\n") + "\n"
+
+backup = ""
+if existed:
+    backup = F + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    with open(F, "rb") as src, open(backup, "wb") as dst:
+        dst.write(src.read())
+    os.chmod(backup, 0o640)
+    os.chown(backup, owner.pw_uid, owner.pw_gid)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(F), prefix=".svx.conf.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write(text)
+os.chmod(tmp, 0o640)
+os.chown(tmp, owner.pw_uid, owner.pw_gid)
+os.replace(tmp, F)
+
+print(("Created " if not existed else ("Added section to " if created else "Updated section in ")) + F + " (mode 640, owner asterisk).")
+print("[" + section + "]  " + host + ":" + port + "  login " + login + "  callsign " + call + "  TG " + tg + "  monitor " + (mon or "none"))
+print("Password: set (" + str(len(key)) + " characters, not shown).")
+if backup:
+    print("The old file was kept as " + backup)
+try:
+    with open(RPT, encoding="utf-8", errors="replace") as f:
+        rpt = f.read()
+except OSError:
+    rpt = ""
+if not re.search(r"^\s*\[" + re.escape(section) + r"\]", rpt, re.M):
+    print("Note: rpt.conf has no [" + section + "] node stanza. Use the number of the node this connection serves.")
+print("Nothing is loaded or connected yet: rpt.conf is not changed and Asterisk is not restarted.")
+"""
+
+_SVX_CHAN_ENABLE_PY = r"""import datetime
+import glob
+import os
+import re
+import sys
+import tempfile
+
+F = "/etc/asterisk/modules.conf"
+
+
+def stop(msg):
+    print("STOPPED: " + msg + " Nothing was changed.")
+    sys.exit(1)
+
+
+mods = glob.glob("/usr/lib/*/asterisk/modules/chan_svx.so") + glob.glob("/usr/lib/asterisk/modules/chan_svx.so")
+if not mods:
+    stop("chan_svx.so is not installed. Run the chan_svx install step first.")
+if not os.path.isfile(F):
+    stop(F + " does not exist.")
+with open(F, encoding="utf-8", errors="replace") as f:
+    lines = f.read().splitlines()
+
+load = re.compile(r"^\s*(load|preload|require)\s*=>?\s*chan_svx(\.so)?\b")
+noload = re.compile(r"^\s*noload\s*=>?\s*chan_svx(\.so)?\b")
+off = re.compile(r"^\s*;+\s*load\s*=>?\s*chan_svx\.so")
+head = re.compile(r"^\s*\[modules\]\s*$")
+
+if any(load.match(x) for x in lines):
+    print("modules.conf already loads chan_svx. Nothing to change.")
+    sys.exit(0)
+
+done = []
+for i, x in enumerate(lines):
+    if noload.match(x):
+        lines[i] = "; " + x.strip() + "   ; turned off by 44helper"
+        done.append("noload line commented out")
+at = next((i for i, x in enumerate(lines) if off.match(x)), None)
+if at is not None:
+    lines[at] = "load = chan_svx.so"
+    done.append("the commented load line is on")
+else:
+    top = next((i for i, x in enumerate(lines) if head.match(x)), None)
+    if top is None:
+        stop("modules.conf has no [modules] section.")
+    lines.insert(top + 1, "load = chan_svx.so")
+    done.append("load line added to [modules]")
+
+st = os.stat(F)
+backup = F + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+with open(F, "rb") as src, open(backup, "wb") as dst:
+    dst.write(src.read())
+os.chmod(backup, st.st_mode & 0o7777)
+os.chown(backup, st.st_uid, st.st_gid)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(F), prefix=".modules.conf.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
+os.chmod(tmp, st.st_mode & 0o7777)
+os.chown(tmp, st.st_uid, st.st_gid)
+os.replace(tmp, F)
+print("modules.conf: " + "; ".join(done) + ".")
+print("The old file was kept as " + backup)
+print("Asterisk is not restarted: the module loads at its next restart. rpt.conf is not changed.")
+"""
+
+def _svx_chan_conf_cmd(section: str, host: str, port: str, login: str, key: str, call: str, tg: str, mon: str) -> str:
+    return (f"sudo env SECTION='{section}' HOST='{host}' PORT='{port}' LOGIN='{login}' KEY='{key}' CALL='{call}' "
+            f"TG='{tg}' MON='{mon}' python3 - <<'PYEOF'\n{_SVX_CHAN_CONF_PY}PYEOF")
+
+_SVX_CHAN_ENABLE_CMD = "sudo python3 - <<'PYEOF'\n" + _SVX_CHAN_ENABLE_PY + "PYEOF"
+
 def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
     return [
         {"id": "prereqs", "num": 1, "title": "Install prerequisites",
@@ -3053,7 +3258,41 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "modules.conf. Nothing is loaded, no reflector is contacted and rpt.conf is not changed. The "
                  "module was built for asl3-asterisk 22.9.0: if the node runs another Asterisk, Asterisk refuses "
                  "to load it when you enable it later, and nothing else is affected."},
-        {"id": "install_appliance", "num": 12, "title": "(Optional) Full ASL3 Appliance branding/firewall defaults",
+        {"id": "svx_chan_conf", "num": 12, "title": "(Optional) chan_svx: write the reflector connection (svx.conf)",
+         "fields": [
+             {"id": "node", "label": "Node number this connection serves (the section name, as in rxchannel = SVX/1999)",
+              "type": "text", "default": ""},
+             {"id": "svx_host", "label": "Reflector host name or IP address", "type": "text", "default": ""},
+             {"id": "refl_port", "label": "Reflector port", "type": "text", "default": "5300"},
+             {"id": "svx_login", "label": "Login for this node (its own, like W1ABC-N; not one another client uses)",
+              "type": "text", "default": ""},
+             {"id": "refl_key", "label": "Password (auth key) for that login", "type": "password", "default": ""},
+             {"id": "callsign", "label": "Callsign", "type": "text", "default": ""},
+             {"id": "refl_tg", "label": "Talkgroup to select (TX and main RX)", "type": "text", "default": ""},
+             {"id": "svx_monitor", "label": "Extra talkgroups to listen to (optional, separated by commas)",
+              "type": "text", "default": ""},
+         ],
+         "cmd_template": _svx_chan_conf_cmd("{{node}}", "{{svx_host}}", "{{refl_port}}", "{{svx_login}}", "{{refl_key}}",
+                                            "{{callsign}}", "{{refl_tg}}", "{{svx_monitor}}"),
+         "cmd": _svx_chan_conf_cmd("1999", "reflector.example.org", "5300", "MYCALL-N", "CHANGE_ME", "MYCALL", "24016", ""),
+         "timeout": 60,
+         "note": "Writes one [section] of /etc/asterisk/svx.conf (mode 640, owner asterisk). A new file is made when "
+                 "there is none. If the section already exists only the keys on this form are changed, so tuning "
+                 "keys such as rx_gain or tx_hold stay, and the other sections are untouched; the old file is kept "
+                 "beside it as svx.conf.44h-<date>. Logins and callsign are made upper case (the reflector is case "
+                 "sensitive). It refuses a login another section already uses, because the reflector drops one of "
+                 "two clients with the same login. Needs the install step first. The password is not shown in the "
+                 "output, but it is in this step's command while it runs (visible in ps), as with the other password "
+                 "steps. Nothing is loaded or connected: rpt.conf is not changed and Asterisk is not restarted."},
+        {"id": "svx_chan_enable", "num": 13, "title": "(Optional) chan_svx: turn on the module (modules.conf)",
+         "cmd": _SVX_CHAN_ENABLE_CMD, "timeout": 60,
+         "note": "Turns on the commented load line the package left in /etc/asterisk/modules.conf (or adds "
+                 "load = chan_svx.so inside [modules]), and comments out a noload line for it if there is one. The "
+                 "old file is kept beside it as modules.conf.44h-<date>. Running it again changes nothing. Asterisk is "
+                 "not restarted, so the module loads at its next restart, and rpt.conf is not changed: a node uses "
+                 "the connection only once its rxchannel is set to SVX/<section>. If the module was built for another "
+                 "Asterisk than this one, Asterisk refuses to load it and says so in its log; nothing else is affected."},
+        {"id": "install_appliance", "num": 14, "title": "(Optional) Full ASL3 Appliance branding/firewall defaults",
          "cmd": _asl3_appliance_cmd(distro_deb_suffix),
          "timeout": 900,
          "note": "Optional. Applies appliance branding, web rules and pre-configured firewall defaults. "
@@ -3062,9 +3301,9 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "asl3-appliance plus asl3-appliance-pi on a Pi, or asl3-appliance plus asl3-appliance-pc on a PC. "
                  "The Pi package pulls in apache2 for its fallback-AP WiFi-setup feature. AllStarLink's current docs "
                  "describe this path for Debian 13 only. Skip this step if you don't want appliance branding."},
-        {"id": "allmon3_delete_default", "num": 13, "title": "Remove default Allmon3 account",
+        {"id": "allmon3_delete_default", "num": 15, "title": "Remove default Allmon3 account",
          "cmd": "sudo allmon3-passwd --delete allmon3"},
-        {"id": "allmon3_set_admin", "num": 14, "title": "Set Allmon3 admin password",
+        {"id": "allmon3_set_admin", "num": 16, "title": "Set Allmon3 admin password",
          "fields": [
              {"id": "username", "label": "Username", "type": "text", "default": "admin"},
              {"id": "password", "label": "Password", "type": "password", "default": ""},
@@ -3078,18 +3317,18 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "will briefly appear in the shell's process list (ps) and, depending on shell config, in "
                  "command history — acceptable for a one-time node setup step, but don't reuse a sensitive "
                  "password here."},
-        {"id": "enable_allmon3", "num": 15, "title": "Enable Allmon3 service",
+        {"id": "enable_allmon3", "num": 17, "title": "Enable Allmon3 service",
          "cmd": "sudo systemctl enable --now allmon3"},
-        {"id": "enable_astdb_timer", "num": 16, "title": "Enable node database updater timer",
+        {"id": "enable_astdb_timer", "num": 18, "title": "Enable node database updater timer",
          "cmd": "sudo systemctl enable --now asl3-update-astdb.timer"},
-        {"id": "run_asl_menu", "num": 17, "title": "Configure node settings (asl-menu)",
+        {"id": "run_asl_menu", "num": 19, "title": "Configure node settings (asl-menu)",
          "cmd": "sudo asl-menu",
          "manual": True,
          "note": "INTERACTIVE — full-screen console menu, not a one-shot command. This engine has no stdin "
                  "channel to drive it, so it is not run via the Run button here. SSH into the node (or use "
                  "the Cockpit terminal at the address shown for the Cockpit-socket step above) and run "
                  "`sudo asl-menu` there to complete Node Settings / radio interface configuration."},
-        _config_save_step("asl3_save_restore", 18),
+        _config_save_step("asl3_save_restore", 20),
     ]
 
 _ASL3_INSTALL_BOOKWORM: list[dict] = _asl3_install_steps("deb12")
@@ -3119,15 +3358,23 @@ def _asl3_purge_steps() -> list[dict]:
         {"id": "purge_cleanup_tmp", "num": 5, "title": "Clean up downloaded repo package file",
          "cmd": "sudo rm -f /tmp/asl-apt-repos.*.deb",
          "note": "Removes the leftover .deb fetched in install step 2 (fetch_repo)."},
-        {"id": "purge_config", "num": 6, "title": "(Optional) Remove leftover node config",
+        {"id": "purge_svx_conf", "num": 6, "title": "(Optional) Remove the chan_svx connection file (svx.conf)",
+         "cmd": "sudo rm -f /etc/asterisk/svx.conf /etc/asterisk/svx.conf.44h-* && echo 'svx.conf and its saved copies are removed.'",
+         "auto": False,
+         "note": "NOT run automatically. `apt purge asl3-chan-svx` keeps /etc/asterisk/svx.conf because the package "
+                 "does not own it, and that file holds the reflector login and password, with the copies the "
+                 "chan_svx steps made beside it (svx.conf.44h-<date>). Run this to delete them. Skip it if you will "
+                 "reinstall chan_svx and want the same connection. The sample file the package ships is removed by "
+                 "the purge itself."},
+        {"id": "purge_config", "num": 7, "title": "(Optional) Remove leftover node config",
          "cmd": "sudo rm -rf /etc/asterisk",
          "auto": False,
          "note": "NOT run automatically as part of a normal purge pass — this deletes rpt.conf and any other "
                  "Asterisk/ASL3 config, including node number, callsign, and radio-interface settings entered "
-                 "through asl-menu (install step 17), which `apt purge` does not always remove on its own. Only "
+                 "through asl-menu (the asl-menu install step), which `apt purge` does not always remove on its own. Only "
                  "run this if you actually want a completely clean slate for a fresh install; skip it if you "
                  "plan to reinstall onto the same node identity."},
-        _cockpit_purge_step(7),
+        _cockpit_purge_step(8),
     ]
 
 _ASL3_PURGE_BOOKWORM: list[dict] = _asl3_purge_steps()
@@ -5124,6 +5371,11 @@ _STEP_FIELD_RULES = {
     "svx_rrefl": (re.compile(r"no|yes"), "choose no or yes"),
     "refl_host": (re.compile(r"[A-Za-z0-9.-]{1,100}(:[0-9]{1,5})?(,[A-Za-z0-9.-]{1,100}(:[0-9]{1,5})?){0,3}"),
                   "use a host name or IP address (up to 4, separated by commas, each with an optional :port)"),
+    "svx_host": (re.compile(r"[A-Za-z0-9.-]{1,100}"), "use one host name or IP address, with no port and no spaces"),
+    "svx_login": (re.compile(r"[A-Za-z0-9-]{3,20}"),
+                  "use 3 to 20 letters, digits or -, for example W1ABC-N (a login of this node's own)"),
+    "svx_monitor": (re.compile(r"([0-9]{1,9}(,[0-9]{1,9}){0,19})?"),
+                    "use talkgroup numbers separated by commas, or leave it blank"),
     "refl_port": (re.compile(r"[0-9]{1,5}"), "use a number from 1 to 65535"),
     "refl_key": (re.compile(r"[A-Za-z0-9._+=@%^~,:-]{6,64}"),
                  "use 6 to 64 letters, digits and . _ + = @ % ^ ~ , : - (no spaces, quotes, / or &)"),

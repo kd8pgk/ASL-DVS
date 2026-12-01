@@ -627,7 +627,8 @@ STEP_SAMPLES = {"callsign": "W1TEST", "dmrid": "3123456", "port": "8080", "rx_po
                 "allowlist": "", "cruser": "pi", "crfolder": "~/claude-remote", "password": "Secret1",
                 "refl_host": "127.0.0.1", "refl_port": "5300", "refl_key": "TestKey123", "refl_tg": "0",
                 "refl_monitor": "91,240+", "svx_use": "bridge", "svx_rtype": "cm108", "svx_audio": "auto",
-                "svx_rdev": "auto", "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no"}
+                "svx_rdev": "auto", "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no",
+                "svx_host": "reflector.example.org", "svx_login": "W1TEST-N", "svx_monitor": "24020,9990"}
 STEP_TABLES = ("_ASL3_SCRIPTS", "_DVSWITCH_SCRIPTS", "_SVXLINK_SCRIPTS", "_M17_SCRIPTS", "_AMP_SCRIPTS",
                "_CF_SCRIPTS", "_CR_SCRIPTS")
 

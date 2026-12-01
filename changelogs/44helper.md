@@ -1,6 +1,18 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_76_20261130.py`. Newest entries first.
+Current file: `44helper_v0_1_77_20261130.py`. Newest entries first.
+
+## 0.1.77 (2026-11-30)
+
+chan_svx stage 2 of 3: the ASL3 tab can now write the reflector connection and turn the module on. This is a release: two new steps that change the node's config files.
+
+- **chan_svx: write the reflector connection (svx.conf).** A form for the node number (the section name, as in `rxchannel = SVX/1999`), reflector host and port, the node's own login, its password, callsign, talkgroup and optional extra talkgroups to listen to. It writes `/etc/asterisk/svx.conf` (mode 640, owner asterisk), making the file when there is none. If the section exists only the keys on the form change, so tuning keys such as `rx_gain` and `tx_hold` and every other section stay; a changed file is first kept as `svx.conf.44h-<date>`. Login and callsign are made upper case, because the reflector is case sensitive. A login already used by another section is refused, since the reflector drops one of two clients with the same login. The password is not shown in the output and is not filled in from the SvxLink step (a node needs a login of its own). It does appear in the step's command while it runs, as with the other password steps.
+- **chan_svx: turn on the module (modules.conf).** Turns on the commented `load = chan_svx.so` line the package leaves, or adds it inside `[modules]`, and comments out a `noload` line for it. The old file is kept as `modules.conf.44h-<date>`. Running it again changes nothing.
+- **Nothing is restarted or connected yet.** `rpt.conf` is not changed and Asterisk is not restarted, so the module loads at its next restart and no node uses the connection until its `rxchannel` is `SVX/<section>`. Stage 3 adds that, the restart and a check with `svx show`.
+- **Uninstall:** a new optional step, *Remove the chan_svx connection file (svx.conf)*, is not run automatically. `apt purge asl3-chan-svx` keeps `svx.conf` (the package does not own it), and it holds the reflector password. The step deletes it and the saved copies.
+- Three new field rules for the form: `svx_host` (one host name, no port), `svx_login` and `svx_monitor`.
+- The later install steps move up by two (Appliance 14, Allmon3 steps 15 to 18, asl-menu 19, Restore point 20). The asl-menu note in the uninstall list now names the step instead of its number.
+- Tests: `ci/test_h44_chan_svx.py` now runs both scripts against temporary files (new file, existing section, extra sections, duplicate login, blank monitor, noload, repeat runs), and runs the whole form step through its own command.
 
 ## 0.1.76 (2026-11-30)
 

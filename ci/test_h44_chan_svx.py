@@ -60,6 +60,14 @@ class ChanSvxSteps(unittest.TestCase):
         cmd = steps("purge", "trixie")["purge_packages"]["cmd"]
         self.assertIn("asl3-chan-svx", cmd)
 
+    def test_purge_can_remove_the_connection_file_but_never_by_itself(self):
+        st = steps("purge", "trixie")["purge_svx_conf"]
+        self.assertIs(st["auto"], False)
+        self.assertEqual(st["cmd"].split(" && ")[0], "sudo rm -f /etc/asterisk/svx.conf /etc/asterisk/svx.conf.44h-*")
+        ids = [x["id"] for x in h._ASL3_SCRIPTS["purge"]["trixie"]]
+        self.assertLess(ids.index("asl3_cleanup_report"), ids.index("purge_svx_conf"))
+        self.assertLess(ids.index("purge_svx_conf"), ids.index("purge_config"))
+
     def test_download_is_pinned_to_a_commit_and_every_build_has_a_hash(self):
         self.assertRegex(h._SVX_CHAN_COMMIT, r"^[0-9a-f]{40}$")
         self.assertEqual(sorted(h._SVX_CHAN_SHA256),
@@ -167,6 +175,214 @@ class ChanSvxCheckCommand(unittest.TestCase):
         self.assertIn("Verdict:", r.stdout)
         for word in ("sudo ", "apt install", "dpkg -i", "wget", "tee ", " > /etc"):
             self.assertNotIn(word, h._SVX_CHAN_CHECK_CMD)
+
+
+SAMPLE_CONF = "[1999]\nhost = old.example.org\nport = 5300\nlogin = OLD-N\npassword = oldpw12\ncallsign = OLD\ntg = 1\nrx_gain = 3\n"
+
+
+class Sandbox(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.ast = os.path.join(self.root, "asterisk")
+        os.makedirs(self.ast)
+        self.lib = os.path.join(self.root, "lib")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def path(self, name):
+        return os.path.join(self.ast, name)
+
+    def put(self, name, text):
+        with open(self.path(name), "w") as f:
+            f.write(text)
+
+    def get(self, name):
+        with open(self.path(name)) as f:
+            return f.read()
+
+    def adapt(self, text):
+        return (text.replace("/etc/asterisk", self.ast).replace("/usr/lib", self.lib)
+                .replace('pwd.getpwnam("asterisk")', "pwd.getpwuid(os.getuid())"))
+
+    def backups(self, name):
+        return [x for x in os.listdir(self.ast) if x.startswith(name + ".44h-")]
+
+
+class ChanSvxConfScript(Sandbox):
+    VALUES = dict(SECTION="1999", HOST="reflector.example.org", PORT="5300", LOGIN="mycall-n", KEY="Secret-Key9",
+                  CALL="mycall", TG="24016", MON="")
+
+    def run_py(self, **over):
+        env = dict(os.environ, **dict(self.VALUES, **over))
+        return subprocess.run([sys.executable, "-I", "-c", self.adapt(h._SVX_CHAN_CONF_PY)], capture_output=True,
+                              text=True, env=env, timeout=60)
+
+    def test_new_file_from_nothing(self):
+        self.put("svx.conf.sample", "; sample\n")
+        r = self.run_py()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = self.get("svx.conf")
+        for line in ("[1999]", "host     = reflector.example.org", "port     = 5300", "login    = MYCALL-N",
+                     "password = Secret-Key9", "callsign = MYCALL", "tg       = 24016"):
+            self.assertIn(line, text.splitlines())
+        self.assertNotIn("monitor", text)
+        self.assertEqual(os.stat(self.path("svx.conf")).st_mode & 0o777, 0o640)
+        self.assertNotIn("Secret-Key9", r.stdout + r.stderr)
+        self.assertIn("Password: set (11 characters, not shown)", r.stdout)
+        self.assertEqual(self.backups("svx.conf"), [])
+        self.assertIn("no [1999] node stanza", r.stdout)
+
+    def test_existing_section_keeps_tuning_and_other_sections(self):
+        self.put("svx.conf", SAMPLE_CONF + "\n[1998]\nhost = a.example.org\nlogin = OTHER-N\ntg = 7\n")
+        self.put("rpt.conf", "[1999]\nrxchannel = SVX/1999\n")
+        r = self.run_py(MON="24020,9990")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = self.get("svx.conf")
+        self.assertIn("rx_gain = 3", text)
+        self.assertIn("host     = reflector.example.org", text)
+        self.assertIn("monitor  = 24020, 9990", text)
+        self.assertNotIn("old.example.org", text)
+        self.assertIn("[1998]\nhost = a.example.org\nlogin = OTHER-N\ntg = 7", text)
+        self.assertEqual(len(self.backups("svx.conf")), 1)
+        with open(self.path(self.backups("svx.conf")[0])) as f:
+            self.assertEqual(f.read(), SAMPLE_CONF + "\n[1998]\nhost = a.example.org\nlogin = OTHER-N\ntg = 7\n")
+        self.assertNotIn("no [1999] node stanza", r.stdout)
+        self.assertNotIn("Secret-Key9", r.stdout + r.stderr)
+
+    def test_blank_monitor_removes_the_line_and_rerun_is_stable(self):
+        self.put("svx.conf", SAMPLE_CONF + "monitor = 5, 6\n")
+        self.assertEqual(self.run_py().returncode, 0)
+        first = self.get("svx.conf")
+        self.assertNotIn("monitor", first)
+        self.assertEqual(self.run_py().returncode, 0)
+        self.assertEqual(self.get("svx.conf"), first)
+
+    def test_a_second_section_is_added(self):
+        self.put("svx.conf", SAMPLE_CONF)
+        r = self.run_py(SECTION="1998", LOGIN="second-n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = self.get("svx.conf")
+        self.assertIn("[1999]", text)
+        self.assertIn("[1998]\nhost     = reflector.example.org", text)
+        self.assertIn("Added section to", r.stdout)
+
+    def test_a_login_used_elsewhere_is_refused(self):
+        self.put("svx.conf", SAMPLE_CONF)
+        r = self.run_py(SECTION="1998", LOGIN="old-n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("already used by section [1999]", r.stdout)
+        self.assertEqual(self.get("svx.conf"), SAMPLE_CONF)
+        self.assertEqual(self.backups("svx.conf"), [])
+
+    def test_needs_the_package(self):
+        r = self.run_py()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Run the chan_svx install step first", r.stdout)
+        self.assertFalse(os.path.exists(self.path("svx.conf")))
+
+    def test_whole_step_through_its_own_command(self):
+        self.put("svx.conf.sample", "; sample\n")
+        step = steps("install", "trixie")["svx_chan_conf"]
+        fields = {"node": "1999", "svx_host": "reflector.example.org", "refl_port": "5300", "svx_login": "mycall-n",
+                  "refl_key": "Secret-Key9", "callsign": "mycall", "refl_tg": "24016", "svx_monitor": "24020,9990"}
+        cmd, why = h._step_command(step, fields)
+        self.assertEqual(why, "")
+        bin_dir = os.path.join(self.root, "bin")
+        os.makedirs(bin_dir)
+        with open(os.path.join(bin_dir, "sudo"), "w") as f:
+            f.write("#!/bin/bash\nexec \"$@\"\n")
+        os.chmod(os.path.join(bin_dir, "sudo"), 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        r = subprocess.run(["bash", "-c", self.adapt(cmd)], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("monitor  = 24020, 9990", self.get("svx.conf"))
+        self.assertIn("login    = MYCALL-N", self.get("svx.conf"))
+
+    def test_the_form_refuses_what_could_break_the_command(self):
+        step = steps("install", "bookworm")["svx_chan_conf"]
+        good = {"node": "1999", "svx_host": "reflector.example.org", "refl_port": "5300", "svx_login": "MYCALL-N",
+                "refl_key": "Secret-Key9", "callsign": "MYCALL", "refl_tg": "24016", "svx_monitor": ""}
+        for field, bad in (("svx_host", "a.org; reboot"), ("svx_host", "host:5300"), ("svx_login", "A B"),
+                           ("refl_key", "it's-a-key"), ("refl_key", "short"), ("svx_monitor", "24020, 9990"),
+                           ("svx_monitor", "1;2"), ("node", "19 99")):
+            cmd, why = h._step_command(step, dict(good, **{field: bad}))
+            self.assertEqual(cmd, "", (field, bad))
+            self.assertTrue(why, (field, bad))
+
+    def test_password_field_is_hidden_and_not_prefilled_from_svxlink(self):
+        step = steps("install", "bookworm")["svx_chan_conf"]
+        pw = [f for f in step["fields"] if f["id"] == "refl_key"][0]
+        self.assertEqual(pw["type"], "password")
+        self.assertNotIn(("svx_chan_conf", "refl_key"), h._BLD_PREFILL_STEP)
+
+
+class ChanSvxEnableScript(Sandbox):
+    def setUp(self):
+        super().setUp()
+        d = os.path.join(self.lib, "aarch64-linux-gnu", "asterisk", "modules")
+        os.makedirs(d)
+        with open(os.path.join(d, "chan_svx.so"), "wb") as f:
+            f.write(b"x")
+
+    def run_py(self):
+        return subprocess.run([sys.executable, "-I", "-c", self.adapt(h._SVX_CHAN_ENABLE_PY)], capture_output=True,
+                              text=True, timeout=60)
+
+    def test_uncomments_the_packages_line_in_place(self):
+        self.put("modules.conf", "[modules]\nautoload = no\n\n; --- chan_svx (added by asl3-chan-svx; uncomment) ---\n"
+                                 "; load = chan_svx.so\nload = app_rpt.so\n")
+        r = self.run_py()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.get("modules.conf").splitlines().count("load = chan_svx.so"), 1)
+        self.assertNotIn("; load = chan_svx.so", self.get("modules.conf"))
+        self.assertEqual(len(self.backups("modules.conf")), 1)
+        again = self.run_py()
+        self.assertEqual(again.returncode, 0)
+        self.assertIn("Nothing to change", again.stdout)
+        self.assertEqual(len(self.backups("modules.conf")), 1)
+
+    def test_line_disabled_by_removal_comes_back_clean(self):
+        self.put("modules.conf", "[modules]\n; load = chan_svx.so   ; disabled: asl3-chan-svx removed\n")
+        self.assertEqual(self.run_py().returncode, 0)
+        self.assertEqual(self.get("modules.conf"), "[modules]\nload = chan_svx.so\n")
+
+    def test_adds_the_line_inside_modules_when_there_is_none(self):
+        self.put("modules.conf", "[global]\nx = 1\n[modules]\nautoload = no\n")
+        self.assertEqual(self.run_py().returncode, 0)
+        self.assertEqual(self.get("modules.conf"), "[global]\nx = 1\n[modules]\nload = chan_svx.so\nautoload = no\n")
+
+    def test_a_noload_line_is_turned_off(self):
+        self.put("modules.conf", "[modules]\nnoload = chan_svx.so\n")
+        self.assertEqual(self.run_py().returncode, 0)
+        text = self.get("modules.conf")
+        self.assertIn("; noload = chan_svx.so", text)
+        self.assertIn("\nload = chan_svx.so\n", text)
+
+    def test_already_loading_changes_nothing(self):
+        self.put("modules.conf", "[modules]\nload => chan_svx.so\n")
+        r = self.run_py()
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.get("modules.conf"), "[modules]\nload => chan_svx.so\n")
+        self.assertEqual(self.backups("modules.conf"), [])
+
+    def test_refuses_without_the_module_or_a_modules_section(self):
+        self.put("modules.conf", "[global]\n")
+        r = self.run_py()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no [modules] section", r.stdout)
+        shutil.rmtree(self.lib)
+        r = self.run_py()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not installed", r.stdout)
+        self.assertEqual(self.get("modules.conf"), "[global]\n")
+
+    def test_the_step_is_listed_after_the_config_step(self):
+        ids = [s["id"] for s in h._ASL3_SCRIPTS["install"]["trixie"]]
+        self.assertEqual(ids[ids.index("svx_chan_install") + 1:ids.index("svx_chan_install") + 3],
+                         ["svx_chan_conf", "svx_chan_enable"])
+        self.assertLess(ids.index("svx_chan_enable"), ids.index("install_appliance"))
 
 
 if __name__ == "__main__":
