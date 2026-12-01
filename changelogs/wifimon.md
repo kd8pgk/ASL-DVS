@@ -1,6 +1,14 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_60_0_20261130.py`. Newest entries first.
+Current file: `wifimon_v5_61_0_20261201.py`. Newest entries first.
+
+## 5.61.0 (2026-12-01)
+
+One shared password check. This is a release: the login's password check changed.
+
+- **One password check for every tool.** The `/etc/shadow` fallback (used when PAM gives no answer) already held a lock around `crypt(3)`, but loaded libcrypt again for every login and tried only one library name. It now uses the shared `CryptCheck` from `shared/confio.py`, the same code as the other tools.
+- **Shared `CryptCheck`** (`shared/confio.py`): finds libcrypt once (`libcrypt.so.1`, `.so.2`, `.so`, the system's own name, then `libc.so.6`), refuses a locked or empty account hash (`!` or `*`) and a password with a NUL byte without calling `crypt(3)`, and logs once per hash type when libcrypt does not know the root password's hash (for example yescrypt `$y$` on an old libxcrypt) instead of refusing every login silently. `_crypt_verify` is now a one-line wrapper around it.
+- Shared code: `_glob_pyc`, `_prune_pyc` and `_pyc_for` are now copied from `shared/confio.py` (they import what they use themselves; same behaviour).
 
 ## 5.60.0 (2026-11-30)
 

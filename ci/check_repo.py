@@ -55,7 +55,15 @@ JS_COPIES = (
     ("nulldownloader/src/page.js", "nullbrowser/src/download.js", ("displayOf",)),
     ("nulldownloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
     ("nullreader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
-    ("nullreader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
+    ("nullreader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase", "ownerTag", "prelaunchDir")),
+    ("desktop/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
+    ("desktop/src/policy.js", "nullbrowser/src/policy.js", ("unsafeSwitches",)),
+    ("nullbrowser/src/shot.js", "nullbrowser/src/download.js", ("sha256", "uniqueName")),
+    ("nullbrowser/src/viewmain.js", "nullbrowser/src/popguard.js", ("contents",)),
+    ("nulldownloader/src/feeds.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
+    ("nulldownloader/src/release.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
+    ("nulldownloader/src/store.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
+    ("nullreader/ui/app.js", "nulldownloader/ui/app.js", ("$",)),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")

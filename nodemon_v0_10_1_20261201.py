@@ -4,7 +4,6 @@ import argparse
 import configparser
 import glob
 import gzip
-import hmac
 import http.client
 import ipaddress
 import json
@@ -26,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -234,57 +233,86 @@ def _read_shadow_hash(account):
         log_event(f"_read_shadow_hash: {exc}", "warn")
     return None
 
-_libcrypt_handle = None
-_libcrypt_name = None
-_hash_warned = set()
 
-_crypt_lock = threading.Lock()
+class CryptCheck:
+    def __init__(self, warn=None):
+        import threading
+        self.warn = warn
+        self.lock = threading.Lock()
+        self.fn = None
+        self.name = ""
+        self.warned = set()
 
-def _crypt_verify(password, stored_hash):
-    global _libcrypt_handle, _libcrypt_name
-    if _libcrypt_handle is None:
+    def say(self, text):
+        if self.warn is not None:
+            try:
+                self.warn(text)
+            except Exception:
+                pass
+
+    def load(self):
         import ctypes
         import ctypes.util
-        found = None
         for name in ("libcrypt.so.1", "libcrypt.so.2", "libcrypt.so",
                      ctypes.util.find_library("crypt"), "libc.so.6"):
             if not name:
                 continue
             try:
-                lib = ctypes.CDLL(name)
-                lib.crypt.restype = ctypes.c_char_p
-                lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-                found = lib
-                _libcrypt_name = name
-                break
+                fn = ctypes.CDLL(name).crypt
+                fn.restype = ctypes.c_char_p
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
             except (OSError, AttributeError):
                 continue
-        _libcrypt_handle = found if found is not None else False
-        if _libcrypt_handle is False:
-            log_event("_crypt_verify: no usable libcrypt found on this system", "warn")
-    if _libcrypt_handle is False:
+            self.name = name
+            return fn
+        self.say("_crypt_verify: no usable libcrypt found on this system")
         return False
-    try:
-        with _crypt_lock:
-            result = _libcrypt_handle.crypt(password.encode("utf-8", "surrogateescape"),
-                                            stored_hash.encode("utf-8", "surrogateescape"))
-            result = result.decode("utf-8", "surrogateescape") if result is not None else None
-    except Exception as exc:
-        log_event(f"_crypt_verify: crypt(3) call failed: {exc}", "warn")
-        return False
-    if result is None or result.startswith("*"):
-        _warn_hash_once(stored_hash)
-        return False
-    return hmac.compare_digest(result, stored_hash)
 
-def _warn_hash_once(stored_hash):
-    parts = stored_hash.split("$")
-    prefix = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
-    if prefix in _hash_warned:
-        return
-    _hash_warned.add(prefix)
-    log_event(f"Root password hash type ${prefix}$ was not accepted by {_libcrypt_name or 'libcrypt'}; "
-              "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.", "warn")
+    def verify(self, password, stored_hash):
+        import hmac
+        if not isinstance(password, str) or not isinstance(stored_hash, str):
+            return False
+        if not stored_hash or stored_hash[0] in "!*":
+            return False
+        try:
+            secret = password.encode("utf-8", "surrogateescape")
+            salt = stored_hash.encode("utf-8", "surrogateescape")
+        except UnicodeError:
+            return False
+        if b"\0" in secret or b"\0" in salt:
+            return False
+        with self.lock:
+            if self.fn is None:
+                self.fn = self.load()
+            if self.fn is False:
+                return False
+            try:
+                out = self.fn(secret, salt)
+            except Exception as exc:
+                self.say(f"_crypt_verify: crypt(3) call failed: {exc}")
+                return False
+        if not out or out.startswith(b"*"):
+            self.unsupported(stored_hash)
+            return False
+        return hmac.compare_digest(out, salt)
+
+    def unsupported(self, stored_hash):
+        parts = stored_hash.split("$")
+        kind = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
+        with self.lock:
+            if kind in self.warned:
+                return
+            self.warned.add(kind)
+        self.say(f"Password hash type ${kind}$ was not accepted by {self.name or 'libcrypt'}; "
+                 "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.")
+
+
+_crypt = CryptCheck(lambda text: log_event(text, "warn"))
+
+
+def _crypt_verify(password, stored_hash):
+    return _crypt.verify(password, stored_hash)
+
 
 def _verify_root_password(password):
     if not password:
@@ -672,6 +700,7 @@ _TAILNET = ipaddress.ip_network("100.64.0.0/10")
 _PROXY_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "Tailscale-Funnel-Request")
 
 def _parse_ip(text):
+    import ipaddress
     try:
         ip = ipaddress.ip_address(str(text).strip().strip("[]"))
     except ValueError:
@@ -1781,6 +1810,7 @@ def port_open(port, timeout=0.3):
 
 
 def page_answers(path, port=80, timeout=0.5):
+    import http.client
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("HEAD", path)

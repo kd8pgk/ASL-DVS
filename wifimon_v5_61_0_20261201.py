@@ -8,7 +8,6 @@ import ctypes
 import ctypes.util
 import getpass
 import hashlib
-import hmac
 import io
 import json
 import logging
@@ -34,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.60.0"
+APP_VERSION = "5.61.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -446,14 +445,17 @@ def _write_launcher() -> None:
     print(f"  [+] Wrote launcher {_LAUNCHER_PATH}")
 
 def _pyc_for(src: str) -> list:
+    import os
     name = os.path.splitext(os.path.basename(src))[0]
     return _glob_pyc(os.path.dirname(src), name)
 
 def _glob_pyc(dir_path: str, name: str = "*") -> list:
-    import glob as _g
-    return _g.glob(os.path.join(dir_path, "__pycache__", f"{name}.*.pyc"))
+    import glob
+    import os
+    return glob.glob(os.path.join(dir_path, "__pycache__", f"{name}.*.pyc"))
 
 def _prune_pyc(dir_path: str) -> None:
+    import os
     for pyc in _glob_pyc(dir_path):
         name = os.path.basename(pyc).split(".", 1)[0]
         if not os.path.exists(os.path.join(dir_path, name + ".py")):
@@ -5749,7 +5751,6 @@ def _hotspot_recover() -> None:
 _PAM_SERVICE = "wifimon"
 _PAM_PROMPT_ECHO_OFF = 1
 _PAM_BUF_ERR = 5
-_crypt_lock = threading.Lock()
 
 def _load_lib(name: str, fallback: str) -> Optional[ctypes.CDLL]:
     path = ctypes.util.find_library(name) or fallback
@@ -5827,6 +5828,85 @@ def _pam_authenticate(user: str, password: str) -> Optional[bool]:
         pam_end(handle, rc)
     return rc == 0
 
+class CryptCheck:
+    def __init__(self, warn=None):
+        import threading
+        self.warn = warn
+        self.lock = threading.Lock()
+        self.fn = None
+        self.name = ""
+        self.warned = set()
+
+    def say(self, text):
+        if self.warn is not None:
+            try:
+                self.warn(text)
+            except Exception:
+                pass
+
+    def load(self):
+        import ctypes
+        import ctypes.util
+        for name in ("libcrypt.so.1", "libcrypt.so.2", "libcrypt.so",
+                     ctypes.util.find_library("crypt"), "libc.so.6"):
+            if not name:
+                continue
+            try:
+                fn = ctypes.CDLL(name).crypt
+                fn.restype = ctypes.c_char_p
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+            except (OSError, AttributeError):
+                continue
+            self.name = name
+            return fn
+        self.say("_crypt_verify: no usable libcrypt found on this system")
+        return False
+
+    def verify(self, password, stored_hash):
+        import hmac
+        if not isinstance(password, str) or not isinstance(stored_hash, str):
+            return False
+        if not stored_hash or stored_hash[0] in "!*":
+            return False
+        try:
+            secret = password.encode("utf-8", "surrogateescape")
+            salt = stored_hash.encode("utf-8", "surrogateescape")
+        except UnicodeError:
+            return False
+        if b"\0" in secret or b"\0" in salt:
+            return False
+        with self.lock:
+            if self.fn is None:
+                self.fn = self.load()
+            if self.fn is False:
+                return False
+            try:
+                out = self.fn(secret, salt)
+            except Exception as exc:
+                self.say(f"_crypt_verify: crypt(3) call failed: {exc}")
+                return False
+        if not out or out.startswith(b"*"):
+            self.unsupported(stored_hash)
+            return False
+        return hmac.compare_digest(out, salt)
+
+    def unsupported(self, stored_hash):
+        parts = stored_hash.split("$")
+        kind = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
+        with self.lock:
+            if kind in self.warned:
+                return
+            self.warned.add(kind)
+        self.say(f"Password hash type ${kind}$ was not accepted by {self.name or 'libcrypt'}; "
+                 "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.")
+
+
+_crypt = CryptCheck(log.warning)
+
+
+def _crypt_verify(password, stored_hash):
+    return _crypt.verify(password, stored_hash)
+
 def _shadow_authenticate(user: str, password: str) -> Optional[bool]:
     txt = _read_text("/etc/shadow")
     if txt is None:
@@ -5839,17 +5919,7 @@ def _shadow_authenticate(user: str, password: str) -> Optional[bool]:
             break
     if not stored or stored[0] in "!*":
         return False
-    libcrypt = _load_lib("crypt", "libcrypt.so.1")
-    if libcrypt is None:
-        return None
-    crypt_fn = libcrypt.crypt
-    crypt_fn.restype = ctypes.c_char_p
-    crypt_fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-    with _crypt_lock:
-        out = crypt_fn(password.encode("utf-8"), stored.encode("utf-8"))
-    if not out:
-        return False
-    return hmac.compare_digest(out, stored.encode("utf-8"))
+    return _crypt_verify(password, stored)
 
 def _verify_root_password(password: str) -> bool:
     if not password:
