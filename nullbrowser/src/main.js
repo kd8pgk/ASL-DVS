@@ -67,7 +67,8 @@ const LN = require('./launcher');
 const PG = require('./popguard');
 const PV = require('./viewmain');
 const { hardenShell, pageLang, fingerprint, showFingerprint, topUrlOf, litterbugRequest, thirdParty } = require('./network');
-const { line, meter, starts, served, ahead, own, pageId, slowActive, lineState, lineChanged, serve, resetLine, clearAhead, stopImages, holdImage, pump, onReport, setLine, lineErrored } = require('./slowline');
+const { line, meter, starts, served, ahead, own, pageId, slowActive, lineState, lineChanged, serve, resetLine, clearAhead, stopImages, holdImage, pump, onReport, setLine, lineErrored, tellPage } = require('./slowline');
+const SC = require('./siteclear');
 
 const TOOLBAR = 44;
 const BAR = 34;
@@ -77,6 +78,8 @@ const STUCK_MS = 2000;
 const MAX_LITTERBUGS = 3;
 
 const dlQueue = DL.createQueue(runDownload);
+
+const siteOrigins = SC.createSiteOrigins();
 
 let cleanerStarted = false;
 
@@ -208,8 +211,20 @@ function say(text) {
   }, 6000);
 }
 
-function purgeOrigin(origin) {
-  if (origin) st.ses.clearStorageData({ origin }).catch(() => {});
+function tabOfContents(id) {
+  if (id === undefined || id === null) return null;
+  return st.tabs.find((t) => !t.view.webContents.isDestroyed() && t.view.webContents.id === id) || null;
+}
+
+function purgeSite(site, leaving, stays = false) {
+  if (!site || !st.ses) return;
+  const origins = SC.siteOrigins(site, stays ? siteOrigins.peek(site) : siteOrigins.take(site), P.originOf(leaving));
+  st.ses.clearData({ origins, originMatchingMode: 'third-parties-included' }).catch(() => {});
+  st.ses.cookies.get({}).then((list) => {
+    for (const c of list) {
+      if (SC.cookieMatchesSite(c, site)) st.ses.cookies.remove(SC.cookieUrl(c), c.name).catch(() => {});
+    }
+  }).catch(() => {});
   st.ses.clearCache().catch(() => {});
 }
 
@@ -222,7 +237,7 @@ function purgeIfSiteChanged(tab, nextUrl) {
   if (tab === st.activeTab) clearAhead();
   if (st.allowedSites.has(leavingSite)) return;
   if (T.othersHoldSite(st.tabs.map((t) => ({ id: t.id, url: tabUrl(t) })), tab.id, leavingSite)) return;
-  purgeOrigin(P.originOf(leaving));
+  purgeSite(leavingSite, leaving);
 }
 
 function wipeAll() {
@@ -259,6 +274,7 @@ function wipeAll() {
   }
   st.watchdog = W.createWatchdog({ onFlag: watchdogFlag });
   st.pendingLeave = null;
+  siteOrigins.clear();
   if (st.ses) {
     st.ses.clearStorageData().catch(() => {});
     st.ses.clearCache().catch(() => {});
@@ -289,7 +305,7 @@ function wipeAll() {
 function watchdogFlag(site, reason) {
   if (!site || st.allowedSites.has(site)) return;
   const hit = st.tabs.map((t) => tabUrl(t)).find((u) => P.siteOf(P.hostOf(u)) === site);
-  purgeOrigin(P.originOf(hit || pageUrl()));
+  purgeSite(site, hit || pageUrl(), true);
   say(`Watchdog: ${site} ${reason}, so it was cleared.`);
 }
 
@@ -348,6 +364,16 @@ function hardenPage(s) {
     } else if (!(details.webContentsId === undefined && own.has(details.url))) {
       st.watchdog.noteSubresource(P.siteOf(P.hostOf(topUrlOf(details))), P.hostOf(details.url));
     }
+    if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') siteOrigins.note(details.url);
+    const bgTab = details.resourceType !== 'mainFrame' && details.webContentsId !== pageId() ? tabOfContents(details.webContentsId) : null;
+    if (bgTab) {
+      const type = details.resourceType;
+      if (type === 'image' && (!line.images || slowActive())) {
+        bgTab.missedImages = true;
+        return callback({ cancel: true });
+      }
+      if (slowActive() && (type === 'font' || type === 'ping')) return callback({ cancel: true });
+    }
     if (details.webContentsId === pageId() && details.resourceType !== 'mainFrame') {
       const type = details.resourceType;
       if (type === 'image' && !line.images) return callback({ cancel: true });
@@ -361,7 +387,7 @@ function hardenPage(s) {
     return callback({});
   });
   s.webRequest.onBeforeSendHeaders((details, callback) => {
-    const page = details.webContentsId === pageId();
+    const page = details.webContentsId === pageId() || Boolean(tabOfContents(details.webContentsId));
     if (page && details.resourceType !== 'mainFrame' && slowActive() && S.isPrefetch(details.requestHeaders)) return callback({ cancel: true });
     const strip = thirdParty(details);
     const addSave = line.saveData && (page || details.webContentsId === undefined);
@@ -710,6 +736,9 @@ function activate(tab) {
   PG.resetPage();
   resetLine();
   clearAhead();
+  const missed = Boolean(tab.missedImages);
+  tab.missedImages = false;
+  tellPage({ reloadImages: missed && line.images });
   const wc = tab.view.webContents;
   if (tab.pendingImage) {
     tab.pendingImage = false;
@@ -768,7 +797,7 @@ function closeTab(tab) {
     st.view = null;
   }
   const site = P.siteOf(P.hostOf(url));
-  if (url && site && !st.allowedSites.has(site) && !T.othersHoldSite(st.tabs.map((t) => ({ id: t.id, url: tabUrl(t) })), 0, site)) purgeOrigin(P.originOf(url));
+  if (url && site && !st.allowedSites.has(site) && !T.othersHoldSite(st.tabs.map((t) => ({ id: t.id, url: tabUrl(t) })), 0, site)) purgeSite(site, url);
   if (tab.image) PV.dropTabImage(tab.image);
   try {
     st.win.contentView.removeChildView(tab.view);
@@ -1068,7 +1097,16 @@ function register() {
     return { ok: true };
   });
   ipcMain.on('nb-line-now', (e) => {
-    e.returnValue = { active: Boolean(st.view && e.sender === st.view.webContents && slowActive()) };
+    e.returnValue = { active: Boolean(tabOfContents(e.sender.id) && slowActive()) };
+  });
+  ipcMain.on('nb-frame-party', (e) => {
+    let cross = true;
+    try {
+      const f = e.senderFrame;
+      const own2 = /^https?:/i.test(f.url) ? f.url : f.origin;
+      cross = SC.crossSiteFrame(own2, f.top ? f.top.url : '', st.allowedSites) || own2 === 'null';
+    } catch {}
+    e.returnValue = cross;
   });
   ipcMain.handle('line-set', (e, key, value) => {
     if (!fromShell(e)) return { ok: false };
@@ -1423,6 +1461,7 @@ app.whenReady().then(() => {
   st.ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'lessinfo.js') });
   st.ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'noclip.js') });
   st.ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'blockfront.js') });
+  st.ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'nocookie.js') });
   register();
   createWindow();
   offerExternal(HO.linksFromArgv(process.argv.slice(1)));

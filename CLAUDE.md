@@ -291,7 +291,9 @@
     **Open image in new tab** (http/https images). Entries exist only for
     `http`/`https` addresses that are not on the block list, and show the
     host. No Copy, no page menu. Up to 8 tabs (`MAX_TABS`); the strip sits
-    under the toolbar and shows from two tabs on. Each tab is its own
+    under the toolbar and shows from two tabs on. A background tab follows
+    the **Line** row (0.23.0): with Images Off or slow mode it fetches no
+    pictures, fonts or pings until it is opened. Each tab is its own
     `WebContentsView` on the same non-persistent session with every guard of
     the first one (`createTab`); `st.view` is the active tab's view, and
     `error`, `pendingCert`, `pendingLeave` and `blockedSite` are saved per tab.
@@ -315,7 +317,7 @@
     `nullbrowser:` links (`Exec=… %u`, `MimeType=x-scheme-handler/nullbrowser;`,
     and that scheme in `~/.config/mimeapps.list`, keeping any other handler
     after it); **Remove from menu** gives it back.
-  - **Hand-off with Null Downloader (0.22.0, renamed in 0.23.0, `src/handoff.js`).** The
+  - **Hand-off with Null Downloader (0.22.0, renamed in 0.24.0, `src/handoff.js`).** The
     right-click menu on a link adds **Send link to Null Downloader** and
     **Send link with *host* sign-in…** (that site's cookies from the in-memory
     session, one line, 8 KB at most), sent over the downloader's socket
@@ -339,7 +341,9 @@
   - https first (public http is upgraded; "Open anyway (not secure)" when a site
     has none). Certificate errors are refused; only hosts on a private network
     may be trusted, and only until it closes.
-  - Third-party cookies are accepted and dropped: never stored, never sent.
+  - Third-party cookies are accepted and dropped: never stored, never sent;
+    in a frame from another site `document.cookie` reads empty and
+    `cookieStore` is gone (0.23.0, `src/nocookie.js`).
     Script pop-ups are accepted and dropped (a hidden, muted window whose
     requests are all cancelled, closed after 3 s); a clicked new-tab link opens
     in the same page (tabs open only from the right-click menu, below). **Allow for this site** (until it closes) lets that
@@ -347,8 +351,11 @@
     for sign-ins.
   - A site's own cookies and storage (local storage, IndexedDB, service
     workers, cache) do not outlive your visit to it either: navigating to a
-    different site's address or a link to one clears the site being left,
-    scoped to its own origin, the moment the new page starts loading. Staying
+    different site's address or a link to one clears the site being left
+    (0.23.0, `src/siteclear.js`: every origin of the site that loaded a page
+    or frame, the bare site and `www.`, every cookie of its domain, and what
+    frames from other sites stored under it), the moment the new page starts
+    loading. Staying
     on one site, redirects included, is unaffected. **Allow for this site**
     exempts it from this too, for as long as it stays allowed.
   - A watchdog (`src/watchdog.js`) clears a site the same way, with a notice
@@ -463,7 +470,7 @@
   installs: the first start renames the old data and RAM folders
   (`moveLegacyDir` in `src/ram.js`, never over an existing folder), `dsdl:` stays
   accepted and registered, **Add to menu** removes the old `desktopdownloader`
-  entries, and Null Browser 0.23.0 tries the old socket after the new one. The
+  entries, and Null Browser 0.24.0 tries the old socket after the new one. The
   old names are `LEGACY_*` in `src/ram.js` and `src/launcher.js`.
 - **One file at a time**, in the order of the queue (`src/queue.js`). Files are
   fetched by `src/fetch.js` straight into a file (never held in memory), resumed

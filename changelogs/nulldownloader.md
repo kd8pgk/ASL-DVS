@@ -27,7 +27,7 @@ Current version: `0.8.0`. The app is in `nulldownloader/` (was `downloader/`); i
   - Nothing is moved if a folder with the new name already exists, and a folder that is a link or belongs to someone else is never touched.
 - **Old links keep working.** `dsdl:` links are still accepted. **Add to menu** registers both `nulldl:` and `dsdl:` and puts the new entry in place of an old `desktopdownloader.desktop` in `mimeapps.list`, keeping any other handler. It also removes the old Desktop Downloader menu entry, desktop launcher, icon and installed copy. **Remove from menu** removes both old and new.
 - **With Null Browser:**
-  - Null Browser 0.23.0 says **Send link to Null Downloader** and finds the new socket. Its fallback link is `nulldl:`.
+  - Null Browser 0.24.0 says **Send link to Null Downloader** and finds the new socket. Its fallback link is `nulldl:`.
   - Null Browser 0.22.0 looks only for the old socket. A link it sends still arrives through its `dsdl:` fallback, but without a sign-in.
 
 ## 0.7.0 (2026-12-01)
