@@ -550,6 +550,66 @@
   exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/DesktopDownloader-X.Y.Z.AppImage`
 
+## Null Reader (`nullreader/`)
+
+- **Null Reader** is a private reader in `nullreader/`, an Electron app in
+  JavaScript, separate from the other apps (nothing shared at run time).
+  Linux AppImage. Not on the stable/testing channels.
+- **Runs in RAM.** Like Null Browser: the packaged launcher (`build/afterPack.js`)
+  makes `/dev/shm/null-reader-<uid>-<pid>-<random>` (0700) and points `HOME`,
+  `XDG_*` and `TMPDIR` into it before the real binary starts; it is removed on
+  quit and swept at the next start (`src/ram.js`). The real home and config
+  folders come from `NULLREADER_REAL_HOME` / `NULLREADER_REAL_CONFIG`. The file
+  chooser is kept in-process (`xdg-portal-required-version=999`) so its
+  recent-files list stays in the RAM folder.
+- **Bookmarks are the only thing written** (`src/bookmarks.js`):
+  `<config>/null-reader/bookmarks.json`, 0600 in a 0700 folder, atomic, only on
+  add, rename or remove. An entry holds the file's base name, its SHA-256, size,
+  a character offset, a percent and a label; **never a folder path** (the owner
+  chose "leak less"). A moved file is matched again by its hash. No recent files,
+  last position or settings are ever saved.
+- **Formats.** Text (`src/text.js`) is formatted by default: Readex Pro Light
+  (300, `ui/fonts/readex-pro-300*.woff2` from the OFL Readex Pro release, with
+  `OFL.txt`), a space between paragraphs, wrapped lines joined, headings, verse
+  and breaks recognised; **As written** keeps the lines. Markdown
+  (`src/markdown.js`) is built as plain text runs, never HTML. Logs, CSV and code
+  stay line for line in the monospace font. Every block carries its offset in
+  the text, so a bookmark works in either view.
+- **Pibrary (0.2.0, `src/pibrary.js`).** Reads the Books tab (Pibrary 0.18.0)
+  and lists PDFs. Only private, 44.x, `.local`-style or plain node addresses;
+  the client checks `/api/health` is a Pibrary before it sends the password.
+  The address is saved in `bookmarks.json` (`pibrary`); the password and cookie
+  live in memory only. Books are fetched into memory. The reading place is synced
+  to Pibrary's `/api/positions` (`book:<rel>:<size>`; the owner chose this),
+  which Pibrary keeps only for a USB library. Only the main process makes these
+  requests, only to the connected origin; the page stays blocked from the
+  network. Disconnect forgets the login here and does not call `/api/logout`.
+- **Plan:** 1 text, Markdown, bookmarks, RAM (0.1.0); 1b Pibrary (0.2.0); 2 its own readers for
+  EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ (zip via Node's zlib); 3 PDF
+  with **pdf.js bundled** (the owner approved this one library, vendored, used
+  only by Null Reader, with a Reflow mode in Readex Pro). No DjVu, CBR or CB7;
+  DRM is refused.
+- **Lockdown**, like the other apps: every page request cancelled (only
+  `file:` loads; the main process talks only to the connected Pibrary), sandbox on, no Node in the page, no devtools, permissions
+  denied, no navigation or new windows, GPU acceleration off, debugging
+  switches refused when packaged, no updater, telemetry, crash reporter or log.
+- **Copies:** `DISABLED_FEATURES`, `SWITCHES`, `UNSAFE_SWITCHES`,
+  `unsafeSwitches` and `ramBase` are exact copies from `nullbrowser/src/`
+  (`JS_COPIES`). The `rammaid*` names stay in `nullbrowser/` only.
+- **Version** is `version` in `nullreader/package.json` (`X.Y.Z`); any change
+  under `nullreader/` raises it and adds an entry at the top of
+  `changelogs/nullreader.md` with its "Current version" line updated. No
+  comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
+  `electron`, `electron-builder` and `@electron/fuses`) until pdf.js; Electron
+  44.x; the shared look in `nullreader/ui/style.css`.
+- **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
+  `npm run dist`, `xvfb-run -a npm run check-package` in `nullreader/`, plus
+  `python3 ci/check_repo.py --base origin/main`. The `nullreader` workflow
+  publishes the AppImage on `main` as a pre-release `nullreader-vX.Y.Z`.
+- **After a build is merged, post its AppImage link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/nullreader-vX.Y.Z/NullReader-X.Y.Z.AppImage`
+
 ## Attack lab (`attacklab/`)
 
 - **A test server that attacks the two Null Browsers with harmless
