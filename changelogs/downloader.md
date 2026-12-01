@@ -1,0 +1,137 @@
+# Desktop Downloader changelog
+
+Current version: `0.7.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.7.0 (2026-12-01)
+
+**Project Gutenberg and LibriVox.** Two public-domain libraries, read from their own catalogues.
+
+- **Project Gutenberg.** A book link (`gutenberg.org/ebooks/<number>`) becomes a **book** row.
+  - **One lookup:** the app fetches only that book's catalogue record (`/ebooks/<number>.rdf`), never the web page. It lists title, author, language, the rights line and the formats with their sizes, smallest first: EPUB without images, EPUB 3 with images, Kindle (KF8), the older Kindle format, plain text and HTML. Only files on gutenberg.org are listed.
+  - **File name:** `Author - Title.epub` (or `.azw3`, `.mobi`, `.txt`, `.html`).
+  - **Being a good guest:** a direct file link still downloads as a file, and nothing is fetched that you did not pick. After more than 10 Gutenberg books in one run, a notice passes on Project Gutenberg's request that larger collections come from a mirror or its offline catalogue.
+- **LibriVox.** A book page (`librivox.org/<book-name>/`) is read once to find its LibriVox number, then the catalogue API (`/api/feed/audiobooks/?id=…&format=json&extended=1`) gives title, author, running time, readers and files. The row offers:
+  - **Chapter by chapter** (picked first): one MP3 per chapter, named `Author - Title - 01 - Chapter title.mp3`, each resuming on its own.
+  - **Whole book**: one ZIP of MP3s.
+
+  Only files on archive.org, where LibriVox keeps them, are listed. A LibriVox RSS link still works as a feed (0.6.0).
+- **Credit file (ticked).** **Save a credit file** writes `… - credit.txt` beside the released book:
+  - **Project Gutenberg:** title, author, eBook number, source, language, rights, and a note about copyright outside the USA and the Project Gutenberg licence.
+  - **LibriVox:** title, author, readers and the public-domain statement.
+
+  For chapters it goes with the first chapter. The text is written by the app from the catalogue, never downloaded, and saved without overwriting.
+- **Books in quarantine.** An EPUB (a ZIP whose first entry says `application/epub+zip`) is labelled **EPUB**, and a Kindle book (`BOOKMOBI`) **Kindle**. A program named like a book, document, song, video or archive (`.epub`, `.mp3`, `.zip` and so on) is now **held**, not only offered as a program.
+- **Services that forbid downloading** (YouTube, Netflix, Spotify, Disney+, Prime Video, Hulu, Max, TikTok, Twitch) are declined with a note, whether typed, dropped or handed over by another app.
+  - For YouTube the note points to the legal route for your own videos: the Download button in YouTube Studio, or Google Takeout.
+  - YouTube Studio's own download links (`googlevideo.com`) are not blocked.
+- **Not checked against the live sites.** This build's readers follow Project Gutenberg's documented RDF layout and LibriVox's documented API. The sites could not be reached from where it was built, so their current responses and policies are still to be checked.
+- **Tests.**
+  - Unit tests for link matching, the not-allowed list, both catalogue formats (from samples written to the documented layouts), names, credit files, the saved book row, and EPUB, Kindle and disguised-program checks.
+  - The smoke test maps both sites to a local stand-in. It declines a YouTube link, downloads a Gutenberg EPUB with its credit file, and downloads a LibriVox book chapter by chapter, with one chapter resuming after a drop.
+
+## 0.6.0 (2026-12-01)
+
+**Podcasts and RSS feeds.**
+
+- **A feed link is read as a feed.** When a link answers with an RSS 2.0 or Atom feed (up to 5 MB), the row says **feed** and lists its episodes that have a file. This is recognised by the feed's own first element, whatever type the server gives it.
+  - **What is listed:** the newest 500 episodes, newest first, with date, size and length.
+  - **What is left out:** only `http`/`https` enclosures are taken. `javascript:`, `file:`, `data:` and links with a password are dropped, and a repeated episode is listed once.
+  - **The feed is read as text.** Nothing in it runs, and custom XML entities are never expanded.
+- **Choose episodes…** gives **Newest**, **Newest 5**, **Tick all**, **Tick none** and **Queue ticked**. Ticked episodes join the queue right after the feed, oldest first, and download one at a time like any file.
+- **Tidy names.** An episode is saved as `Show - YYYY-MM-DD - Title.ext`. The extension comes from the link, or from the file type when the link has none.
+- **Follow.**
+  - **Following a feed** adds its new episodes to the queue when the app starts and every 6 hours. What is already listed when you follow is not downloaded unless you tick it.
+  - **Limits:** a check queues at most 20 new episodes (the newest), and waits until nothing else is downloading, keeping one file at a time. A check that takes over 2 minutes stops and tries again later.
+  - **Public feeds only:** a feed that asks for a sign-in can't be followed, and the panel says so.
+  - **Quarantine:** new episodes still wait in quarantine for you to release.
+- **Feeds panel.** The **Feeds** button lists the feeds you follow, with when each was last checked and any problem, plus **Check now**, **Check all now** and **Unfollow**.
+  - The list is kept in `feeds.json` in the data folder: private (0600), written atomically, and cleaned when read back. A damaged file is set aside.
+  - It holds only each feed's address, title, which episodes were already seen, and when it was checked.
+- **Pages that link their feed** (`<link rel="alternate" type="application/rss+xml">` or Atom) show **Open feed: *title*** on the page row.
+- **Download the feed itself** saves the feed file instead, like **Download the page itself**.
+- **Tests.**
+  - Unit tests for RSS and Atom (CDATA, entities, relative links, dates and durations, duplicates, the 500 cap, refused links, and an entity bomb that stays unexpanded), episode names, which episodes are new, the 20-per-check cap, when a feed is due, and the saved list.
+  - The smoke test opens a show page's feed, ticks two episodes and releases one under its tidy name, follows the feed, publishes a new episode and checks it is queued, then restarts and checks that the start-up check queues nothing already seen.
+
+## 0.5.0 (2026-12-01)
+
+**Hand-off with Null Browser (0.22.0 and later).**
+
+- **A private hand-off socket.** While it runs, the app listens on `hand.sock` in its RAM folder (`/dev/shm/desktop-downloader-<uid>/`, folder 0700, socket 0600). It is a local Unix socket, not a network port, so only programs running as you can reach it, and it is removed on quit.
+  - Each connection may send one JSON line, at most 256 KB, within 5 seconds: `{"v":1,"from":"Null Browser","links":[{"url":…,"cookie":…}]}`.
+  - Only `http`/`https` links are taken, at most 50 at once. A cookie is kept only if it is one line of at most 8 KB.
+  - Anything else gets a refusal and reaches nothing.
+  - The socket is only opened when the app's RAM folder has its usual fixed name.
+- **Links from Null Browser wait like any other.** They appear in the **Add to queue?** card, marked **with sign-in** when Null Browser sent the site's cookie. The window shows that a sign-in came with a link, never the cookie itself.
+  - On **Add** the cookie becomes that file's pasted sign-in: in memory only, never written to `queue.json`, sent only to the link's own site, and forgotten when the file is done or the app closes.
+  - On **Ignore** it is dropped with the link.
+- **Open in Null Browser** now works for a file that asks for a sign-in, once Null Browser 0.22.0 or later is in your menu (it registers `nullbrowser:` links). It opens the link there; sign in, then right-click the file's link and send it back with its sign-in. The app checks every 5 seconds whether Null Browser takes links, so the button turns on without a restart.
+- **Tests.**
+  - Unit tests for the message cleaning and limits, and the socket's permissions, one answer per connection, and removal on close.
+  - The smoke test hands over a link with a cookie through the socket, checks the window never sees the cookie, adds it, downloads the private file with it, and turns **Open in Null Browser** on.
+
+## 0.4.0 (2026-12-01)
+
+**Hand-off: links from other apps, and Add to menu.**
+
+- **Links from other apps.** The app now takes links on its command line (`DesktopDownloader <link> …`), and as `dsdl:` links (`dsdl:https://…`, `dsdl://https://…`, or with the link percent-encoded). If it is already running, a second start hands its links to the running copy and exits, so they join the same queue.
+  - Only `http`/`https` links are taken. Anything else, including a `dsdl:` link that does not wrap one, is dropped. At most 50 links wait at once.
+- **Nothing is added until you say so.** Links from outside appear in an **Add to queue?** card, each with its host and full address. **Add** queues them all; **Ignore** drops them all. A page or another program can offer a link, but only you can queue it.
+- **Add to menu** (shown only when running from an AppImage), the same way as Node Controller Desktop and Null Browser:
+  - The AppImage is copied to `~/.local/share/desktop-downloader/`.
+  - `~/.local/share/applications/desktopdownloader.desktop` is written, with `Exec=… %u` and `MimeType=x-scheme-handler/dsdl;`.
+  - The icon goes under `~/.local/share/icons/hicolor/256x256/apps/`, and the same launcher goes in the Desktop folder (from `user-dirs.dirs`).
+  - `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` is pointed at Desktop Downloader. Your other entries there stay as they are, and an app that already had `dsdl:` stays listed after it as a fallback.
+  - The app starts no other program to do this.
+- **Remove from menu** takes all of that away and gives `dsdl:` back to whatever had it before. The AppImage you ran is never touched.
+- **Tests.**
+  - Unit tests for the menu entry (and refusing a path it cannot quote safely), `mimeapps.list` handling (ours first, others kept, removed cleanly, idempotent), install and remove in a scratch home, and reading links from arguments.
+  - The smoke test starts the app with a `dsdl:` link, starts a second copy with three more arguments (one of them a `file:` link that is dropped), ignores them, accepts another, and adds and removes the menu entry in a scratch home.
+
+## 0.3.0 (2026-12-01)
+
+**Page links and sign-in.**
+
+- **A link to a web page** (an HTML answer up to 2 MB) is no longer saved as a file. The app reads the page once, as text: no script, style or picture of it is run or loaded. The row says **page** and how many file links it found. **Choose files…** lists them (up to 200), with **Tick all**, **Tick none** and **Queue ticked**. The ticked files join the queue right after the page, in the page's order, and download one at a time like any other. **Download the page itself** saves the page as a file instead.
+  - **What counts as a file:** links with a file extension (archives, disk images, packages, programs, documents, audio, video, pictures, signatures and checksums), links marked `download`, and pictures, video, audio and embeds on the page. `<base href>` is followed. Page-like links (no extension, `.html`, `.php` and similar) are counted as "other links" and left out, so a file with no extension (such as `SHA256SUMS`) is left out too. `javascript:`, `mailto:`, `file:` and links with a password are never listed.
+  - **The list comes from the app's own reading of the page.** What gets queued is taken from that stored list, never from text the window sends. The list is kept across restarts and cleaned again when read back.
+- **Sign-in.** A file that answers 401 or 403 shows **sign-in** with three ways on:
+  - **Open in browser** opens the link in your default browser (only an `http`/`https` link) so you can sign in there.
+  - **Open in Null Browser** is shown but greyed out until Null Browser can take a link from another app.
+  - **Add sign-in…** takes a Cookie or Authorization value for that one file (a password field; a pasted `Cookie:` or `Authorization:` prefix is dropped; one line, up to 8 KB) and retries.
+- **The pasted sign-in** is kept in memory only, never written to `queue.json` or anywhere else, and forgotten when the file is done, cancelled or removed, on **Forget sign-in**, or when the app closes. After a restart the file asks again.
+  - It is sent only to the link's own site (scheme, host and port). If a redirect leads to another site, the app drops the request and asks that site afresh without the sign-in, rather than letting it follow.
+  - A sign-in the site refuses is forgotten at once.
+- **Tests.** Unit tests for the page reader (base links, entities, comments and scripts ignored, odd schemes refused, the 200 cap), for a sign-in kept on its own site and dropped across a redirect, and for page items surviving a restart. The smoke test reads a page, ticks two of its three files and downloads them, saves the page itself, and signs in to two private files, one of which redirects to another site that must not see the cookie. It checks that the saved queue holds no sign-in.
+
+## 0.2.0 (2026-12-01)
+
+**The queue is kept across restarts, and a file too big for RAM can be staged on disk.**
+
+- **Kept across restarts.** The queue (links, order, states, bytes received, validators, hashes and verdicts), the paused-all flag, the Line setting and a folder chosen with **Folder…** are saved in `queue.json` in the app's data folder (`~/.config/Desktop Downloader/`, private, 0600). It is written atomically (a temporary file, synced, then renamed) at most every 2 s while the queue changes, and once more on quit. A sign-in, cookie or header is never written; nothing of that kind exists yet, and the file format leaves no place for one.
+- **Picks up where it stopped.** Closing the app no longer removes the RAM folder while it holds partial or checked files. At the next start each partial file resumes from its last byte on disk (`Range` with `If-Range`), and a checked file waiting for release is still there. The file that was downloading goes back in line first; a queue that was paused stays paused. The notice says how many items were picked up.
+- **After a reboot.** The RAM folder is gone, so each partial file starts again from the beginning and a checked file downloads again; the notice says how many. A file caught in the middle of its check goes back to being a finished download and is checked again. Files no item points at are removed.
+- **Damaged queue file.** A `queue.json` that cannot be read is set aside as `queue.json.bad-<time>` and the app starts with an empty queue, saying so. What is read back is cleaned like new input: only `http`/`https` links, known states, whole numbers, absolute folders, names cleaned again.
+- **Needs room.** A file larger than the free room in RAM (less the 64 MB reserve) stops with **needs room** instead of failing. **Stage on disk** moves what has arrived into a private folder on disk (`~/.config/Desktop Downloader/staging/`, 0700) and continues there; it is still checked in a quarantine there before release, and survives a reboot. **Retry** tries RAM again. A staged file says **staged on disk**.
+- **The RAM folder** is removed on quit once nothing waits in it.
+- **Tests.** Unit tests for saving, loading, cleaning, the damaged-file case and matching the saved queue to the files that survived; the smoke test now closes and reopens the app mid-download (it resumes from the exact byte), clears the RAM folder between runs as a reboot would (the files start again), and stages a file on disk when RAM is short.
+
+## 0.1.0 (2026-12-01)
+
+**First build: a download queue for slow lines, with a RAM quarantine.** A separate Linux desktop app (Electron, AppImage), independent of Null Browser.
+
+- **Add links.** Paste or drop one or more links (separated by spaces or lines). Only `http` and `https` links are taken; links with a user name or password are refused. A bare name gets `https://`. Up to 500 items.
+- **One file at a time, in order.** Move a waiting file up or down, pause or resume one file, **Pause all** / **Resume all**, cancel, retry, remove, **Clear finished**.
+- **Resumes after a drop.** A cut line, a stall (no bytes for 60 s) or a busy answer (5xx, 408, 429) is retried with the same backoff as Null Browser's slow line (2 s doubling to 32 s); after five failures in a row it keeps trying every 5 minutes and never gives up on its own. It picks up from the last byte with `Range` and `If-Range`; a file that changed on the server (new ETag) or a wrong `Content-Range` starts over rather than mixing versions. A 4xx answer fails the item with the reason; 401/403 is marked **sign-in** (signing in comes in a later version).
+- **Slow line.** The same meter as Null Browser (median speed under 16 KB/s or a first byte after 3 s means slow; 48 KB/s means fast again) decides, or the **Line** switch sets Slow or Fast. On a slow line each file is fetched in 256 KB pieces, so a drop loses at most one piece. A server that does not do ranges is fetched whole. The line card shows the state and speed; each row shows bytes, speed and time left.
+- **RAM folder.** Files download into `/dev/shm/desktop-downloader-<uid>/dlq/` (private, 0700; a folder that is a link, or someone else's, is never used) and never into the JavaScript memory, so large files work. A file larger than the free room in RAM (less a 64 MB reserve) is refused before the first byte. The folder is removed when the app closes; this build does not yet keep the queue across restarts.
+- **Quarantine.** A finished file moves to `quarantine/` in the RAM folder and is checked there with Null Browser's checks (first bytes, structure, hidden code, SHA-256), for any file type:
+  - **Ready:** a known type (PDF, audio, video, picture) that is what its name says, or any other file (labelled ZIP, gzip, text and so on from its first bytes).
+  - **Program:** a Linux, Windows or Mac program, a script (`#!`) or a desktop launcher. Allowed, but **Release program** needs a second click.
+  - **Held:** a file whose first bytes do not match its name (a program dressed as a PDF, for example), a PDF that runs code, a damaged file, or the EICAR antivirus test file. **Release anyway** needs a second click.
+  - Files over 512 MB are checked at their start only, and say so.
+- **Release.** Saves to Downloads (from `user-dirs.dirs`) or a folder chosen with **Folder…**. The hash is checked again before and after the copy, the name is cleaned (no `../`, hidden characters or leading dot), an existing file is never overwritten (`name-2.ext`), and the file is never executable. **Open** (only for a file that was not held or a program) and **Show in folder** afterwards. **Delete** removes a file from quarantine.
+- **Quiet when idle.** Chromium's background services are off, with the same switches and disabled features as Null Browser (no component or dictionary downloads, no network-time, DNS-over-HTTPS or optimization-guide queries, no pings), and the spell checker is off, so the app opens no connection until you add a link.
+- **Locked down** like the other two apps: sandboxed window, no devtools, no Node in the page, every permission denied, no navigation or new windows, no cookies sent, GPU acceleration off (no driver caches), debugging switches refused in the AppImage, one copy at a time, no listening port, no updater, telemetry or crash reporter.
+- **Copied code stays exact.** The slow-line meter and backoff, the quarantine checks, the refused-switch list and the Downloads-folder lookup are copies of Null Browser's; `ci/check_repo.py` fails if a copy drifts from the original.
+- **Tests.** Unit tests for the fetch engine (against a local server that drops, stalls, swaps its ETag, sends a wrong range and redirects badly), the queue, the quarantine verdicts and release; a smoke test that drives the window; and `check-package` for the AppImage.

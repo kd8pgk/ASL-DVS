@@ -1,6 +1,16 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_16_0_20261126.py`. Newest entries first.
+Current file: `nodetalker_v0_16_1_20261201.py`. Newest entries first.
+
+## 0.16.1 (2026-12-01)
+
+SvxLink tuning works from the page. This is a release: the page logic, the favorite routes and the SVX connect changed.
+
+- **The Tune card works for SVX.** Picking SVX stopped the page with an error (the mode had no hint, list name or number pattern), so the list stayed on "Loading..." and Tune never turned on. SVX now has all three: the hint reads "TG number", the saved talkgroups are listed, and a typed talkgroup of 1 to 9 digits can be tuned.
+- **SVX favorites tune SvxLink.** A saved SVX favorite on the Connect tab was sent to Asterisk as an AllStar link (`ilink 3 SVX|240`). It now sends the talkgroup to SvxLink, and its Disconnect releases the talkgroup.
+- **SVX favorites are kept.** They were written to `nodetalker_favorites.conf` under `[SVX]` but dropped when the file was read back. They now read back.
+- **The bridge node is linked.** Tuning a talkgroup now links the SvxLink bridge node (1900, or the one found as before) to the node first when it is not linked, so the talkgroup is heard. Disconnect releases the talkgroup and unlinks the bridge again only when Node Talker linked it; a bridge that was already linked is left as it was. With no node set, the talkgroup is still sent, as before.
+- Tests: `ci/test_nodetalker_svx_tune.py` covers the page tables, the favorite round trip, the favorite routes and the bridge link.
 
 ## 0.16.0 (2026-11-26)
 

@@ -4,3 +4,7 @@ desktop/node_modules/
 desktop/dist/
 nullbrowser/node_modules/
 nullbrowser/dist/
+downloader/node_modules/
+downloader/dist/
+nullreader/node_modules/
+nullreader/dist/

@@ -1,8 +1,8 @@
 # Null Browser changelog
 
-Current version: `0.22.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.23.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
 
-## 0.22.0 (2026-12-01)
+## 0.23.0 (2026-12-01)
 
 **Closes four gaps: background tabs and the Line row, whole-site clearing, frames from other sites, and their cookies.**
 
@@ -11,6 +11,32 @@ Current version: `0.22.0`. The app is in `nullbrowser/`; its version is `version
 - **What frames from other sites kept under a site is cleared with it.** Chromium files a frame's storage under the site that shows it, so an ad frame could recognise you when you came back in the same run. Clearing now includes that storage (`originMatchingMode: 'third-parties-included'`).
 - **Frames from other sites have no cookies at all.** Third-party cookies were only taken out of the network headers; a script in an ad frame could still set and read `document.cookie` and use the Cookie Store API. In a frame from another site (`src/nocookie.js`, a frame preload that asks the browser whether the frame is from another site) `document.cookie` now reads empty and ignores writes, and `cookieStore` is gone. Frames of the same site, and sites you **Allow**, are unchanged.
 - **Tests.** Unit tests for the new `src/siteclear.js`. The smoke test opens a background tab with **Images: Off** and with slow mode on and checks that no picture is fetched until the tab is opened; visits a site whose page holds a frame from a subdomain and one from another site and checks that the subdomain's cookie and storage and the other site's storage survive staying and are gone after leaving; and checks that the other site's frame cannot set or read a cookie. Each of these fails with its fix taken out.
+
+## 0.22.0 (2026-12-01)
+
+**Hand-off with Desktop Downloader.**
+
+- **Send link to Desktop Downloader.** The right-click menu on a link now also has, under a line:
+  - **Send link to Desktop Downloader (host)**.
+  - **Send link with *host* sign-in to Desktop Downloader**. This sends that site's own cookies for the link, from this run's in-memory session, as one line of at most 8 KB. If the site has none, the link goes without one, and the notice says so.
+
+  The entries appear only for `http`/`https` links that are not on the block list, and they open no tab.
+- **How it is sent.** The link goes to a running Desktop Downloader (0.5.0 or later) through its private socket in its RAM folder (`/dev/shm/desktop-downloader-<uid>/hand.sock`). Nothing is written to disk, and there it waits for you to confirm.
+  - If Desktop Downloader is not running, a link without a sign-in is handed to your system as a `dsdl:` link, which starts Desktop Downloader if it is in your menu.
+  - A sign-in is never sent that way, since it would show on a command line. The notice says to start Desktop Downloader first.
+- **Links from other apps.** Null Browser now takes a link given to it at start or by a second start, plain or as `nullbrowser:https://…`.
+  - It never opens it by itself. A bar asks **Another app asks to open *host*: *address*** with **Open** and **Ignore**.
+  - Open loads it in the current blank tab or a new tab, with every guard a typed address gets.
+  - Only `http`/`https` links are taken, and only the first link of a start is offered. The JIT restart does not offer it again.
+- **Add to menu** now registers Null Browser for `nullbrowser:` links:
+  - The menu entry gets `Exec=… %u` and `MimeType=x-scheme-handler/nullbrowser;`.
+  - `x-scheme-handler/nullbrowser` in `~/.config/mimeapps.list` points at Null Browser. Your other entries stay, and an app that already had the scheme stays listed after it.
+  - **Remove from menu** gives the scheme back.
+
+  This is how Desktop Downloader's **Open in Null Browser** reaches it.
+- **Tests.**
+  - Unit tests for the menu entries, the cookie line, the message sent, the not-running case, links from arguments, the restart arguments, and `mimeapps.list`.
+  - The smoke test sends a link with and without its cookie to a stand-in downloader socket, falls back to `dsdl:` when nothing listens (and refuses to send a sign-in that way), and opens a `nullbrowser:` link only after **Open**.
 
 ## 0.21.2 (2026-11-30)
 

@@ -1263,6 +1263,46 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await rightClick(300, 400);
   await sleep(300);
   assert.equal((await tState()).tabs.length, 3, 'no menu entry, no new tab');
+  const ddDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-dd-'));
+  const ddSock = path.join(ddDir, 'hand.sock');
+  const ddGot = [];
+  const ddServer = require('node:net').createServer((c) => {
+    let buf = '';
+    c.setEncoding('utf8');
+    c.on('data', (d) => {
+      buf += d;
+      if (buf.includes('\n')) {
+        ddGot.push(JSON.parse(buf));
+        c.end('{"ok":true,"waiting":1}\n');
+      }
+    });
+  });
+  await new Promise((r) => ddServer.listen(ddSock, r));
+  await tabRun.evaluate((_, v) => { process.env.NULLBROWSER_DD_SOCKET = v; }, ddSock);
+  const tabsBefore = (await tState()).tabs.length;
+  await pick('link-dd');
+  await rightClick(50, 40);
+  await waitFor(() => ddGot.length === 1, 'the link reaches Desktop Downloader');
+  assert.deepEqual(ddGot[0], { v: 1, from: 'Null Browser', links: [{ url: `http://127.0.0.1:${portA}/two` }] }, 'a plain send carries no sign-in');
+  assert.equal((await tState()).tabs.length, tabsBefore, 'sending opens no tab');
+  await tw.waitForFunction(() => /Sent to Desktop Downloader\. Confirm it there/.test(document.getElementById('notice').textContent));
+  await tabRun.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.find((v) => v.getVisible()).webContents.executeJavaScript('document.cookie = "sid=ok; path=/"'));
+  await pick('link-dd-signin');
+  await rightClick(50, 40);
+  await waitFor(() => ddGot.length === 2, 'the link with its sign-in reaches Desktop Downloader');
+  assert.deepEqual(ddGot[1].links, [{ url: `http://127.0.0.1:${portA}/two`, cookie: 'sid=ok' }], 'the sign-in is the site\'s own cookie');
+  ddServer.close();
+  await tabRun.evaluate((_, v) => { process.env.NULLBROWSER_DD_SOCKET = v; }, path.join(ddDir, 'gone.sock'));
+  const opensBefore = fs.readFileSync(openLog, 'utf8');
+  await pick('link-dd');
+  await rightClick(50, 40);
+  await waitFor(() => fs.readFileSync(openLog, 'utf8').length > opensBefore.length, 'with no downloader running, the link goes out as a dsdl: link');
+  assert.equal(fs.readFileSync(openLog, 'utf8').slice(opensBefore.length), `dsdl:http://127.0.0.1:${portA}/two\n`);
+  await pick('link-dd-signin');
+  await rightClick(50, 40);
+  await tw.waitForFunction(() => /Start Desktop Downloader first/.test(document.getElementById('notice').textContent));
+  assert.equal(fs.readFileSync(openLog, 'utf8').slice(opensBefore.length).split('\n').filter(Boolean).length, 1, 'a sign-in is never sent through a dsdl: link');
+  fs.rmSync(ddDir, { recursive: true, force: true });
   await tw.fill('#addr', `http://127.0.0.1:${portA}/tabs-trap`);
   await tw.press('#addr', 'Enter');
   await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/tabs-trap`, 'the trap page');
@@ -1344,6 +1384,22 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await tabRun.close();
   await waitFor(() => fs.readdirSync(ramBase).length === 0, 'the tabs run cleans up its RAM folder');
   assert.equal(JSON.stringify(snapshot(realHome)), homeBeforeTabs, 'tabs write nothing to the home folder');
+
+  const extRun = await launch([`nullbrowser:http://127.0.0.1:${portA}/two`]);
+  await waitFor(() => extRun.windows().some((w) => w.url().endsWith('/ui/index.html')), 'the window for a link from another app');
+  const xw = extRun.windows().find((w) => w.url().endsWith('/ui/index.html'));
+  await xw.waitForFunction(() => window.nb !== undefined);
+  await xw.click('#view-full');
+  await xw.click('#dl-no');
+  await xw.waitForSelector('#extbar:not([hidden])');
+  assert.equal(await xw.textContent('#ext-text'), `Another app asks to open 127.0.0.1: http://127.0.0.1:${portA}/two`);
+  const xState = () => xw.evaluate(() => window.nb.state());
+  assert.equal((await xState()).url, '', 'nothing opens before you say so');
+  await xw.click('#ext-open');
+  await waitFor(async () => (await xState()).url === `http://127.0.0.1:${portA}/two`, 'the link opens once you say Open');
+  await xw.waitForSelector('#extbar', { state: 'hidden' });
+  await extRun.close();
+  await waitFor(() => fs.readdirSync(ramBase).length === 0, 'the hand-off run cleans up its RAM folder');
 
   for (const sv of [a, b, plain, tls, purge]) sv.close();
   console.log('smoke ok');

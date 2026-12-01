@@ -43,7 +43,7 @@ function relaunchExec(env, execPath, packaged, isFile) {
 }
 
 function relaunchArgv(argv, on) {
-  const kept = (argv || []).filter((a) => a !== FAST_JS_ARG);
+  const kept = (argv || []).filter((a) => a !== FAST_JS_ARG && !/^(nullbrowser:|https?:\/\/)/i.test(String(a)));
   if (on) kept.push(FAST_JS_ARG);
   return kept;
 }

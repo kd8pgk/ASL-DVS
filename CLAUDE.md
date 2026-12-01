@@ -292,7 +292,7 @@
     `http`/`https` addresses that are not on the block list, and show the
     host. No Copy, no page menu. Up to 8 tabs (`MAX_TABS`); the strip sits
     under the toolbar and shows from two tabs on. A background tab follows
-    the **Line** row (0.22.0): with Images Off or slow mode it fetches no
+    the **Line** row (0.23.0): with Images Off or slow mode it fetches no
     pictures, fonts or pings until it is opened. Each tab is its own
     `WebContentsView` on the same non-persistent session with every guard of
     the first one (`createTab`); `st.view` is the active tab's view, and
@@ -313,7 +313,19 @@
     `~/.local/share/icons/hicolor/256x256/apps/` and the same entry in the
     Desktop folder (from the real home's `user-dirs.dirs`). **Remove from menu**
     takes them all away. Nothing is written until the button is pressed; it
-    refuses a home folder that is a RAM folder.
+    refuses a home folder that is a RAM folder. Since 0.22.0 it also registers
+    `nullbrowser:` links (`Exec=… %u`, `MimeType=x-scheme-handler/nullbrowser;`,
+    and that scheme in `~/.config/mimeapps.list`, keeping any other handler
+    after it); **Remove from menu** gives it back.
+  - **Hand-off with Desktop Downloader (0.22.0, `src/handoff.js`).** The
+    right-click menu on a link adds **Send link to Desktop Downloader** and
+    **Send link with *host* sign-in…** (that site's cookies from the in-memory
+    session, one line, 8 KB at most), sent over the downloader's socket
+    (`/dev/shm/desktop-downloader-<uid>/hand.sock`), never written; with no
+    downloader running a link without a sign-in goes out as a `dsdl:` link and a
+    sign-in is never sent. A link given at start or by a second start
+    (`nullbrowser:` or plain http/https) only shows an **Open / Ignore** bar;
+    nothing from outside loads without the user.
   - One written exception (0.13.0): the **Screenshot** button writes a PDF to
     the Downloads folder, and only when you press Save. It is made in
     `quarantine/` inside the RAM folder and checked there first
@@ -330,7 +342,7 @@
     may be trusted, and only until it closes.
   - Third-party cookies are accepted and dropped: never stored, never sent;
     in a frame from another site `document.cookie` reads empty and
-    `cookieStore` is gone (0.22.0, `src/nocookie.js`).
+    `cookieStore` is gone (0.23.0, `src/nocookie.js`).
     Script pop-ups are accepted and dropped (a hidden, muted window whose
     requests are all cancelled, closed after 3 s); a clicked new-tab link opens
     in the same page (tabs open only from the right-click menu, below). **Allow for this site** (until it closes) lets that
@@ -339,7 +351,7 @@
   - A site's own cookies and storage (local storage, IndexedDB, service
     workers, cache) do not outlive your visit to it either: navigating to a
     different site's address or a link to one clears the site being left
-    (0.22.0, `src/siteclear.js`: every origin of the site that loaded a page
+    (0.23.0, `src/siteclear.js`: every origin of the site that loaded a page
     or frame, the bare site and `www.`, every cookie of its domain, and what
     frames from other sites stored under it), the moment the new page starts
     loading. Staying
@@ -441,6 +453,169 @@
   top-level `rammaid()` that runs them at quit).
   Keep using these names for anything new of the same kind, in `nullbrowser/`
   only; nothing in `desktop/` is renamed.
+
+## Desktop Downloader (`downloader/`)
+
+- **Desktop Downloader** is a separate download manager in `downloader/`, an
+  Electron app in JavaScript, independent of Null Browser (nothing shared at
+  run time). Linux AppImage. Not on the stable/testing channels.
+- **One file at a time**, in the order of the queue (`src/queue.js`). Files are
+  fetched by `src/fetch.js` straight into a file (never held in memory), resumed
+  with `Range` + `If-Range`, retried without giving up while the line is down,
+  and fetched in 256 KB pieces on a slow line.
+- **RAM folder and quarantine.** Partial files (`dlq/`) and finished files
+  (`quarantine/`) live in a fixed per-user RAM folder,
+  `/dev/shm/desktop-downloader-<uid>/` (0700, never a link or another user's
+  folder; `src/ram.js`). Every file is checked there (`src/quarantine.js`) and
+  reaches the chosen folder only when the user presses Release
+  (`src/release.js`: hash checked before and after, no overwrite, never
+  executable). Any file type is allowed: a program needs a second click, a file
+  whose first bytes do not match its name is held and needs a second click.
+- **Kept across restarts (0.2.0, `src/store.js`).** The queue is saved in
+  `queue.json` in the data folder (0600, atomic, at most every 2 s and on quit)
+  and cleaned like new input when read back; a damaged file is set aside. No
+  sign-in, cookie or header is ever written there. The RAM folder is kept on quit
+  while it holds partial or checked files and removed once nothing waits in it;
+  after a reboot the lost files start again. A file too big for RAM stops as
+  **needs room**; **Stage on disk** continues it in
+  `~/.config/Desktop Downloader/staging/` (0700), with the same quarantine.
+- **Page links and sign-in (0.3.0, `src/page.js`).** An HTML answer is read
+  as text (never run) and its file links listed; what is queued comes only from
+  that stored list, never from a string the window sends. A 401/403 file offers
+  **Open in browser** (`shell.openExternal`, http/https only), a greyed **Open
+  in Null Browser**, and **Add sign-in…**: a Cookie or Authorization value held
+  in memory only (`secrets` in `src/main.js`), never in `queue.json`, sent only
+  to the link's own origin (a redirect to another origin is re-requested without
+  it) and dropped when the file is done or the app closes.
+- **Null Browser hand-off (0.5.0, `src/handoff.js`).** A Unix socket
+  `hand.sock` in the fixed RAM folder (socket 0600) takes one JSON line per
+  connection from Null Browser; links wait in the **Add to queue?** card and a
+  cookie that came with one becomes that file's in-memory sign-in on **Add**.
+  The window never sees the cookie. **Open in Null Browser** is on once
+  `x-scheme-handler/nullbrowser` is registered. It is not a network port.
+- **Hand-off and launcher (0.4.0, `src/launcher.js`).** Links come from the
+  command line, a second start (`requestSingleInstanceLock` data) or a `dsdl:`
+  link, and always wait in an **Add to queue?** card; nothing from outside is
+  queued without the user. **Add to menu** (AppImage only) works like the desktop
+  app's launcher, adds `MimeType=x-scheme-handler/dsdl;` and points
+  `x-scheme-handler/dsdl` in `~/.config/mimeapps.list` at the app (keeping any
+  other handler after it); **Remove from menu** undoes all of it. No
+  `child_process`.
+- **Podcasts and feeds (0.6.0, `src/feed.js`, `src/feeds.js`).** An RSS or
+  Atom answer (5 MB at most, recognised by its root element) lists its
+  episodes (newest 500); ticked ones are queued with `fixedName`
+  `Show - YYYY-MM-DD - Title.ext`. **Follow** keeps the feed in `feeds.json`
+  (0600, atomic; address, title, seen keys, last check, nothing else) and
+  queues new episodes at start and every 6 hours, at most 20 per check, only
+  when no download is running (**Check now** runs at once). Feeds are read as
+  text; entities are never expanded. Legal sources only: no extractor for a
+  service whose terms forbid downloading (YouTube and the like), and no DRM.
+- **Libraries (0.7.0, `src/gutenberg.js`, `src/librivox.js`, `src/sites.js`).**
+  A Project Gutenberg book link is read from its catalogue record only
+  (`/ebooks/<n>.rdf`, files on gutenberg.org only); a LibriVox book page is read
+  once for its number, then its API (files on archive.org only). Formats are
+  offered smallest first; LibriVox chapter by chapter first. Nothing is fetched
+  that the user did not pick, there is no Follow or bulk download for Gutenberg
+  (its rules ask robots to use mirrors), and after 10 Gutenberg books a run the
+  app says so. The ticked credit file is written by the app on release, never
+  downloaded. `NOT_ALLOWED` in `src/sites.js` declines services whose terms
+  forbid downloading; a new site reader is added only after its terms are
+  checked. The readers follow the documented formats and still need checking
+  against the live sites (they could not be reached from the build session).
+- **Copies of Null Browser code stay exact.** The slow-line meter and backoff
+  (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
+  switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
+  from `nullbrowser/src/`; `JS_COPIES` in `ci/check_repo.py` fails a copy that
+  differs. Change the Null Browser original and the copy in the same pull
+  request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
+- **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
+  restarts and staging on disk when RAM is short (0.2.0); 3 page links and
+  sign-in (0.3.0); 4 Add to menu, a `dsdl:` link scheme and command-line
+  hand-off (0.4.0); 5 the Null Browser hand-off over a socket in the RAM
+  folder, with Null Browser 0.22.0 (0.5.0). Media plan (legal sources only):
+  A podcasts and RSS (0.6.0); B Project Gutenberg and LibriVox with a ticked
+  credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube; C HLS for
+  open streams with DRM refused; D Null Browser offers media from allowed
+  sites.
+- **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
+  the page, permissions denied, no navigation, no cookies sent except one the
+  user pastes for one file, GPU acceleration
+  off, debugging switches refused when packaged, no listening port (only the
+  user-only hand-off Unix socket), no updater,
+  telemetry or crash reporter.
+- **Version** is `version` in `downloader/package.json` (`X.Y.Z`); any change
+  under `downloader/` raises it and adds an entry at the top of
+  `changelogs/downloader.md` with its "Current version" line updated. No
+  comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
+  `electron`, `electron-builder` and `@electron/fuses`); Electron 44.x; the
+  shared look in `downloader/ui/style.css`.
+- **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
+  `npm run dist`, `xvfb-run -a npm run check-package` in `downloader/`, plus
+  `python3 ci/check_repo.py --base origin/main`. The `downloader` workflow
+  publishes the AppImage on `main` as a pre-release `downloader-vX.Y.Z`.
+- **After a build is merged, post its AppImage link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/downloader-vX.Y.Z/DesktopDownloader-X.Y.Z.AppImage`
+
+## Null Reader (`nullreader/`)
+
+- **Null Reader** is a private reader in `nullreader/`, an Electron app in
+  JavaScript, separate from the other apps (nothing shared at run time).
+  Linux AppImage. Not on the stable/testing channels.
+- **Runs in RAM.** Like Null Browser: the packaged launcher (`build/afterPack.js`)
+  makes `/dev/shm/null-reader-<uid>-<pid>-<random>` (0700) and points `HOME`,
+  `XDG_*` and `TMPDIR` into it before the real binary starts; it is removed on
+  quit and swept at the next start (`src/ram.js`). The real home and config
+  folders come from `NULLREADER_REAL_HOME` / `NULLREADER_REAL_CONFIG`. The file
+  chooser is kept in-process (`xdg-portal-required-version=999`) so its
+  recent-files list stays in the RAM folder.
+- **Bookmarks are the only thing written** (`src/bookmarks.js`):
+  `<config>/null-reader/bookmarks.json`, 0600 in a 0700 folder, atomic, only on
+  add, rename or remove. An entry holds the file's base name, its SHA-256, size,
+  a character offset, a percent and a label; **never a folder path** (the owner
+  chose "leak less"). A moved file is matched again by its hash. No recent files,
+  last position or settings are ever saved.
+- **Formats.** Text (`src/text.js`) is formatted by default: Readex Pro Light
+  (300, `ui/fonts/readex-pro-300*.woff2` from the OFL Readex Pro release, with
+  `OFL.txt`), a space between paragraphs, wrapped lines joined, headings, verse
+  and breaks recognised; **As written** keeps the lines. Markdown
+  (`src/markdown.js`) is built as plain text runs, never HTML. Logs, CSV and code
+  stay line for line in the monospace font. Every block carries its offset in
+  the text, so a bookmark works in either view.
+- **Pibrary (0.2.0, `src/pibrary.js`).** Reads the Books tab (Pibrary 0.18.0)
+  and lists PDFs. Only private, 44.x, `.local`-style or plain node addresses;
+  the client checks `/api/health` is a Pibrary before it sends the password.
+  The address is saved in `bookmarks.json` (`pibrary`); the password and cookie
+  live in memory only. Books are fetched into memory. The reading place is synced
+  to Pibrary's `/api/positions` (`book:<rel>:<size>`; the owner chose this),
+  which Pibrary keeps only for a USB library. Only the main process makes these
+  requests, only to the connected origin; the page stays blocked from the
+  network. Disconnect forgets the login here and does not call `/api/logout`.
+- **Plan:** 1 text, Markdown, bookmarks, RAM (0.1.0); 1b Pibrary (0.2.0); 2 its own readers for
+  EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ (zip via Node's zlib); 3 PDF
+  with **pdf.js bundled** (the owner approved this one library, vendored, used
+  only by Null Reader, with a Reflow mode in Readex Pro). No DjVu, CBR or CB7;
+  DRM is refused.
+- **Lockdown**, like the other apps: every page request cancelled (only
+  `file:` loads; the main process talks only to the connected Pibrary), sandbox on, no Node in the page, no devtools, permissions
+  denied, no navigation or new windows, GPU acceleration off, debugging
+  switches refused when packaged, no updater, telemetry, crash reporter or log.
+- **Copies:** `DISABLED_FEATURES`, `SWITCHES`, `UNSAFE_SWITCHES`,
+  `unsafeSwitches` and `ramBase` are exact copies from `nullbrowser/src/`
+  (`JS_COPIES`). The `rammaid*` names stay in `nullbrowser/` only.
+- **Version** is `version` in `nullreader/package.json` (`X.Y.Z`); any change
+  under `nullreader/` raises it and adds an entry at the top of
+  `changelogs/nullreader.md` with its "Current version" line updated. No
+  comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
+  `electron`, `electron-builder` and `@electron/fuses`) until pdf.js; Electron
+  44.x; the shared look in `nullreader/ui/style.css`.
+- **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
+  `npm run dist`, `xvfb-run -a npm run check-package` in `nullreader/`, plus
+  `python3 ci/check_repo.py --base origin/main`. The `nullreader` workflow
+  publishes the AppImage on `main` as a pre-release `nullreader-vX.Y.Z`.
+- **After a build is merged, post its AppImage link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/nullreader-vX.Y.Z/NullReader-X.Y.Z.AppImage`
 
 ## Attack lab (`attacklab/`)
 

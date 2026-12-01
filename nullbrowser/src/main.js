@@ -12,6 +12,7 @@ const S = require('./slow');
 const SH = require('./shot');
 const DL = require('./download');
 const T = require('./tabs');
+const HO = require('./handoff');
 
 const REAL_HOME = R.realHome(process.env, os.homedir());
 
@@ -155,6 +156,7 @@ function state() {
     fastJs,
     jsAsk: st.pendingJs,
     leave: st.pendingLeave ? { id: st.pendingLeave.id, text: st.pendingLeave.text } : null,
+    ext: st.pendingExternal ? { id: st.pendingExternal.id, url: st.pendingExternal.url, host: st.pendingExternal.host } : null,
     line: lineState(),
     shot: st.pendingShot ? { text: st.pendingShot.text, busy: st.pendingShot.busy } : null,
     pop: PG.popState(),
@@ -182,7 +184,7 @@ function lineRows(l) {
 
 function bars() {
   const s = state();
-  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.dl.asking ? 1 : 0) + (s.dl.queue.length ? 1 : 0) + (s.view.asking ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
+  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.dl.asking ? 1 : 0) + (s.dl.queue.length ? 1 : 0) + (s.view.asking ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
 }
 
 function layout() {
@@ -833,7 +835,8 @@ function contextMenu(params) {
   st.ctxAt = Date.now();
   if (!alive()) return;
   const plan = T.menuPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
-  if (!plan.length) return;
+  const dd = HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
+  if (!plan.length && !dd.length) return;
   const items = plan.map((it) => ({
     label: T.menuLabel(it),
     click: () => {
@@ -841,13 +844,52 @@ function contextMenu(params) {
       else openTab({ url: it.url }, true);
     },
   }));
+  const ddItems = dd.map((it) => ({ label: HO.ddLabel(it), click: () => sendToDownloader(it.url, it.id === 'link-dd-signin') }));
   const forced = app.isPackaged ? '' : process.env.NULLBROWSER_TEST_PICK;
   if (forced) {
-    const hit = plan.findIndex((it) => it.id === forced);
-    if (hit !== -1) items[hit].click();
+    const all = [...plan, ...dd];
+    const clicks = [...items, ...ddItems];
+    const hit = all.findIndex((it) => it.id === forced);
+    if (hit !== -1) clicks[hit].click();
     return;
   }
-  Menu.buildFromTemplate(items).popup({ window: st.win });
+  const template = [...items, ...(items.length && ddItems.length ? [{ type: 'separator' }] : []), ...ddItems];
+  Menu.buildFromTemplate(template).popup({ window: st.win });
+}
+
+async function sendToDownloader(url, withSignin) {
+  const host = P.hostOf(url);
+  const file = !app.isPackaged && process.env.NULLBROWSER_DD_SOCKET ? process.env.NULLBROWSER_DD_SOCKET : HO.ddSocket(typeof process.getuid === 'function' ? process.getuid() : 'u');
+  let cookie = '';
+  if (withSignin && st.ses) {
+    try {
+      cookie = HO.cookieHeader(await st.ses.cookies.get({ url }));
+    } catch {
+      cookie = '';
+    }
+  }
+  const note = withSignin && !cookie ? `There is no sign-in for ${host} in this run, so the link went without one. ` : '';
+  const r = await HO.sendLinks(file, [cookie ? { url, cookie } : { url }]);
+  if (r.ok) {
+    say(`${note}Sent to Desktop Downloader${cookie ? ` with the ${host} sign-in` : ''}. Confirm it there.`);
+    return;
+  }
+  if (r.reason === 'not-running' && !cookie) {
+    if (!app.isPackaged && process.env.NULLBROWSER_OPEN_LOG) {
+      fs.appendFileSync(process.env.NULLBROWSER_OPEN_LOG, `dsdl:${url}\n`);
+      say(`${note}Asked your system to open the link in Desktop Downloader.`);
+      return;
+    }
+    try {
+      await shell.openExternal(`dsdl:${url}`);
+      say(`${note}Asked your system to open the link in Desktop Downloader.`);
+    } catch {
+      say('Desktop Downloader is not running, and no app is set up for dsdl: links.');
+    }
+    return;
+  }
+  if (r.reason === 'not-running') say('Start Desktop Downloader first: a sign-in is only handed to a copy that is already running.');
+  else say('Desktop Downloader did not take the link.');
 }
 
 const POPUP_PREFS = {
@@ -1190,6 +1232,17 @@ function register() {
     load(st.error.url);
     return { ok: true };
   });
+  ipcMain.handle('ext-answer', (e, id, open) => {
+    if (!fromShell(e) || !st.pendingExternal || st.pendingExternal.id !== id) return { ok: false };
+    const { url } = st.pendingExternal;
+    st.pendingExternal = null;
+    if (open) {
+      if (pageUrl()) openTab({ url }, false);
+      else load(url);
+    }
+    push();
+    return { ok: true };
+  });
   ipcMain.handle('leave-answer', (e, id, go) => {
     if (!fromShell(e) || !st.pendingLeave || st.pendingLeave.id !== id) return { ok: false };
     const { url } = st.pendingLeave;
@@ -1360,10 +1413,20 @@ if (!primary) {
   app.exit(0);
 }
 
-app.on('second-instance', () => {
+function offerExternal(links) {
+  const url = links.map((l) => P.normalizeInput(l)).find((r) => r && r.url && P.allowPageUrl(r.url));
+  if (!url) return;
+  st.externalSeq = (st.externalSeq || 0) + 1;
+  st.pendingExternal = { id: st.externalSeq, url: url.url, host: P.hostOf(url.url) };
+  if (links.length > 1) say('Only the first link from the other app is offered.');
+  push();
+}
+
+app.on('second-instance', (e, argv) => {
   if (alive()) {
     if (st.win.isMinimized()) st.win.restore();
     st.win.focus();
+    offerExternal(HO.linksFromArgv(Array.isArray(argv) ? argv.slice(1) : []));
   }
 });
 
@@ -1396,6 +1459,7 @@ app.whenReady().then(() => {
   st.ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'nocookie.js') });
   register();
   createWindow();
+  offerExternal(HO.linksFromArgv(process.argv.slice(1)));
   setInterval(watchdogCpuPoll, W.CPU_IDLE_MS).unref();
 });
 

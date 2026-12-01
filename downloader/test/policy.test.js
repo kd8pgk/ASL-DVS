@@ -1,0 +1,101 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const P = require('../src/policy');
+const R = require('../src/ram');
+const { releaseFile } = require('../src/release');
+const Q = require('../src/quarantine');
+
+const src = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+test('links: web addresses only, no passwords, a bare name gets https', () => {
+  assert.equal(P.normalizeLink('example.com/a.iso').url, 'https://example.com/a.iso');
+  assert.equal(P.normalizeLink('http://example.com/a#frag').url, 'http://example.com/a');
+  assert.equal(P.normalizeLink('<https://example.com/x>').url, 'https://example.com/x');
+  assert.match(P.normalizeLink('file:///etc/passwd').error, /file links/);
+  assert.match(P.normalizeLink('javascript:alert(1)').error, /javascript links/);
+  assert.match(P.normalizeLink('https://u:p@example.com/').error, /password/);
+  assert.match(P.normalizeLink(`https://e.com/${'a'.repeat(5000)}`).error, /too long/);
+  assert.deepEqual(P.splitLinks(' a\nb  c\t'), ['a', 'b', 'c']);
+});
+
+test('debugging switches are refused in the packaged app', () => {
+  assert.deepEqual(P.unsafeSwitches(['--remote-debugging-port=9222', '--inspect', '-js-flags=x', '--no-sandbox']), ['remote-debugging-port', 'inspect', 'js-flags']);
+  assert.match(src('src/main.js'), /if \(app\.isPackaged\) \{\s+const bad = P\.unsafeSwitches/);
+});
+
+test('Chromium background services are off, so the idle app talks to no one', () => {
+  for (const sw of ['disable-background-networking', 'disable-component-update', 'disable-domain-reliability', 'no-pings', 'dns-over-https-mode=off']) assert.ok(P.SWITCHES.includes(sw), sw);
+  for (const f of ['OptimizationHints', 'CertificateTransparencyComponentUpdater', 'NetworkTimeServiceQuerying', 'DnsOverHttpsUpgrade', 'AsyncDns']) assert.ok(P.DISABLED_FEATURES.includes(f), f);
+  const main = src('src/main.js');
+  assert.match(main, /appendSwitch\('disable-features', P\.DISABLED_FEATURES\.join\(','\)\)/);
+  assert.match(main, /for \(const sw of P\.SWITCHES\)/);
+  assert.ok(main.includes('ses.setSpellCheckerEnabled(false);') && main.includes('ses.setSpellCheckerLanguages([]);'), 'no dictionary download');
+});
+
+test('the window is locked down', () => {
+  const main = src('src/main.js');
+  for (const s of ['sandbox: true', 'contextIsolation: true', 'nodeIntegration: false', 'devTools: false', 'webviewTag: false', "setWindowOpenHandler(() => ({ action: 'deny' }))", "on('will-navigate', (e) => e.preventDefault())", 'setPermissionRequestHandler((wc, perm, cb) => cb(false))', "credentials: 'omit'", 'useSessionCookies: false', "redirect: 'manual'"]) {
+    assert.ok(main.includes(s), s);
+  }
+  assert.match(src('ui/index.html'), /default-src 'none'; script-src 'self'/);
+  for (const f of fs.readdirSync(path.join(__dirname, '..', 'src'))) {
+    assert.equal(/child_process|eval\(|new Function/.test(src(`src/${f}`)), false, f);
+  }
+  const pkg = JSON.parse(src('package.json'));
+  assert.equal(pkg.dependencies, undefined);
+  assert.deepEqual(Object.keys(pkg.devDependencies).sort(), ['@electron/fuses', 'electron', 'electron-builder']);
+  assert.match(pkg.devDependencies.electron, /^44\./);
+});
+
+test('the RAM folder is fixed per user, private, and not taken over', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-ram-'));
+  const a = R.openRamDir(base);
+  assert.equal(a.fixed, true);
+  assert.equal(path.basename(a.dir), `${R.PREFIX}${process.getuid()}`);
+  assert.equal(fs.statSync(a.dir).mode & 0o777, 0o700);
+  assert.ok(fs.statSync(a.sub.dlq).isDirectory() && fs.statSync(a.sub.quarantine).isDirectory());
+  fs.chmodSync(a.dir, 0o755);
+  const b = R.openRamDir(base);
+  assert.equal(b.dir, a.dir);
+  assert.equal(fs.statSync(a.dir).mode & 0o777, 0o700);
+  fs.writeFileSync(path.join(a.sub.dlq, '1.part'), 'x');
+  R.emptyDir(a.sub.dlq);
+  assert.deepEqual(fs.readdirSync(a.sub.dlq), []);
+  assert.equal(R.removeRamDir(a.dir), true);
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-else-'));
+  fs.symlinkSync(elsewhere, path.join(base, `${R.PREFIX}${process.getuid()}`));
+  const c = R.openRamDir(base);
+  assert.equal(c.fixed, false);
+  assert.notEqual(fs.realpathSync(c.dir), elsewhere);
+  assert.equal(R.removeRamDir('/etc'), false);
+  assert.equal(R.hasRoom('/x', 10, () => R.RESERVE_BYTES + 10), true);
+  assert.equal(R.hasRoom('/x', 11, () => R.RESERVE_BYTES + 10), false);
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(elsewhere, { recursive: true, force: true });
+});
+
+test('release: hash checked, never overwrites, never executable', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-rel-'));
+  const held = path.join(dir, 'held.bin');
+  const dest = path.join(dir, 'Downloads');
+  fs.writeFileSync(held, '#!/bin/sh\necho hi\n', { mode: 0o755 });
+  const sha = Q.sha256(fs.readFileSync(held));
+  const one = await releaseFile(held, dest, 'run.sh', sha);
+  const two = await releaseFile(held, dest, 'run.sh', sha);
+  assert.equal(path.basename(one), 'run.sh');
+  assert.equal(path.basename(two), 'run-2.sh');
+  assert.equal(fs.statSync(one).mode & 0o111, 0);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ['run-2.sh', 'run.sh']);
+  await assert.rejects(releaseFile(held, dest, 'x', 'f'.repeat(64)), /changed in quarantine/);
+  const sneaky = await releaseFile(held, dest, '../../escape.sh', sha);
+  assert.equal(path.dirname(sneaky), dest);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Downloads comes from user-dirs.dirs, or ~/Downloads', () => {
+  assert.equal(P.downloadsFromUserDirs('XDG_DOWNLOAD_DIR="$HOME/Hent"\n', '/home/a'), '/home/a/Hent');
+  assert.equal(P.downloadsFromUserDirs('', '/home/a'), '/home/a/Downloads');
+});
