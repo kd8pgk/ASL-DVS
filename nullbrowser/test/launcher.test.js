@@ -26,7 +26,8 @@ test('the launcher files go in the standard user folders', () => {
 test('the desktop entry quotes the path and names the window class', () => {
   const t = LN.desktopEntry({ exec: '/home/jim smith/.local/share/null-browser/NullBrowser.AppImage', version: '0.12.0' });
   assert.match(t, /^\[Desktop Entry\]\n/);
-  assert.match(t, /\nExec="\/home\/jim smith\/\.local\/share\/null-browser\/NullBrowser\.AppImage"\n/);
+  assert.match(t, /\nExec="\/home\/jim smith\/\.local\/share\/null-browser\/NullBrowser\.AppImage" %u\n/);
+  assert.match(t, /\nMimeType=x-scheme-handler\/nullbrowser;\n/);
   assert.match(t, /\nName=Null Browser\n/);
   assert.match(t, /\nIcon=nullbrowser\n/);
   assert.match(t, /\nStartupWMClass=nullbrowser\n/);
@@ -108,4 +109,20 @@ test('the menu entry is a browser and carries the icon name and window class', (
   const t = LN.desktopEntry({ exec: '/h/.local/share/null-browser/NullBrowser.AppImage', version: '0.18.0' });
   assert.match(t, /\nCategories=Network;WebBrowser;\n/);
   assert.match(t, /\nComment=A private browser that keeps nothing\n/);
+});
+
+test('nullbrowser: links: the scheme is registered in mimeapps.list and given back on removal', () => {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-mime-'));
+  const img = path.join(h, 'NullBrowser-x.AppImage');
+  fs.writeFileSync(img, 'x');
+  fs.mkdirSync(path.join(h, '.config'));
+  const start = '[Default Applications]\ntext/html=firefox.desktop\nx-scheme-handler/nullbrowser=other.desktop\n';
+  fs.writeFileSync(path.join(h, '.config', 'mimeapps.list'), start);
+  const paths = LN.launcherPaths(h, '');
+  LN.installLauncher({ paths, running: img, iconPng: null, version: '1' });
+  assert.match(fs.readFileSync(paths.mimeapps, 'utf8'), /^x-scheme-handler\/nullbrowser=nullbrowser\.desktop;other\.desktop$/m);
+  LN.removeLauncher({ paths });
+  assert.equal(fs.readFileSync(paths.mimeapps, 'utf8'), start);
+  assert.equal(LN.withScheme('', true), '[Default Applications]\nx-scheme-handler/nullbrowser=nullbrowser.desktop\n');
+  fs.rmSync(h, { recursive: true, force: true });
 });

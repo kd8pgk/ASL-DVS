@@ -184,8 +184,8 @@ function actions(item, index, count) {
   if (s === 'room') add(btn('Stage on disk', 'warn', 'Download it to a private folder on disk instead of RAM; it is still checked there before release', () => act(window.dd.stageDisk(item.id))));
   if (s === 'login') {
     add(btn('Open in browser', '', 'Open the link in your default browser to sign in', () => act(window.dd.openBrowser(item.id))));
-    const nb = btn('Open in Null Browser', '', 'Null Browser cannot take a link from another app yet', () => {});
-    nb.disabled = true;
+    const nb = btn('Open in Null Browser', '', last && last.nullbrowser ? 'Open the link in Null Browser to sign in there, then send it back with its sign-in' : 'Needs Null Browser 0.22.0 or later, added to your menu', () => act(window.dd.openNullBrowser(item.id)));
+    nb.disabled = !(last && last.nullbrowser);
     add(nb);
     add(btn(forms.has(item.id) ? 'Hide sign-in' : 'Add sign-in…', 'warn', 'Paste a Cookie or Authorization value for this one file', () => {
       if (forms.has(item.id)) forms.delete(item.id);
@@ -285,7 +285,7 @@ function rowFor(old, item, index, count) {
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
   const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, wait]);
-  const actKey = JSON.stringify([item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0]);
+  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);
     if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);
@@ -330,6 +330,7 @@ function render(s) {
     $('incoming-list').replaceChildren(...inc.map((x) => {
       const li = el('li');
       li.append(el('b', 'host', x.host), el('span', 'inc-url', x.url));
+      if (x.signin) li.appendChild(el('span', 'badge login', 'with sign-in'));
       return li;
     }));
     $('incoming-add').textContent = inc.length === 1 ? 'Add it' : `Add all ${inc.length}`;

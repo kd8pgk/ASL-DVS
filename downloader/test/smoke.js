@@ -113,7 +113,7 @@ const server = http.createServer((req, res) => {
     if (req.url === '/files/a.zip') return serveRange(req, res, ZIP);
     if (req.url === '/files/b.pdf') return serveRange(req, res, PDF);
     if (req.url === '/files/pic.png') return serveRange(req, res, ZIP);
-    if (req.url === '/private.bin' || req.url === '/private-away') {
+    if (req.url.split('?')[0] === '/private.bin' || req.url === '/private-away') {
       if (req.headers.cookie !== 'sid=ok') {
         res.writeHead(401);
         return res.end();
@@ -382,7 +382,41 @@ async function main() {
   assert.equal(fs.existsSync(path.join(share, 'applications', 'desktopdownloader.desktop')), false);
   assert.equal(fs.existsSync(path.join(lhome, 'Desktop', 'desktopdownloader.desktop')), false);
   assert.equal(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8').includes('dsdl'), false);
+
+  const sock = path.join(ram, 'hand.sock');
+  assert.ok(fs.statSync(sock).isSocket(), 'the hand-off socket is in the RAM folder');
+  assert.equal(fs.statSync(sock).mode & 0o777, 0o600);
+  const handOver = (msg) => new Promise((resolve, reject) => {
+    const c = require('node:net').createConnection(sock);
+    let got = '';
+    c.setEncoding('utf8');
+    c.on('connect', () => c.write(`${JSON.stringify(msg)}\n`));
+    c.on('data', (d) => {
+      got += d;
+    });
+    c.on('end', () => resolve(JSON.parse(got)));
+    c.on('error', reject);
+  });
+  const nBefore = (await stateOf(w4)).items.length;
+  assert.deepEqual(await handOver({ v: 1, from: 'Null Browser', links: [{ url: `${base}/private.bin?nb=1`, cookie: 'sid=ok' }, { url: 'file:///etc/passwd' }] }), { ok: true, waiting: 1 });
+  await waitFor(async () => (await stateOf(w4)).incoming.length === 1, 'the link from Null Browser waits to be confirmed');
+  assert.equal((await stateOf(w4)).incoming[0].signin, true);
+  assert.equal(JSON.stringify(await stateOf(w4)).includes('sid=ok'), false, 'the window never sees the sign-in');
+  await w4.waitForSelector('#incoming-list .badge.login');
+  assert.equal((await stateOf(w4)).items.length, nBefore, 'nothing queued yet');
+  await w4.click('#incoming-add');
+  await waitFor(async () => ((await stateOf(w4)).items.find((i) => i.url.endsWith('/private.bin?nb=1')) || {}).state === 'ready', 'the file from Null Browser downloads with its sign-in', 30000);
+  assert.equal(log.filter((l) => l.url === '/private.bin?nb=1').pop().cookie, 'sid=ok');
+  assert.deepEqual(await handOver({ v: 1, links: [{ url: 'ftp://x' }] }), { ok: false, message: 'no web links' });
+
+  fs.writeFileSync(path.join(lhome, '.config', 'mimeapps.list'), '[Default Applications]\nx-scheme-handler/nullbrowser=nullbrowser.desktop\n');
+  await w4.fill('#link', `${base}/private.bin?nb=2`);
+  await w4.click('#addbtn');
+  await waitFor(async () => ((await stateOf(w4)).items.find((i) => i.url.endsWith('?nb=2')) || {}).state === 'login', 'a private file asks for a sign-in');
+  const loginId = (await stateOf(w4)).items.find((i) => i.url.endsWith('?nb=2')).id;
+  await waitFor(async () => !(await w4.locator(`#list li[data-id="${loginId}"] button`, { hasText: 'Open in Null Browser' }).isDisabled()), 'Open in Null Browser turns on once Null Browser takes links', 15000);
   await app4.close();
+  assert.equal(fs.existsSync(sock), false, 'the socket is removed on quit');
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];

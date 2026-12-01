@@ -3,6 +3,7 @@
   let editing = false;
   let askId = 0;
   let leaveId = 0;
+  let extId = 0;
   let bmOpen = false;
   let fastJsNow = false;
   let lineNow = { mode: 'auto', images: true, saveData: false, readAhead: false, open: false };
@@ -147,6 +148,9 @@
       : 'Turn on faster JavaScript (restarts Null Browser now; off again next time you start it).';
     leaveId = s.leave ? s.leave.id : 0;
     show($('leavebar'), Boolean(s.leave));
+    extId = s.ext ? s.ext.id : 0;
+    show($('extbar'), Boolean(s.ext));
+    if (s.ext) $('ext-text').textContent = `Another app asks to open ${s.ext.host}: ${s.ext.url}`;
     if (s.leave) $('leave-text').textContent = s.leave.text;
     const jsAsking = s.jsAsk !== null && s.jsAsk !== undefined;
     show($('jsbar'), jsAsking);
@@ -166,7 +170,7 @@
     renderPop(s.pop || {});
     renderDownloads(s.dl || {});
     const dlRows = (s.dl && s.dl.asking ? 1 : 0) + (s.dl && s.dl.queue && s.dl.queue.length ? 1 : 0) + (s.view && s.view.asking ? 1 : 0);
-    const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + dlRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
+    const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + dlRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
     document.documentElement.style.setProperty('--top', `${44 + 34 * rows}px`);
     show($('blank'), s.blank);
     show($('blank-ram'), !s.ram);
@@ -522,6 +526,8 @@
   $('ramopen').addEventListener('click', () => window.nb.openRam());
   $('wipe').addEventListener('click', () => window.nb.wipeAll());
   $('leave-go').addEventListener('click', () => window.nb.leaveAnswer(leaveId, true));
+  $('ext-open').addEventListener('click', () => window.nb.extAnswer(extId, true));
+  $('ext-ignore').addEventListener('click', () => window.nb.extAnswer(extId, false));
   $('leave-stay').addEventListener('click', () => window.nb.leaveAnswer(leaveId, false));
   $('jsbar-yes').addEventListener('click', () => window.nb.confirmFastJs());
   $('jsbar-no').addEventListener('click', () => window.nb.cancelFastJs());

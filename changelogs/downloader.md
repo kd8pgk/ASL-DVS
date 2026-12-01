@@ -1,6 +1,23 @@
 # Desktop Downloader changelog
 
-Current version: `0.4.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.5.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.5.0 (2026-12-01)
+
+**Hand-off with Null Browser (0.22.0 and later).**
+
+- **A private hand-off socket.** While it runs, the app listens on `hand.sock` in its RAM folder (`/dev/shm/desktop-downloader-<uid>/`, folder 0700, socket 0600). It is a local Unix socket, not a network port, so only programs running as you can reach it, and it is removed on quit.
+  - Each connection may send one JSON line, at most 256 KB, within 5 seconds: `{"v":1,"from":"Null Browser","links":[{"url":…,"cookie":…}]}`.
+  - Only `http`/`https` links are taken, at most 50 at once. A cookie is kept only if it is one line of at most 8 KB.
+  - Anything else gets a refusal and reaches nothing.
+  - The socket is only opened when the app's RAM folder has its usual fixed name.
+- **Links from Null Browser wait like any other.** They appear in the **Add to queue?** card, marked **with sign-in** when Null Browser sent the site's cookie. The window shows that a sign-in came with a link, never the cookie itself.
+  - On **Add** the cookie becomes that file's pasted sign-in: in memory only, never written to `queue.json`, sent only to the link's own site, and forgotten when the file is done or the app closes.
+  - On **Ignore** it is dropped with the link.
+- **Open in Null Browser** now works for a file that asks for a sign-in, once Null Browser 0.22.0 or later is in your menu (it registers `nullbrowser:` links). It opens the link there; sign in, then right-click the file's link and send it back with its sign-in. The app checks every 5 seconds whether Null Browser takes links, so the button turns on without a restart.
+- **Tests.**
+  - Unit tests for the message cleaning and limits, and the socket's permissions, one answer per connection, and removal on close.
+  - The smoke test hands over a link with a cookie through the socket, checks the window never sees the cookie, adds it, downloads the private file with it, and turns **Open in Null Browser** on.
 
 ## 0.4.0 (2026-12-01)
 

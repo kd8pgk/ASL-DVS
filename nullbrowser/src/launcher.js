@@ -4,6 +4,7 @@ const path = require('node:path');
 const APP_ID = 'nullbrowser';
 const WM_CLASS = 'nullbrowser';
 const PREFIX = 'null-browser-';
+const MIME = 'x-scheme-handler/nullbrowser';
 
 function desktopDirFrom(home, userDirsText) {
   const m = /^\s*XDG_DESKTOP_DIR\s*=\s*"([^"\n]*)"/m.exec(String(userDirsText || ''));
@@ -23,6 +24,7 @@ function launcherPaths(home, desktopDir) {
     menu: path.join(share, 'applications', `${APP_ID}.desktop`),
     icon: path.join(share, 'icons', 'hicolor', '256x256', 'apps', `${APP_ID}.png`),
     shortcut: desktopDir ? path.join(desktopDir, `${APP_ID}.desktop`) : '',
+    mimeapps: path.join(home, '.config', 'mimeapps.list'),
   };
 }
 
@@ -40,11 +42,12 @@ function desktopEntry({ exec, version }) {
     'Type=Application',
     'Name=Null Browser',
     'Comment=A private browser that keeps nothing',
-    `Exec=${cmd}`,
+    `Exec=${cmd} %u`,
     `TryExec=${String(exec).replace(/%/g, '%%')}`,
     `Icon=${APP_ID}`,
     'Terminal=false',
     'Categories=Network;WebBrowser;',
+    `MimeType=${MIME};`,
     `StartupWMClass=${WM_CLASS}`,
     `X-NullBrowser-Version=${version}`,
     '',
@@ -57,6 +60,49 @@ function readText(file) {
   } catch {
     return '';
   }
+}
+
+function withScheme(text, on) {
+  const ours = `${APP_ID}.desktop`;
+  const lines = String(text || '').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const out = [];
+  let section = '';
+  let placed = false;
+  let sawDefaults = false;
+  for (const line of lines) {
+    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    if (head) {
+      if (section === 'Default Applications' && on && !placed) {
+        out.push(`${MIME}=${ours}`);
+        placed = true;
+      }
+      section = head[1];
+      if (section === 'Default Applications') sawDefaults = true;
+      out.push(line);
+      continue;
+    }
+    const kv = /^\s*([^=]+?)\s*=\s*(.*)$/.exec(line);
+    if (section === 'Default Applications' && kv && kv[1] === MIME) {
+      const others = kv[2].split(';').map((v) => v.trim()).filter((v) => v && v !== ours);
+      if (on && !placed) {
+        out.push(`${MIME}=${[ours, ...others].join(';')}`);
+        placed = true;
+      } else if (!on && others.length) {
+        out.push(`${MIME}=${others.join(';')}`);
+      }
+      continue;
+    }
+    out.push(line);
+  }
+  if (on && !placed) {
+    if (!sawDefaults) {
+      if (out.length && out[out.length - 1] !== '') out.push('');
+      out.push('[Default Applications]');
+    }
+    out.push(`${MIME}=${ours}`);
+  }
+  return out.length ? `${out.join('\n')}\n` : '';
 }
 
 function launcherStatus(paths, running, version) {
@@ -95,6 +141,7 @@ function installLauncher({ paths, running, iconPng, version, desktop = true }) {
   writeAtomic(paths.version, `${version}\n`);
   if (iconPng) writeAtomic(paths.icon, iconPng);
   writeAtomic(paths.menu, entry, 0o644);
+  if (paths.mimeapps) writeAtomic(paths.mimeapps, withScheme(readText(paths.mimeapps), true), 0o644);
   let shortcut = '';
   if (desktop && paths.shortcut && fs.existsSync(path.dirname(paths.shortcut))) {
     writeAtomic(paths.shortcut, entry, 0o755);
@@ -104,6 +151,11 @@ function installLauncher({ paths, running, iconPng, version, desktop = true }) {
 }
 
 function removeLauncher({ paths }) {
+  if (paths.mimeapps && fs.existsSync(paths.mimeapps)) {
+    const before = readText(paths.mimeapps);
+    const after = withScheme(before, false);
+    if (after.trim() !== before.trim()) writeAtomic(paths.mimeapps, after, 0o644);
+  }
   for (const f of [paths.shortcut, paths.menu, paths.icon, paths.version, paths.app]) {
     if (!f) continue;
     try {
@@ -136,4 +188,4 @@ function launcherEnv({ packaged, env, home }) {
   return { runningAppImage, homeDir, desktopDir, launcherPaths: () => launcherPaths(homeDir(), desktopDir()) };
 }
 
-module.exports = { launcherEnv, APP_ID, WM_CLASS, desktopDirFrom, launcherPaths, execQuote, desktopEntry, launcherStatus, installLauncher, removeLauncher };
+module.exports = { launcherEnv, MIME, withScheme, APP_ID, WM_CLASS, desktopDirFrom, launcherPaths, execQuote, desktopEntry, launcherStatus, installLauncher, removeLauncher };

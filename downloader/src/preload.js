@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('dd', {
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   stageDisk: (id) => ipcRenderer.invoke('stage-disk', Number(id)),
   openBrowser: (id) => ipcRenderer.invoke('open-browser', Number(id)),
+  openNullBrowser: (id) => ipcRenderer.invoke('open-nullbrowser', Number(id)),
   setSignin: (id, name, value) => ipcRenderer.invoke('set-signin', Number(id), String(name || ''), String(value || '')),
   forgetSignin: (id) => ipcRenderer.invoke('forget-signin', Number(id)),
   pagePick: (id, hrefs) => ipcRenderer.invoke('page-pick', Number(id), Array.isArray(hrefs) ? hrefs.map(String).slice(0, 200) : []),
