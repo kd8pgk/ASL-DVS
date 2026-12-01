@@ -1,6 +1,16 @@
 # Null Browser changelog
 
-Current version: `0.22.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.23.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.23.0 (2026-12-01)
+
+**Closes four gaps: background tabs and the Line row, whole-site clearing, frames from other sites, and their cookies.**
+
+- **Background tabs follow the Line row.** Since 0.21.2 a background tab loads at once, but **Images: Off**, slow mode and the prefetch, font and ping skipping only covered the tab in front, so a background tab fetched every picture at full speed. Now, with **Images: Off** or slow mode on, a background tab fetches no pictures, fonts or pings, and Save-Data goes out from every tab. When you open the tab, its pictures are asked for again: in slow mode they come one at a time in viewing order, as on any page. Pictures set as CSS backgrounds are not asked for again; reload the page for those.
+- **Leaving a site clears the whole site, not one address.** Before, leaving `www.example.com` cleared only `https://www.example.com`; storage that `auth.example.com` or `cdn.example.com` had kept stayed until **✕**. Now the browser remembers every address of the site that loaded a page or a frame, and clears them all, along with the bare site and `www.` over http and https. Every cookie whose domain belongs to the site goes too. The watchdog clears the same way.
+- **What frames from other sites kept under a site is cleared with it.** Chromium files a frame's storage under the site that shows it, so an ad frame could recognise you when you came back in the same run. Clearing now includes that storage (`originMatchingMode: 'third-parties-included'`).
+- **Frames from other sites have no cookies at all.** Third-party cookies were only taken out of the network headers; a script in an ad frame could still set and read `document.cookie` and use the Cookie Store API. In a frame from another site (`src/nocookie.js`, a frame preload that asks the browser whether the frame is from another site) `document.cookie` now reads empty and ignores writes, and `cookieStore` is gone. Frames of the same site, and sites you **Allow**, are unchanged.
+- **Tests.** Unit tests for the new `src/siteclear.js`. The smoke test opens a background tab with **Images: Off** and with slow mode on and checks that no picture is fetched until the tab is opened; visits a site whose page holds a frame from a subdomain and one from another site and checks that the subdomain's cookie and storage and the other site's storage survive staying and are gone after leaving; and checks that the other site's frame cannot set or read a cookie. Each of these fails with its fix taken out.
 
 ## 0.22.0 (2026-12-01)
 

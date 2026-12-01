@@ -156,6 +156,40 @@ async function main() {
       const trap = q.url === '/tabs-trap' ? '<script>addEventListener("contextmenu",function(e){e.preventDefault()},true)</script>' : '';
       return s.end(`<!doctype html><title>tabs page</title><style>body{margin:0}#l,#i,#li{position:absolute;display:block}#l{left:10px;top:20px;width:200px;height:40px}#i{left:10px;top:100px;width:200px;height:200px}#li{left:300px;top:20px;width:200px;height:200px}</style>${trap}<a id="l" href="/two">link</a><img id="i" src="/pic.png"><a id="li" href="/landing"><img src="/pic.png" width="200" height="200"></a>`);
     }
+    if (q.url.startsWith('/bgstart')) {
+      const n = new URL(q.url, 'http://x').searchParams.get('n') || '0';
+      s.writeHead(200, { 'Content-Type': 'text/html' });
+      return s.end(`<!doctype html><title>bg start</title><style>body{margin:0}#l{position:absolute;display:block;left:10px;top:20px;width:200px;height:40px}</style><a id="l" href="/bgpage?n=${n}">bg link</a>`);
+    }
+    if (q.url.startsWith('/bgpage')) {
+      const n = new URL(q.url, 'http://x').searchParams.get('n') || '0';
+      s.writeHead(200, { 'Content-Type': 'text/html' });
+      return s.end(`<!doctype html><title>bg page</title><img src="/bgpic.png?n=${n}" width="50" height="50">`);
+    }
+    if (q.url.startsWith('/bgpic.png')) {
+      const body = solidPng(50, 50, [30, 30, 200]);
+      s.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': body.length });
+      return s.end(body);
+    }
+    if (q.url === '/sitepage') {
+      s.writeHead(200, { 'Content-Type': 'text/html' });
+      return s.end(`<!doctype html><title>site page</title><iframe src="http://auth.site.test:${q.socket.localPort}/sitesub"></iframe><iframe src="http://127.0.0.1:${q.socket.localPort}/tpframe"></iframe>`);
+    }
+    if (q.url === '/sitesub' || q.url === '/tpframe') {
+      const tag = q.url === '/sitesub' ? 'sub' : 'tp';
+      s.writeHead(200, { 'Content-Type': 'text/html' });
+      return s.end(`<!doctype html><title>${tag}</title><script>
+var had = localStorage.getItem('k');
+var before = document.cookie;
+localStorage.setItem('k', '${tag}');
+document.cookie = '${tag}c=1' + (${tag === 'tp' ? '"; SameSite=None; Secure"' : '""'});
+fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encodeURIComponent(before) + '&ck=' + encodeURIComponent(document.cookie) + '&cs=' + typeof window.cookieStore);
+</script>`);
+    }
+    if (q.url.startsWith('/subreport') || q.url.startsWith('/tpreport')) {
+      s.writeHead(204);
+      return s.end();
+    }
     if (q.url === '/pic.png') {
       const body = solidPng(200, 200, [200, 30, 30]);
       s.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': body.length });
@@ -378,7 +412,7 @@ async function main() {
   fs.mkdirSync(realHome);
   const launch = (extra = [], envExtra = {}) => _electron.launch({
     executablePath: require('electron'),
-    args: [root, '--no-sandbox', '--host-resolver-rules=MAP pub.test 127.0.0.1,MAP other.test 127.0.0.1,MAP wd.test 127.0.0.1,MAP ads.test 127.0.0.1', ...extra],
+    args: [root, '--no-sandbox', '--host-resolver-rules=MAP pub.test 127.0.0.1,MAP other.test 127.0.0.1,MAP wd.test 127.0.0.1,MAP ads.test 127.0.0.1,MAP www.site.test 127.0.0.1,MAP auth.site.test 127.0.0.1,MAP tp.test 127.0.0.1', ...extra],
     env: { ...noProxy(process.env), NULLBROWSER_RAM_BASE: ramBase, NULLBROWSER_OPEN_LOG: openLog, HOME: realHome, XDG_CONFIG_HOME: path.join(realHome, '.config'), XDG_CACHE_HOME: path.join(realHome, '.cache'), ...envExtra },
   });
   const warm = await launch();
@@ -1290,6 +1324,63 @@ async function main() {
   await waitFor(async () => (await tState()).tabs.length === 1, 'the clear button closes the other tabs');
   await tw.waitForSelector('#tabstrip', { state: 'hidden' });
   assert.equal((await tabViews()).length, 1);
+
+  const hits = (re) => seenA.filter((r) => re.test(r.url)).length;
+  const bgRound = async (n, setup, label) => {
+    await setup();
+    await tw.fill('#addr', `http://127.0.0.1:${portA}/bgstart?n=${n}`);
+    await tw.press('#addr', 'Enter');
+    await waitFor(async () => (await tState()).url === `http://127.0.0.1:${portA}/bgstart?n=${n}`, `the background start page (${label})`);
+    await sleep(500);
+    await pick('link-bg');
+    await rightClick(50, 40);
+    await waitFor(async () => (await tState()).tabs.length === 2, `a background tab (${label})`);
+    await waitFor(async () => (await tabViews())[1].url === `http://127.0.0.1:${portA}/bgpage?n=${n}`, `the background tab loads (${label})`);
+    await sleep(1000);
+    assert.equal(hits(new RegExp(`^/bgpic\\.png\\?n=${n}$`)), 0, `a background tab fetches no picture (${label})`);
+    await tw.evaluate(() => window.nb.lineSet('images', true));
+    await sleep(500);
+    assert.equal(hits(new RegExp(`^/bgpic\\.png\\?n=${n}$`)), 0, `nothing is fetched while the tab stays in the background (${label})`);
+    await tw.locator('#tabstrip .tab-name').nth(1).click();
+    await waitFor(async () => hits(new RegExp(`^/bgpic\\.png\\?n=${n}$`)) >= 1, `the picture is fetched once the tab is opened (${label})`, 15000);
+    await tw.locator('#tabstrip .tab-x').nth(1).click();
+    await waitFor(async () => (await tState()).tabs.length === 1, `closing the background tab (${label})`);
+  };
+  await bgRound(1, () => tw.evaluate(() => window.nb.lineSet('images', false)), 'Images: Off');
+  await bgRound(2, () => tw.evaluate(() => window.nb.lineSet('mode', 'on')), 'Slow: On');
+  await tw.evaluate(() => window.nb.lineSet('mode', 'off'));
+
+  const report = (tag) => seenA.filter((r) => r.url.startsWith(`/${tag}report`)).map((r) => Object.fromEntries(new URL(r.url, 'http://x').searchParams));
+  const goPlain = async (url) => {
+    await tw.fill('#addr', url);
+    await tw.press('#addr', 'Enter');
+    const notice = async () => (await tw.isVisible('#msg-main')) && /no secure version/.test(await tw.textContent('#msg-title'));
+    await waitFor(async () => (await tState()).url === url || (await notice()), `${url} or its no-https notice`, 15000);
+    if ((await tState()).url !== url) {
+      await tw.click('#msg-main');
+      await waitFor(async () => (await tState()).url === url, `open anyway: ${url}`, 15000);
+    }
+  };
+  const visitSite = async (round) => {
+    await goPlain(`http://www.site.test:${portA}/sitepage`);
+    await waitFor(() => report('sub').length >= round && report('tp').length >= round, `both frames report (visit ${round})`, 15000);
+  };
+  await visitSite(1);
+  assert.equal(report('sub')[0].ls, 'null');
+  assert.equal(report('tp')[0].ls, 'null');
+  assert.match(report('sub')[0].ck, /subc=1/, 'a frame on the same site keeps its cookies');
+  assert.equal(report('tp')[0].ck, '', 'a cross-site frame cannot set or read cookies from script');
+  assert.equal(report('tp')[0].cs, 'undefined', 'a cross-site frame has no cookie store');
+  await visitSite(2);
+  assert.equal(report('sub')[1].ls, 'sub', 'staying on the site keeps a subdomain\'s storage');
+  assert.equal(report('tp')[1].ls, 'tp', 'staying on the site keeps the storage of a frame on it');
+  await goPlain(`http://other.test:${portA}/two`);
+  await sleep(1000);
+  await visitSite(3);
+  assert.equal(report('sub')[2].ls, 'null', 'leaving a site clears the storage of its other subdomains');
+  assert.match(report('sub')[1].before, /subc=1/, 'staying on the site keeps a subdomain\'s cookie');
+  assert.equal(report('sub')[2].before, '', 'leaving a site clears the cookies of its other subdomains');
+  assert.equal(report('tp')[2].ls, 'null', 'leaving a site clears what frames from other sites stored under it');
   await tabRun.close();
   await waitFor(() => fs.readdirSync(ramBase).length === 0, 'the tabs run cleans up its RAM folder');
   assert.equal(JSON.stringify(snapshot(realHome)), homeBeforeTabs, 'tabs write nothing to the home folder');
