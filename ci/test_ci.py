@@ -421,6 +421,30 @@ class CheckTests(unittest.TestCase):
         self.r.commit("d", T0 + 4 * DAY)
         self.assertCheck(False, "nulldownloader/ files carry no comments")
 
+    def nullreader(self, ver, log_ver=None, extra="x"):
+        self.r.write("nullreader/package.json", '{\n  "name": "x",\n  "version": "%s"\n}\n' % ver)
+        self.r.write("nullreader/src/main.js", extra + "\n")
+        v = log_ver or ver
+        self.r.write("changelogs/nullreader.md", f"# log\n\nCurrent version: `{v}`.\n\n## {v} (2026-12-01)\n\n- x\n")
+
+    def test_nullreader_first_bump_and_comments(self):
+        self.nullreader("0.1.0")
+        self.r.commit("a", T0 + DAY)
+        self.assertCheck(True)
+        self.r.git("checkout", "-q", "main")
+        self.r.git("merge", "-q", "pr")
+        self.r.git("checkout", "-q", "pr")
+        self.nullreader("0.1.0", extra="y")
+        self.r.commit("b", T0 + 2 * DAY)
+        self.assertCheck(False, "nullreader/ changed but version 0.1.0 is not newer than 0.1.0")
+        self.nullreader("0.1.1", log_ver="0.1.0", extra="y")
+        self.r.commit("c", T0 + 3 * DAY)
+        self.assertCheck(False, "changelogs/nullreader.md: the 'Current version'")
+        self.nullreader("0.1.1", extra="y")
+        self.r.write("nullreader/ui/app.js", "const a = 1; /* note */\n")
+        self.r.commit("d", T0 + 4 * DAY)
+        self.assertCheck(False, "nullreader/ files carry no comments")
+
     def test_downloader_copies_stay_exact(self):
         ref = "const SAMPLES = 3;\n\nfunction backoffMs(attempt) {\n  return Math.min(32000, 2000 * 2 ** Math.max(0, attempt - 1));\n}\n"
         names = ("KB", "SLOW_BPS", "FAST_BPS", "SLOW_TTFB_MS", "MIN_SAMPLE_BYTES", "createMeter", "isActive", "header", "parseContentRange")

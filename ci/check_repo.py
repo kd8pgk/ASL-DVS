@@ -38,7 +38,10 @@ NULLBROWSER_LOG = "changelogs/nullbrowser.md"
 DOWNLOADER_DIR = "nulldownloader/"
 DOWNLOADER_PACKAGE = "nulldownloader/package.json"
 DOWNLOADER_LOG = "changelogs/nulldownloader.md"
-JS_APP_DIRS = (DESKTOP_DIR, NULLBROWSER_DIR, DOWNLOADER_DIR)
+NULLREADER_DIR = "nullreader/"
+NULLREADER_PACKAGE = "nullreader/package.json"
+NULLREADER_LOG = "changelogs/nullreader.md"
+JS_APP_DIRS = (DESKTOP_DIR, NULLBROWSER_DIR, DOWNLOADER_DIR, NULLREADER_DIR)
 JS_COPIES = (
     ("nulldownloader/src/slow.js", "nullbrowser/src/slow.js",
      ("KB", "SLOW_BPS", "FAST_BPS", "SLOW_TTFB_MS", "MIN_SAMPLE_BYTES", "SAMPLES",
@@ -51,6 +54,8 @@ JS_COPIES = (
     ("nulldownloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
     ("nulldownloader/src/page.js", "nullbrowser/src/download.js", ("displayOf",)),
     ("nulldownloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
+    ("nullreader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
+    ("nullreader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
@@ -589,6 +594,7 @@ def js_comment_lines(text):
 DESKTOP_STYLE = "desktop/ui/style.css"
 NULLBROWSER_STYLE = "nullbrowser/ui/style.css"
 DOWNLOADER_STYLE = "nulldownloader/ui/style.css"
+NULLREADER_STYLE = "nullreader/ui/style.css"
 
 
 def check_desktop_look(path, text):
@@ -650,6 +656,10 @@ def check_downloader(base, paths):
     check_js_app(base, paths, DOWNLOADER_DIR, DOWNLOADER_PACKAGE, DOWNLOADER_LOG)
 
 
+def check_nullreader(base, paths):
+    check_js_app(base, paths, NULLREADER_DIR, NULLREADER_PACKAGE, NULLREADER_LOG)
+
+
 def js_top_blocks(text):
     lines = text.split("\n")
     out = {}
@@ -679,7 +689,7 @@ def check_js_copies():
             if name not in theirs:
                 fail(f"{copy}: {ref} no longer has {name}; update the copy list in ci/check_repo.py")
             elif mine.get(name) != theirs[name]:
-                fail(f"{copy}: {name} differs from {ref}; the downloader keeps an exact copy, so change both (CLAUDE.md)")
+                fail(f"{copy}: {name} differs from {ref}; the copy is kept exact, so change both (CLAUDE.md)")
 
 
 def check_launchers():
@@ -783,7 +793,7 @@ def main():
             check_shell(path)
         elif path.startswith(JS_APP_DIRS) and "/node_modules/" not in path and "/dist/" not in path and path.endswith((".js", ".css", ".html")):
             check_desktop_comments(path, text)
-            if path in (DESKTOP_STYLE, NULLBROWSER_STYLE, DOWNLOADER_STYLE):
+            if path in (DESKTOP_STYLE, NULLBROWSER_STYLE, DOWNLOADER_STYLE, NULLREADER_STYLE):
                 check_desktop_look(path, text)
         elif path.startswith("channels/") and path.endswith(".json"):
             if path == STABLE_FILE:
@@ -882,6 +892,7 @@ def main():
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
     check_downloader(base, [p for p in added + modified + deleted if not p.startswith("nulldownloader/node_modules/")])
+    check_nullreader(base, [p for p in added + modified + deleted if not p.startswith("nullreader/node_modules/")])
     check_js_copies()
 
     for n in notes:

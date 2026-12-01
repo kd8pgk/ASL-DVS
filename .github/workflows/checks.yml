@@ -118,12 +118,16 @@ jobs:
         run: python3 ci/test_sysmon_tunnel_card.py
       - name: SvxLink badge tests (Node Talker)
         run: python3 ci/test_nodetalker_svx.py
+      - name: SvxLink tune tests (Node Talker)
+        run: python3 ci/test_nodetalker_svx_tune.py
       - name: Node Talker transmit audio to the recorder tests
         run: python3 ci/test_nodetalker_tx_record.py
       - name: Link, tune and disconnect tests (Node Recorder)
         run: python3 ci/test_noderecorder_links.py
       - name: Slow link tests (Node Recorder)
         run: python3 ci/test_noderecorder_slowlink.py
+      - name: SvxLink tune and badge tests (Node Recorder)
+        run: python3 ci/test_noderecorder_svx.py
       - name: Slow link tests (Pibrary)
         run: python3 ci/test_pibrary_slowlink.py
       - name: Login session and lockout rules (shared code)

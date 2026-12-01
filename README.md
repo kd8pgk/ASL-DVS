@@ -23,7 +23,8 @@ By KD8PGK, written with Claude (Anthropic).
 | Null Browser | `nullbrowser/` (AppImage under Releases) | - | A separate private browser that keeps nothing: one window, a blank start, up to eight tabs that open only from a right-click on a link or a picture, the session in RAM only (cookies, cache and logins are gone when it closes), its working files in a RAM folder that is removed on quit, no logs, history or saved settings. A PDF, audio or video file is fetched into that RAM folder and handed to your own app only after you say Open; everything else is refused. Every camera, microphone, location and device request is denied. https is tried first; third-party cookies are accepted and then dropped; a script pop-up opens as a hidden window that fetches nothing and closes itself, with "Allow for this site" for a sign-in that needs a real one (and its cookies, until the browser closes); bad certificates are refused (a device on your own network can be trusted until it closes); leaving a site for a different one clears that site's own cookies and storage too, unless it has been allowed. A Screenshot button in the Line row makes a PDF of the page (or of the whole window with its option ticked), checks it, and saves it to your Downloads folder only after you press Save. A star button imports bookmarks from another browser's export, kept only in memory until Null Browser closes. A right-click on a link can send it to Null Downloader, with that site's sign-in if you choose; a link from another app opens only after you say Open. JavaScript JIT and GPU acceleration are off by default; a toolbar switch can turn the JIT on for one run, asking first. The content check before a file is handed on only confirms it really is a PDF, audio or video file, not that it is safe; from there the risk is the same as any browser download, and it is the app that opens it, not Null Browser, that is your last line of defense. Not an anonymity tool: sites and your network still see your address. |
 | Null Browser Mobile | `nullbrowser-android/` (APK under Releases) | - | A scoped-down Android sibling of Null Browser, built on Android's WebView rather than Chromium directly: one screen, one page, no tabs, no history, everything cleared when the app closes. A PDF, audio or video file is fetched into the app's private storage and handed to your own app only after you say Open, content-sniffed first; every other download, and every camera, microphone and location request, is refused. https is tried first; third-party cookies are dropped; a script pop-up without a real tap is refused outright. Does not include the desktop build's JIT toggle, background-network hardening or CPU watchdog signal, since WebView gives an app no control over those; see `changelogs/nullbrowser_android.md` for what that leaves out and what's still planned. A Screenshot button in the Line panel makes a PDF of the page (or of the screen with its option ticked), checks it, and saves it to Downloads only after you press Save. Sideload test builds for now. |
 | Null Downloader (was Desktop Downloader) | `nulldownloader/` (AppImage under Releases) | - | A download manager for slow lines, separate from Null Browser. Paste or drop links; they download one at a time, in order, and resume from where they stopped after a dropped line (Range and If-Range), with a stall timeout and retries that never give up while the line is down. On a slow line (measured, or set with the Line switch) each file is fetched in 256 KB pieces so a drop loses little. Partial files and finished files wait in a private RAM folder (`/dev/shm`) where every file is checked: a file whose first bytes do not match its name (a program dressed as a PDF, for example) is held, a program or script needs a second click, and nothing reaches your Downloads folder until you press Release, saved without overwriting and never executable. Any file type. The queue is kept across restarts: closing the app keeps the partial files in RAM and they resume from the last byte (after a reboot they start again), and a file too big for RAM can be staged in a private folder on disk instead. A link to a web page lists the files it links to, to tick and queue. A file that needs a sign-in can be opened in your browser, or given a pasted cookie for that one file, kept in memory only and sent only to that site. Links can be handed over from other apps (on the command line, or as `nulldl:` links, and the older `dsdl:` ones, once **Add to menu** has registered them); they wait for you to confirm before anything is queued. Null Browser can send it a link, with that site's sign-in if you choose, through a private socket in its RAM folder, and it can open a sign-in page in Null Browser. Podcast and RSS/Atom feeds list their episodes to tick and download under tidy names (`Show - date - title`), and a followed feed's new episodes are queued when the app starts and every 6 hours. Project Gutenberg and LibriVox book links offer their formats (EPUB, Kindle, text; an audiobook chapter by chapter or as one ZIP), with an optional credit file. Services whose terms forbid downloading (YouTube and the like) are declined. Early test build. |
-| Pibrary | `pibrary_v*.py` | 9000 | Media library dashboard for a Pi Zero 2 W. Browse and play movies and audio and read PDFs from a USB or SD library in the browser, with resume positions, a restorable trash, a duplicate finder and drive health. Password login, on by default. |
+| Null Reader | `nullreader/` (AppImage under Releases) | - | A private reader for text and Markdown. Plain text is shown in Readex Pro Light with a space between paragraphs: hard-wrapped lines are joined into paragraphs that reflow to the window, and headings, verse and section breaks are recognised (**As written** keeps the file's own lines). Markdown is shown with its headings, lists, quotes and code; logs, CSV and code stay line for line in a monospace font. Light, Regular or Bold, and the text size, for the run. It runs in a private RAM folder (`/dev/shm`) that is removed on quit, makes no network requests, and keeps nothing except the bookmarks you make: each holds the file's name, a fingerprint of its contents and your place, never the folder it is in, so a moved file is found again by its contents. It can also read books from a Pibrary on your own network (its Books tab, Pibrary 0.18.0): the address is kept with the bookmarks, the password only in memory, and your place in a Pibrary book is kept on the Pibrary so another device can continue there. EPUB and other book formats, and PDF with pdf.js, come next. Early test build. |
+| Pibrary | `pibrary_v*.py` | 9000 | Media library dashboard for a Pi Zero 2 W. Browse and play movies and audio, read PDFs and keep books (text, Markdown, EPUB and other e-book files, opened in Null Reader) from a USB or SD library in the browser, with resume positions, a restorable trash, a duplicate finder and drive health. Password login, on by default. |
 | Node Monitor (nodemon) | `nodemon_v*.py` | 7777 | Allmon3-style status page for the node: an Overview of every node and links to the node's other tools, its ASL3 registration, every link on the main public node and on each private node (state, mode, direction, time connected), and what the DVSwitch, M17 and SvxLink gateways are tuned to, each read from the service's own status. Link state is polled from Asterisk's manager interface (AMI). Link commands (every ilink operation) from drop-down menus. Installed by the installer or instmon. |
 | Pi-Piper TTS | `piper_dashboard_v*.py` | 8765 | Text-to-speech dashboard for a Piper TTS install: pick a voice, run a file or pasted text, stream or save WAV, export 8 kHz audio, and optionally play on the node or store output in a Pibrary drive. Installs its own engine and voices from the Config tab. Stands alone. |
 | Terminal Monitor (termon) | `termon_v*.py` | 7878 | LAN-only web terminal and process monitor: top, htop or btop, and a root bash shell in the browser (xterm.js). HTTPS with a self-signed certificate, audit lines in the journal and syslog. The web page runs as an unprivileged user and asks a small root helper for terminals; the shell can run as a normal user with sudo instead of root (Setup card). Installs its own two services with `--install`; not yet managed by instmon or the installer. |
@@ -160,7 +161,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_16_0_20261126.py --install
+  sudo python3 nodetalker_v0_16_1_20261201.py --install
   ```
 
 Then:
@@ -373,12 +374,12 @@ The source is in `android/`; the changelog is
 
 ## Pibrary
 
-Pibrary is a media library dashboard for a Pi Zero 2 W: Movies, Audio and PDF tabs
+Pibrary is a media library dashboard for a Pi Zero 2 W: Movies, Audio, PDF and Books tabs
 over a USB drive or the SD card, with resume positions, played markers, a restorable
 trash, a duplicate finder, drive health and an optional import from a plugged-in
 drive. It is one stdlib-only file, `pibrary_v*.py`, and a common tool.
 
-- Install: `sudo python3 pibrary_v0_17_4_20261123.py --install`, or from instmon.
+- Install: `sudo python3 pibrary_v0_18_0_20261201.py --install`, or from instmon.
   It listens on port 9000 (the port in `/etc/pibrary/pibrary.conf`). Install opens
   the port in `ufw` or `firewalld` and uninstall closes it.
 - Login is on by default: sign in with the Pibrary password, or the node's root password
@@ -536,10 +537,10 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `instmon_v2_119_0_20261123.py` | common |
 | `wifimon_v5_60_0_20261130.py` | common |
 | `44helper_v0_1_78_20261201.py` | common |
-| `nodetalker_v0_16_0_20261126.py` | common |
-| `noderecorder_v0_19_0_20261130.py` | common |
+| `nodetalker_v0_16_1_20261201.py` | common |
+| `noderecorder_v0_20_0_20261201.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
-| `pibrary_v0_17_4_20261123.py` | common |
+| `pibrary_v0_18_0_20261201.py` | common |
 | `termon_v0_2_5_20261113.py` | common (stands alone for now) |
 | `nodemon_v0_10_0_20261124.py` | common |
 | `piper_dashboard_v0_9_0_20261130.py` | common |
@@ -588,6 +589,7 @@ per tool and build:
 | [`nullbrowser.md`](changelogs/nullbrowser.md) | `nullbrowser/` (Null Browser) |
 | [`nullbrowser_android.md`](changelogs/nullbrowser_android.md) | `nullbrowser-android/` (Null Browser Mobile) |
 | [`nulldownloader.md`](changelogs/nulldownloader.md) | `nulldownloader/` (Null Downloader, was Desktop Downloader) |
+| [`nullreader.md`](changelogs/nullreader.md) | `nullreader/` (Null Reader) |
 | [`install_all.md`](changelogs/install_all.md) | `install_all_v*.sh` |
 | [`uninstall_all.md`](changelogs/uninstall_all.md) | `uninstall_all_v*.sh` |
 | [`confgetter.md`](changelogs/confgetter.md) | `confgetter_v*.sh` |

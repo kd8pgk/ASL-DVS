@@ -36,7 +36,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -2132,7 +2132,7 @@ FAV_MAX = 15
 FAV_JSON_MAX = 10
 DMR_NET_MAX = 10
 DVS_MODES = ("DMR", "STFU", "YSF", "P25", "NXDN", "DSTAR")
-FAV_MODES = ("ASL", "EchoLink") + DVS_MODES + ("M17",)
+FAV_MODES = ("ASL", "EchoLink", "SVX") + DVS_MODES + ("M17",)
 DVS_SEARCH_PATHS = tuple(p for p in (os.environ.get("NODERECORDER_DVSWITCH", ""), "/opt/MMDVM_Bridge/dvswitch.sh",
                                      "/usr/local/sbin/dvswitch.sh", "/var/lib/dvswitch/dvswitch.sh") if p)
 DVS_TIMEOUT = {"mode": 40, "tune": 40}
@@ -2152,6 +2152,15 @@ M17_NET_PORTS = (17010, 17000)
 M17_USRP_PORTS = (32008, 34008)
 M17_GAIN_DB = 3
 DEFAULT_BRIDGES = ("1999", "1917")
+DEFAULT_SVX_BRIDGE = "1900"
+SVX_PORTS = frozenset((34000, 32000))
+SVX_SERVICE = "svxlink-usrp"
+SVX_LOG = os.environ.get("NODERECORDER_SVX_LOG", "/var/log/svxlink")
+SVX_LOG_TAIL = 262144
+SVX_TTL_SEC = 3.0
+SVX_CTRL_PTY = "/var/lib/svxlink/dtmf_ctrl"
+ASL_DVS_CONF = os.environ.get("NODERECORDER_ASL_DVS_CONF", "/etc/asl_dvs/asl_dvs.conf")
+SVX_TG_MAX = 10 ** 9
 BLANK_NAME, BLANK_ADDR = "blank", "000000"
 _DMR_ADDR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:\d{1,5}$")
 _CALLSIGN_RE = re.compile(r"^[A-Z0-9][A-Z0-9/-]{2,9}$")
@@ -2308,7 +2317,7 @@ def _mode_of(value):
     m = str(value or "").strip().upper().replace("-", "")
     if m.startswith("ECHO"):
         return "EchoLink"
-    if m in ("ASL", "M17") or m in DVS_MODES:
+    if m in ("ASL", "M17", "SVX") or m in DVS_MODES:
         return m
     raise ValueError(f"Unknown mode {str(value)[:20]!r}")
 
@@ -2383,6 +2392,11 @@ def _norm_fav_core(f, nets=None):
     mode = _mode_of(f.get("mode", "ASL") or "ASL")
     if mode == "M17":
         return _norm_m17_fav(f)
+    if mode == "SVX":
+        num = str(f.get("num", "")).strip()
+        if not num.isdigit() or not 0 < int(num) < SVX_TG_MAX:
+            raise ValueError("SVX talkgroup must be digits, 1 to 999999999")
+        return {"mode": "SVX", "num": str(int(num)), "label": _label(f.get("label"), f"SVX TG {int(num)}")}
     if mode in DVS_MODES:
         tg = _clean_tg(f.get("num"), mode)
         if mode == "DSTAR":
@@ -2435,6 +2449,8 @@ def nets_public(nets):
 def fav_target(f):
     if f["mode"] == "M17":
         return f"{f['num']}|{f['module']}"
+    if f["mode"] == "SVX":
+        return f"SVX|{f['num']}"
     if f["mode"] in DVS_MODES:
         return f"{f['mode']}|{f.get('net', '')}|{f['num']}"
     return f["num"] if f["mode"] == "ASL" else "3" + f["num"].zfill(6)
@@ -2517,7 +2533,7 @@ def parse_fav_conf(text, fav_limit=FAV_MAX, net_limit=DMR_NET_MAX):
             f = {"mode": "DMR", "num": val, "label": name, "key": section[4:]}
         elif section in ("ASL", "ECHO"):
             f = {"mode": "ASL" if section == "ASL" else "EchoLink", "num": val, "label": name}
-        elif section in DVS_MODES and section != "DMR":
+        elif (section in DVS_MODES and section != "DMR") or section == "SVX":
             f = {"mode": section, "num": val, "label": name}
         elif section == "M17":
             if len(parts) >= 4:
@@ -2868,6 +2884,15 @@ def bridge_nodes(max_age=30.0):
         else:
             node, src = "", ""
         out[kind], out[kind + "_src"] = node, src
+    if SVX_PORTS in usrp:
+        node, src = usrp[SVX_PORTS], "rpt.conf"
+    elif len(dash) > 2 and dash[2].isdigit():
+        node, src = dash[2], "Node Controller"
+    elif DEFAULT_SVX_BRIDGE in usrp.values():
+        node, src = DEFAULT_SVX_BRIDGE, "default"
+    else:
+        node, src = "", ""
+    out["svx"], out["svx_src"] = node, src
     _bridge_cache.update(t=time.monotonic(), v=out)
     return out
 
@@ -3691,6 +3716,8 @@ def _fav_disconnect_impl(index=None):
         f = _fav_at(favs, index)
         if f is None:
             return {"ok": False, "error": "Pick a favorite."}
+        if f["mode"] == "SVX":
+            return svx_release(node)
         favs = [f]
     targets = {fav_target(f): f for f in favs}
     _, links = rpt_links(node, max_age=0)
@@ -3918,6 +3945,10 @@ def tune_list(mode):
         mode = _mode_of(mode)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    if mode == "SVX":
+        rows = [[tg, f"{tg} · {name}", ""] for name, tg in _svx_saved_rows()]
+        found = os.path.isfile(ASL_DVS_CONF)
+        return {"ok": True, "mode": mode, "found": found, "rows": rows, "files": [ASL_DVS_CONF] if found else []}
     if mode not in TUNE_LIST_FILES and mode != "M17":
         return {"ok": True, "mode": mode, "found": False, "rows": [], "files": []}
     paths = _tune_paths(mode)
@@ -4048,6 +4079,8 @@ def _tune_connect_impl(b):
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     node, err = _connect_node()
+    if f["mode"] == "SVX":
+        return svx_connect(f, node)
     if not node:
         return {"ok": False, "error": err}
     if f["mode"] == "M17":
@@ -4079,6 +4112,8 @@ def tune_disconnect(b=None):
 
 def _tune_disconnect_impl(b=None):
     node, err = _connect_node()
+    if isinstance(b, dict) and _mode_safe(b) == "SVX":
+        return svx_release(node)
     if not node:
         return {"ok": False, "error": err}
     if isinstance(b, dict) and _mode_safe(b) in ("ASL", "EchoLink") and b.get("num"):
@@ -4151,6 +4186,174 @@ def astdb_name(num):
     return _astdb_names["map"].get(str(int(num)), "") if str(num).isdigit() else ""
 
 
+_SVX_TAIL_RE = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}: )(.*)$")
+
+
+def svx_events(lines):
+    state = ""
+    tg = ""
+    link = True
+    for raw in lines:
+        m = _SVX_TAIL_RE.match(raw.rstrip())
+        text = m.group(1) if m else raw.strip()
+        if text.startswith("ReflectorLogic: Authentication OK"):
+            state = "connected"
+        elif text.startswith("ReflectorLogic: Disconnected from "):
+            state = "down"
+        elif text.startswith("ReflectorLogic: Connecting to"):
+            state = state or "connecting"
+        else:
+            mt = re.match(r"ReflectorLogic: Selecting TG #(\d+)", text)
+            if mt:
+                tg = mt.group(1)
+            else:
+                ml = re.match(r"(?:(De)a|A)ctivating link '?ReflectorLink'?", text)
+                if ml:
+                    link = not ml.group(1)
+    return {"state": state, "tg": tg, "link": link}
+
+
+def _svx_ready():
+    try:
+        return os.path.lexists(SVX_CTRL_PTY) and os.path.realpath(SVX_CTRL_PTY).startswith("/dev/pts/")
+    except OSError:
+        return False
+
+
+def _svx_send(cmd):
+    if not re.fullmatch(r"9[0-9]*#", cmd):
+        log_event(f"SVX: refused command {cmd!r}", "warn")
+        return False
+    try:
+        target = os.path.realpath(SVX_CTRL_PTY)
+        if not os.path.lexists(SVX_CTRL_PTY) or not target.startswith("/dev/pts/"):
+            log_event(f"SVX: {SVX_CTRL_PTY} is not a SvxLink control device", "warn")
+            return False
+        fd = os.open(target, os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
+        try:
+            os.write(fd, cmd.encode("ascii"))
+        finally:
+            os.close(fd)
+        return True
+    except OSError as exc:
+        log_event(f"SVX: {cmd}: {exc}", "warn")
+        return False
+
+
+def _svx_saved_rows():
+    try:
+        text = open(ASL_DVS_CONF, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return []
+    rows, section = [], None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if section != "SVX" or ("=" in line and "|" not in line):
+            continue
+        parts = line.split("|")
+        if len(parts) >= 2:
+            name, tg = parts[0].strip(), parts[1].strip()
+            if name and tg.isdigit() and 0 < int(tg) < SVX_TG_MAX:
+                rows.append((name[:24], str(int(tg))))
+    return rows[:50]
+
+
+_svx_linked = {"node": "", "bridge": ""}
+
+
+def _svx_link_bridge(node):
+    bridge = bridge_nodes(0).get("svx", "")
+    if not node or not bridge:
+        return "", ""
+    ok, links = rpt_links(node, max_age=0)
+    if not ok:
+        return "", NO_LINK_LIST
+    if any(l["node"] == bridge for l in links):
+        return "", ""
+    if not _tune_lock.acquire(timeout=1.0):
+        return "", _busy()["error"]
+    try:
+        ok, out = ilink(node, 3, bridge)
+    finally:
+        _tune_lock.release()
+    if not ok:
+        return "", f"Asterisk refused to link SvxLink bridge node {bridge}: {out.strip()[:160] or 'no answer'}"
+    _svx_linked.update(node=node, bridge=bridge)
+    _lstats_invalidate()
+    log_event(f"SVX: linked bridge node {bridge} to node {node}", "ok")
+    return bridge, ""
+
+
+def svx_connect(f, node=None):
+    tg = str(f.get("num", ""))
+    if not _svx_ready():
+        return {"ok": False, "error": f"SvxLink has no control device ({SVX_CTRL_PTY}). Start SvxLink (svxlink-usrp) first."}
+    linked, err = _svx_link_bridge(node)
+    if err:
+        return {"ok": False, "error": err}
+    if not _svx_send(f"91{tg}#"):
+        return {"ok": False, "error": "Could not send the talkgroup to SvxLink. Check that svxlink-usrp is running."}
+    _svx_cache["t"] = -1e9
+    log_event(f"SVX: tuned talkgroup {tg}", "ok")
+    return {"ok": True, "message": f"SvxLink tuned to talkgroup {tg}." + (f" Bridge node {linked} linked." if linked else "")}
+
+
+def svx_release(node=None):
+    if _svx_ready():
+        _svx_send("910#")
+        _svx_send("9#")
+    _svx_cache["t"] = -1e9
+    log_event("SVX: released the talkgroup", "info")
+    bridge, own = _svx_linked["bridge"], _svx_linked["node"]
+    _svx_linked.update(node="", bridge="")
+    if bridge and node and own == node and _linked(node, bridge):
+        drop_link(node, bridge)
+        _lstats_invalidate()
+        log_event(f"SVX: unlinked bridge node {bridge}", "info")
+        return {"ok": True, "message": f"SvxLink talkgroup released. Bridge node {bridge} unlinked."}
+    return {"ok": True, "message": "SvxLink talkgroup released."}
+
+
+def svx_text():
+    if not _svc_active(SVX_SERVICE):
+        return "SvxLink stopped"
+    try:
+        with open(SVX_LOG, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - SVX_LOG_TAIL))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return "talkgroup unknown"
+    ev = svx_events(lines)
+    if not ev["state"]:
+        return "talkgroup unknown"
+    if ev["state"] != "connected":
+        return "reflector not connected"
+    if not ev["link"]:
+        return "reflector link off"
+    if ev["tg"] and ev["tg"] != "0":
+        return "TG " + ev["tg"]
+    return "no talkgroup"
+
+
+_svx_cache = {"t": -1e9, "v": ""}
+
+
+def svx_now():
+    now = time.monotonic()
+    if now - _svx_cache["t"] < SVX_TTL_SEC or WARM.stale_ok(_svx_cache["t"]):
+        return _svx_cache["v"]
+    text = svx_text()
+    _svx_cache.update(t=now, v=text)
+    return text
+
+
 def _bridge_tune(n, nc, dvs, m17_now, dig, m17):
     if nc:
         if n == m17 and m17_now:
@@ -4169,15 +4372,18 @@ def live_link(links, links_ok, nc, favs):
     if not links:
         return {"state": "none", "mode": "", "label": "", "tag": ""}
     bridges = bridge_nodes(5.0)
-    dig, m17 = bridges.get("digital", ""), bridges.get("m17", "")
+    dig, m17, svx = bridges.get("digital", ""), bridges.get("m17", ""), bridges.get("svx", "")
     linked = {l["node"] for l in links}
-    linked_bridge = bool(linked & {dig, m17} - {""})
+    linked_bridge = bool(linked & {dig, m17, svx} - {""})
     dvs = (nc_dvs_current() or {}) if nc and dig in linked else {}
     m17_now = m17_current() if nc and m17 in linked else ""
-    infra = {REC_NODE, dig, m17} - {""}
+    infra = {REC_NODE, dig, m17, svx} - {""}
 
     bridge = None
     for l in links:
+        if svx and l["node"] == svx:
+            bridge = ("SVX", svx_now(), "linking" if str(l.get("state", "")).upper().startswith("CONN") else "connected")
+            break
         if l["node"] in (dig, m17):
             mode, label = _bridge_tune(l["node"], nc, dvs, m17_now, dig, m17)
             if label:
@@ -5774,7 +5980,7 @@ def _entry_linked(target):
     f = _tune_fav(target)
     if f["mode"] in ("ASL", "EchoLink"):
         return fav_target(f) in peers
-    bridge = bridge_nodes().get("m17" if f["mode"] == "M17" else "digital")
+    bridge = bridge_nodes().get({"M17": "m17", "SVX": "svx"}.get(f["mode"], "digital"))
     return bool(bridge) and bridge in peers
 
 
@@ -6822,16 +7028,17 @@ async function netAnswer(action) {
   const text = action === 'add' ? 'Adding the network to Node Controller and tuning...' : 'Tuning...';
   await connectFlow(Object.assign({}, a.body, {net_action: action}), a.label, text, a.url, a.box);
 }
-const TN_MODES = ['ASL', 'EchoLink', 'DMR', 'STFU', 'YSF', 'P25', 'NXDN', 'DSTAR', 'M17'];
+const TN_MODES = ['ASL', 'EchoLink', 'DMR', 'STFU', 'YSF', 'P25', 'NXDN', 'DSTAR', 'M17', 'SVX'];
 const TN_SEARCH = ['ASL', 'EchoLink'];
 const TN_HINT = {ASL: 'Node #, call or place', EchoLink: 'Node # or call', DMR: 'TG number', STFU: 'TG, ID or name', YSF: 'Name, # or IP:port', P25: 'TG # or host',
-  NXDN: 'TG # or host', DSTAR: 'REF001 C or callsign', M17: 'M17-USA A'};
-const TN_NOUN = {ASL: 'nodes', EchoLink: 'stations', STFU: 'talkgroups', YSF: 'reflectors', P25: 'talkgroups', NXDN: 'talkgroups', DSTAR: 'reflectors', M17: 'reflectors'};
+  NXDN: 'TG # or host', DSTAR: 'REF001 C or callsign', M17: 'M17-USA A', SVX: 'TG number'};
+const TN_NOUN = {ASL: 'nodes', EchoLink: 'stations', STFU: 'talkgroups', YSF: 'reflectors', P25: 'talkgroups', NXDN: 'talkgroups', DSTAR: 'reflectors', M17: 'reflectors',
+  SVX: 'talkgroups'};
 const TN_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const TN_TYPED = {ASL: /^\d{1,7}$/, EchoLink: /^\d{1,6}$/, DMR: /^\d{1,8}$/, STFU: /^\d{1,8}$/, P25: /^\d{1,8}$/, NXDN: /^\d{1,8}$/,
   YSF: /^(\d{1,5}|[A-Za-z0-9.-]+:\d{1,5})$/,
   DSTAR: /^(?:(?:REF|XRF|DCS)\d{3}|[A-Z0-9]{1,3}\d[A-Z]{1,4})(?:\s+[A-Z])?$/i,
-  M17: /^[A-Z0-9]+-[A-Z0-9-]{1,14}(?:\s+(?:[A-Z]|@ALL))?$/i};
+  M17: /^[A-Z0-9]+-[A-Z0-9-]{1,14}(?:\s+(?:[A-Z]|@ALL))?$/i, SVX: /^\d{1,9}$/};
 const SIZE_SETS = {
   tn: {store: 'nlTuneSize', def: {h: 40, font: 14}},
   lt: {store: 'nlListenSize', def: {font: 15, h: 64}},
@@ -7663,7 +7870,7 @@ async function saveConfig() {
   setMsg('cfg-msg', await post('/api/config', body));
 }
 const SC_FIELDS = {ASL: {num: 'Node'}, EchoLink: {num: 'Number'}, DMR: {num: 'Talkgroup', net: true}, STFU: {num: 'Talkgroup'}, YSF: {num: 'Reflector'},
-  P25: {num: 'Talkgroup'}, NXDN: {num: 'Talkgroup'}, DSTAR: {num: 'Reflector', mod: true}, M17: {num: 'Reflector', mod: true}};
+  P25: {num: 'Talkgroup'}, NXDN: {num: 'Talkgroup'}, DSTAR: {num: 'Reflector', mod: true}, M17: {num: 'Reflector', mod: true}, SVX: {num: 'Talkgroup'}};
 let schedRows = [], schedSrc = null, schedEditId = '', schedLabel = '';
 function schedDaysValue() {
   return Array.from($('sc-days').querySelectorAll('input:checked')).map((c) => Number(c.value));
@@ -8011,6 +8218,7 @@ html[data-theme="light"] *{text-shadow:none!important}
 .card[data-mode="M17"] select,.card[data-mode="M17"] input{border-color:rgb(212,102,255)!important;color:rgb(212,102,255)!important}
 #c-mode[data-mode="M17"]{color:rgb(212,102,255)!important}
 .lk-badge[data-mode="M17"]{border-color:rgb(212,102,255)!important;color:rgb(212,102,255)!important}
+.lk-badge[data-mode="SVX"]{border-color:rgb(212,255,0)!important;color:rgb(212,255,0)!important}
 /* v0.9.64.1: Connect card Connect/Disconnect buttons match the Tune card pair and fill the row */
 #tab-connect .sel-card .btn-pair{gap:var(--tn-gap)}
 #tab-connect .sel-card .btn-pair>.btn{flex:1 1 0;width:auto;min-width:0;min-height:var(--tn-h);padding:0 14px}

@@ -1,6 +1,17 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_19_0_20261130.py`. Newest entries first.
+Current file: `noderecorder_v0_20_0_20261201.py`. Newest entries first.
+
+## 0.20.0 (2026-12-01)
+
+Node Recorder sees and tunes SvxLink, the way Node Talker 0.16.1 does. This is a release: there is a new tune mode, a new schedule mode and the status badge changed.
+
+- **SVX tune mode.** The Tune card has SVX: pick a saved talkgroup from the `[SVX]` section of `/etc/asl_dvs/asl_dvs.conf` (the list Node Controller uses) or type one (1 to 999999999). Tuning links the SvxLink bridge node to the node when it is not linked, then sends `91<talkgroup>#` to SvxLink's control device (`/var/lib/svxlink/dtmf_ctrl`). Disconnect sends `910#` then `9#` and unlinks the bridge again only when Node Recorder linked it. Anything else is refused, and nothing is sent if the control device is missing.
+- **SVX in schedules.** A schedule entry, and its **Return to after**, can be an SVX talkgroup. The entry counts as linked while the SvxLink bridge node is linked. SVX favorites saved in Node Talker or Node Controller can be picked.
+- **The badge knows the SvxLink bridge.** A link to the bridge node shows `SVX` and what SvxLink's log (`/var/log/svxlink`) says: the talkgroup, "no talkgroup", "reflector link off", "reflector not connected", "talkgroup unknown" or "SvxLink stopped". With an AllStar node linked as well, the AllStar node stays the main badge and the talkgroup goes in the tag. The badge is lime, like Node Controller's SVX tab. The bridge is no longer listed as an AllStar node.
+- **Finding the bridge:** the node on USRP ports 34000 and 32000 in rpt.conf, else Node Controller's third bridge node, else 1900 when rpt.conf has it. Without one, 1900 is an ordinary AllStar node, as before.
+- **SVX favorites read back.** An `[SVX]` section in a favorites file is read.
+- Tests: new `ci/test_noderecorder_svx.py`, run by the `checks` workflow.
 
 ## 0.19.0 (2026-11-30)
 

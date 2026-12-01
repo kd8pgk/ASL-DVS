@@ -31,7 +31,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.17.4"
+VERSION = "0.18.0"
 DATE_STR = "2026-11-13"
 APP_NAME = "Pibrary"
 
@@ -1106,7 +1106,11 @@ MEDIA_TYPES = {
     "audio": {"dir": "audio", "label": "Audio",
               "exts": (".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".weba")},
     "pdf": {"dir": "pdf", "label": "PDF", "exts": (".pdf",)},
+    "book": {"dir": "books", "label": "Books",
+             "exts": (".txt", ".md", ".markdown", ".epub", ".fb2", ".odt", ".docx", ".rtf", ".mobi", ".azw3", ".cbz")},
 }
+
+BOOK_TEXT_EXTS = (".txt", ".md", ".markdown")
 
 _MIME = {
     ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".ogv": "video/ogg",
@@ -1114,6 +1118,7 @@ _MIME = {
     ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg",
     ".oga": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac",
     ".weba": "audio/webm", ".pdf": "application/pdf",
+    ".txt": "text/plain", ".md": "text/plain", ".markdown": "text/plain",
 }
 
 def _ulaw_to_pcm(b):
@@ -2762,7 +2767,8 @@ AUTOIMP_SETTLE_SEC = 10
 AUTOIMP_MAX_FILES = 5000
 _AUTOIMP_TAB_DIRS = {"movies": "movie", "movie": "movie", "videos": "movie", "video": "movie", "films": "movie",
                      "audio": "audio", "music": "audio", "podcasts": "audio", "audiobooks": "audio",
-                     "pdf": "pdf", "pdfs": "pdf", "documents": "pdf", "books": "pdf"}
+                     "pdf": "pdf", "pdfs": "pdf", "documents": "pdf", "books": ("pdf", "book"),
+                     "ebooks": "book", "e-books": "book", "texts": "book"}
 _autoimp = {}
 _LED = {"path": None, "orig": None}
 
@@ -2873,7 +2879,7 @@ def _autoimport_plan(name, marker):
                 already.append(rel)
                 continue
             top = _AUTOIMP_TAB_DIRS.get(parts[0].lower()) if len(parts) > 1 else None
-            sub = parts[1:] if top == kind else ["Imported", today] + (parts if top is None else parts[1:])
+            sub = parts[1:] if (kind in top if isinstance(top, tuple) else top == kind) else ["Imported", today] + (parts if top is None else parts[1:])
             bad = next((p for p in sub if _name_error(p)), None)
             if bad is not None:
                 problems.append(f"{rel}: name not allowed on the library drive")
@@ -4092,7 +4098,7 @@ POS_TOMB_SEC = 30 * 86400
 POS_BATCH_MAX = 200
 POS_FLUSH_SEC = 60
 POS_FILE_MAX = 4 * 1024 * 1024
-_POS_KEY_RE = re.compile(r"^(movie|audio):.{1,1024}:\d{1,15}$", re.S)
+_POS_KEY_RE = re.compile(r"^(movie|audio|book):.{1,1024}:\d{1,15}$", re.S)
 _pos_lock = threading.Lock()
 _pos_state = {"where": None, "data": {}, "dirty": False, "warned": False}
 
@@ -5413,6 +5419,7 @@ const TAB_DEFS = [
   {id: 'movie', label: 'Movies', media: true},
   {id: 'audio', label: 'Audio', media: true},
   {id: 'pdf', label: 'PDF', media: true},
+  {id: 'book', label: 'Books', media: true},
 ];
 const ALL_TABS = TAB_DEFS.concat([{id: 'config', label: 'Config'}]);
 const RENDER_CAP = 500;
@@ -5593,6 +5600,7 @@ const TAB_ICONS = {
   movie: '<rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="M8.5 7.5v5l4-2.5z"/>',
   audio: '<path d="M7.5 15V5l9-1.8v10"/><circle cx="5.5" cy="15" r="2"/><circle cx="14.5" cy="13.2" r="2"/>',
   pdf: '<path d="M5 2.5h7l3.5 3.5v11.5h-10.5z"/><path d="M12 2.5V6h3.5M7.5 10h5M7.5 13h5"/>',
+  book: '<path d="M10 5.5C8 4 5.5 3.8 2.5 4.2v11c3-.4 5.5-.2 7.5 1.3 2-1.5 4.5-1.7 7.5-1.3v-11c-3-.4-5.5-.2-7.5 1.3z"/><path d="M10 5.5v11"/>',
   config: '<path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/>',
 };
 function buildTabs() {
@@ -6166,7 +6174,7 @@ function openItem(kind, idx) {
   const it = st.view[idx];
   if (!it) return;
   const url = '/api/lib/file?type=' + kind + '&id=' + encodeURIComponent(it.id);
-  if (kind === 'pdf') { window.open(url, '_blank', 'noopener'); return; }
+  if (kind === 'pdf' || kind === 'book') { window.open(url, '_blank', 'noopener'); return; }
   if (kind === 'audio') {
     // audio plays in the mini-player: the current view becomes the queue
     if (st.view.length > Q_MAX) qPlayList(st.view.slice(idx, idx + Q_MAX), 0);
@@ -8410,7 +8418,7 @@ async function revealItem(kind, id) {
 }
 async function openById(kind, id) {
   const idx = await revealItem(kind, id);
-  if (idx >= 0 && kind !== 'pdf') openItem(kind, idx);
+  if (idx >= 0 && kind !== 'pdf' && kind !== 'book') openItem(kind, idx);
 }
 
 // ---- global search (client side, over the tab lists; the server caches each scan for 30s)
@@ -8490,7 +8498,7 @@ async function gsOpen(kind, id) {
   gsHide();
   $('gs-input').blur();
   // PDFs open in a new window: do it before any await so the popup blocker sees the click
-  if (kind === 'pdf') window.open('/api/lib/file?type=pdf&id=' + encodeURIComponent(id), '_blank', 'noopener');
+  if (kind === 'pdf' || kind === 'book') window.open('/api/lib/file?type=' + kind + '&id=' + encodeURIComponent(id), '_blank', 'noopener');
   await openById(kind, id);
 }
 
@@ -8905,7 +8913,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="entry" id="ent-6"><span class="num">6</span><div class="ebody">
             <label class="fld"><span>Library root <span class="tag save">saved with Save</span></span>
               <input type="text" id="cfg-library_root"></label>
-            <div class="small muted">movies/, audio/ and pdf/ live inside. Read-only while a USB library drive is in use (entry 5).</div>
+            <div class="small muted">movies/, audio/, pdf/ and books/ live inside. Read-only while a USB library drive is in use (entry 5).</div>
           </div></div>
           <div class="entry" id="ent-7"><span class="num">7</span><div class="ebody">
             <label class="fld"><span>Extra roots, one per line <span class="tag save">saved with Save</span></span>
@@ -9580,7 +9588,9 @@ class PibraryHandler(http.server.BaseHTTPRequestHandler):
         if full is None:
             self._error_json(404, "No such file")
             return
-        ctype = _MIME.get(os.path.splitext(full)[1].lower(), "application/octet-stream")
+        ext = os.path.splitext(full)[1].lower()
+        ctype = _MIME.get(ext, "application/octet-stream")
+        force_download = kind == "book" and ext not in BOOK_TEXT_EXTS
         conv = None
         if kind == "audio" and full.lower().endswith(".wav") and q.get("download", ["0"])[0] != "1":
             conv = _ulaw_wav_info(full)
@@ -9615,7 +9625,7 @@ class PibraryHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(length))
             if rng:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            disp = "attachment" if q.get("download", ["0"])[0] == "1" else "inline"
+            disp = "attachment" if force_download or q.get("download", ["0"])[0] == "1" else "inline"
             self.send_header("Content-Disposition",
                              disp + "; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(full)))
             self.send_header("Cache-Control", "private, no-cache")
@@ -10535,7 +10545,7 @@ def install_service():
         save_config(_cfg)
         print(f"  [+] Wrote default config {CONFIG_PATH}")
     _ensure_media_dirs()
-    print(f"  [+] Library root {_cfg['library_root']} (movies/ audio/ pdf/)")
+    print(f"  [+] Library root {_cfg['library_root']} (movies/ audio/ pdf/ books/)")
 
     _write_launcher()
     _atomic_write(SYSTEMD_SERVICE_PATH, SYSTEMD_SERVICE_CONTENT, 0o644)

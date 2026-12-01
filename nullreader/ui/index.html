@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'">
+<title>Null Reader</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <span class="logo">Null Reader</span>
+  <button id="open" type="button" class="primary" title="Open a file (Ctrl+O)">Open&hellip;</button>
+  <button id="pibbtn" type="button" aria-expanded="false" aria-controls="pib" title="Books on your Pibrary (Ctrl+L)">Pibrary</button>
+  <span id="name" class="name"></span>
+  <span class="spacer"></span>
+  <label class="lbl" for="mode">View
+    <select id="mode" title="Formatted joins wrapped lines into paragraphs; As written keeps the file's own line breaks">
+      <option value="formatted">Formatted</option>
+      <option value="written">As written</option>
+    </select>
+  </label>
+  <label class="lbl" for="weight">Text
+    <select id="weight" title="Font weight">
+      <option value="300">Light</option>
+      <option value="400">Regular</option>
+      <option value="700">Bold</option>
+    </select>
+  </label>
+  <button id="smaller" type="button" title="Smaller text (Ctrl+-)" aria-label="Smaller text">A&minus;</button>
+  <button id="larger" type="button" title="Larger text (Ctrl+=)" aria-label="Larger text">A+</button>
+  <button id="mark" type="button" class="warn" title="Bookmark this place (Ctrl+D)" disabled>Bookmark</button>
+  <button id="marksbtn" type="button" aria-expanded="false" aria-controls="marks" title="Bookmarks (Ctrl+B)">Bookmarks</button>
+</header>
+<div id="notice" role="status" aria-live="polite"></div>
+<div id="body">
+  <aside id="pib" class="pib" hidden aria-labelledby="pib-h">
+    <h2 id="pib-h">Pibrary</h2>
+    <form id="pib-form" autocomplete="off">
+      <label class="field">Address<input id="pib-addr" type="text" spellcheck="false" placeholder="192.168.1.20:9000"></label>
+      <label class="field">Password<input id="pib-pass" type="password" spellcheck="false" autocomplete="off"></label>
+      <div class="actions">
+        <button id="pib-connect" class="primary" type="submit">Connect</button>
+        <button id="pib-forget" class="danger" type="button" hidden>Forget address</button>
+      </div>
+      <p class="hint">Only the address is kept, with your bookmarks. The password is held in memory until Null Reader closes.</p>
+    </form>
+    <div id="pib-shelf" hidden>
+      <div class="pib-head"><span id="pib-origin" class="mmeta"></span></div>
+      <div class="actions">
+        <button id="pib-refresh" type="button">Refresh</button>
+        <button id="pib-disconnect" class="danger" type="button">Disconnect</button>
+      </div>
+      <input id="pib-filter" type="search" spellcheck="false" placeholder="Filter" aria-label="Filter books">
+      <p id="pib-note" class="hint" hidden></p>
+      <ul id="pib-list"></ul>
+    </div>
+  </aside>
+  <main id="page" tabindex="-1">
+    <div id="empty" class="empty">
+      <h1>Null Reader</h1>
+      <p>Open a text or Markdown file, drop one here, or pick a book from your Pibrary.</p>
+      <p class="hint">Null Reader runs in a RAM folder and keeps nothing when it closes except the bookmarks you make.<br>A bookmark keeps the file's name, a fingerprint of its contents and your place, never the folder it is in.</p>
+    </div>
+    <article id="doc" hidden></article>
+  </main>
+  <aside id="marks" class="marks" hidden aria-labelledby="marks-h">
+    <h2 id="marks-h">Bookmarks</h2>
+    <p id="marks-problem" class="reason" hidden></p>
+    <h3 id="here-h" hidden>In this file</h3>
+    <ul id="here"></ul>
+    <h3 id="others-h" hidden>Other files</h3>
+    <ul id="others"></ul>
+    <p id="marks-empty" class="hint">No bookmarks yet. Press Bookmark (Ctrl+D) to keep your place.</p>
+  </aside>
+</div>
+<footer id="foot">
+  <span id="where"></span>
+  <span class="spacer"></span>
+  <span id="info"></span>
+</footer>
+<div id="drop" hidden>Drop to open</div>
+<script src="app.js"></script>
+</body>
+</html>
