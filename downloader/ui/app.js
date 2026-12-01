@@ -99,10 +99,8 @@ function actions(item, index, count) {
   return box;
 }
 
-function row(item, index, count) {
-  const li = el('li', `item${item.state === 'fetching' ? ' current' : ''}`);
-  li.dataset.id = String(item.id);
-  li.dataset.state = item.state;
+function info(item) {
+  const li = el('div', 'info');
   const top = el('div', 'top');
   top.appendChild(el('span', 'name', item.name || item.url));
   top.appendChild(el('span', 'host', item.host));
@@ -145,7 +143,29 @@ function row(item, index, count) {
   if (item.state === 'login') why = `${item.reason} Signing in is coming in a later version.`;
   if (why) li.appendChild(el('div', `reason${bad ? ' bad' : ''}`, why));
   if (item.sha && (item.state === 'ready' || item.state === 'released')) li.appendChild(el('div', 'hash', `SHA-256 ${item.sha}`));
-  li.appendChild(actions(item, index, count));
+  return li;
+}
+
+function rowFor(old, item, index, count) {
+  const li = old || el('li');
+  li.className = `item${item.state === 'fetching' ? ' current' : ''}`;
+  li.dataset.id = String(item.id);
+  li.dataset.state = item.state;
+  const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
+  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, wait]);
+  const actKey = JSON.stringify([item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`))]);
+  if (li.dataset.infoKey !== infoKey) {
+    const fresh = info(item);
+    if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);
+    else li.insertBefore(fresh, li.firstChild);
+    li.dataset.infoKey = infoKey;
+  }
+  if (li.dataset.actKey !== actKey) {
+    const fresh = actions(item, index, count);
+    if (li.lastChild && li.lastChild.classList.contains('actions')) li.replaceChild(fresh, li.lastChild);
+    else li.appendChild(fresh);
+    li.dataset.actKey = actKey;
+  }
   return li;
 }
 
@@ -153,13 +173,13 @@ function render(s) {
   if (!s) return;
   last = s;
   const list = $('list');
-  const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest('li') : null;
-  const keep = focused ? focused.dataset.id : '';
-  list.replaceChildren(...s.items.map((it, i) => row(it, i, s.items.length)));
-  if (keep) {
-    const again = list.querySelector(`li[data-id="${keep}"] button`);
-    if (again) again.focus();
-  }
+  const old = new Map([...list.children].map((li) => [li.dataset.id, li]));
+  const rows = s.items.map((it, i) => rowFor(old.get(String(it.id)), it, i, s.items.length));
+  const kept = new Set(rows);
+  for (const li of old.values()) if (!kept.has(li)) list.removeChild(li);
+  rows.forEach((li, i) => {
+    if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null);
+  });
   $('empty').hidden = s.items.length > 0;
   $('linestate').textContent = s.line.slow ? 'slow (small pieces)' : 'fast';
   $('linestate').className = s.line.slow ? 'slow' : 'fast';

@@ -124,28 +124,29 @@ async function main() {
   assert.deepEqual(held, ['1.bin', '2.bin', '3.bin'], 'all three wait in quarantine');
   assert.equal(fs.existsSync(dest), false, 'nothing reached Downloads before release');
 
-  const rows = await win.$$('#list li');
-  assert.match(await rows[0].textContent(), /PDF/);
-  assert.match(await rows[1].textContent(), /sneaky\.bin/);
-  assert.match(await rows[2].textContent(), /held/i);
-  assert.match(await rows[2].textContent(), /named like a PDF but it is a Linux program/);
+  const row = (i) => win.locator('#list li').nth(i);
+  const btnIn = (i, text) => row(i).locator('button', { hasText: new RegExp(`^${text}$`) });
+  assert.match(await row(0).textContent(), /PDF/);
+  assert.match(await row(1).textContent(), /sneaky\.bin/);
+  assert.match(await row(2).textContent(), /held/i);
+  assert.match(await row(2).textContent(), /named like a PDF but it is a Linux program/);
 
-  await (await rows[0].$('button:text("Release")')).click();
+  await btnIn(0, 'Release').click();
   await waitFor(async () => (await states(win))[0] === 'released', 'report released');
   assert.deepEqual(fs.readFileSync(path.join(dest, 'report.pdf')), PDF);
   assert.equal(fs.statSync(path.join(dest, 'report.pdf')).mode & 0o111, 0);
 
-  await (await (await win.$$('#list li'))[1].$('button:text("Release")')).click();
+  await btnIn(1, 'Release').click();
   await waitFor(async () => (await states(win))[1] === 'released', 'binary released');
   assert.deepEqual(fs.readFileSync(path.join(dest, 'sneaky.bin')), BIG, 'the resumed file is byte for byte right');
 
-  const third = () => win.$$('#list li').then((l) => l[2]);
-  await (await (await third()).$('button:text("Release anyway")')).click();
+  await btnIn(2, 'Release anyway').click();
   assert.equal(fs.existsSync(path.join(dest, 'invoice.pdf')), false, 'one click does not release a held file');
-  await (await (await third()).$('button:text("Click again to release")')).click();
+  await btnIn(2, 'Click again to release').click();
   await waitFor(async () => (await states(win))[2] === 'released', 'held file released on the second click');
   assert.equal(fs.statSync(path.join(dest, 'invoice.pdf')).mode & 0o111, 0);
-  assert.equal(await (await third()).$('button:text("Open")'), null, 'a held file offers no Open');
+  assert.equal(await btnIn(2, 'Open').count(), 0, 'a held file offers no Open');
+  assert.equal(await btnIn(0, 'Open').count(), 1, 'a clean file offers Open');
   assert.deepEqual(fs.readdirSync(path.join(ram, 'quarantine')), [], 'quarantine is empty after release');
 
   log.length = 0;
@@ -165,14 +166,21 @@ async function main() {
   assert.equal((await states(win))[4], 'waiting', 'nothing starts while the queue is paused');
   await win.click('#all');
   await waitFor(async () => (await states(win))[4] === 'ready', 'resumed queue runs');
-  await (await (await win.$$('#list li'))[4].$('button:text("Delete")')).click();
+  await btnIn(4, 'Delete').click();
   await waitFor(async () => (await states(win))[4] === 'cancelled', 'deleted from quarantine');
   await win.click('#clear');
   await waitFor(async () => (await states(win)).length === 1, 'clear finished keeps the unreleased one');
 
   await app.close();
   await waitFor(() => !fs.existsSync(ram), 'the RAM folder is removed on quit', 10000);
-  assert.deepEqual(fs.readdirSync(home).filter((n) => n !== '.config'), [], 'nothing else written in home');
+  const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
+    const p = path.join(dir, n);
+    return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];
+  });
+  const written = walk(home).map((p) => p.slice(home.length + 1));
+  console.log(`written in home: ${written.filter((p) => !p.startsWith('.config/Desktop Downloader/')).join(', ')}`);
+  const systemCache = /^(\.config|\.config\/Desktop Downloader|\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts)$/;
+  assert.deepEqual(written.filter((p) => !p.startsWith('.config/Desktop Downloader/') && !systemCache.test(p)), [], 'only the data folder and the system font cache are written in home');
   console.log('smoke ok');
 }
 
