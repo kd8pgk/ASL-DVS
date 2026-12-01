@@ -1,6 +1,30 @@
 # Desktop Downloader changelog
 
-Current version: `0.5.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.6.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.6.0 (2026-12-01)
+
+**Podcasts and RSS feeds.**
+
+- **A feed link is read as a feed.** When a link answers with an RSS 2.0 or Atom feed (up to 5 MB), the row says **feed** and lists its episodes that have a file. This is recognised by the feed's own first element, whatever type the server gives it.
+  - **What is listed:** the newest 500 episodes, newest first, with date, size and length.
+  - **What is left out:** only `http`/`https` enclosures are taken. `javascript:`, `file:`, `data:` and links with a password are dropped, and a repeated episode is listed once.
+  - **The feed is read as text.** Nothing in it runs, and custom XML entities are never expanded.
+- **Choose episodes…** gives **Newest**, **Newest 5**, **Tick all**, **Tick none** and **Queue ticked**. Ticked episodes join the queue right after the feed, oldest first, and download one at a time like any file.
+- **Tidy names.** An episode is saved as `Show - YYYY-MM-DD - Title.ext`. The extension comes from the link, or from the file type when the link has none.
+- **Follow.**
+  - **Following a feed** adds its new episodes to the queue when the app starts and every 6 hours. What is already listed when you follow is not downloaded unless you tick it.
+  - **Limits:** a check queues at most 20 new episodes (the newest), and waits until nothing else is downloading, keeping one file at a time. A check that takes over 2 minutes stops and tries again later.
+  - **Public feeds only:** a feed that asks for a sign-in can't be followed, and the panel says so.
+  - **Quarantine:** new episodes still wait in quarantine for you to release.
+- **Feeds panel.** The **Feeds** button lists the feeds you follow, with when each was last checked and any problem, plus **Check now**, **Check all now** and **Unfollow**.
+  - The list is kept in `feeds.json` in the data folder: private (0600), written atomically, and cleaned when read back. A damaged file is set aside.
+  - It holds only each feed's address, title, which episodes were already seen, and when it was checked.
+- **Pages that link their feed** (`<link rel="alternate" type="application/rss+xml">` or Atom) show **Open feed: *title*** on the page row.
+- **Download the feed itself** saves the feed file instead, like **Download the page itself**.
+- **Tests.**
+  - Unit tests for RSS and Atom (CDATA, entities, relative links, dates and durations, duplicates, the 500 cap, refused links, and an entity bomb that stays unexpanded), episode names, which episodes are new, the 20-per-check cap, when a feed is due, and the saved list.
+  - The smoke test opens a show page's feed, ticks two episodes and releases one under its tidy name, follows the feed, publishes a new episode and checks it is queued, then restarts and checks that the start-up check queues nothing already seen.
 
 ## 0.5.0 (2026-12-01)
 

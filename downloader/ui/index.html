@@ -18,6 +18,7 @@
     </select>
   </label>
   <button id="all" type="button" title="Stop the queue after the current file, or start it again">Pause all</button>
+  <button id="feedsbtn" type="button" aria-expanded="false" aria-controls="feeds" title="Podcasts and feeds you follow">Feeds</button>
   <button id="clear" type="button" title="Take saved and cancelled files off the list">Clear finished</button>
   <button id="launcher" type="button" hidden>Add to menu</button>
 </header>
@@ -34,6 +35,11 @@
   <button id="folder" type="button">Folder&hellip;</button>
 </div>
 <div id="notice" role="status" aria-live="polite"></div>
+<section id="feeds" class="feeds" hidden aria-labelledby="feeds-h">
+  <div class="feeds-head"><h2 id="feeds-h">Followed feeds</h2><button id="feeds-check" type="button">Check all now</button></div>
+  <p class="hint">New episodes are added to the queue when the app starts and every 6 hours, once nothing else is downloading. They still wait in quarantine for you.</p>
+  <ul id="feeds-list"></ul>
+</section>
 <section id="incoming" class="incoming" hidden aria-labelledby="incoming-h">
   <h2 id="incoming-h">Add to queue?</h2>
   <p class="hint">These links came from another app. Check where they lead before adding them.</p>

@@ -12,6 +12,9 @@ const ST = require('./store');
 const PG = require('./page');
 const L = require('./launcher');
 const H = require('./handoff');
+const FE = require('./feed');
+const FD = require('./feeds');
+const crypto = require('node:crypto');
 const { releaseFile } = require('./release');
 
 app.setName('Desktop Downloader');
@@ -37,6 +40,8 @@ const HOME = os.homedir();
 const meter = S.createMeter();
 const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
 const secrets = new Map();
+const feedState = { list: [], checking: '', startedAt: Date.now(), forced: new Set(), timer: null };
+const FEED_CHECK_MS = 2 * 60 * 1000;
 const incoming = [];
 const MAX_INCOMING = 50;
 let incomingSeq = 0;
@@ -144,6 +149,30 @@ function runItem(item, notify) {
       if (r.room) return { state: 'failed', reason: 'not enough room on the disk either' };
       return { state: 'failed', reason: r.reason };
     }
+    if (!item.asFile && item.got > 0 && item.got <= FE.MAX_FEED_BYTES) {
+      let head = '';
+      try {
+        const fd = fs.openSync(item.file, 'r');
+        try {
+          const b = Buffer.alloc(Math.min(2048, item.got));
+          fs.readSync(fd, b, 0, b.length, 0);
+          head = b.toString('utf8');
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {
+        head = '';
+      }
+      if (FE.looksLikeFeed(item.type, head)) {
+        try {
+          const parsed = FE.parseFeed(fs.readFileSync(item.file).toString('utf8'), item.finalUrl || item.url);
+          discard(item);
+          return { state: 'feed', feed: { url: item.url, title: parsed.title, episodes: parsed.episodes, total: parsed.total }, name: Q.safeFileName(parsed.title), got: 0, total: 0, validator: '', reason: '' };
+        } catch (err) {
+          return { state: 'failed', reason: `the feed could not be read (${err.code || err.message})` };
+        }
+      }
+    }
     if (!item.asFile && PG.isPage(item.type, item.got)) {
       try {
         const html = fs.readFileSync(item.file).toString('utf8');
@@ -155,7 +184,11 @@ function runItem(item, notify) {
       }
     }
     queue.setChecking(item.id);
-    const name = Q.safeFileName(item.serverName || Q.nameFromUrl(item.finalUrl || item.url));
+    let name = Q.safeFileName(item.fixedName || item.serverName || Q.nameFromUrl(item.finalUrl || item.url));
+    if (item.fixedName && !path.extname(name)) {
+      const ext = path.extname(Q.safeFileName(item.serverName || Q.nameFromUrl(item.finalUrl || item.url)));
+      if (/^\.[A-Za-z0-9]{2,5}$/.test(ext)) name = Q.safeFileName(`${name}${ext}`);
+    }
     const held = heldOf(item);
     try {
       fs.renameSync(item.file, held);
@@ -215,7 +248,7 @@ function lineInfo() {
 }
 
 function state() {
-  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles() };
+  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
 }
 
 function offer(links, how) {
@@ -285,6 +318,85 @@ function nullBrowserHandles() {
   }
   nbCache = { at: Date.now(), on };
   return on;
+}
+
+function episodeEntry(show, ep) {
+  const fixedName = FE.episodeName(show, ep);
+  return { url: ep.url, host: P.normalizeLink(ep.url).host || '', name: fixedName, fixedName };
+}
+
+function saveFeeds() {
+  try {
+    FD.save(st.data, feedState.list);
+  } catch (err) {
+    say(`The followed feeds could not be saved (${err.code || err.message}).`);
+  }
+  push();
+}
+
+async function checkFeed(f) {
+  feedState.checking = f.url;
+  feedState.forced.delete(f.url);
+  push();
+  const file = path.join(st.ram.sub.dlq, `feed-${crypto.randomBytes(6).toString('hex')}.part`);
+  const job = { url: f.url, file, got: 0, total: 0, validator: '' };
+  const h = F.fetchToFile(job, { open: netOpen, meter, slow: slowNow, room: (b) => b <= FE.MAX_FEED_BYTES && R.hasRoom(st.ram.dir, b) });
+  const stop = setTimeout(() => h.abort(), FEED_CHECK_MS);
+  let r;
+  try {
+    r = await h.promise;
+  } finally {
+    clearTimeout(stop);
+  }
+  const now = Date.now();
+  let note = '';
+  let queued = 0;
+  let skipped = 0;
+  let updated = { ...f, checked: new Date(now).toISOString() };
+  try {
+    if (!r.ok) {
+      note = r.aborted ? 'the check took too long' : r.login ? 'the feed asks for a sign-in; only public feeds can be followed' : r.room ? 'the feed is too big' : r.reason;
+    } else if (job.got > FE.MAX_FEED_BYTES) {
+      note = 'the feed is too big';
+    } else {
+      const parsed = FE.parseFeed(fs.readFileSync(file).toString('utf8'), job.finalUrl || f.url);
+      const fresh = FE.newEpisodes(parsed.episodes, f.seen);
+      const after = FD.afterCheck(f, parsed.episodes, fresh, now);
+      updated = { ...after.feed, title: parsed.title || f.title };
+      const room = Math.max(0, QU.MAX_ITEMS - queue.snapshot().length);
+      const take = after.take.slice(-room);
+      if (take.length) queued = queue.add(take.map((ep) => episodeEntry(updated.title, ep))).length;
+      skipped = after.skipped + (after.take.length - take.length);
+      if (!parsed.episodes.length) note = 'no episodes with a file were found';
+    }
+  } catch (err) {
+    note = `the feed could not be read (${err.code || err.message})`;
+  } finally {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {}
+  }
+  updated.note = note;
+  const i = feedState.list.findIndex((x) => x.url === f.url);
+  if (i >= 0) feedState.list[i] = FD.cleanFeed(updated) || feedState.list[i];
+  feedState.checking = '';
+  saveFeeds();
+  if (queued) say(`${queued} new episode${queued === 1 ? '' : 's'} of ${updated.title} added to the queue.${skipped ? ` ${skipped} older new one${skipped === 1 ? ' was' : 's were'} left out (at most ${FD.MAX_NEW_PER_CHECK} per check).` : ''}`);
+  else if (note) say(`${updated.title}: ${note}.`);
+}
+
+function feedTick(manual) {
+  if (feedState.checking || st.closing || !st.ram) return;
+  const now = Date.now();
+  const next = feedState.list.find((f) => feedState.forced.has(f.url)) || (!queue.busy() ? feedState.list.find((f) => FD.due(f, now, feedState.startedAt)) : null);
+  if (!next) {
+    if (manual) push();
+    return;
+  }
+  checkFeed(next).then(() => setImmediate(() => feedTick(false)), () => {
+    feedState.checking = '';
+    push();
+  });
 }
 
 function launcherReply(extra = {}) {
@@ -470,6 +582,58 @@ function registerIpc() {
     return added.length;
   });
   ipcMain.handle('page-as-file', (e, id) => queue.asFile(id));
+  ipcMain.handle('page-feed', (e, id, href) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'page' || !item.page || !Array.isArray(item.page.feeds)) return 0;
+    const f = item.page.feeds.find((x) => x.href === href);
+    if (!f) return 0;
+    const added = queue.addAfter(id, [{ url: f.href, host: f.host, name: Q.safeFileName(f.title) }]);
+    say(`The feed ${f.title} is being read.`);
+    return added.length;
+  });
+  ipcMain.handle('feed-pick', (e, id, keys) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'feed' || !item.feed || !Array.isArray(keys)) return 0;
+    const wanted = new Set(keys.filter((k) => typeof k === 'string'));
+    const picked = item.feed.episodes.filter((ep) => wanted.has(ep.key)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const added = queue.addAfter(id, picked.map((ep) => episodeEntry(item.feed.title, ep)));
+    if (added.length) {
+      item.picked = (item.picked || 0) + added.length;
+      item.reason = `${item.picked} queued from this feed`;
+    }
+    say(added.length ? `${added.length} episode${added.length === 1 ? '' : 's'} of ${item.feed.title} added to the queue.` : 'Nothing ticked.');
+    return added.length;
+  });
+  ipcMain.handle('feed-follow', (e, id) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'feed' || !item.feed) return false;
+    if (feedState.list.some((f) => f.url === item.feed.url)) return true;
+    if (feedState.list.length >= FD.MAX_FEEDS) {
+      say(`At most ${FD.MAX_FEEDS} feeds can be followed.`);
+      return false;
+    }
+    const f = FD.cleanFeed({ url: item.feed.url, title: item.feed.title, seen: item.feed.episodes.map((ep) => ep.key), checked: new Date().toISOString() });
+    if (!f) return false;
+    feedState.list.push(f);
+    saveFeeds();
+    say(`Following ${f.title}. New episodes are added to the queue when the app starts and every 6 hours; what is already listed is not downloaded unless you tick it.`);
+    return true;
+  });
+  ipcMain.handle('feed-unfollow', (e, url) => {
+    const before = feedState.list.length;
+    feedState.list = feedState.list.filter((f) => f.url !== url);
+    if (feedState.list.length !== before) {
+      saveFeeds();
+      say('No longer following that feed. Episodes already downloaded stay where they are.');
+    }
+    return before !== feedState.list.length;
+  });
+  ipcMain.handle('feed-check', (e, url) => {
+    const targets = url ? feedState.list.filter((f) => f.url === url) : feedState.list;
+    for (const f of targets) feedState.forced.add(f.url);
+    feedTick(true);
+    return targets.length;
+  });
   ipcMain.handle('stage-disk', async (e, id) => {
     const item = queue.get(id);
     if (!item || item.state !== 'room') return false;
@@ -582,6 +746,12 @@ if (!primary) {
     harden(session.defaultSession);
     harden(st.ses);
     const notes = restore();
+    const loaded = FD.load(st.data);
+    feedState.list = loaded.feeds;
+    if (loaded.problem) notes.push(`Note: ${loaded.problem}.`);
+    feedState.timer = setInterval(() => feedTick(false), 30000);
+    feedState.timer.unref();
+    setTimeout(() => feedTick(false), 15000).unref();
     registerIpc();
     createWindow();
     if (!base.ram) notes.push('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');

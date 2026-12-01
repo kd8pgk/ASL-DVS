@@ -25,7 +25,9 @@ const FILE_EXTS = new Set([
   'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'svg', 'heic',
   'sig', 'asc', 'gpg', 'sha1', 'sha256', 'sha512', 'md5', 'torrent', 'ttf', 'otf', 'woff', 'woff2',
 ]);
-const TAG_RE = /<\s*(a|area|base|img|source|video|audio|embed|object|track)\b([^>]*)>/gi;
+const TAG_RE = /<\s*(a|area|base|img|source|video|audio|embed|object|track|link)\b([^>]*)>/gi;
+const FEED_TYPES = ['application/rss+xml', 'application/atom+xml'];
+const MAX_FEEDS = 10;
 const ATTR_RE = /([a-z][a-z0-9_:-]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -79,6 +81,13 @@ function linksIn(html, pageUrl) {
       }
       continue;
     }
+    if (tag === 'link') {
+      const rel = String(a.rel || '').toLowerCase().split(/\s+/);
+      if (a.href && rel.includes('alternate') && FEED_TYPES.includes(String(a.type || '').toLowerCase().trim())) {
+        found.push({ href: a.href.trim(), tag: 'feed', named: '', title: String(a.title || '').slice(0, 200), base: base.href });
+      }
+      continue;
+    }
     const raw = tag === 'a' || tag === 'area' ? a.href : tag === 'object' ? a.data : a.src;
     if (!raw) continue;
     found.push({ href: raw.trim(), tag, named: tag === 'a' && a.download !== undefined ? a.download : '', base: base.href });
@@ -89,6 +98,7 @@ function linksIn(html, pageUrl) {
 function filesOn(html, pageUrl) {
   const seen = new Set();
   const files = [];
+  const feeds = [];
   let others = 0;
   let self = '';
   try {
@@ -96,7 +106,7 @@ function filesOn(html, pageUrl) {
     u.hash = '';
     self = u.href;
   } catch {
-    return { files, others, total: 0 };
+    return { files, feeds, others, total: 0 };
   }
   for (const l of linksIn(html, pageUrl)) {
     if (l.href.length > 4096) continue;
@@ -111,6 +121,10 @@ function filesOn(html, pageUrl) {
     const href = u.href;
     if (href === self || seen.has(href)) continue;
     seen.add(href);
+    if (l.tag === 'feed') {
+      if (feeds.length < MAX_FEEDS) feeds.push({ href, title: l.title || displayOf(href).name, host: u.host });
+      continue;
+    }
     const ext = extOf(u.pathname);
     const file = l.named !== '' || l.tag !== 'a' || FILE_EXTS.has(ext) || (!PAGE_EXTS.has(ext) && ext !== '');
     if (!file) {
@@ -121,7 +135,7 @@ function filesOn(html, pageUrl) {
     files.push({ href, name: shown.name, host: shown.host, ext, media: l.tag !== 'a' && l.tag !== 'area' });
   }
   const total = files.length;
-  return { files: files.slice(0, MAX_LINKS), others, total };
+  return { files: files.slice(0, MAX_LINKS), feeds, others, total };
 }
 
 module.exports = { MAX_PAGE_BYTES, MAX_LINKS, isPage, unescapeHtml, attrsOf, extOf, linksIn, filesOn, displayOf };

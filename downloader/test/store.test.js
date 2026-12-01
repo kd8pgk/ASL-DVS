@@ -123,7 +123,7 @@ test('a page and its file list survive a restart, cleaned', () => {
   const page = { files: [{ href: 'https://ex.com/a.iso', name: '../a.iso', host: 'x', ext: 'ISO', media: 'yes' }, { href: 'javascript:alert(1)' }, { href: 'https://ex.com/a.iso' }, 'junk'], others: 3, total: 9 };
   const s = ST.cleanState({ format: 1, items: [item({ state: 'page', page }), item({ id: 2, state: 'page', page: 'nope' }), item({ id: 3, asFile: 'true' })] });
   assert.equal(s.items.length, 2);
-  assert.deepEqual(s.items[0].page, { files: [{ href: 'https://ex.com/a.iso', name: 'a.iso', host: 'ex.com', ext: 'iso', media: false }], others: 3, total: 9 });
+  assert.deepEqual(s.items[0].page, { files: [{ href: 'https://ex.com/a.iso', name: 'a.iso', host: 'ex.com', ext: 'iso', media: false }], feeds: [], others: 3, total: 9 });
   assert.equal(s.items[1].asFile, false);
   assert.equal(s.items[1].page, null);
 });

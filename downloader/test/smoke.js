@@ -42,6 +42,12 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> end
 const ELF = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), crypto.randomBytes(4000)]);
 const BIG = crypto.randomBytes(400 * 1024);
 const BIG2 = crypto.randomBytes(600 * 1024);
+const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([3, 0, 0, 0, 0, 0, 0]), Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(4000)]);
+const EPISODES = [['1', '2026-10-01', 'Episode One'], ['2', '2026-11-01', 'Episode Two'], ['3', '2026-11-30', 'Episode Three']];
+function podcastXml() {
+  const items = EPISODES.map(([n, d, t]) => `<item><title>${t}</title><guid>ep-${n}</guid><pubDate>${new Date(`${d}T09:00:00Z`).toUTCString()}</pubDate><enclosure url="/ep/${n}.mp3" type="audio/mpeg" length="${MP3.length}"/></item>`).join('');
+  return `<?xml version="1.0"?><rss version="2.0"><channel><title>My Show</title>${items}</channel></rss>`;
+}
 const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), crypto.randomBytes(3000)]);
 const log = [];
 let live = 0;
@@ -125,6 +131,15 @@ const server = http.createServer((req, res) => {
       return serveRange(req, res, BIG);
     }
     if (req.url === '/landing.bin') return serveRange(req, res, BIG2);
+    if (req.url === '/show/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<!doctype html><head><title>My Show</title><link rel="alternate" type="application/rss+xml" title="My Show" href="/podcast.xml"></head><p>Listen</p>');
+    }
+    if (req.url === '/podcast.xml') {
+      res.writeHead(200, { 'content-type': 'application/rss+xml' });
+      return res.end(podcastXml());
+    }
+    if (/^\/ep\/\d\.mp3$/.test(req.url)) return serveRange(req, res, MP3, { 'content-type': 'audio/mpeg' });
     res.writeHead(404);
     return res.end();
   }, 300);
@@ -417,6 +432,65 @@ async function main() {
   await waitFor(async () => !(await w4.locator(`#list li[data-id="${loginId}"] button`, { hasText: 'Open in Null Browser' }).isDisabled()), 'Open in Null Browser turns on once Null Browser takes links', 15000);
   await app4.close();
   assert.equal(fs.existsSync(sock), false, 'the socket is removed on quit');
+
+  const app5 = await launch();
+  const w5 = await app5.firstWindow();
+  await w5.waitForSelector('#addform');
+  const find5 = async (fn) => (await stateOf(w5)).items.find(fn);
+  await w5.fill('#link', `${base}/show/`);
+  await w5.click('#addbtn');
+  await waitFor(async () => ((await find5((i) => i.url === `${base}/show/`)) || {}).state === 'page', 'the show page is read');
+  const showId = (await find5((i) => i.url === `${base}/show/`)).id;
+  await win2Click(w5, showId, 'Open feed: My Show');
+  await waitFor(async () => ((await find5((i) => i.url === `${base}/podcast.xml`)) || {}).state === 'feed', 'the feed is read as a feed');
+  const feedItem = await find5((i) => i.url === `${base}/podcast.xml`);
+  assert.equal(feedItem.name, 'My Show');
+  assert.deepEqual(feedItem.feed.episodes.map((e) => e.title), ['Episode Three', 'Episode Two', 'Episode One'], 'newest first');
+  await win2Click(w5, feedItem.id, 'Choose episodes…');
+  await win2Click(w5, feedItem.id, 'Newest');
+  await w5.locator(`#list li[data-id="${feedItem.id}"] input[type=checkbox][value="ep-1"]`).check();
+  assert.match(await w5.locator(`#list li[data-id="${feedItem.id}"] .picker-bar`).textContent(), /2 of 3 ticked/);
+  await win2Click(w5, feedItem.id, 'Queue ticked');
+  const one = 'My Show - 2026-10-01 - Episode One.mp3';
+  const three = 'My Show - 2026-11-30 - Episode Three.mp3';
+  await waitFor(async () => ((await find5((i) => i.url === `${base}/ep/3.mp3`)) || {}).state === 'ready', 'the picked episodes download', 30000);
+  const order5 = (await stateOf(w5)).items.map((i) => i.url);
+  assert.ok(order5.indexOf(`${base}/ep/1.mp3`) === order5.indexOf(`${base}/podcast.xml`) + 1, 'oldest first, right after the feed');
+  assert.equal((await find5((i) => i.url === `${base}/ep/1.mp3`)).name, one);
+  assert.equal((await find5((i) => i.url === `${base}/ep/3.mp3`)).name, three);
+  assert.equal((await find5((i) => i.url === `${base}/ep/3.mp3`)).label, 'MP3');
+  await win2Click(w5, (await find5((i) => i.url === `${base}/ep/3.mp3`)).id, 'Release');
+  await waitFor(() => fs.existsSync(path.join(dest, three)), 'the episode is saved under its tidy name');
+  assert.deepEqual(fs.readFileSync(path.join(dest, three)), MP3);
+
+  await win2Click(w5, feedItem.id, 'Follow');
+  await waitFor(async () => (await stateOf(w5)).feeds.length === 1, 'the feed is followed');
+  const followed = JSON.parse(fs.readFileSync(path.join(dataDir, 'feeds.json'), 'utf8'));
+  assert.deepEqual(followed.feeds[0].seen.sort(), ['ep-1', 'ep-2', 'ep-3'], 'what was listed is not downloaded later');
+  assert.equal(fs.statSync(path.join(dataDir, 'feeds.json')).mode & 0o777, 0o600);
+  await w5.click('#feedsbtn');
+  await w5.waitForSelector('#feeds:not([hidden])');
+  assert.match(await w5.textContent('#feeds-list'), /My Show/);
+  EPISODES.push(['4', '2026-12-01', 'Episode Four']);
+  await w5.click('#feeds-check');
+  await waitFor(async () => ((await find5((i) => i.url === `${base}/ep/4.mp3`)) || {}).state === 'ready', 'a new episode of a followed feed is queued and downloaded', 30000);
+  assert.equal((await find5((i) => i.url === `${base}/ep/4.mp3`)).name, 'My Show - 2026-12-01 - Episode Four.mp3');
+  assert.equal((await stateOf(w5)).items.filter((i) => i.url === `${base}/ep/2.mp3`).length, 0, 'an episode you did not tick is never fetched');
+  await app5.close();
+
+  log.length = 0;
+  const app6 = await launch();
+  const w6 = await app6.firstWindow();
+  await w6.waitForSelector('#addform');
+  assert.equal((await stateOf(w6)).feeds.length, 1, 'followed feeds survive a restart');
+  await waitFor(() => log.some((l) => l.url === '/podcast.xml'), 'the followed feed is checked after the start', 40000);
+  await waitFor(async () => (await stateOf(w6)).feeds[0].checking === false, 'the start check finishes');
+  await sleep(500);
+  assert.equal((await stateOf(w6)).items.filter((i) => i.url === `${base}/ep/4.mp3`).length, 1, 'nothing already seen is queued again');
+  await w6.click('#feedsbtn');
+  await w6.locator('#feeds-list button', { hasText: 'Unfollow' }).click();
+  await waitFor(async () => (await stateOf(w6)).feeds.length === 0, 'unfollowed');
+  await app6.close();
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];

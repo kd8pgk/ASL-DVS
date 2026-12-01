@@ -7,7 +7,8 @@ const Q = require('./quarantine');
 const FILE = 'queue.json';
 const FORMAT = 1;
 const MAX_ITEMS = 500;
-const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page']);
+const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed']);
+const MAX_EPISODES = 500;
 const MAX_PAGE_FILES = 200;
 const RESTART = new Set(['fetching', 'checking']);
 const VERDICTS = new Set(['', 'clean', 'program', 'held']);
@@ -35,7 +36,31 @@ function cleanPage(raw) {
     seen.add(link.url);
     files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true });
   }
-  return { files, others: count(raw.others), total: Math.max(count(raw.total), files.length) };
+  const feeds = [];
+  for (const f of Array.isArray(raw.feeds) ? raw.feeds.slice(0, 10) : []) {
+    if (!f || typeof f !== 'object') continue;
+    const link = P.normalizeLink(f.href);
+    if (link.error || feeds.some((x) => x.href === link.url)) continue;
+    feeds.push({ href: link.url, title: text(f.title, 200) || link.host, host: link.host });
+  }
+  return { files, feeds, others: count(raw.others), total: Math.max(count(raw.total), files.length) };
+}
+
+function cleanFeedItem(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.episodes)) return null;
+  const link = P.normalizeLink(raw.url);
+  if (link.error) return null;
+  const episodes = [];
+  const keys = new Set();
+  for (const e of raw.episodes.slice(0, MAX_EPISODES)) {
+    if (!e || typeof e !== 'object') continue;
+    const u = P.normalizeLink(e.url);
+    const key = text(e.key, 500);
+    if (u.error || !key || keys.has(key)) continue;
+    keys.add(key);
+    episodes.push({ key, title: text(e.title, 200) || 'Episode', date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : '', url: u.url, type: text(e.type, 80), size: count(e.size), duration: count(e.duration) });
+  }
+  return { url: link.url, title: text(raw.title, 200) || link.host, episodes, total: Math.max(count(raw.total), episodes.length) };
 }
 
 function cleanItem(raw) {
@@ -52,6 +77,8 @@ function cleanItem(raw) {
   if (state === 'ready' && (!sha || !verdict)) state = 'waiting';
   const page = state === 'page' ? cleanPage(raw.page) : null;
   if (state === 'page' && !page) return null;
+  const feed = state === 'feed' ? cleanFeedItem(raw.feed) : null;
+  if (state === 'feed' && !feed) return null;
   const saved = state === 'released' && typeof raw.saved === 'string' && path.isAbsolute(raw.saved) ? raw.saved.slice(0, 4096) : '';
   return {
     id,
@@ -71,7 +98,9 @@ function cleanItem(raw) {
     serverName: text(raw.serverName, 300),
     type: text(raw.type, 200),
     asFile: raw.asFile === true,
+    fixedName: raw.fixedName ? Q.safeFileName(text(raw.fixedName, 300)) : '',
     page,
+    feed,
   };
 }
 
