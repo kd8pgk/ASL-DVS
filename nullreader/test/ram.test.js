@@ -33,6 +33,7 @@ test('only Null Reader folders are ever removed', () => {
   const other = path.join(b, 'null-browser-0-1-x');
   fs.mkdirSync(other);
   assert.equal(R.removeRamDir(other), false);
+  assert.equal(R.removeRamDir(`${R.PREFIX}relative`), false);
   assert.equal(R.sweepRamDirs(b), 0);
   assert.equal(fs.existsSync(other), true);
   assert.equal(R.removeAfterExit(other, 1, () => assert.fail('must not run')), false);

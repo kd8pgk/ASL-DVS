@@ -218,8 +218,8 @@
   `desktop/ui/fonts/` (the same woff2 data the tools embed) and the shared
   variables in `desktop/ui/style.css`; `ci/check_repo.py` checks the shared
   lines. The data folder keeps the name `Node Controller`.
-- **Copies.** `desktopDirFrom`, `execQuote`, `readText`, `writeAtomic` and
-  `unsafeSwitches` are exact copies from `nullbrowser/src/` (`JS_COPIES`). The
+- **Copies.** `desktopDirFrom`, `execQuote`, `readText`, `writeAtomic`,
+  `unsafeSwitches` and `isPrivateHost` are exact copies from `nullbrowser/src/` (`JS_COPIES`). The
   rest of its policy lists stay its own: unlike Null Browser it refuses
   `proxy-server` (the owner's choice).
 - **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
@@ -642,7 +642,8 @@
   denied, no navigation or new windows, GPU acceleration off, debugging
   switches refused when packaged, no updater, telemetry, crash reporter or log.
 - **Copies:** `DISABLED_FEATURES`, `SWITCHES`, `UNSAFE_SWITCHES`,
-  `unsafeSwitches` and `ramBase` are exact copies from `nullbrowser/src/`
+  `unsafeSwitches`, `ramBase`, `ownerTag`, `prelaunchDir` and `alive` are exact
+  copies from `nullbrowser/src/`, and `removeRamDir` from `nulldownloader/src/`
   (`JS_COPIES`). The `rammaid*` names stay in `nullbrowser/` only.
 - **Version** is `version` in `nullreader/package.json` (`X.Y.Z`); any change
   under `nullreader/` raises it and adds an entry at the top of

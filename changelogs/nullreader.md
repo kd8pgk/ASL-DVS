@@ -1,6 +1,12 @@
 # Null Reader changelog
 
-Current version: `0.4.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.4.1`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.4.1 (2026-12-01)
+
+RAM-folder removal. This is a release: the check changed.
+
+- **RAM-folder removal** refuses a path that is not absolute, the same code as Null Downloader's (`JS_COPIES`).
 
 ## 0.4.0 (2026-12-01)
 

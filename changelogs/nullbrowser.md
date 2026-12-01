@@ -1,6 +1,14 @@
 # Null Browser changelog
 
-Current version: `0.24.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.24.1`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.24.1 (2026-12-01)
+
+Private-address check, bookmark titles and RAM-folder removal. This is a release: these checks changed.
+
+- **An IPv6-written public address is no longer private.** Every `::ffff:` address counted as private, so `http://[::ffff:8.8.8.8]/` (and its hex form `[::ffff:808:808]`) was not upgraded to https, and a certificate error on such an address could be trusted like a home device's. Both forms are now read as the IPv4 address they carry. The check is the same code as Node Controller Desktop's (`JS_COPIES`).
+- **Bookmark titles** decode numbered entities (`&#39;`, `&#x263A;`) as well as named ones, in one pass, so `&amp;amp;` stays `&amp;`. The decoder is the one Null Downloader uses.
+- **RAM-folder removal** refuses a path that is not absolute, as Null Downloader's does.
 
 ## 0.24.0 (2026-12-01)
 

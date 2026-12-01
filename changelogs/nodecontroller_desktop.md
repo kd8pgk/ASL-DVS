@@ -1,6 +1,13 @@
 # Node Controller Desktop changelog
 
-Current version: `0.13.1`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.13.2`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.13.2 (2026-12-01)
+
+A private address written the IPv6 way no longer passes as public. This is a release: the lockdown's address check changed.
+
+- **Last Heard could open a private address.** The URL parser writes `http://[::ffff:192.168.0.1]/` as `[::ffff:c0a8:1]`, and the private-address check only knew the dotted form, so a Last Heard tile could load a private address that is not a saved node. Both forms of an IPv4 address inside IPv6 are now read as the IPv4 address they carry, so `[::ffff:192.168.0.1]` is private and `[::ffff:8.8.8.8]` is public. The lockdown gets stricter; nothing that worked before is refused.
+- `isPrivateHost` is now an exact copy of Null Browser's (`JS_COPIES`), and the policy test checks both forms.
 
 ## 0.13.1 (2026-11-30)
 

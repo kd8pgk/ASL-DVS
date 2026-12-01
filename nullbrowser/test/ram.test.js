@@ -35,6 +35,7 @@ test('only Null Browser folders are ever removed', () => {
   const other = path.join(b, 'something-else');
   fs.mkdirSync(other);
   assert.equal(R.rammaidRemove(other), false);
+  assert.equal(R.rammaidRemove(`${R.PREFIX}relative`), false);
   assert.equal(R.rammaidSweep(b), 0);
   assert.equal(fs.existsSync(other), true);
 });
