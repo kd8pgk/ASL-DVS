@@ -1,0 +1,66 @@
+{
+  "name": "null-reader",
+  "productName": "Null Reader",
+  "version": "0.1.0",
+  "description": "A private reader for text and Markdown in Readex Pro: runs in a RAM folder and keeps nothing but its bookmarks",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "smoke": "node test/smoke.js",
+    "dist": "electron-builder --linux AppImage --publish never",
+    "check-package": "node test/package.js"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "electron": "44.11.5",
+    "electron-builder": "26.18.0"
+  },
+  "author": "kd8pgk",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "build": {
+    "appId": "io.github.kd8pgk.nullreader",
+    "productName": "Null Reader",
+    "copyright": "kd8pgk",
+    "asar": true,
+    "electronLanguages": [
+      "en-US"
+    ],
+    "files": [
+      "src/**/*",
+      "ui/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "afterPack": "build/afterPack.js",
+    "appImage": {
+      "executableArgs": []
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Office",
+      "artifactName": "NullReader-${version}.${ext}",
+      "executableName": "nullreader",
+      "icon": "build/icon.png",
+      "syncDesktopName": true
+    },
+    "publish": null,
+    "compression": "normal"
+  },
+  "desktopName": "nullreader.desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kd8pgk/ASL-DVS.git",
+    "directory": "nullreader"
+  }
+}

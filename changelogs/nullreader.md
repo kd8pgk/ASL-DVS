@@ -1,0 +1,17 @@
+# Null Reader changelog
+
+Current version: `0.1.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.1.0 (2026-12-01)
+
+**First build: text and Markdown in Readex Pro, bookmarks, run in RAM.** A private reader for Linux (AppImage), built like Null Browser and Desktop Downloader (Electron 44, no runtime libraries, the shared Node Control look).
+
+- **Runs in RAM.** The packaged launcher makes a private folder in `/dev/shm` (`null-reader-<uid>-<pid>-<random>`, 0700) and points `HOME`, `XDG_*` and `TMPDIR` into it before the app starts, so Chromium's working files never reach the disk. The folder is removed on quit, and at the next start if a crash left it. The file chooser runs inside the app (`xdg-portal-required-version=999`), so its recent-files list stays in that folder too, not in your home.
+- **Only bookmarks are kept.** `~/.config/null-reader/bookmarks.json` (or under `$XDG_CONFIG_HOME`), 0600 in a 0700 folder, written atomically and only when you add, rename or remove a bookmark. Nothing else is written: no recent files, no last position, no settings. A bookmark holds the file's name, a SHA-256 fingerprint of its contents, its size, the place (a character offset) and its label, **never the folder path**. A file that has been moved or renamed is matched again by its fingerprint when you open it; going to a bookmark of a file that is not open asks you to find it, and refuses a file whose contents differ. A damaged bookmarks file is set aside as `bookmarks.json.damaged`.
+- **Text, formatted.** Plain text is shown in **Readex Pro Light** (weight 300, from the same Readex Pro release under the OFL; basic and extended Latin) with a space between paragraphs. Hard-wrapped lines are joined back into paragraphs that reflow to the window; one-paragraph-per-line files, first-line indents and short closing lines are recognised; headings (`CHAPTER IV`, `Prologue`, lines in capitals, Roman numerals) are styled; verse and indented lines keep their own lines; `* * *` and similar lines become a section break. **View: As written** keeps the file's own line breaks.
+- **Markdown** (`.md`): headings, paragraphs, lists (nested, numbered, tick boxes), quotes, code blocks, rules and simple tables, with bold, italic, code and links. Built as plain text runs, never as HTML: raw tags are dropped, links are shown (address on hover) but never followed.
+- **Kept as is:** logs, CSV, JSON, source code and other such files are shown line for line in the monospace font.
+- **Reading:** Light, Regular or Bold, text size A− / A+ (Ctrl+- / Ctrl+=, Ctrl+0 resets), percent read. These last for the run only.
+- **Opening:** Open… (Ctrl+O), drop a file on the window, or a file on the command line (a second start hands it to the running window). UTF-8, UTF-16 with a byte-order mark and Windows-1252 are read; files up to 32 MB. A binary file is turned away.
+- **Lockdown:** every network request is cancelled (the app only loads its own files), Chromium sandbox on, no Node in the page, no devtools, every permission denied, no navigation or new windows, GPU acceleration off, the background-network switches Null Browser uses, and debugging switches refused when packaged. No updater, telemetry, crash reporter or log file.
+- Next: EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ readers of its own, then PDF with a bundled pdf.js (pages, and a Reflow mode in Readex Pro).
