@@ -1,6 +1,33 @@
 # Desktop Downloader changelog
 
-Current version: `0.6.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+Current version: `0.7.0`. The app is in `downloader/`; its version is `version` in `downloader/package.json`. Newest entries first.
+
+## 0.7.0 (2026-12-01)
+
+**Project Gutenberg and LibriVox.** Two public-domain libraries, read from their own catalogues.
+
+- **Project Gutenberg.** A book link (`gutenberg.org/ebooks/<number>`) becomes a **book** row.
+  - **One lookup:** the app fetches only that book's catalogue record (`/ebooks/<number>.rdf`), never the web page. It lists title, author, language, the rights line and the formats with their sizes, smallest first: EPUB without images, EPUB 3 with images, Kindle (KF8), the older Kindle format, plain text and HTML. Only files on gutenberg.org are listed.
+  - **File name:** `Author - Title.epub` (or `.azw3`, `.mobi`, `.txt`, `.html`).
+  - **Being a good guest:** a direct file link still downloads as a file, and nothing is fetched that you did not pick. After more than 10 Gutenberg books in one run, a notice passes on Project Gutenberg's request that larger collections come from a mirror or its offline catalogue.
+- **LibriVox.** A book page (`librivox.org/<book-name>/`) is read once to find its LibriVox number, then the catalogue API (`/api/feed/audiobooks/?id=…&format=json&extended=1`) gives title, author, running time, readers and files. The row offers:
+  - **Chapter by chapter** (picked first): one MP3 per chapter, named `Author - Title - 01 - Chapter title.mp3`, each resuming on its own.
+  - **Whole book**: one ZIP of MP3s.
+
+  Only files on archive.org, where LibriVox keeps them, are listed. A LibriVox RSS link still works as a feed (0.6.0).
+- **Credit file (ticked).** **Save a credit file** writes `… - credit.txt` beside the released book:
+  - **Project Gutenberg:** title, author, eBook number, source, language, rights, and a note about copyright outside the USA and the Project Gutenberg licence.
+  - **LibriVox:** title, author, readers and the public-domain statement.
+
+  For chapters it goes with the first chapter. The text is written by the app from the catalogue, never downloaded, and saved without overwriting.
+- **Books in quarantine.** An EPUB (a ZIP whose first entry says `application/epub+zip`) is labelled **EPUB**, and a Kindle book (`BOOKMOBI`) **Kindle**. A program named like a book, document, song, video or archive (`.epub`, `.mp3`, `.zip` and so on) is now **held**, not only offered as a program.
+- **Services that forbid downloading** (YouTube, Netflix, Spotify, Disney+, Prime Video, Hulu, Max, TikTok, Twitch) are declined with a note, whether typed, dropped or handed over by another app.
+  - For YouTube the note points to the legal route for your own videos: the Download button in YouTube Studio, or Google Takeout.
+  - YouTube Studio's own download links (`googlevideo.com`) are not blocked.
+- **Not checked against the live sites.** This build's readers follow Project Gutenberg's documented RDF layout and LibriVox's documented API. The sites could not be reached from where it was built, so their current responses and policies are still to be checked.
+- **Tests.**
+  - Unit tests for link matching, the not-allowed list, both catalogue formats (from samples written to the documented layouts), names, credit files, the saved book row, and EPUB, Kindle and disguised-program checks.
+  - The smoke test maps both sites to a local stand-in. It declines a YouTube link, downloads a Gutenberg EPUB with its credit file, and downloads a LibriVox book chapter by chapter, with one chapter resuming after a drop.
 
 ## 0.6.0 (2026-12-01)
 

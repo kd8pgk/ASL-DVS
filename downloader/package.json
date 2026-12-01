@@ -1,7 +1,7 @@
 {
   "name": "desktop-downloader",
   "productName": "Desktop Downloader",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A download manager for slow lines: one file at a time, resumed after drops, checked in a RAM quarantine before release",
   "private": true,
   "main": "src/main.js",

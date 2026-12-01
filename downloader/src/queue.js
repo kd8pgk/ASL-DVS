@@ -1,5 +1,5 @@
 const MAX_ITEMS = 500;
-const FINAL = new Set(['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed']);
+const FINAL = new Set(['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book']);
 const STOPPABLE = new Set(['waiting', 'fetching', 'paused', 'ready', 'failed', 'login', 'room']);
 const RESUMABLE = new Set(['paused', 'failed', 'login', 'room']);
 const LIVE_ONLY = ['file', 'rate', 'retrying'];
@@ -70,7 +70,7 @@ function createQueue(run, opts = {}) {
       for (const e of entries) {
         if (items.length >= MAX_ITEMS) break;
         seq += 1;
-        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
+        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', credit: e.credit || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
         items.push(item);
         added.push(item);
       }

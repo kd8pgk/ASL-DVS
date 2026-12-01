@@ -68,4 +68,39 @@ async function releaseFile(src, destDir, name, sha) {
   }
 }
 
-module.exports = { releaseFile };
+async function writeText(destDir, name, body) {
+  const data = Buffer.from(String(body || ''), 'utf8');
+  fs.mkdirSync(destDir, { recursive: true });
+  const tmp = path.join(destDir, `.dd-partial-${crypto.randomBytes(6).toString('hex')}`);
+  try {
+    const fd = fs.openSync(tmp, 'wx', 0o644);
+    try {
+      fs.writeSync(fd, data);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const exists = (n) => fs.existsSync(path.join(destDir, n));
+    let candidate = Q.uniqueName(Q.safeFileName(name), exists);
+    for (let i = 0; i < 50 && candidate; i += 1) {
+      try {
+        fs.linkSync(tmp, path.join(destDir, candidate));
+        fsyncDir(destDir);
+        return path.join(destDir, candidate);
+      } catch (err) {
+        if (err.code === 'EEXIST') {
+          candidate = Q.uniqueName(candidate, exists);
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error('no free file name');
+  } finally {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {}
+  }
+}
+
+module.exports = { releaseFile, writeText };

@@ -17,7 +17,52 @@ const STATE_TEXT = {
   room: 'needs room',
   page: 'page',
   feed: 'feed',
+  book: 'book',
 };
+
+const bookChoice = new Map();
+
+function bookChooser(item) {
+  const book = item.book;
+  const box = el('div', 'picker book-pick');
+  const choice = bookChoice.get(item.id) || { key: book.formats[0] ? book.formats[0].key : '', credit: false };
+  bookChoice.set(item.id, choice);
+  const list = el('div', 'formats');
+  list.setAttribute('role', 'radiogroup');
+  list.setAttribute('aria-label', 'Format');
+  for (const f of book.formats) {
+    const label = el('label', 'format');
+    const r = el('input');
+    r.type = 'radio';
+    r.name = `fmt-${item.id}`;
+    r.value = f.key;
+    r.checked = choice.key === f.key;
+    r.addEventListener('change', () => {
+      choice.key = f.key;
+    });
+    const facts = f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : f.size ? size(f.size) : '';
+    label.append(r, el('span', 'pname', f.label), el('span', 'host', facts));
+    list.appendChild(label);
+  }
+  const bar = el('div', 'picker-bar');
+  const credit = el('label', 'tick');
+  const c = el('input');
+  c.type = 'checkbox';
+  c.checked = choice.credit;
+  c.addEventListener('change', () => {
+    choice.credit = c.checked;
+  });
+  credit.append(c, el('span', '', 'Save a credit file (title, author, licence, source)'));
+  const go = btn('Queue', 'primary', 'Add the chosen format to the queue, right after this row', () => {
+    window.dd.bookQueue(item.id, choice.key, choice.credit).then(() => {
+      bookChoice.delete(item.id);
+      refresh();
+    });
+  });
+  bar.append(go, credit);
+  box.append(list, bar);
+  return box;
+}
 
 let feedsOpen = false;
 
@@ -302,7 +347,7 @@ function actions(item, index, count) {
   }
   if (['waiting', 'fetching', 'paused', 'failed', 'login', 'room'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
   if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
-  if (['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  if (['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
   if (s === 'login' && forms.has(item.id)) {
     const wrap = el('div', 'actions-wide');
     wrap.append(box, signinForm(item));
@@ -311,6 +356,11 @@ function actions(item, index, count) {
   if (s === 'page' && picks.has(item.id)) {
     const wrap = el('div', 'actions-wide');
     wrap.append(box, pagePicker(item));
+    return wrap;
+  }
+  if (s === 'book' && item.book) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, bookChooser(item));
     return wrap;
   }
   if (s === 'feed' && picks.has(item.id)) {
@@ -364,6 +414,13 @@ function info(item) {
     bad = item.state === 'failed' || (item.state === 'ready' && item.verdict === 'held');
   }
   if (item.state === 'login') why = `${item.reason} Sign in with your browser, or paste a sign-in for this file.`;
+  if (item.state === 'book' && item.book) {
+    why = '';
+    const b = item.book;
+    const kind = b.site === 'gutenberg' ? `Project Gutenberg eBook #${b.id}` : `LibriVox audiobook${b.chapters.length ? `, ${b.chapters.length} chapters` : ''}${b.totalSeconds ? `, ${clock(b.totalSeconds)}` : ''}`;
+    const parts = [kind, b.authors.length ? `by ${b.authors.join('; ')}` : '', b.language, b.rights].filter(Boolean);
+    li.appendChild(el('div', 'meta', `${parts.join(' · ').replace(/\.+$/, '')}.${item.reason ? ` ${item.reason[0].toUpperCase()}${item.reason.slice(1)}.` : ''}`));
+  }
   if (item.state === 'feed' && item.feed) {
     why = '';
     const n = item.feed.episodes.length;
@@ -390,7 +447,7 @@ function rowFor(old, item, index, count) {
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
   const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, item.feed ? item.feed.episodes.length : 0, item.feed ? following(item.feed.url) : false, wait]);
-  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false]);
+  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);
     if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);

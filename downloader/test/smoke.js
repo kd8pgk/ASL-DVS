@@ -43,6 +43,8 @@ const ELF = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), cr
 const BIG = crypto.randomBytes(400 * 1024);
 const BIG2 = crypto.randomBytes(600 * 1024);
 const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([3, 0, 0, 0, 0, 0, 0]), Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(4000)]);
+const EPUB = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(26), Buffer.from('mimetypeapplication/epub+zip'), Buffer.alloc(3000)]);
+let lvDropped = false;
 const EPISODES = [['1', '2026-10-01', 'Episode One'], ['2', '2026-11-01', 'Episode Two'], ['3', '2026-11-30', 'Episode Three']];
 function podcastXml() {
   const items = EPISODES.map(([n, d, t]) => `<item><title>${t}</title><guid>ep-${n}</guid><pubDate>${new Date(`${d}T09:00:00Z`).toUTCString()}</pubDate><enclosure url="/ep/${n}.mp3" type="audio/mpeg" length="${MP3.length}"/></item>`).join('');
@@ -140,6 +142,30 @@ const server = http.createServer((req, res) => {
       return res.end(podcastXml());
     }
     if (/^\/ep\/\d\.mp3$/.test(req.url)) return serveRange(req, res, MP3, { 'content-type': 'audio/mpeg' });
+    const port = server.address().port;
+    if (req.url === '/ebooks/1342.rdf') {
+      res.writeHead(200, { 'content-type': 'application/rdf+xml' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'fixtures', 'gutenberg-1342.rdf'), 'utf8').replaceAll('https://www.gutenberg.org/', `http://www.gutenberg.org:${port}/`));
+    }
+    if (req.url === '/ebooks/1342.epub.noimages') return serveRange(req, res, EPUB, { 'content-type': 'application/epub+zip' });
+    if (req.url === '/pride-and-prejudice-by-jane-austen/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<!doctype html><title>Pride and Prejudice</title><a href="https://librivox.org/rss/52">RSS</a><a href="/rss/52">feed</a>');
+    }
+    if (req.url === '/api/feed/audiobooks/?id=52&format=json&extended=1') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'fixtures', 'librivox-52.json'), 'utf8').replaceAll('https://www.archive.org/', `http://www.archive.org:${port}/`).replaceAll('https://librivox.org/', `http://librivox.org:${port}/`));
+    }
+    if (/^\/download\/pride_and_prejudice_librivox\/prideandprejudice_0[12]_austen_64kb\.mp3$/.test(req.url)) {
+      if (req.url.includes('_02_') && !lvDropped) {
+        lvDropped = true;
+        res.writeHead(200, { 'content-length': MP3.length, etag: '"m2"' });
+        res.write(MP3.subarray(0, 1000));
+        setTimeout(() => res.socket.destroy(), 100);
+        return undefined;
+      }
+      return serveRange(req, res, MP3, { 'content-type': 'audio/mpeg', etag: '"m2"' });
+    }
     res.writeHead(404);
     return res.end();
   }, 300);
@@ -491,6 +517,56 @@ async function main() {
   await w6.locator('#feeds-list button', { hasText: 'Unfollow' }).click();
   await waitFor(async () => (await stateOf(w6)).feeds.length === 0, 'unfollowed');
   await app6.close();
+
+  const port = server.address().port;
+  const app7 = await _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', '--host-resolver-rules=MAP www.gutenberg.org 127.0.0.1,MAP librivox.org 127.0.0.1,MAP www.archive.org 127.0.0.1'], env });
+  const w7 = await app7.firstWindow();
+  await w7.waitForSelector('#addform');
+  const find7 = async (fn) => (await stateOf(w7)).items.find(fn);
+  const n7 = (await stateOf(w7)).items.length;
+  await w7.fill('#link', 'https://www.youtube.com/watch?v=abc123');
+  await w7.click('#addbtn');
+  await w7.waitForFunction(() => /YouTube does not allow downloads outside its own apps/.test(document.getElementById('notice').textContent));
+  assert.equal((await stateOf(w7)).items.length, n7, 'a YouTube link is not queued');
+
+  const gUrl = `http://www.gutenberg.org:${port}/ebooks/1342`;
+  await w7.fill('#link', gUrl);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === gUrl)) || {}).state === 'book', 'a Project Gutenberg book page is read from its catalogue record', 20000);
+  const gBook = await find7((i) => i.url === gUrl);
+  assert.equal(gBook.name, 'Austen, Jane - Pride and Prejudice');
+  assert.deepEqual(gBook.book.formats.map((f) => f.label), ['EPUB, no images', 'EPUB 3 with images', 'Kindle (KF8)', 'Plain text (UTF-8)']);
+  assert.equal(log.some((l) => l.url === '/ebooks/1342'), false, 'only the catalogue record is fetched, not the web page');
+  assert.equal(await w7.locator(`#list li[data-id="${gBook.id}"] input[type=radio][value="epub-small"]`).isChecked(), true, 'the smallest format is picked first');
+  await w7.locator(`#list li[data-id="${gBook.id}"] .tick input`).check();
+  await win2Click(w7, gBook.id, 'Queue');
+  const epubName = 'Austen, Jane - Pride and Prejudice.epub';
+  await waitFor(async () => ((await find7((i) => i.name === epubName)) || {}).state === 'ready', 'the EPUB downloads', 20000);
+  const epubItem = await find7((i) => i.name === epubName);
+  assert.equal(epubItem.label, 'EPUB');
+  await win2Click(w7, epubItem.id, 'Release');
+  await waitFor(() => fs.existsSync(path.join(dest, 'Austen, Jane - Pride and Prejudice - credit.txt')), 'the ticked credit file is saved beside the book');
+  assert.deepEqual(fs.readFileSync(path.join(dest, epubName)), EPUB);
+  assert.match(fs.readFileSync(path.join(dest, 'Austen, Jane - Pride and Prejudice - credit.txt'), 'utf8'), /Project Gutenberg eBook #1342[\s\S]*Public domain in the USA/);
+
+  const lvUrl = `http://librivox.org:${port}/pride-and-prejudice-by-jane-austen/`;
+  await w7.fill('#link', lvUrl);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === lvUrl)) || {}).state === 'book', 'a LibriVox book page is read through the catalogue', 20000);
+  const lvBook = await find7((i) => i.url === lvUrl);
+  assert.equal(lvBook.book.chapters.length, 2, 'only chapters hosted on archive.org are listed');
+  assert.equal(await w7.locator(`#list li[data-id="${lvBook.id}"] input[type=radio][value="chapters"]`).isChecked(), true, 'chapter by chapter is picked first');
+  await win2Click(w7, lvBook.id, 'Queue');
+  const ch1 = 'Jane Austen - Pride and Prejudice - 01 - Chapter 01.mp3';
+  const ch2 = 'Jane Austen - Pride and Prejudice - 02 - Chapter 02.mp3';
+  await waitFor(async () => ((await find7((i) => i.name === ch2)) || {}).state === 'ready', 'both chapters download, the second after a drop', 30000);
+  assert.equal(((await find7((i) => i.name === ch1)) || {}).state, 'ready');
+  const ch2Log = log.filter((l) => l.url.includes('_02_'));
+  assert.ok(ch2Log.length >= 2 && /^bytes=\d+-$/.test(ch2Log[ch2Log.length - 1].range), 'the dropped chapter resumed');
+  const order7 = (await stateOf(w7)).items.map((i) => i.name);
+  assert.ok(order7.indexOf(ch1) < order7.indexOf(ch2), 'chapters are queued in order');
+  assert.equal((await find7((i) => i.name === ch1)).credit, '', 'no credit file unless ticked');
+  await app7.close();
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
     return fs.lstatSync(p).isDirectory() ? [p, ...walk(p)] : [p];

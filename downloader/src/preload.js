@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('dd', {
   feedFollow: (id) => ipcRenderer.invoke('feed-follow', Number(id)),
   feedUnfollow: (url) => ipcRenderer.invoke('feed-unfollow', String(url || '')),
   feedCheck: (url) => ipcRenderer.invoke('feed-check', String(url || '')),
+  bookQueue: (id, key, credit) => ipcRenderer.invoke('book-queue', Number(id), String(key || ''), credit === true),
   incomingAnswer: (add) => ipcRenderer.invoke('incoming-answer', add === true),
   launcherStatus: () => ipcRenderer.invoke('launcher-status'),
   addLauncher: () => ipcRenderer.invoke('launcher-install'),
