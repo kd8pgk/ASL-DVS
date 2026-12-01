@@ -11,6 +11,7 @@ const QU = require('./queue');
 const ST = require('./store');
 const PG = require('./page');
 const L = require('./launcher');
+const H = require('./handoff');
 const { releaseFile } = require('./release');
 
 app.setName('Desktop Downloader');
@@ -214,26 +215,33 @@ function lineInfo() {
 }
 
 function state() {
-  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host }) => ({ id, url, host })) };
+  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles() };
 }
 
 function offer(links, how) {
   let taken = 0;
   let dropped = 0;
   for (const raw of Array.isArray(links) ? links.slice(0, MAX_INCOMING) : []) {
-    if (typeof raw !== 'string') continue;
-    const n = P.normalizeLink(raw);
-    if (n.error || incoming.some((x) => x.url === n.url)) continue;
+    const url = typeof raw === 'string' ? raw : raw && typeof raw.url === 'string' ? raw.url : '';
+    const cookie = raw && typeof raw === 'object' && typeof raw.cookie === 'string' ? raw.cookie : '';
+    const n = P.normalizeLink(url);
+    if (n.error) continue;
+    const had = incoming.find((x) => x.url === n.url);
+    if (had) {
+      if (cookie) had.cookie = cookie;
+      continue;
+    }
     if (incoming.length >= MAX_INCOMING) {
       dropped += 1;
       continue;
     }
     incomingSeq += 1;
-    incoming.push({ id: incomingSeq, url: n.url, host: n.host });
+    incoming.push({ id: incomingSeq, url: n.url, host: n.host, from: how, cookie });
     taken += 1;
   }
   if (!taken && !dropped) return;
-  say(`${taken} link${taken === 1 ? '' : 's'} came from ${how}. Nothing is added until you say so.${dropped ? ` ${dropped} more were left out (${MAX_INCOMING} can wait at once).` : ''}`);
+  const signed = incoming.filter((x) => x.cookie).length;
+  say(`${taken} link${taken === 1 ? '' : 's'} came from ${how}${signed ? `, ${signed} with a sign-in` : ''}. Nothing is added until you say so.${dropped ? ` ${dropped} more were left out (${MAX_INCOMING} can wait at once).` : ''}`);
   if (st.win) {
     if (st.win.isMinimized()) st.win.restore();
     st.win.show();
@@ -247,7 +255,36 @@ function answerIncoming(add) {
     say(`${list.length} link${list.length === 1 ? '' : 's'} from another app ignored.`);
     return 0;
   }
-  return addLinks(list.map((x) => x.url).join('\n')).added;
+  const room = Math.max(0, QU.MAX_ITEMS - queue.snapshot().length);
+  const take = list.slice(0, room);
+  const added = queue.add(take.map((x) => ({ url: x.url, host: x.host, name: Q.safeFileName(Q.nameFromUrl(x.url)) })));
+  added.forEach((it, i) => {
+    if (take[i] && take[i].cookie) secrets.set(it.id, { name: 'Cookie', value: take[i].cookie });
+  });
+  const signed = take.filter((x) => x.cookie).length;
+  say(`${added.length} added to the queue${signed ? `, ${signed} with the sign-in from Null Browser (kept in memory only, sent only to its own site)` : ''}.${list.length > take.length ? ` The queue is full (${QU.MAX_ITEMS}).` : ''}`);
+  push();
+  return added.length;
+}
+
+let nbCache = { at: 0, on: false };
+function nullBrowserHandles() {
+  if (Date.now() - nbCache.at < 5000) return nbCache.on;
+  let text = '';
+  try {
+    text = fs.readFileSync(launcherNow.launcherPaths().mimeapps, 'utf8');
+  } catch {
+    text = '';
+  }
+  let section = '';
+  let on = false;
+  for (const line of text.split('\n')) {
+    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    if (head) section = head[1];
+    else if (section === 'Default Applications' && /^\s*x-scheme-handler\/nullbrowser\s*=\s*\S/.test(line)) on = true;
+  }
+  nbCache = { at: Date.now(), on };
+  return on;
 }
 
 function launcherReply(extra = {}) {
@@ -385,6 +422,20 @@ function registerIpc() {
     say('Removed from your applications menu and desktop; dsdl: links no longer open here.');
     return launcherReply({ ok: true });
   });
+  ipcMain.handle('open-nullbrowser', async (e, id) => {
+    const item = queue.get(id);
+    if (!item || !nullBrowserHandles()) return false;
+    const link = P.normalizeLink(item.url);
+    if (link.error) return false;
+    try {
+      await shell.openExternal(`nullbrowser:${link.url}`);
+      say(`Asked Null Browser to open ${link.host}. Sign in there, then use Send link with sign-in to Desktop Downloader on the file's link.`);
+      return true;
+    } catch {
+      say('Null Browser could not be opened.');
+      return false;
+    }
+  });
   ipcMain.handle('open-browser', async (e, id) => {
     const item = queue.get(id);
     if (!item) return false;
@@ -488,6 +539,7 @@ function cleanup() {
   if (st.closing) return;
   saveNow();
   st.closing = true;
+  if (st.hand) st.hand.close();
   try {
     queue.stopAll();
   } catch {}
@@ -536,6 +588,23 @@ if (!primary) {
     if (notes.length) say(notes.join(' '));
     const first = L.linksFromArgv(process.argv.slice(1));
     if (first.length) offer(first, 'the command line');
+    let nbWas = nullBrowserHandles();
+    setInterval(() => {
+      const now = nullBrowserHandles();
+      if (now !== nbWas) {
+        nbWas = now;
+        push();
+      }
+    }, 5000).unref();
+    if (st.ram.fixed) {
+      H.startServer(st.ram.dir, (msg) => {
+        offer(msg.links, msg.from);
+        return { ok: true, waiting: incoming.length };
+      }).then((h) => {
+        if (st.closing && h) h.close();
+        else st.hand = h;
+      });
+    }
   });
 
   app.on('window-all-closed', () => app.quit());

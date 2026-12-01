@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('nb', {
   trustCert: () => ipcRenderer.invoke('trust-cert'),
   fileAnswer: (id, open) => ipcRenderer.invoke('file-answer', id, open),
   leaveAnswer: (id, go) => ipcRenderer.invoke('leave-answer', id, go),
+  extAnswer: (id, open) => ipcRenderer.invoke('ext-answer', Number(id), open === true),
   allowSite: () => ipcRenderer.invoke('allow-site'),
   dismissPopup: () => ipcRenderer.invoke('dismiss-popup'),
   importBookmarks: () => ipcRenderer.invoke('import-bookmarks'),

@@ -1,0 +1,56 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const net = require('node:net');
+const path = require('node:path');
+const HO = require('../src/handoff');
+const P = require('../src/policy');
+
+const ok = (u) => P.allowPageUrl(u);
+
+test('the menu offers Desktop Downloader only for web links that are not blocked', () => {
+  assert.deepEqual(HO.ddPlan({ linkURL: 'https://a.example/f.iso' }, ok).map((i) => i.id), ['link-dd', 'link-dd-signin']);
+  assert.deepEqual(HO.ddPlan({ linkURL: 'https://ads.example/x' }, ok, (h) => h === 'ads.example'), []);
+  for (const u of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/plain,x', '', `https://a.example/${'x'.repeat(5000)}`]) assert.deepEqual(HO.ddPlan({ linkURL: u }, ok), [], u);
+  assert.deepEqual(HO.ddPlan({ mediaType: 'image', srcURL: 'https://a.example/p.png' }, ok), [], 'pictures are not offered');
+  assert.equal(HO.ddLabel({ id: 'link-dd', host: 'a.example' }), 'Send link to Desktop Downloader (a.example)');
+  assert.equal(HO.ddLabel({ id: 'link-dd-signin', host: 'a.example' }), 'Send link with a.example sign-in to Desktop Downloader');
+});
+
+test('the sign-in sent is the site\'s own cookies, one sane line, or nothing', () => {
+  assert.equal(HO.cookieHeader([{ name: 'sid', value: 'abc' }, { name: 'theme', value: 'dark' }]), 'sid=abc; theme=dark');
+  assert.equal(HO.cookieHeader([{ name: 'a;b', value: '1' }, { name: 'x', value: 'y\r\nEvil: 1' }, { name: 'ok', value: '1' }]), 'ok=1');
+  assert.equal(HO.cookieHeader([{ name: 'big', value: 'x'.repeat(9000) }]), '');
+  assert.equal(HO.cookieHeader(null), '');
+  assert.equal(HO.ddSocket(1000), '/dev/shm/desktop-downloader-1000/hand.sock');
+});
+
+test('links handed to Null Browser: its own scheme or plain web links, at most 8', () => {
+  assert.deepEqual(HO.linksFromArgv(['.', '--no-sandbox', 'nullbrowser:https://a.example/x', 'nullbrowser://https://b.example/', 'nullbrowser:https%3A%2F%2Fc.example%2F', 'https://d.example/', 'file:///etc/passwd', 'nullbrowser:javascript:alert(1)', '--nb-fast-js']), ['https://a.example/x', 'https://b.example/', 'https://c.example/', 'https://d.example/']);
+  assert.equal(HO.linksFromArgv(Array.from({ length: 20 }, (_, i) => `https://e.example/${i}`)).length, 8);
+  assert.deepEqual(P.relaunchArgv(['--no-sandbox', '.', 'nullbrowser:https://a.example/', 'https://b.example/'], false), ['--no-sandbox', '.'], 'a restart does not offer the link again');
+});
+
+test('sending: one JSON line to the running downloader; a missing one is reported as not running', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-hand-'));
+  const file = path.join(dir, 'hand.sock');
+  const got = [];
+  const server = net.createServer((c) => {
+    let b = '';
+    c.setEncoding('utf8');
+    c.on('data', (d) => {
+      b += d;
+      if (b.includes('\n')) {
+        got.push(JSON.parse(b));
+        c.end('{"ok":true,"waiting":1}\n');
+      }
+    });
+  });
+  await new Promise((r) => server.listen(file, r));
+  assert.deepEqual(await HO.sendLinks(file, [{ url: 'https://a.example/f.iso', cookie: 'sid=1' }]), { ok: true, waiting: 1 });
+  assert.deepEqual(got[0], { v: 1, from: 'Null Browser', links: [{ url: 'https://a.example/f.iso', cookie: 'sid=1' }] });
+  server.close();
+  assert.deepEqual(await HO.sendLinks(path.join(dir, 'none.sock'), [{ url: 'https://a.example/' }]), { ok: false, reason: 'not-running' });
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -90,7 +90,10 @@ async function main() {
   assert.equal(child.exitCode, null, 'the packaged app should still be running');
   assert.ok(fs.statSync(ram).isDirectory(), 'the packaged app uses the RAM folder in /dev/shm, not a folder from the environment');
   assert.equal(fs.statSync(ram).mode & 0o777, 0o700);
-  assert.deepEqual(fs.readdirSync(ram).sort(), ['dlq', 'quarantine']);
+  await waitFor(() => fs.existsSync(path.join(ram, 'hand.sock')), 5000);
+  assert.deepEqual(fs.readdirSync(ram).sort(), ['dlq', 'hand.sock', 'quarantine']);
+  assert.ok(fs.statSync(path.join(ram, 'hand.sock')).isSocket());
+  assert.equal(fs.statSync(path.join(ram, 'hand.sock')).mode & 0o777, 0o600, 'the hand-off socket is the user\'s alone');
   const ss = spawnSync('ss', ['-H', '-tunap'], { encoding: 'utf8' });
   const mine = (ss.stdout || '').split('\n').filter((l) => /desktopdownloa|chrome_crashpad/.test(l));
   const outside = mine.filter((l) => {
