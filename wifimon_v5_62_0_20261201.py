@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.61.0"
+APP_VERSION = "5.62.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -396,23 +396,26 @@ def _handle_sigterm(signum: int, frame: object) -> None:
 signal.signal(signal.SIGTERM, _handle_sigterm)
 signal.signal(signal.SIGINT,  _handle_sigterm)
 
-def _sd_notify(state: str) -> bool:
+def sd_notify(message):
+    import os
+    import socket
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return False
     if addr[0] == "@":
         addr = "\0" + addr[1:]
     try:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2)
             sock.connect(addr)
-            sock.sendall(state.encode())
-        finally:
-            sock.close()
+            sock.sendall(message.encode("utf-8"))
         return True
-    except OSError as e:
-        log.warning("Couldn't notify systemd (%s): %s", state, e)
+    except (OSError, ValueError):
         return False
+
+
+def _sd_notify(state):
+    return sd_notify(state)
 
 _loop_beat = time.monotonic()
 
@@ -436,13 +439,13 @@ def _sd_watchdog_loop() -> None:
             stalled = True
             log.error("Watchdog loop hasn't run for %d s — letting systemd restart wifimon", int(age))
 
-def _write_launcher() -> None:
-    tmp = _LAUNCHER_PATH + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(_LAUNCHER_CODE)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, _LAUNCHER_PATH)
-    print(f"  [+] Wrote launcher {_LAUNCHER_PATH}")
+def launcher_write(path, code):
+    atomic_write(path, code, 0o755)
+    print(f"  [+] Wrote launcher {path}")
+
+
+def _write_launcher():
+    launcher_write(_LAUNCHER_PATH, _LAUNCHER_CODE)
 
 def _pyc_for(src: str) -> list:
     import os
@@ -464,26 +467,33 @@ def _prune_pyc(dir_path: str) -> None:
             except OSError:
                 pass
 
-def _remove_launcher_if_unused() -> None:
-    if not os.path.exists(_LAUNCHER_PATH):
-        return
-    unit_dir = _SYSTEMD_UNIT_DIR
+def launcher_remove(path, unit_dir):
+    import os
+    if not os.path.exists(path):
+        return False
     try:
         names = os.listdir(unit_dir)
     except OSError:
-        return
+        return False
     for n in names:
         p = os.path.join(unit_dir, n)
         try:
-            if os.path.isfile(p) and _LAUNCHER_PATH in open(p, errors="replace").read():
-                return
+            if os.path.isfile(p):
+                with open(p, errors="replace") as fh:
+                    if path in fh.read():
+                        return False
         except OSError:
             continue
     try:
-        os.remove(_LAUNCHER_PATH)
+        os.remove(path)
     except FileNotFoundError:
-        return
-    print(f"  [-] Removed {_LAUNCHER_PATH} (no other service uses it)")
+        return False
+    print(f"  [-] Removed {path} (no other service uses it)")
+    return True
+
+
+def _remove_launcher_if_unused():
+    launcher_remove(_LAUNCHER_PATH, _SYSTEMD_UNIT_DIR)
 
 ROAM_RESTORE_FILE    = os.path.join(CONFIG_DIR, "roam_restore.json")
 ROAM_RESTORE_MAX_AGE = 1800

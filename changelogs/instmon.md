@@ -1,6 +1,15 @@
 # instmon changelog
 
-Current file: `instmon_v2_120_0_20261201.py`.
+Current file: `instmon_v2_121_0_20261201.py`.
+
+## 2.121.0 (2026-12-01)
+
+Shared login, notify and launcher code. This is a release: these functions changed.
+
+- **One password check path.** `_verify_root_password` and `_read_shadow_hash` are now one-line wrappers around the shared `verify_password` and `read_shadow_hash` (`shared/confio.py`): PAM first when the `pam` module is installed, then `/etc/shadow` through the shared `CryptCheck`. A PAM error is logged and the `/etc/shadow` check is tried, as before. A `pam` module that fails to load for another reason than not being installed is now logged and skipped instead of ending the check.
+- **systemd notify** is the shared `sd_notify`: a 2-second send timeout and a True/False answer. Same behaviour as before; it is now the shared copy.
+- **Launcher** writes go through the shared `launcher_write`, an atomic write with a random temporary name, instead of a fixed `asl_dvs_launch.py.tmp` that two installs at once could both use; `launcher_remove` is the shared removal. The launcher text is unchanged.
+- Shared code: instmon now carries `atomic_write` from `shared/confio.py` (used by the launcher write).
 
 ## 2.120.0 (2026-12-01)
 

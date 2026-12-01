@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.20.1"
+VERSION = "0.20.2"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -491,16 +491,21 @@ def config_update(body):
 _AUTH_ACCOUNT = "root"
 
 
-def _read_shadow_hash(account):
+def read_shadow_hash(account, warn=None):
     try:
-        with open("/etc/shadow", "r") as fh:
+        with open("/etc/shadow", "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 parts = line.rstrip("\n").split(":")
                 if len(parts) >= 2 and parts[0] == account:
                     return parts[1]
     except Exception as exc:
-        log_event(f"_read_shadow_hash: {exc}", "warn")
+        if warn is not None:
+            warn(f"_read_shadow_hash: {exc}")
     return None
+
+
+def _read_shadow_hash(account):
+    return read_shadow_hash(account, lambda text: log_event(text, "warn"))
 
 
 class CryptCheck:
@@ -583,24 +588,38 @@ def _crypt_verify(password, stored_hash):
     return _crypt.verify(password, stored_hash)
 
 
-def _verify_root_password(password):
-    if not password:
+def verify_password(password, account, check, warn=None, fallback=True):
+    def say(text):
+        if warn is not None:
+            try:
+                warn(text)
+            except Exception:
+                pass
+    if not isinstance(password, str) or not password:
         return False
     try:
-        import pam as _pam_mod
-        return bool(_pam_mod.pam().authenticate(_AUTH_ACCOUNT, password, service="login"))
+        import pam
     except ImportError:
-        pass
+        pam = None
     except Exception as exc:
-        log_event(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}", "warn")
-    try:
-        stored = _read_shadow_hash(_AUTH_ACCOUNT)
-        if not stored or stored[0] in ("!", "*"):
-            return False
-        return _crypt_verify(password, stored)
-    except Exception as exc:
-        log_event(f"_verify_root_password: shadow fallback failed: {exc}", "warn")
+        say(f"_verify_root_password: the pam module failed to load: {exc}")
+        pam = None
+    if pam is not None:
+        try:
+            return bool(pam.pam().authenticate(account, password, service="login"))
+        except Exception as exc:
+            if not fallback:
+                say(f"_verify_root_password: PAM check errored, login refused: {exc}")
+                return False
+            say(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}")
+    stored = read_shadow_hash(account, say)
+    if not stored:
         return False
+    return check.verify(password, stored)
+
+
+def _verify_root_password(password):
+    return verify_password(password, _AUTH_ACCOUNT, _crypt, lambda text: log_event(text, "warn"))
 
 
 def _root_backend_available():
@@ -823,11 +842,13 @@ def _is_lan(text):
     return ip.is_private or ip.is_loopback or ip.is_link_local or (ip.version == 4 and ip in _TAILNET)
 
 
-def _sd_notify(message):
+def sd_notify(message):
+    import os
+    import socket
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return False
-    if addr.startswith("@"):
+    if addr[0] == "@":
         addr = "\0" + addr[1:]
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
@@ -837,6 +858,10 @@ def _sd_notify(message):
         return True
     except (OSError, ValueError):
         return False
+
+
+def _sd_notify(state):
+    return sd_notify(state)
 
 
 def _http_responsive(port, tls=False):
@@ -9029,32 +9054,42 @@ def run_server():
     return 0
 
 
+def launcher_write(path, code):
+    atomic_write(path, code, 0o755)
+    print(f"  [+] Wrote launcher {path}")
+
+
 def _write_launcher():
-    _atomic_write(_LAUNCHER_PATH, _LAUNCHER_CODE, 0o755)
-    print(f"  [+] Wrote launcher {_LAUNCHER_PATH}")
+    launcher_write(_LAUNCHER_PATH, _LAUNCHER_CODE)
 
 
-def _remove_launcher_if_unused():
-    if not os.path.exists(_LAUNCHER_PATH):
-        return
+def launcher_remove(path, unit_dir):
+    import os
+    if not os.path.exists(path):
+        return False
     try:
-        names = os.listdir(_SYSTEMD_UNIT_DIR)
+        names = os.listdir(unit_dir)
     except OSError:
-        return
+        return False
     for n in names:
-        p = os.path.join(_SYSTEMD_UNIT_DIR, n)
+        p = os.path.join(unit_dir, n)
         try:
             if os.path.isfile(p):
                 with open(p, errors="replace") as fh:
-                    if _LAUNCHER_PATH in fh.read():
-                        return
+                    if path in fh.read():
+                        return False
         except OSError:
             continue
     try:
-        os.remove(_LAUNCHER_PATH)
+        os.remove(path)
     except FileNotFoundError:
-        return
-    print(f"  [-] Removed {_LAUNCHER_PATH} (no other service uses it)")
+        return False
+    print(f"  [-] Removed {path} (no other service uses it)")
+    return True
+
+
+def _remove_launcher_if_unused():
+    launcher_remove(_LAUNCHER_PATH, _SYSTEMD_UNIT_DIR)
 
 
 def _systemctl(*args, timeout=120):
