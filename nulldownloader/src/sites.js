@@ -25,7 +25,7 @@ function notAllowed(url) {
   const h = hostOf(url);
   if (!h) return null;
   for (const s of NOT_ALLOWED) {
-    if (s.hosts.some((x) => h === x || h.endsWith(`.${x}`))) return { name: s.name, message: `${s.name} does not allow downloads outside its own apps, so Desktop Downloader leaves it alone.${s.hint ? ` ${s.hint}` : ''}` };
+    if (s.hosts.some((x) => h === x || h.endsWith(`.${x}`))) return { name: s.name, message: `${s.name} does not allow downloads outside its own apps, so Null Downloader leaves it alone.${s.hint ? ` ${s.hint}` : ''}` };
   }
   return null;
 }

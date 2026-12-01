@@ -6,8 +6,8 @@ const { execFileSync, spawn, spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 const unpacked = process.env.DD_UNPACKED || path.join(root, 'dist', 'linux-unpacked');
-const bin = path.join(unpacked, 'desktopdownloader');
-const ram = path.join('/dev/shm', `desktop-downloader-${process.getuid()}`);
+const bin = path.join(unpacked, 'nulldownloader');
+const ram = path.join('/dev/shm', `null-downloader-${process.getuid()}`);
 
 const EXPECT_FUSES = {
   RunAsNode: 'Disabled',
@@ -95,7 +95,7 @@ async function main() {
   assert.ok(fs.statSync(path.join(ram, 'hand.sock')).isSocket());
   assert.equal(fs.statSync(path.join(ram, 'hand.sock')).mode & 0o777, 0o600, 'the hand-off socket is the user\'s alone');
   const ss = spawnSync('ss', ['-H', '-tunap'], { encoding: 'utf8' });
-  const mine = (ss.stdout || '').split('\n').filter((l) => /desktopdownloa|chrome_crashpad/.test(l));
+  const mine = (ss.stdout || '').split('\n').filter((l) => /nulldownloader|chrome_crashpad/.test(l));
   const outside = mine.filter((l) => {
     const cols = l.trim().split(/\s+/);
     const peer = cols[5] || '';
@@ -109,7 +109,7 @@ async function main() {
   child.kill('SIGTERM');
   await waitFor(() => child.exitCode !== null, 10000);
   await waitFor(() => !fs.existsSync(ram), 10000);
-  const written = walk(home).map((p) => p.slice(home.length + 1)).filter((p) => !p.startsWith(`.config${path.sep}Desktop Downloader`) && p !== '.config');
+  const written = walk(home).map((p) => p.slice(home.length + 1)).filter((p) => !p.startsWith(`.config${path.sep}Null Downloader`) && p !== '.config');
   const systemCache = /^(\.cache|\.cache\/fontconfig(\/.*)?|\.local|\.local\/share|\.local\/share\/fonts|\.local\/share\/pki|\.local\/share\/pki\/nssdb(\/(cert9\.db|key4\.db|pkcs11\.txt))?)$/;
   assert.deepEqual(written.filter((p) => !systemCache.test(p)), [], 'only the app data folder and the system font and certificate caches are written in home');
   fs.rmSync(home, { recursive: true, force: true });

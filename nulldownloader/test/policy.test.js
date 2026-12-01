@@ -99,3 +99,34 @@ test('Downloads comes from user-dirs.dirs, or ~/Downloads', () => {
   assert.equal(P.downloadsFromUserDirs('XDG_DOWNLOAD_DIR="$HOME/Hent"\n', '/home/a'), '/home/a/Hent');
   assert.equal(P.downloadsFromUserDirs('', '/home/a'), '/home/a/Downloads');
 });
+
+test('the app is Null Downloader through and through, and moves its old folders once', () => {
+  const main = src('src/main.js');
+  assert.match(main, /app\.setName\('Null Downloader'\);\nR\.moveLegacyDir\(path\.join\(app\.getPath\('appData'\), 'Desktop Downloader'\), path\.join\(app\.getPath\('appData'\), 'Null Downloader'\)\);\napp\.setPath\('userData', path\.join\(app\.getPath\('appData'\), 'Null Downloader'\)\);/);
+  const pkg = JSON.parse(src('package.json'));
+  assert.equal(pkg.name, 'null-downloader');
+  assert.equal(pkg.productName, 'Null Downloader');
+  assert.equal(pkg.build.linux.artifactName, 'NullDownloader-${version}.${ext}');
+  assert.equal(pkg.build.linux.executableName, 'nulldownloader');
+  assert.equal(pkg.build.appId, 'io.github.kd8pgk.nulldownloader');
+  assert.equal(pkg.desktopName, 'nulldownloader.desktop');
+  assert.match(src('ui/index.html'), /<title>Null Downloader<\/title>/);
+  assert.equal(R.PREFIX, 'null-downloader-');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-move-'));
+  const old = path.join(base, `${R.LEGACY_PREFIX}${process.getuid()}`);
+  fs.mkdirSync(path.join(old, 'dlq'), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(old, 'dlq', '7.part'), 'partial');
+  const r = R.openRamDir(base);
+  assert.equal(path.basename(r.dir), `${R.PREFIX}${process.getuid()}`);
+  assert.equal(fs.readFileSync(path.join(r.sub.dlq, '7.part'), 'utf8'), 'partial', 'a partial download survives the move');
+  assert.equal(fs.existsSync(old), false);
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-data-'));
+  fs.mkdirSync(path.join(data, 'Desktop Downloader'));
+  fs.writeFileSync(path.join(data, 'Desktop Downloader', 'queue.json'), '{}');
+  assert.equal(R.moveLegacyDir(path.join(data, 'Desktop Downloader'), path.join(data, 'Null Downloader')), true);
+  assert.equal(fs.readFileSync(path.join(data, 'Null Downloader', 'queue.json'), 'utf8'), '{}');
+  fs.mkdirSync(path.join(data, 'Desktop Downloader'));
+  assert.equal(R.moveLegacyDir(path.join(data, 'Desktop Downloader'), path.join(data, 'Null Downloader')), false, 'an existing new folder is never overwritten');
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true });
+});

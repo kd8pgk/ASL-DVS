@@ -9,13 +9,13 @@ const P = require('../src/policy');
 
 const ok = (u) => P.allowPageUrl(u);
 
-test('the menu offers Desktop Downloader only for web links that are not blocked', () => {
+test('the menu offers Null Downloader only for web links that are not blocked', () => {
   assert.deepEqual(HO.ddPlan({ linkURL: 'https://a.example/f.iso' }, ok).map((i) => i.id), ['link-dd', 'link-dd-signin']);
   assert.deepEqual(HO.ddPlan({ linkURL: 'https://ads.example/x' }, ok, (h) => h === 'ads.example'), []);
   for (const u of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/plain,x', '', `https://a.example/${'x'.repeat(5000)}`]) assert.deepEqual(HO.ddPlan({ linkURL: u }, ok), [], u);
   assert.deepEqual(HO.ddPlan({ mediaType: 'image', srcURL: 'https://a.example/p.png' }, ok), [], 'pictures are not offered');
-  assert.equal(HO.ddLabel({ id: 'link-dd', host: 'a.example' }), 'Send link to Desktop Downloader (a.example)');
-  assert.equal(HO.ddLabel({ id: 'link-dd-signin', host: 'a.example' }), 'Send link with a.example sign-in to Desktop Downloader');
+  assert.equal(HO.ddLabel({ id: 'link-dd', host: 'a.example' }), 'Send link to Null Downloader (a.example)');
+  assert.equal(HO.ddLabel({ id: 'link-dd-signin', host: 'a.example' }), 'Send link with a.example sign-in to Null Downloader');
 });
 
 test('the sign-in sent is the site\'s own cookies, one sane line, or nothing', () => {
@@ -23,7 +23,9 @@ test('the sign-in sent is the site\'s own cookies, one sane line, or nothing', (
   assert.equal(HO.cookieHeader([{ name: 'a;b', value: '1' }, { name: 'x', value: 'y\r\nEvil: 1' }, { name: 'ok', value: '1' }]), 'ok=1');
   assert.equal(HO.cookieHeader([{ name: 'big', value: 'x'.repeat(9000) }]), '');
   assert.equal(HO.cookieHeader(null), '');
-  assert.equal(HO.ddSocket(1000), '/dev/shm/desktop-downloader-1000/hand.sock');
+  assert.equal(HO.ddSocket(1000), '/dev/shm/null-downloader-1000/hand.sock');
+  assert.deepEqual(HO.ddSockets(1000), ['/dev/shm/null-downloader-1000/hand.sock', '/dev/shm/desktop-downloader-1000/hand.sock'], 'a Desktop Downloader 0.5 to 0.7 is still found');
+  assert.equal(HO.DD_SCHEME, 'nulldl');
 });
 
 test('links handed to Null Browser: its own scheme or plain web links, at most 8', () => {

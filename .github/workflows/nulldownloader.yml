@@ -1,22 +1,22 @@
-name: downloader
+name: nulldownloader
 
 on:
   pull_request:
     paths:
-      - "downloader/**"
-      - ".github/workflows/downloader.yml"
+      - "nulldownloader/**"
+      - ".github/workflows/nulldownloader.yml"
   push:
     branches: [main]
     paths:
-      - "downloader/**"
-      - ".github/workflows/downloader.yml"
+      - "nulldownloader/**"
+      - ".github/workflows/nulldownloader.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: downloader-${{ github.ref }}
+  group: nulldownloader-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,21 +29,21 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: downloader/package-lock.json
+          cache-dependency-path: nulldownloader/package-lock.json
       - name: Install
-        working-directory: downloader
+        working-directory: nulldownloader
         run: npm ci
       - name: Syntax check
-        working-directory: downloader
+        working-directory: nulldownloader
         run: |
           for f in src/*.js ui/*.js test/*.js build/*.js; do node --check "$f"; done
       - name: Unit tests
-        working-directory: downloader
+        working-directory: nulldownloader
         run: npm test
       - name: Playwright
         run: npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
       - name: Smoke test
-        working-directory: downloader
+        working-directory: nulldownloader
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: xvfb-run -a npm run smoke
@@ -58,36 +58,36 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: downloader/package-lock.json
+          cache-dependency-path: nulldownloader/package-lock.json
       - name: Install
-        working-directory: downloader
+        working-directory: nulldownloader
         run: npm ci
       - name: Build the AppImage
-        working-directory: downloader
+        working-directory: nulldownloader
         run: npm run dist
       - name: Check the package
-        working-directory: downloader
+        working-directory: nulldownloader
         run: xvfb-run -a npm run check-package
       - name: Name the AppImage
         id: img
         run: |
-          v=$(node -p "require('./downloader/package.json').version")
+          v=$(node -p "require('./nulldownloader/package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          ls -l downloader/dist/DesktopDownloader-$v.AppImage
+          ls -l nulldownloader/dist/NullDownloader-$v.AppImage
       - uses: actions/upload-artifact@v4
         with:
-          name: DesktopDownloader-${{ steps.img.outputs.version }}
-          path: downloader/dist/DesktopDownloader-${{ steps.img.outputs.version }}.AppImage
+          name: NullDownloader-${{ steps.img.outputs.version }}
+          path: nulldownloader/dist/NullDownloader-${{ steps.img.outputs.version }}.AppImage
       - name: Publish the test build
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.img.outputs.version }}
         run: |
-          tag="downloader-v$V"
-          title="Desktop Downloader $V (test build)"
-          notes="Linux test build, one AppImage. Not signed. See changelogs/downloader.md."
-          f="downloader/dist/DesktopDownloader-$V.AppImage"
+          tag="nulldownloader-v$V"
+          title="Null Downloader $V (test build)"
+          notes="Linux test build, one AppImage. Not signed. See changelogs/nulldownloader.md."
+          f="nulldownloader/dist/NullDownloader-$V.AppImage"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" "$f" --clobber
             gh release edit "$tag" --title "$title" --notes "$notes"

@@ -1,6 +1,15 @@
 # Null Browser changelog
 
-Current version: `0.23.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.24.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.24.0 (2026-12-01)
+
+**Desktop Downloader is now Null Downloader.**
+
+- The right-click entries read **Send link to Null Downloader (host)** and **Send link with *host* sign-in to Null Downloader**, and so do the notices.
+- Links go to Null Downloader's socket at `/dev/shm/null-downloader-<uid>/hand.sock`. The old Desktop Downloader socket is tried next, so Desktop Downloader 0.5.0 to 0.7.0 is still reached.
+- With nothing listening, a link without a sign-in goes out as a `nulldl:` link (was `dsdl:`). A sign-in is still never sent that way.
+- **Tests.** The hand-off tests check the new labels, both socket paths and the new scheme. The smoke test checks the new notices and the `nulldl:` fallback.
 
 ## 0.23.0 (2026-12-01)
 

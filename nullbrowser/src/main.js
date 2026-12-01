@@ -859,7 +859,7 @@ function contextMenu(params) {
 
 async function sendToDownloader(url, withSignin) {
   const host = P.hostOf(url);
-  const file = !app.isPackaged && process.env.NULLBROWSER_DD_SOCKET ? process.env.NULLBROWSER_DD_SOCKET : HO.ddSocket(typeof process.getuid === 'function' ? process.getuid() : 'u');
+  const files = !app.isPackaged && process.env.NULLBROWSER_DD_SOCKET ? [process.env.NULLBROWSER_DD_SOCKET] : HO.ddSockets(typeof process.getuid === 'function' ? process.getuid() : 'u');
   let cookie = '';
   if (withSignin && st.ses) {
     try {
@@ -869,27 +869,32 @@ async function sendToDownloader(url, withSignin) {
     }
   }
   const note = withSignin && !cookie ? `There is no sign-in for ${host} in this run, so the link went without one. ` : '';
-  const r = await HO.sendLinks(file, [cookie ? { url, cookie } : { url }]);
+  let r = { ok: false, reason: 'not-running' };
+  for (const file of files) {
+    r = await HO.sendLinks(file, [cookie ? { url, cookie } : { url }]);
+    if (r.ok || r.reason !== 'not-running') break;
+  }
   if (r.ok) {
-    say(`${note}Sent to Desktop Downloader${cookie ? ` with the ${host} sign-in` : ''}. Confirm it there.`);
+    say(`${note}Sent to Null Downloader${cookie ? ` with the ${host} sign-in` : ''}. Confirm it there.`);
     return;
   }
   if (r.reason === 'not-running' && !cookie) {
+    const link = `${HO.DD_SCHEME}:${url}`;
     if (!app.isPackaged && process.env.NULLBROWSER_OPEN_LOG) {
-      fs.appendFileSync(process.env.NULLBROWSER_OPEN_LOG, `dsdl:${url}\n`);
-      say(`${note}Asked your system to open the link in Desktop Downloader.`);
+      fs.appendFileSync(process.env.NULLBROWSER_OPEN_LOG, `${link}\n`);
+      say(`${note}Asked your system to open the link in Null Downloader.`);
       return;
     }
     try {
-      await shell.openExternal(`dsdl:${url}`);
-      say(`${note}Asked your system to open the link in Desktop Downloader.`);
+      await shell.openExternal(link);
+      say(`${note}Asked your system to open the link in Null Downloader.`);
     } catch {
-      say('Desktop Downloader is not running, and no app is set up for dsdl: links.');
+      say(`Null Downloader is not running, and no app is set up for ${HO.DD_SCHEME}: links.`);
     }
     return;
   }
-  if (r.reason === 'not-running') say('Start Desktop Downloader first: a sign-in is only handed to a copy that is already running.');
-  else say('Desktop Downloader did not take the link.');
+  if (r.reason === 'not-running') say('Start Null Downloader first: a sign-in is only handed to a copy that is already running.');
+  else say('Null Downloader did not take the link.');
 }
 
 const POPUP_PREFS = {

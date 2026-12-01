@@ -2,7 +2,9 @@ const net = require('node:net');
 const path = require('node:path');
 const P = require('./policy');
 
-const DD_PREFIX = 'desktop-downloader-';
+const DD_PREFIX = 'null-downloader-';
+const DD_LEGACY_PREFIX = 'desktop-downloader-';
+const DD_SCHEME = 'nulldl';
 const DD_SOCKET = 'hand.sock';
 const SCHEME = 'nullbrowser';
 const MAX_SIGNIN = 8192;
@@ -10,6 +12,10 @@ const TIMEOUT_MS = 3000;
 
 function ddSocket(uid, base = '/dev/shm') {
   return path.join(base, `${DD_PREFIX}${uid}`, DD_SOCKET);
+}
+
+function ddSockets(uid, base = '/dev/shm') {
+  return [ddSocket(uid, base), path.join(base, `${DD_LEGACY_PREFIX}${uid}`, DD_SOCKET)];
 }
 
 function ddPlan(params, ok, blocked) {
@@ -26,8 +32,8 @@ function ddPlan(params, ok, blocked) {
 
 function ddLabel(item) {
   const h = item.host || 'this address';
-  if (item.id === 'link-dd') return `Send link to Desktop Downloader (${h})`;
-  return `Send link with ${h} sign-in to Desktop Downloader`;
+  if (item.id === 'link-dd') return `Send link to Null Downloader (${h})`;
+  return `Send link with ${h} sign-in to Null Downloader`;
 }
 
 function cookieHeader(cookies) {
@@ -103,4 +109,4 @@ function linksFromArgv(argv) {
   return out;
 }
 
-module.exports = { DD_PREFIX, DD_SOCKET, SCHEME, MAX_SIGNIN, ddSocket, ddPlan, ddLabel, cookieHeader, sendLinks, linkFromArg, linksFromArgv };
+module.exports = { DD_PREFIX, DD_LEGACY_PREFIX, DD_SCHEME, DD_SOCKET, SCHEME, MAX_SIGNIN, ddSocket, ddSockets, ddPlan, ddLabel, cookieHeader, sendLinks, linkFromArg, linksFromArgv };

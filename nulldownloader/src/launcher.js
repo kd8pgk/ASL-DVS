@@ -1,9 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const APP_ID = 'desktopdownloader';
-const SCHEME = 'dsdl';
+const APP_ID = 'nulldownloader';
+const LEGACY_ID = 'desktopdownloader';
+const SCHEME = 'nulldl';
+const SCHEMES = ['nulldl', 'dsdl'];
 const MIME = `x-scheme-handler/${SCHEME}`;
+const MIMES = SCHEMES.map((x) => `x-scheme-handler/${x}`);
 
 function desktopDirFrom(home, userDirsText) {
   const m = /^\s*XDG_DESKTOP_DIR\s*=\s*"([^"\n]*)"/m.exec(String(userDirsText || ''));
@@ -39,13 +42,23 @@ function writeAtomic(file, data, mode) {
 function launcherPaths(home, desktopDir, configDir) {
   const share = path.join(home, '.local', 'share');
   return {
-    appDir: path.join(share, 'desktop-downloader'),
-    app: path.join(share, 'desktop-downloader', 'DesktopDownloader.AppImage'),
-    version: path.join(share, 'desktop-downloader', 'version'),
+    appDir: path.join(share, 'null-downloader'),
+    app: path.join(share, 'null-downloader', 'NullDownloader.AppImage'),
+    version: path.join(share, 'null-downloader', 'version'),
     menu: path.join(share, 'applications', `${APP_ID}.desktop`),
     icon: path.join(share, 'icons', 'hicolor', '256x256', 'apps', `${APP_ID}.png`),
     shortcut: desktopDir ? path.join(desktopDir, `${APP_ID}.desktop`) : '',
     mimeapps: path.join(configDir || path.join(home, '.config'), 'mimeapps.list'),
+    legacy: {
+      appDir: path.join(share, 'desktop-downloader'),
+      files: [
+        path.join(share, 'desktop-downloader', 'DesktopDownloader.AppImage'),
+        path.join(share, 'desktop-downloader', 'version'),
+        path.join(share, 'applications', `${LEGACY_ID}.desktop`),
+        path.join(share, 'icons', 'hicolor', '256x256', 'apps', `${LEGACY_ID}.png`),
+        desktopDir ? path.join(desktopDir, `${LEGACY_ID}.desktop`) : '',
+      ].filter(Boolean),
+    },
   };
 }
 
@@ -55,22 +68,28 @@ function desktopEntry({ exec, version }) {
   return [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=Desktop Downloader',
+    'Name=Null Downloader',
     'Comment=Downloads one file at a time, resumes after drops, checks each file before release',
     `Exec=${cmd} %u`,
     `TryExec=${String(exec).replace(/%/g, '%%')}`,
     `Icon=${APP_ID}`,
     'Terminal=false',
     'Categories=Network;FileTransfer;',
-    `MimeType=${MIME};`,
+    `MimeType=${MIMES.join(';')};`,
     `StartupWMClass=${APP_ID}`,
-    `X-DesktopDownloader-Version=${version}`,
+    `X-NullDownloader-Version=${version}`,
     '',
   ].join('\n');
 }
 
-function withScheme(text, on) {
+function withSchemes(text, on) {
+  return MIMES.reduce((t, mime) => withScheme(t, on, mime), text);
+}
+
+function withScheme(text, on, mime = MIME) {
+  const MIME = mime;
   const ours = `${APP_ID}.desktop`;
+  const old = `${LEGACY_ID}.desktop`;
   const lines = String(text || '').split('\n');
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   const out = [];
@@ -91,7 +110,7 @@ function withScheme(text, on) {
     }
     const kv = /^\s*([^=]+?)\s*=\s*(.*)$/.exec(line);
     if (section === 'Default Applications' && kv && kv[1] === MIME) {
-      const others = kv[2].split(';').map((v) => v.trim()).filter((v) => v && v !== ours);
+      const others = kv[2].split(';').map((v) => v.trim()).filter((v) => v && v !== ours && v !== old);
       if (on && !placed) {
         out.push(`${MIME}=${[ours, ...others].join(';')}`);
         placed = true;
@@ -154,7 +173,8 @@ function installLauncher({ paths, running, iconPng, version, desktop = true }) {
   writeAtomic(paths.version, `${version}\n`);
   if (iconPng) writeAtomic(paths.icon, iconPng);
   writeAtomic(paths.menu, entry, 0o644);
-  writeAtomic(paths.mimeapps, withScheme(readText(paths.mimeapps), true), 0o644);
+  writeAtomic(paths.mimeapps, withSchemes(readText(paths.mimeapps), true), 0o644);
+  removeLegacy(paths);
   let shortcut = '';
   if (desktop && paths.shortcut && fs.existsSync(path.dirname(paths.shortcut))) {
     writeAtomic(paths.shortcut, entry, 0o755);
@@ -163,10 +183,30 @@ function installLauncher({ paths, running, iconPng, version, desktop = true }) {
   return { ok: true, shortcut };
 }
 
+function removeLegacy(paths) {
+  const legacy = paths.legacy || { files: [], appDir: '' };
+  let removed = 0;
+  for (const f of legacy.files) {
+    try {
+      fs.unlinkSync(f);
+      removed += 1;
+    } catch {
+      continue;
+    }
+  }
+  if (legacy.appDir) {
+    try {
+      fs.rmdirSync(legacy.appDir);
+    } catch {}
+  }
+  return removed;
+}
+
 function removeLauncher({ paths }) {
+  removeLegacy(paths);
   if (fs.existsSync(paths.mimeapps)) {
     const before = readText(paths.mimeapps);
-    const after = withScheme(before, false);
+    const after = withSchemes(before, false);
     if (after.trim() !== before.trim()) writeAtomic(paths.mimeapps, after, 0o644);
   }
   for (const f of [paths.shortcut, paths.menu, paths.icon, paths.version, paths.app]) {
@@ -208,8 +248,9 @@ function launcherEnv({ packaged, env, home }) {
 function linkFromArg(arg) {
   let t = String(arg || '').trim();
   if (!t || t.startsWith('-') || t.length > 4200) return '';
-  if (t.toLowerCase().startsWith(`${SCHEME}:`)) {
-    t = t.slice(SCHEME.length + 1);
+  const scheme = SCHEMES.find((x) => t.toLowerCase().startsWith(`${x}:`));
+  if (scheme) {
+    t = t.slice(scheme.length + 1);
     if (/^\/\/https?(:|%3a)/i.test(t)) t = t.slice(2);
     try {
       if (/^https?%3a/i.test(t)) t = decodeURIComponent(t);
@@ -230,4 +271,4 @@ function linksFromArgv(argv) {
   return out;
 }
 
-module.exports = { APP_ID, SCHEME, MIME, launcherEnv, desktopDirFrom, launcherPaths, execQuote, desktopEntry, withScheme, schemeOwned, launcherStatus, installLauncher, removeLauncher, linkFromArg, linksFromArgv };
+module.exports = { APP_ID, LEGACY_ID, SCHEME, SCHEMES, MIME, MIMES, withSchemes, removeLegacy, launcherEnv, desktopDirFrom, launcherPaths, execQuote, desktopEntry, withScheme, schemeOwned, launcherStatus, installLauncher, removeLauncher, linkFromArg, linksFromArgv };
