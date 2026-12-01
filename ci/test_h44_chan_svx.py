@@ -187,6 +187,7 @@ class Sandbox(unittest.TestCase):
         self.ast = os.path.join(self.root, "asterisk")
         os.makedirs(self.ast)
         self.lib = os.path.join(self.root, "lib")
+        self.svxdir = os.path.join(self.root, "svxlink")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -204,6 +205,7 @@ class Sandbox(unittest.TestCase):
 
     def adapt(self, text):
         return (text.replace("/etc/asterisk", self.ast).replace("/usr/lib", self.lib)
+                .replace("/usr/local/etc/svxlink", self.svxdir)
                 .replace('pwd.getpwnam("asterisk")', "pwd.getpwuid(os.getuid())"))
 
     def backups(self, name):
@@ -275,6 +277,13 @@ class ChanSvxConfScript(Sandbox):
         self.assertIn("already used by section [1999]", r.stdout)
         self.assertEqual(self.get("svx.conf"), SAMPLE_CONF)
         self.assertEqual(self.backups("svx.conf"), [])
+
+    def test_two_runs_in_one_second_keep_both_backups(self):
+        self.put("svx.conf.sample", "; sample\n")
+        self.put("svx.conf", SAMPLE_CONF)
+        for _ in range(3):
+            self.assertEqual(ChanSvxConfScript.run_py(self, TG="5").returncode, 0)
+        self.assertEqual(len(self.backups("svx.conf")), 3)
 
     def test_needs_the_package(self):
         r = self.run_py()
@@ -383,6 +392,269 @@ class ChanSvxEnableScript(Sandbox):
         self.assertEqual(ids[ids.index("svx_chan_install") + 1:ids.index("svx_chan_install") + 3],
                          ["svx_chan_conf", "svx_chan_enable"])
         self.assertLess(ids.index("svx_chan_enable"), ids.index("install_appliance"))
+
+
+RPT_CONF = ("[general]\nx = 1\n\n[1999](node-main)\nrxchannel = USRP/127.0.0.1:34001:32001   ; bridge\nduplex = 0\n\n"
+            "[1998](node-main)\nrxchannel = SimpleUSB/usb\nhangtime = 100\n\n[19990]\nrxchannel = Local/pseudo\n"
+            "\n[2000](node-main)\nduplex = 1\n\n[nodes]\n1999 = radio@127.0.0.1/1999,NONE\n")
+
+
+class Wired(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.put("svx.conf", SAMPLE_CONF + "\n[1998]\nhost = b.example.org\nlogin = B-N\n\n[2000]\nhost = c.example.org\nlogin = C-N\n")
+        self.put("modules.conf", "[modules]\nautoload = no\nload = chan_svx.so\n")
+        self.put("rpt.conf", RPT_CONF)
+
+        self.sbin = os.path.join(self.root, "sbin")
+        os.makedirs(self.sbin)
+        with open(os.path.join(self.sbin, "systemctl"), "w") as f:
+            f.write("#!/bin/bash\n[ \"$1 $3\" = \"is-active svxlink-usrp\" ] && [ -n \"$FAKE_USRP_ACTIVE\" ] && exit 0\nexit 3\n")
+        os.chmod(os.path.join(self.sbin, "systemctl"), 0o755)
+
+    def run_py(self, source, node, active=False):
+        env = dict(os.environ, NODE=node, PATH=self.sbin + os.pathsep + os.environ["PATH"])
+        if active:
+            env["FAKE_USRP_ACTIVE"] = "1"
+        return subprocess.run([sys.executable, "-I", "-c", self.adapt(source)], capture_output=True, text=True,
+                              env=env, timeout=60)
+
+
+class ChanSvxRptScript(Wired):
+    def go(self, node="1999"):
+        return self.run_py(h._SVX_CHAN_RPT_PY, node)
+
+    def test_replaces_the_rxchannel_and_keeps_the_old_one_as_a_marked_comment(self):
+        before = os.stat(self.path("rpt.conf")).st_mode
+        r = self.go()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = self.get("rpt.conf")
+        self.assertIn("[1999](node-main)\n; rxchannel = USRP/127.0.0.1:34001:32001   ; bridge   "
+                      + h._SVX_CHAN_MARK + "\nrxchannel = SVX/1999\nduplex = 0\n", text)
+        self.assertIn("[1998](node-main)\nrxchannel = SimpleUSB/usb\n", text)
+        self.assertIn("[19990]\nrxchannel = Local/pseudo\n", text)
+        self.assertEqual(text.count("SVX/"), 1)
+        self.assertEqual(len(self.backups("rpt.conf")), 1)
+        self.assertEqual(os.stat(self.path("rpt.conf")).st_mode, before)
+        self.assertIn("applies at its next restart", r.stdout)
+
+    def test_warns_when_the_usrp_bridge_is_replaced_while_svxlink_usrp_runs(self):
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Warning: this node used the USRP bridge (USRP/127.0.0.1:34001:32001)", r.stdout)
+        self.assertIn("sudo systemctl disable --now svxlink-usrp", r.stdout)
+        self.assertIn("rxchannel = SVX/1999", self.get("rpt.conf"))
+
+    def test_no_warning_when_svxlink_usrp_is_not_running(self):
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Warning", r.stdout)
+
+    def test_no_stop_warning_for_a_node_that_was_not_on_the_bridge(self):
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1998", active=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("USRP bridge", r.stdout)
+
+    def test_warns_when_both_log_in_with_the_same_reflector_login(self):
+        os.makedirs(self.svxdir)
+        with open(os.path.join(self.svxdir, "svxlink.conf"), "w") as f:
+            f.write('[ReflectorLogic]\nCALLSIGN="old-n"\nHOSTS=r.example.org\n')
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1998", active=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("same login", r.stdout)
+        r = self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=True)
+        self.assertIn("logs in to its reflector as OLD-N, the same login", r.stdout)
+        os.remove(os.path.join(self.svxdir, "svxlink.conf"))
+        self.put("svx.conf", self.get("svx.conf").replace("login = OLD-N", "login = NEW-N"))
+        self.put("rpt.conf", RPT_CONF)
+        self.assertNotIn("same login", self.run_py(h._SVX_CHAN_RPT_PY, "1999", active=True).stdout)
+
+    def test_a_node_with_a_radio_interface_is_told_what_it_loses(self):
+        r = self.go("1998")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SimpleUSB/usb", r.stdout)
+        self.assertIn("no longer listens to or keys", r.stdout)
+
+    def test_a_stanza_without_rxchannel_gets_one_at_its_end(self):
+        r = self.go("2000")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[2000](node-main)\nduplex = 1\nrxchannel = SVX/2000\n\n[nodes]", self.get("rpt.conf"))
+
+    def test_running_it_again_changes_nothing(self):
+        self.go()
+        first = self.get("rpt.conf")
+        r = self.go()
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Nothing to change", r.stdout)
+        self.assertEqual(self.get("rpt.conf"), first)
+        self.assertEqual(len(self.backups("rpt.conf")), 1)
+
+    def test_refuses_and_changes_nothing_when_something_is_missing(self):
+        self.put("svx.conf", SAMPLE_CONF + "[1997]\nhost = x\n")
+        r = self.go("1997")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("has no [1997] node stanza", r.stdout)
+        self.put("svx.conf", "[1500]\nhost = x\n")
+        r = self.go("1999")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("svx.conf has no [1999] section", r.stdout)
+        self.put("svx.conf", SAMPLE_CONF)
+        self.put("modules.conf", "[modules]\n; load = chan_svx.so\n")
+        r = self.go("1999")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not load chan_svx", r.stdout)
+        self.assertEqual(self.get("rpt.conf"), RPT_CONF)
+        self.assertEqual(self.backups("rpt.conf"), [])
+
+    def test_the_form_step_runs_through_its_own_command(self):
+        step = steps("install", "bookworm")["svx_chan_rpt"]
+        cmd, why = h._step_command(step, {"node": "1999"})
+        self.assertEqual(why, "")
+        bin_dir = os.path.join(self.root, "bin")
+        os.makedirs(bin_dir)
+        with open(os.path.join(bin_dir, "sudo"), "w") as f:
+            f.write("#!/bin/bash\nexec \"$@\"\n")
+        os.chmod(os.path.join(bin_dir, "sudo"), 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        r = subprocess.run(["bash", "-c", self.adapt(cmd)], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("rxchannel = SVX/1999", self.get("rpt.conf"))
+        for bad in ("19 99", "1999; reboot", "", "abc"):
+            self.assertEqual(h._step_command(step, {"node": bad})[0], "", bad)
+        self.assertIn("Nothing changes until Asterisk is restarted", step["confirm_text"])
+
+
+class ChanSvxBackScript(Wired):
+    def test_round_trip_gives_back_the_original_text(self):
+        self.assertEqual(self.run_py(h._SVX_CHAN_RPT_PY, "1999").returncode, 0)
+        self.assertEqual(self.run_py(h._SVX_CHAN_RPT_PY, "1998").returncode, 0)
+        r = self.run_py(h._SVX_CHAN_BACK_PY, "1999")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = self.get("rpt.conf")
+        self.assertIn("[1999](node-main)\nrxchannel = USRP/127.0.0.1:34001:32001   ; bridge\nduplex = 0\n", text)
+        self.assertNotIn("SVX/1999", text)
+        self.assertIn("SVX/1998", text)
+        r = self.run_py(h._SVX_CHAN_BACK_PY, "")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.get("rpt.conf"), RPT_CONF)
+
+    def test_nothing_saved_means_nothing_changed(self):
+        r = self.run_py(h._SVX_CHAN_BACK_PY, "")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Nothing to switch back", r.stdout)
+        self.assertEqual(self.get("rpt.conf"), RPT_CONF)
+        self.assertEqual(self.backups("rpt.conf"), [])
+        self.put("rpt.conf", "[1999]\nrxchannel = SVX/1999\n")
+        r = self.run_py(h._SVX_CHAN_BACK_PY, "1999")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.get("rpt.conf"), "[1999]\nrxchannel = SVX/1999\n")
+
+    def test_no_rpt_conf_is_not_an_error(self):
+        os.remove(self.path("rpt.conf"))
+        r = self.run_py(h._SVX_CHAN_BACK_PY, "")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Nothing to switch back", r.stdout)
+
+    def test_uninstall_switches_back_first_and_by_itself(self):
+        first = h._ASL3_SCRIPTS["purge"]["trixie"][0]
+        self.assertEqual(first["id"], "purge_svx_back")
+        self.assertNotIn("fields", first)
+        self.assertNotIn("auto", first)
+        self.assertEqual(first["cmd"], h._svx_chan_back_cmd(""))
+        self.assertIn("NODE=''", first["cmd"])
+
+
+class ChanSvxVerifyCommand(Sandbox):
+    ASTERISK = (
+        "#!/bin/bash\ncase \"$2\" in\n"
+        "'core show version') printf '%s\\n' \"$FAKE_VERSION\";;\n"
+        "'module show like chan_svx') printf '%s\\n' \"$FAKE_MODULE\";;\n"
+        "'svx show') printf '%s\\n' \"$FAKE_SVX\";;\nesac\n")
+    UP = "Module  Description  Use Count  Status\nchan_svx.so  SVX  1  Running\n1 modules loaded"
+    DOWN = "Module  Description  Use Count  Status\n0 modules loaded"
+
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.root, "bin")
+        os.makedirs(self.bin)
+        for name, body in (("sudo", "#!/bin/bash\nexec \"$@\"\n"), ("asterisk", self.ASTERISK)):
+            with open(os.path.join(self.bin, name), "w") as f:
+                f.write(body)
+            os.chmod(os.path.join(self.bin, name), 0o755)
+
+    def run_cmd(self, version="Asterisk 22.9.0 built by x", module=None, svx=""):
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_VERSION=version,
+                   FAKE_MODULE=module or self.UP, FAKE_SVX=svx)
+        r = subprocess.run(["bash", "-c", h._SVX_CHAN_VERIFY_CMD], capture_output=True, text=True, env=env, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_connected(self):
+        rc, out = self.run_cmd(svx="SVX/1999: r.example.org:5300 TG 24016 login 'W1ABC-N' — CONNECTED, tx idle")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Verdict: 1 of 1 connection(s) CONNECTED.", out)
+
+    def test_one_of_two_is_enough_to_pass_but_is_counted(self):
+        rc, out = self.run_cmd(svx="SVX/1999: a TG 1 — CONNECTED, tx idle\nSVX/1998: b TG 2 — DISCONNECTED")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 of 2", out)
+
+    def test_not_connected_yet(self):
+        rc, out = self.run_cmd(svx="SVX/1999: r.example.org:5300 TG 24016 — DISCONNECTED")
+        self.assertEqual(rc, 1)
+        self.assertIn("none CONNECTED yet", out)
+
+    def test_loaded_but_unused(self):
+        rc, out = self.run_cmd(svx="")
+        self.assertEqual(rc, 1)
+        self.assertIn("no node uses it", out)
+
+    def test_module_not_loaded(self):
+        rc, out = self.run_cmd(module=self.DOWN)
+        self.assertEqual(rc, 1)
+        self.assertIn("chan_svx is NOT loaded", out)
+        self.assertIn("compile-time options", out)
+
+    def test_asterisk_not_answering(self):
+        rc, out = self.run_cmd(version="Unable to connect to remote asterisk")
+        self.assertEqual(rc, 1)
+        self.assertIn("Asterisk is not answering", out)
+
+    def test_it_only_reads_and_the_restart_is_valid_shell(self):
+        for word in ("systemctl", "astres.sh", "core restart", " rm ", "tee ", "sed -i", "dpkg", "apt install"):
+            self.assertNotIn(word, h._SVX_CHAN_VERIFY_CMD)
+        self.assertEqual(subprocess.run(["bash", "-n", "-c", h._SVX_CHAN_RESTART_CMD]).returncode, 0)
+
+    def test_the_new_steps_are_in_order_and_the_restart_asks_first(self):
+        ids = [x["id"] for x in h._ASL3_SCRIPTS["install"]["bookworm"]]
+        i = ids.index("svx_chan_enable")
+        self.assertEqual(ids[i + 1:i + 5], ["svx_chan_rpt", "svx_chan_restart", "svx_chan_verify", "svx_chan_back"])
+        self.assertLess(ids.index("svx_chan_back"), ids.index("install_appliance"))
+        st = steps("install", "bookworm")
+        self.assertIn("drop", st["svx_chan_restart"]["confirm_text"])
+        self.assertNotIn("confirm_text", st["svx_chan_verify"])
+        self.assertIn("astres.sh", st["svx_chan_restart"]["cmd"])
+
+
+class ChanSvxExperimentalLabel(unittest.TestCase):
+    def test_every_chan_svx_step_says_optional_and_experimental(self):
+        for distro in ("bookworm", "trixie"):
+            wanted = [x for x in h._ASL3_SCRIPTS["install"][distro] if x["id"].startswith("svx_chan_")]
+            self.assertEqual(len(wanted), 8)
+            for st in wanted:
+                self.assertTrue(st["title"].startswith("(Optional, experimental) chan_svx:"), st["id"])
+                self.assertTrue(st["note"].startswith("Experimental:"), st["id"])
+                self.assertIn("spare node", st["note"], st["id"])
+        purge = {x["id"]: x for x in h._ASL3_SCRIPTS["purge"]["trixie"]}
+        self.assertTrue(purge["purge_svx_conf"]["title"].startswith("(Optional, experimental)"))
+
+    def test_the_steps_that_change_the_node_say_experimental_when_they_ask(self):
+        st = {x["id"]: x for x in h._ASL3_SCRIPTS["install"]["trixie"]}
+        for sid in ("svx_chan_install", "svx_chan_rpt"):
+            self.assertIn("Experimental.", st[sid]["confirm_text"], sid)
+
+    def test_none_is_in_the_bundle_install_plan(self):
+        for ids in h._BLD_INSTALL_STEPS.values():
+            self.assertFalse([i for i in ids if "svx_chan" in i])
 
 
 if __name__ == "__main__":

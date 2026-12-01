@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.77"
+APP_VERSION = "0.1.78"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -2952,6 +2952,8 @@ def _asl3_appliance_cmd(distro_deb_suffix: str) -> str:
     return opts + ("asl3-appliance asl3-appliance-pi" if _system().get("board") == "pi"
                    else "asl3-appliance asl3-appliance-pc")
 
+_SVX_CHAN_EXP = ("Experimental: chan_svx is a third-party module that this tool has not yet run on a real node. "
+                  "Try it on a spare node first. ")
 _SVX_CHAN_VERSION = "0.3.2"
 _SVX_CHAN_COMMIT = "ff8a3f38b19d0d9e4dee39d19049e84ac8045308"
 _SVX_CHAN_BASE = f"https://raw.githubusercontent.com/f5vmr/asl-chan-svx/{_SVX_CHAN_COMMIT}/debs"
@@ -3108,7 +3110,12 @@ text = "\n".join(lines).rstrip("\n") + "\n"
 
 backup = ""
 if existed:
-    backup = F + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = F + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = base
+    n = 1
+    while os.path.exists(backup):
+        n += 1
+        backup = base + "-" + str(n)
     with open(F, "rb") as src, open(backup, "wb") as dst:
         dst.write(src.read())
     os.chmod(backup, 0o640)
@@ -3184,7 +3191,12 @@ else:
     done.append("load line added to [modules]")
 
 st = os.stat(F)
-backup = F + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+base = F + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+backup = base
+n = 1
+while os.path.exists(backup):
+    n += 1
+    backup = base + "-" + str(n)
 with open(F, "rb") as src, open(backup, "wb") as dst:
     dst.write(src.read())
 os.chmod(backup, st.st_mode & 0o7777)
@@ -3205,6 +3217,240 @@ def _svx_chan_conf_cmd(section: str, host: str, port: str, login: str, key: str,
             f"TG='{tg}' MON='{mon}' python3 - <<'PYEOF'\n{_SVX_CHAN_CONF_PY}PYEOF")
 
 _SVX_CHAN_ENABLE_CMD = "sudo python3 - <<'PYEOF'\n" + _SVX_CHAN_ENABLE_PY + "PYEOF"
+
+_SVX_CHAN_MARK = "; kept by 44helper while chan_svx is used"
+
+_SVX_CHAN_RPT_PY = r"""import datetime
+import os
+import re
+import sys
+import tempfile
+
+RPT = "/etc/asterisk/rpt.conf"
+SVX = "/etc/asterisk/svx.conf"
+MODS = "/etc/asterisk/modules.conf"
+MARK = "; kept by 44helper while chan_svx is used"
+node = os.environ.get("NODE", "")
+
+
+def stop(msg):
+    print("STOPPED: " + msg + " Nothing was changed.")
+    sys.exit(1)
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return None
+
+
+svx = read(SVX)
+if svx is None or not any(re.match(r"^\s*\[" + re.escape(node) + r"\]\s*$", x) for x in svx):
+    stop("svx.conf has no [" + node + "] section. Write the reflector connection first.")
+mods = read(MODS)
+if mods is None or not any(re.match(r"^\s*(load|preload|require)\s*=>?\s*chan_svx(\.so)?\b", x) for x in mods):
+    stop("modules.conf does not load chan_svx. Turn on the module first.")
+lines = read(RPT)
+if lines is None:
+    stop(RPT + " does not exist.")
+
+head = re.compile(r"^\s*\[" + re.escape(node) + r"\]\s*(\([^)]*\))?\s*(;.*)?$")
+start = next((i for i, x in enumerate(lines) if head.match(x)), None)
+if start is None:
+    stop("rpt.conf has no [" + node + "] node stanza. Use the number of a node that is in rpt.conf.")
+end = len(lines)
+for j in range(start + 1, len(lines)):
+    if re.match(r"^\s*\[", lines[j]):
+        end = j
+        break
+
+rx = re.compile(r"^\s*rxchannel\s*=>?\s*(\S+)", re.I)
+olds = [i for i in range(start + 1, end) if rx.match(lines[i])]
+want = "SVX/" + node
+if any(rx.match(lines[i]).group(1).lower() == want.lower() for i in olds) and len(olds) == 1:
+    print("[" + node + "] already has rxchannel = " + want + ". Nothing to change.")
+    sys.exit(0)
+
+def usrp_note():
+    import subprocess
+    out = []
+    try:
+        active = subprocess.run(["systemctl", "is-active", "--quiet", "svxlink-usrp"]).returncode == 0
+    except OSError:
+        active = False
+    if not active:
+        return out
+    usrp = [rx.match(lines[i]).group(1) for i in olds if rx.match(lines[i]).group(1).upper().startswith("USRP/")]
+    if usrp:
+        out.append("Warning: this node used the USRP bridge (" + ", ".join(usrp) + ") and svxlink-usrp is running. "
+                   "It stays running after the restart but is no longer connected to this node. If nothing else "
+                   "uses it, stop it: sudo systemctl disable --now svxlink-usrp")
+    mine = ""
+    for i, x in enumerate(svx):
+        if re.match(r"^\s*\[" + re.escape(node) + r"\]\s*$", x):
+            for y in svx[i + 1:]:
+                if re.match(r"^\s*\[", y):
+                    break
+                m = re.match(r"^\s*login\s*=\s*([^;\s]+)", y)
+                if m:
+                    mine = m.group(1).upper()
+            break
+    try:
+        with open("/usr/local/etc/svxlink/svxlink.conf", encoding="utf-8", errors="replace") as f:
+            theirs = {m.upper() for m in re.findall(r'(?m)^\s*CALLSIGN\s*=\s*"?([A-Za-z0-9-]+)"?', f.read())}
+    except OSError:
+        theirs = set()
+    if mine and mine in theirs:
+        out.append("Warning: svxlink-usrp logs in to its reflector as " + mine + ", the same login this connection "
+                   "uses. A reflector drops one of two clients with the same login. Give one of them a login of its own.")
+    return out
+
+
+warn = usrp_note()
+radio = []
+if olds:
+    for i in olds:
+        old = lines[i].strip()
+        if re.match(r"(?i)(simpleusb|usbradio|radio|dahdi|pseudo)/", rx.match(lines[i]).group(1)):
+            radio.append(rx.match(lines[i]).group(1))
+        lines[i] = "; " + old + "   " + MARK
+    lines.insert(olds[0] + 1, "rxchannel = " + want)
+else:
+    at = end
+    while at > start + 1 and not lines[at - 1].strip():
+        at -= 1
+    lines.insert(at, "rxchannel = " + want)
+
+st = os.stat(RPT)
+base = RPT + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+backup = base
+n = 1
+while os.path.exists(backup):
+    n += 1
+    backup = base + "-" + str(n)
+with open(RPT, "rb") as src, open(backup, "wb") as dst:
+    dst.write(src.read())
+os.chmod(backup, st.st_mode & 0o7777)
+os.chown(backup, st.st_uid, st.st_gid)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(RPT), prefix=".rpt.conf.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
+os.chmod(tmp, st.st_mode & 0o7777)
+os.chown(tmp, st.st_uid, st.st_gid)
+os.replace(tmp, RPT)
+
+print("rpt.conf [" + node + "]: rxchannel = " + want)
+if olds:
+    print("The old line" + ("s are" if len(olds) > 1 else " is") + " kept as a comment, marked for switching back.")
+if radio:
+    print("Note: this node used " + ", ".join(radio) + ". Once Asterisk restarts it no longer listens to or keys that device.")
+print("The old file was kept as " + backup)
+for w in warn:
+    print(w)
+print("Asterisk is not restarted: the change applies at its next restart.")
+"""
+
+_SVX_CHAN_BACK_PY = r"""import datetime
+import os
+import re
+import sys
+import tempfile
+
+RPT = "/etc/asterisk/rpt.conf"
+MARK = "; kept by 44helper while chan_svx is used"
+node = os.environ.get("NODE", "")
+
+try:
+    with open(RPT, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+except OSError:
+    print("There is no " + RPT + ". Nothing to switch back.")
+    sys.exit(0)
+
+saved = re.compile(r"^\s*;\s(?P<orig>.*?)\s+" + re.escape(MARK) + r"\s*$")
+svxline = re.compile(r"^\s*rxchannel\s*=>?\s*SVX/", re.I)
+spans = []
+for i, x in enumerate(lines):
+    m = re.match(r"^\s*\[([^\]]+)\]", x)
+    if m:
+        if spans:
+            spans[-1][2] = i
+        spans.append([m.group(1).strip(), i, len(lines)])
+done = []
+drop = []
+for name, a, b in spans:
+    if node and name != node:
+        continue
+    marked = [i for i in range(a + 1, b) if saved.match(lines[i])]
+    if not marked:
+        continue
+    for i in marked:
+        lines[i] = saved.match(lines[i]).group("orig")
+    drop += [i for i in range(a + 1, b) if svxline.match(lines[i])]
+    done.append(name)
+for i in sorted(drop, reverse=True):
+    del lines[i]
+if not done:
+    print("No node has a saved rxchannel from the chan_svx steps" + (" for [" + node + "]" if node else "") + ". Nothing to switch back.")
+    sys.exit(0)
+
+st = os.stat(RPT)
+base = RPT + ".44h-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+backup = base
+n = 1
+while os.path.exists(backup):
+    n += 1
+    backup = base + "-" + str(n)
+with open(RPT, "rb") as src, open(backup, "wb") as dst:
+    dst.write(src.read())
+os.chmod(backup, st.st_mode & 0o7777)
+os.chown(backup, st.st_uid, st.st_gid)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(RPT), prefix=".rpt.conf.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
+os.chmod(tmp, st.st_mode & 0o7777)
+os.chown(tmp, st.st_uid, st.st_gid)
+os.replace(tmp, RPT)
+print("rpt.conf: the old rxchannel is back for " + ", ".join("[" + n + "]" for n in done) + " and the SVX line is removed.")
+print("The old file was kept as " + backup)
+print("Asterisk is not restarted: the change applies at its next restart.")
+"""
+
+def _svx_chan_rpt_cmd(node: str) -> str:
+    return f"sudo env NODE='{node}' python3 - <<'PYEOF'\n{_SVX_CHAN_RPT_PY}PYEOF"
+
+def _svx_chan_back_cmd(node: str) -> str:
+    return f"sudo env NODE='{node}' python3 - <<'PYEOF'\n{_SVX_CHAN_BACK_PY}PYEOF"
+
+_SVX_CHAN_RESTART_CMD = (
+    "if command -v astres.sh >/dev/null 2>&1; then sudo astres.sh; "
+    "else sudo systemctl restart asterisk && echo 'Asterisk restarted (systemctl).'; fi; sleep 5; "
+    "if systemctl is-active --quiet asterisk; then echo 'Asterisk is running. Run the check step in a few seconds.'; "
+    "else echo 'Asterisk is not running. Its log: sudo journalctl -u asterisk -n 30'; exit 1; fi"
+)
+
+_SVX_CHAN_VERIFY_CMD = (
+    "a() { sudo asterisk -rx \"$1\" 2>&1; }; "
+    "v=$(a 'core show version'); "
+    "case \"$v\" in *Asterisk\\ [0-9]*) echo \"$v\";; *) echo \"Asterisk is not answering: $v\"; exit 1;; esac; "
+    "m=$(a 'module show like chan_svx'); echo '--- module:'; echo \"$m\"; "
+    "n=$(echo \"$m\" | sed -n 's/^\\([0-9][0-9]*\\) modules loaded.*/\\1/p'); "
+    "if [ \"${n:-0}\" = 0 ]; then echo 'Verdict: chan_svx is NOT loaded.'; "
+    "echo '--- chan_svx in the Asterisk log:'; "
+    "{ sudo journalctl -u asterisk -n 400 --no-pager 2>/dev/null; sudo cat /var/log/asterisk/messages 2>/dev/null | tail -n 400; } "
+    "| grep -i 'chan_svx\\|compile-time' | tail -n 6; "
+    "echo 'Check: the load line in modules.conf is on, Asterisk was restarted after that, and the module was built "
+    "for this Asterisk (a mismatch shows as a compile-time options message above).'; exit 1; fi; "
+    "s=$(a 'svx show'); echo '--- svx show:'; echo \"$s\"; "
+    "t=$(echo \"$s\" | grep -c '^SVX/'); u=$(echo \"$s\" | grep '^SVX/' | grep -cw 'CONNECTED'); "
+    "if [ \"$t\" = 0 ]; then echo 'Verdict: chan_svx is loaded but no node uses it. Set a node to rxchannel = SVX/<section> "
+    "and restart Asterisk.'; exit 1; fi; "
+    "if [ \"$u\" = 0 ]; then echo \"Verdict: $t connection(s), none CONNECTED yet. Wait 10 seconds and run this again. "
+    "If it stays down: host and port reachable? login and password right? The reflector log shows auth errors.\"; exit 1; fi; "
+    "echo \"Verdict: $u of $t connection(s) CONNECTED.\""
+)
 
 def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
     return [
@@ -3238,19 +3484,19 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
          "cmd": "sudo DEBIAN_FRONTEND=noninteractive apt install -y "
                 "-o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" "
                 "asl3-update-nodelist asl3-tts"},
-        {"id": "svx_chan_check", "num": 10, "title": "(Optional) chan_svx: check this node",
+        {"id": "svx_chan_check", "num": 10, "title": "(Optional, experimental) chan_svx: check this node",
          "cmd": _SVX_CHAN_CHECK_CMD, "timeout": 60,
-         "note": "Read-only. chan_svx is a channel driver that connects an ASL3 node straight to an SVXReflector, "
+         "note": _SVX_CHAN_EXP + "Read-only. chan_svx is a channel driver that connects an ASL3 node straight to an SVXReflector, "
                  "with no USRP bridge or SvxLink process between. It is a third-party package, not part of "
                  "AllStarLink. This shows the Debian release, the processor type (it needs 64-bit: arm64 or amd64), "
                  "whether asl3-asterisk is installed and whether chan_svx is already there."},
-        {"id": "svx_chan_install", "num": 11, "title": "(Optional) chan_svx: install the SVXReflector channel driver",
+        {"id": "svx_chan_install", "num": 11, "title": "(Optional, experimental) chan_svx: install the SVXReflector channel driver",
          "cmd": _SVX_CHAN_INSTALL_CMD, "timeout": 300,
-         "confirm_text": ("Install chan_svx?\n\nThis is a third-party package (asl3-chan-svx " + _SVX_CHAN_VERSION +
+         "confirm_text": ("Install chan_svx?\n\nExperimental. This is a third-party package (asl3-chan-svx " + _SVX_CHAN_VERSION +
                           " by SA7AUX, GPL-2), not part of AllStarLink. It is downloaded from the f5vmr/asl-chan-svx "
                           "repository, checked against a SHA-256 pinned in 44helper, and installed with apt. It "
                           "installs the module and a sample config; it does not load or connect until you set it up."),
-         "note": "Downloads asl3-chan-svx " + _SVX_CHAN_VERSION + " for this Debian release and processor from "
+         "note": _SVX_CHAN_EXP + "Downloads asl3-chan-svx " + _SVX_CHAN_VERSION + " for this Debian release and processor from "
                  "github.com/f5vmr/asl-chan-svx (a fixed commit), refuses it if its SHA-256 differs from the value "
                  "pinned in 44helper, and installs it with apt (which also pulls libopus0 and libssl3). Needs "
                  "64-bit Debian 12 or 13 with asl3-asterisk. It adds /usr/lib/<arch>/asterisk/modules/chan_svx.so, "
@@ -3258,7 +3504,7 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "modules.conf. Nothing is loaded, no reflector is contacted and rpt.conf is not changed. The "
                  "module was built for asl3-asterisk 22.9.0: if the node runs another Asterisk, Asterisk refuses "
                  "to load it when you enable it later, and nothing else is affected."},
-        {"id": "svx_chan_conf", "num": 12, "title": "(Optional) chan_svx: write the reflector connection (svx.conf)",
+        {"id": "svx_chan_conf", "num": 12, "title": "(Optional, experimental) chan_svx: write the reflector connection (svx.conf)",
          "fields": [
              {"id": "node", "label": "Node number this connection serves (the section name, as in rxchannel = SVX/1999)",
               "type": "text", "default": ""},
@@ -3276,7 +3522,7 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                                             "{{callsign}}", "{{refl_tg}}", "{{svx_monitor}}"),
          "cmd": _svx_chan_conf_cmd("1999", "reflector.example.org", "5300", "MYCALL-N", "CHANGE_ME", "MYCALL", "24016", ""),
          "timeout": 60,
-         "note": "Writes one [section] of /etc/asterisk/svx.conf (mode 640, owner asterisk). A new file is made when "
+         "note": _SVX_CHAN_EXP + "Writes one [section] of /etc/asterisk/svx.conf (mode 640, owner asterisk). A new file is made when "
                  "there is none. If the section already exists only the keys on this form are changed, so tuning "
                  "keys such as rx_gain or tx_hold stay, and the other sections are untouched; the old file is kept "
                  "beside it as svx.conf.44h-<date>. Logins and callsign are made upper case (the reflector is case "
@@ -3284,15 +3530,61 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "two clients with the same login. Needs the install step first. The password is not shown in the "
                  "output, but it is in this step's command while it runs (visible in ps), as with the other password "
                  "steps. Nothing is loaded or connected: rpt.conf is not changed and Asterisk is not restarted."},
-        {"id": "svx_chan_enable", "num": 13, "title": "(Optional) chan_svx: turn on the module (modules.conf)",
+        {"id": "svx_chan_enable", "num": 13, "title": "(Optional, experimental) chan_svx: turn on the module (modules.conf)",
          "cmd": _SVX_CHAN_ENABLE_CMD, "timeout": 60,
-         "note": "Turns on the commented load line the package left in /etc/asterisk/modules.conf (or adds "
+         "note": _SVX_CHAN_EXP + "Turns on the commented load line the package left in /etc/asterisk/modules.conf (or adds "
                  "load = chan_svx.so inside [modules]), and comments out a noload line for it if there is one. The "
                  "old file is kept beside it as modules.conf.44h-<date>. Running it again changes nothing. Asterisk is "
                  "not restarted, so the module loads at its next restart, and rpt.conf is not changed: a node uses "
                  "the connection only once its rxchannel is set to SVX/<section>. If the module was built for another "
                  "Asterisk than this one, Asterisk refuses to load it and says so in its log; nothing else is affected."},
-        {"id": "install_appliance", "num": 14, "title": "(Optional) Full ASL3 Appliance branding/firewall defaults",
+        {"id": "svx_chan_rpt", "num": 14, "title": "(Optional, experimental) chan_svx: point a node at the connection (rpt.conf)",
+         "fields": [
+             {"id": "node", "label": "Node number (its rpt.conf stanza and its svx.conf section)", "type": "text",
+              "default": ""},
+         ],
+         "cmd_template": _svx_chan_rpt_cmd("{{node}}"),
+         "cmd": _svx_chan_rpt_cmd("1999"),
+         "timeout": 60,
+         "confirm_text": ("Point this node at the reflector?\n\nExperimental. This replaces the node's rxchannel in rpt.conf with "
+                          "SVX/<node>. The old line is kept as a comment and can be put back with the switch-back "
+                          "step. After Asterisk restarts, the node no longer uses its old radio or bridge source. "
+                          "Nothing changes until Asterisk is restarted."),
+         "note": _SVX_CHAN_EXP + "In the node's own stanza in /etc/asterisk/rpt.conf, comments out the current rxchannel (marked, so it "
+                 "can be put back) and adds rxchannel = SVX/<node>. It stops without changing anything unless "
+                 "svx.conf already has a section with that number and modules.conf already loads chan_svx, and when "
+                 "the node has no stanza of its own in rpt.conf. A node whose rxchannel is a radio interface or "
+                 "the USRP bridge stops using it once Asterisk restarts, so use this for a node you want on the "
+                 "reflector. The old rpt.conf is kept as rpt.conf.44h-<date>. Asterisk is not restarted here."},
+        {"id": "svx_chan_restart", "num": 15, "title": "(Optional, experimental) chan_svx: restart Asterisk",
+         "cmd": _SVX_CHAN_RESTART_CMD, "timeout": 120,
+         "confirm_text": ("Restart Asterisk?\n\nEvery node on this machine drops its calls and links for a few "
+                          "seconds and then starts again with the new rpt.conf and modules.conf."),
+         "note": _SVX_CHAN_EXP + "Restarts Asterisk (with astres.sh when it exists, else systemctl restart asterisk) so it loads chan_svx "
+                 "and reads the changed rpt.conf. Links and calls on every node on this machine drop for a few seconds. "
+                 "Then wait a few seconds and run the check step."},
+        {"id": "svx_chan_verify", "num": 16, "title": "(Optional, experimental) chan_svx: check the connection",
+         "cmd": _SVX_CHAN_VERIFY_CMD, "timeout": 60,
+         "note": _SVX_CHAN_EXP + "Read-only. Shows the Asterisk version, whether chan_svx is loaded (and, when it is not, the lines about "
+                 "it in the Asterisk log), and the output of svx show. The verdict counts the connections that say "
+                 "CONNECTED. Right after a restart, wait about 10 seconds and run it again. The step ends in error "
+                 "when the module is not loaded, no node uses it, or none is connected."},
+        {"id": "svx_chan_back", "num": 17, "title": "(Optional, experimental) chan_svx: switch a node back (rpt.conf)",
+         "fields": [
+             {"id": "node", "label": "Node number to switch back", "type": "text", "default": ""},
+         ],
+         "cmd_template": _svx_chan_back_cmd("{{node}}"),
+         "cmd": _svx_chan_back_cmd("1999"),
+         "timeout": 60,
+         "confirm_text": ("Switch this node back?\n\nThis restores the rxchannel the node had before chan_svx, from the "
+                          "commented line the chan_svx step kept, and removes the SVX line. It applies when Asterisk is "
+                          "restarted."),
+         "note": _SVX_CHAN_EXP + "Undoes the rpt.conf step for one node: puts the commented old rxchannel back and removes "
+                 "rxchannel = SVX/... from that stanza. Stops with nothing changed when no saved line is found. "
+                 "Restart Asterisk afterwards (the restart step) to apply it. The old rpt.conf is kept as "
+                 "rpt.conf.44h-<date>. The uninstall list runs this for every node by itself before removing "
+                 "the package."},
+        {"id": "install_appliance", "num": 18, "title": "(Optional) Full ASL3 Appliance branding/firewall defaults",
          "cmd": _asl3_appliance_cmd(distro_deb_suffix),
          "timeout": 900,
          "note": "Optional. Applies appliance branding, web rules and pre-configured firewall defaults. "
@@ -3301,9 +3593,9 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "asl3-appliance plus asl3-appliance-pi on a Pi, or asl3-appliance plus asl3-appliance-pc on a PC. "
                  "The Pi package pulls in apache2 for its fallback-AP WiFi-setup feature. AllStarLink's current docs "
                  "describe this path for Debian 13 only. Skip this step if you don't want appliance branding."},
-        {"id": "allmon3_delete_default", "num": 15, "title": "Remove default Allmon3 account",
+        {"id": "allmon3_delete_default", "num": 19, "title": "Remove default Allmon3 account",
          "cmd": "sudo allmon3-passwd --delete allmon3"},
-        {"id": "allmon3_set_admin", "num": 16, "title": "Set Allmon3 admin password",
+        {"id": "allmon3_set_admin", "num": 20, "title": "Set Allmon3 admin password",
          "fields": [
              {"id": "username", "label": "Username", "type": "text", "default": "admin"},
              {"id": "password", "label": "Password", "type": "password", "default": ""},
@@ -3317,18 +3609,18 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "will briefly appear in the shell's process list (ps) and, depending on shell config, in "
                  "command history — acceptable for a one-time node setup step, but don't reuse a sensitive "
                  "password here."},
-        {"id": "enable_allmon3", "num": 17, "title": "Enable Allmon3 service",
+        {"id": "enable_allmon3", "num": 21, "title": "Enable Allmon3 service",
          "cmd": "sudo systemctl enable --now allmon3"},
-        {"id": "enable_astdb_timer", "num": 18, "title": "Enable node database updater timer",
+        {"id": "enable_astdb_timer", "num": 22, "title": "Enable node database updater timer",
          "cmd": "sudo systemctl enable --now asl3-update-astdb.timer"},
-        {"id": "run_asl_menu", "num": 19, "title": "Configure node settings (asl-menu)",
+        {"id": "run_asl_menu", "num": 23, "title": "Configure node settings (asl-menu)",
          "cmd": "sudo asl-menu",
          "manual": True,
          "note": "INTERACTIVE — full-screen console menu, not a one-shot command. This engine has no stdin "
                  "channel to drive it, so it is not run via the Run button here. SSH into the node (or use "
                  "the Cockpit terminal at the address shown for the Cockpit-socket step above) and run "
                  "`sudo asl-menu` there to complete Node Settings / radio interface configuration."},
-        _config_save_step("asl3_save_restore", 20),
+        _config_save_step("asl3_save_restore", 24),
     ]
 
 _ASL3_INSTALL_BOOKWORM: list[dict] = _asl3_install_steps("deb12")
@@ -3336,7 +3628,12 @@ _ASL3_INSTALL_TRIXIE: list[dict] = _asl3_install_steps("deb13")
 
 def _asl3_purge_steps() -> list[dict]:
     return [
-        {"id": "purge_stop_services", "num": 1, "title": "Stop & disable ASL3-related services",
+        {"id": "purge_svx_back", "num": 1, "title": "Switch nodes back from chan_svx",
+         "cmd": _svx_chan_back_cmd(""), "timeout": 60,
+         "note": "Puts back the old rxchannel of every node the chan_svx rpt.conf step changed and removes its "
+                 "rxchannel = SVX/... line, so no node is left pointing at a module that is about to go. Changes "
+                 "nothing when no node was changed that way. The old rpt.conf is kept as rpt.conf.44h-<date>."},
+        {"id": "purge_stop_services", "num": 2, "title": "Stop & disable ASL3-related services",
          "cmd": "sudo systemctl disable --now asl3-update-astdb.timer allmon3 2>&1; true",
          "note": "Reverses install steps' enable_allmon3/enable_astdb_timer. Trailing `; true` so this step "
                  "doesn't report failure if a unit was never installed. Cockpit is NOT stopped here since "
@@ -3358,7 +3655,7 @@ def _asl3_purge_steps() -> list[dict]:
         {"id": "purge_cleanup_tmp", "num": 5, "title": "Clean up downloaded repo package file",
          "cmd": "sudo rm -f /tmp/asl-apt-repos.*.deb",
          "note": "Removes the leftover .deb fetched in install step 2 (fetch_repo)."},
-        {"id": "purge_svx_conf", "num": 6, "title": "(Optional) Remove the chan_svx connection file (svx.conf)",
+        {"id": "purge_svx_conf", "num": 6, "title": "(Optional, experimental) Remove the chan_svx connection file (svx.conf)",
          "cmd": "sudo rm -f /etc/asterisk/svx.conf /etc/asterisk/svx.conf.44h-* && echo 'svx.conf and its saved copies are removed.'",
          "auto": False,
          "note": "NOT run automatically. `apt purge asl3-chan-svx` keeps /etc/asterisk/svx.conf because the package "
