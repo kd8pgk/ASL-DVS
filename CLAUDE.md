@@ -907,8 +907,10 @@
   FictionBook, ODT, DOCX, RTF, MOBI, CBZ), ported to Kotlin with
   `java.util.zip`, with the desktop caps (encrypted and zip64 refused, no DOCTYPE
   entities) and pictures checked by their first bytes (0.2.0); 3 PDF **Pages
-  only** with Android's own `PdfRenderer`, no library. Reflow would need pdf.js
-  in a locked WebView: **ask the owner again before adding it**.
+  only** with Android's own `PdfRenderer`, no library (0.3.0): the PDF is copied
+  into the private cache and deleted as soon as it is open, places are
+  `page * 10000 + position` like desktop (`PdfPlace.kt`). Reflow would need
+  pdf.js in a locked WebView: **ask the owner again before adding it**.
 - **Copies:** `MiniJson.kt` is an exact copy of Null Browser Mobile's apart from
   the package line (`KT_COPIES`).
 - **Version** is `appVersion` (`X.Y.Z`) in `nullreader-android/app/build.gradle.kts`;

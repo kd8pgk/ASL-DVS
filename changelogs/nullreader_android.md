@@ -1,6 +1,18 @@
 # Null Reader Mobile changelog
 
-Current version: `0.2.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.3.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.3.0 (2026-12-02)
+
+Phase 3: PDF, **Pages only**, with Android's own `PdfRenderer` (no library). A release.
+
+- **Pages.** A PDF is shown as printed, page under page, drawn at the screen's width as you scroll (a small cache of drawn pages, sized from the phone's memory, so long PDFs stay light). **A−** and **A+** zoom the pages 100% to 200% (swipe sideways to pan when zoomed). A page is drawn on white. **As written** is off for a PDF.
+- **Nothing is kept.** `PdfRenderer` needs a file, so the PDF is copied once into the app's private cache folder (never held in memory, 128 MB at most, its SHA-256 worked out as it is copied), opened, and **deleted at once**, the open file staying readable; anything a crash left is swept at the next start. The PDF is never opened by another app.
+- **Places match desktop:** a place is a page and a position on it, 10000 units a page (`PdfPlace.kt`), so a bookmark on page 12 is the same number as in Null Reader. A bookmark made here is labelled "Page 12", and "% read" is the place over pages × 10000.
+- **Refused:** a PDF with a password says so and is not opened; one with no pages, or that cannot be read, says so.
+- **No PDF scripts, forms or links:** `PdfRenderer` draws only the pages, so a PDF's own JavaScript never runs and its links are not followed.
+- **Not in this version:** Reflow (the desktop app's reading view) needs the page's text, which `PdfRenderer` does not give. It would take pdf.js in a locked-down WebView, and **the owner is asked again before that is added**.
+- **Tests.** The place arithmetic (round trips, page heights, zoom limits, spotting a PDF in the first 1024 bytes). The drawing itself needs Android and is covered by the build and by hand.
 
 ## 0.2.0 (2026-12-02)
 

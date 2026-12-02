@@ -27,12 +27,15 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     companion object {
@@ -58,6 +61,13 @@ class MainActivity : Activity() {
     private lateinit var listButton: Button
     private lateinit var light: Typeface
     private val adapter = BlockAdapter()
+    private var pdf: PdfBook? = null
+    private var zoom = PdfPlace.MIN_ZOOM
+    private val pageWork = Executors.newSingleThreadExecutor()
+    private val pagePending = HashSet<Int>()
+    private val pageCache = object : LruCache<Int, Bitmap>(maxOf(16, (Runtime.getRuntime().maxMemory() / 6).coerceAtMost(96L * 1024 * 1024).toInt())) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount
+    }
     private val pictures = object : LruCache<Block, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: Block, value: Bitmap): Int = value.byteCount
     }
@@ -70,6 +80,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         light = resources.getFont(R.font.readex_pro_light)
         store = BookmarkFile(noBackupFilesDir)
+        PdfBook.sweep(cacheDir)
         val read = store.read()
         marks = read.first
         build()
@@ -210,6 +221,22 @@ class MainActivity : Activity() {
         Thread {
             var result: Opened
             try {
+                val head = contentResolver.openInputStream(uri)?.use { s ->
+                    val b = ByteArray(1024)
+                    var n = 0
+                    while (n < b.size) {
+                        val r = s.read(b, n, b.size - n)
+                        if (r < 0) break
+                        n += r
+                    }
+                    b.copyOf(n)
+                }
+                if (head != null && PdfPlace.isPdf(head)) {
+                    val p = contentResolver.openInputStream(uri)?.use { PdfBook.open(it, name, cacheDir) }
+                        ?: PdfBook.Opened(null, "the file could not be read")
+                    ui.post { showPdf(p) }
+                    return@Thread
+                }
                 val data = contentResolver.openInputStream(uri)?.use { readCapped(it) }
                 result = when {
                     data == null -> Opened(null, "the file could not be read, or is larger than ${MAX_READ / 1024 / 1024} MB")
@@ -231,6 +258,7 @@ class MainActivity : Activity() {
             return
         }
         say("")
+        closePdf()
         book = b
         written = false
         layout(0)
@@ -240,6 +268,50 @@ class MainActivity : Activity() {
         listButton.isEnabled = true
         modeButton.isEnabled = b.kind != "mono" && !b.comic
         modeButton.text = "As written"
+    }
+
+    private fun closePdf() {
+        val p = pdf ?: return
+        pdf = null
+        pagePending.clear()
+        pageCache.evictAll()
+        pageWork.execute { p.close() }
+    }
+
+    private fun showPdf(r: PdfBook.Opened) {
+        val p = r.book
+        if (p == null) {
+            say(r.error.replaceFirstChar { it.uppercase() } + ".")
+            return
+        }
+        say("")
+        closePdf()
+        pdf = p
+        zoom = PdfPlace.MIN_ZOOM
+        book = Book(p.name, "pdf", "PDF", p.size, p.hash, "")
+        written = false
+        blocks = (0 until p.pages).map { Block("page", PdfPlace.at(it, 0.0)) }
+        adapter.notifyDataSetChanged()
+        list.setSelectionFromTop(0, 0)
+        val mine = marks.count { it.hash == p.hash }
+        info.text = "${p.name} · PDF · ${Loader.sizeText(p.size)} · ${p.pages} page${if (p.pages == 1) "" else "s"}${if (mine > 0) " · $mine bookmark${if (mine == 1) "" else "s"}" else ""}"
+        placeView.text = "0% read"
+        markButton.isEnabled = true
+        listButton.isEnabled = true
+        modeButton.isEnabled = false
+        modeButton.text = "As written"
+    }
+
+    override fun onDestroy() {
+        closePdf()
+        super.onDestroy()
+    }
+
+    private fun pageWidth(): Int = minOf(2400, resources.displayMetrics.widthPixels * zoom / 100)
+
+    private fun pageHeightPx(i: Int): Int {
+        val p = pdf ?: return 0
+        return PdfPlace.pageHeight(pageWidth(), p.widths[i], p.heights[i])
     }
 
     private fun layout(at: Int) {
@@ -252,15 +324,25 @@ class MainActivity : Activity() {
 
     private fun goTo(at: Int) {
         if (blocks.isEmpty()) return
+        if (pdf != null) {
+            val idx = PdfPlace.page(at).coerceIn(0, blocks.size - 1)
+            list.setSelectionFromTop(idx, -(PdfPlace.into(at) * pageHeightPx(idx)).toInt())
+            return
+        }
         list.setSelectionFromTop(if (at <= 0) 0 else Loader.indexAt(blocks, at.toLong()), 0)
     }
 
     private fun currentAt(): Int {
         if (blocks.isEmpty()) return 0
+        if (pdf != null) {
+            val v = list.getChildAt(0)
+            val into = if (v != null && v.height > 0) -v.top.toDouble() / v.height else 0.0
+            return PdfPlace.at(list.firstVisiblePosition.coerceIn(0, blocks.size - 1), into)
+        }
         return blocks[list.firstVisiblePosition.coerceIn(0, blocks.size - 1)].at
     }
 
-    private fun lengthOf(): Int = book?.text?.length ?: 0
+    private fun lengthOf(): Int = pdf?.let { PdfPlace.length(it.pages) } ?: (book?.text?.length ?: 0)
 
     private fun pctOf(at: Int): Int {
         val n = lengthOf()
@@ -273,7 +355,8 @@ class MainActivity : Activity() {
             return
         }
         val end = first + visible >= total
-        placeView.text = "${if (end) 100 else pctOf(blocks[first.coerceIn(0, blocks.size - 1)].at)}% read"
+        val at = if (pdf != null) currentAt() else blocks[first.coerceIn(0, blocks.size - 1)].at
+        placeView.text = "${if (end) 100 else pctOf(at)}% read"
     }
 
     private fun toggleMode() {
@@ -286,6 +369,13 @@ class MainActivity : Activity() {
 
     private fun resize(step: Int) {
         val at = currentAt()
+        if (pdf != null) {
+            zoom = PdfPlace.zoomStep(zoom, if (step > 0) 1 else -1)
+            pagePending.clear()
+            adapter.notifyDataSetChanged()
+            goTo(at)
+            return
+        }
         sizeSp = (sizeSp + step).coerceIn(MIN_SP, MAX_SP)
         adapter.notifyDataSetChanged()
         goTo(at)
@@ -305,7 +395,7 @@ class MainActivity : Activity() {
         val idx = Loader.indexAt(blocks, at.toLong())
         val input = EditText(this)
         input.inputType = InputType.TYPE_CLASS_TEXT
-        input.setText(headingBefore(idx).ifEmpty { "${pctOf(at)}%" })
+        input.setText(if (pdf != null) "Page ${PdfPlace.page(at) + 1}" else headingBefore(idx).ifEmpty { "${pctOf(at)}%" })
         input.setSelection(input.text.length)
         AlertDialog.Builder(this)
             .setTitle("Add bookmark")
@@ -401,12 +491,29 @@ class MainActivity : Activity() {
 
         override fun getItemId(position: Int): Long = position.toLong()
 
-        override fun getViewTypeCount(): Int = 2
+        override fun getViewTypeCount(): Int = 3
 
-        override fun getItemViewType(position: Int): Int = if (blocks[position].t == "img") 1 else 0
+        override fun getItemViewType(position: Int): Int = when (blocks[position].t) {
+            "img" -> 1
+            "page" -> 2
+            else -> 0
+        }
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val b = blocks[position]
+            if (b.t == "page") {
+                val v = convertView as? HorizontalScrollView ?: HorizontalScrollView(this@MainActivity).also {
+                    it.isHorizontalScrollBarEnabled = false
+                    it.layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    it.setPadding(0, 0, 0, dp(8))
+                    val image = ImageView(this@MainActivity)
+                    image.scaleType = ImageView.ScaleType.FIT_XY
+                    image.setBackgroundColor(android.graphics.Color.WHITE)
+                    it.addView(image)
+                }
+                bindPage(v, position)
+                return v
+            }
             if (b.t == "img") {
                 val v = (convertView as? ImageView) ?: ImageView(this@MainActivity).also {
                     it.adjustViewBounds = true
@@ -419,6 +526,32 @@ class MainActivity : Activity() {
             val v = (convertView as? TextView) ?: TextView(this@MainActivity)
             bind(v, b)
             return v
+        }
+    }
+
+    private fun bindPage(v: HorizontalScrollView, position: Int) {
+        val doc = pdf ?: return
+        val image = v.getChildAt(0) as ImageView
+        val width = pageWidth()
+        image.layoutParams = FrameLayout.LayoutParams(width, pageHeightPx(position))
+        image.contentDescription = "Page ${position + 1}"
+        val key = position * 1000 + zoom
+        val cached = pageCache.get(key)
+        if (cached != null) {
+            image.setImageBitmap(cached)
+            return
+        }
+        image.setImageDrawable(null)
+        if (!pagePending.add(key)) return
+        pageWork.execute {
+            val bmp = doc.render(position, width)
+            ui.post {
+                pagePending.remove(key)
+                if (pdf === doc && bmp != null) {
+                    pageCache.put(key, bmp)
+                    adapter.notifyDataSetChanged()
+                }
+            }
         }
     }
 
