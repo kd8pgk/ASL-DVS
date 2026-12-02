@@ -148,6 +148,19 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         return added
     }
 
+    fun restore(saved: List<Item>, stop: Boolean) {
+        synchronized(lock) {
+            if (items.isNotEmpty() || current != null) return
+            items += saved.take(MAX_ITEMS)
+            seq = maxOf(seq, items.maxOfOrNull { it.id } ?: 0)
+            stopped = stop
+            ensureWorker()
+        }
+        kick()
+    }
+
+    fun items(): List<Item> = synchronized(lock) { items.toList() }
+
     fun pause(id: Int): Boolean {
         synchronized(lock) {
             val it = items.firstOrNull { x -> x.id == id } ?: return false
