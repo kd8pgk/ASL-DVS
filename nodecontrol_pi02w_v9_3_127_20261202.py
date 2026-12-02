@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.126-pi02w"
+VERSION      = "9.3.127-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -14654,9 +14654,6 @@ class CryptCheck:
 
 _crypt = CryptCheck(log.warning)
 
-
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
 
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):

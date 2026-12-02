@@ -1,6 +1,12 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_126_20261201.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_127_20261202.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.127-pi02w (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed `_crypt_verify`, a one-line wrapper around the shared `CryptCheck` that nothing called.
 
 ## 9.3.126-pi02w (2026-12-01)
 
