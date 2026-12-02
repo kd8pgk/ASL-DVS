@@ -899,6 +899,45 @@
   exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/nulldownloader-android-vX.Y.Z/NullDownloaderMobile-X.Y.Z.apk`
 
+## Null Reader Mobile (`nullreader-android/`)
+
+- **Null Reader Mobile** is the Android sibling of Null Reader, in its own
+  top-level folder, Kotlin/Gradle like the other Android apps. Package
+  `io.github.kd8pgk.nullreader` (never changes), its own `app/debug.keystore`
+  (committed, not shared). Not on the stable/testing channels.
+- **Asks for no permission** in phases 1 to 3: no `INTERNET`, no storage. Files
+  come through `ACTION_OPEN_DOCUMENT` and are read once into memory; no URI
+  grant is kept and no recent-files list exists. **There is no Pibrary on the
+  phone** (the owner's choice), so the app never needs the network.
+- **Bookmarks are the only thing written** (`Bookmarks.kt`): `bookmarks.json` in
+  `noBackupFilesDir`, atomic, only on add, rename or remove; base name, SHA-256,
+  size, a character offset, a percent and a label, **never a folder path**. The
+  text size and the **As written** switch are not saved.
+- **Same places as desktop:** a place is an offset into the normalized text, so
+  `Prose.kt` and `Markdown.kt` stay faithful ports of `nullreader/src/text.js`
+  and `markdown.js` (the hyphen is kept when a line ends in one, for example).
+  Change the desktop original and the port in the same pull request.
+- **Plan** (phases): 1 text, Markdown, bookmarks (0.1.0); 2 e-books (EPUB,
+  FictionBook, ODT, DOCX, RTF, MOBI, CBZ), ported to Kotlin with
+  `java.util.zip`, with the desktop caps (encrypted and zip64 refused, no DOCTYPE
+  entities) and pictures checked by their first bytes (0.2.0); 3 PDF **Pages
+  only** with Android's own `PdfRenderer`, no library (0.3.0): the PDF is copied
+  into the private cache and deleted as soon as it is open, places are
+  `page * 10000 + position` like desktop (`PdfPlace.kt`). Reflow would need
+  pdf.js in a locked WebView: **ask the owner again before adding it**.
+- **Copies:** `MiniJson.kt` is an exact copy of Null Browser Mobile's apart from
+  the package line (`KT_COPIES`).
+- **Version** is `appVersion` (`X.Y.Z`) in `nullreader-android/app/build.gradle.kts`;
+  any change raises it and adds an entry at the top of
+  `changelogs/nullreader_android.md` with its "Current version" line updated
+  (`check_android_app`). No comments in its Kotlin or Gradle files; no libraries
+  beyond the Kotlin standard library (and JUnit for tests).
+- The `nullreader-android` workflow builds, tests and lints every change and,
+  on `main`, publishes a pre-release `nullreader-android-vX.Y.Z`.
+- **After a build is merged, post its APK download link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/nullreader-android-vX.Y.Z/NullReaderMobile-X.Y.Z.apk`
+
 ## Workflow
 
 - After a build is pushed, open the pull request and merge it, without
