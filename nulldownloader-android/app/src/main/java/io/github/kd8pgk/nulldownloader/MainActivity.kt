@@ -1,0 +1,446 @@
+package io.github.kd8pgk.nulldownloader
+
+import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    companion object {
+        const val REQ_NOTES = 1
+        const val REQ_STORAGE = 2
+        const val CONFIRM_MS = 5000L
+    }
+
+    private class Row(
+        val card: LinearLayout,
+        val title: TextView,
+        val meta: TextView,
+        val reason: TextView,
+        val sha: TextView,
+        val bar: ProgressBar,
+        val buttons: LinearLayout,
+        var key: String = "",
+    )
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val rows = HashMap<Int, Row>()
+    private val armed = HashMap<Int, Long>()
+    private lateinit var list: LinearLayout
+    private lateinit var empty: TextView
+    private lateinit var noticeView: TextView
+    private lateinit var lineView: TextView
+    private lateinit var lineButton: Button
+    private lateinit var wifiSwitch: Switch
+    private lateinit var pauseAll: Button
+    private lateinit var incomingCard: LinearLayout
+    private lateinit var incomingText: TextView
+    private lateinit var input: EditText
+    private var waitingRelease = 0
+    private var shown = listOf<Int>()
+    @Volatile private var drawPending = false
+    private val listener: () -> Unit = { schedule() }
+
+    private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+
+    private fun color(id: Int): Int = resources.getColor(id, theme)
+
+    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView {
+        val t = TextView(this)
+        t.text = value
+        t.textSize = size
+        t.setTextColor(color(colorId))
+        if (bold) t.setTypeface(t.typeface, Typeface.BOLD)
+        return t
+    }
+
+    private fun button(label: String, onClick: () -> Unit): Button {
+        val b = Button(this, null, android.R.attr.buttonStyleSmall)
+        b.text = label
+        b.isAllCaps = false
+        b.minWidth = 0
+        b.setOnClickListener { onClick() }
+        return b
+    }
+
+    private fun card(): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.setBackgroundColor(color(R.color.card))
+        c.setPadding(dp(10), dp(8), dp(10), dp(8))
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.bottomMargin = dp(8)
+        c.layoutParams = lp
+        return c
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Engine.init(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(color(R.color.bg))
+        root.fitsSystemWindows = true
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setBackgroundColor(color(R.color.bar))
+        head.setPadding(dp(12), dp(6), dp(6), dp(6))
+        val title = text(getString(R.string.app_name), 18f, R.color.amber, true)
+        head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pauseAll = button("Pause all") { if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll() }
+        head.addView(pauseAll)
+        head.addView(button("Clear finished") { Engine.queue.clearFinished() })
+        root.addView(head)
+
+        val scroll = ScrollView(this)
+        scroll.isFillViewport = true
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(10), dp(10), dp(10), dp(10))
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val addRow = LinearLayout(this)
+        addRow.orientation = LinearLayout.HORIZONTAL
+        addRow.gravity = Gravity.CENTER_VERTICAL
+        input = EditText(this)
+        input.hint = "Paste a link to download"
+        input.setTextColor(color(R.color.text))
+        input.setHintTextColor(color(R.color.muted))
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        input.imeOptions = EditorInfo.IME_ACTION_GO
+        input.isSingleLine = true
+        input.setOnEditorActionListener { _, _, _ ->
+            addTyped()
+            true
+        }
+        addRow.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addRow.addView(button("Add") { addTyped() })
+        body.addView(addRow)
+
+        val line = card()
+        val lineTop = LinearLayout(this)
+        lineTop.orientation = LinearLayout.HORIZONTAL
+        lineTop.gravity = Gravity.CENTER_VERTICAL
+        wifiSwitch = Switch(this)
+        wifiSwitch.text = "Wi-Fi only"
+        wifiSwitch.setTextColor(color(R.color.text))
+        wifiSwitch.isChecked = Engine.wifiOnly
+        wifiSwitch.setOnCheckedChangeListener { _, on ->
+            Engine.wifiOnly = on
+            NetWatch.apply()
+            schedule()
+        }
+        lineTop.addView(wifiSwitch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        lineButton = button("") {
+            Engine.mode = when (Engine.mode) {
+                SlowMode.AUTO -> SlowMode.ON
+                SlowMode.ON -> SlowMode.OFF
+                SlowMode.OFF -> SlowMode.AUTO
+            }
+            schedule()
+        }
+        lineTop.addView(lineButton)
+        line.addView(lineTop)
+        lineView = text("", 12f, R.color.muted)
+        line.addView(lineView)
+        body.addView(line)
+
+        noticeView = text("", 13f, R.color.amber)
+        noticeView.setPadding(dp(4), dp(2), dp(4), dp(8))
+        noticeView.setOnClickListener { Engine.say("") }
+        body.addView(noticeView)
+
+        incomingCard = card()
+        incomingCard.addView(text("Add to queue?", 15f, R.color.amber, true))
+        incomingText = text("", 13f, R.color.text)
+        incomingCard.addView(incomingText)
+        val inButtons = LinearLayout(this)
+        inButtons.orientation = LinearLayout.HORIZONTAL
+        inButtons.addView(button("Add") { Engine.answerIncoming(true) })
+        inButtons.addView(button("Ignore") { Engine.answerIncoming(false) })
+        incomingCard.addView(inButtons)
+        body.addView(incomingCard)
+
+        empty = text("The queue is empty. Paste a link above, or share one to Null Downloader from another app.", 13f, R.color.muted)
+        empty.setPadding(dp(4), dp(12), dp(4), dp(12))
+        body.addView(empty)
+        list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        body.addView(list)
+
+        setContentView(root)
+        Engine.queue.onChange(listener)
+        handle(intent)
+        draw()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        KeepAlive.visible = true
+        KeepAlive.poke(this)
+        schedule()
+    }
+
+    override fun onStop() {
+        KeepAlive.visible = false
+        super.onStop()
+    }
+
+    private fun handle(i: Intent?) {
+        if (i == null) return
+        val links = when (i.action) {
+            Intent.ACTION_SEND -> Links.shared(i.getStringExtra(Intent.EXTRA_TEXT))
+            Intent.ACTION_VIEW -> listOfNotNull(Links.fromArg(i.dataString).ifEmpty { null })
+            else -> return
+        }
+        i.action = Intent.ACTION_MAIN
+        Engine.offer(links)
+    }
+
+    private fun askNotes() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTES)
+        }
+    }
+
+    private fun addTyped() {
+        if (Engine.addTyped(input.text.toString()) > 0) {
+            input.setText("")
+            askNotes()
+        }
+    }
+
+    private fun schedule() {
+        if (drawPending) return
+        drawPending = true
+        ui.postDelayed({
+            drawPending = false
+            if (!isDestroyed) draw()
+        }, 200)
+    }
+
+    private fun draw() {
+        val q = Engine.queue
+        pauseAll.text = if (q.isStopped()) "Resume all" else "Pause all"
+        lineButton.text = "Line: " + when (Engine.mode) {
+            SlowMode.AUTO -> "Auto"
+            SlowMode.ON -> "Slow"
+            SlowMode.OFF -> "Fast"
+        }
+        val hold = q.holdReason()
+        val slow = Slow.isActive(Engine.mode, Engine.meter.slow)
+        lineView.text = listOf(
+            if (hold.isNotEmpty()) hold.replaceFirstChar { it.uppercase() } + "." else "",
+            if (slow) "Slow line: files come in 256 KB pieces." else "",
+            if (Engine.meter.lastRate > 0) "Last speed " + Slow.rateLabel(Engine.meter.lastRate) + "." else "",
+        ).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { "One file at a time, in the order of the queue." }
+        noticeView.text = Engine.notice
+        noticeView.visibility = if (Engine.notice.isEmpty()) View.GONE else View.VISIBLE
+        val inc = Engine.incoming()
+        incomingCard.visibility = if (inc.isEmpty()) View.GONE else View.VISIBLE
+        incomingText.text = inc.take(10).joinToString("\n") { "${it.name}  (${it.host})" } + if (inc.size > 10) "\n…and ${inc.size - 10} more" else ""
+        val items = q.snapshot()
+        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        val ids = items.map { it.id }.toSet()
+        for (id in rows.keys.filter { it !in ids }) rows.remove(id)
+        armed.keys.retainAll(ids)
+        val order = items.map { it.id }
+        if (order != shown) {
+            list.removeAllViews()
+            for (id in order) list.addView(rows.getOrPut(id) { makeRow() }.card)
+            shown = order
+        }
+        for (v in items) fill(rows.getValue(v.id), v)
+    }
+
+    private fun makeRow(): Row {
+        val c = card()
+        val title = text("", 14f, R.color.text, true)
+        val meta = text("", 12f, R.color.muted)
+        val reason = text("", 12f, R.color.amber)
+        val sha = text("", 10f, R.color.muted)
+        sha.typeface = Typeface.MONOSPACE
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        bar.max = 1000
+        val scroll = HorizontalScrollView(this)
+        val buttons = LinearLayout(this)
+        buttons.orientation = LinearLayout.HORIZONTAL
+        scroll.addView(buttons)
+        c.addView(title)
+        c.addView(meta)
+        c.addView(bar)
+        c.addView(reason)
+        c.addView(sha)
+        c.addView(scroll)
+        return Row(c, title, meta, reason, sha, bar, buttons)
+    }
+
+    private fun stateLabel(v: ItemView): String = when (v.state) {
+        DownloadQueue.WAITING -> "Waiting"
+        DownloadQueue.FETCHING -> "Downloading"
+        DownloadQueue.PAUSED -> "Paused"
+        DownloadQueue.CHECKING -> "Checking"
+        DownloadQueue.READY -> when (v.verdict) {
+            Quarantine.CLEAN -> "Checked: ${v.label.ifEmpty { "file" }}, ready to release"
+            Quarantine.PROGRAM -> "A program (${v.label}): released only on a second tap"
+            else -> "Held: ${v.label.ifEmpty { "this file" }}"
+        }
+        DownloadQueue.RELEASED -> "Saved to Downloads as ${v.savedName}"
+        DownloadQueue.FAILED -> "Failed"
+        DownloadQueue.LOGIN -> "Needs a sign-in"
+        else -> "Cancelled"
+    }
+
+    private fun fill(r: Row, v: ItemView) {
+        r.title.text = v.name
+        val size = if (v.total > 0) Notes.size(v.got) + " of " + Notes.size(v.total) else if (v.got > 0) Notes.size(v.got) else ""
+        val rate = if (v.state == DownloadQueue.FETCHING && v.rate > 0) Slow.rateLabel(v.rate.toDouble()) else ""
+        r.meta.text = listOf(stateLabel(v), v.host, size, rate).filter { it.isNotEmpty() }.joinToString(" · ")
+        val showBar = v.state == DownloadQueue.FETCHING || v.state == DownloadQueue.PAUSED || v.state == DownloadQueue.WAITING && v.got > 0
+        r.bar.visibility = if (showBar) View.VISIBLE else View.GONE
+        if (v.total > 0) {
+            r.bar.isIndeterminate = false
+            r.bar.progress = (v.got * 1000 / v.total).toInt().coerceIn(0, 1000)
+        } else r.bar.isIndeterminate = v.state == DownloadQueue.FETCHING
+        val retry = if (v.state == DownloadQueue.FETCHING && v.retryReason.isNotEmpty()) {
+            val secs = ((v.retryAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+            "${v.retryReason}; trying again" + if (secs > 0) " in ${secs}s" else ""
+        } else ""
+        val armedNow = (armed[v.id] ?: 0L) > System.currentTimeMillis()
+        val reasonText = listOf(v.reason, retry, if (armedNow) "Tap again to release it to Downloads." else "").filter { it.isNotEmpty() }.joinToString("\n")
+        r.reason.text = reasonText
+        r.reason.visibility = if (reasonText.isEmpty()) View.GONE else View.VISIBLE
+        r.sha.text = if (v.sha.isNotEmpty()) "SHA-256 ${v.sha}" else ""
+        r.sha.visibility = if (v.sha.isEmpty()) View.GONE else View.VISIBLE
+        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease"
+        if (key == r.key) return
+        r.key = key
+        r.buttons.removeAllViews()
+        for ((label, fn) in buttonsFor(v, armedNow)) r.buttons.addView(button(label, fn))
+    }
+
+    private fun buttonsFor(v: ItemView, armedNow: Boolean): List<Pair<String, () -> Unit>> {
+        val q = Engine.queue
+        val id = v.id
+        return when (v.state) {
+            DownloadQueue.WAITING -> listOf("Pause" to { q.pause(id); Unit }, "Up" to { q.move(id, -1); Unit }, "Down" to { q.move(id, 1); Unit }, "Cancel" to { q.cancel(id); Unit })
+            DownloadQueue.FETCHING -> listOf("Pause" to { q.pause(id); Unit }, "Cancel" to { q.cancel(id); Unit })
+            DownloadQueue.PAUSED -> listOf("Resume" to { q.resume(id); Unit }, "Cancel" to { q.cancel(id); Unit })
+            DownloadQueue.READY -> {
+                val label = when {
+                    waitingRelease == id -> "Saving…"
+                    v.verdict == Quarantine.CLEAN -> "Release"
+                    armedNow -> "Release now"
+                    v.verdict == Quarantine.PROGRAM -> "Release program"
+                    else -> "Release anyway"
+                }
+                listOf(label to { release(v) }, "Discard" to { q.cancel(id); Unit })
+            }
+            DownloadQueue.RELEASED -> (if (v.verdict == Quarantine.CLEAN) listOf("Open" to { open(id) }) else emptyList()) + listOf("Remove" to { q.remove(id); Unit })
+            DownloadQueue.LOGIN -> listOf("Open in browser" to { browse(v.url) }, "Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
+            DownloadQueue.FAILED -> listOf("Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
+            DownloadQueue.CANCELLED -> listOf("Remove" to { q.remove(id); Unit })
+            else -> emptyList()
+        }
+    }
+
+    private fun release(v: ItemView) {
+        if (waitingRelease != 0) return
+        val now = System.currentTimeMillis()
+        val confirmed = v.verdict == Quarantine.CLEAN || (armed[v.id] ?: 0L) > now
+        if (!confirmed) {
+            armed[v.id] = now + CONFIRM_MS
+            ui.postDelayed({ schedule() }, CONFIRM_MS + 50)
+            schedule()
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            armed[v.id] = now + 60000
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+            return
+        }
+        armed.remove(v.id)
+        waitingRelease = v.id
+        schedule()
+        Thread {
+            val msg = Engine.release(v.id, true)
+            ui.post {
+                waitingRelease = 0
+                Engine.say(msg)
+            }
+        }.start()
+    }
+
+    private fun open(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        if (item.verdict != Quarantine.CLEAN || item.saved.isEmpty()) {
+            Engine.say("Open it from the Downloads folder.")
+            return
+        }
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(item.saved), Saver.mimeFor(item)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(view)
+        } catch (e: ActivityNotFoundException) {
+            Engine.say("No app on this phone opens ${item.savedName}.")
+        } catch (e: SecurityException) {
+            Engine.say("Open it from the Downloads folder.")
+        }
+    }
+
+    private fun browse(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: ActivityNotFoundException) {
+            Engine.say("No browser was found to open the sign-in page.")
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_STORAGE) return
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        val id = armed.entries.firstOrNull { it.value > System.currentTimeMillis() }?.key
+        if (!granted) {
+            armed.clear()
+            Engine.say("Saving to Downloads needs storage permission. The file stays in quarantine.")
+            return
+        }
+        val v = Engine.queue.snapshot().firstOrNull { it.id == id } ?: return
+        release(v)
+    }
+
+    override fun onDestroy() {
+        Engine.queue.offChange(listener)
+        ui.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+}
