@@ -1,6 +1,12 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_80_20261201.py`. Newest entries first.
+Current file: `44helper_v0_1_81_20261202.py`. Newest entries first.
+
+## 0.1.81 (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed `_crypt_verify`, a one-line wrapper around the shared `CryptCheck` that nothing called any more (the login uses `_crypt` directly).
 
 ## 0.1.80 (2026-12-01)
 

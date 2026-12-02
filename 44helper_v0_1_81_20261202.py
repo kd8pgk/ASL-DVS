@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.80"
+APP_VERSION = "0.1.81"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -350,9 +350,6 @@ class CryptCheck:
 
 _crypt = CryptCheck(lambda text: log("WARNING: " + text))
 
-
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
 
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
