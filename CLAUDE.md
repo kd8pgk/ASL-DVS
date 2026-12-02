@@ -869,8 +869,7 @@
   itself and reports each minute). Note the result in the pull
   request.
 - **Unused code.** A page function that `check_repo.py` reports as never named
-  is removed in that tool's next release (today: `_ovLevelLabel` and
-  `qmEsc` in 44helper).
+  is removed in that tool's next release (none today).
 - **Docs follow the code.** When `check_repo.py` notes that a summary in
   `docs/src/` names a replaced file, recheck that summary against the new
   code (constants, routes, counts) before it is rebuilt, and update its source

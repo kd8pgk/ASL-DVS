@@ -24,7 +24,7 @@ SHARED_AUTH_STATE = "/run/asl_dvs/auth_session.json"
 SERVERS = {
     "nodecontrol": {"file": "nodecontrol_v9_3_120_20261201.py", "port": 8989, "scheme": "http"},
     "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_126_20261201.py", "port": 8989, "scheme": "https", "plain_loopback": True},
-    "sysmon": {"file": "sysmon_v6_13_109_20261201.py", "port": 9999, "scheme": "https", "plain_loopback": True},
+    "sysmon": {"file": "sysmon_v6_13_110_20261202.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "sysmon_pi02w": {"file": "sysmon_pi02w_v6_13_98_20261201.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "nodetalker": {"file": "nodetalker_v0_16_3_20261201.py", "port": 8993, "scheme": "https", "health": "/api/health", "plain_loopback": True},
     "amp_nodetalker": {"file": "amp_nodetalker_v0_3_7_20261101.py", "port": 8993, "scheme": "https", "health": "/api/health"},
@@ -37,7 +37,7 @@ SERVERS = {
                 "dirs_env": {"INSTMON_CONFIG_DIR": "config", "INSTMON_LIBRARY_DIR": "library"},
                 "files_env": {"INSTMON_SUITELOG": "run/suitelog.jsonl", "INSTMON_SUITELOG_FLAG": "run/suitelog.on",
                               "INSTMON_RECORDER_STATUS_URL": None}},
-    "wifimon": {"file": "wifimon_v5_62_0_20261201.py", "port": 8991, "scheme": "http", "health": "/api/whoami",
+    "wifimon": {"file": "wifimon_v5_63_0_20261202.py", "port": 8991, "scheme": "http", "health": "/api/whoami",
                 "health_expect": b'"version"', "error_keys": ("message",)},
     "44helper": {"file": "44helper_v0_1_80_20261201.py", "port": 9997, "scheme": "http",
                  "error_keys": ("message",)},

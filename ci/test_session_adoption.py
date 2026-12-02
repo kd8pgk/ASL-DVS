@@ -54,7 +54,7 @@ MODULES = {
     "instmon": (load("instmon_v[0-9]*.py", "sa_im"), "strict", spec()),
     "pibrary": (load("pibrary_v[0-9]*.py", "sa_pib"), "standard", spec(shadow="_read_pass_hash")),
     "wifimon": (load("wifimon_v[0-9]*.py", "sa_wm"), "standard",
-                spec(issue="_session_new", check="_session_touch", fail="_auth_record_failure",
+                spec(fail="_auth_record_failure",
                      success="_auth_record_success", cookie="_COOKIE_NAME", shadow="_root_shadow_hash",
                      clock="monotonic", log="log")),
     "44helper": (load("44helper_v[0-9]*.py", "sa_44"), "strict",

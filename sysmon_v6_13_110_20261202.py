@@ -43,7 +43,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.109"
+VERSION      = "6.13.110"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -26842,7 +26842,7 @@ def _dstar_gw_checks() -> dict:
         row(f"remotePort = {kv.get('remotePort', '(not set)')}", "Remote control UDP port",
             "pass" if port_ok else "fail", None if port_ok else "Set remotePort to a free UDP port, e.g. 10022")
         if port_ok:
-            lis, lprob = _ts_udp_listeners()
+            lis, lprob = _udp_listeners()
             if lprob:
                 row(f"UDP {port}", "Remote control listening", "info", f"Can't check: {lprob}")
             else:
@@ -32619,7 +32619,7 @@ def _ts_ab_ports() -> "tuple[dict, str]":
         return ports, str(f)
     return {}, ""
 
-def _ts_udp_listeners() -> "tuple[dict, str]":
+def _udp_listeners() -> "tuple[dict, str]":
     out, prob = _cmd_or_problem(["ss", "-Hlunp"], 6)
     res = {}
     for ln in out.splitlines():
@@ -32640,7 +32640,7 @@ def _ts_ports():
         return {"cmd": "rpt.conf", "raw": "", "summary": {"status": "info", "headline": "No USRP bridge nodes in rpt.conf"}}
     ab, ab_file = _ts_ab_ports()
     m17 = _m17_read_config()
-    lis, lprob = _ts_udp_listeners()
+    lis, lprob = _udp_listeners()
     raw = ["rpt.conf: " + ", ".join(f"[{n}] USRP/{h}:{a}:{b}" for n, h, a, b in usrp),
            f"Analog_Bridge.ini ({ab_file or 'not found'}): rxPort={ab.get('rxport', '?')} txPort={ab.get('txport', '?')}",
            f"USRP2M17.ini ({m17.get('ini_path') or 'not found'}): LocalPort={m17.get('usrp_local_port') or '?'} "

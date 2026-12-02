@@ -1,6 +1,12 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_62_0_20261201.py`. Newest entries first.
+Current file: `wifimon_v5_63_0_20261202.py`. Newest entries first.
+
+## 5.63.0 (2026-12-02)
+
+Shared-code tidy-up. This is a release: functions were renamed (no change in behaviour).
+
+- **Session functions renamed** to the names the other tools use: `_session_new` is `_issue_session` and `_session_touch` is `_check_session`. The code is the same as Pibrary's; nothing a user sees changes.
 
 ## 5.62.0 (2026-12-01)
 
