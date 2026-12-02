@@ -1,6 +1,12 @@
 # instmon changelog
 
-Current file: `instmon_v2_121_0_20261201.py`.
+Current file: `instmon_v2_122_0_20261202.py`.
+
+## 2.122.0 (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed `_crypt_verify`, a one-line wrapper around the shared `CryptCheck` that nothing called.
 
 ## 2.121.0 (2026-12-01)
 

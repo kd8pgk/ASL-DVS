@@ -40,7 +40,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.121.0"
+VERSION ="2.122.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -275,9 +275,6 @@ class CryptCheck:
 
 _crypt = CryptCheck(lambda text: log_event(text, "warn"))
 
-
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
 
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
