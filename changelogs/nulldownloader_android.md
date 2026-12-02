@@ -1,6 +1,13 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.3.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.4.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.4.0 (2026-12-02)
+
+Phase 4: hand-off from Null Browser Mobile (0.11.0).
+
+- Links sent from Null Browser Mobile's **Downloads** sheet arrive like any shared link, in the **Add to queue?** card, which now says where they came from (**from Null Browser**, or **from another app**). The name comes from Android's record of the sending app and is shown only as a label; nothing is queued without **Add**. A page sent whole is read for its file links (phase 3).
+- **A link with a sign-in** (Null Browser Mobile's **Send with *host* sign-in…**) comes to a separate hand-off screen (`HandOffActivity`), which takes it only when Android names the sender as Null Browser Mobile and its signing certificate matches the expected key (`Signer.kt`); anything else is refused with a note. The card says **with a sign-in for *host***; on **Add** the cookie becomes that file's in-memory sign-in, exactly as if pasted (never written to `queue.json`, sent only to its own site, forgotten when the file is done, refused or the app closes); on **Ignore** it is dropped. Both test apps are signed with keys kept in the repository, so the check ties the hand-off to these builds rather than proving who built them; the owner chose to allow it.
 
 ## 0.3.0 (2026-12-02)
 

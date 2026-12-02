@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.StatFs
 import java.io.File
 
-class Incoming(val url: String, val host: String, val name: String)
+class Incoming(val url: String, val host: String, val name: String, val cookie: String? = null)
 
 object Engine {
     const val SPARE_BYTES = 64L * 1024 * 1024
@@ -17,6 +17,10 @@ object Engine {
     @Volatile var wifiOnly = true
     @Volatile var notice = ""
     private val incoming = mutableListOf<Incoming>()
+    @Volatile var incomingFrom = ""
+    val SENDERS = mapOf("io.github.kd8pgk.nullbrowser" to "Null Browser")
+
+    fun senderName(pkg: String?): String = SENDERS[pkg ?: ""] ?: "another app"
     lateinit var base: File
     lateinit var downloader: Downloader
     lateinit var queue: DownloadQueue
@@ -79,16 +83,21 @@ object Engine {
         return Incoming(link.url, link.host, Names.safe(Names.fromUrl(link.url))) to ""
     }
 
-    fun offer(links: List<String>) {
+    fun offer(links: List<String>, from: String = "another app", cookie: String? = null) {
         val problems = mutableListOf<String>()
         synchronized(incoming) {
             for (raw in links) {
                 val (inc, why) = check(raw)
                 if (inc == null) problems += why
-                else if (incoming.size < MAX_INCOMING && incoming.none { it.url == inc.url }) incoming += inc
+                else {
+                    val withCookie = if (cookie != null) Incoming(inc.url, inc.host, inc.name, cookie) else inc
+                    incoming.removeAll { it.url == inc.url && cookie != null }
+                    if (incoming.size < MAX_INCOMING && incoming.none { it.url == inc.url }) incoming += withCookie
+                }
             }
         }
         if (links.isEmpty()) problems += "No web link was found in what was shared."
+        incomingFrom = from
         notice = problems.distinct().take(3).joinToString("\n")
         queue.changed()
     }
@@ -97,8 +106,17 @@ object Engine {
 
     fun answerIncoming(add: Boolean) {
         val list = synchronized(incoming) { incoming.toList().also { incoming.clear() } }
-        if (add && list.isNotEmpty()) queue.add(list.map { Triple(it.url, it.host, it.name) })
-        else queue.changed()
+        if (add && list.isNotEmpty()) {
+            val added = queue.add(list.map { Triple(it.url, it.host, it.name) })
+            var signed = 0
+            for ((i, it) in added.withIndex()) {
+                val c = list.getOrNull(i)?.cookie ?: continue
+                Signins.put(it.id, "Cookie" to c)
+                signed += 1
+            }
+            notice = "${added.size} added to the queue" + if (signed > 0) ", $signed with the sign-in from Null Browser (kept in memory only, sent only to its own site)." else "."
+            queue.changed()
+        } else queue.changed()
     }
 
     fun addTyped(text: String): Int {

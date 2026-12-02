@@ -1,6 +1,18 @@
 # Null Browser Mobile changelog
 
-Current version: `0.10.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.11.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.11.0 (2026-12-02)
+
+Hand-off to Null Downloader Mobile.
+
+- **Send to Null Downloader** (`HandOff.kt`). When Null Downloader Mobile is installed, the **Downloads** sheet offers **Send this page to Null Downloader** (it lists the page's file links itself), **Send all N to Null Downloader**, and **Send to Null Downloader** on each file. Downloads do not have to be allowed for **Send this page**. Links go to that one app by name (an explicit share to `io.github.kd8pgk.nulldownloader`), only plain `http`/`https` links without a password, the `#` part taken off, at most 50; Null Downloader always asks **Add to queue?** before anything is fetched.
+- **Send with *host* sign-in…** on each file sends that one link with the site's cookies from this run (`CookieManager`, one line, 8 KB at most), after a question that says what goes where. It is sent only when the installed Null Downloader is signed with its expected key (`Signer.kt`, SHA-256 of every signing certificate), to its hand-off screen by name, with `startActivityForResult` so Null Downloader can check in turn that the sender is Null Browser Mobile with its own key. Null Downloader keeps it in memory only and sends it only to that site. **Note:** both test apps are signed with keys kept in the repository, so this check proves the app came from these test builds, not that nobody else built it; the owner chose to allow it on that basis.
+- The other sends carry no sign-in.
+- The app now declares that it looks for Null Downloader Mobile (`<queries>`), which Android 11 and later need to see whether it is installed.
+- **Tests.** Which links are sent (web only, no password, no `#`, at most 50), the sign-in limits, and the key check (every signer must match).
+
+`Signer.kt` is kept identical in both apps apart from the package line (`KT_COPIES`).
 
 ## 0.10.0 (2026-11-30)
 
