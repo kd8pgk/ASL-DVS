@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.16.3"
+VERSION = "0.16.4"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 

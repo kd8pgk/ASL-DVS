@@ -1,6 +1,12 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_16_3_20261201.py`. Newest entries first.
+Current file: `nodetalker_v0_16_4_20261202.py`. Newest entries first.
+
+## 0.16.4 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused `sess_drop`, `sess_drop_all`, `sess_cookie_clear` and `auth_drop` (logout goes through `_revoke_all_sessions`), the unused `_crypt_verify` wrapper, the constants `HP_GAIN2`, `AMI_REPLY_SEC` and `AMI_MAX_BYTES`, and a second `return` that could never run in the login guard of the POST handler. Node Talker is no longer listed for those shared functions in `USED_BY`, and `_crypt_verify` comes off the Node Recorder copy list.
 
 ## 0.16.3 (2026-12-01)
 

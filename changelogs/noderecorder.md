@@ -1,6 +1,12 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_20_2_20261201.py`. Newest entries first.
+Current file: `noderecorder_v0_20_3_20261202.py`. Newest entries first.
+
+## 0.20.3 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused `sess_drop`, `sess_cookie_clear` and `_crypt_verify` and the constants `AMI_REPLY_SEC` and `AMI_MAX_BYTES`. Node Recorder is no longer listed for those shared functions in `USED_BY`, and `_crypt_verify` comes off the copy list shared with Node Talker.
 
 ## 0.20.2 (2026-12-01)
 
