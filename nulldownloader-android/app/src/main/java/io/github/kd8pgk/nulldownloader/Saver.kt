@@ -28,6 +28,7 @@ object Saver {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) saveStore(c, held, name, mime, sha) else saveOld(c, held, name, mime, sha)
     }
 
+    @android.annotation.TargetApi(29)
     private fun saveStore(c: Context, held: File, name: String, mime: String, sha: String): Pair<String, String>? {
         val r = c.contentResolver
         val values = ContentValues().apply {
