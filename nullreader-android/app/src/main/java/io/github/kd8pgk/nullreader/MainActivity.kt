@@ -1,0 +1,470 @@
+package io.github.kd8pgk.nullreader
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.text.style.UnderlineSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AbsListView
+import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+
+class MainActivity : Activity() {
+    companion object {
+        const val REQ_OPEN = 1
+        const val MAX_READ = 32L * 1024 * 1024
+        const val MIN_SP = 12
+        const val MAX_SP = 34
+    }
+
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var store: BookmarkFile
+    private var marks: List<Bookmark> = emptyList()
+    private var book: Book? = null
+    private var written = false
+    private var blocks: List<Block> = emptyList()
+    private var sizeSp = 18
+    private lateinit var list: ListView
+    private lateinit var info: TextView
+    private lateinit var placeView: TextView
+    private lateinit var notice: TextView
+    private lateinit var modeButton: Button
+    private lateinit var markButton: Button
+    private lateinit var listButton: Button
+    private lateinit var light: Typeface
+    private val adapter = BlockAdapter()
+
+    private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+
+    private fun color(id: Int): Int = resources.getColor(id, theme)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        light = resources.getFont(R.font.readex_pro_light)
+        store = BookmarkFile(noBackupFilesDir)
+        val read = store.read()
+        marks = read.first
+        build()
+        if (read.second.isNotEmpty()) say(read.second)
+        showEmpty()
+    }
+
+    private fun button(label: String, click: () -> Unit): Button {
+        val b = Button(this)
+        b.text = label
+        b.isAllCaps = false
+        b.setTextColor(color(R.color.text))
+        b.setBackgroundColor(color(R.color.card))
+        b.setPadding(dp(10), 0, dp(10), 0)
+        b.minWidth = 0
+        b.minimumWidth = 0
+        b.setOnClickListener { click() }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+        b.layoutParams = lp
+        return b
+    }
+
+    private fun build() {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(color(R.color.bg))
+        root.fitsSystemWindows = true
+
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.setBackgroundColor(color(R.color.bar))
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.addView(button("Open") { pick() })
+        markButton = button("Bookmark") { addMark() }
+        bar.addView(markButton)
+        listButton = button("Bookmarks") { showMarks() }
+        bar.addView(listButton)
+        modeButton = button("As written") { toggleMode() }
+        bar.addView(modeButton)
+        bar.addView(button("A−") { resize(-2) })
+        bar.addView(button("A+") { resize(2) })
+        val scroll = android.widget.HorizontalScrollView(this)
+        scroll.isHorizontalScrollBarEnabled = false
+        scroll.addView(bar)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        info = TextView(this)
+        info.setTextColor(color(R.color.muted))
+        info.textSize = 12f
+        info.setPadding(dp(12), dp(6), dp(12), dp(2))
+        info.maxLines = 2
+        root.addView(info)
+
+        notice = TextView(this)
+        notice.setTextColor(color(R.color.amber))
+        notice.textSize = 13f
+        notice.setPadding(dp(12), dp(2), dp(12), dp(4))
+        notice.visibility = View.GONE
+        root.addView(notice)
+
+        list = ListView(this)
+        list.divider = null
+        list.setBackgroundColor(color(R.color.bg))
+        list.adapter = adapter
+        list.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
+            override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {
+                showWhere(first, visible, total)
+            }
+        })
+        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        placeView = TextView(this)
+        placeView.setTextColor(color(R.color.muted))
+        placeView.textSize = 12f
+        placeView.setBackgroundColor(color(R.color.bar))
+        placeView.setPadding(dp(12), dp(6), dp(12), dp(6))
+        root.addView(placeView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setContentView(root)
+    }
+
+    private fun say(text: String) {
+        notice.text = text
+        notice.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun showEmpty() {
+        info.text = "Nothing is kept: no history, no recent files. Only your bookmarks are saved."
+        placeView.text = ""
+        markButton.isEnabled = false
+        listButton.isEnabled = false
+        modeButton.isEnabled = false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pick() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        startActivityForResult(i, REQ_OPEN)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode == REQ_OPEN && resultCode == RESULT_OK && uri != null) load(uri)
+    }
+
+    private fun nameOf(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) return it.getString(0) ?: ""
+            }
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment ?: ""
+    }
+
+    private fun readCapped(input: InputStream): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > MAX_READ) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun load(uri: Uri) {
+        say("Opening…")
+        val name = nameOf(uri)
+        Thread {
+            var result: Opened
+            try {
+                val data = contentResolver.openInputStream(uri)?.use { readCapped(it) }
+                result = when {
+                    data == null -> Opened(null, "the file could not be read, or is larger than ${MAX_READ / 1024 / 1024} MB")
+                    else -> Loader.fromBytes(data, name)
+                }
+            } catch (e: Exception) {
+                result = Opened(null, "the file could not be read")
+            }
+            ui.post { show(result) }
+        }.start()
+    }
+
+    private fun show(r: Opened) {
+        val b = r.book
+        if (b == null) {
+            say(r.error.replaceFirstChar { it.uppercase() } + ".")
+            return
+        }
+        say("")
+        book = b
+        written = false
+        layout(0)
+        val mine = marks.count { it.hash == b.hash }
+        info.text = "${b.name} · ${b.encoding} · ${Loader.sizeText(b.size)}${if (b.kind == "markdown") " · Markdown" else ""}${if (mine > 0) " · $mine bookmark${if (mine == 1) "" else "s"}" else ""}"
+        markButton.isEnabled = true
+        listButton.isEnabled = true
+        modeButton.isEnabled = b.kind != "mono"
+        modeButton.text = "As written"
+    }
+
+    private fun layout(at: Int) {
+        val b = book ?: return
+        blocks = Loader.layout(b, written).blocks
+        adapter.notifyDataSetChanged()
+        goTo(at)
+    }
+
+    private fun goTo(at: Int) {
+        if (blocks.isEmpty()) return
+        list.setSelectionFromTop(if (at <= 0) 0 else Loader.indexAt(blocks, at.toLong()), 0)
+    }
+
+    private fun currentAt(): Int {
+        if (blocks.isEmpty()) return 0
+        return blocks[list.firstVisiblePosition.coerceIn(0, blocks.size - 1)].at
+    }
+
+    private fun lengthOf(): Int = book?.text?.length ?: 0
+
+    private fun pctOf(at: Int): Int {
+        val n = lengthOf()
+        return if (n == 0) 0 else Math.round(at.toDouble() * 100 / n).toInt().coerceIn(0, 100)
+    }
+
+    private fun showWhere(first: Int, visible: Int, total: Int) {
+        if (blocks.isEmpty() || total == 0) {
+            placeView.text = ""
+            return
+        }
+        val end = first + visible >= total
+        placeView.text = "${if (end) 100 else pctOf(blocks[first.coerceIn(0, blocks.size - 1)].at)}% read"
+    }
+
+    private fun toggleMode() {
+        if (book == null) return
+        val at = currentAt()
+        written = !written
+        modeButton.text = if (written) "Formatted" else "As written"
+        layout(at)
+    }
+
+    private fun resize(step: Int) {
+        val at = currentAt()
+        sizeSp = (sizeSp + step).coerceIn(MIN_SP, MAX_SP)
+        adapter.notifyDataSetChanged()
+        goTo(at)
+    }
+
+    private fun headingBefore(i: Int): String {
+        for (j in i downTo 0) {
+            if (blocks[j].t == "h") return Blocks.plain(blocks[j]).trim().take(80)
+        }
+        return ""
+    }
+
+    private fun addMark() {
+        val b = book ?: return
+        if (blocks.isEmpty()) return
+        val at = currentAt()
+        val idx = Loader.indexAt(blocks, at.toLong())
+        val input = EditText(this)
+        input.inputType = InputType.TYPE_CLASS_TEXT
+        input.setText(headingBefore(idx).ifEmpty { "${pctOf(at)}%" })
+        input.setSelection(input.text.length)
+        AlertDialog.Builder(this)
+            .setTitle("Add bookmark")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                val r = Bookmarks.add(marks, b.hash, b.name, b.size, at.toLong(), pctOf(at).toDouble(), input.text.toString())
+                if (r.entry == null) {
+                    say(r.error.replaceFirstChar { it.uppercase() } + ".")
+                } else {
+                    saveMarks(r.list)
+                    say("")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveMarks(list: List<Bookmark>) {
+        marks = list
+        if (!store.write(list)) say("The bookmarks could not be saved.")
+    }
+
+    private fun mineNow(): List<Bookmark> {
+        val b = book ?: return emptyList()
+        return marks.filter { it.hash == b.hash }.sortedBy { it.at }
+    }
+
+    private fun showMarks() {
+        val mine = mineNow()
+        if (mine.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Bookmarks").setMessage("This book has no bookmarks yet.").setPositiveButton("OK", null).show()
+            return
+        }
+        val labels = mine.map { "${it.label.ifEmpty { "Bookmark" }} · ${it.pct}%" }.toTypedArray()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Bookmarks (hold to rename or remove)")
+            .setItems(labels) { _, which -> goTo(mine[which].at.toInt()) }
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
+        dialog.listView.setOnItemLongClickListener { _, _, position, _ ->
+            dialog.dismiss()
+            manage(mine[position])
+            true
+        }
+    }
+
+    private fun manage(m: Bookmark) {
+        AlertDialog.Builder(this)
+            .setTitle(m.label.ifEmpty { "Bookmark" })
+            .setItems(arrayOf("Rename", "Remove")) { _, which ->
+                if (which == 0) rename(m) else saveMarks(Bookmarks.remove(marks, m.id))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun rename(m: Bookmark) {
+        val input = EditText(this)
+        input.inputType = InputType.TYPE_CLASS_TEXT
+        input.setText(m.label)
+        input.setSelection(input.text.length)
+        AlertDialog.Builder(this)
+            .setTitle("Rename bookmark")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ -> saveMarks(Bookmarks.rename(marks, m.id, input.text.toString())) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun spans(runs: List<Run>?, mono: Boolean): CharSequence {
+        val sb = SpannableStringBuilder()
+        for (r in runs ?: emptyList()) {
+            val from = sb.length
+            sb.append(r.text)
+            val to = sb.length
+            if (r.b && r.i) sb.setSpan(StyleSpan(Typeface.BOLD_ITALIC), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            else if (r.b) sb.setSpan(StyleSpan(Typeface.BOLD), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            else if (r.i) sb.setSpan(StyleSpan(Typeface.ITALIC), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (r.code || mono) sb.setSpan(TypefaceSpan("monospace"), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (r.link.isNotEmpty()) {
+                sb.setSpan(UnderlineSpan(), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan(color(R.color.blue)), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return sb
+    }
+
+    private inner class BlockAdapter : BaseAdapter() {
+        override fun getCount(): Int = blocks.size
+
+        override fun getItem(position: Int): Any = blocks[position]
+
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val v = (convertView as? TextView) ?: TextView(this@MainActivity)
+            bind(v, blocks[position])
+            return v
+        }
+    }
+
+    private fun bind(v: TextView, b: Block) {
+        var size = sizeSp.toFloat()
+        var face = light
+        var gravity = Gravity.START
+        var textColor = color(R.color.text)
+        var left = 0
+        var top = 0
+        var bottom = 10
+        var content: CharSequence
+        when (b.t) {
+            "h" -> {
+                size = sizeSp * (if (b.level in 1..2 || b.level == 0) 1.35f else 1.15f)
+                face = Typeface.create(light, Typeface.BOLD)
+                top = 14
+                content = if (b.runs != null) spans(b.runs, false) else b.text
+            }
+            "c" -> {
+                gravity = Gravity.CENTER_HORIZONTAL
+                content = b.text
+            }
+            "hr" -> {
+                gravity = Gravity.CENTER_HORIZONTAL
+                textColor = color(R.color.muted)
+                content = "* * *"
+            }
+            "v" -> {
+                left = 16
+                content = b.lines.joinToString("\n") { it.text }
+            }
+            "l" -> {
+                face = Typeface.MONOSPACE
+                size = sizeSp * 0.85f
+                bottom = 0
+                content = b.text
+            }
+            "pre" -> {
+                face = Typeface.MONOSPACE
+                size = sizeSp * 0.85f
+                textColor = color(R.color.blue)
+                content = b.text
+            }
+            "row" -> {
+                face = Typeface.MONOSPACE
+                size = sizeSp * 0.85f
+                bottom = 2
+                content = b.cells.joinToString(" | ") { c -> c.joinToString("") { it.text } }
+            }
+            "q" -> {
+                left = 16
+                textColor = color(R.color.muted)
+                content = spans(b.runs, false)
+            }
+            "li" -> {
+                left = 8 + b.depth * 18
+                bottom = 4
+                val sb = SpannableStringBuilder("${b.mark} ")
+                sb.append(spans(b.runs, false))
+                content = sb
+            }
+            else -> content = if (b.runs != null) spans(b.runs, false) else b.text
+        }
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        v.typeface = face
+        v.gravity = gravity
+        v.setTextColor(textColor)
+        v.setLineSpacing(0f, 1.25f)
+        v.setPadding(dp(14 + left), dp(top), dp(14), dp(bottom))
+        v.text = content
+    }
+}
