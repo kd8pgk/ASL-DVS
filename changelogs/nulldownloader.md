@@ -1,6 +1,12 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.8.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.8.1`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.8.1 (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed `safeName` in `src/quarantine.js`, which nothing called.
 
 ## 0.8.0 (2026-12-01)
 

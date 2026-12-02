@@ -1,6 +1,12 @@
 # Node Controller Desktop changelog
 
-Current version: `0.13.2`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.13.3`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.13.3 (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed `dropKey` in `src/layout.js`, a one-line wrapper around `putInSlot` that nothing called.
 
 ## 0.13.2 (2026-12-01)
 

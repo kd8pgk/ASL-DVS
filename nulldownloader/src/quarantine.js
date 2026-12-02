@@ -219,16 +219,6 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function safeName(serverName, kind) {
-  const base = path.posix.basename(String(serverName || '')).replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_').replace(/^\.+/, '').trim();
-  const want = KINDS[kind] ? KINDS[kind].ext : '';
-  let name = base || `download${want}`;
-  const ext = path.extname(name).toLowerCase();
-  name = `${name.slice(0, name.length - ext.length)}${want}`;
-  if (name.length > 140) name = `${name.slice(0, 136)}${want}`;
-  return name;
-}
-
 function uniqueName(name, exists) {
   if (!exists(name)) return name;
   const ext = path.extname(name);

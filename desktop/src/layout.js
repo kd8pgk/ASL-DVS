@@ -188,10 +188,6 @@ function putInSlot(s, key, slot) {
   return settle({ ...s, slots, sel: { ...s.sel, [slot]: key }, focus: slot, view: 'slots' });
 }
 
-function dropKey(s, key, slot) {
-  return putInSlot(s, key, slot);
-}
-
 function unslot(s, key) {
   const sl = slotOf(s, key);
   if (!sl) return s;
@@ -483,7 +479,6 @@ module.exports = {
   putLastHeard,
   dropLastHeard,
   putInSlot,
-  dropKey,
   unslot,
   addNext,
   setView,
