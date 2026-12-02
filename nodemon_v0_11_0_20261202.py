@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.10.2"
+VERSION = "0.11.0"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -45,7 +45,6 @@ AMI_HOST = "127.0.0.1"
 AMI_PORT = int(os.environ.get("NODEMON_AMI_PORT", "5038"))
 AMI_RETRY_SEC = 10.0
 AMI_REPLY_SEC = 5.0
-AMI_MAX_BYTES = 1000000
 ABINFO_GLOB = os.environ.get("NODEMON_ABINFO_GLOB", "/tmp/ABInfo_*.json")
 M17_INI = os.environ.get("NODEMON_M17_INI", "/opt/USRP2M17/USRP2M17.ini")
 SVX_CONF = os.environ.get("NODEMON_SVX_CONF", "/usr/local/etc/svxlink/svxlink.conf")
@@ -315,10 +314,6 @@ class CryptCheck:
 _crypt = CryptCheck(lambda text: log_event(text, "warn"))
 
 
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
-
-
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
         if warn is not None:
@@ -413,14 +408,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
         rec["renew"] = now
     return True, renew, int(rec["idle"] - now)
 
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-def sess_drop_all(store):
-    count = len(store)
-    store.clear()
-    return count
-
 def sess_cookie_name(name, secure):
     return ("__Host-" if secure else "") + name
 
@@ -430,9 +417,6 @@ def sess_cookie(name, token, max_age, secure):
     if secure:
         parts.append("Secure")
     return "; ".join(parts)
-
-def sess_cookie_clear(name, secure):
-    return sess_cookie(name, "", 0, secure)
 
 def sess_token_from(cookie_header, name):
     wanted = (name, "__Host-" + name)
@@ -797,37 +781,6 @@ def _ami_sections(text):
 
 _ami_pick_logged = set()
 
-def ami_credentials(conf_path, user="", secret=""):
-    if user and secret:
-        return user, secret
-    try:
-        with open(conf_path, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        return "", ""
-    name = ""
-    word = ""
-    section = ""
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith((";", "#")):
-            continue
-        if line.startswith("[") and "]" in line:
-            if name and word and section.lower() != "general":
-                return name, word
-            section = line[1:line.index("]")].strip()
-            name = section
-            word = ""
-            continue
-        if "=" in line:
-            k, _, v = line.partition("=")
-            if k.strip().lower() == "secret":
-                word = v.strip()
-    if name and word and section.lower() != "general":
-        return name, word
-    return "", ""
-
-
 def ami_msg(**fields):
     return ("".join(f"{k}: {v}\r\n" for k, v in fields.items()) + "\r\n").encode("utf-8")
 
@@ -875,30 +828,6 @@ def ami_read_many(fh, action_ids, seconds=10.0):
         if time.monotonic() > end:
             raise OSError("AMI did not answer in time")
     return got
-
-
-def ami_output(lines):
-    out = [ln[8:] for ln in lines if ln.startswith("Output: ")]
-    if out:
-        return "\n".join(out)
-    if any(ln.startswith("Response: Follows") for ln in lines):
-        body = [ln for ln in lines if not ln.startswith(("Response:", "ActionID:", "Privilege:", "--END COMMAND--"))]
-        return "\n".join(body)
-    return ""
-
-
-def etag_of(body):
-    import hashlib
-    return 'W/"' + hashlib.sha1(body).hexdigest()[:24] + '"'
-
-
-def etag_match(header, etag):
-    if not header:
-        return False
-    if header.strip() == "*":
-        return True
-    bare = etag[2:] if etag.startswith("W/") else etag
-    return any((i.strip()[2:] if i.strip().startswith("W/") else i.strip()) == bare for i in header.split(","))
 
 
 def with_work_ms(cls):
@@ -1016,72 +945,6 @@ def firewall_backend():
     except (OSError, subprocess.TimeoutExpired):
         pass
     return "none"
-
-def open_firewall_port(port, proto="tcp"):
-    import re
-    import subprocess
-    spec = "%d/%s" % (port, proto)
-    backend = firewall_backend()
-    if backend == "firewalld":
-        zone = subprocess.run(["firewall-cmd", "--get-default-zone"],
-                              capture_output=True, text=True, timeout=10).stdout.strip()
-        check = ["firewall-cmd", "--zone=" + zone, "--query-port=" + spec]
-        target = subprocess.run(["firewall-cmd", "--zone=" + zone, "--get-target"],
-                                capture_output=True, text=True, timeout=10).stdout.strip()
-        if target == "ACCEPT" or subprocess.run(check, capture_output=True, text=True,
-                                                timeout=10).stdout.strip() == "yes":
-            return "=", "%s is already open in firewalld zone %s" % (spec, zone)
-        subprocess.run(["firewall-cmd", "--zone=" + zone, "--add-port=" + spec],
-                       capture_output=True, text=True, timeout=10)
-        subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, "--add-port=" + spec],
-                       capture_output=True, text=True, timeout=10)
-        if subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes":
-            return "+", "opened %s in firewalld zone %s (now and after a reboot)" % (spec, zone)
-        return "!", "could not open %s in firewalld zone %s" % (spec, zone)
-    if backend == "ufw":
-        allow = r"^%d/%s\s+ALLOW" % (port, proto)
-        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
-        if "Default: allow (incoming)" in status or re.search(allow, status, re.M):
-            return "=", "%s is already open in ufw" % spec
-        subprocess.run(["ufw", "allow", spec], capture_output=True, text=True, timeout=10)
-        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
-        if re.search(allow, status, re.M):
-            return "+", "opened %s in ufw" % spec
-        return "!", "could not open %s in ufw" % spec
-    return "=", "no active firewall (ufw or firewalld), so %s is not blocked" % spec
-
-def close_firewall_port(port, proto="tcp"):
-    import re
-    import subprocess
-    spec = "%d/%s" % (port, proto)
-    backend = firewall_backend()
-    if backend == "firewalld":
-        zone = subprocess.run(["firewall-cmd", "--get-default-zone"],
-                              capture_output=True, text=True, timeout=10).stdout.strip()
-        check = ["firewall-cmd", "--zone=" + zone, "--query-port=" + spec]
-        was_open = subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes"
-        subprocess.run(["firewall-cmd", "--zone=" + zone, "--remove-port=" + spec],
-                       capture_output=True, text=True, timeout=10)
-        subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, "--remove-port=" + spec],
-                       capture_output=True, text=True, timeout=10)
-        if subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes":
-            return "!", "could not close %s in firewalld zone %s" % (spec, zone)
-        if was_open:
-            return "-", "closed %s in firewalld zone %s" % (spec, zone)
-        return "=", "%s was not open in firewalld zone %s" % (spec, zone)
-    if backend == "ufw":
-        allow = r"^%d/%s\s+ALLOW" % (port, proto)
-        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
-        if not re.search(allow, status, re.M):
-            return "=", "%s was not open in ufw" % spec
-        subprocess.run(["ufw", "--force", "delete", "allow", spec], capture_output=True, text=True, timeout=10)
-        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
-        if re.search(allow, status, re.M):
-            return "!", "could not close %s in ufw" % spec
-        if "Default: allow (incoming)" in status:
-            return "!", "closed %s in ufw, but ufw's default allows incoming traffic, so it stays reachable" % spec
-        return "-", "closed %s in ufw" % spec
-    return "=", "no active firewall (ufw or firewalld), so there is no %s rule to close" % spec
 
 def launcher_write(path, code):
     atomic_write(path, code, 0o755)
@@ -1503,10 +1366,6 @@ class Monitor:
 
     def _wanted(self):
         return self.waiters > 0 or time.monotonic() - self.last_ask < IDLE_AFTER_SEC
-
-    def waiting(self):
-        with self.lock:
-            return self.snap["idle"] or self.snap["error"] == "starting"
 
     def wait_fresh(self):
         with self.fresh:

@@ -1,6 +1,13 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_10_2_20261201.py`. Newest entries first.
+Current file: `nodemon_v0_11_0_20261202.py`. Newest entries first.
+
+## 0.11.0 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused copies of shared `ami_credentials`, `ami_output`, `etag_of`, `etag_match`, `open_firewall_port`, `close_firewall_port`, `sess_drop`, `sess_drop_all` and `sess_cookie_clear` (Node Monitor uses its own `_nm_ami_credentials`, `_nm_open_firewall_port` and `_nm_close_firewall_port`, and never ended a session by token), and nodemon is no longer listed for them in `USED_BY`.
+- Removed `_crypt_verify` (unused wrapper), `Monitor.waiting` and the constant `AMI_MAX_BYTES`, which nothing read.
 
 ## 0.10.2 (2026-12-01)
 
