@@ -12,6 +12,8 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var asFile = false
     @Volatile var page: PageFiles? = null
     @Volatile var picked = 0
+    @Volatile var fixedName = ""
+    @Volatile var feed: FeedInfo? = null
     val job = FetchJob(url)
 }
 
@@ -24,6 +26,7 @@ class ItemResult(
     val sha: String = "",
     val size: Long = 0,
     val page: PageFiles? = null,
+    val feed: FeedInfo? = null,
 )
 
 interface Runner {
@@ -50,7 +53,8 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         const val LOGIN = "login"
         const val CANCELLED = "cancelled"
         const val PAGE = "page"
-        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE)
+        const val FEED = "feed"
+        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED)
         val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
     }
 
@@ -113,6 +117,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     item.sha = r.sha
                     if (r.size > 0) item.size = r.size
                     item.page = r.page
+                    item.feed = r.feed
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED
                     item.reason = "the download stopped; tap Resume to carry on"
@@ -165,14 +170,35 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         kick()
     }
 
+    fun addAfter(id: Int, entries: List<Triple<String, String, String>>, fixed: Boolean = false): List<Item> {
+        val added = mutableListOf<Item>()
+        synchronized(lock) {
+            val at = items.indexOfFirst { it.id == id }
+            var pos = if (at >= 0) at + 1 else items.size
+            for ((url, host, name) in entries) {
+                if (items.size >= MAX_ITEMS) break
+                seq += 1
+                val it = Item(seq, url, host, name)
+                if (fixed) it.fixedName = name
+                items.add(pos, it)
+                pos += 1
+                added += it
+            }
+            ensureWorker()
+        }
+        kick()
+        return added
+    }
+
     fun items(): List<Item> = synchronized(lock) { items.toList() }
 
     fun asFile(id: Int): Boolean {
         synchronized(lock) {
             val it = items.firstOrNull { x -> x.id == id } ?: return false
-            if (it.state != PAGE) return false
+            if (it.state != PAGE && it.state != FEED) return false
             it.asFile = true
             it.page = null
+            it.feed = null
             it.state = WAITING
             it.reason = ""
             it.job.got = 0

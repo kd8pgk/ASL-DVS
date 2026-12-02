@@ -47,6 +47,7 @@ object Engine {
         if (items.isNotEmpty()) queue.restore(items, restored?.stopped == true)
         queue.onChange { saver.mark() }
         queue.onChange { Signins.prune { id -> queue.get(id)?.state } }
+        FeedWatch.start(app, app.noBackupFilesDir, base)
         ready = true
         Notes.channel(app)
         NetWatch.start(app)
@@ -147,6 +148,25 @@ object Engine {
         notice = (listOf("${added.size} added to the queue from ${item.host}.") + problems.distinct().take(2)).joinToString("\n")
         queue.changed()
         return notice
+    }
+
+    fun pickEpisodes(id: Int, keys: List<String>): String {
+        val item = queue.get(id) ?: return "That feed is gone."
+        val feed = item.feed ?: return "That feed is gone."
+        val wanted = keys.toHashSet()
+        val picked = feed.episodes.filter { it.key in wanted && Links.notAllowed(it.url) == null }.sortedBy { it.date }
+        val added = queue.addAfter(id, picked.map { e -> Triple(e.url, Links.normalize(e.url).first?.host ?: "", Feed.episodeName(feed.title, e)) }, fixed = true)
+        item.picked += added.size
+        item.reason = "a podcast feed: ${feed.episodes.size} episode${if (feed.episodes.size == 1) "" else "s"} with a file, ${item.picked} queued"
+        say(if (added.isEmpty()) "Nothing was ticked." else "${added.size} episode${if (added.size == 1) "" else "s"} of ${feed.title} added to the queue.")
+        return notice
+    }
+
+    fun follow(id: Int): String {
+        val feed = queue.get(id)?.feed ?: return "That feed is gone."
+        val msg = FeedWatch.follow(app, feed)
+        say(msg)
+        return msg
     }
 
     fun signIn(id: Int, name: String, value: String): String {

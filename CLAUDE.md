@@ -845,6 +845,13 @@
   a Cookie or Authorization value held in memory only (`Signins`), never in
   `queue.json`, sent only to the link's own origin, forgotten when the file is
   done, refused, or the app closes; the dialog is `FLAG_SECURE`.
+- **Podcasts and feeds (0.5.0, `Feed.kt`, `Feeds.kt`, `FeedWatch.kt`).** An
+  RSS or Atom answer (5 MB at most) lists its episodes (newest 500); picked
+  ones are queued with `fixedName` `Show - YYYY-MM-DD - Title.ext`. **Follow**
+  keeps the feed in `feeds.json` (address, title, seen keys, last check, note;
+  nothing else) and queues new episodes at start, every 6 hours while running
+  and from a periodic `FeedJobService` on Wi-Fi, at most 20 per check. Feeds are
+  read as text; entities are never expanded. Legal sources only, as on desktop.
 - **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt` and `Signer.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.
@@ -852,8 +859,8 @@
   (0.1.0); 2 the queue kept across restarts (0.2.0); 3 page links and a pasted
   sign-in (in memory only) (0.3.0); 4 hand-off from Null Browser Mobile, the
   card naming the sender, a sign-in only from a key-checked Null Browser
-  (`HandOffActivity`) (0.4.0, with Null Browser Mobile 0.11.0); then the
-  desktop media phases (podcasts, Gutenberg and LibriVox).
+  (`HandOffActivity`) (0.4.0, with Null Browser Mobile 0.11.0); 5 podcasts
+  and feeds (0.5.0); then Project Gutenberg and LibriVox, as on desktop.
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
   an entry at the top of `changelogs/nulldownloader_android.md` with its

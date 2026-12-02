@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     private lateinit var incomingCard: LinearLayout
     private lateinit var incomingText: TextView
     private lateinit var incomingTitle: TextView
+    private lateinit var feedsCard: LinearLayout
+    private lateinit var feedsBox: LinearLayout
+    private var feedsKey = ""
     private lateinit var input: EditText
     private var waitingRelease = 0
     private var shown = listOf<Int>()
@@ -173,6 +176,18 @@ class MainActivity : Activity() {
         line.addView(lineView)
         body.addView(line)
 
+        feedsCard = card()
+        val feedsHead = LinearLayout(this)
+        feedsHead.orientation = LinearLayout.HORIZONTAL
+        feedsHead.gravity = Gravity.CENTER_VERTICAL
+        feedsHead.addView(text("Followed feeds", 15f, R.color.amber, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        feedsHead.addView(button("Check all now") { FeedWatch.checkNow(this, null) })
+        feedsCard.addView(feedsHead)
+        feedsBox = LinearLayout(this)
+        feedsBox.orientation = LinearLayout.VERTICAL
+        feedsCard.addView(feedsBox)
+        body.addView(feedsCard)
+
         noticeView = text("", 13f, R.color.amber)
         noticeView.setPadding(dp(4), dp(2), dp(4), dp(8))
         noticeView.setOnClickListener { Engine.say("") }
@@ -277,6 +292,7 @@ class MainActivity : Activity() {
         incomingCard.visibility = if (inc.isEmpty()) View.GONE else View.VISIBLE
         incomingTitle.text = "Add to queue? (from ${Engine.incomingFrom})"
         incomingText.text = inc.take(10).joinToString("\n") { "${it.name}  (${it.host})" + if (it.cookie != null) ", with a sign-in for ${it.host}" else "" } + if (inc.size > 10) "\n…and ${inc.size - 10} more" else ""
+        drawFeeds()
         val items = q.snapshot()
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         val ids = items.map { it.id }.toSet()
@@ -289,6 +305,40 @@ class MainActivity : Activity() {
             shown = order
         }
         for (v in items) fill(rows.getValue(v.id), v)
+    }
+
+    private fun ago(t: Long): String {
+        if (t <= 0) return "not checked yet"
+        val m = (System.currentTimeMillis() - t) / 60000
+        return when {
+            m < 1 -> "checked just now"
+            m < 60 -> "checked ${m} min ago"
+            m < 48 * 60 -> "checked ${m / 60} h ago"
+            else -> "checked ${m / 1440} days ago"
+        }
+    }
+
+    private fun drawFeeds() {
+        val list = FeedWatch.list
+        feedsCard.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        val key = list.joinToString("|") { "${it.url}/${it.title}/${it.checked / 60000}/${it.note}" } + "#" + FeedWatch.checking
+        if (key == feedsKey) return
+        feedsKey = key
+        feedsBox.removeAllViews()
+        for (f in list) {
+            val box = LinearLayout(this)
+            box.orientation = LinearLayout.VERTICAL
+            box.setPadding(0, dp(6), 0, dp(2))
+            box.addView(text(f.title, 14f, R.color.text, true))
+            val status = if (FeedWatch.checking == f.url) "checking now…" else ago(f.checked)
+            box.addView(text(listOf(f.host, status, f.note).filter { it.isNotEmpty() }.joinToString(" · "), 12f, R.color.muted))
+            val line = LinearLayout(this)
+            line.orientation = LinearLayout.HORIZONTAL
+            line.addView(button("Check now") { FeedWatch.checkNow(this, f.url) })
+            line.addView(button("Unfollow") { Engine.say(FeedWatch.unfollow(this, f.url)) })
+            box.addView(line)
+            feedsBox.addView(box)
+        }
     }
 
     private fun makeRow(): Row {
@@ -327,6 +377,7 @@ class MainActivity : Activity() {
         DownloadQueue.FAILED -> "Failed"
         DownloadQueue.LOGIN -> "Needs a sign-in"
         DownloadQueue.PAGE -> "Web page"
+        DownloadQueue.FEED -> "Podcast feed" + if (FeedWatch.following(v.url)) " (following)" else ""
         else -> "Cancelled"
     }
 
@@ -352,7 +403,7 @@ class MainActivity : Activity() {
         r.reason.visibility = if (reasonText.isEmpty()) View.GONE else View.VISIBLE
         r.sha.text = if (v.sha.isNotEmpty()) "SHA-256 ${v.sha}" else ""
         r.sha.visibility = if (v.sha.isEmpty()) View.GONE else View.VISIBLE
-        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease|$signed"
+        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease|$signed|${FeedWatch.following(v.url)}"
         if (key == r.key) return
         r.key = key
         r.buttons.removeAllViews()
@@ -379,6 +430,12 @@ class MainActivity : Activity() {
             }
             DownloadQueue.RELEASED -> (if (v.verdict == Quarantine.CLEAN) listOf("Open" to { open(id) }) else emptyList()) + listOf("Remove" to { q.remove(id); Unit })
             DownloadQueue.LOGIN -> listOf("Add sign-in…" to { signIn(id) }, "Open in browser" to { browse(v.url) }, "Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
+            DownloadQueue.FEED -> {
+                val eps = q.get(id)?.feed?.episodes ?: emptyList()
+                (if (eps.isNotEmpty()) listOf("Choose episodes" to { chooseEpisodes(id) }) else emptyList()) +
+                    (if (FeedWatch.following(v.url)) listOf("Unfollow" to { Engine.say(FeedWatch.unfollow(this, v.url)) }) else listOf("Follow" to { Engine.follow(id); Unit })) +
+                    listOf("Download the feed itself" to { q.asFile(id); Unit }, "Remove" to { q.remove(id); Unit })
+            }
             DownloadQueue.PAGE -> {
                 val files = q.get(id)?.page?.files ?: emptyList()
                 (if (files.isNotEmpty()) listOf("Choose files" to { choose(id) }) else emptyList()) +
@@ -435,6 +492,32 @@ class MainActivity : Activity() {
             }
             .setNeutralButton("Add all ${files.size}") { _, _ ->
                 Engine.pick(id, files.indices.toList())
+                askNotes()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun chooseEpisodes(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val feed = item.feed ?: return
+        val eps = feed.episodes
+        if (eps.isEmpty()) return
+        val names = eps.map { e ->
+            val len = if (e.duration > 0) "  (" + (if (e.duration >= 3600) "${e.duration / 3600}:" + String.format(java.util.Locale.US, "%02d", e.duration / 60 % 60) else "${e.duration / 60}") + ":" + String.format(java.util.Locale.US, "%02d", e.duration % 60) + ")" else ""
+            listOf(e.date, e.title).filter { it.isNotEmpty() }.joinToString(" · ") + len
+        }.toTypedArray()
+        val checked = BooleanArray(eps.size)
+        val newest = minOf(10, eps.size)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(feed.title)
+            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Add ticked") { _, _ ->
+                Engine.pickEpisodes(id, eps.indices.filter { checked[it] }.map { eps[it].key })
+                askNotes()
+            }
+            .setNeutralButton("Add newest $newest") { _, _ ->
+                Engine.pickEpisodes(id, eps.take(newest).map { it.key })
                 askNotes()
             }
             .setNegativeButton("Cancel", null)
