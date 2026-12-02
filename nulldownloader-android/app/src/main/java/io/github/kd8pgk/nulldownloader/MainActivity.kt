@@ -59,6 +59,7 @@ class MainActivity : Activity() {
     private lateinit var pauseAll: Button
     private lateinit var incomingCard: LinearLayout
     private lateinit var incomingText: TextView
+    private lateinit var incomingTitle: TextView
     private lateinit var input: EditText
     private var waitingRelease = 0
     private var shown = listOf<Int>()
@@ -178,7 +179,8 @@ class MainActivity : Activity() {
         body.addView(noticeView)
 
         incomingCard = card()
-        incomingCard.addView(text("Add to queue?", 15f, R.color.amber, true))
+        incomingTitle = text("Add to queue?", 15f, R.color.amber, true)
+        incomingCard.addView(incomingTitle)
         incomingText = text("", 13f, R.color.text)
         incomingCard.addView(incomingText)
         val inButtons = LinearLayout(this)
@@ -228,7 +230,8 @@ class MainActivity : Activity() {
             else -> return
         }
         i.action = Intent.ACTION_MAIN
-        Engine.offer(links)
+        val sender = referrer?.takeIf { it.scheme == "android-app" }?.host
+        Engine.offer(links, Engine.senderName(sender))
     }
 
     private fun askNotes() {
@@ -272,7 +275,8 @@ class MainActivity : Activity() {
         noticeView.visibility = if (Engine.notice.isEmpty()) View.GONE else View.VISIBLE
         val inc = Engine.incoming()
         incomingCard.visibility = if (inc.isEmpty()) View.GONE else View.VISIBLE
-        incomingText.text = inc.take(10).joinToString("\n") { "${it.name}  (${it.host})" } + if (inc.size > 10) "\n…and ${inc.size - 10} more" else ""
+        incomingTitle.text = "Add to queue? (from ${Engine.incomingFrom})"
+        incomingText.text = inc.take(10).joinToString("\n") { "${it.name}  (${it.host})" + if (it.cookie != null) ", with a sign-in for ${it.host}" else "" } + if (inc.size > 10) "\n…and ${inc.size - 10} more" else ""
         val items = q.snapshot()
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         val ids = items.map { it.id }.toSet()

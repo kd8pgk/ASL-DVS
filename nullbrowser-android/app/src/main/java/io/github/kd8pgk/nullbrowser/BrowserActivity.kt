@@ -187,7 +187,13 @@ class BrowserActivity : Activity() {
         dl = DlGuard(web, { showNotice(it) }, { bytes, name, mime -> writeToDownloads(bytes, name, mime) }) { runOnUiThread { if (::dlSheet.isInitialized) dlSheet.refresh() } }
         dl.userAgent = web.settings.userAgentString
         dl.onFakeFile = { href -> watchdog.noteFakeFile(Sites.siteOfHost(Sites.hostOfUrl(href))) }
-        dlSheet = DlSheet(this, dl, { href -> withStorage { dl.downloadOne(href) } }, { withStorage { dl.downloadAll() } }, { dl.scan(true) })
+        dlSheet = DlSheet(
+            this, dl, { href -> withStorage { dl.downloadOne(href) } }, { withStorage { dl.downloadAll() } }, { dl.scan(true) },
+            canSend = { HandOff.installed(this) },
+            onSend = { urls -> showNotice(HandOff.send(this, urls)) },
+            onSendPage = { showNotice(HandOff.send(this, listOf(web.url))) },
+            onSendSigned = { href -> showNotice(HandOff.sendWithSignIn(this, href, android.webkit.CookieManager.getInstance().getCookie(href))) },
+        )
         findViewById<Button>(R.id.dlBtn).setOnClickListener {
             dlSheet.show()
             if (dl.allowed) dl.scan(true)

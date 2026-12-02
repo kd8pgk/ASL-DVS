@@ -20,6 +20,10 @@ class DlSheet(
     private val onOne: (String) -> Unit,
     private val onAll: () -> Unit,
     private val onScan: () -> Unit,
+    private val canSend: () -> Boolean = { false },
+    private val onSend: (List<String>) -> Unit = {},
+    private val onSendPage: () -> Unit = {},
+    private val onSendSigned: (String) -> Unit = {},
 ) {
     private val dialog = Dialog(activity, R.style.Theme_NullBrowser)
     private val listBox = LinearLayout(activity)
@@ -141,6 +145,15 @@ class DlSheet(
         if (dialog.isShowing) dialog.dismiss()
     }
 
+    private fun confirmSigned(href: String, host: String) {
+        AlertDialog.Builder(activity)
+            .setTitle("Send with your $host sign-in?")
+            .setMessage("The link goes to Null Downloader with $host's cookies from this run, so it can fetch a file that needs you signed in. Null Downloader keeps them in memory only, sends them only to $host, and forgets them when the file is done or it closes. Only do this for a site you trust.")
+            .setPositiveButton("Send with sign-in") { _, _ -> onSendSigned(href) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun warnAll() {
         val n = guard.list.size
         AlertDialog.Builder(activity)
@@ -155,7 +168,9 @@ class DlSheet(
         actions.removeAllViews()
         listBox.removeAllViews()
         queueBox.removeAllViews()
+        val send = canSend()
         if (!guard.allowed) {
+            if (send) actions.addView(button("Send this page to Null Downloader") { onSendPage() })
             noteView.text = "Downloads are off this run. Nothing is fetched or saved until you allow them. The answer lasts until Null Browser closes."
             noteView.visibility = View.VISIBLE
             actions.addView(button("Allow downloads") { guard.answer(true); onScan() })
@@ -166,6 +181,10 @@ class DlSheet(
         val all = button(if (n > 0) "Download all $n files…" else "Download all") { warnAll() }
         all.isEnabled = n > 0
         actions.addView(all)
+        if (send) {
+            actions.addView(button("Send this page to Null Downloader") { onSendPage() })
+            if (n > 0) actions.addView(button("Send all $n to Null Downloader") { onSend(guard.list.map { it.href }) })
+        }
         val notes = ArrayList<String>()
         if (guard.note.isNotEmpty()) notes.add(guard.note)
         if (guard.probing > 0) notes.add("Checking ${guard.probing} more link${if (guard.probing == 1) "" else "s"}…")
@@ -174,7 +193,7 @@ class DlSheet(
         noteView.text = notes.joinToString(" ")
         noteView.visibility = if (notes.isEmpty()) View.GONE else View.VISIBLE
 
-        for (e in guard.list) listBox.addView(row(e.name, "${e.path}  ·  ${e.host}", e.kind.label, listOf("Download" to { onOne(e.href) })))
+        for (e in guard.list) listBox.addView(row(e.name, "${e.path}  ·  ${e.host}", e.kind.label, listOf("Download" to { onOne(e.href) }) + if (send) listOf("Send to Null Downloader" to { onSend(listOf(e.href)) }, "Send with ${e.host} sign-in…" to { confirmSigned(e.href, e.host) }) else emptyList()))
         if (guard.list.isEmpty() && guard.probing == 0 && guard.note.isEmpty()) listBox.addView(empty("No PDF, MP3, WAV, WebM, MP4, JPG, PNG, GIF, MPEG or WebP files found on this page."))
 
         val items = guard.queue.snapshot()

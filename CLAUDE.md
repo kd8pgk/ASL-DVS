@@ -779,6 +779,15 @@
     memory only. The crash and idle-CPU signals are not here (a crash recreates
     the screen and clears everything; WebView cannot report the page process's
     CPU).
+- **Hand-off to Null Downloader Mobile (0.11.0, `HandOff.kt`).** The
+  Downloads sheet sends the page, all its files, or one file, as an explicit
+  `ACTION_SEND` to `io.github.kd8pgk.nulldownloader` (`<queries>` in the
+  manifest): plain http/https links only, no password, at most 50. **Send with
+  *host* sign-in…** (one file, after a question) adds that site's cookies,
+  only when Null Downloader's signing certificate matches (`Signer.kt`,
+  shared with Null Downloader Mobile), to its `HandOffActivity` with
+  `startActivityForResult`, which checks the sender's key in turn. The keys
+  are the public test keys in the repository; the owner chose to allow it.
 - **No libraries beyond the Kotlin standard library** (and JUnit for tests),
   like Node Talker Mobile; this is why file hand-off uses a small hand-written
   `ContentProvider` (`DownloadProvider.kt`) instead of AndroidX's
@@ -836,12 +845,14 @@
   a Cookie or Authorization value held in memory only (`Signins`), never in
   `queue.json`, sent only to the link's own origin, forgotten when the file is
   done, refused, or the app closes; the dialog is `FLAG_SECURE`.
-- **Copies:** `Slow.kt`, `DlChecks.kt` and `MiniJson.kt` are exact copies of
+- **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt` and `Signer.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.
 - **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background
   (0.1.0); 2 the queue kept across restarts (0.2.0); 3 page links and a pasted
-  sign-in (in memory only) (0.3.0); 4 hand-off from Null Browser Mobile; then the
+  sign-in (in memory only) (0.3.0); 4 hand-off from Null Browser Mobile, the
+  card naming the sender, a sign-in only from a key-checked Null Browser
+  (`HandOffActivity`) (0.4.0, with Null Browser Mobile 0.11.0); then the
   desktop media phases (podcasts, Gutenberg and LibriVox).
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
