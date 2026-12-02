@@ -1,8 +1,8 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_0_20261202.py`. Newest entries first.
+Current file: `nodemon_v0_10_3_20261202.py`. Newest entries first.
 
-## 0.11.0 (2026-12-02)
+## 0.10.3 (2026-12-02)
 
 Dead code removed. This is a release: functions were deleted.
 

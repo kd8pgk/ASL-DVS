@@ -704,10 +704,6 @@ class CryptCheck:
 _crypt = CryptCheck(lambda text: log_event(text, "warn"))
 
 
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
-
-
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
         if warn is not None:
@@ -807,16 +803,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     return True, renew, int(rec["idle"] - now)
 
 
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-
-def sess_drop_all(store):
-    count = len(store)
-    store.clear()
-    return count
-
-
 def sess_cookie_name(name, secure):
     return ("__Host-" if secure else "") + name
 
@@ -827,10 +813,6 @@ def sess_cookie(name, token, max_age, secure):
     if secure:
         parts.append("Secure")
     return "; ".join(parts)
-
-
-def sess_cookie_clear(name, secure):
-    return sess_cookie(name, "", 0, secure)
 
 
 def sess_token_from(cookie_header, name):
@@ -996,17 +978,6 @@ def auth_check(token, policy, stamp, touch=True, warn=None):
         auth_sess_save(d, store, now)
     auth_shared_mutate(mut, warn)
     return box["ok"], (box["age"] if box["ok"] and box["renew"] else 0)
-
-
-def auth_drop(digests, warn=None):
-    import time
-    def mut(d):
-        now = time.time()
-        store = auth_sess_load(d)
-        for key in digests:
-            store.pop(key, None)
-        auth_sess_save(d, store, now)
-    auth_shared_mutate(mut, warn)
 
 
 def auth_revoke_all(warn=None):
@@ -1307,7 +1278,6 @@ def _hp_section(q, fc=300.0, fs=8000.0):
 
 HP_SECTIONS = (_hp_section(0.5412), _hp_section(1.3066))
 HP_GAIN = HP_SECTIONS[0][0] * HP_SECTIONS[1][0]
-HP_GAIN2 = HP_GAIN * HP_GAIN
 NOTCH_Q = 25.0
 NOTCH_FS = 8000.0
 _notch_cache = {}
@@ -1958,8 +1928,6 @@ AMI_PORT = 5038
 AMI_POLL_SEC = 0.25
 AMI_RETRY_SEC = 10.0
 AMI_IDLE_SEC = 20.0
-AMI_REPLY_SEC = 5.0
-AMI_MAX_BYTES = 1000000
 KERCHUNK_KEYED_MAX_SEC = 3.0
 
 
@@ -13929,7 +13897,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authed():
             self._json(401, {"ok": False, "error": "Log in first."})
-            return
             return
         if path in _RECORDING_BLOCKED or (path == "/api/config" and _RECORDING_CFG_KEYS & set(body)):
             rec = recorder_busy()

@@ -584,10 +584,6 @@ class CryptCheck:
 _crypt = CryptCheck(lambda text: log_event(text, "warn"))
 
 
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
-
-
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
         if warn is not None:
@@ -687,10 +683,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     return True, renew, int(rec["idle"] - now)
 
 
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-
 def sess_drop_all(store):
     count = len(store)
     store.clear()
@@ -707,10 +699,6 @@ def sess_cookie(name, token, max_age, secure):
     if secure:
         parts.append("Secure")
     return "; ".join(parts)
-
-
-def sess_cookie_clear(name, secure):
-    return sess_cookie(name, "", 0, secure)
 
 
 def sess_token_from(cookie_header, name):
@@ -1286,8 +1274,6 @@ AMI_PORT = 5038
 AMI_POLL_SEC = 0.25
 AMI_RETRY_SEC = 10.0
 AMI_IDLE_SEC = 20.0
-AMI_REPLY_SEC = 5.0
-AMI_MAX_BYTES = 1000000
 
 
 class AmiRefused(Exception):

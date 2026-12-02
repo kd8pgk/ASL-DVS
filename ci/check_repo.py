@@ -70,7 +70,7 @@ JS_COPIES = (
 PY_COPIES = (
     ("noderecorder", "nodetalker", (
         "log_event", "_parse_bool", "_norm_int", "_norm_node", "_norm_gain", "_norm_notch", "_cfg_get",
-        "_remove_quiet", "_atomic_write", "_read_shadow_hash", "_crypt_verify", "_verify_root_password",
+        "_remove_quiet", "_atomic_write", "_read_shadow_hash", "_verify_root_password",
         "_root_backend_available", "_pw_stamp", "_is_lan", "_sd_notify", "_http_responsive", "_ulaw_byte",
         "_samples", "ulaw_encode", "frame_db", "tune_value", "apply_gain", "fade_out", "fade_in", "peak_db",
         "_hp_section", "_notch_section", "paced_loop", "udp_socket", "AmiRefused", "_squash",
