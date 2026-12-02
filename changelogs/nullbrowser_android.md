@@ -1,6 +1,12 @@
 # Null Browser Mobile changelog
 
-Current version: `0.10.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.10.1`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.10.1 (2026-12-02)
+
+Dead code removed.
+
+- Removed `DlGuard.ask` and `BlockList.hasElements`, which nothing called.
 
 ## 0.10.0 (2026-11-30)
 

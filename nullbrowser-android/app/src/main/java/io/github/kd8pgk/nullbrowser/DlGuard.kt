@@ -55,10 +55,6 @@ class DlGuard(
         changed()
     }
 
-    fun ask() {
-        asking = true
-    }
-
     fun resetPage() {
         epoch += 1
         known = emptyList()

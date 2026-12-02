@@ -60,9 +60,6 @@ class BlockList {
     fun size(): Int = hosts.size + elementCount
 
     @Synchronized
-    fun hasElements(): Boolean = elementCount > 0
-
-    @Synchronized
     fun hostBlocked(host: String?): String {
         val h = (host ?: "").lowercase()
         if (h.isEmpty() || hosts.isEmpty()) return ""
