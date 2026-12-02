@@ -31,6 +31,9 @@ NULLBROWSER_ANDROID_LOG = "changelogs/nullbrowser_android.md"
 NULLDOWNLOADER_ANDROID_DIR = "nulldownloader-android/"
 NULLDOWNLOADER_ANDROID_GRADLE = "nulldownloader-android/app/build.gradle.kts"
 NULLDOWNLOADER_ANDROID_LOG = "changelogs/nulldownloader_android.md"
+NULLREADER_ANDROID_DIR = "nullreader-android/"
+NULLREADER_ANDROID_GRADLE = "nullreader-android/app/build.gradle.kts"
+NULLREADER_ANDROID_LOG = "changelogs/nullreader_android.md"
 DESKTOP_DIR = "desktop/"
 DESKTOP_PACKAGE = "desktop/package.json"
 DESKTOP_LOG = "changelogs/nodecontroller_desktop.md"
@@ -108,6 +111,7 @@ KT_COPIES = (
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/DlChecks.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/DlChecks.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Signer.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Signer.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
@@ -975,6 +979,7 @@ def main():
     check_android_app(base, added + modified + deleted, ANDROID_DIR, ANDROID_GRADLE, ANDROID_LOG)
     check_android_app(base, added + modified + deleted, NULLBROWSER_ANDROID_DIR, NULLBROWSER_ANDROID_GRADLE, NULLBROWSER_ANDROID_LOG)
     check_android_app(base, added + modified + deleted, NULLDOWNLOADER_ANDROID_DIR, NULLDOWNLOADER_ANDROID_GRADLE, NULLDOWNLOADER_ANDROID_LOG)
+    check_android_app(base, added + modified + deleted, NULLREADER_ANDROID_DIR, NULLREADER_ANDROID_GRADLE, NULLREADER_ANDROID_LOG)
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
     check_downloader(base, [p for p in added + modified + deleted if not p.startswith("nulldownloader/node_modules/")])
