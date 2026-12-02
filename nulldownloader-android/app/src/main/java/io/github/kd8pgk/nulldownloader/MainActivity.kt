@@ -134,7 +134,7 @@ class MainActivity : Activity() {
         addRow.orientation = LinearLayout.HORIZONTAL
         addRow.gravity = Gravity.CENTER_VERTICAL
         input = EditText(this)
-        input.hint = "Paste a link to download"
+        input.hint = "Paste a link, or github/owner for its releases"
         input.setTextColor(color(R.color.text))
         input.setHintTextColor(color(R.color.muted))
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -376,7 +376,7 @@ class MainActivity : Activity() {
         DownloadQueue.RELEASED -> "Saved to Downloads as ${v.savedName}"
         DownloadQueue.FAILED -> "Failed"
         DownloadQueue.LOGIN -> "Needs a sign-in"
-        DownloadQueue.PAGE -> "Web page"
+        DownloadQueue.PAGE -> if (v.reason.startsWith("GitHub ")) "GitHub releases" else "Web page"
         DownloadQueue.FEED -> "Podcast feed" + if (FeedWatch.following(v.url)) " (following)" else ""
         else -> "Cancelled"
     }
@@ -478,7 +478,7 @@ class MainActivity : Activity() {
         val item = Engine.queue.get(id) ?: return
         val files = item.page?.files ?: return
         if (files.isEmpty()) return
-        val names = files.map { f -> "${f.name}  (${f.host})" }.toTypedArray()
+        val names = files.map { f -> "${f.name}  (${f.note.ifEmpty { f.host }})" }.toTypedArray()
         val checked = BooleanArray(files.size)
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Files on ${item.host}")

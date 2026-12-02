@@ -37,7 +37,7 @@ function cleanPage(raw) {
     const link = P.normalizeLink(f.href);
     if (link.error || seen.has(link.url)) continue;
     seen.add(link.url);
-    files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true });
+    files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true, ...(f.note ? { note: text(f.note, 200) } : {}) });
   }
   const feeds = [];
   for (const f of Array.isArray(raw.feeds) ? raw.feeds.slice(0, 10) : []) {

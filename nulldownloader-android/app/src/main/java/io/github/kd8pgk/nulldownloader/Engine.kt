@@ -123,7 +123,7 @@ object Engine {
     fun addTyped(text: String): Int {
         val good = mutableListOf<Triple<String, String, String>>()
         val problems = mutableListOf<String>()
-        for (raw in Links.split(text).map { Links.fromArg(it).ifEmpty { it } }) {
+        for (raw in Links.split(text).map { GitHub.shorthand(it).ifEmpty { Links.fromArg(it).ifEmpty { it } } }) {
             val (inc, why) = check(raw)
             if (inc == null) problems += why else if (good.none { it.first == inc.url }) good += Triple(inc.url, inc.host, inc.name)
         }
@@ -144,7 +144,8 @@ object Engine {
         }
         val added = if (good.isEmpty()) emptyList() else queue.add(good)
         item.picked += added.size
-        item.reason = "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found, ${item.picked} queued"
+        val head = if (item.reason.startsWith("GitHub ")) item.reason.substringBefore(" — ") else "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
+        item.reason = "$head — ${item.picked} queued"
         notice = (listOf("${added.size} added to the queue from ${item.host}.") + problems.distinct().take(2)).joinToString("\n")
         queue.changed()
         return notice

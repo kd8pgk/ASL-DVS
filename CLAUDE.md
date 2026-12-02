@@ -545,6 +545,15 @@
   forbid downloading; a new site reader is added only after its terms are
   checked. The readers follow the documented formats and still need checking
   against the live sites (they could not be reached from the build session).
+- **GitHub release downloads (0.9.0, `src/github.js`).** `github/owner`,
+  `github/owner/repo` or a `https://github.com/owner[/repo]` link is looked up
+  through the public API (no sign-in; the owner's own repositories, forks left
+  out, 20 most recent) and listed like a page's links: the newest version of
+  each app first, then older ones, at most 200, only that repository's own
+  release downloads. Manuals (PDF, documents, text, web pages, names with
+  manual/guide/handbook/readme) and scripts (`.py`, `.sh`, `.js`, `.ps1` and
+  the like) are left out (the owner's choice). Null Downloader Mobile 0.6.0
+  has the same (`GitHub.kt`).
 - **Copies of Null Browser code stay exact.** The slow-line meter and backoff
   (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
   switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
@@ -852,6 +861,9 @@
   nothing else) and queues new episodes at start, every 6 hours while running
   and from a periodic `FeedJobService` on Wi-Fi, at most 20 per check. Feeds are
   read as text; entities are never expanded. Legal sources only, as on desktop.
+- **GitHub release downloads (0.6.0, `GitHub.kt`).** The same as Null
+  Downloader 0.9.0: `github/owner` lists the owner's release downloads, manuals
+  and scripts left out.
 - **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt` and `Signer.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.

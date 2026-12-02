@@ -221,7 +221,7 @@ function pagePicker(item) {
       else state.ticked.delete(f.href);
       update();
     });
-    label.append(c, el('span', 'pname', f.name), el('span', 'host', `${f.host}${f.media ? ' · on the page' : ''}`));
+    label.append(c, el('span', 'pname', f.name), el('span', 'host', f.note ? f.note : `${f.host}${f.media ? ' · on the page' : ''}`));
     label.title = f.href;
     li.appendChild(label);
     list.appendChild(li);
@@ -432,7 +432,8 @@ function info(item) {
   }
   if (item.state === 'page' && item.page) {
     why = '';
-    li.appendChild(el('div', 'meta', `A web page, not a file: ${item.page.total} file link${item.page.total === 1 ? '' : 's'}${item.page.total > item.page.files.length ? ` (the first ${item.page.files.length} listed)` : ''}${item.page.others ? `, ${item.page.others} other link${item.page.others === 1 ? '' : 's'} left out` : ''}.${item.reason ? ` ${item.reason}.` : ''}`));
+    if (/^GitHub /.test(item.reason || '')) li.appendChild(el('div', 'meta', `${item.reason}. Choose files… lists them, newest version of each app first.`));
+    else li.appendChild(el('div', 'meta', `A web page, not a file: ${item.page.total} file link${item.page.total === 1 ? '' : 's'}${item.page.total > item.page.files.length ? ` (the first ${item.page.files.length} listed)` : ''}${item.page.others ? `, ${item.page.others} other link${item.page.others === 1 ? '' : 's'} left out` : ''}.${item.reason ? ` ${item.reason}.` : ''}`));
   }
   if (item.signin) li.appendChild(el('div', 'hint', 'A pasted sign-in is held in memory for this file.'));
   if (why) li.appendChild(el('div', `reason${bad ? ' bad' : ''}`, why));

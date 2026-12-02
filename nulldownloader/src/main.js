@@ -17,6 +17,7 @@ const FD = require('./feeds');
 const crypto = require('node:crypto');
 const { releaseFile, writeText } = require('./release');
 const SI = require('./sites');
+const GH = require('./github');
 const G = require('./gutenberg');
 const LV = require('./librivox');
 
@@ -195,7 +196,57 @@ function lookupBook(item, m) {
   };
 }
 
+function lookupGithub(item, m) {
+  let current = null;
+  let stopped = false;
+  const step = (url) => {
+    if (stopped) return Promise.resolve({ ok: false, aborted: true });
+    current = fetchSmall(url, GH.MAX_JSON_BYTES);
+    return current.promise;
+  };
+  const refused = (r) => (/\b(403|429)\b/.test(r.reason || '') ? 'GitHub refused the lookup (it allows 60 anonymous lookups an hour; try again later)' : /\b404\b/.test(r.reason || '') ? `GitHub has no ${m.repo ? 'repository' : 'user or organization'} named ${m.repo ? `${m.owner}/${m.repo}` : m.owner}` : `GitHub did not answer (${r.reason})`);
+  const promise = (async () => {
+    let repos = m.repo ? [m.repo] : null;
+    if (!repos) {
+      const r = await step(m.reposUrl);
+      if (r.aborted && stopped) return null;
+      if (!r.ok) return { state: 'failed', reason: refused(r) };
+      repos = GH.reposFrom(r.body, m.owner);
+      if (!repos) return { state: 'failed', reason: 'GitHub sent a list that could not be read' };
+    }
+    const assets = [];
+    let skipped = 0;
+    for (const repo of repos) {
+      const r = await step(m.releasesUrl(repo));
+      if (r.aborted && stopped) return null;
+      if (!r.ok) {
+        if (m.repo) return { state: 'failed', reason: refused(r) };
+        skipped += 1;
+        continue;
+      }
+      const list = GH.assetsFrom(r.body, m.owner, repo);
+      if (list) assets.push(...list);
+    }
+    const page = GH.build(assets);
+    const where = m.repo ? `${m.owner}/${m.repo}` : `${m.owner} (${repos.length} repositor${repos.length === 1 ? 'y' : 'ies'})`;
+    const parts = [`GitHub ${where}: ${page.total} release download${page.total === 1 ? '' : 's'}, ${page.latest} latest`];
+    if (page.others) parts.push(`${page.others} manual${page.others === 1 ? '' : 's'} and scripts left out`);
+    if (skipped) parts.push(`${skipped} repositor${skipped === 1 ? 'y' : 'ies'} could not be read`);
+    delete page.latest;
+    return { state: 'page', page, got: 0, total: 0, validator: '', reason: parts.join('; ') };
+  })();
+  return {
+    promise,
+    abort() {
+      stopped = true;
+      if (current) current.abort();
+    },
+  };
+}
+
 function runItem(item, notify) {
+  const gh = !item.asFile ? GH.match(item.url) : null;
+  if (gh) return lookupGithub(item, gh);
   const siteMatch = !item.asFile ? SI.match(item.url) : null;
   if (siteMatch) return lookupBook(item, siteMatch);
   item.file = partOf(item);
@@ -520,7 +571,7 @@ function say(text) {
 }
 
 function addLinks(text) {
-  const links = P.splitLinks(text);
+  const links = P.splitLinks(text).map((l) => GH.shorthand(l) || l);
   const good = [];
   const bad = [];
   for (const l of links) {
@@ -665,7 +716,8 @@ function registerIpc() {
     const picked = item.page.files.filter((f) => wanted.has(f.href)).map((f) => ({ url: f.href, host: f.host, name: f.name }));
     const added = queue.addAfter(id, picked);
     if (added.length) {
-      item.reason = `${(item.picked || 0) + added.length} queued from this page`;
+      const queuedNote = `${(item.picked || 0) + added.length} queued`;
+      item.reason = /^GitHub /.test(item.reason || '') ? `${item.reason.split(' — ')[0]} — ${queuedNote}` : `${queuedNote} from this page`;
       item.picked = (item.picked || 0) + added.length;
     }
     say(added.length ? `${added.length} file${added.length === 1 ? '' : 's'} from ${item.host} added to the queue.` : 'Nothing ticked.');

@@ -1,6 +1,14 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.8.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.9.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.9.0 (2026-12-02)
+
+GitHub release downloads.
+
+- **GitHub release downloads (`src/github.js`).** Type `github/owner` (for example `github/kd8pgk`), `github/owner/repo`, or paste a `https://github.com/owner` or `https://github.com/owner/repo` link, and **Add**. It is looked up in the queue like any download (on a slow line too), through GitHub's public API without a sign-in: the owner's own repositories (forks left out, the 20 most recently changed) and each one's releases. The answer becomes a list to choose from, like a web page's links: the newest version of each app first, then older versions, each shown with its repository, release tag and size, at most 200. **Manuals and scripts are left out**: PDF, e-book, document, text and web files, and anything named a manual, guide, handbook or readme; Python, shell, JavaScript, PowerShell, batch and other script files. Drafts are never listed, and only files GitHub serves from that repository's own release downloads are kept. Picked files download one at a time and go through the same quarantine.
+- GitHub allows 60 anonymous lookups an hour; an owner with many repositories takes one per repository, so the app says so when GitHub refuses. A name that is not a GitHub user, organization or repository fails with a note.
+- **Tests.** The short forms and links understood (and GitHub pages that are not), the repository list, which files are kept and in what order, and a list kept in the saved queue.
 
 ## 0.8.0 (2026-12-01)
 
