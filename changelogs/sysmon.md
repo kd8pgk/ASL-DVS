@@ -1,6 +1,15 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_108_20261201.py`. Newest entries first.
+Current file: `sysmon_v6_13_109_20261201.py`. Newest entries first.
+
+## 6.13.109 (2026-12-01)
+
+Shared login sessions. This is a release: the session code changed.
+
+- **The shared session code.** Logins, session checks, sign-out and the failed-login wait now go through the shared `auth_*` functions in `shared/confio.py`, the same code Node Talker and Node Monitor use for `/run/asl_dvs/auth_session.json`. The old local copies (`_shared_auth_mutate`, `_sess_load`, `_sess_save`, `_lock_wait_for`) are gone. The file's layout, the cookie, the 5 s doubling to 300 s wait and the session tiers are unchanged, so nodes running older versions still read the same file.
+- **A session store that cannot be written** (for example `/run/asl_dvs` not writable) now keeps sessions in memory for this tool and logs it once. Before, every check started from an empty store, so no login could last.
+- The extra in-process lock is gone: each call opens its own handle on the file and `flock` already makes them wait for each other.
+- The console's alive probe still never extends a session (`touch=False`).
 
 ## 6.13.108 (2026-12-01)
 
