@@ -19,13 +19,13 @@ class QueueTest {
         val aborted = ConcurrentLinkedQueue<Int>()
 
         override fun run(item: Item): ItemResult? {
-            aborted.remove(item.id)
             val g = CountDownLatch(1).also { gates[item.id] = it }
+            if (item.id in aborted) g.countDown()
             started += item.id
             maxLive.set(maxOf(maxLive.get(), live.incrementAndGet()))
             g.await(5, TimeUnit.SECONDS)
             live.decrementAndGet()
-            return if (item.id in aborted) null else results[item.id] ?: ItemResult(DownloadQueue.READY, verdict = "clean")
+            return if (aborted.remove(item.id)) null else results[item.id] ?: ItemResult(DownloadQueue.READY, verdict = "clean")
         }
 
         override fun abort(item: Item) {

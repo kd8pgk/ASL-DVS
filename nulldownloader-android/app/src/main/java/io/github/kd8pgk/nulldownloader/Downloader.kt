@@ -48,6 +48,25 @@ class Downloader(
             }
             return ItemResult(DownloadQueue.FAILED, r.reason)
         }
+        if (!item.asFile && item.job.got in 1..Feed.MAX_FEED_BYTES) {
+            val head = try {
+                partOf(item).inputStream().use { s -> val b = ByteArray(2048); val n = s.read(b); if (n > 0) String(b, 0, n, Charsets.UTF_8) else "" }
+            } catch (e: Exception) {
+                ""
+            }
+            if (Feed.looksLikeFeed(item.job.type, head)) {
+                return try {
+                    val feed = Feed.parse(partOf(item).readText(Charsets.UTF_8), item.job.finalUrl.ifEmpty { item.url })
+                    partOf(item).delete()
+                    item.job.got = 0
+                    item.job.total = 0
+                    item.job.validator = ""
+                    ItemResult(DownloadQueue.FEED, "a podcast feed: ${feed.episodes.size} episode${if (feed.episodes.size == 1) "" else "s"} with a file", name = Names.safe(feed.title), feed = feed)
+                } catch (e: Exception) {
+                    ItemResult(DownloadQueue.FAILED, "the feed could not be read (${e.javaClass.simpleName})")
+                }
+            }
+        }
         if (!item.asFile && Page.isPage(item.job.type, item.job.got)) {
             return try {
                 val html = partOf(item).readText(Charsets.UTF_8)
@@ -63,7 +82,11 @@ class Downloader(
             }
         }
         onChecking(item.id)
-        val name = Names.safe(item.job.serverName.ifEmpty { Names.fromUrl(item.job.finalUrl.ifEmpty { item.url }) })
+        val fromServer = Names.safe(item.job.serverName.ifEmpty { Names.fromUrl(item.job.finalUrl.ifEmpty { item.url }) })
+        val name = if (item.fixedName.isEmpty()) fromServer else {
+            val ext = fromServer.substringAfterLast('.', "")
+            if (Regex("\\.[A-Za-z0-9]{2,5}$").containsMatchIn(item.fixedName) || !Regex("^[A-Za-z0-9]{2,5}$").matches(ext)) item.fixedName else Names.safe("${item.fixedName}.$ext")
+        }
         val held = heldOf(item)
         return try {
             held.delete()

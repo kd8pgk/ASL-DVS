@@ -14,7 +14,7 @@ object QueueStore {
     const val MAX_NUMBER = 1e15
     private val STATES = setOf(
         DownloadQueue.WAITING, DownloadQueue.FETCHING, DownloadQueue.PAUSED, DownloadQueue.CHECKING, DownloadQueue.READY,
-        DownloadQueue.RELEASED, DownloadQueue.FAILED, DownloadQueue.LOGIN, DownloadQueue.PAGE,
+        DownloadQueue.RELEASED, DownloadQueue.FAILED, DownloadQueue.LOGIN, DownloadQueue.PAGE, DownloadQueue.FEED,
     )
     private val VERDICTS = setOf("", Quarantine.CLEAN, Quarantine.PROGRAM, Quarantine.HELD)
     private val SHA = Regex("^[0-9a-f]{64}$")
@@ -47,7 +47,7 @@ object QueueStore {
             val fields = listOf(
                 "url" to it.url, "host" to it.host, "name" to it.name, "state" to it.state, "reason" to it.reason,
                 "verdict" to it.verdict, "label" to it.label, "sha" to it.sha, "saved" to it.saved, "savedName" to it.savedName,
-                "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
+                "fixedName" to it.fixedName, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
             )
             b.append("{\"id\":").append(it.id)
             for ((k, v) in fields) b.append(',').append(quote(k)).append(':').append(quote(v))
@@ -69,8 +69,11 @@ object QueueStore {
         if (state !in STATES) return null
         val id = count(m["id"]).toInt()
         val it = Item(if (id in 1..1_000_000) id else 0, link.url, link.host, Names.safe(MiniJson.text(m["name"], MAX_TEXT).ifEmpty { Names.fromUrl(link.url) }))
-        it.state = if (state == DownloadQueue.PAGE) DownloadQueue.WAITING else state
-        it.reason = if (state == DownloadQueue.PAGE) "" else MiniJson.text(m["reason"], MAX_TEXT)
+        val reread = state == DownloadQueue.PAGE || state == DownloadQueue.FEED
+        it.state = if (reread) DownloadQueue.WAITING else state
+        it.reason = if (reread) "" else MiniJson.text(m["reason"], MAX_TEXT)
+        val fixed = MiniJson.text(m["fixedName"], MAX_TEXT)
+        it.fixedName = if (fixed.isEmpty()) "" else Names.safe(fixed)
         it.asFile = m["asFile"] == true
         it.verdict = MiniJson.text(m["verdict"], 20).takeIf { v -> v in VERDICTS } ?: ""
         it.label = MiniJson.text(m["label"], 60)
@@ -136,6 +139,7 @@ object QueueStore {
         copy.job.serverName = it.job.serverName
         copy.job.finalUrl = it.job.finalUrl
         copy.asFile = it.asFile
+        copy.fixedName = it.fixedName
         if (copy.state == DownloadQueue.READY) {
             copy.state = DownloadQueue.WAITING
             copy.verdict = ""

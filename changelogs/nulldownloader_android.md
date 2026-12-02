@@ -1,6 +1,15 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.4.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.5.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.5.0 (2026-12-02)
+
+Phase 5: podcasts and feeds, as in the desktop app (phase A, 0.6.0).
+
+- **Feeds (`Feed.kt`).** A link that answers with an RSS or Atom feed (5 MB at most, recognised by its root element) is read as text, never run, and entities are never expanded. Its episodes with a file (an enclosure, an Atom enclosure link, or `media:content`) are listed, newest first, up to 500, each link checked like a pasted one. **Choose episodes** ticks from that list (date, title and length shown), with **Add newest 10**; picked episodes are queued right after the feed, oldest first, named `Show - YYYY-MM-DD - Title.ext`. **Download the feed itself** fetches it as a file.
+- **Follow (`Feeds.kt`, `FeedWatch.kt`).** **Follow** keeps the feed in `feeds.json` in private storage (atomic; its address, title, the episode keys already seen, the last check and a note, nothing else; at most 100 feeds), read back through the same checks and set aside if damaged. A followed feed is checked when the app starts, every 6 hours while it runs (only when no download is running), with **Check now** or **Check all now**, and by a periodic background job every 6 hours on Wi-Fi, which survives a restart of the phone. New episodes are queued, at most 20 a check (the newest); when the app is not on screen a notification says how many. A followed feed that asks for a sign-in is not checked (only public feeds can be followed). **Unfollow** stops it; episodes already downloaded stay.
+- Legal sources only, as on desktop: services whose terms forbid downloading are declined, and nothing removes DRM.
+- **Tests.** RSS and Atom parsing (CDATA, entities, relative links, duplicates, links that are not web links), dates and lengths, episode names, which episodes are new, the followed-feeds store and its cleaning, when a feed is due, the 20-a-check limit, and a feed answer through the downloader with an episode keeping its name. The queue test's stand-in runner no longer loses a pause that arrives before it starts.
 
 ## 0.4.0 (2026-12-02)
 

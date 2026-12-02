@@ -31,6 +31,23 @@ object Notes {
         return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    const val EPISODES_ID = 2
+
+    fun newEpisodes(c: Context, n: Int, show: String) {
+        val open = PendingIntent.getActivity(c, 3, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val note = Notification.Builder(c, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("$n new episode${if (n == 1) "" else "s"} of $show")
+            .setContentText("Queued. Open Null Downloader to download them.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        try {
+            c.getSystemService(NotificationManager::class.java)?.notify(EPISODES_ID, note)
+        } catch (e: Exception) {
+        }
+    }
+
     fun build(c: Context): Notification {
         val q = Engine.queue
         val cur = q.current()
