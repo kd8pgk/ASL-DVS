@@ -791,6 +791,48 @@
   exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/nullbrowser-android-vX.Y.Z/NullBrowserMobile-X.Y.Z.apk`
 
+## Null Downloader Mobile (`nulldownloader-android/`)
+
+- **Null Downloader Mobile** is the Android sibling of Null Downloader, in its
+  own top-level folder, Kotlin/Gradle like Null Browser Mobile. Package
+  `io.github.kd8pgk.nulldownloader` (never changes), its own
+  `app/debug.keystore` (committed, not shared with the other apps). Not on the
+  stable/testing channels.
+- **One file at a time** from a queue (`DownloadQueue.kt`), fetched by
+  `Fetcher.kt` straight into a file, resumed with `Range` + `If-Range`, at most
+  5 redirects (never https to http), retried with backoff, 256 KB pieces on a
+  slow line. **Wi-Fi only** is on by default (`NetWatch.kt` sets the queue's
+  hold). Shared and `nulldl:`/`dsdl:` links always wait in an **Add to queue?**
+  card. `Links.notAllowed` declines the same services as desktop.
+- **Quarantine** in the app's private `noBackupFilesDir/work/{dlq,quarantine}`
+  (`Downloader.kt`, `Verdict.kt`); **Release** copies to Downloads (MediaStore
+  with `IS_PENDING` on 10+, the storage permission on 8 and 9) with the hash
+  checked before and after (`Saver.kt`). A program or a held file needs a
+  second tap; **Open** only for a clean file; the app never asks for
+  `REQUEST_INSTALL_PACKAGES`.
+- **Background:** a user-initiated data transfer job on Android 14+
+  (`DownloadJobService`), a `dataSync` foreground service before
+  (`DownloadService`), both driven by `KeepAlive.kt` with the progress
+  notification in `Notes.kt`.
+- **Copies:** `Slow.kt` and `DlChecks.kt` are exact copies of Null Browser
+  Mobile's apart from the package line (`KT_COPIES` in `ci/check_repo.py`).
+  Change both in the same pull request.
+- **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background
+  (0.1.0); 2 the queue kept across restarts; 3 page links and a pasted
+  sign-in (in memory only); 4 hand-off from Null Browser Mobile; then the
+  desktop media phases (podcasts, Gutenberg and LibriVox).
+- **Version** is `appVersion` (`X.Y.Z`) in
+  `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
+  an entry at the top of `changelogs/nulldownloader_android.md` with its
+  "Current version" line updated (`check_android_app`). No comments in its
+  Kotlin or Gradle files; no libraries beyond the Kotlin standard library (and
+  JUnit for tests).
+- The `nulldownloader-android` workflow builds, tests and lints every change
+  and, on `main`, publishes a pre-release `nulldownloader-android-vX.Y.Z`.
+- **After a build is merged, post its APK download link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/nulldownloader-android-vX.Y.Z/NullDownloaderMobile-X.Y.Z.apk`
+
 ## Workflow
 
 - After a build is pushed, open the pull request and merge it, without

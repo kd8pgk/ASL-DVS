@@ -1,0 +1,97 @@
+package io.github.kd8pgk.nulldownloader
+
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+class Downloader(
+    private val base: File,
+    private val meter: Meter,
+    private val slow: () -> Boolean,
+    private val room: (Long) -> Boolean,
+    private val onProgress: () -> Unit,
+    private val onChecking: (Int) -> Unit,
+    private val depsFor: (FetchDeps) -> FetchDeps = { it },
+) : Runner {
+    val dlq = File(base, "dlq")
+    val quarantine = File(base, "quarantine")
+    private val fetchers = ConcurrentHashMap<Int, Fetcher>()
+
+    init {
+        dlq.mkdirs()
+        quarantine.mkdirs()
+    }
+
+    fun partOf(item: Item) = File(dlq, "${item.id}.part")
+
+    fun heldOf(item: Item) = File(quarantine, "${item.id}.bin")
+
+    override fun run(item: Item): ItemResult? {
+        val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
+        fetchers[item.id] = f
+        val r = try {
+            f.fetch(item.job, partOf(item))
+        } finally {
+            fetchers.remove(item.id)
+        }
+        if (!r.ok) {
+            if (r.stopped) return null
+            if (r.login) return ItemResult(DownloadQueue.LOGIN, r.reason)
+            return ItemResult(DownloadQueue.FAILED, r.reason)
+        }
+        onChecking(item.id)
+        val name = Names.safe(item.job.serverName.ifEmpty { Names.fromUrl(item.job.finalUrl.ifEmpty { item.url }) })
+        val held = heldOf(item)
+        return try {
+            held.delete()
+            if (!partOf(item).renameTo(held)) return ItemResult(DownloadQueue.FAILED, "the file could not be moved into quarantine")
+            val sha = Quarantine.sha256(held)
+            val (v, size) = Quarantine.checkFile(held, name, item.job.type)
+            ItemResult(DownloadQueue.READY, v.reason, name, v.verdict, v.label, sha, size)
+        } catch (e: Exception) {
+            ItemResult(DownloadQueue.FAILED, "the quarantine check failed (${e.message})")
+        }
+    }
+
+    override fun abort(item: Item) {
+        fetchers[item.id]?.stop()
+    }
+
+    fun discard(item: Item) {
+        partOf(item).delete()
+        heldOf(item).delete()
+    }
+
+    fun clearAll() {
+        dlq.listFiles()?.forEach { it.delete() }
+        quarantine.listFiles()?.forEach { it.delete() }
+    }
+
+    companion object {
+        fun copyHashed(input: InputStream, output: OutputStream): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+                output.write(buf, 0, n)
+            }
+            output.flush()
+            return md.digest().joinToString("") { String.format("%02x", it) }
+        }
+
+        fun hashOf(input: InputStream): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+            return md.digest().joinToString("") { String.format("%02x", it) }
+        }
+    }
+}

@@ -464,6 +464,37 @@ class CheckTests(unittest.TestCase):
         self.r.commit("c", T0 + 3 * DAY)
         self.assertCheck(False, "nulldownloader/src/slow.js: SAMPLES differs from nullbrowser/src/slow.js")
 
+    def ndm(self, ver, log_ver=None, extra="x"):
+        self.r.write("nulldownloader-android/app/build.gradle.kts", f'val appVersion = "{ver}"\n')
+        self.r.write("nulldownloader-android/app/src/Main.kt", extra + "\n")
+        v = log_ver or ver
+        self.r.write("changelogs/nulldownloader_android.md", f"# log\n\nCurrent version: `{v}`.\n\n## {v} (2026-12-02)\n\n- x\n")
+
+    def test_nulldownloader_android_version_and_log(self):
+        self.ndm("0.1.0", log_ver="0.0.9")
+        self.r.commit("a", T0 + DAY)
+        self.assertCheck(False, "changelogs/nulldownloader_android.md: the 'Current version'")
+        self.ndm("0.1")
+        self.r.commit("b", T0 + 2 * DAY)
+        self.assertCheck(False, "must be X.Y.Z")
+        self.ndm("0.1.0")
+        self.r.commit("c", T0 + 3 * DAY)
+        self.assertCheck(True)
+
+    def test_kotlin_copies_stay_exact(self):
+        src = "app/src/main/java/io/github/kd8pgk/"
+        body = "\nobject Slow {\n    fun backoffMs(a: Int): Long = 2000L\n}\n"
+        self.r.write("nullbrowser-android/" + src + "nullbrowser/Slow.kt", "package io.github.kd8pgk.nullbrowser\n" + body)
+        self.r.write("nulldownloader-android/" + src + "nulldownloader/Slow.kt", "package io.github.kd8pgk.nulldownloader\n" + body)
+        self.r.write("nullbrowser-android/app/build.gradle.kts", 'val appVersion = "0.1.0"\n')
+        self.r.write("changelogs/nullbrowser_android.md", "# log\n\nCurrent version: `0.1.0`.\n\n## 0.1.0 (2026-12-02)\n\n- x\n")
+        self.ndm("0.1.0")
+        self.r.commit("a", T0 + DAY)
+        self.assertCheck(True)
+        self.r.write("nulldownloader-android/" + src + "nulldownloader/Slow.kt", "package io.github.kd8pgk.nulldownloader\n" + body.replace("2000L", "4000L"))
+        self.r.commit("b", T0 + 2 * DAY)
+        self.assertCheck(False, "nulldownloader/Slow.kt: differs from nullbrowser-android/")
+
     def test_desktop_changelog(self):
         self.desktop("0.1.0", log_ver="0.0.9")
         self.r.commit("a", T0 + DAY)

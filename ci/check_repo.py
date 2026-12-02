@@ -28,6 +28,9 @@ ANDROID_VERSION_RE = re.compile(r'^val appVersion = "([^"]+)"', re.M)
 NULLBROWSER_ANDROID_DIR = "nullbrowser-android/"
 NULLBROWSER_ANDROID_GRADLE = "nullbrowser-android/app/build.gradle.kts"
 NULLBROWSER_ANDROID_LOG = "changelogs/nullbrowser_android.md"
+NULLDOWNLOADER_ANDROID_DIR = "nulldownloader-android/"
+NULLDOWNLOADER_ANDROID_GRADLE = "nulldownloader-android/app/build.gradle.kts"
+NULLDOWNLOADER_ANDROID_LOG = "changelogs/nulldownloader_android.md"
 DESKTOP_DIR = "desktop/"
 DESKTOP_PACKAGE = "desktop/package.json"
 DESKTOP_LOG = "changelogs/nodecontroller_desktop.md"
@@ -56,6 +59,11 @@ JS_COPIES = (
     ("nulldownloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
     ("nullreader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
     ("nullreader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
+)
+KT_SRC = "app/src/main/java/io/github/kd8pgk/"
+KT_COPIES = (
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/Slow.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Slow.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/DlChecks.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/DlChecks.kt"),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")
@@ -692,6 +700,18 @@ def check_js_copies():
                 fail(f"{copy}: {name} differs from {ref}; the copy is kept exact, so change both (CLAUDE.md)")
 
 
+def kt_body(text):
+    return "\n".join(ln for ln in text.split("\n") if not ln.startswith("package "))
+
+
+def check_kt_copies():
+    for copy, ref in KT_COPIES:
+        if not (os.path.isfile(copy) and os.path.isfile(ref)):
+            continue
+        if kt_body(read(copy)) != kt_body(read(ref)):
+            fail(f"{copy}: differs from {ref} (apart from the package line); the copy is kept exact, so change both (CLAUDE.md)")
+
+
 def check_launchers():
     texts = {}
     for name in sorted(os.listdir(".")):
@@ -889,11 +909,13 @@ def main():
     check_launchers()
     check_android_app(base, added + modified + deleted, ANDROID_DIR, ANDROID_GRADLE, ANDROID_LOG)
     check_android_app(base, added + modified + deleted, NULLBROWSER_ANDROID_DIR, NULLBROWSER_ANDROID_GRADLE, NULLBROWSER_ANDROID_LOG)
+    check_android_app(base, added + modified + deleted, NULLDOWNLOADER_ANDROID_DIR, NULLDOWNLOADER_ANDROID_GRADLE, NULLDOWNLOADER_ANDROID_LOG)
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
     check_downloader(base, [p for p in added + modified + deleted if not p.startswith("nulldownloader/node_modules/")])
     check_nullreader(base, [p for p in added + modified + deleted if not p.startswith("nullreader/node_modules/")])
     check_js_copies()
+    check_kt_copies()
 
     for n in notes:
         print(f"note: {n}")

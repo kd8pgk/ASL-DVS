@@ -1,0 +1,277 @@
+package io.github.kd8pgk.nulldownloader
+
+class Item(val id: Int, val url: String, val host: String, var name: String) {
+    @Volatile var state = DownloadQueue.WAITING
+    @Volatile var reason = ""
+    @Volatile var verdict = ""
+    @Volatile var label = ""
+    @Volatile var sha = ""
+    @Volatile var saved = ""
+    @Volatile var savedName = ""
+    @Volatile var size = 0L
+    val job = FetchJob(url)
+}
+
+class ItemResult(
+    val state: String,
+    val reason: String = "",
+    val name: String? = null,
+    val verdict: String = "",
+    val label: String = "",
+    val sha: String = "",
+    val size: Long = 0,
+)
+
+interface Runner {
+    fun run(item: Item): ItemResult?
+    fun abort(item: Item)
+}
+
+class ItemView(
+    val id: Int, val url: String, val host: String, val name: String, val state: String, val reason: String,
+    val got: Long, val total: Long, val rate: Long, val retryReason: String, val retryAt: Long,
+    val verdict: String, val label: String, val sha: String, val savedName: String,
+)
+
+class DownloadQueue(private val runner: Runner, private val discard: (Item) -> Unit = {}) {
+    companion object {
+        const val MAX_ITEMS = 500
+        const val WAITING = "waiting"
+        const val FETCHING = "fetching"
+        const val PAUSED = "paused"
+        const val CHECKING = "checking"
+        const val READY = "ready"
+        const val RELEASED = "released"
+        const val FAILED = "failed"
+        const val LOGIN = "login"
+        const val CANCELLED = "cancelled"
+        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED)
+        val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
+    }
+
+    private val items = ArrayList<Item>()
+    private val listeners = mutableListOf<() -> Unit>()
+    private val lock = Object()
+    private var seq = 0
+    private var current: Item? = null
+    private var stopped = false
+    private var hold = ""
+    private var worker: Thread? = null
+
+    fun onChange(fn: () -> Unit) {
+        synchronized(listeners) { listeners += fn }
+    }
+
+    fun offChange(fn: () -> Unit) {
+        synchronized(listeners) { listeners.remove(fn) }
+    }
+
+    fun changed() {
+        val copy = synchronized(listeners) { listeners.toList() }
+        for (fn in copy) fn()
+    }
+
+    private fun ensureWorker() {
+        if (worker != null) return
+        worker = Thread({ loop() }, "null-downloader-queue").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun next(): Item? = items.firstOrNull { it.state == WAITING }
+
+    private fun loop() {
+        while (true) {
+            val item: Item = synchronized(lock) {
+                while (current != null || stopped || hold.isNotEmpty() || next() == null) lock.wait()
+                val it = next()!!
+                it.state = FETCHING
+                it.reason = ""
+                current = it
+                it
+            }
+            changed()
+            val r = try {
+                runner.run(item)
+            } catch (e: Exception) {
+                ItemResult(FAILED, "the download failed (${e.javaClass.simpleName})")
+            }
+            synchronized(lock) {
+                current = null
+                if (r != null && (item.state == FETCHING || item.state == CHECKING)) {
+                    item.state = r.state
+                    item.reason = r.reason
+                    r.name?.let { item.name = it }
+                    item.verdict = r.verdict
+                    item.label = r.label
+                    item.sha = r.sha
+                    if (r.size > 0) item.size = r.size
+                } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
+                    item.state = PAUSED
+                    item.reason = "the download stopped; tap Resume to carry on"
+                }
+                item.job.rate = 0
+                lock.notifyAll()
+            }
+            changed()
+        }
+    }
+
+    private fun kick() {
+        synchronized(lock) { lock.notifyAll() }
+        changed()
+    }
+
+    private fun stopCurrent(id: Int, next: String): Boolean {
+        val c = current ?: return false
+        if (c.id != id) return false
+        c.state = next
+        c.job.rate = 0
+        runner.abort(c)
+        return true
+    }
+
+    fun add(entries: List<Triple<String, String, String>>): List<Item> {
+        val added = mutableListOf<Item>()
+        synchronized(lock) {
+            for ((url, host, name) in entries) {
+                if (items.size >= MAX_ITEMS) break
+                seq += 1
+                val it = Item(seq, url, host, name)
+                items += it
+                added += it
+            }
+            ensureWorker()
+        }
+        kick()
+        return added
+    }
+
+    fun pause(id: Int): Boolean {
+        synchronized(lock) {
+            val it = items.firstOrNull { x -> x.id == id } ?: return false
+            when (it.state) {
+                WAITING -> it.state = PAUSED
+                FETCHING -> stopCurrent(id, PAUSED)
+                else -> return false
+            }
+        }
+        kick()
+        return true
+    }
+
+    fun resume(id: Int): Boolean {
+        synchronized(lock) {
+            val it = items.firstOrNull { x -> x.id == id } ?: return false
+            if (it.state != PAUSED && it.state != FAILED && it.state != LOGIN) return false
+            it.state = WAITING
+            it.reason = ""
+        }
+        kick()
+        return true
+    }
+
+    fun cancel(id: Int): Boolean {
+        val it: Item
+        synchronized(lock) {
+            it = items.firstOrNull { x -> x.id == id } ?: return false
+            if (it.state !in STOPPABLE) return false
+            if (!stopCurrent(id, CANCELLED)) it.state = CANCELLED
+            it.job.got = 0
+        }
+        discard(it)
+        kick()
+        return true
+    }
+
+    fun remove(id: Int): Boolean {
+        val it: Item
+        synchronized(lock) {
+            val i = items.indexOfFirst { x -> x.id == id }
+            if (i < 0 || items[i].state !in FINAL) return false
+            it = items.removeAt(i)
+        }
+        if (it.state == FAILED || it.state == LOGIN) discard(it)
+        kick()
+        return true
+    }
+
+    fun clearFinished() {
+        synchronized(lock) { items.removeAll { it.state == RELEASED || it.state == CANCELLED } }
+        kick()
+    }
+
+    fun move(id: Int, delta: Int): Boolean {
+        synchronized(lock) {
+            val i = items.indexOfFirst { it.id == id }
+            val j = i + delta
+            if (i < 0 || j < 0 || j >= items.size) return false
+            val it = items.removeAt(i)
+            items.add(j, it)
+        }
+        kick()
+        return true
+    }
+
+    fun pauseAll() {
+        synchronized(lock) {
+            stopped = true
+            current?.let { if (it.state == FETCHING) stopCurrent(it.id, WAITING) }
+        }
+        kick()
+    }
+
+    fun resumeAll() {
+        synchronized(lock) { stopped = false }
+        kick()
+    }
+
+    fun setHold(reason: String) {
+        synchronized(lock) {
+            if (hold == reason) return
+            hold = reason
+            if (reason.isNotEmpty()) current?.let { if (it.state == FETCHING) stopCurrent(it.id, WAITING) }
+        }
+        kick()
+    }
+
+    fun setChecking(id: Int) {
+        synchronized(lock) { items.firstOrNull { it.id == id }?.let { if (it.state == FETCHING) it.state = CHECKING } }
+        changed()
+    }
+
+    fun markReleased(id: Int, saved: String, savedName: String): Boolean {
+        synchronized(lock) {
+            val it = items.firstOrNull { x -> x.id == id } ?: return false
+            if (it.state != READY) return false
+            it.state = RELEASED
+            it.saved = saved
+            it.savedName = savedName
+        }
+        changed()
+        return true
+    }
+
+    fun get(id: Int): Item? = synchronized(lock) { items.firstOrNull { it.id == id } }
+
+    fun isStopped(): Boolean = synchronized(lock) { stopped }
+
+    fun holdReason(): String = synchronized(lock) { hold }
+
+    fun busy(): Boolean = synchronized(lock) { current != null }
+
+    fun hasWork(): Boolean = synchronized(lock) { current != null || (!stopped && hold.isEmpty() && next() != null) }
+
+    fun pending(): Boolean = synchronized(lock) { current != null || (!stopped && items.any { it.state == WAITING }) }
+
+    fun current(): Item? = synchronized(lock) { current }
+
+    fun size(): Int = synchronized(lock) { items.size }
+
+    fun snapshot(): List<ItemView> = synchronized(lock) {
+        items.map {
+            ItemView(it.id, it.url, it.host, it.name, it.state, it.reason, it.job.got, it.job.total, it.job.rate, it.job.retryReason, it.job.retryAt, it.verdict, it.label, it.sha, it.savedName)
+        }
+    }
+}
