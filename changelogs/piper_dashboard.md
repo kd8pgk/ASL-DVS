@@ -1,6 +1,12 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_2_20261201.py`.
+Current file: `piper_dashboard_v0_9_3_20261202.py`.
+
+## 0.9.3 (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed the unused `_crypt_verify` wrapper.
 
 ## 0.9.2 (2026-12-01)
 

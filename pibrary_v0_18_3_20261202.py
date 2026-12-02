@@ -31,7 +31,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.18.2"
+VERSION = "0.18.3"
 DATE_STR = "2026-11-13"
 APP_NAME = "Pibrary"
 
@@ -544,10 +544,6 @@ class CryptCheck:
 _crypt = CryptCheck(lambda text: log_event(text, "warn"))
 
 
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
-
-
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
         if warn is not None:
@@ -647,10 +643,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     if renew:
         rec["renew"] = now
     return True, renew, int(rec["idle"] - now)
-
-
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
 
 
 def sess_drop_all(store):

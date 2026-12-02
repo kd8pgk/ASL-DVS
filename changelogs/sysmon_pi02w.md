@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_98_20261201.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_99_20261202.py`. Newest entries first.
+
+## 6.13.99-pi02w (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused `_crypt_verify` wrapper, the unused shared `sess_drop` and `sess_drop_all`, and `_process_umask`, which nothing called. The Pi Zero 2 W build is no longer listed for `sess_drop` and `sess_drop_all` in `USED_BY`.
 
 ## 6.13.98-pi02w (2026-12-01)
 

@@ -1,6 +1,12 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_62_0_20261201.py`. Newest entries first.
+Current file: `wifimon_v5_63_0_20261202.py`. Newest entries first.
+
+## 5.63.0 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused shared `sess_drop` and `sess_cookie_clear`. wifimon is no longer listed for them in `USED_BY`.
 
 ## 5.62.0 (2026-12-01)
 

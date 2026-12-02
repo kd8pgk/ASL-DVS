@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 
 import argparse
 import configparser
@@ -189,10 +189,6 @@ class CryptCheck:
 
 
 _crypt = CryptCheck(lambda text: print(text, file=sys.stderr, flush=True))
-
-
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
 
 
 def verify_password(password, account, check, warn=None, fallback=True):

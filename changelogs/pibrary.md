@@ -1,6 +1,12 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_18_2_20261201.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_18_3_20261202.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.18.3 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused `_crypt_verify` wrapper and the unused shared `sess_drop`. Pibrary is no longer listed for `sess_drop` in `USED_BY`.
 
 ## 0.18.2 (2026-12-01)
 

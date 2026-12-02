@@ -31,7 +31,7 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 DATE_STR = "2026-11-13"
 APP_NAME = "Terminal Monitor"
 SERVICE_NAME = "termon.service"
@@ -451,10 +451,6 @@ class CryptCheck:
 
 
 _crypt = CryptCheck(log)
-
-
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
 
 
 def _shadow_hash(account):

@@ -14905,16 +14905,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     return True, renew, int(rec["idle"] - now)
 
 
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-
-def sess_drop_all(store):
-    count = len(store)
-    store.clear()
-    return count
-
-
 def sess_cookie_name(name, secure):
     return ("__Host-" if secure else "") + name
 

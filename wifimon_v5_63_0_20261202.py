@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.62.0"
+APP_VERSION = "5.63.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -6007,10 +6007,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     return True, renew, int(rec["idle"] - now)
 
 
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-
 def sess_drop_all(store):
     count = len(store)
     store.clear()
@@ -6027,10 +6023,6 @@ def sess_cookie(name, token, max_age, secure):
     if secure:
         parts.append("Secure")
     return "; ".join(parts)
-
-
-def sess_cookie_clear(name, secure):
-    return sess_cookie(name, "", 0, secure)
 
 
 def sess_token_from(cookie_header, name):

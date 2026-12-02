@@ -7,6 +7,7 @@ Current file: `44helper_v0_1_81_20261202.py`. Newest entries first.
 Dead code removed. This is a release: a function was deleted.
 
 - Removed `_crypt_verify`, a one-line wrapper around the shared `CryptCheck` that nothing called any more (the login uses `_crypt` directly).
+- Also removed the unused shared `sess_drop`; 44helper is no longer listed for it in `USED_BY`.
 
 ## 0.1.80 (2026-12-01)
 

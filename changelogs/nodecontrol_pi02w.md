@@ -7,6 +7,7 @@ Current file: `nodecontrol_pi02w_v9_3_127_20261202.py`. Before 9.3.76 / 9.3.71.1
 Dead code removed. This is a release: a function was deleted.
 
 - Removed `_crypt_verify`, a one-line wrapper around the shared `CryptCheck` that nothing called.
+- Also removed the unused shared `sess_drop` and `sess_drop_all`; the Pi Zero 2 W build is no longer listed for them in `USED_BY`.
 
 ## 9.3.126-pi02w (2026-12-01)
 

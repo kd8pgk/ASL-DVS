@@ -1,6 +1,12 @@
 # Terminal Monitor (termon) changelog
 
-Current file: `termon_v0_2_8_20261201.py`. Newest entries first.
+Current file: `termon_v0_2_9_20261202.py`. Newest entries first.
+
+## 0.2.9 (2026-12-02)
+
+Dead code removed. This is a release: a function was deleted.
+
+- Removed the unused `_crypt_verify` wrapper.
 
 ## 0.2.8 (2026-12-01)
 
