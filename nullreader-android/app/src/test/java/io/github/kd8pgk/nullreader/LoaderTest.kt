@@ -24,10 +24,17 @@ class LoaderTest {
     }
 
     @Test
-    fun pdfsAndBooksAreNotOpenedYet() {
+    fun pdfsAreNotOpenedYet() {
         assertTrue(Loader.fromBytes("%PDF-1.4\n".toByteArray(), "a.pdf").error.contains("PDF"))
-        assertTrue(Loader.fromBytes(byteArrayOf(0x50, 0x4b, 3, 4, 0, 0), "a.epub").error.contains("e-books"))
-        assertTrue(Loader.fromBytes("{\\rtf1 hello}".toByteArray(), "a.rtf").error.contains("e-books"))
+    }
+
+    @Test
+    fun anUnknownZipIsRefused() {
+        val zip = Fixtures.zip("hello.txt" to "hi".toByteArray())
+        val r = Loader.fromBytes(zip, "stuff.epub")
+        assertNull(r.book)
+        assertTrue(r.error.isNotEmpty())
+        assertTrue(Loader.fromBytes(zip.copyOf(30), "cut.epub").error.contains("could not be read"))
     }
 
     @Test

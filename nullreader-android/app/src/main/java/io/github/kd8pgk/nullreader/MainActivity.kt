@@ -3,6 +3,8 @@ package io.github.kd8pgk.nullreader
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -16,6 +18,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -24,6 +27,7 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -33,7 +37,7 @@ import java.io.InputStream
 class MainActivity : Activity() {
     companion object {
         const val REQ_OPEN = 1
-        const val MAX_READ = 32L * 1024 * 1024
+        const val MAX_READ = 64L * 1024 * 1024
         const val MIN_SP = 12
         const val MAX_SP = 34
     }
@@ -54,6 +58,9 @@ class MainActivity : Activity() {
     private lateinit var listButton: Button
     private lateinit var light: Typeface
     private val adapter = BlockAdapter()
+    private val pictures = object : LruCache<Block, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: Block, value: Bitmap): Int = value.byteCount
+    }
 
     private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
 
@@ -208,6 +215,8 @@ class MainActivity : Activity() {
                     data == null -> Opened(null, "the file could not be read, or is larger than ${MAX_READ / 1024 / 1024} MB")
                     else -> Loader.fromBytes(data, name)
                 }
+            } catch (e: OutOfMemoryError) {
+                result = Opened(null, "the file is too large for this phone's memory")
             } catch (e: Exception) {
                 result = Opened(null, "the file could not be read")
             }
@@ -226,15 +235,16 @@ class MainActivity : Activity() {
         written = false
         layout(0)
         val mine = marks.count { it.hash == b.hash }
-        info.text = "${b.name} · ${b.encoding} · ${Loader.sizeText(b.size)}${if (b.kind == "markdown") " · Markdown" else ""}${if (mine > 0) " · $mine bookmark${if (mine == 1) "" else "s"}" else ""}"
+        info.text = "${b.name} · ${if (b.title.isNotEmpty()) b.title + " · " else ""}${b.encoding} · ${Loader.sizeText(b.size)}${if (b.kind == "markdown") " · Markdown" else ""}${if (mine > 0) " · $mine bookmark${if (mine == 1) "" else "s"}" else ""}"
         markButton.isEnabled = true
         listButton.isEnabled = true
-        modeButton.isEnabled = b.kind != "mono"
+        modeButton.isEnabled = b.kind != "mono" && !b.comic
         modeButton.text = "As written"
     }
 
     private fun layout(at: Int) {
         val b = book ?: return
+        pictures.evictAll()
         blocks = Loader.layout(b, written).blocks
         adapter.notifyDataSetChanged()
         goTo(at)
@@ -391,11 +401,53 @@ class MainActivity : Activity() {
 
         override fun getItemId(position: Int): Long = position.toLong()
 
+        override fun getViewTypeCount(): Int = 2
+
+        override fun getItemViewType(position: Int): Int = if (blocks[position].t == "img") 1 else 0
+
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val b = blocks[position]
+            if (b.t == "img") {
+                val v = (convertView as? ImageView) ?: ImageView(this@MainActivity).also {
+                    it.adjustViewBounds = true
+                    it.scaleType = ImageView.ScaleType.FIT_CENTER
+                    it.layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                bindPicture(v, b)
+                return v
+            }
             val v = (convertView as? TextView) ?: TextView(this@MainActivity)
-            bind(v, blocks[position])
+            bind(v, b)
             return v
         }
+    }
+
+    private fun picture(b: Block): Bitmap? {
+        pictures.get(b)?.let { return it }
+        val data = b.image ?: return null
+        val bounds = BitmapFactory.Options()
+        bounds.inJustDecodeBounds = true
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val target = resources.displayMetrics.widthPixels
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= target && bounds.outHeight / (sample * 2) >= 64) sample *= 2
+        val opts = BitmapFactory.Options()
+        opts.inSampleSize = sample
+        val bmp = try {
+            BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+        if (bmp != null) pictures.put(b, bmp)
+        return bmp
+    }
+
+    private fun bindPicture(v: ImageView, b: Block) {
+        val bmp = picture(b)
+        v.contentDescription = b.alt
+        v.setPadding(dp(8), dp(4), dp(8), dp(10))
+        if (bmp != null) v.setImageBitmap(bmp) else v.setImageDrawable(null)
     }
 
     private fun bind(v: TextView, b: Block) {
