@@ -48,8 +48,59 @@ object Fixtures {
 
     fun palmdocStore(text: ByteArray): ByteArray = text
 
-    fun mobi(html: String, compression: Int = 1, encryption: Int = 0): ByteArray {
-        val text = html.toByteArray(Charsets.ISO_8859_1)
+    private fun be32(v: Long): ByteArray = byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte())
+
+    private fun be16(v: Int): ByteArray = byteArrayOf((v shr 8).toByte(), v.toByte())
+
+    fun huffRecord(): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write("HUFF".toByteArray())
+        out.write(be32(0x18))
+        out.write(be32(16))
+        out.write(be32(16 + 1024))
+        repeat(256) { out.write(be32((255L shl 8) or 0x80L or 8L)) }
+        repeat(64) { out.write(be32(0)) }
+        return out.toByteArray()
+    }
+
+    fun cdicRecord(): ByteArray {
+        val entries = ArrayList<ByteArray>()
+        for (i in 0 until 256) {
+            val b = 255 - i
+            entries.add(
+                when (b) {
+                    1 -> "the ".toByteArray()
+                    2 -> "<p>".toByteArray()
+                    3 -> "ab".toByteArray()
+                    in 0x20..0x7e -> byteArrayOf(b.toByte())
+                    else -> ByteArray(0)
+                },
+            )
+        }
+        val table = ByteArrayOutputStream()
+        val body = ByteArrayOutputStream()
+        var off = 512
+        for ((i, e) in entries.withIndex()) {
+            table.write(be16(off))
+            val compressed = (255 - i) == 3
+            body.write(be16(e.size or (if (compressed) 0 else 0x8000)))
+            body.write(e)
+            off += 2 + e.size
+        }
+        val out = ByteArrayOutputStream()
+        out.write("CDIC".toByteArray())
+        out.write(be32(0x10))
+        out.write(be32(256))
+        out.write(be32(8))
+        out.write(table.toByteArray())
+        out.write(body.toByteArray())
+        return out.toByteArray()
+    }
+
+    fun mobiHuffman(coded: ByteArray): ByteArray = mobi("", 17480, 0, coded, listOf(huffRecord(), cdicRecord()))
+
+    fun mobi(html: String, compression: Int = 1, encryption: Int = 0, textBytes: ByteArray? = null, extra: List<ByteArray> = emptyList()): ByteArray {
+        val text = textBytes ?: html.toByteArray(Charsets.ISO_8859_1)
         val r0 = ByteArray(16 + 232)
         fun p16(o: Int, v: Int) {
             r0[o] = (v shr 8).toByte()
@@ -70,7 +121,11 @@ object Fixtures {
         p32(28, 1252)
         p32(36, 6)
         p32(108, 0xffffffffL)
-        val recs = listOf(r0, text)
+        if (extra.isNotEmpty()) {
+            p32(112, 2)
+            p32(116, extra.size.toLong())
+        }
+        val recs = listOf(r0, text) + extra
         val head = ByteArray(78 + recs.size * 8 + 2)
         "TestBook".toByteArray().copyInto(head, 0)
         "BOOKMOBI".toByteArray().copyInto(head, 60)

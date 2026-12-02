@@ -95,7 +95,11 @@ test('Kindle MOBI: PalmDOC text, trailing bytes, pictures by record, page breaks
   const many = F.readRich(M.makeMobi({ html: long, trailing: true, image: false }), 'long.mobi');
   assert.equal(many.blocks.length, 300);
   assert.match(F.readRich(M.makeMobi({ encryption: 2 }), 'x.azw3').error, /DRM/);
-  assert.match(F.readRich(M.makeMobi({ compression: 17480 }), 'x.mobi').error, /Huffman/);
+  const huff = F.readRich(M.makeMobi({ compression: 17480 }), 'h.mobi');
+  assert.equal(huff.error, undefined);
+  assert.equal(huff.title, 'Kindle Book');
+  assert.deepEqual(kinds(huff), ['h', 'p', 'hr', 'p', 'img']);
+  assert.equal(plain(huff)[1], 'It was a dark night \u2014 truly.');
 });
 
 test('PalmDOC: literals, escaped bytes, space pairs and back references', () => {
@@ -146,4 +150,17 @@ test('plain text and unknown binaries are left to the text reader', () => {
   assert.equal(F.readRich(Buffer.from('%PDF-1.7'), 'a.pdf'), null);
   assert.match(F.readRich(M.makeZip([['readme.md', 'x']]), 'a.zip') === null ? 'null' : 'x', /null/);
   assert.match(F.readRich(M.makeZip([['readme.md', 'x']]), 'a.epub').error, /could not be read|not a book|readable|table of contents/);
+});
+
+test('Huffman (HUFF/CDIC): phrases, compressed phrases and damaged tables', () => {
+  const MO = require('../src/mobi');
+  const [huff, cdic] = M.makeHuffcdic();
+  const h = MO.loadHuffcdic(huff, [cdic]);
+  const coded = Buffer.from('<body><h1>Title</h1>\u0002\u0001cat \u0003</p></body>', 'latin1');
+  assert.equal(MO.huffUnpack(h, coded).toString('latin1'), '<body><h1>Title</h1><p>the cat ab</p></body>');
+  const bad = Buffer.from(huff);
+  bad[0] = 0x58;
+  assert.throws(() => MO.loadHuffcdic(bad, [cdic]), /damaged/);
+  assert.throws(() => MO.loadHuffcdic(huff, [cdic.subarray(0, 20)]), /damaged/);
+  assert.throws(() => MO.readMobi(Buffer.alloc(10)), /not a MOBI/);
 });
