@@ -196,38 +196,6 @@ class WarmLoop(unittest.TestCase):
         self.assertFalse(w.stale_ok(time.monotonic()))
 
 
-class Caches(unittest.TestCase):
-    def test_text_is_parsed_again_only_when_it_changes(self):
-        cache = ["", None]
-        parse = mock.Mock(side_effect=lambda t: t.upper())
-        self.assertEqual(cf.text_cached(cache, "a", parse), "A")
-        self.assertEqual(cf.text_cached(cache, "a", parse), "A")
-        self.assertEqual(parse.call_count, 1)
-        self.assertEqual(cf.text_cached(cache, "b", parse), "B")
-        self.assertEqual(parse.call_count, 2)
-
-    def test_a_log_tail_is_read_again_only_when_the_file_changes(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = os.path.join(tmp.name, "log")
-        with open(path, "w") as f:
-            f.write("one\ntwo\n")
-        cache = [None, None]
-        parse = mock.Mock(side_effect=lambda lines: list(lines))
-        self.assertEqual(cf.tail_cached(cache, path, 1000, parse), ["one", "two"])
-        cf.tail_cached(cache, path, 1000, parse)
-        self.assertEqual(parse.call_count, 1)
-        with open(path, "a") as f:
-            f.write("three\n")
-        self.assertEqual(cf.tail_cached(cache, path, 1000, parse)[-1], "three")
-        self.assertEqual(parse.call_count, 2)
-        self.assertEqual(cf.tail_cached([None, None], path, 6, parse), ["three"])
-
-    def test_a_missing_file_raises_for_the_caller_to_handle(self):
-        with self.assertRaises(OSError):
-            cf.tail_cached([None, None], "/nonexistent/log", 10, list)
-
-
 class Tags(unittest.TestCase):
     def test_tag_and_match(self):
         tag = cf.etag_of(b"abc")

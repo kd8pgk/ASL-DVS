@@ -1663,25 +1663,6 @@ class Warm:
             self.event.clear()
 
 
-def text_cached(cache, text, parse):
-    if cache[1] is None or cache[0] != text:
-        cache[:] = [text, parse(text)]
-    return cache[1]
-
-
-def tail_cached(cache, path, limit, parse):
-    import os
-    with open(path, "rb") as fh:
-        st = os.fstat(fh.fileno())
-        sig = (path, st.st_ino, st.st_size, st.st_mtime_ns)
-        if cache[1] is not None and cache[0] == sig:
-            return cache[1]
-        fh.seek(max(0, st.st_size - limit))
-        value = parse(fh.read().decode("utf-8", "replace").splitlines())
-    cache[:] = [sig, value]
-    return value
-
-
 def etag_of(body):
     import hashlib
     return 'W/"' + hashlib.sha1(body).hexdigest()[:24] + '"'
