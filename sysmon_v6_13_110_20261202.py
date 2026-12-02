@@ -43,7 +43,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.109"
+VERSION      = "6.13.110"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -234,16 +234,6 @@ def load_config(path: Path = CONFIG_FILE) -> configparser.ConfigParser:
     else:
         _log(f"Config not found at {path} — using defaults")
     return p
-
-def _process_umask() -> int:
-    try:
-        with open("/proc/self/status", encoding="ascii") as fh:
-            for line in fh:
-                if line.startswith("Umask:"):
-                    return int(line.split()[1], 8)
-    except (OSError, ValueError, IndexError) as e:
-        log.debug("_process_umask: %s", e)
-    return 0o022
 
 def _atomic_write(path: Path, content: str) -> None:
     atomic_write(path, content, new_mode=0o644)
@@ -14198,9 +14188,6 @@ class CryptCheck:
 _crypt = CryptCheck(log.warning)
 
 
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
-
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
         if warn is not None:
@@ -14446,16 +14433,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     if renew:
         rec["renew"] = now
     return True, renew, int(rec["idle"] - now)
-
-
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-
-def sess_drop_all(store):
-    count = len(store)
-    store.clear()
-    return count
 
 
 def sess_cookie_name(name, secure):

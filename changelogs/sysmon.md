@@ -1,6 +1,12 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_109_20261201.py`. Newest entries first.
+Current file: `sysmon_v6_13_110_20261202.py`. Newest entries first.
+
+## 6.13.110 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused `_crypt_verify` wrapper, the unused shared `sess_drop` and `sess_drop_all`, and `_process_umask`, which nothing called. The full build is no longer listed for `sess_drop` and `sess_drop_all` in `USED_BY`.
 
 ## 6.13.109 (2026-12-01)
 

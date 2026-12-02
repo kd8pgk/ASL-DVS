@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.120"
+VERSION      = "9.3.121"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -14730,9 +14730,6 @@ class CryptCheck:
 _crypt = CryptCheck(log.warning)
 
 
-def _crypt_verify(password, stored_hash):
-    return _crypt.verify(password, stored_hash)
-
 def verify_password(password, account, check, warn=None, fallback=True):
     def say(text):
         if warn is not None:
@@ -14981,16 +14978,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     if renew:
         rec["renew"] = now
     return True, renew, int(rec["idle"] - now)
-
-
-def sess_drop(store, token):
-    return store.pop(sess_digest(token), None) is not None if token else False
-
-
-def sess_drop_all(store):
-    count = len(store)
-    store.clear()
-    return count
 
 
 def sess_cookie_name(name, secure):

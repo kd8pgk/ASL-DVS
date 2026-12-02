@@ -1,6 +1,12 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_120_20261201.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_121_20261202.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.121 (2026-12-02)
+
+Dead code removed. This is a release: functions were deleted.
+
+- Removed the unused `_crypt_verify` wrapper and the unused shared `sess_drop` and `sess_drop_all`. The full build is no longer listed for them in `USED_BY`.
 
 ## 9.3.120 (2026-12-01)
 
