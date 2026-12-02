@@ -1,6 +1,19 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.7.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.8.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.8.0 (2026-12-02)
+
+Project Gutenberg and LibriVox books, as in the desktop app (its book support, 0.7.0). A release.
+
+- **Project Gutenberg** (`Gutenberg.kt`). A book link (`https://www.gutenberg.org/ebooks/<n>`) is read from its catalogue record only (`/ebooks/<n>.rdf`). Files are offered only from gutenberg.org, smallest first: EPUB without images, EPUB 3, EPUB, Kindle KF8, Kindle, plain text (UTF-8), HTML. Nothing is fetched until you choose a format.
+- **LibriVox** (`LibriVox.kt`). A book page (`https://librivox.org/<book>/`) is read once for its catalogue number, then its API. Files are offered only from archive.org: **Chapter by chapter** (one MP3 per chapter, each named with its number and title) or **Whole book** (one ZIP of MP3s). Chapters are listed in order; a chapter with a file on another site is left out.
+- **Choose a format.** A book appears in the queue as **Book**. **Choose a format** shows the formats with their sizes, and a **Save a credit file** box (off by default). **Queue** adds the chosen format right after the book, named by author and title. Nothing from the book is fetched until it is queued.
+- **Credit file.** When it is ticked, the credit (title, author, licence, source, and for LibriVox the readers) is kept with the file and saved beside it on Downloads as `<name> - credit.txt` when the file is released. The credit is kept across restarts with the queue.
+- **Being a good guest.** After 10 Project Gutenberg books in one run, a notice passes on Project Gutenberg's request that larger collections come from a mirror or its offline catalogue.
+- **Restarts.** A book waiting for its format is read again after a restart, as pages and feeds are.
+- **Not checked against the live sites.** The readers follow Project Gutenberg's documented RDF layout and LibriVox's documented API. They could not be reached from where this was built, so the current responses are still to be checked on a phone.
+- **Tests.** Matching both sites, Gutenberg's entities and format choice, the LibriVox catalogue (order, dropped hosts, file names), credit text, refused answers, and a book lookup that becomes a queueable book or a failure.
 
 ## 0.7.0 (2026-12-02)
 
