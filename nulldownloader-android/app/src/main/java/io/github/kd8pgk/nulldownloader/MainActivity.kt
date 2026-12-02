@@ -212,6 +212,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         KeepAlive.visible = false
+        Thread { Engine.flush() }.start()
         super.onStop()
     }
 

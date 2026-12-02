@@ -106,6 +106,7 @@ KT_SRC = "app/src/main/java/io/github/kd8pgk/"
 KT_COPIES = (
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Slow.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Slow.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/DlChecks.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/DlChecks.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")

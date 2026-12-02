@@ -73,6 +73,7 @@ object KeepAlive {
                 if (gen != mine) return@Thread
                 attached = false
             }
+            Engine.flush()
             onDone()
         }, "null-downloader-keepalive").apply {
             isDaemon = true

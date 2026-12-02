@@ -64,9 +64,40 @@ class Downloader(
         heldOf(item).delete()
     }
 
-    fun clearAll() {
-        dlq.listFiles()?.forEach { it.delete() }
-        quarantine.listFiles()?.forEach { it.delete() }
+    fun reconcile(items: List<Item>) {
+        val keep = HashSet<String>()
+        for (it in items) {
+            val part = partOf(it)
+            val held = heldOf(it)
+            when (it.state) {
+                DownloadQueue.CHECKING -> {
+                    if (held.exists() && !part.exists()) held.renameTo(part)
+                    it.state = DownloadQueue.WAITING
+                }
+                DownloadQueue.FETCHING -> it.state = DownloadQueue.WAITING
+                DownloadQueue.READY -> if (!held.exists()) {
+                    it.state = DownloadQueue.WAITING
+                    it.verdict = ""
+                    it.sha = ""
+                    it.reason = "the checked file was missing, so it downloads again"
+                    it.job.got = 0
+                    it.job.validator = ""
+                }
+            }
+            when (it.state) {
+                DownloadQueue.READY -> keep += held.name
+                DownloadQueue.RELEASED -> {}
+                else -> if (part.exists()) {
+                    keep += part.name
+                    it.job.got = part.length()
+                } else {
+                    it.job.got = 0
+                    it.job.validator = ""
+                }
+            }
+        }
+        dlq.listFiles()?.forEach { if (it.name !in keep) it.delete() }
+        quarantine.listFiles()?.forEach { if (it.name !in keep) it.delete() }
     }
 
     companion object {

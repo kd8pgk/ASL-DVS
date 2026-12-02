@@ -824,11 +824,17 @@
   (`DownloadJobService`), a `dataSync` foreground service before
   (`DownloadService`), both driven by `KeepAlive.kt` with the progress
   notification in `Notes.kt`.
-- **Copies:** `Slow.kt` and `DlChecks.kt` are exact copies of Null Browser
-  Mobile's apart from the package line (`KT_COPIES` in `ci/check_repo.py`).
-  Change both in the same pull request.
+- **Kept across restarts (0.2.0, `Store.kt`).** `queue.json` in
+  `noBackupFilesDir`, atomic, at most every 2 s and when the app leaves the
+  screen; read back through the same checks as new input (`QueueStore.decode`),
+  a damaged file set aside as `queue.json.damaged`. No sign-in, cookie or
+  header is ever written there. At start `Downloader.reconcile` resumes partial
+  files, keeps checked ones and removes files no download owns.
+- **Copies:** `Slow.kt`, `DlChecks.kt` and `MiniJson.kt` are exact copies of
+  Null Browser Mobile's apart from the package line (`KT_COPIES` in
+  `ci/check_repo.py`). Change both in the same pull request.
 - **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background
-  (0.1.0); 2 the queue kept across restarts; 3 page links and a pasted
+  (0.1.0); 2 the queue kept across restarts (0.2.0); 3 page links and a pasted
   sign-in (in memory only); 4 hand-off from Null Browser Mobile; then the
   desktop media phases (podcasts, Gutenberg and LibriVox).
 - **Version** is `appVersion` (`X.Y.Z`) in

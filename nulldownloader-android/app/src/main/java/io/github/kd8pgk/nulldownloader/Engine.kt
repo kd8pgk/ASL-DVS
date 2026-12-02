@@ -9,6 +9,7 @@ class Incoming(val url: String, val host: String, val name: String)
 object Engine {
     const val SPARE_BYTES = 64L * 1024 * 1024
     const val MAX_INCOMING = 50
+    const val SAVE_MS = 2000L
 
     lateinit var app: Context
     val meter = Meter()
@@ -19,6 +20,8 @@ object Engine {
     lateinit var base: File
     lateinit var downloader: Downloader
     lateinit var queue: DownloadQueue
+    lateinit var store: StoreFile
+    private lateinit var saver: SaveLater
     private var ready = false
 
     @Synchronized
@@ -27,12 +30,31 @@ object Engine {
         app = c.applicationContext
         base = File(app.noBackupFilesDir, "work")
         downloader = Downloader(base, meter, { Slow.isActive(mode, meter.slow) }, { room(it) }, { queue.changed() }, { queue.setChecking(it) })
-        downloader.clearAll()
         queue = DownloadQueue(downloader) { downloader.discard(it) }
+        store = StoreFile(app.noBackupFilesDir)
+        saver = SaveLater(SAVE_MS) { save() }
+        val (restored, why) = store.read()
+        notice = why
+        val items = restored?.items ?: emptyList()
+        downloader.reconcile(items)
+        if (items.isNotEmpty()) queue.restore(items, restored?.stopped == true)
+        queue.onChange { saver.mark() }
         ready = true
         Notes.channel(app)
         NetWatch.start(app)
         queue.onChange { KeepAlive.poke(app) }
+    }
+
+    private fun save() {
+        store.write(QueueStore.encode(queue.items(), queue.isStopped()))
+    }
+
+    fun flush() {
+        if (!ready) return
+        try {
+            saver.now()
+        } catch (e: Exception) {
+        }
     }
 
     fun room(need: Long): Boolean = try {
