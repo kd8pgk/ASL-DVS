@@ -148,7 +148,6 @@ class ReflowActivity : Activity() {
         }
         w.addJavascriptInterface(Bridge(), "Native")
         box.addView(w, LinearLayout.LayoutParams(1, 1))
-        w.layoutParams = ViewGroup.LayoutParams(1, 1)
         val out = File(Work.dir(cacheDir), Work.OUT)
         writer = BufferedWriter(OutputStreamWriter(FileOutputStream(out), Charsets.UTF_8))
         w.loadUrl(Routes.PAGE)
