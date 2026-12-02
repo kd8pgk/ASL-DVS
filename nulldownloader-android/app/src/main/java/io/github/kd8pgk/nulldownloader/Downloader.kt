@@ -14,6 +14,8 @@ class Downloader(
     private val onProgress: () -> Unit,
     private val onChecking: (Int) -> Unit,
     private val depsFor: (FetchDeps) -> FetchDeps = { it },
+    private val secretOf: (Item) -> Pair<String, String>? = { null },
+    private val refused: (Item) -> Unit = {},
 ) : Runner {
     val dlq = File(base, "dlq")
     val quarantine = File(base, "quarantine")
@@ -31,15 +33,34 @@ class Downloader(
     override fun run(item: Item): ItemResult? {
         val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
         fetchers[item.id] = f
+        val secret = secretOf(item)
         val r = try {
-            f.fetch(item.job, partOf(item))
+            f.fetch(item.job, partOf(item), secret)
         } finally {
             fetchers.remove(item.id)
         }
         if (!r.ok) {
             if (r.stopped) return null
-            if (r.login) return ItemResult(DownloadQueue.LOGIN, r.reason)
+            if (r.login) {
+                if (secret == null) return ItemResult(DownloadQueue.LOGIN, r.reason)
+                refused(item)
+                return ItemResult(DownloadQueue.LOGIN, "${r.reason}; the sign-in you gave was not accepted, so it was forgotten")
+            }
             return ItemResult(DownloadQueue.FAILED, r.reason)
+        }
+        if (!item.asFile && Page.isPage(item.job.type, item.job.got)) {
+            return try {
+                val html = partOf(item).readText(Charsets.UTF_8)
+                val page = Page.filesOn(html, item.job.finalUrl.ifEmpty { item.url })
+                partOf(item).delete()
+                item.job.got = 0
+                item.job.total = 0
+                item.job.validator = ""
+                val more = if (page.total > page.files.size) " (the first ${page.files.size} are listed)" else ""
+                ItemResult(DownloadQueue.PAGE, "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found$more", page = page)
+            } catch (e: Exception) {
+                ItemResult(DownloadQueue.FAILED, "the page could not be read (${e.javaClass.simpleName})")
+            }
         }
         onChecking(item.id)
         val name = Names.safe(item.job.serverName.ifEmpty { Names.fromUrl(item.job.finalUrl.ifEmpty { item.url }) })

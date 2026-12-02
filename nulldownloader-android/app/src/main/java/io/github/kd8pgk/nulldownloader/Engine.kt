@@ -29,7 +29,10 @@ object Engine {
         if (ready) return
         app = c.applicationContext
         base = File(app.noBackupFilesDir, "work")
-        downloader = Downloader(base, meter, { Slow.isActive(mode, meter.slow) }, { room(it) }, { queue.changed() }, { queue.setChecking(it) })
+        downloader = Downloader(
+            base, meter, { Slow.isActive(mode, meter.slow) }, { room(it) }, { queue.changed() }, { queue.setChecking(it) },
+            secretOf = { Signins.get(it.id) }, refused = { Signins.drop(it.id) },
+        )
         queue = DownloadQueue(downloader) { downloader.discard(it) }
         store = StoreFile(app.noBackupFilesDir)
         saver = SaveLater(SAVE_MS) { save() }
@@ -39,6 +42,7 @@ object Engine {
         downloader.reconcile(items)
         if (items.isNotEmpty()) queue.restore(items, restored?.stopped == true)
         queue.onChange { saver.mark() }
+        queue.onChange { Signins.prune { id -> queue.get(id)?.state } }
         ready = true
         Notes.channel(app)
         NetWatch.start(app)
@@ -107,6 +111,39 @@ object Engine {
         notice = problems.distinct().take(3).joinToString("\n")
         if (good.isNotEmpty()) queue.add(good) else queue.changed()
         return good.size
+    }
+
+    fun pick(id: Int, chosen: List<Int>): String {
+        val item = queue.get(id) ?: return "That page is gone."
+        val page = item.page ?: return "That page is gone."
+        val good = mutableListOf<Triple<String, String, String>>()
+        val problems = mutableListOf<String>()
+        for (i in chosen.distinct()) {
+            val f = page.files.getOrNull(i) ?: continue
+            val (inc, why) = check(f.href)
+            if (inc == null) problems += why else good += Triple(inc.url, inc.host, f.name)
+        }
+        val added = if (good.isEmpty()) emptyList() else queue.add(good)
+        item.picked += added.size
+        item.reason = "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found, ${item.picked} queued"
+        notice = (listOf("${added.size} added to the queue from ${item.host}.") + problems.distinct().take(2)).joinToString("\n")
+        queue.changed()
+        return notice
+    }
+
+    fun signIn(id: Int, name: String, value: String): String {
+        val item = queue.get(id) ?: return "That download is gone."
+        if (item.state != DownloadQueue.LOGIN) return "This file is not waiting for a sign-in."
+        val (s, why) = Signins.clean(name, value)
+        if (s == null) return why
+        Signins.put(id, s)
+        queue.resume(id)
+        say("Retrying ${item.name} with the sign-in you pasted. It is kept in memory only, sent only to ${item.host}, and forgotten when the file is done or the app closes.")
+        return ""
+    }
+
+    fun forgetSignIn(id: Int) {
+        if (Signins.drop(id)) say("The sign-in for that file was forgotten.")
     }
 
     fun canRelease(item: Item, confirmed: Boolean): Boolean =

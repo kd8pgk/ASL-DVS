@@ -14,7 +14,7 @@ object QueueStore {
     const val MAX_NUMBER = 1e15
     private val STATES = setOf(
         DownloadQueue.WAITING, DownloadQueue.FETCHING, DownloadQueue.PAUSED, DownloadQueue.CHECKING, DownloadQueue.READY,
-        DownloadQueue.RELEASED, DownloadQueue.FAILED, DownloadQueue.LOGIN,
+        DownloadQueue.RELEASED, DownloadQueue.FAILED, DownloadQueue.LOGIN, DownloadQueue.PAGE,
     )
     private val VERDICTS = setOf("", Quarantine.CLEAN, Quarantine.PROGRAM, Quarantine.HELD)
     private val SHA = Regex("^[0-9a-f]{64}$")
@@ -51,6 +51,7 @@ object QueueStore {
             )
             b.append("{\"id\":").append(it.id)
             for ((k, v) in fields) b.append(',').append(quote(k)).append(':').append(quote(v))
+            b.append(",\"asFile\":").append(it.asFile)
             b.append(",\"size\":").append(it.size).append(",\"got\":").append(j.got).append(",\"total\":").append(j.total).append('}')
         }
         return b.append("]}\n").toString()
@@ -68,8 +69,9 @@ object QueueStore {
         if (state !in STATES) return null
         val id = count(m["id"]).toInt()
         val it = Item(if (id in 1..1_000_000) id else 0, link.url, link.host, Names.safe(MiniJson.text(m["name"], MAX_TEXT).ifEmpty { Names.fromUrl(link.url) }))
-        it.state = state
-        it.reason = MiniJson.text(m["reason"], MAX_TEXT)
+        it.state = if (state == DownloadQueue.PAGE) DownloadQueue.WAITING else state
+        it.reason = if (state == DownloadQueue.PAGE) "" else MiniJson.text(m["reason"], MAX_TEXT)
+        it.asFile = m["asFile"] == true
         it.verdict = MiniJson.text(m["verdict"], 20).takeIf { v -> v in VERDICTS } ?: ""
         it.label = MiniJson.text(m["label"], 60)
         it.sha = MiniJson.text(m["sha"], 64).takeIf { s -> SHA.matches(s) } ?: ""
@@ -133,6 +135,7 @@ object QueueStore {
         copy.job.type = it.job.type
         copy.job.serverName = it.job.serverName
         copy.job.finalUrl = it.job.finalUrl
+        copy.asFile = it.asFile
         if (copy.state == DownloadQueue.READY) {
             copy.state = DownloadQueue.WAITING
             copy.verdict = ""

@@ -1,6 +1,14 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.2.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.3.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.3.0 (2026-12-02)
+
+Phase 3: page links and a pasted sign-in, as in the desktop app (0.3.0).
+
+- **Page links (`Page.kt`).** When a link answers with a web page (HTML, up to 2 MB) instead of a file, the page is read as text, never run, and its file links are listed: links to files by their extension or a `download` attribute, and pictures, audio and video the page embeds. Comments, scripts and styles are skipped, `<base>` is followed, and only plain web links without a password are kept. The row says how many were found; **Choose files** lists them (up to 200) with tick boxes and **Add ticked** or **Add all**. What is queued comes only from that stored list, and each link goes through the same checks as a pasted one. **Download the page itself** fetches the page as a file instead. A page is not kept across a restart: it is read again.
+- **Sign-in (`Signins` in `Page.kt`).** A file that answers 401 or 403 offers **Add sign-in…**: choose Cookie or Authorization and paste the value from your browser (one line, 8 KB at most; a leading `Cookie:` or `Authorization:` is taken off). It is held in memory only, never written to `queue.json`, sent only to the file's own site (a redirect to another site goes without it), and forgotten when the file is done, removed or cancelled, when the site refuses it, with **Forget sign-in**, or when the app closes. The dialog is kept out of screenshots and the recent-apps view, and the keyboard is asked not to learn or autofill the value.
+- **Tests.** The page reader (links found and skipped, `<base>`, entities, the cap), the sign-in checks and their pruning, a page answer through the downloader (listed, then fetched as a file), a refused sign-in being forgotten, and that a page and a sign-in are never saved.
 
 ## 0.2.0 (2026-12-02)
 

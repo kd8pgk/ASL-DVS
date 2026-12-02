@@ -2,6 +2,7 @@ package io.github.kd8pgk.nulldownloader
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,12 +16,15 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -318,6 +322,7 @@ class MainActivity : Activity() {
         DownloadQueue.RELEASED -> "Saved to Downloads as ${v.savedName}"
         DownloadQueue.FAILED -> "Failed"
         DownloadQueue.LOGIN -> "Needs a sign-in"
+        DownloadQueue.PAGE -> "Web page"
         else -> "Cancelled"
     }
 
@@ -337,12 +342,13 @@ class MainActivity : Activity() {
             "${v.retryReason}; trying again" + if (secs > 0) " in ${secs}s" else ""
         } else ""
         val armedNow = (armed[v.id] ?: 0L) > System.currentTimeMillis()
-        val reasonText = listOf(v.reason, retry, if (armedNow) "Tap again to release it to Downloads." else "").filter { it.isNotEmpty() }.joinToString("\n")
+        val signed = Signins.has(v.id)
+        val reasonText = listOf(v.reason, retry, if (signed) "A sign-in is held in memory for this file, sent only to ${v.host}." else "", if (armedNow) "Tap again to release it to Downloads." else "").filter { it.isNotEmpty() }.joinToString("\n")
         r.reason.text = reasonText
         r.reason.visibility = if (reasonText.isEmpty()) View.GONE else View.VISIBLE
         r.sha.text = if (v.sha.isNotEmpty()) "SHA-256 ${v.sha}" else ""
         r.sha.visibility = if (v.sha.isEmpty()) View.GONE else View.VISIBLE
-        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease"
+        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease|$signed"
         if (key == r.key) return
         r.key = key
         r.buttons.removeAllViews()
@@ -352,7 +358,8 @@ class MainActivity : Activity() {
     private fun buttonsFor(v: ItemView, armedNow: Boolean): List<Pair<String, () -> Unit>> {
         val q = Engine.queue
         val id = v.id
-        return when (v.state) {
+        val forget = if (Signins.has(id)) listOf("Forget sign-in" to { Engine.forgetSignIn(id) }) else emptyList()
+        return forget + when (v.state) {
             DownloadQueue.WAITING -> listOf("Pause" to { q.pause(id); Unit }, "Up" to { q.move(id, -1); Unit }, "Down" to { q.move(id, 1); Unit }, "Cancel" to { q.cancel(id); Unit })
             DownloadQueue.FETCHING -> listOf("Pause" to { q.pause(id); Unit }, "Cancel" to { q.cancel(id); Unit })
             DownloadQueue.PAUSED -> listOf("Resume" to { q.resume(id); Unit }, "Cancel" to { q.cancel(id); Unit })
@@ -367,7 +374,12 @@ class MainActivity : Activity() {
                 listOf(label to { release(v) }, "Discard" to { q.cancel(id); Unit })
             }
             DownloadQueue.RELEASED -> (if (v.verdict == Quarantine.CLEAN) listOf("Open" to { open(id) }) else emptyList()) + listOf("Remove" to { q.remove(id); Unit })
-            DownloadQueue.LOGIN -> listOf("Open in browser" to { browse(v.url) }, "Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
+            DownloadQueue.LOGIN -> listOf("Add sign-in…" to { signIn(id) }, "Open in browser" to { browse(v.url) }, "Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
+            DownloadQueue.PAGE -> {
+                val files = q.get(id)?.page?.files ?: emptyList()
+                (if (files.isNotEmpty()) listOf("Choose files" to { choose(id) }) else emptyList()) +
+                    listOf("Download the page itself" to { q.asFile(id); Unit }, "Open in browser" to { browse(v.url) }, "Remove" to { q.remove(id); Unit })
+            }
             DownloadQueue.FAILED -> listOf("Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
             DownloadQueue.CANCELLED -> listOf("Remove" to { q.remove(id); Unit })
             else -> emptyList()
@@ -399,6 +411,71 @@ class MainActivity : Activity() {
                 Engine.say(msg)
             }
         }.start()
+    }
+
+    private fun choose(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val files = item.page?.files ?: return
+        if (files.isEmpty()) return
+        val names = files.map { f -> "${f.name}  (${f.host})" }.toTypedArray()
+        val checked = BooleanArray(files.size)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Files on ${item.host}")
+            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Add ticked") { _, _ ->
+                val pick = checked.indices.filter { checked[it] }
+                if (pick.isEmpty()) Engine.say("Nothing was ticked.") else {
+                    Engine.pick(id, pick)
+                    askNotes()
+                }
+            }
+            .setNeutralButton("Add all ${files.size}") { _, _ ->
+                Engine.pick(id, files.indices.toList())
+                askNotes()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun signIn(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        val note = TextView(this)
+        note.text = "Sign in to ${item.host} in your browser, then copy the Cookie (or Authorization) value it sends and paste it here. It is kept in memory only, never saved, sent only to ${item.host}, and forgotten when the file is done or the app closes."
+        note.textSize = 13f
+        box.addView(note)
+        val group = RadioGroup(this)
+        group.orientation = RadioGroup.HORIZONTAL
+        val cookie = RadioButton(this)
+        cookie.text = "Cookie"
+        cookie.id = View.generateViewId()
+        val auth = RadioButton(this)
+        auth.text = "Authorization"
+        auth.id = View.generateViewId()
+        group.addView(cookie)
+        group.addView(auth)
+        group.check(cookie.id)
+        box.addView(group)
+        val value = EditText(this)
+        value.hint = "Paste the value"
+        value.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        value.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        value.isSingleLine = true
+        box.addView(value)
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Add sign-in for ${item.name}")
+            .setView(box)
+            .setPositiveButton("Retry with sign-in") { _, _ ->
+                val why = Engine.signIn(id, if (group.checkedRadioButtonId == auth.id) "Authorization" else "Cookie", value.text.toString())
+                value.setText("")
+                if (why.isNotEmpty()) Engine.say(why)
+            }
+            .setNegativeButton("Cancel") { _, _ -> value.setText("") }
+            .create()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
     }
 
     private fun open(id: Int) {

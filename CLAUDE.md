@@ -830,12 +830,18 @@
   a damaged file set aside as `queue.json.damaged`. No sign-in, cookie or
   header is ever written there. At start `Downloader.reconcile` resumes partial
   files, keeps checked ones and removes files no download owns.
+- **Page links and sign-in (0.3.0, `Page.kt`).** An HTML answer (2 MB at
+  most) is read as text, never run, and its file links listed; what is queued
+  comes only from that stored list. A 401/403 file offers **Add sign-in…**:
+  a Cookie or Authorization value held in memory only (`Signins`), never in
+  `queue.json`, sent only to the link's own origin, forgotten when the file is
+  done, refused, or the app closes; the dialog is `FLAG_SECURE`.
 - **Copies:** `Slow.kt`, `DlChecks.kt` and `MiniJson.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.
 - **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background
   (0.1.0); 2 the queue kept across restarts (0.2.0); 3 page links and a pasted
-  sign-in (in memory only); 4 hand-off from Null Browser Mobile; then the
+  sign-in (in memory only) (0.3.0); 4 hand-off from Null Browser Mobile; then the
   desktop media phases (podcasts, Gutenberg and LibriVox).
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
