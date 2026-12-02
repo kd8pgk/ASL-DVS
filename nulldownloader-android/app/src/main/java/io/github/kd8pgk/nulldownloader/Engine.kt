@@ -47,6 +47,10 @@ object Engine {
         if (items.isNotEmpty()) queue.restore(items, restored?.stopped == true)
         queue.onChange { saver.mark() }
         queue.onChange { Signins.prune { id -> queue.get(id)?.state } }
+        queue.onChange {
+            for (id in looks.keys.toList()) if (queue.get(id)?.state != DownloadQueue.READY) looks.remove(id)
+            for (id in answers.keys.toList()) if (queue.get(id) == null) answers.remove(id)
+        }
         FeedWatch.start(app, app.noBackupFilesDir, base)
         ready = true
         Notes.channel(app)
@@ -149,6 +153,82 @@ object Engine {
         notice = (listOf("${added.size} added to the queue from ${item.host}.") + problems.distinct().take(2)).joinToString("\n")
         queue.changed()
         return notice
+    }
+
+    val looks = java.util.concurrent.ConcurrentHashMap<Int, Look>()
+    val answers = java.util.concurrent.ConcurrentHashMap<Int, Map<String, AiAnswer>>()
+
+    private fun readHeld(item: Item): ByteArray {
+        val f = downloader.heldOf(item)
+        if (f.length() > Quarantine.FULL_CHECK_BYTES) throw IllegalStateException("the file is too big to look inside")
+        val b = f.readBytes()
+        if (item.sha.isNotEmpty() && DlChecks.sha256(b) != item.sha) throw IllegalStateException("the held file changed since it was checked")
+        return b
+    }
+
+    fun lookInside(id: Int): Look? {
+        val item = queue.get(id) ?: return null
+        if (item.state != DownloadQueue.READY || item.verdict == Quarantine.CLEAN) return null
+        return try {
+            val look = Suspect.inspect(readHeld(item))
+            looks[id] = look
+            say(if (look.regions.isNotEmpty()) "Found ${look.regions.size} suspicious part${if (look.regions.size == 1) "" else "s"} in ${item.name}. Nothing has been sent anywhere." else "Nothing could be pointed to inside ${item.name}; it stays held.")
+            look
+        } catch (e: Exception) {
+            say("${item.name} could not be read (${e.message}).")
+            null
+        }
+    }
+
+    fun cleanCopy(id: Int) {
+        val item = queue.get(id) ?: return
+        if (item.state != DownloadQueue.READY || item.verdict == Quarantine.CLEAN) return
+        val b = try {
+            readHeld(item)
+        } catch (e: Exception) {
+            say("${item.name} could not be read (${e.message}).")
+            return
+        }
+        val r = Suspect.cleanCopy(item.name, b)
+        val out = r.bytes
+        if (out == null || r.kind == null) {
+            say("No clean copy of ${item.name}: ${r.error}. The original stays held.")
+            return
+        }
+        val added = queue.addReady(id, item.url, item.host, r.name, Quarantine.CLEAN, r.kind.label, DlChecks.sha256(out), out.size.toLong(), "a cleaned copy of ${item.name}: ${r.removed} bytes left out, checked again")
+        if (added == null) {
+            say("The queue is full.")
+            return
+        }
+        val held = downloader.heldOf(added)
+        val tmp = java.io.File(held.parentFile, held.name + ".tmp")
+        try {
+            java.io.FileOutputStream(tmp).use {
+                it.write(out)
+                it.fd.sync()
+            }
+            if (!tmp.renameTo(held)) throw IllegalStateException("not moved")
+        } catch (e: Exception) {
+            tmp.delete()
+            queue.cancel(added.id)
+            say("The clean copy could not be written.")
+            return
+        }
+        say("Made ${r.name}: the picture alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.")
+    }
+
+    fun analyze(id: Int, provider: String) {
+        val item = queue.get(id) ?: return
+        if (provider !in Analyze.PROVIDERS || !Analyze.hasKey(provider)) return
+        val look = looks[id] ?: lookInside(id) ?: return
+        answers[id] = (answers[id] ?: emptyMap()) + (provider to AiAnswer(false, "", busy = true))
+        queue.changed()
+        val info = AiInfo(item.name, item.label, look.size, item.reason, look.regions, look.excerpt, look.cut)
+        val a = Analyze.ask(provider, info)
+        if (queue.get(id) == null) return
+        answers[id] = (answers[id] ?: emptyMap()) + (provider to a)
+        val who = if (provider == Analyze.CLAUDE) "Claude" else "Gemini"
+        say(if (a.ok) "$who answered about ${item.name}. Tap Answers to read it." else a.text)
     }
 
     fun pickEpisodes(id: Int, keys: List<String>): String {

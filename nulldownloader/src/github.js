@@ -98,18 +98,19 @@ function assetsFrom(body, owner, repo) {
     if (!rel || typeof rel !== 'object' || rel.draft === true || !Array.isArray(rel.assets)) continue;
     const when = Date.parse(rel.published_at || rel.created_at || '') || 0;
     const tag = typeof rel.tag_name === 'string' ? rel.tag_name.slice(0, 100) : '';
+    const channel = rel.prerelease === true ? 'testing' : 'stable';
     for (const a of rel.assets) {
       if (!a || typeof a !== 'object' || typeof a.name !== 'string' || typeof a.browser_download_url !== 'string') continue;
       const link = P.normalizeLink(a.browser_download_url);
       if (link.error || !link.url.toLowerCase().startsWith(prefix)) continue;
-      out.push({ repo, tag, when, name: Q.safeFileName(a.name.slice(0, 200)), url: link.url, size: Number.isSafeInteger(a.size) ? a.size : 0 });
+      out.push({ repo, tag, channel, when, name: Q.safeFileName(a.name.slice(0, 200)), url: link.url, size: Number.isSafeInteger(a.size) ? a.size : 0 });
     }
   }
   return out;
 }
 
 function appKey(a) {
-  return `${a.repo}/${a.name.replace(/\d+(?:\.\d+)*/g, '#')}`.toLowerCase();
+  return `${a.repo}/${a.channel || 'stable'}/${a.name.replace(/\d+(?:\.\d+)*/g, '#')}`.toLowerCase();
 }
 
 function build(assets) {
@@ -131,7 +132,7 @@ function build(assets) {
     keys.add(key);
     (first ? latest : older).push({ ...a, newest: first });
   }
-  latest.sort((a, b) => a.repo.localeCompare(b.repo) || a.name.localeCompare(b.name));
+  latest.sort((a, b) => a.repo.localeCompare(b.repo) || (a.channel === b.channel ? 0 : a.channel === 'stable' ? -1 : 1) || a.name.localeCompare(b.name));
   const all = [...latest, ...older];
   const files = all.slice(0, MAX_FILES).map((a) => ({
     href: a.url,
@@ -139,7 +140,7 @@ function build(assets) {
     host: 'github.com',
     ext: extOf(a.name),
     media: false,
-    note: [a.repo, a.tag, a.newest ? 'latest' : 'older', sizeText(a.size)].filter(Boolean).join(' · '),
+    note: [a.repo, a.tag, a.channel === 'testing' ? 'Testing' : 'Stable', a.newest ? 'latest' : 'older', sizeText(a.size)].filter(Boolean).join(' · '),
   }));
   return { files, feeds: [], others: left, total: all.length, latest: latest.length };
 }

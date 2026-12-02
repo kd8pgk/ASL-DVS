@@ -13,7 +13,8 @@ class GitHubTest {
 
     private val releases = """[
         {"tag_name":"android-v0.10.38","published_at":"2026-11-10T00:00:00Z","assets":[${dl("ASL-DVS", "android-v0.10.38", "NodeTalker-0.10.38.apk")}]},
-        {"tag_name":"android-v0.10.39","published_at":"2026-11-11T00:00:00Z","assets":[${dl("ASL-DVS", "android-v0.10.39", "NodeTalker-0.10.39.apk")}]},
+        {"tag_name":"android-v0.10.39","published_at":"2026-11-11T00:00:00Z","prerelease":true,"assets":[${dl("ASL-DVS", "android-v0.10.39", "NodeTalker-0.10.39.apk")}]},
+        {"tag_name":"android-v0.10.40","published_at":"2026-11-12T00:00:00Z","prerelease":true,"assets":[${dl("ASL-DVS", "android-v0.10.40", "NodeTalker-0.10.40.apk")}]},
         {"tag_name":"desktop-v0.12.1","published_at":"2026-11-20T00:00:00Z","assets":[${dl("ASL-DVS", "desktop-v0.12.1", "NodeController-0.12.1.AppImage")},${dl("ASL-DVS", "desktop-v0.12.1", "install.sh")},${dl("ASL-DVS", "desktop-v0.12.1", "User_Manual.pdf")},${dl("ASL-DVS", "desktop-v0.12.1", "Quick-Guide-1.2.zip")},${dl("ASL-DVS", "desktop-v0.12.1", "tool.py")}]},
         {"tag_name":"draft","draft":true,"assets":[${dl("ASL-DVS", "draft", "Secret-1.0.apk")}]},
         {"tag_name":"evil","published_at":"2026-11-30T00:00:00Z","assets":[{"name":"x.apk","browser_download_url":"https://evil.example/x.apk"},{"name":"y.apk","browser_download_url":"https://github.com/other/repo/releases/download/v1/y.apk"}]}
@@ -36,14 +37,15 @@ class GitHubTest {
     @Test
     fun newestOfEachAppFirstAndManualsAndScriptsLeftOut() {
         val assets = GitHub.assetsFrom(releases, "kd8pgk", "ASL-DVS")!!
-        assertEquals(7, assets.size)
+        assertEquals(8, assets.size)
         val list = GitHub.build(assets)
-        assertEquals(listOf("NodeController-0.12.1.AppImage", "NodeTalker-0.10.39.apk", "NodeTalker-0.10.38.apk"), list.page.files.map { it.name })
-        assertEquals(2, list.latest)
-        assertEquals(3, list.page.total)
+        assertEquals(listOf("NodeController-0.12.1.AppImage", "NodeTalker-0.10.38.apk", "NodeTalker-0.10.40.apk", "NodeTalker-0.10.39.apk"), list.page.files.map { it.name })
+        assertEquals(3, list.latest)
+        assertEquals(4, list.page.total)
         assertEquals(4, list.page.others)
-        assertEquals("ASL-DVS · android-v0.10.39 · latest · 6.0 MB", list.page.files[1].note)
-        assertTrue(list.page.files[2].note.contains(" older "))
+        assertEquals("ASL-DVS · android-v0.10.38 · Stable · latest · 6.0 MB", list.page.files[1].note)
+        assertEquals("ASL-DVS · android-v0.10.40 · Testing · latest · 6.0 MB", list.page.files[2].note)
+        assertTrue(list.page.files[3].note.contains(" Testing · older "))
         for (n in listOf("a.PDF", "b.sh", "c.ps1", "Install Guide.zip", "README.txt", "run.js")) assertTrue(n, GitHub.excluded(n))
         for (n in listOf("NodeTalker-0.10.39.apk", "NullBrowser-0.24.0.AppImage", "image.img.xz", "guidelines-tool.deb")) assertFalse(n, GitHub.excluded(n))
     }
@@ -62,8 +64,8 @@ class GitHubTest {
         }
         assertEquals(DownloadQueue.PAGE, r.state)
         assertEquals(3, asked.size)
-        assertEquals(3, r.page!!.files.size)
-        assertEquals("GitHub kd8pgk (2 repositories): 3 release downloads, 2 latest; 4 manuals and scripts left out; 1 repository could not be read", r.reason)
+        assertEquals(4, r.page!!.files.size)
+        assertEquals("GitHub kd8pgk (2 repositories): 4 release downloads, 3 latest; 4 manuals and scripts left out; 1 repository could not be read", r.reason)
         val limited = GitHub.lookup(GitHub.match("https://github.com/kd8pgk")!!, "http://api.test") { GitHubAnswer(403, null) }
         assertEquals(DownloadQueue.FAILED, limited.state)
         assertTrue(limited.reason.contains("60 anonymous lookups"))
@@ -78,7 +80,7 @@ class GitHubTest {
             val d = Downloader(dir, Meter(), { false }, { true }, {}, {}, gitHubApi = "http://api.test", gitHubGet = { GitHubAnswer(200, releases) })
             val r = d.run(Item(1, "https://github.com/kd8pgk/ASL-DVS", "github.com", "ASL-DVS"))!!
             assertEquals(DownloadQueue.PAGE, r.state)
-            assertTrue(r.reason.startsWith("GitHub kd8pgk/ASL-DVS: 3 release downloads"))
+            assertTrue(r.reason.startsWith("GitHub kd8pgk/ASL-DVS: 4 release downloads"))
             assertEquals("https://github.com/kd8pgk/ASL-DVS/releases/download/desktop-v0.12.1/NodeController-0.12.1.AppImage", r.page!!.files[0].href)
         } finally {
             dir.deleteRecursively()

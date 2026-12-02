@@ -1,6 +1,17 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.6.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.7.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.7.0 (2026-12-02)
+
+The same as Null Downloader 0.10.0: look inside a held file, make a clean copy of a picture, and ask Claude or Gemini about the hidden parts; GitHub downloads marked Stable or Testing.
+
+- **Look inside** (on a file held in quarantine, `Suspect.kt`). Finds what is hidden in it: data after the end of a picture, a picture's text, comment and extension blocks, web page code (`<script>` and the like), `#!` scripts and Linux or Windows programs, each with its byte range. The readable text of those parts is pulled out (48 KB at most). Nothing is sent anywhere.
+- **Make clean copy** (PNG, JPG, GIF and WebP). Rebuilds the picture from its own image parts only, without decoding it: PNG keeps its image chunks, JPG its tables, frame and scan (EXIF and comments dropped), GIF its frames, WebP its image chunks; anything after the picture's end is left out. The copy is checked again like any download and added after the original, ready to release, named `name (cleaned).ext`. The original stays held.
+- **Analyze…** (`Analyze.kt`) sends the extract, not the file, to **Claude** (Anthropic's API, `claude-opus-5-5`, with the refusal fallback on) and/or **Gemini** (Google's API; the model is a field you can change, `gemini-2.5-pro` to start, since Google renames its models), only when you press **Send**. The request carries the file's name, type, size, why it was held, the parts found and the extract, inside a prompt that tells the model the extract is untrusted data and never to follow instructions in it. The answer is shown as plain text. **API keys** are pasted when needed, kept in memory only, never written, and forgotten with **Forget keys** or when the app closes. Answers are not saved either.
+- The analysis and keys dialogs are kept out of screenshots and the recent-apps view; the keyboard is asked not to learn or autofill the keys. **Answers** shows what came back.
+- **GitHub: Stable and Testing**, as on desktop.
+- **Tests.** The same picture and request tests as desktop, and the real request sent to a local server (body, headers, a refused key and an error).
 
 ## 0.6.0 (2026-12-02)
 

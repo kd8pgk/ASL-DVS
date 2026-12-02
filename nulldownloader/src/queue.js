@@ -172,6 +172,16 @@ function createQueue(run, opts = {}) {
       }
       return added;
     },
+    addReady(id, entry) {
+      if (items.length >= MAX_ITEMS) return null;
+      seq += 1;
+      const item = { id: seq, url: entry.url, host: entry.host || '', name: entry.name || '', fixedName: entry.name || '', credit: '', state: 'ready', reason: entry.reason || '', got: entry.size || 0, total: entry.size || 0, rate: 0, validator: '', verdict: entry.verdict || 'clean', label: entry.label || '', sha: entry.sha || '', saved: '', stage: 'ram' };
+      const at = items.findIndex((i) => i.id === id);
+      if (at >= 0) items.splice(at + 1, 0, item);
+      else items.push(item);
+      notify();
+      return item;
+    },
     setStage(id, stage) {
       const item = find(id);
       if (!item || item.state !== 'room') return false;
