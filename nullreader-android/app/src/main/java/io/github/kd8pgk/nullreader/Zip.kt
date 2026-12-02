@@ -57,7 +57,7 @@ class ZipArchive private constructor(private val buf: ByteArray, private val ent
 
     fun text(name: String, cap: Long = MAX_ENTRY_BYTES): String? {
         val b = read(name, cap) ?: return null
-        return String(b, Charsets.UTF_8).removePrefix("﻿")
+        return String(b, Charsets.UTF_8).removePrefix("\uFEFF")
     }
 
     companion object {
