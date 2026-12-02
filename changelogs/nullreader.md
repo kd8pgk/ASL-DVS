@@ -1,6 +1,13 @@
 # Null Reader changelog
 
-Current version: `0.4.1`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.4.2`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.4.2 (2026-12-02)
+
+Huffman-compressed Kindle books. This is a release: the reader changed.
+
+- **Kindle MOBI and AZW3 with HUFF/CDIC compression** now open (they used to say "does not read yet"). The two tables are checked before use (tags, sizes, code lengths, phrase count, nesting depth) and the unpacked text is capped like the others. A damaged table says the file is damaged.
+- **Tests.** A Huffman book built in `test/bookmaker.js`, the decoder on plain, special and compressed phrases, and damaged tables. Null Reader Mobile 0.4.0 has the same reader (`Huffcdic.kt`).
 
 ## 0.4.1 (2026-12-01)
 

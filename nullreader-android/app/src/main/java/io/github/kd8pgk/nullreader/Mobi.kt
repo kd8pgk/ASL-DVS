@@ -116,8 +116,7 @@ object Mobi {
         val textRecords = u16(r0, 8)
         val encryption = u16(r0, 12)
         if (encryption != 0) throw BookError("this e-book is locked with DRM, so it cannot be read")
-        if (compression == 17480) throw BookError("this e-book uses Huffman (HUFF/CDIC) compression, which Null Reader does not read yet")
-        if (compression != 1 && compression != 2) throw BookError("this e-book uses a compression Null Reader does not know")
+        if (compression != 1 && compression != 2 && compression != 17480) throw BookError("this e-book uses a compression Null Reader does not know")
         val mobi = r0.size >= 24 && latin(r0, 16, 20) == "MOBI"
         val hlen = if (mobi) u32(r0, 20) else 0L
         val encoding = if (mobi) u32(r0, 28) else 1252L
@@ -137,12 +136,23 @@ object Mobi {
             if (version >= 8 && hlen >= 0xb8 && r0.size >= 0xc4) fdst = u32(r0, 0xc0)
         }
         if (textRecords < 1 || textRecords >= recs.size) throw BookError("the e-book file is damaged")
+        var huff: Huffcdic? = null
+        if (compression == 17480) {
+            val first = if (r0.size >= 120) u32(r0, 112) else 0L
+            val count = if (r0.size >= 120) u32(r0, 116) else 0L
+            if (first <= 0 || count < 2 || first + count > recs.size) throw BookError("the e-book file is damaged")
+            huff = Huffcdic.load(recs[first.toInt()], (1 until count.toInt()).map { recs[first.toInt() + it] })
+        }
         val all = java.io.ByteArrayOutputStream()
         var total = 0
         for (k in 1..textRecords) {
             var rec = recs[k]
             if (extra != 0) rec = rec.copyOf(rec.size - trailingSize(rec, extra))
-            val plain = if (compression == 2) palmdoc(rec, MAX_TEXT - total) else rec
+            val plain = when (compression) {
+                2 -> palmdoc(rec, MAX_TEXT - total)
+                17480 -> huff!!.unpack(rec, MAX_TEXT - total)
+                else -> rec
+            }
             total += plain.size
             if (total > MAX_TEXT) throw BookError("the e-book text is too large")
             all.write(plain)

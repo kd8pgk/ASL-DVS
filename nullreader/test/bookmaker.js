@@ -116,6 +116,37 @@ function palmEncode(buf) {
   return Buffer.from(out);
 }
 
+function makeHuffcdic() {
+  const huff = Buffer.alloc(16 + 1024 + 256);
+  huff.write('HUFF', 0, 'latin1');
+  huff.writeUInt32BE(0x18, 4);
+  huff.writeUInt32BE(16, 8);
+  huff.writeUInt32BE(16 + 1024, 12);
+  for (let i = 0; i < 256; i += 1) huff.writeUInt32BE(((255 * 256) | 0x80 | 8) >>> 0, 16 + i * 4);
+  const special = { 1: 'the ', 2: '<p>', 3: 'ab' };
+  const entries = [];
+  for (let i = 0; i < 256; i += 1) {
+    const b = 255 - i;
+    entries.push(special[b] !== undefined ? Buffer.from(special[b]) : Buffer.from([b]));
+  }
+  const table = Buffer.alloc(512);
+  const body = [];
+  let off = 512;
+  entries.forEach((e, i) => {
+    table.writeUInt16BE(off, i * 2);
+    const head = Buffer.alloc(2);
+    head.writeUInt16BE(e.length | (255 - i === 3 ? 0 : 0x8000), 0);
+    body.push(head, e);
+    off += 2 + e.length;
+  });
+  const cdic = Buffer.alloc(16);
+  cdic.write('CDIC', 0, 'latin1');
+  cdic.writeUInt32BE(0x10, 4);
+  cdic.writeUInt32BE(256, 8);
+  cdic.writeUInt32BE(8, 12);
+  return [huff, Buffer.concat([cdic, table, ...body])];
+}
+
 function makeMobi({ html, title = 'Kindle Book', compression = 2, encryption = 0, trailing = false, image = true } = {}) {
   const text = Buffer.from(html || '<html><head><title>x</title></head><body><h2>Chapter One</h2><p>It was a dark night \u2014 truly.</p><mbp:pagebreak/><p>Next <b>page</b>. <img recindex="00001"/></p></body></html>', 'utf8');
   const chunks = [];
@@ -141,7 +172,12 @@ function makeMobi({ html, title = 'Kindle Book', compression = 2, encryption = 0
   r0.writeUInt32BE(image ? 1 + textRecs.length : 0xffffffff, 108);
   r0.writeUInt16BE(trailing ? 2 : 0, 0xf2);
   name.copy(r0, 16 + 232);
-  const recs = [r0, ...textRecs, ...(image ? [PNG] : [])];
+  const extra = compression === 17480 ? makeHuffcdic() : [];
+  if (extra.length) {
+    r0.writeUInt32BE(1 + textRecs.length + (image ? 1 : 0), 112);
+    r0.writeUInt32BE(extra.length, 116);
+  }
+  const recs = [r0, ...textRecs, ...(image ? [PNG] : []), ...extra];
   const header = Buffer.alloc(78 + recs.length * 8 + 2);
   header.write('Kindle Book', 0, 'latin1');
   header.write('BOOKMOBI', 60, 'latin1');
@@ -157,4 +193,4 @@ function makeMobi({ html, title = 'Kindle Book', compression = 2, encryption = 0
 
 const RTF = Buffer.from('{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\colortbl;\\red0\\green0\\blue0;}{\\info{\\title Letters}}{\\*\\generator Writer;}\\pard\\outlinelevel0 Dear Friend\\par\\pard Caf\\\'e9 {\\b strong} and {\\i soft} \\u8212? dash.\\par\\pard Line one\\line line two\\par{\\pict\\pngblip 89504e47}\\pard\\ls1 a point\\par}', 'latin1');
 
-module.exports = { PNG, makeZip, makeEpub, makeFb2, makeOdt, makeDocx, makeCbz, makeMobi, palmEncode, RTF };
+module.exports = { PNG, makeZip, makeEpub, makeFb2, makeOdt, makeDocx, makeCbz, makeMobi, makeHuffcdic, palmEncode, RTF };

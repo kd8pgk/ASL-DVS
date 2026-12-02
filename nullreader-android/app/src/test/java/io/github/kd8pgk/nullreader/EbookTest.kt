@@ -146,16 +146,45 @@ class EbookTest {
     }
 
     @Test
-    fun mobiRefusesDrmAndHuffman() {
-        for ((comp, enc, word) in listOf(Triple(1, 2, "DRM"), Triple(17480, 0, "Huffman"))) {
-            try {
-                Mobi.readMobi(Fixtures.mobi("<p>x</p>", comp, enc))
-                fail()
-            } catch (e: BookError) {
-                assertTrue(e.message!!.contains(word))
-            }
+    fun mobiRefusesDrm() {
+        try {
+            Mobi.readMobi(Fixtures.mobi("<p>x</p>", 1, 2))
+            fail()
+        } catch (x: BookError) {
+            assertTrue(x.message!!.contains("DRM"))
         }
         assertFalse(Mobi.isMobi(ByteArray(100)))
+    }
+
+    @Test
+    fun mobiReadsHuffmanCompressedText() {
+        val coded = ("<body><h1>Title</h1>\u0002\u0001cat \u0003</p></body>").toByteArray(Charsets.ISO_8859_1)
+        val d = Mobi.readMobi(Fixtures.mobiHuffman(coded))
+        assertEquals(listOf("h", "p"), kinds(d))
+        assertEquals("Title", Blocks.plain(d.blocks[0]))
+        assertEquals("the cat ab", Blocks.plain(d.blocks[1]))
+    }
+
+    @Test
+    fun aDamagedHuffmanBookIsRefused() {
+        val coded = "<p>x</p>".toByteArray()
+        val good = Fixtures.mobiHuffman(coded)
+        val bad = good.copyOf()
+        val at = String(bad, Charsets.ISO_8859_1).indexOf("HUFF")
+        bad[at] = 'X'.code.toByte()
+        try {
+            Mobi.readMobi(bad)
+            fail()
+        } catch (x: BookError) {
+            assertTrue(x.message!!.contains("damaged"))
+        }
+        val noRecords = Fixtures.mobi("", 17480)
+        try {
+            Mobi.readMobi(noRecords)
+            fail()
+        } catch (x: BookError) {
+            assertTrue(x.message!!.contains("damaged"))
+        }
     }
 
     @Test

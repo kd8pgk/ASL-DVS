@@ -23,6 +23,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.Button
@@ -74,7 +75,62 @@ class MainActivity : Activity() {
 
     private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
 
-    private fun color(id: Int): Int = resources.getColor(id, theme)
+    private var lightTheme = false
+    private var awake = false
+    private val buttons = ArrayList<Button>()
+    private lateinit var rootView: LinearLayout
+    private lateinit var barView: LinearLayout
+    private lateinit var themeButton: Button
+    private lateinit var awakeButton: Button
+
+    private fun color(id: Int): Int {
+        val c = resources.getColor(id, theme)
+        if (!lightTheme) return c
+        return when (id) {
+            R.color.bg -> 0xfffdfaf3.toInt()
+            R.color.bar -> 0xffe6e0d2.toInt()
+            R.color.card -> 0xffd8d0bd.toInt()
+            R.color.text -> 0xff1b1b1b.toInt()
+            R.color.muted -> 0xff5a5a5a.toInt()
+            R.color.amber -> 0xff8a5a00.toInt()
+            R.color.blue -> 0xff0b5cad.toInt()
+            else -> c
+        }
+    }
+
+    private fun applyTheme() {
+        rootView.setBackgroundColor(color(R.color.bg))
+        barView.setBackgroundColor(color(R.color.bar))
+        list.setBackgroundColor(color(R.color.bg))
+        info.setTextColor(color(R.color.muted))
+        notice.setTextColor(color(R.color.amber))
+        placeView.setTextColor(color(R.color.muted))
+        placeView.setBackgroundColor(color(R.color.bar))
+        for (b in buttons) {
+            b.setTextColor(color(R.color.text))
+            b.setBackgroundColor(color(R.color.card))
+        }
+        window.statusBarColor = color(R.color.bar)
+        window.navigationBarColor = color(R.color.bar)
+        themeButton.text = if (lightTheme) "Dark" else "Light"
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun toggleTheme() {
+        lightTheme = !lightTheme
+        applyTheme()
+    }
+
+    private fun toggleAwake() {
+        awake = !awake
+        if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        awakeButton.text = if (awake) "Awake: on" else "Awake: off"
+    }
+
+    private fun turn(direction: Int) {
+        if (blocks.isEmpty()) return
+        list.smoothScrollBy(direction * (list.height * 9 / 10), 250)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,6 +142,20 @@ class MainActivity : Activity() {
         build()
         if (read.second.isNotEmpty()) say(read.second)
         showEmpty()
+        if (savedInstanceState == null) openIncoming(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openIncoming(intent)
+    }
+
+    private fun openIncoming(i: Intent?) {
+        val uri = i?.data ?: return
+        if (!Incoming.accepts(i.action, uri.scheme)) return
+        i.data = null
+        load(uri)
     }
 
     private fun button(label: String, click: () -> Unit): Button {
@@ -98,6 +168,7 @@ class MainActivity : Activity() {
         b.minWidth = 0
         b.minimumWidth = 0
         b.setOnClickListener { click() }
+        buttons.add(b)
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
         lp.setMargins(dp(3), dp(3), dp(3), dp(3))
         b.layoutParams = lp
@@ -106,11 +177,13 @@ class MainActivity : Activity() {
 
     private fun build() {
         val root = LinearLayout(this)
+        rootView = root
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(color(R.color.bg))
         root.fitsSystemWindows = true
 
         val bar = LinearLayout(this)
+        barView = bar
         bar.orientation = LinearLayout.HORIZONTAL
         bar.setBackgroundColor(color(R.color.bar))
         bar.gravity = Gravity.CENTER_VERTICAL
@@ -123,6 +196,12 @@ class MainActivity : Activity() {
         bar.addView(modeButton)
         bar.addView(button("A−") { resize(-2) })
         bar.addView(button("A+") { resize(2) })
+        bar.addView(button("Prev") { turn(-1) })
+        bar.addView(button("Next") { turn(1) })
+        themeButton = button("Light") { toggleTheme() }
+        bar.addView(themeButton)
+        awakeButton = button("Awake: off") { toggleAwake() }
+        bar.addView(awakeButton)
         val scroll = android.widget.HorizontalScrollView(this)
         scroll.isHorizontalScrollBarEnabled = false
         scroll.addView(bar)

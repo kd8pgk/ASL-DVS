@@ -638,7 +638,7 @@
 - **E-books (0.3.0).** Own readers, no libraries: `src/zip.js` (in memory,
   capped, encrypted and zip64 refused), `src/xml.js` (tolerant XML/HTML, never
   reads DOCTYPE entities), `src/html.js` (HTML to blocks), `src/ebook.js` (EPUB,
-  FB2, ODT, DOCX, CBZ), `src/rtf.js`, `src/mobi.js` (PalmDOC; HUFF/CDIC not yet),
+  FB2, ODT, DOCX, CBZ), `src/rtf.js`, `src/mobi.js` (PalmDOC and HUFF/CDIC),
   `src/formats.js` (sniffs and dispatches), `src/blocks.js` (blocks, offsets into
   a plain text, pictures as checked `data:` URIs). DRM is refused, never removed.
   `test/bookmaker.js` builds the fixture books.
@@ -907,7 +907,8 @@
   (committed, not shared). Not on the stable/testing channels.
 - **Asks for no permission** in phases 1 to 3: no `INTERNET`, no storage. Files
   come through `ACTION_OPEN_DOCUMENT` and are read once into memory; no URI
-  grant is kept and no recent-files list exists. **There is no Pibrary on the
+  grant is kept and no recent-files list exists. "Open with" (0.4.0) takes only
+  a `content:` address, read once like a picked file. **There is no Pibrary on the
   phone** (the owner's choice), so the app never needs the network.
 - **Bookmarks are the only thing written** (`Bookmarks.kt`): `bookmarks.json` in
   `noBackupFilesDir`, atomic, only on add, rename or remove; base name, SHA-256,

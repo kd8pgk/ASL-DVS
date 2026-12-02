@@ -1,6 +1,16 @@
 # Null Reader Mobile changelog
 
-Current version: `0.3.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.4.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.4.0 (2026-12-02)
+
+Open with, Huffman Kindle books and reading comforts. A release.
+
+- **Open with.** Choose Null Reader from the share sheet or a file manager's "Open with" for text, Markdown, PDF, EPUB, FictionBook, ODT, DOCX, RTF, MOBI/AZW and CBZ files (`Incoming.kt`). Only a `content:` address is accepted (never `file:` or a web address), it is read once exactly like a picked file, and no access to it is kept (no persisted grant, no recent-files list). A second "Open with" while the app is open replaces the open book.
+- **Huffman-compressed Kindle books** (HUFF/CDIC, `Huffcdic.kt`) now open. The tables are checked (tags, sizes, code lengths, at most about a million phrases, nesting at most 24 deep) and the unpacked text is capped like the others. The desktop app reads them too from 0.4.2.
+- **Prev and Next** turn a screenful (90%) up or down, for text, e-books and PDF alike.
+- **Light and Dark** switch the colours for this run (not saved), and **Awake: on** keeps the screen on while you read (also not saved).
+- **Tests.** The accepted Intent shapes; a Huffman book built in the test with plain, compressed and special phrases; damaged tables and missing records.
 
 ## 0.3.0 (2026-12-02)
 
