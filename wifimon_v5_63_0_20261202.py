@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.62.0"
+APP_VERSION = "5.63.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -6108,13 +6108,13 @@ def _pw_stamp():
     return _stamp_cache[1]
 
 
-def _session_new():
+def _issue_session():
     with _sessions_lock:
         result = sess_new(_sessions, _SESS_POLICY, _sess_now(), _pw_stamp())
     return result
 
 
-def _session_touch(token):
+def _check_session(token):
     _sess_local.renew = 0
     with _sessions_lock:
         ok, renew, age = sess_check(_sessions, token, _SESS_POLICY, _sess_now(), _pw_stamp())
@@ -6949,7 +6949,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _authed(self) -> bool:
         token = self._session_token()
-        if token and _session_touch(token):
+        if token and _check_session(token):
             age = getattr(_sess_local, "renew", 0)
             if age:
                 self._refresh_cookie = _cookie_header(token, age)
@@ -7173,7 +7173,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if _verify_root_password(password):
             _auth_record_success(ip)
-            token, age = _session_new()
+            token, age = _issue_session()
             log.info("Dashboard login from %s", ip)
             self._json(200, {"ok": True}, [("Set-Cookie", _cookie_header(token, age))])
         else:

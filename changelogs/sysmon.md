@@ -1,6 +1,12 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_109_20261201.py`. Newest entries first.
+Current file: `sysmon_v6_13_110_20261202.py`. Newest entries first.
+
+## 6.13.110 (2026-12-02)
+
+Shared-code tidy-up. This is a release: functions were renamed (no change in behaviour).
+
+- **`_ts_udp_listeners` renamed to `_udp_listeners`**, the name the Pi Zero 2 W build uses for the same code. Nothing a user sees changes.
 
 ## 6.13.109 (2026-12-01)
 
