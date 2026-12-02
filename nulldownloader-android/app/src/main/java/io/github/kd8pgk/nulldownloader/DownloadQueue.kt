@@ -9,6 +9,9 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var saved = ""
     @Volatile var savedName = ""
     @Volatile var size = 0L
+    @Volatile var asFile = false
+    @Volatile var page: PageFiles? = null
+    @Volatile var picked = 0
     val job = FetchJob(url)
 }
 
@@ -20,6 +23,7 @@ class ItemResult(
     val label: String = "",
     val sha: String = "",
     val size: Long = 0,
+    val page: PageFiles? = null,
 )
 
 interface Runner {
@@ -45,7 +49,8 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         const val FAILED = "failed"
         const val LOGIN = "login"
         const val CANCELLED = "cancelled"
-        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED)
+        const val PAGE = "page"
+        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE)
         val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
     }
 
@@ -107,6 +112,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     item.label = r.label
                     item.sha = r.sha
                     if (r.size > 0) item.size = r.size
+                    item.page = r.page
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED
                     item.reason = "the download stopped; tap Resume to carry on"
@@ -160,6 +166,22 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
     }
 
     fun items(): List<Item> = synchronized(lock) { items.toList() }
+
+    fun asFile(id: Int): Boolean {
+        synchronized(lock) {
+            val it = items.firstOrNull { x -> x.id == id } ?: return false
+            if (it.state != PAGE) return false
+            it.asFile = true
+            it.page = null
+            it.state = WAITING
+            it.reason = ""
+            it.job.got = 0
+            it.job.total = 0
+            it.job.validator = ""
+        }
+        kick()
+        return true
+    }
 
     fun pause(id: Int): Boolean {
         synchronized(lock) {
