@@ -41,6 +41,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     companion object {
         const val REQ_OPEN = 1
+        const val REQ_REFLOW = 2
         const val MAX_READ = 64L * 1024 * 1024
         const val MIN_SP = 12
         const val MAX_SP = 34
@@ -63,6 +64,10 @@ class MainActivity : Activity() {
     private lateinit var light: Typeface
     private val adapter = BlockAdapter()
     private var pdf: PdfBook? = null
+    private var reflowOn = false
+    private var reflowBlocks: List<Block>? = null
+    private var pageBlocks: List<Block> = emptyList()
+    private var reflowBusy = false
     private var zoom = PdfPlace.MIN_ZOOM
     private val pageWork = Executors.newSingleThreadExecutor()
     private val pagePending = HashSet<Int>()
@@ -268,6 +273,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
         if (requestCode == REQ_OPEN && resultCode == RESULT_OK && uri != null) load(uri)
+        if (requestCode == REQ_REFLOW) finishReflow(resultCode, data)
     }
 
     private fun nameOf(uri: Uri): String {
@@ -349,7 +355,14 @@ class MainActivity : Activity() {
         modeButton.text = "As written"
     }
 
+    private fun pagesShown(): Boolean = pdf != null && !reflowOn
+
     private fun closePdf() {
+        reflowOn = false
+        reflowBlocks = null
+        pageBlocks = emptyList()
+        reflowBusy = false
+        PdfProvider.source = null
         val p = pdf ?: return
         pdf = null
         pagePending.clear()
@@ -370,6 +383,7 @@ class MainActivity : Activity() {
         book = Book(p.name, "pdf", "PDF", p.size, p.hash, "")
         written = false
         blocks = (0 until p.pages).map { Block("page", PdfPlace.at(it, 0.0)) }
+        pageBlocks = blocks
         adapter.notifyDataSetChanged()
         list.setSelectionFromTop(0, 0)
         val mine = marks.count { it.hash == p.hash }
@@ -377,8 +391,8 @@ class MainActivity : Activity() {
         placeView.text = "0% read"
         markButton.isEnabled = true
         listButton.isEnabled = true
-        modeButton.isEnabled = false
-        modeButton.text = "As written"
+        modeButton.isEnabled = true
+        modeButton.text = "Reflow"
     }
 
     override fun onDestroy() {
@@ -403,7 +417,7 @@ class MainActivity : Activity() {
 
     private fun goTo(at: Int) {
         if (blocks.isEmpty()) return
-        if (pdf != null) {
+        if (pagesShown()) {
             val idx = PdfPlace.page(at).coerceIn(0, blocks.size - 1)
             list.setSelectionFromTop(idx, -(PdfPlace.into(at) * pageHeightPx(idx)).toInt())
             return
@@ -413,7 +427,7 @@ class MainActivity : Activity() {
 
     private fun currentAt(): Int {
         if (blocks.isEmpty()) return 0
-        if (pdf != null) {
+        if (pagesShown()) {
             val v = list.getChildAt(0)
             val into = if (v != null && v.height > 0) -v.top.toDouble() / v.height else 0.0
             return PdfPlace.at(list.firstVisiblePosition.coerceIn(0, blocks.size - 1), into)
@@ -434,21 +448,105 @@ class MainActivity : Activity() {
             return
         }
         val end = first + visible >= total
-        val at = if (pdf != null) currentAt() else blocks[first.coerceIn(0, blocks.size - 1)].at
+        val at = if (pagesShown()) currentAt() else blocks[first.coerceIn(0, blocks.size - 1)].at
         placeView.text = "${if (end) 100 else pctOf(at)}% read"
     }
 
     private fun toggleMode() {
         if (book == null) return
+        if (pdf != null) {
+            toggleReflow()
+            return
+        }
         val at = currentAt()
         written = !written
         modeButton.text = if (written) "Formatted" else "As written"
         layout(at)
     }
 
+    private fun toggleReflow() {
+        val doc = pdf ?: return
+        if (reflowBusy) return
+        val at = currentAt()
+        if (reflowOn) {
+            reflowOn = false
+            blocks = pageBlocks
+            modeButton.text = "Reflow"
+            adapter.notifyDataSetChanged()
+            goTo(at)
+            return
+        }
+        val ready = reflowBlocks
+        if (ready != null) {
+            showReflow(ready, at)
+            return
+        }
+        if (!Reflow.installed(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Reflow needs a helper app")
+                .setMessage("Reflow turns a PDF's pages into text that fits the screen. It is done by a small separate app, Null Reader Reflow, so that Null Reader itself needs no extra permissions. Install it from ${Reflow.RELEASES} (the file NullReaderReflow-….apk), then tap Reflow again. Until then PDFs are shown as pages.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        PdfProvider.source = doc
+        reflowBusy = true
+        say("Reflowing…")
+        val i = Intent()
+        i.setClassName(Reflow.PACKAGE, Reflow.ACTIVITY)
+        i.data = PdfProvider.URI
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, REQ_REFLOW)
+        } catch (e: Exception) {
+            reflowBusy = false
+            PdfProvider.source = null
+            say("Reflow could not be started.")
+        }
+    }
+
+    private fun showReflow(list: List<Block>, at: Int) {
+        reflowOn = true
+        blocks = list
+        modeButton.text = "Pages"
+        adapter.notifyDataSetChanged()
+        goTo(at)
+    }
+
+    private fun finishReflow(resultCode: Int, data: Intent?) {
+        PdfProvider.source = null
+        val doc = pdf
+        if (resultCode != RESULT_OK || doc == null || !Reflow.isResult(data?.data)) {
+            reflowBusy = false
+            val m = Reflow.message(data?.getStringExtra(Reflow.EXTRA_ERROR))
+            say(if (m == null) "" else m.replaceFirstChar { it.uppercase() } + ".")
+            return
+        }
+        val uri = data!!.data!!
+        Thread {
+            val list = try {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { Reflow.parseAll(it) } ?: emptyList()
+            } catch (e: Exception) {
+                emptyList()
+            }
+            ui.post {
+                reflowBusy = false
+                if (pdf !== doc) return@post
+                if (list.isEmpty()) {
+                    say("Reflow could not read this PDF.")
+                } else {
+                    say("")
+                    reflowBlocks = list
+                    showReflow(list, currentAt())
+                }
+            }
+        }.start()
+    }
+
     private fun resize(step: Int) {
         val at = currentAt()
-        if (pdf != null) {
+        if (pagesShown()) {
             zoom = PdfPlace.zoomStep(zoom, if (step > 0) 1 else -1)
             pagePending.clear()
             adapter.notifyDataSetChanged()

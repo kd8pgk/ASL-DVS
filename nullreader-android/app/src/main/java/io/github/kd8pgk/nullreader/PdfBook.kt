@@ -45,6 +45,19 @@ class PdfBook private constructor(
         bmp
     }
 
+    fun copyTo(out: java.io.OutputStream) {
+        val channel = java.io.FileInputStream(fd.fileDescriptor).channel
+        val buf = java.nio.ByteBuffer.allocate(64 * 1024)
+        var pos = 0L
+        while (pos < size) {
+            buf.clear()
+            val n = channel.read(buf, pos)
+            if (n <= 0) break
+            out.write(buf.array(), 0, n)
+            pos += n
+        }
+    }
+
     fun close() {
         synchronized(this) {
             if (closed) return

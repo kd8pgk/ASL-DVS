@@ -495,6 +495,22 @@ class CheckTests(unittest.TestCase):
         self.r.commit("b", T0 + 2 * DAY)
         self.assertCheck(False, "nulldownloader/Slow.kt: differs from nullbrowser-android/")
 
+    def test_file_copies_stay_exact(self):
+        ref = "nullreader/ui/reflow.js"
+        copy = "nullreader-reflow-android/app/src/main/assets/engine/reflow.js"
+        log = "# log\n\nCurrent version: `0.1.0`.\n\n## 0.1.0 (2026-12-02)\n\n- x\n"
+        self.r.write("nullreader/package.json", '{\n  "version": "0.1.0"\n}\n')
+        self.r.write("changelogs/nullreader.md", log)
+        self.r.write("nullreader-reflow-android/app/build.gradle.kts", 'val appVersion = "0.1.0"\n')
+        self.r.write("changelogs/nullreader_reflow_android.md", log)
+        self.r.write(ref, "(function () {})();\n")
+        self.r.write(copy, "(function () {})();\n")
+        self.r.commit("a", T0 + DAY)
+        self.assertCheck(True)
+        self.r.write(copy, "(function () { 1; })();\n")
+        self.r.commit("b", T0 + 2 * DAY)
+        self.assertCheck(False, "reflow.js: differs from nullreader/ui/reflow.js")
+
     def test_desktop_changelog(self):
         self.desktop("0.1.0", log_ver="0.0.9")
         self.r.commit("a", T0 + DAY)

@@ -924,8 +924,10 @@
   entities) and pictures checked by their first bytes (0.2.0); 3 PDF **Pages
   only** with Android's own `PdfRenderer`, no library (0.3.0): the PDF is copied
   into the private cache and deleted as soon as it is open, places are
-  `page * 10000 + position` like desktop (`PdfPlace.kt`). Reflow would need
-  pdf.js in a locked WebView: **ask the owner again before adding it**.
+  `page * 10000 + position` like desktop (`PdfPlace.kt`); 4 open with, Huffman
+  Kindle, reading comforts (0.4.0); 5 PDF **Reflow** through the optional
+  companion app Null Reader Reflow (0.5.0). Null Reader Mobile itself never
+  carries pdf.js and keeps asking for no permissions.
 - **Copies:** `MiniJson.kt` is an exact copy of Null Browser Mobile's apart from
   the package line (`KT_COPIES`).
 - **Version** is `appVersion` (`X.Y.Z`) in `nullreader-android/app/build.gradle.kts`;
@@ -938,6 +940,60 @@
 - **After a build is merged, post its APK download link** (check the release
   exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/nullreader-android-vX.Y.Z/NullReaderMobile-X.Y.Z.apk`
+
+## Null Reader Reflow (`nullreader-reflow-android/`)
+
+- **Null Reader Reflow** is an **optional** helper app that gives Null Reader
+  Mobile its PDF Reflow, so that Null Reader Mobile needs no extra permission
+  and no pdf.js. Package `io.github.kd8pgk.nullreader.reflow` (never changes),
+  its own `app/debug.keystore` (committed, not shared). Not on the
+  stable/testing channels. Kotlin/Gradle like the other Android apps.
+- **The owner approved pdf.js here (2026-12-02):** the one library, vendored in
+  `app/src/main/assets/pdfjs/` (the same files and `MANIFEST.json` as
+  `nullreader/ui/vendor/pdfjs/`), used only by this app. A test checks every
+  file's SHA-256 against the manifest. To update it, replace the files, rewrite
+  the manifest and change Null Reader's copy in the same pull request.
+- **No permissions at all:** no network, no storage. It keeps nothing: the PDF
+  and the text it makes live in its private cache only while the work runs and
+  are deleted as they are handed over; a start sweeps anything a crash left.
+- **Only Null Reader Mobile may ask.** `ReflowActivity` must be started for
+  result by `io.github.kd8pgk.nullreader`, signed with the key in `Signer.kt`,
+  with Null Reader's `content://io.github.kd8pgk.nullreader.pdf/book` address;
+  anything else is closed without a screen. Null Reader Mobile checks this
+  app's key (`Signer.REFLOW_CERT`) before each use. Each app holds the other's
+  signing certificate digest; when a keystore is ever replaced both constants
+  change in the same pull request. The keys are the public test keys in the
+  repository.
+- **A closed page.** One WebView loads `https://reflow.invalid/engine.html`;
+  `shouldInterceptRequest` answers only the app's own assets (`Routes.kt`) and
+  the PDF, everything else is a 404; no file or content access; the page's
+  Content-Security-Policy is `default-src 'none'` plus own scripts, worker, wasm
+  and data. The one JavaScript bridge (`Native`) takes only checked lines
+  (`Lines.kt`).
+- **Copies:** `app/src/main/assets/engine/reflow.js` is an exact copy of
+  `nullreader/ui/reflow.js` (the desktop reflow rules), and the pdf.js
+  `MANIFEST.json` an exact copy of Null Reader's (`FILE_COPIES` in
+  `ci/check_repo.py`). Change Null Reader's first, then the copy, in the same
+  pull request.
+- **Result format:** one JSON object per line, `{"t":"h"|"p","level":n,
+  "text":"...","at":n}`, places `page * 10000 + position` as in Null Reader.
+  Null Reader Mobile cleans every line (`Reflow.parse`).
+- **Version** is `appVersion` (`X.Y.Z`) in
+  `nullreader-reflow-android/app/build.gradle.kts`; any change raises it and
+  adds an entry at the top of `changelogs/nullreader_reflow_android.md` with
+  its "Current version" line updated (`check_android_app`). No comments in its
+  Kotlin, Gradle, JavaScript or HTML files; no libraries beyond the Kotlin
+  standard library (and JUnit for tests) except the vendored pdf.js.
+- **Run before pushing:** the JUnit tests (the `nullreader-reflow-android`
+  workflow runs them), `node nullreader-reflow-android/test/engine-check.js`
+  with Playwright (not in CI) after any change to `engine.js` or the reflow
+  rules, and `python3 ci/check_repo.py --base origin/main`.
+- The `nullreader-reflow-android` workflow builds, tests and lints every
+  change and, on `main`, publishes a pre-release
+  `nullreader-reflow-android-vX.Y.Z`.
+- **After a build is merged, post its APK download link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/nullreader-reflow-android-vX.Y.Z/NullReaderReflow-X.Y.Z.apk`
 
 ## Workflow
 
