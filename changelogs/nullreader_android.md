@@ -1,6 +1,19 @@
 # Null Reader Mobile changelog
 
-Current version: `0.4.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.5.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.5.0 (2026-12-02)
+
+PDF **Reflow**, done by an optional companion app. A release.
+
+- **Reflow button.** On a PDF the button that says **As written** for text now says **Reflow** (and **Pages** to go back). Reflow shows the PDF's text in Readex Pro Light like a book: printed lines joined into paragraphs, larger lines as headings, running heads and page numbers dropped, a word hyphenated at a line end put back together, as in Null Reader's Reflow. A bookmark made in either view is the same place (a page and a position on it), so it opens in both.
+- **A separate, optional app does the work: Null Reader Reflow** (`nullreader-reflow-android/`, its own release `nullreader-reflow-android-vX.Y.Z`). It carries pdf.js and a WebView with no network; Null Reader itself still asks for no permissions and has no pdf.js. Without the helper the button explains what to install and PDFs stay on Pages.
+- **How they talk (`Reflow.kt`, `PdfProvider.kt`, `Signer.kt`).**
+  - The helper is used only when it is installed **and** signed with the key this build expects (`Signer.REFLOW_CERT`, checked with the package manager before every use); the helper answers only this app, checking this app's signing key in turn.
+  - The PDF goes to the helper as a one-time read-only stream from `PdfProvider` (an unexported provider, with a grant for that one launch). The text comes back the same way, one JSON line per paragraph, read here with the same limits as anything else (500000 blocks, 20000 characters each, places that never go backwards, anything else dropped). The helper deletes its copies as soon as they are read.
+  - Answers are shown as plain text, never as markup.
+- **Messages.** A PDF with no text (scanned pictures) says so and stays on Pages; so do a PDF too long to reflow, an old Android System WebView (the helper says which version it needs) and any other failure.
+- **Tests.** Parsing each line (headings and paragraphs, levels, bad types, missing, negative or fractional places, over-long text), reading a whole answer in order, the error messages and the peer's key. The helper has its own tests and an end-to-end check of its page in headless Chromium.
 
 ## 0.4.0 (2026-12-02)
 
