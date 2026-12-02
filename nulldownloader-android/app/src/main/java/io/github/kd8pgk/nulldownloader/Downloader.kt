@@ -16,6 +16,8 @@ class Downloader(
     private val depsFor: (FetchDeps) -> FetchDeps = { it },
     private val secretOf: (Item) -> Pair<String, String>? = { null },
     private val refused: (Item) -> Unit = {},
+    private val gitHubApi: String = GitHub.API,
+    private val gitHubGet: (String) -> GitHubAnswer = { GitHub.get(it, "NullDownloaderMobile") },
 ) : Runner {
     val dlq = File(base, "dlq")
     val quarantine = File(base, "quarantine")
@@ -31,6 +33,7 @@ class Downloader(
     fun heldOf(item: Item) = File(quarantine, "${item.id}.bin")
 
     override fun run(item: Item): ItemResult? {
+        if (!item.asFile) GitHub.match(item.url)?.let { return GitHub.lookup(it, gitHubApi, gitHubGet) }
         val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
         fetchers[item.id] = f
         val secret = secretOf(item)
