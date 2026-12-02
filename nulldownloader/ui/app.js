@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const armed = new Map();
 const forms = new Set();
+const labs = new Set();
 const picks = new Map();
 let last = null;
 
@@ -139,6 +140,79 @@ function episodePicker(item) {
   if (!eps.length) list.appendChild(el('li', 'hint', 'This feed lists no episodes with a file.'));
   box.appendChild(list);
   update();
+  return box;
+}
+
+function keyForm(provider) {
+  const f = el('form', 'signin');
+  f.autocomplete = 'off';
+  const value = el('input');
+  value.type = 'password';
+  value.spellcheck = false;
+  value.placeholder = provider === 'claude' ? 'Anthropic API key (sk-ant-…)' : 'Gemini API key';
+  value.setAttribute('aria-label', provider === 'claude' ? 'Anthropic API key' : 'Gemini API key');
+  const parts = [value];
+  let model = null;
+  if (provider === 'gemini') {
+    model = el('input');
+    model.type = 'text';
+    model.spellcheck = false;
+    model.value = (last && last.ai && last.ai.geminiModel) || '';
+    model.setAttribute('aria-label', 'Gemini model');
+    model.title = 'The Gemini model to ask; change it if Google has renamed or retired this one';
+    parts.push(model);
+  }
+  const go = el('button', 'primary', provider === 'claude' ? 'Use this Anthropic key' : 'Use this Gemini key');
+  go.type = 'submit';
+  const err = el('div', 'reason bad');
+  f.append(...parts, go, err);
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    window.dd.aiKey(provider, value.value, model ? model.value : '').then((r) => {
+      value.value = '';
+      if (r && r.ok) refresh();
+      else err.textContent = (r && r.message) || 'Not accepted.';
+    });
+  });
+  return f;
+}
+
+function analysisPanel(item) {
+  const box = el('div', 'picker analysis');
+  const look = item.look;
+  const keys = (last && last.ai) || {};
+  if (look) {
+    const list = el('ul', 'picker-list');
+    for (const r of look.regions) list.appendChild(el('li', '', `${r.label}: bytes ${r.start}–${r.end - 1} (${r.end - r.start} bytes)`));
+    if (!look.regions.length) list.appendChild(el('li', 'hint', 'No suspicious part could be pointed to.'));
+    box.appendChild(list);
+    box.appendChild(el('div', 'hint', `Only this extract is sent, not the file: ${look.chars} characters${look.cut ? ' (cut to fit; the file holds more)' : ''}, with the file's name, size and why it was held. It is sent only when you press a Send button, straight to that company, and not saved.`));
+    const pre = el('pre', 'extract', look.preview + (look.chars > look.preview.length ? `\n… ${look.chars - look.preview.length} more characters` : ''));
+    box.appendChild(pre);
+  }
+  const bar = el('div', 'picker-bar');
+  const send = (provider, label) => {
+    const b = btn(label, 'warn', keys[provider] ? `Send the extract to ${label.replace('Send to ', '')}` : 'Add a key below first', () => act(window.dd.analyze(item.id, provider)));
+    const a = item.answers && item.answers[provider];
+    b.disabled = !keys[provider] || Boolean(a && a.busy);
+    return b;
+  };
+  bar.append(send('claude', 'Send to Claude'), send('gemini', 'Send to Gemini'));
+  if (keys.claude || keys.gemini) bar.append(btn('Forget keys', '', 'Drop the pasted API keys now', () => act(window.dd.aiForget())));
+  box.appendChild(bar);
+  if (!keys.claude) box.appendChild(keyForm('claude'));
+  if (!keys.gemini) box.appendChild(keyForm('gemini'));
+  if (!keys.claude || !keys.gemini) box.appendChild(el('div', 'hint', 'Keys are kept in memory only, never written to disk, and forgotten when the app closes.'));
+  for (const [provider, who] of [['claude', 'Claude'], ['gemini', 'Gemini']]) {
+    const a = item.answers && item.answers[provider];
+    if (!a) continue;
+    if (a.busy) {
+      box.appendChild(el('div', 'hint', `Waiting for ${who}… (this can take a minute or two)`));
+      continue;
+    }
+    box.appendChild(el('div', a.ok ? 'meta' : 'reason bad', a.ok ? `${who}${a.model ? ` (${a.model})` : ''} says:` : a.text));
+    if (a.ok) box.appendChild(el('pre', 'answer', a.text));
+  }
   return box;
 }
 
@@ -341,6 +415,18 @@ function actions(item, index, count) {
   }
   if (s === 'failed' || s === 'login' || s === 'room') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
   if (s === 'ready') add(releaseButton(item));
+  if (s === 'ready' && item.verdict !== 'clean') {
+    if (!item.look) add(btn('Look inside', '', 'Find the hidden parts and show what they say; nothing is sent anywhere', () => act(window.dd.lookInside(item.id))));
+    if (item.look && item.look.cleanable && item.look.regions.length) add(btn('Make clean copy', 'primary', 'Rebuild the picture from its own parts only, check it again, and add it ready to release; the original stays held', () => act(window.dd.cleanCopy(item.id))));
+    add(btn(labs.has(item.id) ? 'Hide analysis' : 'Analyze…', 'warn', 'Send the hidden parts to Claude or Gemini for a second opinion', () => {
+      if (labs.has(item.id)) labs.delete(item.id);
+      else {
+        labs.add(item.id);
+        if (!item.look) window.dd.lookInside(item.id).then(refresh, refresh);
+      }
+      render(last);
+    }));
+  }
   if (s === 'released') {
     if (item.verdict === 'clean') add(btn('Open', 'primary', 'Open with your usual app', () => act(window.dd.open(item.id))));
     add(btn('Show in folder', '', '', () => act(window.dd.show(item.id))));
@@ -348,6 +434,11 @@ function actions(item, index, count) {
   if (['waiting', 'fetching', 'paused', 'failed', 'login', 'room'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
   if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
   if (['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
+  if (s === 'ready' && labs.has(item.id)) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, analysisPanel(item));
+    return wrap;
+  }
   if (s === 'login' && forms.has(item.id)) {
     const wrap = el('div', 'actions-wide');
     wrap.append(box, signinForm(item));
@@ -448,7 +539,7 @@ function rowFor(old, item, index, count) {
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
   const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, item.feed ? item.feed.episodes.length : 0, item.feed ? following(item.feed.url) : false, wait]);
-  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0]);
+  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0, Boolean(item.look), labs.has(item.id), item.look ? item.look.chars : 0, item.answers || null, last && last.ai ? [last.ai.claude, last.ai.gemini, last.ai.geminiModel] : null]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);
     if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);

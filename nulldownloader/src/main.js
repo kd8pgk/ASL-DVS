@@ -18,6 +18,8 @@ const crypto = require('node:crypto');
 const { releaseFile, writeText } = require('./release');
 const SI = require('./sites');
 const GH = require('./github');
+const SU = require('./suspect');
+const AN = require('./analyze');
 const G = require('./gutenberg');
 const LV = require('./librivox');
 
@@ -367,8 +369,19 @@ function lineInfo() {
   return { mode: st.mode, slow: slowNow(), meterSlow: meter.isSlow(), rate: meter.rate() };
 }
 
+const ai = { keys: new Map(), geminiModel: AN.GEMINI_MODEL, looks: new Map(), answers: new Map() };
+const AI_PREVIEW = 4000;
+const AI_TIMEOUT_MS = 5 * 60 * 1000;
+const AI_MAX_BYTES = 1024 * 1024;
+
+function lookView(id) {
+  const l = ai.looks.get(id);
+  if (!l) return null;
+  return { regions: l.regions, cleanable: l.cleanable, chars: l.excerpt.length, cut: l.cut, preview: l.excerpt.slice(0, AI_PREVIEW) };
+}
+
 function state() {
-  return { items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id) })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
+  return { ai: { claude: ai.keys.has('claude'), gemini: ai.keys.has('gemini'), geminiModel: ai.geminiModel, claudeModel: AN.CLAUDE_MODEL }, items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id), look: lookView(i.id), answers: ai.answers.get(i.id) || null })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
 }
 
 function offer(links, how) {
@@ -547,7 +560,139 @@ queue.onChange(() => {
     const it = queue.get(id);
     if (!it || !KEEP_SECRET.has(it.state)) secrets.delete(id);
   }
+  for (const id of [...ai.looks.keys()]) {
+    const it = queue.get(id);
+    if (!it || it.state !== 'ready') ai.looks.delete(id);
+  }
+  for (const id of [...ai.answers.keys()]) if (!queue.get(id)) ai.answers.delete(id);
 });
+
+async function readHeld(item) {
+  const file = heldOf(item);
+  const size = (await fs.promises.stat(file)).size;
+  if (size > Q.FULL_CHECK_BYTES) throw new Error('the file is too big to look inside');
+  const buf = await fs.promises.readFile(file);
+  if (item.sha && Q.sha256(buf) !== item.sha) throw new Error('the held file changed since it was checked');
+  return buf;
+}
+
+async function lookInside(id) {
+  const item = queue.get(id);
+  if (!item || item.state !== 'ready' || item.verdict === 'clean') return { ok: false };
+  try {
+    const buf = await readHeld(item);
+    const look = SU.inspect(item.name, item.type || '', buf);
+    ai.looks.set(id, { ...look, size: buf.length });
+    say(look.regions.length ? `Found ${look.regions.length} suspicious part${look.regions.length === 1 ? '' : 's'} in ${item.name}. Nothing has been sent anywhere.` : `Nothing could be pointed to inside ${item.name}; it stays held.`);
+    return { ok: true };
+  } catch (err) {
+    say(`${item.name} could not be read (${err.message}).`);
+    return { ok: false };
+  }
+}
+
+async function cleanCopy(id) {
+  const item = queue.get(id);
+  if (!item || item.state !== 'ready' || item.verdict === 'clean') return { ok: false };
+  let buf;
+  try {
+    buf = await readHeld(item);
+  } catch (err) {
+    say(`${item.name} could not be read (${err.message}).`);
+    return { ok: false };
+  }
+  const r = SU.cleanCopy(item.name, item.type || '', buf);
+  if (r.error) {
+    say(`No clean copy of ${item.name}: ${r.error}. The original stays held.`);
+    return { ok: false };
+  }
+  const added = queue.addReady(id, { url: item.url, host: item.host, name: r.name, verdict: 'clean', label: Q.KINDS[r.kind].label, sha: Q.sha256(r.buf), size: r.buf.length, reason: `a cleaned copy of ${item.name}: ${r.removed} bytes left out, checked again` });
+  if (!added) {
+    say('The queue is full.');
+    return { ok: false };
+  }
+  try {
+    fs.writeFileSync(heldOf(added), r.buf, { mode: 0o600, flag: 'wx' });
+  } catch (err) {
+    queue.cancel(added.id);
+    say(`The clean copy could not be written (${err.code || err.message}).`);
+    return { ok: false };
+  }
+  say(`Made ${r.name}: the picture alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.`);
+  return { ok: true };
+}
+
+function setAiKey(provider, key, model) {
+  if (!AN.PROVIDERS.includes(provider)) return { ok: false, message: 'Choose Claude or Gemini.' };
+  const k = AN.cleanKey(key);
+  if (!k) return { ok: false, message: 'Paste the API key (one line, no spaces).' };
+  ai.keys.set(provider, k);
+  if (provider === 'gemini') ai.geminiModel = AN.cleanModel(model, AN.GEMINI_MODEL);
+  say(`The ${provider === 'claude' ? 'Anthropic' : 'Gemini'} key is held in memory only, until you forget it or the app closes.`);
+  return { ok: true };
+}
+
+function netPost(req) {
+  return new Promise((resolve) => {
+    let done = false;
+    const chunks = [];
+    let size = 0;
+    const r = net.request({ method: 'POST', url: req.url, session: st.ses, credentials: 'omit', useSessionCookies: false, redirect: 'error' });
+    const finish = (x) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(x);
+    };
+    const timer = setTimeout(() => {
+      try {
+        r.abort();
+      } catch {}
+      finish({ status: 0, error: 'it took too long' });
+    }, AI_TIMEOUT_MS);
+    for (const [k, v] of Object.entries(req.headers)) r.setHeader(k, v);
+    r.on('response', (res) => {
+      res.on('data', (c) => {
+        size += c.length;
+        if (size > AI_MAX_BYTES) {
+          try {
+            r.abort();
+          } catch {}
+          finish({ status: 0, error: 'the answer was too big' });
+          return;
+        }
+        chunks.push(c);
+      });
+      res.on('end', () => finish({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', () => finish({ status: 0, error: 'the connection dropped' }));
+    });
+    r.on('error', (e) => finish({ status: 0, error: e && e.message ? e.message.slice(0, 120) : 'no connection' }));
+    r.end(req.body);
+  });
+}
+
+async function analyze(id, provider) {
+  const item = queue.get(id);
+  if (!item || !AN.PROVIDERS.includes(provider)) return { ok: false };
+  const key = ai.keys.get(provider);
+  if (!key) return { ok: false, needKey: true };
+  if (!ai.looks.has(id)) await lookInside(id);
+  const look = ai.looks.get(id);
+  if (!look) return { ok: false };
+  const who = provider === 'claude' ? 'Claude' : 'Gemini';
+  const info = { name: item.name, label: item.label, size: look.size, reason: item.reason, regions: look.regions, excerpt: look.excerpt, cut: look.cut };
+  const answers = { ...(ai.answers.get(id) || {}) };
+  answers[provider] = { busy: true };
+  ai.answers.set(id, answers);
+  push();
+  const req = provider === 'claude' ? AN.claudeRequest(key, info) : AN.geminiRequest(key, ai.geminiModel, info);
+  const res = await netPost(req);
+  const read = res.status === 0 ? { ok: false, text: `Could not reach ${who} (${res.error}).` } : provider === 'claude' ? AN.readClaude(res.status, res.body) : AN.readGemini(res.status, res.body);
+  if (!queue.get(id)) return { ok: false };
+  ai.answers.set(id, { ...(ai.answers.get(id) || {}), [provider]: { ...read, when: new Date().toISOString() } });
+  say(read.ok ? `${who} answered about ${item.name}.` : read.text);
+  return { ok: read.ok };
+}
 
 function setSignin(id, name, value) {
   const item = queue.get(id);
@@ -704,6 +849,15 @@ function registerIpc() {
     }
   });
   ipcMain.handle('set-signin', (e, id, name, value) => setSignin(id, String(name || ''), value));
+  ipcMain.handle('look-inside', (e, id) => lookInside(Number(id)));
+  ipcMain.handle('clean-copy', (e, id) => cleanCopy(Number(id)));
+  ipcMain.handle('ai-key', (e, provider, key, model) => setAiKey(String(provider || ''), key, model));
+  ipcMain.handle('ai-forget', () => {
+    ai.keys.clear();
+    say('The analysis keys were forgotten.');
+    return true;
+  });
+  ipcMain.handle('analyze', (e, id, provider) => analyze(Number(id), String(provider || '')));
   ipcMain.handle('forget-signin', (e, id) => {
     const had = secrets.delete(id);
     push();

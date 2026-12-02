@@ -22,7 +22,7 @@ class Headers {
     fun all(): List<Pair<String, String>> = map.flatMap { (k, v) -> v.map { k to it } }
 }
 
-class HttpExchange(private val socket: Socket, val requestURI: URI, val requestHeaders: Headers) {
+class HttpExchange(private val socket: Socket, val requestURI: URI, val requestHeaders: Headers, val requestBody: ByteArray = ByteArray(0)) {
     val responseHeaders = Headers()
     private val out = BufferedOutputStream(socket.getOutputStream())
     private var sent = false
@@ -105,7 +105,15 @@ class HttpServer private constructor(bind: InetSocketAddress) {
                 val i = l.indexOf(':')
                 if (i > 0) headers.add(l.substring(0, i).trim(), l.substring(i + 1).trim())
             }
-            handler(HttpExchange(s, URI(target), headers))
+            val n = headers.getFirst("Content-Length")?.toIntOrNull() ?: 0
+            val body = ByteArray(maxOf(0, minOf(n, 10 * 1024 * 1024)))
+            var got = 0
+            while (got < body.size) {
+                val r = input.read(body, got, body.size - got)
+                if (r < 0) break
+                got += r
+            }
+            handler(HttpExchange(s, URI(target), headers, body))
         } catch (e: Exception) {
             try {
                 s.close()

@@ -10,7 +10,7 @@ import java.util.Locale
 
 class GitHubMatch(val owner: String, val repo: String)
 
-class GitHubAsset(val repo: String, val tag: String, val time: Long, val name: String, val url: String, val size: Long)
+class GitHubAsset(val repo: String, val tag: String, val time: Long, val name: String, val url: String, val size: Long, val channel: String = "stable")
 
 class GitHubList(val page: PageFiles, val latest: Int)
 
@@ -106,19 +106,20 @@ object GitHub {
             val assets = MiniJson.list(rel["assets"]) ?: continue
             val t = time(rel["published_at"]).takeIf { it > 0 } ?: time(rel["created_at"])
             val tag = (rel["tag_name"] as? String ?: "").take(100)
+            val channel = if (rel["prerelease"] == true) "testing" else "stable"
             for (a in assets) {
                 val m = MiniJson.map(a) ?: continue
                 val name = m["name"] as? String ?: continue
                 val link = Links.normalize(m["browser_download_url"] as? String).first ?: continue
                 if (!link.url.lowercase().startsWith(prefix)) continue
                 val size = MiniJson.number(m["size"]).let { if (it.isNaN() || it < 0 || it > 1e15) 0L else it.toLong() }
-                out += GitHubAsset(repo, tag, t, Names.safe(name.take(200)), link.url, size)
+                out += GitHubAsset(repo, tag, t, Names.safe(name.take(200)), link.url, size, channel)
             }
         }
         return out
     }
 
-    fun appKey(a: GitHubAsset): String = (a.repo + "/" + a.name.replace(Regex("\\d+(?:\\.\\d+)*"), "#")).lowercase()
+    fun appKey(a: GitHubAsset): String = (a.repo + "/" + a.channel + "/" + a.name.replace(Regex("\\d+(?:\\.\\d+)*"), "#")).lowercase()
 
     fun sizeText(n: Long): String = when {
         n <= 0 -> ""
@@ -142,11 +143,11 @@ object GitHub {
             }
             if (keys.add(appKey(a))) latest += a else older += a
         }
-        latest.sortWith(compareBy<GitHubAsset> { it.repo }.thenBy { it.name })
+        latest.sortWith(compareBy<GitHubAsset> { it.repo }.thenBy { if (it.channel == "stable") 0 else 1 }.thenBy { it.name })
         val newest = latest.toHashSet()
         val all = latest + older
         val files = all.take(MAX_FILES).map { a ->
-            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(a.repo, a.tag, if (a in newest) "latest" else "older", sizeText(a.size)).filter { it.isNotEmpty() }.joinToString(" · "))
+            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(a.repo, a.tag, if (a.channel == "testing") "Testing" else "Stable", if (a in newest) "latest" else "older", sizeText(a.size)).filter { it.isNotEmpty() }.joinToString(" · "))
         }
         return GitHubList(PageFiles(files, left, all.size), latest.size)
     }

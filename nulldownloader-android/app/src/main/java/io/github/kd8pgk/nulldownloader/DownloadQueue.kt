@@ -190,6 +190,28 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         return added
     }
 
+    fun addReady(afterId: Int, url: String, host: String, name: String, verdict: String, label: String, sha: String, size: Long, reason: String): Item? {
+        val it: Item
+        synchronized(lock) {
+            if (items.size >= MAX_ITEMS) return null
+            seq += 1
+            it = Item(seq, url, host, name)
+            it.fixedName = name
+            it.state = READY
+            it.verdict = verdict
+            it.label = label
+            it.sha = sha
+            it.size = size
+            it.reason = reason
+            it.job.got = size
+            it.job.total = size
+            val at = items.indexOfFirst { x -> x.id == afterId }
+            if (at >= 0) items.add(at + 1, it) else items += it
+        }
+        changed()
+        return it
+    }
+
     fun items(): List<Item> = synchronized(lock) { items.toList() }
 
     fun asFile(id: Int): Boolean {

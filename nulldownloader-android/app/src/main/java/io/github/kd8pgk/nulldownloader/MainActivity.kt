@@ -403,7 +403,8 @@ class MainActivity : Activity() {
         r.reason.visibility = if (reasonText.isEmpty()) View.GONE else View.VISIBLE
         r.sha.text = if (v.sha.isNotEmpty()) "SHA-256 ${v.sha}" else ""
         r.sha.visibility = if (v.sha.isEmpty()) View.GONE else View.VISIBLE
-        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease|$signed|${FeedWatch.following(v.url)}"
+        val ans = Engine.answers[v.id]?.entries?.joinToString(",") { "${it.key}:${it.value.busy}:${it.value.time}" } ?: ""
+        val key = "${v.state}|${v.verdict}|$armedNow|$waitingRelease|$signed|${FeedWatch.following(v.url)}|${Engine.looks[v.id] != null}|$ans"
         if (key == r.key) return
         r.key = key
         r.buttons.removeAllViews()
@@ -426,7 +427,15 @@ class MainActivity : Activity() {
                     v.verdict == Quarantine.PROGRAM -> "Release program"
                     else -> "Release anyway"
                 }
-                listOf(label to { release(v) }, "Discard" to { q.cancel(id); Unit })
+                val extra = mutableListOf<Pair<String, () -> Unit>>()
+                if (v.verdict != Quarantine.CLEAN) {
+                    val look = Engine.looks[id]
+                    if (look == null) extra += "Look inside" to { background { Engine.lookInside(id) } }
+                    if (look != null && look.kind != null && look.regions.isNotEmpty()) extra += "Make clean copy" to { background { Engine.cleanCopy(id) } }
+                    extra += "Analyze…" to { analyzeDialog(id) }
+                }
+                if (Engine.answers[id]?.values?.any { !it.busy } == true) extra += "Answers" to { answersDialog(id) }
+                listOf(label to { release(v) }) + extra + listOf("Discard" to { q.cancel(id); Unit })
             }
             DownloadQueue.RELEASED -> (if (v.verdict == Quarantine.CLEAN) listOf("Open" to { open(id) }) else emptyList()) + listOf("Remove" to { q.remove(id); Unit })
             DownloadQueue.LOGIN -> listOf("Add sign-in…" to { signIn(id) }, "Open in browser" to { browse(v.url) }, "Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
@@ -521,6 +530,145 @@ class MainActivity : Activity() {
                 askNotes()
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun background(fn: () -> Unit) {
+        Thread {
+            try {
+                fn()
+            } catch (e: Exception) {
+            }
+            ui.post { schedule() }
+        }.start()
+    }
+
+    private fun mono(textValue: String): ScrollView {
+        val t = TextView(this)
+        t.text = textValue
+        t.typeface = Typeface.MONOSPACE
+        t.textSize = 11f
+        t.setTextIsSelectable(true)
+        t.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val sv = ScrollView(this)
+        sv.addView(t)
+        sv.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
+        return sv
+    }
+
+    private fun analyzeDialog(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        background {
+            val look = Engine.looks[id] ?: Engine.lookInside(id)
+            ui.post { if (!isDestroyed && look != null) showAnalyze(item, look) }
+        }
+    }
+
+    private fun showAnalyze(item: Item, look: Look) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        val parts = if (look.regions.isEmpty()) "No suspicious part could be pointed to." else look.regions.joinToString("\n") { "• ${it.label}: bytes ${it.start}–${it.end - 1}" }
+        val note = TextView(this)
+        note.text = "$parts\n\nOnly this extract is sent, not the file: ${look.excerpt.length} characters" + (if (look.cut) " (cut to fit; the file holds more)" else "") + ", with the file's name, size and why it was held. It goes straight to the company you choose, only when you tap Send, and is not saved."
+        note.textSize = 13f
+        box.addView(note)
+        val preview = if (look.excerpt.length > 4000) look.excerpt.take(4000) + "\n… ${look.excerpt.length - 4000} more characters" else look.excerpt
+        box.addView(mono(preview))
+        val keys = TextView(this)
+        keys.textSize = 12f
+        keys.text = "Keys: Anthropic " + (if (Analyze.hasKey(Analyze.CLAUDE)) "set" else "not set") + ", Gemini " + (if (Analyze.hasKey(Analyze.GEMINI)) "set (${Analyze.geminiModel})" else "not set") + ". Kept in memory only."
+        box.addView(keys)
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Analyze ${item.name}")
+            .setView(box)
+            .setPositiveButton("Send to Claude") { _, _ -> send(item.id, Analyze.CLAUDE) }
+            .setNeutralButton("Send to Gemini") { _, _ -> send(item.id, Analyze.GEMINI) }
+            .setNegativeButton("Keys…") { _, _ -> keysDialog() }
+            .create()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
+    }
+
+    private fun send(id: Int, provider: String) {
+        if (!Analyze.hasKey(provider)) {
+            Engine.say("Add the ${if (provider == Analyze.CLAUDE) "Anthropic" else "Gemini"} key first (Analyze… then Keys…).")
+            keysDialog()
+            return
+        }
+        background { Engine.analyze(id, provider) }
+    }
+
+    private fun keysDialog() {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        val note = TextView(this)
+        note.text = "Paste an API key for either or both. Keys are kept in memory only, never saved, and forgotten when the app closes or you tap Forget."
+        note.textSize = 13f
+        box.addView(note)
+        fun field(hint: String): EditText {
+            val e = EditText(this)
+            e.hint = hint
+            e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            e.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            e.isSingleLine = true
+            box.addView(e)
+            return e
+        }
+        val claude = field(if (Analyze.hasKey(Analyze.CLAUDE)) "Anthropic key (set; paste to replace)" else "Anthropic API key")
+        val gemini = field(if (Analyze.hasKey(Analyze.GEMINI)) "Gemini key (set; paste to replace)" else "Gemini API key")
+        val model = EditText(this)
+        model.setText(Analyze.geminiModel)
+        model.isSingleLine = true
+        model.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        box.addView(model)
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Analysis keys")
+            .setView(box)
+            .setPositiveButton("Use") { _, _ ->
+                val problems = mutableListOf<String>()
+                if (claude.text.isNotBlank()) Analyze.setKey(Analyze.CLAUDE, claude.text.toString()).let { if (it.isNotEmpty()) problems += "Anthropic: $it" }
+                if (gemini.text.isNotBlank()) Analyze.setKey(Analyze.GEMINI, gemini.text.toString(), model.text.toString()).let { if (it.isNotEmpty()) problems += "Gemini: $it" }
+                else if (Analyze.hasKey(Analyze.GEMINI)) Analyze.geminiModel = Analyze.cleanModel(model.text.toString(), Analyze.GEMINI_MODEL)
+                claude.setText("")
+                gemini.setText("")
+                Engine.say(if (problems.isEmpty()) "Keys are held in memory only, until you forget them or the app closes." else problems.joinToString("\n"))
+            }
+            .setNeutralButton("Forget keys") { _, _ ->
+                Analyze.forgetKeys()
+                Engine.say("The analysis keys were forgotten.")
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                claude.setText("")
+                gemini.setText("")
+            }
+            .create()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
+    }
+
+    private fun answersDialog(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val all = Engine.answers[id] ?: return
+        val text = listOf(Analyze.CLAUDE to "Claude", Analyze.GEMINI to "Gemini").mapNotNull { (p, who) ->
+            val a = all[p] ?: return@mapNotNull null
+            when {
+                a.busy -> "$who: waiting for an answer…"
+                a.ok -> "$who" + (if (a.model.isNotEmpty()) " (${a.model})" else "") + " says:\n\n${a.text}"
+                else -> "$who: ${a.text}"
+            }
+        }.joinToString("\n\n────────\n\n")
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), 0)
+        val sv = mono(text)
+        sv.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(420))
+        box.addView(sv)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("About ${item.name}")
+            .setView(box)
+            .setPositiveButton("Close", null)
             .show()
     }
 

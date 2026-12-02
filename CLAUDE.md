@@ -554,6 +554,17 @@
   manual/guide/handbook/readme) and scripts (`.py`, `.sh`, `.js`, `.ps1` and
   the like) are left out (the owner's choice). Null Downloader Mobile 0.6.0
   has the same (`GitHub.kt`).
+- **Hidden code and a second opinion (0.10.0, `src/suspect.js`,
+  `src/analyze.js`).** On a held file, **Look inside** finds the hidden parts
+  (data after a picture's end, a picture's text blocks, web page code, `#!`
+  scripts, programs) and extracts their readable text (48 KB at most);
+  **Make clean copy** rebuilds a PNG/JPG/GIF/WebP from its own image parts
+  without decoding it, re-checks it and adds it ready to release (the original
+  stays held); **Analyze…** sends only the extract to Claude (`claude-opus-5-5`,
+  fallback on) and/or Gemini, only on **Send**, with keys pasted and held in
+  memory only (the owner's choice), answers shown as plain text and not saved.
+  GitHub downloads are marked Stable/Testing from the release's pre-release
+  flag. Null Downloader Mobile 0.7.0 has the same (`Suspect.kt`, `Analyze.kt`).
 - **Copies of Null Browser code stay exact.** The slow-line meter and backoff
   (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
   switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
@@ -864,6 +875,9 @@
 - **GitHub release downloads (0.6.0, `GitHub.kt`).** The same as Null
   Downloader 0.9.0: `github/owner` lists the owner's release downloads, manuals
   and scripts left out.
+- **Hidden code (0.7.0, `Suspect.kt`, `Analyze.kt`).** As Null Downloader
+  0.10.0: Look inside, Make clean copy, and Analyze… with Claude or Gemini
+  (keys in memory only, dialogs `FLAG_SECURE`).
 - **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt` and `Signer.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.

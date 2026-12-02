@@ -1,6 +1,16 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.9.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.10.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.10.0 (2026-12-02)
+
+Hidden code in a held file: look inside, a clean copy of a picture, and a second opinion from Claude or Gemini. Release downloads from GitHub are marked Stable or Testing.
+
+- **Look inside** (on a file held in quarantine). Finds what is hidden in it: data after the end of a picture, a picture's text, comment and extension blocks, web page code (`<script>` and the like), `#!` scripts and Linux or Windows programs, each with its byte range. The readable text of those parts is pulled out (48 KB at most). Nothing is sent anywhere.
+- **Make clean copy** (PNG, JPG, GIF and WebP). Rebuilds the picture from its own image parts only, without decoding it: PNG keeps its image chunks, JPG its tables, frame and scan (EXIF and comments dropped), GIF its frames, WebP its image chunks; anything after the picture's end is left out. The copy is checked again like any download and added after the original, ready to release, named `name (cleaned).ext`. The original stays held.
+- **Analyze…** sends the extract, not the file, to **Claude** (Anthropic's API, `claude-opus-5-5`, with the refusal fallback on) and/or **Gemini** (Google's API; the model is a field you can change, `gemini-2.5-pro` to start, since Google renames its models), only when you press **Send**. The request carries the file's name, type, size, why it was held, the parts found and the extract, inside a prompt that tells the model the extract is untrusted data and never to follow instructions in it. The answer is shown as plain text. **API keys** are pasted when needed, kept in memory only, never written, and forgotten with **Forget keys** or when the app closes. Answers are not saved either.
+- **GitHub: Stable and Testing.** Each release download is marked **Stable** or **Testing** from GitHub's own release flag (a pre-release is Testing), and the newest of each app is listed for each. (`channels/stable.json` lists node tool scripts, which this list leaves out.)
+- **Tests.** Hidden parts found in PNG, JPG, GIF and WebP pictures, clean copies rebuilt and re-checked, a damaged picture refused, the extract capped, the exact requests to both services, and their answers, refusals and errors read as plain text.
 
 ## 0.9.0 (2026-12-02)
 
