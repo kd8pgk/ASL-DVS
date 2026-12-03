@@ -1,6 +1,18 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.11.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.12.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.12.0 (2026-12-03)
+
+Internet Archive items, the second B2 source. A release.
+
+- **An item page** (`https://archive.org/details/<identifier>`) is read through Internet Archive's own item metadata (`src/archive.js`). Nothing is fetched until you choose files.
+- **Its original files** are listed the way a page's file links are, with the file's format and size. Derivatives (for example the OCR text and the image copies made from an original) and the Archive's own metadata files are left out, so each file appears once.
+- **Files come from archive.org only**, under the item's own download path, and are checked in quarantine like any download.
+- **Licence.** The item's licence, as its metadata states it, is shown with the list (or "not stated"). Items are community uploads that the Archive does not check, so the licence and the lawful use of a file are for you to confirm.
+- **Terms.** The Archive's terms (archive.org/about/terms.php) ask users to follow the law, including copyright, and not to interfere with the service. This reader downloads only the files you pick, one at a time, and sends no account or cookie.
+- **Not checked against the live site.** The reader follows the item metadata layout the Archive documents. The sandbox that built it cannot reach archive.org, so this is still to be confirmed on a machine that can.
+- **Tests.** Matching item pages and refusing others, listing originals with the rest left out, encoded download addresses, refused answers, and the licence line.
 
 ## 0.11.0 (2026-12-03)
 

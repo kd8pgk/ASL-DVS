@@ -23,6 +23,7 @@ const AN = require('./analyze');
 const G = require('./gutenberg');
 const LV = require('./librivox');
 const CM = require('./commons');
+const AR = require('./archive');
 
 app.setName('Null Downloader');
 R.moveLegacyDir(path.join(app.getPath('appData'), 'Desktop Downloader'), path.join(app.getPath('appData'), 'Null Downloader'));
@@ -158,6 +159,27 @@ function fetchSmall(url, max) {
   return { promise, abort: () => h.abort() };
 }
 
+function lookupArchive(item, m) {
+  let current = null;
+  let stopped = false;
+  const promise = (async () => {
+    current = fetchSmall(m.lookup, AR.MAX_JSON_BYTES);
+    const r = await current.promise;
+    if (r.aborted && stopped) return null;
+    if (!r.ok) return { state: 'failed', reason: /\b404\b/.test(r.reason || '') ? 'Internet Archive has no item with that identifier' : `Internet Archive did not answer (${r.reason})` };
+    const parsed = AR.parse(r.body, m.id);
+    if (parsed.error) return { state: 'failed', reason: parsed.error };
+    return { state: 'page', page: parsed.page, got: 0, total: 0, validator: '', reason: parsed.reason };
+  })();
+  return {
+    promise,
+    abort() {
+      stopped = true;
+      if (current) current.abort();
+    },
+  };
+}
+
 function lookupBook(item, m) {
   let current = null;
   let stopped = false;
@@ -257,7 +279,7 @@ function runItem(item, notify) {
   const gh = !item.asFile ? GH.match(item.url) : null;
   if (gh) return lookupGithub(item, gh);
   const siteMatch = !item.asFile ? SI.match(item.url) : null;
-  if (siteMatch) return lookupBook(item, siteMatch);
+  if (siteMatch) return siteMatch.site === 'archive' ? lookupArchive(item, siteMatch) : lookupBook(item, siteMatch);
   item.file = partOf(item);
   const handle = F.fetchToFile(item, {
     open: netOpen,
