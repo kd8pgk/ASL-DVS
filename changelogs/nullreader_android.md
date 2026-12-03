@@ -1,6 +1,12 @@
 # Null Reader Mobile changelog
 
-Current version: `0.5.1`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.5.2`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.5.2 (2026-12-03)
+
+The start-up error text can be selected and copied. A release.
+
+- **Selectable error.** The "Null Reader could not start" screen now lets the trace be selected (long-press) and copied so it can be pasted into a report. Nothing else in the app changes.
 
 ## 0.5.1 (2026-12-03)
 

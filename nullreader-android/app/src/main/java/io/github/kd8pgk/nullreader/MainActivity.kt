@@ -174,6 +174,7 @@ class MainActivity : Activity() {
         t.setTextColor(0xffffffff.toInt())
         t.setBackgroundColor(0xff0d1117.toInt())
         t.textSize = 12f
+        t.setTextIsSelectable(true)
         t.setPadding(dp(12), dp(24), dp(12), dp(12))
         t.text = "Null Reader could not start.\n\n" + android.util.Log.getStackTraceString(e).take(3000)
         val s = android.widget.ScrollView(this)
