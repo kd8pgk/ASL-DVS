@@ -1,0 +1,20 @@
+{
+  "created": 1700000000,
+  "d1": "ia800000.us.archive.org",
+  "dir": "/12/items/examplebook",
+  "files": [
+    { "name": "examplebook_meta.xml", "source": "metadata", "format": "Metadata", "size": "512" },
+    { "name": "examplebook_files.xml", "source": "original", "format": "Internet Archive", "size": "2048" },
+    { "name": "__ia_thumb.jpg", "source": "original", "format": "JPEG Thumb", "size": "4096" },
+    { "name": "Example Book (1907).pdf", "source": "original", "format": "Text PDF", "size": "1048576" },
+    { "name": "Example Book (1907).pdf", "source": "derivative", "format": "Image Container PDF", "size": "2097152" },
+    { "name": "Example Book (1907)_djvu.txt", "source": "derivative", "format": "DjVuTXT", "size": "300000" },
+    { "name": "scans/page 1 #2.jpg", "source": "original", "format": "JPEG", "size": "524288" }
+  ],
+  "metadata": {
+    "identifier": "examplebook",
+    "title": "Example <i>Book</i> (1907)",
+    "creator": "A. Writer",
+    "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/"
+  }
+}

@@ -148,7 +148,10 @@ object Engine {
         }
         val added = if (good.isEmpty()) emptyList() else queue.add(good)
         item.picked += added.size
-        val head = if (item.reason.startsWith("GitHub ")) item.reason.substringBefore(" — ") else "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
+        val head = when {
+            item.reason.startsWith("GitHub ") || item.reason.startsWith("Internet Archive ") -> item.reason.substringBefore(" — ")
+            else -> "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
+        }
         item.reason = "$head — ${item.picked} queued"
         notice = (listOf("${added.size} added to the queue from ${item.host}.") + problems.distinct().take(2)).joinToString("\n")
         queue.changed()
@@ -231,6 +234,59 @@ object Engine {
         say(if (a.ok) "$who answered about ${item.name}. Tap Answers to read it." else a.text)
     }
 
+    @Volatile private var gutenbergQueued = 0
+
+    fun pickBook(id: Int, key: String, wantCredit: Boolean) {
+        val item = queue.get(id) ?: return say("That book is gone.")
+        val book = item.book ?: return say("That book is gone.")
+        val f = book.formats.firstOrNull { it.key == key } ?: return say("That format is gone.")
+        val credit = when {
+            !wantCredit -> ""
+            book.site == "gutenberg" -> Gutenberg.credit(book, book.source.ifEmpty { item.url })
+            book.site == "commons" -> Commons.credit(book, book.source.ifEmpty { item.url })
+            else -> LibriVox.credit(book)
+        }
+        val entries = if (book.site == "librivox" && f.key == "chapters") {
+            book.chapters.map { c -> Triple(c.url, Links.normalize(c.url).first?.host ?: "", LibriVox.chapterName(book, c)) }
+        } else {
+            val name = when (book.site) {
+                "gutenberg" -> Gutenberg.bookName(book, f.ext)
+                "commons" -> Commons.fileName(book)
+                else -> LibriVox.zipName(book)
+            }
+            listOf(Triple(f.url, Links.normalize(f.url).first?.host ?: "", name))
+        }
+        val room = maxOf(0, DownloadQueue.MAX_ITEMS - queue.items().size)
+        val added = queue.addAfter(id, entries.take(room), fixed = true)
+        if (added.isEmpty()) return say("The queue is full (${DownloadQueue.MAX_ITEMS}).")
+        added.first().credit = credit
+        item.reason = "queued: ${f.label}${if (credit.isNotEmpty()) ", with a credit file" else ""}"
+        var note = ""
+        if (book.site == "gutenberg") {
+            gutenbergQueued += 1
+            if (gutenbergQueued == Gutenberg.BATCH_NOTE + 1) note = " Project Gutenberg asks that many books not be fetched from its website in a row: for larger collections, use one of its mirrors or its offline catalogue."
+        }
+        val label = if (added.size == 1) added[0].name else "${added.size} files of ${book.title}"
+        val left = if (entries.size > added.size) " ${entries.size - added.size} did not fit (the queue holds ${DownloadQueue.MAX_ITEMS})." else ""
+        say("$label added to the queue.$left$note")
+    }
+
+    private fun creditFile(item: Item, savedName: String): String {
+        if (item.credit.isEmpty()) return ""
+        val base = Regex("\\.[A-Za-z0-9]{1,6}$").replace(savedName, "")
+        val name = Names.safe("$base - credit.txt")
+        val tmp = File(downloader.quarantine, "credit-${item.id}.txt")
+        return try {
+            tmp.writeBytes(item.credit.toByteArray(Charsets.UTF_8))
+            val saved = Saver.save(app, tmp, name, "text/plain", Quarantine.sha256(tmp))
+            tmp.delete()
+            if (saved != null) " Credit saved as ${saved.second}." else " The credit file could not be written."
+        } catch (e: Exception) {
+            tmp.delete()
+            " The credit file could not be written."
+        }
+    }
+
     fun pickEpisodes(id: Int, keys: List<String>): String {
         val item = queue.get(id) ?: return "That feed is gone."
         val feed = item.feed ?: return "That feed is gone."
@@ -279,6 +335,6 @@ object Engine {
         } ?: return "${item.name} could not be saved to Downloads. It stays in quarantine."
         queue.markReleased(id, saved.first, saved.second)
         held.delete()
-        return "Saved to Downloads as ${saved.second}."
+        return "Saved to Downloads as ${saved.second}.${creditFile(item, saved.second)}"
     }
 }

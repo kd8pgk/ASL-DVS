@@ -14,6 +14,8 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var picked = 0
     @Volatile var fixedName = ""
     @Volatile var feed: FeedInfo? = null
+    @Volatile var book: Book? = null
+    @Volatile var credit = ""
     val job = FetchJob(url)
 }
 
@@ -27,6 +29,7 @@ class ItemResult(
     val size: Long = 0,
     val page: PageFiles? = null,
     val feed: FeedInfo? = null,
+    val book: Book? = null,
 )
 
 interface Runner {
@@ -54,7 +57,8 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         const val CANCELLED = "cancelled"
         const val PAGE = "page"
         const val FEED = "feed"
-        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED)
+        const val BOOK = "book"
+        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED, BOOK)
         val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
     }
 
@@ -118,6 +122,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     if (r.size > 0) item.size = r.size
                     item.page = r.page
                     item.feed = r.feed
+                    item.book = r.book
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED
                     item.reason = "the download stopped; tap Resume to carry on"

@@ -1,5 +1,7 @@
 const G = require('./gutenberg');
 const LV = require('./librivox');
+const CM = require('./commons');
+const AR = require('./archive');
 
 const NOT_ALLOWED = [
   { hosts: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'], name: 'YouTube', hint: 'If it is your own video, use the Download button in YouTube Studio, or Google Takeout.' },
@@ -31,7 +33,7 @@ function notAllowed(url) {
 }
 
 function match(url) {
-  return G.match(url) || LV.match(url) || null;
+  return G.match(url) || LV.match(url) || CM.match(url) || AR.match(url) || null;
 }
 
 module.exports = { NOT_ALLOWED, notAllowed, match };
