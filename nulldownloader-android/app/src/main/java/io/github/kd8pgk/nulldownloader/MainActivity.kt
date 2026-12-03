@@ -377,7 +377,11 @@ class MainActivity : Activity() {
         DownloadQueue.RELEASED -> "Saved to Downloads as ${v.savedName}"
         DownloadQueue.FAILED -> "Failed"
         DownloadQueue.LOGIN -> "Needs a sign-in"
-        DownloadQueue.PAGE -> if (v.reason.startsWith("GitHub ")) "GitHub releases" else "Web page"
+        DownloadQueue.PAGE -> when {
+            v.reason.startsWith("GitHub ") -> "GitHub releases"
+            v.reason.startsWith("Internet Archive ") -> "Internet Archive item"
+            else -> "Web page"
+        }
         DownloadQueue.FEED -> "Podcast feed" + if (FeedWatch.following(v.url)) " (following)" else ""
         DownloadQueue.BOOK -> "Book"
         else -> "Cancelled"

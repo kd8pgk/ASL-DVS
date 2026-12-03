@@ -148,7 +148,10 @@ object Engine {
         }
         val added = if (good.isEmpty()) emptyList() else queue.add(good)
         item.picked += added.size
-        val head = if (item.reason.startsWith("GitHub ")) item.reason.substringBefore(" — ") else "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
+        val head = when {
+            item.reason.startsWith("GitHub ") || item.reason.startsWith("Internet Archive ") -> item.reason.substringBefore(" — ")
+            else -> "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
+        }
         item.reason = "$head — ${item.picked} queued"
         notice = (listOf("${added.size} added to the queue from ${item.host}.") + problems.distinct().take(2)).joinToString("\n")
         queue.changed()
@@ -240,12 +243,17 @@ object Engine {
         val credit = when {
             !wantCredit -> ""
             book.site == "gutenberg" -> Gutenberg.credit(book, book.source.ifEmpty { item.url })
+            book.site == "commons" -> Commons.credit(book, book.source.ifEmpty { item.url })
             else -> LibriVox.credit(book)
         }
         val entries = if (book.site == "librivox" && f.key == "chapters") {
             book.chapters.map { c -> Triple(c.url, Links.normalize(c.url).first?.host ?: "", LibriVox.chapterName(book, c)) }
         } else {
-            val name = if (book.site == "gutenberg") Gutenberg.bookName(book, f.ext) else LibriVox.zipName(book)
+            val name = when (book.site) {
+                "gutenberg" -> Gutenberg.bookName(book, f.ext)
+                "commons" -> Commons.fileName(book)
+                else -> LibriVox.zipName(book)
+            }
             listOf(Triple(f.url, Links.normalize(f.url).first?.host ?: "", name))
         }
         val room = maxOf(0, DownloadQueue.MAX_ITEMS - queue.items().size)

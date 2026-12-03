@@ -23,6 +23,7 @@ class Book(
     val source: String,
     val formats: List<BookFormat>,
     val chapters: List<BookChapter>,
+    val fileName: String = "",
 )
 
 class Fetched(val ok: Boolean, val body: String?, val reason: String)
@@ -31,7 +32,7 @@ object Books {
     const val UA = "NullDownloaderMobile"
     private const val TIMEOUT_MS = 30000
 
-    fun match(url: String): BookLink? = Gutenberg.match(url) ?: LibriVox.match(url)
+    fun match(url: String): BookLink? = Gutenberg.match(url) ?: LibriVox.match(url) ?: Commons.match(url)
 
     fun hostPort(u: URI): String = if (u.port >= 0) "${u.host ?: ""}:${u.port}" else u.host ?: ""
 
@@ -54,7 +55,7 @@ object Books {
             c.readTimeout = TIMEOUT_MS
             c.useCaches = false
             c.setRequestProperty("Accept", "application/xml, application/json, text/html;q=0.9")
-            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("User-Agent", Commons.userAgentFor(url, UA))
             val code = c.responseCode
             if (code != 200) return Fetched(false, null, "HTTP $code")
             val out = ByteArrayOutputStream()
@@ -77,13 +78,18 @@ object Books {
 
     fun lookup(link: BookLink, fetch: (String, Long) -> Fetched): ItemResult {
         return try {
-            val book = if (link.site == "gutenberg") fromGutenberg(link, fetch) else fromLibriVox(link, fetch)
+            val book = when (link.site) {
+                "gutenberg" -> fromGutenberg(link, fetch)
+                "commons" -> fromCommons(link, fetch)
+                else -> fromLibriVox(link, fetch)
+            }
             if (book.formats.isEmpty()) return ItemResult(DownloadQueue.FAILED, "no downloadable format was listed for this book")
             val n = book.formats.size
+            val name = if (book.site == "commons") Commons.fileName(book) else Names.safe(listOf(book.authors.firstOrNull() ?: "", book.title).filter { it.isNotEmpty() }.joinToString(" - "))
             ItemResult(
                 DownloadQueue.BOOK,
-                "a book: $n format${if (n == 1) "" else "s"} to choose from",
-                name = Names.safe(listOf(book.authors.firstOrNull() ?: "", book.title).filter { it.isNotEmpty() }.joinToString(" - ")),
+                if (book.site == "commons") "a file: ${book.formats.size} to choose from" else "a book: $n format${if (n == 1) "" else "s"} to choose from",
+                name = name,
                 book = book,
             )
         } catch (e: BookError) {
@@ -95,6 +101,12 @@ object Books {
         val r = fetch(link.lookup, Gutenberg.MAX_RDF_BYTES)
         if (!r.ok) throw BookError(if (r.reason.contains("404")) "Project Gutenberg has no book with that number" else "Project Gutenberg did not answer (${r.reason})")
         return Gutenberg.parseRdf(r.body ?: "", link.lookup, link.page)
+    }
+
+    private fun fromCommons(link: BookLink, fetch: (String, Long) -> Fetched): Book {
+        val r = fetch(link.lookup, Commons.MAX_JSON_BYTES)
+        if (!r.ok) throw BookError("Wikimedia Commons did not answer (${r.reason})")
+        return Commons.parse(r.body ?: "", link.page)
     }
 
     private fun fromLibriVox(link: BookLink, fetch: (String, Long) -> Fetched): Book {

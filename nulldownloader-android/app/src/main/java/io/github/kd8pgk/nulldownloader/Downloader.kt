@@ -19,6 +19,7 @@ class Downloader(
     private val gitHubApi: String = GitHub.API,
     private val gitHubGet: (String) -> GitHubAnswer = { GitHub.get(it, "NullDownloaderMobile") },
     private val bookGet: (String, Long) -> Fetched = { url, max -> Books.get(url, max) },
+    private val archiveGet: (String, Long) -> Fetched = { url, max -> Books.get(url, max) },
 ) : Runner {
     val dlq = File(base, "dlq")
     val quarantine = File(base, "quarantine")
@@ -36,6 +37,7 @@ class Downloader(
     override fun run(item: Item): ItemResult? {
         if (!item.asFile) GitHub.match(item.url)?.let { return GitHub.lookup(it, gitHubApi, gitHubGet) }
         if (!item.asFile) Books.match(item.url)?.let { return Books.lookup(it, bookGet) }
+        if (!item.asFile) Archive.match(item.url)?.let { return Archive.lookup(it, archiveGet) }
         val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
         fetchers[item.id] = f
         val secret = secretOf(item)

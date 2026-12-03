@@ -166,7 +166,7 @@ class Fetcher(private val deps: FetchDeps = FetchDeps()) {
             conn.readTimeout = deps.stallMs
             conn.setRequestProperty("Accept", "*/*")
             conn.setRequestProperty("Accept-Encoding", "identity")
-            conn.setRequestProperty("User-Agent", deps.userAgent)
+            conn.setRequestProperty("User-Agent", Commons.userAgentFor(url, deps.userAgent))
             if (asked.isNotEmpty()) {
                 conn.setRequestProperty("Range", asked)
                 if (job.validator.isNotEmpty()) conn.setRequestProperty("If-Range", job.validator)
