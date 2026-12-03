@@ -1,6 +1,19 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_20_2_20261201.py`. Newest entries first.
+Current file: `noderecorder_v0_21_0_20261203.py`. Newest entries first.
+
+## 0.21.0 (2026-12-03)
+
+Node Recorder tracks key-ups over 24 hours. This is a release: there is a new setting, new routes, a new card and the key-up watch changed.
+
+- **Key-ups, 24 h card** on the Record tab: a bar graph of 288 five-minute blocks, stacked by mode and talkgroup, with a Key-ups / Talk time switch, a legend with totals, the recent key-ups and the left-out counts.
+- **What counts.** The key-up watch (the same Asterisk key-up source Node Talker's kerchunk filter uses) now counts the audio during each key-up. A key-up is kept when it lasted 3 s or more (`KEYUP_MIN_SEC`) and carried at least 0.4 s of audio (`KEYUP_AUDIO_MIN_SEC`). Left out and only counted: kerchunks (under 3 s with under 0.4 s of audio), shorter key-ups with audio, and noise (3 s or more with under 0.4 s of audio).
+- **Mode and talkgroup** are the main link's, read when the key-up ends: the ASL or EchoLink node number, or the tuned DMR, YSF, P25, NXDN, D-STAR, M17 or SVX label. A bridge tag is kept in the row. With no link the key-up is `Local`.
+- **A day is 00:00 to 23:59** in the Setup time zone. At midnight the day is saved as `keyups_YYYYMMDD.json` in `/etc/asl_dvs/noderecorder/keyups/` and the last 3 files are kept. A running day is kept in `keyups_current.json` (written about once a minute and on stop), so a restart does not lose it; a day that ended while Node Recorder was off is saved at the next start.
+- **Download** buttons for today so far and for each saved day (`/api/keyups/file?name=today` or a date). Reset today clears the running day and keeps the saved ones.
+- **Off by default.** New setting `keyups_track`. Switched on, the key-up watch stays connected to Asterisk and polls every 0.5 s (it otherwise sleeps while the node is quiet). Key-ups shorter than that poll may be missed, which only affects the kerchunk tally.
+- **JSON file:** `format`, `tool`, `version`, `node`, `tz`, `date`, `period_start`, `period_end`, `partial`, `min_secs`, `audio_min_secs`, `block_secs`, `excluded`, `blocks` (block, start, mode, talkgroup, keyups, talk_secs) and `keyups` (ts, block, keyed_secs, audio_secs, peak, mode, talkgroup, tag, who).
+- Tests: new `ci/test_noderecorder_keyups.py`, run by the `checks` workflow.
 
 ## 0.20.2 (2026-12-01)
 
