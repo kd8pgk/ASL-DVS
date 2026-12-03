@@ -1,6 +1,12 @@
 # Null Reader Mobile changelog
 
-Current version: `0.5.2`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.5.3`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.5.3 (2026-12-03)
+
+Fixes the app stopping at start-up on some phones (seen on Android 12). A release.
+
+- **Cause and fix.** The scroll listener was attached before the place line under the list existed, and Android 12 calls a new scroll listener at once, so the app failed with "lateinit property placeView has not been initialized" before the main screen. The listener is now attached after every view is built. Found with the start-up error screen added in 0.5.1.
 
 ## 0.5.2 (2026-12-03)
 
