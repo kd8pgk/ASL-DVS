@@ -1,6 +1,16 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.8.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.9.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.9.0 (2026-12-03)
+
+Wikimedia Commons files and Internet Archive items, as in the desktop app (0.11.0 and 0.12.0). A release.
+
+- **A Commons file page** (`https://commons.wikimedia.org/wiki/File:<name>`) is read through Commons' file API (`Commons.kt`). Only the file's own details are asked for: its title, artist, licence and the original file's address, size and type. It shows as **Book** with one format, **Original file**, from `upload.wikimedia.org` only. A file whose address points anywhere else is not offered. The file keeps its Commons name, and a **Save a credit file** box (off by default) writes the title, artist, licence and source beside it on release.
+- **An Internet Archive item page** (`https://archive.org/details/<identifier>`) is read through the Archive's item metadata (`Archive.kt`). Its original files are listed as a web page's file links are, with format and size; derivatives and the Archive's own metadata files are left out. Pick the files you want with **Choose files**. The item's licence, as its metadata states it, is shown with the list (or "not stated").
+- **Identifying User-Agent.** Requests to Commons and `upload.wikimedia.org` send `NullDownloaderMobile (https://github.com/kd8pgk/ASL-DVS)`, as Wikimedia's API policy asks; other sites are unchanged.
+- **Not checked against the live sites.** The readers follow Commons' file API and the Archive's item metadata layout. The build machine could not reach either site, so both are still to be confirmed on a phone that can.
+- **Tests.** Matching both kinds of page and refusing others, the Commons answer (artist HTML cleaned, licence, the original file, a file on another host refused), the Archive listing (derivatives left out, encoded download addresses), refused answers, the credit text, and which requests carry the User-Agent.
 
 ## 0.8.0 (2026-12-02)
 
