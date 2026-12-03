@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.20.2"
+VERSION = "0.21.0"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -204,6 +204,18 @@ IN_QUEUE_MAX = 25
 IN_QUEUE_TRIM = 10
 ACTIVE_DB = -50.0
 ACTIVE_HOLD_SEC = 0.6
+KEYUP_MIN_SEC = 3.0
+KEYUP_AUDIO_MIN_SEC = 0.4
+KEYUP_POLL_SEC = 0.5
+KEYUP_BLOCK_SEC = 300
+KEYUP_KEEP_DAYS = 3
+KEYUP_FLUSH_SEC = 60.0
+KEYUP_MAX_ROWS = 5000
+KEYUP_DIR = os.path.join(CONFIG_DIR, "keyups")
+KEYUP_CURRENT_PATH = os.path.join(CONFIG_DIR, "keyups_current.json")
+_KEYUP_FILE_RE = re.compile(r"keyups_(\d{8})\.json")
+_KEYUP_DAY_RE = re.compile(r"\d{8}")
+_KEYUP_NAME_RE = re.compile(r"today|\d{8}")
 
 _START_TIME = time.time()
 
@@ -244,6 +256,7 @@ DEFAULT_CONFIG = {
     "record_encoder": "lame",
     "record_kbps": 96,
     "schedule_tz": "",
+    "keyups_track": False,
 }
 
 
@@ -406,6 +419,7 @@ _NORMALIZERS = {
     "record_encoder": _norm_encoder,
     "record_kbps": _norm_kbps,
     "schedule_tz": _norm_tz,
+    "keyups_track": _parse_bool,
 }
 
 _config = dict(DEFAULT_CONFIG)
@@ -479,6 +493,9 @@ def config_update(body):
     with _config_lock:
         _config.update(cfg)
     restart = cfg["https"] != old["https"]
+    if cfg["keyups_track"] != old["keyups_track"]:
+        KEYED.wake(time.monotonic())
+        log_event("Key-up tracking " + ("on" if cfg["keyups_track"] else "off"), "ok")
     msg = "Saved."
     if restart:
         msg += " Node Recorder restarts to use the new setting."
@@ -1575,6 +1592,8 @@ class KeyedWatch:
         self.who = ""
         self.key_at = 0.0
         self.unkey_at = -1e9
+        self.audio_frames = 0
+        self.audio_peak = -120.0
 
     def state(self):
         with self.lock:
@@ -1586,17 +1605,28 @@ class KeyedWatch:
         self.wake_event.set()
 
     def _wanted(self, now):
-        return self.keyed or now - self.wake_at < AMI_IDLE_SEC
+        return self.keyed or now - self.wake_at < AMI_IDLE_SEC or bool(_cfg_get("keyups_track"))
+
+    def note_frame(self, db):
+        if self.ok and self.keyed and db > ACTIVE_DB:
+            self.audio_frames += 1
+            self.audio_peak = max(self.audio_peak, db)
 
     def update(self, keyed, who, now):
+        done = None
         with self.lock:
             first, self.fresh = self.fresh, False
             if keyed and not self.keyed:
                 self.keyed, self.who, self.key_at = True, who, now
+                self.audio_frames, self.audio_peak = 0, -120.0
                 self.partial = first
             elif not keyed and self.keyed:
                 self.keyed, self.unkey_at = False, now
+                if not self.partial:
+                    done = (now - self.key_at, self.audio_frames * FRAME_SEC, self.audio_peak, self.who)
                 self.partial = False
+        if done:
+            KEYUPS.note(*done)
 
     def _down(self, error):
         with self.lock:
@@ -1638,7 +1668,7 @@ class KeyedWatch:
                 self.update(keyed, who, time.monotonic())
                 if not self._wanted(time.monotonic()):
                     return
-                time.sleep(AMI_POLL_SEC)
+                time.sleep(KEYUP_POLL_SEC if _cfg_get("keyups_track") else AMI_POLL_SEC)
         finally:
             sock.close()
 
@@ -1726,6 +1756,7 @@ class Hub:
             self.peak_db = max(db, self.peak_db - 1.0)
             if db > ACTIVE_DB:
                 KEYED.wake(now)
+                KEYED.note_frame(db)
                 self.last_active = now
         else:
             self.level_db = -120.0
@@ -4488,6 +4519,218 @@ def tuned_now(nc):
         return _solo["name"] if _solo["target"] else ""
     m17 = m17_current()
     return " · ".join(x for x in (tuned_text(nc_dvs_current()), f"M17 {m17}" if m17 else "") if x)
+
+
+def _keyup_today():
+    return sched_now().strftime("%Y%m%d")
+
+
+def _keyup_clean(r):
+    try:
+        block = int(r["block"])
+        if not 0 <= block < 86400 // KEYUP_BLOCK_SEC:
+            return None
+        return {"ts": str(r["ts"])[:19], "block": block, "keyed_secs": round(float(r["keyed_secs"]), 1),
+                "audio_secs": round(float(r["audio_secs"]), 1), "peak": round(float(r["peak"]), 1),
+                "mode": str(r["mode"])[:16], "talkgroup": str(r["talkgroup"])[:64],
+                "tag": str(r.get("tag", ""))[:64], "who": re.sub(r"[^0-9A-Za-z]", "", str(r.get("who", "")))[:16]}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def keyup_blocks(rows):
+    agg = {}
+    for r in rows:
+        a = agg.setdefault((r["block"], r["mode"], r["talkgroup"]), [0, 0.0])
+        a[0] += 1
+        a[1] += r["keyed_secs"]
+    return [{"block": b, "start": f"{b * 5 // 60:02d}:{b * 5 % 60:02d}", "mode": m, "talkgroup": t,
+             "keyups": a[0], "talk_secs": round(a[1], 1)} for (b, m, t), a in sorted(agg.items())]
+
+
+def keyup_document(day, rows, excluded, partial):
+    d = datetime.strptime(day, "%Y%m%d")
+    end = sched_now().replace(microsecond=0) if partial else d.replace(hour=23, minute=59, second=59)
+    return {"format": 1, "tool": APP_NAME, "version": VERSION, "node": _cfg_get("node") or main_node(),
+            "tz": _cfg_get("schedule_tz") or "local", "date": d.strftime("%Y-%m-%d"),
+            "period_start": d.strftime("%Y-%m-%dT00:00:00"), "period_end": end.strftime("%Y-%m-%dT%H:%M:%S"),
+            "partial": partial, "min_secs": KEYUP_MIN_SEC, "audio_min_secs": KEYUP_AUDIO_MIN_SEC,
+            "block_secs": KEYUP_BLOCK_SEC, "excluded": dict(excluded), "blocks": keyup_blocks(rows),
+            "keyups": list(rows)}
+
+
+def keyup_files():
+    try:
+        names = os.listdir(KEYUP_DIR)
+    except OSError:
+        return []
+    out = []
+    for n in sorted(names, reverse=True):
+        m = _KEYUP_FILE_RE.fullmatch(n)
+        if m:
+            try:
+                out.append({"name": m.group(1), "file": n, "bytes": os.stat(os.path.join(KEYUP_DIR, n)).st_size})
+            except OSError:
+                continue
+    return out
+
+
+def keyup_prune():
+    for f in keyup_files()[KEYUP_KEEP_DAYS:]:
+        _remove_quiet(os.path.join(KEYUP_DIR, f["file"]))
+
+
+def keyup_where_now():
+    try:
+        node = main_node()
+        ok, links = rpt_links(node)
+        link = live_link(links, ok, nc_running(cached=True), fav_load())
+        mode = link.get("mode") or ""
+        if not mode:
+            return "Local", "local", ""
+        tg = link.get("label") or ""
+        if mode in ("ASL", "ECHO"):
+            infra = {REC_NODE} | {v for v in bridge_nodes(5.0).values() if v}
+            tg = next((l["node"] for l in links if l["node"] not in infra), tg)
+        return mode[:16], (tg or "-")[:64], str(link.get("tag") or "")[:64]
+    except Exception as exc:
+        log_event(f"Key-ups: could not read the link ({exc})", "warn")
+        return "Local", "local", ""
+
+
+class KeyupLog:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.day = ""
+        self.rows = []
+        self.excluded = {"kerchunk": 0, "short": 0, "noise": 0}
+        self.dirty = False
+        self.flushed = 0.0
+
+    def _fresh(self, day):
+        self.day, self.rows, self.dirty = day, [], False
+        self.excluded = {"kerchunk": 0, "short": 0, "noise": 0}
+
+    def load(self):
+        try:
+            with open(KEYUP_CURRENT_PATH, encoding="utf-8") as fh:
+                d = json.load(fh)
+            day = str(d["day"])
+            if not _KEYUP_DAY_RE.fullmatch(day):
+                raise ValueError("bad day")
+            rows = [r for r in map(_keyup_clean, d["rows"]) if r][-KEYUP_MAX_ROWS:]
+            ex = {k: max(0, int(d["excluded"].get(k, 0))) for k in ("kerchunk", "short", "noise")}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            with self.lock:
+                self._fresh(_keyup_today())
+            return
+        with self.lock:
+            self.day, self.rows, self.excluded, self.dirty = day, rows, ex, False
+        self.roll()
+
+    def roll(self):
+        today = _keyup_today()
+        with self.lock:
+            if not self.day:
+                self._fresh(today)
+                return
+            if self.day == today:
+                return
+            day, rows, ex = self.day, self.rows, self.excluded
+            self._fresh(today)
+            self.dirty = True
+        if rows or any(ex.values()):
+            try:
+                _atomic_write(os.path.join(KEYUP_DIR, f"keyups_{day}.json"),
+                              json.dumps(keyup_document(day, rows, ex, False), indent=1) + "\n", 0o644)
+                keyup_prune()
+                log_event(f"Key-ups for {day} saved: {len(rows)} key-ups", "ok")
+            except OSError as exc:
+                log_event(f"Key-ups for {day} could not be saved: {exc}", "err")
+        self.flush(True)
+
+    def note(self, keyed_secs, audio_secs, peak, who):
+        if not _cfg_get("keyups_track"):
+            return
+        self.roll()
+        has_audio = audio_secs >= KEYUP_AUDIO_MIN_SEC
+        if keyed_secs < KEYUP_MIN_SEC:
+            kind = "short" if has_audio else "kerchunk"
+        else:
+            kind = "" if has_audio else "noise"
+        if kind:
+            with self.lock:
+                self.excluded[kind] += 1
+                self.dirty = True
+            return
+        threading.Thread(target=self._add, args=(keyed_secs, audio_secs, peak, who), name="keyup-add", daemon=True).start()
+
+    def _add(self, keyed_secs, audio_secs, peak, who):
+        mode, tg, tag = keyup_where_now()
+        self.roll()
+        end = sched_now()
+        start = end - timedelta(seconds=keyed_secs)
+        block = (start.hour * 3600 + start.minute * 60 + start.second) // KEYUP_BLOCK_SEC if start.date() == end.date() else 0
+        row = _keyup_clean({"ts": start.strftime("%Y-%m-%dT%H:%M:%S"), "block": block, "keyed_secs": keyed_secs,
+                            "audio_secs": audio_secs, "peak": peak, "mode": mode, "talkgroup": tg, "tag": tag, "who": who})
+        with self.lock:
+            self.rows = (self.rows + [row])[-KEYUP_MAX_ROWS:]
+            self.dirty = True
+
+    def flush(self, force=False):
+        with self.lock:
+            if not self.day or not (self.dirty or force):
+                return
+            if not force and time.monotonic() - self.flushed < KEYUP_FLUSH_SEC:
+                return
+            data = json.dumps({"day": self.day, "excluded": self.excluded, "rows": self.rows}, separators=(",", ":")) + "\n"
+            self.dirty, self.flushed = False, time.monotonic()
+        try:
+            _atomic_write(KEYUP_CURRENT_PATH, data, 0o644)
+        except OSError as exc:
+            self.dirty = True
+            log_event(f"Key-ups: could not save {KEYUP_CURRENT_PATH}: {exc}", "warn")
+
+    def view(self):
+        self.roll()
+        with self.lock:
+            rows, ex, day = list(self.rows), dict(self.excluded), self.day
+        return {"ok": True, "track": bool(_cfg_get("keyups_track")), "day": day, "qsos": len(rows),
+                "talk_secs": round(sum(r["keyed_secs"] for r in rows), 1), "excluded": ex,
+                "min_secs": KEYUP_MIN_SEC, "audio_min_secs": KEYUP_AUDIO_MIN_SEC, "keep_days": KEYUP_KEEP_DAYS,
+                "blocks": keyup_blocks(rows), "recent": rows[-100:][::-1], "files": keyup_files(), "keyed": KEYED.state()}
+
+    def document(self, name):
+        if name == "today":
+            self.roll()
+            with self.lock:
+                return keyup_document(self.day, list(self.rows), dict(self.excluded), True)
+        if not _KEYUP_DAY_RE.fullmatch(name) or name not in {f["name"] for f in keyup_files()}:
+            return None
+        try:
+            with open(os.path.join(KEYUP_DIR, f"keyups_{name}.json"), encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    def reset(self):
+        with self.lock:
+            self._fresh(_keyup_today())
+        self.flush(True)
+        log_event("Key-ups for today cleared", "warn")
+        return {"ok": True, "message": "Today's key-ups are cleared. Saved days are kept."}
+
+    def loop(self):
+        while True:
+            try:
+                self.roll()
+                self.flush()
+            except Exception as exc:
+                log_event(f"Key-ups: {exc}", "warn")
+            time.sleep(15)
+
+
+KEYUPS = KeyupLog()
 
 
 def tls_lan_ips():
@@ -7477,7 +7720,7 @@ async function pollLog() {
 }
 let sysmonPort = null;
 const TABS = ['connect', 'record', 'setup'];
-const FOLDS = ['setup', 'sched', 'dig', 'node', 'store', 'conv', 'rx', 'log'];
+const FOLDS = ['ku', 'setup', 'sched', 'dig', 'node', 'store', 'conv', 'rx', 'log'];
 const CFG_BOOL = ['https'];
 const SVC_TXT = {active: 'running', inactive: 'stopped', failed: 'failed', missing: 'not installed', unknown: '?'};
 function showTab(name) {
@@ -7489,7 +7732,7 @@ function showTab(name) {
     if (t === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   if (name === 'connect') { loadTuneInfo(); connectTabEnter(); loadSchedSources(); loadSchedule(); }
-  if (name === 'record') { loadSchedule(); }
+  if (name === 'record') { loadSchedule(); loadKeyups(); }
   if (name === 'setup') { loadStorage(); loadRecNode(); loadConfig(); loadDigital(); loadConv(); }
   document.querySelector('main').classList.toggle('fit', name === 'record' || name === 'connect');
 }
@@ -7536,6 +7779,7 @@ function foldSet(k, open) {
   if (k === 'dig') loadDigital();
   if (k === 'node') loadRecNode();
   if (k === 'log') pollLog();
+  if (k === 'ku') loadKeyups();
 }
 function pollEvery(fn, ms) {
   setTimeout(async () => {
@@ -7935,6 +8179,152 @@ async function saveConfig() {
   CFG_BOOL.forEach((k) => { body[k] = $('cfg-' + k).checked; });
   setMsg('cfg-msg', await post('/api/config', body));
 }
+const KU_COLORS = ['#00ffb0', '#ffd040', '#5aa9ff', '#ff7ab6', '#b48cff', '#ff9a3d', '#4de0e0', '#a3e635'];
+let kuData = null;
+function kuCss(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function kuKey(b) { return b.mode + ' ' + b.talkgroup; }
+function kuFmt(s) { s = Math.round(s); return Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; }
+function kuSeries(d) {
+  const t = {};
+  d.blocks.forEach((b) => {
+    const k = kuKey(b);
+    t[k] = t[k] || {n: 0, s: 0};
+    t[k].n += b.keyups;
+    t[k].s += b.talk_secs;
+  });
+  return Object.keys(t).sort().map((k, i) => ({key: k, n: t[k].n, s: t[k].s, color: KU_COLORS[i % KU_COLORS.length]}));
+}
+async function loadKeyups() {
+  const d = await api('/api/keyups', {tag: true});
+  if (!d || !d.ok) { put('ku-state', (d && d.error) || 'Could not read the key-ups.'); return; }
+  kuData = d;
+  $('ku-on').checked = !!d.track;
+  const x = d.excluded;
+  put('sum-ku', d.track ? d.qsos + ' today' : 'Off');
+  let text = (d.track ? 'Tracking on. ' : 'Tracking is off. ') + 'Today: ' + d.qsos + ' key-ups of ' + d.min_secs + ' s or more, '
+    + kuFmt(d.talk_secs) + ' of talk time. Left out: ' + x.kerchunk + ' kerchunks, ' + x.short + ' shorter than '
+    + d.min_secs + ' s, ' + x.noise + ' noise.';
+  if (d.track && !d.keyed.ok) text += ' Key-ups from Asterisk are not available: ' + d.keyed.error + '.';
+  put('ku-state', text);
+  kuDraw();
+  kuLegend();
+  kuFiles();
+  kuList();
+}
+function kuDraw() {
+  const c = $('ku-graph');
+  if (!kuData || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = 150, lab = 16;
+  c.style.height = h + 'px';
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const secs = $('ku-metric').value === 's', color = {};
+  kuSeries(kuData).forEach((s) => { color[s.key] = s.color; });
+  const cols = [];
+  for (let i = 0; i < 288; i++) cols.push([]);
+  kuData.blocks.forEach((b) => { cols[b.block].push([kuKey(b), secs ? b.talk_secs : b.keyups]); });
+  const top = Math.max(secs ? 60 : 1, ...cols.map((c2) => c2.reduce((a, v) => a + v[1], 0)));
+  const slot = (w - 4) / 288, room = h - lab - 4;
+  cols.forEach((col, i) => {
+    let y = h - lab;
+    col.forEach((seg) => {
+      const hh = Math.max(1, seg[1] / top * room);
+      g.fillStyle = color[seg[0]];
+      g.fillRect(2 + i * slot, y - hh, Math.max(1, slot - 0.6), hh);
+      y -= hh;
+    });
+  });
+  g.strokeStyle = kuCss('--muted');
+  g.fillStyle = kuCss('--muted');
+  g.font = '10px sans-serif';
+  g.beginPath(); g.moveTo(0, h - lab + 0.5); g.lineTo(w, h - lab + 0.5); g.stroke();
+  [0, 6, 12, 18, 24].forEach((hr) => {
+    g.textAlign = hr === 0 ? 'left' : (hr === 24 ? 'right' : 'center');
+    g.fillText(String(hr).padStart(2, '0') + ':00', Math.min(w, 2 + hr * 12 * slot), h - 3);
+  });
+  g.textAlign = 'right';
+  g.fillText(secs ? kuFmt(top) : String(top), w - 2, 10);
+}
+function kuLegend() {
+  const box = $('ku-legend');
+  box.textContent = '';
+  const series = kuSeries(kuData);
+  if (!series.length) { box.textContent = 'No key-ups logged yet today.'; return; }
+  series.forEach((s) => {
+    const item = document.createElement('span');
+    item.style.cssText = 'display:inline-block;margin:0 14px 4px 0';
+    const sw = document.createElement('i');
+    sw.style.cssText = 'display:inline-block;width:10px;height:10px;margin-right:5px;background:' + s.color;
+    item.appendChild(sw);
+    item.appendChild(document.createTextNode(s.key + ': ' + s.n + ' (' + kuFmt(s.s) + ')'));
+    box.appendChild(item);
+  });
+}
+function kuFiles() {
+  const box = $('ku-files');
+  box.textContent = '';
+  const files = kuData.files;
+  if (!files.length) {
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = 'A day is saved here at midnight; the last ' + kuData.keep_days + ' days are kept.';
+    box.appendChild(p);
+    return;
+  }
+  files.forEach((f) => {
+    const row = document.createElement('div');
+    row.className = 'kc-row';
+    const t = document.createElement('span');
+    t.textContent = f.name.slice(0, 4) + '-' + f.name.slice(4, 6) + '-' + f.name.slice(6) + '  ' + Math.max(1, Math.round(f.bytes / 1024)) + ' KB';
+    row.appendChild(t);
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.type = 'button';
+    btn.textContent = 'Download';
+    btn.addEventListener('click', () => kuDownload(f.name));
+    row.appendChild(btn);
+    box.appendChild(row);
+  });
+}
+function kuList() {
+  const box = $('ku-list');
+  box.textContent = '';
+  $('ku-count').textContent = kuData.recent.length;
+  kuData.recent.forEach((r) => {
+    const row = document.createElement('div');
+    row.className = 'kc-row';
+    const t = document.createElement('span');
+    t.textContent = r.ts.slice(11) + '  ' + r.mode + ' ' + r.talkgroup + (r.tag ? ' (' + r.tag + ')' : '') + '  keyed '
+      + r.keyed_secs.toFixed(1) + ' s, audio ' + r.audio_secs.toFixed(1) + ' s' + (r.who ? ', ' + r.who : '');
+    row.appendChild(t);
+    box.appendChild(row);
+  });
+}
+async function kuTrack() {
+  setMsg('ku-msg', await post('/api/config', {keyups_track: $('ku-on').checked}));
+  loadKeyups();
+}
+async function kuReset() {
+  if (!confirm('Clear the key-ups logged today?\n\nSaved days are kept.')) return;
+  setMsg('ku-msg', await post('/api/keyups/reset', {}));
+  loadKeyups();
+}
+async function kuDownload(name) {
+  let r;
+  try { r = await fetch('/api/keyups/file?name=' + encodeURIComponent(name), {cache: 'no-store'}); } catch (e) { r = null; }
+  if (!r || !r.ok) { note('ku-msg', 'err', 'Could not download that file.'); return; }
+  const blob = await r.blob();
+  const m = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = m ? m[1] : 'keyups.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 const SC_FIELDS = {ASL: {num: 'Node'}, EchoLink: {num: 'Number'}, DMR: {num: 'Talkgroup', net: true}, STFU: {num: 'Talkgroup'}, YSF: {num: 'Reflector'},
   P25: {num: 'Talkgroup'}, NXDN: {num: 'Talkgroup'}, DSTAR: {num: 'Reflector', mod: true}, M17: {num: 'Reflector', mod: true}, SVX: {num: 'Talkgroup'}};
 let schedRows = [], schedSrc = null, schedEditId = '', schedLabel = '';
@@ -8183,6 +8573,11 @@ function initPage() {
   $('conv-save').addEventListener('click', saveConv);
   $('setup-save').addEventListener('click', async () => { note('setup-msg', '', 'Saving...'); await saveConfig(); note('setup-msg', '', ''); });
   $('setup-restart').addEventListener('click', () => astRestart('setup-msg'));
+  $('ku-on').addEventListener('change', kuTrack);
+  $('ku-metric').addEventListener('change', kuDraw);
+  $('ku-dl').addEventListener('click', () => kuDownload('today'));
+  $('ku-reset').addEventListener('click', kuReset);
+  window.addEventListener('resize', kuDraw);
   $('setup-ok').addEventListener('click', setupApply);
   $('setup-later').addEventListener('click', () => $('setup-dlg').close());
   $('rx-save').addEventListener('click', () => saveTune('rx-msg'));
@@ -8205,6 +8600,7 @@ function initPage() {
   pollEvery(pollStatus, 1000);
   pollEvery(pollLog, 3000);
   pollEvery(() => (tab === 'record' ? loadSchedule() : null), 4000);
+  pollEvery(() => (tab === 'record' ? loadKeyups() : null), 15000);
   nuSchedule();
   pollEvery(() => (tab === 'record' ? loadStorage() : null), 15000);
 }
@@ -8406,6 +8802,21 @@ html[data-theme="light"] *{text-shadow:none!important}
 <div class="row"><button id="rec-start" class="btn primary" type="button">Record now</button><button id="rec-stop" class="btn danger" type="button" disabled>Stop recording</button></div>
 <p class="muted small">Record now records the link that is up now, as it is, and keeps going through link changes until you press Stop. It stops by itself after 4 hours. It is not available while a scheduled recording is running.</p>
 <div id="rec-msg" class="msg"></div>
+</div>
+<div class="card fold" id="cd-ku">
+<h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-ku"><span class="fold-t">Key-ups, 24 h</span><span class="fold-sum" id="sum-ku"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
+<div class="fold-body hidden" id="cb-ku">
+<div class="row"><label><input type="checkbox" id="ku-on"> Track key-ups</label>
+<label>Bars <select id="ku-metric"><option value="n">Key-ups</option><option value="s">Talk time</option></select></label></div>
+<p class="muted small">Counts real key-ups of 3 seconds or more with audio in 5-minute blocks, by mode and talkgroup. Kerchunks, shorter key-ups and noise are left out. The day runs from 00:00 to 23:59 and is saved as a JSON file at midnight; the last 3 days are kept.</p>
+<div id="ku-state" class="muted small"></div>
+<canvas id="ku-graph" class="kc-graph" role="img" aria-label="Key-ups today in 5-minute blocks, stacked by mode and talkgroup"></canvas>
+<div id="ku-legend" class="small"></div>
+<div class="row"><button id="ku-dl" class="btn primary" type="button">Download today so far</button><button id="ku-reset" class="btn danger" type="button">Reset today</button></div>
+<div id="ku-files"></div>
+<div id="ku-msg" class="msg"></div>
+<details><summary class="small">Recent key-ups (<span id="ku-count">0</span>)</summary><div id="ku-list"></div></details>
+</div>
 </div>
 <div class="card" id="cd-next">
 <h2>Next up</h2>
@@ -8702,6 +9113,7 @@ _POST_ACTIONS = {
     "/api/disconnect-all": (disconnect_all, ()),
     "/api/system/reboot": (lambda b: system_power("reboot"), ()),
     "/api/system/shutdown": (lambda b: system_power("shutdown"), ()),
+    "/api/keyups/reset": (lambda b: KEYUPS.reset(), ()),
     "/api/digital": (digital_save, ()),
     "/api/dmr-networks": (lambda b: nets_save(b.get("nets")), ()),
     "/api/dmr-networks/import": (lambda b: nets_import(), ()),
@@ -8897,6 +9309,16 @@ class Handler(BaseHTTPRequestHandler):
                 st = dict(WARM.fast(build_status, authed), ok=True)
                 vol = {k: st[k] for k in STATUS_VOLATILE if k in st}
                 self._json(200, st, {"X-Volatile": json.dumps(vol, separators=(",", ":"))}, STATUS_VOLATILE)
+            elif path == "/api/keyups":
+                self._json(200, KEYUPS.view())
+            elif path == "/api/keyups/file":
+                name = query.get("name", [""])[0]
+                doc = KEYUPS.document(name) if _KEYUP_NAME_RE.fullmatch(name) else None
+                if doc is None:
+                    self._json(404, {"ok": False, "error": "That key-up file is not there."})
+                else:
+                    label = str(doc.get("date", "")).replace("-", "") + ("_so_far" if doc.get("partial") else "")
+                    self._json(200, doc, {"Content-Disposition": f'attachment; filename="keyups_{label}.json"'})
             elif path == "/api/disconnect-all/status":
                 self._json(200, disconnect_all_status())
             elif path == "/api/storage":
@@ -9021,7 +9443,9 @@ def run_server():
     _TLS_NOTE = tls_start(httpd, _cfg_get("https"), TLS_DIR, "noderecorder", log_event)
     _solo_load()
     fav_doc()
+    KEYUPS.load()
     threading.Thread(target=KEYED.loop, name="ami-keyed", daemon=True).start()
+    threading.Thread(target=KEYUPS.loop, name="keyups", daemon=True).start()
     threading.Thread(target=WARM.loop, args=(log_event,), name="status-warm", daemon=True).start()
     threading.Thread(target=HUB.pump_loop, name="pump", daemon=True).start()
     threading.Thread(target=pi_loop, name="pi-health", daemon=True).start()
@@ -9050,6 +9474,7 @@ def run_server():
     finally:
         _sd_notify("STOPPING=1")
         SCHED.shutdown()
+        KEYUPS.flush(True)
         httpd.server_close()
     return 0
 
