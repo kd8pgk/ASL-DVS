@@ -1,0 +1,26 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      {
+        "ns": 6,
+        "title": "File:Harbour at dusk.jpg",
+        "pageid": 1234567,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Harbour_at_dusk.jpg",
+            "size": 2345678,
+            "mime": "image/jpeg",
+            "extmetadata": {
+              "ObjectName": { "value": "Harbour at dusk", "source": "commons-desc-page" },
+              "Artist": { "value": "<a href=\"//commons.wikimedia.org/wiki/User:Example\">Example &amp; Friends</a>", "source": "commons-desc-page" },
+              "LicenseShortName": { "value": "CC BY-SA 4.0", "source": "commons-desc-page" },
+              "LicenseUrl": { "value": "https://creativecommons.org/licenses/by-sa/4.0", "source": "commons-desc-page" }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

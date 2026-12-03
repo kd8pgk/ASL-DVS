@@ -1,6 +1,17 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.10.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.11.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.11.0 (2026-12-03)
+
+Wikimedia Commons, the first of the B2 sources (Internet Archive and PeerTube follow once their terms are checked). A release.
+
+- **A Commons file page** (`https://commons.wikimedia.org/wiki/File:<name>`) is read through Commons' own file API (`src/commons.js`). Only the file's own details are asked for: its title, artist, licence and the original file's address, size and type. Nothing is fetched until you choose the file.
+- **One format: the original file**, from `upload.wikimedia.org` only. A file whose address points anywhere else is not offered. It is named after the file on Commons and checked in quarantine like any download.
+- **Credit file** (optional, as for books): the title, artist, licence as the file page states it, and the source page. A file with no licence stated says so.
+- **Identifying User-Agent.** Requests to Commons and to `upload.wikimedia.org` send `NullDownloader (https://github.com/kd8pgk/ASL-DVS)`, as Wikimedia's API policy asks; other sites are unchanged.
+- **Not checked against the live site.** The reader follows Commons' documented file API. The sandbox that built it cannot reach Commons, and Wikimedia's User-Agent policy text was not read in full. Both are still to be confirmed on a machine that can reach them.
+- **Tests.** Matching file pages and refusing other Commons pages and hosts, reading a file answer (artist HTML cleaned, licence, original file), refusing missing or off-site files, the credit text, and which requests carry the User-Agent.
 
 ## 0.10.0 (2026-12-02)
 

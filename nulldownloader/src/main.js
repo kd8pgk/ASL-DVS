@@ -22,6 +22,7 @@ const SU = require('./suspect');
 const AN = require('./analyze');
 const G = require('./gutenberg');
 const LV = require('./librivox');
+const CM = require('./commons');
 
 app.setName('Null Downloader');
 R.moveLegacyDir(path.join(app.getPath('appData'), 'Desktop Downloader'), path.join(app.getPath('appData'), 'Null Downloader'));
@@ -128,7 +129,7 @@ async function moveToDisk(item) {
 
 function netOpen({ url, headers }) {
   const req = net.request({ method: 'GET', url, session: st.ses, credentials: 'omit', useSessionCookies: false, redirect: 'manual' });
-  for (const [k, v] of Object.entries(headers || {})) {
+  for (const [k, v] of Object.entries(CM.requestHeaders(url, headers))) {
     try {
       req.setHeader(k, v);
     } catch {}
@@ -173,6 +174,11 @@ function lookupBook(item, m) {
       if (!r.ok) return { state: 'failed', reason: /404/.test(r.reason || '') ? 'Project Gutenberg has no book with that number' : `Project Gutenberg did not answer (${r.reason})` };
       book = G.parseRdf(r.body, m.lookup);
       if (!book.error) book.source = m.page;
+    } else if (m.site === 'commons') {
+      const r = await step(m.lookup, CM.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok) return { state: 'failed', reason: `Wikimedia Commons did not answer (${r.reason})` };
+      book = CM.parse(r.body, m.page);
     } else {
       const page = await step(m.lookupPage, LV.MAX_PAGE_BYTES);
       if (page.aborted && stopped) return null;
@@ -187,7 +193,8 @@ function lookupBook(item, m) {
     }
     if (book.error) return { state: 'failed', reason: book.error };
     if (!book.formats.length) return { state: 'failed', reason: 'no downloadable format was listed for this book' };
-    return { state: 'book', book, name: Q.safeFileName([book.authors[0], book.title].filter(Boolean).join(' - ')), got: 0, total: 0, validator: '', reason: '' };
+    const name = book.site === 'commons' ? CM.fileName(book) : Q.safeFileName([book.authors[0], book.title].filter(Boolean).join(' - '));
+    return { state: 'book', book, name, got: 0, total: 0, validator: '', reason: '' };
   })();
   return {
     promise,
@@ -893,12 +900,12 @@ function registerIpc() {
     const book = item.book;
     const f = book.formats.find((x) => x.key === key);
     if (!f) return 0;
-    const credit = wantCredit === true ? (book.site === 'gutenberg' ? G.credit(book, book.source || item.url) : LV.credit(book)) : '';
+    const credit = wantCredit === true ? (book.site === 'gutenberg' ? G.credit(book, book.source || item.url) : book.site === 'commons' ? CM.credit(book, book.source || item.url) : LV.credit(book)) : '';
     let entries;
     if (book.site === 'librivox' && f.key === 'chapters') {
       entries = book.chapters.map((c, i) => ({ url: c.url, host: P.normalizeLink(c.url).host || '', name: LV.chapterName(book, c), fixedName: LV.chapterName(book, c), credit: i === 0 ? credit : '' }));
     } else {
-      const fixedName = book.site === 'gutenberg' ? G.bookName(book, f.ext) : LV.zipName(book);
+      const fixedName = book.site === 'gutenberg' ? G.bookName(book, f.ext) : book.site === 'commons' ? CM.fileName(book) : LV.zipName(book);
       entries = [{ url: f.url, host: P.normalizeLink(f.url).host || '', name: fixedName, fixedName, credit }];
     }
     const room = Math.max(0, QU.MAX_ITEMS - queue.snapshot().length);
