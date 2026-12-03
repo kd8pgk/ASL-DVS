@@ -139,15 +139,46 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        light = resources.getFont(R.font.readex_pro_light)
+        try {
+            start(savedInstanceState)
+        } catch (e: Throwable) {
+            failed(e)
+        }
+    }
+
+    private fun start(savedInstanceState: Bundle?) {
+        light = try {
+            resources.getFont(R.font.readex_pro_light)
+        } catch (e: Exception) {
+            Typeface.SERIF
+        }
         store = BookmarkFile(noBackupFilesDir)
-        PdfBook.sweep(cacheDir)
-        val read = store.read()
+        try {
+            PdfBook.sweep(cacheDir)
+        } catch (e: Exception) {
+        }
+        val read = try {
+            store.read()
+        } catch (e: Exception) {
+            emptyList<Bookmark>() to "The bookmarks could not be read."
+        }
         marks = read.first
         build()
         if (read.second.isNotEmpty()) say(read.second)
         showEmpty()
         if (savedInstanceState == null) openIncoming(intent)
+    }
+
+    private fun failed(e: Throwable) {
+        val t = TextView(this)
+        t.setTextColor(0xffffffff.toInt())
+        t.setBackgroundColor(0xff0d1117.toInt())
+        t.textSize = 12f
+        t.setPadding(dp(12), dp(24), dp(12), dp(12))
+        t.text = "Null Reader could not start.\n\n" + android.util.Log.getStackTraceString(e).take(3000)
+        val s = android.widget.ScrollView(this)
+        s.addView(t)
+        setContentView(s)
     }
 
     override fun onNewIntent(intent: Intent) {
