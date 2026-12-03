@@ -262,12 +262,6 @@ class MainActivity : Activity() {
         list.divider = null
         list.setBackgroundColor(color(R.color.bg))
         list.adapter = adapter
-        list.setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
-            override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {
-                showWhere(first, visible, total)
-            }
-        })
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         placeView = TextView(this)
@@ -276,6 +270,12 @@ class MainActivity : Activity() {
         placeView.setBackgroundColor(color(R.color.bar))
         placeView.setPadding(dp(12), dp(6), dp(12), dp(6))
         root.addView(placeView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        list.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
+            override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {
+                showWhere(first, visible, total)
+            }
+        })
         setContentView(root)
     }
 
