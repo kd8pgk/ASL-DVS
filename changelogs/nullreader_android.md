@@ -1,6 +1,13 @@
 # Null Reader Mobile changelog
 
-Current version: `0.5.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.5.1`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.5.1 (2026-12-03)
+
+Start-up guard, after a report that the app stops on launch (Android 12). A release.
+
+- **Start-up steps no longer end the app.** The font, the cache sweep and the bookmarks read each fall back (Serif font, nothing swept, no bookmarks plus a notice) instead of throwing out of `onCreate`.
+- **If start-up still fails, the app shows why.** A plain screen says "Null Reader could not start" with the error's trace (nothing is written or sent), so the cause can be read off the phone and reported.
 
 ## 0.5.0 (2026-12-02)
 
