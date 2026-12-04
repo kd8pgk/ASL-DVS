@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.18.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.19.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.19.0 (2026-12-04)
+
+**Expected-digest check** (`Expect.kt`). A file can now be checked against a SHA-256 the publisher gave, not just against the hash the app computes itself. GitHub release downloads (the page list and **Update Null apps…**) carry the `digest` GitHub publishes for each file; those rows say "SHA-256 published", and after the download the app compares it with the file it fetched. A match is noted in the file's reason and keeps its verdict; a mismatch holds the file ("SHA-256 does not match the digest it was checked against") so it needs the usual second tap to release. A ready file also has **Verify SHA-256…**: paste a digest (bare, `sha256:…`, a `sha256sum` line; anything with no single 64-hex digest is refused, and the paste is wiped), and the file is checked again and compared. The expected digest is kept in `queue.json` (it is public, not a secret).
 
 ## 0.18.0 (2026-12-04)
 

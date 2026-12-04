@@ -46,7 +46,7 @@ object QueueStore {
             val fields = listOf(
                 "url" to it.url, "host" to it.host, "name" to it.name, "state" to it.state, "reason" to it.reason,
                 "verdict" to it.verdict, "label" to it.label, "sha" to it.sha, "saved" to it.saved, "savedName" to it.savedName,
-                "fixedName" to it.fixedName, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
+                "fixedName" to it.fixedName, "expect" to it.expect, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
             )
             b.append("{\"id\":").append(it.id)
             for ((k, v) in fields) b.append(',').append(quote(k)).append(':').append(quote(v))
@@ -74,6 +74,7 @@ object QueueStore {
         val fixed = MiniJson.text(m["fixedName"], MAX_TEXT)
         it.fixedName = if (fixed.isEmpty()) "" else Names.safe(fixed)
         it.asFile = m["asFile"] == true
+        it.expect = MiniJson.text(m["expect"], 64).takeIf { s -> SHA.matches(s) } ?: ""
         it.verdict = MiniJson.text(m["verdict"], 20).takeIf { v -> v in VERDICTS } ?: ""
         it.label = MiniJson.text(m["label"], 60)
         it.sha = MiniJson.text(m["sha"], 64).takeIf { s -> SHA.matches(s) } ?: ""
@@ -139,6 +140,7 @@ object QueueStore {
         copy.job.finalUrl = it.job.finalUrl
         copy.asFile = it.asFile
         copy.fixedName = it.fixedName
+        copy.expect = it.expect
         if (copy.state == DownloadQueue.READY) {
             copy.state = DownloadQueue.WAITING
             copy.verdict = ""

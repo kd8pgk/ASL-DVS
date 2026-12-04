@@ -918,6 +918,13 @@
   AppImage of each Null desktop app (`UPDATE_ANDROID`, `UPDATE_DESKTOP`; add a
   new Null app there), listed in the usual page picker. Nothing downloads until
   ticked; nothing is installed by the app.
+- **Expected digest (0.19.0, `Expect.kt`).** `Item.expect` is a SHA-256 the
+  publisher gave: GitHub's per-file `digest` (`GitHubAsset.digest`, carried by
+  `PageFile.digest` into `Engine.pick`) or one pasted with **Verify SHA-256…**
+  (`Engine.verify`, which re-checks the held file first). A match keeps the
+  verdict and says so in the reason; a mismatch makes the file `held`. A file
+  with no expected digest is unchanged (the app's own hash only proves the copy
+  was not damaged). `expect` is kept in `queue.json`; it is public, not a secret.
 - **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
   files in two minutes that are named like one thing and are another, from one
   host, flag that host: a notice here, and Null Browser Mobile (which asks the

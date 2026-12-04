@@ -97,7 +97,8 @@ class Downloader(
             if (!partOf(item).renameTo(held)) return ItemResult(DownloadQueue.FAILED, "the file could not be moved into quarantine")
             val sha = Quarantine.sha256(held)
             val (v, size) = Quarantine.checkFile(held, name, item.job.type)
-            ItemResult(DownloadQueue.READY, v.reason, name, v.verdict, v.label, sha, size)
+            val j = Expect.judge(v, sha, item.expect)
+            ItemResult(DownloadQueue.READY, j.reason, name, j.verdict, j.label, sha, size)
         } catch (e: Exception) {
             ItemResult(DownloadQueue.FAILED, "the quarantine check failed (${e.message})")
         }

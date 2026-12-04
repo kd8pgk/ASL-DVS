@@ -426,6 +426,7 @@ class MainActivity : Activity() {
                     if (look != null && look.kind != null && look.regions.isNotEmpty()) extra += "Make clean copy" to { background { Engine.cleanCopy(id) } }
                     extra += "Analyze…" to { analyzeDialog(id) }
                 }
+                extra += "Verify SHA-256…" to { verifyDialog(id) }
                 if (Engine.answers[id]?.values?.any { !it.busy } == true) extra += "Answers" to { answersDialog(id) }
                 listOf(label to { release(v) }) + extra + listOf("Discard" to { q.cancel(id); Unit })
             }
@@ -714,6 +715,25 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancel") { _, _ -> value.setText("") }
             .create()
         d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
+    }
+
+    private fun verifyDialog(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val value = WipeEditText(this)
+        value.hint = "Paste the SHA-256 the publisher gives"
+        value.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        value.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Verify ${item.name}")
+            .setView(value)
+            .setPositiveButton("Check") { _, _ ->
+                val text = value.text.toString()
+                value.setText("")
+                background { Engine.verify(id, text) }
+            }
+            .setNegativeButton("Cancel") { _, _ -> value.setText("") }
+            .create()
         d.show()
     }
 

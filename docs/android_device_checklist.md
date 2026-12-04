@@ -59,6 +59,13 @@ For each of PNG, JPG, GIF, WebP, MP3, WAV, WebM and MP4, use a real file that ca
 - [ ] Nothing downloads until files are ticked; ticked files download and wait to be released like any other file.
 - [ ] With no network, or after GitHub's hourly limit, the item says so plainly.
 - [ ] Release an APK to Downloads and install it from there: it installs over the old one.
+- [ ] The rows say "SHA-256 published"; after the download the file's note says "SHA-256 matches the digest it was checked against".
+
+## Verify SHA-256 (Null Downloader Mobile)
+
+- [ ] A ready file has **Verify SHA-256…**; pasting its real digest (bare, `sha256:…` or a `sha256sum` line) says it matches.
+- [ ] A wrong digest says it does not match and the file becomes held (second tap to release); pasting the right one afterwards clears that.
+- [ ] Text with no digest, or two different digests, is refused. The box is empty after closing and the clipboard is cleared.
 
 ## Analyze (Null Downloader Mobile)
 
