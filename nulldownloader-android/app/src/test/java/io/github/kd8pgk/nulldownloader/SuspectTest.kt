@@ -101,6 +101,86 @@ class SuspectTest {
         assertEquals(out.size, ((out[4].toInt() and 0xff) or ((out[5].toInt() and 0xff) shl 8)) + 8)
     }
 
+    private fun ascii(s: String) = s.toByteArray(Charsets.ISO_8859_1)
+
+    private fun le32(n: Int) = b(n and 0xff, n shr 8 and 0xff, n shr 16 and 0xff, n shr 24 and 0xff)
+
+    private fun frame() = cat(b(0xff, 0xfb, 0x90, 0x00), ByteArray(413) { 0x11 })
+
+    @Test
+    fun anMp3WithTagsAndAppendedCodeKeepsOnlyItsFrames() {
+        val tagBody = cat(ascii("TXXX"), ByteArray(4), ascii("comment "), shell)
+        val id3 = cat(ascii("ID3"), b(3, 0, 0, 0, 0, 0, tagBody.size), tagBody)
+        val bad = cat(id3, frame(), frame(), frame(), script)
+        val look = Suspect.inspect(bad)
+        assertEquals(DlKind.MP3, look.kind)
+        assertTrue(look.regions.any { it.label.contains("ID3") })
+        assertTrue(look.regions.any { it.label.contains("after the end of the file") })
+        val c = Suspect.cleanCopy("song.mp3", bad)
+        assertEquals("", c.error)
+        assertEquals("song (cleaned).mp3", c.name)
+        assertArrayEquals(cat(frame(), frame(), frame()), c.bytes)
+    }
+
+    @Test
+    fun aWavKeepsOnlyFmtAndData() {
+        fun ck(t: String, d: ByteArray) = cat(ascii(t), le32(d.size), d, if (d.size % 2 == 1) b(0) else ByteArray(0))
+        val fmt = ck("fmt ", b(1, 0, 1, 0, 0x44, 0xac, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0))
+        val data = ck("data", ByteArray(64) { it.toByte() })
+        val list = ck("LIST", cat(ascii("INFO"), script))
+        val body = cat(ascii("WAVE"), fmt, list, data)
+        val wav = cat(ascii("RIFF"), le32(body.size), body)
+        assertTrue(Suspect.inspect(wav).regions.any { it.label.contains("LIST") })
+        val c = Suspect.cleanCopy("a.wav", wav)
+        assertEquals("", c.error)
+        val out = c.bytes!!
+        assertEquals(out.size - 8, (out[4].toInt() and 0xff) or ((out[5].toInt() and 0xff) shl 8))
+        assertFalse(String(out, Charsets.ISO_8859_1).contains("<script"))
+        assertTrue(Suspect.inspect(out).regions.isEmpty())
+    }
+
+    private fun ebml(id: ByteArray, data: ByteArray) = cat(id, b(0x80 or data.size), data)
+
+    @Test
+    fun aWebmLosesTagsAndAttachments() {
+        val head = ebml(b(0x1a, 0x45, 0xdf, 0xa3), cat(b(0x42, 0x82, 0x84), ascii("webm")))
+        val info = ebml(b(0x15, 0x49, 0xa9, 0x66), b(1, 2, 3, 4))
+        val tracks = ebml(b(0x16, 0x54, 0xae, 0x6b), b(5, 6, 7, 8))
+        val cluster = ebml(b(0x1f, 0x43, 0xb6, 0x75), b(9, 10, 11, 12))
+        val tags = ebml(b(0x12, 0x54, 0xc3, 0x67), script.copyOf(60))
+        val body = cat(info, tags, tracks, cluster)
+        val webm = cat(head, b(0x18, 0x53, 0x80, 0x67, 0x01, 0, 0, 0, 0, 0, 0, body.size), body, script)
+        val look = Suspect.inspect(webm)
+        assertEquals(DlKind.WEBM, look.kind)
+        assertTrue(look.regions.any { it.label.contains("Tags") })
+        assertTrue(look.regions.any { it.label.contains("after the end") })
+        val c = Suspect.cleanCopy("v.webm", webm)
+        assertEquals("", c.error)
+        assertArrayEquals(cat(head, b(0x18, 0x53, 0x80, 0x67, 0x01, 0, 0, 0, 0, 0, 0, info.size + tracks.size + cluster.size), info, tracks, cluster), c.bytes)
+    }
+
+    private fun box(t: String, d: ByteArray) = cat(be32(d.size + 8), ascii(t), d)
+
+    @Test
+    fun anMp4KeepsItsLayoutAndBlanksTagBoxes() {
+        val ftyp = box("ftyp", cat(ascii("isom"), ByteArray(4), ascii("isom")))
+        val udta = box("udta", cat(ascii("meta"), shell))
+        val moov = box("moov", cat(box("mvhd", ByteArray(20)), udta))
+        val mdat = box("mdat", ByteArray(40) { 7 })
+        val mp4 = cat(ftyp, moov, mdat, script)
+        val look = Suspect.inspect(mp4)
+        assertEquals(DlKind.MP4, look.kind)
+        assertTrue(look.regions.any { it.label.contains("udta") })
+        assertTrue(look.regions.any { it.label.contains("after the end") })
+        val c = Suspect.cleanCopy("v.mp4", mp4)
+        assertEquals("", c.error)
+        val out = c.bytes!!
+        assertEquals(ftyp.size + moov.size + mdat.size, out.size)
+        assertFalse(String(out, Charsets.ISO_8859_1).contains("#!/"))
+        assertEquals("free", String(out, ftyp.size + 8 + 28 + 4, 4, Charsets.ISO_8859_1))
+        assertTrue(Suspect.inspect(out).regions.isEmpty())
+    }
+
     @Test
     fun notAPictureOrDamagedIsRefused() {
         assertTrue(Suspect.cleanCopy("x.pdf", "%PDF-1.4 <script>".toByteArray()).error.startsWith("only a PNG"))

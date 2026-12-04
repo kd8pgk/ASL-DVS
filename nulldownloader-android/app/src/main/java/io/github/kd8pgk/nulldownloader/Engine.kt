@@ -215,7 +215,7 @@ object Engine {
             say("The clean copy could not be written.")
             return
         }
-        say("Made ${r.name}: the picture alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.")
+        say("Made ${r.name}: the ${if (r.kind.image) "picture" else "media"} alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.")
     }
 
     fun analyze(id: Int, provider: String) {

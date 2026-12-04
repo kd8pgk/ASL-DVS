@@ -1,6 +1,12 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.12.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.13.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.13.0 (2026-12-04)
+
+**Look inside and Make clean copy now cover MP3, WAV, WebM and MP4** (`Suspect.kt`), as they did for pictures. Look inside lists the hidden parts: ID3, ID3v1 and APE tags and junk between MP3 frames, extra WAV blocks (LIST, id3, bext and the like), WebM Tags, Attachments, Chapters and Cues, MP4 `udta`, `meta`, `uuid` and unknown boxes, data after the end of the file, and web page code, `#!` scripts and programs anywhere in it.
+
+**Make clean copy** keeps only the audio frames (MP3), `fmt `, `data` and `fact` (WAV, size rewritten), Info, Tracks and Clusters (WebM, Segment size rewritten) and the `ftyp`, `moov`, `mdat` and fragment boxes (MP4, where each removed box is overwritten with an empty `free` box of the same size so nothing moves). The copy is checked again, named `name (cleaned).ext`, and the original stays held. A damaged, unfinished or live (unknown size) file, or one over 64 MB, is refused with a reason.
 
 ## 0.12.0 (2026-12-04)
 
