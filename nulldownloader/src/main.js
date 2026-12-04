@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog, net, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog, net, clipboard, powerSaveBlocker } = require('electron');
 const P = require('./policy');
 const R = require('./ram');
 const S = require('./slow');
@@ -604,6 +604,14 @@ function push() {
 queue.onChange(push);
 queue.onChange(saveSoon);
 queue.onChange(() => {
+  const working = !queue.isStopped() && queue.snapshot().some((i) => i.state === 'waiting' || i.state === 'fetching' || i.state === 'checking');
+  if (working && st.blocker === undefined) st.blocker = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!working && st.blocker !== undefined) {
+    powerSaveBlocker.stop(st.blocker);
+    st.blocker = undefined;
+  }
+});
+queue.onChange(() => {
   for (const id of [...secrets.keys()]) {
     const it = queue.get(id);
     if (!it || !KEEP_SECRET.has(it.state)) secrets.delete(id);
@@ -1126,6 +1134,7 @@ function createWindow() {
       devTools: false,
       spellcheck: false,
       webviewTag: false,
+      backgroundThrottling: false,
     },
   });
   st.win.webContents.on('will-navigate', (e) => e.preventDefault());

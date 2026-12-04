@@ -882,7 +882,10 @@
 - **Background:** a user-initiated data transfer job on Android 14+
   (`DownloadJobService`), a `dataSync` foreground service before
   (`DownloadService`), both driven by `KeepAlive.kt` with the progress
-  notification in `Notes.kt`.
+  notification in `Notes.kt`. While attached, `Hold.kt` keeps a leased partial
+  wake lock and Wi-Fi lock (0.22.0) so a transfer survives screen off. Desktop
+  (0.15.0) holds `powerSaveBlocker` `prevent-app-suspension` while anything is
+  waiting, fetching or checking.
 - **Kept across restarts (0.2.0, `Store.kt`).** `queue.json` in
   `noBackupFilesDir`, atomic, at most every 2 s and when the app leaves the
   screen; read back through the same checks as new input (`QueueStore.decode`),

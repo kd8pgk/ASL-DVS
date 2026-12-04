@@ -1,6 +1,10 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.14.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.15.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.15.0 (2026-12-04)
+
+**Downloads keep running minimized or with the screen off.** While any download is waiting, fetching or being checked (and the queue is not stopped), the app asks the system not to suspend (`powerSaveBlocker`, `prevent-app-suspension`; the screen may still turn off) and releases it when the queue is idle. The window no longer throttles its page when hidden or minimized (`backgroundThrottling: false`), so the list is up to date when it is shown again. The fetching itself runs in the main process and was never throttled by minimizing.
 
 ## 0.14.0 (2026-12-04)
 
