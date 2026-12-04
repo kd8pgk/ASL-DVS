@@ -1001,6 +1001,10 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipGuard)
+        Thread {
+            val hosts = Flags.fetch(this)
+            if (hosts.isNotEmpty()) runOnUiThread { for (h in hosts) flagSite(Sites.siteOfHost(h), "sent disguised files to Null Downloader") }
+        }.start()
     }
 
     override fun onPause() {

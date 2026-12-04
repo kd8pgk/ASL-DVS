@@ -2,15 +2,12 @@ package io.github.kd8pgk.nullbrowser
 
 class Watchdog(private val now: () -> Long = { System.currentTimeMillis() }, private val onFlag: (String, String) -> Unit) {
     companion object {
-        const val FAKE_FILE_WINDOW_MS = 120000L
-        const val FAKE_FILE_COUNT = 2
         const val POPUP_CAP_WINDOW_MS = 30000L
         const val POPUP_CAP_COUNT = 3
         const val FANOUT_WINDOW_MS = 10000L
         const val FANOUT_HOSTS = 15
     }
 
-    private val fakeFiles = HashMap<String, ArrayList<Long>>()
     private val popupCaps = HashMap<String, ArrayList<Long>>()
     private var fanoutSite = ""
     private var fanoutStart = 0L
@@ -28,8 +25,6 @@ class Watchdog(private val now: () -> Long = { System.currentTimeMillis() }, pri
             onFlag(site, reason)
         }
     }
-
-    fun noteFakeFile(site: String) = bump(fakeFiles, site, FAKE_FILE_WINDOW_MS, FAKE_FILE_COUNT, "sent disguised files repeatedly")
 
     fun notePopupCapped(site: String) = bump(popupCaps, site, POPUP_CAP_WINDOW_MS, POPUP_CAP_COUNT, "kept opening pop-ups after being capped")
 
@@ -52,7 +47,6 @@ class Watchdog(private val now: () -> Long = { System.currentTimeMillis() }, pri
 
     @Synchronized
     fun reset() {
-        fakeFiles.clear()
         popupCaps.clear()
         fanoutSite = ""
         fanoutHosts = HashSet()

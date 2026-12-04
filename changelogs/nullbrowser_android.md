@@ -1,6 +1,10 @@
 # Null Browser Mobile changelog
 
-Current version: `0.16.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.0 (2026-12-04)
+
+**The disguised-files watchdog signal moved to Null Downloader Mobile.** When the browser comes to the front it asks Null Downloader (`Flags.kt`; the provider must belong to Null Downloader signed with its expected key) which hosts sent disguised files repeatedly, and clears those sites' cookies and storage like the other watchdog signals (an allowed site is exempt). The browser's own counter and its test are gone.
 
 ## 0.16.0 (2026-12-04)
 

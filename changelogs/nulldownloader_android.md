@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.10.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.11.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.11.0 (2026-12-04)
+
+**Disguised files are reported.** Two held files in two minutes from one host that are named like one thing and are another (`Offenders.kt`) flag the host: the notice says so, and the host name is kept in memory until Null Browser Mobile asks. `FlagsProvider` (exported, authority `io.github.kd8pgk.nulldownloader.flags`) answers only Null Browser Mobile signed with its expected key, gives host names only, and forgets them once read.
 
 ## 0.10.0 (2026-12-04)
 

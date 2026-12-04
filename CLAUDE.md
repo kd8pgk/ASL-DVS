@@ -813,8 +813,10 @@
     `BookmarkSheet.kt`).** Cross-site taps and page jumps ask **Go / Stay**; the
     site being left has its cookies and stored data cleared (not the cache, which
     WebView cannot scope), unless allowed; the watchdog keeps two of the
-    desktop signals (the pop-up cap, request fan-out; the disguised-files signal
-    lost its source when downloads moved to Null Downloader) and
+    desktop signals (the pop-up cap, request fan-out); the disguised-files
+    signal now comes from Null Downloader Mobile (0.17.0, `Flags.kt`: the
+    browser asks for the flagged sites when it comes to the front and clears
+    them) and
     clears the site; bookmarks are imported from a browser export and kept in
     memory only. The crash and idle-CPU signals are not here (a crash recreates
     the screen and clears everything; WebView cannot report the page process's
@@ -897,6 +899,13 @@
 - **Hidden code (0.7.0, `Suspect.kt`, `Analyze.kt`).** As Null Downloader
   0.10.0: Look inside, Make clean copy, and Analyze… with Claude or Gemini
   (keys in memory only, dialogs `FLAG_SECURE`).
+- **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
+  files in two minutes that are named like one thing and are another, from one
+  host, flag that host: a notice here, and Null Browser Mobile (which asks the
+  provider `io.github.kd8pgk.nulldownloader.flags` when it comes to the front)
+  clears that site's cookies and storage. The provider answers only a caller
+  that is `io.github.kd8pgk.nullbrowser` signed with its expected key, returns
+  host names only, and forgets them once read. Held in memory only.
 - **Copies:** `Slow.kt`, `MiniJson.kt`, `Signer.kt`, `Gate.kt` and `Chrome.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.
