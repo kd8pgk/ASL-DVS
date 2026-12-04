@@ -21,7 +21,7 @@ function cleanMessage(raw) {
     links.push({ url: l.url, cookie });
   }
   if (!links.length) return { error: 'no web links' };
-  return { from, links };
+  return { from, links, quiet: raw.quiet === true && from === 'Null Browser' };
 }
 
 function socketPath(ramDir) {

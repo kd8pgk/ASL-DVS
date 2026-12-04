@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog, net } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog, net, clipboard } = require('electron');
 const P = require('./policy');
 const R = require('./ram');
 const S = require('./slow');
@@ -18,6 +18,7 @@ const crypto = require('node:crypto');
 const { releaseFile, writeText } = require('./release');
 const SI = require('./sites');
 const GH = require('./github');
+const EX = require('./expect');
 const SU = require('./suspect');
 const AN = require('./analyze');
 const G = require('./gutenberg');
@@ -198,6 +199,44 @@ function lookupBook(item, m) {
   };
 }
 
+function lookupUpdate(platform) {
+  let current = null;
+  let stopped = false;
+  const step = (url) => {
+    if (stopped) return Promise.resolve({ ok: false, aborted: true });
+    current = fetchSmall(url, GH.MAX_JSON_BYTES);
+    return current.promise;
+  };
+  const promise = (async () => {
+    const families = GH.updateFamilies(platform).length;
+    const assets = [];
+    for (let page = 1; page <= GH.UPDATE_PAGES; page += 1) {
+      const r = await step(GH.updatePageUrl(GH.API, page));
+      if (r.aborted && stopped) return null;
+      if (!r.ok) {
+        if (page > 1 && assets.length) break;
+        return { state: 'failed', reason: /\b(403|429)\b/.test(r.reason || '') ? 'GitHub refused the lookup (it allows 60 anonymous lookups an hour; try again later)' : `GitHub did not answer (${r.reason})` };
+      }
+      const list = GH.assetsFrom(r.body, GH.UPDATE_OWNER, GH.UPDATE_REPO);
+      if (!list) return { state: 'failed', reason: 'GitHub sent a list that could not be read' };
+      if (!list.length && !JSON.parse(String(r.body || '[]')).length) break;
+      assets.push(...list);
+      if (GH.updatesFrom(assets, platform).length === families) break;
+    }
+    const found = GH.updatesFrom(assets, platform);
+    if (!found.length) return { state: 'failed', reason: `No testing build of the Null ${platform === 'android' ? 'Android' : 'desktop'} apps was found on GitHub` };
+    const u = GH.updatePage(found, platform);
+    return { state: 'page', page: u.page, got: 0, total: 0, validator: '', reason: u.reason };
+  })();
+  return {
+    promise,
+    abort() {
+      stopped = true;
+      if (current) current.abort();
+    },
+  };
+}
+
 function lookupGithub(item, m) {
   let current = null;
   let stopped = false;
@@ -247,6 +286,8 @@ function lookupGithub(item, m) {
 }
 
 function runItem(item, notify) {
+  const up = !item.asFile ? GH.updatePlatform(item.url) : '';
+  if (up) return lookupUpdate(up);
   const gh = !item.asFile ? GH.match(item.url) : null;
   if (gh) return lookupGithub(item, gh);
   const siteMatch = !item.asFile ? SI.match(item.url) : null;
@@ -315,7 +356,7 @@ function runItem(item, notify) {
     try {
       fs.renameSync(item.file, held);
       const sha = await Q.hashFile(held);
-      const check = await Q.checkFile(held, name, item.type);
+      const check = EX.judge(await Q.checkFile(held, name, item.type), sha, item.expect);
       return { state: 'ready', name, sha, verdict: check.verdict, label: check.label, reason: check.reason, total: check.size, got: check.size };
     } catch (err) {
       return { state: 'failed', reason: `the quarantine check failed (${err.code || err.message})` };
@@ -331,7 +372,7 @@ function saveNow() {
   if (st.saveTimer) clearTimeout(st.saveTimer);
   st.saveTimer = null;
   try {
-    ST.save(st.data, { items: queue.records(), seq: queue.seq(), stopped: queue.isStopped(), mode: st.mode, dest: st.destPicked ? st.dest : '' });
+    ST.save(st.data, { items: queue.records(), seq: queue.seq(), stopped: queue.isStopped(), mode: st.mode, dest: st.destPicked ? st.dest : '', pending: incoming.map((x) => x.url) });
   } catch (err) {
     st.notice = `The queue could not be saved (${err.code || err.message}).`;
   }
@@ -347,6 +388,13 @@ function restore() {
   const notes = [];
   if (problem) notes.push(`Note: ${problem}.`);
   if (!data) return notes;
+  for (const url of data.pending || []) {
+    const n = P.normalizeLink(url);
+    if (n.error || SI.notAllowed(n.url) || incoming.length >= MAX_INCOMING) continue;
+    incomingSeq += 1;
+    incoming.push({ id: incomingSeq, url: n.url, host: n.host, from: 'the last run', cookie: '' });
+  }
+  if (incoming.length) notes.push(`${incoming.length} link${incoming.length === 1 ? '' : 's'} still waiting in the Add to queue? card from the last run.`);
   st.mode = data.mode;
   if (data.dest) {
     st.dest = data.dest;
@@ -384,7 +432,7 @@ function state() {
   return { ai: { claude: ai.keys.has('claude'), gemini: ai.keys.has('gemini'), geminiModel: ai.geminiModel, claudeModel: AN.CLAUDE_MODEL }, items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id), look: lookView(i.id), answers: ai.answers.get(i.id) || null })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
 }
 
-function offer(links, how) {
+function offer(links, how, quiet) {
   let taken = 0;
   let dropped = 0;
   let refusedNote = '';
@@ -411,13 +459,14 @@ function offer(links, how) {
     incoming.push({ id: incomingSeq, url: n.url, host: n.host, from: how, cookie });
     taken += 1;
   }
+  saveSoon();
   if (!taken && !dropped) {
     if (refusedNote) say(refusedNote);
     return;
   }
   const signed = incoming.filter((x) => x.cookie).length;
   say(`${taken} link${taken === 1 ? '' : 's'} came from ${how}${signed ? `, ${signed} with a sign-in` : ''}. Nothing is added until you say so.${dropped ? ` ${dropped} more were left out (${MAX_INCOMING} can wait at once).` : ''}`);
-  if (st.win) {
+  if (st.win && !quiet) {
     if (st.win.isMinimized()) st.win.restore();
     st.win.show();
     st.win.focus();
@@ -426,6 +475,7 @@ function offer(links, how) {
 
 function answerIncoming(add) {
   const list = incoming.splice(0, incoming.length);
+  saveSoon();
   if (!add) {
     say(`${list.length} link${list.length === 1 ? '' : 's'} from another app ignored.`);
     return 0;
@@ -591,6 +641,42 @@ async function lookInside(id) {
   }
 }
 
+async function verifyDigest(id, text) {
+  const item = queue.get(id);
+  if (!item || item.state !== 'ready') return { ok: false };
+  const want = EX.parse(text);
+  if (!want) {
+    say('No single SHA-256 (64 hex characters) was found in what was pasted.');
+    return { ok: false };
+  }
+  try {
+    const held = heldOf(item);
+    if (!item.sha || (await Q.hashFile(held)) !== item.sha) throw new Error('the held file changed since it was checked');
+    const check = EX.judge(await Q.checkFile(held, item.name, item.type || ''), item.sha, want);
+    queue.update(id, { expect: want, verdict: check.verdict, label: check.label, reason: check.reason });
+    say(item.sha === want ? `${item.name}: SHA-256 matches.` : `${item.name}: SHA-256 does NOT match. The file is held.`);
+    return { ok: true };
+  } catch (err) {
+    say(`${item.name} could not be checked (${err.code || err.message}).`);
+    return { ok: false };
+  }
+}
+
+let copied = null;
+
+function copyExtract(id) {
+  const look = ai.looks.get(id);
+  if (!look || !look.excerpt) return { ok: false };
+  clipboard.writeText(look.excerpt);
+  copied = look.excerpt;
+  setTimeout(() => {
+    if (copied && clipboard.readText() === copied) clipboard.clear();
+    copied = null;
+  }, 60000).unref();
+  say('The extract was copied. The clipboard is cleared after 60 seconds.');
+  return { ok: true };
+}
+
 async function cleanCopy(id) {
   const item = queue.get(id);
   if (!item || item.state !== 'ready' || item.verdict === 'clean') return { ok: false };
@@ -618,7 +704,7 @@ async function cleanCopy(id) {
     say(`The clean copy could not be written (${err.code || err.message}).`);
     return { ok: false };
   }
-  say(`Made ${r.name}: the picture alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.`);
+  say(`Made ${r.name}: the ${SU.CLEANABLE.indexOf(r.kind) < 4 ? "picture" : "file"} alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.`);
   return { ok: true };
 }
 
@@ -851,6 +937,14 @@ function registerIpc() {
   ipcMain.handle('set-signin', (e, id, name, value) => setSignin(id, String(name || ''), value));
   ipcMain.handle('look-inside', (e, id) => lookInside(Number(id)));
   ipcMain.handle('clean-copy', (e, id) => cleanCopy(Number(id)));
+  ipcMain.handle('verify-digest', (e, id, text) => verifyDigest(Number(id), typeof text === 'string' ? text.slice(0, 2000) : ''));
+  ipcMain.handle('copy-extract', (e, id) => copyExtract(Number(id)));
+  ipcMain.handle('add-update', (e, platform) => {
+    if (platform !== 'android' && platform !== 'desktop') return 0;
+    const added = queue.add([{ url: GH.updateUrl(platform), host: 'github.com', name: `Null ${platform === 'android' ? 'Android' : 'desktop'} apps (testing)` }]);
+    say(`Looking up the newest testing builds of the Null ${platform === 'android' ? 'Android' : 'desktop'} apps. Tick the ones you want, then they download like any file.`);
+    return added.length;
+  });
   ipcMain.handle('ai-key', (e, provider, key, model) => setAiKey(String(provider || ''), key, model));
   ipcMain.handle('ai-forget', () => {
     ai.keys.clear();
@@ -867,7 +961,7 @@ function registerIpc() {
     const item = queue.get(id);
     if (!item || item.state !== 'page' || !item.page || !Array.isArray(hrefs)) return 0;
     const wanted = new Set(hrefs.filter((h) => typeof h === 'string'));
-    const picked = item.page.files.filter((f) => wanted.has(f.href)).map((f) => ({ url: f.href, host: f.host, name: f.name }));
+    const picked = item.page.files.filter((f) => wanted.has(f.href)).map((f) => ({ url: f.href, host: f.host, name: f.name, expect: f.digest || '' }));
     const added = queue.addAfter(id, picked);
     if (added.length) {
       const queuedNote = `${(item.picked || 0) + added.length} queued`;
@@ -1093,7 +1187,7 @@ if (!primary) {
     }, 5000).unref();
     if (st.ram.fixed) {
       H.startServer(st.ram.dir, (msg) => {
-        offer(msg.links, msg.from);
+        offer(msg.links, msg.from, msg.quiet);
         return { ok: true, waiting: incoming.length };
       }).then((h) => {
         if (st.closing && h) h.close();

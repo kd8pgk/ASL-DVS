@@ -70,7 +70,7 @@ function createQueue(run, opts = {}) {
       for (const e of entries) {
         if (items.length >= MAX_ITEMS) break;
         seq += 1;
-        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', credit: e.credit || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
+        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', credit: e.credit || '', expect: e.expect || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
         items.push(item);
         added.push(item);
       }
@@ -181,6 +181,13 @@ function createQueue(run, opts = {}) {
       else items.push(item);
       notify();
       return item;
+    },
+    update(id, fields) {
+      const item = items.find((i) => i.id === id);
+      if (!item || item.state !== 'ready') return false;
+      for (const k of ['expect', 'verdict', 'label', 'reason']) if (typeof fields[k] === 'string') item[k] = fields[k];
+      notify();
+      return true;
     },
     setStage(id, stage) {
       const item = find(id);

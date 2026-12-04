@@ -331,7 +331,8 @@
     **Send link with *host* sign-in…** (that site's cookies from the in-memory
     session, one line, 8 KB at most), sent over the downloader's socket
     (`/dev/shm/null-downloader-<uid>/hand.sock`, then the old
-    `desktop-downloader-<uid>` one), never written; with no
+    `desktop-downloader-<uid>` one), never written; the message carries `quiet: true`
+  (0.24.2) so a Null Downloader 0.11.0 or later does not come to the front; with no
     downloader running a link without a sign-in goes out as a `nulldl:` link and a
     sign-in is never sent. A link given at start or by a second start
     (`nullbrowser:` or plain http/https) only shows an **Open / Ignore** bar;
@@ -910,7 +911,7 @@
   Make clean copy also cover MP3, WAV, WebM and MP4 (64 MB at most): only the
   audio frames, the WAV `fmt `/`data`/`fact` blocks, WebM Info/Tracks/Clusters
   and MP4 `ftyp`/`moov`/`mdat`/fragment boxes are kept (MP4 removed boxes become
-  same-size `free` boxes); the desktop app is unchanged.
+  same-size `free` boxes); the desktop app has the same since 0.11.0 (`src/suspect.js`).
 - **Update Null apps (0.18.0, `GitHub.lookupUpdate`).** The ⋮ menu's **Update
   Null apps…** asks for **Android** or **Desktop** and queues a lookup of the
   exact link `https://github.com/kd8pgk/ASL-DVS?update=android|desktop`; the
@@ -925,6 +926,12 @@
   verdict and says so in the reason; a mismatch makes the file `held`. A file
   with no expected digest is unchanged (the app's own hash only proves the copy
   was not damaged). `expect` is kept in `queue.json`; it is public, not a secret.
+- **Desktop catch-up (Null Downloader 0.11.0).** The desktop app has the same
+  expected-digest check (`src/expect.js`), **Update Null apps…**
+  (`GH.updatePlatform`, `lookupUpdate` in `src/main.js`), **Copy extract**
+  (main-process clipboard write, cleared after 60 s), waiting links kept in
+  `queue.json` (no sign-in) and the quiet hand-off. Change one side and the
+  other in the same pull request.
 - **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
   files in two minutes that are named like one thing and are another, from one
   host, flag that host: a notice here, and Null Browser Mobile (which asks the

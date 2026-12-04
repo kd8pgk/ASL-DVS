@@ -66,7 +66,7 @@ function sendLinks(file, links, opts = {}) {
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), ms);
     conn.setEncoding('utf8');
     conn.on('connect', () => {
-      conn.write(`${JSON.stringify({ v: 1, from: 'Null Browser', links })}\n`);
+      conn.write(`${JSON.stringify({ v: 1, from: 'Null Browser', quiet: true, links })}\n`);
     });
     conn.on('data', (d) => {
       got += d;
