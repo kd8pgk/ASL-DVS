@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('dd', {
   move: (id, delta) => ipcRenderer.invoke('move', Number(id), Number(delta)),
   pauseAll: () => ipcRenderer.invoke('pause-all'),
   resumeAll: () => ipcRenderer.invoke('resume-all'),
+  releaseAll: () => ipcRenderer.invoke('release-all'),
+  removeAll: () => ipcRenderer.invoke('remove-all'),
   clearFinished: () => ipcRenderer.invoke('clear-finished'),
   release: (id, confirmed) => ipcRenderer.invoke('release', Number(id), Boolean(confirmed)),
   open: (id) => ipcRenderer.invoke('open', Number(id)),

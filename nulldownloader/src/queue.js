@@ -115,6 +115,14 @@ function createQueue(run, opts = {}) {
       notify();
       return true;
     },
+    removeAll() {
+      let n = 0;
+      for (const id of items.map((i) => i.id)) {
+        this.cancel(id);
+        if (this.remove(id)) n += 1;
+      }
+      return n;
+    },
     clearFinished() {
       for (let i = items.length - 1; i >= 0; i -= 1) {
         if (items[i].state === 'released' || items[i].state === 'cancelled') items.splice(i, 1);
