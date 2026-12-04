@@ -97,6 +97,9 @@ User manual (PDF, 110 pages): every tool, tab and button, with SysMon and 44help
 Node Talker manual (PDF, 45 pages): the RX and TX chain end to end with the private node 1921 taken apart line by line, receive and transmit audio step by step, every setting with its default and when to change it, getting levels right, the spectrum, meters and Audio check, Connect and the Tune card, Node Talker Mobile (the Android app), troubleshooting by symptom and a file, port and API reference. The source is in `docs/src/nodetalker_manual/`:
 [`docs/ASL-DVS_Node_Talker_Manual.pdf`](docs/ASL-DVS_Node_Talker_Manual.pdf)
 
+Null Apps manual (PDF, 21 pages): Null Browser, Null Downloader and Null Reader in one manual: installing, the RAM folder and what "private" means, every toolbar button and panel, quarantine and Release, feeds and books, PDF and e-book reading, bookmarks and Pibrary, workflows across the three apps, a privacy and storage table, shortcuts, limits and troubleshooting. The Android apps are not covered. The source is in `docs/src/null_apps_manual/`:
+[`docs/Null_Apps_Manual.pdf`](docs/Null_Apps_Manual.pdf)
+
 To rebuild a PDF from its source: `cd docs/src/<folder> && node build.mjs` (needs Playwright with Chromium; set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` if they aren't found by default).
 
 **One line, on a new Pi:**

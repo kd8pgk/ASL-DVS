@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Null Apps Manual</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+
+<section class="cover">
+  <div class="band">
+    <div>
+      <div class="brand">NULL APPS</div>
+      <div class="brand-sub">PRIVATE · NOTHING KEPT · LINUX DESKTOP</div>
+    </div>
+    <div class="ed"><b>Edition 2026-12-04</b><br>Desktop apps only</div>
+  </div>
+  <div class="body">
+    <h1>Null Apps Manual<br><span>Browser, Downloader, Reader</span></h1>
+    <p class="lede">Three small Linux desktop apps that work together and share one promise: they keep as little as
+      possible, check what they handle, and cope with a slow line. Null Browser opens web pages. Null Downloader
+      fetches files and holds them until you release them. Null Reader reads what you downloaded. This manual covers
+      all three in one place, from installing them to the privacy table at the back.</p>
+    <div class="chips">
+      <span class="chip c1">BROWSER</span><span class="chip c2">DOWNLOADER</span><span class="chip c4">READER</span>
+    </div>
+    <div class="kicker" style="margin-top:1.2em">Covered by this edition</div>
+    <table>
+      <tr><th>App</th><th>Folder</th><th>Version</th></tr>
+      <tr><td>Null Browser</td><td class="mono">nullbrowser/</td><td>0.24.1</td></tr>
+      <tr><td>Null Downloader</td><td class="mono">nulldownloader/</td><td>0.10.0</td></tr>
+      <tr><td>Null Reader</td><td class="mono">nullreader/</td><td>0.4.2</td></tr>
+    </table>
+    <p style="font-size:8pt;color:var(--muted)">The Android apps (Null Browser Mobile, Null Downloader Mobile, Null Reader
+      Mobile and Null Reader Reflow) are not covered here. They are smaller siblings with their own limits; see their
+      changelogs in <code>changelogs/</code>. All three desktop apps are early test builds, published as pre-releases and
+      not on the stable and testing channels that update node tools.</p>
+  </div>
+  <div class="foot">KD8PGK · written with Claude (Anthropic) · CC BY-NC 4.0 · github.com/kd8pgk/ASL-DVS</div>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Contents</div>
+  <h1 class="ch">In this manual</h1>
+  <ul class="toc">
+    <li class="pt">Part I · Start here</li>
+    <li><span class="no">1</span>What the three apps are, and how they fit together</li>
+    <li><span class="no">2</span>Installing, Add to menu, and the RAM folder</li>
+    <li><span class="no">3</span>What "private" means here</li>
+    <li class="pt">Part II · Null Browser</li>
+    <li><span class="no">4</span>The window and the toolbar</li>
+    <li><span class="no">5</span>Browsing: https, certificates, cookies, pop-ups, leaving a site</li>
+    <li><span class="no">6</span>Tabs and the block list</li>
+    <li><span class="no">7</span>The Line row: slow line, images, screenshot</li>
+    <li><span class="no">8</span>View levels</li>
+    <li><span class="no">9</span>Downloads and opening files</li>
+    <li><span class="no">10</span>Bookmarks, the ✕ button and the JIT switch</li>
+    <li><span class="no">11</span>Watchdog notices, and sending links to Null Downloader</li>
+    <li class="pt">Part III · Null Downloader</li>
+    <li><span class="no">12</span>The window and the queue</li>
+    <li><span class="no">13</span>Quarantine and Release</li>
+    <li><span class="no">14</span>Adding things: links, pages, sign-ins, handed-over links</li>
+    <li><span class="no">15</span>Feeds, books and GitHub releases</li>
+    <li><span class="no">16</span>Look inside, clean copies and a second opinion</li>
+    <li><span class="no">17</span>Restarts, staging on disk, and working with Null Browser</li>
+    <li class="pt">Part IV · Null Reader</li>
+    <li><span class="no">18</span>The window and opening files</li>
+    <li><span class="no">19</span>Formats, PDF views and reading comforts</li>
+    <li><span class="no">20</span>Bookmarks and Pibrary</li>
+    <li class="pt">Part V · Reference</li>
+    <li><span class="no">21</span>Workflows across the three apps</li>
+    <li><span class="no">22</span>The privacy and storage table</li>
+    <li><span class="no">23</span>Shortcuts and limits</li>
+    <li><span class="no">24</span>Troubleshooting and glossary</li>
+  </ul>
+</section>
+
+<!-- PART I -->
+<section class="chapter">
+  <div class="kicker">Part I · Start here</div>
+  <h1 class="ch">1 · What the three apps are</h1>
+  <p class="ch-lede">One browser, one download manager, one reader, each a separate program. Nothing is shared between them
+    while they run, except two deliberate hand-offs.</p>
+
+  <table>
+    <tr><th>App</th><th>Job</th><th>What it keeps</th></tr>
+    <tr><td>Null Browser</td><td>Opens web pages (http and https). Up to eight tabs. Hands a PDF, audio or video file to your own app only when you say Open.</td><td>Nothing. Bookmarks you import last until it closes.</td></tr>
+    <tr><td>Null Downloader</td><td>Fetches files one at a time, resumes after a dropped line, holds each file in quarantine until you press Release.</td><td>The queue and followed feeds (no sign-ins), and the files you release.</td></tr>
+    <tr><td>Null Reader</td><td>Reads PDF, e-books, text and Markdown with no network access of its own.</td><td>Only the bookmarks you make, and the Pibrary address if you use one.</td></tr>
+  </table>
+
+  <h2>How they fit together</h2>
+  <ul>
+    <li><b>Browser to Downloader.</b> A right-click on a link in Null Browser can send the link to Null Downloader, with that site's sign-in if you choose. Null Downloader can open a sign-in page in Null Browser.</li>
+    <li><b>Downloader to Reader.</b> Release a file to your Downloads folder, then open it in Null Reader (<b>Open…</b>, or drop the file on its window).</li>
+    <li><b>Reader and Pibrary.</b> Null Reader can read books straight from a Pibrary on your own network.</li>
+  </ul>
+
+  <div class="call note"><span class="t">NOTE</span>These apps are separate from the Node Controller tools that run on a node. They run on your own Linux computer and know nothing about nodes.</div>
+
+  <div class="call care"><span class="t">NOT AN ANONYMITY TOOL</span>Null Browser is private, not anonymous. The sites you visit and your network still see your address. "Private" here means the apps leave nothing behind on your computer.</div>
+
+  <h1 class="ch" style="margin-top:1.4em">2 · Installing</h1>
+  <ol class="steps">
+    <li>Download the AppImage for the app from the repository's <b>Releases</b> page: <code>NullBrowser-X.Y.Z.AppImage</code>, <code>NullDownloader-X.Y.Z.AppImage</code> or <code>NullReader-X.Y.Z.AppImage</code>. Releases are marked pre-release and are unsigned.</li>
+    <li>Make the file executable (<code>chmod +x</code>) and run it.</li>
+    <li>For a menu entry in Null Browser or Null Downloader, press <b>Add to menu</b> in the toolbar (shown only when running from an AppImage). Null Reader has no such button; run its AppImage directly or make your own launcher.</li>
+  </ol>
+
+  <h2>Add to menu and Remove from menu</h2>
+  <p>Nothing is written until you press the button. It then copies the AppImage into a folder under
+    <code>~/.local/share/</code> (<code>null-browser/</code>, <code>null-downloader/</code>), writes a launcher in
+    <code>~/.local/share/applications/</code>, the icon under <code>~/.local/share/icons/</code>, and the same launcher on
+    your Desktop folder. <b>Remove from menu</b> takes every one of these away again. Null Browser and Null Downloader
+    also register their link schemes (<code>nullbrowser:</code>, <code>nulldl:</code> and the older <code>dsdl:</code>) so other
+    programs can hand them a link; removing from the menu gives those back.</p>
+
+  <h2>The RAM folder</h2>
+  <p>Null Browser, Null Downloader and Null Reader all do their working files in a folder under <code>/dev/shm</code>
+    (memory, not disk): <code>null-browser-…</code>, <code>null-downloader-&lt;uid&gt;</code>, <code>null-reader-…</code>.
+    It is private to your user. Null Browser and Null Reader remove theirs on quit and sweep any a crash left at the next
+    start. Null Downloader keeps its folder while it still holds partial or checked files (section 17).</p>
+  <div class="call tip"><span class="t">TIP</span>If a system has no <code>/dev/shm</code>, Null Browser says so at the bottom of its start page and uses the temporary folder until it closes.</div>
+  <div class="call note"><span class="t">SANDBOX</span>If your system blocks unprivileged user namespaces, the AppImage's start script turns Chromium's sandbox off so the app still starts without it. If you want the sandbox on, allow unprivileged user namespaces in your distribution's settings.</div>
+
+  <h1 class="ch" style="margin-top:1.4em">3 · What "private" means here</h1>
+  <ul>
+    <li><b>Nothing written, by default.</b> No history, no logs, no crash reports, no telemetry, no updater, no saved settings.</li>
+    <li><b>Your real home stays clean.</b> The packaged launchers point <code>HOME</code> and the temporary folders into the RAM folder before Chromium starts, so nothing lands in your real home by accident.</li>
+    <li><b>Deliberate exceptions only.</b> Each write outside the RAM folder happens after a button you press: saving a screenshot, a download, a release, a bookmark, <b>Add to menu</b>.</li>
+    <li><b>Checked, not trusted.</b> Files are checked against their first bytes. A check proves a file is what it says it is, not that it is safe. Your own app that opens it is still the last line of defense.</li>
+  </ul>
+  <p>Section 22 lists every write in one table.</p>
+</section>
+
+<!-- PART II -->
+<section class="chapter">
+  <div class="kicker">Part II · Null Browser</div>
+  <h1 class="ch">4 · The window and the toolbar</h1>
+  <p class="ch-lede">One window, one blank start page. Everything below is reachable from the toolbar.</p>
+
+  <figure>
+    <div class="mock">
+      <div class="bar"><span class="ttl" style="color:var(--yel)">Null Browser</span><span class="meta">0.24.1</span></div>
+      <div class="row" style="padding-top:.6em">
+        <span class="btn">◀</span><span class="btn">▶</span><span class="btn">⟳</span><span class="btn">⌂</span>
+        <span class="btn" style="flex:1;text-align:left;font-weight:400;color:var(--muted)">address</span>
+        <span class="btn c">Line</span><span class="btn c">Download</span><span class="btn c">View: Full</span>
+        <span class="btn c">Pop-ups</span><span class="btn c">RAM folder</span><span class="btn">Add to menu</span>
+        <span class="btn">☆</span><span class="btn">JIT: Off</span><span class="btn">✕</span>
+      </div>
+      <div class="txt" style="padding:.2em .8em .8em">A page area fills the rest of the window. A tab strip appears under the toolbar from the second tab on.</div>
+    </div>
+    <figcaption><b>The toolbar</b>, left to right.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>Control</th><th>What it does</th></tr>
+    <tr><td>◀ ▶ ⟳ ⌂</td><td>Back (Alt+Left), forward (Alt+Right), reload (Ctrl+R), and the blank page.</td></tr>
+    <tr><td>Line</td><td>Opens the Line row: slow mode, images, Save-Data, read ahead, Screenshot (section 7).</td></tr>
+    <tr><td>Download</td><td>Lists the page's downloadable files. Off until you allow downloads this run (section 9).</td></tr>
+    <tr><td>View: Full</td><td>How much of each page to show, from pictures only up to the full page (section 8).</td></tr>
+    <tr><td>Pop-ups</td><td>Finds pop-ups, overlays and ads on the page, and keeps the block list (section 6).</td></tr>
+    <tr><td>RAM folder</td><td>Opens this run's RAM folder in your file manager. It is removed when Null Browser closes.</td></tr>
+    <tr><td>Add to menu</td><td>The launcher described in section 2. Shown from an AppImage only.</td></tr>
+    <tr><td>☆</td><td>Bookmarks and <b>Import…</b> (section 10).</td></tr>
+    <tr><td>JIT: Off</td><td>Restarts the browser with faster JavaScript for one run, after asking (section 10).</td></tr>
+    <tr><td>✕</td><td>Clears the page and everything it kept (section 10).</td></tr>
+  </table>
+
+  <div class="call note"><span class="t">NO CLIPBOARD</span>The clipboard is off everywhere in Null Browser: copy, cut and paste keys are dropped in pages and in the toolbar, and a page cannot read or write the clipboard. There is no page context menu; the only right-click menu is the one on a link or a picture (section 6).</div>
+
+  <h1 class="ch" style="margin-top:1.4em">5 · Browsing</h1>
+  <h2>https first</h2>
+  <p>A public http address is upgraded to https. A site with no https page offers <b>Open anyway (not secure)</b>.
+    A certificate error is refused. Only a device on a private network (your router, a node) may be trusted, and only
+    until the browser closes.</p>
+
+  <h2>Cookies</h2>
+  <ul>
+    <li><b>Third-party cookies</b> are accepted and dropped: never stored, never sent. In a frame from another site, <code>document.cookie</code> reads empty and the Cookie Store API is gone.</li>
+    <li><b>A site's own cookies and storage</b> (local storage, IndexedDB, service workers, cache) do not outlive your visit. When you go to a different site, the site you leave is cleared completely: every address that loaded a page or a frame for it, and every cookie of its domain. Staying on one site, redirects included, clears nothing.</li>
+  </ul>
+
+  <h2>Pop-ups and Allow for this site</h2>
+  <p>A script pop-up opens as a hidden, muted window that fetches nothing and is closed after three seconds. A link you
+    click that would open a new window loads in the same page instead. If a site needs its real pop-up or its
+    third-party cookies (a sign-in, for example), press <b>Allow for this site</b> on the bar that appears. The site stays
+    allowed until the browser closes, and is exempt from the clearing above for that time.</p>
+
+  <h2>Pages cannot hold you</h2>
+  <p>A page's "Leave site?" request is always ignored. If a page does not answer within two seconds when you leave
+    it (stuck in a print dialog, for example), its process is ended and you move on. Cross-site jumps a page makes
+    on its own ask <b>Go / Stay</b>.</p>
+
+  <h2>Permissions</h2>
+  <p>Camera, microphone, location, notifications and every device are denied, always.</p>
+
+  <h2>Less information given away</h2>
+  <p>The user agent is plain Chromium with a short version, one language is sent, detailed client hints are dropped, and the
+    Referer between sites is cut to the origin (and dropped from https to http). The browser's own readouts
+    (<code>navigator.connection</code>, device memory, core count, battery) are removed. Screen size, time zone and fonts are not
+    touched, because changing them would be faking.</p>
+</section>
+
+<section class="chapter">
+  <h1 class="ch">6 · Tabs and the block list</h1>
+  <h2>Tabs</h2>
+  <p>Tabs open only from a right-click menu on a link or a picture. The menu has <b>Open link in new tab</b>,
+    <b>Open link in background tab</b> and <b>Open image in new tab</b>, each showing the host, only for http and https
+    addresses that are not on the block list. There are no other entries, no Copy.</p>
+  <ul>
+    <li>Up to eight tabs. The strip shows from two tabs on.</li>
+    <li>A new tab opens in the background and loads there. The page you were on stays in front.</li>
+    <li>With <b>Images: Off</b> or slow mode, a background tab fetches no pictures, fonts or pings until you open it.</li>
+    <li><b>Ctrl+W</b> closes a tab; <b>Ctrl+Tab</b> and <b>Ctrl+Shift+Tab</b> switch. Closing a tab, or leaving a site in one, clears that site unless another tab holds it or it is allowed.</li>
+    <li>A background tab may not leave its own site. Nothing about tabs is saved.</li>
+  </ul>
+
+  <h2>Pop-ups panel and block list</h2>
+  <p>Press <b>Pop-ups</b> to open the panel.</p>
+  <table>
+    <tr><th>Control</th><th>Use</th></tr>
+    <tr><td>Find on this page</td><td>Looks for overlays, covers and ads in frames on the page, and lists what it found.</td></tr>
+    <tr><td>Pick</td><td>Then click the unwanted thing on the page to select it.</td></tr>
+    <tr><td>Import list…</td><td>Adds host and element rules from a text file. Kept only until Null Browser closes.</td></tr>
+    <tr><td>Tried this run</td><td>A log of where pop-ups tried to point, with <b>Clear</b>.</td></tr>
+    <tr><td>Block list</td><td>The rules in force: host rules block requests, pop-ups and leave prompts; element rules hide things on the page.</td></tr>
+  </table>
+  <p>The list lives in memory for one run and survives the ✕ button. Nothing is written or exported. A page's own site
+    cannot be blocked from the panel.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">7 · The Line row</h1>
+  <p class="ch-lede">Press <b>Line</b>. Everything here lasts until Null Browser closes.</p>
+  <table>
+    <tr><th>Button</th><th>Choices</th><th>Effect</th></tr>
+    <tr><td>Slow</td><td>Auto, On, Off</td><td>In slow mode pictures are held and fetched one at a time, in the order you would see them, with resume; fonts, pings, prefetch and media preload are skipped. Auto turns it on when pages arrive slowly.</td></tr>
+    <tr><td>Images</td><td>On, Off</td><td>Off shows text only.</td></tr>
+    <tr><td>Save-Data</td><td>Off, On</td><td>Asks sites for lighter pages. Off by default because sites can see it.</td></tr>
+    <tr><td>Read ahead</td><td>Off, On</td><td>Loads the next page and its images when this one is done. Off by default because sites can see it.</td></tr>
+    <tr><td>Screenshot</td><td>+ Include toolbar</td><td>Makes a PDF of the page, off-screen parts included (or the whole window with the box ticked).</td></tr>
+  </table>
+  <p>While images wait, a <b>Stop images</b> button appears.</p>
+
+  <h2>Screenshot</h2>
+  <p>The PDF is made in a <code>quarantine/</code> folder inside the RAM folder and checked there: it must start with
+    <code>%PDF-</code>, end with <code>%%EOF</code>, hold a page and be within the size limit, and match its recorded hash.
+    It is saved to your Downloads folder only when you press <b>Save</b>; <b>Cancel</b> discards it.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">8 · View levels</h1>
+  <p>At each start the browser asks how much of each page to show; unanswered means the full page. Pressing
+    <b>View</b> opens the same four tiered tick boxes, and changing them reloads the page.</p>
+  <table>
+    <tr><th>Level</th><th>Boxes ticked</th><th>What shows</th></tr>
+    <tr><td>Pictures only</td><td>none</td><td>A gallery of the page's pictures. No page script runs.</td></tr>
+    <tr><td>+ Text</td><td>Text</td><td>Pictures and the page's text.</td></tr>
+    <tr><td>+ Links</td><td>Text, Links</td><td>Pictures, text and links.</td></tr>
+    <tr><td>+ Layout</td><td>…, the page's own layout, video and audio</td><td>The page as designed, but still no scripts.</td></tr>
+    <tr><td>Full page</td><td>…, Scripts</td><td>The ordinary page.</td></tr>
+  </table>
+  <p>Each box ticks the ones above it. Below the full page, the page's own security headers are replaced, so no page
+    script ever runs. In the picture levels the page is replaced by a gallery; pictures are fetched by the browser itself,
+    with no cookies and no referer, a check of their first bytes and size caps.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">9 · Downloads and opening files</h1>
+  <h2>Two separate things</h2>
+  <ol class="steps">
+    <li><b>Opening a PDF, audio or video file you clicked.</b> The file is fetched into the RAM folder, its type checked against its first bytes, and it is handed to your system app only after you answer <b>Open</b>. A file that finishes first waits for your answer. Anything else is refused.</li>
+    <li><b>The Download list.</b> Off until you answer <b>Allow downloads</b> at the start of the run (<b>Not now</b> leaves it off). It lists only the main page's links to PDF, MP3, WAV, WebM, MP4, JPG, PNG, GIF, MPEG and WebP.</li>
+  </ol>
+  <h2>Using the Download list</h2>
+  <p>Press <b>Download</b>, tick files, then <b>Queue</b> (<b>Cancel queue</b> stops it). <b>Scan again</b> rereads the page.
+    Each file is fetched with no cookies, checked in a quarantine folder in the RAM folder (structure, hidden code, SHA-256)
+    and then saved to Downloads with an atomic write that never overwrites. If a site answers 401 or 403,
+    <b>Retry with sign-in</b> sends the site's cookies for that one file only, held in memory and dropped afterwards.
+    <b>Clear finished</b> tidies the list.</p>
+  <div class="call care"><span class="t">CARE</span>The check confirms a file really is a PDF, audio or video file. It does not prove the file is safe. The app that opens it is your last line of defense.</div>
+</section>
+
+<section class="chapter">
+  <h1 class="ch">10 · Bookmarks, ✕ and JIT</h1>
+  <h2>Bookmarks</h2>
+  <p>The ☆ button opens the panel. <b>Import…</b> reads the <code>.html</code> bookmarks export that Chrome, Firefox, Edge and Safari
+    write. Only <code>http://</code> and <code>https://</code> links are read; everything else is skipped. The list holds up to 500, lives
+    only in memory, and is gone when Null Browser closes. It survives the ✕ button.</p>
+  <h2>✕ clears everything</h2>
+  <p>It clears pages, storage, cache, sign-ins, allowed sites, trusted certificates, queues, watchdog counts and downloads
+    in the RAM folder, and closes all tabs but one. It keeps bookmarks, the block list, <code>quarantine/</code> and the
+    toolbar settings.</p>
+  <h2>JIT: Off / On</h2>
+  <p>JavaScript JIT compilation is off by default, which makes some pages slower but removes a class of attacks. The JIT
+    button asks first (<b>Restart</b> / <b>Cancel</b>), then restarts the browser as a whole new process with the JIT on
+    or off for that run only. Nothing is remembered: the next start is JIT off again. GPU acceleration is always off, so
+    no graphics-driver caches are written to disk.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">11 · Watchdog, and sending links to Null Downloader</h1>
+  <h2>Watchdog notices</h2>
+  <p>A watchdog clears a site's data and tells you, naming the site and why, when that site:</p>
+  <ul>
+    <li>crashes the page twice in a minute;</li>
+    <li>sends two disguised files in two minutes;</li>
+    <li>keeps opening pop-ups after the cap, three times in thirty seconds;</li>
+    <li>has the page contact fifteen different hosts in ten seconds;</li>
+    <li>pins the page's process above 60% of a CPU core for three five-second samples while nothing is clicked or typed.</li>
+  </ul>
+  <p>It only clears and tells you; the page stays open. An allowed site is exempt.</p>
+
+  <h2>Send to Null Downloader</h2>
+  <p>Right-click a link:</p>
+  <ul>
+    <li><b>Send link to Null Downloader (host)</b> passes the link.</li>
+    <li><b>Send link with <i>host</i> sign-in to Null Downloader</b> also sends that site's cookies for the link from this run's in-memory session (one line, 8 KB at most). If the site has none, the link goes without one and the notice says so.</li>
+  </ul>
+  <p>Delivery is over a private socket in Null Downloader's RAM folder. With no downloader running, a link without a
+    sign-in goes out as a <code>nulldl:</code> link, and a sign-in is <b>never</b> sent that way.</p>
+
+  <h2>Links from other apps</h2>
+  <p>A link handed to Null Browser at start, by a second start, or as a <code>nullbrowser:</code> link only shows an
+    <b>Open / Ignore</b> bar. Nothing from outside loads without you.</p>
+</section>
+
+<!-- PART III -->
+<section class="chapter">
+  <div class="kicker">Part III · Null Downloader</div>
+  <h1 class="ch">12 · The window and the queue</h1>
+  <p class="ch-lede">A download manager built for a line that drops. Files go one at a time, in order.</p>
+
+  <table>
+    <tr><th>Control</th><th>What it does</th></tr>
+    <tr><td>Line</td><td><b>Auto</b>, <b>Slow</b> or <b>Fast</b>. On a slow line each file is fetched in 256 KB pieces, so a drop loses little. Auto measures the line; the status shows <b>Line: fast</b> or slow and the current speed.</td></tr>
+    <tr><td>Address field + Add</td><td>Paste a link, a page, a feed, a book link or <code>github/owner</code> and press <b>Add</b>. You can also drop links on the window.</td></tr>
+    <tr><td>Save to · Folder…</td><td>Where released files go. The default is your Downloads folder.</td></tr>
+    <tr><td>Pause all</td><td>Stops the queue after the current file; press again to start. Files finish, then wait.</td></tr>
+    <tr><td>Feeds</td><td>Opens the followed feeds (section 15).</td></tr>
+    <tr><td>Clear finished</td><td>Takes saved and cancelled files off the list.</td></tr>
+    <tr><td>Add to menu</td><td>As in section 2. Registers <code>nulldl:</code> and <code>dsdl:</code> links.</td></tr>
+  </table>
+
+  <h2>How a file is fetched</h2>
+  <ul>
+    <li>Straight into a file in the RAM folder, never held in memory.</li>
+    <li>Resumed with <code>Range</code> and <code>If-Range</code>, so a changed file starts over instead of corrupting.</li>
+    <li>At most five redirects, and never from https to http.</li>
+    <li>A stall timeout (60 seconds), then retries that never give up while the line is down.</li>
+    <li>The queue holds up to 500 items.</li>
+  </ul>
+
+  <h1 class="ch" style="margin-top:1.4em">13 · Quarantine and Release</h1>
+  <p>Partial files and finished files wait in the RAM folder <code>/dev/shm/null-downloader-&lt;uid&gt;/</code> (private to your user,
+    never a link or another user's folder). A finished file is checked there and reaches your folder only when you press
+    <b>Release</b>.</p>
+  <table>
+    <tr><th>Verdict</th><th>What it means</th><th>What you do</th></tr>
+    <tr><td>Clean</td><td>The file's first bytes match its name.</td><td><b>Release</b>, once.</td></tr>
+    <tr><td>Program or script</td><td>An executable or a <code>#!</code> script.</td><td>Release needs a second click.</td></tr>
+    <tr><td>Held</td><td>The first bytes do not match its name (a program dressed as a PDF).</td><td>A second click, or <b>Look inside</b> first (section 16).</td></tr>
+  </table>
+  <p>Release checks the file's hash before and after, never overwrites an existing file, and never makes the file
+    executable. Any file type is allowed; the check decides how careful the app is, not whether it fetches.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">14 · Adding things</h1>
+  <h2>A file link</h2>
+  <p>Paste it and press <b>Add</b>. It joins the queue.</p>
+  <h2>A web page</h2>
+  <p>An HTML answer is read as text, never run, and its file links are listed for you to tick. What is queued comes only from
+    that stored list, never from a string the window sends.</p>
+  <h2>A file that needs a sign-in</h2>
+  <p>A 401 or 403 file offers three choices: <b>Open in browser</b> (your system browser, http and https only),
+    <b>Open in Null Browser</b> (available once Null Browser's <code>nullbrowser:</code> link is registered), and <b>Add sign-in…</b>.
+    The sign-in is a pasted Cookie or Authorization value, held in memory only, sent only to that link's own site (a redirect
+    to another site is requested again without it), and dropped when the file is done or the app closes. It is never written to the queue file.</p>
+  <h2>Links from other apps</h2>
+  <p>A link given on the command line, by a second start, as a <code>nulldl:</code> (or old <code>dsdl:</code>) link or from Null
+    Browser waits in the <b>Add to queue?</b> card. Check where they lead, then <b>Add</b> or <b>Ignore</b>. Nothing from outside is queued
+    without you. A cookie that came with a Null Browser link becomes that file's in-memory sign-in when you press <b>Add</b>; the window never sees it.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">15 · Feeds, books and GitHub releases</h1>
+  <h2>Podcasts and feeds</h2>
+  <p>An RSS or Atom link (5 MB at most) lists its newest 500 episodes; tick the ones you want. They are saved under tidy
+    names, <code>Show - YYYY-MM-DD - Title.ext</code>. <b>Follow</b> keeps the feed (its address, title, what you have seen and the last check,
+    nothing else). New episodes are queued at start and every six hours, at most 20 per check, and only when nothing else is
+    downloading. <b>Check now</b> runs it at once. Followed episodes still wait in quarantine for you to release.</p>
+  <h2>Project Gutenberg and LibriVox</h2>
+  <p>Paste a book link. The app reads only the catalogue record, and offers formats smallest first (EPUB, Kindle, text);
+    a LibriVox audiobook is offered chapter by chapter first, or as one ZIP. You can tick a credit file, which the app writes
+    on release and never downloads. Nothing is fetched that you did not pick. There is no bulk download for Gutenberg, and after ten
+    Gutenberg books in a run the app says so, because their rules ask robots to use mirrors.</p>
+  <h2>GitHub release downloads</h2>
+  <p>Type <code>github/owner</code>, <code>github/owner/repo</code> or paste a github.com link, then <b>Add</b>. The owner's own
+    repositories (forks left out, the 20 most recent) are looked up through GitHub's public API with no sign-in, and their
+    release downloads are listed newest first, marked <b>Stable</b> or <b>Testing</b> from GitHub's pre-release flag.
+    Manuals, documents and scripts are left out. GitHub allows 60 anonymous lookups an hour; the app says so when GitHub refuses.</p>
+  <div class="call note"><span class="t">DECLINED</span>Services whose terms forbid downloading (YouTube and the like) are declined, and DRM is never removed. A new site reader is added only after its terms are checked.</div>
+</section>
+
+<section class="chapter">
+  <h1 class="ch">16 · Look inside, clean copies and a second opinion</h1>
+  <p class="ch-lede">For a held file you are unsure about. Nothing here changes the original.</p>
+  <ol class="steps">
+    <li><b>Look inside.</b> Finds hidden parts and their byte ranges: data after a picture's end, a picture's text, comment and extension blocks, web page code, <code>#!</code> scripts and programs. It extracts their readable text (48 KB at most). Nothing is sent anywhere.</li>
+    <li><b>Make clean copy</b> (PNG, JPG, GIF and WebP). Rebuilds the picture from its own image parts only, without decoding it, drops EXIF, comments and anything after the end, checks it again, and adds it to the queue as <code>name (cleaned).ext</code>, ready to release. The original stays held.</li>
+    <li><b>Analyze…</b> sends only the extract, not the file, to Claude and/or Gemini, only when you press <b>Send</b>. You paste your own API key; it is kept in memory only and never written. The prompt tells the model the extract is untrusted data. The answer is shown as plain text and not saved.</li>
+  </ol>
+  <div class="call care"><span class="t">PRIVACY</span>Analyze sends the file's name, type, size, why it was held and the extracted text to the service you choose, with your own key. Leave it alone if the file is private.</div>
+
+  <h1 class="ch" style="margin-top:1.4em">17 · Restarts, staging, and working with Null Browser</h1>
+  <h2>Kept across restarts</h2>
+  <p>The queue is saved in <code>queue.json</code> in the data folder (<code>~/.config/Null Downloader/</code>, 0600), at most every two seconds and on quit. It is
+    cleaned like new input when read back, and a damaged file is set aside. No sign-in, cookie or header is ever written there.
+    On quit the RAM folder is kept while it holds partial or checked files, so downloads resume from the last byte; it is removed once
+    nothing waits in it. After a reboot the RAM is gone, so those files start again.</p>
+  <h2>Needs room: Stage on disk</h2>
+  <p>A file too big for RAM stops as <b>needs room</b>. <b>Stage on disk</b> continues it in <code>~/.config/Null Downloader/staging/</code>
+    (private to you), with the same quarantine and release.</p>
+  <h2>With Null Browser</h2>
+  <ul>
+    <li>Null Browser's right-click entries (section 11) deliver a link, or a link with that site's sign-in, to the <b>Add to queue?</b> card over a user-only Unix socket. It is not a network port.</li>
+    <li>With nothing running, a <code>nulldl:</code> link opens the downloader.</li>
+    <li><b>Open in Null Browser</b> appears once <code>nullbrowser:</code> links are registered by Null Browser's <b>Add to menu</b>.</li>
+  </ul>
+</section>
+
+<!-- PART IV -->
+<section class="chapter">
+  <div class="kicker">Part IV · Null Reader</div>
+  <h1 class="ch">18 · The window and opening files</h1>
+  <p class="ch-lede">A quiet reader. It makes no network requests of its own (only to a Pibrary you connect).</p>
+  <table>
+    <tr><th>Control</th><th>Shortcut</th><th>What it does</th></tr>
+    <tr><td>Open…</td><td>Ctrl+O</td><td>Open a file. You can also drop a file on the window.</td></tr>
+    <tr><td>Pibrary</td><td>Ctrl+L</td><td>Opens the Pibrary connection and shelves (section 20).</td></tr>
+    <tr><td>View: Formatted / As written</td><td></td><td>Text only. See section 19.</td></tr>
+    <tr><td>View: Pages / Reflow</td><td></td><td>Shown for a PDF. See section 19.</td></tr>
+    <tr><td>Text: Light / Regular / Bold</td><td></td><td>The font weight.</td></tr>
+    <tr><td>A− / A+</td><td>Ctrl+- / Ctrl+=</td><td>Smaller or larger text. <b>Ctrl+0</b> resets the size. In PDF Pages view, zoom runs from 50% to 300%.</td></tr>
+    <tr><td>Bookmark</td><td>Ctrl+D</td><td>Keep this place.</td></tr>
+    <tr><td>Bookmarks</td><td>Ctrl+B</td><td>The bookmark list.</td></tr>
+  </table>
+  <p>Opening does not remember anything: no recent-files list and no last position are kept. Even the file chooser's own
+    recent list stays inside the RAM folder.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">19 · Formats and reading comforts</h1>
+  <table>
+    <tr><th>Kind</th><th>Formats</th><th>How it shows</th></tr>
+    <tr><td>Text</td><td>Plain text</td><td><b>Formatted</b> (the default) uses Readex Pro Light with a space between paragraphs. Hard-wrapped lines are joined into paragraphs that reflow to the window; headings, verse and section breaks are recognised. <b>As written</b> keeps the file's own lines.</td></tr>
+    <tr><td>Markdown</td><td>.md</td><td>Headings, lists, quotes and code, built as plain text, never as HTML.</td></tr>
+    <tr><td>Logs, CSV, code</td><td></td><td>Line for line in the monospace font.</td></tr>
+    <tr><td>E-books</td><td>EPUB, Kindle MOBI and AZW3 (including Huffman-compressed), FictionBook (FB2), Word (DOCX), OpenDocument (ODT), RTF, CBZ comics</td><td>With their pictures. Read by the app's own code, no libraries. DRM-locked books are refused, never unlocked. Encrypted and zip64 archives are refused.</td></tr>
+    <tr><td>PDF</td><td>PDF</td><td>Two views, below. A bundled pdf.js draws it. A PDF's own scripts never run and it has no links or form fields.</td></tr>
+  </table>
+
+  <h2>PDF: Pages and Reflow</h2>
+  <ul>
+    <li><b>Pages</b> shows the PDF as printed, page under page. Only the pages near the screen are drawn.</li>
+    <li><b>Reflow</b> joins the printed lines into paragraphs that fit the window, turns larger lines into headings, drops running heads and footers and page numbers, and puts back words hyphenated at a line end. A scanned PDF with no text says so and stays on Pages.</li>
+  </ul>
+  <p>Places are page-based, so a bookmark made in one view works in the other. A bookmark made on Pages is labelled with its page.</p>
+
+  <h2>Per-run comforts</h2>
+  <p>Weight, text size and the view are for the current run only and are not saved.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">20 · Bookmarks and Pibrary</h1>
+  <h2>Bookmarks</h2>
+  <p>Press <b>Bookmark</b> (Ctrl+D) to keep your place. The list shows bookmarks <b>In this file</b> and <b>Other files</b>.
+    A bookmark holds the file's base name, its SHA-256 fingerprint, its size, a place, a percent and a label. It never holds a
+    folder path. A moved file is found again by its fingerprint. Bookmarks are the only thing Null Reader writes:
+    <code>bookmarks.json</code> in <code>~/.config/null-reader/</code> (private to you, atomic, written only on add, rename or remove).
+    Up to 200 per book and 2000 in all.</p>
+  <h2>Pibrary</h2>
+  <p>Press <b>Pibrary</b> (Ctrl+L), enter the address and password, and <b>Connect</b>. It reads the Books tab (Pibrary 0.18.0 and later)
+    and the PDF shelf.</p>
+  <ul>
+    <li>Only a private address, a 44.x address, a <code>.local</code>-style or a plain node name is accepted. Before sending the password the app checks that the address really is a Pibrary.</li>
+    <li>The address is kept with the bookmarks (<b>Forget address</b> removes it). The password and cookie stay in memory; <b>Disconnect</b> forgets the login.</li>
+    <li>Books are fetched into memory. <b>Refresh</b> rereads the shelf.</li>
+    <li>Your place in a Pibrary book is saved on the Pibrary, so another device can continue where you stopped. Pibrary keeps this only for a USB library.</li>
+  </ul>
+</section>
+
+<!-- PART V -->
+<section class="chapter">
+  <div class="kicker">Part V · Reference</div>
+  <h1 class="ch">21 · Workflows</h1>
+  <h2>A podcast, from page to ear</h2>
+  <ol class="steps">
+    <li>In Null Browser, right-click the feed link and choose <b>Send link to Null Downloader</b>.</li>
+    <li>In Null Downloader, check the <b>Add to queue?</b> card and press <b>Add</b>. The feed lists its episodes; tick some and queue them, or press <b>Follow</b>.</li>
+    <li>When files finish they wait in quarantine. Press <b>Release</b> on the clean ones.</li>
+    <li>Play them with your own player.</li>
+  </ol>
+  <h2>A book from Project Gutenberg</h2>
+  <ol class="steps">
+    <li>Paste the book link into Null Downloader and <b>Add</b>. Choose EPUB or text from the formats offered.</li>
+    <li>Release it, then open it in Null Reader with <b>Open…</b> or drop it on the window.</li>
+    <li>Press <b>Bookmark</b> to keep your place.</li>
+  </ol>
+  <h2>A file behind a sign-in</h2>
+  <ol class="steps">
+    <li>Sign in to the site in Null Browser.</li>
+    <li>Right-click the link and choose <b>Send link with <i>host</i> sign-in to Null Downloader</b>.</li>
+    <li>Add it from the card. The cookie is used for that one file and then dropped.</li>
+  </ol>
+  <h2>A suspicious file</h2>
+  <ol class="steps">
+    <li>The file shows as held. Do not release it yet.</li>
+    <li><b>Look inside</b>. If it is a picture, <b>Make clean copy</b> and release the copy instead.</li>
+    <li>If you still doubt it, <b>Analyze…</b> with your own key, or <b>Cancel</b> it.</li>
+  </ol>
+  <h2>A slow line</h2>
+  <p>Set Null Downloader's Line to <b>Slow</b> and Null Browser's slow mode to <b>On</b>, <b>Images: Off</b> when you only need text,
+    and tick <b>Save-Data</b> if you accept that sites can see it.</p>
+
+  <h1 class="ch" style="margin-top:1.4em">22 · The privacy and storage table</h1>
+  <table>
+    <tr><th>App</th><th>What is written</th><th>Where</th><th>When</th></tr>
+    <tr><td>Browser</td><td>Working files, pictures held in slow mode</td><td>RAM folder</td><td>While running; removed on quit</td></tr>
+    <tr><td>Browser</td><td>Screenshot PDF</td><td>Downloads</td><td>You press <b>Save</b></td></tr>
+    <tr><td>Browser</td><td>A downloaded file</td><td>Downloads</td><td>You queue it from the Download list</td></tr>
+    <tr><td>Browser</td><td>Launcher, icon, AppImage copy</td><td><code>~/.local/share/</code>, Desktop</td><td>You press <b>Add to menu</b></td></tr>
+    <tr><td>Downloader</td><td>Partial and checked files</td><td>RAM folder</td><td>While queued</td></tr>
+    <tr><td>Downloader</td><td><code>queue.json</code>, <code>feeds.json</code></td><td><code>~/.config/Null Downloader/</code></td><td>Queue changes; no sign-ins or cookies</td></tr>
+    <tr><td>Downloader</td><td>Staged files</td><td><code>…/Null Downloader/staging/</code></td><td>You press <b>Stage on disk</b></td></tr>
+    <tr><td>Downloader</td><td>A released file</td><td>Your chosen folder</td><td>You press <b>Release</b></td></tr>
+    <tr><td>Reader</td><td>Working files</td><td>RAM folder</td><td>Removed on quit</td></tr>
+    <tr><td>Reader</td><td><code>bookmarks.json</code> (name, hash, place, no path; Pibrary address)</td><td><code>~/.config/null-reader/</code></td><td>Add, rename or remove a bookmark; connect</td></tr>
+  </table>
+  <p>Everything else is in memory: browsing, cookies, sign-ins, the Pibrary password, API keys, and the block list.</p>
+
+  <h2>What each app never does</h2>
+  <ul>
+    <li>No updater, telemetry, crash reporter, log file, devtools or debugging switches (the packaged apps refuse them).</li>
+    <li>No camera, microphone, location or notification access.</li>
+    <li>Null Reader makes no network request except to a Pibrary you connect.</li>
+  </ul>
+</section>
+
+<section class="chapter">
+  <h1 class="ch">23 · Shortcuts and limits</h1>
+  <h2>Shortcuts</h2>
+  <table>
+    <tr><th>App</th><th>Keys</th></tr>
+    <tr><td>Browser</td><td>Alt+Left, Alt+Right (back, forward) · Ctrl+R (reload) · Ctrl+W (close tab) · Ctrl+Tab and Ctrl+Shift+Tab (switch tabs). Copy, cut and paste are disabled.</td></tr>
+    <tr><td>Reader</td><td>Ctrl+O open · Ctrl+L Pibrary · Ctrl+D bookmark · Ctrl+B bookmark list · Ctrl+= / Ctrl+- text size · Ctrl+0 reset size</td></tr>
+  </table>
+
+  <h2>Limits</h2>
+  <table>
+    <tr><th>App</th><th>Limit</th></tr>
+    <tr><td>Browser</td><td>8 tabs · 500 imported bookmarks · 8 KB of sign-in cookies per hand-off · up to 3 hidden pop-up windows at once · downloads limited to the ten listed types</td></tr>
+    <tr><td>Downloader</td><td>500 queue items · 256 KB pieces on a slow line · 60 s stall timeout · 5 redirects · 5 MB per feed · 500 newest episodes listed · 20 new episodes per feed check · 200 GitHub files listed · 48 KB extract for Look inside</td></tr>
+    <tr><td>Reader</td><td>2000 bookmarks, 200 per book · 16 MB per e-book picture, 160 MB of pictures in all · 200,000 blocks per book · PDF zoom 50%–300%, at most 14 pages drawn at a time</td></tr>
+  </table>
+
+  <h1 class="ch" style="margin-top:1.4em">24 · Troubleshooting and glossary</h1>
+  <h2>Troubleshooting</h2>
+  <table>
+    <tr><th>You see</th><th>Try</th></tr>
+    <tr><td>The AppImage does not start</td><td>Make it executable. If your system blocks unprivileged user namespaces, the start script turns the sandbox off and the app still starts, without the sandbox.</td></tr>
+    <tr><td>Null Browser says there is no RAM folder</td><td>Your system has no <code>/dev/shm</code>. The browser works from the temporary folder until it closes.</td></tr>
+    <tr><td>A site's sign-in does not stick</td><td>Press <b>Allow for this site</b>. Third-party cookies and leaving-a-site clearing are otherwise on.</td></tr>
+    <tr><td>Pictures arrive slowly or not at all</td><td>Slow mode fetches them one at a time. Set <b>Images: Off</b>, or switch slow mode off. In a background tab they load when you open it.</td></tr>
+    <tr><td>The Download button does nothing</td><td>Downloads are off until you answer <b>Allow downloads</b>. Restart and allow, or use the right-click send to Null Downloader instead.</td></tr>
+    <tr><td>A download stops as "needs room"</td><td>The RAM folder is full. Use <b>Stage on disk</b>.</td></tr>
+    <tr><td>A file is held</td><td>Its first bytes do not match its name. Use <b>Look inside</b> before releasing.</td></tr>
+    <tr><td>Downloads vanished after a reboot</td><td>Partial files live in RAM. The queue is kept; the files start again.</td></tr>
+    <tr><td>A book "does not read yet" or is refused</td><td>It may be DRM-locked, encrypted, or damaged. DRM is refused, never removed.</td></tr>
+    <tr><td>A moved book lost its bookmarks</td><td>Bookmarks match on the file's contents. If the file was edited or re-saved, its fingerprint changed.</td></tr>
+    <tr><td>Pibrary will not connect</td><td>Only private, 44.x, <code>.local</code> and plain node addresses are accepted, and the address must answer as a Pibrary.</td></tr>
+  </table>
+
+  <h2>Glossary</h2>
+  <table>
+    <tr><th>Term</th><th>Meaning</th></tr>
+    <tr><td>RAM folder</td><td>A private folder under <code>/dev/shm</code>, held in memory, removed when the app ends.</td></tr>
+    <tr><td>Quarantine</td><td>The place a file waits while it is checked, before you release it.</td></tr>
+    <tr><td>Release</td><td>Saving a checked file to your folder, without overwriting and never executable.</td></tr>
+    <tr><td>Held file</td><td>A file whose first bytes do not match its name.</td></tr>
+    <tr><td>Allow for this site</td><td>Lets a site's pop-ups open and keeps its third-party cookies, until the browser closes.</td></tr>
+    <tr><td>Block list</td><td>In-memory host and element rules for one run.</td></tr>
+    <tr><td>Line</td><td>The slow-line settings in Null Browser, or the Auto, Slow and Fast switch in Null Downloader.</td></tr>
+    <tr><td>Reflow</td><td>Joining printed lines into paragraphs that fit the window.</td></tr>
+    <tr><td>Pibrary</td><td>A media library on a Pi, whose Books tab Null Reader can read.</td></tr>
+    <tr><td>AppImage</td><td>A single-file Linux program you make executable and run.</td></tr>
+  </table>
+  <p style="font-size:8pt;color:var(--muted);margin-top:1.4em">Changes to the apps are recorded in <code>changelogs/nullbrowser.md</code>, <code>changelogs/nulldownloader.md</code> and <code>changelogs/nullreader.md</code>.</p>
+</section>
+
+</body>
+</html>
