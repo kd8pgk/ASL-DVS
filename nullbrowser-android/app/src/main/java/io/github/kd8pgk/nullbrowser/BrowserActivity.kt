@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
-import android.widget.CheckBox
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -87,8 +86,6 @@ class BrowserActivity : Activity() {
     private var shotWindow = false
     private var shotSeq = 0
     private var pendingShot: ShotRec? = null
-    private lateinit var lineShot: Button
-    private lateinit var lineWindow: CheckBox
 
     private class ShotRec(val file: File, val sha: String, val pages: Int)
     private lateinit var line: SlowLine
@@ -106,17 +103,10 @@ class BrowserActivity : Activity() {
     private var topSite = ""
     private lateinit var dlSheet: DlSheet
     private var storageWaiting: (() -> Unit)? = null
-    private lateinit var viewBtn: Button
     private var popNoticed = false
     private var starvedActive = 0
-    private lateinit var lineBtn: Button
-    private lateinit var lineRow: View
     private lateinit var lineStatus: View
     private lateinit var lineText: TextView
-    private lateinit var lineMode: Button
-    private lateinit var lineImages: Button
-    private lateinit var lineSave: Button
-    private lateinit var lineAhead: Button
 
     private class Pending(
         val kind: Kind,
@@ -145,16 +135,8 @@ class BrowserActivity : Activity() {
         errorBody = findViewById(R.id.errorBody)
         errorMain = findViewById(R.id.errorMain)
         errorRetry = findViewById(R.id.errorRetry)
-        lineBtn = findViewById(R.id.lineBtn)
-        lineShot = findViewById(R.id.lineShot)
-        lineWindow = findViewById(R.id.lineWindow)
-        lineRow = findViewById(R.id.lineRow)
         lineStatus = findViewById(R.id.lineStatus)
         lineText = findViewById(R.id.lineText)
-        lineMode = findViewById(R.id.lineMode)
-        lineImages = findViewById(R.id.lineImages)
-        lineSave = findViewById(R.id.lineSave)
-        lineAhead = findViewById(R.id.lineAhead)
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
 
@@ -175,15 +157,10 @@ class BrowserActivity : Activity() {
         watchdog = Watchdog { site, why -> runOnUiThread { flagSite(site, why) } }
         popSheet = PopSheet(this, pop, { chooseBlockList() }, { siteInfo() }, { toggleSite() })
         bmSheet = BookmarkSheet(this, bookmarks, { navigate(it) }) { chooseBookmarks() }
-        findViewById<Button>(R.id.bmBtn).setOnClickListener { bmSheet.show() }
         pop.onPicked = { popSheet.show() }
-        findViewById<Button>(R.id.popBtn).setOnClickListener { popSheet.show() }
-        viewBtn = findViewById(R.id.viewBtn)
-        viewGuard = ViewGuard(web) { runOnUiThread { renderView() } }
+        viewGuard = ViewGuard(web) { }
         viewGuard.userAgent = web.settings.userAgentString
         viewGuard.imagesOn = { line.images }
-        viewBtn.setOnClickListener { showViewDialog() }
-        renderView()
         dl = DlGuard(web, { showNotice(it) }, { bytes, name, mime -> writeToDownloads(bytes, name, mime) }) { runOnUiThread { if (::dlSheet.isInitialized) dlSheet.refresh() } }
         dl.userAgent = web.settings.userAgentString
         dl.onFakeFile = { href -> watchdog.noteFakeFile(Sites.siteOfHost(Sites.hostOfUrl(href))) }
@@ -194,10 +171,7 @@ class BrowserActivity : Activity() {
             onSendPage = { showNotice(HandOff.send(this, listOf(web.url))) },
             onSendSigned = { href -> showNotice(HandOff.sendWithSignIn(this, href, android.webkit.CookieManager.getInstance().getCookie(href))) },
         )
-        findViewById<Button>(R.id.dlBtn).setOnClickListener {
-            dlSheet.show()
-            if (dl.allowed) dl.scan(true)
-        }
+        findViewById<FrameLayout>(R.id.titleHost).addView(Chrome.titleLine(this, getString(R.string.app_name)))
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -414,23 +388,7 @@ class BrowserActivity : Activity() {
         findViewById<ImageButton>(R.id.reload).setOnClickListener { web.reload() }
         findViewById<ImageButton>(R.id.home).setOnClickListener { wipeAll() }
         errorRetry.setOnClickListener { lastMainError?.let { navigate(it) } ?: web.reload() }
-        lineBtn.setOnClickListener {
-            lineRow.visibility = if (lineRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        findViewById<Button>(R.id.lineClose).setOnClickListener { lineRow.visibility = View.GONE }
-        lineMode.setOnClickListener {
-            line.setMode(when (line.mode) {
-                SlowMode.AUTO -> SlowMode.ON
-                SlowMode.ON -> SlowMode.OFF
-                SlowMode.OFF -> SlowMode.AUTO
-            })
-        }
-        lineImages.setOnClickListener { line.setImages(!line.images) }
-        lineSave.setOnClickListener { line.setSaveData(!line.saveData) }
-        lineAhead.setOnClickListener { line.setReadAhead(!line.readAhead) }
-        lineWindow.isChecked = false
-        lineWindow.setOnCheckedChangeListener { _, on -> shotWindow = on }
-        lineShot.setOnClickListener { takeShot() }
+        findViewById<View>(R.id.menuBtn).setOnClickListener { showMenu(it) }
         findViewById<Button>(R.id.lineStop).setOnClickListener { line.stop() }
         renderLine()
 
@@ -450,9 +408,32 @@ class BrowserActivity : Activity() {
         web.post { askView() }
     }
 
-    private fun renderView() {
-        if (isDestroyed) return
-        viewBtn.text = "View: " + ViewTier.SHORT[viewGuard.tier]
+    private fun showMenu(anchor: View) {
+        Chrome.showMenu(anchor, listOf(
+            Chrome.Item({ getString(when (line.mode) {
+                SlowMode.AUTO -> R.string.slow_auto
+                SlowMode.ON -> R.string.slow_on
+                SlowMode.OFF -> R.string.slow_off
+            }) }) {
+                line.setMode(when (line.mode) {
+                    SlowMode.AUTO -> SlowMode.ON
+                    SlowMode.ON -> SlowMode.OFF
+                    SlowMode.OFF -> SlowMode.AUTO
+                })
+            },
+            Chrome.Item({ getString(if (line.images) R.string.images_on else R.string.images_off) }) { line.setImages(!line.images) },
+            Chrome.Item({ getString(if (line.saveData) R.string.save_data_on else R.string.save_data_off) }) { line.setSaveData(!line.saveData) },
+            Chrome.Item({ getString(if (line.readAhead) R.string.read_ahead_on else R.string.read_ahead_off) }) { line.setReadAhead(!line.readAhead) },
+            Chrome.Item({ getString(R.string.screenshot) }) { takeShot() },
+            Chrome.Item({ getString(if (shotWindow) R.string.shot_window_on else R.string.shot_window_off) }) { shotWindow = !shotWindow },
+            Chrome.Item({ getString(R.string.bookmarks) }) { bmSheet.show() },
+            Chrome.Item({ getString(R.string.downloads) }) {
+                dlSheet.show()
+                if (dl.allowed) dl.scan(true)
+            },
+            Chrome.Item({ "View: " + ViewTier.SHORT[viewGuard.tier] }) { showViewDialog() },
+            Chrome.Item({ getString(R.string.pop) }) { popSheet.show() },
+        ))
     }
 
     private fun askView() {
@@ -558,15 +539,6 @@ class BrowserActivity : Activity() {
 
     private fun renderLine() {
         if (isDestroyed) return
-        lineBtn.text = getString(if (line.active()) R.string.line_slow else R.string.line)
-        lineMode.text = getString(when (line.mode) {
-            SlowMode.AUTO -> R.string.slow_auto
-            SlowMode.ON -> R.string.slow_on
-            SlowMode.OFF -> R.string.slow_off
-        })
-        lineImages.text = getString(if (line.images) R.string.images_on else R.string.images_off)
-        lineSave.text = getString(if (line.saveData) R.string.save_data_on else R.string.save_data_off)
-        lineAhead.text = getString(if (line.readAhead) R.string.read_ahead_on else R.string.read_ahead_off)
         val text = line.status()
         lineText.text = text
         lineStatus.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE

@@ -1,6 +1,14 @@
 # Null Browser Mobile changelog
 
-Current version: `0.11.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.12.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.12.0 (2026-12-04)
+
+The top of the screen is now the same in all three Null Android apps: a title line (the app name and a small version number, nothing else), then an input row with a right-justified **⋮** menu holding the tools and options. `Chrome.kt` (title line, ⋮ button, dropdown) is kept identical in the three apps apart from the package line (`KT_COPIES`).
+
+- **Title line** "Null Browser" with the version.
+- **Row 2** keeps back, forward, reload, the address box and ✕ as they were; the **Tools** button and its button strip are gone.
+- **⋮ menu** holds Slow, Images, Save-Data, Read ahead, Screenshot, Include toolbar, Bookmarks, Downloads, View and Pop-ups, each toggle showing its state. The "Stop images" status line stays.
 
 ## 0.11.0 (2026-12-02)
 

@@ -5,6 +5,11 @@
     android:orientation="vertical"
     android:background="@color/bg">
 
+    <FrameLayout
+        android:id="@+id/titleHost"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -59,13 +64,6 @@
             android:paddingStart="10dp"
             android:paddingEnd="10dp" />
 
-        <Button
-            android:id="@+id/lineBtn"
-            style="?android:attr/buttonStyleSmall"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:text="@string/line" />
 
         <ImageButton
             android:id="@+id/home"
@@ -75,6 +73,17 @@
             android:contentDescription="@null"
             android:src="@android:drawable/ic_menu_close_clear_cancel"
             android:tint="@color/text" />
+
+        <TextView
+            android:id="@+id/menuBtn"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/menu"
+            android:gravity="center"
+            android:text="⋮"
+            android:textColor="@color/text"
+            android:textSize="24sp" />
     </LinearLayout>
 
     <TextView
@@ -117,99 +126,6 @@
             android:layout_height="wrap_content"
             android:text="@string/cancel" />
     </LinearLayout>
-
-    <HorizontalScrollView
-        android:id="@+id/lineRow"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/card"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:padding="6dp">
-
-            <Button
-                android:id="@+id/lineMode"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/slow_auto" />
-
-            <Button
-                android:id="@+id/lineImages"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/images_on" />
-
-            <Button
-                android:id="@+id/lineSave"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/save_data_off" />
-
-            <Button
-                android:id="@+id/lineAhead"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/read_ahead_off" />
-
-            <Button
-                android:id="@+id/lineShot"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/screenshot" />
-
-            <CheckBox
-                android:id="@+id/lineWindow"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/shot_window"
-                android:textColor="@color/text" />
-
-            <Button
-                android:id="@+id/bmBtn"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/bookmarks" />
-
-            <Button
-                android:id="@+id/dlBtn"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/downloads" />
-
-            <Button
-                android:id="@+id/viewBtn"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/view_full" />
-
-            <Button
-                android:id="@+id/popBtn"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/pop" />
-
-            <Button
-                android:id="@+id/lineClose"
-                style="?android:attr/buttonStyleSmall"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/close" />
-        </LinearLayout>
-    </HorizontalScrollView>
 
     <LinearLayout
         android:id="@+id/lineStatus"
