@@ -2,7 +2,7 @@ package io.github.kd8pgk.nulldownloader
 
 import java.net.URL
 
-class PageFile(val href: String, val name: String, val host: String, val ext: String, val media: Boolean, val note: String = "")
+class PageFile(val href: String, val name: String, val host: String, val ext: String, val media: Boolean, val note: String = "", val digest: String = "")
 
 class PageFiles(val files: List<PageFile>, val others: Int, val total: Int)
 

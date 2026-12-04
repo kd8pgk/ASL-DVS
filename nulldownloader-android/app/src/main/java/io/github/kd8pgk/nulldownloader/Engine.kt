@@ -179,13 +179,18 @@ object Engine {
         val item = queue.get(id) ?: return "That page is gone."
         val page = item.page ?: return "That page is gone."
         val good = mutableListOf<Triple<String, String, String>>()
+        val digests = mutableListOf<String>()
         val problems = mutableListOf<String>()
         for (i in chosen.distinct()) {
             val f = page.files.getOrNull(i) ?: continue
             val (inc, why) = check(f.href)
-            if (inc == null) problems += why else good += Triple(inc.url, inc.host, f.name)
+            if (inc == null) problems += why else {
+                good += Triple(inc.url, inc.host, f.name)
+                digests += f.digest
+            }
         }
         val added = if (good.isEmpty()) emptyList() else queue.add(good)
+        for ((n, it) in added.withIndex()) digests.getOrNull(n)?.let { d -> it.expect = d }
         item.picked += added.size
         val head = if (item.reason.startsWith("GitHub ")) item.reason.substringBefore(" — ") else "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
         item.reason = "$head — ${item.picked} queued"
@@ -203,6 +208,30 @@ object Engine {
         val b = f.readBytes()
         if (item.sha.isNotEmpty() && DlChecks.sha256(b) != item.sha) throw IllegalStateException("the held file changed since it was checked")
         return b
+    }
+
+    fun verify(id: Int, text: String) {
+        val item = queue.get(id) ?: return
+        if (item.state != DownloadQueue.READY) return
+        val want = Expect.parse(text)
+        if (want.isEmpty()) {
+            say("No single SHA-256 (64 hex characters) was found in what was pasted.")
+            return
+        }
+        try {
+            val held = downloader.heldOf(item)
+            if (item.sha.isEmpty() || Quarantine.sha256(held) != item.sha) throw IllegalStateException("the held file changed since it was checked")
+            val (v, _) = Quarantine.checkFile(held, item.name, item.job.type)
+            val j = Expect.judge(v, item.sha, want)
+            item.expect = want
+            item.verdict = j.verdict
+            item.label = j.label
+            item.reason = j.reason
+            say(if (item.sha == want) "${item.name}: SHA-256 matches." else "${item.name}: SHA-256 does NOT match. The file is held.")
+            queue.changed()
+        } catch (e: Exception) {
+            say("${item.name} could not be checked (${e.message}).")
+        }
     }
 
     fun lookInside(id: Int): Look? {

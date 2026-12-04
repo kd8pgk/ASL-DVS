@@ -10,7 +10,7 @@ import java.util.Locale
 
 class GitHubMatch(val owner: String, val repo: String)
 
-class GitHubAsset(val repo: String, val tag: String, val time: Long, val name: String, val url: String, val size: Long, val channel: String = "stable")
+class GitHubAsset(val repo: String, val tag: String, val time: Long, val name: String, val url: String, val size: Long, val channel: String = "stable", val digest: String = "")
 
 class GitHubList(val page: PageFiles, val latest: Int)
 
@@ -113,7 +113,7 @@ object GitHub {
                 val link = Links.normalize(m["browser_download_url"] as? String).first ?: continue
                 if (!link.url.lowercase().startsWith(prefix)) continue
                 val size = MiniJson.number(m["size"]).let { if (it.isNaN() || it < 0 || it > 1e15) 0L else it.toLong() }
-                out += GitHubAsset(repo, tag, t, Names.safe(name.take(200)), link.url, size, channel)
+                out += GitHubAsset(repo, tag, t, Names.safe(name.take(200)), link.url, size, channel, Expect.fromGitHub(m["digest"]))
             }
         }
         return out
@@ -147,7 +147,7 @@ object GitHub {
         val newest = latest.toHashSet()
         val all = latest + older
         val files = all.take(MAX_FILES).map { a ->
-            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(a.repo, a.tag, if (a.channel == "testing") "Testing" else "Stable", if (a in newest) "latest" else "older", sizeText(a.size)).filter { it.isNotEmpty() }.joinToString(" · "))
+            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(a.repo, a.tag, if (a.channel == "testing") "Testing" else "Stable", if (a in newest) "latest" else "older", sizeText(a.size), if (a.digest.isNotEmpty()) "SHA-256 published" else "").filter { it.isNotEmpty() }.joinToString(" · "), a.digest)
         }
         return GitHubList(PageFiles(files, left, all.size), latest.size)
     }
@@ -287,7 +287,7 @@ object GitHub {
         if (found.isEmpty()) return ItemResult(DownloadQueue.FAILED, "No testing build of the Null $name apps was found on GitHub")
         val files = found.map { (label, a) ->
             val version = Regex("-v(\\d+(?:\\.\\d+){1,3})$").find(a.tag)?.groupValues?.get(1) ?: a.tag
-            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(label, version, "Testing", sizeText(a.size)).filter { it.isNotEmpty() }.joinToString(" · "))
+            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(label, version, "Testing", sizeText(a.size), if (a.digest.isNotEmpty()) "SHA-256 published" else "").filter { it.isNotEmpty() }.joinToString(" · "), a.digest)
         }
         val missing = families.size - found.size
         val head = "Newest testing build of each Null $name app: ${files.size} found" + if (missing > 0) ", $missing not found" else ""

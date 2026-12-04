@@ -6,6 +6,7 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var verdict = ""
     @Volatile var label = ""
     @Volatile var sha = ""
+    @Volatile var expect = ""
     @Volatile var saved = ""
     @Volatile var savedName = ""
     @Volatile var size = 0L
