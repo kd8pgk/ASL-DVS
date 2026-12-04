@@ -230,7 +230,7 @@ class MainActivity : Activity() {
                 if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll()
             },
             Chrome.Item({ "Clear finished" }) { Engine.queue.clearFinished() },
-            Chrome.Item({ if (links.armed()) "Links: ON (one link)" else "Links: Off" }) {
+            Chrome.Item({ if (links.armed()) "Links: ON (one link)" else "Links: Off" }, deliberate = true) {
                 if (links.toggle()) Engine.say("Links are on for one link: tap Open in browser. They turn off by themselves after a minute.") else Engine.say("")
                 schedule()
             },

@@ -1,6 +1,12 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.11.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.12.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.12.0 (2026-12-04)
+
+**Harder to fake a tap on the menu** (`Chrome.kt`, still identical in the three apps). The ⋮ button, the menu and its items ignore touches while another window is drawn over them (`filterTouchesWhenObscured`), which stops an overlay app from tapping for the user.
+
+**Links** also needs a real touch, as in Null Browser Mobile (TalkBack users are exempt).
 
 ## 0.11.0 (2026-12-04)
 

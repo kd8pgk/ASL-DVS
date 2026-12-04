@@ -1,6 +1,12 @@
 # Null Browser Mobile changelog
 
-Current version: `0.17.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.18.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.18.0 (2026-12-04)
+
+**Harder to fake a tap on the menu** (`Chrome.kt`, still identical in the three apps). The ⋮ button, the menu and its items ignore touches while another window is drawn over them (`filterTouchesWhenObscured`), which stops an overlay app from tapping for the user.
+
+**Clipboard** and **Links** also need a real touch: a click that did not come from a touch (an accessibility action) is ignored, unless Android's touch exploration (TalkBack) is on, so TalkBack users can still turn them on.
 
 ## 0.17.0 (2026-12-04)
 

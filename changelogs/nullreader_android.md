@@ -1,6 +1,10 @@
 # Null Reader Mobile changelog
 
-Current version: `0.7.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.8.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.8.0 (2026-12-04)
+
+**Harder to fake a tap on the menu** (`Chrome.kt`, still identical in the three apps). The ⋮ button, the menu and its items ignore touches while another window is drawn over them (`filterTouchesWhenObscured`), which stops an overlay app from tapping for the user.
 
 ## 0.7.0 (2026-12-04)
 

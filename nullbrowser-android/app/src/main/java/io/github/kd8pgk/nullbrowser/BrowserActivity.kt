@@ -410,8 +410,8 @@ class BrowserActivity : Activity() {
             Chrome.Item({ getString(R.string.send_page) }) { showNotice(HandOff.send(this, listOf(web.url))) },
             Chrome.Item({ "View: " + ViewTier.SHORT[viewGuard.tier] }) { showViewDialog() },
             Chrome.Item({ getString(R.string.pop) }) { popSheet.show() },
-            Chrome.Item({ getString(if (clipGate.armed()) R.string.clipboard_on else R.string.clipboard_off) }) { if (clipGate.armed()) clipOff() else clipOn() },
-            Chrome.Item({ getString(if (linkGate.armed()) R.string.links_on else R.string.links_off_item) }) { if (linkGate.armed()) linkOff() else linkOn() },
+            Chrome.Item({ getString(if (clipGate.armed()) R.string.clipboard_on else R.string.clipboard_off) }, deliberate = true) { if (clipGate.armed()) clipOff() else clipOn() },
+            Chrome.Item({ getString(if (linkGate.armed()) R.string.links_on else R.string.links_off_item) }, deliberate = true) { if (linkGate.armed()) linkOff() else linkOn() },
         ))
     }
 

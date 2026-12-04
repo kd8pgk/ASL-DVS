@@ -731,7 +731,10 @@
     followed, a **Stay** answer keeps it on) or after 60 s, and on ✕. Free:
     typed addresses, back, forward, reload, bookmarks, redirects and `#anchor`
     jumps. `navigator.clipboard` stays refused even while the clipboard is on.
-    Null Downloader Mobile gates **Open in browser** the same way; Null Reader
+    The menu ignores touches while another window covers it, and the two
+    switches need a real touch (not an accessibility click) unless TalkBack
+    touch exploration is on (0.18.0). Null Downloader Mobile gates **Open in
+    browser** the same way; Null Reader
     Mobile has no tappable links. New features that reach out on a tap follow
     this policy.
   - One screen, one `WebView`: an address bar, back/forward/reload, a blank

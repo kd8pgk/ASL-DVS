@@ -5,15 +5,17 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 
 object Chrome {
-    class Item(val label: () -> String, val enabled: () -> Boolean = { true }, val keepOpen: Boolean = false, val action: () -> Unit)
+    class Item(val label: () -> String, val enabled: () -> Boolean = { true }, val keepOpen: Boolean = false, val deliberate: Boolean = false, val action: () -> Unit)
 
     private fun dp(context: Context, n: Int): Int = (n * context.resources.displayMetrics.density).toInt()
 
@@ -57,11 +59,17 @@ object Chrome {
         b.setTextColor(context.resources.getColor(R.color.text, context.theme))
         val tv = TypedValue()
         if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) b.setBackgroundResource(tv.resourceId)
+        b.filterTouchesWhenObscured = true
         b.layoutParams = LinearLayout.LayoutParams(dp(context, 40), dp(context, 40))
         return b
     }
 
     private var open: PopupWindow? = null
+
+    fun touchOk(deliberate: Boolean, touched: Boolean, exploring: Boolean): Boolean = !deliberate || touched || exploring
+
+    private fun exploring(context: Context): Boolean =
+        runCatching { (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled }.getOrDefault(false)
 
     fun closeMenu() {
         open?.dismiss()
@@ -92,8 +100,17 @@ object Chrome {
             v.minWidth = dp(context, 200)
             v.setTextColor(color(R.color.text))
             v.setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+            v.filterTouchesWhenObscured = true
+            var touched = false
+            v.setOnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) touched = true
+                false
+            }
             v.setOnClickListener {
+                val real = touched
+                touched = false
                 if (!v.isEnabled) return@setOnClickListener
+                if (!touchOk(item.deliberate, real, exploring(context))) return@setOnClickListener
                 if (item.keepOpen) {
                     item.action()
                     refresh()
@@ -108,6 +125,7 @@ object Chrome {
         }
         refresh()
         val scroll = ScrollView(context)
+        scroll.filterTouchesWhenObscured = true
         scroll.addView(box)
         popup = PopupWindow(scroll, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
         val bg = GradientDrawable()
