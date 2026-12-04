@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Null Apps Manual</title>
+<link rel="stylesheet" href="manual.css">
+<style>
+.k{font-family:var(--mono);color:var(--cyan)}
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <div class="band">
+    <div>
+      <div class="brand">NODE CONTROLLER</div>
+      <div class="brand-sub">NULL APPS · PRIVATE BY DESIGN</div>
+    </div>
+    <div class="ed"><b>Null Downloader 0.15.0 · Mobile 0.22.0</b><br>Null Browser 0.24.3 · Mobile (Android)<br>Null Reader 0.4.3 · Mobile 0.10.0 · Reflow 0.2.0<br>Edition 2026-12-04</div>
+  </div>
+  <div class="body">
+    <h1>Null Apps Manual<br><span>Download, browse and read without leaving a trace</span></h1>
+    <p class="lede">The Null apps are a small family of private tools for a Linux desktop and an Android phone. They run in memory
+      where they can, keep nothing you did not ask them to keep, and check everything that comes in before it reaches your
+      files. They are not part of a node and do not talk to one, apart from Null Reader reading a Pibrary. This manual
+      covers all seven: what each one does, every button, and what each one promises and does not promise.</p>
+    <div class="chips">
+      <span class="chip c1">DOWNLOADER</span><span class="chip c2">BROWSER</span><span class="chip c3">READER</span>
+      <span class="chip c4">QUARANTINE</span><span class="chip c5">ANDROID</span><span class="chip c1">DESKTOP</span>
+    </div>
+    <div class="kicker" style="margin-top:1.2em">Covered by this edition</div>
+    <table>
+      <tr><th>App</th><th>File</th><th>Version</th></tr>
+      <tr><td>Null Downloader</td><td class="mono">NullDownloader-0.15.0.AppImage</td><td>0.15.0 (Linux)</td></tr>
+      <tr><td>Null Downloader Mobile</td><td class="mono">NullDownloaderMobile-0.22.0.apk</td><td>0.22.0 (Android 8.0 and later)</td></tr>
+      <tr><td>Null Browser</td><td class="mono">NullBrowser-0.24.3.AppImage</td><td>0.24.3 (Linux)</td></tr>
+      <tr><td>Null Browser Mobile</td><td class="mono">NullBrowserMobile-X.Y.Z.apk</td><td>newest on the releases page (Android)</td></tr>
+      <tr><td>Null Reader</td><td class="mono">NullReader-0.4.3.AppImage</td><td>0.4.3 (Linux)</td></tr>
+      <tr><td>Null Reader Mobile</td><td class="mono">NullReaderMobile-0.10.0.apk</td><td>0.10.0 (Android)</td></tr>
+      <tr><td>Null Reader Reflow</td><td class="mono">NullReaderReflow-0.2.0.apk</td><td>0.2.0 (optional helper for PDF reflow on Android)</td></tr>
+    </table>
+    <p style="font-size:8pt;color:var(--muted)">Every build is a pre-release on github.com/kd8pgk/ASL-DVS/releases. The apps are not
+      on the stable and testing channels that update node tools. They are unsigned test builds (the Android ones carry a public
+      test key), so each build installs over the last.</p>
+  </div>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Contents</div>
+  <h1 class="ch">In this manual</h1>
+  <table>
+    <tr><th>Chapter</th><th>What it covers</th></tr>
+    <tr><td>1 The family</td><td>What each app is for, what they share, installing, and the Add to menu launcher.</td></tr>
+    <tr><td>2 Null Downloader</td><td>The queue, quarantine and release, sign-ins, pages, feeds, GitHub and library links, checks, updates, background running.</td></tr>
+    <tr><td>3 Null Browser</td><td>The private browser, its toolbar, the View levels, pop-ups, downloads, the slow line, and what it forgets.</td></tr>
+    <tr><td>4 Null Browser Mobile</td><td>The Android sibling and where it is smaller.</td></tr>
+    <tr><td>5 Null Reader</td><td>Text, Markdown, e-books and PDF, bookmarks, Pibrary, and the Android apps.</td></tr>
+    <tr><td>6 Working together</td><td>Hand-offs between the apps.</td></tr>
+    <tr><td>7 Troubleshooting</td><td>Common questions and limits.</td></tr>
+  </table>
+  <h2>How to read it</h2>
+  <p>Buttons are written as they appear. The ⋮ button at the top right of the three desktop apps and of the Android apps
+    opens a menu that lies over the page; most settings live there.</p>
+  <div class="call note"><span class="t">NOTE</span> A "check" in these apps never means a virus scan. It means structure
+    checks on the file's own bytes (does a PDF start like a PDF, is there code hidden after a picture) and a SHA-256 you can
+    compare with the publisher's. A clean verdict lowers the risk; it does not remove it.</div>
+</section>
+
+<section class="chapter" id="ch1">
+  <div class="kicker">Chapter 1</div>
+  <h1 class="ch">The family</h1>
+  <p class="ch-lede">Three jobs, each as a desktop app and an Android app, plus one optional helper.</p>
+  <table>
+    <tr><th>Job</th><th>Desktop (Linux AppImage)</th><th>Android</th></tr>
+    <tr><td>Download</td><td>Null Downloader</td><td>Null Downloader Mobile</td></tr>
+    <tr><td>Browse</td><td>Null Browser</td><td>Null Browser Mobile</td></tr>
+    <tr><td>Read</td><td>Null Reader</td><td>Null Reader Mobile (+ Null Reader Reflow for PDF reflow)</td></tr>
+  </table>
+  <h2><span class="n">1.1</span>What they share</h2>
+  <ul>
+    <li><b>The same top.</b> A title line with the name and a small version number, an input row, and a ⋮ menu button on the right that opens a layer over the page.</li>
+    <li><b>Nothing kept by default.</b> Each app lists the few things it does write (bookmarks, a saved queue, a screenshot you chose to save) and writes nothing else.</li>
+    <li><b>Locked down.</b> No updater, no telemetry, no crash reporter, no developer tools, no cookies sent unless you paste one for one file. The desktop apps run with the Chromium sandbox on.</li>
+    <li><b>RAM first.</b> On Linux, working files live in <span class="mono">/dev/shm</span> (memory), not on the disk, and are removed when the app ends.</li>
+    <li><b>Deliberate action.</b> Anything that reaches out on a tap, such as following a link on Android, asks first or must be switched on and turns itself off again.</li>
+  </ul>
+  <h2><span class="n">1.2</span>Installing</h2>
+  <ol class="steps">
+    <li><b>Desktop:</b> download the AppImage, make it executable (<span class="mono">chmod +x</span>) and run it. On a system that blocks unprivileged user namespaces the app still starts, without the Chromium sandbox, and writes a warning line to its diagnostics log.</li>
+    <li><b>Android:</b> download the APK, open it from Downloads and allow your file app to install it. A new build installs over the old one.</li>
+    <li><b>Add to menu (desktop):</b> from the ⋮ menu, <b>Add to menu</b> copies the AppImage to your home folder, writes a launcher entry, an icon and a Desktop shortcut. <b>Remove from menu</b> takes them all away. Nothing is written until you press the button.</li>
+  </ol>
+  <h2><span class="n">1.3</span>Updating the apps</h2>
+  <p>Null Downloader can look up the newest testing builds of the Null apps: ⋮, then <b>Update Null apps…</b>, then <b>Android</b> or <b>Desktop</b>.</p>
+  <ul>
+    <li>On Android the app reads each Null app's installed version and offers only builds that are newer. A row says "installed X" or "not installed". When everything is current it says so.</li>
+    <li>On the desktop the app only knows its own version, so it skips itself when current and always offers the others.</li>
+    <li>Nothing downloads until you tick it. The files then wait in quarantine like any other. Nothing is installed by the app: release the APK and open it yourself.</li>
+  </ul>
+</section>
+
+<section class="chapter" id="ch2">
+  <div class="kicker">Chapter 2</div>
+  <h1 class="ch">Null Downloader</h1>
+  <p class="ch-lede">A download manager that fetches one file at a time, holds every file in quarantine, and saves it only when you say.</p>
+  <h2><span class="n">2.1</span>Adding links</h2>
+  <p>Paste or drop one or more links in the input row (separated by spaces or lines) and press <b>Add</b>. Links that come from another app (a shared link, a <span class="mono">nulldl:</span> link, Null Browser) always wait in an <b>Add to queue?</b> card first. Look at where they lead, then press <b>Add</b> or <b>Ignore</b>; nothing from outside is queued without you.</p>
+  <h2><span class="n">2.2</span>The queue</h2>
+  <ul>
+    <li><b>One file at a time</b>, in the order of the list. Files go straight into a file, never held whole in memory, and resume after a drop (with <span class="mono">Range</span> and <span class="mono">If-Range</span>). A drop is retried without giving up.</li>
+    <li><b>Line</b> (⋮): Auto, Slow or Fast. Slow fetches in 256 KB pieces so a drop loses little; Auto switches by measured speed. Android starts with the line Off.</li>
+    <li><b>Pause all / Resume all</b> stops after the current file or starts again.</li>
+    <li><b>Wi-Fi only</b> (Android, on by default) holds the queue until an unmetered network is up.</li>
+    <li><b>Clear finished</b> takes saved and cancelled files off the list.</li>
+    <li>The queue is kept across restarts. No sign-in, cookie or header is ever saved with it. After a reboot, files lost from RAM start again.</li>
+    <li>A file too big for RAM stops as <b>needs room</b>. <b>Stage on disk</b> continues it in a private folder with the same quarantine.</li>
+  </ul>
+  <h2><span class="n">2.3</span>Quarantine and release</h2>
+  <p>Finished files stay in a private RAM folder (on Android, the app's private storage) and are checked there. They reach your folder only when you press <b>Release</b>. The copy is hash-checked before and after, never overwrites a file, and is never made executable.</p>
+  <table>
+    <tr><th>Verdict</th><th>What it means</th><th>What you do</th></tr>
+    <tr><td>Clean</td><td>The bytes match the file's name and nothing hidden was found.</td><td>Release.</td></tr>
+    <tr><td>Program</td><td>It is an executable or script.</td><td>Needs a second tap to release.</td></tr>
+    <tr><td>Held</td><td>The first bytes do not match its name, or a published digest did not match.</td><td>Needs a second tap; or look inside first.</td></tr>
+  </table>
+  <h3>Release all and Remove all</h3>
+  <p>Above the queue. <b>Release all</b> saves every ready file with a clean verdict, one after another in queue order; files with a warning, programs and failed saves stay put and are counted. <b>Remove all</b> asks first, then takes every download off the list in queue order, cancelling running ones and deleting unreleased files. Files already in your folder are never touched.</p>
+  <h2><span class="n">2.4</span>Checking a file</h2>
+  <ul>
+    <li><b>Expected SHA-256.</b> GitHub release files show "SHA-256 published". After download the app compares it with the file: a match is noted and keeps the verdict, a mismatch holds the file. On any ready file, <b>Verify SHA-256…</b> lets you paste a digest (bare, <span class="mono">sha256:…</span> or a <span class="mono">sha256sum</span> line); the paste is wiped afterwards.</li>
+    <li><b>Look inside</b> finds hidden parts (data after a picture's end, text blocks, web page code, scripts, programs) and shows their readable text. On Android this also covers MP3, WAV, WebM and MP4.</li>
+    <li><b>Make clean copy</b> rebuilds a PNG, JPG, GIF or WebP from its own image parts and adds it ready to release. The original stays held.</li>
+    <li><b>Analyze…</b> sends only the extracted text to Claude and/or Gemini, only when you press Send. Keys are pasted and held in memory only, never saved. <b>Copy extract</b> puts the text on the clipboard and clears it after 60 seconds.</li>
+  </ul>
+  <h2><span class="n">2.5</span>Sign-ins</h2>
+  <p>A file that answers 401 or 403 offers <b>Open in browser</b> (http and https only) and <b>Add sign-in…</b>. You paste a Cookie or Authorization value for that one file. It is held in memory, sent only to the link's own origin (a redirect elsewhere goes without it), and dropped when the file is done or the app closes.</p>
+  <h2><span class="n">2.6</span>What a link can lead to</h2>
+  <table>
+    <tr><th>Link</th><th>What you get</th></tr>
+    <tr><td>A web page</td><td>The page is read as text, never run, and its file links are listed to tick.</td></tr>
+    <tr><td>A podcast or RSS/Atom feed</td><td>Its newest 500 episodes, named "Show - date - Title". <b>Follow</b> keeps the feed (address, title, what you have seen) and queues new episodes at start and every 6 hours, at most 20 per check, when nothing else downloads. <b>Check now</b> runs at once.</td></tr>
+    <tr><td><span class="mono">github/owner</span>, <span class="mono">github/owner/repo</span> or the GitHub link</td><td>The owner's release downloads, newest first, marked Stable or Testing. Manuals, documents and scripts are left out.</td></tr>
+    <tr><td>A Project Gutenberg book</td><td>Its file formats, smallest first. No bulk download; after 10 books in a run the app says so.</td></tr>
+    <tr><td>A LibriVox book</td><td>Chapter by chapter, from archive.org. The credit file you tick is written on release.</td></tr>
+  </table>
+  <div class="call care"><span class="t">LIMITS</span> Legal sources only. Services whose terms forbid downloading are declined, and the apps never remove DRM.</div>
+  <h2><span class="n">2.7</span>Running in the background</h2>
+  <p>You can minimize the app or turn the screen off and downloads carry on.</p>
+  <ul>
+    <li><b>Android:</b> a foreground notification (a user-initiated transfer on Android 14 and later) keeps the queue alive, and the app holds a partial wake lock and a Wi-Fi lock while it works. They are leased and renewed, so a killed app cannot leave them held.</li>
+    <li><b>Desktop:</b> while anything is waiting, fetching or being checked the app asks the system not to suspend. The screen may still turn off.</li>
+  </ul>
+  <div class="call note"><span class="t">NOTE</span> Android keeps its own limits. A daily cap on background data transfers pauses the queue with a notice (press Resume all), and a phone set to restrict this app's battery use can still stop it. Turn that restriction off for Null Downloader if downloads stall.</div>
+</section>
+
+<section class="chapter" id="ch3">
+  <div class="kicker">Chapter 3</div>
+  <h1 class="ch">Null Browser</h1>
+  <p class="ch-lede">A private browser that keeps nothing. It is private, not anonymous: your address is still visible to the sites you visit.</p>
+  <h2><span class="n">3.1</span>What it forgets</h2>
+  <ul>
+    <li>Pages, cookies, storage and cache live in memory only. Chromium's working folder, <span class="mono">HOME</span> and <span class="mono">TMPDIR</span> are a RAM folder removed on quit.</li>
+    <li>No history, no log, no crash reporter, no saved setting.</li>
+    <li>Leaving a site clears its cookies and stored data the moment the next site starts loading. <b>Allow for this site</b> exempts it until it closes.</li>
+    <li>Third-party cookies are accepted and dropped: never stored, never sent.</li>
+    <li>The clipboard is off in every page and the toolbar; there is no page context menu.</li>
+    <li>The ✕ button wipes everything the run kept and closes all tabs but one. It keeps bookmarks and the toolbar settings.</li>
+  </ul>
+  <h2><span class="n">3.2</span>The toolbar</h2>
+  <table>
+    <tr><th>Control</th><th>What it does</th></tr>
+    <tr><td>◀ ▶ ⟳ ⌂</td><td>Back, forward, reload, home (a blank page).</td></tr>
+    <tr><td>☆</td><td>Bookmarks. <b>Import…</b> reads a bookmarks export from Chrome, Firefox, Edge or Safari; only http and https links are kept, up to 500, in memory only.</td></tr>
+    <tr><td>⋮ menu: Line</td><td>Slow (Auto, On, Off), Images (On, Off), Save-Data and Read ahead. Slow mode fetches pictures one at a time in the order you will see them and skips fonts and pings.</td></tr>
+    <tr><td>⋮ menu: Download</td><td>Off until you allow it for the run. Lists the page's links to PDF, MP3, WAV, WebM, MP4, JPG, PNG, GIF, MPEG and WebP. Each is fetched without cookies, checked, then saved to Downloads with no overwrite. <b>Retry with sign-in</b> sends cookies for one file only.</td></tr>
+    <tr><td>⋮ menu: View</td><td>How much of each page shows: pictures only, plus text, plus links, plus the page's own layout and media without scripts, or the full page. Below the full page no page script runs. Asked at each start; no answer means full page.</td></tr>
+    <tr><td>⋮ menu: Pop-ups</td><td>Lists where pop-ups tried to go, lets you find and block page elements, and shows the block list (memory only, one run).</td></tr>
+    <tr><td>⋮ menu: RAM folder</td><td>Shows where the run's working folder is.</td></tr>
+    <tr><td>⋮ menu: JIT: Off/On</td><td>Asks, then restarts Null Browser with JavaScript JIT on or off for that run only. The next start is Off again.</td></tr>
+    <tr><td>⋮ menu: Add to menu</td><td>The launcher (section 1.2). It also registers <span class="mono">nullbrowser:</span> links.</td></tr>
+    <tr><td>Screenshot</td><td>Makes a PDF in the RAM folder, checks it, and writes it to Downloads only when you press Save.</td></tr>
+  </table>
+  <h2><span class="n">3.3</span>Tabs</h2>
+  <p>Tabs open only from the right-click menu on a link or an image: <b>Open link in new tab</b>, <b>Open link in background tab</b>, <b>Open image in new tab</b>. Up to 8, shown as a strip from two on. New tabs open in the background. Ctrl+W closes, Ctrl+Tab and Ctrl+Shift+Tab switch. Closing a tab clears its site unless another tab holds the same site. The menu has no Copy and no download entry.</p>
+  <h2><span class="n">3.4</span>Pop-ups, leaving and pages that misbehave</h2>
+  <ul>
+    <li>Script pop-ups are accepted and dropped (a hidden window that loads nothing, closed after 3 seconds). A clicked new-tab link opens in the same page.</li>
+    <li>A page cannot hold you: its "Leave site?" request is ignored, and a page that does not answer within 2 seconds when you leave has its process ended.</li>
+    <li>A <b>watchdog</b> clears a site, with a notice, when it crashes the page twice in a minute, sends two disguised files in two minutes, keeps opening pop-ups past the cap, contacts fifteen hosts in ten seconds, or pins a CPU core for fifteen seconds while you do nothing. The page stays open.</li>
+    <li>Camera, microphone, location, notifications and every device are denied. Certificate errors are refused; only a host on a private network may be trusted, until Null Browser closes.</li>
+    <li>https first: public http is upgraded; if a site has none, you get <b>Open anyway (not secure)</b>.</li>
+  </ul>
+  <h2><span class="n">3.5</span>Files</h2>
+  <p>No file is saved by a page. A PDF, audio or video file that the page offers is fetched into the RAM folder and handed to your system app only after you answer <b>Open</b>; anything else is refused. The three written exceptions are the Screenshot, the Download list and Add to menu, each only after a button press.</p>
+  <h2><span class="n">3.6</span>Less information</h2>
+  <p>The user agent is plain Chromium with a short version; one language; detailed client hints are dropped; the Referer is cut to the origin across sites and dropped from https to http; the line, memory, core-count and battery readouts are removed. Screen size, time zone and fonts are not touched, because changing them would be faking.</p>
+</section>
+
+<section class="chapter" id="ch4">
+  <div class="kicker">Chapter 4</div>
+  <h1 class="ch">Null Browser Mobile</h1>
+  <p class="ch-lede">The same promise, scoped down to what Android's WebView lets an app control.</p>
+  <ul>
+    <li>One screen, one page, an address bar, back, forward and reload. No tabs, no history, no saved settings. Everything is cleared when the app closes.</li>
+    <li>Third-party cookies dropped; every permission request denied; clipboard off in the page and the address bar.</li>
+    <li><b>Clipboard and Links switches</b> (⋮ menu) are off until you turn them on, and each turns itself off after one use or after 60 seconds. The clipboard is cleared after use. Typed addresses, back, forward, reload, bookmarks and #anchor jumps are always free.</li>
+    <li>Cross-site taps ask <b>Go / Stay</b>, and the site you leave has its cookies and stored data cleared unless allowed.</li>
+    <li>It downloads nothing itself. A page's file, or a press-and-hold on a link or image, offers <b>Send to Null Downloader</b>, which asks before it downloads. The menu has <b>Send page to Null Downloader</b>. <b>Send with <i>host</i> sign-in…</b> adds that site's cookies, and only to a Null Downloader signed with the matching key.</li>
+    <li>Same Line row, View levels, Pop-ups list and block list, bookmarks import (memory only) and Screenshot (saved to Downloads only after Save) as the desktop app.</li>
+  </ul>
+  <div class="call care"><span class="t">NOT HERE</span> WebView gives an app no supported way to turn off the JIT, pass Chromium switches, or read the page process's CPU, so those protections of the desktop build are not claimed. There is no RAM folder either, because Android already isolates each app's storage.</div>
+</section>
+
+<section class="chapter" id="ch5">
+  <div class="kicker">Chapter 5</div>
+  <h1 class="ch">Null Reader</h1>
+  <p class="ch-lede">A reader for text, e-books and PDF. Its only saved data is your bookmarks.</p>
+  <h2><span class="n">5.1</span>Opening things</h2>
+  <p><b>Open…</b> picks a file. Formats: plain text, Markdown, logs, CSV and code (shown line for line in a monospace font), EPUB, FictionBook, ODT, DOCX, RTF, MOBI (including Huffman Kindle) and CBZ, and PDF. DRM is refused, never removed. Files are read into memory; there is no recent-files list and no last position kept.</p>
+  <h2><span class="n">5.2</span>Reading</h2>
+  <ul>
+    <li><b>View:</b> text is formatted by default (a space between paragraphs, wrapped lines joined, headings, verse and breaks recognised, in Readex Pro Light). <b>As written</b> keeps the lines as they are.</li>
+    <li><b>Text</b> weight, and A− / A+ for size. On Android the size and the As written switch are not saved.</li>
+    <li><b>PDF:</b> Pages (a page image view) or Reflow (the text re-set in Readex Pro). On the desktop Reflow is built in (pdf.js). On Android, Pages uses Android's own renderer and Reflow needs the companion app Null Reader Reflow.</li>
+  </ul>
+  <h2><span class="n">5.3</span>Bookmarks</h2>
+  <p><b>Bookmark</b> saves your place; <b>Bookmarks</b> lists, renames and removes them. An entry holds the file's base name, its SHA-256, size, a position, a percent and a label. It never holds a folder path, and a moved file is found again by its hash. This is the only thing the app writes, and only when you add, rename or remove one.</p>
+  <h2><span class="n">5.4</span>Pibrary (desktop)</h2>
+  <p><b>Pibrary</b> reads the Books tab of a Pibrary on your network and lists its PDFs. Only private, 44.x, <span class="mono">.local</span> and plain node addresses are accepted, and the app checks the address really is a Pibrary before sending the password. The address is saved with your bookmarks; the password and cookie stay in memory. Your reading place is synced to the Pibrary (only when it keeps a USB library). <b>Disconnect</b> forgets the login here. The Android app has no Pibrary and never needs the network.</p>
+  <h2><span class="n">5.5</span>The Android apps</h2>
+  <ul>
+    <li><b>Null Reader Mobile</b> asks for no permission at all: no network, no storage. Files come through the system picker or "Open with", are read once into memory, and no access is kept.</li>
+    <li><b>Null Reader Reflow</b> is optional. It reads a PDF, makes the Reflow text and hands it back, with no network and no storage permission, keeping nothing. Only Null Reader Mobile may ask it, and each app checks the other's signing key. If it is not installed, Pages still works.</li>
+  </ul>
+  <div class="call tip"><span class="t">TIP</span> Bookmarks made on the desktop are matched by the file's hash, so a place is the same for the same file but only on the same device: bookmarks are not synced between desktop and phone.</div>
+</section>
+
+<section class="chapter" id="ch6">
+  <div class="kicker">Chapter 6</div>
+  <h1 class="ch">Working together</h1>
+  <table>
+    <tr><th>From</th><th>To</th><th>How</th></tr>
+    <tr><td>Null Browser</td><td>Null Downloader</td><td>Right-click a link: <b>Send link to Null Downloader</b>, or <b>Send link with <i>host</i> sign-in…</b> to pass that site's cookies. They travel over a user-only socket in the RAM folder and are never written. The downloader stays in the background and the link waits in <b>Add to queue?</b>. With no downloader running, a link goes out as a <span class="mono">nulldl:</span> link and a sign-in is never sent.</td></tr>
+    <tr><td>Null Browser Mobile</td><td>Null Downloader Mobile</td><td>Press and hold, <b>Send page</b>, or a page's offered file. The sign-in version only works when both apps carry the expected signing keys.</td></tr>
+    <tr><td>Null Downloader (desktop)</td><td>Null Browser</td><td><b>Open in Null Browser</b> on a file that needs a sign-in, once the <span class="mono">nullbrowser:</span> link is registered by Add to menu.</td></tr>
+    <tr><td>Null Downloader Mobile</td><td>Null Browser Mobile</td><td>When a download is flagged as a disguised file (two held files in two minutes, named like one thing and another, from one host) Null Browser Mobile clears that site's cookies and storage when it comes to the front.</td></tr>
+    <tr><td>Null Reader Mobile</td><td>Null Reader Reflow</td><td>A PDF is handed over for Reflow and the text comes back, then everything is deleted.</td></tr>
+  </table>
+  <div class="call note"><span class="t">NOTE</span> A link given to an app from outside (a second start, a link scheme, another app) never loads or downloads by itself. It waits for your answer: Open / Ignore in Null Browser, Add / Ignore in Null Downloader.</div>
+</section>
+
+<section class="chapter" id="ch7">
+  <div class="kicker">Chapter 7</div>
+  <h1 class="ch">Troubleshooting</h1>
+  <table>
+    <tr><th>You see</th><th>Why, and what to do</th></tr>
+    <tr><td>"waiting for Wi-Fi"</td><td>Wi-Fi only is on in Null Downloader Mobile and the connection is metered. Switch Wi-Fi only off in the ⋮ menu, or connect to Wi-Fi.</td></tr>
+    <tr><td>Downloads stop with the screen off</td><td>Check Android's battery setting for Null Downloader (set it to unrestricted) and its notification. After Android's daily background cap, press Resume all.</td></tr>
+    <tr><td>A file is "held"</td><td>Its contents do not match its name, or a published digest did not match. Use Look inside, or download it again; release only if you trust where it came from.</td></tr>
+    <tr><td>"needs room"</td><td>The RAM folder is full. Use Stage on disk, or release or remove files.</td></tr>
+    <tr><td>401 or 403 on a file</td><td>It needs a sign-in. Add a Cookie or Authorization value for that file, or open the link in your browser.</td></tr>
+    <tr><td>GitHub lookup refused</td><td>GitHub allows 60 anonymous lookups an hour. Try again later.</td></tr>
+    <tr><td>Pages jerky or blank in Null Browser</td><td>JIT is off by default, which is slower. Use JIT: On for a heavy page; it applies to that run only. GPU acceleration is off to avoid graphics caches on disk.</td></tr>
+    <tr><td>A site forgot me</td><td>By design. Use Allow for this site to keep its pop-ups and third-party cookies for a sign-in until Null Browser closes.</td></tr>
+    <tr><td>Null Reader shows no PDF Reflow on Android</td><td>Install Null Reader Reflow. Pages works without it.</td></tr>
+    <tr><td>A note about the sandbox in the diagnostics log</td><td>Your system blocks unprivileged user namespaces. The app still runs and notes it in its diagnostics log.</td></tr>
+  </table>
+  <h2>What these apps do not do</h2>
+  <ul>
+    <li>They do not make you anonymous or hide your address from sites.</li>
+    <li>They do not scan for viruses. They check structure and digests and make you confirm anything risky.</li>
+    <li>They do not sync between devices, and they do not update themselves.</li>
+    <li>They do not download from services whose terms forbid it, and they do not remove DRM.</li>
+  </ul>
+</section>
+
+</body>
+</html>
