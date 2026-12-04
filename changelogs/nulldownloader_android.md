@@ -1,6 +1,14 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.7.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.8.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.8.0 (2026-12-04)
+
+The top of the screen is now the same in all three Null Android apps: a title line (the app name and a small version number, nothing else), then an input row with a right-justified **⋮** menu holding the tools and options. `Chrome.kt` (title line, ⋮ button, dropdown) is kept identical in the three apps apart from the package line (`KT_COPIES`).
+
+- **Title line** "Null Downloader" with the version; **Pause all** and **Clear finished** left it.
+- **Row 2**: the link box and **Add** moved up from the bottom of the page.
+- **⋮ menu** holds Pause all / Resume all, Clear finished, Wi-Fi only and Line (Auto/Slow/Fast). The status line stays in the page.
 
 ## 0.7.0 (2026-12-02)
 
