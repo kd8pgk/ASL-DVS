@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_98_20261201.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_99_20261204.py`. Newest entries first.
+
+## 6.13.99-pi02w (2026-12-04)
+
+Callsign field on the M17 tab. This is a release: a new action was added.
+
+- **Set Callsign** on the M17 tab's Reflector Host File card: a callsign field (filled from `USRP2M17.ini`) and a button that writes `Callsign=` in the `[M17 Network]` section, keeping the rest of the file as it is, then restarts `usrp2m17`. The callsign is checked (A-Z, 0-9, `-`, `/`, `.`, 1 to 9 characters) in the page and again on the server.
 
 ## 6.13.98-pi02w (2026-12-01)
 
