@@ -27,6 +27,7 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     companion object {
@@ -568,6 +569,17 @@ class MainActivity : Activity() {
         box.addView(note)
         val preview = if (look.excerpt.length > 4000) look.excerpt.take(4000) + "\n… ${look.excerpt.length - 4000} more characters" else look.excerpt
         box.addView(mono(preview))
+        if (look.excerpt.isNotEmpty()) {
+            val copy = Button(this)
+            copy.text = "Copy extract"
+            copy.filterTouchesWhenObscured = true
+            copy.setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("extract", look.excerpt))
+                Toast.makeText(this, "Copied ${look.excerpt.length} characters", Toast.LENGTH_SHORT).show()
+            }
+            box.addView(copy)
+        }
         val keys = TextView(this)
         keys.textSize = 12f
         keys.text = "Keys: Anthropic " + (if (Analyze.hasKey(Analyze.CLAUDE)) "set" else "not set") + ", Gemini " + (if (Analyze.hasKey(Analyze.GEMINI)) "set (${Analyze.geminiModel})" else "not set") + ". Kept in memory only."
