@@ -918,7 +918,13 @@
   answer is the newest testing (pre-release) APK of each Null Android app or
   AppImage of each Null desktop app (`UPDATE_ANDROID`, `UPDATE_DESKTOP`; add a
   new Null app there), listed in the usual page picker. Nothing downloads until
-  ticked; nothing is installed by the app.
+  ticked; nothing is installed by the app. **Only newer builds are offered**
+  (Mobile 0.21.0, desktop 0.14.0): Android reads each Null app's installed
+  `versionName` through `PackageManager` (`<queries>` in the manifest lists the
+  four package names; add a new Null app there too, `UPDATE_PACKAGES`) and
+  skips a current one, showing "installed X" / "not installed" on the rest;
+  desktop knows only its own version (`app.getVersion()`), the other AppImages
+  cannot be queried. All current: "Everything installed is up to date".
 - **Expected digest (0.19.0, `Expect.kt`).** `Item.expect` is a SHA-256 the
   publisher gave: GitHub's per-file `digest` (`GitHubAsset.digest`, carried by
   `PageFile.digest` into `Engine.pick`) or one pasted with **Verify SHA-256…**

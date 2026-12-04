@@ -20,6 +20,15 @@ object Engine {
     @Volatile var incomingFrom = ""
     val SENDERS = mapOf("io.github.kd8pgk.nullbrowser" to "Null Browser")
 
+    fun installedVersion(family: String): String? {
+        val pkg = GitHub.UPDATE_PACKAGES[family] ?: return null
+        return try {
+            app.packageManager.getPackageInfo(pkg, 0).versionName
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun senderName(pkg: String?): String = SENDERS[pkg ?: ""] ?: "another app"
     lateinit var base: File
     lateinit var downloader: Downloader
@@ -36,7 +45,7 @@ object Engine {
         base = File(app.noBackupFilesDir, "work")
         downloader = Downloader(
             base, meter, { Slow.isActive(mode, meter.slow) }, { room(it) }, { queue.changed() }, { queue.setChecking(it) },
-            secretOf = { Signins.get(it.id) }, refused = { Signins.drop(it.id) },
+            secretOf = { Signins.get(it.id) }, refused = { Signins.drop(it.id) }, installedOf = { installedVersion(it) },
         )
         queue = DownloadQueue(downloader) { downloader.discard(it) }
         store = StoreFile(app.noBackupFilesDir)

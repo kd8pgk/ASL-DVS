@@ -48,18 +48,18 @@ class UpdateTest {
     @Test
     fun androidListsTheNewestTestingApkOfEachNullApp() {
         val asked = mutableListOf<String>()
-        val r = GitHub.lookupUpdate("android", "http://api.test", fetch(asked))
+        val r = GitHub.lookupUpdate("android", "http://api.test", fetch = fetch(asked))
         assertEquals(DownloadQueue.PAGE, r.state)
         val files = r.page!!.files
         assertEquals(listOf("NullBrowserMobile-0.20.0.apk", "NullDownloaderMobile-0.17.0.apk", "NullReaderMobile-0.10.0.apk", "NullReaderReflow-0.2.0.apk"), files.map { it.name })
-        assertEquals("Null Browser Mobile · 0.20.0 · Testing · 2.0 MB", files[0].note)
+        assertEquals("Null Browser Mobile · 0.20.0 · Testing · not installed · 2.0 MB", files[0].note)
         assertEquals(2, asked.size)
         assertTrue(asked[0].startsWith("http://api.test/repos/kd8pgk/ASL-DVS/releases?per_page=50"))
     }
 
     @Test
     fun desktopListsTheNewestTestingAppImageAndSkipsStableOnes() {
-        val r = GitHub.lookupUpdate("desktop", "http://api.test", fetch(mutableListOf()))
+        val r = GitHub.lookupUpdate("desktop", "http://api.test", fetch = fetch(mutableListOf()))
         assertEquals(DownloadQueue.PAGE, r.state)
         assertEquals(listOf("NullBrowser-0.24.1.AppImage", "NullDownloader-0.12.0.AppImage", "NullReader-0.6.1.AppImage"), r.page!!.files.map { it.name })
     }
@@ -73,7 +73,7 @@ class UpdateTest {
         }
         assertEquals(2, asked.size)
         val one = mutableListOf<String>()
-        GitHub.lookupUpdate("desktop", "http://api.test", fetch(one))
+        GitHub.lookupUpdate("desktop", "http://api.test", fetch = fetch(one))
         assertEquals(2, one.size)
     }
 
@@ -82,5 +82,34 @@ class UpdateTest {
         assertTrue(GitHub.lookupUpdate("android", "http://api.test") { GitHubAnswer(403, null) }.reason.contains("refused"))
         assertTrue(GitHub.lookupUpdate("android", "http://api.test") { GitHubAnswer(200, "[]") }.reason.contains("No testing build"))
         assertTrue(GitHub.lookupUpdate("desktop", "http://api.test") { GitHubAnswer(200, "not json") }.reason.contains("could not be read"))
+    }
+
+    @Test
+    fun currentAppsAreNotOffered() {
+        val have = mapOf("nullbrowser-android" to "0.20.0", "nulldownloader-android" to "0.16.0", "nullreader-android" to "0.11.0")
+        val r = GitHub.lookupUpdate("android", "http://api.test", { have[it] }, fetch(mutableListOf()))
+        assertEquals(DownloadQueue.PAGE, r.state)
+        assertEquals(listOf("NullDownloaderMobile-0.17.0.apk", "NullReaderReflow-0.2.0.apk"), r.page!!.files.map { it.name })
+        assertTrue(r.page!!.files[0].note.contains("installed 0.16.0"))
+        assertTrue(r.page!!.files[1].note.contains("not installed"))
+        assertTrue(r.reason.contains("2 up to date"))
+    }
+
+    @Test
+    fun saysPlainlyWhenEverythingIsCurrent() {
+        val have = mapOf("nullbrowser-android" to "0.20.1", "nulldownloader-android" to "0.17.0", "nullreader-android" to "0.10.0", "nullreader-reflow-android" to "0.2.0")
+        val r = GitHub.lookupUpdate("android", "http://api.test", { have[it] }, fetch(mutableListOf()))
+        assertEquals(DownloadQueue.FAILED, r.state)
+        assertTrue(r.reason.startsWith("Everything installed is up to date"))
+    }
+
+    @Test
+    fun versionsCompareByNumber() {
+        assertTrue(GitHub.isNewer("0.10.0", "0.9.9"))
+        assertTrue(GitHub.isNewer("0.20.1", "0.20.0"))
+        assertTrue(!GitHub.isNewer("0.20.0", "0.20.0"))
+        assertTrue(!GitHub.isNewer("0.20.0", "0.20.0.3"))
+        assertTrue(!GitHub.isNewer("0.9.0", "0.10.0"))
+        assertTrue(GitHub.isNewer("0.20.0", "weird"))
     }
 }

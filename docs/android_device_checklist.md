@@ -56,6 +56,7 @@ For each of PNG, JPG, GIF, WebP, MP3, WAV, WebM and MP4, use a real file that ca
 
 - [ ] ⋮ then **Update Null apps…** asks Android or Desktop.
 - [ ] Android lists the newest testing APK of Null Browser, Null Downloader, Null Reader and Null Reader Reflow, each with its version; Desktop lists the three AppImages.
+- [ ] An app that is already at the newest version is not listed; the others say "installed X" or "not installed". With every app current the answer says "Everything installed is up to date".
 - [ ] Nothing downloads until files are ticked; ticked files download and wait to be released like any other file.
 - [ ] With no network, or after GitHub's hourly limit, the item says so plainly.
 - [ ] Release an APK to Downloads and install it from there: it installs over the old one.
