@@ -30,10 +30,5 @@
             </intent-filter>
         </activity>
 
-        <provider
-            android:name=".DownloadProvider"
-            android:authorities="io.github.kd8pgk.nullbrowser.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true" />
     </application>
 </manifest>

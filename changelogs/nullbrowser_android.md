@@ -1,6 +1,19 @@
 # Null Browser Mobile changelog
 
-Current version: `0.15.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.16.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.16.0 (2026-12-04)
+
+**Downloading moved to Null Downloader Mobile.** Null Browser Mobile no longer downloads anything itself.
+
+- **Removed:** the Downloads sheet, file list, probes, checks and queue (`DlChecks.kt`, `DlList.kt`, `DlGuard.kt`, `DlSheet.kt`, `DlScripts.kt`), the PDF/audio/video **Open?** flow (`Sniff.kt`, `DownloadProvider.kt`, the content provider in the manifest) and their tests.
+- **A file the page offers** (a download link or attachment) asks **Send** in the bar under the address row: *Send NAME from HOST to Null Downloader? It opens and asks before it downloads anything.* **Cancel** drops it.
+- **Menu: Send page to Null Downloader** replaces the Downloads item; Null Downloader lists the page's files itself.
+- **Press and hold** on an image or link still offers it, and now also **with your sign-in…** when the site has cookies in this run (the same question as before).
+- If Null Downloader Mobile is not running, sending starts it; it shows its **Add to queue?** card and fetches nothing until the user taps **Add**. If it is not installed, a notice says so.
+- The screenshot is unchanged (Save question, then Downloads).
+- The disguised-files watchdog signal no longer has a source here; the pop-up cap and request fan-out remain.
+- `DlChecks.kt` is no longer a shared copy (`KT_COPIES`); Null Downloader Mobile keeps its own.
 
 ## 0.15.0 (2026-12-04)
 

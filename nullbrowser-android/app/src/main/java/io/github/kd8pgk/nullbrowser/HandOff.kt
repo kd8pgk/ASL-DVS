@@ -86,7 +86,7 @@ object HandOff {
             .putExtra(Intent.EXTRA_TEXT, links.joinToString("\n"))
         return try {
             a.startActivity(i)
-            "Sent ${links.size} link${if (links.size == 1) "" else "s"} to Null Downloader. No sign-in or cookie goes with ${if (links.size == 1) "it" else "them"}."
+            "Sent ${links.size} link${if (links.size == 1) "" else "s"} to Null Downloader, which opens and asks before it downloads anything. No sign-in or cookie goes with ${if (links.size == 1) "it" else "them"}."
         } catch (e: ActivityNotFoundException) {
             "Null Downloader Mobile did not take the link."
         }
