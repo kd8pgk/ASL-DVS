@@ -20,6 +20,10 @@ const oldRam = path.join(ramBase, `desktop-downloader-${process.getuid()}`);
 fs.mkdirSync(path.join(oldRam, 'dlq'), { recursive: true, mode: 0o700 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function openMenu(w) {
+  if (await w.locator('#menu').isHidden()) await w.click('#menubtn');
+}
+
 async function waitFor(fn, what, ms = 20000) {
   const until = Date.now() + ms;
   for (;;) {
@@ -248,6 +252,7 @@ async function main() {
   assert.deepEqual(fs.readdirSync(path.join(ram, 'quarantine')), [], 'quarantine is empty after release');
 
   log.length = 0;
+  await openMenu(win);
   await win.selectOption('#mode', 'on');
   await win.fill('#link', `${base}/slow.bin`);
   await win.click('#addbtn');
@@ -255,17 +260,21 @@ async function main() {
   assert.deepEqual(log.map((l) => l.range), ['bytes=0-262143', 'bytes=262144-524287', 'bytes=524288-786431'], 'slow line asks in 256 KB pieces');
   assert.match(await win.textContent('#linestate'), /slow/);
 
+  await openMenu(win);
   await win.selectOption('#mode', 'auto');
+  await openMenu(win);
   await win.click('#all');
   await waitFor(async () => (await win.textContent('#all')) === 'Resume all', 'pause all');
   await win.fill('#link', `${base}/report.pdf`);
   await win.click('#addbtn');
   await sleep(800);
   assert.equal((await states(win))[4], 'waiting', 'nothing starts while the queue is paused');
+  await openMenu(win);
   await win.click('#all');
   await waitFor(async () => (await states(win))[4] === 'ready', 'resumed queue runs');
   await btnIn(4, 'Delete').click();
   await waitFor(async () => (await states(win))[4] === 'cancelled', 'deleted from quarantine');
+  await openMenu(win);
   await win.click('#clear');
   await waitFor(async () => (await states(win)).length === 1, 'clear finished keeps the unreleased one');
 
@@ -345,6 +354,7 @@ async function main() {
 
   for (const id of [4, 7]) await win2Click(w2, id, id === 4 ? 'Release' : 'Delete');
   await waitFor(async () => (await stateOf(w2)).items.every((i) => ['released', 'cancelled'].includes(i.state)), 'everything finished');
+  await openMenu(w2);
   await w2.click('#clear');
   await app2.close();
   await waitFor(() => !fs.existsSync(ram), 'the RAM folder is removed on quit once nothing waits in it', 10000);
@@ -419,6 +429,7 @@ async function main() {
   await waitFor(async () => (await stateOf(w4)).items.length === before + 1, 'a confirmed link is queued');
 
   assert.equal(await w4.textContent('#launcher'), 'Add to menu');
+  await openMenu(w4);
   await w4.click('#launcher');
   await waitFor(async () => (await w4.textContent('#launcher')) === 'Remove from menu', 'added to the menu');
   const share = path.join(lhome, '.local', 'share');
@@ -426,6 +437,7 @@ async function main() {
   assert.match(fs.readFileSync(path.join(share, 'applications', 'nulldownloader.desktop'), 'utf8'), /MimeType=x-scheme-handler\/nulldl;x-scheme-handler\/dsdl;/);
   assert.ok(fs.existsSync(path.join(lhome, 'Desktop', 'nulldownloader.desktop')));
   assert.match(fs.readFileSync(path.join(lhome, '.config', 'mimeapps.list'), 'utf8'), /x-scheme-handler\/nulldl=nulldownloader\.desktop\nx-scheme-handler\/dsdl=nulldownloader\.desktop/);
+  await openMenu(w4);
   await w4.click('#launcher');
   await waitFor(async () => (await w4.textContent('#launcher')) === 'Add to menu', 'removed from the menu');
   assert.equal(fs.existsSync(path.join(share, 'applications', 'nulldownloader.desktop')), false);
@@ -502,6 +514,7 @@ async function main() {
   const followed = JSON.parse(fs.readFileSync(path.join(dataDir, 'feeds.json'), 'utf8'));
   assert.deepEqual(followed.feeds[0].seen.sort(), ['ep-1', 'ep-2', 'ep-3'], 'what was listed is not downloaded later');
   assert.equal(fs.statSync(path.join(dataDir, 'feeds.json')).mode & 0o777, 0o600);
+  await openMenu(w5);
   await w5.click('#feedsbtn');
   await w5.waitForSelector('#feeds:not([hidden])');
   assert.match(await w5.textContent('#feeds-list'), /My Show/);
@@ -521,6 +534,7 @@ async function main() {
   await waitFor(async () => (await stateOf(w6)).feeds[0].checking === false, 'the start check finishes');
   await sleep(500);
   assert.equal((await stateOf(w6)).items.filter((i) => i.url === `${base}/ep/4.mp3`).length, 1, 'nothing already seen is queued again');
+  await openMenu(w6);
   await w6.click('#feedsbtn');
   await w6.locator('#feeds-list button', { hasText: 'Unfollow' }).click();
   await waitFor(async () => (await stateOf(w6)).feeds.length === 0, 'unfollowed');

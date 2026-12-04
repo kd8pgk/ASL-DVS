@@ -27,14 +27,46 @@ body {
   overflow: hidden;
 }
 #bar {
-  height: 44px;
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  padding: 4px .6rem 0;
+  background: linear-gradient(90deg, #0f1a2e, #161e2e 50%, #0f1a2e);
+}
+.ver { font-size: var(--fs-xs); color: var(--muted); }
+#inrow {
+  flex: none;
   display: flex;
   align-items: center;
   gap: .4rem;
+  height: 44px;
   padding: 0 .6rem;
   background: linear-gradient(90deg, #0f1a2e, #161e2e 50%, #0f1a2e);
   border-bottom: 2px solid var(--amber);
 }
+#menubtn { margin-left: auto; font-size: 1.3rem; line-height: 1; padding: .1rem .6rem; }
+#menu {
+  position: fixed;
+  top: 74px;
+  right: .6rem;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  min-width: 14rem;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+  padding: .4rem;
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.6);
+}
+#menu { width: auto; }
+#menu button, #menu select, #menu .lbl { width: 100%; text-align: left; }
+#menu .lbl { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .logo {
   font-size: var(--fs-md);
   color: var(--amber);
@@ -119,7 +151,7 @@ button.primary { color: var(--green); border-color: var(--green-dim); }
 .tab-x { padding: 0 .3rem; border: 0; background: none; color: inherit; cursor: pointer; }
 .tab-new { padding: .1rem .6rem; }
 .notice { color: var(--amber); }
-.msg, .blank { position: absolute; top: var(--top, 44px); left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+.msg, .blank { position: absolute; top: var(--top, 74px); left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; }
 .msg h1, .blank h1 { font-size: var(--fs-lg); font-weight: bold; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 .6rem; color: var(--amber); }
 .blank h1 { font-size: var(--fs-logo); letter-spacing: .1em; text-shadow: 0 0 10px rgba(255,208,64,.9), 0 0 30px rgba(255,208,64,.5), 0 0 60px rgba(255,208,64,.2); }
 .msg p, .blank p { margin: .25rem 0; max-width: 640px; color: var(--muted); font-size: var(--fs-md); }
@@ -128,7 +160,7 @@ button.primary { color: var(--green); border-color: var(--green-dim); }
 .row { display: flex; gap: .5rem; margin-top: 1rem; }
 .panel {
   position: absolute;
-  top: 44px;
+  top: 74px;
   right: .6rem;
   width: 320px;
   max-height: 360px;

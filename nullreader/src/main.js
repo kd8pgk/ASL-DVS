@@ -244,6 +244,7 @@ function send(channel, payload) {
   if (st.win && !st.win.isDestroyed()) st.win.webContents.send(channel, payload);
 }
 
+ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('open-dialog', async (e, mode) => {
   const r = await dialog.showOpenDialog(st.win, { title: 'Open a file', properties: ['openFile'], filters: OPEN_FILTERS });
   if (r.canceled || !r.filePaths.length) return { canceled: true };

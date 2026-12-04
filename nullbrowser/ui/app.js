@@ -171,7 +171,7 @@
     renderDownloads(s.dl || {});
     const dlRows = (s.dl && s.dl.asking ? 1 : 0) + (s.dl && s.dl.queue && s.dl.queue.length ? 1 : 0) + (s.view && s.view.asking ? 1 : 0);
     const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + dlRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
-    document.documentElement.style.setProperty('--top', `${44 + 34 * rows}px`);
+    document.documentElement.style.setProperty('--top', `${74 + 34 * rows}px`);
     show($('blank'), s.blank);
     show($('blank-ram'), !s.ram);
     renderBookmarks(s.bookmarks || []);
@@ -598,6 +598,27 @@
     else if (dlState.queuePanel) window.nb.dlQueuePanel(false);
   });
   window.nb.onState(render);
+  function closeMenu() {
+    $('menu').hidden = true;
+    $('menubtn').setAttribute('aria-expanded', 'false');
+  }
+  $('menubtn').addEventListener('click', () => {
+    $('menu').hidden = !$('menu').hidden;
+    $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
+  });
+  $('menu').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && !b.hasAttribute('data-keep')) closeMenu();
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu();
+  });
+  window.nb.version().then((v) => {
+    $('ver').textContent = v;
+  });
   window.nb.onFocusAddress(() => $('addr').focus());
   window.nb.state().then(render);
   $('addr').focus();

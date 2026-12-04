@@ -651,6 +651,30 @@ $('addform').addEventListener('submit', (e) => {
   });
 });
 
+function closeMenu() {
+  $('menu').hidden = true;
+  $('menubtn').setAttribute('aria-expanded', 'false');
+}
+$('menubtn').addEventListener('click', () => {
+  $('menu').hidden = !$('menu').hidden;
+  $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
+});
+$('menu').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b && !b.hasAttribute('data-keep')) closeMenu();
+});
+$('menu').addEventListener('change', (e) => {
+  if (e.target.id === 'update') closeMenu();
+});
+document.addEventListener('mousedown', (e) => {
+  if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeMenu();
+});
+window.dd.version().then((v) => {
+  $('ver').textContent = v;
+});
 $('update').addEventListener('change', () => {
   const v = $('update').value;
   $('update').value = '';

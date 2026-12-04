@@ -70,7 +70,7 @@ const { hardenShell, pageLang, fingerprint, showFingerprint, topUrlOf, litterbug
 const { line, meter, starts, served, ahead, own, pageId, slowActive, lineState, lineChanged, serve, resetLine, clearAhead, stopImages, holdImage, pump, onReport, setLine, lineErrored, tellPage } = require('./slowline');
 const SC = require('./siteclear');
 
-const TOOLBAR = 44;
+const TOOLBAR = 74;
 const BAR = 34;
 const GESTURE_MS = 1000;
 const LITTERBUG_MS = 3000;
@@ -978,6 +978,7 @@ function register() {
   ipcMain.on('nb-report', onReport);
   PG.register(fromShell);
   PV.register(fromShell);
+  ipcMain.handle('app-version', () => app.getVersion());
   ipcMain.handle('dl-answer', (e, on) => {
     if (!fromShell(e)) return { ok: false };
     st.dlAllowed = on === true;

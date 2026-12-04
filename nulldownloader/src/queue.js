@@ -71,6 +71,7 @@ function createQueue(run, opts = {}) {
         if (items.length >= MAX_ITEMS) break;
         seq += 1;
         const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', credit: e.credit || '', expect: e.expect || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
+        if (typeof e.init === 'function') e.init(item);
         items.push(item);
         added.push(item);
       }
