@@ -43,7 +43,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.110"
+VERSION      = "6.13.111"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -4228,9 +4228,13 @@ body.tab-edit #zone-content{
       <div id="m17-body-hosts">
         <div class="stub-panel" style="min-height:60px">Loading…</div>
       </div>
-      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06);display:flex;gap:.4rem;flex-wrap:wrap">
         <button class="btn btn-sm" style="color:var(--blue);border-color:var(--blue-dim)"
-          onclick="m17UpdateHosts()">⟳ Update Now</button>
+          onclick="dstarGwEdit()">✎ Edit /etc/ircddbgateway</button>
+        <button class="btn btn-sm" style="color:var(--green);border-color:var(--green-dim)"
+          onclick="dstarGwRestart()">↺ Restart ircddbgatewayd</button>
+        <button class="btn btn-blue btn-sm" onclick="loadDstarGw()">↻ Refresh</button>
+        <button class="btn btn-muted btn-sm" onclick="dstarGwCopy(this)" title="Copy this card as text">⎘ Copy</button>
       </div>
     </div>
 
@@ -4339,6 +4343,9 @@ body.tab-edit #zone-content{
           blank to keep the one already set.
         </div>
         <table class="dvsm-fields">
+          <tr><td class="dvsm-lbl">Callsign</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-call" type="text" spellcheck="false"
+              autocomplete="off" maxlength="12" placeholder="KD8PGK"></td></tr>
           <tr><td class="dvsm-lbl">Reflector host</td>
             <td class="dvsm-val-cell"><input class="find-inp" id="svx-host" type="text" spellcheck="false"
               autocomplete="off" placeholder="127.0.0.1 = test reflector"></td></tr>
@@ -4359,6 +4366,7 @@ body.tab-edit #zone-content{
       </div>
       <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
         <button class="btn btn-blue btn-sm" id="svx-conn-btn" onclick="svxConnect()">⚡ Connect and restart</button>
+        <button class="btn btn-muted btn-sm" id="svx-call-btn" onclick="svxSetCallsign()">Set callsign only</button>
       </div>
     </div>
 
@@ -11585,6 +11593,19 @@ function _m17RenderHosts(bodyId, badgeId, hosts) {
     `</table>`;
 }
 
+async function m17SetCallsign() {
+  const inp = document.getElementById("m17-callsign");
+  const cs = (inp?.value || "").trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9\/.\-]{0,8}$/.test(cs)) {
+    toast("Callsign: A-Z 0-9 - / . only, 1–9 chars", "err"); return;
+  }
+  if (!await confirm(`Set the M17 callsign to ${cs}?\n\nThis changes Callsign in USRP2M17.ini and restarts usrp2m17.`)) return;
+  const d = await api("/api/m17", "POST", {action: "set_callsign", callsign: cs});
+  if (!d || !d.ok) { toast(d?.message || "Could not set callsign", "err"); return; }
+  toast(d.message || "Callsign set", "ok");
+  loadM17();
+}
+
 async function m17UpdateHosts() {
   _dvsmSetBadge("m17-badge-hosts", "info", "...");
   const d = await api("/api/m17", "POST", {action: "update_hosts"});
@@ -11680,6 +11701,8 @@ async function loadM17() {
   _m17RenderHosts("m17-body-hosts", "m17-badge-hosts", d.hosts || {});
   _m17RenderSample("m17-body-sample",  d.sample_stanza || "");
   _m17IniPath = (d.config && d.config.ini_path) || "";
+  const csInp = document.getElementById("m17-callsign");
+  if (csInp && document.activeElement !== csInp) csInp.value = (d.config && d.config.callsign) || "";
 }
 
 // ---- card: Edit USRP2M17.ini ----
@@ -11735,6 +11758,7 @@ function _svxRenderConn(d) {
   const r = d.reflector || {};
   const set = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== "") el.value = v; };
   if (!_svxFormFilled) {
+    set("svx-call", r.callsign);
     set("svx-host", r.host);
     set("svx-port", r.port);
     set("svx-tg", r.tg);
@@ -11748,6 +11772,22 @@ function _svxRenderConn(d) {
   _dvsmSetBadge("svx-badge-conn", r.host ? "pass" : "info", r.host ? "SET" : "NOT SET");
   const btn = document.getElementById("svx-conn-btn");
   if (btn) btn.disabled = !d.installed;
+  const cbtn = document.getElementById("svx-call-btn");
+  if (cbtn) cbtn.disabled = !d.installed;
+}
+
+async function svxSetCallsign() {
+  const call = ((document.getElementById("svx-call") || {}).value || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{3,8}(-[A-Z0-9]{1,3})?$/.test(call)) {
+    toast("Callsign: 3 to 8 letters and digits, with an optional -suffix", "err"); return;
+  }
+  if (!await confirm(`Set the SvxLink callsign to ${call}?\n\nThis changes CALLSIGN in svxlink.conf (a copy of the first version is kept) and restarts svxlink-usrp.`)) return;
+  const d = await api("/api/svx", "POST", {action: "set_callsign", callsign: call});
+  if (!d || !d.ok) { toast(d?.message || "Could not set the callsign", "err"); return; }
+  toast(d.message || "Callsign set", "ok");
+  _svxFormFilled = false;
+  clearTimeout(_svxRecheck);
+  _svxRecheck = setTimeout(loadSvx, 6000);
 }
 
 function _svxFillFiles(files) {
@@ -11790,6 +11830,7 @@ async function svxConnect() {
   if (btn) btn.disabled = true;
   const note = document.getElementById("svx-conn-note");
   const d = await api("/api/svx", "POST", {action: "connect", host, port, key: v("svx-key"),
+                                           callsign: v("svx-call").trim(),
                                            tg: v("svx-tg").trim(), monitor: v("svx-mon").trim()});
   if (btn) btn.disabled = false;
   if (note) {
@@ -26721,6 +26762,48 @@ def _route_m17_post(h: Handler, data: dict) -> None:
             h.send_json({"ok": False, "message": str(exc)})
         return
 
+    if action == "set_callsign":
+        cs = str(data.get("callsign", "")).strip().upper()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9/.\-]{0,8}", cs):
+            h.send_json({"ok": False, "message": "callsign: A-Z 0-9 - / . only, 1-9 characters"}, 400)
+            return
+        cfg = _m17_read_config()
+        if not cfg["raw_ok"]:
+            h.send_json({"ok": False, "message": cfg["error"] or "USRP2M17.ini not found"})
+            return
+        ini = Path(cfg["ini_path"])
+        try:
+            lines = ini.read_text(errors="replace").splitlines(keepends=True)
+            sect = ""
+            done = False
+            for i, ln in enumerate(lines):
+                m = _DVS_SECTION_RE.match(ln)
+                if m:
+                    if sect == "M17 NETWORK" and not done:
+                        lines.insert(i, f"Callsign={cs}\n")
+                        done = True
+                        break
+                    sect = m.group(1).strip().upper()
+                    continue
+                if sect == "M17 NETWORK" and re.match(r"\s*Callsign\s*=", ln, re.IGNORECASE):
+                    lines[i] = f"Callsign={cs}\n"
+                    done = True
+                    break
+            if not done and sect == "M17 NETWORK":
+                if lines and not lines[-1].endswith("\n"):
+                    lines[-1] += "\n"
+                lines.append(f"Callsign={cs}\n")
+                done = True
+            if not done:
+                h.send_json({"ok": False, "message": "[M17 Network] section not found in USRP2M17.ini"})
+                return
+            _atomic_write(ini, "".join(lines))
+            _run(["systemctl", "restart", _M17_SERVICE_NAME], timeout=10)
+            h.send_json({"ok": True, "message": f"callsign set to {cs}; usrp2m17 restarted"})
+        except Exception as exc:
+            h.send_json({"ok": False, "message": str(exc)})
+        return
+
     if action == "update_hosts":
         try:
             r = _m17hosts_fetch()
@@ -28263,13 +28346,39 @@ def _svx_addlist(lines: list, key: str, names: list) -> list:
     return lines[:s + 1] + [key + "=" + ",".join(names)] + lines[s + 1:]
 
 
-def _svx_connect_text(old: str, host: str, port: str, key: str, tg: str, mon: str) -> "tuple[str, str]":
+_SVX_CALL_RE = re.compile(r"^[A-Z0-9]{3,8}(-[A-Z0-9]{1,3})?$")
+
+
+def _svx_callsign_text(old: str, call: str) -> "tuple[str, int]":
     if "\r" in old:
         raise ValueError(f"{_SVX_CONF} uses Windows line endings.")
-    calls = re.findall(r"(?m)^\s*(?:CALLSIGN|CALL)\s*=\s*\"?([A-Za-z0-9-]+)\"?", old)
-    call = next((c.upper() for c in calls if c.upper() not in ("MYCALL", "N0CALL", "OBJECT_NAME")), "")
+    out = []
+    sect = ""
+    n = 0
+    for line in old.split("\n"):
+        m = _SVX_SECTION_RE.match(line)
+        if m:
+            sect = m.group(1).strip()
+        else:
+            m = re.match(r"^(\s*)(CALLSIGN|CALL)(\s*=\s*)(.*)$", line)
+            if m and (m.group(2) == "CALLSIGN" or sect == "UsrpLogic"):
+                val = m.group(4)
+                q = '"' if val.startswith('"') else ""
+                line = m.group(1) + m.group(2) + "=" + q + call + q
+                n += 1
+        out.append(line)
+    return "\n".join(out), n
+
+
+def _svx_connect_text(old: str, host: str, port: str, key: str, tg: str, mon: str,
+                      call: str = "") -> "tuple[str, str]":
+    if "\r" in old:
+        raise ValueError(f"{_SVX_CONF} uses Windows line endings.")
     if not call:
-        raise ValueError("No callsign is set in svxlink.conf. Use 44helper, SvxLink tab, step 8 first.")
+        calls = re.findall(r"(?m)^\s*(?:CALLSIGN|CALL)\s*=\s*\"?([A-Za-z0-9-]+)\"?", old)
+        call = next((c.upper() for c in calls if c.upper() not in ("MYCALL", "N0CALL", "OBJECT_NAME")), "")
+    if not call:
+        raise ValueError("No callsign is set in svxlink.conf. Enter one in the Callsign field.")
     lines = old.split("\n")
     pairs = [("TYPE", "Reflector"), ("HOSTS", host), ("HOST_PORT", port), ("CALLSIGN", '"' + call + '"'),
              ("AUTH_KEY", '"' + key + '"'), ("DEFAULT_TG", tg), ("TG_SELECT_TIMEOUT", "3600")]
@@ -28360,6 +28469,41 @@ def _route_svx_post(h: Handler, data: dict) -> None:
         h.send_json({"ok": True, "message": f"Saved {label}. Restart {_SVX_UNIT} to apply."})
         return
 
+    if action == "set_callsign":
+        call = str(data.get("callsign", "")).strip().upper()
+        if not _SVX_CALL_RE.match(call):
+            h.send_json({"ok": False, "message": "The callsign must be 3 to 8 letters and digits, with an optional -suffix."}, 400)
+            return
+        text, err = _svx_read(_SVX_CONF)
+        if err:
+            h.send_json({"ok": False, "message": err})
+            return
+        try:
+            new, n = _svx_callsign_text(text, call)
+        except ValueError as exc:
+            h.send_json({"ok": False, "message": str(exc)})
+            return
+        if not n:
+            h.send_json({"ok": False, "message": "svxlink.conf has no CALLSIGN line yet. Use Connect and restart, which sets it."})
+            return
+        problems = _svx_validate("svxlink.conf", new)
+        if problems:
+            h.send_json({"ok": False, "message": "Nothing changed. " + " ".join(problems[:3])})
+            return
+        bak = _SVX_CONF.with_name(_SVX_CONF.name + ".44helper-bak")
+        try:
+            if not bak.exists():
+                shutil.copy2(_SVX_CONF, bak)
+            if new != text:
+                _svx_swap_write(_SVX_CONF, new)
+            _run(["systemctl", "restart", _SVX_UNIT], timeout=20)
+        except OSError as exc:
+            h.send_json({"ok": False, "message": f"Write failed: {exc}"})
+            return
+        _log(f"SVX: callsign set to {call}")
+        h.send_json({"ok": True, "message": f"Callsign set to {call} in {n} place(s); {_SVX_UNIT} restarted."})
+        return
+
     if action == "connect":
         text, err = _svx_read(_SVX_CONF)
         if err:
@@ -28370,8 +28514,14 @@ def _route_svx_post(h: Handler, data: dict) -> None:
         if bad:
             h.send_json({"ok": False, "message": bad}, 400)
             return
+        want = str(data.get("callsign", "")).strip().upper()
+        if want and not _SVX_CALL_RE.match(want):
+            h.send_json({"ok": False, "message": "The callsign must be 3 to 8 letters and digits, with an optional -suffix."}, 400)
+            return
         try:
-            new, call = _svx_connect_text(text, *args)
+            if want:
+                text, _n = _svx_callsign_text(text, want)
+            new, call = _svx_connect_text(text, *args, call=want)
         except ValueError as exc:
             h.send_json({"ok": False, "message": str(exc)})
             return
