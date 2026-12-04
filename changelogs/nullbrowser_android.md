@@ -1,6 +1,10 @@
 # Null Browser Mobile changelog
 
-Current version: `0.18.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.19.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.19.0 (2026-12-04)
+
+**Sending a link to Null Downloader no longer leaves the page.** The link goes to Null Downloader without opening it (when its signing key matches), and a short "Sent to Null Downloader" message shows over the page. Approve it in Null Downloader's **Add to queue?** card when you next open it. An older or unverified Null Downloader opens as before.
 
 ## 0.18.0 (2026-12-04)
 

@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.13.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.14.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.14.0 (2026-12-04)
+
+**Quiet hand-off from Null Browser Mobile.** `HandOffActivity` takes a link from the verified Null Browser with `EXTRA_QUIET` and does not open the main screen; the link waits in the **Add to queue?** card. A sign-in is still taken only from the verified Null Browser.
 
 ## 0.13.0 (2026-12-04)
 

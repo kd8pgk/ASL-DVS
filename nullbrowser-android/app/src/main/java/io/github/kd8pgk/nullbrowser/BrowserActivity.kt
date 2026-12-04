@@ -407,7 +407,7 @@ class BrowserActivity : Activity() {
             Chrome.Item({ getString(R.string.screenshot) }) { takeShot() },
             Chrome.Item({ getString(if (shotWindow) R.string.shot_window_on else R.string.shot_window_off) }, keepOpen = true) { shotWindow = !shotWindow },
             Chrome.Item({ getString(R.string.bookmarks) }) { bmSheet.show() },
-            Chrome.Item({ getString(R.string.send_page) }) { showNotice(HandOff.send(this, listOf(web.url))) },
+            Chrome.Item({ getString(R.string.send_page) }) { sendNotice(HandOff.send(this, listOf(web.url))) },
             Chrome.Item({ "View: " + ViewTier.SHORT[viewGuard.tier] }) { showViewDialog() },
             Chrome.Item({ getString(R.string.pop) }) { popSheet.show() },
             Chrome.Item({ getString(if (clipGate.armed()) R.string.clipboard_on else R.string.clipboard_off) }, deliberate = true) { if (clipGate.armed()) clipOff() else clipOn() },
@@ -623,7 +623,7 @@ class BrowserActivity : Activity() {
         val url = pendingSend ?: return
         pendingSend = null
         askBar.visibility = View.GONE
-        if (yes) showNotice(HandOff.send(this, listOf(url)))
+        if (yes) sendNotice(HandOff.send(this, listOf(url)))
     }
 
     private fun guessFileName(url: String, contentDisposition: String?): String {
@@ -696,6 +696,10 @@ class BrowserActivity : Activity() {
         errorView.visibility = View.GONE
     }
 
+    private fun sendNotice(text: String) {
+        if (text == HandOff.SENT) android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show() else showNotice(text)
+    }
+
     private fun showNotice(text: String) {
         notice.text = text
         notice.visibility = View.VISIBLE
@@ -752,7 +756,7 @@ class BrowserActivity : Activity() {
             .setTitle(getString(R.string.send_title))
             .setItems(choices.map { it.label }.toTypedArray()) { _, i ->
                 val c = choices[i]
-                if (c.signIn) confirmSigned(c.url) else showNotice(HandOff.send(this, listOf(c.url)))
+                if (c.signIn) confirmSigned(c.url) else sendNotice(HandOff.send(this, listOf(c.url)))
             }
             .setNegativeButton("Cancel", null)
             .show()
