@@ -196,14 +196,41 @@ function updatePageUrl(api, page) {
   return `${api}/repos/${UPDATE_OWNER}/${UPDATE_REPO}/releases?per_page=${UPDATE_PER_PAGE}&page=${page}`;
 }
 
-function updatePage(found, platform) {
-  const files = found.map(([label, a]) => {
-    const version = (/-v(\d+(?:\.\d+){1,3})$/.exec(a.tag) || [])[1] || a.tag;
-    return { href: a.url, name: a.name, host: 'github.com', ext: extOf(a.name), media: false, note: [label, version, 'Testing', sizeText(a.size), a.digest ? 'SHA-256 published' : ''].filter(Boolean).join(' · '), ...(a.digest ? { digest: a.digest } : {}) };
-  });
-  const missing = updateFamilies(platform).length - found.length;
-  const name = platform === 'android' ? 'Android' : 'desktop';
-  return { page: { files, feeds: [], others: 0, total: files.length }, reason: `Newest testing build of each Null ${name} app: ${files.length} found${missing > 0 ? `, ${missing} not found` : ''}` };
+function versionParts(v) {
+  const parts = String(v || '').trim().replace(/^v/, '').split('.');
+  if (parts.length < 2 || parts.length > 4 || parts.some((x) => !/^\d+$/.test(x))) return null;
+  return parts.map(Number);
 }
 
-module.exports = { UPDATE_OWNER, UPDATE_REPO, UPDATE_PAGES, updateUrl, updatePlatform, updateFamilies, updatesFrom, updatePageUrl, updatePage, API, MAX_JSON_BYTES, MAX_REPOS, MAX_FILES, shorthand, match, excluded, reposFrom, assetsFrom, build, appKey, extOf };
+function isNewer(available, installed) {
+  const a = versionParts(available);
+  const i = versionParts(installed);
+  if (!a || !i) return true;
+  for (let k = 0; k < 4; k += 1) {
+    const x = a[k] || 0;
+    const y = i[k] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+function updatePage(found, platform, installed = {}) {
+  const files = [];
+  const current = [];
+  for (const [label, a] of found) {
+    const version = (/-v(\d+(?:\.\d+){1,3})$/.exec(a.tag) || [])[1] || a.tag;
+    const family = (FAMILY_RE.exec(a.tag) || [])[1] || '';
+    const have = installed[family] || '';
+    if (have && !isNewer(version, have)) {
+      current.push(`${label} ${have}`);
+      continue;
+    }
+    files.push({ href: a.url, name: a.name, host: 'github.com', ext: extOf(a.name), media: false, note: [label, version, 'Testing', have ? `installed ${have}` : '', sizeText(a.size), a.digest ? 'SHA-256 published' : ''].filter(Boolean).join(' · '), ...(a.digest ? { digest: a.digest } : {}) });
+  }
+  const missing = updateFamilies(platform).length - found.length;
+  const name = platform === 'android' ? 'Android' : 'desktop';
+  if (!files.length) return { page: null, reason: `Everything installed is up to date: ${current.join(', ')}` };
+  return { page: { files, feeds: [], others: 0, total: files.length }, reason: `Newer testing builds of the Null ${name} apps: ${files.length}${current.length ? `, ${current.length} up to date` : ''}${missing > 0 ? `, ${missing} not found` : ''}` };
+}
+
+module.exports = { isNewer, UPDATE_OWNER, UPDATE_REPO, UPDATE_PAGES, updateUrl, updatePlatform, updateFamilies, updatesFrom, updatePageUrl, updatePage, API, MAX_JSON_BYTES, MAX_REPOS, MAX_FILES, shorthand, match, excluded, reposFrom, assetsFrom, build, appKey, extOf };

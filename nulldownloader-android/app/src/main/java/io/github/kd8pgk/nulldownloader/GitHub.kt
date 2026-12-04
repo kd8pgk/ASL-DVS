@@ -264,7 +264,26 @@ object GitHub {
 
     fun updatePageUrl(api: String, page: Int) = releasesUrl(api, UPDATE_OWNER, UPDATE_REPO).replace("per_page=100", "per_page=$UPDATE_PER_PAGE") + "&page=$page"
 
-    fun lookupUpdate(platform: String, api: String = API, fetch: (String) -> GitHubAnswer): ItemResult {
+    val UPDATE_PACKAGES = mapOf("nullbrowser-android" to "io.github.kd8pgk.nullbrowser", "nulldownloader-android" to "io.github.kd8pgk.nulldownloader", "nullreader-android" to "io.github.kd8pgk.nullreader", "nullreader-reflow-android" to "io.github.kd8pgk.nullreader.reflow")
+
+    fun versionParts(v: String): List<Int>? {
+        val parts = v.trim().removePrefix("v").split(".")
+        if (parts.size !in 2..4) return null
+        return parts.map { it.toIntOrNull() ?: return null }
+    }
+
+    fun isNewer(available: String, installed: String): Boolean {
+        val a = versionParts(available) ?: return true
+        val i = versionParts(installed) ?: return true
+        for (k in 0 until 4) {
+            val x = a.getOrElse(k) { 0 }
+            val y = i.getOrElse(k) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    fun lookupUpdate(platform: String, api: String = API, installed: (String) -> String? = { null }, fetch: (String) -> GitHubAnswer): ItemResult {
         val families = updateFamilies(platform)
         val assets = mutableListOf<GitHubAsset>()
         for (page in 1..UPDATE_PAGES) {
@@ -285,12 +304,22 @@ object GitHub {
         val found = updatesFrom(assets, platform)
         val name = if (platform == "android") "Android" else "desktop"
         if (found.isEmpty()) return ItemResult(DownloadQueue.FAILED, "No testing build of the Null $name apps was found on GitHub")
-        val files = found.map { (label, a) ->
+        val current = mutableListOf<String>()
+        val files = mutableListOf<PageFile>()
+        for ((label, a) in found) {
             val version = Regex("-v(\\d+(?:\\.\\d+){1,3})$").find(a.tag)?.groupValues?.get(1) ?: a.tag
-            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(label, version, "Testing", sizeText(a.size), if (a.digest.isNotEmpty()) "SHA-256 published" else "").filter { it.isNotEmpty() }.joinToString(" · "), a.digest)
+            val family = FAMILY_RE.find(a.tag)?.groupValues?.get(1) ?: ""
+            val have = if (platform == "android") installed(family) else null
+            if (have != null && !isNewer(version, have)) {
+                current += "$label $have"
+                continue
+            }
+            val state = if (platform != "android") "" else if (have == null) "not installed" else "installed $have"
+            files += PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(label, version, "Testing", state, sizeText(a.size), if (a.digest.isNotEmpty()) "SHA-256 published" else "").filter { it.isNotEmpty() }.joinToString(" · "), a.digest)
         }
+        if (files.isEmpty()) return ItemResult(DownloadQueue.FAILED, "Everything installed is up to date: " + current.joinToString(", "))
         val missing = families.size - found.size
-        val head = "Newest testing build of each Null $name app: ${files.size} found" + if (missing > 0) ", $missing not found" else ""
+        val head = "Newer testing builds of the Null $name apps: ${files.size}" + (if (current.isNotEmpty()) ", ${current.size} up to date" else "") + if (missing > 0) ", $missing not found" else ""
         return ItemResult(DownloadQueue.PAGE, head, page = PageFiles(files, 0, files.size))
     }
 }

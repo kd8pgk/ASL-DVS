@@ -1,6 +1,10 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.13.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.14.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.14.0 (2026-12-04)
+
+**Update Null apps… skips what is current.** For the desktop list, Null Downloader compares its own version (`app.getVersion()`) with the newest testing build and does not offer itself when it is current; rows for an older installed one say "installed X". A page can only know its own version: the other desktop apps are separate AppImages that this app cannot query, so they are always offered. When nothing is newer the answer says "Everything installed is up to date". The Android list is unchanged here (it offers everything; the Android app does the installed check).
 
 ## 0.13.0 (2026-12-04)
 

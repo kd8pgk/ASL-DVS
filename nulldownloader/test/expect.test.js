@@ -69,7 +69,22 @@ test('the newest testing build of each app is chosen', () => {
   assert.deepEqual(found.map(([l, a]) => [l, a.name]), [['Null Browser', 'NullBrowser-0.9.0.AppImage'], ['Null Reader', 'NullReader-0.9.0.AppImage']]);
   const android = GH.updatesFrom(GH.assetsFrom(body, 'kd8pgk', 'ASL-DVS'), 'android');
   assert.deepEqual(android.map(([l]) => l), ['Null Reader Mobile']);
-  assert.match(GH.updatePage(found, 'desktop').reason, /2 found, 1 not found/);
+  assert.match(GH.updatePage(found, 'desktop').reason, /: 2, 1 not found/);
+  const some = GH.updatePage(found, 'desktop', { nullreader: '0.9.0' });
+  assert.deepEqual(some.page.files.map((f) => f.name), ['NullBrowser-0.9.0.AppImage']);
+  assert.match(some.reason, /: 1, 1 up to date, 1 not found/);
+  const none = GH.updatePage(found, 'desktop', { nullreader: '0.10.0', nullbrowser: '0.9.0' });
+  assert.equal(none.page, null);
+  assert.match(none.reason, /^Everything installed is up to date/);
+  const old = GH.updatePage(found, 'desktop', { nullreader: '0.8.0' });
+  assert.match(old.page.files.find((f) => f.name.startsWith('NullReader')).note, /installed 0\.8\.0/);
+});
+
+test('versions compare by number', () => {
+  assert.equal(GH.isNewer('0.10.0', '0.9.9'), true);
+  assert.equal(GH.isNewer('0.9.0', '0.9.0'), false);
+  assert.equal(GH.isNewer('0.9.0', '0.9.0.2'), false);
+  assert.equal(GH.isNewer('0.9.0', 'odd'), true);
 });
 
 test('the expected digest and waiting links survive a restart', () => {

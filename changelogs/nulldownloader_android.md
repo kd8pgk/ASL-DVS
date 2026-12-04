@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.20.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.21.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.21.0 (2026-12-04)
+
+**Update Null apps… checks what is installed.** The app reads the installed version of each Null Android app (`PackageManager`; the manifest now has `<queries>` for the four package names, which Android 11 and later need) and compares it with the newest testing build on GitHub. An app that is current (same version or newer) is not offered; the others show "installed X" or "not installed" in their row. When every installed app is current the answer says "Everything installed is up to date". Versions are compared number by number (`GitHub.isNewer`); a version that cannot be read counts as older.
 
 ## 0.20.0 (2026-12-04)
 

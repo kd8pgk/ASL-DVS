@@ -225,7 +225,8 @@ function lookupUpdate(platform) {
     }
     const found = GH.updatesFrom(assets, platform);
     if (!found.length) return { state: 'failed', reason: `No testing build of the Null ${platform === 'android' ? 'Android' : 'desktop'} apps was found on GitHub` };
-    const u = GH.updatePage(found, platform);
+    const u = GH.updatePage(found, platform, platform === 'desktop' ? { nulldownloader: app.getVersion() } : {});
+    if (!u.page) return { state: 'failed', reason: u.reason };
     return { state: 'page', page: u.page, got: 0, total: 0, validator: '', reason: u.reason };
   })();
   return {
