@@ -35,7 +35,7 @@
       <tr><td>wifimon</td><td class="mono">wifimon_v5_49_0_20261107.py</td><td>5.49.0</td></tr>
       <tr><td>Node Talker</td><td class="mono">nodetalker_v0_10_27_20261110.py</td><td>0.10.27</td></tr>
       <tr><td>Installer</td><td class="mono">install_all_v7_5_0_20261110.sh</td><td>7.5.0</td></tr>
-      <tr><td>Node Recorder</td><td class="mono">noderecorder_v0_15_0_20261110.py</td><td>0.15.0</td></tr>
+      <tr><td>Node Recorder</td><td class="mono">noderecorder_v0_21_0_20261203.py</td><td>0.21.0</td></tr>
       <tr><td>Pibrary</td><td class="mono">pibrary_v0_16_1_20261104.py</td><td>0.16.1</td></tr>
       <tr><td>Terminal Monitor</td><td class="mono">termon_v0_2_4_20261109.py</td><td>0.2.4</td></tr>
       <tr><td>Uninstaller</td><td class="mono">uninstall_all_v1_10_0_20261110.sh</td><td>1.10.0</td></tr>
@@ -3192,14 +3192,52 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     browser warns once.</p>
   <h3>Node Recorder (port 8995)</h3>
   <p>Records the node's audio from node 1921 (the same private node Node Talker uses; whichever of the two is installed first creates it).
-    Tabs: <b>Connect</b> (the schedule, with a favorite picker that reads Node Talker's and the Dashboard's favorites; each entry can link its target
-    <b>Transceive</b> or <b>Local monitor only</b>, which hears the target but never sends audio to it), <b>Record</b> (Record now, the feed light and level
-    meter, the list of recordings) and <b>Setup</b> (the Recorder node card for node 1921, the digital bridge settings, Storage, Convert, RX
-    cleanup and the Log). A recording is written as WAV (u-law or PCM) and then converted to MP3, Opus or FLAC (lame, sox, shine, opusenc or flac, which
-    the Setup tab can install); the WAV is deleted after a good conversion. Files go to a USB drive in preference to the SD card, up to a size limit
-    (4096 MB by default). If a recording ends because the link dropped (an Asterisk restart, a reboot) and the window is still open, it links
-    again and records a second part into a new <code>...-part-2.wav</code> file. While a recording runs, the Dashboard, Node Talker and instmon refuse
-    or ask before anything that would cut it short.</p>
+    It has three tabs: <b>Connect</b> (the schedule), <b>Record</b> (what is happening now) and <b>Setup</b>. Like the other tools it logs in with the Pi's
+    root password; a session lasts 12 hours without use, and any Log Out signs out every browser.</p>
+  <p><b>Connect tab: the schedule.</b> The <b>Schedule a recording</b> card sets a name, the days, a start and an end time, a target and a format. The
+    target is picked from the favorites Node Talker and Node Controller keep, or typed, in any mode a node can link: ASL, EchoLink, DMR, STFU, YSF, P25,
+    NXDN, D-STAR, M17 or SVX (a SvxLink talkgroup). The times follow the time zone chosen on the Setup tab. An entry links its target at the start time
+    and drops the link at the end; schedules always link as transceive. Two options change what an entry does:</p>
+  <ul>
+    <li><b>Record</b> (on by default). With it off the entry only links and drops the link, with no file; the Record tab shows "Linked (not recording)".</li>
+    <li><b>Return to after</b>. When the window ends and the entry's own link has been dropped, Node Recorder links a second node (any mode a target can use), for
+      example your usual net. It is skipped when the window was stopped or the link was lost, and a failed return never changes the window's result. The
+      return link is an ordinary link that stays up.</li>
+  </ul>
+  <p>If a recording ends because the link dropped (an Asterisk restart, a reboot) and the window is still open, Node Recorder links again, every 30 seconds
+    up to 20 tries, and records a second part into a new <code>...-part-2.wav</code> file. While a recording runs, Node Controller, Node Talker and instmon refuse or
+    ask before anything that would cut it short.</p>
+  <p><b>Record tab.</b> <b>Next up</b> shows the next enabled entry and how long until it starts, or "Recording now until HH:MM". The <b>Tune</b> card links
+    the node by hand in any of the modes above, with Connect and Disconnect, and the node's badge shows the mode and what is tuned (for SVX the talkgroup and
+    what SvxLink's log says, such as "no talkgroup" or "reflector not connected"). <b>Record now</b> records the link that is up now until you press Stop, and
+    stops by itself after 4 hours; it is not available while a scheduled recording is running. The feed light and level meter show the audio from the node.</p>
+  <p><b>Files.</b> A recording is written as WAV (u-law or PCM) and then converted to MP3, Opus or FLAC (lame, sox, shine, opusenc or flac, which the Setup tab can
+    install); the WAV is deleted after a good conversion, and a WAV that holds no audio is deleted instead of converted. Files go to a USB drive in preference to
+    the SD card, up to a size limit (4096 MB by default).</p>
+  <p><b>Setup tab.</b> The Recorder node card for node 1921, the digital bridge settings, Storage, Convert, RX cleanup (gain, 300 Hz cut, auto level, gate and
+    a CTCSS notch), the time zone, the quick links to the other tools and the Log. <b>Slow link</b> (Auto, On or Off, beside the theme switch) makes the page
+    poll less often on a weak Wi-Fi link.</p>
+  <h3>Key-ups, 24 h (Node Recorder 0.21.0)</h3>
+  <p>The <b>Key-ups, 24 h</b> card on the Record tab counts the real conversations on the node over one day. It is <b>off by default</b>: tick
+    <b>Track key-ups</b> to start. While it is on, Node Recorder stays connected to Asterisk and checks the node's key-ups every half second, where it otherwise
+    sleeps while the node is quiet.</p>
+  <ul>
+    <li><b>What is counted.</b> A key-up of 3 seconds or more that carried at least 0.4 seconds of audio. Kerchunks (under 3 seconds with almost no audio),
+      shorter key-ups that had audio, and noise (3 seconds or more with almost no audio) are only tallied, in the line under the card's heading. The same
+      key-up source as Node Talker's kerchunk filter is used.</li>
+    <li><b>The graph.</b> 288 bars, one for each 5 minutes from 00:00 to 24:00, stacked by mode and talkgroup. The talkgroup is that of the main link when the
+      key-up ended: the ASL or EchoLink node number, or the tuned DMR, YSF, P25, NXDN, D-STAR, M17 or SVX talkgroup. With no link it is <b>Local</b>.
+      <b>Bars</b> switches between the number of key-ups and the talk time. The legend lists each mode and talkgroup with its count and talk time, and
+      <b>Recent key-ups</b> lists the latest 100.</li>
+    <li><b>Each day is saved.</b> A day runs from 00:00 to 23:59 in the Setup time zone. At midnight it is written as a JSON file,
+      <code>/etc/asl_dvs/noderecorder/keyups/keyups_YYYYMMDD.json</code>, and the <b>last 3 days</b> are kept. The running day is also kept on disk about once
+      a minute, so a restart does not lose it.</li>
+    <li><b>Download.</b> <b>Download today so far</b> gives the day up to now, and each saved day has its own <b>Download</b> button. <b>Reset today</b> clears the
+      running day and keeps the saved ones.</li>
+    <li><b>The file.</b> The date, period, node, time zone and the 3 second and 0.4 second limits, the left-out counts, the 5-minute <code>blocks</code> (start,
+      mode, talkgroup, number of key-ups, talk seconds) and every counted <code>keyups</code> entry (time, keyed and audio seconds, level, mode, talkgroup, the
+      node that keyed).</li>
+  </ul>
   <h3>Pibrary (port 9000)</h3>
   <p>A media library for a Pi Zero 2 W: browse and play movies and audio and read PDFs from a USB or SD library in the browser, with resume
     positions, a trash you can restore from, a duplicate finder and drive health. It has its own password login, on by default. Its settings are in
