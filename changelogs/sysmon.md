@@ -1,6 +1,14 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_110_20261202.py`. Newest entries first.
+Current file: `sysmon_v6_13_111_20261204.py`. Newest entries first.
+
+## 6.13.111 (2026-12-04)
+
+Callsign fields on the SVX and M17 tabs. This is a release: new actions were added.
+
+- **SVX tab, Connect to a reflector card:** a Callsign field (filled from svxlink.conf) and a **Set callsign only** button. It sets `CALLSIGN=` in every logic of svxlink.conf and `CALL=` in `[UsrpLogic]`, keeps quotes where the line had them, keeps a copy of the first version, and restarts svxlink-usrp, the same as 44helper's Set Callsign step. **Connect and restart** now uses the field too.
+- **M17 tab, Reflector Host File card:** a Callsign field (filled from `USRP2M17.ini`) and a **Set Callsign** button that writes `Callsign=` in `[M17 Network]`, keeps the rest of the file, and restarts usrp2m17.
+- Callsigns are checked in the page and again on the server (SVX: 3 to 8 letters and digits with an optional `-suffix`; M17: A-Z, 0-9, `-`, `/`, `.`, 1 to 9 characters).
 
 ## 6.13.110 (2026-12-02)
 
