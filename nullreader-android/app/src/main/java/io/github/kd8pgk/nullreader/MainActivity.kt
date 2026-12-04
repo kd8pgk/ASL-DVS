@@ -81,7 +81,7 @@ class MainActivity : Activity() {
         override fun sizeOf(key: Block, value: Bitmap): Int = value.byteCount
     }
 
-    private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+    private fun dp(n: Int): Int = Chrome.dp(this, n)
 
     private var lightTheme = false
     private var awake = false

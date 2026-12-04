@@ -1,6 +1,10 @@
 # Null Browser Mobile changelog
 
-Current version: `0.19.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.20.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.20.0 (2026-12-04)
+
+Shared helpers instead of repeated code, with no change in behaviour: the dialogs' text, button, colour and size helpers now live once in `Chrome.kt`, and the SHA-256 and byte-reading helpers in `Bytes.kt` (an exact copy of the other apps').
 
 ## 0.19.0 (2026-12-04)
 

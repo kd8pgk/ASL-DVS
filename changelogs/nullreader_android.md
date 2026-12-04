@@ -1,6 +1,10 @@
 # Null Reader Mobile changelog
 
-Current version: `0.9.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.10.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.10.0 (2026-12-04)
+
+Saving bookmarks goes through one shared `SafeFile.kt`, an exact copy of Null Downloader Mobile's, and `Bytes.kt` (the byte readers and SHA-256 that `Zip.kt`, `Mobi.kt`, `Huffcdic.kt` and bookmarks each had their own of) and `ClosedProvider.kt` are shared the same way; behaviour is unchanged.
 
 ## 0.9.0 (2026-12-04)
 

@@ -158,7 +158,7 @@ class Downloader(
                 output.write(buf, 0, n)
             }
             output.flush()
-            return md.digest().joinToString("") { String.format("%02x", it) }
+            return hexOf(md.digest())
         }
 
         fun hashOf(input: InputStream): String {
@@ -169,7 +169,7 @@ class Downloader(
                 if (n < 0) break
                 md.update(buf, 0, n)
             }
-            return md.digest().joinToString("") { String.format("%02x", it) }
+            return hexOf(md.digest())
         }
     }
 }

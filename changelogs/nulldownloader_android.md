@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.16.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.0 (2026-12-04)
+
+**Links waiting in the Add to queue? card survive the app being closed** (`Pending.kt`, saved in `pending.txt` with no sign-in, read back through the same checks as new input). Saving files now goes through one shared `SafeFile.kt` (also used for the queue file). Repeated code was folded into shared files (exact copies kept in step by CI): `Bytes.kt` (byte readers and SHA-256), `SafeFile.kt`, `ClosedProvider.kt`, and the dialog helpers in `Chrome.kt`; behaviour is unchanged. More tests: the new MP3, WAV, WebM and MP4 readers are fuzzed with cut-off, damaged and random input.
 
 ## 0.16.0 (2026-12-04)
 

@@ -1,7 +1,6 @@
 package io.github.kd8pgk.nulldownloader
 
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -148,9 +147,10 @@ object QueueStore {
     }
 }
 
-class StoreFile(private val dir: File, private val name: String = "queue.json") {
-    val file get() = File(dir, name)
-    val damaged get() = File(dir, "$name.damaged")
+class StoreFile(dir: File, name: String = "queue.json") {
+    private val safe = SafeFile(dir, name)
+    val file get() = safe.file
+    val damaged get() = safe.damaged
 
     fun read(): Pair<Restored?, String> {
         val f = file
@@ -162,29 +162,13 @@ class StoreFile(private val dir: File, private val name: String = "queue.json") 
         }
         val r = QueueStore.decode(text)
         if (r == null) {
-            damaged.delete()
-            if (!f.renameTo(damaged)) f.delete()
+            safe.setAside()
             return null to "The saved queue could not be read, so it was set aside and the queue starts empty."
         }
         return r to if (r.dropped > 0) "${r.dropped} saved download${if (r.dropped == 1) " was" else "s were"} not brought back (a link that is no longer accepted)." else ""
     }
 
-    @Synchronized
-    fun write(text: String): Boolean {
-        dir.mkdirs()
-        val tmp = File(dir, "$name.tmp")
-        return try {
-            FileOutputStream(tmp).use {
-                it.write(text.toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            if (!tmp.renameTo(file)) throw IllegalStateException("not moved")
-            true
-        } catch (e: Exception) {
-            tmp.delete()
-            false
-        }
-    }
+    fun write(text: String): Boolean = safe.write(text)
 }
 
 class SaveLater(private val delayMs: Long, private val save: () -> Unit) {

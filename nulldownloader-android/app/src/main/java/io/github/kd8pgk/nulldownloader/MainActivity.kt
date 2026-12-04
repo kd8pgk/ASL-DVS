@@ -66,27 +66,13 @@ class MainActivity : Activity() {
     @Volatile private var drawPending = false
     private val listener: () -> Unit = { schedule() }
 
-    private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+    private fun dp(n: Int): Int = Chrome.dp(this, n)
 
-    private fun color(id: Int): Int = resources.getColor(id, theme)
+    private fun color(id: Int): Int = Chrome.color(this, id)
 
-    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView {
-        val t = TextView(this)
-        t.text = value
-        t.textSize = size
-        t.setTextColor(color(colorId))
-        if (bold) t.setTypeface(t.typeface, Typeface.BOLD)
-        return t
-    }
+    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView = Chrome.text(this, value, size, color(colorId), bold)
 
-    private fun button(label: String, onClick: () -> Unit): Button {
-        val b = Button(this, null, android.R.attr.buttonStyleSmall)
-        b.text = label
-        b.isAllCaps = false
-        b.minWidth = 0
-        b.setOnClickListener { onClick() }
-        return b
-    }
+    private fun button(label: String, onClick: () -> Unit): Button = Chrome.smallButton(this, label, onClick)
 
     private fun card(): LinearLayout {
         val c = LinearLayout(this)

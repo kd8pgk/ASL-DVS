@@ -101,7 +101,7 @@ class PdfBook private constructor(
                         out.write(buf, 0, n)
                     }
                 }
-                val hash = md.digest().joinToString("") { String.format("%02x", it.toInt() and 0xff) }
+                val hash = hexOf(md.digest())
                 val fd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
                 tmp.delete()
                 val renderer = try {
