@@ -722,6 +722,9 @@
     it), opened and closed by tapping ⋮, with toggles that keep it open.
     `Chrome.kt` is an exact copy in the three apps (`KT_COPIES`). Slow starts
     Off and Images On; Null Downloader Mobile's Line starts Off.
+  - **Send from the page (0.15.0).** Press and hold on an image or link offers
+    **Send to Null Downloader** (`holdOnPage` in `BrowserActivity.kt`, via
+    `HandOff.send`); it is the only page menu, with no Copy.
   - **Deliberate action (0.14.0, `Gate.kt`, `NoClip.kt`).** The clipboard and
     links are off until the user turns them on from the menu, and each turns
     itself off after one use (the clipboard after the paste; a link after one is

@@ -175,6 +175,7 @@ class BrowserActivity : Activity() {
             onSendSigned = { href -> showNotice(HandOff.sendWithSignIn(this, href, android.webkit.CookieManager.getInstance().getCookie(href))) },
         )
         findViewById<FrameLayout>(R.id.titleHost).addView(Chrome.titleLine(this, getString(R.string.app_name)))
+        web.setOnLongClickListener { holdOnPage() }
         NoClip.armed = { clipGate.armed() }
         NoClip.used = { kind -> if (kind == "paste") runOnUiThread { clipOff() } }
         notice.setOnClickListener { if (clipGate.armed() || linkGate.armed()) gatesOff() else notice.visibility = View.GONE }
@@ -909,6 +910,49 @@ class BrowserActivity : Activity() {
                 renderGates()
             }
         }, 6000)
+    }
+
+    private fun holdOnPage(): Boolean {
+        val hit = web.hitTestResult
+        val kind = hit.type
+        val extra = hit.extra
+        val isWeb = { u: String? -> u != null && (u.startsWith("http://") || u.startsWith("https://")) }
+        when (kind) {
+            WebView.HitTestResult.IMAGE_TYPE -> {
+                if (!isWeb(extra)) return false
+                offerSend(null, extra)
+                return true
+            }
+            WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                val reply = object : android.os.Handler(mainLooper) {
+                    override fun handleMessage(m: Message) {
+                        val link = m.data.getString("url")
+                        val image = m.data.getString("src")
+                        offerSend(link.takeIf { isWeb(it) }, image.takeIf { kind == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE && isWeb(it) })
+                    }
+                }
+                web.requestFocusNodeHref(reply.obtainMessage())
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun offerSend(link: String?, image: String?) {
+        if (isDestroyed) return
+        val choices = ArrayList<Pair<String, String>>()
+        if (link != null) choices.add("Link: ${HandOff.hostOf(link)}" to link)
+        if (image != null) choices.add("Image: ${HandOff.hostOf(image)}" to image)
+        if (choices.isEmpty()) return
+        if (!HandOff.installed(this)) {
+            showNotice("Null Downloader Mobile is not installed.")
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Send to Null Downloader")
+            .setItems(choices.map { it.first }.toTypedArray()) { _, i -> showNotice(HandOff.send(this, listOf(choices[i].second))) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun renderGates() {

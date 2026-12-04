@@ -1,6 +1,10 @@
 # Null Browser Mobile changelog
 
-Current version: `0.14.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.15.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.15.0 (2026-12-04)
+
+**Press and hold to send to Null Downloader.** Pressing and holding an image or a link on a page offers **Send to Null Downloader** (the link, the image, or both for a linked picture, named by their host). Plain `http`/`https` addresses only, sent the same way as the Downloads sheet's sends (`HandOff.send`: no sign-in, at most 50, Null Downloader still asks **Add to queue?**). Nothing is offered when Null Downloader Mobile is not installed, and there is no other page menu or Copy entry.
 
 ## 0.14.0 (2026-12-04)
 
