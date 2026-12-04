@@ -224,11 +224,11 @@ class MainActivity : Activity() {
 
     private fun showMenu(anchor: View) {
         Chrome.showMenu(anchor, listOf(
-            Chrome.Item({ if (Engine.queue.isStopped()) "Resume all" else "Pause all" }) {
+            Chrome.Item({ if (Engine.queue.isStopped()) "Resume all" else "Pause all" }, keepOpen = true) {
                 if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll()
             },
             Chrome.Item({ "Clear finished" }) { Engine.queue.clearFinished() },
-            Chrome.Item({ "Wi-Fi only: " + if (Engine.wifiOnly) "On" else "Off" }) {
+            Chrome.Item({ "Wi-Fi only: " + if (Engine.wifiOnly) "On" else "Off" }, keepOpen = true) {
                 Engine.wifiOnly = !Engine.wifiOnly
                 NetWatch.apply()
                 schedule()
@@ -237,7 +237,7 @@ class MainActivity : Activity() {
                 SlowMode.AUTO -> "Auto"
                 SlowMode.ON -> "Slow"
                 SlowMode.OFF -> "Fast"
-            } }) {
+            } }, keepOpen = true) {
                 Engine.mode = when (Engine.mode) {
                     SlowMode.AUTO -> SlowMode.ON
                     SlowMode.ON -> SlowMode.OFF

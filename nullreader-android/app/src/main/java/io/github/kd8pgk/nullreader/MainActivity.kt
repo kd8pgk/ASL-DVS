@@ -278,12 +278,12 @@ class MainActivity : Activity() {
         Chrome.showMenu(anchor, listOf(
             Chrome.Item({ "Bookmark" }, { markOn }) { addMark() },
             Chrome.Item({ "Bookmarks" }, { listOn }) { showMarks() },
-            Chrome.Item({ modeLabel }, { modeOn }) { toggleMode() },
-            Chrome.Item({ "Text smaller" }) { resize(-2) },
-            Chrome.Item({ "Text larger" }) { resize(2) },
+            Chrome.Item({ modeLabel }, { modeOn }, true) { toggleMode() },
+            Chrome.Item({ "Text smaller" }, keepOpen = true) { resize(-2) },
+            Chrome.Item({ "Text larger" }, keepOpen = true) { resize(2) },
             Chrome.Item({ if (lightTheme) "Theme: Light" else "Theme: Dark" }) { toggleTheme() },
-            Chrome.Item({ if (awake) "Awake: on" else "Awake: off" }) { toggleAwake() },
-        ))
+            Chrome.Item({ if (awake) "Awake: on" else "Awake: off" }, keepOpen = true) { toggleAwake() },
+        ), ::color)
     }
 
     private fun say(text: String) {

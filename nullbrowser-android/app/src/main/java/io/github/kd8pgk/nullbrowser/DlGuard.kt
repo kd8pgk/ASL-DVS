@@ -18,8 +18,6 @@ class DlGuard(
 
     var allowed = false
         private set
-    var asking = true
-        private set
     var note = ""
         private set
     var total = 0
@@ -47,16 +45,11 @@ class DlGuard(
 
     fun answer(yes: Boolean) {
         allowed = yes
-        asking = false
         if (!yes) {
             queue.cancelAll()
             cancelProbes()
         }
         changed()
-    }
-
-    fun ask() {
-        asking = true
     }
 
     fun resetPage() {
@@ -78,7 +71,6 @@ class DlGuard(
         queue.clear()
         resetPage()
         allowed = false
-        asking = true
         changed()
     }
 

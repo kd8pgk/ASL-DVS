@@ -1,6 +1,11 @@
 # Null Reader Mobile changelog
 
-Current version: `0.6.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.7.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.7.0 (2026-12-04)
+
+- **The ⋮ menu is a layer over the page** (a pop-up window under the ⋮ button): it never moves the page, one tap on ⋮ opens it and the next closes it, as does a tap outside or Back. Toggles stay open and update in place; actions close it first.
+- The menu follows the light theme when it is opened.
 
 ## 0.6.0 (2026-12-04)
 

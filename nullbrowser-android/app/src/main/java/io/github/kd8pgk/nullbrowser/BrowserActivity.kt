@@ -406,7 +406,6 @@ class BrowserActivity : Activity() {
         addr.setOnFocusChangeListener { _, has -> editing = has }
 
         goBlank()
-        web.post { askView() }
     }
 
     private fun showMenu(anchor: View) {
@@ -415,18 +414,18 @@ class BrowserActivity : Activity() {
                 SlowMode.AUTO -> R.string.slow_auto
                 SlowMode.ON -> R.string.slow_on
                 SlowMode.OFF -> R.string.slow_off
-            }) }) {
+            }) }, keepOpen = true) {
                 line.setMode(when (line.mode) {
                     SlowMode.AUTO -> SlowMode.ON
                     SlowMode.ON -> SlowMode.OFF
                     SlowMode.OFF -> SlowMode.AUTO
                 })
             },
-            Chrome.Item({ getString(if (line.images) R.string.images_on else R.string.images_off) }) { line.setImages(!line.images) },
-            Chrome.Item({ getString(if (line.saveData) R.string.save_data_on else R.string.save_data_off) }) { line.setSaveData(!line.saveData) },
-            Chrome.Item({ getString(if (line.readAhead) R.string.read_ahead_on else R.string.read_ahead_off) }) { line.setReadAhead(!line.readAhead) },
+            Chrome.Item({ getString(if (line.images) R.string.images_on else R.string.images_off) }, keepOpen = true) { line.setImages(!line.images) },
+            Chrome.Item({ getString(if (line.saveData) R.string.save_data_on else R.string.save_data_off) }, keepOpen = true) { line.setSaveData(!line.saveData) },
+            Chrome.Item({ getString(if (line.readAhead) R.string.read_ahead_on else R.string.read_ahead_off) }, keepOpen = true) { line.setReadAhead(!line.readAhead) },
             Chrome.Item({ getString(R.string.screenshot) }) { takeShot() },
-            Chrome.Item({ getString(if (shotWindow) R.string.shot_window_on else R.string.shot_window_off) }) { shotWindow = !shotWindow },
+            Chrome.Item({ getString(if (shotWindow) R.string.shot_window_on else R.string.shot_window_off) }, keepOpen = true) { shotWindow = !shotWindow },
             Chrome.Item({ getString(R.string.bookmarks) }) { bmSheet.show() },
             Chrome.Item({ getString(R.string.downloads) }) {
                 dlSheet.show()
@@ -435,44 +434,6 @@ class BrowserActivity : Activity() {
             Chrome.Item({ "View: " + ViewTier.SHORT[viewGuard.tier] }) { showViewDialog() },
             Chrome.Item({ getString(R.string.pop) }) { popSheet.show() },
         ))
-    }
-
-    private fun askView() {
-        if (isDestroyed) return
-        if (!viewGuard.asking) {
-            askDownloads()
-            return
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("How much of each page?")
-            .setMessage("Pictures only shows just the pictures of a page, in one column. The answer lasts until Null Browser closes; nothing is saved.")
-            .setPositiveButton("Pictures only") { _, _ ->
-                viewGuard.setTier(0)
-                askDownloads()
-            }
-            .setNegativeButton("Full page") { _, _ ->
-                viewGuard.setTier(4)
-                askDownloads()
-            }
-            .setNeutralButton("Choose…") { _, _ ->
-                viewGuard.setTier(4)
-                showViewDialog()
-                askDownloads()
-            }
-            .show()
-    }
-
-    private fun askDownloads() {
-        if (isDestroyed || !dl.asking) return
-        web.post {
-            if (isDestroyed) return@post
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Allow downloads this run?")
-                .setMessage("Downloads are off unless you allow them. Nothing is saved; the answer lasts until Null Browser closes.")
-                .setPositiveButton("Allow downloads") { _, _ -> dl.answer(true) }
-                .setNegativeButton("Not now") { _, _ -> dl.answer(false) }
-                .show()
-        }
     }
 
     private fun storageReady(): Boolean =
@@ -891,7 +852,6 @@ class BrowserActivity : Activity() {
         watchdog.reset()
         leaveDialog?.dismiss()
         dl.wipe()
-        askDownloads()
         line.clearAhead()
         line.stop()
         upgradedHosts.clear()

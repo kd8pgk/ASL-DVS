@@ -1,6 +1,11 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.8.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.9.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.9.0 (2026-12-04)
+
+- **The ⋮ menu is a layer over the page** (a pop-up window under the ⋮ button): it never moves the page, one tap on ⋮ opens it and the next closes it, as does a tap outside or Back. Toggles stay open and update in place; actions close it first.
+- **Line starts Off** ("Fast"; was Auto).
 
 ## 0.8.0 (2026-12-04)
 

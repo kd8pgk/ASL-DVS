@@ -2,16 +2,18 @@ package io.github.kd8pgk.nullbrowser
 
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 
 object Chrome {
-    class Item(val label: () -> String, val enabled: () -> Boolean = { true }, val action: () -> Unit)
+    class Item(val label: () -> String, val enabled: () -> Boolean = { true }, val keepOpen: Boolean = false, val action: () -> Unit)
 
     private fun dp(context: Context, n: Int): Int = (n * context.resources.displayMetrics.density).toInt()
 
@@ -59,13 +61,63 @@ object Chrome {
         return b
     }
 
-    fun showMenu(anchor: View, items: List<Item>) {
-        val menu = PopupMenu(anchor.context, anchor, Gravity.END)
-        items.forEachIndexed { i, item -> menu.menu.add(0, i, i, item.label()).isEnabled = item.enabled() }
-        menu.setOnMenuItemClickListener {
-            items[it.itemId].action()
-            true
+    private var open: PopupWindow? = null
+
+    fun closeMenu() {
+        open?.dismiss()
+    }
+
+    fun showMenu(anchor: View, items: List<Item>, color: (Int) -> Int = { anchor.resources.getColor(it, anchor.context.theme) }) {
+        if (open?.isShowing == true) {
+            closeMenu()
+            return
         }
-        menu.show()
+        val context = anchor.context
+        val box = LinearLayout(context)
+        box.orientation = LinearLayout.VERTICAL
+        val views = ArrayList<TextView>()
+        lateinit var popup: PopupWindow
+        fun refresh() {
+            items.forEachIndexed { i, item ->
+                val v = views[i]
+                v.text = item.label()
+                val on = item.enabled()
+                v.isEnabled = on
+                v.alpha = if (on) 1f else 0.4f
+            }
+        }
+        items.forEach { item ->
+            val v = TextView(context)
+            v.textSize = 16f
+            v.minWidth = dp(context, 200)
+            v.setTextColor(color(R.color.text))
+            v.setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+            v.setOnClickListener {
+                if (!v.isEnabled) return@setOnClickListener
+                if (item.keepOpen) {
+                    item.action()
+                    refresh()
+                    v.postDelayed({ if (popup.isShowing) refresh() }, 250)
+                } else {
+                    popup.dismiss()
+                    item.action()
+                }
+            }
+            views.add(v)
+            box.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        refresh()
+        val scroll = ScrollView(context)
+        scroll.addView(box)
+        popup = PopupWindow(scroll, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        val bg = GradientDrawable()
+        bg.setColor(color(R.color.card))
+        bg.setStroke(dp(context, 1), color(R.color.line))
+        popup.setBackgroundDrawable(bg)
+        popup.isOutsideTouchable = false
+        popup.elevation = dp(context, 8).toFloat()
+        popup.setOnDismissListener { if (open === popup) open = null }
+        open = popup
+        popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }
 }

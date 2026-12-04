@@ -1,6 +1,12 @@
 # Null Browser Mobile changelog
 
-Current version: `0.12.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.13.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.13.0 (2026-12-04)
+
+- **The ⋮ menu is a layer over the page** (a pop-up window under the ⋮ button): it never moves the page, one tap on ⋮ opens it and the next closes it, as does a tap outside or Back. Toggles stay open and update in place; actions close it first.
+- **No questions at start.** The "How much of each page?" and "Allow downloads this run?" pop-ups are gone. View starts at the full page, downloads start off (the Downloads sheet has **Allow downloads**), and both are set from the menu. ✕ puts downloads back to off.
+- **Slow starts Off** (was Auto); Images stay On.
 
 ## 0.12.0 (2026-12-04)
 

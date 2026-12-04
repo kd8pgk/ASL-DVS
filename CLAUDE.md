@@ -716,6 +716,12 @@
   smaller promise, stated plainly rather than claimed as parity: it keeps
   what an app can control through WebView's own APIs, and drops what it
   can't, instead of reaching for an unsupported workaround.
+  - **Layout (0.12.0, 0.13.0, `Chrome.kt`).** All three Android apps share one
+    top: a title line (name and small version, nothing else), an input row, and
+    a right-justified **⋮** menu that is a layer over the page (it never moves
+    it), opened and closed by tapping ⋮, with toggles that keep it open.
+    `Chrome.kt` is an exact copy in the three apps (`KT_COPIES`). Slow starts
+    Off and Images On; Null Downloader Mobile's Line starts Off.
   - One screen, one `WebView`: an address bar, back/forward/reload, a blank
     start page, no tabs, no history, no saved settings. Everything (cookies,
     storage, cache, the private downloads folder) is cleared when the app
@@ -765,8 +771,8 @@
     from the desktop `src/popups.js`; what a page reports is untrusted and
     cleaned by `PopItems`. The **Line** button is now **Tools**.
   - **View (0.8.0, `ViewTier.kt`, `HtmlScan.kt`, `Gallery.kt`,
-    `ViewGuard.kt`).** Asked at each start; five levels set by four tiered
-    boxes as on desktop. Below the full page the page's scripts never run:
+    `ViewGuard.kt`).** Full page at each start with no question (0.13.0); five
+    levels set by four tiered boxes as on desktop, from the menu. Below the full page the page's scripts never run:
     in the picture levels `shouldInterceptRequest` answers the page's own
     address with a gallery built from HTML the app fetched itself and read with
     its own scanner (no computed styles, so no CSS backgrounds), under a strict
@@ -775,7 +781,7 @@
     turns JavaScript off in the page view.
   - **Downloads (0.9.0, `DlChecks.kt`, `DlList.kt`, `DlGuard.kt`,
     `DlSheet.kt`, `DlScripts.kt`).** The desktop list, probes, checks and queue,
-    asked each run and off until allowed; the page scan is the desktop
+    off at each start with no question (0.13.0) and allowed from the Downloads sheet; the page scan is the desktop
     `scanFn` read with `evaluateJavascript` (main page only). Files are
     fetched with no cookies into memory (100 MB a file), checked, and saved
     to Downloads like the screenshot; the old PDF/audio/video "Open?" flow for
