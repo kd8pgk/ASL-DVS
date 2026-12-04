@@ -117,6 +117,7 @@ KT_COPIES = (
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Gate.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Gate.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
     ("nullreader-android/" + KT_SRC + "nullreader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/ClipWipe.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/ClipWipe.kt"),
 )
 FILE_COPIES = (
     ("nullreader-reflow-android/app/src/main/assets/engine/reflow.js", "nullreader/ui/reflow.js"),

@@ -609,7 +609,7 @@ class MainActivity : Activity() {
         if (blocks.isEmpty()) return
         val at = currentAt()
         val idx = Loader.indexAt(blocks, at.toLong())
-        val input = EditText(this)
+        val input = WipeEditText(this)
         input.inputType = InputType.TYPE_CLASS_TEXT
         input.setText(if (pdf != null) "Page ${PdfPlace.page(at) + 1}" else headingBefore(idx).ifEmpty { "${pctOf(at)}%" })
         input.setSelection(input.text.length)
@@ -670,7 +670,7 @@ class MainActivity : Activity() {
     }
 
     private fun rename(m: Bookmark) {
-        val input = EditText(this)
+        val input = WipeEditText(this)
         input.inputType = InputType.TYPE_CLASS_TEXT
         input.setText(m.label)
         input.setSelection(input.text.length)

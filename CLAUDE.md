@@ -737,6 +737,11 @@
     browser** the same way; Null Reader
     Mobile has no tappable links. New features that reach out on a tap follow
     this policy.
+  - **Clipboard cleared after every use (all Null apps).** Null Browser Mobile
+    clears it when the clipboard switch turns off; Null Downloader Mobile and
+    Null Reader Mobile clear it after any paste into their own fields
+    (`WipeEditText` in `ClipWipe.kt`, an exact copy in the two apps); Null
+    Downloader's **Copy extract** clears its text after 60 s.
   - One screen, one `WebView`: an address bar, back/forward/reload, a blank
     start page, no tabs, no history, no saved settings. Everything (cookies,
     storage, cache, the private downloads folder) is cleared when the app

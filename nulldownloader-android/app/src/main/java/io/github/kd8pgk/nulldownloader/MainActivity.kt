@@ -114,7 +114,7 @@ class MainActivity : Activity() {
         addRow.gravity = Gravity.CENTER_VERTICAL
         addRow.setBackgroundColor(color(R.color.bar))
         addRow.setPadding(dp(8), dp(4), dp(4), dp(6))
-        input = EditText(this)
+        input = WipeEditText(this)
         input.hint = "Paste a link, or github/owner for its releases"
         input.setTextColor(color(R.color.text))
         input.setHintTextColor(color(R.color.muted))
@@ -575,8 +575,9 @@ class MainActivity : Activity() {
             copy.filterTouchesWhenObscured = true
             copy.setOnClickListener {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("extract", look.excerpt))
-                Toast.makeText(this, "Copied ${look.excerpt.length} characters", Toast.LENGTH_SHORT).show()
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(ClipWipe.LABEL, look.excerpt))
+                ClipWipe.clearSoon(this)
+                Toast.makeText(this, "Copied ${look.excerpt.length} characters; cleared in 60 s", Toast.LENGTH_SHORT).show()
             }
             box.addView(copy)
         }
@@ -613,7 +614,7 @@ class MainActivity : Activity() {
         note.textSize = 13f
         box.addView(note)
         fun field(hint: String): EditText {
-            val e = EditText(this)
+            val e = WipeEditText(this)
             e.hint = hint
             e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             e.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -623,7 +624,7 @@ class MainActivity : Activity() {
         }
         val claude = field(if (Analyze.hasKey(Analyze.CLAUDE)) "Anthropic key (set; paste to replace)" else "Anthropic API key")
         val gemini = field(if (Analyze.hasKey(Analyze.GEMINI)) "Gemini key (set; paste to replace)" else "Gemini API key")
-        val model = EditText(this)
+        val model = WipeEditText(this)
         model.setText(Analyze.geminiModel)
         model.isSingleLine = true
         model.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -698,7 +699,7 @@ class MainActivity : Activity() {
         group.addView(auth)
         group.check(cookie.id)
         box.addView(group)
-        val value = EditText(this)
+        val value = WipeEditText(this)
         value.hint = "Paste the value"
         value.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         value.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO

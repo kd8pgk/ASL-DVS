@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.15.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.16.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.16.0 (2026-12-04)
+
+**The clipboard is cleared after every use.** Pasting into any field (link box, keys, sign-in) clears it at once (`WipeEditText`, `ClipWipe.kt`), and **Copy extract** clears its text 60 s later if it is still there.
 
 ## 0.15.0 (2026-12-04)
 

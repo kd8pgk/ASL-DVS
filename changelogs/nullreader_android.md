@@ -1,6 +1,10 @@
 # Null Reader Mobile changelog
 
-Current version: `0.8.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.9.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.9.0 (2026-12-04)
+
+**The clipboard is cleared after every use.** Pasting into any field (bookmark names and the like) clears it at once (`WipeEditText`, `ClipWipe.kt`, an exact copy of Null Downloader Mobile's).
 
 ## 0.8.0 (2026-12-04)
 
