@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.19.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.20.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.20.0 (2026-12-04)
+
+**Release all and Remove all** buttons above the queue. **Release all** saves every ready file that has no warning (a clean verdict), one after another in queue order; files with a warning, a program, or a failed save stay in quarantine and are counted in the answer. **Remove all** asks first, then takes every download off the list in queue order: running and waiting ones are cancelled and unreleased files are deleted from quarantine; files already in Downloads stay.
 
 ## 0.19.0 (2026-12-04)
 

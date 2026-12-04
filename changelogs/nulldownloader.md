@@ -1,6 +1,10 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.11.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.12.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.12.0 (2026-12-04)
+
+**Release all and Remove all** in the top bar. **Release all** saves every ready file that has no warning, in queue order; held files and programs stay in quarantine and are counted. **Remove all** (click twice) takes every download off the list in queue order, cancelling running and waiting ones and deleting unreleased files from quarantine; saved files stay.
 
 ## 0.11.0 (2026-12-04)
 

@@ -159,6 +159,12 @@ class MainActivity : Activity() {
         incomingCard.addView(inButtons)
         body.addView(incomingCard)
 
+        val bulk = LinearLayout(this)
+        bulk.orientation = LinearLayout.HORIZONTAL
+        bulk.addView(button("Release all") { releaseAll() })
+        bulk.addView(button("Remove all") { removeAll() })
+        body.addView(bulk)
+
         empty = text("The queue is empty. Paste a link above, or share one to Null Downloader from another app.", 13f, R.color.muted)
         empty.setPadding(dp(4), dp(12), dp(4), dp(12))
         body.addView(empty)
@@ -447,6 +453,42 @@ class MainActivity : Activity() {
             DownloadQueue.CANCELLED -> listOf("Remove" to { q.remove(id); Unit })
             else -> emptyList()
         }
+    }
+
+    private fun releaseAll() {
+        if (waitingRelease != 0) return
+        if (DownloadQueue.releasable(Engine.queue.snapshot()).isEmpty()) {
+            Engine.say("Nothing is ready to release without a warning.")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+            Engine.say("Allow storage, then press Release all again.")
+            return
+        }
+        waitingRelease = -1
+        schedule()
+        Thread {
+            val msg = Engine.releaseAll()
+            ui.post {
+                waitingRelease = 0
+                Engine.say(msg)
+            }
+        }.start()
+    }
+
+    private fun removeAll() {
+        val n = Engine.queue.snapshot().size
+        if (n == 0) {
+            Engine.say("The queue is empty.")
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Remove all $n?")
+            .setMessage("Every download is taken off the list in queue order. Ones still running or waiting are cancelled, and files not yet released are deleted from quarantine. Released files in Downloads stay.")
+            .setPositiveButton("Remove all") { _, _ -> Engine.say("Removed ${Engine.queue.removeAll()} of $n.") }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun release(v: ItemView) {

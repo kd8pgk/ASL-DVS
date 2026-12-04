@@ -658,6 +658,23 @@ $('update').addEventListener('change', () => {
 });
 $('mode').addEventListener('change', () => act(window.dd.lineMode($('mode').value)));
 $('all').addEventListener('click', () => act(last && last.stopped ? window.dd.resumeAll() : window.dd.pauseAll()));
+$('releaseall').addEventListener('click', () => act(window.dd.releaseAll()));
+let removeArmed = false;
+$('removeall').addEventListener('click', () => {
+  const b = $('removeall');
+  if (!removeArmed) {
+    removeArmed = true;
+    b.textContent = 'Click again to remove all';
+    setTimeout(() => {
+      removeArmed = false;
+      b.textContent = 'Remove all';
+    }, 5000);
+    return;
+  }
+  removeArmed = false;
+  b.textContent = 'Remove all';
+  act(window.dd.removeAll());
+});
 $('clear').addEventListener('click', () => act(window.dd.clearFinished()));
 $('folder').addEventListener('click', () => act(window.dd.chooseFolder()));
 

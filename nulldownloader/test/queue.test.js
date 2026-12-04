@@ -195,3 +195,13 @@ test('a page becomes a file on request, and picked files queue right after it', 
   assert.equal(q.get(p.id).state, 'waiting');
   assert.deepEqual(gone, [p.id]);
 });
+
+test('removeAll takes every download off, in queue order', async () => {
+  const gone = [];
+  const q = createQueue(() => ({ promise: new Promise(() => {}), abort() {} }), { discard: (i) => gone.push(i.id) });
+  q.stopAll();
+  const added = q.add([1, 2, 3].map((n) => ({ url: `https://example.com/${n}`, host: 'example.com', name: `f${n}` })));
+  assert.equal(q.removeAll(), 3);
+  assert.equal(q.snapshot().length, 0);
+  assert.deepEqual(gone, added.map((i) => i.id));
+});

@@ -57,6 +57,8 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         const val FEED = "feed"
         val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED)
         val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
+
+        fun releasable(views: List<ItemView>): List<Int> = views.filter { it.state == READY && it.verdict == Quarantine.CLEAN }.map { it.id }
     }
 
     private val items = ArrayList<Item>()
@@ -280,6 +282,16 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         if (it.state == FAILED || it.state == LOGIN) discard(it)
         kick()
         return true
+    }
+
+    fun removeAll(): Int {
+        val ids = synchronized(lock) { items.map { it.id } }
+        var n = 0
+        for (id in ids) {
+            cancel(id)
+            if (remove(id)) n += 1
+        }
+        return n
     }
 
     fun clearFinished() {

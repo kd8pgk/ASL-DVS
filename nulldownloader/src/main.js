@@ -822,6 +822,22 @@ function addLinks(text) {
   return { added: added.length, refused: bad.length };
 }
 
+async function releaseAll() {
+  const ids = queue.snapshot().filter((i) => i.state === 'ready' && i.verdict === 'clean').map((i) => i.id);
+  if (!ids.length) {
+    say('Nothing is ready to release without a warning.');
+    return 0;
+  }
+  let saved = 0;
+  for (const id of ids) {
+    const r = await release(id, false);
+    if (r && r.ok) saved += 1;
+  }
+  const held = queue.snapshot().filter((i) => i.state === 'ready').length;
+  say(`Released ${saved} of ${ids.length} in queue order.${held ? ` ${held} still wait in quarantine: those have a warning or could not be saved.` : ''}`);
+  return saved;
+}
+
 async function release(id, confirmed) {
   const item = queue.get(id);
   if (!item || item.state !== 'ready') return { ok: false };
@@ -859,6 +875,13 @@ function registerIpc() {
   ipcMain.handle('pause-all', () => queue.pauseAll());
   ipcMain.handle('resume-all', () => queue.resumeAll());
   ipcMain.handle('clear-finished', () => queue.clearFinished());
+  ipcMain.handle('release-all', () => releaseAll());
+  ipcMain.handle('remove-all', () => {
+    const total = queue.snapshot().length;
+    const n = queue.removeAll();
+    say(total ? `Removed ${n} of ${total}.` : 'The queue is empty.');
+    return n;
+  });
   ipcMain.handle('release', (e, id, confirmed) => release(id, Boolean(confirmed)));
   ipcMain.handle('line-mode', (e, mode) => {
     if (['auto', 'on', 'off'].includes(mode)) st.mode = mode;

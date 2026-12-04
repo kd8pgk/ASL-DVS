@@ -336,6 +336,15 @@ object Engine {
     fun canRelease(item: Item, confirmed: Boolean): Boolean =
         item.state == DownloadQueue.READY && (item.verdict == Quarantine.CLEAN || confirmed)
 
+    fun releaseAll(): String {
+        val ids = DownloadQueue.releasable(queue.snapshot())
+        if (ids.isEmpty()) return "Nothing is ready to release without a warning."
+        var saved = 0
+        for (id in ids) if (release(id, false).startsWith("Saved")) saved += 1
+        val held = queue.snapshot().count { it.state == DownloadQueue.READY }
+        return "Released $saved of ${ids.size} in queue order." + if (held > 0) " $held still wait in quarantine: those have a warning or could not be saved." else ""
+    }
+
     fun release(id: Int, confirmed: Boolean): String {
         val item = queue.get(id) ?: return "That download is gone."
         if (!canRelease(item, confirmed)) return "Not released."
