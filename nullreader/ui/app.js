@@ -746,6 +746,29 @@ window.nr.onPibNote((n) => {
   drawPib();
 });
 
+function closeMenu() {
+  $('menu').hidden = true;
+  $('menubtn').setAttribute('aria-expanded', 'false');
+}
+$('menubtn').addEventListener('click', () => {
+  $('menu').hidden = !$('menu').hidden;
+  $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
+});
+$('menu').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b && !b.hasAttribute('data-keep')) closeMenu();
+});
+$('menu').addEventListener('change', closeMenu);
+document.addEventListener('mousedown', (e) => {
+  if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeMenu();
+});
+window.nr.version().then((v) => {
+  $('ver').textContent = v;
+});
+
 document.addEventListener('keydown', (ev) => {
   if (!ev.ctrlKey || ev.altKey || ev.metaKey) return;
   const k = ev.key.toLowerCase();

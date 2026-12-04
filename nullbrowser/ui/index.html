@@ -9,6 +9,9 @@
 <body>
 <header id="bar">
   <span class="logo">Null Browser</span>
+  <span id="ver" class="ver"></span>
+</header>
+<div id="inrow">
   <button id="back" type="button" title="Back (Alt+Left)" aria-label="Back">&#9664;</button>
   <button id="forward" type="button" title="Forward (Alt+Right)" aria-label="Forward">&#9654;</button>
   <button id="reload" type="button" title="Reload (Ctrl+R)" aria-label="Reload">&#10227;</button>
@@ -17,16 +20,19 @@
     <input id="addr" type="text" spellcheck="false" placeholder="Type a web address" aria-label="Address">
   </form>
   <span id="sec" class="sec" hidden></span>
+  <button id="bm" type="button" title="Bookmarks" aria-label="Bookmarks">&#9734;</button>
+  <button id="menubtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Menu" title="Menu">&#8942;</button>
+</div>
+<div id="menu" class="panel" role="menu" hidden>
   <button id="line" type="button" title="Slow line and images" aria-label="Slow line and images" aria-expanded="false">Line</button>
   <button id="dl" type="button" title="Download files from this page (off unless you allow downloads this run)" aria-label="Download" aria-expanded="false">Download</button>
   <button id="viewbtn" type="button" title="How much of each page to show: pictures only, or more" aria-label="View" aria-expanded="false">View: Full</button>
   <button id="popbtn" type="button" title="Find pop-ups on this page and block them (the list lasts until Null Browser closes)" aria-label="Pop-ups" aria-expanded="false">Pop-ups</button>
   <button id="ramopen" type="button" title="Open this run's RAM folder in your file manager (it is removed when Null Browser closes)" aria-label="Open the RAM folder">RAM folder</button>
   <button id="launcher" type="button" hidden>Add to menu</button>
-  <button id="bm" type="button" title="Bookmarks" aria-label="Bookmarks">&#9734;</button>
   <button id="fastjs" type="button" title="Faster JavaScript (restarts Null Browser)" aria-label="Faster JavaScript">JIT: Off</button>
   <button id="wipe" type="button" title="Clear the page and everything it kept (bookmarks and quarantined screenshots stay)" aria-label="Clear everything">&#10005;</button>
-</header>
+</div>
 <div id="view-panel" class="panel dl-panel view-panel" hidden>
   <div class="panel-head"><span>View</span><button id="view-close" type="button" aria-label="Close">&#10005;</button></div>
   <p class="panel-empty">Pictures only is the base. Each box turns more of the page back on, and ticks the ones above it. Changing it reloads the page.</p>

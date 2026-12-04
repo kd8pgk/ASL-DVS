@@ -1,6 +1,10 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.12.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.13.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.13.0 (2026-12-04)
+
+**Same top as the Android apps.** A title line (the name and a small version, nothing else), an input row, and a right-justified **⋮** menu that opens as a layer under it and holds the other controls; a button in it closes it (Escape or a click outside does too). The link box is the input row; Line, Pause all, Feeds, Update Null apps…, Clear finished and Add to menu are in the menu. **Release all** and **Remove all** sit in a row above the queue. A sign-in that came with a link from Null Browser is now stored before the download starts (it could be missed when the file started first).
 
 ## 0.12.0 (2026-12-04)
 

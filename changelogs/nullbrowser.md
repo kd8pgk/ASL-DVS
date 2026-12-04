@@ -1,6 +1,10 @@
 # Null Browser changelog
 
-Current version: `0.24.2`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.24.3`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.24.3 (2026-12-04)
+
+**Same top as the Android apps.** A title line (the name and a small version, nothing else), an input row, and a right-justified **⋮** menu that opens as a layer under it and holds the other controls; a button in it closes it (Escape or a click outside does too). Back, forward, reload, home, the address box, the security badge and the bookmark star are the input row; Line, Download, View, Pop-ups, RAM folder, Add to menu, JIT and ✕ are in the menu. The toolbar is 74 px tall (it was 44), so the page starts lower; an open menu is kept clear of the page like the other panels.
 
 ## 0.24.2 (2026-12-04)
 

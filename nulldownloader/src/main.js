@@ -482,10 +482,7 @@ function answerIncoming(add) {
   }
   const room = Math.max(0, QU.MAX_ITEMS - queue.snapshot().length);
   const take = list.slice(0, room);
-  const added = queue.add(take.map((x) => ({ url: x.url, host: x.host, name: Q.safeFileName(Q.nameFromUrl(x.url)) })));
-  added.forEach((it, i) => {
-    if (take[i] && take[i].cookie) secrets.set(it.id, { name: 'Cookie', value: take[i].cookie });
-  });
+  const added = queue.add(take.map((x) => ({ url: x.url, host: x.host, name: Q.safeFileName(Q.nameFromUrl(x.url)), init: (it) => { if (x.cookie) secrets.set(it.id, { name: 'Cookie', value: x.cookie }); } })));
   const signed = take.filter((x) => x.cookie).length;
   say(`${added.length} added to the queue${signed ? `, ${signed} with the sign-in from Null Browser (kept in memory only, sent only to its own site)` : ''}.${list.length > take.length ? ` The queue is full (${QU.MAX_ITEMS}).` : ''}`);
   push();
@@ -874,6 +871,7 @@ function registerIpc() {
   ipcMain.handle('move', (e, id, delta) => queue.move(id, delta < 0 ? -1 : 1));
   ipcMain.handle('pause-all', () => queue.pauseAll());
   ipcMain.handle('resume-all', () => queue.resumeAll());
+  ipcMain.handle('app-version', () => app.getVersion());
   ipcMain.handle('clear-finished', () => queue.clearFinished());
   ipcMain.handle('release-all', () => releaseAll());
   ipcMain.handle('remove-all', () => {

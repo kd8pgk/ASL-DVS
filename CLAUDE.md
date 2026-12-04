@@ -926,6 +926,7 @@
   verdict and says so in the reason; a mismatch makes the file `held`. A file
   with no expected digest is unchanged (the app's own hash only proves the copy
   was not damaged). `expect` is kept in `queue.json`; it is public, not a secret.
+- **Desktop top (Null Downloader 0.13.0, Null Reader 0.4.3, Null Browser 0.24.3).** The three desktop apps use the Android top: a title line (name and small version from `app.getVersion()`), an input row and a right-justified **⋮** menu (`#menubtn`, `#menu`) that holds the rest; the smoke tests open it with `openMenu`. Null Browser's toolbar is 74 px (`TOOLBAR` in `src/main.js` and the `74` in `ui/style.css` and `ui/app.js` go together).
 - **Release all / Remove all (0.20.0, desktop 0.12.0).** Release all saves only ready files with a clean verdict, in queue order; anything with a warning stays held. Remove all cancels and removes every item in queue order (a confirm first) and never touches files already released.
 - **Desktop catch-up (Null Downloader 0.11.0).** The desktop app has the same
   expected-digest check (`src/expect.js`), **Update Null apps…**

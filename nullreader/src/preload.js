@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('nr', {
+  version: () => ipcRenderer.invoke('app-version'),
   openDialog: (mode) => ipcRenderer.invoke('open-dialog', String(mode || '')),
   openPath: (file, mode) => ipcRenderer.invoke('open-path', String(file || ''), String(mode || '')),
   openDropped: (file, mode) => {

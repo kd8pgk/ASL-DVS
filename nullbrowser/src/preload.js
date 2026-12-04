@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('nb', {
+  version: () => ipcRenderer.invoke('app-version'),
   state: () => ipcRenderer.invoke('state'),
   go: (text) => ipcRenderer.invoke('go', text),
   nav: (what) => ipcRenderer.invoke('nav', what),
