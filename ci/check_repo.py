@@ -111,10 +111,12 @@ PY_COPIES = (
 KT_SRC = "app/src/main/java/io/github/kd8pgk/"
 KT_COPIES = (
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Slow.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Slow.kt"),
-    ("nulldownloader-android/" + KT_SRC + "nulldownloader/DlChecks.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/DlChecks.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Signer.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Signer.kt"),
     ("nullreader-android/" + KT_SRC + "nullreader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/Gate.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Gate.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
 )
 FILE_COPIES = (
     ("nullreader-reflow-android/app/src/main/assets/engine/reflow.js", "nullreader/ui/reflow.js"),

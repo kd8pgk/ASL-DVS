@@ -26,7 +26,6 @@ import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -54,9 +53,6 @@ class MainActivity : Activity() {
     private lateinit var empty: TextView
     private lateinit var noticeView: TextView
     private lateinit var lineView: TextView
-    private lateinit var lineButton: Button
-    private lateinit var wifiSwitch: Switch
-    private lateinit var pauseAll: Button
     private lateinit var incomingCard: LinearLayout
     private lateinit var incomingText: TextView
     private lateinit var incomingTitle: TextView
@@ -110,29 +106,13 @@ class MainActivity : Activity() {
         root.setBackgroundColor(color(R.color.bg))
         root.fitsSystemWindows = true
 
-        val head = LinearLayout(this)
-        head.orientation = LinearLayout.HORIZONTAL
-        head.gravity = Gravity.CENTER_VERTICAL
-        head.setBackgroundColor(color(R.color.bar))
-        head.setPadding(dp(12), dp(6), dp(6), dp(6))
-        val title = text(getString(R.string.app_name), 18f, R.color.amber, true)
-        head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        pauseAll = button("Pause all") { if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll() }
-        head.addView(pauseAll)
-        head.addView(button("Clear finished") { Engine.queue.clearFinished() })
-        root.addView(head)
-
-        val scroll = ScrollView(this)
-        scroll.isFillViewport = true
-        val body = LinearLayout(this)
-        body.orientation = LinearLayout.VERTICAL
-        body.setPadding(dp(10), dp(10), dp(10), dp(10))
-        scroll.addView(body)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(Chrome.titleLine(this, getString(R.string.app_name)))
 
         val addRow = LinearLayout(this)
         addRow.orientation = LinearLayout.HORIZONTAL
         addRow.gravity = Gravity.CENTER_VERTICAL
+        addRow.setBackgroundColor(color(R.color.bar))
+        addRow.setPadding(dp(8), dp(4), dp(4), dp(6))
         input = EditText(this)
         input.hint = "Paste a link, or github/owner for its releases"
         input.setTextColor(color(R.color.text))
@@ -146,35 +126,22 @@ class MainActivity : Activity() {
         }
         addRow.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addRow.addView(button("Add") { addTyped() })
-        body.addView(addRow)
+        val menuBtn = Chrome.menuButton(this)
+        menuBtn.setOnClickListener { showMenu(it) }
+        addRow.addView(menuBtn)
+        root.addView(addRow)
 
-        val line = card()
-        val lineTop = LinearLayout(this)
-        lineTop.orientation = LinearLayout.HORIZONTAL
-        lineTop.gravity = Gravity.CENTER_VERTICAL
-        wifiSwitch = Switch(this)
-        wifiSwitch.text = "Wi-Fi only"
-        wifiSwitch.setTextColor(color(R.color.text))
-        wifiSwitch.isChecked = Engine.wifiOnly
-        wifiSwitch.setOnCheckedChangeListener { _, on ->
-            Engine.wifiOnly = on
-            NetWatch.apply()
-            schedule()
-        }
-        lineTop.addView(wifiSwitch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        lineButton = button("") {
-            Engine.mode = when (Engine.mode) {
-                SlowMode.AUTO -> SlowMode.ON
-                SlowMode.ON -> SlowMode.OFF
-                SlowMode.OFF -> SlowMode.AUTO
-            }
-            schedule()
-        }
-        lineTop.addView(lineButton)
-        line.addView(lineTop)
+        val scroll = ScrollView(this)
+        scroll.isFillViewport = true
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(10), dp(10), dp(10), dp(10))
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
         lineView = text("", 12f, R.color.muted)
-        line.addView(lineView)
-        body.addView(line)
+        lineView.setPadding(dp(4), 0, dp(4), dp(8))
+        body.addView(lineView)
 
         feedsCard = card()
         val feedsHead = LinearLayout(this)
@@ -255,6 +222,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private val links = Gate()
+
+    private fun showMenu(anchor: View) {
+        Chrome.showMenu(anchor, listOf(
+            Chrome.Item({ if (Engine.queue.isStopped()) "Resume all" else "Pause all" }, keepOpen = true) {
+                if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll()
+            },
+            Chrome.Item({ "Clear finished" }) { Engine.queue.clearFinished() },
+            Chrome.Item({ if (links.armed()) "Links: ON (one link)" else "Links: Off" }, deliberate = true) {
+                if (links.toggle()) Engine.say("Links are on for one link: tap Open in browser. They turn off by themselves after a minute.") else Engine.say("")
+                schedule()
+            },
+            Chrome.Item({ "Wi-Fi only: " + if (Engine.wifiOnly) "On" else "Off" }, keepOpen = true) {
+                Engine.wifiOnly = !Engine.wifiOnly
+                NetWatch.apply()
+                schedule()
+            },
+            Chrome.Item({ "Line: " + when (Engine.mode) {
+                SlowMode.AUTO -> "Auto"
+                SlowMode.ON -> "Slow"
+                SlowMode.OFF -> "Fast"
+            } }, keepOpen = true) {
+                Engine.mode = when (Engine.mode) {
+                    SlowMode.AUTO -> SlowMode.ON
+                    SlowMode.ON -> SlowMode.OFF
+                    SlowMode.OFF -> SlowMode.AUTO
+                }
+                schedule()
+            },
+        ))
+    }
+
     private fun addTyped() {
         if (Engine.addTyped(input.text.toString()) > 0) {
             input.setText("")
@@ -273,12 +272,6 @@ class MainActivity : Activity() {
 
     private fun draw() {
         val q = Engine.queue
-        pauseAll.text = if (q.isStopped()) "Resume all" else "Pause all"
-        lineButton.text = "Line: " + when (Engine.mode) {
-            SlowMode.AUTO -> "Auto"
-            SlowMode.ON -> "Slow"
-            SlowMode.OFF -> "Fast"
-        }
         val hold = q.holdReason()
         val slow = Slow.isActive(Engine.mode, Engine.meter.slow)
         lineView.text = listOf(
@@ -730,6 +723,11 @@ class MainActivity : Activity() {
     }
 
     private fun browse(url: String) {
+        if (!links.use()) {
+            Engine.say("Links are off. Open the menu and tap Links, then tap Open in browser.")
+            return
+        }
+        Engine.say("")
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (e: ActivityNotFoundException) {

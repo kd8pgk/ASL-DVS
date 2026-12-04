@@ -716,6 +716,27 @@
   smaller promise, stated plainly rather than claimed as parity: it keeps
   what an app can control through WebView's own APIs, and drops what it
   can't, instead of reaching for an unsupported workaround.
+  - **Layout (0.12.0, 0.13.0, `Chrome.kt`).** All three Android apps share one
+    top: a title line (name and small version, nothing else), an input row, and
+    a right-justified **⋮** menu that is a layer over the page (it never moves
+    it), opened and closed by tapping ⋮, with toggles that keep it open.
+    `Chrome.kt` is an exact copy in the three apps (`KT_COPIES`). Slow starts
+    Off and Images On; Null Downloader Mobile's Line starts Off.
+  - **Send from the page (0.15.0).** Press and hold on an image or link offers
+    **Send to Null Downloader** (`holdOnPage` in `BrowserActivity.kt`, via
+    `HandOff.send`); it is the only page menu, with no Copy.
+  - **Deliberate action (0.14.0, `Gate.kt`, `NoClip.kt`).** The clipboard and
+    links are off until the user turns them on from the menu, and each turns
+    itself off after one use (the clipboard after the paste; a link after one is
+    followed, a **Stay** answer keeps it on) or after 60 s, and on ✕. Free:
+    typed addresses, back, forward, reload, bookmarks, redirects and `#anchor`
+    jumps. `navigator.clipboard` stays refused even while the clipboard is on.
+    The menu ignores touches while another window covers it, and the two
+    switches need a real touch (not an accessibility click) unless TalkBack
+    touch exploration is on (0.18.0). Null Downloader Mobile gates **Open in
+    browser** the same way; Null Reader
+    Mobile has no tappable links. New features that reach out on a tap follow
+    this policy.
   - One screen, one `WebView`: an address bar, back/forward/reload, a blank
     start page, no tabs, no history, no saved settings. Everything (cookies,
     storage, cache, the private downloads folder) is cleared when the app
@@ -749,10 +770,10 @@
     a page, a size limit, the recorded hash). Android 8 and 9 use the old
     storage permission (`maxSdkVersion="28"`) for this only.
   - https tried first; a certificate error is refused outright, with no
-    trust-for-session yet. No downloads except a PDF, audio or video file,
-    content-sniffed against its first bytes the same way the desktop build
-    is, fetched into the app's private cache and handed to the user's own
-    app only after they say Open. A script pop-up without a real tap on the
+    trust-for-session yet. The app downloads nothing itself (0.16.0): a
+    page's file or a pressed-and-held link or image is sent to Null Downloader
+    Mobile, which opens if it is not running and asks before it downloads
+    anything. A script pop-up without a real tap on the
     page is refused outright, with a notice; a tapped link that would open a
     new window loads in the same page instead.
   - **Pop-ups and block list (0.7.0, `BlockList.kt`, `PopGuard.kt`,
@@ -765,21 +786,22 @@
     from the desktop `src/popups.js`; what a page reports is untrusted and
     cleaned by `PopItems`. The **Line** button is now **Tools**.
   - **View (0.8.0, `ViewTier.kt`, `HtmlScan.kt`, `Gallery.kt`,
-    `ViewGuard.kt`).** Asked at each start; five levels set by four tiered
-    boxes as on desktop. Below the full page the page's scripts never run:
+    `ViewGuard.kt`).** Full page at each start with no question (0.13.0); five
+    levels set by four tiered boxes as on desktop, from the menu. Below the full page the page's scripts never run:
     in the picture levels `shouldInterceptRequest` answers the page's own
     address with a gallery built from HTML the app fetched itself and read with
     its own scanner (no computed styles, so no CSS backgrounds), under a strict
     policy header; pictures come from the app's fetcher on the fake host
     `nbpic.invalid` (no cookies, first-bytes check, size caps). The layout level
     turns JavaScript off in the page view.
-  - **Downloads (0.9.0, `DlChecks.kt`, `DlList.kt`, `DlGuard.kt`,
-    `DlSheet.kt`, `DlScripts.kt`).** The desktop list, probes, checks and queue,
-    asked each run and off until allowed; the page scan is the desktop
-    `scanFn` read with `evaluateJavascript` (main page only). Files are
-    fetched with no cookies into memory (100 MB a file), checked, and saved
-    to Downloads like the screenshot; the old PDF/audio/video "Open?" flow for
-    a tapped file is unchanged.
+  - **No downloads here (0.16.0).** The Downloads sheet, list, probes, checks
+    and queue (0.9.0 to 0.15.0: `DlChecks.kt`, `DlList.kt`, `DlGuard.kt`,
+    `DlSheet.kt`, `DlScripts.kt`) and the PDF/audio/video "Open?" flow
+    (`Sniff.kt`, `DownloadProvider.kt`) were removed. A file the page offers
+    asks **Send** (to Null Downloader), the menu has **Send page to Null
+    Downloader**, and pressing and holding an image or link offers it
+    (`HandOff.kt`). The screenshot is still saved to Downloads, after the Save
+    question.
   - **What WebView does not give an app a supported way to control, and so
     is not attempted:** disabling the JIT compiler, passing Chromium
     command-line switches (closing the ones the desktop build closes, such
@@ -793,25 +815,27 @@
     (0.10.0, `Watchdog.kt`, `SiteKeeper.kt`, `Bookmarks.kt`,
     `BookmarkSheet.kt`).** Cross-site taps and page jumps ask **Go / Stay**; the
     site being left has its cookies and stored data cleared (not the cache, which
-    WebView cannot scope), unless allowed; the watchdog keeps three of the
-    desktop signals (disguised files, the pop-up cap, request fan-out) and
+    WebView cannot scope), unless allowed; the watchdog keeps two of the
+    desktop signals (the pop-up cap, request fan-out); the disguised-files
+    signal now comes from Null Downloader Mobile (0.17.0, `Flags.kt`: the
+    browser asks for the flagged sites when it comes to the front and clears
+    them) and
     clears the site; bookmarks are imported from a browser export and kept in
     memory only. The crash and idle-CPU signals are not here (a crash recreates
     the screen and clears everything; WebView cannot report the page process's
     CPU).
 - **Hand-off to Null Downloader Mobile (0.11.0, `HandOff.kt`).** The
-  Downloads sheet sends the page, all its files, or one file, as an explicit
+  menu's **Send page**, a page's offered file (after a **Send** question) and a
+  press-and-hold on an image or link send plain links as an explicit
   `ACTION_SEND` to `io.github.kd8pgk.nulldownloader` (`<queries>` in the
   manifest): plain http/https links only, no password, at most 50. **Send with
-  *host* sign-in…** (one file, after a question) adds that site's cookies,
+  *host* sign-in…** (press and hold, after a question) adds that site's cookies,
   only when Null Downloader's signing certificate matches (`Signer.kt`,
   shared with Null Downloader Mobile), to its `HandOffActivity` with
   `startActivityForResult`, which checks the sender's key in turn. The keys
   are the public test keys in the repository; the owner chose to allow it.
 - **No libraries beyond the Kotlin standard library** (and JUnit for tests),
-  like Node Talker Mobile; this is why file hand-off uses a small hand-written
-  `ContentProvider` (`DownloadProvider.kt`) instead of AndroidX's
-  `FileProvider`.
+  like Node Talker Mobile.
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nullbrowser-android/app/build.gradle.kts`; any change under
   `nullbrowser-android/` raises it and adds an entry at the top of
@@ -878,7 +902,14 @@
 - **Hidden code (0.7.0, `Suspect.kt`, `Analyze.kt`).** As Null Downloader
   0.10.0: Look inside, Make clean copy, and Analyze… with Claude or Gemini
   (keys in memory only, dialogs `FLAG_SECURE`).
-- **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt` and `Signer.kt` are exact copies of
+- **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
+  files in two minutes that are named like one thing and are another, from one
+  host, flag that host: a notice here, and Null Browser Mobile (which asks the
+  provider `io.github.kd8pgk.nulldownloader.flags` when it comes to the front)
+  clears that site's cookies and storage. The provider answers only a caller
+  that is `io.github.kd8pgk.nullbrowser` signed with its expected key, returns
+  host names only, and forgets them once read. Held in memory only.
+- **Copies:** `Slow.kt`, `MiniJson.kt`, `Signer.kt`, `Gate.kt` and `Chrome.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.
 - **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background

@@ -13,24 +13,6 @@ class SiteTest {
     private fun dog(clock: Clock, flags: MutableList<Pair<String, String>>) = Watchdog({ clock.t }) { site, why -> flags.add(Pair(site, why)) }
 
     @Test
-    fun twoDisguisedFilesInTwoMinutesFlagTheSiteButTwoFarApartDoNot() {
-        val c = Clock()
-        val flags = ArrayList<Pair<String, String>>()
-        val w = dog(c, flags)
-        w.noteFakeFile("a.test")
-        c.t = 60_000
-        w.noteFakeFile("a.test")
-        assertEquals(listOf(Pair("a.test", "sent disguised files repeatedly")), flags)
-        c.t = 400_000
-        w.noteFakeFile("b.test")
-        c.t = 600_000
-        w.noteFakeFile("b.test")
-        assertEquals(1, flags.size)
-        w.noteFakeFile("")
-        assertEquals(1, flags.size)
-    }
-
-    @Test
     fun threePopupCapHitsInHalfAMinuteFlagTheSite() {
         val c = Clock()
         val flags = ArrayList<Pair<String, String>>()

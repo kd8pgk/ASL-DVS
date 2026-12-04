@@ -1,6 +1,55 @@
 # Null Browser Mobile changelog
 
-Current version: `0.11.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.18.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.18.0 (2026-12-04)
+
+**Harder to fake a tap on the menu** (`Chrome.kt`, still identical in the three apps). The ⋮ button, the menu and its items ignore touches while another window is drawn over them (`filterTouchesWhenObscured`), which stops an overlay app from tapping for the user.
+
+**Clipboard** and **Links** also need a real touch: a click that did not come from a touch (an accessibility action) is ignored, unless Android's touch exploration (TalkBack) is on, so TalkBack users can still turn them on.
+
+## 0.17.0 (2026-12-04)
+
+**The disguised-files watchdog signal moved to Null Downloader Mobile.** When the browser comes to the front it asks Null Downloader (`Flags.kt`; the provider must belong to Null Downloader signed with its expected key) which hosts sent disguised files repeatedly, and clears those sites' cookies and storage like the other watchdog signals (an allowed site is exempt). The browser's own counter and its test are gone.
+
+## 0.16.0 (2026-12-04)
+
+**Downloading moved to Null Downloader Mobile.** Null Browser Mobile no longer downloads anything itself.
+
+- **Removed:** the Downloads sheet, file list, probes, checks and queue (`DlChecks.kt`, `DlList.kt`, `DlGuard.kt`, `DlSheet.kt`, `DlScripts.kt`), the PDF/audio/video **Open?** flow (`Sniff.kt`, `DownloadProvider.kt`, the content provider in the manifest) and their tests.
+- **A file the page offers** (a download link or attachment) asks **Send** in the bar under the address row: *Send NAME from HOST to Null Downloader? It opens and asks before it downloads anything.* **Cancel** drops it.
+- **Menu: Send page to Null Downloader** replaces the Downloads item; Null Downloader lists the page's files itself.
+- **Press and hold** on an image or link still offers it, and now also **with your sign-in…** when the site has cookies in this run (the same question as before).
+- If Null Downloader Mobile is not running, sending starts it; it shows its **Add to queue?** card and fetches nothing until the user taps **Add**. If it is not installed, a notice says so.
+- The screenshot is unchanged (Save question, then Downloads).
+- The disguised-files watchdog signal no longer has a source here; the pop-up cap and request fan-out remain.
+- `DlChecks.kt` is no longer a shared copy (`KT_COPIES`); Null Downloader Mobile keeps its own.
+
+## 0.15.0 (2026-12-04)
+
+**Press and hold to send to Null Downloader.** Pressing and holding an image or a link on a page offers **Send to Null Downloader** (the link, the image, or both for a linked picture, named by their host). Plain `http`/`https` addresses only, sent the same way as the Downloads sheet's sends (`HandOff.send`: no sign-in, at most 50, Null Downloader still asks **Add to queue?**). Nothing is offered when Null Downloader Mobile is not installed, and there is no other page menu or Copy entry.
+
+## 0.14.0 (2026-12-04)
+
+Deliberate action: the clipboard and links are off until you turn them on from the menu, and each turns itself off after one use (`Gate.kt`, kept identical in Null Downloader Mobile apart from the package line, `KT_COPIES`).
+
+- **Clipboard** (⋮ menu). Off by default. Tap it, then cut or copy, then paste: the clipboard turns off after the paste (or after a minute, or when you tap it again, or on ✕) and is cleared. While on, the page and address-bar menus, the clipboard keys and the page's own copy, cut and paste events (only real user ones, `isTrusted`) work. `navigator.clipboard` stays refused even while on. The page script now takes its state from a function with a random per-run name (`NoClip.js`). The paste in a page's own selection menu is recognised by the menu item's name or title, which is not checked on a device.
+- **Links** (⋮ menu). Off by default: a tapped link, a script's jump or a link that opens a new window does nothing and says so. Tap **Links**, then tap one link: it is followed and Links turns off (also after a minute or when you tap it again). On a link to another site it turns off when you answer **Go**; **Stay** keeps it on. Free: typed addresses, back, forward, reload, bookmarks, redirects and jumps within the page (`#anchor`).
+- A line under the address row says what is on; tap it to turn both off.
+
+## 0.13.0 (2026-12-04)
+
+- **The ⋮ menu is a layer over the page** (a pop-up window under the ⋮ button): it never moves the page, one tap on ⋮ opens it and the next closes it, as does a tap outside or Back. Toggles stay open and update in place; actions close it first.
+- **No questions at start.** The "How much of each page?" and "Allow downloads this run?" pop-ups are gone. View starts at the full page, downloads start off (the Downloads sheet has **Allow downloads**), and both are set from the menu. ✕ puts downloads back to off.
+- **Slow starts Off** (was Auto); Images stay On.
+
+## 0.12.0 (2026-12-04)
+
+The top of the screen is now the same in all three Null Android apps: a title line (the app name and a small version number, nothing else), then an input row with a right-justified **⋮** menu holding the tools and options. `Chrome.kt` (title line, ⋮ button, dropdown) is kept identical in the three apps apart from the package line (`KT_COPIES`).
+
+- **Title line** "Null Browser" with the version.
+- **Row 2** keeps back, forward, reload, the address box and ✕ as they were; the **Tools** button and its button strip are gone.
+- **⋮ menu** holds Slow, Images, Save-Data, Read ahead, Screenshot, Include toolbar, Bookmarks, Downloads, View and Pop-ups, each toggle showing its state. The "Stop images" status line stays.
 
 ## 0.11.0 (2026-12-02)
 

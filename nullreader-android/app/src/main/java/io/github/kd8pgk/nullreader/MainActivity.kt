@@ -58,9 +58,12 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var placeView: TextView
     private lateinit var notice: TextView
-    private lateinit var modeButton: Button
-    private lateinit var markButton: Button
-    private lateinit var listButton: Button
+    private var modeOn = false
+    private var markOn = false
+    private var listOn = false
+    private var modeLabel = "As written"
+    private lateinit var titleView: LinearLayout
+    private lateinit var menuView: TextView
     private lateinit var light: Typeface
     private val adapter = BlockAdapter()
     private var pdf: PdfBook? = null
@@ -85,8 +88,6 @@ class MainActivity : Activity() {
     private val buttons = ArrayList<Button>()
     private lateinit var rootView: LinearLayout
     private lateinit var barView: LinearLayout
-    private lateinit var themeButton: Button
-    private lateinit var awakeButton: Button
 
     private fun color(id: Int): Int {
         val c = resources.getColor(id, theme)
@@ -117,7 +118,10 @@ class MainActivity : Activity() {
         }
         window.statusBarColor = color(R.color.bar)
         window.navigationBarColor = color(R.color.bar)
-        themeButton.text = if (lightTheme) "Dark" else "Light"
+        titleView.setBackgroundColor(color(R.color.bar))
+        (titleView.getChildAt(0) as TextView).setTextColor(color(R.color.amber))
+        (titleView.getChildAt(1) as TextView).setTextColor(color(R.color.muted))
+        menuView.setTextColor(color(R.color.text))
         adapter.notifyDataSetChanged()
     }
 
@@ -129,7 +133,6 @@ class MainActivity : Activity() {
     private fun toggleAwake() {
         awake = !awake
         if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        awakeButton.text = if (awake) "Awake: on" else "Awake: off"
     }
 
     private fun turn(direction: Int) {
@@ -219,37 +222,29 @@ class MainActivity : Activity() {
         root.setBackgroundColor(color(R.color.bg))
         root.fitsSystemWindows = true
 
+        titleView = Chrome.titleLine(this, getString(R.string.app_name)) as LinearLayout
+        root.addView(titleView)
+
         val bar = LinearLayout(this)
         barView = bar
         bar.orientation = LinearLayout.HORIZONTAL
         bar.setBackgroundColor(color(R.color.bar))
         bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(4), 0, dp(4), dp(2))
         bar.addView(button("Open") { pick() })
-        markButton = button("Bookmark") { addMark() }
-        bar.addView(markButton)
-        listButton = button("Bookmarks") { showMarks() }
-        bar.addView(listButton)
-        modeButton = button("As written") { toggleMode() }
-        bar.addView(modeButton)
-        bar.addView(button("A−") { resize(-2) })
-        bar.addView(button("A+") { resize(2) })
-        bar.addView(button("Prev") { turn(-1) })
-        bar.addView(button("Next") { turn(1) })
-        themeButton = button("Light") { toggleTheme() }
-        bar.addView(themeButton)
-        awakeButton = button("Awake: off") { toggleAwake() }
-        bar.addView(awakeButton)
-        val scroll = android.widget.HorizontalScrollView(this)
-        scroll.isHorizontalScrollBarEnabled = false
-        scroll.addView(bar)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
         info = TextView(this)
         info.setTextColor(color(R.color.muted))
         info.textSize = 12f
-        info.setPadding(dp(12), dp(6), dp(12), dp(2))
-        info.maxLines = 2
-        root.addView(info)
+        info.setPadding(dp(8), 0, dp(8), 0)
+        info.maxLines = 1
+        info.ellipsize = android.text.TextUtils.TruncateAt.END
+        bar.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(button("Prev") { turn(-1) })
+        bar.addView(button("Next") { turn(1) })
+        menuView = Chrome.menuButton(this)
+        menuView.setOnClickListener { showMenu(it) }
+        bar.addView(menuView)
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         notice = TextView(this)
         notice.setTextColor(color(R.color.amber))
@@ -279,17 +274,29 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun showMenu(anchor: View) {
+        Chrome.showMenu(anchor, listOf(
+            Chrome.Item({ "Bookmark" }, { markOn }) { addMark() },
+            Chrome.Item({ "Bookmarks" }, { listOn }) { showMarks() },
+            Chrome.Item({ modeLabel }, { modeOn }, true) { toggleMode() },
+            Chrome.Item({ "Text smaller" }, keepOpen = true) { resize(-2) },
+            Chrome.Item({ "Text larger" }, keepOpen = true) { resize(2) },
+            Chrome.Item({ if (lightTheme) "Theme: Light" else "Theme: Dark" }) { toggleTheme() },
+            Chrome.Item({ if (awake) "Awake: on" else "Awake: off" }, keepOpen = true) { toggleAwake() },
+        ), ::color)
+    }
+
     private fun say(text: String) {
         notice.text = text
         notice.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun showEmpty() {
-        info.text = "Nothing is kept: no history, no recent files. Only your bookmarks are saved."
-        placeView.text = ""
-        markButton.isEnabled = false
-        listButton.isEnabled = false
-        modeButton.isEnabled = false
+        info.text = "No file open"
+        placeView.text = "Nothing is kept: no history, no recent files. Only your bookmarks are saved."
+        markOn = false
+        listOn = false
+        modeOn = false
     }
 
     @Suppress("DEPRECATION")
@@ -381,10 +388,10 @@ class MainActivity : Activity() {
         layout(0)
         val mine = marks.count { it.hash == b.hash }
         info.text = "${b.name} · ${if (b.title.isNotEmpty()) b.title + " · " else ""}${b.encoding} · ${Loader.sizeText(b.size)}${if (b.kind == "markdown") " · Markdown" else ""}${if (mine > 0) " · $mine bookmark${if (mine == 1) "" else "s"}" else ""}"
-        markButton.isEnabled = true
-        listButton.isEnabled = true
-        modeButton.isEnabled = b.kind != "mono" && !b.comic
-        modeButton.text = "As written"
+        markOn = true
+        listOn = true
+        modeOn = b.kind != "mono" && !b.comic
+        modeLabel = "As written"
     }
 
     private fun pagesShown(): Boolean = pdf != null && !reflowOn
@@ -421,10 +428,10 @@ class MainActivity : Activity() {
         val mine = marks.count { it.hash == p.hash }
         info.text = "${p.name} · PDF · ${Loader.sizeText(p.size)} · ${p.pages} page${if (p.pages == 1) "" else "s"}${if (mine > 0) " · $mine bookmark${if (mine == 1) "" else "s"}" else ""}"
         placeView.text = "0% read"
-        markButton.isEnabled = true
-        listButton.isEnabled = true
-        modeButton.isEnabled = true
-        modeButton.text = "Reflow"
+        markOn = true
+        listOn = true
+        modeOn = true
+        modeLabel = "Reflow"
     }
 
     override fun onDestroy() {
@@ -492,7 +499,7 @@ class MainActivity : Activity() {
         }
         val at = currentAt()
         written = !written
-        modeButton.text = if (written) "Formatted" else "As written"
+        modeLabel = if (written) "Formatted" else "As written"
         layout(at)
     }
 
@@ -503,7 +510,7 @@ class MainActivity : Activity() {
         if (reflowOn) {
             reflowOn = false
             blocks = pageBlocks
-            modeButton.text = "Reflow"
+            modeLabel = "Reflow"
             adapter.notifyDataSetChanged()
             goTo(at)
             return
@@ -541,7 +548,7 @@ class MainActivity : Activity() {
     private fun showReflow(list: List<Block>, at: Int) {
         reflowOn = true
         blocks = list
-        modeButton.text = "Pages"
+        modeLabel = "Pages"
         adapter.notifyDataSetChanged()
         goTo(at)
     }

@@ -118,6 +118,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     if (r.size > 0) item.size = r.size
                     item.page = r.page
                     item.feed = r.feed
+                    if (Offenders.disguised(r.verdict, r.reason)) Offenders.note(item.host)
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED
                     item.reason = "the download stopped; tap Resume to carry on"

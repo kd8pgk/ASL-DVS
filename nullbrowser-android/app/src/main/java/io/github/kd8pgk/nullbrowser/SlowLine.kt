@@ -19,7 +19,7 @@ class Fetched(val bytes: ByteArray, val type: String)
 
 class SlowLine(private val web: WebView, private val onChange: () -> Unit) {
     @Volatile
-    var mode = SlowMode.AUTO
+    var mode = SlowMode.OFF
         private set
     @Volatile
     var images = true

@@ -13,7 +13,7 @@ object Engine {
 
     lateinit var app: Context
     val meter = Meter()
-    @Volatile var mode = SlowMode.AUTO
+    @Volatile var mode = SlowMode.OFF
     @Volatile var wifiOnly = true
     @Volatile var notice = ""
     private val incoming = mutableListOf<Incoming>()
@@ -46,6 +46,7 @@ object Engine {
         downloader.reconcile(items)
         if (items.isNotEmpty()) queue.restore(items, restored?.stopped == true)
         queue.onChange { saver.mark() }
+        queue.onChange { Offenders.announcement().let { if (it.isNotEmpty()) notice = it } }
         queue.onChange { Signins.prune { id -> queue.get(id)?.state } }
         queue.onChange {
             for (id in looks.keys.toList()) if (queue.get(id)?.state != DownloadQueue.READY) looks.remove(id)
