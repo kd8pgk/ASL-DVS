@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.14.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.15.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.15.0 (2026-12-04)
+
+**Copy extract** in **Analyze…**. A button under the preview copies the whole extract (the hidden parts' text, not the file) to the clipboard, only when tapped, so it can be read or checked elsewhere.
 
 ## 0.14.0 (2026-12-04)
 
