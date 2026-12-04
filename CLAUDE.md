@@ -918,9 +918,19 @@
   clears that site's cookies and storage. The provider answers only a caller
   that is `io.github.kd8pgk.nullbrowser` signed with its expected key, returns
   host names only, and forgets them once read. Held in memory only.
-- **Copies:** `Slow.kt`, `MiniJson.kt`, `Signer.kt`, `Gate.kt` and `Chrome.kt` are exact copies of
+- **Copies:** `Slow.kt`, `MiniJson.kt`, `Signer.kt`, `Gate.kt`, `Chrome.kt` and `Bytes.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
-  `ci/check_repo.py`). Change both in the same pull request.
+  `ci/check_repo.py`). Change both in the same pull request. `SafeFile.kt`,
+  `ClipWipe.kt`, `Bytes.kt` and `ClosedProvider.kt` are exact copies of Null
+  Reader Mobile's (and `ClosedProvider.kt` of Null Reader Reflow's) too.
+- **No repeated code between the Null Android apps.** A helper two or more of
+  them need (byte readers, SHA-256, atomic file writes, a closed content
+  provider, dialog text and button helpers, `dp`) lives once as an exact copy
+  listed in `KT_COPIES`, never as a private copy in each file. Run
+  `python3 ci/check_repo.py --base origin/main` and look for the same function
+  in two apps before adding a helper.
+- **Links waiting in the Add to queue? card** are kept in `pending.txt`
+  (`Pending.kt`, no sign-in) so a process kill does not lose them.
 - **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background
   (0.1.0); 2 the queue kept across restarts (0.2.0); 3 page links and a pasted
   sign-in (in memory only) (0.3.0); 4 hand-off from Null Browser Mobile, the

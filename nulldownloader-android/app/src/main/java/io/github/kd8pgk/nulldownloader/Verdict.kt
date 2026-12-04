@@ -2,7 +2,6 @@ package io.github.kd8pgk.nulldownloader
 
 import java.io.File
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 
 class Verdict(val verdict: String, val label: String, val reason: String)
 
@@ -110,16 +109,5 @@ object Quarantine {
         return check(name, type, buf, whole) to size
     }
 
-    fun sha256(file: File): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { String.format("%02x", it) }
-    }
+    fun sha256(file: File): String = file.inputStream().use { Downloader.hashOf(it) }
 }

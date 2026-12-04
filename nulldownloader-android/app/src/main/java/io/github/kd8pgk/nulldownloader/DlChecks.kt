@@ -1,6 +1,5 @@
 package io.github.kd8pgk.nulldownloader
 
-import java.security.MessageDigest
 
 enum class DlKind(val ext: String, val label: String, val mimes: List<String>, val image: Boolean = false) {
     PDF(".pdf", "PDF", listOf("application/pdf")),
@@ -42,16 +41,6 @@ object DlChecks {
         for (i in s.indices) if (b[at + i].toInt() != s[i].code) return false
         return true
     }
-
-    private fun u32be(b: ByteArray, at: Int): Long =
-        ((b[at].toLong() and 0xff) shl 24) or ((b[at + 1].toLong() and 0xff) shl 16) or ((b[at + 2].toLong() and 0xff) shl 8) or (b[at + 3].toLong() and 0xff)
-
-    private fun u32le(b: ByteArray, at: Int): Long =
-        (b[at].toLong() and 0xff) or ((b[at + 1].toLong() and 0xff) shl 8) or ((b[at + 2].toLong() and 0xff) shl 16) or ((b[at + 3].toLong() and 0xff) shl 24)
-
-    private fun u16le(b: ByteArray, at: Int): Int = (b[at].toInt() and 0xff) or ((b[at + 1].toInt() and 0xff) shl 8)
-
-    private fun latin(b: ByteArray, from: Int, to: Int): String = String(b, from, maxOf(0, minOf(to, b.size) - from), Charsets.ISO_8859_1)
 
     fun indexOf(b: ByteArray, pat: ByteArray, from: Int = 0, to: Int = b.size): Int {
         if (pat.isEmpty()) return -1
@@ -246,7 +235,7 @@ object DlChecks {
         return ""
     }
 
-    fun sha256(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { String.format("%02x", it) }
+    fun sha256(b: ByteArray): String = sha256Hex(b)
 
     fun check(kind: DlKind, b: ByteArray, recordedSha: String): Result {
         if (b.isEmpty()) return Result(false, "the file is empty")

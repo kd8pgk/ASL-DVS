@@ -1,6 +1,5 @@
 package io.github.kd8pgk.nullbrowser
 
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -12,8 +11,7 @@ object ShotCheck {
 
     class Result(val ok: Boolean, val reason: String = "", val pages: Int = 0)
 
-    fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    fun sha256(bytes: ByteArray): String = sha256Hex(bytes)
 
     fun check(bytes: ByteArray, recordedSha: String): Result {
         if (bytes.size < MIN_BYTES) return Result(false, "the screenshot is too small to be a PDF")

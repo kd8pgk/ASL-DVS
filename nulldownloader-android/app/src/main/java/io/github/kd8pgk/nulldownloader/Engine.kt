@@ -26,6 +26,7 @@ object Engine {
     lateinit var queue: DownloadQueue
     lateinit var store: StoreFile
     private lateinit var saver: SaveLater
+    private lateinit var pending: SafeFile
     private var ready = false
 
     @Synchronized
@@ -52,11 +53,34 @@ object Engine {
             for (id in looks.keys.toList()) if (queue.get(id)?.state != DownloadQueue.READY) looks.remove(id)
             for (id in answers.keys.toList()) if (queue.get(id) == null) answers.remove(id)
         }
+        pending = SafeFile(app.noBackupFilesDir, Pending.FILE)
+        restorePending()
         FeedWatch.start(app, app.noBackupFilesDir, base)
         ready = true
         Notes.channel(app)
         NetWatch.start(app)
         queue.onChange { KeepAlive.poke(app) }
+    }
+
+    private fun restorePending() {
+        val f = pending.file
+        if (!f.exists()) return
+        val text = try {
+            if (f.length() > 512L * 1024) null else f.readText(Charsets.UTF_8)
+        } catch (e: Exception) {
+            null
+        }
+        val urls = Pending.decode(text)
+        f.delete()
+        if (urls.isEmpty()) return
+        offer(urls, "an earlier Null Browser hand-off")
+        notice = "Links that were waiting for your answer came back. A sign-in that came with one was not kept."
+    }
+
+    private fun savePending() {
+        if (!::pending.isInitialized) return
+        val urls = synchronized(incoming) { incoming.map { it.url } }
+        if (urls.isEmpty()) pending.file.delete() else pending.write(Pending.encode(urls))
     }
 
     private fun save() {
@@ -103,6 +127,7 @@ object Engine {
             }
         }
         if (links.isEmpty()) problems += "No web link was found in what was shared."
+        savePending()
         incomingFrom = from
         notice = problems.distinct().take(3).joinToString("\n")
         queue.changed()
@@ -112,6 +137,7 @@ object Engine {
 
     fun answerIncoming(add: Boolean) {
         val list = synchronized(incoming) { incoming.toList().also { incoming.clear() } }
+        savePending()
         if (add && list.isNotEmpty()) {
             val added = queue.add(list.map { Triple(it.url, it.host, it.name) })
             var signed = 0

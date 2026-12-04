@@ -1,8 +1,6 @@
 package io.github.kd8pgk.nullreader
 
 import java.io.File
-import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.security.SecureRandom
 
 data class Bookmark(val id: String, val hash: String, val name: String, val size: Long, val at: Long, val pct: Int, val label: String)
@@ -52,11 +50,10 @@ object Bookmarks {
     fun newId(): String {
         val b = ByteArray(6)
         random.nextBytes(b)
-        return b.joinToString("") { String.format("%02x", it.toInt() and 0xff) }
+        return hexOf(b)
     }
 
-    fun hashOf(data: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { String.format("%02x", it.toInt() and 0xff) }
+    fun hashOf(data: ByteArray): String = sha256Hex(data)
 
     class Added(val list: List<Bookmark>, val entry: Bookmark?, val error: String)
 
@@ -123,9 +120,10 @@ object Bookmarks {
     }
 }
 
-class BookmarkFile(private val dir: File) {
-    val file get() = File(dir, Bookmarks.FILE)
-    val damaged get() = File(dir, Bookmarks.FILE + ".damaged")
+class BookmarkFile(dir: File) {
+    private val safe = SafeFile(dir, Bookmarks.FILE)
+    val file get() = safe.file
+    val damaged get() = safe.damaged
 
     fun read(): Pair<List<Bookmark>, String> {
         val f = file
@@ -138,27 +136,11 @@ class BookmarkFile(private val dir: File) {
         }
         val list = Bookmarks.decode(text)
         if (list == null) {
-            damaged.delete()
-            if (!f.renameTo(damaged)) f.delete()
+            safe.setAside()
             return emptyList<Bookmark>() to "The bookmarks file was damaged and was set aside as bookmarks.json.damaged."
         }
         return list to ""
     }
 
-    @Synchronized
-    fun write(list: List<Bookmark>): Boolean {
-        dir.mkdirs()
-        val tmp = File(dir, Bookmarks.FILE + ".tmp")
-        return try {
-            FileOutputStream(tmp).use {
-                it.write(Bookmarks.encode(list).toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            if (!tmp.renameTo(file)) throw IllegalStateException("not moved")
-            true
-        } catch (e: Exception) {
-            tmp.delete()
-            false
-        }
-    }
+    fun write(list: List<Bookmark>): Boolean = safe.write(Bookmarks.encode(list))
 }

@@ -3,7 +3,6 @@ package io.github.kd8pgk.nullbrowser
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -29,27 +28,13 @@ class PopSheet(
     private val pickButton = Button(activity)
     private val allowButton = Button(activity)
 
-    private fun dp(n: Int): Int = (n * activity.resources.displayMetrics.density).toInt()
+    private fun dp(n: Int): Int = Chrome.dp(activity, n)
 
-    private fun color(id: Int): Int = activity.resources.getColor(id, activity.theme)
+    private fun color(id: Int): Int = Chrome.color(activity, id)
 
-    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView {
-        val t = TextView(activity)
-        t.text = value
-        t.textSize = size
-        t.setTextColor(color(colorId))
-        if (bold) t.setTypeface(t.typeface, Typeface.BOLD)
-        return t
-    }
+    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView = Chrome.text(activity, value, size, color(colorId), bold)
 
-    private fun button(label: String, onClick: () -> Unit): Button {
-        val b = Button(activity, null, android.R.attr.buttonStyleSmall)
-        b.text = label
-        b.isAllCaps = false
-        b.minWidth = 0
-        b.setOnClickListener { onClick() }
-        return b
-    }
+    private fun button(label: String, onClick: () -> Unit): Button = Chrome.smallButton(activity, label, onClick)
 
     private fun section(title: String): LinearLayout {
         val box = LinearLayout(activity)

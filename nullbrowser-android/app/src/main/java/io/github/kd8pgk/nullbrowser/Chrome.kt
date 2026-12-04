@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -17,7 +18,27 @@ import android.widget.TextView
 object Chrome {
     class Item(val label: () -> String, val enabled: () -> Boolean = { true }, val keepOpen: Boolean = false, val deliberate: Boolean = false, val action: () -> Unit)
 
-    private fun dp(context: Context, n: Int): Int = (n * context.resources.displayMetrics.density).toInt()
+    fun dp(context: Context, n: Int): Int = (n * context.resources.displayMetrics.density).toInt()
+
+    fun color(context: Context, id: Int): Int = context.resources.getColor(id, context.theme)
+
+    fun text(context: Context, value: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        val t = TextView(context)
+        t.text = value
+        t.textSize = size
+        t.setTextColor(color)
+        if (bold) t.setTypeface(t.typeface, Typeface.BOLD)
+        return t
+    }
+
+    fun smallButton(context: Context, label: String, onClick: () -> Unit): Button {
+        val b = Button(context, null, android.R.attr.buttonStyleSmall)
+        b.text = label
+        b.isAllCaps = false
+        b.minWidth = 0
+        b.setOnClickListener { onClick() }
+        return b
+    }
 
     @Suppress("DEPRECATION")
     private fun versionOf(context: Context): String = try {
@@ -30,20 +51,20 @@ object Chrome {
         val row = LinearLayout(context)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setBackgroundColor(context.resources.getColor(R.color.bar, context.theme))
+        row.setBackgroundColor(color(context, R.color.bar))
         row.setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 2))
         val title = TextView(context)
         title.text = name
         title.textSize = 18f
         title.maxLines = 1
-        title.setTextColor(context.resources.getColor(R.color.amber, context.theme))
+        title.setTextColor(color(context, R.color.amber))
         title.setTypeface(title.typeface, Typeface.BOLD)
         row.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val version = TextView(context)
         version.text = versionOf(context)
         version.textSize = 11f
         version.maxLines = 1
-        version.setTextColor(context.resources.getColor(R.color.muted, context.theme))
+        version.setTextColor(color(context, R.color.muted))
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.marginStart = dp(context, 8)
         row.addView(version, lp)
@@ -56,7 +77,7 @@ object Chrome {
         b.textSize = 24f
         b.gravity = Gravity.CENTER
         b.contentDescription = "Menu"
-        b.setTextColor(context.resources.getColor(R.color.text, context.theme))
+        b.setTextColor(color(context, R.color.text))
         val tv = TypedValue()
         if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) b.setBackgroundResource(tv.resourceId)
         b.filterTouchesWhenObscured = true

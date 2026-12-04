@@ -18,12 +18,6 @@ object Suspect {
 
     private class Part(val tag: String, val start: Int, val end: Int, val dataStart: Int = start, val dataEnd: Int = end)
 
-    private fun u8(b: ByteArray, at: Int) = b[at].toInt() and 0xff
-    private fun u16be(b: ByteArray, at: Int) = (u8(b, at) shl 8) or u8(b, at + 1)
-    private fun u32be(b: ByteArray, at: Int): Long = (u8(b, at).toLong() shl 24) or (u8(b, at + 1).toLong() shl 16) or (u8(b, at + 2).toLong() shl 8) or u8(b, at + 3).toLong()
-    private fun u32le(b: ByteArray, at: Int): Long = (u8(b, at + 3).toLong() shl 24) or (u8(b, at + 2).toLong() shl 16) or (u8(b, at + 1).toLong() shl 8) or u8(b, at).toLong()
-    private fun latin(b: ByteArray, from: Int, to: Int) = String(b, from, maxOf(0, minOf(to, b.size) - from), Charsets.ISO_8859_1)
-
     private val CLEANABLE = setOf(DlKind.PNG, DlKind.JPG, DlKind.GIF, DlKind.WEBP, DlKind.MP3, DlKind.WAV, DlKind.WEBM, DlKind.MP4)
     const val MAX_CLEAN = 64L * 1024 * 1024
     private val WAV_KEEP = setOf("fmt ", "data", "fact")
