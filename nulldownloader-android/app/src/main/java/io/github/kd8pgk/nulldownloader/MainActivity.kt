@@ -217,6 +217,7 @@ class MainActivity : Activity() {
                 if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll()
             },
             Chrome.Item({ "Clear finished" }) { Engine.queue.clearFinished() },
+            Chrome.Item({ "Update Null apps…" }) { askUpdate() },
             Chrome.Item({ if (links.armed()) "Links: ON (one link)" else "Links: Off" }, deliberate = true) {
                 if (links.toggle()) Engine.say("Links are on for one link: tap Open in browser. They turn off by themselves after a minute.") else Engine.say("")
                 schedule()
@@ -239,6 +240,17 @@ class MainActivity : Activity() {
                 schedule()
             },
         ))
+    }
+
+    private fun askUpdate() {
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Update Null apps")
+            .setMessage("Get the newest testing build (from the main branch) of the Null apps. You pick the files afterwards; nothing downloads until you tick it.")
+            .setPositiveButton("Android apps") { _, _ -> Engine.addUpdate("android") }
+            .setNeutralButton("Desktop apps") { _, _ -> Engine.addUpdate("desktop") }
+            .setNegativeButton("Cancel", null)
+            .create()
+        d.show()
     }
 
     private fun addTyped() {

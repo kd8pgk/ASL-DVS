@@ -33,6 +33,7 @@ class Downloader(
     fun heldOf(item: Item) = File(quarantine, "${item.id}.bin")
 
     override fun run(item: Item): ItemResult? {
+        if (!item.asFile) GitHub.updatePlatform(item.url)?.let { return GitHub.lookupUpdate(it, gitHubApi, gitHubGet) }
         if (!item.asFile) GitHub.match(item.url)?.let { return GitHub.lookup(it, gitHubApi, gitHubGet) }
         val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
         fetchers[item.id] = f

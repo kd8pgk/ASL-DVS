@@ -52,6 +52,14 @@ For each of PNG, JPG, GIF, WebP, MP3, WAV, WebM and MP4, use a real file that ca
 - [ ] MP4 and WebM still seek and play to the end; MP3 shows its length.
 - [ ] A cut-off file, a live WebM and a file over 64 MB are refused with a plain reason.
 
+## Update Null apps (Null Downloader Mobile)
+
+- [ ] ⋮ then **Update Null apps…** asks Android or Desktop.
+- [ ] Android lists the newest testing APK of Null Browser, Null Downloader, Null Reader and Null Reader Reflow, each with its version; Desktop lists the three AppImages.
+- [ ] Nothing downloads until files are ticked; ticked files download and wait to be released like any other file.
+- [ ] With no network, or after GitHub's hourly limit, the item says so plainly.
+- [ ] Release an APK to Downloads and install it from there: it installs over the old one.
+
 ## Analyze (Null Downloader Mobile)
 
 - [ ] The dialog shows what will be sent; nothing is sent until **Send**.
