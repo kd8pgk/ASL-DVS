@@ -1,6 +1,5 @@
 package io.github.kd8pgk.nulldownloader
 
-import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
