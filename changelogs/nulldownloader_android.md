@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.17.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.18.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.18.0 (2026-12-04)
+
+**Update Null apps…** in the ⋮ menu. Choose **Android apps** or **Desktop apps**: the app asks GitHub (the public releases of `kd8pgk/ASL-DVS`, at most six pages of 50) for the newest **testing** (main branch) build of each Null app and lists them to tick: Null Browser Mobile, Null Downloader Mobile, Null Reader Mobile and Null Reader Reflow (APKs), or Null Browser, Null Downloader and Null Reader (AppImages). Ticked files download through the normal queue and quarantine, and are installed or run by you from Downloads; the app still never asks to install packages. Node Talker Mobile and Node Controller Desktop are not in the list.
 
 ## 0.17.0 (2026-12-04)
 

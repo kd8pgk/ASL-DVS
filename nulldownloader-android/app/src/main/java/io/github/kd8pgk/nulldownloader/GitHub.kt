@@ -219,4 +219,78 @@ object GitHub {
         if (skipped > 0) parts += "$skipped repositor${if (skipped == 1) "y" else "ies"} could not be read"
         return ItemResult(DownloadQueue.PAGE, parts.joinToString("; "), page = p)
     }
+
+    const val UPDATE_OWNER = "kd8pgk"
+    const val UPDATE_REPO = "ASL-DVS"
+    const val UPDATE_PAGES = 6
+    const val UPDATE_PER_PAGE = 50
+    val UPDATE_ANDROID = listOf("nullbrowser-android" to "Null Browser Mobile", "nulldownloader-android" to "Null Downloader Mobile", "nullreader-android" to "Null Reader Mobile", "nullreader-reflow-android" to "Null Reader Reflow")
+    val UPDATE_DESKTOP = listOf("nullbrowser" to "Null Browser", "nulldownloader" to "Null Downloader", "nullreader" to "Null Reader")
+    private val FAMILY_RE = Regex("^(.+)-v\\d+(?:\\.\\d+){1,3}$")
+
+    fun updateUrl(platform: String) = "https://github.com/$UPDATE_OWNER/$UPDATE_REPO?update=$platform"
+
+    fun updatePlatform(url: String): String? {
+        val u = try {
+            URI(url)
+        } catch (e: Exception) {
+            return null
+        }
+        if ((u.scheme ?: "").lowercase() != "https" || (u.host ?: "").lowercase() != "github.com" || u.port != -1) return null
+        if (u.rawPath != "/$UPDATE_OWNER/$UPDATE_REPO") return null
+        return when (u.rawQuery) {
+            "update=android" -> "android"
+            "update=desktop" -> "desktop"
+            else -> null
+        }
+    }
+
+    fun updateFamilies(platform: String) = if (platform == "android") UPDATE_ANDROID else UPDATE_DESKTOP
+
+    fun updateExt(platform: String) = if (platform == "android") "apk" else "appimage"
+
+    fun updatesFrom(assets: List<GitHubAsset>, platform: String): List<Pair<String, GitHubAsset>> {
+        val families = updateFamilies(platform)
+        val ext = updateExt(platform)
+        val out = mutableListOf<Pair<String, GitHubAsset>>()
+        for ((family, label) in families) {
+            val best = assets
+                .filter { it.channel == "testing" && extOf(it.name) == ext && FAMILY_RE.find(it.tag)?.groupValues?.get(1) == family }
+                .maxWithOrNull(compareBy<GitHubAsset> { it.time }.thenBy { it.tag })
+            if (best != null) out += label to best
+        }
+        return out
+    }
+
+    fun updatePageUrl(api: String, page: Int) = releasesUrl(api, UPDATE_OWNER, UPDATE_REPO).replace("per_page=100", "per_page=$UPDATE_PER_PAGE") + "&page=$page"
+
+    fun lookupUpdate(platform: String, api: String = API, fetch: (String) -> GitHubAnswer): ItemResult {
+        val families = updateFamilies(platform)
+        val assets = mutableListOf<GitHubAsset>()
+        for (page in 1..UPDATE_PAGES) {
+            val r = try {
+                fetch(updatePageUrl(api, page))
+            } catch (e: Exception) {
+                GitHubAnswer(-1, null)
+            }
+            if (r.code != 200) {
+                if (page > 1 && assets.isNotEmpty()) break
+                return ItemResult(DownloadQueue.FAILED, if (r.code == -1) "GitHub did not answer" else refused(r.code, GitHubMatch(UPDATE_OWNER, UPDATE_REPO)))
+            }
+            val got = assetsFrom(r.body, UPDATE_OWNER, UPDATE_REPO) ?: return ItemResult(DownloadQueue.FAILED, "GitHub sent a list that could not be read")
+            if (got.isEmpty() && MiniJson.list(MiniJson.parse(r.body)).isNullOrEmpty()) break
+            assets += got
+            if (updatesFrom(assets, platform).size == families.size) break
+        }
+        val found = updatesFrom(assets, platform)
+        val name = if (platform == "android") "Android" else "desktop"
+        if (found.isEmpty()) return ItemResult(DownloadQueue.FAILED, "No testing build of the Null $name apps was found on GitHub")
+        val files = found.map { (label, a) ->
+            val version = Regex("-v(\\d+(?:\\.\\d+){1,3})$").find(a.tag)?.groupValues?.get(1) ?: a.tag
+            PageFile(a.url, a.name, "github.com", extOf(a.name), false, listOf(label, version, "Testing", sizeText(a.size)).filter { it.isNotEmpty() }.joinToString(" · "))
+        }
+        val missing = families.size - found.size
+        val head = "Newest testing build of each Null $name app: ${files.size} found" + if (missing > 0) ", $missing not found" else ""
+        return ItemResult(DownloadQueue.PAGE, head, page = PageFiles(files, 0, files.size))
+    }
 }

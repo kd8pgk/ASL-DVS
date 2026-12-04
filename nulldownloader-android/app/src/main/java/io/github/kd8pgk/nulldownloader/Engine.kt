@@ -151,6 +151,18 @@ object Engine {
         } else queue.changed()
     }
 
+    fun addUpdate(platform: String) {
+        val (inc, why) = check(GitHub.updateUrl(platform))
+        if (inc == null) {
+            say(why)
+            return
+        }
+        val name = "Null " + (if (platform == "android") "Android" else "desktop") + " apps (testing)"
+        queue.add(listOf(Triple(inc.url, inc.host, name)))
+        notice = "Looking up the newest testing builds of the Null " + (if (platform == "android") "Android" else "desktop") + " apps. Tick the ones you want, then they download like any file."
+        queue.changed()
+    }
+
     fun addTyped(text: String): Int {
         val good = mutableListOf<Triple<String, String, String>>()
         val problems = mutableListOf<String>()

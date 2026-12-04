@@ -911,6 +911,13 @@
   audio frames, the WAV `fmt `/`data`/`fact` blocks, WebM Info/Tracks/Clusters
   and MP4 `ftyp`/`moov`/`mdat`/fragment boxes are kept (MP4 removed boxes become
   same-size `free` boxes); the desktop app is unchanged.
+- **Update Null apps (0.18.0, `GitHub.lookupUpdate`).** The ⋮ menu's **Update
+  Null apps…** asks for **Android** or **Desktop** and queues a lookup of the
+  exact link `https://github.com/kd8pgk/ASL-DVS?update=android|desktop`; the
+  answer is the newest testing (pre-release) APK of each Null Android app or
+  AppImage of each Null desktop app (`UPDATE_ANDROID`, `UPDATE_DESKTOP`; add a
+  new Null app there), listed in the usual page picker. Nothing downloads until
+  ticked; nothing is installed by the app.
 - **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
   files in two minutes that are named like one thing and are another, from one
   host, flag that host: a notice here, and Null Browser Mobile (which asks the
