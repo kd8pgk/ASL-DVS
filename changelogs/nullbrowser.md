@@ -1,6 +1,10 @@
 # Null Browser changelog
 
-Current version: `0.24.1`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.24.2`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.24.2 (2026-12-04)
+
+**Quiet hand-off.** A link sent to Null Downloader carries `quiet: true`, so a Null Downloader 0.11.0 or later keeps its window where it is and the link waits in its Add to queue? card; the toolbar says "Sent to Null Downloader". An older Null Downloader ignores the flag and comes to the front as before.
 
 ## 0.24.1 (2026-12-01)
 

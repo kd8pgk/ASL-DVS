@@ -1,5 +1,6 @@
 const P = require('./policy');
 const Q = require('./quarantine');
+const EX = require('./expect');
 
 const API = 'https://api.github.com';
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
@@ -103,7 +104,7 @@ function assetsFrom(body, owner, repo) {
       if (!a || typeof a !== 'object' || typeof a.name !== 'string' || typeof a.browser_download_url !== 'string') continue;
       const link = P.normalizeLink(a.browser_download_url);
       if (link.error || !link.url.toLowerCase().startsWith(prefix)) continue;
-      out.push({ repo, tag, channel, when, name: Q.safeFileName(a.name.slice(0, 200)), url: link.url, size: Number.isSafeInteger(a.size) ? a.size : 0 });
+      out.push({ repo, tag, channel, when, name: Q.safeFileName(a.name.slice(0, 200)), url: link.url, size: Number.isSafeInteger(a.size) ? a.size : 0, digest: EX.fromGitHub(a.digest) });
     }
   }
   return out;
@@ -140,9 +141,69 @@ function build(assets) {
     host: 'github.com',
     ext: extOf(a.name),
     media: false,
-    note: [a.repo, a.tag, a.channel === 'testing' ? 'Testing' : 'Stable', a.newest ? 'latest' : 'older', sizeText(a.size)].filter(Boolean).join(' · '),
+    note: [a.repo, a.tag, a.channel === 'testing' ? 'Testing' : 'Stable', a.newest ? 'latest' : 'older', sizeText(a.size), a.digest ? 'SHA-256 published' : ''].filter(Boolean).join(' · '),
+    ...(a.digest ? { digest: a.digest } : {}),
   }));
   return { files, feeds: [], others: left, total: all.length, latest: latest.length };
 }
 
-module.exports = { API, MAX_JSON_BYTES, MAX_REPOS, MAX_FILES, shorthand, match, excluded, reposFrom, assetsFrom, build, appKey, extOf };
+const UPDATE_OWNER = 'kd8pgk';
+const UPDATE_REPO = 'ASL-DVS';
+const UPDATE_PAGES = 6;
+const UPDATE_PER_PAGE = 50;
+const UPDATE_ANDROID = [['nullbrowser-android', 'Null Browser Mobile'], ['nulldownloader-android', 'Null Downloader Mobile'], ['nullreader-android', 'Null Reader Mobile'], ['nullreader-reflow-android', 'Null Reader Reflow']];
+const UPDATE_DESKTOP = [['nullbrowser', 'Null Browser'], ['nulldownloader', 'Null Downloader'], ['nullreader', 'Null Reader']];
+const FAMILY_RE = /^(.+)-v\d+(?:\.\d+){1,3}$/;
+
+function updateUrl(platform) {
+  return `https://github.com/${UPDATE_OWNER}/${UPDATE_REPO}?update=${platform}`;
+}
+
+function updatePlatform(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return '';
+  }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'github.com' || u.port || u.pathname !== `/${UPDATE_OWNER}/${UPDATE_REPO}`) return '';
+  if (u.search === '?update=android') return 'android';
+  if (u.search === '?update=desktop') return 'desktop';
+  return '';
+}
+
+function updateFamilies(platform) {
+  return platform === 'android' ? UPDATE_ANDROID : UPDATE_DESKTOP;
+}
+
+function updatesFrom(assets, platform) {
+  const ext = platform === 'android' ? 'apk' : 'appimage';
+  const out = [];
+  for (const [family, label] of updateFamilies(platform)) {
+    let best = null;
+    for (const a of assets) {
+      if (a.channel !== 'testing' || extOf(a.name) !== ext) continue;
+      const m = FAMILY_RE.exec(a.tag);
+      if (!m || m[1] !== family) continue;
+      if (!best || a.when > best.when || (a.when === best.when && a.tag > best.tag)) best = a;
+    }
+    if (best) out.push([label, best]);
+  }
+  return out;
+}
+
+function updatePageUrl(api, page) {
+  return `${api}/repos/${UPDATE_OWNER}/${UPDATE_REPO}/releases?per_page=${UPDATE_PER_PAGE}&page=${page}`;
+}
+
+function updatePage(found, platform) {
+  const files = found.map(([label, a]) => {
+    const version = (/-v(\d+(?:\.\d+){1,3})$/.exec(a.tag) || [])[1] || a.tag;
+    return { href: a.url, name: a.name, host: 'github.com', ext: extOf(a.name), media: false, note: [label, version, 'Testing', sizeText(a.size), a.digest ? 'SHA-256 published' : ''].filter(Boolean).join(' · '), ...(a.digest ? { digest: a.digest } : {}) };
+  });
+  const missing = updateFamilies(platform).length - found.length;
+  const name = platform === 'android' ? 'Android' : 'desktop';
+  return { page: { files, feeds: [], others: 0, total: files.length }, reason: `Newest testing build of each Null ${name} app: ${files.length} found${missing > 0 ? `, ${missing} not found` : ''}` };
+}
+
+module.exports = { UPDATE_OWNER, UPDATE_REPO, UPDATE_PAGES, updateUrl, updatePlatform, updateFamilies, updatesFrom, updatePageUrl, updatePage, API, MAX_JSON_BYTES, MAX_REPOS, MAX_FILES, shorthand, match, excluded, reposFrom, assetsFrom, build, appKey, extOf };

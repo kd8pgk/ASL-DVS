@@ -1283,7 +1283,7 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await pick('link-dd');
   await rightClick(50, 40);
   await waitFor(() => ddGot.length === 1, 'the link reaches Null Downloader');
-  assert.deepEqual(ddGot[0], { v: 1, from: 'Null Browser', links: [{ url: `http://127.0.0.1:${portA}/two` }] }, 'a plain send carries no sign-in');
+  assert.deepEqual(ddGot[0], { v: 1, from: 'Null Browser', quiet: true, links: [{ url: `http://127.0.0.1:${portA}/two` }] }, 'a plain send carries no sign-in');
   assert.equal((await tState()).tabs.length, tabsBefore, 'sending opens no tab');
   await tw.waitForFunction(() => /Sent to Null Downloader\. Confirm it there/.test(document.getElementById('notice').textContent));
   await tabRun.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children.find((v) => v.getVisible()).webContents.executeJavaScript('document.cookie = "sid=ok; path=/"'));

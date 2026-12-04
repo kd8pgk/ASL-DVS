@@ -1,6 +1,17 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.10.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.11.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.11.0 (2026-12-04)
+
+The desktop app catches up with Null Downloader Mobile 0.13.0 to 0.19.0.
+
+- **Expected-digest check** (`src/expect.js`). GitHub release downloads carry the SHA-256 GitHub publishes for each file ("SHA-256 published" on the row); after the download the app compares it with what it fetched. A match is noted in the file's reason and keeps its verdict; a mismatch holds the file. A ready file also has **Verify SHA-256…**: paste a digest (bare, `sha256:…` or a `sha256sum` line) and the held file is checked again and compared. The expected digest is kept in `queue.json`.
+- **Update Null apps…** in the top bar: **Android apps** or **Desktop apps** looks up the newest testing (pre-release) build of each Null app on GitHub and lists them to tick. Nothing downloads until ticked, and nothing is installed.
+- **Clean copies of MP3, WAV, WebM and MP4** files as well as pictures (64 MB at most): tags, extra blocks and data after the end are left out and the result is checked again. An MP4 keeps its size (removed boxes become `free` boxes).
+- **Copy extract** in the Analyze panel copies the whole extract; the clipboard is cleared after 60 seconds if it still holds it.
+- **Links waiting in the Add to queue? card survive a restart** (kept in `queue.json`, never with a sign-in).
+- **Quiet hand-off:** a link sent by Null Browser 0.24.2 waits in the card without bringing this window to the front.
 
 ## 0.10.0 (2026-12-02)
 

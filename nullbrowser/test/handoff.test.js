@@ -51,7 +51,7 @@ test('sending: one JSON line to the running downloader; a missing one is reporte
   });
   await new Promise((r) => server.listen(file, r));
   assert.deepEqual(await HO.sendLinks(file, [{ url: 'https://a.example/f.iso', cookie: 'sid=1' }]), { ok: true, waiting: 1 });
-  assert.deepEqual(got[0], { v: 1, from: 'Null Browser', links: [{ url: 'https://a.example/f.iso', cookie: 'sid=1' }] });
+  assert.deepEqual(got[0], { v: 1, from: 'Null Browser', quiet: true, links: [{ url: 'https://a.example/f.iso', cookie: 'sid=1' }] });
   server.close();
   assert.deepEqual(await HO.sendLinks(path.join(dir, 'none.sock'), [{ url: 'https://a.example/' }]), { ok: false, reason: 'not-running' });
   fs.rmSync(dir, { recursive: true, force: true });

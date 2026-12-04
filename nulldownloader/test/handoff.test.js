@@ -62,3 +62,9 @@ test('the socket is private to the user, answers once per connection, and goes o
   assert.equal(fs.existsSync(h.file), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('only Null Browser can ask for a quiet hand-off', () => {
+  assert.equal(H.cleanMessage({ v: 1, from: 'Null Browser', quiet: true, links: [{ url: 'https://ex.com/' }] }).quiet, true);
+  assert.equal(H.cleanMessage({ v: 1, from: 'Null Browser', links: [{ url: 'https://ex.com/' }] }).quiet, false);
+  assert.equal(H.cleanMessage({ v: 1, from: 'Something Else', quiet: true, links: [{ url: 'https://ex.com/' }] }).quiet, false);
+});
