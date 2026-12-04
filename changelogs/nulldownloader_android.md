@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.21.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.22.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.22.0 (2026-12-04)
+
+**Downloads keep running with the screen off or the app in the background.** While the background service (or, on Android 14 and later, the user-initiated job) is running, the app now holds a partial wake lock and a Wi-Fi lock (`Hold.kt`, new `WAKE_LOCK` permission, a normal permission with no prompt). Before, the foreground notification kept the process alive but the CPU and the Wi-Fi radio could still sleep, so a transfer stalled once the screen went off. The locks are leased for two minutes and renewed once a minute, so a killed app cannot leave them held, and both are released when the queue is idle, stopped or detached. Android's own battery limits still apply: its daily cap on data-sync services pauses the queue with a notice (**Resume all** carries on), and a phone set to restrict this app's battery use can still stop it.
 
 ## 0.21.0 (2026-12-04)
 

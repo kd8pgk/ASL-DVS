@@ -90,3 +90,8 @@ For each of PNG, JPG, GIF, WebP, MP3, WAV, WebM and MP4, use a real file that ca
 - [ ] The Screenshot button asks before it saves, and the saved PDF opens.
 
 Write the result (pass, fail or not tried for each line) in the pull request that releases the build.
+
+## Screen off (Null Downloader Mobile)
+
+- [ ] Queue a large file, turn the screen off for five minutes, then turn it on: the download carried on the whole time (check the progress, not just that it is still listed).
+- [ ] The same with the app swiped to the background, on Wi-Fi, and with the phone idle on a table for ten minutes.
