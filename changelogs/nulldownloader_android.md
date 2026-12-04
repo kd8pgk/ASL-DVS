@@ -1,6 +1,10 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.9.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.10.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.10.0 (2026-12-04)
+
+Deliberate action: **Open in browser** works only after you turn on **Links** in the ⋮ menu, and it turns itself off after that one link (or after a minute). `Gate.kt` is identical to Null Browser Mobile's apart from the package line (`KT_COPIES`).
 
 ## 0.9.0 (2026-12-04)
 

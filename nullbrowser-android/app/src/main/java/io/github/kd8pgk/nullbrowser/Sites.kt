@@ -19,6 +19,11 @@ object Sites {
 
     private val IPV4 = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
 
+    fun sameDocument(current: String?, target: String): Boolean {
+        if (current.isNullOrEmpty() || !target.contains('#')) return false
+        return current.substringBefore('#') == target.substringBefore('#')
+    }
+
     fun siteOfHost(host: String?): String {
         val h = (host ?: "").lowercase().trimStart('[').trimEnd(']').trimEnd('.')
         if (h.isEmpty() || IPV4.matches(h) || h.contains(':')) return h

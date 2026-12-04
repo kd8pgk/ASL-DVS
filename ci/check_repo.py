@@ -115,6 +115,7 @@ KT_COPIES = (
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Signer.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Signer.kt"),
     ("nullreader-android/" + KT_SRC + "nullreader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/Gate.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Gate.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
     ("nullreader-android/" + KT_SRC + "nullreader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
 )

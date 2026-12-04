@@ -53,8 +53,10 @@ private const val MAX_REDIRECTS = 5
 
 class BrowserActivity : Activity() {
     private var clearingClip = false
+    private val clipGate = Gate()
+    private val linkGate = Gate()
     private val clipGuard = ClipboardManager.OnPrimaryClipChangedListener {
-        if (!clearingClip) {
+        if (!clearingClip && !clipGate.armed()) {
             clearingClip = true
             runCatching { getSystemService(ClipboardManager::class.java)?.let { NoClip.clear(it) } }
             clearingClip = false
@@ -173,12 +175,20 @@ class BrowserActivity : Activity() {
             onSendSigned = { href -> showNotice(HandOff.sendWithSignIn(this, href, android.webkit.CookieManager.getInstance().getCookie(href))) },
         )
         findViewById<FrameLayout>(R.id.titleHost).addView(Chrome.titleLine(this, getString(R.string.app_name)))
+        NoClip.armed = { clipGate.armed() }
+        NoClip.used = { kind -> if (kind == "paste") runOnUiThread { clipOff() } }
+        notice.setOnClickListener { if (clipGate.armed() || linkGate.armed()) gatesOff() else notice.visibility = View.GONE }
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 val url = request.url
                 if (url.scheme != "http" && url.scheme != "https") return true
+                val chosen = !request.isRedirect && !Sites.sameDocument(view.url, url.toString())
+                if (chosen && !linkGate.armed()) {
+                    showNotice(getString(R.string.links_off))
+                    return true
+                }
                 val target = url.host ?: ""
                 val here = Sites.hostOfUrl(view.url)
                 val listed = pop.blockedBy(target)
@@ -196,6 +206,7 @@ class BrowserActivity : Activity() {
                     }
                     pop.logPop("jump", Sites.siteOfHost(here), target, "went")
                 }
+                if (chosen) linkUsed()
                 val up = upgradeIfNeeded(url)
                 if (up != null) {
                     view.loadUrl(up, extraHeaders())
@@ -223,14 +234,14 @@ class BrowserActivity : Activity() {
                 topSite = Sites.siteOfHost(Sites.hostOfUrl(url))
                 keeper.applyThirdParty(topSite)
                 popNoticed = false
-                view.evaluateJavascript(NoClip.JS, null)
+                view.evaluateJavascript(NoClip.js(clipGate.armed()), null)
                 view.evaluateJavascript(LessInfo.JS, null)
                 pop.applyCss(view, url)
                 line.pageStarted(url)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                view.evaluateJavascript(NoClip.JS, null)
+                view.evaluateJavascript(NoClip.js(clipGate.armed()), null)
                 view.evaluateJavascript(LessInfo.JS, null)
                 pop.applyCss(view, url)
                 dl.scan(dlSheet.isShowing())
@@ -315,7 +326,7 @@ class BrowserActivity : Activity() {
                             pop.noteBlocked(listed)
                             showNotice("Blocked a pop-up to $host (it is on your block list).")
                         } else if (request.url.scheme == "http" || request.url.scheme == "https") {
-                            jump(request.url.toString())
+                            if (linkGate.armed()) jump(request.url.toString()) else showNotice(getString(R.string.links_off))
                         }
                         closeTemp()
                         return true
@@ -433,6 +444,8 @@ class BrowserActivity : Activity() {
             },
             Chrome.Item({ "View: " + ViewTier.SHORT[viewGuard.tier] }) { showViewDialog() },
             Chrome.Item({ getString(R.string.pop) }) { popSheet.show() },
+            Chrome.Item({ getString(if (clipGate.armed()) R.string.clipboard_on else R.string.clipboard_off) }) { if (clipGate.armed()) clipOff() else clipOn() },
+            Chrome.Item({ getString(if (linkGate.armed()) R.string.links_on else R.string.links_off_item) }) { if (linkGate.armed()) linkOff() else linkOn() },
         ))
     }
 
@@ -852,6 +865,7 @@ class BrowserActivity : Activity() {
         watchdog.reset()
         leaveDialog?.dismiss()
         dl.wipe()
+        gatesOff()
         line.clearAhead()
         line.stop()
         upgradedHosts.clear()
@@ -889,7 +903,86 @@ class BrowserActivity : Activity() {
     private fun showNotice(text: String) {
         notice.text = text
         notice.visibility = View.VISIBLE
-        notice.postDelayed({ if (notice.text == text) notice.visibility = View.GONE }, 6000)
+        notice.postDelayed({
+            if (notice.text == text) {
+                notice.visibility = View.GONE
+                renderGates()
+            }
+        }, 6000)
+    }
+
+    private fun renderGates() {
+        if (isDestroyed) return
+        val on = listOfNotNull(
+            if (clipGate.armed()) "Clipboard is on for one use: cut or copy, then paste." else null,
+            if (linkGate.armed()) "Links are on for one link: tap it." else null,
+        )
+        if (on.isEmpty()) return
+        notice.text = on.joinToString(" ") + " Tap here to turn off."
+        notice.visibility = View.VISIBLE
+    }
+
+    private fun gateTimer() {
+        web.postDelayed({
+            if (isDestroyed) return@postDelayed
+            if (!clipGate.armed() && clipShown) clipOff()
+            if (!linkGate.armed() && linkShown) linkOff()
+        }, 61000)
+    }
+
+    private var clipShown = false
+    private var linkShown = false
+
+    private fun clearClip() {
+        clearingClip = true
+        runCatching { getSystemService(ClipboardManager::class.java)?.let { NoClip.clear(it) } }
+        clearingClip = false
+    }
+
+    private fun clipOn() {
+        clipGate.arm()
+        clipShown = true
+        web.evaluateJavascript(NoClip.js(true), null)
+        renderGates()
+        gateTimer()
+    }
+
+    private fun clipOff() {
+        clipGate.disarm()
+        clipShown = false
+        web.evaluateJavascript(NoClip.js(false), null)
+        clearClip()
+        afterGates()
+    }
+
+    private fun linkOn() {
+        linkGate.arm()
+        linkShown = true
+        renderGates()
+        gateTimer()
+    }
+
+    private fun linkOff() {
+        linkGate.disarm()
+        linkShown = false
+        afterGates()
+    }
+
+    private fun linkUsed() {
+        if (linkGate.use()) linkOff()
+    }
+
+    private fun gatesOff() {
+        if (clipGate.armed() || clipShown) clipOff()
+        if (linkGate.armed() || linkShown) linkOff()
+    }
+
+    private fun afterGates() {
+        if (clipGate.armed() || linkGate.armed()) {
+            renderGates()
+        } else {
+            notice.visibility = View.GONE
+        }
     }
 
     private fun showLoadError(message: String) {
@@ -959,7 +1052,12 @@ class BrowserActivity : Activity() {
 
     private fun jump(url: String) {
         val here = Sites.hostOfUrl(web.url)
-        if (here.isNotEmpty() && Sites.siteOfHost(Sites.hostOfUrl(url)) != Sites.siteOfHost(here)) askLeave(here, url) else navigate(url)
+        if (here.isNotEmpty() && Sites.siteOfHost(Sites.hostOfUrl(url)) != Sites.siteOfHost(here)) {
+            askLeave(here, url)
+        } else {
+            linkUsed()
+            navigate(url)
+        }
     }
 
     private fun askLeave(here: String, url: String) {
@@ -968,7 +1066,10 @@ class BrowserActivity : Activity() {
         leaveDialog = android.app.AlertDialog.Builder(this)
             .setTitle("Leave $here for ${Sites.hostOfUrl(url)}?")
             .setMessage("You are leaving $here.$cleared")
-            .setPositiveButton("Go") { _, _ -> navigate(url) }
+            .setPositiveButton("Go") { _, _ ->
+                linkUsed()
+                navigate(url)
+            }
             .setNegativeButton("Stay", null)
             .show()
     }

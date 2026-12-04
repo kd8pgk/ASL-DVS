@@ -1,6 +1,14 @@
 # Null Browser Mobile changelog
 
-Current version: `0.13.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.14.0`. The app is in `nullbrowser-android/`; its version is `appVersion` in `nullbrowser-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.14.0 (2026-12-04)
+
+Deliberate action: the clipboard and links are off until you turn them on from the menu, and each turns itself off after one use (`Gate.kt`, kept identical in Null Downloader Mobile apart from the package line, `KT_COPIES`).
+
+- **Clipboard** (⋮ menu). Off by default. Tap it, then cut or copy, then paste: the clipboard turns off after the paste (or after a minute, or when you tap it again, or on ✕) and is cleared. While on, the page and address-bar menus, the clipboard keys and the page's own copy, cut and paste events (only real user ones, `isTrusted`) work. `navigator.clipboard` stays refused even while on. The page script now takes its state from a function with a random per-run name (`NoClip.js`). The paste in a page's own selection menu is recognised by the menu item's name or title, which is not checked on a device.
+- **Links** (⋮ menu). Off by default: a tapped link, a script's jump or a link that opens a new window does nothing and says so. Tap **Links**, then tap one link: it is followed and Links turns off (also after a minute or when you tap it again). On a link to another site it turns off when you answer **Go**; **Stay** keeps it on. Free: typed addresses, back, forward, reload, bookmarks, redirects and jumps within the page (`#anchor`).
+- A line under the address row says what is on; tap it to turn both off.
 
 ## 0.13.0 (2026-12-04)
 

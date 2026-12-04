@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Null Browser</string>
+    <string name="clipboard_off">Clipboard: Off</string>
+    <string name="clipboard_on">Clipboard: ON (one use)</string>
+    <string name="links_off_item">Links: Off</string>
+    <string name="links_on">Links: ON (one link)</string>
+    <string name="links_off">Links are off. Open the menu and tap Links to follow one.</string>
     <string name="menu">Menu</string>
     <string name="addr_hint">Type a web address</string>
     <string name="home_title">Null Browser</string>

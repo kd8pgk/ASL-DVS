@@ -222,12 +222,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private val links = Gate()
+
     private fun showMenu(anchor: View) {
         Chrome.showMenu(anchor, listOf(
             Chrome.Item({ if (Engine.queue.isStopped()) "Resume all" else "Pause all" }, keepOpen = true) {
                 if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll()
             },
             Chrome.Item({ "Clear finished" }) { Engine.queue.clearFinished() },
+            Chrome.Item({ if (links.armed()) "Links: ON (one link)" else "Links: Off" }) {
+                if (links.toggle()) Engine.say("Links are on for one link: tap Open in browser. They turn off by themselves after a minute.") else Engine.say("")
+                schedule()
+            },
             Chrome.Item({ "Wi-Fi only: " + if (Engine.wifiOnly) "On" else "Off" }, keepOpen = true) {
                 Engine.wifiOnly = !Engine.wifiOnly
                 NetWatch.apply()
@@ -717,6 +723,11 @@ class MainActivity : Activity() {
     }
 
     private fun browse(url: String) {
+        if (!links.use()) {
+            Engine.say("Links are off. Open the menu and tap Links, then tap Open in browser.")
+            return
+        }
+        Engine.say("")
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (e: ActivityNotFoundException) {

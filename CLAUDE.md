@@ -722,6 +722,15 @@
     it), opened and closed by tapping ⋮, with toggles that keep it open.
     `Chrome.kt` is an exact copy in the three apps (`KT_COPIES`). Slow starts
     Off and Images On; Null Downloader Mobile's Line starts Off.
+  - **Deliberate action (0.14.0, `Gate.kt`, `NoClip.kt`).** The clipboard and
+    links are off until the user turns them on from the menu, and each turns
+    itself off after one use (the clipboard after the paste; a link after one is
+    followed, a **Stay** answer keeps it on) or after 60 s, and on ✕. Free:
+    typed addresses, back, forward, reload, bookmarks, redirects and `#anchor`
+    jumps. `navigator.clipboard` stays refused even while the clipboard is on.
+    Null Downloader Mobile gates **Open in browser** the same way; Null Reader
+    Mobile has no tappable links. New features that reach out on a tap follow
+    this policy.
   - One screen, one `WebView`: an address bar, back/forward/reload, a blank
     start page, no tabs, no history, no saved settings. Everything (cookies,
     storage, cache, the private downloads folder) is cleared when the app
@@ -884,7 +893,7 @@
 - **Hidden code (0.7.0, `Suspect.kt`, `Analyze.kt`).** As Null Downloader
   0.10.0: Look inside, Make clean copy, and Analyze… with Claude or Gemini
   (keys in memory only, dialogs `FLAG_SECURE`).
-- **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt` and `Signer.kt` are exact copies of
+- **Copies:** `Slow.kt`, `DlChecks.kt`, `MiniJson.kt`, `Signer.kt`, `Gate.kt` and `Chrome.kt` are exact copies of
   Null Browser Mobile's apart from the package line (`KT_COPIES` in
   `ci/check_repo.py`). Change both in the same pull request.
 - **Plan:** 1 queue, fetch, quarantine, release, Wi-Fi only, background
