@@ -901,7 +901,11 @@
   and scripts left out.
 - **Hidden code (0.7.0, `Suspect.kt`, `Analyze.kt`).** As Null Downloader
   0.10.0: Look inside, Make clean copy, and Analyze… with Claude or Gemini
-  (keys in memory only, dialogs `FLAG_SECURE`).
+  (keys in memory only, dialogs `FLAG_SECURE`). Since 0.13.0 Look inside and
+  Make clean copy also cover MP3, WAV, WebM and MP4 (64 MB at most): only the
+  audio frames, the WAV `fmt `/`data`/`fact` blocks, WebM Info/Tracks/Clusters
+  and MP4 `ftyp`/`moov`/`mdat`/fragment boxes are kept (MP4 removed boxes become
+  same-size `free` boxes); the desktop app is unchanged.
 - **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
   files in two minutes that are named like one thing and are another, from one
   host, flag that host: a notice here, and Null Browser Mobile (which asks the
