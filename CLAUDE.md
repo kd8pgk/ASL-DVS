@@ -138,8 +138,13 @@
 - **Node Controller Desktop** is an Electron client in `desktop/`, written in
   JavaScript (not Python). It only shows the pages that nodes serve (see Layout);
   it holds no node tool and no Python. Linux
-  first (AppImage); Windows later, after the owner approves the look. It is not
-  on the stable/testing channels.
+  AppImage and a Windows portable exe (`NodeControllerWin-X.Y.Z.exe`, since
+  0.14.0, built by `npm run dist:win`). **The two always ship together: a
+  change to the AppImage build is made to the Windows exe too, wherever the
+  platform allows** (the owner's rule, 2026-12-05). What cannot carry over
+  (the AppImage launcher and its tests, the AppImage start script) stays
+  Linux-only and is said so in the changelog. Not yet checked on a real Windows
+  machine beyond CI. It is not on the stable/testing channels.
 - **Crash reset.** The app writes `running.json` in its data folder at start and
   removes it on a normal quit; if it is there at the next start the last run
   did not exit cleanly and the layout is not restored (nodes, saved splits,
