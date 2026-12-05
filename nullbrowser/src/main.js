@@ -698,7 +698,7 @@ function createTab(init = {}) {
     }
     if (!linkGate.armed()) {
       ev.preventDefault();
-      say(LINKS_OFF);
+      if (!PG.blockedBy(P.hostOf(url)) || !askLeave(url)) say(LINKS_OFF);
       return;
     }
     if (askLeave(url)) {
