@@ -68,7 +68,6 @@
         }
       ],
       "artifactName": "NullBrowserWin-${version}.${ext}",
-      "executableName": "Null Browser",
       "icon": "build/icon.png"
     },
     "portable": {

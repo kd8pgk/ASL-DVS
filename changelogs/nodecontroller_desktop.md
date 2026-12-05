@@ -1,6 +1,18 @@
 # Node Controller Desktop changelog
 
-Current version: `0.13.2`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.14.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.14.0 (2026-12-05)
+
+**Node Controller Desktop for Windows (portable exe, x64).** The Linux build is unchanged in how it looks and what it allows. This is a release: the restart code gained a Windows branch.
+
+- **Package.** `npm run dist:win` builds `NodeControllerWin-X.Y.Z.exe` with the same fuses (`electronFuses` in `package.json`); `npm run check-package:win` checks the fuses and the archive. The `desktop` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes it as the pre-release `desktop-win-vX.Y.Z`. Not signed, so SmartScreen will warn. The portable exe unpacks the app into the temp folder before it starts; that is the packaging, not the app.
+- **Data folder.** As on Linux, nodes, certificates, layout and the crash reset live in the app's data folder, which on Windows is under `%APPDATA%`.
+- **Restart** goes through `PORTABLE_EXECUTABLE_FILE` (the portable exe itself), only for an absolute `.exe` path in a packaged app (`relaunchExec` in `src/policy.js`).
+- **No Add to menu** on Windows: it needs an AppImage, so the button stays hidden.
+- **The lockdown is the same.** Sandbox on, no devtools, no remote debugging, permissions and requests limited to the node, debugging switches refused when packaged.
+- **Not yet checked on a real Windows machine:** the smoke test (Playwright, xvfb) is Linux only. The packaged exe has unit tests and a CI build and fuse check, nothing more. Windows was to wait for the owner to approve the look; it is the same shell as Linux.
+- **Tests.** The restart choice on both systems.
 
 ## 0.13.2 (2026-12-01)
 

@@ -214,3 +214,17 @@ test('a Last Heard name comes from the page link when given, else from the known
   assert.equal(P.lastHeardName('https://lh.example.org/x', ''), 'lh.example.org');
   assert.equal(P.lastHeardName('https://lh.example.org/x', 'bad<name>'), 'lh.example.org');
 });
+
+test('a restart picks the AppImage on Linux and the portable exe on Windows, and nothing else', () => {
+  const yes = () => true;
+  assert.equal(P.relaunchExec({ APPIMAGE: '/home/u/NodeController.AppImage' }, 'linux', true, yes), '/home/u/NodeController.AppImage');
+  assert.equal(P.relaunchExec({ APPIMAGE: 'relative.AppImage' }, 'linux', true, yes), '');
+  assert.equal(P.relaunchExec({}, 'linux', true, yes), '');
+  const exe = 'C:\\Users\\u\\NodeControllerWin-0.14.0.exe';
+  assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'win32', true, yes), exe);
+  assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'win32', false, yes), '');
+  assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: 'x.exe' }, 'win32', true, yes), '');
+  assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: 'C:\\a.bat' }, 'win32', true, yes), '');
+  assert.equal(P.relaunchExec({ APPIMAGE: '/x.AppImage' }, 'win32', true, yes), '');
+  assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'win32', true, () => false), '');
+});

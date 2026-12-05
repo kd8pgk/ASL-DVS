@@ -6,6 +6,7 @@ const { exportText, importText } = require('./store');
 const L = require('./layout');
 const PR = require('./presets');
 const LN = require('./launcher');
+const P = require('./policy');
 
 const CONNECTION_FIELDS = ['host', 'https', 'schemes', 'ports', 'pins', 'lanIp', 'awayHost', 'awayPort', 'awayHttps'];
 
@@ -234,7 +235,14 @@ function registerIpc(ctx) {
   ipcMain.handle('app:restart', (e) => {
     if (!fromShell(e)) return { ok: false };
     logLine('restarting at the user\'s request');
-    if (process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE, args: process.argv.slice(1) });
+    const execPath = P.relaunchExec(process.env, process.platform, app.isPackaged, (f) => {
+      try {
+        return fs.statSync(f).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (execPath) app.relaunch({ execPath, args: process.argv.slice(1) });
     else app.relaunch();
     app.quit();
     return { ok: true };
