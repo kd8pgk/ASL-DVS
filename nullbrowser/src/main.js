@@ -2,15 +2,13 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const os = require('node:os');
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, screen, shell, dialog, net, protocol } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, screen, shell, dialog, net, protocol, clipboard } = require('electron');
 const P = require('./policy');
 const R = require('./ram');
-const F = require('./files');
 const B = require('./bookmarks');
 const W = require('./watchdog');
 const S = require('./slow');
 const SH = require('./shot');
-const DL = require('./download');
 const T = require('./tabs');
 const HO = require('./handoff');
 
@@ -28,7 +26,6 @@ if (app.isPackaged) {
 }
 
 const base = R.ramBase(app.isPackaged ? '' : process.env.NULLBROWSER_RAM_BASE || '');
-const MAX_BYTES = !app.isPackaged && Number(process.env.NULLBROWSER_MAX_BYTES) > 0 ? Number(process.env.NULLBROWSER_MAX_BYTES) : F.MAX_BYTES;
 R.rammaidSweep(base.dir);
 const preDir = R.prelaunchDir(process.env.NULLBROWSER_PRELAUNCH_DIR);
 const ram = preDir ? R.adoptRamDir(preDir) : R.createRamDir(base.dir);
@@ -70,7 +67,8 @@ if (!fastJs) app.commandLine.appendSwitch('js-flags', P.JS_FLAGS);
 app.disableHardwareAcceleration();
 
 const { st } = require('./state');
-const { onDownload, openFile, answerFile, rammaidFile, runDownload, scanFiles, scheduleRescan, cancelProbes, resetDownloads, listIsCurrent, entryOf } = require('./downloads');
+const OF = require('./offer');
+const GT = require('./gate');
 const shared = require('./ctx');
 const { makeShot, answerShot } = require('./screenshot');
 const LN = require('./launcher');
@@ -80,14 +78,15 @@ const { hardenShell, pageLang, fingerprint, showFingerprint, topUrlOf, litterbug
 const { line, meter, starts, served, ahead, own, pageId, slowActive, lineState, lineChanged, serve, resetLine, clearAhead, stopImages, holdImage, pump, onReport, setLine, lineErrored, tellPage } = require('./slowline');
 const SC = require('./siteclear');
 
-const TOOLBAR = 44;
+const TOOLBAR = 74;
 const BAR = 34;
 const GESTURE_MS = 1000;
 const LITTERBUG_MS = 3000;
 const STUCK_MS = 2000;
 const MAX_LITTERBUGS = 3;
 
-const dlQueue = DL.createQueue(runDownload);
+const clipGate = GT.createGate();
+const linkGate = GT.createGate();
 
 const siteOrigins = SC.createSiteOrigins();
 
@@ -158,7 +157,7 @@ function state() {
     blank: !url && !st.error,
     error: st.error,
     notice: st.notice,
-    ask: st.pendingFile ? { id: st.pendingFile.id, text: st.pendingFile.text, busy: st.pendingFile.state !== 'ask' } : null,
+    ask: st.pendingFile ? { id: st.pendingFile.id, text: st.pendingFile.text } : null,
     popup: st.blockedSite && !st.allowedSites.has(st.blockedSite) ? st.blockedSite : '',
     allowed: st.allowedSites.has(P.siteOf(P.hostOf(url))),
     ram: base.ram,
@@ -171,30 +170,17 @@ function state() {
     shot: st.pendingShot ? { text: st.pendingShot.text, busy: st.pendingShot.busy } : null,
     pop: PG.popState(),
     view: PV.viewState(),
-    dl: {
-      allowed: st.dlAllowed,
-      asking: st.dlAsking,
-      panel: st.dlPanelOpen,
-      queuePanel: st.dlQueueOpen,
-      warn: st.dlWarn,
-      list: st.dlList.map(({ href, kind, name, path: p, host }) => ({ href, kind, name, path: p, host })),
-      total: st.dlTotal,
-      probing: st.dlProbing,
-      skipped: st.dlSkipped,
-      scanError: st.dlScanError,
-      queue: dlQueue.snapshot(),
-      busy: dlQueue.busy(),
-    },
+    gates: { clip: clipGate.armed(), links: linkGate.armed() },
   };
 }
 
 function lineRows(l) {
-  return (l.open ? 1 : 0) + ((l.active && (l.busy || l.retrying)) || l.ahead ? 1 : 0);
+  return (l.active && (l.busy || l.retrying)) || l.ahead ? 1 : 0;
 }
 
 function bars() {
   const s = state();
-  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.dl.asking ? 1 : 0) + (s.dl.queue.length ? 1 : 0) + (s.view.asking ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
+  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.gates.clip || s.gates.links ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
 }
 
 function layout() {
@@ -251,13 +237,8 @@ function purgeIfSiteChanged(tab, nextUrl) {
 }
 
 function wipeAll() {
-  dlQueue.cancelAll();
-  dlQueue.clear();
-  resetDownloads();
   PG.resetRun();
-  st.dlAllowed = false;
-  st.dlAsking = true;
-  st.dlQueueOpen = false;
+  gatesOff();
   resetLine();
   clearAhead();
   st.allowHttp.clear();
@@ -268,14 +249,7 @@ function wipeAll() {
   st.nextPopup = '';
   st.pendingCert = null;
   st.error = null;
-  if (st.pendingFile) {
-    const rec = st.pendingFile;
-    st.pendingFile = null;
-    try {
-      rec.item.cancel();
-    } catch {}
-    rammaidFile(rec.file);
-  }
+  st.pendingFile = null;
   for (const name of fs.readdirSync(ram.sub.files)) {
     if (name === 'quarantine') continue;
     try {
@@ -309,7 +283,7 @@ function wipeAll() {
     st.activeTab.pending = '';
   }
   if (st.view && !st.view.webContents.isDestroyed()) st.view.webContents.loadURL('about:blank').catch(() => {});
-  say('Cleared: this run\'s pages and tabs, cookies, storage, cache, sign-ins, allowed sites and downloads. Kept: bookmarks and quarantined screenshots.');
+  say('Cleared: this run\'s pages and tabs, cookies, storage, cache, sign-ins, allowed sites and what was waiting to be sent. Kept: bookmarks and quarantined screenshots.');
 }
 
 function watchdogFlag(site, reason) {
@@ -353,7 +327,7 @@ function hardenPage(s) {
   s.setSpellCheckerEnabled(false);
   s.setSpellCheckerLanguages([]);
   s.setUserAgent(P.chromiumUserAgent(s.getUserAgent()), pageLang());
-  s.on('will-download', onDownload);
+  s.on('will-download', offerDownload);
   s.webRequest.onBeforeRequest((details, callback) => {
     if (litterbugRequest(details)) return callback({ cancel: true });
     if (details.url.startsWith(`${S.SCHEME}://`)) return callback({});
@@ -439,10 +413,10 @@ function hardenPage(s) {
     }
     if (details.resourceType === 'mainFrame' && details.statusCode >= 200 && details.statusCode < 300) {
       const ct = Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type');
-      if (F.kindOfMime(ct ? [].concat(ct[1])[0] : '')) {
+      if (OF.kindOfMime(ct ? [].concat(ct[1])[0] : '')) {
         headers = {};
         for (const [k, v] of Object.entries(details.responseHeaders)) if (k.toLowerCase() !== 'content-disposition') headers[k] = v;
-        const name = F.safeName(decodeURIComponent((new URL(details.url).pathname.split('/').pop() || 'file')));
+        const name = OF.safeName(decodeURIComponent((new URL(details.url).pathname.split('/').pop() || 'file')));
         headers['Content-Disposition'] = [`attachment; filename="${name}"`];
       }
     }
@@ -500,6 +474,63 @@ function load(url) {
   push();
 }
 
+const LINKS_OFF = 'Links are off. Open the menu and tap Links, then tap the link.';
+let clipWas = false;
+let linksWas = false;
+
+function clearClipboard() {
+  try {
+    clipboard.clear();
+  } catch {}
+}
+
+function gateChanged() {
+  const c = clipGate.armed();
+  const wasClip = clipWas;
+  clipWas = c;
+  linksWas = linkGate.armed();
+  if (wasClip && !c) clearClipboard();
+  push();
+}
+
+function gatesOff() {
+  clipGate.disarm();
+  linkGate.disarm();
+  gateChanged();
+}
+
+function gateWatch() {
+  if (clipGate.armed() !== clipWas || linkGate.armed() !== linksWas) gateChanged();
+}
+
+function openPath(file, what) {
+  if (!app.isPackaged && process.env.NULLBROWSER_OPEN_LOG) {
+    fs.appendFileSync(process.env.NULLBROWSER_OPEN_LOG, `${file}\n`);
+    return;
+  }
+  shell.openPath(file).then((err) => {
+    if (err) say(`No app on this computer could open ${what || path.basename(file)}.`);
+  });
+}
+
+function offerDownload(event, item) {
+  const chain = item.getURLChain();
+  const url = chain.length ? chain[chain.length - 1] : item.getURL();
+  const name = OF.safeName(item.getFilename());
+  item.cancel();
+  if (st.pendingFile || st.pendingShot) {
+    say('Answer the question about the other file first.');
+    return;
+  }
+  if (!/^https?:\/\//i.test(url) || url.length > 4096) {
+    say('This file is made by the page itself, so it cannot be sent to Null Downloader.');
+    return;
+  }
+  st.fileSeq += 1;
+  st.pendingFile = { id: st.fileSeq, url, name, text: OF.question(name, P.hostOf(url)) };
+  push();
+}
+
 function clipKey(input) {
   if (input.type !== 'keyDown' && input.type !== 'rawKeyDown' && input.type !== 'char') return false;
   const k = String(input.key).toLowerCase();
@@ -508,13 +539,13 @@ function clipKey(input) {
 }
 
 function noClipKeys(event, input) {
-  if (clipKey(input)) event.preventDefault();
+  if (clipKey(input) && !clipGate.armed()) event.preventDefault();
 }
 
 function onKey(event, input) {
   if (input.type === 'mouseDown' || input.type === 'keyDown') st.lastInput = Date.now();
   if (clipKey(input)) {
-    event.preventDefault();
+    if (!clipGate.armed()) event.preventDefault();
     return;
   }
   if (input.type !== 'keyDown') return;
@@ -590,16 +621,9 @@ function createTab(init = {}) {
   wc.on('did-stop-loading', () => {
     if (!mine()) return;
     setImmediate(pump);
-    scanFiles();
   });
   wc.on('did-finish-load', () => {
     if (mine()) PV.apply();
-  });
-  wc.on('did-frame-finish-load', (ev, isMainFrame) => {
-    if (!isMainFrame && mine()) scheduleRescan();
-  });
-  wc.on('did-navigate-in-page', () => {
-    if (mine()) scheduleRescan();
   });
   wc.on('did-start-navigation', (ev, url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
@@ -608,7 +632,6 @@ function createTab(init = {}) {
       purgeIfSiteChanged(tab, url);
       if (!String(url).startsWith('nbimg:')) tab.kind = 'page';
       if (mine()) {
-        resetDownloads();
         PG.resetPage();
         PV.resetPage();
         resetLine();
@@ -630,7 +653,15 @@ function createTab(init = {}) {
       return { action: 'deny' };
     }
     if (tabbed && clicked && !features && !frameName && P.allowPageUrl(url)) {
-      if (!askLeave(url)) setImmediate(() => load(url));
+      if (!linkGate.armed()) {
+        say(LINKS_OFF);
+        return { action: 'deny' };
+      }
+      if (!askLeave(url)) {
+        linkGate.use();
+        gateChanged();
+        setImmediate(() => load(url));
+      }
       return { action: 'deny' };
     }
     const site = P.siteOf(P.hostOf(pageUrl()));
@@ -675,7 +706,17 @@ function createTab(init = {}) {
       if (P.leavesPage(wc.getURL(), url)) ev.preventDefault();
       return;
     }
-    if (askLeave(url)) ev.preventDefault();
+    if (!linkGate.armed()) {
+      ev.preventDefault();
+      if (!PG.blockedBy(P.hostOf(url)) || !askLeave(url)) say(LINKS_OFF);
+      return;
+    }
+    if (askLeave(url)) {
+      ev.preventDefault();
+      return;
+    }
+    linkGate.use();
+    gateChanged();
   });
   wc.on('context-menu', (ev, params) => {
     if (!mine()) return;
@@ -740,9 +781,7 @@ function activate(tab) {
   st.pendingCert = tab.s.pendingCert;
   st.pendingLeave = tab.s.pendingLeave;
   st.blockedSite = tab.s.blockedSite;
-  st.dlPanelOpen = false;
   st.popOpen = false;
-  resetDownloads();
   PG.resetPage();
   resetLine();
   clearAhead();
@@ -867,9 +906,35 @@ function contextMenu(params) {
   Menu.buildFromTemplate(template).popup({ window: st.win });
 }
 
+function ddFiles() {
+  return !app.isPackaged && process.env.NULLBROWSER_DD_SOCKET ? [process.env.NULLBROWSER_DD_SOCKET] : HO.ddSockets(typeof process.getuid === 'function' ? process.getuid() : 'u');
+}
+
+let flagsAt = 0;
+let flagsBusy = false;
+
+async function pollFlags() {
+  if (flagsBusy || Date.now() - flagsAt < 2000) return;
+  flagsBusy = true;
+  flagsAt = Date.now();
+  try {
+    for (const file of ddFiles()) {
+      const r = await HO.askFlags(file);
+      if (!r.ok) continue;
+      for (const h of r.hosts) {
+        const site = P.siteOf(h);
+        if (site) watchdogFlag(site, 'sent disguised files to Null Downloader');
+      }
+      break;
+    }
+  } finally {
+    flagsBusy = false;
+  }
+}
+
 async function sendToDownloader(url, withSignin) {
   const host = P.hostOf(url);
-  const files = !app.isPackaged && process.env.NULLBROWSER_DD_SOCKET ? [process.env.NULLBROWSER_DD_SOCKET] : HO.ddSockets(typeof process.getuid === 'function' ? process.getuid() : 'u');
+  const files = ddFiles();
   let cookie = '';
   if (withSignin && st.ses) {
     try {
@@ -988,122 +1053,53 @@ function register() {
   ipcMain.on('nb-report', onReport);
   PG.register(fromShell);
   PV.register(fromShell);
-  ipcMain.handle('dl-answer', (e, on) => {
-    if (!fromShell(e)) return { ok: false };
-    st.dlAllowed = on === true;
-    st.dlAsking = false;
-    if (!st.dlAllowed) {
-      dlQueue.cancelAll();
-      cancelProbes();
-    }
+  ipcMain.handle('app-version', () => app.getVersion());
+  ipcMain.handle('file-answer', (e, id, send) => {
+    if (!fromShell(e) || !st.pendingFile || st.pendingFile.id !== id) return { ok: false };
+    const rec = st.pendingFile;
+    st.pendingFile = null;
     push();
+    if (send === true) sendToDownloader(rec.url, false);
     return { ok: true };
+  });
+  ipcMain.handle('send-page', (e) => {
+    if (!fromShell(e)) return { ok: false };
+    const url = displayUrl();
+    if (!/^https?:\/\//i.test(url) || url.length > 4096) {
+      say('There is no web page to send.');
+      return { ok: false };
+    }
+    sendToDownloader(url, false);
+    return { ok: true };
+  });
+  ipcMain.handle('gate-toggle', (e, which) => {
+    if (!fromShell(e)) return { ok: false };
+    if (which === 'clip') clipGate.toggle();
+    else if (which === 'links') linkGate.toggle();
+    else return { ok: false };
+    gateChanged();
+    return { ok: true };
+  });
+  ipcMain.handle('gates-off', (e) => {
+    if (!fromShell(e)) return { ok: false };
+    gatesOff();
+    return { ok: true };
+  });
+  ipcMain.on('nb-clip-armed', (e) => {
+    e.returnValue = clipGate.armed();
+  });
+  ipcMain.on('nb-clip-used', (e) => {
+    if (!clipGate.armed()) return;
+    setTimeout(() => {
+      clipGate.disarm();
+      gateChanged();
+    }, 300).unref();
   });
   ipcMain.handle('panel-space', (e, px) => {
     if (!fromShell(e)) return { ok: false };
     const n = Number(px);
     st.panelSpace = Number.isFinite(n) ? Math.min(Math.max(Math.round(n), 0), 600) : 0;
     layout();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-ask', (e) => {
-    if (!fromShell(e)) return { ok: false };
-    st.dlAsking = true;
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-panel', async (e, on) => {
-    if (!fromShell(e)) return { ok: false };
-    st.dlPanelOpen = on === true && st.dlAllowed;
-    if (st.dlPanelOpen) st.popOpen = false;
-    st.dlWarn = false;
-    if (st.dlPanelOpen) {
-      st.dlQueueOpen = false;
-      await scanFiles({ probe: true });
-    } else {
-      cancelProbes();
-    }
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-rescan', async (e) => {
-    if (!fromShell(e) || !st.dlAllowed) return { ok: false };
-    await scanFiles({ probe: st.dlPanelOpen });
-    return { ok: true };
-  });
-  ipcMain.handle('dl-queue-panel', (e, on) => {
-    if (!fromShell(e)) return { ok: false };
-    st.dlQueueOpen = on === true;
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-warn', (e, on) => {
-    if (!fromShell(e)) return { ok: false };
-    st.dlWarn = on === true && st.dlAllowed && st.dlList.length > 0 && listIsCurrent();
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-all', (e) => {
-    if (!fromShell(e) || !st.dlAllowed || st.dlList.length === 0) return { ok: false };
-    if (!listIsCurrent()) {
-      scanFiles({ probe: st.dlPanelOpen });
-      return { ok: false };
-    }
-    dlQueue.add(st.dlList.map(({ href, kind, name, path: p, host }) => ({ href, kind, name, path: p, host })));
-    st.dlWarn = false;
-    st.dlPanelOpen = false;
-    cancelProbes();
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-one', (e, href) => {
-    if (!fromShell(e) || !st.dlAllowed) return { ok: false };
-    const f = entryOf(href);
-    if (!f) {
-      if (!listIsCurrent()) scanFiles({ probe: st.dlPanelOpen });
-      return { ok: false };
-    }
-    dlQueue.add([{ href: f.href, kind: f.kind, name: f.name, path: f.path, host: f.host }]);
-    st.dlPanelOpen = false;
-    cancelProbes();
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-cancel', (e, id) => {
-    if (!fromShell(e)) return { ok: false };
-    dlQueue.cancel(Number(id));
-    return { ok: true };
-  });
-  ipcMain.handle('dl-cancel-all', (e) => {
-    if (!fromShell(e)) return { ok: false };
-    dlQueue.cancelAll();
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-remove', (e, id) => {
-    if (!fromShell(e)) return { ok: false };
-    dlQueue.remove(Number(id));
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-clear', (e) => {
-    if (!fromShell(e)) return { ok: false };
-    dlQueue.clear();
-    push();
-    return { ok: true };
-  });
-  ipcMain.handle('dl-retry', async (e, id) => {
-    if (!fromShell(e) || !st.dlAllowed) return { ok: false };
-    const item = dlQueue.get(Number(id));
-    if (!item || item.state !== 'login') return { ok: false };
-    const cookies = await st.ses.cookies.get({ url: item.href }).catch(() => []);
-    const header = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
-    if (!header) {
-      say('This site has no sign-in cookie to send, so the file was not fetched.');
-      return { ok: false };
-    }
-    dlQueue.remove(item.id);
-    dlQueue.add([{ href: item.href, kind: item.kind, name: item.name, path: item.path, host: item.host }], { cookie: header });
     return { ok: true };
   });
   ipcMain.on('nb-line-now', (e) => {
@@ -1154,7 +1150,7 @@ function register() {
   });
   ipcMain.handle('open-ram', (e) => {
     if (!fromShell(e)) return { ok: false };
-    openFile(ram.dir, 'the RAM folder');
+    openPath(ram.dir, 'the RAM folder');
     say(`This run's RAM folder is ${ram.dir}. It is removed when Null Browser closes.`);
     return { ok: true };
   });
@@ -1262,13 +1258,11 @@ function register() {
     if (!fromShell(e) || !st.pendingLeave || st.pendingLeave.id !== id) return { ok: false };
     const { url } = st.pendingLeave;
     st.pendingLeave = null;
-    if (go) load(url);
-    else push();
-    return { ok: true };
-  });
-  ipcMain.handle('file-answer', (e, id, open) => {
-    if (!fromShell(e) || !st.pendingFile || st.pendingFile.id !== id || st.pendingFile.state !== 'ask') return { ok: false };
-    answerFile(st.pendingFile, open);
+    if (go) {
+      linkGate.use();
+      gateChanged();
+      load(url);
+    } else push();
     return { ok: true };
   });
   ipcMain.handle('allow-site', (e) => {
@@ -1420,7 +1414,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-Object.assign(shared, { MAX_BYTES, REAL_HOME, alive, pageUrl, push, ram, readUserDirs, say });
+Object.assign(shared, { REAL_HOME, alive, pageUrl, push, ram, readUserDirs, say });
 
 const primary = app.requestSingleInstanceLock();
 if (!primary) {
@@ -1476,6 +1470,9 @@ app.whenReady().then(() => {
   createWindow();
   offerExternal(HO.linksFromArgv(process.argv.slice(1)));
   setInterval(watchdogCpuPoll, W.CPU_IDLE_MS).unref();
+  setInterval(gateWatch, 1000).unref();
+  st.win.on('focus', pollFlags);
+  pollFlags();
 });
 
 app.on('window-all-closed', () => app.quit());

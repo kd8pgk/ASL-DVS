@@ -1,8 +1,8 @@
 # Null Browser changelog
 
-Current version: `0.25.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.26.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
 
-## 0.25.0 (2026-12-05)
+## 0.26.0 (2026-12-05)
 
 **Null Browser Win: a Windows build (portable exe, x64).** The Linux build is unchanged. This is a release: the RAM-folder, restart and hand-off code gained Windows branches.
 
@@ -13,6 +13,27 @@ Current version: `0.25.0`. The app is in `nullbrowser/`; its version is `version
 - **Package.** `npm run dist:win` builds `NullBrowserWin-X.Y.Z.exe` with the same fuses as the Linux build (`build/afterPack.js`); `npm run check-package:win` checks the fuses and the archive. The `nullbrowser` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes it as the pre-release `nullbrowser-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
 - **Not yet checked on a real Windows machine:** the smoke test (Playwright, xvfb) is Linux only, so the packaged exe's start, the profile-folder redirect and the cleaner have unit tests and a CI build, nothing more.
 - **Tests.** The cleaner command and its environment, the restored profile folders, and the Windows restart path.
+
+## 0.25.0 (2026-12-05)
+
+**Null Browser Mobile's way: downloading moved to Null Downloader, and the clipboard and links are deliberate.** This is a release: behaviour changed.
+
+- **No downloading here.** The Download list, queue, checks, Allow-downloads question and the PDF/audio/video **Open?** flow are gone (`download.js`, `downloads.js` and `files.js` are deleted, with their tests). A file the page offers asks **Send NAME from HOST to Null Downloader?** in the bar under the toolbar: **Send** hands the plain link over (no sign-in), **Cancel** drops it. One question at a time; a file the page makes itself (`blob:`, `data:`) is refused with a notice. The ⋮ menu has **Send page to Null Downloader** (the page address, no cookies; Null Downloader lists the page's files itself).
+- **Disguised files come from Null Downloader.** When the window gets focus the browser asks Null Downloader (`{"v":1,"op":"flags"}` on the same socket) which hosts sent disguised files and clears those sites like any watchdog hit (an allowed site is exempt). The browser's own counter is gone. Needs Null Downloader 0.16.0 or later; with an older one, or none running, nothing is flagged and everything else works.
+- **Clipboard gate.** The ⋮ menu's **Clipboard** (off by default): copy or cut, then paste; it turns off after the paste, after a minute, when tapped again or on ✕, and the clipboard is cleared each time. `navigator.clipboard` and `execCommand` stay refused. Pages only get real user copy/cut/paste events while it is on.
+- **Links gate.** The ⋮ menu's **Links** (off by default): a link the page follows, a script's jump or a link that opens a new window does nothing and says so. It turns off after one link (on a link to another site, when you answer **Go**; **Stay** keeps it on), after a minute, when tapped again or on ✕. Typed addresses, back, forward, reload, bookmarks, redirects, `#anchor` jumps and the right-click menu's entries stay free. A line under the toolbar says what is on, with **Turn off**.
+- **Same menu as Mobile.** Slow, Images, Save-Data, Read ahead, Screenshot, Include toolbar, Send page, View, Pop-ups, Clipboard and Links are plain items in the ⋮ menu (toggles show their state and keep the menu open; actions close it); the **Line** bar is gone. Then RAM folder, Add to menu and JIT.
+- **✕ is at the end of the address field**, always visible, no longer inside the menu.
+- **Nothing is asked at start.** No downloads question and no View question; View starts at the full page. **Slow starts Off** (was Auto); Images start On.
+- `JS_COPIES`: the copies of the quarantine checks and `fsyncDir` are gone with the downloads; `gate.js` is an exact copy of Null Downloader's.
+
+## 0.24.3 (2026-12-04)
+
+**Same top as the Android apps.** A title line (the name and a small version, nothing else), an input row, and a right-justified **⋮** menu that opens as a layer under it and holds the other controls; a button in it closes it (Escape or a click outside does too). Back, forward, reload, home, the address box, the security badge and the bookmark star are the input row; Line, Download, View, Pop-ups, RAM folder, Add to menu, JIT and ✕ are in the menu. The toolbar is 74 px tall (it was 44), so the page starts lower; an open menu is kept clear of the page like the other panels.
+
+## 0.24.2 (2026-12-04)
+
+**Quiet hand-off.** A link sent to Null Downloader carries `quiet: true`, so a Null Downloader 0.11.0 or later keeps its window where it is and the link waits in its Add to queue? card; the toolbar says "Sent to Null Downloader". An older Null Downloader ignores the flag and comes to the front as before.
 
 ## 0.24.1 (2026-12-01)
 

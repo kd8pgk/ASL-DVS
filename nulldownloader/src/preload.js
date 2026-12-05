@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('dd', {
+  version: () => ipcRenderer.invoke('app-version'),
   state: () => ipcRenderer.invoke('state'),
   add: (text) => ipcRenderer.invoke('add', String(text || '')),
   pause: (id) => ipcRenderer.invoke('pause', Number(id)),
@@ -10,11 +11,15 @@ contextBridge.exposeInMainWorld('dd', {
   move: (id, delta) => ipcRenderer.invoke('move', Number(id), Number(delta)),
   pauseAll: () => ipcRenderer.invoke('pause-all'),
   resumeAll: () => ipcRenderer.invoke('resume-all'),
+  releaseAll: () => ipcRenderer.invoke('release-all'),
+  removeAll: () => ipcRenderer.invoke('remove-all'),
   clearFinished: () => ipcRenderer.invoke('clear-finished'),
   release: (id, confirmed) => ipcRenderer.invoke('release', Number(id), Boolean(confirmed)),
   open: (id) => ipcRenderer.invoke('open', Number(id)),
   show: (id) => ipcRenderer.invoke('show', Number(id)),
   lineMode: (mode) => ipcRenderer.invoke('line-mode', String(mode)),
+  linksToggle: () => ipcRenderer.invoke('links-toggle'),
+  clearClipboard: () => ipcRenderer.invoke('clear-clipboard'),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   stageDisk: (id) => ipcRenderer.invoke('stage-disk', Number(id)),
   openBrowser: (id) => ipcRenderer.invoke('open-browser', Number(id)),
@@ -22,6 +27,9 @@ contextBridge.exposeInMainWorld('dd', {
   setSignin: (id, name, value) => ipcRenderer.invoke('set-signin', Number(id), String(name || ''), String(value || '')),
   forgetSignin: (id) => ipcRenderer.invoke('forget-signin', Number(id)),
   lookInside: (id) => ipcRenderer.invoke('look-inside', Number(id)),
+  verifyDigest: (id, text) => ipcRenderer.invoke('verify-digest', Number(id), String(text || '').slice(0, 2000)),
+  copyExtract: (id) => ipcRenderer.invoke('copy-extract', Number(id)),
+  addUpdate: (platform) => ipcRenderer.invoke('add-update', String(platform || '')),
   cleanCopy: (id) => ipcRenderer.invoke('clean-copy', Number(id)),
   aiKey: (provider, key, model) => ipcRenderer.invoke('ai-key', String(provider || ''), String(key || ''), String(model || '')),
   aiForget: () => ipcRenderer.invoke('ai-forget'),

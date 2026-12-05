@@ -1,6 +1,10 @@
 # Null Reader Reflow changelog
 
-Current version: `0.1.0`. The app is in `nullreader-reflow-android/`; its version is `appVersion` in `nullreader-reflow-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.2.0`. The app is in `nullreader-reflow-android/`; its version is `appVersion` in `nullreader-reflow-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.2.0 (2026-12-04)
+
+The result provider now builds on `ClosedProvider.kt` (the shared "closed" content provider, an exact copy of the other apps'); behaviour is unchanged.
 
 ## 0.1.0 (2026-12-02)
 

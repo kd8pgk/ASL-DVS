@@ -110,13 +110,13 @@
    "version": "0.17.3"
   },
   "piper_dashboard": {
-   "blob": "4cc88fb5a2d68f893a23f623590e7ed3d23e32d2",
-   "commit": "f3c264062b47f59487b17e4e625e2aa44438a246",
-   "file": "piper_dashboard_v0_8_0_20261121.py",
-   "landed": "2026-11-21T19:49:00Z",
-   "promoted": "2026-12-01T23:15:32Z",
+   "blob": "f13077e57f4c5ef02d379599ea525b9a63d93379",
+   "commit": "79d787bee04de33763c41d40197f9b2b27b75f6d",
+   "file": "piper_dashboard_v0_8_1_20261121.py",
+   "landed": "2026-11-21T21:35:50Z",
+   "promoted": "2026-12-05T12:41:08Z",
    "reason": "count",
-   "version": "0.8.0"
+   "version": "0.8.1"
   },
   "sysmon": {
    "blob": "103391952f462f2f8ef2ea8221ec2bf203862c10",

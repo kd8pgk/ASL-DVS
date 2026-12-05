@@ -9,7 +9,16 @@
 <body>
 <header id="bar">
   <span class="logo">Null Downloader</span>
-  <span class="spacer"></span>
+  <span id="ver" class="ver"></span>
+</header>
+<div id="inrow">
+  <form id="addform" autocomplete="off">
+    <input id="link" type="text" spellcheck="false" placeholder="Paste or drop a link (several, separated by spaces or lines)" aria-label="Link">
+    <button id="addbtn" class="primary" type="submit">Add</button>
+  </form>
+  <button id="menubtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Menu" title="Menu">&#8942;</button>
+</div>
+<div id="menu" role="menu" hidden>
   <label class="lbl" for="mode">Line
     <select id="mode" title="Slow line: fetch in small pieces so a drop loses little">
       <option value="auto">Auto</option>
@@ -17,15 +26,17 @@
       <option value="off">Fast</option>
     </select>
   </label>
-  <button id="all" type="button" title="Stop the queue after the current file, or start it again">Pause all</button>
+  <button id="all" type="button" data-keep title="Stop the queue after the current file, or start it again">Pause all</button>
   <button id="feedsbtn" type="button" aria-expanded="false" aria-controls="feeds" title="Podcasts and feeds you follow">Feeds</button>
+  <select id="update" title="Look up the newest testing builds of the Null apps">
+    <option value="">Update Null apps&hellip;</option>
+    <option value="android">Android apps</option>
+    <option value="desktop">Desktop apps</option>
+  </select>
+  <button id="linksbtn" type="button" data-keep title="Let one link open in your browser (turns itself off after one use or a minute)">Links: Off</button>
   <button id="clear" type="button" title="Take saved and cancelled files off the list">Clear finished</button>
   <button id="launcher" type="button" hidden>Add to menu</button>
-</header>
-<form id="addform" autocomplete="off">
-  <input id="link" type="text" spellcheck="false" placeholder="Paste or drop a link (several, separated by spaces or lines)" aria-label="Link">
-  <button id="addbtn" class="primary" type="submit">Add</button>
-</form>
+</div>
 <div class="linecard">
   <span>Line: <b id="linestate">fast</b></span>
   <span>Speed: <b id="linerate">-</b></span>
@@ -49,6 +60,10 @@
     <button id="incoming-ignore" class="danger" type="button">Ignore</button>
   </div>
 </section>
+<div id="bulk">
+  <button id="releaseall" type="button" title="Save every finished file that has no warning, in queue order">Release all</button>
+  <button id="removeall" type="button" title="Take every download off the list, in queue order">Remove all</button>
+</div>
 <main>
   <div id="empty" class="empty">
     <h1>Null Downloader</h1>

@@ -17,6 +17,10 @@ const moved = path.join(tmp, 'elsewhere');
 for (const d of [home, ramBase, secret, moved]) fs.mkdirSync(d);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function openMenu(w) {
+  if (await w.locator('#menu').isHidden()) await w.click('#menubtn');
+}
+
 async function waitFor(fn, what, ms = 15000) {
   const until = Date.now() + ms;
   for (;;) {
@@ -138,16 +142,22 @@ async function main() {
 
   assert.deepEqual(added(), [], 'reading writes nothing to the real home folder');
 
+  await openMenu(win);
   await win.selectOption('#weight', '400');
   assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontWeight), '400');
+  await openMenu(win);
   await win.selectOption('#weight', '300');
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(640, 440));
-  for (let i = 0; i < 4; i += 1) await win.click('#larger');
+  for (let i = 0; i < 4; i += 1) {
+    await openMenu(win);
+    await win.click('#larger');
+  }
   await win.evaluate(() => {
     const v = document.querySelector('#doc .v');
     document.getElementById('page').scrollTop = v.offsetTop;
   });
+  await openMenu(win);
   await win.click('#mark');
   await waitFor(async () => (await win.locator('#here li').count()) === 1, 'the bookmark in the list');
   assert.equal(await win.isVisible('#marks'), true);
@@ -168,6 +178,7 @@ async function main() {
   await win.press('#here li input', 'Enter');
   await waitFor(() => JSON.parse(fs.readFileSync(file, 'utf8')).bookmarks[0].label === 'The verse', 'the rename saved');
 
+  await openMenu(win);
   await win.selectOption('#mode', 'written');
   await win.waitForSelector('#doc .l');
   assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc .l')).fontWeight), '300');
@@ -178,6 +189,7 @@ async function main() {
     return -1;
   });
   assert.ok(Math.abs(top - verseAt) < 80, 'the same place is kept when the view changes');
+  await openMenu(win);
   await win.selectOption('#mode', 'formatted');
   await win.waitForSelector('#doc p');
 
@@ -269,8 +281,10 @@ async function main() {
   assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontWeight), '300');
   assert.equal(await win.locator('#doc script').count(), 0);
   assert.equal(await win.evaluate(() => document.querySelector('#doc p em, #doc p i') !== null), true);
+  await openMenu(win);
   await win.selectOption('#mode', 'written');
   await win.waitForSelector('#doc .l');
+  await openMenu(win);
   await win.selectOption('#mode', 'formatted');
   await win.waitForSelector('#doc figure.img', { state: 'attached' });
   fs.writeFileSync(path.join(secret, 'watch.cbz'), BM.makeCbz());
@@ -279,12 +293,15 @@ async function main() {
   assert.equal(await win.isDisabled('#mode'), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 720));
   if (await win.isVisible('#pib')) await win.click('#pibbtn');
+  await openMenu(win);
   if (await win.isVisible('#marks')) await win.click('#marksbtn');
   fs.writeFileSync(path.join(secret, 'sample.pdf'), PM.bookPdf());
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'sample.pdf'));
   await win.waitForSelector('#doc.pdf .pg canvas', { timeout: 20000 });
   assert.match(await win.textContent('#info'), /^Sample Book \u00b7 PDF \u00b7 3 pages/);
+  await openMenu(win);
   assert.equal(await win.isVisible('#pdfmode'), true);
+  await openMenu(win);
   assert.equal(await win.isVisible('#mode'), false);
   const ink = await win.evaluate(() => {
     const c = document.querySelector('#doc.pdf .pg canvas');
@@ -295,15 +312,18 @@ async function main() {
   });
   assert.ok(ink > 500, `the page is drawn with its text (${ink} dark pixels)`);
   assert.equal(await win.evaluate(() => fetch('https://example.com/').then(() => 'loaded', () => 'blocked')), 'blocked');
+  await openMenu(win);
   await win.click('#mark');
   await waitFor(async () => (await win.locator('#here li').count()) === 1, 'a PDF bookmark');
   assert.equal(await win.textContent('#here .mlabel'), 'Page 1');
+  await openMenu(win);
   await win.selectOption('#pdfmode', 'reflow');
   await win.waitForSelector('#doc h1, #doc h2');
   assert.deepEqual(await win.locator('#doc h1, #doc h2').allTextContents(), ['Chapter One', 'Chapter Two']);
   assert.equal(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontWeight), '300');
   assert.match(await win.evaluate(() => getComputedStyle(document.querySelector('#doc p')).fontFamily), /Readex Pro/);
   assert.equal(await win.evaluate(() => Array.from(document.querySelectorAll('#doc p')).some((p) => /running head/.test(p.textContent))), false);
+  await openMenu(win);
   await win.selectOption('#pdfmode', 'pages');
   await win.waitForSelector('#doc.pdf .pg canvas', { timeout: 20000 });
   await win.click('#here li button:has-text("Remove")');
@@ -327,6 +347,7 @@ async function main() {
   const app2 = await launch(path.join(moved, 'renamed.txt'));
   const w2 = await app2.firstWindow();
   await w2.waitForSelector('#doc p');
+  await openMenu(w2);
   await w2.click('#marksbtn');
   await waitFor(async () => (await w2.locator('#here li').count()) === 1, 'the moved file matched by its contents');
   assert.equal(await w2.textContent('#here .mlabel'), 'The verse');

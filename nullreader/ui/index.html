@@ -9,10 +9,15 @@
 <body>
 <header id="bar">
   <span class="logo">Null Reader</span>
+  <span id="ver" class="ver"></span>
+</header>
+<div id="inrow">
   <button id="open" type="button" class="primary" title="Open a file (Ctrl+O)">Open&hellip;</button>
   <button id="pibbtn" type="button" aria-expanded="false" aria-controls="pib" title="Books on your Pibrary (Ctrl+L)">Pibrary</button>
   <span id="name" class="name"></span>
-  <span class="spacer"></span>
+  <button id="menubtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Menu" title="Menu">&#8942;</button>
+</div>
+<div id="menu" role="menu" hidden>
   <label class="lbl" for="mode">View
     <select id="mode" title="Formatted joins wrapped lines into paragraphs; As written keeps the file's own line breaks">
       <option value="formatted">Formatted</option>
@@ -34,7 +39,7 @@
   <button id="larger" type="button" title="Larger text (Ctrl+=)" aria-label="Larger text">A+</button>
   <button id="mark" type="button" class="warn" title="Bookmark this place (Ctrl+D)" disabled>Bookmark</button>
   <button id="marksbtn" type="button" aria-expanded="false" aria-controls="marks" title="Bookmarks (Ctrl+B)">Bookmarks</button>
-</header>
+</div>
 <div id="notice" role="status" aria-live="polite"></div>
 <div id="body">
   <aside id="pib" class="pib" hidden aria-labelledby="pib-h">

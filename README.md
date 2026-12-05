@@ -97,6 +97,9 @@ User manual (PDF, 110 pages): every tool, tab and button, with SysMon and 44help
 Node Talker manual (PDF, 45 pages): the RX and TX chain end to end with the private node 1921 taken apart line by line, receive and transmit audio step by step, every setting with its default and when to change it, getting levels right, the spectrum, meters and Audio check, Connect and the Tune card, Node Talker Mobile (the Android app), troubleshooting by symptom and a file, port and API reference. The source is in `docs/src/nodetalker_manual/`:
 [`docs/ASL-DVS_Node_Talker_Manual.pdf`](docs/ASL-DVS_Node_Talker_Manual.pdf)
 
+Null apps manual (PDF, 12 pages): Null Downloader, Null Browser, Null Reader and their Android versions: the queue and quarantine, release and remove all, checks and sign-ins, feeds and GitHub links, updates, background running, the private browser, reading and bookmarks, how the apps hand work to each other, and troubleshooting. The source is in `docs/src/null_apps_manual/`:
+[`docs/Node_Controller_Null_Apps_Manual.pdf`](docs/Node_Controller_Null_Apps_Manual.pdf)
+
 To rebuild a PDF from its source: `cd docs/src/<folder> && node build.mjs` (needs Playwright with Chromium; set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` if they aren't found by default).
 
 **One line, on a new Pi:**
@@ -546,7 +549,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `pibrary_v0_18_2_20261201.py` | common |
 | `termon_v0_2_8_20261201.py` | common (stands alone for now) |
 | `nodemon_v0_10_2_20261201.py` | common |
-| `piper_dashboard_v0_9_2_20261201.py` | common |
+| `piper_dashboard_v0_9_3_20261205.py` | common |
 | `install_all_v7_9_0_20261121.sh` | common |
 | `uninstall_all_v1_11_0_20261116.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |

@@ -1,6 +1,75 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.7.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.22.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.22.0 (2026-12-04)
+
+**Downloads keep running with the screen off or the app in the background.** While the background service (or, on Android 14 and later, the user-initiated job) is running, the app now holds a partial wake lock and a Wi-Fi lock (`Hold.kt`, new `WAKE_LOCK` permission, a normal permission with no prompt). Before, the foreground notification kept the process alive but the CPU and the Wi-Fi radio could still sleep, so a transfer stalled once the screen went off. The locks are leased for two minutes and renewed once a minute, so a killed app cannot leave them held, and both are released when the queue is idle, stopped or detached. Android's own battery limits still apply: its daily cap on data-sync services pauses the queue with a notice (**Resume all** carries on), and a phone set to restrict this app's battery use can still stop it.
+
+## 0.21.0 (2026-12-04)
+
+**Update Null apps… checks what is installed.** The app reads the installed version of each Null Android app (`PackageManager`; the manifest now has `<queries>` for the four package names, which Android 11 and later need) and compares it with the newest testing build on GitHub. An app that is current (same version or newer) is not offered; the others show "installed X" or "not installed" in their row. When every installed app is current the answer says "Everything installed is up to date". Versions are compared number by number (`GitHub.isNewer`); a version that cannot be read counts as older.
+
+## 0.20.0 (2026-12-04)
+
+**Release all and Remove all** buttons above the queue. **Release all** saves every ready file that has no warning (a clean verdict), one after another in queue order; files with a warning, a program, or a failed save stay in quarantine and are counted in the answer. **Remove all** asks first, then takes every download off the list in queue order: running and waiting ones are cancelled and unreleased files are deleted from quarantine; files already in Downloads stay.
+
+## 0.19.0 (2026-12-04)
+
+**Expected-digest check** (`Expect.kt`). A file can now be checked against a SHA-256 the publisher gave, not just against the hash the app computes itself. GitHub release downloads (the page list and **Update Null apps…**) carry the `digest` GitHub publishes for each file; those rows say "SHA-256 published", and after the download the app compares it with the file it fetched. A match is noted in the file's reason and keeps its verdict; a mismatch holds the file ("SHA-256 does not match the digest it was checked against") so it needs the usual second tap to release. A ready file also has **Verify SHA-256…**: paste a digest (bare, `sha256:…`, a `sha256sum` line; anything with no single 64-hex digest is refused, and the paste is wiped), and the file is checked again and compared. The expected digest is kept in `queue.json` (it is public, not a secret).
+
+## 0.18.0 (2026-12-04)
+
+**Update Null apps…** in the ⋮ menu. Choose **Android apps** or **Desktop apps**: the app asks GitHub (the public releases of `kd8pgk/ASL-DVS`, at most six pages of 50) for the newest **testing** (main branch) build of each Null app and lists them to tick: Null Browser Mobile, Null Downloader Mobile, Null Reader Mobile and Null Reader Reflow (APKs), or Null Browser, Null Downloader and Null Reader (AppImages). Ticked files download through the normal queue and quarantine, and are installed or run by you from Downloads; the app still never asks to install packages. Node Talker Mobile and Node Controller Desktop are not in the list.
+
+## 0.17.0 (2026-12-04)
+
+**Links waiting in the Add to queue? card survive the app being closed** (`Pending.kt`, saved in `pending.txt` with no sign-in, read back through the same checks as new input). Saving files now goes through one shared `SafeFile.kt` (also used for the queue file). Repeated code was folded into shared files (exact copies kept in step by CI): `Bytes.kt` (byte readers and SHA-256), `SafeFile.kt`, `ClosedProvider.kt`, and the dialog helpers in `Chrome.kt`; behaviour is unchanged. More tests: the new MP3, WAV, WebM and MP4 readers are fuzzed with cut-off, damaged and random input.
+
+## 0.16.0 (2026-12-04)
+
+**The clipboard is cleared after every use.** Pasting into any field (link box, keys, sign-in) clears it at once (`WipeEditText`, `ClipWipe.kt`), and **Copy extract** clears its text 60 s later if it is still there.
+
+## 0.15.0 (2026-12-04)
+
+**Copy extract** in **Analyze…**. A button under the preview copies the whole extract (the hidden parts' text, not the file) to the clipboard, only when tapped, so it can be read or checked elsewhere.
+
+## 0.14.0 (2026-12-04)
+
+**Quiet hand-off from Null Browser Mobile.** `HandOffActivity` takes a link from the verified Null Browser with `EXTRA_QUIET` and does not open the main screen; the link waits in the **Add to queue?** card. A sign-in is still taken only from the verified Null Browser.
+
+## 0.13.0 (2026-12-04)
+
+**Look inside and Make clean copy now cover MP3, WAV, WebM and MP4** (`Suspect.kt`), as they did for pictures. Look inside lists the hidden parts: ID3, ID3v1 and APE tags and junk between MP3 frames, extra WAV blocks (LIST, id3, bext and the like), WebM Tags, Attachments, Chapters and Cues, MP4 `udta`, `meta`, `uuid` and unknown boxes, data after the end of the file, and web page code, `#!` scripts and programs anywhere in it.
+
+**Make clean copy** keeps only the audio frames (MP3), `fmt `, `data` and `fact` (WAV, size rewritten), Info, Tracks and Clusters (WebM, Segment size rewritten) and the `ftyp`, `moov`, `mdat` and fragment boxes (MP4, where each removed box is overwritten with an empty `free` box of the same size so nothing moves). The copy is checked again, named `name (cleaned).ext`, and the original stays held. A damaged, unfinished or live (unknown size) file, or one over 64 MB, is refused with a reason.
+
+## 0.12.0 (2026-12-04)
+
+**Harder to fake a tap on the menu** (`Chrome.kt`, still identical in the three apps). The ⋮ button, the menu and its items ignore touches while another window is drawn over them (`filterTouchesWhenObscured`), which stops an overlay app from tapping for the user.
+
+**Links** also needs a real touch, as in Null Browser Mobile (TalkBack users are exempt).
+
+## 0.11.0 (2026-12-04)
+
+**Disguised files are reported.** Two held files in two minutes from one host that are named like one thing and are another (`Offenders.kt`) flag the host: the notice says so, and the host name is kept in memory until Null Browser Mobile asks. `FlagsProvider` (exported, authority `io.github.kd8pgk.nulldownloader.flags`) answers only Null Browser Mobile signed with its expected key, gives host names only, and forgets them once read.
+
+## 0.10.0 (2026-12-04)
+
+Deliberate action: **Open in browser** works only after you turn on **Links** in the ⋮ menu, and it turns itself off after that one link (or after a minute). `Gate.kt` is identical to Null Browser Mobile's apart from the package line (`KT_COPIES`).
+
+## 0.9.0 (2026-12-04)
+
+- **The ⋮ menu is a layer over the page** (a pop-up window under the ⋮ button): it never moves the page, one tap on ⋮ opens it and the next closes it, as does a tap outside or Back. Toggles stay open and update in place; actions close it first.
+- **Line starts Off** ("Fast"; was Auto).
+
+## 0.8.0 (2026-12-04)
+
+The top of the screen is now the same in all three Null Android apps: a title line (the app name and a small version number, nothing else), then an input row with a right-justified **⋮** menu holding the tools and options. `Chrome.kt` (title line, ⋮ button, dropdown) is kept identical in the three apps apart from the package line (`KT_COPIES`).
+
+- **Title line** "Null Downloader" with the version; **Pause all** and **Clear finished** left it.
+- **Row 2**: the link box and **Add** moved up from the bottom of the page.
+- **⋮ menu** holds Pause all / Resume all, Clear finished, Wi-Fi only and Line (Auto/Slow/Fast). The status line stays in the page.
 
 ## 0.7.0 (2026-12-02)
 

@@ -70,7 +70,8 @@ function createQueue(run, opts = {}) {
       for (const e of entries) {
         if (items.length >= MAX_ITEMS) break;
         seq += 1;
-        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', credit: e.credit || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
+        const item = { id: seq, url: e.url, host: e.host || '', name: e.name || '', fixedName: e.fixedName || '', credit: e.credit || '', expect: e.expect || '', state: 'waiting', reason: '', got: 0, total: 0, rate: 0, validator: '', verdict: '', label: '', sha: '', saved: '', stage: 'ram' };
+        if (typeof e.init === 'function') e.init(item);
         items.push(item);
         added.push(item);
       }
@@ -114,6 +115,14 @@ function createQueue(run, opts = {}) {
       if (item.state === 'failed' || item.state === 'login' || item.state === 'room') discard(item);
       notify();
       return true;
+    },
+    removeAll() {
+      let n = 0;
+      for (const id of items.map((i) => i.id)) {
+        this.cancel(id);
+        if (this.remove(id)) n += 1;
+      }
+      return n;
     },
     clearFinished() {
       for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -181,6 +190,13 @@ function createQueue(run, opts = {}) {
       else items.push(item);
       notify();
       return item;
+    },
+    update(id, fields) {
+      const item = items.find((i) => i.id === id);
+      if (!item || item.state !== 'ready') return false;
+      for (const k of ['expect', 'verdict', 'label', 'reason']) if (typeof fields[k] === 'string') item[k] = fields[k];
+      notify();
+      return true;
     },
     setStage(id, stage) {
       const item = find(id);

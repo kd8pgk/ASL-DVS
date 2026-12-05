@@ -26,8 +26,8 @@ import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     companion object {
@@ -54,9 +54,6 @@ class MainActivity : Activity() {
     private lateinit var empty: TextView
     private lateinit var noticeView: TextView
     private lateinit var lineView: TextView
-    private lateinit var lineButton: Button
-    private lateinit var wifiSwitch: Switch
-    private lateinit var pauseAll: Button
     private lateinit var incomingCard: LinearLayout
     private lateinit var incomingText: TextView
     private lateinit var incomingTitle: TextView
@@ -69,27 +66,13 @@ class MainActivity : Activity() {
     @Volatile private var drawPending = false
     private val listener: () -> Unit = { schedule() }
 
-    private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+    private fun dp(n: Int): Int = Chrome.dp(this, n)
 
-    private fun color(id: Int): Int = resources.getColor(id, theme)
+    private fun color(id: Int): Int = Chrome.color(this, id)
 
-    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView {
-        val t = TextView(this)
-        t.text = value
-        t.textSize = size
-        t.setTextColor(color(colorId))
-        if (bold) t.setTypeface(t.typeface, Typeface.BOLD)
-        return t
-    }
+    private fun text(value: String, size: Float, colorId: Int, bold: Boolean = false): TextView = Chrome.text(this, value, size, color(colorId), bold)
 
-    private fun button(label: String, onClick: () -> Unit): Button {
-        val b = Button(this, null, android.R.attr.buttonStyleSmall)
-        b.text = label
-        b.isAllCaps = false
-        b.minWidth = 0
-        b.setOnClickListener { onClick() }
-        return b
-    }
+    private fun button(label: String, onClick: () -> Unit): Button = Chrome.smallButton(this, label, onClick)
 
     private fun card(): LinearLayout {
         val c = LinearLayout(this)
@@ -110,30 +93,14 @@ class MainActivity : Activity() {
         root.setBackgroundColor(color(R.color.bg))
         root.fitsSystemWindows = true
 
-        val head = LinearLayout(this)
-        head.orientation = LinearLayout.HORIZONTAL
-        head.gravity = Gravity.CENTER_VERTICAL
-        head.setBackgroundColor(color(R.color.bar))
-        head.setPadding(dp(12), dp(6), dp(6), dp(6))
-        val title = text(getString(R.string.app_name), 18f, R.color.amber, true)
-        head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        pauseAll = button("Pause all") { if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll() }
-        head.addView(pauseAll)
-        head.addView(button("Clear finished") { Engine.queue.clearFinished() })
-        root.addView(head)
-
-        val scroll = ScrollView(this)
-        scroll.isFillViewport = true
-        val body = LinearLayout(this)
-        body.orientation = LinearLayout.VERTICAL
-        body.setPadding(dp(10), dp(10), dp(10), dp(10))
-        scroll.addView(body)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(Chrome.titleLine(this, getString(R.string.app_name)))
 
         val addRow = LinearLayout(this)
         addRow.orientation = LinearLayout.HORIZONTAL
         addRow.gravity = Gravity.CENTER_VERTICAL
-        input = EditText(this)
+        addRow.setBackgroundColor(color(R.color.bar))
+        addRow.setPadding(dp(8), dp(4), dp(4), dp(6))
+        input = WipeEditText(this)
         input.hint = "Paste a link, or github/owner for its releases"
         input.setTextColor(color(R.color.text))
         input.setHintTextColor(color(R.color.muted))
@@ -146,35 +113,22 @@ class MainActivity : Activity() {
         }
         addRow.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addRow.addView(button("Add") { addTyped() })
-        body.addView(addRow)
+        val menuBtn = Chrome.menuButton(this)
+        menuBtn.setOnClickListener { showMenu(it) }
+        addRow.addView(menuBtn)
+        root.addView(addRow)
 
-        val line = card()
-        val lineTop = LinearLayout(this)
-        lineTop.orientation = LinearLayout.HORIZONTAL
-        lineTop.gravity = Gravity.CENTER_VERTICAL
-        wifiSwitch = Switch(this)
-        wifiSwitch.text = "Wi-Fi only"
-        wifiSwitch.setTextColor(color(R.color.text))
-        wifiSwitch.isChecked = Engine.wifiOnly
-        wifiSwitch.setOnCheckedChangeListener { _, on ->
-            Engine.wifiOnly = on
-            NetWatch.apply()
-            schedule()
-        }
-        lineTop.addView(wifiSwitch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        lineButton = button("") {
-            Engine.mode = when (Engine.mode) {
-                SlowMode.AUTO -> SlowMode.ON
-                SlowMode.ON -> SlowMode.OFF
-                SlowMode.OFF -> SlowMode.AUTO
-            }
-            schedule()
-        }
-        lineTop.addView(lineButton)
-        line.addView(lineTop)
+        val scroll = ScrollView(this)
+        scroll.isFillViewport = true
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(10), dp(10), dp(10), dp(10))
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
         lineView = text("", 12f, R.color.muted)
-        line.addView(lineView)
-        body.addView(line)
+        lineView.setPadding(dp(4), 0, dp(4), dp(8))
+        body.addView(lineView)
 
         feedsCard = card()
         val feedsHead = LinearLayout(this)
@@ -204,6 +158,12 @@ class MainActivity : Activity() {
         inButtons.addView(button("Ignore") { Engine.answerIncoming(false) })
         incomingCard.addView(inButtons)
         body.addView(incomingCard)
+
+        val bulk = LinearLayout(this)
+        bulk.orientation = LinearLayout.HORIZONTAL
+        bulk.addView(button("Release all") { releaseAll() })
+        bulk.addView(button("Remove all") { removeAll() })
+        body.addView(bulk)
 
         empty = text("The queue is empty. Paste a link above, or share one to Null Downloader from another app.", 13f, R.color.muted)
         empty.setPadding(dp(4), dp(12), dp(4), dp(12))
@@ -255,6 +215,50 @@ class MainActivity : Activity() {
         }
     }
 
+    private val links = Gate()
+
+    private fun showMenu(anchor: View) {
+        Chrome.showMenu(anchor, listOf(
+            Chrome.Item({ if (Engine.queue.isStopped()) "Resume all" else "Pause all" }, keepOpen = true) {
+                if (Engine.queue.isStopped()) Engine.queue.resumeAll() else Engine.queue.pauseAll()
+            },
+            Chrome.Item({ "Clear finished" }) { Engine.queue.clearFinished() },
+            Chrome.Item({ "Update Null apps…" }) { askUpdate() },
+            Chrome.Item({ if (links.armed()) "Links: ON (one link)" else "Links: Off" }, deliberate = true) {
+                if (links.toggle()) Engine.say("Links are on for one link: tap Open in browser. They turn off by themselves after a minute.") else Engine.say("")
+                schedule()
+            },
+            Chrome.Item({ "Wi-Fi only: " + if (Engine.wifiOnly) "On" else "Off" }, keepOpen = true) {
+                Engine.wifiOnly = !Engine.wifiOnly
+                NetWatch.apply()
+                schedule()
+            },
+            Chrome.Item({ "Line: " + when (Engine.mode) {
+                SlowMode.AUTO -> "Auto"
+                SlowMode.ON -> "Slow"
+                SlowMode.OFF -> "Fast"
+            } }, keepOpen = true) {
+                Engine.mode = when (Engine.mode) {
+                    SlowMode.AUTO -> SlowMode.ON
+                    SlowMode.ON -> SlowMode.OFF
+                    SlowMode.OFF -> SlowMode.AUTO
+                }
+                schedule()
+            },
+        ))
+    }
+
+    private fun askUpdate() {
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Update Null apps")
+            .setMessage("Get the newest testing build (from the main branch) of the Null apps. You pick the files afterwards; nothing downloads until you tick it.")
+            .setPositiveButton("Android apps") { _, _ -> Engine.addUpdate("android") }
+            .setNeutralButton("Desktop apps") { _, _ -> Engine.addUpdate("desktop") }
+            .setNegativeButton("Cancel", null)
+            .create()
+        d.show()
+    }
+
     private fun addTyped() {
         if (Engine.addTyped(input.text.toString()) > 0) {
             input.setText("")
@@ -273,12 +277,6 @@ class MainActivity : Activity() {
 
     private fun draw() {
         val q = Engine.queue
-        pauseAll.text = if (q.isStopped()) "Resume all" else "Pause all"
-        lineButton.text = "Line: " + when (Engine.mode) {
-            SlowMode.AUTO -> "Auto"
-            SlowMode.ON -> "Slow"
-            SlowMode.OFF -> "Fast"
-        }
         val hold = q.holdReason()
         val slow = Slow.isActive(Engine.mode, Engine.meter.slow)
         lineView.text = listOf(
@@ -434,6 +432,7 @@ class MainActivity : Activity() {
                     if (look != null && look.kind != null && look.regions.isNotEmpty()) extra += "Make clean copy" to { background { Engine.cleanCopy(id) } }
                     extra += "Analyze…" to { analyzeDialog(id) }
                 }
+                extra += "Verify SHA-256…" to { verifyDialog(id) }
                 if (Engine.answers[id]?.values?.any { !it.busy } == true) extra += "Answers" to { answersDialog(id) }
                 listOf(label to { release(v) }) + extra + listOf("Discard" to { q.cancel(id); Unit })
             }
@@ -454,6 +453,42 @@ class MainActivity : Activity() {
             DownloadQueue.CANCELLED -> listOf("Remove" to { q.remove(id); Unit })
             else -> emptyList()
         }
+    }
+
+    private fun releaseAll() {
+        if (waitingRelease != 0) return
+        if (DownloadQueue.releasable(Engine.queue.snapshot()).isEmpty()) {
+            Engine.say("Nothing is ready to release without a warning.")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+            Engine.say("Allow storage, then press Release all again.")
+            return
+        }
+        waitingRelease = -1
+        schedule()
+        Thread {
+            val msg = Engine.releaseAll()
+            ui.post {
+                waitingRelease = 0
+                Engine.say(msg)
+            }
+        }.start()
+    }
+
+    private fun removeAll() {
+        val n = Engine.queue.snapshot().size
+        if (n == 0) {
+            Engine.say("The queue is empty.")
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Remove all $n?")
+            .setMessage("Every download is taken off the list in queue order. Ones still running or waiting are cancelled, and files not yet released are deleted from quarantine. Released files in Downloads stay.")
+            .setPositiveButton("Remove all") { _, _ -> Engine.say("Removed ${Engine.queue.removeAll()} of $n.") }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun release(v: ItemView) {
@@ -575,6 +610,18 @@ class MainActivity : Activity() {
         box.addView(note)
         val preview = if (look.excerpt.length > 4000) look.excerpt.take(4000) + "\n… ${look.excerpt.length - 4000} more characters" else look.excerpt
         box.addView(mono(preview))
+        if (look.excerpt.isNotEmpty()) {
+            val copy = Button(this)
+            copy.text = "Copy extract"
+            copy.filterTouchesWhenObscured = true
+            copy.setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(ClipWipe.LABEL, look.excerpt))
+                ClipWipe.clearSoon(this)
+                Toast.makeText(this, "Copied ${look.excerpt.length} characters; cleared in 60 s", Toast.LENGTH_SHORT).show()
+            }
+            box.addView(copy)
+        }
         val keys = TextView(this)
         keys.textSize = 12f
         keys.text = "Keys: Anthropic " + (if (Analyze.hasKey(Analyze.CLAUDE)) "set" else "not set") + ", Gemini " + (if (Analyze.hasKey(Analyze.GEMINI)) "set (${Analyze.geminiModel})" else "not set") + ". Kept in memory only."
@@ -608,7 +655,7 @@ class MainActivity : Activity() {
         note.textSize = 13f
         box.addView(note)
         fun field(hint: String): EditText {
-            val e = EditText(this)
+            val e = WipeEditText(this)
             e.hint = hint
             e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             e.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -618,7 +665,7 @@ class MainActivity : Activity() {
         }
         val claude = field(if (Analyze.hasKey(Analyze.CLAUDE)) "Anthropic key (set; paste to replace)" else "Anthropic API key")
         val gemini = field(if (Analyze.hasKey(Analyze.GEMINI)) "Gemini key (set; paste to replace)" else "Gemini API key")
-        val model = EditText(this)
+        val model = WipeEditText(this)
         model.setText(Analyze.geminiModel)
         model.isSingleLine = true
         model.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -693,7 +740,7 @@ class MainActivity : Activity() {
         group.addView(auth)
         group.check(cookie.id)
         box.addView(group)
-        val value = EditText(this)
+        val value = WipeEditText(this)
         value.hint = "Paste the value"
         value.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         value.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -710,6 +757,25 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancel") { _, _ -> value.setText("") }
             .create()
         d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
+    }
+
+    private fun verifyDialog(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val value = WipeEditText(this)
+        value.hint = "Paste the SHA-256 the publisher gives"
+        value.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        value.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Verify ${item.name}")
+            .setView(value)
+            .setPositiveButton("Check") { _, _ ->
+                val text = value.text.toString()
+                value.setText("")
+                background { Engine.verify(id, text) }
+            }
+            .setNegativeButton("Cancel") { _, _ -> value.setText("") }
+            .create()
         d.show()
     }
 
@@ -730,6 +796,11 @@ class MainActivity : Activity() {
     }
 
     private fun browse(url: String) {
+        if (!links.use()) {
+            Engine.say("Links are off. Open the menu and tap Links, then tap Open in browser.")
+            return
+        }
+        Engine.say("")
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (e: ActivityNotFoundException) {

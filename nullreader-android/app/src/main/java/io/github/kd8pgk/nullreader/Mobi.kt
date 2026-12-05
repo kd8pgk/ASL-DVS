@@ -6,13 +6,6 @@ object Mobi {
     const val MAX_TEXT = 64 * 1024 * 1024
     private val IMG = Regex("^kindle:embed:([0-9A-Va-v]{1,6})")
 
-    private fun u16(b: ByteArray, p: Int): Int = ((b[p].toInt() and 0xff) shl 8) or (b[p + 1].toInt() and 0xff)
-
-    private fun u32(b: ByteArray, p: Int): Long =
-        (u16(b, p).toLong() shl 16) or u16(b, p + 2).toLong()
-
-    private fun latin(b: ByteArray, from: Int, to: Int): String = String(b, from, to - from, Charsets.ISO_8859_1)
-
     fun isMobi(buf: ByteArray): Boolean {
         if (buf.size < 86) return false
         val kind = latin(buf, 60, 68)
@@ -20,9 +13,9 @@ object Mobi {
     }
 
     private fun records(buf: ByteArray): List<ByteArray> {
-        val n = u16(buf, 76)
+        val n = u16be(buf, 76)
         if (n == 0 || 78 + n * 8 > buf.size) throw BookError("the e-book file is damaged")
-        val offs = LongArray(n) { u32(buf, 78 + it * 8) }
+        val offs = LongArray(n) { u32be(buf, 78 + it * 8) }
         return offs.indices.map { k ->
             val o = offs[k]
             val end = if (k + 1 < n) offs[k + 1] else buf.size.toLong()
@@ -112,34 +105,34 @@ object Mobi {
         val recs = records(buf)
         val r0 = recs[0]
         if (r0.size < 16) throw BookError("the e-book file is damaged")
-        val compression = u16(r0, 0)
-        val textRecords = u16(r0, 8)
-        val encryption = u16(r0, 12)
+        val compression = u16be(r0, 0)
+        val textRecords = u16be(r0, 8)
+        val encryption = u16be(r0, 12)
         if (encryption != 0) throw BookError("this e-book is locked with DRM, so it cannot be read")
         if (compression != 1 && compression != 2 && compression != 17480) throw BookError("this e-book uses a compression Null Reader does not know")
         val mobi = r0.size >= 24 && latin(r0, 16, 20) == "MOBI"
-        val hlen = if (mobi) u32(r0, 20) else 0L
-        val encoding = if (mobi) u32(r0, 28) else 1252L
-        val version = if (mobi && r0.size >= 40) u32(r0, 36) else 0L
+        val hlen = if (mobi) u32be(r0, 20) else 0L
+        val encoding = if (mobi) u32be(r0, 28) else 1252L
+        val version = if (mobi && r0.size >= 40) u32be(r0, 36) else 0L
         var title = ""
         var firstImage = -1L
         var extra = 0
         var fdst = -1L
         if (mobi) {
-            val nameOff = u32(r0, 84)
-            val nameLen = u32(r0, 88)
+            val nameOff = u32be(r0, 84)
+            val nameLen = u32be(r0, 88)
             if (nameOff + nameLen <= r0.size && nameLen < 4096) {
                 title = String(r0, nameOff.toInt(), nameLen.toInt(), if (encoding == 65001L) Charsets.UTF_8 else Charsets.ISO_8859_1)
             }
-            if (r0.size >= 112) firstImage = u32(r0, 108)
-            if (hlen >= 0xe4 && r0.size >= 0xf4) extra = u16(r0, 0xf2)
-            if (version >= 8 && hlen >= 0xb8 && r0.size >= 0xc4) fdst = u32(r0, 0xc0)
+            if (r0.size >= 112) firstImage = u32be(r0, 108)
+            if (hlen >= 0xe4 && r0.size >= 0xf4) extra = u16be(r0, 0xf2)
+            if (version >= 8 && hlen >= 0xb8 && r0.size >= 0xc4) fdst = u32be(r0, 0xc0)
         }
         if (textRecords < 1 || textRecords >= recs.size) throw BookError("the e-book file is damaged")
         var huff: Huffcdic? = null
         if (compression == 17480) {
-            val first = if (r0.size >= 120) u32(r0, 112) else 0L
-            val count = if (r0.size >= 120) u32(r0, 116) else 0L
+            val first = if (r0.size >= 120) u32be(r0, 112) else 0L
+            val count = if (r0.size >= 120) u32be(r0, 116) else 0L
             if (first <= 0 || count < 2 || first + count > recs.size) throw BookError("the e-book file is damaged")
             huff = Huffcdic.load(recs[first.toInt()], (1 until count.toInt()).map { recs[first.toInt() + it] })
         }
@@ -161,7 +154,7 @@ object Mobi {
         if (fdst > 0 && fdst < recs.size) {
             val f = recs[fdst.toInt()]
             if (f.size >= 20 && latin(f, 0, 4) == "FDST") {
-                val end = u32(f, 16)
+                val end = u32be(f, 16)
                 if (end > 0 && end <= raw.size) raw = raw.copyOf(end.toInt())
             }
         }

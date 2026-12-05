@@ -62,3 +62,32 @@ test('the socket is private to the user, answers once per connection, and goes o
   assert.equal(fs.existsSync(h.file), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('only Null Browser can ask for a quiet hand-off', () => {
+  assert.equal(H.cleanMessage({ v: 1, from: 'Null Browser', quiet: true, links: [{ url: 'https://ex.com/' }] }).quiet, true);
+  assert.equal(H.cleanMessage({ v: 1, from: 'Null Browser', links: [{ url: 'https://ex.com/' }] }).quiet, false);
+  assert.equal(H.cleanMessage({ v: 1, from: 'Something Else', quiet: true, links: [{ url: 'https://ex.com/' }] }).quiet, false);
+});
+
+test('flags: the hosts are given once, host names only, and a link message is not mistaken for it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-flags-'));
+  let held = ['evil.example', 'x'.repeat(300), 5];
+  const seen = [];
+  const h = await H.startServer(dir, (msg) => {
+    seen.push(msg);
+    return { ok: true, waiting: 0 };
+  }, () => {
+    const out = held;
+    held = [];
+    return out;
+  });
+  assert.deepEqual(await talk(h.file, `${JSON.stringify({ v: 1, op: 'flags' })}\n`), { ok: true, hosts: ['evil.example'] });
+  assert.deepEqual(await talk(h.file, `${JSON.stringify({ v: 1, op: 'flags' })}\n`), { ok: true, hosts: [] });
+  assert.equal(seen.length, 0);
+  assert.deepEqual(await talk(h.file, `${JSON.stringify({ v: 2, op: 'flags' })}\n`), { ok: false, message: 'not a hand-off message' });
+  h.close();
+  const bare = await H.startServer(dir, () => ({ ok: true }));
+  assert.deepEqual(await talk(bare.file, `${JSON.stringify({ v: 1, op: 'flags' })}\n`), { ok: true, hosts: [] });
+  bare.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

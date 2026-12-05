@@ -18,6 +18,7 @@ const VERDICTS = new Set(['', 'clean', 'program', 'held']);
 const MODES = new Set(['auto', 'on', 'off']);
 const STAGES = new Set(['ram', 'disk']);
 const SHA_RE = /^[0-9a-f]{64}$/;
+const MAX_PENDING = 50;
 
 function text(v, max) {
   return typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, '').slice(0, max) : '';
@@ -37,7 +38,7 @@ function cleanPage(raw) {
     const link = P.normalizeLink(f.href);
     if (link.error || seen.has(link.url)) continue;
     seen.add(link.url);
-    files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true, ...(f.note ? { note: text(f.note, 200) } : {}) });
+    files.push({ href: link.url, name: Q.safeFileName(text(f.name, 200) || Q.nameFromUrl(link.url)), host: link.host, ext: text(f.ext, 9).toLowerCase(), media: f.media === true, ...(f.note ? { note: text(f.note, 200) } : {}), ...(SHA_RE.test(String(f.digest || '')) ? { digest: f.digest } : {}) });
   }
   const feeds = [];
   for (const f of Array.isArray(raw.feeds) ? raw.feeds.slice(0, 10) : []) {
@@ -146,6 +147,7 @@ function cleanItem(raw) {
     asFile: raw.asFile === true,
     fixedName: raw.fixedName ? Q.safeFileName(text(raw.fixedName, 300)) : '',
     credit: lines(raw.credit, MAX_CREDIT),
+    expect: SHA_RE.test(String(raw.expect || '')) ? raw.expect : '',
     page,
     feed,
     book,
@@ -153,7 +155,7 @@ function cleanItem(raw) {
 }
 
 function cleanState(raw) {
-  const out = { items: [], seq: 0, stopped: false, mode: 'auto', dest: '' };
+  const out = { items: [], seq: 0, stopped: false, mode: 'off', dest: '' };
   if (!raw || typeof raw !== 'object' || raw.format !== FORMAT || !Array.isArray(raw.items)) return null;
   const seen = new Set();
   for (const r of raw.items.slice(0, MAX_ITEMS)) {
@@ -164,8 +166,13 @@ function cleanState(raw) {
   }
   out.seq = Math.max(count(raw.seq), ...out.items.map((i) => i.id), 0);
   out.stopped = raw.stopped === true;
-  out.mode = MODES.has(raw.mode) ? raw.mode : 'auto';
+  out.mode = MODES.has(raw.mode) ? raw.mode : 'off';
   out.dest = typeof raw.dest === 'string' && path.isAbsolute(raw.dest) ? raw.dest.slice(0, 4096) : '';
+  out.pending = [];
+  for (const u of Array.isArray(raw.pending) ? raw.pending.slice(0, MAX_PENDING) : []) {
+    const n = typeof u === 'string' ? P.normalizeLink(u) : { error: true };
+    if (!n.error && !out.pending.includes(n.url)) out.pending.push(n.url);
+  }
   return out;
 }
 
@@ -182,7 +189,7 @@ function fsyncDir(dir) {
 
 function save(dir, data) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const body = JSON.stringify({ format: FORMAT, seq: data.seq, stopped: Boolean(data.stopped), mode: data.mode, dest: data.dest || '', items: data.items.map(cleanItem).filter(Boolean) });
+  const body = JSON.stringify({ format: FORMAT, seq: data.seq, stopped: Boolean(data.stopped), mode: data.mode, dest: data.dest || '', pending: (Array.isArray(data.pending) ? data.pending : []).slice(0, MAX_PENDING).filter((u) => typeof u === 'string' && !P.normalizeLink(u).error), items: data.items.map(cleanItem).filter(Boolean) });
   const tmp = path.join(dir, `.${FILE}.${crypto.randomBytes(6).toString('hex')}`);
   try {
     const fd = fs.openSync(tmp, 'wx', 0o600);

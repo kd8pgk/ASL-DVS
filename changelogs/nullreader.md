@@ -1,6 +1,10 @@
 # Null Reader changelog
 
-Current version: `0.4.2`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.4.3`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.4.3 (2026-12-04)
+
+**Same top as the Android apps.** A title line (the name and a small version, nothing else), an input row, and a right-justified **⋮** menu that opens as a layer under it and holds the other controls; a button in it closes it (Escape or a click outside does too). **Open…**, **Pibrary** and the file name are the input row; View, PDF view, Text weight, A−, A+, Bookmark and Bookmarks are in the menu.
 
 ## 0.4.2 (2026-12-02)
 

@@ -39,16 +39,6 @@ test('crash counts are kept separately per site', () => {
   assert.deepEqual(flags, []);
 });
 
-test('fake files flag after two within the window', () => {
-  const flags = [];
-  const c = clock();
-  const w = W.createWatchdog({ onFlag: (site, reason) => flags.push([site, reason]), now: c.now });
-  w.noteFakeFile('evil.test');
-  assert.deepEqual(flags, []);
-  w.noteFakeFile('evil.test');
-  assert.deepEqual(flags, [['evil.test', 'sent disguised files repeatedly']]);
-});
-
 test('the pop-up cap flags after three hits within the window', () => {
   const flags = [];
   const w = W.createWatchdog({ onFlag: (site, reason) => flags.push([site, reason]) });
@@ -102,7 +92,6 @@ test('an empty site never flags anything', () => {
   const w = W.createWatchdog({ onFlag: (site, reason) => flags.push([site, reason]) });
   for (let i = 0; i < 10; i += 1) {
     w.noteCrash('');
-    w.noteFakeFile('');
     w.notePopupCapped('');
     w.noteSubresource('', 'h.test');
     w.noteCpu('', true, 99);

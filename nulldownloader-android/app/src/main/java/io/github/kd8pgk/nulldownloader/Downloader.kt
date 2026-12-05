@@ -18,6 +18,7 @@ class Downloader(
     private val refused: (Item) -> Unit = {},
     private val gitHubApi: String = GitHub.API,
     private val gitHubGet: (String) -> GitHubAnswer = { GitHub.get(it, "NullDownloaderMobile") },
+    private val installedOf: (String) -> String? = { null },
 ) : Runner {
     val dlq = File(base, "dlq")
     val quarantine = File(base, "quarantine")
@@ -33,6 +34,7 @@ class Downloader(
     fun heldOf(item: Item) = File(quarantine, "${item.id}.bin")
 
     override fun run(item: Item): ItemResult? {
+        if (!item.asFile) GitHub.updatePlatform(item.url)?.let { return GitHub.lookupUpdate(it, gitHubApi, installedOf, gitHubGet) }
         if (!item.asFile) GitHub.match(item.url)?.let { return GitHub.lookup(it, gitHubApi, gitHubGet) }
         val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
         fetchers[item.id] = f
@@ -96,7 +98,8 @@ class Downloader(
             if (!partOf(item).renameTo(held)) return ItemResult(DownloadQueue.FAILED, "the file could not be moved into quarantine")
             val sha = Quarantine.sha256(held)
             val (v, size) = Quarantine.checkFile(held, name, item.job.type)
-            ItemResult(DownloadQueue.READY, v.reason, name, v.verdict, v.label, sha, size)
+            val j = Expect.judge(v, sha, item.expect)
+            ItemResult(DownloadQueue.READY, j.reason, name, j.verdict, j.label, sha, size)
         } catch (e: Exception) {
             ItemResult(DownloadQueue.FAILED, "the quarantine check failed (${e.message})")
         }
@@ -158,7 +161,7 @@ class Downloader(
                 output.write(buf, 0, n)
             }
             output.flush()
-            return md.digest().joinToString("") { String.format("%02x", it) }
+            return hexOf(md.digest())
         }
 
         fun hashOf(input: InputStream): String {
@@ -169,7 +172,7 @@ class Downloader(
                 if (n < 0) break
                 md.update(buf, 0, n)
             }
-            return md.digest().joinToString("") { String.format("%02x", it) }
+            return hexOf(md.digest())
         }
     }
 }

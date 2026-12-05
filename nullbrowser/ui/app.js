@@ -6,22 +6,18 @@
   let extId = 0;
   let bmOpen = false;
   let fastJsNow = false;
-  let lineNow = { mode: 'auto', images: true, saveData: false, readAhead: false, open: false };
+  let lineNow = { mode: 'off', images: true, saveData: false, readAhead: false, shotWindow: false };
+  let clipOn = false;
   const NEXT_MODE = { auto: 'on', on: 'off', off: 'auto' };
   const MODE_LABEL = { auto: 'Slow: Auto', on: 'Slow: On', off: 'Slow: Off' };
 
   function renderLine(l) {
     lineNow = l;
-    const line = $('line');
-    line.textContent = l.active ? 'Slow' : 'Line';
-    line.classList.toggle('on', Boolean(l.active) || !l.images);
-    line.setAttribute('aria-expanded', l.open ? 'true' : 'false');
-    show($('lineset'), Boolean(l.open));
-    $('ls-mode').textContent = MODE_LABEL[l.mode] || 'Slow: Auto';
+    $('ls-mode').textContent = MODE_LABEL[l.mode] || 'Slow: Off';
     $('ls-images').textContent = l.images ? 'Images: On' : 'Images: Off';
     $('ls-save').textContent = l.saveData ? 'Save-Data: On' : 'Save-Data: Off';
     $('ls-ahead').textContent = l.readAhead ? 'Read ahead: On' : 'Read ahead: Off';
-    $('ls-shotwin').checked = Boolean(l.shotWindow);
+    $('ls-shotwin').textContent = l.shotWindow ? 'Include toolbar: On' : 'Include toolbar: Off';
     const loading = Boolean(l.active && (l.busy || l.retrying));
     show($('linebar'), loading || Boolean(l.ahead));
     const parts = [];
@@ -34,7 +30,22 @@
     if (l.ahead) parts.push(l.ahead);
     $('linebar-text').textContent = parts.join(' \u00b7 ');
     show($('ls-stop'), loading);
-    return (l.open ? 1 : 0) + (loading || l.ahead ? 1 : 0);
+    return loading || l.ahead ? 1 : 0;
+  }
+
+  function renderGates(g) {
+    clipOn = Boolean(g.clip);
+    $('clipbtn').textContent = g.clip ? 'Clipboard: On' : 'Clipboard: Off';
+    $('linksbtn').textContent = g.links ? 'Links: On' : 'Links: Off';
+    $('clipbtn').classList.toggle('on', Boolean(g.clip));
+    $('linksbtn').classList.toggle('on', Boolean(g.links));
+    const on = Boolean(g.clip || g.links);
+    show($('gatebar'), on);
+    const parts = [];
+    if (g.clip) parts.push('Clipboard is on: copy or cut, then paste. It turns off after the paste.');
+    if (g.links) parts.push('Links are on: follow one link. It turns off after that.');
+    $('gate-text').textContent = parts.join(' ');
+    return on ? 1 : 0;
   }
 
   function renderBookmarks(list) {
@@ -135,9 +146,7 @@
     askId = s.ask ? s.ask.id : 0;
     show($('ask'), Boolean(s.ask));
     if (s.ask) {
-      $('ask-text').textContent = s.ask.busy ? `${s.ask.text} Loading\u2026` : s.ask.text;
-      $('ask-open').disabled = s.ask.busy;
-      $('ask-cancel').disabled = s.ask.busy;
+      $('ask-text').textContent = s.ask.text;
     }
     show($('popbar'), Boolean(s.popup));
     $('pop-text').textContent = s.popup ? `A pop-up from ${s.popup} was blocked.` : '';
@@ -168,10 +177,9 @@
     }
     renderView(s.view || {});
     renderPop(s.pop || {});
-    renderDownloads(s.dl || {});
-    const dlRows = (s.dl && s.dl.asking ? 1 : 0) + (s.dl && s.dl.queue && s.dl.queue.length ? 1 : 0) + (s.view && s.view.asking ? 1 : 0);
-    const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + dlRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
-    document.documentElement.style.setProperty('--top', `${44 + 34 * rows}px`);
+    const gateRows = renderGates(s.gates || {});
+    const rows = (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (jsAsking ? 1 : 0) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows + gateRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
+    document.documentElement.style.setProperty('--top', `${74 + 34 * rows}px`);
     show($('blank'), s.blank);
     show($('blank-ram'), !s.ram);
     renderBookmarks(s.bookmarks || []);
@@ -179,74 +187,11 @@
     renderError(s.error);
   }
 
-  let dlState = {};
-  let dlWarnShown = false;
-
-  function linkRow(item) {
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'dl-item';
-    b.title = item.href;
-    const name = document.createElement('b');
-    name.textContent = item.name;
-    const where = document.createElement('small');
-    where.textContent = `${item.path}  ·  ${item.host}`;
-    b.appendChild(name);
-    b.appendChild(where);
-    b.addEventListener('click', () => window.nb.dlOne(item.href));
-    const badge = document.createElement('span');
-    badge.className = 'dl-badge';
-    badge.textContent = { pdf: 'PDF', mp3: 'MP3', wav: 'WAV', webm: 'WebM', mp4: 'MP4', jpg: 'JPG', mpeg: 'MPEG', webp: 'WebP', png: 'PNG', gif: 'GIF' }[item.kind] || item.kind;
-    li.appendChild(b);
-    li.appendChild(badge);
-    return li;
-  }
-
-  function queueRow(item) {
-    const li = document.createElement('li');
-    const name = document.createElement('b');
-    name.className = 'dl-item';
-    name.style.display = 'block';
-    name.textContent = item.name;
-    name.title = item.href;
-    const state = document.createElement('span');
-    const labels = { waiting: 'Waiting', downloading: 'Downloading…', done: `Saved as ${item.saved}`, refused: item.reason, login: item.reason, cancelled: 'Cancelled' };
-    state.className = 'dl-state' + (item.state === 'done' ? ' ok' : item.state === 'refused' || item.state === 'login' ? ' bad' : '');
-    state.textContent = labels[item.state] || item.state;
-    state.style.flex = '1';
-    li.appendChild(name);
-    li.appendChild(state);
-    if (item.state === 'waiting' || item.state === 'downloading') {
-      const c = document.createElement('button');
-      c.type = 'button';
-      c.textContent = 'Cancel';
-      c.addEventListener('click', () => window.nb.dlCancel(item.id));
-      li.appendChild(c);
-    } else if (item.state === 'login') {
-      const r = document.createElement('button');
-      r.type = 'button';
-      r.textContent = 'Retry with sign-in';
-      r.addEventListener('click', () => window.nb.dlRetry(item.id));
-      li.appendChild(r);
-    }
-    if (item.state !== 'waiting' && item.state !== 'downloading') {
-      const rm = document.createElement('button');
-      rm.type = 'button';
-      rm.textContent = '✕';
-      rm.setAttribute('aria-label', `Remove ${item.name}`);
-      rm.addEventListener('click', () => window.nb.dlRemove(item.id));
-      li.appendChild(rm);
-    }
-    return li;
-  }
-
   let viewNow = {};
   let viewOpen = false;
   function renderView(v) {
     viewNow = v;
     $('viewbtn').textContent = `View: ${v.short || 'Full'}`;
-    show($('viewask'), Boolean(v.asking));
     const t = v.tier === undefined ? 4 : v.tier;
     $('vt-text').checked = t >= 1;
     $('vt-links').checked = t >= 2;
@@ -262,7 +207,6 @@
       bmOpen = false;
       show($('bm-panel'), false);
       if (popState.open) window.nb.popPanel(false);
-      if (dlState.panel) window.nb.dlPanel(false);
     }
     renderView(viewNow);
   }
@@ -337,63 +281,6 @@
     for (const e of p.elements || []) list.appendChild(popRow(`${e.host}  ·  hide ${e.selector}`, '', [popButton('✕', 'Remove this rule', () => window.nb.popRemove('element', e.host, e.selector))]));
   }
 
-  function renderDownloads(d) {
-    dlState = d;
-    const dl = $('dl');
-    dl.classList.toggle('on', Boolean(d.allowed));
-    dl.setAttribute('aria-expanded', d.panel ? 'true' : 'false');
-    dl.title = d.allowed ? 'Download files from this page' : 'Downloads are off. Click to allow them for this run.';
-    show($('dlallow'), Boolean(d.asking));
-    const list = d.list || [];
-    const queue = d.queue || [];
-    show($('dl-panel'), Boolean(d.panel && d.allowed));
-    const ul = $('dl-list');
-    ul.textContent = '';
-    if (d.panel && d.allowed) {
-      const all = document.createElement('li');
-      const allBtn = document.createElement('button');
-      allBtn.type = 'button';
-      allBtn.className = 'dl-item dl-all';
-      allBtn.textContent = list.length ? `Download all ${list.length} files…` : 'Download all';
-      allBtn.disabled = list.length === 0;
-      allBtn.addEventListener('click', () => window.nb.dlWarn(true));
-      all.appendChild(allBtn);
-      ul.appendChild(all);
-      for (const item of list) ul.appendChild(linkRow(item));
-      const notes = [];
-      const err = String(d.scanError || '');
-      if (err === 'page') notes.push('Could not read this page.');
-      else if (err.startsWith('frames:')) notes.push(`${err.slice(7)} embedded frame${err === 'frames:1' ? '' : 's'} could not be read.`);
-      if (d.probing > 0) notes.push(`Checking ${d.probing} more link${d.probing === 1 ? '' : 's'}…`);
-      if (d.total > list.length) notes.push(`Showing the first ${list.length} of ${d.total} files.`);
-      if (d.skipped > 0) notes.push(`${d.skipped} more link${d.skipped === 1 ? '' : 's'} were not checked (limit 100).`);
-      $('dl-note').textContent = notes.join(' ');
-      show($('dl-note'), notes.length > 0);
-      show($('dl-rescanrow'), err === 'page');
-      show($('dl-empty'), list.length === 0 && !err && !(d.probing > 0));
-    }
-    show($('dl-warn'), Boolean(d.warn && d.allowed && list.length));
-    if (d.warn && d.allowed && list.length) {
-      const n = list.length;
-      $('dl-warn-title').textContent = `Download all ${n} files from this page?`;
-      $('dl-warn-text').textContent = 'These files download one at a time into your Downloads folder, up to 200 files and 2 GB in total. Each file is checked, but a check cannot prove a file is safe. Only do this for a page you trust.';
-      $('dl-warn-go').textContent = `Download all ${n} files`;
-      if (!dlWarnShown) $('dl-warn-cancel').focus();
-      dlWarnShown = true;
-    } else {
-      dlWarnShown = false;
-    }
-    const qDone = queue.filter((i) => i.state === 'done').length;
-    const current = queue.find((i) => i.state === 'downloading');
-    show($('dlqbar'), queue.length > 0);
-    $('dlq-text').textContent = `Queue: ${qDone} of ${queue.length} done${current ? ` · ${current.name}` : ''}`;
-    show($('dl-qpanel'), Boolean(d.queuePanel && queue.length));
-    const ql = $('dl-qlist');
-    ql.textContent = '';
-    for (const item of queue) ql.appendChild(queueRow(item));
-    show($('dl-qempty'), queue.length === 0);
-  }
-
   function renderError(e) {
     show($('msg'), Boolean(e));
     if (!e) return;
@@ -432,6 +319,10 @@
 
   for (const type of ['copy', 'cut', 'paste', 'drop']) {
     document.addEventListener(type, (ev) => {
+      if (clipOn && ev.isTrusted && type !== 'drop') {
+        if (type === 'paste') window.nb.clipUsed();
+        return;
+      }
       ev.preventDefault();
       ev.stopImmediatePropagation();
     }, true);
@@ -480,15 +371,23 @@
     show($('bm-panel'), bmOpen);
   });
   $('bm-import').addEventListener('click', () => window.nb.importBookmarks());
-  $('line').addEventListener('click', () => window.nb.lineSet('open', !lineNow.open));
-  $('ls-close').addEventListener('click', () => window.nb.lineSet('open', false));
   $('ls-mode').addEventListener('click', () => window.nb.lineSet('mode', NEXT_MODE[lineNow.mode] || 'auto'));
   $('ls-images').addEventListener('click', () => window.nb.lineSet('images', !lineNow.images));
   $('ls-save').addEventListener('click', () => window.nb.lineSet('saveData', !lineNow.saveData));
   $('ls-ahead').addEventListener('click', () => window.nb.lineSet('readAhead', !lineNow.readAhead));
   $('ls-stop').addEventListener('click', () => window.nb.stopImages());
   $('ls-shot').addEventListener('click', () => window.nb.screenshot());
-  $('ls-shotwin').addEventListener('change', (ev) => window.nb.lineSet('shotWindow', ev.target.checked));
+  $('ls-shotwin').addEventListener('click', () => window.nb.lineSet('shotWindow', !lineNow.shotWindow));
+  $('sendpage').addEventListener('click', () => window.nb.sendPage());
+  $('clipbtn').addEventListener('click', (ev) => {
+    if (ev.isTrusted) window.nb.gateToggle('clip');
+  });
+  $('linksbtn').addEventListener('click', (ev) => {
+    if (ev.isTrusted) window.nb.gateToggle('links');
+  });
+  $('gate-off').addEventListener('click', (ev) => {
+    if (ev.isTrusted) window.nb.gatesOff();
+  });
   $('shot-save').addEventListener('click', () => window.nb.shotAnswer(true));
   $('shot-cancel').addEventListener('click', () => window.nb.shotAnswer(false));
   $('fastjs').addEventListener('click', () => window.nb.requestFastJs(!fastJsNow));
@@ -537,14 +436,6 @@
       show($('bm-panel'), false);
     }
   });
-  $('dl').addEventListener('click', () => {
-    if (!dlState.allowed) {
-      window.nb.dlAsk();
-      return;
-    }
-    setViewOpen(false);
-    window.nb.dlPanel(!dlState.panel);
-  });
   let panelSent = 0;
   function reportPanels() {
     let bottom = 0;
@@ -561,12 +452,6 @@
   for (const el of document.querySelectorAll('.panel')) panelWatch.observe(el);
   $('viewbtn').addEventListener('click', () => setViewOpen(!viewOpen));
   $('view-close').addEventListener('click', () => setViewOpen(false));
-  $('view-pics').addEventListener('click', () => window.nb.viewSet(0));
-  $('view-full').addEventListener('click', () => window.nb.viewSet(4));
-  $('view-choose').addEventListener('click', () => {
-    window.nb.viewSet(viewNow.tier === undefined ? 4 : viewNow.tier);
-    setViewOpen(true);
-  });
   for (const [id, key] of [['vt-text', 'text'], ['vt-links', 'links'], ['vt-layout', 'layout'], ['vt-scripts', 'scripts']]) $(id).addEventListener('change', (ev) => window.nb.viewTick(key, ev.target.checked));
   $('popbtn').addEventListener('click', () => {
     setViewOpen(false);
@@ -579,25 +464,33 @@
   $('pop-pick').addEventListener('click', () => window.nb.popPick());
   $('pop-import').addEventListener('click', () => window.nb.popImport());
   $('pop-clearlog').addEventListener('click', () => window.nb.popClearLog());
-  $('dl-rescan').addEventListener('click', () => window.nb.dlRescan());
-  $('dl-close').addEventListener('click', () => window.nb.dlPanel(false));
-  $('dl-yes').addEventListener('click', () => window.nb.dlAnswer(true));
-  $('dl-no').addEventListener('click', () => window.nb.dlAnswer(false));
-  $('dl-warn-cancel').addEventListener('click', () => window.nb.dlWarn(false));
-  $('dl-warn-go').addEventListener('click', () => window.nb.dlAll());
-  $('dl-qclose').addEventListener('click', () => window.nb.dlQueuePanel(false));
-  $('dl-qclear').addEventListener('click', () => window.nb.dlClear());
-  $('dlq-open').addEventListener('click', () => window.nb.dlQueuePanel(!dlState.queuePanel));
-  $('dlq-cancel').addEventListener('click', () => window.nb.dlCancelAll());
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     if (viewOpen) setViewOpen(false);
     else if (popState.open) window.nb.popPanel(false);
-    else if (dlState.warn) window.nb.dlWarn(false);
-    else if (dlState.panel) window.nb.dlPanel(false);
-    else if (dlState.queuePanel) window.nb.dlQueuePanel(false);
   });
   window.nb.onState(render);
+  function closeMenu() {
+    $('menu').hidden = true;
+    $('menubtn').setAttribute('aria-expanded', 'false');
+  }
+  $('menubtn').addEventListener('click', () => {
+    $('menu').hidden = !$('menu').hidden;
+    $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
+  });
+  $('menu').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && !b.hasAttribute('data-keep')) closeMenu();
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu();
+  });
+  window.nb.version().then((v) => {
+    $('ver').textContent = v;
+  });
   window.nb.onFocusAddress(() => $('addr').focus());
   window.nb.state().then(render);
   $('addr').focus();

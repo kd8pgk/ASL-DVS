@@ -6,6 +6,7 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var verdict = ""
     @Volatile var label = ""
     @Volatile var sha = ""
+    @Volatile var expect = ""
     @Volatile var saved = ""
     @Volatile var savedName = ""
     @Volatile var size = 0L
@@ -56,6 +57,8 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         const val FEED = "feed"
         val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED)
         val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
+
+        fun releasable(views: List<ItemView>): List<Int> = views.filter { it.state == READY && it.verdict == Quarantine.CLEAN }.map { it.id }
     }
 
     private val items = ArrayList<Item>()
@@ -118,6 +121,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     if (r.size > 0) item.size = r.size
                     item.page = r.page
                     item.feed = r.feed
+                    if (Offenders.disguised(r.verdict, r.reason)) Offenders.note(item.host)
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED
                     item.reason = "the download stopped; tap Resume to carry on"
@@ -278,6 +282,16 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         if (it.state == FAILED || it.state == LOGIN) discard(it)
         kick()
         return true
+    }
+
+    fun removeAll(): Int {
+        val ids = synchronized(lock) { items.map { it.id } }
+        var n = 0
+        for (id in ids) {
+            cancel(id)
+            if (remove(id)) n += 1
+        }
+        return n
     }
 
     fun clearFinished() {

@@ -18,13 +18,16 @@ object Suspect {
 
     private class Part(val tag: String, val start: Int, val end: Int, val dataStart: Int = start, val dataEnd: Int = end)
 
-    private fun u8(b: ByteArray, at: Int) = b[at].toInt() and 0xff
-    private fun u16be(b: ByteArray, at: Int) = (u8(b, at) shl 8) or u8(b, at + 1)
-    private fun u32be(b: ByteArray, at: Int): Long = (u8(b, at).toLong() shl 24) or (u8(b, at + 1).toLong() shl 16) or (u8(b, at + 2).toLong() shl 8) or u8(b, at + 3).toLong()
-    private fun u32le(b: ByteArray, at: Int): Long = (u8(b, at + 3).toLong() shl 24) or (u8(b, at + 2).toLong() shl 16) or (u8(b, at + 1).toLong() shl 8) or u8(b, at).toLong()
-    private fun latin(b: ByteArray, from: Int, to: Int) = String(b, from, maxOf(0, minOf(to, b.size) - from), Charsets.ISO_8859_1)
+    private val CLEANABLE = setOf(DlKind.PNG, DlKind.JPG, DlKind.GIF, DlKind.WEBP, DlKind.MP3, DlKind.WAV, DlKind.WEBM, DlKind.MP4)
+    const val MAX_CLEAN = 64L * 1024 * 1024
+    private val WAV_KEEP = setOf("fmt ", "data", "fact")
+    private val MP4_KEEP = setOf("ftyp", "styp", "moov", "mdat", "moof", "sidx", "mfra")
+    private val MP4_FREE = setOf("free", "skip", "wide")
+    private val MP4_NEST = setOf("udta", "meta", "uuid")
 
-    fun kindOf(b: ByteArray): DlKind? = DlChecks.kindOfHead(b.copyOfRange(0, minOf(64, b.size)))?.takeIf { it.image }
+    fun kindOf(b: ByteArray): DlKind? = DlChecks.kindOfHead(b.copyOfRange(0, minOf(64, b.size)))?.takeIf { it in CLEANABLE }
+
+    private fun noun(kind: DlKind?) = if (kind?.image == true) "picture" else "file"
 
     private fun png(b: ByteArray): Pair<List<Part>, Int>? {
         if (b.size < 8 || !b.copyOfRange(0, 8).contentEquals(PNG_SIG)) return null
@@ -141,24 +144,229 @@ object Suspect {
         return out to riffEnd
     }
 
+    private val MP3_BITRATES = arrayOf(
+        intArrayOf(32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),
+        intArrayOf(32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+        intArrayOf(32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+        intArrayOf(32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+        intArrayOf(8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    )
+    private val MP3_RATES = arrayOf(intArrayOf(11025, 12000, 8000), intArrayOf(0, 0, 0), intArrayOf(22050, 24000, 16000), intArrayOf(44100, 48000, 32000))
+
+    private fun mp3Frame(b: ByteArray, at: Int): Int {
+        if (at + 4 > b.size || u8(b, at) != 0xff || (u8(b, at + 1) and 0xe0) != 0xe0) return 0
+        val ver = (u8(b, at + 1) shr 3) and 3
+        val layer = (u8(b, at + 1) shr 1) and 3
+        val br = u8(b, at + 2) shr 4
+        val sr = (u8(b, at + 2) shr 2) and 3
+        val pad = (u8(b, at + 2) shr 1) and 1
+        if (ver == 1 || layer == 0 || br == 0 || br == 15 || sr == 3) return 0
+        val l = 4 - layer
+        val row = if (ver == 3) l - 1 else if (l == 1) 3 else 4
+        val rate = MP3_RATES[ver][sr]
+        val kbps = MP3_BITRATES[row][br - 1] * 1000
+        val len = if (l == 1) (12 * kbps / rate + pad) * 4 else (if (l == 3 && ver != 3) 72 else 144) * kbps / rate + pad
+        return if (len < 4) 0 else len
+    }
+
+    private fun mp3Chain(b: ByteArray, at: Int): Boolean {
+        val len = mp3Frame(b, at)
+        if (len == 0 || at + len > b.size) return false
+        return at + len == b.size || mp3Frame(b, at + len) > 0 || (b.size - (at + len) >= 3 && latin(b, at + len, at + len + 3) == "TAG")
+    }
+
+    private fun mp3(b: ByteArray): Pair<List<Part>, Int>? {
+        val out = mutableListOf<Part>()
+        var at = 0
+        if (b.size >= 10 && latin(b, 0, 3) == "ID3") {
+            for (i in 6..9) if (u8(b, i) and 0x80 != 0) return null
+            at = 10 + ((u8(b, 6) shl 21) or (u8(b, 7) shl 14) or (u8(b, 8) shl 7) or u8(b, 9)) + (if (u8(b, 5) and 0x10 != 0) 10 else 0)
+            if (at > b.size) return null
+            out += Part("id3v2", 0, at)
+        }
+        var frames = 0
+        var runStart = -1
+        var last = at
+        while (at < b.size) {
+            val len = mp3Frame(b, at)
+            if (len > 0 && at + len <= b.size && (frames > 0 || mp3Chain(b, at))) {
+                if (runStart < 0) runStart = at
+                frames++
+                at += len
+                last = at
+                continue
+            }
+            if (runStart >= 0) {
+                out += Part("frames", runStart, at)
+                runStart = -1
+            }
+            var p = at + 1
+            while (p < b.size && !mp3Chain(b, p)) p++
+            if (frames == 0 && p >= b.size) return null
+            val tag = if (b.size - at == 128 && latin(b, at, at + 3) == "TAG") "id3v1" else if (latin(b, at, minOf(b.size, at + 8)) == "APETAGEX") "ape" else "junk"
+            out += Part(tag, at, p)
+            at = p
+        }
+        if (runStart >= 0) out += Part("frames", runStart, at)
+        if (frames == 0) return null
+        return out to last
+    }
+
+    private fun wav(b: ByteArray): Pair<List<Part>, Int>? {
+        val r = riff(b, "WAVE") ?: return null
+        val tags = r.first.map { it.tag }
+        if ("fmt " !in tags || "data" !in tags) return null
+        return r
+    }
+
+    private fun riff(b: ByteArray, form: String): Pair<List<Part>, Int>? {
+        if (b.size < 12 || latin(b, 0, 4) != "RIFF" || latin(b, 8, 12) != form) return null
+        val riffEnd = minOf(b.size.toLong(), 8 + u32le(b, 4)).toInt()
+        val out = mutableListOf<Part>()
+        var at = 12
+        while (at + 8 <= riffEnd) {
+            val type = latin(b, at, at + 4)
+            val len = u32le(b, at + 4)
+            val end = at + 8 + len + (len and 1)
+            if (end > b.size) return null
+            out += Part(type, at, end.toInt(), at + 8, minOf(end, at + 8 + len).toInt())
+            at = end.toInt()
+        }
+        return out to riffEnd
+    }
+
+    private class Vint(val value: Long, val len: Int, val unknown: Boolean)
+
+    private fun vint(b: ByteArray, at: Int, keepMarker: Boolean): Vint? {
+        if (at >= b.size) return null
+        val first = u8(b, at)
+        if (first == 0) return null
+        val len = Integer.numberOfLeadingZeros(first) - 23
+        if (at + len > b.size) return null
+        var v = (if (keepMarker) first else first and ((1 shl (8 - len)) - 1)).toLong()
+        var ones = (first and ((1 shl (8 - len)) - 1)) == (1 shl (8 - len)) - 1
+        for (i in 1 until len) {
+            v = (v shl 8) or u8(b, at + i).toLong()
+            if (u8(b, at + i) != 0xff) ones = false
+        }
+        return Vint(v, len, !keepMarker && ones)
+    }
+
+    private val WEBM_NAMES = mapOf(
+        0x1a45dfa3L to "EBML", 0x18538067L to "Segment", 0x114d9b74L to "SeekHead", 0x1549a966L to "Info", 0x1654ae6bL to "Tracks",
+        0x1f43b675L to "Cluster", 0x1c53bb6bL to "Cues", 0x1254c367L to "Tags", 0x1941a469L to "Attachments", 0x1043a770L to "Chapters", 0xecL to "Void",
+    )
+    private val WEBM_KEEP = setOf("Info", "Tracks", "Cluster")
+
+    private fun webm(b: ByteArray): Pair<List<Part>, Int>? {
+        val out = mutableListOf<Part>()
+        val id = vint(b, 0, true) ?: return null
+        if (id.value != 0x1a45dfa3L) return null
+        val size = vint(b, id.len, false) ?: return null
+        if (size.unknown) return null
+        val headEnd = id.len + size.len + size.value
+        if (headEnd > b.size) return null
+        out += Part("EBML", 0, headEnd.toInt())
+        val sid = vint(b, headEnd.toInt(), true) ?: return null
+        if (sid.value != 0x18538067L) return null
+        val ssize = vint(b, headEnd.toInt() + sid.len, false) ?: return null
+        if (ssize.unknown) return null
+        val dataStart = headEnd.toInt() + sid.len + ssize.len
+        val segEnd = dataStart + ssize.value
+        if (segEnd > b.size) return null
+        out += Part("Segment", headEnd.toInt(), dataStart)
+        var at = dataStart
+        while (at < segEnd) {
+            val cid = vint(b, at, true) ?: return null
+            val csize = vint(b, at + cid.len, false) ?: return null
+            if (csize.unknown) return null
+            val cs = at + cid.len + csize.len
+            val ce = cs + csize.value
+            if (ce > segEnd) return null
+            out += Part(WEBM_NAMES[cid.value] ?: "unknown", at, ce.toInt(), cs, ce.toInt())
+            at = ce.toInt()
+        }
+        if (out.none { it.tag == "Tracks" } || out.none { it.tag == "Cluster" }) return null
+        return out to segEnd.toInt()
+    }
+
+    private fun boxAt(b: ByteArray, at: Int, limit: Int): Part? {
+        if (at + 8 > limit) return null
+        var size = u32be(b, at)
+        var head = 8
+        if (size == 1L) {
+            if (at + 16 > limit) return null
+            size = (u32be(b, at + 8) shl 32) or u32be(b, at + 12)
+            head = 16
+        } else if (size == 0L) size = (limit - at).toLong()
+        if (size < head || at + size > limit) return null
+        return Part(latin(b, at + 4, at + 8), at, (at + size).toInt(), at + head, (at + size).toInt())
+    }
+
+    private fun mp4Scan(b: ByteArray): Triple<List<Part>, List<Part>, Int>? {
+        val top = mutableListOf<Part>()
+        var at = 0
+        while (true) {
+            val box = boxAt(b, at, b.size) ?: break
+            top += box
+            at = box.end
+        }
+        if (top.isEmpty() || top[0].tag != "ftyp" || top.none { it.tag == "moov" || it.tag == "mdat" || it.tag == "moof" }) return null
+        val drops = mutableListOf<Part>()
+        fun walk(box: Part, nested: Boolean) {
+            val free = box.tag in MP4_FREE
+            if (free) {
+                if ((box.dataStart until box.end).any { b[it].toInt() != 0 }) drops += box
+            } else if (box.tag in MP4_NEST || (!nested && box.tag !in MP4_KEEP)) {
+                drops += box
+            } else if (box.tag == "moov" || box.tag == "trak") {
+                var p = box.dataStart
+                while (true) {
+                    val c = boxAt(b, p, box.end) ?: break
+                    walk(c, true)
+                    p = c.end
+                }
+            }
+        }
+        for (t in top) walk(t, false)
+        return Triple(top, drops, at)
+    }
+
+    private fun mp4(b: ByteArray): Pair<List<Part>, Int>? = mp4Scan(b)?.let { (_, drops, end) -> drops to end }
+
     fun imageEnd(kind: DlKind?, b: ByteArray): Int = when (kind) {
         DlKind.PNG -> png(b)?.second
         DlKind.JPG -> jpeg(b)?.second
         DlKind.GIF -> gif(b)?.second
         DlKind.WEBP -> webp(b)?.second
+        DlKind.MP3 -> mp3(b)?.second
+        DlKind.WAV -> wav(b)?.second
+        DlKind.WEBM -> webm(b)?.second
+        DlKind.MP4 -> mp4(b)?.second
         else -> null
     } ?: 0
 
     private fun textRegions(kind: DlKind?, b: ByteArray): List<Region> {
         val out = mutableListOf<Region>()
         when (kind) {
-            DlKind.PNG -> png(b)?.first?.forEach { if (it.tag !in PNG_KEEP) out += Region("the picture's ${it.tag} block", it.dataStart, it.dataEnd) }
+            DlKind.PNG -> png(b)?.first?.forEach { if (it.tag !in PNG_KEEP) out += Region("the ${noun(kind)}'s ${it.tag} block", it.dataStart, it.dataEnd) }
             DlKind.JPG -> jpeg(b)?.first?.forEach {
                 val m = it.tag.toInt()
                 if (m == 0xfe || (m in 0xe1..0xef && m != 0xee)) out += Region(if (m == 0xfe) "the picture's comment" else "the picture's APP${m - 0xe0} block", it.start + 4, it.end)
             }
             DlKind.GIF -> gif(b)?.first?.forEach { if (it.tag == "comment" || it.tag == "app" || it.tag == "other") out += Region("the picture's ${if (it.tag == "comment") "comment" else "extension"} block", it.start, it.end) }
             DlKind.WEBP -> webp(b)?.first?.forEach { if (it.tag !in WEBP_KEEP) out += Region("the picture's ${it.tag.trim()} block", it.dataStart, it.dataEnd) }
+            DlKind.MP3 -> mp3(b)?.first?.forEach {
+                when (it.tag) {
+                    "id3v2" -> out += Region("the file's ID3 tag", it.start, it.end)
+                    "id3v1" -> out += Region("the file's ID3v1 tag", it.start, it.end)
+                    "ape" -> out += Region("the file's APE tag", it.start, it.end)
+                    "junk" -> out += Region("extra data between the audio frames", it.start, it.end)
+                }
+            }
+            DlKind.WAV -> wav(b)?.first?.forEach { if (it.tag !in WAV_KEEP) out += Region("the file's ${it.tag.trim()} block", it.dataStart, it.dataEnd) }
+            DlKind.WEBM -> webm(b)?.first?.forEach { if (it.tag !in WEBM_KEEP && it.tag != "EBML" && it.tag != "Segment") out += Region("the file's ${it.tag} block", it.dataStart, it.dataEnd) }
+            DlKind.MP4 -> mp4(b)?.first?.forEach { out += Region("the file's ${it.tag.trim()} box", it.dataStart, it.dataEnd) }
             else -> {}
         }
         return out
@@ -175,7 +383,7 @@ object Suspect {
     fun findings(kind: DlKind?, b: ByteArray): List<Region> {
         val regions = mutableListOf<Region>()
         val end = if (kind != null) imageEnd(kind, b) else 0
-        if (end > 0 && end < b.size) regions += Region("data after the end of the picture", end, b.size)
+        if (end > 0 && end < b.size) regions += Region("data after the end of the ${noun(kind)}", end, b.size)
         regions += textRegions(kind, b)
         val text = String(b, Charsets.ISO_8859_1)
         val lower = text.lowercase()
@@ -277,14 +485,40 @@ object Suspect {
             val head = "RIFF".toByteArray(Charsets.ISO_8859_1) + byteArrayOf((body.size and 0xff).toByte(), (body.size shr 8 and 0xff).toByte(), (body.size shr 16 and 0xff).toByte(), (body.size shr 24 and 0xff).toByte())
             head + body
         }
+        DlKind.MP3 -> mp3(b)?.let { (parts, _) -> join(parts.filter { it.tag == "frames" }.map { b.copyOfRange(it.start, it.end) }) }
+        DlKind.WAV -> wav(b)?.let { (parts, _) ->
+            val body = join(listOf("WAVE".toByteArray(Charsets.ISO_8859_1)) + parts.filter { it.tag in WAV_KEEP }.map { b.copyOfRange(it.start, it.end) })
+            le32("RIFF", body.size) + body
+        }
+        DlKind.WEBM -> webm(b)?.let { (parts, _) ->
+            val body = join(parts.filter { it.tag in WEBM_KEEP }.map { b.copyOfRange(it.start, it.end) })
+            val seg = byteArrayOf(0x18, 0x53, 0x80.toByte(), 0x67, 0x01) + ByteArray(7) { (body.size.toLong() shr (8 * (6 - it)) and 0xff).toByte() }
+            join(listOf(b.copyOfRange(0, parts[0].end), seg, body))
+        }
+        DlKind.MP4 -> mp4Scan(b)?.let { (_, drops, end) ->
+            val out = b.copyOfRange(0, end)
+            for (d in drops) {
+                for (i in d.start until d.end) out[i] = 0
+                val big = d.dataStart - d.start == 16
+                val size = (d.end - d.start).toLong()
+                val head = if (big) byteArrayOf(0, 0, 0, 1) else byteArrayOf((size shr 24).toByte(), (size shr 16).toByte(), (size shr 8).toByte(), size.toByte())
+                head.copyInto(out, d.start)
+                "free".toByteArray(Charsets.ISO_8859_1).copyInto(out, d.start + 4)
+                if (big) for (i in 0 until 8) out[d.start + 8 + i] = (size shr (8 * (7 - i))).toByte()
+            }
+            out
+        }
         else -> null
     }
+
+    private fun le32(tag: String, n: Int) = tag.toByteArray(Charsets.ISO_8859_1) + byteArrayOf((n and 0xff).toByte(), (n shr 8 and 0xff).toByte(), (n shr 16 and 0xff).toByte(), (n shr 24 and 0xff).toByte())
 
     fun cleanName(name: String, kind: DlKind): String = Names.safe(name.replace(Regex("\\.[A-Za-z0-9]{1,6}$"), "") + " (cleaned)" + kind.ext)
 
     fun cleanCopy(name: String, b: ByteArray): CleanCopy {
-        val kind = kindOf(b) ?: return CleanCopy(null, "", null, 0, "only a PNG, JPG, GIF or WebP picture can be cleaned")
-        val out = clean(kind, b) ?: return CleanCopy(null, "", kind, 0, "the picture is damaged, so a clean copy could not be made")
+        val kind = kindOf(b) ?: return CleanCopy(null, "", null, 0, "only a PNG, JPG, GIF, WebP, MP3, WAV, WebM or MP4 file can be cleaned")
+        if (b.size > MAX_CLEAN) return CleanCopy(null, "", kind, 0, "the file is too big to clean here")
+        val out = clean(kind, b) ?: return CleanCopy(null, "", kind, 0, "the ${noun(kind)} is damaged or unfinished, so a clean copy could not be made")
         val outName = cleanName(name, kind)
         val v = Quarantine.check(outName, kind.mimes[0], out, true)
         if (v.verdict != Quarantine.CLEAN) return CleanCopy(null, outName, kind, 0, "the cleaned copy still fails the check (${v.reason})")

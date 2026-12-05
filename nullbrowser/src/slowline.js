@@ -4,7 +4,7 @@ const S = require('./slow');
 const { st } = require('./state');
 const shared = require('./ctx');
 
-const line = { mode: 'auto', images: true, saveData: false, readAhead: false, open: false, shotWindow: false };
+const line = { mode: 'off', images: true, saveData: false, readAhead: false, shotWindow: false };
 
 const meter = S.createMeter();
 
@@ -63,7 +63,6 @@ function lineState() {
     images: line.images,
     saveData: line.saveData,
     readAhead: line.readAhead,
-    open: line.open,
     shotWindow: line.shotWindow,
     rate: meter.rate() ? S.sizeLabel(meter.rate()) : '',
     done: imgDone,
@@ -120,9 +119,6 @@ function serve(hit) {
 }
 
 function resetLine() {
-  st.dlList = [];
-  st.dlWarn = false;
-  st.dlPanelOpen = false;
   pageGen += 1;
   for (const e of queue) e.cb({ cancel: true });
   queue = [];
@@ -434,7 +430,7 @@ function setLine(key, value) {
       stopped = false;
       tellPage({ reloadImages: true });
     }
-  } else if ((key === 'saveData' || key === 'readAhead' || key === 'open' || key === 'shotWindow') && typeof value === 'boolean') line[key] = value;
+  } else if ((key === 'saveData' || key === 'readAhead' || key === 'shotWindow') && typeof value === 'boolean') line[key] = value;
   else return false;
   if (key === 'readAhead' && value) {
     aheadFor = '';

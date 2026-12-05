@@ -13,12 +13,21 @@ object Engine {
 
     lateinit var app: Context
     val meter = Meter()
-    @Volatile var mode = SlowMode.AUTO
+    @Volatile var mode = SlowMode.OFF
     @Volatile var wifiOnly = true
     @Volatile var notice = ""
     private val incoming = mutableListOf<Incoming>()
     @Volatile var incomingFrom = ""
     val SENDERS = mapOf("io.github.kd8pgk.nullbrowser" to "Null Browser")
+
+    fun installedVersion(family: String): String? {
+        val pkg = GitHub.UPDATE_PACKAGES[family] ?: return null
+        return try {
+            app.packageManager.getPackageInfo(pkg, 0).versionName
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     fun senderName(pkg: String?): String = SENDERS[pkg ?: ""] ?: "another app"
     lateinit var base: File
@@ -26,6 +35,7 @@ object Engine {
     lateinit var queue: DownloadQueue
     lateinit var store: StoreFile
     private lateinit var saver: SaveLater
+    private lateinit var pending: SafeFile
     private var ready = false
 
     @Synchronized
@@ -35,7 +45,7 @@ object Engine {
         base = File(app.noBackupFilesDir, "work")
         downloader = Downloader(
             base, meter, { Slow.isActive(mode, meter.slow) }, { room(it) }, { queue.changed() }, { queue.setChecking(it) },
-            secretOf = { Signins.get(it.id) }, refused = { Signins.drop(it.id) },
+            secretOf = { Signins.get(it.id) }, refused = { Signins.drop(it.id) }, installedOf = { installedVersion(it) },
         )
         queue = DownloadQueue(downloader) { downloader.discard(it) }
         store = StoreFile(app.noBackupFilesDir)
@@ -46,16 +56,40 @@ object Engine {
         downloader.reconcile(items)
         if (items.isNotEmpty()) queue.restore(items, restored?.stopped == true)
         queue.onChange { saver.mark() }
+        queue.onChange { Offenders.announcement().let { if (it.isNotEmpty()) notice = it } }
         queue.onChange { Signins.prune { id -> queue.get(id)?.state } }
         queue.onChange {
             for (id in looks.keys.toList()) if (queue.get(id)?.state != DownloadQueue.READY) looks.remove(id)
             for (id in answers.keys.toList()) if (queue.get(id) == null) answers.remove(id)
         }
+        pending = SafeFile(app.noBackupFilesDir, Pending.FILE)
+        restorePending()
         FeedWatch.start(app, app.noBackupFilesDir, base)
         ready = true
         Notes.channel(app)
         NetWatch.start(app)
         queue.onChange { KeepAlive.poke(app) }
+    }
+
+    private fun restorePending() {
+        val f = pending.file
+        if (!f.exists()) return
+        val text = try {
+            if (f.length() > 512L * 1024) null else f.readText(Charsets.UTF_8)
+        } catch (e: Exception) {
+            null
+        }
+        val urls = Pending.decode(text)
+        f.delete()
+        if (urls.isEmpty()) return
+        offer(urls, "an earlier Null Browser hand-off")
+        notice = "Links that were waiting for your answer came back. A sign-in that came with one was not kept."
+    }
+
+    private fun savePending() {
+        if (!::pending.isInitialized) return
+        val urls = synchronized(incoming) { incoming.map { it.url } }
+        if (urls.isEmpty()) pending.file.delete() else pending.write(Pending.encode(urls))
     }
 
     private fun save() {
@@ -102,6 +136,7 @@ object Engine {
             }
         }
         if (links.isEmpty()) problems += "No web link was found in what was shared."
+        savePending()
         incomingFrom = from
         notice = problems.distinct().take(3).joinToString("\n")
         queue.changed()
@@ -111,6 +146,7 @@ object Engine {
 
     fun answerIncoming(add: Boolean) {
         val list = synchronized(incoming) { incoming.toList().also { incoming.clear() } }
+        savePending()
         if (add && list.isNotEmpty()) {
             val added = queue.add(list.map { Triple(it.url, it.host, it.name) })
             var signed = 0
@@ -122,6 +158,18 @@ object Engine {
             notice = "${added.size} added to the queue" + if (signed > 0) ", $signed with the sign-in from Null Browser (kept in memory only, sent only to its own site)." else "."
             queue.changed()
         } else queue.changed()
+    }
+
+    fun addUpdate(platform: String) {
+        val (inc, why) = check(GitHub.updateUrl(platform))
+        if (inc == null) {
+            say(why)
+            return
+        }
+        val name = "Null " + (if (platform == "android") "Android" else "desktop") + " apps (testing)"
+        queue.add(listOf(Triple(inc.url, inc.host, name)))
+        notice = "Looking up the newest testing builds of the Null " + (if (platform == "android") "Android" else "desktop") + " apps. Tick the ones you want, then they download like any file."
+        queue.changed()
     }
 
     fun addTyped(text: String): Int {
@@ -140,13 +188,18 @@ object Engine {
         val item = queue.get(id) ?: return "That page is gone."
         val page = item.page ?: return "That page is gone."
         val good = mutableListOf<Triple<String, String, String>>()
+        val digests = mutableListOf<String>()
         val problems = mutableListOf<String>()
         for (i in chosen.distinct()) {
             val f = page.files.getOrNull(i) ?: continue
             val (inc, why) = check(f.href)
-            if (inc == null) problems += why else good += Triple(inc.url, inc.host, f.name)
+            if (inc == null) problems += why else {
+                good += Triple(inc.url, inc.host, f.name)
+                digests += f.digest
+            }
         }
         val added = if (good.isEmpty()) emptyList() else queue.add(good)
+        for ((n, it) in added.withIndex()) digests.getOrNull(n)?.let { d -> it.expect = d }
         item.picked += added.size
         val head = if (item.reason.startsWith("GitHub ")) item.reason.substringBefore(" — ") else "a web page: ${page.total} file link${if (page.total == 1) "" else "s"} found"
         item.reason = "$head — ${item.picked} queued"
@@ -164,6 +217,30 @@ object Engine {
         val b = f.readBytes()
         if (item.sha.isNotEmpty() && DlChecks.sha256(b) != item.sha) throw IllegalStateException("the held file changed since it was checked")
         return b
+    }
+
+    fun verify(id: Int, text: String) {
+        val item = queue.get(id) ?: return
+        if (item.state != DownloadQueue.READY) return
+        val want = Expect.parse(text)
+        if (want.isEmpty()) {
+            say("No single SHA-256 (64 hex characters) was found in what was pasted.")
+            return
+        }
+        try {
+            val held = downloader.heldOf(item)
+            if (item.sha.isEmpty() || Quarantine.sha256(held) != item.sha) throw IllegalStateException("the held file changed since it was checked")
+            val (v, _) = Quarantine.checkFile(held, item.name, item.job.type)
+            val j = Expect.judge(v, item.sha, want)
+            item.expect = want
+            item.verdict = j.verdict
+            item.label = j.label
+            item.reason = j.reason
+            say(if (item.sha == want) "${item.name}: SHA-256 matches." else "${item.name}: SHA-256 does NOT match. The file is held.")
+            queue.changed()
+        } catch (e: Exception) {
+            say("${item.name} could not be checked (${e.message}).")
+        }
     }
 
     fun lookInside(id: Int): Look? {
@@ -214,7 +291,7 @@ object Engine {
             say("The clean copy could not be written.")
             return
         }
-        say("Made ${r.name}: the picture alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.")
+        say("Made ${r.name}: the ${if (r.kind.image) "picture" else "media"} alone, with ${r.removed} bytes of extra data left out, checked again and ready to release. The original stays held.")
     }
 
     fun analyze(id: Int, provider: String) {
@@ -267,6 +344,15 @@ object Engine {
 
     fun canRelease(item: Item, confirmed: Boolean): Boolean =
         item.state == DownloadQueue.READY && (item.verdict == Quarantine.CLEAN || confirmed)
+
+    fun releaseAll(): String {
+        val ids = DownloadQueue.releasable(queue.snapshot())
+        if (ids.isEmpty()) return "Nothing is ready to release without a warning."
+        var saved = 0
+        for (id in ids) if (release(id, false).startsWith("Saved")) saved += 1
+        val held = queue.snapshot().count { it.state == DownloadQueue.READY }
+        return "Released $saved of ${ids.size} in queue order." + if (held > 0) " $held still wait in quarantine: those have a warning or could not be saved." else ""
+    }
 
     fun release(id: Int, confirmed: Boolean): String {
         val item = queue.get(id) ?: return "That download is gone."

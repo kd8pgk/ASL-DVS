@@ -1,13 +1,10 @@
 package io.github.kd8pgk.nullreader
 
-import android.content.ContentProvider
-import android.content.ContentValues
-import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.FileNotFoundException
 
-class PdfProvider : ContentProvider() {
+class PdfProvider : ClosedProvider() {
     companion object {
         const val AUTHORITY = "io.github.kd8pgk.nullreader.pdf"
         const val PATH = "/book"
@@ -16,8 +13,6 @@ class PdfProvider : ContentProvider() {
         @Volatile
         var source: PdfBook? = null
     }
-
-    override fun onCreate(): Boolean = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r" || uri.path != PATH) throw FileNotFoundException()
@@ -37,14 +32,4 @@ class PdfProvider : ContentProvider() {
         }.start()
         return pipe[0]
     }
-
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
-
-    override fun getType(uri: Uri): String? = null
-
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
-
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 }

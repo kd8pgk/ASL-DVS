@@ -55,13 +55,9 @@ JS_COPIES = (
     ("nulldownloader/src/slow.js", "nullbrowser/src/slow.js",
      ("KB", "SLOW_BPS", "FAST_BPS", "SLOW_TTFB_MS", "MIN_SAMPLE_BYTES", "SAMPLES",
       "createMeter", "isActive", "header", "parseContentRange", "backoffMs")),
-    ("nulldownloader/src/quarantine.js", "nullbrowser/src/download.js",
-     ("KINDS", "IMAGE_KINDS", "EXT_KIND", "kindOfPath", "kindOfMime", "kindOfHead", "startsWith", "mp4Boxes",
-      "structureOk", "PROGRAM_PATTERNS", "WEB_TAGS", "peAt", "edgesOf", "hiddenCodeReason", "sha256", "uniqueName")),
     ("nulldownloader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
     ("nulldownloader/src/policy.js", "nullbrowser/src/shot.js", ("downloadsFromUserDirs",)),
     ("nulldownloader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase",)),
-    ("nulldownloader/src/page.js", "nullbrowser/src/download.js", ("displayOf",)),
     ("nulldownloader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
     ("nullreader/src/policy.js", "nullbrowser/src/policy.js", ("DISABLED_FEATURES", "SWITCHES", "UNSAFE_SWITCHES", "unsafeSwitches")),
     ("nullreader/src/ram.js", "nullbrowser/src/ram.js", ("ramBase", "ownerTag", "prelaunchDir", "alive")),
@@ -69,12 +65,9 @@ JS_COPIES = (
     ("nulldownloader/src/page.js", "nullbrowser/src/bookmarks.js", ("ENTITIES", "unescapeHtml")),
     ("desktop/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
     ("desktop/src/policy.js", "nullbrowser/src/policy.js", ("unsafeSwitches", "isPrivateHost")),
-    ("nullbrowser/src/shot.js", "nullbrowser/src/download.js", ("sha256", "uniqueName")),
     ("nullbrowser/src/viewmain.js", "nullbrowser/src/popguard.js", ("contents",)),
-    ("nulldownloader/src/feeds.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
-    ("nulldownloader/src/release.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
-    ("nulldownloader/src/store.js", "nullbrowser/src/downloads.js", ("fsyncDir",)),
     ("nullreader/ui/app.js", "nulldownloader/ui/app.js", ("$",)),
+    ("nullbrowser/src/gate.js", "nulldownloader/src/gate.js", ("LIMIT_MS", "createGate")),
 )
 PY_COPIES = (
     ("noderecorder", "nodetalker", (
@@ -111,10 +104,18 @@ PY_COPIES = (
 KT_SRC = "app/src/main/java/io/github/kd8pgk/"
 KT_COPIES = (
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Slow.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Slow.kt"),
-    ("nulldownloader-android/" + KT_SRC + "nulldownloader/DlChecks.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/DlChecks.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
     ("nulldownloader-android/" + KT_SRC + "nulldownloader/Signer.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Signer.kt"),
     ("nullreader-android/" + KT_SRC + "nullreader/MiniJson.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/MiniJson.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/Gate.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Gate.kt"),
+    ("nulldownloader-android/" + KT_SRC + "nulldownloader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/Chrome.kt", "nullbrowser-android/" + KT_SRC + "nullbrowser/Chrome.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/ClipWipe.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/ClipWipe.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/SafeFile.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/SafeFile.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/Bytes.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/Bytes.kt"),
+    ("nullbrowser-android/" + KT_SRC + "nullbrowser/Bytes.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/Bytes.kt"),
+    ("nullreader-android/" + KT_SRC + "nullreader/ClosedProvider.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/ClosedProvider.kt"),
+    ("nullreader-reflow-android/" + KT_SRC + "nullreader/reflow/ClosedProvider.kt", "nulldownloader-android/" + KT_SRC + "nulldownloader/ClosedProvider.kt"),
 )
 FILE_COPIES = (
     ("nullreader-reflow-android/app/src/main/assets/engine/reflow.js", "nullreader/ui/reflow.js"),

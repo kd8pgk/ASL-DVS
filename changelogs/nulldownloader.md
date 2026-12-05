@@ -1,6 +1,43 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.10.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.16.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.16.0 (2026-12-05)
+
+The desktop app catches up with Null Downloader Mobile 0.10.0 to 0.22.0, and gives Null Browser 0.25.0 what it needs to hand downloading over.
+
+- **Disguised files are reported** (`src/offenders.js`). Two held files in two minutes from one host that are named like one thing and are another flag the host: the notice says so, and the host name is kept in memory until Null Browser asks.
+- **One socket.** `hand.sock` also answers `{"v":1,"op":"flags"}` with `{"ok":true,"hosts":[...]}`: host names only, given once and then forgotten. Link messages are unchanged; an older Null Browser never asks.
+- **Links gate** (`src/gate.js`, an exact copy of Null Browser's). **Open in browser** and **Open in Null Browser** work only after **Links** is turned on in the ⋮ menu, and it turns itself off after that one link or after a minute. The menu button needs a real click.
+- **The clipboard is cleared after a paste** into the link box or any sign-in or key field. **Copy extract** still clears its text after 60 seconds.
+- **Line starts Off** (Fast; was Auto). Auto and Slow are still in the menu, and a saved choice is kept.
+
+## 0.15.0 (2026-12-04)
+
+**Downloads keep running minimized or with the screen off.** While any download is waiting, fetching or being checked (and the queue is not stopped), the app asks the system not to suspend (`powerSaveBlocker`, `prevent-app-suspension`; the screen may still turn off) and releases it when the queue is idle. The window no longer throttles its page when hidden or minimized (`backgroundThrottling: false`), so the list is up to date when it is shown again. The fetching itself runs in the main process and was never throttled by minimizing.
+
+## 0.14.0 (2026-12-04)
+
+**Update Null apps… skips what is current.** For the desktop list, Null Downloader compares its own version (`app.getVersion()`) with the newest testing build and does not offer itself when it is current; rows for an older installed one say "installed X". A page can only know its own version: the other desktop apps are separate AppImages that this app cannot query, so they are always offered. When nothing is newer the answer says "Everything installed is up to date". The Android list is unchanged here (it offers everything; the Android app does the installed check).
+
+## 0.13.0 (2026-12-04)
+
+**Same top as the Android apps.** A title line (the name and a small version, nothing else), an input row, and a right-justified **⋮** menu that opens as a layer under it and holds the other controls; a button in it closes it (Escape or a click outside does too). The link box is the input row; Line, Pause all, Feeds, Update Null apps…, Clear finished and Add to menu are in the menu. **Release all** and **Remove all** sit in a row above the queue. A sign-in that came with a link from Null Browser is now stored before the download starts (it could be missed when the file started first).
+
+## 0.12.0 (2026-12-04)
+
+**Release all and Remove all** in the top bar. **Release all** saves every ready file that has no warning, in queue order; held files and programs stay in quarantine and are counted. **Remove all** (click twice) takes every download off the list in queue order, cancelling running and waiting ones and deleting unreleased files from quarantine; saved files stay.
+
+## 0.11.0 (2026-12-04)
+
+The desktop app catches up with Null Downloader Mobile 0.13.0 to 0.19.0.
+
+- **Expected-digest check** (`src/expect.js`). GitHub release downloads carry the SHA-256 GitHub publishes for each file ("SHA-256 published" on the row); after the download the app compares it with what it fetched. A match is noted in the file's reason and keeps its verdict; a mismatch holds the file. A ready file also has **Verify SHA-256…**: paste a digest (bare, `sha256:…` or a `sha256sum` line) and the held file is checked again and compared. The expected digest is kept in `queue.json`.
+- **Update Null apps…** in the top bar: **Android apps** or **Desktop apps** looks up the newest testing (pre-release) build of each Null app on GitHub and lists them to tick. Nothing downloads until ticked, and nothing is installed.
+- **Clean copies of MP3, WAV, WebM and MP4** files as well as pictures (64 MB at most): tags, extra blocks and data after the end are left out and the result is checked again. An MP4 keeps its size (removed boxes become `free` boxes).
+- **Copy extract** in the Analyze panel copies the whole extract; the clipboard is cleared after 60 seconds if it still holds it.
+- **Links waiting in the Add to queue? card survive a restart** (kept in `queue.json`, never with a sign-in).
+- **Quiet hand-off:** a link sent by Null Browser 0.24.2 waits in the card without bringing this window to the front.
 
 ## 0.10.0 (2026-12-02)
 

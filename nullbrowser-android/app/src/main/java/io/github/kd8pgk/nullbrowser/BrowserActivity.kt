@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
-import android.widget.CheckBox
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -22,7 +21,6 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
-import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -35,6 +33,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -42,19 +41,17 @@ import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 private val FILENAME_RE = Regex("filename=\"?([^\";]+)\"?")
 private val SCHEME_RE = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
 private val SPACE_RE = Regex("\\s")
-private const val MAX_REDIRECTS = 5
 
 class BrowserActivity : Activity() {
     private var clearingClip = false
+    private val clipGate = Gate()
+    private val linkGate = Gate()
     private val clipGuard = ClipboardManager.OnPrimaryClipChangedListener {
-        if (!clearingClip) {
+        if (!clearingClip && !clipGate.armed()) {
             clearingClip = true
             runCatching { getSystemService(ClipboardManager::class.java)?.let { NoClip.clear(it) } }
             clearingClip = false
@@ -77,7 +74,7 @@ class BrowserActivity : Activity() {
     private val upgradedHosts = mutableSetOf<String>()
     private val allowHttp = mutableSetOf<String>()
     private var editing = false
-    private var pending: Pending? = null
+    private var pendingSend: String? = null
     private var lastMainError: String? = null
     private var loadingHost: String? = null
     private var customView: View? = null
@@ -87,15 +84,12 @@ class BrowserActivity : Activity() {
     private var shotWindow = false
     private var shotSeq = 0
     private var pendingShot: ShotRec? = null
-    private lateinit var lineShot: Button
-    private lateinit var lineWindow: CheckBox
 
     private class ShotRec(val file: File, val sha: String, val pages: Int)
     private lateinit var line: SlowLine
     private lateinit var pop: PopGuard
     private lateinit var popSheet: PopSheet
     private lateinit var viewGuard: ViewGuard
-    private lateinit var dl: DlGuard
     private lateinit var keeper: SiteKeeper
     private lateinit var watchdog: Watchdog
     private lateinit var bmSheet: BookmarkSheet
@@ -104,27 +98,10 @@ class BrowserActivity : Activity() {
 
     @Volatile
     private var topSite = ""
-    private lateinit var dlSheet: DlSheet
-    private var storageWaiting: (() -> Unit)? = null
-    private lateinit var viewBtn: Button
     private var popNoticed = false
     private var starvedActive = 0
-    private lateinit var lineBtn: Button
-    private lateinit var lineRow: View
     private lateinit var lineStatus: View
     private lateinit var lineText: TextView
-    private lateinit var lineMode: Button
-    private lateinit var lineImages: Button
-    private lateinit var lineSave: Button
-    private lateinit var lineAhead: Button
-
-    private class Pending(
-        val kind: Kind,
-        val name: String,
-        val url: String,
-        val cookie: String?,
-        val userAgent: String,
-    )
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -145,16 +122,8 @@ class BrowserActivity : Activity() {
         errorBody = findViewById(R.id.errorBody)
         errorMain = findViewById(R.id.errorMain)
         errorRetry = findViewById(R.id.errorRetry)
-        lineBtn = findViewById(R.id.lineBtn)
-        lineShot = findViewById(R.id.lineShot)
-        lineWindow = findViewById(R.id.lineWindow)
-        lineRow = findViewById(R.id.lineRow)
         lineStatus = findViewById(R.id.lineStatus)
         lineText = findViewById(R.id.lineText)
-        lineMode = findViewById(R.id.lineMode)
-        lineImages = findViewById(R.id.lineImages)
-        lineSave = findViewById(R.id.lineSave)
-        lineAhead = findViewById(R.id.lineAhead)
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
 
@@ -175,35 +144,26 @@ class BrowserActivity : Activity() {
         watchdog = Watchdog { site, why -> runOnUiThread { flagSite(site, why) } }
         popSheet = PopSheet(this, pop, { chooseBlockList() }, { siteInfo() }, { toggleSite() })
         bmSheet = BookmarkSheet(this, bookmarks, { navigate(it) }) { chooseBookmarks() }
-        findViewById<Button>(R.id.bmBtn).setOnClickListener { bmSheet.show() }
         pop.onPicked = { popSheet.show() }
-        findViewById<Button>(R.id.popBtn).setOnClickListener { popSheet.show() }
-        viewBtn = findViewById(R.id.viewBtn)
-        viewGuard = ViewGuard(web) { runOnUiThread { renderView() } }
+        viewGuard = ViewGuard(web) { }
         viewGuard.userAgent = web.settings.userAgentString
         viewGuard.imagesOn = { line.images }
-        viewBtn.setOnClickListener { showViewDialog() }
-        renderView()
-        dl = DlGuard(web, { showNotice(it) }, { bytes, name, mime -> writeToDownloads(bytes, name, mime) }) { runOnUiThread { if (::dlSheet.isInitialized) dlSheet.refresh() } }
-        dl.userAgent = web.settings.userAgentString
-        dl.onFakeFile = { href -> watchdog.noteFakeFile(Sites.siteOfHost(Sites.hostOfUrl(href))) }
-        dlSheet = DlSheet(
-            this, dl, { href -> withStorage { dl.downloadOne(href) } }, { withStorage { dl.downloadAll() } }, { dl.scan(true) },
-            canSend = { HandOff.installed(this) },
-            onSend = { urls -> showNotice(HandOff.send(this, urls)) },
-            onSendPage = { showNotice(HandOff.send(this, listOf(web.url))) },
-            onSendSigned = { href -> showNotice(HandOff.sendWithSignIn(this, href, android.webkit.CookieManager.getInstance().getCookie(href))) },
-        )
-        findViewById<Button>(R.id.dlBtn).setOnClickListener {
-            dlSheet.show()
-            if (dl.allowed) dl.scan(true)
-        }
+        findViewById<FrameLayout>(R.id.titleHost).addView(Chrome.titleLine(this, getString(R.string.app_name)))
+        web.setOnLongClickListener { holdOnPage() }
+        NoClip.armed = { clipGate.armed() }
+        NoClip.used = { kind -> if (kind == "paste") runOnUiThread { clipOff() } }
+        notice.setOnClickListener { if (clipGate.armed() || linkGate.armed()) gatesOff() else notice.visibility = View.GONE }
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 val url = request.url
                 if (url.scheme != "http" && url.scheme != "https") return true
+                val chosen = !request.isRedirect && !Sites.sameDocument(view.url, url.toString())
+                if (chosen && !linkGate.armed()) {
+                    showNotice(getString(R.string.links_off))
+                    return true
+                }
                 val target = url.host ?: ""
                 val here = Sites.hostOfUrl(view.url)
                 val listed = pop.blockedBy(target)
@@ -221,6 +181,7 @@ class BrowserActivity : Activity() {
                     }
                     pop.logPop("jump", Sites.siteOfHost(here), target, "went")
                 }
+                if (chosen) linkUsed()
                 val up = upgradeIfNeeded(url)
                 if (up != null) {
                     view.loadUrl(up, extraHeaders())
@@ -244,21 +205,19 @@ class BrowserActivity : Activity() {
                 loadingHost = Uri.parse(url).host
                 hideError()
                 pop.resetPage()
-                dl.resetPage()
                 topSite = Sites.siteOfHost(Sites.hostOfUrl(url))
                 keeper.applyThirdParty(topSite)
                 popNoticed = false
-                view.evaluateJavascript(NoClip.JS, null)
+                view.evaluateJavascript(NoClip.js(clipGate.armed()), null)
                 view.evaluateJavascript(LessInfo.JS, null)
                 pop.applyCss(view, url)
                 line.pageStarted(url)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                view.evaluateJavascript(NoClip.JS, null)
+                view.evaluateJavascript(NoClip.js(clipGate.armed()), null)
                 view.evaluateJavascript(LessInfo.JS, null)
                 pop.applyCss(view, url)
-                dl.scan(dlSheet.isShowing())
                 line.pageFinished()
                 refreshUi()
             }
@@ -340,7 +299,7 @@ class BrowserActivity : Activity() {
                             pop.noteBlocked(listed)
                             showNotice("Blocked a pop-up to $host (it is on your block list).")
                         } else if (request.url.scheme == "http" || request.url.scheme == "https") {
-                            jump(request.url.toString())
+                            if (linkGate.armed()) jump(request.url.toString()) else showNotice(getString(R.string.links_off))
                         }
                         closeTemp()
                         return true
@@ -385,52 +344,32 @@ class BrowserActivity : Activity() {
             }
         }
 
-        web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            val raw = safeName(guessFileName(url, contentDisposition))
-            val kind = classify(mimeType, raw)
-            if (kind == null) {
-                showNotice(getString(R.string.downloads_off))
-                return@setDownloadListener
-            }
-            if (pending != null || pendingShot != null) {
+        web.setDownloadListener { url, _, contentDisposition, _, _ ->
+            if (pendingSend != null || pendingShot != null) {
                 showNotice("Answer the question about the other file first.")
                 return@setDownloadListener
             }
-            val mimeExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType?.substringBefore(';')?.trim())
-            val name = withExtension(raw, kind, mimeExt)
-            val cookie = CookieManager.getInstance().getCookie(url)
-            pending = Pending(kind, name, url, cookie, userAgent)
-            askText.text = getString(R.string.ask_open_file, name, kindLabel(kind), appLabel(kind))
+            if (HandOff.linksFor(listOf(url)).isEmpty()) {
+                showNotice(getString(R.string.send_none))
+                return@setDownloadListener
+            }
+            pendingSend = url
+            askText.text = getString(R.string.ask_send_file, guessFileName(url, contentDisposition).take(60), HandOff.hostOf(url))
+            askOpen.text = getString(R.string.send)
             askOpen.isEnabled = true
             askCancel.isEnabled = true
             askBar.visibility = View.VISIBLE
         }
 
-        askOpen.setOnClickListener { if (pendingShot != null) saveShot() else answerPending(true) }
-        askCancel.setOnClickListener { if (pendingShot != null) discardShot() else answerPending(false) }
+        askOpen.setOnClickListener { if (pendingShot != null) saveShot() else answerSend(true) }
+        askCancel.setOnClickListener { if (pendingShot != null) discardShot() else answerSend(false) }
 
         findViewById<ImageButton>(R.id.back).setOnClickListener { if (web.canGoBack()) web.goBack() }
         findViewById<ImageButton>(R.id.forward).setOnClickListener { if (web.canGoForward()) web.goForward() }
         findViewById<ImageButton>(R.id.reload).setOnClickListener { web.reload() }
         findViewById<ImageButton>(R.id.home).setOnClickListener { wipeAll() }
         errorRetry.setOnClickListener { lastMainError?.let { navigate(it) } ?: web.reload() }
-        lineBtn.setOnClickListener {
-            lineRow.visibility = if (lineRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        findViewById<Button>(R.id.lineClose).setOnClickListener { lineRow.visibility = View.GONE }
-        lineMode.setOnClickListener {
-            line.setMode(when (line.mode) {
-                SlowMode.AUTO -> SlowMode.ON
-                SlowMode.ON -> SlowMode.OFF
-                SlowMode.OFF -> SlowMode.AUTO
-            })
-        }
-        lineImages.setOnClickListener { line.setImages(!line.images) }
-        lineSave.setOnClickListener { line.setSaveData(!line.saveData) }
-        lineAhead.setOnClickListener { line.setReadAhead(!line.readAhead) }
-        lineWindow.isChecked = false
-        lineWindow.setOnCheckedChangeListener { _, on -> shotWindow = on }
-        lineShot.setOnClickListener { takeShot() }
+        findViewById<View>(R.id.menuBtn).setOnClickListener { showMenu(it) }
         findViewById<Button>(R.id.lineStop).setOnClickListener { line.stop() }
         renderLine()
 
@@ -447,62 +386,33 @@ class BrowserActivity : Activity() {
         addr.setOnFocusChangeListener { _, has -> editing = has }
 
         goBlank()
-        web.post { askView() }
     }
 
-    private fun renderView() {
-        if (isDestroyed) return
-        viewBtn.text = "View: " + ViewTier.SHORT[viewGuard.tier]
-    }
-
-    private fun askView() {
-        if (isDestroyed) return
-        if (!viewGuard.asking) {
-            askDownloads()
-            return
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("How much of each page?")
-            .setMessage("Pictures only shows just the pictures of a page, in one column. The answer lasts until Null Browser closes; nothing is saved.")
-            .setPositiveButton("Pictures only") { _, _ ->
-                viewGuard.setTier(0)
-                askDownloads()
-            }
-            .setNegativeButton("Full page") { _, _ ->
-                viewGuard.setTier(4)
-                askDownloads()
-            }
-            .setNeutralButton("Choose…") { _, _ ->
-                viewGuard.setTier(4)
-                showViewDialog()
-                askDownloads()
-            }
-            .show()
-    }
-
-    private fun askDownloads() {
-        if (isDestroyed || !dl.asking) return
-        web.post {
-            if (isDestroyed) return@post
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Allow downloads this run?")
-                .setMessage("Downloads are off unless you allow them. Nothing is saved; the answer lasts until Null Browser closes.")
-                .setPositiveButton("Allow downloads") { _, _ -> dl.answer(true) }
-                .setNegativeButton("Not now") { _, _ -> dl.answer(false) }
-                .show()
-        }
-    }
-
-    private fun storageReady(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-    private fun withStorage(action: () -> Unit) {
-        if (storageReady()) {
-            action()
-            return
-        }
-        storageWaiting = action
-        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_DL_STORAGE)
+    private fun showMenu(anchor: View) {
+        Chrome.showMenu(anchor, listOf(
+            Chrome.Item({ getString(when (line.mode) {
+                SlowMode.AUTO -> R.string.slow_auto
+                SlowMode.ON -> R.string.slow_on
+                SlowMode.OFF -> R.string.slow_off
+            }) }, keepOpen = true) {
+                line.setMode(when (line.mode) {
+                    SlowMode.AUTO -> SlowMode.ON
+                    SlowMode.ON -> SlowMode.OFF
+                    SlowMode.OFF -> SlowMode.AUTO
+                })
+            },
+            Chrome.Item({ getString(if (line.images) R.string.images_on else R.string.images_off) }, keepOpen = true) { line.setImages(!line.images) },
+            Chrome.Item({ getString(if (line.saveData) R.string.save_data_on else R.string.save_data_off) }, keepOpen = true) { line.setSaveData(!line.saveData) },
+            Chrome.Item({ getString(if (line.readAhead) R.string.read_ahead_on else R.string.read_ahead_off) }, keepOpen = true) { line.setReadAhead(!line.readAhead) },
+            Chrome.Item({ getString(R.string.screenshot) }) { takeShot() },
+            Chrome.Item({ getString(if (shotWindow) R.string.shot_window_on else R.string.shot_window_off) }, keepOpen = true) { shotWindow = !shotWindow },
+            Chrome.Item({ getString(R.string.bookmarks) }) { bmSheet.show() },
+            Chrome.Item({ getString(R.string.send_page) }) { sendNotice(HandOff.send(this, listOf(web.url))) },
+            Chrome.Item({ "View: " + ViewTier.SHORT[viewGuard.tier] }) { showViewDialog() },
+            Chrome.Item({ getString(R.string.pop) }) { popSheet.show() },
+            Chrome.Item({ getString(if (clipGate.armed()) R.string.clipboard_on else R.string.clipboard_off) }, deliberate = true) { if (clipGate.armed()) clipOff() else clipOn() },
+            Chrome.Item({ getString(if (linkGate.armed()) R.string.links_on else R.string.links_off_item) }, deliberate = true) { if (linkGate.armed()) linkOff() else linkOn() },
+        ))
     }
 
     private fun showViewDialog() {
@@ -558,15 +468,6 @@ class BrowserActivity : Activity() {
 
     private fun renderLine() {
         if (isDestroyed) return
-        lineBtn.text = getString(if (line.active()) R.string.line_slow else R.string.line)
-        lineMode.text = getString(when (line.mode) {
-            SlowMode.AUTO -> R.string.slow_auto
-            SlowMode.ON -> R.string.slow_on
-            SlowMode.OFF -> R.string.slow_off
-        })
-        lineImages.text = getString(if (line.images) R.string.images_on else R.string.images_off)
-        lineSave.text = getString(if (line.saveData) R.string.save_data_on else R.string.save_data_off)
-        lineAhead.text = getString(if (line.readAhead) R.string.read_ahead_on else R.string.read_ahead_off)
         val text = line.status()
         lineText.text = text
         lineStatus.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -614,13 +515,14 @@ class BrowserActivity : Activity() {
     private fun quarantineDir(): File = File(cacheDir, "quarantine").apply { mkdirs() }
 
     private fun takeShot() {
-        if (pending != null || pendingShot != null) {
+        if (pendingSend != null || pendingShot != null) {
             showNotice("Answer the question about the other file first.")
             return
         }
         shotSeq += 1
         val file = File(quarantineDir(), "shot-$shotSeq.pdf")
         askText.text = getString(R.string.shot_making)
+        askOpen.text = getString(R.string.save)
         askOpen.isEnabled = false
         askCancel.isEnabled = false
         askBar.visibility = View.VISIBLE
@@ -708,12 +610,6 @@ class BrowserActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_DL_STORAGE) {
-            val action = storageWaiting
-            storageWaiting = null
-            if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) action?.invoke() else showNotice("Saving a file needs storage permission. It was not kept.")
-            return
-        }
         if (requestCode != REQ_SHOT_STORAGE || pendingShot == null) return
         if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             saveShot()
@@ -723,162 +619,11 @@ class BrowserActivity : Activity() {
         }
     }
 
-    private fun answerPending(open: Boolean) {
-        val rec = pending ?: return
-        if (!open) {
-            askBar.visibility = View.GONE
-            pending = null
-            return
-        }
-        askText.text = getString(R.string.ask_open_file, rec.name, kindLabel(rec.kind), appLabel(rec.kind)) + " Loading…"
-        askOpen.isEnabled = false
-        askCancel.isEnabled = false
-        Thread {
-            val file = fetchDownload(rec)
-            val ok = file != null && contentMatches(rec.kind, readHead(file))
-            if (file != null && !ok) {
-                file.delete()
-                watchdog.noteFakeFile(Sites.siteOfHost(Sites.hostOfUrl(rec.url)))
-            }
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                pending = null
-                askBar.visibility = View.GONE
-                when {
-                    file == null -> showNotice("${rec.name} could not be fetched.")
-                    !ok -> showNotice(getString(R.string.not_really, rec.name, kindLabel(rec.kind)))
-                    else -> openFile(file, rec.kind)
-                }
-            }
-        }.start()
-    }
-
-    private fun readHead(file: File): ByteArray = file.inputStream().use { input ->
-        val buf = ByteArray(64)
-        var n = 0
-        while (n < buf.size) {
-            val r = input.read(buf, n, buf.size - n)
-            if (r < 0) break
-            n += r
-        }
-        buf.copyOf(n)
-    }
-
-    private fun fetchDownload(rec: Pending): File? {
-        var url = URL(rec.url)
-        var hops = 0
-        val out = File(downloadsDir(cacheDir), "${System.currentTimeMillis()}-${rec.name}")
-        var got = 0L
-        var expected = -1L
-        var validator = ""
-        var tries = 0
-        while (true) {
-            val c = try {
-                url.openConnection() as HttpURLConnection
-            } catch (e: Exception) {
-                out.delete()
-                return null
-            }
-            try {
-                c.instanceFollowRedirects = false
-                c.setRequestProperty("User-Agent", rec.userAgent)
-                if (hops == 0) rec.cookie?.let { c.setRequestProperty("Cookie", it) }
-                if (line.saveData) c.setRequestProperty("Save-Data", "on")
-                if (got > 0) {
-                    c.setRequestProperty("Range", "bytes=$got-")
-                    if (validator.isNotEmpty()) c.setRequestProperty("If-Range", validator)
-                }
-                c.connectTimeout = 15000
-                c.readTimeout = 30000
-                val code = c.responseCode
-                if (code in 300..399) {
-                    val loc = c.getHeaderField("Location") ?: return null.also { out.delete() }
-                    val next = URL(url, loc)
-                    if (next.protocol != "https" && next.protocol != "http") return null.also { out.delete() }
-                    if (url.protocol == "https" && next.protocol == "http") return null.also { out.delete() }
-                    hops += 1
-                    if (hops > MAX_REDIRECTS) return null.also { out.delete() }
-                    url = next
-                    continue
-                }
-                val append: Boolean
-                if (code == 206 && got > 0) {
-                    val r = Slow.parseContentRange(c.getHeaderField("Content-Range"))
-                    if (r == null || r.start != got) {
-                        got = 0
-                        validator = ""
-                        throw java.io.IOException("range mismatch")
-                    }
-                    if (r.total > 0) expected = r.total
-                    append = true
-                } else if (code in 200..299) {
-                    got = 0
-                    expected = c.contentLengthLong
-                    append = false
-                } else if (code >= 500 || code == 408 || code == 429) {
-                    throw java.io.IOException("server busy")
-                } else {
-                    out.delete()
-                    return null
-                }
-                if (expected > MAX_BYTES) {
-                    out.delete()
-                    return null
-                }
-                validator = c.getHeaderField("ETag") ?: c.getHeaderField("Last-Modified") ?: validator
-                c.inputStream.use { input ->
-                    FileOutputStream(out, append).use { output ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (got + n > MAX_BYTES) {
-                                out.delete()
-                                return null
-                            }
-                            output.write(buf, 0, n)
-                            got += n
-                        }
-                    }
-                }
-                if (expected > 0 && got < expected) throw java.io.IOException("short body")
-                return out
-            } catch (e: java.io.IOException) {
-                tries += 1
-                if (tries > Slow.RETRIES) {
-                    out.delete()
-                    return null
-                }
-                try {
-                    Thread.sleep(Slow.backoffMs(tries))
-                } catch (_: InterruptedException) {
-                    out.delete()
-                    return null
-                }
-            } catch (e: Exception) {
-                out.delete()
-                return null
-            } finally {
-                c.disconnect()
-            }
-        }
-    }
-
-    private fun openFile(file: File, kind: Kind) {
-        val uri = Uri.parse("content://io.github.kd8pgk.nullbrowser.fileprovider/${Uri.encode(file.name)}")
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: when (kind) {
-            Kind.PDF -> "application/pdf"
-            Kind.AUDIO -> "audio/*"
-            Kind.VIDEO -> "video/*"
-        }
-        val intent = Intent(Intent.ACTION_VIEW)
-        intent.setDataAndType(uri, mime)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            startActivity(intent)
-        } catch (e: android.content.ActivityNotFoundException) {
-            showNotice(getString(R.string.no_app, file.name))
-        }
+    private fun answerSend(yes: Boolean) {
+        val url = pendingSend ?: return
+        pendingSend = null
+        askBar.visibility = View.GONE
+        if (yes) sendNotice(HandOff.send(this, listOf(url)))
     }
 
     private fun guessFileName(url: String, contentDisposition: String?): String {
@@ -911,14 +656,13 @@ class BrowserActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun wipeAll() {
-        pending = null
+        pendingSend = null
         askBar.visibility = View.GONE
         pop.resetRun()
         keeper.clearAllowed()
         watchdog.reset()
         leaveDialog?.dismiss()
-        dl.wipe()
-        askDownloads()
+        gatesOff()
         line.clearAhead()
         line.stop()
         upgradedHosts.clear()
@@ -931,7 +675,6 @@ class BrowserActivity : Activity() {
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()
-        downloadsDir(cacheDir).deleteRecursively()
         goBlank()
         showNotice(getString(R.string.wipe_done))
     }
@@ -953,10 +696,154 @@ class BrowserActivity : Activity() {
         errorView.visibility = View.GONE
     }
 
+    private fun sendNotice(text: String) {
+        if (text == HandOff.SENT) android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show() else showNotice(text)
+    }
+
     private fun showNotice(text: String) {
         notice.text = text
         notice.visibility = View.VISIBLE
-        notice.postDelayed({ if (notice.text == text) notice.visibility = View.GONE }, 6000)
+        notice.postDelayed({
+            if (notice.text == text) {
+                notice.visibility = View.GONE
+                renderGates()
+            }
+        }, 6000)
+    }
+
+    private fun holdOnPage(): Boolean {
+        val hit = web.hitTestResult
+        val kind = hit.type
+        val extra = hit.extra
+        val isWeb = { u: String? -> u != null && (u.startsWith("http://") || u.startsWith("https://")) }
+        when (kind) {
+            WebView.HitTestResult.IMAGE_TYPE -> {
+                if (!isWeb(extra)) return false
+                offerSend(null, extra)
+                return true
+            }
+            WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                val reply = object : android.os.Handler(mainLooper) {
+                    override fun handleMessage(m: Message) {
+                        val link = m.data.getString("url")
+                        val image = m.data.getString("src")
+                        offerSend(link.takeIf { isWeb(it) }, image.takeIf { kind == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE && isWeb(it) })
+                    }
+                }
+                web.requestFocusNodeHref(reply.obtainMessage())
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun offerSend(link: String?, image: String?) {
+        if (isDestroyed) return
+        class Choice(val label: String, val url: String, val signIn: Boolean)
+        val choices = ArrayList<Choice>()
+        for ((what, url) in listOf("Link" to link, "Image" to image)) {
+            if (url == null) continue
+            val host = HandOff.hostOf(url)
+            choices.add(Choice("$what: $host", url, false))
+            if (!CookieManager.getInstance().getCookie(url).isNullOrEmpty()) choices.add(Choice("$what: $host, with your sign-in…", url, true))
+        }
+        if (choices.isEmpty()) return
+        if (!HandOff.installed(this)) {
+            showNotice(getString(R.string.send_missing))
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.send_title))
+            .setItems(choices.map { it.label }.toTypedArray()) { _, i ->
+                val c = choices[i]
+                if (c.signIn) confirmSigned(c.url) else sendNotice(HandOff.send(this, listOf(c.url)))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmSigned(url: String) {
+        val host = HandOff.hostOf(url)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Send with your $host sign-in?")
+            .setMessage("The link goes to Null Downloader with $host's cookies from this run, so it can fetch a file that needs you signed in. Null Downloader keeps them in memory only, sends them only to $host, and forgets them when the file is done or it closes. Only do this for a site you trust.")
+            .setPositiveButton("Send with sign-in") { _, _ -> showNotice(HandOff.sendWithSignIn(this, url, CookieManager.getInstance().getCookie(url))) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun renderGates() {
+        if (isDestroyed) return
+        val on = listOfNotNull(
+            if (clipGate.armed()) "Clipboard is on for one use: cut or copy, then paste." else null,
+            if (linkGate.armed()) "Links are on for one link: tap it." else null,
+        )
+        if (on.isEmpty()) return
+        notice.text = on.joinToString(" ") + " Tap here to turn off."
+        notice.visibility = View.VISIBLE
+    }
+
+    private fun gateTimer() {
+        web.postDelayed({
+            if (isDestroyed) return@postDelayed
+            if (!clipGate.armed() && clipShown) clipOff()
+            if (!linkGate.armed() && linkShown) linkOff()
+        }, 61000)
+    }
+
+    private var clipShown = false
+    private var linkShown = false
+
+    private fun clearClip() {
+        clearingClip = true
+        runCatching { getSystemService(ClipboardManager::class.java)?.let { NoClip.clear(it) } }
+        clearingClip = false
+    }
+
+    private fun clipOn() {
+        clipGate.arm()
+        clipShown = true
+        web.evaluateJavascript(NoClip.js(true), null)
+        renderGates()
+        gateTimer()
+    }
+
+    private fun clipOff() {
+        clipGate.disarm()
+        clipShown = false
+        web.evaluateJavascript(NoClip.js(false), null)
+        clearClip()
+        afterGates()
+    }
+
+    private fun linkOn() {
+        linkGate.arm()
+        linkShown = true
+        renderGates()
+        gateTimer()
+    }
+
+    private fun linkOff() {
+        linkGate.disarm()
+        linkShown = false
+        afterGates()
+    }
+
+    private fun linkUsed() {
+        if (linkGate.use()) linkOff()
+    }
+
+    private fun gatesOff() {
+        if (clipGate.armed() || clipShown) clipOff()
+        if (linkGate.armed() || linkShown) linkOff()
+    }
+
+    private fun afterGates() {
+        if (clipGate.armed() || linkGate.armed()) {
+            renderGates()
+        } else {
+            notice.visibility = View.GONE
+        }
     }
 
     private fun showLoadError(message: String) {
@@ -991,7 +878,6 @@ class BrowserActivity : Activity() {
     companion object {
         private const val REQ_SHOT_STORAGE = 71
         private const val REQ_POP_IMPORT = 72
-        private const val REQ_DL_STORAGE = 73
         private const val REQ_BM_IMPORT = 74
         private const val MAX_STARVED = 3
         private const val STARVE_MS = 3000L
@@ -1026,7 +912,12 @@ class BrowserActivity : Activity() {
 
     private fun jump(url: String) {
         val here = Sites.hostOfUrl(web.url)
-        if (here.isNotEmpty() && Sites.siteOfHost(Sites.hostOfUrl(url)) != Sites.siteOfHost(here)) askLeave(here, url) else navigate(url)
+        if (here.isNotEmpty() && Sites.siteOfHost(Sites.hostOfUrl(url)) != Sites.siteOfHost(here)) {
+            askLeave(here, url)
+        } else {
+            linkUsed()
+            navigate(url)
+        }
     }
 
     private fun askLeave(here: String, url: String) {
@@ -1035,7 +926,10 @@ class BrowserActivity : Activity() {
         leaveDialog = android.app.AlertDialog.Builder(this)
             .setTitle("Leave $here for ${Sites.hostOfUrl(url)}?")
             .setMessage("You are leaving $here.$cleared")
-            .setPositiveButton("Go") { _, _ -> navigate(url) }
+            .setPositiveButton("Go") { _, _ ->
+                linkUsed()
+                navigate(url)
+            }
             .setNegativeButton("Stay", null)
             .show()
     }
@@ -1111,6 +1005,10 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         getSystemService(ClipboardManager::class.java)?.addPrimaryClipChangedListener(clipGuard)
+        Thread {
+            val hosts = Flags.fetch(this)
+            if (hosts.isNotEmpty()) runOnUiThread { for (h in hosts) flagSite(Sites.siteOfHost(h), "sent disguised files to Null Downloader") }
+        }.start()
     }
 
     override fun onPause() {
@@ -1123,15 +1021,12 @@ class BrowserActivity : Activity() {
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()
-        downloadsDir(cacheDir).deleteRecursively()
     }
 
     override fun onDestroy() {
         if (::popSheet.isInitialized) popSheet.dismiss()
-        if (::dlSheet.isInitialized) dlSheet.dismiss()
         if (::bmSheet.isInitialized) bmSheet.dismiss()
         leaveDialog?.dismiss()
-        if (::dl.isInitialized) dl.shutdown()
         if (::pop.isInitialized) pop.cancelPick()
         if (::line.isInitialized) line.shutdown()
         if (::web.isInitialized) {

@@ -14,7 +14,9 @@ object HandOff {
     const val MAX_SIGNIN = 8192
     const val HAND_OFF = "io.github.kd8pgk.nulldownloader.HandOffActivity"
     const val EXTRA_SIGNIN = "io.github.kd8pgk.nulldownloader.extra.SIGNIN"
+    const val EXTRA_QUIET = "io.github.kd8pgk.nulldownloader.extra.QUIET"
     const val REQ_HAND_OFF = 7301
+    const val SENT = "Sent to Null Downloader"
 
     @Suppress("DEPRECATION")
     fun installed(c: Context): Boolean = try {
@@ -80,13 +82,25 @@ object HandOff {
         val links = linksFor(urls)
         if (links.isEmpty()) return "There is no web link to send."
         if (!installed(a)) return "Null Downloader Mobile is not installed."
+        if (Signer.isOurs(a, PACKAGE, Signer.NULL_DOWNLOADER_CERT)) {
+            val q = Intent(Intent.ACTION_SEND)
+                .setClassName(PACKAGE, HAND_OFF)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, links.joinToString("\n"))
+                .putExtra(EXTRA_QUIET, true)
+            try {
+                a.startActivityForResult(q, REQ_HAND_OFF)
+                return SENT
+            } catch (e: ActivityNotFoundException) {
+            }
+        }
         val i = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .setPackage(PACKAGE)
             .putExtra(Intent.EXTRA_TEXT, links.joinToString("\n"))
         return try {
             a.startActivity(i)
-            "Sent ${links.size} link${if (links.size == 1) "" else "s"} to Null Downloader. No sign-in or cookie goes with ${if (links.size == 1) "it" else "them"}."
+            "Sent ${links.size} link${if (links.size == 1) "" else "s"} to Null Downloader, which opens and asks before it downloads anything. No sign-in or cookie goes with ${if (links.size == 1) "it" else "them"}."
         } catch (e: ActivityNotFoundException) {
             "Null Downloader Mobile did not take the link."
         }

@@ -24,10 +24,6 @@ class ViewGuard(private val web: WebView, private val changed: () -> Unit) {
         private set
 
     @Volatile
-    var asking = true
-        private set
-
-    @Volatile
     var userAgent = ""
 
     @Volatile
@@ -41,7 +37,6 @@ class ViewGuard(private val web: WebView, private val changed: () -> Unit) {
         val next = ViewTier.normalize(n)
         val was = tier
         tier = next
-        asking = false
         web.settings.javaScriptEnabled = ViewTier.scriptsOn(next)
         val url = web.url
         if (next != was && url != null && (url.startsWith("http://") || url.startsWith("https://"))) web.reload()

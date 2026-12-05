@@ -59,10 +59,12 @@ object KeepAlive {
         val nm = c.getSystemService(NotificationManager::class.java)
         Thread({
             var idle = 0
+            var tick = 0
             while (true) {
-                synchronized(lock) { if (gen != mine) return@Thread }
+                synchronized(lock) { if (gen != mine) { Hold.release(); return@Thread } }
                 if (Engine.queue.pending()) idle = 0 else idle += 1
                 if (idle >= 2) break
+                if (tick++ % 30 == 0) Hold.renew(c)
                 try {
                     nm?.notify(Notes.ID, Notes.build(c))
                 } catch (e: Exception) {
@@ -73,6 +75,7 @@ object KeepAlive {
                 if (gen != mine) return@Thread
                 attached = false
             }
+            Hold.release()
             Engine.flush()
             onDone()
         }, "null-downloader-keepalive").apply {
@@ -82,6 +85,7 @@ object KeepAlive {
     }
 
     fun detach() {
+        Hold.release()
         synchronized(lock) {
             gen += 1
             attached = false

@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const armed = new Map();
 const forms = new Set();
 const labs = new Set();
+const verifies = new Set();
 const picks = new Map();
 let last = null;
 
@@ -189,6 +190,7 @@ function analysisPanel(item) {
     box.appendChild(el('div', 'hint', `Only this extract is sent, not the file: ${look.chars} characters${look.cut ? ' (cut to fit; the file holds more)' : ''}, with the file's name, size and why it was held. It is sent only when you press a Send button, straight to that company, and not saved.`));
     const pre = el('pre', 'extract', look.preview + (look.chars > look.preview.length ? `\n… ${look.chars - look.preview.length} more characters` : ''));
     box.appendChild(pre);
+    box.appendChild(btn('Copy extract', '', 'Copy the whole extract to the clipboard; the clipboard is cleared after 60 seconds', () => act(window.dd.copyExtract(item.id))));
   }
   const bar = el('div', 'picker-bar');
   const send = (provider, label) => {
@@ -214,6 +216,27 @@ function analysisPanel(item) {
     if (a.ok) box.appendChild(el('pre', 'answer', a.text));
   }
   return box;
+}
+
+function verifyForm(item) {
+  const f = el('form', 'signin');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = 'Paste the SHA-256 the publisher gives';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.setAttribute('aria-label', 'SHA-256');
+  const go = btn('Check', 'primary', 'Compare it with this file', () => {});
+  go.type = 'submit';
+  f.append(input, go);
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = input.value;
+    input.value = '';
+    verifies.delete(item.id);
+    act(window.dd.verifyDigest(item.id, text));
+  });
+  return f;
 }
 
 function signinForm(item) {
@@ -415,9 +438,14 @@ function actions(item, index, count) {
   }
   if (s === 'failed' || s === 'login' || s === 'room') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
   if (s === 'ready') add(releaseButton(item));
+  if (s === 'ready') add(btn(verifies.has(item.id) ? 'Hide verify' : 'Verify SHA-256…', '', 'Check the file against a SHA-256 the publisher gives', () => {
+    if (verifies.has(item.id)) verifies.delete(item.id);
+    else verifies.add(item.id);
+    render(last);
+  }));
   if (s === 'ready' && item.verdict !== 'clean') {
     if (!item.look) add(btn('Look inside', '', 'Find the hidden parts and show what they say; nothing is sent anywhere', () => act(window.dd.lookInside(item.id))));
-    if (item.look && item.look.cleanable && item.look.regions.length) add(btn('Make clean copy', 'primary', 'Rebuild the picture from its own parts only, check it again, and add it ready to release; the original stays held', () => act(window.dd.cleanCopy(item.id))));
+    if (item.look && item.look.cleanable && item.look.regions.length) add(btn('Make clean copy', 'primary', 'Rebuild the file from its own parts only, check it again, and add it ready to release; the original stays held', () => act(window.dd.cleanCopy(item.id))));
     add(btn(labs.has(item.id) ? 'Hide analysis' : 'Analyze…', 'warn', 'Send the hidden parts to Claude or Gemini for a second opinion', () => {
       if (labs.has(item.id)) labs.delete(item.id);
       else {
@@ -437,6 +465,11 @@ function actions(item, index, count) {
   if (s === 'ready' && labs.has(item.id)) {
     const wrap = el('div', 'actions-wide');
     wrap.append(box, analysisPanel(item));
+    return wrap;
+  }
+  if (s === 'ready' && verifies.has(item.id)) {
+    const wrap = el('div', 'actions-wide');
+    wrap.append(box, verifyForm(item));
     return wrap;
   }
   if (s === 'login' && forms.has(item.id)) {
@@ -539,7 +572,7 @@ function rowFor(old, item, index, count) {
   li.dataset.state = item.state;
   const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
   const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, item.feed ? item.feed.episodes.length : 0, item.feed ? following(item.feed.url) : false, wait]);
-  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0, Boolean(item.look), labs.has(item.id), item.look ? item.look.chars : 0, item.answers || null, last && last.ai ? [last.ai.claude, last.ai.gemini, last.ai.geminiModel] : null]);
+  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0, Boolean(item.look), labs.has(item.id), verifies.has(item.id), item.look ? item.look.chars : 0, item.answers || null, last && last.ai ? [last.ai.claude, last.ai.gemini, last.ai.geminiModel] : null]);
   if (li.dataset.infoKey !== infoKey) {
     const fresh = info(item);
     if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);
@@ -571,6 +604,8 @@ function render(s) {
   $('linestate').className = s.line.slow ? 'slow' : 'fast';
   $('linerate').textContent = rate(s.line.rate);
   $('mode').value = s.line.mode;
+  $('linksbtn').textContent = s.links ? 'Links: On' : 'Links: Off';
+  $('linksbtn').classList.toggle('warn', Boolean(s.links));
   $('dest').textContent = s.dest;
   $('dest').title = s.dest;
   $('all').textContent = s.stopped ? 'Resume all' : 'Pause all';
@@ -618,8 +653,61 @@ $('addform').addEventListener('submit', (e) => {
   });
 });
 
+function closeMenu() {
+  $('menu').hidden = true;
+  $('menubtn').setAttribute('aria-expanded', 'false');
+}
+$('menubtn').addEventListener('click', () => {
+  $('menu').hidden = !$('menu').hidden;
+  $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
+});
+$('menu').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b && !b.hasAttribute('data-keep')) closeMenu();
+});
+$('menu').addEventListener('change', (e) => {
+  if (e.target.id === 'update') closeMenu();
+});
+document.addEventListener('mousedown', (e) => {
+  if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeMenu();
+});
+window.dd.version().then((v) => {
+  $('ver').textContent = v;
+});
+$('update').addEventListener('change', () => {
+  const v = $('update').value;
+  $('update').value = '';
+  if (v) act(window.dd.addUpdate(v));
+});
+$('linksbtn').addEventListener('click', (e) => {
+  if (e.isTrusted) act(window.dd.linksToggle());
+});
+document.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (e.isTrusted && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) setTimeout(() => window.dd.clearClipboard(), 0);
+});
 $('mode').addEventListener('change', () => act(window.dd.lineMode($('mode').value)));
 $('all').addEventListener('click', () => act(last && last.stopped ? window.dd.resumeAll() : window.dd.pauseAll()));
+$('releaseall').addEventListener('click', () => act(window.dd.releaseAll()));
+let removeArmed = false;
+$('removeall').addEventListener('click', () => {
+  const b = $('removeall');
+  if (!removeArmed) {
+    removeArmed = true;
+    b.textContent = 'Click again to remove all';
+    setTimeout(() => {
+      removeArmed = false;
+      b.textContent = 'Remove all';
+    }, 5000);
+    return;
+  }
+  removeArmed = false;
+  b.textContent = 'Remove all';
+  act(window.dd.removeAll());
+});
 $('clear').addEventListener('click', () => act(window.dd.clearFinished()));
 $('folder').addEventListener('click', () => act(window.dd.chooseFolder()));
 

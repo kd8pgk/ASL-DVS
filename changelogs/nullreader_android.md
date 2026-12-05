@@ -1,6 +1,32 @@
 # Null Reader Mobile changelog
 
-Current version: `0.5.3`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.10.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.10.0 (2026-12-04)
+
+Saving bookmarks goes through one shared `SafeFile.kt`, an exact copy of Null Downloader Mobile's, and `Bytes.kt` (the byte readers and SHA-256 that `Zip.kt`, `Mobi.kt`, `Huffcdic.kt` and bookmarks each had their own of) and `ClosedProvider.kt` are shared the same way; behaviour is unchanged.
+
+## 0.9.0 (2026-12-04)
+
+**The clipboard is cleared after every use.** Pasting into any field (bookmark names and the like) clears it at once (`WipeEditText`, `ClipWipe.kt`, an exact copy of Null Downloader Mobile's).
+
+## 0.8.0 (2026-12-04)
+
+**Harder to fake a tap on the menu** (`Chrome.kt`, still identical in the three apps). The ⋮ button, the menu and its items ignore touches while another window is drawn over them (`filterTouchesWhenObscured`), which stops an overlay app from tapping for the user.
+
+## 0.7.0 (2026-12-04)
+
+- **The ⋮ menu is a layer over the page** (a pop-up window under the ⋮ button): it never moves the page, one tap on ⋮ opens it and the next closes it, as does a tap outside or Back. Toggles stay open and update in place; actions close it first.
+- The menu follows the light theme when it is opened.
+
+## 0.6.0 (2026-12-04)
+
+The top of the screen is now the same in all three Null Android apps: a title line (the app name and a small version number, nothing else), then an input row with a right-justified **⋮** menu holding the tools and options. `Chrome.kt` (title line, ⋮ button, dropdown) is kept identical in the three apps apart from the package line (`KT_COPIES`).
+
+- **Title line** "Null Reader" with the version.
+- **Row 2**: **Open**, a one-line file info, **Prev**, **Next**, then ⋮.
+- **⋮ menu** holds Bookmark, Bookmarks, As written / Formatted / Reflow / Pages, text smaller and larger, Theme and Awake. Items that need a book open are greyed until one is.
+- Still asks for no permission.
 
 ## 0.5.3 (2026-12-03)
 

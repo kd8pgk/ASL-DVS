@@ -1,7 +1,6 @@
 package io.github.kd8pgk.nulldownloader
 
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -47,7 +46,7 @@ object QueueStore {
             val fields = listOf(
                 "url" to it.url, "host" to it.host, "name" to it.name, "state" to it.state, "reason" to it.reason,
                 "verdict" to it.verdict, "label" to it.label, "sha" to it.sha, "saved" to it.saved, "savedName" to it.savedName,
-                "fixedName" to it.fixedName, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
+                "fixedName" to it.fixedName, "expect" to it.expect, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
             )
             b.append("{\"id\":").append(it.id)
             for ((k, v) in fields) b.append(',').append(quote(k)).append(':').append(quote(v))
@@ -75,6 +74,7 @@ object QueueStore {
         val fixed = MiniJson.text(m["fixedName"], MAX_TEXT)
         it.fixedName = if (fixed.isEmpty()) "" else Names.safe(fixed)
         it.asFile = m["asFile"] == true
+        it.expect = MiniJson.text(m["expect"], 64).takeIf { s -> SHA.matches(s) } ?: ""
         it.verdict = MiniJson.text(m["verdict"], 20).takeIf { v -> v in VERDICTS } ?: ""
         it.label = MiniJson.text(m["label"], 60)
         it.sha = MiniJson.text(m["sha"], 64).takeIf { s -> SHA.matches(s) } ?: ""
@@ -140,6 +140,7 @@ object QueueStore {
         copy.job.finalUrl = it.job.finalUrl
         copy.asFile = it.asFile
         copy.fixedName = it.fixedName
+        copy.expect = it.expect
         if (copy.state == DownloadQueue.READY) {
             copy.state = DownloadQueue.WAITING
             copy.verdict = ""
@@ -148,9 +149,10 @@ object QueueStore {
     }
 }
 
-class StoreFile(private val dir: File, private val name: String = "queue.json") {
-    val file get() = File(dir, name)
-    val damaged get() = File(dir, "$name.damaged")
+class StoreFile(dir: File, name: String = "queue.json") {
+    private val safe = SafeFile(dir, name)
+    val file get() = safe.file
+    val damaged get() = safe.damaged
 
     fun read(): Pair<Restored?, String> {
         val f = file
@@ -162,29 +164,13 @@ class StoreFile(private val dir: File, private val name: String = "queue.json") 
         }
         val r = QueueStore.decode(text)
         if (r == null) {
-            damaged.delete()
-            if (!f.renameTo(damaged)) f.delete()
+            safe.setAside()
             return null to "The saved queue could not be read, so it was set aside and the queue starts empty."
         }
         return r to if (r.dropped > 0) "${r.dropped} saved download${if (r.dropped == 1) " was" else "s were"} not brought back (a link that is no longer accepted)." else ""
     }
 
-    @Synchronized
-    fun write(text: String): Boolean {
-        dir.mkdirs()
-        val tmp = File(dir, "$name.tmp")
-        return try {
-            FileOutputStream(tmp).use {
-                it.write(text.toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            if (!tmp.renameTo(file)) throw IllegalStateException("not moved")
-            true
-        } catch (e: Exception) {
-            tmp.delete()
-            false
-        }
-    }
+    fun write(text: String): Boolean = safe.write(text)
 }
 
 class SaveLater(private val delayMs: Long, private val save: () -> Unit) {
