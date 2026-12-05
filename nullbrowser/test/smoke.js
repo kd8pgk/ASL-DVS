@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const net = require('node:net');
 const { execFileSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
