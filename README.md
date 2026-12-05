@@ -31,6 +31,7 @@ By KD8PGK, written with Claude (Anthropic).
 | Node Monitor (nodemon) | `nodemon_v*.py` | 7777 | Allmon3-style status page for the node: an Overview of every node and links to the node's other tools, its ASL3 registration, every link on the main public node and on each private node (state, mode, direction, time connected), and what the DVSwitch, M17 and SvxLink gateways are tuned to, each read from the service's own status. Link state is polled from Asterisk's manager interface (AMI). Link commands (every ilink operation) from drop-down menus. Installed by the installer or instmon. |
 | Pi-Piper TTS | `piper_dashboard_v*.py` | 8765 | Text-to-speech dashboard for a Piper TTS install: pick a voice, run a file or pasted text, stream or save WAV, export 8 kHz audio, and optionally play on the node or store output in a Pibrary drive. Installs its own engine and voices from the Config tab. Stands alone. |
 | Terminal Monitor (termon) | `termon_v*.py` | 7878 | LAN-only web terminal and process monitor: top, htop or btop, and a root bash shell in the browser (xterm.js). HTTPS with a self-signed certificate, audit lines in the journal and syslog. The web page runs as an unprivileged user and asks a small root helper for terminals; the shell can run as a normal user with sudo instead of root (Setup card). Installs its own two services with `--install`; not yet managed by instmon or the installer. |
+| RouterFlasher | `routerflasher_v*.py` | 5555 | Run on a Debian 13 PC, not on a node. Flashes new firmware (GL.iNet or OpenWrt) onto a GL.iNet GL-AR300M16 router as a checklist of tests: finds the router, looks up and checks the firmware, backs up the flash partitions, then flashes by ssh and sysupgrade or by U-Boot recovery mode, and verifies the result. Listens on 127.0.0.1 only. |
 
 Scripts:
 
@@ -550,6 +551,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `termon_v0_2_8_20261201.py` | common (stands alone for now) |
 | `nodemon_v0_10_2_20261201.py` | common |
 | `piper_dashboard_v0_9_3_20261205.py` | common |
+| `routerflasher_v0_1_0_20261205.py` | PC only (not installed on a node) |
 | `install_all_v7_9_0_20261121.sh` | common |
 | `uninstall_all_v1_11_0_20261116.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
@@ -590,6 +592,7 @@ per tool and build:
 | [`amp_nodetalker.md`](changelogs/amp_nodetalker.md) | `amp_nodetalker_v*.py` (was `amp_nodelisten_v*.py`) |
 | [`termon.md`](changelogs/termon.md) | `termon_v*.py` |
 | [`nodemon.md`](changelogs/nodemon.md) | `nodemon_v*.py` |
+| [`routerflasher.md`](changelogs/routerflasher.md) | `routerflasher_v*.py` |
 | [`nodetalker_android.md`](changelogs/nodetalker_android.md) | `android/` (Node Talker Mobile) |
 | [`nodecontroller_desktop.md`](changelogs/nodecontroller_desktop.md) | `desktop/` (Node Controller Desktop) |
 | [`nullbrowser.md`](changelogs/nullbrowser.md) | `nullbrowser/` (Null Browser) |

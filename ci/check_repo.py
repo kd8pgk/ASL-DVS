@@ -405,7 +405,7 @@ def check_shell_comments(path, text):
         return
 
 
-SHARED_LOOK_TOOLS = {"nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "instmon", "44helper", "wifimon", "pibrary"}
+SHARED_LOOK_TOOLS = {"nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "instmon", "44helper", "wifimon", "pibrary", "routerflasher"}
 SHARED_LOOK_LINES = (
     '@font-face{font-family:"Readex Pro";',
     '--sans:"Readex Pro",Arial,Helvetica,sans-serif;',
