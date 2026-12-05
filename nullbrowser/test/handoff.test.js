@@ -56,3 +56,29 @@ test('sending: one JSON line to the running downloader; a missing one is reporte
   assert.deepEqual(await HO.sendLinks(path.join(dir, 'none.sock'), [{ url: 'https://a.example/' }]), { ok: false, reason: 'not-running' });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('flags: one JSON line asks for the disguised-file hosts; only clean host names come back; an old or missing downloader gives none', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-flags-'));
+  const file = path.join(dir, 'hand.sock');
+  const got = [];
+  let answer = '{"ok":true,"hosts":["evil.example","bad host","x.example/y",5,"ok-2.example"]}\n';
+  const server = net.createServer((c) => {
+    let b = '';
+    c.setEncoding('utf8');
+    c.on('data', (d) => {
+      b += d;
+      if (b.includes('\n')) {
+        got.push(JSON.parse(b));
+        c.end(answer);
+      }
+    });
+  });
+  await new Promise((r) => server.listen(file, r));
+  assert.deepEqual(await HO.askFlags(file), { ok: true, hosts: ['evil.example', 'ok-2.example'] });
+  assert.deepEqual(got[0], { v: 1, op: 'flags' });
+  answer = '{"ok":false,"message":"not a hand-off message"}\n';
+  assert.deepEqual(await HO.askFlags(file), { ok: false, hosts: [], reason: 'refused' });
+  server.close();
+  assert.deepEqual(await HO.askFlags(path.join(dir, 'none.sock')), { ok: false, hosts: [], reason: 'not-running' });
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('dd', {
   open: (id) => ipcRenderer.invoke('open', Number(id)),
   show: (id) => ipcRenderer.invoke('show', Number(id)),
   lineMode: (mode) => ipcRenderer.invoke('line-mode', String(mode)),
+  linksToggle: () => ipcRenderer.invoke('links-toggle'),
+  clearClipboard: () => ipcRenderer.invoke('clear-clipboard'),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   stageDisk: (id) => ipcRenderer.invoke('stage-disk', Number(id)),
   openBrowser: (id) => ipcRenderer.invoke('open-browser', Number(id)),

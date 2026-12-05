@@ -12,6 +12,8 @@ const ST = require('./store');
 const PG = require('./page');
 const L = require('./launcher');
 const H = require('./handoff');
+const GT = require('./gate');
+const OF = require('./offenders');
 const FE = require('./feed');
 const FD = require('./feeds');
 const crypto = require('node:crypto');
@@ -47,7 +49,7 @@ const dev = !app.isPackaged;
 const base = R.ramBase(dev ? process.env.DD_RAM_BASE || '' : '');
 const HOME = os.homedir();
 const meter = S.createMeter();
-const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'auto', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
+const st = { win: null, ram: null, disk: null, data: '', ses: null, mode: 'off', dest: '', destPicked: false, notice: '', pushTimer: null, saveTimer: null, closing: false };
 const secrets = new Map();
 const feedState = { list: [], checking: '', startedAt: Date.now(), forced: new Set(), timer: null };
 const FEED_CHECK_MS = 2 * 60 * 1000;
@@ -358,6 +360,7 @@ function runItem(item, notify) {
       fs.renameSync(item.file, held);
       const sha = await Q.hashFile(held);
       const check = EX.judge(await Q.checkFile(held, name, item.type), sha, item.expect);
+      if (offenders.disguised(check.verdict, check.reason) && offenders.note(item.host)) say(offenders.announcement());
       return { state: 'ready', name, sha, verdict: check.verdict, label: check.label, reason: check.reason, total: check.size, got: check.size };
     } catch (err) {
       return { state: 'failed', reason: `the quarantine check failed (${err.code || err.message})` };
@@ -366,6 +369,8 @@ function runItem(item, notify) {
   return { promise, abort: handle.abort };
 }
 
+const links = GT.createGate();
+const offenders = OF.createOffenders();
 const queue = QU.createQueue(runItem, { discard });
 
 function saveNow() {
@@ -430,7 +435,7 @@ function lookView(id) {
 }
 
 function state() {
-  return { ai: { claude: ai.keys.has('claude'), gemini: ai.keys.has('gemini'), geminiModel: ai.geminiModel, claudeModel: AN.CLAUDE_MODEL }, items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id), look: lookView(i.id), answers: ai.answers.get(i.id) || null })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
+  return { ai: { claude: ai.keys.has('claude'), gemini: ai.keys.has('gemini'), geminiModel: ai.geminiModel, claudeModel: AN.CLAUDE_MODEL }, items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id), look: lookView(i.id), answers: ai.answers.get(i.id) || null })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), links: links.armed(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
 }
 
 function offer(links, how, quiet) {
@@ -936,9 +941,22 @@ function registerIpc() {
     say('Removed from your applications menu and desktop; nulldl: and dsdl: links no longer open here.');
     return launcherReply({ ok: true });
   });
+  ipcMain.handle('links-toggle', () => {
+    const on = links.toggle();
+    say(on ? 'Links are on for one link: use Open in browser or Open in Null Browser. They turn off by themselves after a minute.' : '');
+    return on;
+  });
+  ipcMain.handle('clear-clipboard', () => {
+    clipboard.clear();
+    return true;
+  });
   ipcMain.handle('open-nullbrowser', async (e, id) => {
     const item = queue.get(id);
     if (!item || !nullBrowserHandles()) return false;
+    if (!links.use()) {
+      say('Links are off. Open the menu and tap Links, then tap Open in Null Browser.');
+      return false;
+    }
     const link = P.normalizeLink(item.url);
     if (link.error) return false;
     try {
@@ -953,6 +971,10 @@ function registerIpc() {
   ipcMain.handle('open-browser', async (e, id) => {
     const item = queue.get(id);
     if (!item) return false;
+    if (!links.use()) {
+      say('Links are off. Open the menu and tap Links, then tap Open in browser.');
+      return false;
+    }
     const link = P.normalizeLink(item.url);
     if (link.error) return false;
     try {
@@ -1209,10 +1231,13 @@ if (!primary) {
     const first = L.linksFromArgv(process.argv.slice(1));
     if (first.length) offer(first, 'the command line');
     let nbWas = nullBrowserHandles();
+    let linksWas = false;
     setInterval(() => {
       const now = nullBrowserHandles();
-      if (now !== nbWas) {
+      const on = links.armed();
+      if (now !== nbWas || on !== linksWas) {
         nbWas = now;
+        linksWas = on;
         push();
       }
     }, 5000).unref();
@@ -1220,7 +1245,7 @@ if (!primary) {
       H.startServer(st.ram.dir, (msg) => {
         offer(msg.links, msg.from, msg.quiet);
         return { ok: true, waiting: incoming.length };
-      }).then((h) => {
+      }, () => offenders.take()).then((h) => {
         if (st.closing && h) h.close();
         else st.hand = h;
       });

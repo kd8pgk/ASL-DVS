@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_2_20261201.py`.
+Current file: `piper_dashboard_v0_9_3_20261205.py`.
+
+## 0.9.3 (2026-12-05)
+
+**Cancel a run.** The Stop button (it only worked for Stream) is now **Cancel** and also shows during **Run (save WAV)**. It calls the new `POST /api/cancel`, which sets a flag the run and the stream check between sentences: the run stops after the sentence being spoken, the half-written WAV is removed, the page says "Cancelled" and the progress state reads `cancelled`. A cancel with nothing running does nothing, and the flag is cleared at the start of every run, so it cannot cancel the next one. Loading a voice cannot be interrupted; the cancel takes effect right after it. This is a release: the page script and a route changed.
 
 ## 0.9.2 (2026-12-01)
 

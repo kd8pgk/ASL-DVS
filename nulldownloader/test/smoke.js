@@ -262,6 +262,11 @@ async function main() {
 
   await openMenu(win);
   await win.selectOption('#mode', 'auto');
+  assert.equal(await win.textContent('#linksbtn'), 'Links: Off');
+  await win.click('#linksbtn');
+  await waitFor(async () => (await win.textContent('#linksbtn')) === 'Links: On', 'links gate on');
+  await win.click('#linksbtn');
+  await waitFor(async () => (await win.textContent('#linksbtn')) === 'Links: Off', 'links gate off');
   await openMenu(win);
   await win.click('#all');
   await waitFor(async () => (await win.textContent('#all')) === 'Resume all', 'pause all');

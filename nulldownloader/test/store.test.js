@@ -64,7 +64,7 @@ test('what is read back is cleaned: bad links, unknown states and odd numbers dr
   assert.equal(s.items[2].total, 0);
   assert.equal(s.items[2].name, 'bashrc');
   assert.equal(s.items[4].saved, '');
-  assert.equal(s.mode, 'auto');
+  assert.equal(s.mode, 'off');
   assert.equal(s.dest, '');
   assert.equal(s.seq, 7);
   assert.equal(ST.cleanState({ format: 2, items: [] }), null);

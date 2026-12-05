@@ -1,7 +1,5 @@
 const CRASH_WINDOW_MS = 60000;
 const CRASH_COUNT = 2;
-const FAKE_FILE_WINDOW_MS = 120000;
-const FAKE_FILE_COUNT = 2;
 const POPUP_CAP_WINDOW_MS = 30000;
 const POPUP_CAP_COUNT = 3;
 const FANOUT_WINDOW_MS = 10000;
@@ -12,7 +10,6 @@ const CPU_SAMPLES = 3;
 
 function createWatchdog({ onFlag, now = Date.now }) {
   const crashes = new Map();
-  const fakeFiles = new Map();
   const popupCaps = new Map();
   const cpuStreak = new Map();
   let fanoutSite = '';
@@ -38,10 +35,6 @@ function createWatchdog({ onFlag, now = Date.now }) {
 
   function noteCrash(site) {
     bump(crashes, site, CRASH_WINDOW_MS, CRASH_COUNT, 'crashed repeatedly');
-  }
-
-  function noteFakeFile(site) {
-    bump(fakeFiles, site, FAKE_FILE_WINDOW_MS, FAKE_FILE_COUNT, 'sent disguised files repeatedly');
   }
 
   function notePopupCapped(site) {
@@ -79,15 +72,13 @@ function createWatchdog({ onFlag, now = Date.now }) {
     }
   }
 
-  return { noteCrash, noteFakeFile, notePopupCapped, noteSubresource, noteCpu };
+  return { noteCrash, notePopupCapped, noteSubresource, noteCpu };
 }
 
 module.exports = {
   createWatchdog,
   CRASH_WINDOW_MS,
   CRASH_COUNT,
-  FAKE_FILE_WINDOW_MS,
-  FAKE_FILE_COUNT,
   POPUP_CAP_WINDOW_MS,
   POPUP_CAP_COUNT,
   FANOUT_WINDOW_MS,

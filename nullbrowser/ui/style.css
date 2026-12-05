@@ -93,9 +93,6 @@ button:hover:not(:disabled) { filter: brightness(1.6); box-shadow: 0 0 12px curr
 button:active:not(:disabled) { transform: scale(.96); }
 button:disabled { opacity: .35; cursor: default; }
 button.primary { color: var(--green); border-color: var(--green-dim); }
-#line.on { color: var(--amber); border-color: var(--amber); }
-#dl[aria-expanded="true"] { color: var(--amber); border-color: var(--amber); }
-#dl:disabled { opacity: .45; }
 .dl-panel { width: 380px; }
 .dl-panel ul { list-style: none; margin: 0; padding: .3rem; max-height: 300px; overflow-y: auto; }
 .dl-panel li { display: flex; align-items: center; gap: .4rem; border-bottom: 1px solid var(--border); padding: .2rem 0; }
@@ -125,15 +122,17 @@ button.primary { color: var(--green); border-color: var(--green-dim); }
 .modal-box p { margin: 0 0 1rem; color: var(--text); }
 .modal-box .row { display: flex; justify-content: flex-end; gap: .5rem; }
 .ls-check { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--fs-sm); color: var(--text); font-weight: bold; }
-#form { flex: 1; min-width: 0; }
+#form { flex: 1; min-width: 0; display: flex; align-items: stretch; }
+#wipe { flex: none; border-left: none; border-radius: 0 4px 4px 0; padding: .4rem .7rem; font-size: var(--fs-base); line-height: 1; }
 #addr {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   font-family: var(--sans);
   font-size: var(--fs-base);
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border2);
-  border-radius: 4px;
+  border-radius: 4px 0 0 4px;
   padding: .4rem .55rem;
 }
 #addr:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber-dim); }

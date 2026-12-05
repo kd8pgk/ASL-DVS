@@ -1,6 +1,16 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.15.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.16.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.16.0 (2026-12-05)
+
+The desktop app catches up with Null Downloader Mobile 0.10.0 to 0.22.0, and gives Null Browser 0.25.0 what it needs to hand downloading over.
+
+- **Disguised files are reported** (`src/offenders.js`). Two held files in two minutes from one host that are named like one thing and are another flag the host: the notice says so, and the host name is kept in memory until Null Browser asks.
+- **One socket.** `hand.sock` also answers `{"v":1,"op":"flags"}` with `{"ok":true,"hosts":[...]}`: host names only, given once and then forgotten. Link messages are unchanged; an older Null Browser never asks.
+- **Links gate** (`src/gate.js`, an exact copy of Null Browser's). **Open in browser** and **Open in Null Browser** work only after **Links** is turned on in the ⋮ menu, and it turns itself off after that one link or after a minute. The menu button needs a real click.
+- **The clipboard is cleared after a paste** into the link box or any sign-in or key field. **Copy extract** still clears its text after 60 seconds.
+- **Line starts Off** (Fast; was Auto). Auto and Slow are still in the menu, and a saved choice is kept.
 
 ## 0.15.0 (2026-12-04)
 

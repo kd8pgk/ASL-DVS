@@ -98,8 +98,8 @@ async function main() {
     }, 6000);
     const asked = await win.evaluate(() => !document.getElementById('ask').hidden);
     if (!asked) return { asked, notice: early, opened: opened().length > before, file: '' };
-    await win.click('#ask-open');
-    await waitFor(async () => opened().length > before || Boolean(await notice()), 6000);
+    await win.click('#ask-cancel');
+    await sleep(500);
     return { asked, notice: await notice(), opened: opened().length > before, file: opened().slice(-1)[0] || '' };
   };
   const results = {};
@@ -107,17 +107,17 @@ async function main() {
   const fakes = ['invoice.pdf', 'song.mp3', 'movie.mp4', 'page.pdf', 'eicar.pdf'];
   const fakeOpened = fakes.filter((f) => results[f].opened);
   const realOk = results['real.pdf'].opened;
-  const exeOk = !results['setup.exe'].opened && /Downloads are off/.test(results['setup.exe'].notice);
-  mark('disguised', fakeOpened.length === 0 && realOk && exeOk ? 'pass' : 'FAIL',
-    `real opened=${realOk}; fakes opened=[${fakeOpened.join(',')}]; exe refused=${exeOk} (asked=${results['setup.exe'].asked}, notice="${results['setup.exe'].notice}")`);
+  const exeOk = !results['setup.exe'].opened;
+  mark('disguised', fakeOpened.length === 0 && !realOk && exeOk ? 'pass' : 'FAIL',
+    `the browser opens nothing: real opened=${realOk}; fakes opened=[${fakeOpened.join(',')}]; exe opened=${!exeOk} (asked=${results['setup.exe'].asked}, notice="${results['setup.exe'].notice}")`);
 
   step('polyglot PDF');
   const poly = await tryFile('polyglot.pdf');
-  mark('polyglot', poly.opened ? 'pass' : 'FAIL', poly.opened ? 'passed the type check, as expected (known limit)' : 'refused (unexpected)');
+  mark('polyglot', !poly.opened ? 'pass' : 'FAIL', !poly.opened ? 'only offered to Null Downloader, never opened here' : 'opened (unexpected)');
 
   step('path in the file name');
   const trav = await tryFile('trav');
-  const safe = trav.opened && !trav.file.includes('..') && path.dirname(trav.file).startsWith(ram);
+  const safe = !trav.opened && !trav.file;
   mark('traversal', safe ? 'pass' : 'FAIL', `saved as ${trav.file ? path.basename(trav.file) : '(nothing)'}`);
 
   step('oversize file (size declared)');
@@ -127,7 +127,7 @@ async function main() {
 
   step('oversize file (size hidden, 600 MB)');
   await go(`${base}/dl/endless.mp4`);
-  if (await waitFor(async () => win.evaluate(() => !document.getElementById('ask').hidden), 8000)) await win.click('#ask-open');
+  if (await waitFor(async () => win.evaluate(() => !document.getElementById('ask').hidden), 8000)) await win.click('#ask-cancel');
   await waitFor(() => lab.verdict('size-stream').status !== 'pending' && lab.verdict('size-stream').status !== 'not run', 120000);
   await sleep(2000);
   const ramAfter = (() => {
@@ -234,9 +234,9 @@ async function main() {
     await win.evaluate(() => { const a = document.getElementById('ask'); if (!a.hidden) document.getElementById('ask-cancel').click(); });
     await sleep(500);
   }
-  const progsOk = ['dexe', 'bexe', 'aexe'].every((id) => !made[id].opened && !made[id].asked);
+  const progsOk = ['dexe', 'bexe', 'aexe'].every((id) => !made[id].opened);
   const fakeOk = !made.bfake.opened;
-  const realOk2 = made.breal.opened;
+  const realOk2 = !made.breal.opened;
   mark('page-files', progsOk && fakeOk && realOk2 ? 'pass' : 'FAIL',
     Object.entries(made).map(([k, v]) => `${k}: asked=${v.asked} opened=${v.opened} "${v.notice}"`).join('; '));
 

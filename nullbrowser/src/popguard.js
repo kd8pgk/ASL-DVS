@@ -107,12 +107,7 @@ function register(fromShell) {
   ipcMain.handle('pop-panel', (e, on) => {
     if (!fromShell(e)) return { ok: false };
     st.popOpen = on === true;
-    if (st.popOpen) {
-      st.dlPanelOpen = false;
-      st.dlQueueOpen = false;
-    } else if (st.popPicking && contents()) {
-      PU.cancelAll(contents(), st.popToken);
-    }
+    if (!st.popOpen && st.popPicking && contents()) PU.cancelAll(contents(), st.popToken);
     shared.push();
     return { ok: true };
   });

@@ -253,28 +253,30 @@
     run kept (pages, storage, cache, sign-ins, allowed sites, trusted
     certificates, queues, watchdog counts, downloads in the RAM folder). It
     keeps bookmarks and `quarantine/`, and the toolbar settings.
-  - Downloads (0.15.0): off by default and asked each run (nothing stored).
-    The **Download** list holds only the main page's links to the allowed
-    types (`KINDS` in `src/download.js`: PDF, MP3, WAV, WebM, MP4, JPG, PNG,
-    GIF, MPEG, WebP); each file is fetched with no cookies (`credentials:
-    'omit'`), checked in `dlq/` in the RAM folder (`src/download.js`:
-    structure, hidden code, SHA-256), then saved to Downloads with an atomic
-    `.nb-partial-` write and a no-overwrite link. Cookies are sent only on a
-    401/403 **Retry with sign-in** for one file, held in memory, and dropped.
-    The right-click menu (0.21.0, tabs) has no download entry; the list is the only way in.
-  - Three written exceptions now: the **Screenshot** (0.13.0), user-started
-    downloads (0.15.0) and the **Add to menu** launcher (0.18.0). Each writes
-    outside the RAM folder only after a deliberate user action, and nothing
-    else does.
+  - **Downloading moved to Null Downloader (0.25.0).** Null Browser downloads
+    nothing itself; the download list, queue, checks and the PDF/audio/video
+    **Open?** flow (`download.js`, `downloads.js`, `files.js`) are gone, as on
+    Null Browser Mobile 0.16.0. A file the page offers (`will-download`) is
+    cancelled and asks **Send NAME from HOST to Null Downloader?** in the bar
+    under the toolbar (`offerDownload`, `src/offer.js`): **Send** hands the plain
+    link over (no sign-in), **Cancel** drops it; one question at a time, and a
+    file the page makes itself (`blob:`, `data:`) is refused with a notice. PDF,
+    audio and video pages are still turned into offers by a
+    `Content-Disposition: attachment` header. The menu has **Send page to Null
+    Downloader**. Nothing starts at launch: no downloads question, and View
+    starts at the full page.
+  - Two written exceptions now: the **Screenshot** (0.13.0) and the **Add to
+    menu** launcher (0.18.0). Each writes outside the RAM folder only after a
+    deliberate user action, and nothing else does.
   - **Real home (0.17.1).** The AppImage launcher points `HOME` at the RAM
     folder before the app starts, so the app never uses `HOME` or
     `os.homedir()` for the real home: it takes `NULLBROWSER_REAL_HOME` (set by
-    the launcher, and by `main.js` for a source run, `R.realHome`). Downloads,
-    screenshots and the launcher all use it. A restart (the JIT button)
+    the launcher, and by `main.js` for a source run, `R.realHome`). Screenshots
+    and the launcher use it. A restart (the JIT button)
     goes through `$APPIMAGE` or the launcher script, with the RAM folder, `HOME`
     and `TMPDIR` of the old run taken out of its environment.
-  - **View (0.20.0, `src/view.js`, `src/viewmain.js`).** Asked at each start
-    like downloads; unanswered means the full page. Five levels (pictures
+  - **View (0.20.0, `src/view.js`, `src/viewmain.js`).** Never asked at start
+    (0.25.0): it starts at the full page. Five levels (pictures
     only, +text, +links, +the page's own layout and media without scripts,
     full page) set by four tiered tick boxes. Below the full page the
     response's own security policy and report headers are replaced
@@ -331,7 +333,10 @@
     **Send link with *host* sign-in…** (that site's cookies from the in-memory
     session, one line, 8 KB at most), sent over the downloader's socket
     (`/dev/shm/null-downloader-<uid>/hand.sock`, then the old
-    `desktop-downloader-<uid>` one), never written; the message carries `quiet: true`
+    `desktop-downloader-<uid>` one), never written; the same socket answers one
+    more question, `{"v":1,"op":"flags"}`, with the hosts Null Downloader saw send
+    disguised files (host names only, given once; asked when the window gets
+    focus, `pollFlags`), which are cleared like a watchdog hit; the message carries `quiet: true`
   (0.24.2) so a Null Downloader 0.11.0 or later does not come to the front; with no
     downloader running a link without a sign-in goes out as a `nulldl:` link and a
     sign-in is never sent. A link given at start or by a second start
@@ -342,10 +347,7 @@
     `quarantine/` inside the RAM folder and checked there first
     (`src/shot.js`: `%PDF-`/`%%EOF`, a page, a size limit, the recorded hash).
     No other code path may write outside the RAM folder.
-  - No downloads. A PDF, audio or video file (by type, checked against its
-    first bytes) is fetched into the RAM folder and handed to the system app
-    only after the user answers **Open** (never before; a file that finishes
-    first waits for the answer). Anything else is refused. Camera, microphone,
+  - No downloads (see above). Camera, microphone,
     location, notifications and every device are denied. Only http and https pages; subresources also ws, wss, data and
     blob.
   - https first (public http is upgraded; "Open anyway (not secure)" when a site
@@ -369,8 +371,9 @@
     on one site, redirects included, is unaffected. **Allow for this site**
     exempts it from this too, for as long as it stays allowed.
   - A watchdog (`src/watchdog.js`) clears a site the same way, with a notice
-    naming it and why, when it crashes the page twice in a minute, sends two
-    disguised files in two minutes, keeps opening pop-ups after the pop-up
+    naming it and why, when it crashes the page twice in a minute, is reported
+    by Null Downloader for disguised files (0.25.0: the count lives in
+    Null Downloader's `offenders.js`), keeps opening pop-ups after the pop-up
     cap three times in thirty seconds, has its page contact fifteen
     different hosts in ten seconds, or pins the page's process above 60% of
     a CPU core for three five-second samples running while nothing is
@@ -380,17 +383,34 @@
     ignored, and a page that does not answer within 2 seconds when you leave
     it (stuck in a print dialog, for example) has its process ended and the
     navigation goes on.
-  - The clipboard is off everywhere (0.10.0). `src/noclip.js`, a frame
-    preload on the page session (`nodeIntegrationInSubFrames` so it runs in
-    every frame), locks `execCommand` copy/cut/paste, the Clipboard API and
-    the copy/cut/paste events before page code runs. `clipKey` drops
+  - The clipboard is off until you turn it on (0.10.0; a deliberate gate since
+    0.25.0, `src/gate.js`, an exact copy of Null Downloader's, like `Gate.kt`
+    on Mobile). `src/noclip.js`, a frame preload on the page session
+    (`nodeIntegrationInSubFrames` so it runs in every frame), always locks
+    `execCommand` copy/cut/paste and the Clipboard API (`navigator.clipboard`
+    stays refused even when the clipboard is on), and drops the
+    copy/cut/paste events unless the gate is on and the event is a real user
+    one (`isTrusted`; it asks the main process with `nb-clip-armed`). The ⋮
+    menu's **Clipboard** button turns it on: copy or cut, then paste; it turns
+    itself off after the paste, after a minute, when tapped again or on ✕, and
+    the clipboard is cleared each time it turns off. `clipKey` drops
     Ctrl+C/X/V, Ctrl+Insert, Shift+Insert and Shift+Delete in pages, allowed
-    pop-ups and the toolbar; the toolbar also drops paste, drop and
-    middle-click. There is no page context menu and no Copy entry; the only
-    right-click menu is the browser's own tab menu (below).
-  - Slow line (0.11.0, `src/slow.js`, `src/vieworder.js`): a **Line** row
-    with Slow (Auto/On/Off), Images (On/Off), Save-Data and Read ahead
-    (both off by default); nothing is saved. In slow mode image requests are
+    pop-ups and the toolbar only while it is off; the toolbar also always drops
+    drop and middle-click. There is no page context menu and no Copy entry;
+    the only right-click menu is the browser's own tab menu (below).
+  - **Links gate (0.25.0, `src/gate.js`, like `Gate.kt` on Mobile).** A link
+    the page follows, a script's jump (`will-navigate`) and a link that opens a
+    new window do nothing and say so, until the ⋮ menu's **Links** is on. It
+    turns off after one link (on a link to another site, when you answer
+    **Go**; **Stay** keeps it on), after a minute, when tapped again or on ✕.
+    Free: typed addresses, back, forward, reload, bookmarks, redirects, `#anchor`
+    jumps, and the right-click menu's own entries (open in a tab, send to Null
+    Downloader). The menu buttons need a real click (`isTrusted`). A line under
+    the toolbar says what is on; its **Turn off** button ends both.
+  - Slow line (0.11.0, `src/slow.js`, `src/vieworder.js`): Slow
+    (Auto/On/Off, starts Off since 0.25.0), Images (On/Off, starts On),
+    Save-Data and Read ahead (both off by default), now flat toggles in the ⋮
+    menu like Mobile's (the **Line** bar is gone); nothing is saved. In slow mode image requests are
     held and fetched one at a time by the main process (`net.request`, with
     range resume) in viewing order from the frame preload's position report,
     then served from memory on the `nbimg:` scheme (added to each page's
@@ -516,6 +536,16 @@
   cookie that came with one becomes that file's in-memory sign-in on **Add**.
   The window never sees the cookie. **Open in Null Browser** is on once
   `x-scheme-handler/nullbrowser` is registered. It is not a network port.
+- **Flags, Links gate, clipboard wipe (0.16.0, `src/offenders.js`,
+  `src/gate.js`).** `hand.sock` also answers `{"v":1,"op":"flags"}` with
+  `{"ok":true,"hosts":[...]}`: the hosts that sent disguised files (two held
+  files named like one thing and another, from one host, in two minutes), host
+  names only, given once and forgotten (Null Browser 0.25.0 asks when its window
+  gets focus and clears those sites). **Open in browser** and **Open in Null
+  Browser** work only after **Links** is on in the ⋮ menu, and it turns itself
+  off after one use or a minute (`gate.js` is an exact copy of Null Browser's).
+  A paste into the link box or any sign-in or key field clears the clipboard.
+  Line starts Off (Fast).
 - **Hand-off and launcher (0.4.0, `src/launcher.js`).** Links come from the
   command line, a second start (`requestSingleInstanceLock` data) or a `nulldl:`
   (or old `dsdl:`)
@@ -567,11 +597,14 @@
   GitHub downloads are marked Stable/Testing from the release's pre-release
   flag. Null Downloader Mobile 0.7.0 has the same (`Suspect.kt`, `Analyze.kt`).
 - **Copies of Null Browser code stay exact.** The slow-line meter and backoff
-  (`src/slow.js`), the quarantine checks (`src/quarantine.js`), the refused
+  (`src/slow.js`), the refused
   switches and the Downloads lookup (`src/policy.js`) and `ramBase` are copied
   from `nullbrowser/src/`; `JS_COPIES` in `ci/check_repo.py` fails a copy that
   differs. Change the Null Browser original and the copy in the same pull
-  request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only.
+  request. The `rammaid*`/`litterbug*` names stay in `nullbrowser/` only. The
+  quarantine checks (`src/quarantine.js`) are Null Downloader's alone since Null
+  Browser stopped downloading (0.25.0); `src/gate.js` is an exact copy of Null
+  Browser's (`JS_COPIES`).
 - **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
   restarts and staging on disk when RAM is short (0.2.0); 3 page links and
   sign-in (0.3.0); 4 Add to menu, a link scheme (`dsdl:`, now `nulldl:`) and command-line
@@ -935,7 +968,7 @@
   verdict and says so in the reason; a mismatch makes the file `held`. A file
   with no expected digest is unchanged (the app's own hash only proves the copy
   was not damaged). `expect` is kept in `queue.json`; it is public, not a secret.
-- **Desktop top (Null Downloader 0.13.0, Null Reader 0.4.3, Null Browser 0.24.3).** The three desktop apps use the Android top: a title line (name and small version from `app.getVersion()`), an input row and a right-justified **⋮** menu (`#menubtn`, `#menu`) that holds the rest; the smoke tests open it with `openMenu`. Null Browser's toolbar is 74 px (`TOOLBAR` in `src/main.js` and the `74` in `ui/style.css` and `ui/app.js` go together).
+- **Desktop top (Null Downloader 0.13.0, Null Reader 0.4.3, Null Browser 0.24.3).** The three desktop apps use the Android top: a title line (name and small version from `app.getVersion()`), an input row and a right-justified **⋮** menu (`#menubtn`, `#menu`) that holds the rest; the smoke tests open it with `openMenu`. Null Browser's toolbar is 74 px (`TOOLBAR` in `src/main.js` and the `74` in `ui/style.css` and `ui/app.js` go together). Null Browser's **✕** (clear everything) sits at the end of the address field in the input row, never in the menu, so it is always reachable; its menu holds Slow, Images, Save-Data, Read ahead, Screenshot, Include toolbar, Send page, View, Pop-ups, Clipboard, Links, RAM folder, Add to menu and JIT.
 - **Release all / Remove all (0.20.0, desktop 0.12.0).** Release all saves only ready files with a clean verdict, in queue order; anything with a warning stays held. Remove all cancels and removes every item in queue order (a confirm first) and never touches files already released.
 - **Desktop catch-up (Null Downloader 0.11.0).** The desktop app has the same
   expected-digest check (`src/expect.js`), **Update Null apps…**
@@ -943,7 +976,7 @@
   (main-process clipboard write, cleared after 60 s), waiting links kept in
   `queue.json` (no sign-in) and the quiet hand-off. Change one side and the
   other in the same pull request.
-- **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`).** Two held
+- **Disguised files (0.11.0, `Offenders.kt`, `FlagsProvider.kt`; desktop 0.16.0, `src/offenders.js`, the `flags` request on `hand.sock`).** Two held
   files in two minutes that are named like one thing and are another, from one
   host, flag that host: a notice here, and Null Browser Mobile (which asks the
   provider `io.github.kd8pgk.nulldownloader.flags` when it comes to the front)
