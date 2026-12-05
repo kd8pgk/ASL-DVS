@@ -8,8 +8,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -763,6 +765,35 @@ class Web(unittest.TestCase):
         for body in ({"nic": "eth0; reboot"}, {"router_ip": "8.8.8.8"}, {"router_ip": "127.0.0.1"}, {"method": "C"},
                      {"fw": "../../etc/passwd"}, {"password": "a\nb"}):
             self.assertEqual(r.api.call("POST", "/api/settings", body)[0], 400, body)
+
+
+class Script(unittest.TestCase):
+    def test_the_file_run_as_a_script_serves_its_page(self):
+        tmp = tempfile.mkdtemp(prefix="rf-script-")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        proc = subprocess.Popen([sys.executable, FILE, "--port", str(port)], env=dict(os.environ, ROUTERFLASHER_DIR=tmp),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            body = b""
+            for _ in range(50):
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request("GET", "/")
+                    resp = conn.getresponse()
+                    body = resp.read()
+                    conn.close()
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            self.assertEqual(resp.status, 200)
+            self.assertIn(b"RouterFlasher", body)
+            self.assertIn(b"Readex Pro", body)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class SshHelpers(unittest.TestCase):

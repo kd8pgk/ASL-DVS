@@ -33,7 +33,7 @@ SESS_STORE = {}
 SESS_LOCK = threading.Lock()
 LOCK_STATE = {}
 AUTH_ACCOUNT = "root"
-CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+CSP = ("default-src 'self'; font-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 MAX_JSON = 64 * 1024
@@ -2233,9 +2233,6 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -2318,6 +2315,7 @@ pre#log{background:#0a1020;border:1px solid var(--border);border-radius:4px;padd
 .locked{font-size:var(--fs-sm);color:var(--orange)}
 .err{color:var(--red)}
 #toolbar{display:flex;flex-wrap:wrap;gap:.5rem}
+#s-pw{min-width:24rem}
 </style>
 <style>
 html[data-theme="light"]{filter:invert(1) hue-rotate(180deg);--red:#ff7d8c;--red2:#ff7d8c;--red-line:#ff7d8c;--green:#44be99;--amber:#ce9e44;--blue:#59b9de;--teal:#44bcb0;--accent:#44bcb0;--fcs:#51c1af;--orange:#e89542;--cloudflare:#ed9647;--pink:#ff78d2;--purple:#d778ff;--lime:#9bab41}
@@ -2467,3 +2465,7 @@ boot();
 </script>
 </body></html>
 """
+
+
+if __name__ == "__main__":
+    sys.exit(main())
