@@ -138,8 +138,13 @@
 - **Node Controller Desktop** is an Electron client in `desktop/`, written in
   JavaScript (not Python). It only shows the pages that nodes serve (see Layout);
   it holds no node tool and no Python. Linux
-  first (AppImage); Windows later, after the owner approves the look. It is not
-  on the stable/testing channels.
+  AppImage and a Windows portable exe (`NodeControllerWin-X.Y.Z.exe`, since
+  0.14.0, built by `npm run dist:win`). **The two always ship together: a
+  change to the AppImage build is made to the Windows exe too, wherever the
+  platform allows** (the owner's rule, 2026-12-05). What cannot carry over
+  (the AppImage launcher and its tests, the AppImage start script) stays
+  Linux-only and is said so in the changelog. Not yet checked on a real Windows
+  machine beyond CI. It is not on the stable/testing channels.
 - **Crash reset.** The app writes `running.json` in its data folder at start and
   removes it on a normal quit; if it is there at the next start the last run
   did not exit cleanly and the layout is not restored (nodes, saved splits,
@@ -639,7 +644,10 @@
 
 - **Null Reader** is a private reader in `nullreader/`, an Electron app in
   JavaScript, separate from the other apps (nothing shared at run time).
-  Linux AppImage. Not on the stable/testing channels.
+  Linux AppImage and, since 0.5.0, a Windows portable exe
+  (`NullReaderWin-X.Y.Z.exe`, `npm run dist:win`); the exe follows the AppImage
+  (owner's rule, 2026-12-05), and on Windows the working folder is in the temp
+  folder on disk, not RAM. Not on the stable/testing channels.
 - **Runs in RAM.** Like Null Browser: the packaged launcher (`build/afterPack.js`)
   makes `/dev/shm/null-reader-<uid>-<pid>-<random>` (0700) and points `HOME`,
   `XDG_*` and `TMPDIR` into it before the real binary starts; it is removed on

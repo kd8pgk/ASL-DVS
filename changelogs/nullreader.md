@@ -1,6 +1,18 @@
 # Null Reader changelog
 
-Current version: `0.4.3`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.5.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.5.0 (2026-12-05)
+
+**Null Reader Win: a Windows build (portable exe, x64).** The Linux build is unchanged. This is a release: the working-folder, cleanup and config-folder code gained Windows branches.
+
+- **Weaker than Linux, said plainly.** Windows has no `/dev/shm`, so the working folder is `null-reader-u-<pid>-<random>` in the Windows temp folder, on disk. A detached, hidden PowerShell removes it after the reader exits (retrying), and the next start sweeps any leftover. Deleted files can leave blocks on the disk. The portable exe also unpacks the app into the temp folder before it starts; that is the packaging, not the reader.
+- **Profile folders.** At start `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point into the working folder, as `HOME` and `XDG_*` do on Linux.
+- **Bookmarks** are the only thing written, now in `%APPDATA%\null-reader\bookmarks.json`, the real roaming folder read before the redirect (`realConfig`). Same contents as on Linux: no folder paths. Windows file modes do not apply; the file is protected by your profile folder.
+- **Recent files (accepted by the owner).** Windows' own file-open dialog adds the books you open to the system's Recent list. An app cannot turn that off. Null Reader on Linux keeps its chooser in the RAM folder; here it cannot.
+- **Package.** `npm run dist:win` builds `NullReaderWin-X.Y.Z.exe` with the same fuses as the Linux build (`build/afterPack.js`); `npm run check-package:win` checks the fuses and the archive. The `nullreader` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes the pre-release `nullreader-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
+- **Not yet checked on a real Windows machine:** the smoke test is Linux only.
+- **Tests.** The Windows cleaner command and its environment, and the real config folder on Windows.
 
 ## 0.4.3 (2026-12-04)
 

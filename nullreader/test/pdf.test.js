@@ -56,7 +56,7 @@ test('the bundled pdf.js is exactly the published 6.5.438 files and nothing else
     for (const n of fs.readdirSync(d)) {
       const p = path.join(d, n);
       if (fs.statSync(p).isDirectory()) walk(p);
-      else if (n !== 'MANIFEST.json') seen.push(path.relative(vendor, p));
+      else if (n !== 'MANIFEST.json') seen.push(path.relative(vendor, p).split(path.sep).join('/'));
     }
   };
   walk(vendor);
