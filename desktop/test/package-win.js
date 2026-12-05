@@ -23,15 +23,23 @@ assert.ok(fs.existsSync(portable), `${portable} was not built`);
 assert.ok(fs.statSync(portable).size > 50 * 1024 * 1024, 'the portable exe is too small to hold the app');
 assert.ok(fs.existsSync(exe), `${exe} is missing`);
 
-const cli = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-fuses.cmd' : 'electron-fuses');
-const out = execFileSync(cli, ['read', '--app', exe], { encoding: 'utf8', shell: process.platform === 'win32' });
-const got = {};
-for (const m of out.matchAll(/^\s+(\w+) is (Enabled|Disabled)/gm)) got[m[1]] = m[2];
-for (const [k, v] of Object.entries(EXPECT_FUSES)) assert.equal(got[k], v, `fuse ${k}`);
+const { getCurrentFuseWire, FuseV1Options, FuseState } = require('@electron/fuses');
 
-const asar = require('@electron/asar');
-const files = asar.listPackage(path.join(unpacked, 'resources', 'app.asar')).map((f) => f.replace(/\\/g, '/'));
-for (const need of ['/src/main.js', '/src/ipc.js', '/ui/index.html', '/package.json']) assert.ok(files.includes(need), `${need} is not in the app archive`);
-assert.ok(!files.some((f) => f.startsWith('/test/') || f.startsWith('/node_modules/')), 'tests or modules were packed');
+async function main() {
+  const wire = await getCurrentFuseWire(exe);
+  for (const [name, want] of Object.entries(EXPECT_FUSES)) {
+    const state = wire[FuseV1Options[name]];
+    assert.equal(state, want === 'Enabled' ? FuseState.ENABLE : FuseState.DISABLE, `fuse ${name}`);
+  }
+  const asar = require('@electron/asar');
+  const files = asar.listPackage(path.join(unpacked, 'resources', 'app.asar')).map((f) => f.replace(/\\/g, '/'));
+  for (const need of ['/src/main.js', '/src/ipc.js', '/ui/index.html', '/package.json']) assert.ok(files.includes(need), `${need} is not in the app archive`);
+  assert.ok(!files.some((f) => f.startsWith('/test/') || f.startsWith('/node_modules/')), 'tests or modules were packed');
 
-console.log('windows package ok');
+  console.log('windows package ok');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
