@@ -1,6 +1,16 @@
 # Null Browser changelog
 
-Current version: `0.26.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.27.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.27.0 (2026-12-05)
+
+**Null Browser Win can send to Null Downloader Win** (a named pipe, with Null Downloader 0.18.0, in the same pull request). The Linux build is unchanged. This is a release: the hand-off gained a Windows branch.
+
+- The right-click menu on a link has **Send link to Null Downloader** and **Send link with *host* sign-in…** on Windows too, and the window asks the downloader for flagged sites when it gets focus, as on Linux.
+- **How it connects.** The downloader listens on the per-user pipe `\\.\pipe\null-downloader-<16 hex of the user name's SHA-256>` (`ddPipe`); another Windows user should not be able to connect to it (the default access list of a pipe, which is not tested here). It also keeps a random 256-bit token in `%TEMP%\null-downloader-u\hand.token`, a folder only that user can read. The browser reads the real `%TEMP%` it kept before the profile redirect (`ddTokenFile`).
+- **A sign-in is never handed to a stranger.** Before each message the browser sends a one-time `hello` with a random nonce; the downloader answers with an HMAC-SHA-256 of the nonce under the token, and the browser checks it (`proven`). Only then does it send the link and cookie, with the token in the message, which the downloader checks again. A pipe that is not the real downloader (one that grabbed the name first) cannot answer, so receives nothing. No token file means Null Downloader is not running (the link goes out as a `nulldl:` link, never with a sign-in, as before).
+- Linux is unchanged: the Unix socket, no token.
+- **Tests.** The pipe name is the same in both apps; the proof, the wrong and the missing token, and a sign-in refused to an impostor, against a real named pipe on the Windows CI runner and a Unix socket elsewhere.
 
 ## 0.26.0 (2026-12-05)
 
@@ -11,7 +21,7 @@ Current version: `0.26.0`. The app is in `nullbrowser/`; its version is `version
 - **Screenshot** saves to the real profile's `Downloads` folder, only after Save, as before.
 - **JIT button** restarts through `PORTABLE_EXECUTABLE_FILE` (the portable exe itself), only for an absolute `.exe` path.
 - **Add to menu** (`src/winlauncher.js`, only when running the packaged exe): copies the exe to `%LOCALAPPDATA%\Programs\Null Browser\`, makes a Start menu and a Desktop shortcut (`shell.writeShortcutLink`, with the exe's icon) and registers `nullbrowser:` links for the current user (`app.setAsDefaultProtocolClient`, pointing at the installed copy). **Remove from menu** takes the shortcuts, the copy and the link registration away. Nothing is written until the button is pressed; no `child_process`.
-- **No Send to Null Downloader entries yet** (the hand-off is a Unix socket in `/dev/shm`; a Windows hand-off comes with Null Downloader Win).
+- **No Send to Null Downloader entries yet** in this release (a named pipe came in 0.27.0).
 - **Package.** `npm run dist:win` builds `NullBrowserWin-X.Y.Z.exe` with the same fuses as the Linux build (`build/afterPack.js`); `npm run check-package:win` reads the fuses through the `@electron/fuses` API and checks the archive. The `nullbrowser` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes it as the pre-release `nullbrowser-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
 - **Not yet checked on a real Windows machine:** the smoke test (Playwright, xvfb) is Linux only, so the packaged exe's start, the profile-folder redirect, the cleaner and the shortcuts have unit tests and a CI build, nothing more.
 - **Tests.** The cleaner command and its environment, the restored profile folders, the Windows restart path, and the Windows launcher with a faked shortcut writer. The Linux-only launcher, socket-path and `user-dirs.dirs` tests are skipped on Windows, with the reason stated.

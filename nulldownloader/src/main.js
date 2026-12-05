@@ -1256,11 +1256,11 @@ if (!primary) {
         push();
       }
     }, 5000).unref();
-    if (st.ram.fixed && !IS_WIN) {
+    if (st.ram.fixed) {
       H.startServer(st.ram.dir, (msg) => {
         offer(msg.links, msg.from, msg.quiet);
         return { ok: true, waiting: incoming.length };
-      }, () => offenders.take()).then((h) => {
+      }, () => offenders.take(), { platform: process.platform }).then((h) => {
         if (st.closing && h) h.close();
         else st.hand = h;
       });

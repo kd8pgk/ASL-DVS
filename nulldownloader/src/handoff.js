@@ -1,8 +1,12 @@
 const fs = require('node:fs');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const SOCKET = 'hand.sock';
+const TOKEN_FILE = 'hand.token';
+const PIPE_PREFIX = '\\\\.\\pipe\\null-downloader-';
 const MAX_BYTES = 256 * 1024;
 const MAX_LINKS = 50;
 const MAX_SIGNIN = 8192;
@@ -28,12 +32,31 @@ function socketPath(ramDir) {
   return path.join(ramDir, SOCKET);
 }
 
-function startServer(ramDir, onMessage, onFlags) {
-  const file = socketPath(ramDir);
-  try {
-    const st = fs.lstatSync(file);
-    if (st.isSocket() || st.isFile() || st.isSymbolicLink()) fs.unlinkSync(file);
-  } catch {}
+function pipeName(user) {
+  return `${PIPE_PREFIX}${crypto.createHash('sha256').update(String(user).toLowerCase()).digest('hex').slice(0, 16)}`;
+}
+
+function proofFor(token, nonce) {
+  return crypto.createHmac('sha256', token).update(String(nonce)).digest('hex');
+}
+
+function sameText(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function startServer(ramDir, onMessage, onFlags, opts = {}) {
+  const windows = (opts.platform || process.platform) === 'win32';
+  const file = opts.file || (windows ? pipeName(opts.user || os.userInfo().username) : socketPath(ramDir));
+  const tokenFile = path.join(ramDir, TOKEN_FILE);
+  const token = windows ? crypto.randomBytes(32).toString('hex') : '';
+  if (!windows) {
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isSocket() || st.isFile() || st.isSymbolicLink()) fs.unlinkSync(file);
+    } catch {}
+  }
   const server = net.createServer((conn) => {
     let buf = '';
     let done = false;
@@ -56,6 +79,15 @@ function startServer(ramDir, onMessage, onFlags) {
       let msg;
       try {
         const raw = JSON.parse(buf.slice(0, nl));
+        if (token && raw && typeof raw === 'object' && raw.v === 1 && raw.op === 'hello') {
+          if (typeof raw.nonce !== 'string' || !/^[0-9a-f]{16,64}$/.test(raw.nonce)) reply({ ok: false, message: 'bad hello' });
+          else reply({ ok: true, proof: proofFor(token, raw.nonce) });
+          return;
+        }
+        if (token && !(raw && typeof raw === 'object' && typeof raw.token === 'string' && sameText(raw.token, token))) {
+          reply({ ok: false, message: 'not allowed' });
+          return;
+        }
         if (raw && typeof raw === 'object' && raw.v === 1 && raw.op === 'flags') {
           let hosts = [];
           try {
@@ -88,9 +120,21 @@ function startServer(ramDir, onMessage, onFlags) {
   return new Promise((resolve) => {
     server.once('error', () => resolve(null));
     server.listen(file, () => {
-      try {
-        fs.chmodSync(file, 0o600);
-      } catch {}
+      if (windows) {
+        try {
+          fs.writeFileSync(tokenFile, token, { mode: 0o600 });
+        } catch {
+          try {
+            server.close();
+          } catch {}
+          resolve(null);
+          return;
+        }
+      } else {
+        try {
+          fs.chmodSync(file, 0o600);
+        } catch {}
+      }
       resolve({
         file,
         close() {
@@ -98,7 +142,7 @@ function startServer(ramDir, onMessage, onFlags) {
             server.close();
           } catch {}
           try {
-            fs.unlinkSync(file);
+            fs.unlinkSync(windows ? tokenFile : file);
           } catch {}
         },
       });
@@ -106,4 +150,4 @@ function startServer(ramDir, onMessage, onFlags) {
   });
 }
 
-module.exports = { SOCKET, MAX_BYTES, MAX_LINKS, MAX_SIGNIN, cleanMessage, socketPath, startServer };
+module.exports = { TOKEN_FILE, PIPE_PREFIX, pipeName, proofFor, SOCKET, MAX_BYTES, MAX_LINKS, MAX_SIGNIN, cleanMessage, socketPath, startServer };

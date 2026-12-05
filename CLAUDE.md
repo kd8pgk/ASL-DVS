@@ -444,8 +444,13 @@
   for a restart (`winOriginals`). **Add to menu** (`src/winlauncher.js`) copies
   the exe to `%LOCALAPPDATA%\Programs\Null Browser\`, makes a Start menu and a
   Desktop shortcut and registers `nullbrowser:` with
-  `app.setAsDefaultProtocolClient`; no `child_process`. Not yet checked on a
-  real Windows machine beyond CI.
+  `app.setAsDefaultProtocolClient`; no `child_process`. **Hand-off on Windows
+  (0.27.0, `src/handoff.js`):** Null Downloader's named pipe
+  `\\.\pipe\null-downloader-<16 hex of SHA-256 of the user name>`; the browser
+  reads the token in `%TEMP%\null-downloader-u\hand.token` (the real `%TEMP%`
+  from before the redirect), sends a `hello` nonce, checks the HMAC proof, and
+  only then sends the link (and a sign-in) with the token. Not yet checked on
+  a real Windows machine beyond CI.
 - **Look.** The toolbar and its pages use the shared Node Control look: the
   Readex Pro files in `nullbrowser/ui/fonts/` (the same woff2 data the tools
   embed) and the shared variables in `nullbrowser/ui/style.css`, which
@@ -633,8 +638,10 @@
   hard link is impossible are Windows-only branches in `src/quarantine.js` and
   `src/release.js`. **Add to menu** (`src/winlauncher.js`) registers `nulldl:`
   and `dsdl:` with `app.setAsDefaultProtocolClient`. **Update Null apps…** offers
-  the Windows exes on Windows. The Unix-socket hand-off is not started on
-  Windows (a named pipe comes with Null Browser). Not yet checked on a real
+  the Windows exes on Windows. **Hand-off on Windows (0.18.0,
+  `src/handoff.js`):** a per-user named pipe instead of `hand.sock`, a random
+  token in `hand.token` in the fixed folder, a `hello`/HMAC proof before any
+  sign-in is sent, and the token in every message. Not yet checked on a real
   Windows machine beyond CI.
 - **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
   restarts and staging on disk when RAM is short (0.2.0); 3 page links and
