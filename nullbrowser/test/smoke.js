@@ -564,6 +564,9 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await go(`http://127.0.0.1:${portA}/two`);
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/two`, 'a page that asks to stay cannot hold you');
   await openMenu(win);
+  assert.equal(await win.textContent('#ls-mode'), 'Slow: Off', 'slow starts off');
+  await win.click('#ls-mode');
+  assert.equal(await win.textContent('#ls-mode'), 'Slow: Auto');
   await win.click('#ls-mode');
   assert.equal(await win.textContent('#ls-mode'), 'Slow: On');
   await go(`http://127.0.0.1:${portA}/comic`);
