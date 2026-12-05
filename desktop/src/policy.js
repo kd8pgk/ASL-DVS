@@ -222,7 +222,19 @@ function hostsOfNode(node) {
   return [node.host, node.lanIp, node.awayHost].filter(Boolean).map((h) => h.toLowerCase());
 }
 
+function relaunchExec(env, platform, packaged, isFile) {
+  if (platform === 'win32') {
+    const exe = env && env.PORTABLE_EXECUTABLE_FILE;
+    if (packaged && exe && /^[A-Za-z]:[\\/]/.test(exe) && /\.exe$/i.test(exe) && isFile(exe)) return exe;
+    return '';
+  }
+  const image = env && env.APPIMAGE;
+  if (image && image.startsWith('/') && isFile(image)) return image;
+  return '';
+}
+
 module.exports = {
+  relaunchExec,
   sandboxOff,
   ALLOWED_PERMISSIONS,
   DISABLED_FEATURES,

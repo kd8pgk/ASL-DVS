@@ -1,7 +1,7 @@
 {
   "name": "nodecontroller-desktop",
   "productName": "Node Controller Desktop",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "description": "Desktop client for Node Controller and Node Talker pages",
   "private": true,
   "main": "src/main.js",
@@ -10,7 +10,9 @@
     "test": "node --test test/*.test.js",
     "smoke": "node test/smoke.js",
     "dist": "electron-builder --linux AppImage --publish never",
-    "check-package": "node test/package.js"
+    "check-package": "node test/package.js",
+    "dist:win": "electron-builder --win portable --publish never",
+    "check-package:win": "node test/package-win.js"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
@@ -63,7 +65,22 @@
       "grantFileProtocolExtraPrivileges": true
     },
     "publish": null,
-    "compression": "normal"
+    "compression": "normal",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "NodeControllerWin-${version}.${ext}",
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "NodeControllerWin-${version}.${ext}"
+    }
   },
   "desktopName": "nodecontroller.desktop",
   "repository": {
