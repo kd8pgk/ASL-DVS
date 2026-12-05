@@ -155,7 +155,7 @@ function cleanItem(raw) {
 }
 
 function cleanState(raw) {
-  const out = { items: [], seq: 0, stopped: false, mode: 'auto', dest: '' };
+  const out = { items: [], seq: 0, stopped: false, mode: 'off', dest: '' };
   if (!raw || typeof raw !== 'object' || raw.format !== FORMAT || !Array.isArray(raw.items)) return null;
   const seen = new Set();
   for (const r of raw.items.slice(0, MAX_ITEMS)) {
@@ -166,7 +166,7 @@ function cleanState(raw) {
   }
   out.seq = Math.max(count(raw.seq), ...out.items.map((i) => i.id), 0);
   out.stopped = raw.stopped === true;
-  out.mode = MODES.has(raw.mode) ? raw.mode : 'auto';
+  out.mode = MODES.has(raw.mode) ? raw.mode : 'off';
   out.dest = typeof raw.dest === 'string' && path.isAbsolute(raw.dest) ? raw.dest.slice(0, 4096) : '';
   out.pending = [];
   for (const u of Array.isArray(raw.pending) ? raw.pending.slice(0, MAX_PENDING) : []) {

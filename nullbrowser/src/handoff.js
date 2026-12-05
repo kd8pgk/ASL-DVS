@@ -47,7 +47,7 @@ function cookieHeader(cookies) {
   return text.length <= MAX_SIGNIN ? text : '';
 }
 
-function sendLinks(file, links, opts = {}) {
+function roundTrip(file, message, opts, read) {
   const connect = opts.connect || net.createConnection;
   const ms = opts.timeoutMs || TIMEOUT_MS;
   return new Promise((resolve) => {
@@ -66,22 +66,33 @@ function sendLinks(file, links, opts = {}) {
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), ms);
     conn.setEncoding('utf8');
     conn.on('connect', () => {
-      conn.write(`${JSON.stringify({ v: 1, from: 'Null Browser', quiet: true, links })}\n`);
+      conn.write(`${JSON.stringify(message)}\n`);
     });
     conn.on('data', (d) => {
       got += d;
-      if (got.length > 4096) finish({ ok: false, reason: 'bad answer' });
+      if (got.length > 16384) finish({ ok: false, reason: 'bad answer' });
     });
     conn.on('end', () => {
       try {
         const r = JSON.parse(got.trim());
-        finish(r && r.ok === true ? { ok: true, waiting: Number(r.waiting) || 0 } : { ok: false, reason: 'refused' });
+        finish(r && r.ok === true ? read(r) : { ok: false, reason: 'refused' });
       } catch {
         finish({ ok: false, reason: 'bad answer' });
       }
     });
     conn.on('error', (err) => finish({ ok: false, reason: err && (err.code === 'ENOENT' || err.code === 'ECONNREFUSED') ? 'not-running' : 'error' }));
   });
+}
+
+function sendLinks(file, links, opts = {}) {
+  return roundTrip(file, { v: 1, from: 'Null Browser', quiet: true, links }, opts, (r) => ({ ok: true, waiting: Number(r.waiting) || 0 }));
+}
+
+function askFlags(file, opts = {}) {
+  return roundTrip(file, { v: 1, op: 'flags' }, opts, (r) => ({
+    ok: true,
+    hosts: (Array.isArray(r.hosts) ? r.hosts : []).filter((h) => typeof h === 'string' && h.length <= 253 && /^[a-z0-9.-]+$/i.test(h)).slice(0, 50),
+  })).then((r) => (r.ok ? r : { ok: false, hosts: [], reason: r.reason }));
 }
 
 function linkFromArg(arg) {
@@ -109,4 +120,4 @@ function linksFromArgv(argv) {
   return out;
 }
 
-module.exports = { DD_PREFIX, DD_LEGACY_PREFIX, DD_SCHEME, DD_SOCKET, SCHEME, MAX_SIGNIN, ddSocket, ddSockets, ddPlan, ddLabel, cookieHeader, sendLinks, linkFromArg, linksFromArgv };
+module.exports = { DD_PREFIX, DD_LEGACY_PREFIX, DD_SCHEME, DD_SOCKET, SCHEME, MAX_SIGNIN, ddSocket, ddSockets, ddPlan, ddLabel, cookieHeader, sendLinks, askFlags, linkFromArg, linksFromArgv };

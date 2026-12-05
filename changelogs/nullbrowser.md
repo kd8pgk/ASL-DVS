@@ -1,6 +1,19 @@
 # Null Browser changelog
 
-Current version: `0.24.3`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.25.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.25.0 (2026-12-05)
+
+**Null Browser Mobile's way: downloading moved to Null Downloader, and the clipboard and links are deliberate.** This is a release: behaviour changed.
+
+- **No downloading here.** The Download list, queue, checks, Allow-downloads question and the PDF/audio/video **Open?** flow are gone (`download.js`, `downloads.js` and `files.js` are deleted, with their tests). A file the page offers asks **Send NAME from HOST to Null Downloader?** in the bar under the toolbar: **Send** hands the plain link over (no sign-in), **Cancel** drops it. One question at a time; a file the page makes itself (`blob:`, `data:`) is refused with a notice. The ⋮ menu has **Send page to Null Downloader** (the page address, no cookies; Null Downloader lists the page's files itself).
+- **Disguised files come from Null Downloader.** When the window gets focus the browser asks Null Downloader (`{"v":1,"op":"flags"}` on the same socket) which hosts sent disguised files and clears those sites like any watchdog hit (an allowed site is exempt). The browser's own counter is gone. Needs Null Downloader 0.16.0 or later; with an older one, or none running, nothing is flagged and everything else works.
+- **Clipboard gate.** The ⋮ menu's **Clipboard** (off by default): copy or cut, then paste; it turns off after the paste, after a minute, when tapped again or on ✕, and the clipboard is cleared each time. `navigator.clipboard` and `execCommand` stay refused. Pages only get real user copy/cut/paste events while it is on.
+- **Links gate.** The ⋮ menu's **Links** (off by default): a link the page follows, a script's jump or a link that opens a new window does nothing and says so. It turns off after one link (on a link to another site, when you answer **Go**; **Stay** keeps it on), after a minute, when tapped again or on ✕. Typed addresses, back, forward, reload, bookmarks, redirects, `#anchor` jumps and the right-click menu's entries stay free. A line under the toolbar says what is on, with **Turn off**.
+- **Same menu as Mobile.** Slow, Images, Save-Data, Read ahead, Screenshot, Include toolbar, Send page, View, Pop-ups, Clipboard and Links are plain items in the ⋮ menu (toggles show their state and keep the menu open; actions close it); the **Line** bar is gone. Then RAM folder, Add to menu and JIT.
+- **✕ is at the end of the address field**, always visible, no longer inside the menu.
+- **Nothing is asked at start.** No downloads question and no View question; View starts at the full page. **Slow starts Off** (was Auto); Images start On.
+- `JS_COPIES`: the copies of the quarantine checks and `fsyncDir` are gone with the downloads; `gate.js` is an exact copy of Null Downloader's.
 
 ## 0.24.3 (2026-12-04)
 

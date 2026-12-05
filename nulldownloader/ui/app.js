@@ -604,6 +604,8 @@ function render(s) {
   $('linestate').className = s.line.slow ? 'slow' : 'fast';
   $('linerate').textContent = rate(s.line.rate);
   $('mode').value = s.line.mode;
+  $('linksbtn').textContent = s.links ? 'Links: On' : 'Links: Off';
+  $('linksbtn').classList.toggle('warn', Boolean(s.links));
   $('dest').textContent = s.dest;
   $('dest').title = s.dest;
   $('all').textContent = s.stopped ? 'Resume all' : 'Pause all';
@@ -679,6 +681,13 @@ $('update').addEventListener('change', () => {
   const v = $('update').value;
   $('update').value = '';
   if (v) act(window.dd.addUpdate(v));
+});
+$('linksbtn').addEventListener('click', (e) => {
+  if (e.isTrusted) act(window.dd.linksToggle());
+});
+document.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (e.isTrusted && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) setTimeout(() => window.dd.clearClipboard(), 0);
 });
 $('mode').addEventListener('change', () => act(window.dd.lineMode($('mode').value)));
 $('all').addEventListener('click', () => act(last && last.stopped ? window.dd.resumeAll() : window.dd.pauseAll()));

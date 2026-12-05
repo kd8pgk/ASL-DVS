@@ -18,20 +18,27 @@
   <button id="home" type="button" title="Blank page" aria-label="Blank page">&#8962;</button>
   <form id="form" autocomplete="off">
     <input id="addr" type="text" spellcheck="false" placeholder="Type a web address" aria-label="Address">
+    <button id="wipe" type="button" title="Clear the page and everything it kept (bookmarks and quarantined screenshots stay)" aria-label="Clear everything">&#10005;</button>
   </form>
   <span id="sec" class="sec" hidden></span>
   <button id="bm" type="button" title="Bookmarks" aria-label="Bookmarks">&#9734;</button>
   <button id="menubtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Menu" title="Menu">&#8942;</button>
 </div>
 <div id="menu" class="panel" role="menu" hidden>
-  <button id="line" type="button" title="Slow line and images" aria-label="Slow line and images" aria-expanded="false">Line</button>
-  <button id="dl" type="button" title="Download files from this page (off unless you allow downloads this run)" aria-label="Download" aria-expanded="false">Download</button>
+  <button id="ls-mode" type="button" data-keep title="Slow mode: Auto turns it on when pages arrive slowly" aria-label="Slow line">Slow: Off</button>
+  <button id="ls-images" type="button" data-keep title="Images: Off shows text only" aria-label="Images">Images: On</button>
+  <button id="ls-save" type="button" data-keep title="Ask sites for lighter pages with the Save-Data header (sites can see it)" aria-label="Save-Data">Save-Data: Off</button>
+  <button id="ls-ahead" type="button" data-keep title="When a page is done, load the next page and its images ahead (sites can see it)" aria-label="Read ahead">Read ahead: Off</button>
+  <button id="ls-shot" type="button" title="Make a PDF of the web page, off-screen parts included, and check it before saving" aria-label="Screenshot">Screenshot</button>
+  <button id="ls-shotwin" type="button" data-keep title="Also include the toolbar (the whole window)" aria-label="Include toolbar">Include toolbar: Off</button>
+  <button id="sendpage" type="button" title="Send this page's address to Null Downloader, which lists its files and asks before it downloads anything" aria-label="Send page to Null Downloader">Send page to Null Downloader</button>
   <button id="viewbtn" type="button" title="How much of each page to show: pictures only, or more" aria-label="View" aria-expanded="false">View: Full</button>
   <button id="popbtn" type="button" title="Find pop-ups on this page and block them (the list lasts until Null Browser closes)" aria-label="Pop-ups" aria-expanded="false">Pop-ups</button>
+  <button id="clipbtn" type="button" data-keep title="Let one copy, cut or paste work (turns itself off after the paste, or after a minute; the clipboard is cleared)" aria-label="Clipboard">Clipboard: Off</button>
+  <button id="linksbtn" type="button" data-keep title="Let one link be followed (turns itself off after one link, or after a minute)" aria-label="Links">Links: Off</button>
   <button id="ramopen" type="button" title="Open this run's RAM folder in your file manager (it is removed when Null Browser closes)" aria-label="Open the RAM folder">RAM folder</button>
   <button id="launcher" type="button" hidden>Add to menu</button>
   <button id="fastjs" type="button" title="Faster JavaScript (restarts Null Browser)" aria-label="Faster JavaScript">JIT: Off</button>
-  <button id="wipe" type="button" title="Clear the page and everything it kept (bookmarks and quarantined screenshots stay)" aria-label="Clear everything">&#10005;</button>
 </div>
 <div id="view-panel" class="panel dl-panel view-panel" hidden>
   <div class="panel-head"><span>View</span><button id="view-close" type="button" aria-label="Close">&#10005;</button></div>
@@ -54,26 +61,6 @@
   <p id="pop-counts" class="panel-empty"></p>
   <ul id="pop-list"></ul>
 </div>
-<div id="dl-panel" class="panel dl-panel" hidden>
-  <div class="panel-head"><span>Download from this page</span><button id="dl-close" type="button" aria-label="Close">&#10005;</button></div>
-  <p id="dl-note" class="panel-empty" hidden></p>
-  <div id="dl-rescanrow" class="row" hidden><button id="dl-rescan" type="button">Scan again</button></div>
-  <ul id="dl-list"></ul>
-  <p id="dl-empty" class="panel-empty" hidden>No PDF, MP3, WebM, MP4, JPG, PNG, GIF, WAV, MPEG or WebP files found on this page.</p>
-</div>
-<div id="dl-qpanel" class="panel dl-panel" hidden>
-  <div class="panel-head"><span>Download queue</span><button id="dl-qclose" type="button" aria-label="Close">&#10005;</button></div>
-  <ul id="dl-qlist"></ul>
-  <p id="dl-qempty" class="panel-empty" hidden>Nothing queued.</p>
-  <div class="row"><button id="dl-qclear" type="button">Clear finished</button></div>
-</div>
-<div id="dl-warn" class="modal" hidden>
-  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="dl-warn-title">
-    <h2 id="dl-warn-title"></h2>
-    <p id="dl-warn-text"></p>
-    <div class="row"><button id="dl-warn-cancel" type="button">Cancel</button><button id="dl-warn-go" type="button" class="primary"></button></div>
-  </div>
-</div>
 <div id="bm-panel" class="panel" hidden>
   <div class="panel-head"><span>Bookmarks</span><button id="bm-import" type="button">Import&hellip;</button></div>
   <ul id="bm-list"></ul>
@@ -82,16 +69,13 @@
 <div id="bars">
   <div id="tabstrip" class="bar tabstrip" role="tablist" hidden></div>
   <div id="notice" class="bar notice" hidden></div>
-  <div id="ask" class="bar" hidden><span id="ask-text" class="bar-text"></span><button id="ask-open" type="button" class="primary">Open</button><button id="ask-cancel" type="button">Cancel</button></div>
+  <div id="ask" class="bar" hidden><span id="ask-text" class="bar-text"></span><button id="ask-open" type="button" class="primary">Send</button><button id="ask-cancel" type="button">Cancel</button></div>
   <div id="popbar" class="bar" hidden><span id="pop-text" class="bar-text"></span><button id="pop-allow" type="button" class="primary">Allow for this site</button><button id="pop-close" type="button" aria-label="Close">&#10005;</button></div>
-  <div id="lineset" class="bar" hidden><span class="bar-text">Slow line and images (until Null Browser closes)</span><button id="ls-mode" type="button" title="Slow mode: Auto turns it on when pages arrive slowly">Slow: Auto</button><button id="ls-images" type="button" title="Images: Off shows text only">Images: On</button><button id="ls-save" type="button" title="Ask sites for lighter pages with the Save-Data header (sites can see it)">Save-Data: Off</button><button id="ls-ahead" type="button" title="When a page is done, load the next page and its images ahead (sites can see it)">Read ahead: Off</button><button id="ls-shot" type="button" title="Make a PDF of the web page, off-screen parts included, and check it before saving">Screenshot</button><label class="ls-check" title="Also include the toolbar (the whole window)"><input id="ls-shotwin" type="checkbox"> Include toolbar</label><button id="ls-close" type="button" aria-label="Close">&#10005;</button></div>
-  <div id="viewask" class="bar" hidden><span class="bar-text">How much of each page should show this run? Nothing is saved; the answer lasts until Null Browser closes.</span><button id="view-pics" type="button" class="primary">Pictures only</button><button id="view-full" type="button">Full page</button><button id="view-choose" type="button">Choose…</button></div>
-  <div id="dlallow" class="bar" hidden><span class="bar-text">Allow downloads this run? Nothing is saved; the answer lasts until Null Browser closes.</span><button id="dl-yes" type="button" class="primary">Allow downloads</button><button id="dl-no" type="button">Not now</button></div>
-  <div id="dlqbar" class="bar" hidden><span id="dlq-text" class="bar-text"></span><button id="dlq-open" type="button">Queue</button><button id="dlq-cancel" type="button">Cancel queue</button></div>
   <div id="shotbar" class="bar" hidden><span id="shot-text" class="bar-text"></span><button id="shot-save" type="button" class="primary">Save</button><button id="shot-cancel" type="button">Cancel</button></div>
   <div id="linebar" class="bar" hidden><span id="linebar-text" class="bar-text"></span><button id="ls-stop" type="button">Stop images</button></div>
   <div id="extbar" class="bar" hidden><span id="ext-text" class="bar-text"></span><button id="ext-open" type="button" class="primary">Open</button><button id="ext-ignore" type="button">Ignore</button></div>
   <div id="leavebar" class="bar" hidden><span id="leave-text" class="bar-text"></span><button id="leave-go" type="button" class="primary">Go</button><button id="leave-stay" type="button">Stay</button></div>
+  <div id="gatebar" class="bar" hidden><span id="gate-text" class="bar-text"></span><button id="gate-off" type="button">Turn off</button></div>
   <div id="jsbar" class="bar" hidden><span id="jsbar-text" class="bar-text"></span><button id="jsbar-yes" type="button" class="primary">Restart</button><button id="jsbar-no" type="button">Cancel</button></div>
 </div>
 <main id="msg" class="msg" hidden>

@@ -175,7 +175,7 @@ function contents() {
 }
 
 function tierState() {
-  return { tier: st.viewTier, label: V.LABELS[st.viewTier], short: V.SHORT[st.viewTier], asking: st.viewAsking };
+  return { tier: st.viewTier, label: V.LABELS[st.viewTier], short: V.SHORT[st.viewTier] };
 }
 
 function viewState() {
@@ -278,7 +278,6 @@ function setTier(tier) {
   const next = V.normalizeTier(tier);
   const changed = next !== st.viewTier;
   st.viewTier = next;
-  st.viewAsking = false;
   const wc = contents();
   if (changed && wc && /^https?:/.test(shared.pageUrl())) wc.reload();
   shared.push();

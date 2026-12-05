@@ -28,7 +28,7 @@ function socketPath(ramDir) {
   return path.join(ramDir, SOCKET);
 }
 
-function startServer(ramDir, onMessage) {
+function startServer(ramDir, onMessage, onFlags) {
   const file = socketPath(ramDir);
   try {
     const st = fs.lstatSync(file);
@@ -55,7 +55,18 @@ function startServer(ramDir, onMessage) {
       if (nl < 0) return;
       let msg;
       try {
-        msg = cleanMessage(JSON.parse(buf.slice(0, nl)));
+        const raw = JSON.parse(buf.slice(0, nl));
+        if (raw && typeof raw === 'object' && raw.v === 1 && raw.op === 'flags') {
+          let hosts = [];
+          try {
+            hosts = onFlags ? onFlags() : [];
+          } catch {
+            hosts = [];
+          }
+          reply({ ok: true, hosts: (Array.isArray(hosts) ? hosts : []).filter((h) => typeof h === 'string' && h.length <= 253).slice(0, 50) });
+          return;
+        }
+        msg = cleanMessage(raw);
       } catch {
         msg = { error: 'not JSON' };
       }

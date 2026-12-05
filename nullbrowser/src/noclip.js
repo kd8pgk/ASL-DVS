@@ -1,4 +1,4 @@
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.executeInMainWorld({
   func: () => {
@@ -24,11 +24,16 @@ contextBridge.executeInMainWorld({
         });
       }
     }
-    for (const type of ['copy', 'cut', 'paste']) {
-      window.addEventListener(type, (ev) => {
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-      }, true);
-    }
   },
 });
+
+for (const type of ['copy', 'cut', 'paste']) {
+  window.addEventListener(type, (ev) => {
+    if (ev.isTrusted && ipcRenderer.sendSync('nb-clip-armed') === true) {
+      if (type === 'paste') ipcRenderer.send('nb-clip-used');
+      return;
+    }
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
+}
