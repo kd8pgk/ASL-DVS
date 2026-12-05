@@ -32,12 +32,7 @@ const SWITCHES = [
 const JS_FLAGS = '--no-opt --no-maglev --no-sparkplug --regexp-interpret-all --wasm-jitless';
 const FAST_JS_ARG = '--nb-fast-js';
 
-function relaunchExec(env, execPath, packaged, isFile, platform = process.platform) {
-  if (platform === 'win32') {
-    const exe = env && env.PORTABLE_EXECUTABLE_FILE;
-    if (packaged && exe && /^[A-Za-z]:[\\/]/.test(exe) && /\.exe$/i.test(exe) && isFile(exe)) return exe;
-    return '';
-  }
+function relaunchExec(env, execPath, packaged, isFile) {
   const image = env && env.APPIMAGE;
   if (image && image.startsWith('/') && isFile(image)) return image;
   if (packaged && String(execPath).endsWith('-bin')) {

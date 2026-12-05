@@ -30,17 +30,7 @@ R.rammaidSweep(base.dir);
 const preDir = R.prelaunchDir(process.env.NULLBROWSER_PRELAUNCH_DIR);
 const ram = preDir ? R.adoptRamDir(preDir) : R.createRamDir(base.dir);
 
-const IS_WIN = process.platform === 'win32';
-const REAL_WIN = R.winOriginals(process.env);
-
 process.env.NULLBROWSER_REAL_HOME = REAL_HOME;
-if (IS_WIN) {
-  process.env.USERPROFILE = ram.sub.home;
-  process.env.APPDATA = ram.sub.config;
-  process.env.LOCALAPPDATA = ram.sub.cache;
-  process.env.TEMP = ram.sub.temp;
-  process.env.TMP = ram.sub.temp;
-}
 process.env.HOME = ram.sub.home;
 process.env.XDG_CONFIG_HOME = ram.sub.config;
 process.env.XDG_CACHE_HOME = ram.sub.cache;
@@ -884,7 +874,7 @@ function contextMenu(params) {
   st.ctxAt = Date.now();
   if (!alive()) return;
   const plan = T.menuPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
-  const dd = IS_WIN ? [] : HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
+  const dd = HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
   if (!plan.length && !dd.length) return;
   const items = plan.map((it) => ({
     label: T.menuLabel(it),
@@ -1355,7 +1345,7 @@ function register() {
       }
     };
     const execPath = P.relaunchExec(process.env, process.execPath, app.isPackaged, isFile);
-    for (const [k, v] of Object.entries(R.relaunchEnv(process.env, ram.dir, REAL_HOME, REAL_WIN))) {
+    for (const [k, v] of Object.entries(R.relaunchEnv(process.env, ram.dir, REAL_HOME))) {
       if (v === null) delete process.env[k];
       else process.env[k] = v;
     }
