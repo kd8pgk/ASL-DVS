@@ -108,7 +108,7 @@ function realHome(env, fallback) {
 
 function realConfig(env, home, adopted, platform = process.platform) {
   const pick = (env && env.NULLREADER_REAL_CONFIG) || (!adopted && env && env.XDG_CONFIG_HOME) || '';
-  if (pick && path.isAbsolute(pick) && !pick.split(path.sep).some((part) => part.startsWith(PREFIX))) return pick;
+  if (pick && path.isAbsolute(pick) && !pick.split(/[\\/]/).some((part) => part.startsWith(PREFIX))) return pick;
   const appData = platform === 'win32' && env && env.APPDATA;
   if (appData && path.win32.isAbsolute(appData) && !appData.split(/[\\/]/).some((part) => part.startsWith(PREFIX))) return appData;
   return path.join(home, '.config');
