@@ -352,7 +352,7 @@ class Rig:
         return self.api.call("GET", "/api/state")[1]
 
     def download(self, source):
-        st, look = self.api.call("GET", "/api/firmware/lookup?force=1")
+        st, look = self.api.call("POST", "/api/firmware/lookup")
         item = next(i for i in look["items"] if i["source"] == source and i["name"] in (GL_NAME, OW_NAME))
         st, resp = self.api.call("POST", "/api/firmware/download", {"id": item["id"]})
         job = self.wait_job()
@@ -555,7 +555,7 @@ class Refusals(unittest.TestCase):
             self.assertEqual(s["state"], "fail")
             self.assertIn("Something answers", failed(s))
             self.assertEqual(r.state()["locate"]["state"], "silent")
-            st, where = r.api.call("GET", "/api/whereami?nic=eth9")
+            st, where = r.api.call("POST", "/api/whereami", {"nic": "eth9"})
             self.assertEqual(st, 200)
             self.assertIsNone(where["found"])
         finally:
@@ -578,7 +578,8 @@ class Refusals(unittest.TestCase):
         r = Rig(FakeRouter("stock"))
         try:
             r.login()
-            st, look = r.api.call("GET", "/api/firmware/lookup?force=1")
+            self.assertEqual(r.api.call("GET", "/api/firmware/lookup")[1]["items"], [])
+            st, look = r.api.call("POST", "/api/firmware/lookup")
             names = {i["name"] for i in look["items"]}
             self.assertIn(OW_NAME, names)
             self.assertIn(GL_NAME, names)
@@ -732,8 +733,10 @@ class Web(unittest.TestCase):
 
     def test_login_is_needed_and_the_page_is_safe(self):
         api = Api(self.rig.api.port)
-        for path in ("/api/state", "/api/job", "/api/nics", "/api/firmware/lookup", "/api/report", "/api/whereami"):
+        for path in ("/api/state", "/api/job", "/api/nics", "/api/firmware/lookup", "/api/report"):
             self.assertEqual(api.call("GET", path)[0], 401, path)
+        for path in ("/api/whereami", "/api/firmware/lookup"):
+            self.assertEqual(api.call("POST", path)[0], 401, path)
         st, body = api.call("POST", "/api/step/run", {"step": "preflight"})
         self.assertEqual(st, 401)
         st, page = api.call("GET", "/")
@@ -758,6 +761,22 @@ class Web(unittest.TestCase):
         r.api.call("POST", "/api/settings", {"password": ""})
         self.assertEqual(r.api.call("POST", "/api/logout", {})[0], 200)
         self.assertEqual(r.api.call("GET", "/api/state")[0], 401)
+
+    def test_every_get_route_answers_fast_even_when_the_network_is_dead(self):
+        r = self.rig
+        r.login()
+        m = r.mod
+        saved = (m.ping, m.tcp_open, m.http_peek, m.fetch_bytes, m.run)
+        slow = lambda *a, **k: time.sleep(8)
+        m.ping = m.tcp_open = m.http_peek = m.fetch_bytes = slow
+        try:
+            for path in m.GET_ROUTES:
+                t0 = time.time()
+                st, _ = r.api.call("GET", path)
+                self.assertLess(time.time() - t0, 3, path)
+                self.assertLess(st, 500, path)
+        finally:
+            m.ping, m.tcp_open, m.http_peek, m.fetch_bytes, m.run = saved
 
     def test_settings_are_checked(self):
         r = self.rig

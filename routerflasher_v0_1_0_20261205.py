@@ -1900,7 +1900,6 @@ def state_view():
 GET_ROUTES = {
     "/api/state": "get_state",
     "/api/nics": "get_nics",
-    "/api/whereami": "get_whereami",
     "/api/firmware/lookup": "get_lookup",
     "/api/firmware/library": "get_library",
     "/api/job": "get_job",
@@ -1910,6 +1909,8 @@ POST_ROUTES = {
     "/api/login": "post_login",
     "/api/logout": "post_logout",
     "/api/settings": "post_settings",
+    "/api/whereami": "post_whereami",
+    "/api/firmware/lookup": "post_lookup",
     "/api/step/run": "post_step_run",
     "/api/step/skip": "post_step_skip",
     "/api/firmware/download": "post_download",
@@ -2049,9 +2050,9 @@ class Handler(BaseHTTPRequestHandler):
     def get_nics(self, q):
         self.send_json(200, {"nics": nic_list()})
 
-    def get_whereami(self, q):
-        nic = (q.get("nic") or [""])[0]
-        ip = (q.get("ip") or [""])[0]
+    def post_whereami(self, body):
+        nic = str(body.get("nic", ""))
+        ip = str(body.get("ip", ""))
         if nic and not valid_nic(nic):
             raise ValueError("bad port name")
         if ip and not valid_ip(ip):
@@ -2066,7 +2067,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"nic": nic, "probes": rows, "found": found, "nics": nic_list()})
 
     def get_lookup(self, q):
-        self.send_json(200, lookup_all(force=bool(q.get("force"))))
+        with STATE_LOCK:
+            self.send_json(200, {"items": list(LOOKUP_CACHE["items"]), "errors": dict(LOOKUP_CACHE["errors"]), "cached": True})
+
+    def post_lookup(self, body):
+        self.send_json(200, lookup_all(force=True))
 
     def get_library(self, q):
         self.send_json(200, {"files": lib_list()})
@@ -2406,7 +2411,7 @@ $('s-label').checked=!!s.label_ok;$('pw-note').textContent=s.password_set?'passw
 async function loadNics(){var j=await api('GET','/api/nics');NICS=j.nics}
 function saveBody(){var b={nic:$('s-nic').value,router_ip:$('s-ip').value.trim(),label_ok:$('s-label').checked};var pw=$('s-pw').value;if(pw){b.password=pw}return b}
 async function saveSettings(){await act(async function(){S=await api('POST','/api/settings',saveBody());$('s-pw').value=''})}
-async function where(){await act(async function(){var q='?nic='+encodeURIComponent($('s-nic').value)+'&ip='+encodeURIComponent($('s-ip').value.trim());say('Looking for the router...');var j=await api('GET','/api/whereami'+q);NICS=j.nics;var box=$('where');box.textContent='';
+async function where(){await act(async function(){say('Looking for the router...');var j=await api('POST','/api/whereami',{nic:$('s-nic').value,ip:$('s-ip').value.trim()});NICS=j.nics;var box=$('where');box.textContent='';
 var t=h('table',{},h('tr',{},h('th',{text:'Address'}),h('th',{text:'Answers ping'}),h('th',{text:'Ports 22 / 80 / 443'}),h('th',{text:'It looks like'})));
 j.probes.forEach(function(p){t.appendChild(h('tr',{},h('td',{text:p.ip}),h('td',{text:p.ping?'yes':'no'}),h('td',{text:['22','80','443'].map(function(x){return p.ports[x]?'open':'closed'}).join(' / ')}),h('td',{text:p.label+(p.title?' ('+p.title+')':'')})))});
 box.appendChild(t);box.appendChild(h('div',{cls:'hint',text:j.found?('Found: '+j.found.ip+' is '+j.found.label+'.'):'Nothing answered. Check that the cable is in the router LAN port and that the router has power.'}));say('')})}
@@ -2436,7 +2441,7 @@ var tl=testList(s.tests);if(tl)body.appendChild(tl)}
 card.appendChild(body);box.appendChild(card)})}
 async function setMethod(m){await act(async function(){S=await api('POST','/api/settings',{method:m})})}
 function firmwareView(){var d=h('div',{});var r=h('div',{cls:'row'});
-r.appendChild(h('button',{type:'button',text:'Look up firmware online',onclick:function(){act(async function(){say('Asking the vendor sites...');LOOK=await api('GET','/api/firmware/lookup?force=1');say('')})}}));
+r.appendChild(h('button',{type:'button',text:'Look up firmware online',onclick:function(){act(async function(){say('Asking the vendor sites...');LOOK=await api('POST','/api/firmware/lookup',{});say('')})}}));
 r.appendChild(h('span',{cls:'hint',text:'GL.iNet and OpenWrt; the PC downloads, not the router.'}));d.appendChild(r);
 if(LOOK){var errs=Object.keys(LOOK.errors||{});errs.forEach(function(k){d.appendChild(h('div',{cls:'err',text:k+' lookup failed: '+LOOK.errors[k]+'. You can still use a file from this PC below.'}))});
 if(LOOK.items.length){var t=h('table',{},h('tr',{},h('th',{text:'Source'}),h('th',{text:'Version'}),h('th',{text:'File'}),h('th',{text:'Hash'}),h('th',{text:''})));
