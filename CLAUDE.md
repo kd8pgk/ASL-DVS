@@ -142,8 +142,12 @@
   0.14.0, built by `npm run dist:win`). **The two always ship together: a
   change to the AppImage build is made to the Windows exe too, wherever the
   platform allows** (the owner's rule, 2026-12-05). What cannot carry over
-  (the AppImage launcher and its tests, the AppImage start script) stays
-  Linux-only and is said so in the changelog. Not yet checked on a real Windows
+  (the AppImage start script, the `.desktop` launcher) stays Linux-only and is
+  said so in the changelog. **Add to menu on Windows** (0.15.0,
+  `src/winlauncher.js`): copies the exe to
+  `%LOCALAPPDATA%\Programs\Node Controller\`, makes a Start menu and a
+  Desktop shortcut with `shell.writeShortcutLink`, **Remove from menu** takes
+  them away; no registry, no `child_process`. Not yet checked on a real Windows
   machine beyond CI. It is not on the stable/testing channels.
 - **Crash reset.** The app writes `running.json` in its data folder at start and
   removes it on a normal quit; if it is there at the next start the last run

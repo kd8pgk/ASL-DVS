@@ -14,7 +14,7 @@ function registerIpc(ctx) {
   const {
     S, SES, INTERNAL, refused, router, monitor, presetStore,
     fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
-    snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk,
+    snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
   } = ctx;
   let shellReady = false;
   let startupNotice = ctx.startupNotice || '';
@@ -247,7 +247,10 @@ function registerIpc(ctx) {
     app.quit();
     return { ok: true };
   });
-  ipcMain.handle('launcher:status', (e) => (fromShell(e) ? LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) : null));
+  ipcMain.handle('launcher:status', (e) => {
+    if (!fromShell(e)) return null;
+    return winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion());
+  });
   ipcMain.handle('launcher:install', (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
     let r;
@@ -258,20 +261,21 @@ function registerIpc(ctx) {
       } catch {
         icon = null;
       }
-      r = LN.installLauncher({ paths: launcherPaths(), running: runningAppImage(), iconPng: icon, version: app.getVersion() });
+      r = winLauncher ? winLauncher.install() : LN.installLauncher({ paths: launcherPaths(), running: runningAppImage(), iconPng: icon, version: app.getVersion() });
     } catch (err) {
       logLine(`launcher install failed: ${err && err.code ? err.code : err}`);
       return { error: 'The launcher could not be added. See diagnostics.log.' };
     }
     if (r.error) return r;
     logLine(`launcher added${r.shortcut ? ' with a desktop icon' : ''}`);
-    return { ok: true, shortcut: Boolean(r.shortcut), status: LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) };
+    return { ok: true, shortcut: Boolean(r.shortcut), status: winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) };
   });
   ipcMain.handle('launcher:remove', (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
-    LN.removeLauncher({ paths: launcherPaths() });
+    if (winLauncher) winLauncher.remove();
+    else LN.removeLauncher({ paths: launcherPaths() });
     logLine('launcher removed');
-    return { ok: true, status: LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) };
+    return { ok: true, status: winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) };
   });
   ipcMain.handle('ui:overlay', (e, on) => {
     if (!fromShell(e)) return { ok: false };

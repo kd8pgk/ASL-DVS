@@ -1,5 +1,5 @@
 const nodeTest = require('node:test');
-const SKIP = process.platform === 'win32' ? 'the launcher is Linux-only (AppImage); the button stays hidden on Windows' : false;
+const SKIP = process.platform === 'win32' ? 'the AppImage launcher and its .desktop files are Linux-only; Windows has src/winlauncher.js' : false;
 const test = (name, fn) => nodeTest(name, { skip: SKIP }, fn);
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

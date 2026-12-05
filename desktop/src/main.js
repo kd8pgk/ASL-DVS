@@ -8,6 +8,7 @@ const { createMonitor } = require('./status');
 const { createSessionMarker } = require('./session');
 const { createLog } = require('./diag');
 const LN = require('./launcher');
+const WL = require('./winlauncher');
 const { certDecision, formatFingerprint, refusedKey, refusedKeyOfUrl } = require('./pin');
 const { createStore } = require('./store');
 const L = require('./layout');
@@ -535,6 +536,7 @@ function persist() {
 }
 
 const { runningAppImage, launcherPaths } = LN.launcherEnv({ packaged: app.isPackaged, env: process.env, home: os.homedir() });
+const winLauncher = process.platform === 'win32' ? WL.winLauncher({ app, shell, env: process.env }) : null;
 
 function createWindow() {
   const size = L.windowSize(screen.getPrimaryDisplay().workAreaSize);
@@ -604,7 +606,7 @@ app.whenReady().then(() => {
   registerIpc({
     S, SES, INTERNAL, refused, router, monitor, presetStore, startupNotice,
     fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
-    snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk,
+    snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
   });
   createWindow();
   monitor.start();
