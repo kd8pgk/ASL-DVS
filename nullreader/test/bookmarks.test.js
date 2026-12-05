@@ -27,8 +27,10 @@ test('the file is written privately and read back the same', () => {
   let list = B.add([], { hash: HASH, name: 'a.txt', size: 1, at: 0, pct: 0, label: 'one' }).list;
   list = B.add(list, { hash: HASH, name: 'a.txt', size: 1, at: 9, pct: 90, label: 'two' }).list;
   B.save(file, list);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+  }
   assert.deepEqual(B.load(file), { list, pibrary: '', problem: '' });
   assert.deepEqual(fs.readdirSync(path.dirname(file)), [B.FILE]);
 });
@@ -70,6 +72,6 @@ test('the same place twice is refused; rename and remove work', () => {
 });
 
 test('the bookmarks file lives under the real config folder', () => {
-  assert.equal(B.storePath('/home/u/.config'), '/home/u/.config/null-reader/bookmarks.json');
+  assert.equal(B.storePath('/home/u/.config'), path.join('/home/u/.config', 'null-reader', 'bookmarks.json'));
   assert.equal(B.hashOf(Buffer.from('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 });
