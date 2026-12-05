@@ -94,3 +94,56 @@ jobs:
           else
             gh release create "$tag" "$f" --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes"
           fi
+
+  package-win:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: nulldownloader/package-lock.json
+      - name: Install
+        working-directory: nulldownloader
+        run: npm ci
+      - name: Unit tests on Windows
+        working-directory: nulldownloader
+        run: npm test
+      - name: Build the portable exe
+        working-directory: nulldownloader
+        run: npm run dist:win
+      - name: Check the package
+        working-directory: nulldownloader
+        run: npm run check-package:win
+      - name: Name the exe
+        id: img
+        run: |
+          v=$(node -p "require('./nulldownloader/package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          ls -l nulldownloader/dist/NullDownloaderWin-$v.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NullDownloaderWin-${{ steps.img.outputs.version }}
+          path: nulldownloader/dist/NullDownloaderWin-${{ steps.img.outputs.version }}.exe
+      - name: Publish the test build
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.img.outputs.version }}
+        run: |
+          tag="nulldownloader-win-v$V"
+          title="Null Downloader Win $V (test build)"
+          notes="Windows test build, one portable exe. Not signed. See changelogs/nulldownloader.md."
+          f="nulldownloader/dist/NullDownloaderWin-$V.exe"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" "$f" --clobber
+            gh release edit "$tag" --title "$title" --notes "$notes"
+          else
+            gh release create "$tag" "$f" --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+          fi

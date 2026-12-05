@@ -40,7 +40,7 @@ test('messages are cleaned: web links only, a sign-in only if it is one sane lin
   assert.equal(H.cleanMessage({ v: 1, links: Array.from({ length: 80 }, (_, i) => ({ url: `https://ex.com/${i}` })) }).links.length, H.MAX_LINKS);
 });
 
-test('the socket is private to the user, answers once per connection, and goes on close', async () => {
+test('the socket is private to the user, answers once per connection, and goes on close', { skip: process.platform === 'win32' ? 'the hand-off is a Unix socket; Windows gets a named pipe' : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-hand-'));
   fs.writeFileSync(path.join(dir, H.SOCKET), 'stale');
   const seen = [];
@@ -69,7 +69,7 @@ test('only Null Browser can ask for a quiet hand-off', () => {
   assert.equal(H.cleanMessage({ v: 1, from: 'Something Else', quiet: true, links: [{ url: 'https://ex.com/' }] }).quiet, false);
 });
 
-test('flags: the hosts are given once, host names only, and a link message is not mistaken for it', async () => {
+test('flags: the hosts are given once, host names only, and a link message is not mistaken for it', { skip: process.platform === 'win32' ? 'the hand-off is a Unix socket; Windows gets a named pipe' : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-flags-'));
   let held = ['evil.example', 'x'.repeat(300), 5];
   const seen = [];

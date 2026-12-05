@@ -11,13 +11,14 @@ const QU = require('./queue');
 const ST = require('./store');
 const PG = require('./page');
 const L = require('./launcher');
+const WL = require('./winlauncher');
 const H = require('./handoff');
 const GT = require('./gate');
 const OF = require('./offenders');
 const FE = require('./feed');
 const FD = require('./feeds');
 const crypto = require('node:crypto');
-const { releaseFile, writeText } = require('./release');
+const { releaseFile, writeText, markDownloaded } = require('./release');
 const SI = require('./sites');
 const GH = require('./github');
 const EX = require('./expect');
@@ -57,6 +58,8 @@ const incoming = [];
 const MAX_INCOMING = 50;
 let incomingSeq = 0;
 const launcherNow = L.launcherEnv({ packaged: app.isPackaged, env: process.env, home: HOME });
+const IS_WIN = process.platform === 'win32';
+const winLauncher = IS_WIN ? WL.winLauncher({ app, shell, env: process.env, real: { APPDATA: app.getPath('appData'), LOCALAPPDATA: process.env.LOCALAPPDATA || '', desktop: app.getPath('desktop') } }) : null;
 const SIGNIN_HEADERS = ['Cookie', 'Authorization'];
 const KEEP_SECRET = new Set(['waiting', 'fetching', 'paused', 'failed', 'login', 'room']);
 const PENDING = new Set(['waiting', 'fetching', 'checking', 'paused', 'failed', 'login', 'room', 'ready']);
@@ -210,7 +213,7 @@ function lookupUpdate(platform) {
     return current.promise;
   };
   const promise = (async () => {
-    const families = GH.updateFamilies(platform).length;
+    const families = GH.updateFamilies(platform, process.platform).length;
     const assets = [];
     for (let page = 1; page <= GH.UPDATE_PAGES; page += 1) {
       const r = await step(GH.updatePageUrl(GH.API, page));
@@ -223,11 +226,11 @@ function lookupUpdate(platform) {
       if (!list) return { state: 'failed', reason: 'GitHub sent a list that could not be read' };
       if (!list.length && !JSON.parse(String(r.body || '[]')).length) break;
       assets.push(...list);
-      if (GH.updatesFrom(assets, platform).length === families) break;
+      if (GH.updatesFrom(assets, platform, process.platform).length === families) break;
     }
-    const found = GH.updatesFrom(assets, platform);
+    const found = GH.updatesFrom(assets, platform, process.platform);
     if (!found.length) return { state: 'failed', reason: `No testing build of the Null ${platform === 'android' ? 'Android' : 'desktop'} apps was found on GitHub` };
-    const u = GH.updatePage(found, platform, platform === 'desktop' ? { nulldownloader: app.getVersion() } : {});
+    const u = GH.updatePage(found, platform, platform === 'desktop' ? { [IS_WIN ? 'nulldownloader-win' : 'nulldownloader']: app.getVersion() } : {}, process.platform);
     if (!u.page) return { state: 'failed', reason: u.reason };
     return { state: 'page', page: u.page, got: 0, total: 0, validator: '', reason: u.reason };
   })();
@@ -498,6 +501,16 @@ function answerIncoming(add) {
 let nbCache = { at: 0, on: false };
 function nullBrowserHandles() {
   if (Date.now() - nbCache.at < 5000) return nbCache.on;
+  if (IS_WIN) {
+    let name = '';
+    try {
+      name = app.getApplicationNameForProtocol('nullbrowser://open');
+    } catch {
+      name = '';
+    }
+    nbCache = { at: Date.now(), on: Boolean(name) };
+    return nbCache.on;
+  }
   let text = '';
   try {
     text = fs.readFileSync(launcherNow.launcherPaths().mimeapps, 'utf8');
@@ -595,7 +608,7 @@ function feedTick(manual) {
 }
 
 function launcherReply(extra = {}) {
-  return { ...extra, status: L.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
+  return { ...extra, status: winLauncher ? winLauncher.status() : L.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
 }
 
 function push() {
@@ -855,6 +868,7 @@ async function release(id, confirmed) {
   if (item.verdict !== 'clean' && !confirmed) return { ok: false, ask: true };
   try {
     const saved = await releaseFile(heldOf(item), st.dest, item.name, item.sha);
+    markDownloaded(saved);
     discard(item);
     queue.markReleased(id, saved);
     let creditNote = '';
@@ -920,7 +934,7 @@ function registerIpc() {
     let r;
     try {
       const icon = fs.readFileSync(path.join(__dirname, '..', 'ui', 'icon.png'));
-      r = L.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
+      r = winLauncher ? winLauncher.install() : L.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
     } catch (err) {
       r = { error: `The launcher could not be added (${err && err.code ? err.code : 'error'}).` };
     }
@@ -933,7 +947,8 @@ function registerIpc() {
   });
   ipcMain.handle('launcher-remove', () => {
     try {
-      L.removeLauncher({ paths: launcherNow.launcherPaths() });
+      if (winLauncher) winLauncher.remove();
+      else L.removeLauncher({ paths: launcherNow.launcherPaths() });
     } catch (err) {
       say(`The launcher could not be removed (${err && err.code ? err.code : 'error'}).`);
       return launcherReply({ ok: false });
@@ -1226,7 +1241,7 @@ if (!primary) {
     setTimeout(() => feedTick(false), 15000).unref();
     registerIpc();
     createWindow();
-    if (!base.ram) notes.push('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');
+    if (!base.ram && !IS_WIN) notes.push('No RAM folder (/dev/shm) here: downloads are held in the temporary folder instead.');
     if (notes.length) say(notes.join(' '));
     const first = L.linksFromArgv(process.argv.slice(1));
     if (first.length) offer(first, 'the command line');
@@ -1241,7 +1256,7 @@ if (!primary) {
         push();
       }
     }, 5000).unref();
-    if (st.ram.fixed) {
+    if (st.ram.fixed && !IS_WIN) {
       H.startServer(st.ram.dir, (msg) => {
         offer(msg.links, msg.from, msg.quiet);
         return { ok: true, waiting: incoming.length };

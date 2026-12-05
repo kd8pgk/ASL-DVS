@@ -19,7 +19,7 @@ test('save and load round trip, private and atomic', () => {
   const dir = tmp();
   ST.save(dir, { items: [item({ got: 10, total: 99, validator: '"v1"' }), item({ id: 2, state: 'ready', sha: SHA, verdict: 'clean', label: 'PDF' })], seq: 7, stopped: true, mode: 'on', dest: '/home/a/Dl' });
   assert.deepEqual(fs.readdirSync(dir), [ST.FILE], 'no temporary file left');
-  assert.equal(fs.statSync(path.join(dir, ST.FILE)).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, ST.FILE)).mode & 0o777, 0o600);
   const { data, problem } = ST.load(dir);
   assert.equal(problem, '');
   assert.equal(data.seq, 7);

@@ -98,7 +98,7 @@ test('a feed is due at start and every 6 hours', () => {
 test('the followed list is saved privately and cleaned when read', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-feeds-'));
   FD.save(dir, [{ url: 'https://ex.com/feed.xml', title: 'Show', seen: ['a', 'b'], checked: '2026-12-01T00:00:00Z' }, { url: 'file:///etc/passwd', title: 'x' }]);
-  assert.equal(fs.statSync(path.join(dir, FD.FILE)).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, FD.FILE)).mode & 0o777, 0o600);
   const { feeds, problem } = FD.load(dir);
   assert.equal(problem, '');
   assert.deepEqual(feeds, [{ url: 'https://ex.com/feed.xml', host: 'ex.com', title: 'Show', seen: ['a', 'b'], checked: '2026-12-01T00:00:00.000Z', note: '' }]);
