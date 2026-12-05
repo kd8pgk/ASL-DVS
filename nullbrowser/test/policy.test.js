@@ -145,7 +145,7 @@ test('a site cannot ask for more hints', () => {
 
 test('on Windows a restart goes through the portable exe and nothing else', () => {
   const isFile = () => true;
-  const exe = 'C:\\Users\\u\\Downloads\\NullBrowserWin-0.25.0.exe';
+  const exe = 'C:\\Users\\u\\Downloads\\NullBrowser-W-0.26.0.exe';
   assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'C:\\x\\Null Browser.exe', true, isFile, 'win32'), exe);
   assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'C:\\x\\Null Browser.exe', false, isFile, 'win32'), '');
   assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: 'relative.exe' }, 'x', true, isFile, 'win32'), '');

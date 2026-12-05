@@ -4,13 +4,13 @@ Current version: `0.26.0`. The app is in `nullbrowser/`; its version is `version
 
 ## 0.26.0 (2026-12-05)
 
-**Null Browser Win: a Windows build (portable exe, x64).** The Linux build is unchanged. This is a release: the RAM-folder, restart and hand-off code gained Windows branches.
+**Null Browser-W: a Windows build (portable exe, x64).** The Linux build is unchanged. This is a release: the RAM-folder, restart and hand-off code gained Windows branches.
 
 - **Weaker than Linux, on purpose and said plainly.** Windows has no `/dev/shm`, so the working folder is `null-browser-u-<pid>-<random>` in the Windows temp folder, on disk. It is removed on quit by a detached, hidden PowerShell that waits for the browser to end and retries the removal, and swept at the next start. Deleted files can still leave blocks on the disk; the session itself (cookies, storage, cache) stays in memory as on Linux. For a true RAM-only run, use the Linux build.
 - **Profile folders.** At start, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point into the working folder, as `HOME` and `XDG_*` do on Linux. The real values are kept in memory and given back on a restart. The portable exe unpacks the app into the temp folder before it starts; that is the packaging, not the browser.
 - **JIT button** restarts through `PORTABLE_EXECUTABLE_FILE` (the portable exe itself), only for an absolute `.exe` path.
 - **No Add to menu** (it needs an AppImage) and **no Send to Null Downloader** entries (Null Downloader is Linux only and its hand-off is a Unix socket in `/dev/shm`); no `nulldl:` link is made either.
-- **Package.** `npm run dist:win` builds `NullBrowserWin-X.Y.Z.exe` with the same fuses as the Linux build (`build/afterPack.js`); `npm run check-package:win` checks the fuses and the archive. The `nullbrowser` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes it as the pre-release `nullbrowser-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
+- **Package.** `npm run dist:win` builds `NullBrowser-W-X.Y.Z.exe` with the same fuses as the Linux build (`build/afterPack.js`); `npm run check-package:win` checks the fuses and the archive. The `nullbrowser` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes it as the pre-release `nullbrowser-w-vX.Y.Z`. Not signed, so SmartScreen will warn.
 - **Not yet checked on a real Windows machine:** the smoke test (Playwright, xvfb) is Linux only, so the packaged exe's start, the profile-folder redirect and the cleaner have unit tests and a CI build, nothing more.
 - **Tests.** The cleaner command and its environment, the restored profile folders, and the Windows restart path.
 

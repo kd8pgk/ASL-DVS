@@ -7,7 +7,7 @@ const root = path.join(__dirname, '..');
 const version = require('../package.json').version;
 const unpacked = process.env.NB_UNPACKED || path.join(root, 'dist', 'win-unpacked');
 const exe = path.join(unpacked, 'Null Browser.exe');
-const portable = path.join(root, 'dist', `NullBrowserWin-${version}.exe`);
+const portable = path.join(root, 'dist', `NullBrowser-W-${version}.exe`);
 
 const EXPECT_FUSES = {
   RunAsNode: 'Disabled',

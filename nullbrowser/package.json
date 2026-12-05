@@ -67,11 +67,11 @@
           ]
         }
       ],
-      "artifactName": "NullBrowserWin-${version}.${ext}",
+      "artifactName": "NullBrowser-W-${version}.${ext}",
       "icon": "build/icon.png"
     },
     "portable": {
-      "artifactName": "NullBrowserWin-${version}.${ext}"
+      "artifactName": "NullBrowser-W-${version}.${ext}"
     }
   },
   "desktopName": "nullbrowser.desktop",

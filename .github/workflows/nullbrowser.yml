@@ -126,21 +126,21 @@ jobs:
         run: |
           v=$(node -p "require('./nullbrowser/package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          ls -l nullbrowser/dist/NullBrowserWin-$v.exe
+          ls -l nullbrowser/dist/NullBrowser-W-$v.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: NullBrowserWin-${{ steps.img.outputs.version }}
-          path: nullbrowser/dist/NullBrowserWin-${{ steps.img.outputs.version }}.exe
+          name: NullBrowser-W-${{ steps.img.outputs.version }}
+          path: nullbrowser/dist/NullBrowser-W-${{ steps.img.outputs.version }}.exe
       - name: Publish the test build
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.img.outputs.version }}
         run: |
-          tag="nullbrowser-win-v$V"
-          title="Null Browser Win $V (test build)"
+          tag="nullbrowser-w-v$V"
+          title="Null Browser-W $V (test build)"
           notes="Windows test build, one portable exe. Not signed. See changelogs/nullbrowser.md."
-          f="nullbrowser/dist/NullBrowserWin-$V.exe"
+          f="nullbrowser/dist/NullBrowser-W-$V.exe"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" "$f" --clobber
             gh release edit "$tag" --title "$title" --notes "$notes"
