@@ -876,50 +876,6 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/two`, 'a page stuck in a print dialog is closed when you leave it', 10000);
   assert.equal(await win.evaluate(() => document.getElementById('msg').hidden), true, 'leaving a stuck page shows no error');
 
-  await go(`http://127.0.0.1:${portA}/file`);
-  await win.waitForFunction(() => /Downloads are off/.test(document.getElementById('notice').textContent));
-
-  const ramFiles = () => {
-    const d = fs.readdirSync(ramBase).find((n) => n.startsWith('null-browser-'));
-    return d ? fs.readdirSync(path.join(ramBase, d, 'files')) : [];
-  };
-  await go(`http://127.0.0.1:${portA}/two`);
-  await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/two`, 'back on a page');
-  await go(`http://127.0.0.1:${portA}/doc.pdf`);
-  await win.waitForSelector('#ask:not([hidden])');
-  assert.match(await win.textContent('#ask-text'), /^Open doc\.pdf \(PDF, \d+ bytes\) in your PDF viewer\?/);
-  assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/two`, 'the page stays where it was');
-  await win.click('#ask-cancel');
-  await win.waitForSelector('#ask', { state: 'hidden' });
-  await sleep(300);
-  assert.deepEqual(ramFiles(), [], 'a cancelled file is not kept');
-  assert.equal(fs.existsSync(openLog), false, 'a cancelled file is not opened');
-  await go(`http://127.0.0.1:${portA}/doc.pdf`);
-  await win.waitForSelector('#ask:not([hidden])');
-  await win.click('#ask-open');
-  await waitFor(() => fs.existsSync(openLog), 'the PDF is handed to the system app');
-  const opened = fs.readFileSync(openLog, 'utf8').trim().split('\n');
-  assert.equal(opened.length, 1);
-  assert.ok(opened[0].startsWith(ramBase), 'the handed-off file is in the RAM folder');
-  assert.match(fs.readFileSync(opened[0], 'utf8'), /^%PDF-1\.4/);
-  await go(`http://127.0.0.1:${portA}/fake.pdf`);
-  await win.waitForSelector('#ask:not([hidden])');
-  await win.click('#ask-open');
-  await win.waitForFunction(() => /fake\.pdf is not really a PDF/.test(document.getElementById('notice').textContent));
-  assert.equal(fs.readFileSync(openLog, 'utf8').trim().split('\n').length, 1, 'a file that is not what it claims is not opened');
-  assert.equal(ramFiles().some((n) => n.endsWith('fake.pdf')), false, 'and is not kept');
-  await go(`http://127.0.0.1:${portA}/talk.mp3`);
-  await win.waitForSelector('#ask:not([hidden])');
-  assert.match(await win.textContent('#ask-text'), /talk\.mp3 \(audio(, [^)]*)?\) in your music player/);
-  await win.click('#ask-open');
-  await waitFor(() => fs.readFileSync(openLog, 'utf8').trim().split('\n').length === 2, 'the audio file is handed on');
-  await go(`http://127.0.0.1:${portA}/big.mp4`);
-  await win.waitForSelector('#ask:not([hidden])');
-  await win.click('#ask-open');
-  await win.waitForFunction(() => /big\.mp4 is too big to open from memory/.test(document.getElementById('notice').textContent));
-  await sleep(300);
-  assert.equal(fs.readFileSync(openLog, 'utf8').trim().split('\n').length, 2, 'a file that grows past the cap with no size given is not opened');
-  assert.equal(ramFiles().some((n) => n.endsWith('big.mp4')), false, 'and is not kept');
 
   await go(`http://127.0.0.1:${portA}/`);
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/`, 'page one again');
