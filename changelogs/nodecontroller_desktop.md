@@ -1,6 +1,17 @@
 # Node Controller Desktop changelog
 
-Current version: `0.14.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.15.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.15.0 (2026-12-05)
+
+**Add to menu on Windows.** The Windows exe gets the same button the AppImage has. This is a release: new behaviour (`src/winlauncher.js`).
+
+- **Only when you press the button**, as on Linux, and nothing else writes outside the app's own data folder. The app runs no other program and still has no `child_process`.
+- **Add to menu** copies the portable exe to `%LOCALAPPDATA%\Programs\Node Controller\NodeControllerWin.exe`, writes a `version` file beside it, and makes a Start menu entry (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Node Controller Desktop.lnk`) and a Desktop shortcut with Electron's own `shell.writeShortcutLink` (icon from the exe, so the same icon as Linux). The Desktop folder is read from Windows (`app.getPath('desktop')`), so a OneDrive-moved Desktop works. If the copy the menu starts is the one running, it says so and asks you to close it first.
+- **Remove from menu** takes the shortcuts, the copy and the version file away. Nothing else was written. No registry entry, no Apps & features entry.
+- **The button** shows when the app runs from the portable exe (`PORTABLE_EXECUTABLE_FILE`), says **Update menu copy** when the installed copy is older, and works as on Linux.
+- **Linux is unchanged.** The AppImage launcher and its tests stay Linux-only; the Windows launcher has its own unit tests (faked `shell`, real temp folders).
+- **Not yet checked on a real Windows machine:** CI covers the code with a faked shortcut writer; whether Windows accepts the shortcuts is for the owner to check.
 
 ## 0.14.0 (2026-12-05)
 
