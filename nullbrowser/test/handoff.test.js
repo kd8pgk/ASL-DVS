@@ -36,7 +36,7 @@ test('links handed to Null Browser: its own scheme or plain web links, at most 8
   assert.deepEqual(P.relaunchArgv(['--no-sandbox', '.', 'nullbrowser:https://a.example/', 'https://b.example/'], false), ['--no-sandbox', '.'], 'a restart does not offer the link again');
 });
 
-test('sending: one JSON line to the running downloader; a missing one is reported as not running', async () => {
+test('sending: one JSON line to the running downloader; a missing one is reported as not running', { skip: process.platform === 'win32' ? 'the hand-off is a Unix socket; Windows gets a named pipe with Null Downloader Win' : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-hand-'));
   const file = path.join(dir, 'hand.sock');
   const got = [];
@@ -59,7 +59,7 @@ test('sending: one JSON line to the running downloader; a missing one is reporte
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('flags: one JSON line asks for the disguised-file hosts; only clean host names come back; an old or missing downloader gives none', async () => {
+test('flags: one JSON line asks for the disguised-file hosts; only clean host names come back; an old or missing downloader gives none', { skip: process.platform === 'win32' ? 'the hand-off is a Unix socket; Windows gets a named pipe with Null Downloader Win' : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-flags-'));
   const file = path.join(dir, 'hand.sock');
   const got = [];

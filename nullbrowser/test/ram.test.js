@@ -72,13 +72,13 @@ test('after quit a detached cleaner waits for the browser to end, then removes t
   };
   const b = base();
   const r = R.createRamDir(b);
-  assert.equal(R.rammaidAfterExit(r.dir, 4242, fake), true);
+  assert.equal(R.rammaidAfterExit(r.dir, 4242, fake, 'linux'), true);
   assert.equal(calls[0].cmd, '/bin/sh');
   assert.deepEqual(calls[0].args.slice(2), ['null-browser-clean', '4242', r.dir]);
   assert.match(calls[0].args[1], /kill -0 "\$1".*rm -rf -- "\$2"/);
   assert.equal(calls[0].opts.detached, true);
-  assert.equal(R.rammaidAfterExit(path.join(b, 'other'), 1, fake), false);
-  assert.equal(R.rammaidAfterExit('relative/null-browser-x', 1, fake), false);
+  assert.equal(R.rammaidAfterExit(path.join(b, 'other'), 1, fake, 'linux'), false);
+  assert.equal(R.rammaidAfterExit('relative/null-browser-x', 1, fake, 'linux'), false);
   assert.equal(calls.length, 1);
 });
 

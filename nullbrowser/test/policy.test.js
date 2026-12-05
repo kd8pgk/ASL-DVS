@@ -99,12 +99,12 @@ test('the faster-JavaScript marker is added or removed from the relaunch args wi
 
 test('a restart goes through the AppImage if there is one, else through the launcher script, else the plain binary', () => {
   const isFile = (f) => ['/home/u/NullBrowser.AppImage', '/opt/nb/nullbrowser'].includes(f);
-  assert.equal(P.relaunchExec({ APPIMAGE: '/home/u/NullBrowser.AppImage' }, '/tmp/.mount_x/nullbrowser-bin', true, isFile), '/home/u/NullBrowser.AppImage');
-  assert.equal(P.relaunchExec({ APPIMAGE: 'relative/x.AppImage' }, '/opt/nb/nullbrowser-bin', true, isFile), '/opt/nb/nullbrowser');
-  assert.equal(P.relaunchExec({ APPIMAGE: '/gone.AppImage' }, '/opt/nb/nullbrowser-bin', true, isFile), '/opt/nb/nullbrowser');
-  assert.equal(P.relaunchExec({}, '/opt/nb/nullbrowser-bin', true, isFile), '/opt/nb/nullbrowser');
-  assert.equal(P.relaunchExec({}, '/opt/nb/nullbrowser-bin', false, isFile), '');
-  assert.equal(P.relaunchExec({}, '/usr/bin/electron', true, isFile), '');
+  assert.equal(P.relaunchExec({ APPIMAGE: '/home/u/NullBrowser.AppImage' }, '/tmp/.mount_x/nullbrowser-bin', true, isFile, 'linux'), '/home/u/NullBrowser.AppImage');
+  assert.equal(P.relaunchExec({ APPIMAGE: 'relative/x.AppImage' }, '/opt/nb/nullbrowser-bin', true, isFile, 'linux'), '/opt/nb/nullbrowser');
+  assert.equal(P.relaunchExec({ APPIMAGE: '/gone.AppImage' }, '/opt/nb/nullbrowser-bin', true, isFile, 'linux'), '/opt/nb/nullbrowser');
+  assert.equal(P.relaunchExec({}, '/opt/nb/nullbrowser-bin', true, isFile, 'linux'), '/opt/nb/nullbrowser');
+  assert.equal(P.relaunchExec({}, '/opt/nb/nullbrowser-bin', false, isFile, 'linux'), '');
+  assert.equal(P.relaunchExec({}, '/usr/bin/electron', true, isFile, 'linux'), '');
 });
 
 test('the user agent is plain Chromium with the version Chrome itself sends', () => {
