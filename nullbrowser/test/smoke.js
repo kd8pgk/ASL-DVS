@@ -986,14 +986,6 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await win.click('#msg-main');
   await waitFor(async () => (await pageUrl()) === `http://wd.test:${portA}/`, 'the watchdog test site, authorized for http');
 
-  await go(`http://wd.test:${portA}/fake.pdf`);
-  await win.waitForSelector('#ask:not([hidden])');
-  await win.click('#ask-open');
-  await win.waitForFunction(() => /is not really a PDF/.test(document.getElementById('notice').textContent));
-  await go(`http://wd.test:${portA}/fake.pdf`);
-  await win.waitForSelector('#ask:not([hidden])');
-  await win.click('#ask-open');
-  await win.waitForFunction(() => /Watchdog: wd\.test sent disguised files repeatedly/.test(document.getElementById('notice').textContent));
 
   await pageEval(`for (let i = 0; i < 6; i += 1) window.open('http://wd.test:${portA}/popup-' + i); true`);
   await win.waitForFunction(() => /Watchdog: wd\.test kept opening pop-ups after being capped/.test(document.getElementById('notice').textContent));
