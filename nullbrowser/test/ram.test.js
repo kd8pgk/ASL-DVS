@@ -12,7 +12,7 @@ function base() {
 test('the working folder is private to the user and holds every place Chromium and the desktop write to', () => {
   const b = base();
   const r = R.createRamDir(b);
-  assert.equal(fs.statSync(r.dir).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(r.dir).mode & 0o777, 0o700);
   for (const k of ['home', 'config', 'cache', 'data', 'state', 'chromium', 'session', 'temp', 'files']) assert.ok(fs.statSync(r.sub[k]).isDirectory(), k);
   assert.equal(fs.readFileSync(path.join(r.dir, 'pid'), 'utf8'), String(process.pid));
   assert.ok(path.basename(r.dir).startsWith(R.PREFIX));
@@ -72,13 +72,13 @@ test('after quit a detached cleaner waits for the browser to end, then removes t
   };
   const b = base();
   const r = R.createRamDir(b);
-  assert.equal(R.rammaidAfterExit(r.dir, 4242, fake), true);
+  assert.equal(R.rammaidAfterExit(r.dir, 4242, fake, 'linux'), true);
   assert.equal(calls[0].cmd, '/bin/sh');
   assert.deepEqual(calls[0].args.slice(2), ['null-browser-clean', '4242', r.dir]);
   assert.match(calls[0].args[1], /kill -0 "\$1".*rm -rf -- "\$2"/);
   assert.equal(calls[0].opts.detached, true);
-  assert.equal(R.rammaidAfterExit(path.join(b, 'other'), 1, fake), false);
-  assert.equal(R.rammaidAfterExit('relative/null-browser-x', 1, fake), false);
+  assert.equal(R.rammaidAfterExit(path.join(b, 'other'), 1, fake, 'linux'), false);
+  assert.equal(R.rammaidAfterExit('relative/null-browser-x', 1, fake, 'linux'), false);
   assert.equal(calls.length, 1);
 });
 
@@ -94,4 +94,33 @@ test('the real home comes from the launcher, never from a RAM folder, and a rest
   const ram = path.join(b, `${R.PREFIX}0-1-x`);
   const env = R.relaunchEnv({ HOME: path.join(ram, 'home'), TMPDIR: path.join(ram, 'temp'), XDG_CONFIG_HOME: '/home/u/.config', XDG_CACHE_HOME: path.join(ram, 'cache') }, ram, '/home/u');
   assert.deepEqual(env, { NULLBROWSER_PRELAUNCH_DIR: null, NULLBROWSER_REAL_HOME: '/home/u', HOME: '/home/u', TMPDIR: null, XDG_CACHE_HOME: null });
+});
+
+test('on Windows the cleaner is a hidden PowerShell that waits for the browser, and the pid and folder travel in the environment', () => {
+  const calls = [];
+  const fake = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return { unref() {} };
+  };
+  const dir = path.join(os.tmpdir(), `${R.PREFIX}u-77-abc`);
+  assert.equal(R.rammaidAfterExit(dir, 77, fake, 'win32'), true);
+  assert.equal(calls[0].cmd, 'powershell.exe');
+  assert.ok(!calls[0].args.join(' ').includes(dir));
+  assert.match(calls[0].args[calls[0].args.length - 1], /Get-Process -Id .*Remove-Item -LiteralPath \$env:NB_DIR/);
+  assert.equal(calls[0].opts.env.NB_PID, '77');
+  assert.equal(calls[0].opts.env.NB_DIR, dir);
+  assert.equal(calls[0].opts.detached, true);
+  assert.equal(calls[0].opts.windowsHide, true);
+  assert.equal(R.rammaidAfterExit('relative/null-browser-x', 1, fake, 'win32'), false);
+  assert.equal(R.rammaidAfterExit(path.join(os.tmpdir(), 'other'), 1, fake, 'win32'), false);
+  assert.equal(calls.length, 1);
+});
+
+test('a restart on Windows gets the real profile folders back', () => {
+  const win = R.winOriginals({ APPDATA: 'C:\\Users\\u\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local', USERPROFILE: 'C:\\Users\\u', TEMP: 'C:\\T', PATH: 'x' });
+  assert.deepEqual(Object.keys(win).sort(), ['APPDATA', 'LOCALAPPDATA', 'TEMP', 'USERPROFILE']);
+  const env = R.relaunchEnv({}, '', 'C:\\Users\\u', win);
+  assert.equal(env.USERPROFILE, 'C:\\Users\\u');
+  assert.equal(env.TEMP, 'C:\\T');
+  assert.equal(R.relaunchEnv({}, '', '/h').USERPROFILE, undefined);
 });

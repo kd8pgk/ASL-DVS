@@ -23,8 +23,10 @@ test('the sign-in sent is the site\'s own cookies, one sane line, or nothing', (
   assert.equal(HO.cookieHeader([{ name: 'a;b', value: '1' }, { name: 'x', value: 'y\r\nEvil: 1' }, { name: 'ok', value: '1' }]), 'ok=1');
   assert.equal(HO.cookieHeader([{ name: 'big', value: 'x'.repeat(9000) }]), '');
   assert.equal(HO.cookieHeader(null), '');
-  assert.equal(HO.ddSocket(1000), '/dev/shm/null-downloader-1000/hand.sock');
-  assert.deepEqual(HO.ddSockets(1000), ['/dev/shm/null-downloader-1000/hand.sock', '/dev/shm/desktop-downloader-1000/hand.sock'], 'a Desktop Downloader 0.5 to 0.7 is still found');
+  if (process.platform !== 'win32') {
+    assert.equal(HO.ddSocket(1000), '/dev/shm/null-downloader-1000/hand.sock');
+    assert.deepEqual(HO.ddSockets(1000), ['/dev/shm/null-downloader-1000/hand.sock', '/dev/shm/desktop-downloader-1000/hand.sock'], 'a Desktop Downloader 0.5 to 0.7 is still found');
+  }
   assert.equal(HO.DD_SCHEME, 'nulldl');
 });
 
@@ -34,7 +36,7 @@ test('links handed to Null Browser: its own scheme or plain web links, at most 8
   assert.deepEqual(P.relaunchArgv(['--no-sandbox', '.', 'nullbrowser:https://a.example/', 'https://b.example/'], false), ['--no-sandbox', '.'], 'a restart does not offer the link again');
 });
 
-test('sending: one JSON line to the running downloader; a missing one is reported as not running', async () => {
+test('sending: one JSON line to the running downloader; a missing one is reported as not running', { skip: process.platform === 'win32' ? 'the hand-off is a Unix socket; Windows gets a named pipe with Null Downloader Win' : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-hand-'));
   const file = path.join(dir, 'hand.sock');
   const got = [];
@@ -57,7 +59,7 @@ test('sending: one JSON line to the running downloader; a missing one is reporte
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('flags: one JSON line asks for the disguised-file hosts; only clean host names come back; an old or missing downloader gives none', async () => {
+test('flags: one JSON line asks for the disguised-file hosts; only clean host names come back; an old or missing downloader gives none', { skip: process.platform === 'win32' ? 'the hand-off is a Unix socket; Windows gets a named pipe with Null Downloader Win' : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-flags-'));
   const file = path.join(dir, 'hand.sock');
   const got = [];

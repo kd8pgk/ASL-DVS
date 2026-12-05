@@ -40,7 +40,7 @@ test('a PDF with no page is refused', () => {
   assert.match(checkPdf(b, S.sha256(b)).reason, /no readable page/);
 });
 
-test('the Downloads folder comes from user-dirs.dirs, or the home folder', () => {
+test('the Downloads folder comes from user-dirs.dirs, or the home folder', { skip: process.platform === 'win32' ? 'user-dirs.dirs and POSIX paths are Linux-only' : false }, () => {
   assert.equal(S.downloadsFromUserDirs('XDG_DOWNLOAD_DIR="$HOME/Grabs"\n', '/home/me'), '/home/me/Grabs');
   assert.equal(S.downloadsFromUserDirs('XDG_DOWNLOAD_DIR="/data/dl"\n', '/home/me'), '/data/dl');
   assert.equal(S.downloadsFromUserDirs('XDG_DOCUMENTS_DIR="$HOME/Docs"\n', '/home/me'), '/home/me/Downloads');
@@ -54,4 +54,8 @@ test('the file name has no site name in it, and never overwrites', () => {
   const taken = new Set([name]);
   assert.equal(S.uniqueName(name, (n) => taken.has(n)), 'Null-Browser-2026-11-26-090507-2.pdf');
   assert.equal(S.uniqueName('a.pdf', () => false), 'a.pdf');
+});
+
+test('on Windows the Downloads folder is the real profile\'s Downloads', { skip: process.platform === 'win32' ? false : 'Windows paths' }, () => {
+  assert.equal(S.downloadsFromUserDirs('', 'C:\\Users\\me'), 'C:\\Users\\me\\Downloads');
 });

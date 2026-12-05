@@ -436,6 +436,16 @@
     driver caches on disk). The user agent is plain Chromium; nothing else is
     disguised. It is private, not anonymous.
   - The packaged app refuses debugging and certificate switches.
+- **Windows build (0.26.0, `NullBrowserWin-X.Y.Z.exe`, `npm run dist:win`).**
+  A portable exe that follows the AppImage (the owner's rule, 2026-12-05). The
+  working folder is in the Windows temp folder **on disk**, not RAM, removed on
+  quit by a hidden PowerShell (`rammaidAfterExit`); `USERPROFILE`, `APPDATA`,
+  `LOCALAPPDATA`, `TEMP` and `TMP` are pointed into it and the real values kept
+  for a restart (`winOriginals`). **Add to menu** (`src/winlauncher.js`) copies
+  the exe to `%LOCALAPPDATA%\Programs\Null Browser\`, makes a Start menu and a
+  Desktop shortcut and registers `nullbrowser:` with
+  `app.setAsDefaultProtocolClient`; no `child_process`. Not yet checked on a
+  real Windows machine beyond CI.
 - **Look.** The toolbar and its pages use the shared Node Control look: the
   Readex Pro files in `nullbrowser/ui/fonts/` (the same woff2 data the tools
   embed) and the shared variables in `nullbrowser/ui/style.css`, which
