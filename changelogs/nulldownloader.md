@@ -16,6 +16,7 @@ Current version: `0.17.0`. The app is in `nulldownloader/` (was `downloader/`); 
 - **Open in Null Browser** is on when Windows has a handler for `nullbrowser:` (`app.getApplicationNameForProtocol`).
 - **No Null Browser hand-off yet.** The socket in `/dev/shm` is Linux only; it is not started on Windows. A named-pipe hand-off comes next, with Null Browser.
 - **Package.** `npm run dist:win` builds the exe with the same fuses (`build/afterPack.js`); `npm run check-package:win` reads them through the `@electron/fuses` API and checks the archive. The `nulldownloader` workflow builds it on `windows-latest`, runs the unit tests there and on `main` publishes the pre-release `nulldownloader-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
+- **Saved file flushed on Windows.** The copy is now flushed to disk through a read-write handle (Windows refuses the flush on a read-only one); nothing changes on Linux.
 - **Not yet checked on a real Windows machine:** the smoke test is Linux only, so the start, the temp folder, the zone mark and the shortcuts have unit tests and a CI build, nothing more.
 - **Tests.** Windows names, program extensions, the retries, the no-overwrite placing, the zone mark, the per-platform update pick and the Windows launcher. The Linux-only tests (AppImage launcher, Unix socket, file modes, `user-dirs.dirs`) are skipped or guarded on Windows.
 

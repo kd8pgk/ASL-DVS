@@ -67,7 +67,7 @@ async function copyHashed(src, dst) {
   });
   const out = fs.createWriteStream(dst, { flags: 'wx', mode: 0o644 });
   await pipeline(fs.createReadStream(src), tap, out);
-  const fd = fs.openSync(dst, 'r');
+  const fd = fs.openSync(dst, 'r+');
   try {
     fs.fsyncSync(fd);
   } finally {

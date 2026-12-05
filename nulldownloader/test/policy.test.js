@@ -8,7 +8,7 @@ const R = require('../src/ram');
 const { releaseFile } = require('../src/release');
 const Q = require('../src/quarantine');
 
-const src = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const src = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
 
 const POSIX = process.platform !== 'win32';
 const TAG = typeof process.getuid === 'function' ? process.getuid() : 'u';
