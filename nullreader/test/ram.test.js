@@ -56,3 +56,30 @@ test('the launcher folder is adopted only when it is a Null Reader folder', () =
   assert.equal(R.prelaunchDir('/tmp'), '');
   assert.equal(R.prelaunchDir('relative/null-reader-x'), '');
 });
+
+test('on Windows the cleaner is a hidden PowerShell that waits for the reader, with the pid and folder in the environment', () => {
+  const calls = [];
+  const fake = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return { unref() {} };
+  };
+  const dir = path.join(os.tmpdir(), `${R.PREFIX}u-77-abc`);
+  assert.equal(R.removeAfterExit(dir, 77, fake, 'win32'), true);
+  assert.equal(calls[0].cmd, 'powershell.exe');
+  assert.ok(!calls[0].args.join(' ').includes(dir));
+  assert.match(calls[0].args[calls[0].args.length - 1], /Get-Process -Id .*Remove-Item -LiteralPath \$env:NR_DIR/);
+  assert.equal(calls[0].opts.env.NR_PID, '77');
+  assert.equal(calls[0].opts.env.NR_DIR, dir);
+  assert.equal(calls[0].opts.windowsHide, true);
+  assert.equal(R.removeAfterExit('relative/null-reader-x', 1, fake, 'win32'), false);
+  assert.equal(calls.length, 1);
+});
+
+test('on Windows the real config folder is the real AppData, never the redirected one', () => {
+  const roaming = 'C:\\Users\\u\\AppData\\Roaming';
+  assert.equal(R.realConfig({ APPDATA: roaming }, 'C:\\Users\\u', false, 'win32'), roaming);
+  assert.equal(R.realConfig({ APPDATA: `C:\\T\\${R.PREFIX}u-1-a\\config` }, '/h', true, 'win32'), '/h/.config'.replace(/\//g, path.sep));
+  assert.equal(R.realConfig({ NULLREADER_REAL_CONFIG: '/c', APPDATA: roaming }, '/h', true, 'win32'), '/c');
+  assert.equal(R.realConfig({ APPDATA: roaming }, '/h', true, 'linux'), path.join('/h', '.config'));
+  assert.deepEqual(Object.keys(R.winOriginals({ APPDATA: 'a', TEMP: 't', PATH: 'p' })).sort(), ['APPDATA', 'TEMP']);
+});

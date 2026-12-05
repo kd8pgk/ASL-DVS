@@ -34,6 +34,13 @@ const START_CWD = process.cwd();
 
 process.env.NULLREADER_REAL_HOME = REAL_HOME;
 process.env.NULLREADER_REAL_CONFIG = REAL_CONFIG;
+if (process.platform === 'win32') {
+  process.env.USERPROFILE = ram.sub.home;
+  process.env.APPDATA = ram.sub.config;
+  process.env.LOCALAPPDATA = ram.sub.cache;
+  process.env.TEMP = ram.sub.temp;
+  process.env.TMP = ram.sub.temp;
+}
 process.env.HOME = ram.sub.home;
 process.env.XDG_CONFIG_HOME = ram.sub.config;
 process.env.XDG_CACHE_HOME = ram.sub.cache;

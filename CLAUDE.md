@@ -644,7 +644,10 @@
 
 - **Null Reader** is a private reader in `nullreader/`, an Electron app in
   JavaScript, separate from the other apps (nothing shared at run time).
-  Linux AppImage. Not on the stable/testing channels.
+  Linux AppImage and, since 0.5.0, a Windows portable exe
+  (`NullReaderWin-X.Y.Z.exe`, `npm run dist:win`); the exe follows the AppImage
+  (owner's rule, 2026-12-05), and on Windows the working folder is in the temp
+  folder on disk, not RAM. Not on the stable/testing channels.
 - **Runs in RAM.** Like Null Browser: the packaged launcher (`build/afterPack.js`)
   makes `/dev/shm/null-reader-<uid>-<pid>-<random>` (0700) and points `HOME`,
   `XDG_*` and `TMPDIR` into it before the real binary starts; it is removed on
