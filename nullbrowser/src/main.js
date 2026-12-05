@@ -611,7 +611,6 @@ function createTab(init = {}) {
   wc.on('did-stop-loading', () => {
     if (!mine()) return;
     setImmediate(pump);
-    scanFiles();
   });
   wc.on('did-finish-load', () => {
     if (mine()) PV.apply();
