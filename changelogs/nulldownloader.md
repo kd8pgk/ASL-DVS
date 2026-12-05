@@ -1,6 +1,23 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.16.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.17.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.17.0 (2026-12-05)
+
+**Null Downloader Win: a Windows build (portable exe, x64, `NullDownloaderWin-X.Y.Z.exe`).** The Linux build is unchanged except where noted. This is a release: the file checks, the release step and the update lookup gained Windows branches. It follows the AppImage: a change to the AppImage build is made to the exe too, wherever the platform allows.
+
+- **Weaker than Linux, said plainly.** There is no `/dev/shm`, so the fixed per-user folder `null-downloader-u` (partial and checked files) is in the Windows temp folder, **on disk**. It is kept across restarts while it holds partial or checked files, as on Linux, and so can survive a reboot there (the owner accepted this). The page's "no RAM folder" note is not shown on Windows. For files that never touch the disk before Release, use the Linux build.
+- **Windows file names** (`safeFileName`): reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, with or without an extension) get a leading `_`, and trailing dots and spaces are dropped. Other systems keep their names.
+- **Programs by name.** On Windows a file named like something Windows runs (`.exe`, `.msi`, `.bat`, `.cmd`, `.com`, `.scr`, `.ps1`, `.vbs`, `.js`, `.wsf`, `.hta`, `.lnk`, `.jar`, `.dll`, `.reg` and the like, `WIN_PROGRAM_EXTS`) is a **program** even when its bytes look like text, so it needs the second click. A program by its first bytes was already one everywhere.
+- **Internet-zone mark.** Each released file gets the `Zone.Identifier` stream (`ZoneId=3`), so SmartScreen and Office treat it as downloaded from the internet. A failure (a drive that is not NTFS) is ignored.
+- **Antivirus and locks.** A freshly written file is often held for a moment by the antivirus; reading it back, linking it into the folder and removing the temporary copy are tried again (up to 8 times, 250 ms apart) on `EBUSY`, `EPERM` and `EACCES`. Where a drive cannot make a hard link (FAT, exFAT), the file is copied instead without overwriting anything.
+- **Add to menu** (`src/winlauncher.js`, only when running the packaged exe): copies the exe to `%LOCALAPPDATA%\Programs\Null Downloader\`, makes a Start menu and a Desktop shortcut and registers `nulldl:` and `dsdl:` links for the current user (`app.setAsDefaultProtocolClient`, pointing at the installed copy). **Remove from menu** takes it all away. Nothing is written until the button is pressed.
+- **Update Null apps…** on Windows offers the newest testing **exe** of Node Controller Desktop Win, Null Browser Win, Null Downloader Win and Null Reader Win (only newer than what is installed, for this app); elsewhere it offers the AppImages, and **Android** is the same everywhere.
+- **Open in Null Browser** is on when Windows has a handler for `nullbrowser:` (`app.getApplicationNameForProtocol`).
+- **No Null Browser hand-off yet.** The socket in `/dev/shm` is Linux only; it is not started on Windows. A named-pipe hand-off comes next, with Null Browser.
+- **Package.** `npm run dist:win` builds the exe with the same fuses (`build/afterPack.js`); `npm run check-package:win` reads them through the `@electron/fuses` API and checks the archive. The `nulldownloader` workflow builds it on `windows-latest`, runs the unit tests there and on `main` publishes the pre-release `nulldownloader-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
+- **Not yet checked on a real Windows machine:** the smoke test is Linux only, so the start, the temp folder, the zone mark and the shortcuts have unit tests and a CI build, nothing more.
+- **Tests.** Windows names, program extensions, the retries, the no-overwrite placing, the zone mark, the per-platform update pick and the Windows launcher. The Linux-only tests (AppImage launcher, Unix socket, file modes, `user-dirs.dirs`) are skipped or guarded on Windows.
 
 ## 0.16.0 (2026-12-05)
 

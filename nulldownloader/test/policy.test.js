@@ -10,6 +10,9 @@ const Q = require('../src/quarantine');
 
 const src = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
+const POSIX = process.platform !== 'win32';
+const TAG = typeof process.getuid === 'function' ? process.getuid() : 'u';
+
 test('links: web addresses only, no passwords, a bare name gets https', () => {
   assert.equal(P.normalizeLink('example.com/a.iso').url, 'https://example.com/a.iso');
   assert.equal(P.normalizeLink('http://example.com/a#frag').url, 'http://example.com/a');
@@ -54,19 +57,20 @@ test('the RAM folder is fixed per user, private, and not taken over', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-ram-'));
   const a = R.openRamDir(base);
   assert.equal(a.fixed, true);
-  assert.equal(path.basename(a.dir), `${R.PREFIX}${process.getuid()}`);
-  assert.equal(fs.statSync(a.dir).mode & 0o777, 0o700);
+  assert.equal(path.basename(a.dir), `${R.PREFIX}${TAG}`);
+  if (POSIX) assert.equal(fs.statSync(a.dir).mode & 0o777, 0o700);
   assert.ok(fs.statSync(a.sub.dlq).isDirectory() && fs.statSync(a.sub.quarantine).isDirectory());
-  fs.chmodSync(a.dir, 0o755);
+  if (POSIX) fs.chmodSync(a.dir, 0o755);
   const b = R.openRamDir(base);
   assert.equal(b.dir, a.dir);
-  assert.equal(fs.statSync(a.dir).mode & 0o777, 0o700);
+  if (POSIX) assert.equal(fs.statSync(a.dir).mode & 0o777, 0o700);
   fs.writeFileSync(path.join(a.sub.dlq, '1.part'), 'x');
   R.emptyDir(a.sub.dlq);
   assert.deepEqual(fs.readdirSync(a.sub.dlq), []);
   assert.equal(R.removeRamDir(a.dir), true);
+  if (!POSIX) return;
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-else-'));
-  fs.symlinkSync(elsewhere, path.join(base, `${R.PREFIX}${process.getuid()}`));
+  fs.symlinkSync(elsewhere, path.join(base, `${R.PREFIX}${TAG}`));
   const c = R.openRamDir(base);
   assert.equal(c.fixed, false);
   assert.notEqual(fs.realpathSync(c.dir), elsewhere);
@@ -95,7 +99,7 @@ test('release: hash checked, never overwrites, never executable', async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('Downloads comes from user-dirs.dirs, or ~/Downloads', () => {
+test('Downloads comes from user-dirs.dirs, or ~/Downloads', { skip: POSIX ? false : 'user-dirs.dirs and POSIX paths are Linux-only' }, () => {
   assert.equal(P.downloadsFromUserDirs('XDG_DOWNLOAD_DIR="$HOME/Hent"\n', '/home/a'), '/home/a/Hent');
   assert.equal(P.downloadsFromUserDirs('', '/home/a'), '/home/a/Downloads');
 });
@@ -113,11 +117,11 @@ test('the app is Null Downloader through and through, and moves its old folders 
   assert.match(src('ui/index.html'), /<title>Null Downloader<\/title>/);
   assert.equal(R.PREFIX, 'null-downloader-');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-move-'));
-  const old = path.join(base, `${R.LEGACY_PREFIX}${process.getuid()}`);
+  const old = path.join(base, `${R.LEGACY_PREFIX}${TAG}`);
   fs.mkdirSync(path.join(old, 'dlq'), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(old, 'dlq', '7.part'), 'partial');
   const r = R.openRamDir(base);
-  assert.equal(path.basename(r.dir), `${R.PREFIX}${process.getuid()}`);
+  assert.equal(path.basename(r.dir), `${R.PREFIX}${TAG}`);
   assert.equal(fs.readFileSync(path.join(r.sub.dlq, '7.part'), 'utf8'), 'partial', 'a partial download survives the move');
   assert.equal(fs.existsSync(old), false);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-data-'));

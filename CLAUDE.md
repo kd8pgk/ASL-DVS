@@ -624,6 +624,18 @@
   quarantine checks (`src/quarantine.js`) are Null Downloader's alone since Null
   Browser stopped downloading (0.25.0); `src/gate.js` is an exact copy of Null
   Browser's (`JS_COPIES`).
+- **Windows build (0.17.0, `NullDownloaderWin-X.Y.Z.exe`, `npm run dist:win`).**
+  A portable exe that follows the AppImage (the owner's rule, 2026-12-05). The
+  fixed folder is `null-downloader-u` in the Windows temp folder **on disk**,
+  kept across restarts and possibly reboots (the owner accepted this). Windows
+  file names (`safeFileName`), programs by extension (`WIN_PROGRAM_EXTS`), the
+  `Zone.Identifier` mark on released files, antivirus retries and a copy where a
+  hard link is impossible are Windows-only branches in `src/quarantine.js` and
+  `src/release.js`. **Add to menu** (`src/winlauncher.js`) registers `nulldl:`
+  and `dsdl:` with `app.setAsDefaultProtocolClient`. **Update Null apps…** offers
+  the Windows exes on Windows. The Unix-socket hand-off is not started on
+  Windows (a named pipe comes with Null Browser). Not yet checked on a real
+  Windows machine beyond CI.
 - **Plan** (phases): 1 queue, fetch, quarantine (0.1.0); 2 the queue kept across
   restarts and staging on disk when RAM is short (0.2.0); 3 page links and
   sign-in (0.3.0); 4 Add to menu, a link scheme (`dsdl:`, now `nulldl:`) and command-line

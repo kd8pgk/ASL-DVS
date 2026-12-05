@@ -153,6 +153,7 @@ const UPDATE_PAGES = 6;
 const UPDATE_PER_PAGE = 50;
 const UPDATE_ANDROID = [['nullbrowser-android', 'Null Browser Mobile'], ['nulldownloader-android', 'Null Downloader Mobile'], ['nullreader-android', 'Null Reader Mobile'], ['nullreader-reflow-android', 'Null Reader Reflow']];
 const UPDATE_DESKTOP = [['nullbrowser', 'Null Browser'], ['nulldownloader', 'Null Downloader'], ['nullreader', 'Null Reader']];
+const UPDATE_WINDOWS = [['desktop-win', 'Node Controller Desktop Win'], ['nullbrowser-win', 'Null Browser Win'], ['nulldownloader-win', 'Null Downloader Win'], ['nullreader-win', 'Null Reader Win']];
 const FAMILY_RE = /^(.+)-v\d+(?:\.\d+){1,3}$/;
 
 function updateUrl(platform) {
@@ -172,14 +173,15 @@ function updatePlatform(url) {
   return '';
 }
 
-function updateFamilies(platform) {
-  return platform === 'android' ? UPDATE_ANDROID : UPDATE_DESKTOP;
+function updateFamilies(platform, system = 'linux') {
+  if (platform === 'android') return UPDATE_ANDROID;
+  return system === 'win32' ? UPDATE_WINDOWS : UPDATE_DESKTOP;
 }
 
-function updatesFrom(assets, platform) {
-  const ext = platform === 'android' ? 'apk' : 'appimage';
+function updatesFrom(assets, platform, system = 'linux') {
+  const ext = platform === 'android' ? 'apk' : system === 'win32' ? 'exe' : 'appimage';
   const out = [];
-  for (const [family, label] of updateFamilies(platform)) {
+  for (const [family, label] of updateFamilies(platform, system)) {
     let best = null;
     for (const a of assets) {
       if (a.channel !== 'testing' || extOf(a.name) !== ext) continue;
@@ -214,7 +216,7 @@ function isNewer(available, installed) {
   return false;
 }
 
-function updatePage(found, platform, installed = {}) {
+function updatePage(found, platform, installed = {}, system = 'linux') {
   const files = [];
   const current = [];
   for (const [label, a] of found) {
@@ -227,7 +229,7 @@ function updatePage(found, platform, installed = {}) {
     }
     files.push({ href: a.url, name: a.name, host: 'github.com', ext: extOf(a.name), media: false, note: [label, version, 'Testing', have ? `installed ${have}` : '', sizeText(a.size), a.digest ? 'SHA-256 published' : ''].filter(Boolean).join(' · '), ...(a.digest ? { digest: a.digest } : {}) });
   }
-  const missing = updateFamilies(platform).length - found.length;
+  const missing = updateFamilies(platform, system).length - found.length;
   const name = platform === 'android' ? 'Android' : 'desktop';
   if (!files.length) return { page: null, reason: `Everything installed is up to date: ${current.join(', ')}` };
   return { page: { files, feeds: [], others: 0, total: files.length }, reason: `Newer testing builds of the Null ${name} apps: ${files.length}${current.length ? `, ${current.length} up to date` : ''}${missing > 0 ? `, ${missing} not found` : ''}` };

@@ -244,6 +244,8 @@ const PEEK_BYTES = 64 * 1024;
 const FULL_CHECK_BYTES = 512 * 1024 * 1024;
 const EICAR = Buffer.from('X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*', 'latin1');
 const DOC_EXTS = new Set(['.epub', '.mobi', '.azw', '.azw3', '.txt', '.html', '.htm', '.pdf', '.zip', '.mp3', '.m4a', '.m4b', '.ogg', '.opus', '.flac', '.wav', '.mp4', '.m4v', '.webm', '.mkv', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.doc', '.docx', '.odt', '.rtf', '.csv', '.json', '.xml']);
+const WIN_PROGRAM_EXTS = new Set(['.exe', '.msi', '.msp', '.bat', '.cmd', '.com', '.scr', '.pif', '.ps1', '.psm1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.cpl', '.lnk', '.reg', '.jar', '.dll', '.sys', '.msix', '.appx', '.appinstaller', '.gadget', '.inf', '.scf', '.url', '.application', '.msc', '.chm']);
+const WIN_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 const HIDDEN_CHARS = /[­؜᠎​-‏‪-‮⁠-⁩﻿]/g;
 
 const OTHER_KINDS = [
@@ -279,7 +281,12 @@ function otherLabel(head) {
   return 'other';
 }
 
-function checkBuffer(name, type, buf, whole) {
+function winProgramExt(name) {
+  const ext = path.extname(String(name || '')).toLowerCase();
+  return WIN_PROGRAM_EXTS.has(ext) ? ext : '';
+}
+
+function checkBuffer(name, type, buf, whole, platform = process.platform) {
   if (!Buffer.isBuffer(buf) || buf.length === 0) return { verdict: 'held', label: 'empty', reason: 'the file is empty' };
   const head = buf.subarray(0, PEEK_BYTES);
   const named = kindOfPath(name) || kindOfMime(type);
@@ -292,6 +299,8 @@ function checkBuffer(name, type, buf, whole) {
     if (DOC_EXTS.has(ext)) return { verdict: 'held', label: 'program', reason: `it is named as a ${ext} file but it is ${prog}` };
     return { verdict: 'program', label: 'program', reason: `it is ${prog}` };
   }
+  const winExt = platform === 'win32' ? winProgramExt(name) : '';
+  if (winExt) return { verdict: 'program', label: 'program', reason: `Windows runs ${winExt} files as programs` };
   if (named) {
     const label = KINDS[named].label;
     if (real !== named) return { verdict: 'held', label, reason: `it is named like a ${label} but its first bytes ${real ? `are a ${KINDS[real].label}` : 'are not'}` };
@@ -331,13 +340,18 @@ function hashFile(file) {
   });
 }
 
-function safeFileName(name) {
+function safeFileName(name, platform = process.platform) {
   let base = path.posix.basename(String(name || '').replace(/\\/g, '/'));
   base = base.replace(HIDDEN_CHARS, '').replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_').replace(/^[.\s]+/, '').trim();
   if (!base) base = 'download';
   if (base.length > 140) {
     const ext = path.extname(base).slice(0, 16);
     base = `${base.slice(0, 140 - ext.length)}${ext}`;
+  }
+  if (platform === 'win32') {
+    base = base.replace(/[. ]+$/, '');
+    if (!base) base = 'download';
+    if (WIN_RESERVED.test(base.split('.')[0].trim())) base = `_${base}`;
   }
   return base;
 }
@@ -368,4 +382,4 @@ function dispositionName(value) {
   return '';
 }
 
-module.exports = { KINDS, PEEK_BYTES, FULL_CHECK_BYTES, kindOfHead, structureOk, hiddenCodeReason, sha256, uniqueName, programOf, otherLabel, checkBuffer, checkFile, hashFile, safeFileName, nameFromUrl, dispositionName };
+module.exports = { KINDS, PEEK_BYTES, FULL_CHECK_BYTES, kindOfHead, structureOk, hiddenCodeReason, sha256, uniqueName, programOf, otherLabel, checkBuffer, checkFile, hashFile, safeFileName, winProgramExt, nameFromUrl, dispositionName };
