@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 
 import argparse
 import configparser
@@ -1189,7 +1189,7 @@ a { color: var(--blue); }
 <div><button id="run">Run (save WAV)</button></div>
 <div><button id="stream">Stream</button></div>
 </div>
-<button id="stop" class="sec" hidden>Stop</button>
+<button id="stop" class="sec" hidden>Cancel</button>
 <progress id="runp" max="100" value="0" hidden></progress>
 <div id="status"></div>
 <audio id="player" controls hidden></audio>
@@ -1643,6 +1643,7 @@ function checkSrc() {
   return true;
 }
 let progTimer = null;
+let runBusy = false;
 function trackProgress() {
   const p = $('runp');
   p.hidden = false;
@@ -1678,7 +1679,13 @@ function pcmFloats(u8, carry) {
   return { f: f, carry: b.slice(n * 2) };
 }
 
-$('stop').onclick = () => {
+$('stop').onclick = async () => {
+  if (runBusy) {
+    $('stop').disabled = true;
+    setStatus('Cancelling... (stops after the current sentence)');
+    try { await post('/api/cancel'); } catch (e) {}
+    return;
+  }
   if (!sc) return;
   sc.ctrl.abort();
   sc.ctx.close().catch(() => {});
@@ -1780,6 +1787,9 @@ $('stream').onclick = async () => {
 $('run').onclick = async () => {
   if (!checkSrc()) return;
   setBusy(true);
+  runBusy = true;
+  $('stop').disabled = false;
+  $('stop').hidden = false;
   setStatus('Synthesizing... (first run loads the voice; slow on a Pi)');
   trackProgress();
   try {
@@ -1791,12 +1801,19 @@ $('run').onclick = async () => {
     if (r.status === 401) showLogin();
   const j = await r.json();
     if (!r.ok) throw new Error(j.error);
-    setStatus('Done: ' + j.audio + ' (' + j.seconds + ' s)' + (j.note ? ' - ' + j.note : ''));
-    play(j.audio);
-    loadOutputs();
+    if (j.cancelled) {
+      setStatus('Cancelled');
+    } else {
+      setStatus('Done: ' + j.audio + ' (' + j.seconds + ' s)' + (j.note ? ' - ' + j.note : ''));
+      play(j.audio);
+      loadOutputs();
+    }
   } catch (e) {
     setStatus('Failed: ' + e.message, true);
   }
+  runBusy = false;
+  $('stop').hidden = true;
+  $('stop').disabled = false;
   setBusy(false);
   loadEngine();
 };
@@ -1921,6 +1938,7 @@ def clamp_float(v, lo, hi, default):
     return min(max(f, lo), hi)
 
 
+CANCEL = threading.Event()
 PROG_LOCK = threading.Lock()
 PROG = {"state": "idle", "done": 0, "total": 0}
 
@@ -1930,6 +1948,7 @@ def sentence_count(text):
 
 
 def prog_start(text):
+    CANCEL.clear()
     with PROG_LOCK:
         PROG.update(state="running", done=0, total=sentence_count(text))
 
@@ -1942,7 +1961,7 @@ def prog_tick():
 
 def prog_end(ok):
     with PROG_LOCK:
-        PROG["state"] = "done" if ok else "error"
+        PROG["state"] = "done" if ok else ("cancelled" if CANCEL.is_set() else "error")
         if ok:
             PROG["done"] = PROG["total"]
 
@@ -2099,6 +2118,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_unload()
         if path == "/api/stream":
             return self.handle_stream(raw)
+        if path == "/api/cancel":
+            if ENG.lock.locked():
+                CANCEL.set()
+            return self._json(200, {"ok": True})
         if path == "/api/export":
             return self.handle_export(raw)
         if path == "/api/output/delete":
@@ -2362,9 +2385,18 @@ class Handler(BaseHTTPRequestHandler):
                     wf.setsampwidth(2)
                     wf.setframerate(v.config.sample_rate)
                     for chunk in v.synthesize(text, syn_config=cfg):
+                        if CANCEL.is_set():
+                            break
                         if chunk.audio_int16_bytes:
                             wf.writeframes(chunk.audio_int16_bytes)
                         prog_tick()
+                if CANCEL.is_set():
+                    prog_end(False)
+                    try:
+                        out.unlink()
+                    except OSError:
+                        pass
+                    return self._json(200, {"cancelled": True})
                 prog_end(True)
             except Exception as e:
                 prog_end(False)
@@ -2406,11 +2438,13 @@ class Handler(BaseHTTPRequestHandler):
             ok = False
             try:
                 for chunk in gen:
+                    if CANCEL.is_set():
+                        break
                     data = chunk.audio_int16_bytes
                     if data:
                         self.wfile.write(data)
                     prog_tick()
-                ok = True
+                ok = not CANCEL.is_set()
             except OSError:
                 pass
             except Exception as e:
@@ -2844,6 +2878,40 @@ def run_selftests():
             c, j, _ = self.call("POST", "/api/run", {"voice": "a.onnx", "file": "t.txt"})
             self.assertEqual(c, 200, j)
             return j["audio"]
+
+        def test_cancel_stops_a_run_and_removes_the_file(self):
+            gate = threading.Event()
+            started = threading.Event()
+
+            def slow(self_, text, syn_config=None):
+                yield fake_chunk(TONE[:4410])
+                started.set()
+                gate.wait(5)
+                yield fake_chunk(TONE[:4410])
+                yield fake_chunk(TONE[:4410])
+
+            out = {}
+
+            def go():
+                out["r"] = self.call("POST", "/api/run", {"voice": "a.onnx", "file": "t.txt"})
+
+            with mock.patch.object(FakeVoice, "synthesize", slow):
+                t = threading.Thread(target=go)
+                t.start()
+                self.assertTrue(started.wait(5))
+                c, j, _ = self.call("POST", "/api/cancel", {})
+                self.assertEqual((c, j), (200, {"ok": True}))
+                gate.set()
+                t.join(10)
+            c, j, _ = out["r"]
+            self.assertEqual((c, j), (200, {"cancelled": True}))
+            self.assertEqual(self.call("GET", "/api/progress")[1]["state"], "cancelled")
+            self.run_wav()
+            self.assertEqual(self.call("GET", "/api/progress")[1]["state"], "done")
+
+        def test_cancel_with_nothing_running_does_not_poison_the_next_run(self):
+            self.assertEqual(self.call("POST", "/api/cancel", {})[0], 200)
+            self.run_wav()
 
         def test_status_fields(self):
             c, j, _ = self.call("GET", "/api/status")
