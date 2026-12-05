@@ -499,6 +499,26 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   assert.equal(seenA.some((r) => r.url === '/popup-target'), false, 'the dropped pop-up loads nothing');
   assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/`);
 
+  const gateText = (id) => win.textContent(`#${id}`);
+  const turn = async (id, label, on) => {
+    await openMenu(win);
+    if ((await gateText(id)) !== `${label}: ${on ? 'On' : 'Off'}`) await win.click(`#${id}`);
+    await waitFor(async () => (await gateText(id)) === `${label}: ${on ? 'On' : 'Off'}`, `${label} is ${on ? 'on' : 'off'}`);
+    if (await win.locator('#menu').isVisible()) await win.click('#menubtn');
+  };
+  assert.equal(await gateText('linksbtn'), 'Links: Off', 'links start off');
+  assert.equal(await gateText('clipbtn'), 'Clipboard: Off', 'the clipboard starts off');
+  await app.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children[0].webContents;
+    wc.focus();
+    wc.sendInputEvent({ type: 'mouseDown', x: 60, y: 100, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: 60, y: 100, button: 'left', clickCount: 1 });
+  });
+  await win.waitForFunction(() => /Links are off/.test(document.getElementById('notice').textContent), null, { timeout: 8000 });
+  assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/`, 'with Links off a clicked link does nothing');
+  await turn('linksbtn', 'Links', true);
+  assert.equal(await win.isVisible('#gatebar'), true, 'a line says Links are on');
+  assert.match(await win.textContent('#gate-text'), /Links are on/);
   await app.evaluate(({ BrowserWindow }) => {
     const wc = BrowserWindow.getAllWindows().find((w) => w.contentView && w.contentView.children.length > 0).contentView.children[0].webContents;
     wc.focus();
@@ -506,10 +526,16 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
     wc.sendInputEvent({ type: 'mouseUp', x: 60, y: 100, button: 'left', clickCount: 1 });
   });
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/two`, 'a clicked new-tab link opens in the same page');
+  await waitFor(async () => (await gateText('linksbtn')) === 'Links: Off', 'Links turns itself off after the one link');
+  assert.equal(await win.isVisible('#gatebar'), false);
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 
   await go(`http://127.0.0.1:${portA}/leave`);
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/leave`, 'the page with a link to another site');
+  await pageEval(`document.getElementById('elsewhere').click()`, true);
+  await win.waitForFunction(() => /Links are off/.test(document.getElementById('notice').textContent), null, { timeout: 8000 });
+  assert.equal(await win.isVisible('#leavebar'), false, 'with Links off a link to another site is not even asked about');
+  await turn('linksbtn', 'Links', true);
   await pageEval(`document.getElementById('elsewhere').click()`, true);
   await win.waitForSelector('#leavebar:not([hidden])');
   assert.match(await win.textContent('#leave-text'), /Leave 127\.0\.0\.1 for localhost\?/);
@@ -518,10 +544,12 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await win.click('#leave-stay');
   await win.waitForSelector('#leavebar', { state: 'hidden' });
   assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/leave`, 'Stay keeps the page');
+  assert.equal(await gateText('linksbtn'), 'Links: On', 'Stay keeps Links on');
   await pageEval(`document.getElementById('elsewhere').click()`, true);
   await win.waitForSelector('#leavebar:not([hidden])');
   await win.click('#leave-go');
   await waitFor(async () => (await pageUrl()) === `http://localhost:${portA}/landing`, 'Go opens the other site');
+  await waitFor(async () => (await gateText('linksbtn')) === 'Links: Off', 'Go turns Links off');
   await win.waitForSelector('#leavebar', { state: 'hidden' });
 
   await go(`http://127.0.0.1:${portA}/trap`);
