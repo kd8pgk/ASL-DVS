@@ -413,6 +413,7 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   const ramBase = path.join(tmp, 'ram');
   const realHome = path.join(tmp, 'home');
   const openLog = path.join(tmp, 'opened.log');
+  fs.writeFileSync(openLog, '');
   fs.mkdirSync(ramBase);
   fs.mkdirSync(realHome);
   const launch = (extra = [], envExtra = {}) => _electron.launch({
@@ -1131,10 +1132,10 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   assert.equal(fastState.fastJs, true, 'the marker switches JIT back on for this run');
   assert.match(await fastWin.textContent('#fastjs'), /JIT: On/);
   assert.equal(await fast.evaluate(({ app: a2 }) => a2.commandLine.getSwitchValue('js-flags')), '', 'no JS flags are passed this run');
-  const openedBefore = fs.readFileSync(openLog, 'utf8').trim().split('\n').length;
+  const openedBefore = fs.readFileSync(openLog, 'utf8').split('\n').filter(Boolean).length;
   await openMenu(fastWin);
   await fastWin.click('#ramopen');
-  await waitFor(() => fs.readFileSync(openLog, 'utf8').trim().split('\n').length === openedBefore + 1, 'the RAM folder is handed to the file manager');
+  await waitFor(() => fs.readFileSync(openLog, 'utf8').split('\n').filter(Boolean).length === openedBefore + 1, 'the RAM folder is handed to the file manager');
   const ramOpened = fs.readFileSync(openLog, 'utf8').trim().split('\n').pop();
   assert.ok(ramOpened.startsWith(`${ramBase}${path.sep}null-browser-`) && fs.statSync(ramOpened).isDirectory(), 'it is this run\'s own RAM folder');
   await fastWin.waitForFunction((p2) => document.getElementById('msg-notice') ? true : document.body.textContent.includes(p2), ramOpened);
