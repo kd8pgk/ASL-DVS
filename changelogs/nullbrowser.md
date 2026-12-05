@@ -1,6 +1,20 @@
 # Null Browser changelog
 
-Current version: `0.25.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.26.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.26.0 (2026-12-05)
+
+**Null Browser Win: a Windows build (portable exe, x64, `NullBrowserWin-X.Y.Z.exe`).** The Linux build is unchanged. This is a release: the working-folder, restart and launcher code gained Windows branches. It follows the AppImage: a change to the AppImage build is made to the exe too, wherever the platform allows.
+
+- **Weaker than Linux, on purpose and said plainly.** Windows has no `/dev/shm`, so the working folder is `null-browser-u-<pid>-<random>` in the Windows temp folder, on disk. It is removed on quit by a detached, hidden PowerShell that waits for the browser to end and retries the removal, and swept at the next start. Deleted files can still leave blocks on the disk; the session itself (cookies, storage, cache) stays in memory as on Linux. For a true RAM-only run, use the Linux build. The menu's **RAM folder** entry opens that folder.
+- **Profile folders.** At start `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point into the working folder, as `HOME` and `XDG_*` do on Linux. The real values are kept in memory (for Add to menu and the screenshot's Downloads folder) and given back on a restart. The portable exe unpacks the app into the temp folder before it starts; that is the packaging, not the browser.
+- **Screenshot** saves to the real profile's `Downloads` folder, only after Save, as before.
+- **JIT button** restarts through `PORTABLE_EXECUTABLE_FILE` (the portable exe itself), only for an absolute `.exe` path.
+- **Add to menu** (`src/winlauncher.js`, only when running the packaged exe): copies the exe to `%LOCALAPPDATA%\Programs\Null Browser\`, makes a Start menu and a Desktop shortcut (`shell.writeShortcutLink`, with the exe's icon) and registers `nullbrowser:` links for the current user (`app.setAsDefaultProtocolClient`, pointing at the installed copy). **Remove from menu** takes the shortcuts, the copy and the link registration away. Nothing is written until the button is pressed; no `child_process`.
+- **No Send to Null Downloader entries yet** (the hand-off is a Unix socket in `/dev/shm`; a Windows hand-off comes with Null Downloader Win).
+- **Package.** `npm run dist:win` builds `NullBrowserWin-X.Y.Z.exe` with the same fuses as the Linux build (`build/afterPack.js`); `npm run check-package:win` reads the fuses through the `@electron/fuses` API and checks the archive. The `nullbrowser` workflow builds it on `windows-latest`, runs the unit tests there, and on `main` publishes it as the pre-release `nullbrowser-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
+- **Not yet checked on a real Windows machine:** the smoke test (Playwright, xvfb) is Linux only, so the packaged exe's start, the profile-folder redirect, the cleaner and the shortcuts have unit tests and a CI build, nothing more.
+- **Tests.** The cleaner command and its environment, the restored profile folders, the Windows restart path, and the Windows launcher with a faked shortcut writer. The Linux-only launcher, socket-path and `user-dirs.dirs` tests are skipped on Windows, with the reason stated.
 
 ## 0.25.0 (2026-12-05)
 

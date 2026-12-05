@@ -30,7 +30,18 @@ R.rammaidSweep(base.dir);
 const preDir = R.prelaunchDir(process.env.NULLBROWSER_PRELAUNCH_DIR);
 const ram = preDir ? R.adoptRamDir(preDir) : R.createRamDir(base.dir);
 
+const IS_WIN = process.platform === 'win32';
+const REAL_WIN = R.winOriginals(process.env);
+const REAL_DESKTOP = IS_WIN ? app.getPath('desktop') : '';
+
 process.env.NULLBROWSER_REAL_HOME = REAL_HOME;
+if (IS_WIN) {
+  process.env.USERPROFILE = ram.sub.home;
+  process.env.APPDATA = ram.sub.config;
+  process.env.LOCALAPPDATA = ram.sub.cache;
+  process.env.TEMP = ram.sub.temp;
+  process.env.TMP = ram.sub.temp;
+}
 process.env.HOME = ram.sub.home;
 process.env.XDG_CONFIG_HOME = ram.sub.config;
 process.env.XDG_CACHE_HOME = ram.sub.cache;
@@ -62,6 +73,7 @@ const GT = require('./gate');
 const shared = require('./ctx');
 const { makeShot, answerShot } = require('./screenshot');
 const LN = require('./launcher');
+const WL = require('./winlauncher');
 const PG = require('./popguard');
 const PV = require('./viewmain');
 const { hardenShell, pageLang, fingerprint, showFingerprint, topUrlOf, litterbugRequest, thirdParty } = require('./network');
@@ -874,7 +886,7 @@ function contextMenu(params) {
   st.ctxAt = Date.now();
   if (!alive()) return;
   const plan = T.menuPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
-  const dd = HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
+  const dd = IS_WIN ? [] : HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
   if (!plan.length && !dd.length) return;
   const items = plan.map((it) => ({
     label: T.menuLabel(it),
@@ -1036,6 +1048,7 @@ function fromShell(e) {
 }
 
 const launcherNow = LN.launcherEnv({ packaged: app.isPackaged, env: process.env, home: REAL_HOME });
+const winLauncher = IS_WIN ? WL.winLauncher({ app, shell, env: process.env, real: { ...REAL_WIN, desktop: REAL_DESKTOP } }) : null;
 
 let shellReady = false;
 
@@ -1108,7 +1121,8 @@ function register() {
     if (!fromShell(e)) return { ok: false };
     return { ok: setLine(key, value) };
   });
-  ipcMain.handle('launcher-status', (e) => (fromShell(e) ? LN.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) : null));
+  const launcherStatusNow = () => (winLauncher ? winLauncher.status() : LN.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()));
+  ipcMain.handle('launcher-status', (e) => (fromShell(e) ? launcherStatusNow() : null));
   ipcMain.handle('launcher-install', (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
     let r;
@@ -1119,7 +1133,7 @@ function register() {
       } catch {
         icon = null;
       }
-      r = LN.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
+      r = winLauncher ? winLauncher.install() : LN.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
     } catch (err) {
       const error = `The launcher could not be added (${err && err.code ? err.code : 'error'}).`;
       say(error);
@@ -1130,13 +1144,14 @@ function register() {
       return r;
     }
     say(r.shortcut ? 'Added Null Browser to the app menu and the desktop.' : 'Added Null Browser to the app menu.');
-    return { ok: true, shortcut: Boolean(r.shortcut), status: LN.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
+    return { ok: true, shortcut: Boolean(r.shortcut), status: launcherStatusNow() };
   });
   ipcMain.handle('launcher-remove', (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
-    LN.removeLauncher({ paths: launcherNow.launcherPaths() });
+    if (winLauncher) winLauncher.remove();
+    else LN.removeLauncher({ paths: launcherNow.launcherPaths() });
     say('Removed Null Browser from the app menu and the desktop.');
-    return { ok: true, status: LN.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
+    return { ok: true, status: launcherStatusNow() };
   });
   ipcMain.handle('open-ram', (e) => {
     if (!fromShell(e)) return { ok: false };
@@ -1345,7 +1360,7 @@ function register() {
       }
     };
     const execPath = P.relaunchExec(process.env, process.execPath, app.isPackaged, isFile);
-    for (const [k, v] of Object.entries(R.relaunchEnv(process.env, ram.dir, REAL_HOME))) {
+    for (const [k, v] of Object.entries(R.relaunchEnv(process.env, ram.dir, REAL_HOME, REAL_WIN))) {
       if (v === null) delete process.env[k];
       else process.env[k] = v;
     }

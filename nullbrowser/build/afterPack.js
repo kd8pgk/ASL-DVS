@@ -35,20 +35,26 @@ export NULLBROWSER_PRELAUNCH_DIR="$NB_DIR"
 exec "$BIN" "$@"
 `;
 
+const FUSES = {
+  version: FuseVersion.V1,
+  [FuseV1Options.RunAsNode]: false,
+  [FuseV1Options.EnableCookieEncryption]: true,
+  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+  [FuseV1Options.EnableNodeCliInspectArguments]: false,
+  [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
+};
+
 module.exports = async function afterPack(context) {
+  if (context.electronPlatformName === 'win32') {
+    await flipFuses(path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`), FUSES);
+    return;
+  }
   if (context.electronPlatformName !== 'linux') return;
   const name = context.packager.executableName;
   const bin = path.join(context.appOutDir, name);
-  await flipFuses(bin, {
-    version: FuseVersion.V1,
-    [FuseV1Options.RunAsNode]: false,
-    [FuseV1Options.EnableCookieEncryption]: true,
-    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
-    [FuseV1Options.EnableNodeCliInspectArguments]: false,
-    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
-    [FuseV1Options.OnlyLoadAppFromAsar]: true,
-    [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
-  });
+  await flipFuses(bin, FUSES);
   const real = path.join(context.appOutDir, `${name}-bin`);
   fs.renameSync(bin, real);
   fs.writeFileSync(bin, WRAPPER, { mode: 0o755 });

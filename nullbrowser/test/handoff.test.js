@@ -23,8 +23,10 @@ test('the sign-in sent is the site\'s own cookies, one sane line, or nothing', (
   assert.equal(HO.cookieHeader([{ name: 'a;b', value: '1' }, { name: 'x', value: 'y\r\nEvil: 1' }, { name: 'ok', value: '1' }]), 'ok=1');
   assert.equal(HO.cookieHeader([{ name: 'big', value: 'x'.repeat(9000) }]), '');
   assert.equal(HO.cookieHeader(null), '');
-  assert.equal(HO.ddSocket(1000), '/dev/shm/null-downloader-1000/hand.sock');
-  assert.deepEqual(HO.ddSockets(1000), ['/dev/shm/null-downloader-1000/hand.sock', '/dev/shm/desktop-downloader-1000/hand.sock'], 'a Desktop Downloader 0.5 to 0.7 is still found');
+  if (process.platform !== 'win32') {
+    assert.equal(HO.ddSocket(1000), '/dev/shm/null-downloader-1000/hand.sock');
+    assert.deepEqual(HO.ddSockets(1000), ['/dev/shm/null-downloader-1000/hand.sock', '/dev/shm/desktop-downloader-1000/hand.sock'], 'a Desktop Downloader 0.5 to 0.7 is still found');
+  }
   assert.equal(HO.DD_SCHEME, 'nulldl');
 });
 

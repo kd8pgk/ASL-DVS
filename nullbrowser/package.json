@@ -1,7 +1,7 @@
 {
   "name": "null-browser",
   "productName": "Null Browser",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "A private browser that keeps nothing: RAM-only session, no logs, no downloads",
   "private": true,
   "main": "src/main.js",
@@ -10,7 +10,9 @@
     "test": "node --test test/*.test.js",
     "smoke": "node test/smoke.js",
     "dist": "electron-builder --linux AppImage --publish never",
-    "check-package": "node test/package.js"
+    "check-package": "node test/package.js",
+    "dist:win": "electron-builder --win portable --publish never",
+    "check-package:win": "node test/package-win.js"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
@@ -55,7 +57,22 @@
       "syncDesktopName": true
     },
     "publish": null,
-    "compression": "normal"
+    "compression": "normal",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "NullBrowserWin-${version}.${ext}",
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "NullBrowserWin-${version}.${ext}"
+    }
   },
   "desktopName": "nullbrowser.desktop",
   "repository": {

@@ -106,8 +106,17 @@ function realHome(env, fallback) {
   return v;
 }
 
-function relaunchEnv(env, ramDir, home) {
+const WIN_VARS = ['APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'TEMP', 'TMP'];
+
+function winOriginals(env) {
+  const out = {};
+  for (const key of WIN_VARS) if (env && env[key]) out[key] = env[key];
+  return out;
+}
+
+function relaunchEnv(env, ramDir, home, winEnv) {
   const out = { NULLBROWSER_PRELAUNCH_DIR: null, NULLBROWSER_REAL_HOME: home, HOME: home };
+  if (winEnv) Object.assign(out, winOriginals(winEnv));
   for (const key of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'TMPDIR']) {
     const v = env && env[key];
     if (v && ramDir && (v === ramDir || v.startsWith(`${ramDir}${path.sep}`))) out[key] = null;
@@ -125,9 +134,17 @@ function rammaidRemove(dir) {
   }
 }
 
-function rammaidAfterExit(dir, pid = process.pid, run = spawn) {
+const WIN_CLEANER = 'while (Get-Process -Id ([int]$env:NB_PID) -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 200 }; for ($i = 0; $i -lt 50 -and (Test-Path -LiteralPath $env:NB_DIR); $i++) { Remove-Item -LiteralPath $env:NB_DIR -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $env:NB_DIR) { Start-Sleep -Milliseconds 200 } }';
+
+function rammaidAfterExit(dir, pid = process.pid, run = spawn, platform = process.platform) {
   if (!dir || !path.basename(dir).startsWith(PREFIX) || !path.isAbsolute(dir)) return false;
   try {
+    if (platform === 'win32') {
+      const env = { ...process.env, NB_PID: String(pid), NB_DIR: dir };
+      const child = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', WIN_CLEANER], { detached: true, stdio: 'ignore', windowsHide: true, env });
+      child.unref();
+      return true;
+    }
     const child = run('/bin/sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; rm -rf -- "$2"', 'null-browser-clean', String(pid), dir], { detached: true, stdio: 'ignore' });
     child.unref();
     return true;
@@ -136,4 +153,4 @@ function rammaidAfterExit(dir, pid = process.pid, run = spawn) {
   }
 }
 
-module.exports = { PREFIX, ramBase, rammaidSweep, createRamDir, adoptRamDir, prelaunchDir, realHome, relaunchEnv, rammaidRemove, rammaidAfterExit, alive };
+module.exports = { PREFIX, ramBase, rammaidSweep, createRamDir, adoptRamDir, prelaunchDir, realHome, relaunchEnv, winOriginals, WIN_VARS, rammaidRemove, rammaidAfterExit, alive };
