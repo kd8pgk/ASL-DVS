@@ -1,6 +1,14 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.17.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.18.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.18.0 (2026-12-05)
+
+**Null Downloader Win takes links from Null Browser Win** (a named pipe, with Null Browser 0.27.0, in the same pull request). The Linux build is unchanged. This is a release: the hand-off server gained a Windows branch.
+
+- On Windows `startServer` listens on the per-user pipe `\\.\pipe\null-downloader-<16 hex of the user name's SHA-256>` instead of `hand.sock`, and writes a random 256-bit token to `hand.token` in its fixed temp folder (removed when it closes). The same one-line JSON messages, the **Add to queue?** card, the in-memory sign-in and the `flags` answer work as on Linux.
+- **Checks.** A `hello` with a nonce is answered with an HMAC-SHA-256 of the nonce under the token, so the browser can tell it is the real downloader before it sends a sign-in. Every other message must carry the token, or it is refused (`not allowed`). Another Windows user should not be able to connect to the pipe at all (the default access list of a pipe, which is not tested here); the token is the second guard.
+- The Windows build no longer skips the hand-off server (0.17.0 did).
 
 ## 0.17.0 (2026-12-05)
 
@@ -14,7 +22,7 @@ Current version: `0.17.0`. The app is in `nulldownloader/` (was `downloader/`); 
 - **Add to menu** (`src/winlauncher.js`, only when running the packaged exe): copies the exe to `%LOCALAPPDATA%\Programs\Null Downloader\`, makes a Start menu and a Desktop shortcut and registers `nulldl:` and `dsdl:` links for the current user (`app.setAsDefaultProtocolClient`, pointing at the installed copy). **Remove from menu** takes it all away. Nothing is written until the button is pressed.
 - **Update Null apps…** on Windows offers the newest testing **exe** of Node Controller Desktop Win, Null Browser Win, Null Downloader Win and Null Reader Win (only newer than what is installed, for this app); elsewhere it offers the AppImages, and **Android** is the same everywhere.
 - **Open in Null Browser** is on when Windows has a handler for `nullbrowser:` (`app.getApplicationNameForProtocol`).
-- **No Null Browser hand-off yet.** The socket in `/dev/shm` is Linux only; it is not started on Windows. A named-pipe hand-off comes next, with Null Browser.
+- **No Null Browser hand-off yet** in this release (a named pipe came in 0.18.0).
 - **Package.** `npm run dist:win` builds the exe with the same fuses (`build/afterPack.js`); `npm run check-package:win` reads them through the `@electron/fuses` API and checks the archive. The `nulldownloader` workflow builds it on `windows-latest`, runs the unit tests there and on `main` publishes the pre-release `nulldownloader-win-vX.Y.Z`. Not signed, so SmartScreen will warn.
 - **Saved file flushed on Windows.** The copy is now flushed to disk through a read-write handle (Windows refuses the flush on a read-only one); nothing changes on Linux.
 - **Not yet checked on a real Windows machine:** the smoke test is Linux only, so the start, the temp folder, the zone mark and the shortcuts have unit tests and a CI build, nothing more.

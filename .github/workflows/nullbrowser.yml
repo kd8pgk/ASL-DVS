@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - "nullbrowser/**"
+      - "nulldownloader/src/handoff.js"
       - ".github/workflows/nullbrowser.yml"
   push:
     branches: [main]
     paths:
       - "nullbrowser/**"
+      - "nulldownloader/src/handoff.js"
       - ".github/workflows/nullbrowser.yml"
   workflow_dispatch:
 

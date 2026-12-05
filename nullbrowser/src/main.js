@@ -886,7 +886,7 @@ function contextMenu(params) {
   st.ctxAt = Date.now();
   if (!alive()) return;
   const plan = T.menuPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
-  const dd = IS_WIN ? [] : HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
+  const dd = HO.ddPlan(params, P.allowPageUrl, (h) => Boolean(PG.blockedBy(h)));
   if (!plan.length && !dd.length) return;
   const items = plan.map((it) => ({
     label: T.menuLabel(it),
@@ -908,7 +908,12 @@ function contextMenu(params) {
   Menu.buildFromTemplate(template).popup({ window: st.win });
 }
 
+function ddOpts() {
+  return IS_WIN ? { tokenFile: HO.ddTokenFile(REAL_WIN.TEMP || os.tmpdir()) } : {};
+}
+
 function ddFiles() {
+  if (IS_WIN) return [HO.ddPipe(os.userInfo().username)];
   return !app.isPackaged && process.env.NULLBROWSER_DD_SOCKET ? [process.env.NULLBROWSER_DD_SOCKET] : HO.ddSockets(typeof process.getuid === 'function' ? process.getuid() : 'u');
 }
 
@@ -921,7 +926,7 @@ async function pollFlags() {
   flagsAt = Date.now();
   try {
     for (const file of ddFiles()) {
-      const r = await HO.askFlags(file);
+      const r = await HO.askFlags(file, ddOpts());
       if (!r.ok) continue;
       for (const h of r.hosts) {
         const site = P.siteOf(h);
@@ -948,7 +953,7 @@ async function sendToDownloader(url, withSignin) {
   const note = withSignin && !cookie ? `There is no sign-in for ${host} in this run, so the link went without one. ` : '';
   let r = { ok: false, reason: 'not-running' };
   for (const file of files) {
-    r = await HO.sendLinks(file, [cookie ? { url, cookie } : { url }]);
+    r = await HO.sendLinks(file, [cookie ? { url, cookie } : { url }], ddOpts());
     if (r.ok || r.reason !== 'not-running') break;
   }
   if (r.ok) {
