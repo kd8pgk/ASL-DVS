@@ -90,6 +90,18 @@ class SvxReader(unittest.TestCase):
             nt._svx_cache["t"] = -1e9
             self.assertEqual(nt.svx_now(), "no talkgroup")
 
+    def test_the_talkgroup_survives_a_busy_log(self):
+        busy = ["Mon Nov 16 10:59:%02d 2026: ReflectorLogic: Talker start on TG #240: N%d" % (i % 60, i) for i in range(30000)]
+        self.write(LOG + busy)
+        self.assertGreater(os.path.getsize(self.log), 1500000)
+        self.assertEqual(self.text(), "TG 240")
+
+    def test_the_talkgroup_is_found_in_the_rotated_log(self):
+        with open(self.log + ".1", "w") as fh:
+            fh.write("\n".join(LOG) + "\n")
+        self.write(["Mon Nov 16 11:30:00 2026: ReflectorLogic: Talker start on TG #240: N0CALL"])
+        self.assertEqual(self.text(), "TG 240")
+
 
 class BridgeFinder(unittest.TestCase):
     def find(self, usrp, dash=("", "", "")):
@@ -107,6 +119,18 @@ class BridgeFinder(unittest.TestCase):
         got = self.find({frozenset((34000, 32000)): "1900", frozenset((34001, 32001)): "1999"})
         self.assertEqual((got["svx"], got["svx_src"]), ("1900", "rpt.conf"))
         self.assertEqual(got["digital"], "1999")
+
+    def test_the_node_is_found_on_the_ports_in_usrplogic_conf(self):
+        nt._bridge_cache.update(t=-60.0, v=None)
+        conf = {"usrplogic": {"usrp_tx_port": "41234", "usrp_rx_port": "41233"}}
+        with mock.patch.object(nt, "_usrp_nodes", lambda: {frozenset((41233, 41234)): "1901"}), \
+                mock.patch.object(nt, "favcfg", lambda: {}), \
+                mock.patch.object(nt, "_ini_read", lambda path: conf if path == nt.SVX_USRP_CONF else {}), \
+                mock.patch.object(nt, "dashboard_conf", lambda: {"bridge_list": ["", "", ""], "asl_node": "", "port": 8989,
+                                                                  "callsign": "", "bridges": set(), "favs": [], "nets": []}):
+            got = nt.bridge_nodes(0)
+        nt._bridge_cache.update(t=-60.0, v=None)
+        self.assertEqual((got["svx"], got["svx_src"]), ("1901", "rpt.conf"))
 
     def test_the_node_is_found_on_other_numbers_too(self):
         got = self.find({frozenset((34000, 32000)): "1555"})

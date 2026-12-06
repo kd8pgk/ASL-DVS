@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.120"
+VERSION      = "9.3.121"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -68,6 +68,7 @@ SVX_NODE      = "1900"
 SVX_CONF      = "/usr/local/etc/svxlink/svxlink.conf"
 SVX_SERVICE   = "svxlink-usrp"
 SVX_CTRL_PTY  = "/var/lib/svxlink/dtmf_ctrl"
+SVX_LOG       = "/var/log/svxlink"
 
 BRIDGE_SLOT_DIGITAL    = 0
 BRIDGE_SLOT_M17        = 1
@@ -4593,6 +4594,87 @@ def _detect_svx() -> bool:
         return bool(shutil.which("systemctl")) and run(["systemctl", "status", SVX_SERVICE], timeout=3)[1] in (0, 3)
     return _cached_detect("svx", _SVX_CACHE_TTL, _probe_svx)
 
+def svx_log_state(path, limit=4194304):
+    import re
+    stamp = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}: )(.*)$")
+    pick = re.compile(r"ReflectorLogic: Selecting TG #(\d+)")
+    link = re.compile(r"(?:(De)a|A)ctivating link '?ReflectorLink'?")
+    out = {"state": "", "tg": "", "host": "", "link": None}
+    connecting = False
+    left = limit
+    readable = False
+    for name in (path, path + ".1"):
+        if out["state"] and out["tg"]:
+            break
+        try:
+            fh = open(name, "rb")
+        except OSError:
+            continue
+        readable = True
+        with fh:
+            pos = fh.seek(0, 2)
+            carry = b""
+            while pos > 0 and left > 0 and not (out["state"] and out["tg"]):
+                n = min(65536, pos, left)
+                pos -= n
+                left -= n
+                fh.seek(pos)
+                parts = (fh.read(n) + carry).split(b"\n")
+                carry = parts[0] if pos > 0 else b""
+                for raw in reversed(parts[1:] if pos > 0 else parts):
+                    line = raw.decode("utf-8", "replace").rstrip()
+                    m = stamp.match(line)
+                    text = m.group(1) if m else line.strip()
+                    if text.startswith("ReflectorLogic: Authentication OK"):
+                        out["state"] = out["state"] or "connected"
+                    elif text.startswith("ReflectorLogic: Disconnected from "):
+                        out["state"] = out["state"] or "down"
+                        out["host"] = out["host"] or ":".join(text[len("ReflectorLogic: Disconnected from "):].split(":", 2)[:2]).strip()
+                    elif text.startswith("NOTICE[ReflectorLogic]: Connected to "):
+                        out["host"] = out["host"] or text.split("Connected to ", 1)[1].split(" ", 1)[0]
+                    elif text.startswith("ReflectorLogic: Connecting to"):
+                        connecting = True
+                    else:
+                        mt = pick.match(text)
+                        if mt:
+                            out["tg"] = out["tg"] or mt.group(1)
+                            continue
+                        ml = link.match(text)
+                        if ml and out["link"] is None:
+                            out["link"] = not ml.group(1)
+    if not readable:
+        return None
+    if not out["state"] and connecting:
+        out["state"] = "connecting"
+    if out["link"] is None:
+        out["link"] = True
+    return out
+
+_svx_live_cache: dict = {"t": -1e9, "v": None, "hold": 0.0}
+
+def _svx_live_tg() -> Optional[Tuple[str, str]]:
+    now = time.monotonic()
+    if now - _svx_live_cache["t"] < 3.0:
+        return _svx_live_cache["v"]
+    val: Optional[Tuple[str, str]] = None
+    try:
+        if run(["systemctl", "is-active", SVX_SERVICE], timeout=3)[1] != 0:
+            val = ("", "SvxLink is stopped")
+        else:
+            ev = svx_log_state(SVX_LOG)
+            if ev is not None and ev["state"]:
+                if ev["state"] != "connected":
+                    val = ("", "reflector not connected")
+                elif not ev["link"]:
+                    val = ("", "reflector link off")
+                else:
+                    tg = ev["tg"]
+                    val = (tg, "") if tg and tg != "0" else ("", "")
+    except Exception as e:
+        log.warning("_svx_live_tg: %s", e)
+    _svx_live_cache.update(t=now, v=val)
+    return val
+
 def _svx_ready() -> bool:
     try:
         return Path(os.path.realpath(SVX_CTRL_PTY)).exists() and os.path.lexists(SVX_CTRL_PTY)
@@ -7884,10 +7966,22 @@ def action_echo_disconnect(drop_all: bool = False) -> Tuple[bool, str]:
               status="Echo | Ready")
     return True, "Echo disconnected"
 
+def _svx_shown_tg(st: dict) -> Optional[str]:
+    if not st["has_svx"]:
+        return st["svx_tg"]
+    if time.monotonic() < _svx_live_cache["hold"]:
+        return st["svx_tg"]
+    live = _svx_live_tg()
+    if live is None:
+        return st["svx_tg"]
+    return live[0] or None
+
 def _svx_release() -> None:
-    if get_state().svx_tg and _svx_ready():
+    live = _svx_live_tg()
+    if (get_state().svx_tg or (live and live[0])) and _svx_ready():
         _svx_send("910#")
         _svx_send("9#")
+    _svx_live_cache.update(t=-1e9, hold=time.monotonic() + 4.0)
     set_state(svx_tg=None)
 
 @_link_locked
@@ -7912,6 +8006,7 @@ def action_svx_connect(tg: str, name: str) -> Tuple[bool, str]:
                        f"({SVX_CTRL_PTY}). Run Connect to an SvxReflector on 44helper's SvxLink tab first.")
     if not _svx_send(f"91{tg}#"):
         return False, "Could not send the talkgroup to SvxLink. Check that svxlink-usrp is running."
+    _svx_live_cache.update(t=-1e9, hold=time.monotonic() + 4.0)
     set_state(page="SVX", svx_tg=tg, status=f"SVX | {name} | TG {tg}")
     return True, f"SVX talkgroup {tg} ({name}) picked"
 
@@ -7922,6 +8017,7 @@ def action_svx_disconnect() -> Tuple[bool, str]:
     if _svx_ready():
         _svx_send("910#")
         _svx_send("9#")
+    _svx_live_cache.update(t=-1e9, hold=time.monotonic() + 4.0)
     set_state(svx_tg=None, status="SVX | Ready — pick a talkgroup" if st.page == "SVX" else st.status)
     return True, (f"SVX talkgroup {had} left — the bridge stays linked while this tab is open" if had
                   else "SVX: no talkgroup was picked")
@@ -8495,7 +8591,7 @@ def build_status() -> dict:
         "has_m17":           st["has_m17"],
         "has_svx":           st["has_svx"],
         "svx":               [{"name": n, "tg": t} for n, t in st["svx_nodes"]],
-        "svx_tg":            st["svx_tg"],
+        "svx_tg":            _svx_shown_tg(st),
         "svx_ready":         _svx_ready() if st["has_svx"] else False,
         "echo_fav":          _shown_echo(st) if st["page"] == "ECHO" else st["echo_fav"],
         "asl_node":          _cfg.asl_node,

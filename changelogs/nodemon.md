@@ -1,6 +1,15 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_10_2_20261201.py`. Newest entries first.
+Current file: `nodemon_v0_11_0_20261206.py`. Newest entries first.
+
+## 0.11.0 (2026-12-06)
+
+SvxLink talk group on node 1900, DVSwitch tune on node 1999. This is a release: how both gateways are read changed.
+
+- **Shared reader** `svx_log_state` (`shared/confio.py`, copied unchanged into Node Talker, Node Monitor and the full Node Controller). It reads `/var/log/svxlink` from the end backward, in chunks, up to 4 MB, until it has both the latest login state and the latest `Selecting TG`; when the log was just rotated it carries on into `/var/log/svxlink.1`. Before, only the last 256 KB was read, so on a busy reflector the two lines scrolled out and the TG showed as unknown.
+- **Node 1900** uses it. The gateway shows `TG n` with the reflector host as its detail, and no longer falls back to "no reflector login in the log yet" on a busy or freshly rotated log.
+- **Custom USRP ports.** The SvxLink node is also recognised by the port pair in `UsrpLogic.conf` (`USRP_TX_PORT`, `USRP_RX_PORT`), not only by 34000. Set `NODEMON_SVX_USRP_CONF` to read another file.
+- **Node 1999** (the DVSwitch bridge) now shows the mode with the tune, read from the Analog_Bridge status file (`tlv.ambe_mode`: DMR, YSF, P25, NXDN, D-Star), for example `YSF US-Kansas`; the digital TG is the detail when it differs. A tune of 0 or 4000 still reads "nothing tuned".
 
 ## 0.10.2 (2026-12-01)
 

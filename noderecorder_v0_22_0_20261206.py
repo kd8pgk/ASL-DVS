@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.21.0"
+VERSION = "0.22.0"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -2251,9 +2251,9 @@ M17_GAIN_DB = 3
 DEFAULT_BRIDGES = ("1999", "1917")
 DEFAULT_SVX_BRIDGE = "1900"
 SVX_PORTS = frozenset((34000, 32000))
+SVX_USRP_CONF = os.environ.get("NODERECORDER_SVX_USRP_CONF", "/usr/local/etc/svxlink/svxlink.d/UsrpLogic.conf")
 SVX_SERVICE = "svxlink-usrp"
 SVX_LOG = os.environ.get("NODERECORDER_SVX_LOG", "/var/log/svxlink")
-SVX_LOG_TAIL = 262144
 SVX_TTL_SEC = 3.0
 SVX_CTRL_PTY = "/var/lib/svxlink/dtmf_ctrl"
 ASL_DVS_CONF = os.environ.get("NODERECORDER_ASL_DVS_CONF", "/etc/asl_dvs/asl_dvs.conf")
@@ -2981,8 +2981,15 @@ def bridge_nodes(max_age=30.0):
         else:
             node, src = "", ""
         out[kind], out[kind + "_src"] = node, src
-    if SVX_PORTS in usrp:
-        node, src = usrp[SVX_PORTS], "rpt.conf"
+    svx_ports = SVX_PORTS
+    for sec in (_ini_read(SVX_USRP_CONF) or {}).values():
+        try:
+            svx_ports = frozenset((int(sec["usrp_tx_port"]), int(sec["usrp_rx_port"])))
+            break
+        except (KeyError, ValueError):
+            continue
+    if svx_ports in usrp:
+        node, src = usrp[svx_ports], "rpt.conf"
     elif len(dash) > 2 and dash[2].isdigit():
         node, src = dash[2], "Node Controller"
     elif DEFAULT_SVX_BRIDGE in usrp.values():
@@ -4310,6 +4317,63 @@ def svx_events(lines):
     return {"state": state, "tg": tg, "link": link}
 
 
+def svx_log_state(path, limit=4194304):
+    import re
+    stamp = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}: )(.*)$")
+    pick = re.compile(r"ReflectorLogic: Selecting TG #(\d+)")
+    link = re.compile(r"(?:(De)a|A)ctivating link '?ReflectorLink'?")
+    out = {"state": "", "tg": "", "host": "", "link": None}
+    connecting = False
+    left = limit
+    readable = False
+    for name in (path, path + ".1"):
+        if out["state"] and out["tg"]:
+            break
+        try:
+            fh = open(name, "rb")
+        except OSError:
+            continue
+        readable = True
+        with fh:
+            pos = fh.seek(0, 2)
+            carry = b""
+            while pos > 0 and left > 0 and not (out["state"] and out["tg"]):
+                n = min(65536, pos, left)
+                pos -= n
+                left -= n
+                fh.seek(pos)
+                parts = (fh.read(n) + carry).split(b"\n")
+                carry = parts[0] if pos > 0 else b""
+                for raw in reversed(parts[1:] if pos > 0 else parts):
+                    line = raw.decode("utf-8", "replace").rstrip()
+                    m = stamp.match(line)
+                    text = m.group(1) if m else line.strip()
+                    if text.startswith("ReflectorLogic: Authentication OK"):
+                        out["state"] = out["state"] or "connected"
+                    elif text.startswith("ReflectorLogic: Disconnected from "):
+                        out["state"] = out["state"] or "down"
+                        out["host"] = out["host"] or ":".join(text[len("ReflectorLogic: Disconnected from "):].split(":", 2)[:2]).strip()
+                    elif text.startswith("NOTICE[ReflectorLogic]: Connected to "):
+                        out["host"] = out["host"] or text.split("Connected to ", 1)[1].split(" ", 1)[0]
+                    elif text.startswith("ReflectorLogic: Connecting to"):
+                        connecting = True
+                    else:
+                        mt = pick.match(text)
+                        if mt:
+                            out["tg"] = out["tg"] or mt.group(1)
+                            continue
+                        ml = link.match(text)
+                        if ml and out["link"] is None:
+                            out["link"] = not ml.group(1)
+    if not readable:
+        return None
+    if not out["state"] and connecting:
+        out["state"] = "connecting"
+    if out["link"] is None:
+        out["link"] = True
+    return out
+
+
 def _svx_ready():
     try:
         return os.path.lexists(SVX_CTRL_PTY) and os.path.realpath(SVX_CTRL_PTY).startswith("/dev/pts/")
@@ -4419,15 +4483,9 @@ def svx_release(node=None):
 def svx_text():
     if not _svc_active(SVX_SERVICE):
         return "SvxLink stopped"
-    try:
-        with open(SVX_LOG, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            size = fh.tell()
-            fh.seek(max(0, size - SVX_LOG_TAIL))
-            lines = fh.read().decode("utf-8", "replace").splitlines()
-    except OSError:
+    ev = svx_log_state(SVX_LOG)
+    if ev is None:
         return "talkgroup unknown"
-    ev = svx_events(lines)
     if not ev["state"]:
         return "talkgroup unknown"
     if ev["state"] != "connected":

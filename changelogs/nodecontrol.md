@@ -1,6 +1,14 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_120_20261201.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_121_20261206.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.121 (2026-12-06)
+
+The SVX talk group shown is the one SvxLink is on. This is a release: where the shown talk group comes from changed. Full build only; the Pi Zero 2 W build has no SvxLink.
+
+- **Shared reader** `svx_log_state` (`shared/confio.py`, copied unchanged into Node Talker, Node Monitor and the full Node Controller). It reads `/var/log/svxlink` from the end backward, in chunks, up to 4 MB, until it has both the latest login state and the latest `Selecting TG`; when the log was just rotated it carries on into `/var/log/svxlink.1`. Before, only the last 256 KB was read, so on a busy reflector the two lines scrolled out and the TG showed as unknown.
+- **`/api/status` `svx_tg`** is now read from SvxLink (`_svx_live_tg`, checked at most every 3 s), so the highlighted talk group follows a change made from Node Talker, 44helper, DTMF or a restart. It is empty while SvxLink is stopped or the reflector is not connected. The talk group you just picked (or left) is shown for 4 s so the grid does not flicker back. When the log cannot be read, the remembered pick is shown as before.
+- Leaving the SVX tab now releases the talk group SvxLink is on, even when it was set elsewhere.
 
 ## 9.3.120 (2026-12-01)
 

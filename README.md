@@ -168,7 +168,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_16_3_20261201.py --install
+  sudo python3 nodetalker_v0_17_0_20261206.py --install
   ```
 
 Then:
@@ -537,19 +537,19 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 
 | File | Build |
 |---|---|
-| `nodecontrol_v9_3_120_20261201.py` | Dashboard, full (current) |
+| `nodecontrol_v9_3_121_20261206.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_126_20261201.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_13_110_20261202.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_98_20261201.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_121_0_20261201.py` | common |
 | `wifimon_v5_63_0_20261202.py` | common |
 | `44helper_v0_1_80_20261201.py` | common |
-| `nodetalker_v0_16_3_20261201.py` | common |
-| `noderecorder_v0_21_0_20261203.py` | common |
+| `nodetalker_v0_17_0_20261206.py` | common |
+| `noderecorder_v0_22_0_20261206.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_18_2_20261201.py` | common |
 | `termon_v0_2_8_20261201.py` | common (stands alone for now) |
-| `nodemon_v0_10_2_20261201.py` | common |
+| `nodemon_v0_11_0_20261206.py` | common |
 | `piper_dashboard_v0_9_3_20261205.py` | common |
 | `routerflasher_v0_1_0_20261205.py` | PC only (not installed on a node) |
 | `install_all_v7_9_0_20261121.sh` | common |

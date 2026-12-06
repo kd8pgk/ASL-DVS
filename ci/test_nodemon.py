@@ -227,19 +227,38 @@ class Gateways(unittest.TestCase):
     def active(self, value):
         nm._unit_cache.update({n: (time.monotonic(), value) for n in (nm.UNIT_AB, nm.UNIT_M17, nm.UNIT_SVX)})
 
+    def state_of(self, lines):
+        return nm.svx_log_state(self.path("svx_state_log", "\n".join(lines) + "\n"))
+
     def test_svx_events_follow_the_last_line_of_each_kind(self):
-        ev = nm.svx_events(LOG)
+        ev = self.state_of(LOG)
         self.assertEqual(ev, {"state": "connected", "tg": "240", "host": "127.0.0.1:5300", "link": True})
 
     def test_svx_link_turned_off_and_tg_zero(self):
-        self.assertFalse(nm.svx_events(LOG[:7])["link"])
-        self.assertEqual(nm.svx_events(LOG[:6])["tg"], "0")
+        self.assertFalse(self.state_of(LOG[:7])["link"])
+        self.assertEqual(self.state_of(LOG[:6])["tg"], "0")
 
     def test_svx_disconnect_after_login_is_down(self):
         lines = LOG + ["Mon Nov 16 11:00:00 2026: ReflectorLogic: Disconnected from 127.0.0.1:5300: Connection refused"]
-        ev = nm.svx_events(lines)
+        ev = self.state_of(lines)
         self.assertEqual(ev["state"], "down")
         self.assertEqual(ev["host"], "127.0.0.1:5300")
+
+    def test_svx_talkgroup_survives_a_busy_log(self):
+        busy = ["Mon Nov 16 10:59:%02d 2026: ReflectorLogic: Talker start on TG #240: N%d" % (i % 60, i) for i in range(30000)]
+        path = self.path("busy", "\n".join(LOG + busy) + "\n")
+        self.assertGreater(os.path.getsize(path), 1500000)
+        ev = nm.svx_log_state(path)
+        self.assertEqual((ev["state"], ev["tg"]), ("connected", "240"))
+
+    def test_svx_talkgroup_is_found_in_the_rotated_log(self):
+        path = self.path("svxlink", "Mon Nov 16 11:30:00 2026: ReflectorLogic: Talker start on TG #240: N0CALL\n")
+        self.path("svxlink.1", "\n".join(LOG) + "\n")
+        ev = nm.svx_log_state(path)
+        self.assertEqual((ev["state"], ev["tg"]), ("connected", "240"))
+
+    def test_svx_log_state_is_none_without_a_log(self):
+        self.assertIsNone(nm.svx_log_state(os.path.join(self.tmp.name, "nolog")))
 
     def test_read_svx_connected_on_a_talkgroup(self):
         nm.SVX_CONF = self.path("svxlink.conf", "[ReflectorLogic]\nHOSTS=north.america.svxlink.net\nHOST_PORT=35300\n")
@@ -271,6 +290,33 @@ class Gateways(unittest.TestCase):
         with unittest.mock.patch.object(nm, "_root_owned", lambda path: False):
             self.assertEqual(nm.read_dvswitch()["state"], "unknown")
         self.assertEqual(nm._root_owned(os.path.join(self.tmp.name, "none")), False)
+
+    def test_read_dvswitch_shows_the_mode_with_the_tune(self):
+        nm.ABINFO_GLOB = os.path.join(self.tmp.name, "ABInfo_*.json")
+        owner = unittest.mock.patch.object(nm, "_root_owned", lambda path: True)
+        owner.start()
+        self.addCleanup(owner.stop)
+        self.active(True)
+        self.path("ABInfo_34001.json", json.dumps({"last_tune": "US-Kansas", "tlv": {"ambe_mode": "YSFN"}, "digital": {"tg": "12345"}}))
+        g = nm.read_dvswitch()
+        self.assertEqual((g["state"], g["text"], g["detail"]), ("connected", "YSF US-Kansas", "12345"))
+        self.path("ABInfo_34001.json", json.dumps({"last_tune": "3100", "tlv": {"ambe_mode": "DMR"}, "digital": {"tg": "3100"}}))
+        g = nm.read_dvswitch()
+        self.assertEqual((g["text"], g["detail"]), ("DMR 3100", ""))
+        self.path("ABInfo_34001.json", json.dumps({"last_tune": "4000", "tlv": {"ambe_mode": "DMR"}}))
+        self.assertEqual(nm.read_dvswitch()["state"], "idle")
+
+    def test_the_svx_node_is_found_on_custom_usrp_ports(self):
+        rpt = self.path("rpt.conf", "[1999]\nrxchannel = USRP/127.0.0.1:34001:32001\n[1900]\nrxchannel = USRP/127.0.0.1:41233:41234\n")
+        saved = (nm.RPT_CONF, nm.SVX_USRP_CONF, list(nm._plan_cache))
+        self.addCleanup(lambda: (setattr(nm, "RPT_CONF", saved[0]), setattr(nm, "SVX_USRP_CONF", saved[1]),
+                                 nm._plan_cache.__setitem__(slice(None), saved[2])))
+        nm.RPT_CONF = rpt
+        nm._plan_cache[:] = ["", None]
+        nm.SVX_USRP_CONF = os.path.join(self.tmp.name, "none")
+        self.assertEqual({n: k[0] for n, k in nm.node_plan()["kind"].items()}, {"1999": "dvswitch"})
+        nm.SVX_USRP_CONF = self.path("UsrpLogic.conf", "[UsrpLogic]\nUSRP_HOST=127.0.0.1\nUSRP_TX_PORT=41234\nUSRP_RX_PORT=41233\n")
+        self.assertEqual({n: k[0] for n, k in nm.node_plan()["kind"].items()}, {"1999": "dvswitch", "1900": "svx"})
 
     def test_read_m17(self):
         nm.M17_INI = self.path("m.ini", "[M17 Network]\nAddress=m17.freestar.network\nName=M17-DMR C\n")
@@ -1024,7 +1070,7 @@ class Caches(unittest.TestCase):
         nm.SVX_CONF, nm.SVX_LOG = conf, log
         nm._svx_cache[:] = [None, None]
         nm._unit_cache[nm.UNIT_SVX] = (time.monotonic() + 100, True)
-        with unittest.mock.patch.object(nm, "svx_events", wraps=nm.svx_events) as ev:
+        with unittest.mock.patch.object(nm, "svx_log_state", wraps=nm.svx_log_state) as ev:
             first = nm.read_svx()
             self.assertEqual(nm.read_svx(), first)
             self.assertEqual(ev.call_count, 1)
