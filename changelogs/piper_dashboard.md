@@ -1,6 +1,16 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_3_20261205.py`.
+Current file: `piper_dashboard_v0_10_0_20261206.py`.
+
+## 0.10.0 (2026-12-06)
+
+**Send to a node over USRP (TX only).** This is a release: a new way to put a clip on the air.
+
+- **Beside Play on node, not instead of it.** The node picker under Outputs gets an entry "Node 1921 by USRP (TX only)". On air then sends the clip to the node's USRP channel as 20 ms packets (160 samples, the same header and key-down frames Node Talker uses), paced in real time, and only ever sends: Pi-Piper never opens the listen port (34018), which Node Talker reads. It needs no sounds directory. The same on-air length limit applies. **Stop sending** ends it early with the key-down frames.
+- **Settings, "Send to a node over USRP".** TX node (blank = off, 1921 is Node Talker's transmit node), USRP host (loopback only), send port (32018, the port the node's USRP channel listens on), level (-30 to 6 dB), what to do if the node is keyed (wait up to N seconds, or refuse). The listen side is shown for reference only, read from rpt.conf. Turning it on asks the same "this transmits on your node" question; the settings are saved in the `[radio]` section (`tx_node`, `tx_host`, `tx_port`, `tx_gain_db`, `tx_busy`, `tx_wait`) and as `--tx-*` options.
+- **Checks before every send, shown on the page.** From rpt.conf: node 1921 exists and listens on the port set here. From `rpt show variables`: it is linked to the node and nobody is keying it (Node Talker's push-to-talk, for one). It refuses with a reason when the node is missing, the ports differ or it is not linked (start Node Talker, which links it), and waits or refuses when it is keyed. If the key state can't be read it sends anyway and says so.
+- A 10 ms fade at each end and a hard limit at full scale keep the clip from clicking or clipping at the node. One clip is sent at a time.
+- New routes: `GET /api/radio/tx`, `POST /api/radio/usrp`, `POST /api/radio/usrp/stop`. Node Talker, Node Controller and the other tools are unchanged.
 
 ## 0.9.3 (2026-12-05)
 

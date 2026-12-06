@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.3"
+VERSION = "0.10.0"
 
 import argparse
+import array
 import configparser
 import gc
 import hashlib
@@ -17,6 +18,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import sysconfig
@@ -47,6 +49,15 @@ MAX_EXPORT_BYTES = 16 * 1024 * 1024
 EXPORT_LOCK = threading.Lock()
 RADIO_LOCK = threading.Lock()
 RADIO_BASE = "pipertts"
+RPT_CONF = "/etc/asterisk/rpt.conf"
+USRP_HEADER = struct.Struct(">4s7i")
+USRP_FRAME = 160
+USRP_FRAME_SEC = 0.02
+TX_LOCK = threading.Lock()
+TX_STOP = threading.Event()
+TX_SEQ = {"n": 0, "lock": threading.Lock()}
+TX_RE_RXCHANNEL = re.compile(r"^\s*rxchannel\s*=>?\s*USRP/([^:\s]+):(\d+):(\d+)", re.I)
+TX_RE_SECTION = re.compile(r"^\s*\[(\d+)\]")
 OUT_EXTS = {".wav", ".ulaw", ".sln"}
 _SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 _LAUNCHER_PATH = "/usr/local/bin/asl_dvs_launch.py"
@@ -584,6 +595,168 @@ def air_info(p):
 
 def radio_enabled():
     return bool(CFG.get("radio_nodes")) and bool(CFG.get("radio_sounds"))
+
+
+def tx_enabled():
+    return bool(CFG.get("tx_node"))
+
+
+def ulaw_to_pcm(data):
+    out = array.array("h")
+    for b in data:
+        u = ~b & 0xFF
+        t = (((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4)
+        out.append(0x84 - t if u & 0x80 else t - 0x84)
+    return out
+
+
+def load_air_pcm(p):
+    ext = p.suffix.lower()
+    if ext == ".wav":
+        with wave.open(str(p), "rb") as w:
+            raw = w.readframes(w.getnframes())
+        pcm = array.array("h")
+        pcm.frombytes(raw[:len(raw) // 2 * 2])
+        if sys.byteorder == "big":
+            pcm.byteswap()
+        return pcm
+    raw = p.read_bytes()
+    if ext == ".ulaw":
+        return ulaw_to_pcm(raw)
+    pcm = array.array("h")
+    pcm.frombytes(raw[:len(raw) // 2 * 2])
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    return pcm
+
+
+def usrp_prepare(pcm, gain_db):
+    n = len(pcm)
+    gain = 10.0 ** (gain_db / 20.0)
+    ramp = min(80, n // 2)
+    out = array.array("h")
+    for i, v in enumerate(pcm):
+        x = v * gain
+        if i < ramp:
+            x *= i / ramp
+        elif i >= n - ramp:
+            x *= (n - 1 - i) / ramp
+        out.append(32767 if x > 32767 else -32768 if x < -32768 else int(round(x)))
+    rest = (-len(out)) % USRP_FRAME
+    if rest:
+        out.extend([0] * rest)
+    if sys.byteorder == "big":
+        out.byteswap()
+    raw = out.tobytes()
+    return [raw[i:i + USRP_FRAME * 2] for i in range(0, len(raw), USRP_FRAME * 2)]
+
+
+def usrp_packet(keyup, payload):
+    with TX_SEQ["lock"]:
+        TX_SEQ["n"] = (TX_SEQ["n"] + 1) & 0x7FFFFFFF
+        seq = TX_SEQ["n"]
+    return USRP_HEADER.pack(b"USRP", seq, 0, 1 if keyup else 0, 0, 0, 0, 0) + payload
+
+
+def usrp_send(frames, host, port, stop):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sent = 0
+    try:
+        nxt = time.monotonic()
+        for fr in frames:
+            if stop.is_set():
+                break
+            sock.sendto(usrp_packet(True, fr), (host, port))
+            sent += 1
+            nxt += USRP_FRAME_SEC
+            delay = nxt - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            elif delay < -0.5:
+                nxt = time.monotonic()
+    finally:
+        silence = b"\x00" * USRP_FRAME * 2
+        for _ in range(3):
+            try:
+                sock.sendto(usrp_packet(False, silence), (host, port))
+            except OSError:
+                break
+            time.sleep(USRP_FRAME_SEC)
+        sock.close()
+    return sent
+
+
+def tx_rpt_node(node, path=None):
+    try:
+        with open(path or RPT_CONF, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    cur = None
+    found = {"defined": False, "listen": None, "send": None}
+    for ln in lines:
+        m = TX_RE_SECTION.match(ln)
+        if m:
+            cur = m.group(1)
+            if cur == node:
+                found["defined"] = True
+            continue
+        if ln.lstrip().startswith("["):
+            cur = None
+            continue
+        if cur == node:
+            r = TX_RE_RXCHANNEL.match(ln.split(";", 1)[0])
+            if r:
+                found["listen"], found["send"] = int(r.group(2)), int(r.group(3))
+    return found
+
+
+def tx_rpt_vars(node):
+    try:
+        r = subprocess.run([CFG["asterisk"], "-rx", "rpt show variables %s" % node],
+                           capture_output=True, text=True, timeout=6)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = (r.stdout or "") + (r.stderr or "")
+    rx = re.search(r"RPT_RXKEYED\s*=\s*(\d)", out)
+    if r.returncode != 0 or not rx:
+        return None
+    tx = re.search(r"RPT_TXKEYED\s*=\s*(\d)", out)
+    al = re.search(r"RPT_ALINKS\s*=\s*(\d+)", out)
+    return {"rx": rx.group(1) == "1", "tx": bool(tx and tx.group(1) == "1"),
+            "linked": (int(al.group(1)) > 0) if al else None}
+
+
+def tx_status():
+    if not tx_enabled():
+        return {"enabled": False, "state": "off", "message": "off"}
+    node, host, port = CFG["tx_node"], CFG["tx_host"], CFG["tx_port"]
+    out = {"enabled": True, "node": node, "host": host, "port": port, "listen_port": None,
+           "defined": None, "ports_ok": None, "linked": None, "keyed": None, "returning": None,
+           "sending": TX_LOCK.locked()}
+    info = tx_rpt_node(node)
+    if info is not None:
+        out["defined"] = info["defined"]
+        out["listen_port"] = info["listen"]
+        if info["send"] is not None:
+            out["ports_ok"] = info["send"] == port
+    v = tx_rpt_vars(node)
+    if v is not None:
+        out["linked"], out["keyed"], out["returning"] = v["linked"], v["rx"], v["tx"]
+    if out["defined"] is False:
+        out["state"], out["message"] = "missing", "Node %s is not in rpt.conf. Add it on Node Talker's TX card." % node
+    elif out["ports_ok"] is False:
+        out["state"] = "ports"
+        out["message"] = "rpt.conf has node %s listening on port %s, not %s. Fix the port in Settings." % (node, info["send"], port)
+    elif out["linked"] is False:
+        out["state"], out["message"] = "not-linked", "Node %s is not linked to the node. Start Node Talker; it links it." % node
+    elif out["keyed"]:
+        out["state"], out["message"] = "busy", "Node %s is keyed by another source." % node
+    elif v is None:
+        out["state"], out["message"] = "unknown", "Node %s: busy check unavailable, it will send without it." % node
+    else:
+        out["state"], out["message"] = "ready", "Node %s is idle." % node
+    return out
 
 
 JOB_LOCK = threading.Lock()
@@ -1199,6 +1372,8 @@ a { color: var(--blue); }
 <div id="radiobox" hidden>
 <label for="node">Play on node (transmits)</label>
 <select id="node"></select>
+<div class="small" id="txnote"></div>
+<button id="txstop" class="sec" type="button" hidden>Stop sending</button>
 </div>
 <ul id="outs"></ul>
 </fieldset>
@@ -1224,6 +1399,15 @@ a { color: var(--blue); }
 <label for="cf-maxs">Longest clip on air (seconds)</label><input id="cf-maxs" type="number" min="1" max="600">
 <label for="cf-ast">Asterisk command</label><input id="cf-ast" type="text" maxlength="200">
 </fieldset>
+<fieldset><legend>Send to a node over USRP (TX only, transmits)</legend>
+<label for="cf-txnode">TX node (blank = off; Node Talker's transmit node is 1921)</label><input id="cf-txnode" type="text" maxlength="8">
+<label for="cf-txhost">USRP host (loopback)</label><input id="cf-txhost" type="text" maxlength="15">
+<label for="cf-txport">Send port (the port the node's USRP channel listens on)</label><input id="cf-txport" type="number" min="1024" max="65535">
+<div class="small">Listen side: <span id="cf-txlisten">not known</span> (read from rpt.conf, never opened here)</div>
+<label for="cf-txgain">Level (dB, -30 to 6)</label><input id="cf-txgain" type="number" min="-30" max="6">
+<label for="cf-txbusy">If the node is keyed</label><select id="cf-txbusy"><option value="wait">Wait, then send</option><option value="refuse">Refuse</option></select>
+<label for="cf-txwait">Longest wait (seconds)</label><input id="cf-txwait" type="number" min="1" max="120">
+</fieldset>
 <button id="cf-save">Save settings</button>
 <button id="cf-restart" class="sec">Restart service to apply</button>
 <div id="cf-msg"></div>
@@ -1235,7 +1419,7 @@ let voices = [];
 let cat = [];
 let polling = null;
 let sc = null;
-let radio = { enabled: false, nodes: [] };
+let radio = { enabled: false, nodes: [], tx: { enabled: false } };
 let curVersion = null;
 let autoOpened = false;
 
@@ -1271,17 +1455,21 @@ async function loadEngine() {
     $('unload').disabled = !s.loaded;
     $('ieng').disabled = s.engine_ok;
     $('engcard').hidden = !!s.engine_ok;
-    const r = s.radio || { enabled: false, nodes: [] };
-    const changed = r.enabled !== radio.enabled;
+    const r = s.radio || { enabled: false, nodes: [], tx: { enabled: false } };
+    r.tx = r.tx || { enabled: false };
+    const on = r.enabled || r.tx.enabled;
+    const changed = on !== (radio.enabled || radio.tx.enabled);
     radio = r;
-    $('radiobox').hidden = !r.enabled;
+    $('radiobox').hidden = !on;
     curVersion = s.version;
     $('updbox').hidden = !(s.update && s.update.enabled);
     const ns = $('node');
-    if (r.enabled && ns.options.length !== r.nodes.length) {
+    const want = (r.enabled ? r.nodes : []).concat(r.tx.enabled ? ['usrp'] : []);
+    if (on && Array.from(ns.options).map(o => o.value).join(',') !== want.join(',')) {
       ns.textContent = '';
-      r.nodes.forEach(n => opt(ns, n, n));
+      want.forEach(n => opt(ns, n, n === 'usrp' ? 'Node ' + r.tx.node + ' by USRP (TX only)' : n));
     }
+    if (on) txNote();
     if (changed) loadOutputs().catch(() => {});
     $('engtxt').textContent = s.engine_ok ? 'piper-tts installed' : 'piper-tts not installed (' + s.platform + ', venv ' + s.venv + ')';
     if (!s.engine_ok && !autoOpened) { $('inst').open = true; autoOpened = true; }
@@ -1354,8 +1542,34 @@ async function deleteOut(name) {
     setStatus('Delete failed: ' + e.message, true);
   }
 }
+async function txNote() {
+  const el = $('txnote');
+  if (!radio.tx.enabled || $('node').value !== 'usrp') { el.textContent = ''; return; }
+  try {
+    const t = await getJSON('/api/radio/tx');
+    el.textContent = t.message;
+    el.className = 'small' + (['missing', 'ports', 'not-linked'].includes(t.state) ? ' err' : '');
+  } catch (e) {
+    el.textContent = 'TX status failed: ' + e.message;
+  }
+}
+async function usrpOut(name) {
+  if (!confirm('TRANSMIT ' + name + ' on node ' + radio.tx.node + ' over USRP?')) return;
+  $('txstop').hidden = false;
+  setStatus('Sending ' + name + ' to node ' + radio.tx.node + '...');
+  try {
+    const j = await post('/api/radio/usrp', { name: name });
+    setStatus((j.stopped ? 'Stopped after ' : 'Sent ') + j.seconds + ' s to node ' + radio.tx.node + ': ' + name);
+  } catch (e) {
+    setStatus('Send failed: ' + e.message, true);
+  } finally {
+    $('txstop').hidden = true;
+    txNote();
+  }
+}
 async function airOut(name) {
   const node = $('node').value;
+  if (node === 'usrp') return usrpOut(name);
   if (!confirm('TRANSMIT ' + name + ' on node ' + node + '?')) return;
   try {
     await post('/api/radio/play', { name: name, node: node });
@@ -1381,7 +1595,7 @@ async function loadOutputs() {
       li.appendChild(outBtn('ulaw', '', () => exportOut(o.name, 'ulaw')));
       li.appendChild(outBtn('8k wav', '', () => exportOut(o.name, 'wav8')));
       li.appendChild(outBtn('sln', '', () => exportOut(o.name, 'sln')));
-    } else if (radio.enabled) {
+    } else if (radio.enabled || radio.tx.enabled) {
       li.appendChild(outBtn('On air', 'air', () => airOut(o.name)));
     }
     li.appendChild(outBtn('Delete', 'del', () => deleteOut(o.name)));
@@ -1855,6 +2069,13 @@ async function loadConfig() {
     $('cf-sounds').value = c.sounds_dir;
     $('cf-maxs').value = c.max_seconds;
     $('cf-ast').value = c.asterisk_cmd;
+    $('cf-txnode').value = c.tx_node;
+    $('cf-txhost').value = c.tx_host;
+    $('cf-txport').value = c.tx_port;
+    $('cf-txgain').value = c.tx_gain_db;
+    $('cf-txbusy').value = c.tx_busy;
+    $('cf-txwait').value = c.tx_wait;
+    getJSON('/api/radio/tx').then(t => { $('cf-txlisten').textContent = t.listen_port ? String(t.listen_port) : 'not known'; }).catch(() => {});
     const sel = $('cf-pib');
     sel.textContent = '';
     c.pibrary.options.forEach(o => opt(sel, o.root, o.label));
@@ -1872,7 +2093,9 @@ async function saveConfig(extra) {
     host: $('cf-host').value, port: $('cf-port').value, cuda: $('cf-cuda').checked,
     preload: $('cf-preload').value, voices_base: $('cf-vbase').value, nodes: $('cf-nodes').value,
     sounds_dir: $('cf-sounds').value, max_seconds: $('cf-maxs').value, asterisk_cmd: $('cf-ast').value,
-    pibrary_root: $('cf-pib').value
+    pibrary_root: $('cf-pib').value, tx_node: $('cf-txnode').value, tx_host: $('cf-txhost').value,
+    tx_port: $('cf-txport').value, tx_gain_db: $('cf-txgain').value, tx_busy: $('cf-txbusy').value,
+    tx_wait: $('cf-txwait').value
   };
   Object.assign(body, extra || {});
   const r = await fetch('/api/config', {
@@ -1883,13 +2106,15 @@ async function saveConfig(extra) {
   if (r.status === 401) showLogin();
   const j = await r.json();
   if (r.status === 409 && j.confirm === 'radio') {
-    if (confirm('Play on node transmits on your node. Turn it on?')) return saveConfig({ radio_confirm: true });
+    if (confirm(j.message.replace(' Confirm to turn it on.', '') + ' Turn it on?')) return saveConfig({ radio_confirm: true });
     loadConfig();
     return null;
   }
   if (!r.ok) throw new Error(j.message || r.statusText);
   return j;
 }
+$('node').onchange = txNote;
+$('txstop').onclick = () => { post('/api/radio/usrp/stop', {}).catch(() => {}); };
 $('cf-save').onclick = async () => {
   try {
     const j = await saveConfig();
@@ -2067,8 +2292,11 @@ class Handler(BaseHTTPRequestHandler):
                 "platform": sysconfig.get_platform(),
                 "venv": CFG["venv"],
                 "legacy_cli": find_legacy_cli(),
-                "radio": {"enabled": radio_enabled(), "nodes": CFG.get("radio_nodes", [])},
+                "radio": {"enabled": radio_enabled(), "nodes": CFG.get("radio_nodes", []),
+                          "tx": {"enabled": tx_enabled(), "node": CFG.get("tx_node", ""), "port": CFG.get("tx_port", 0)}},
             })
+        elif path == "/api/radio/tx":
+            self._json(200, tx_status())
         elif path == "/api/config":
             self.handle_config_get()
         elif path == "/api/progress":
@@ -2128,6 +2356,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_output_delete(raw)
         if path == "/api/radio/play":
             return self.handle_radio_play(raw)
+        if path == "/api/radio/usrp":
+            return self.handle_usrp_play(raw)
+        if path == "/api/radio/usrp/stop":
+            TX_STOP.set()
+            return self._json(200, {"ok": True})
         if path == "/api/config":
             return self.handle_config_save(raw)
         if path == "/api/restart":
@@ -2307,6 +2540,53 @@ class Handler(BaseHTTPRequestHandler):
         if r.returncode != 0:
             return self._json(500, {"error": "asterisk failed: " + (r.stderr or r.stdout).strip()[-200:]})
         self._json(200, {"ok": True, "seconds": round(secs, 1), "output": r.stdout.strip()[-200:]})
+
+    def handle_usrp_play(self, raw):
+        if not tx_enabled():
+            return self._json(403, {"error": "USRP send is not enabled (set a TX node in Settings)"})
+        try:
+            name = str(json.loads(raw.decode("utf-8")).get("name", ""))
+        except (ValueError, AttributeError):
+            return self._json(400, {"error": "bad request"})
+        src = safe_join(CFG["outdir"], name)
+        if src is None:
+            return self._json(400, {"error": "unknown file"})
+        try:
+            secs, ok = air_info(src)
+        except OSError as e:
+            return self._json(500, {"error": str(e)})
+        if not ok:
+            return self._json(400, {"error": "export to ulaw, sln or 8k wav first"})
+        if secs > CFG["radio_max_seconds"]:
+            return self._json(400, {"error": "%.0f s exceeds the %d s on-air limit" % (secs, CFG["radio_max_seconds"])})
+        if not TX_LOCK.acquire(blocking=False):
+            return self._json(409, {"error": "already sending a clip"})
+        try:
+            TX_STOP.clear()
+            try:
+                frames = usrp_prepare(load_air_pcm(src), CFG["tx_gain_db"])
+            except (OSError, wave.Error, EOFError) as e:
+                return self._json(500, {"error": "%s: %s" % (type(e).__name__, e)})
+            deadline = time.monotonic() + CFG["tx_wait"]
+            st = tx_status()
+            while st["state"] == "busy":
+                if CFG["tx_busy"] == "refuse":
+                    return self._json(409, {"error": st["message"]})
+                if TX_STOP.is_set() or time.monotonic() >= deadline:
+                    return self._json(409, {"error": "Node %s is still keyed after %d s." % (CFG["tx_node"], CFG["tx_wait"])})
+                time.sleep(1.0)
+                st = tx_status()
+            if st["state"] in ("missing", "ports", "not-linked"):
+                return self._json(409, {"error": st["message"]})
+            try:
+                sent = usrp_send(frames, CFG["tx_host"], CFG["tx_port"], TX_STOP)
+            except OSError as e:
+                return self._json(500, {"error": "%s: %s" % (type(e).__name__, e)})
+            log_line = "sent %d frames to node %s" % (sent, CFG["tx_node"])
+            self._json(200, {"ok": True, "seconds": round(sent * USRP_FRAME_SEC, 1),
+                             "stopped": TX_STOP.is_set(), "output": log_line})
+        finally:
+            TX_LOCK.release()
 
     def handle_unload(self):
         if not ENG.lock.acquire(blocking=False):
@@ -2669,6 +2949,51 @@ def run_selftests():
             ok = M.validate_config(dict(good, nodes="1234", sounds_dir="/var/lib/x", radio_confirm=True), cur)
             self.assertEqual(ok["nodes"], "1234")
 
+        def test_tx_settings_validation_and_confirm(self):
+            cur = M.default_values("0.0.0.0", 8765)
+            good = {"host": "0.0.0.0", "port": "8765", "cuda": False, "preload": "", "voices_base": M.VOICES_BASE,
+                    "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": "",
+                    "tx_node": "1921", "tx_host": "127.0.0.1", "tx_port": "32018", "tx_gain_db": "0",
+                    "tx_busy": "wait", "tx_wait": "20", "radio_confirm": True}
+            ok = M.validate_config(good, cur)
+            self.assertEqual((ok["tx_node"], ok["tx_port"], ok["tx_busy"]), ("1921", 32018, "wait"))
+            with self.assertRaises(M.ConfirmNeeded):
+                M.validate_config(dict(good, radio_confirm=False), cur)
+            M.validate_config(dict(good, radio_confirm=False), dict(cur, tx_node="1921"))
+            for bad in ({"tx_node": "19x1"}, {"tx_host": "10.0.0.5"}, {"tx_host": "127.0.0.999"}, {"tx_port": "80"},
+                        {"tx_port": "x"}, {"tx_gain_db": "20"}, {"tx_busy": "now"}, {"tx_wait": "0"}):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(ValueError):
+                        M.validate_config(dict(good, **bad), cur)
+            self.assertEqual(M.validate_config(dict(good, tx_node=""), cur)["tx_node"], "")
+
+        def test_ulaw_and_usrp_framing(self):
+            self.assertEqual(list(M.ulaw_to_pcm(b"\xff\x7f\x00\x80")), [0, 0, -32124, 32124])
+            pcm = M.array.array("h", [1000] * 400)
+            frames = M.usrp_prepare(pcm, 0)
+            self.assertEqual((len(frames), {len(f) for f in frames}), (3, {320}))
+            self.assertEqual(M.array.array("h", frames[0])[0], 0)
+            self.assertEqual(M.array.array("h", frames[1])[0], 1000)
+            loud = M.usrp_prepare(M.array.array("h", [30000] * 320), 6)
+            self.assertEqual(max(M.array.array("h", b"".join(loud))), 32767)
+            head = M.usrp_packet(True, b"\x00" * 320)
+            self.assertEqual((head[:4], len(head)), (b"USRP", 32 + 320))
+            seq, _mem, keyup = M.struct.unpack(">3i", head[4:16])
+            self.assertEqual(keyup, 1)
+            self.assertEqual(M.struct.unpack(">3i", M.usrp_packet(False, b"")[4:16])[0], seq + 1)
+
+        def test_tx_rpt_node_reads_the_usrp_channel(self):
+            d = tempfile.mkdtemp()
+            try:
+                path = d + "/rpt.conf"
+                open(path, "w").write("[1999](node-main)\nrxchannel = USRP/127.0.0.1:34001:32001\n"
+                                      "[1921](node-main)\n; note\nrxchannel = USRP/127.0.0.1:34018:32018 ; x\n[nodes]\n1921 = radio@127.0.0.1/1921,NONE\n")
+                self.assertEqual(M.tx_rpt_node("1921", path), {"defined": True, "listen": 34018, "send": 32018})
+                self.assertEqual(M.tx_rpt_node("1900", path), {"defined": False, "listen": None, "send": None})
+                self.assertIsNone(M.tx_rpt_node("1921", d + "/none"))
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+
         def test_pibrary_output_falls_back_to_local(self):
             saved = dict(M.CFG)
             try:
@@ -3006,6 +3331,87 @@ def run_selftests():
         def test_radio_disabled_by_default(self):
             self.assertEqual(self.call("POST", "/api/radio/play", {"name": "x.ulaw", "node": "1"})[0], 403)
 
+        def usrp_case(self, variables, rpt, **extra):
+            recv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            recv.bind(("127.0.0.1", 0))
+            recv.settimeout(3)
+            script = self.tmp + "/fakevars.sh"
+            open(script, "w").write("#!/bin/bash\n" + ("echo '%s'\n" % variables if variables else "exit 1\n"))
+            os.chmod(script, 0o755)
+            conf = self.tmp + "/rpt.conf"
+            open(conf, "w").write(rpt)
+            saved_rpt = M.RPT_CONF
+            M.RPT_CONF = conf
+            cfg = dict(tx_node="1921", tx_host="127.0.0.1", tx_port=recv.getsockname()[1], tx_gain_db=0,
+                       tx_busy="refuse", tx_wait=1, asterisk=script, radio_max_seconds=60)
+            cfg.update(extra)
+            M.CFG.update(cfg)
+            open(self.tmp + "/o/t.ulaw", "wb").write(b"\xff" * 1600)
+            return recv, saved_rpt
+
+        def usrp_done(self, recv, saved_rpt):
+            recv.close()
+            M.RPT_CONF = saved_rpt
+            M.CFG.update(tx_node="", asterisk="false")
+
+        def test_usrp_send_disabled_by_default(self):
+            self.assertEqual(self.call("POST", "/api/radio/usrp", {"name": "t.ulaw"})[0], 403)
+
+        def test_usrp_send_frames_and_key_down(self):
+            vars_ = "RPT_RXKEYED=0\nRPT_TXKEYED=0\nRPT_ALINKS=1,1900TU"
+            rpt = "[1921]\nrxchannel = USRP/127.0.0.1:34018:%d\n"
+            recv, saved = self.usrp_case(vars_, "")
+            try:
+                open(self.tmp + "/rpt.conf", "w").write(rpt % M.CFG["tx_port"])
+                c, j, _ = self.call("POST", "/api/radio/usrp", {"name": "t.ulaw"})
+                self.assertEqual(c, 200, j)
+                packets = []
+                try:
+                    while True:
+                        packets.append(recv.recv(4096))
+                except socket.timeout:
+                    pass
+                keyups = [M.struct.unpack(">i", p[12:16])[0] for p in packets]
+                self.assertEqual((len(packets), keyups), (13, [1] * 10 + [0] * 3))
+                self.assertEqual({len(p) for p in packets}, {352})
+                self.assertEqual(self.call("POST", "/api/radio/usrp", {"name": "../x.ulaw"})[0], 400)
+                self.assertEqual(self.call("POST", "/api/radio/usrp", {"name": "nofile.ulaw"})[0], 400)
+                M.CFG["radio_max_seconds"] = 0
+                self.assertEqual(self.call("POST", "/api/radio/usrp", {"name": "t.ulaw"})[0], 400)
+            finally:
+                self.usrp_done(recv, saved)
+
+        def test_usrp_send_is_refused_when_the_node_is_not_ready(self):
+            good_rpt = "[1921]\nrxchannel = USRP/127.0.0.1:34018:%d\n"
+            cases = (("RPT_RXKEYED=1\nRPT_ALINKS=1,1900TU", good_rpt, {}, "keyed"),
+                     ("RPT_RXKEYED=1\nRPT_ALINKS=1,1900TU", good_rpt, {"tx_busy": "wait"}, "still keyed"),
+                     ("RPT_RXKEYED=0\nRPT_ALINKS=0", good_rpt, {}, "not linked"),
+                     ("RPT_RXKEYED=0\nRPT_ALINKS=1,1900TU", "[1900]\nrxchannel = USRP/127.0.0.1:34000:32000\n", {}, "not in rpt.conf"),
+                     ("RPT_RXKEYED=0\nRPT_ALINKS=1,1900TU", "[1921]\nrxchannel = USRP/127.0.0.1:34018:40000\n", {}, "listening on port"))
+            for variables, rpt, extra, word in cases:
+                with self.subTest(word=word):
+                    recv, saved = self.usrp_case(variables, "", **extra)
+                    try:
+                        open(self.tmp + "/rpt.conf", "w").write(rpt % M.CFG["tx_port"] if "%d" in rpt else rpt)
+                        c, j, _ = self.call("POST", "/api/radio/usrp", {"name": "t.ulaw"})
+                        self.assertEqual(c, 409, j)
+                        self.assertIn(word, j["error"])
+                        recv.settimeout(0.3)
+                        with self.assertRaises(socket.timeout):
+                            recv.recv(4096)
+                    finally:
+                        self.usrp_done(recv, saved)
+
+        def test_usrp_send_goes_ahead_when_the_busy_check_is_unavailable(self):
+            recv, saved = self.usrp_case("", "", tx_busy="refuse")
+            try:
+                M.RPT_CONF = self.tmp + "/no-such-rpt.conf"
+                c, j, _ = self.call("POST", "/api/radio/usrp", {"name": "t.ulaw"})
+                self.assertEqual(c, 200, j)
+                self.assertEqual(self.call("GET", "/api/radio/tx")[1]["state"], "unknown")
+            finally:
+                self.usrp_done(recv, saved)
+
         @need_np
         def test_radio_play_gates_and_command(self):
             snd, log = self.tmp + "/snd", self.tmp + "/ast.log"
@@ -3078,6 +3484,14 @@ def build_parser(cp):
     ap.add_argument("--radio-max-seconds", type=int, default=cp.getint("radio", "max_seconds", fallback=60),
                     help="refuse to play longer clips on air")
     ap.add_argument("--asterisk", default=g("radio", "asterisk_cmd", "asterisk"), help="asterisk CLI binary")
+    ap.add_argument("--tx-node", default=g("radio", "tx_node", ""), metavar="N",
+                    help="private node that takes audio over USRP (empty = feature off)")
+    ap.add_argument("--tx-host", default=g("radio", "tx_host", "127.0.0.1"), help="USRP host (loopback)")
+    ap.add_argument("--tx-port", type=int, default=cp.getint("radio", "tx_port", fallback=32018),
+                    help="UDP port the node's USRP channel listens on")
+    ap.add_argument("--tx-gain-db", type=int, default=cp.getint("radio", "tx_gain_db", fallback=0))
+    ap.add_argument("--tx-busy", default=g("radio", "tx_busy", "wait"), choices=("wait", "refuse"))
+    ap.add_argument("--tx-wait", type=int, default=cp.getint("radio", "tx_wait", fallback=20))
     ap.add_argument("--selftest", action="store_true", help="run the embedded unit tests and exit")
     ap.add_argument("--install", action="store_true", help="install as a systemd service (root)")
     ap.add_argument("--uninstall", action="store_true", help="remove the service and program files (root)")
@@ -3121,7 +3535,11 @@ def main():
     CFG.update(voices=a.voices, workdir=a.workdir, outdir=a.outdir,
                venv=a.venv, voices_base=a.voices_base, radio_nodes=nodes,
                radio_sounds=a.radio_sounds, radio_max_seconds=max(1, a.radio_max_seconds),
-               asterisk=a.asterisk)
+               asterisk=a.asterisk, tx_node=a.tx_node.strip(), tx_host=a.tx_host, tx_port=a.tx_port,
+               tx_gain_db=a.tx_gain_db, tx_busy=a.tx_busy, tx_wait=max(1, a.tx_wait))
+    if CFG["tx_node"] and not CFG["tx_node"].isdigit():
+        print("warning: USRP send disabled: tx node must be a number: %r" % CFG["tx_node"], file=sys.stderr)
+        CFG["tx_node"] = ""
     if not try_import_engine(a.venv):
         for v in find_legacy_venvs():
             if try_import_engine(v):
@@ -3159,11 +3577,14 @@ RE_HOST = re.compile(r"^[A-Za-z0-9.\-:]{1,255}$")
 RE_PRELOAD = re.compile(r"^([A-Za-z0-9._-]{1,128}\.onnx)?$")
 RE_NODES = re.compile(r"^([0-9]{1,8}(\s*,\s*[0-9]{1,8})*)?$")
 RE_ASTERISK = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
+RE_TX_NODE = re.compile(r"^([0-9]{1,8})?$")
+RE_TX_HOST = re.compile(r"^127(\.[0-9]{1,3}){3}$")
 
 
 def default_values(host, port):
     return {"host": host, "port": port, "cuda": False, "preload": "", "voices_base": VOICES_BASE,
-            "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": ""}
+            "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": "",
+            "tx_node": "", "tx_host": "127.0.0.1", "tx_port": 32018, "tx_gain_db": 0, "tx_busy": "wait", "tx_wait": 20}
 
 
 def read_config():
@@ -3185,6 +3606,12 @@ def config_values(cp):
         "max_seconds": cp.getint("radio", "max_seconds", fallback=d["max_seconds"]),
         "asterisk_cmd": cp.get("radio", "asterisk_cmd", fallback=d["asterisk_cmd"]),
         "pibrary_root": cp.get("pibrary", "root", fallback=d["pibrary_root"]),
+        "tx_node": cp.get("radio", "tx_node", fallback=d["tx_node"]),
+        "tx_host": cp.get("radio", "tx_host", fallback=d["tx_host"]),
+        "tx_port": cp.getint("radio", "tx_port", fallback=d["tx_port"]),
+        "tx_gain_db": cp.getint("radio", "tx_gain_db", fallback=d["tx_gain_db"]),
+        "tx_busy": cp.get("radio", "tx_busy", fallback=d["tx_busy"]),
+        "tx_wait": cp.getint("radio", "tx_wait", fallback=d["tx_wait"]),
     }
 
 
@@ -3196,7 +3623,9 @@ def config_text(v):
     cp["engine"] = {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"]}
     cp["catalog"] = {"voices_base": v["voices_base"]}
     cp["radio"] = {"nodes": v["nodes"], "sounds_dir": v["sounds_dir"],
-                   "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"]}
+                   "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"],
+                   "tx_node": v["tx_node"], "tx_host": v["tx_host"], "tx_port": str(v["tx_port"]),
+                   "tx_gain_db": str(v["tx_gain_db"]), "tx_busy": v["tx_busy"], "tx_wait": str(v["tx_wait"])}
     cp["pibrary"] = {"root": v["pibrary_root"]}
     buf = io.StringIO()
     cp.write(buf)
@@ -3232,6 +3661,29 @@ def validate_config(b, current):
     sounds = _clean_path(str(b.get("sounds_dir", "")).strip(), "sounds directory")
     if nodes and not sounds:
         raise ValueError("play on node needs a sounds directory")
+    tx_node = str(b.get("tx_node", "")).strip()
+    if not RE_TX_NODE.match(tx_node):
+        raise ValueError("TX node must be a node number, or blank")
+    tx_host = str(b.get("tx_host", "127.0.0.1")).strip()
+    if not RE_TX_HOST.match(tx_host) or any(int(x) > 255 for x in tx_host.split(".")):
+        raise ValueError("USRP host must be a loopback address such as 127.0.0.1")
+    try:
+        tx_port = int(b.get("tx_port", 32018))
+        tx_gain = int(b.get("tx_gain_db", 0))
+        tx_wait = int(b.get("tx_wait", 20))
+    except (TypeError, ValueError):
+        raise ValueError("TX port, gain and wait must be numbers")
+    if not 1024 <= tx_port <= 65535:
+        raise ValueError("TX port must be 1024 to 65535")
+    if not -30 <= tx_gain <= 6:
+        raise ValueError("TX gain must be -30 to 6 dB")
+    if not 1 <= tx_wait <= 120:
+        raise ValueError("TX wait must be 1 to 120 seconds")
+    tx_busy = str(b.get("tx_busy", "wait")).strip()
+    if tx_busy not in ("wait", "refuse"):
+        raise ValueError("if busy must be wait or refuse")
+    if tx_node and not current.get("tx_node") and not b.get("radio_confirm"):
+        raise ConfirmNeeded("Sending to node %s over USRP transmits on your node. Confirm to turn it on." % tx_node)
     if nodes and not current.get("nodes") and not b.get("radio_confirm"):
         raise ConfirmNeeded("Play on node transmits on your node. Confirm to turn it on.")
     try:
@@ -3246,7 +3698,8 @@ def validate_config(b, current):
     pib = _clean_path(str(b.get("pibrary_root", "")).strip(), "Pibrary drive")
     return {"host": host, "port": port, "cuda": bool(b.get("cuda")), "preload": preload,
             "voices_base": vbase, "nodes": nodes, "sounds_dir": sounds, "max_seconds": maxs,
-            "asterisk_cmd": ast_cmd, "pibrary_root": pib}
+            "asterisk_cmd": ast_cmd, "pibrary_root": pib, "tx_node": tx_node, "tx_host": tx_host,
+            "tx_port": tx_port, "tx_gain_db": tx_gain, "tx_busy": tx_busy, "tx_wait": tx_wait}
 
 
 def pibrary_roots():
