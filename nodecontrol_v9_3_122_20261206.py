@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.121"
+VERSION      = "9.3.122"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -8880,7 +8880,7 @@ body.offline.perm-linked #perm-link-bar {
 }
 #tg-indicator.ind-idle{color: #ffffff;border-color:var(--border2)}
 #tg-indicator.ind-unconfirmed{border-style:dashed}
-#tg-indicator.ind-asl,#tg-indicator.ind-dmr,#tg-indicator.ind-stfu,#tg-indicator.ind-ysf,#tg-indicator.ind-fcs,#tg-indicator.ind-p25,#tg-indicator.ind-nxdn,#tg-indicator.ind-dstar,#tg-indicator.ind-xlx,#tg-indicator.ind-m17,#tg-indicator.ind-echo{color:var(--mc);border-color:rgba(var(--mc-rgb),.4);background:rgba(var(--mc-rgb),.07);text-shadow:0 0 8px rgba(var(--mc-rgb),.5)}
+#tg-indicator.ind-asl,#tg-indicator.ind-dmr,#tg-indicator.ind-stfu,#tg-indicator.ind-ysf,#tg-indicator.ind-fcs,#tg-indicator.ind-p25,#tg-indicator.ind-nxdn,#tg-indicator.ind-dstar,#tg-indicator.ind-xlx,#tg-indicator.ind-m17,#tg-indicator.ind-svx,#tg-indicator.ind-echo{color:var(--mc);border-color:rgba(var(--mc-rgb),.4);background:rgba(var(--mc-rgb),.07);text-shadow:0 0 8px rgba(var(--mc-rgb),.5)}
 #tg-indicator.ind-asl{--mc:var(--teal);--mc-rgb:0,255,229}
 #tg-indicator.ind-echo{--mc:var(--amber);--mc-rgb:255,208,64}
 #tg-indicator.ind-dmr{--mc:var(--blue);--mc-rgb:34,212,255}
@@ -8888,7 +8888,7 @@ body.offline.perm-linked #perm-link-bar {
 #tg-indicator.ind-ysf{--mc:var(--purple);--mc-rgb:212,102,255}
 #tg-indicator.ind-fcs{--mc:var(--fcs);--mc-rgb:0,196,160}
 #tg-indicator.ind-p25{--mc:var(--orange);--mc-rgb:255,170,34}
-#tg-indicator.ind-nxdn{--mc:var(--lime);--mc-rgb:212,255,0}
+#tg-indicator.ind-nxdn,#tg-indicator.ind-svx{--mc:var(--lime);--mc-rgb:212,255,0}
 #tg-indicator.ind-dstar{--mc:var(--pink);--mc-rgb:255,68,204}
 #tg-indicator.ind-xlx{--mc:var(--teal);--mc-rgb:0,255,229}
 #tg-indicator.ind-m17{--mc:var(--purple);--mc-rgb:212,102,255}
@@ -11015,7 +11015,15 @@ function indUnknown(mode){
   el.className='ind-idle';
   el.title='Asterisk is not answering. The link state is unknown.';
 }
+function svxTgName(tg){
+  const r=(_lastSvx||[]).find(x=>String(x.tg)===String(tg));
+  return r?r.name:'';
+}
 function setIndicator(value,mode,keyed,name,state){
+  if(mode==='SVX'){
+    if(value==null||value==='')value=_lastSvxTg||null;
+    if(value&&!name)name=svxTgName(value);
+  }
   const el    =byId('tg-indicator');
   const valEl =byId('tg-value');
   const dotL  =byId('tg-dot-l');
@@ -11239,7 +11247,7 @@ async function svxConnect(tg,name){
   try{await apiAction(
     {action:'svx-connect',tg,name},
     `SVX picking TG ${tg}…`,
-    d=>{_lastSvxTg=String(Number(tg));renderSvxGrid(_lastSvx,_lastSvxTg);svxMsg();showReady(`SVX READY — ${name}`);},
+    d=>{_lastSvxTg=String(Number(tg));renderSvxGrid(_lastSvx,_lastSvxTg);svxMsg();setIndicator(_lastSvxTg,'SVX',false,name);showReady(`SVX READY — ${name}`);},
     30000
   );}finally{undimGrid('SVX');}
 }
@@ -11260,7 +11268,7 @@ async function doSvxDisc(){
   await apiAction(
     {action:'svx-disc'},
     'SVX disconnecting…',
-    ()=>{_lastSvxTg=null;renderSvxGrid(_lastSvx,null);svxMsg();showReady('SVX — no talkgroup');},
+    ()=>{_lastSvxTg=null;renderSvxGrid(_lastSvx,null);svxMsg();setIndicator(null,'SVX',false);showReady('SVX — no talkgroup');},
     30000
   );
 }
@@ -12937,6 +12945,9 @@ function applyServerState(d){
   }
   _tuneState=d.tune_state||'';
   if(_pendingTune&&_pendingTune.mode===d.page)tunePendingDone(_tuneState,'');
+  if(d.page==='SVX'){
+    _lastSvxTg=d.svx_tg||null;
+  }
   if(d.page==='ECHO'){
     setIndicator(d.echo_fav||null,'ECHO',d.echo_fav?_lastKeyed:false);
   }else if(d.current_fav&&d.page&&d.page!=='ASL'){
@@ -12947,6 +12958,8 @@ function applyServerState(d){
   if(!inEdit&&!busy&&d.page!==curPage&&PAGES.includes(d.page)){curPage=d.page;syncPageDisplay();_saveTabState()}
   if(d.page==='ECHO'){
     // already handled above
+  }else if(d.page==='SVX'){
+    setIndicator(_lastSvxTg,'SVX',_lastKeyed);
   }else if(d.page==='XLX'&&d.current_fav){
     // current_fav is a D-Star-family tune string e.g. "XLX334AL". v7.762:
     // pass the raw tg as the indicator value (matches DSTAR and every other
