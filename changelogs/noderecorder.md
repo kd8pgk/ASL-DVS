@@ -1,6 +1,13 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_21_0_20261203.py`. Newest entries first.
+Current file: `noderecorder_v0_22_0_20261206.py`. Newest entries first.
+
+## 0.22.0 (2026-12-06)
+
+The SVX badge keeps its talk group. This is a release: how the SvxLink status is read changed. Same change as Node Talker 0.17.0, whose `svx_text` and `bridge_nodes` this file copies exactly.
+
+- **Shared reader** `svx_log_state` (`shared/confio.py`): reads `/var/log/svxlink` from the end backward, up to 4 MB, and into `/var/log/svxlink.1` after a rotation. Before, only the last 256 KB was read, so on a busy reflector the login and the TG scrolled out and the badge read "talkgroup unknown".
+- **Custom USRP ports.** The SvxLink bridge node is also found from `USRP_TX_PORT` and `USRP_RX_PORT` in SvxLink's `UsrpLogic.conf`.
 
 ## 0.21.0 (2026-12-03)
 

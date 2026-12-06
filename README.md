@@ -545,7 +545,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `wifimon_v5_63_0_20261202.py` | common |
 | `44helper_v0_1_80_20261201.py` | common |
 | `nodetalker_v0_17_0_20261206.py` | common |
-| `noderecorder_v0_21_0_20261203.py` | common |
+| `noderecorder_v0_22_0_20261206.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_18_2_20261201.py` | common |
 | `termon_v0_2_8_20261201.py` | common (stands alone for now) |
