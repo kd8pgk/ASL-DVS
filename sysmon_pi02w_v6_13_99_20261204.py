@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.98-pi02w"
+VERSION      = "6.13.99-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -3681,9 +3681,15 @@ body.tab-edit #zone-content{
       <div id="m17-body-hosts">
         <div class="stub-panel" style="min-height:60px">Loading…</div>
       </div>
-      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06);display:flex;flex-wrap:wrap;align-items:center;gap:.5rem">
         <button class="btn btn-sm" style="color:var(--blue);border-color:var(--blue-dim)"
           onclick="m17UpdateHosts()">⟳ Update Now</button>
+        <label class="ed-lbl" for="m17-callsign" style="margin:0 0 0 .6rem">Callsign</label>
+        <input class="ed-inp" id="m17-callsign" type="text" maxlength="9" placeholder="KD8PGK"
+          autocomplete="off" spellcheck="false" style="width:9rem"
+          onkeydown="if(event.key==='Enter')m17SetCallsign()">
+        <button class="btn btn-sm" style="color:var(--blue);border-color:var(--blue-dim)"
+          onclick="m17SetCallsign()">Set Callsign</button>
       </div>
     </div>
 
@@ -9878,6 +9884,19 @@ function _m17RenderHosts(bodyId, badgeId, hosts) {
     `</table>`;
 }
 
+async function m17SetCallsign() {
+  const inp = document.getElementById("m17-callsign");
+  const cs = (inp?.value || "").trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9\/.\-]{0,8}$/.test(cs)) {
+    toast("Callsign: A-Z 0-9 - / . only, 1–9 chars", "err"); return;
+  }
+  if (!await confirm(`Set the M17 callsign to ${cs}?\n\nThis changes Callsign in USRP2M17.ini and restarts usrp2m17.`)) return;
+  const d = await api("/api/m17", "POST", {action: "set_callsign", callsign: cs});
+  if (!d || !d.ok) { toast(d?.message || "Could not set callsign", "err"); return; }
+  toast(d.message || "Callsign set", "ok");
+  loadM17();
+}
+
 async function m17UpdateHosts() {
   _dvsmSetBadge("m17-badge-hosts", "info", "...");
   const d = await api("/api/m17", "POST", {action: "update_hosts"});
@@ -9973,6 +9992,8 @@ async function loadM17() {
   _m17RenderHosts("m17-body-hosts", "m17-badge-hosts", d.hosts || {});
   _m17RenderSample("m17-body-sample",  d.sample_stanza || "");
   _m17IniPath = (d.config && d.config.ini_path) || "";
+  const csInp = document.getElementById("m17-callsign");
+  if (csInp && document.activeElement !== csInp) csInp.value = (d.config && d.config.callsign) || "";
 }
 
 // ---- card: Edit USRP2M17.ini ----
@@ -20899,6 +20920,48 @@ def _route_m17_post(h: Handler, data: dict) -> None:
         try:
             _run(["systemctl", "restart", _M17_SERVICE_NAME], timeout=10)
             h.send_json({"ok": True, "message": "usrp2m17 restarted"})
+        except Exception as exc:
+            h.send_json({"ok": False, "message": str(exc)})
+        return
+
+    if action == "set_callsign":
+        cs = str(data.get("callsign", "")).strip().upper()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9/.\-]{0,8}", cs):
+            h.send_json({"ok": False, "message": "callsign: A-Z 0-9 - / . only, 1-9 characters"}, 400)
+            return
+        cfg = _m17_read_config()
+        if not cfg["raw_ok"]:
+            h.send_json({"ok": False, "message": cfg["error"] or "USRP2M17.ini not found"})
+            return
+        ini = Path(cfg["ini_path"])
+        try:
+            lines = ini.read_text(errors="replace").splitlines(keepends=True)
+            sect = ""
+            done = False
+            for i, ln in enumerate(lines):
+                m = _DVS_SECTION_RE.match(ln)
+                if m:
+                    if sect == "M17 NETWORK" and not done:
+                        lines.insert(i, f"Callsign={cs}\n")
+                        done = True
+                        break
+                    sect = m.group(1).strip().upper()
+                    continue
+                if sect == "M17 NETWORK" and re.match(r"\s*Callsign\s*=", ln, re.IGNORECASE):
+                    lines[i] = f"Callsign={cs}\n"
+                    done = True
+                    break
+            if not done and sect == "M17 NETWORK":
+                if lines and not lines[-1].endswith("\n"):
+                    lines[-1] += "\n"
+                lines.append(f"Callsign={cs}\n")
+                done = True
+            if not done:
+                h.send_json({"ok": False, "message": "[M17 Network] section not found in USRP2M17.ini"})
+                return
+            _atomic_write(ini, "".join(lines))
+            _run(["systemctl", "restart", _M17_SERVICE_NAME], timeout=10)
+            h.send_json({"ok": True, "message": f"callsign set to {cs}; usrp2m17 restarted"})
         except Exception as exc:
             h.send_json({"ok": False, "message": str(exc)})
         return
