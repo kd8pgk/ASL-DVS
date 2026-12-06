@@ -1,6 +1,12 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_121_20261206.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_122_20261206.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.122 (2026-12-06)
+
+The indicator badge shows the SVX talk group. This is a release: the page script changed. Full build only.
+
+- **The badge under the title bar** read "SVX" on the SVX tab whatever talk group SvxLink was on, because it was fed the tuned favorite, which the SVX tab never has. It now shows the talk group from `svx_tg` (the one SvxLink is on, since 9.3.121), with the talk-group name as its tooltip, and goes back to "SVX" when there is none. It follows a pick, a disconnect and every status poll, and has its own lime color.
 
 ## 9.3.121 (2026-12-06)
 

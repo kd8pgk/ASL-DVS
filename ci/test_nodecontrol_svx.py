@@ -346,6 +346,12 @@ class LiveTalkgroup(Base):
 
 
 class PageText(unittest.TestCase):
+    def test_the_indicator_shows_the_svx_talkgroup(self):
+        src = open(newest("nodecontrol_v[0-9]*.py"), encoding="utf-8").read()
+        self.assertIn("setIndicator(_lastSvxTg,'SVX',_lastKeyed);", src)
+        self.assertIn("if(mode==='SVX'){", src)
+        self.assertIn("#tg-indicator.ind-svx", src)
+
     def test_tab_order_and_edit_pieces(self):
         with open(newest("nodecontrol_v[0-9]*.py")) as fh:
             src = fh.read()
