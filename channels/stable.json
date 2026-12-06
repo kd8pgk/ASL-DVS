@@ -56,13 +56,13 @@
    "version": "2.117.0"
   },
   "nodecontrol": {
-   "blob": "3112bf82ab0f35c99cce1226646ee2715515f32d",
-   "commit": "6e35a1de3372d12330432f883b5107cb7bbf2f8d",
-   "file": "nodecontrol_v9_3_117_20261126.py",
-   "landed": "2026-11-26T12:52:09Z",
-   "promoted": "2026-12-06T14:00:58Z",
+   "blob": "d9f58ffd53afe69f58264675b7705b349b303e79",
+   "commit": "5d5a69d4a81ce74e2183b59ec19996d9b8cb8343",
+   "file": "nodecontrol_v9_3_118_20261201.py",
+   "landed": "2026-12-01T19:56:56Z",
+   "promoted": "2026-12-06T15:32:33Z",
    "reason": "count",
-   "version": "9.3.117"
+   "version": "9.3.118"
   },
   "nodecontrol_pi02w": {
    "blob": "372a03cea9927945b7743cfe60f1788c1d574d09",
