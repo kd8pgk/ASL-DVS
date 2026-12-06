@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.10.2"
+VERSION = "0.11.0"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -49,8 +49,8 @@ AMI_MAX_BYTES = 1000000
 ABINFO_GLOB = os.environ.get("NODEMON_ABINFO_GLOB", "/tmp/ABInfo_*.json")
 M17_INI = os.environ.get("NODEMON_M17_INI", "/opt/USRP2M17/USRP2M17.ini")
 SVX_CONF = os.environ.get("NODEMON_SVX_CONF", "/usr/local/etc/svxlink/svxlink.conf")
+SVX_USRP_CONF = os.environ.get("NODEMON_SVX_USRP_CONF", "/usr/local/etc/svxlink/svxlink.d/UsrpLogic.conf")
 SVX_LOG = os.environ.get("NODEMON_SVX_LOG", "/var/log/svxlink")
-SVX_LOG_TAIL = 262144
 UNIT_AB = "analog_bridge"
 UNIT_M17 = "usrp2m17"
 UNIT_SVX = "svxlink-usrp"
@@ -1316,6 +1316,16 @@ _BRIDGE_KINDS = {34001: ("dvswitch", "DVSwitch bridge"), 34008: ("m17", "M17 bri
 _USRP_RX_RE = re.compile(r"USRP/[^:\s]+:(\d+):(\d+)", re.I)
 
 
+def _svx_usrp_ports():
+    ini = _ini_read(SVX_USRP_CONF) or {}
+    for sec in ini.values():
+        try:
+            return frozenset((int(sec["usrp_tx_port"]), int(sec["usrp_rx_port"])))
+        except (KeyError, ValueError):
+            continue
+    return None
+
+
 _plan_cache = ["", None]
 
 
@@ -1339,8 +1349,12 @@ def node_plan():
     public = [n for n in names if not _is_private_node(n)]
     private = [n for n in names if _is_private_node(n)]
     kind = {}
+    svx_ports = _svx_usrp_ports()
     for n in names:
         m = _USRP_RX_RE.match(scan["rx"].get(n, ""))
+        if m and svx_ports and frozenset((int(m.group(1)), int(m.group(2)))) == svx_ports:
+            kind[n] = _BRIDGE_KINDS[34000]
+            continue
         port = int(m.group(1)) if m else _cfg_get("bridge_map").get(n)
         if port in _BRIDGE_KINDS:
             kind[n] = _BRIDGE_KINDS[port]
@@ -1671,14 +1685,28 @@ def _root_owned(path):
         return False
 
 
+_AMBE_NAMES = {"DMR": "DMR", "YSFN": "YSF", "YSFW": "YSF", "YSF": "YSF", "P25": "P25", "NXDN": "NXDN",
+               "DSTAR": "D-Star", "DSTR": "D-Star", "STFU": "STFU"}
+
+
 def read_dvswitch():
     last = None
+    mode = ""
+    tg = ""
     try:
         files = [f for f in glob.glob(ABINFO_GLOB) if _root_owned(f)]
         if files:
             with open(max(files, key=os.path.getmtime), encoding="utf-8", errors="replace") as fh:
                 d = json.load(fh)
-            last = str(d.get("last_tune", "")) if isinstance(d, dict) else ""
+            if isinstance(d, dict):
+                last = str(d.get("last_tune", ""))
+                tlv = d.get("tlv") if isinstance(d.get("tlv"), dict) else {}
+                dig = d.get("digital") if isinstance(d.get("digital"), dict) else {}
+                raw = str(tlv.get("ambe_mode", "")).strip().upper()
+                mode = _AMBE_NAMES.get(raw, raw)
+                tg = str(dig.get("tg", "")).strip()
+            else:
+                last = ""
     except (OSError, ValueError):
         last = None
     active = unit_active(UNIT_AB)
@@ -1689,9 +1717,12 @@ def read_dvswitch():
         return _gateway("dvswitch", "unknown", "no Analog_Bridge status file", source=src)
     if active is False:
         return _gateway("dvswitch", "down", "Analog_Bridge is stopped", last, src)
-    if not last.strip() or last.strip() in ("0", "4000"):
+    tune = last.strip()
+    if not tune or tune in ("0", "4000"):
         return _gateway("dvswitch", "idle", "nothing tuned", last, src)
-    return _gateway("dvswitch", "connected", last, "", src)
+    text = tune if not mode or tune.upper().startswith(mode.upper()) else mode + " " + tune
+    detail = tg if tg not in ("", "0") and tg != tune else ""
+    return _gateway("dvswitch", "connected", text, detail, src)
 
 
 def _ini_read(path):
@@ -1727,36 +1758,61 @@ def read_m17():
     return _gateway("m17", "connected", name, addr, src)
 
 
-_SVX_TAIL_RE = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}: )(.*)$")
-
-
-def svx_events(lines):
-    state = ""
-    tg = ""
-    host = ""
-    link = True
-    for raw in lines:
-        m = _SVX_TAIL_RE.match(raw.rstrip())
-        text = m.group(1) if m else raw.strip()
-        if text.startswith("ReflectorLogic: Authentication OK"):
-            state = "connected"
-        elif text.startswith("ReflectorLogic: Disconnected from "):
-            state = "down"
-            host = text[len("ReflectorLogic: Disconnected from "):].split(":", 2)
-            host = ":".join(host[:2]).strip()
-        elif text.startswith("NOTICE[ReflectorLogic]: Connected to "):
-            host = text.split("Connected to ", 1)[1].split(" ", 1)[0]
-        elif text.startswith("ReflectorLogic: Connecting to"):
-            state = state or "connecting"
-        else:
-            mt = re.match(r"ReflectorLogic: Selecting TG #(\d+)", text)
-            if mt:
-                tg = mt.group(1)
-            else:
-                ml = re.match(r"(?:(De)a|A)ctivating link '?ReflectorLink'?", text)
-                if ml:
-                    link = not ml.group(1)
-    return {"state": state, "tg": tg, "host": host, "link": link}
+def svx_log_state(path, limit=4194304):
+    import re
+    stamp = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}: )(.*)$")
+    pick = re.compile(r"ReflectorLogic: Selecting TG #(\d+)")
+    link = re.compile(r"(?:(De)a|A)ctivating link '?ReflectorLink'?")
+    out = {"state": "", "tg": "", "host": "", "link": None}
+    connecting = False
+    left = limit
+    readable = False
+    for name in (path, path + ".1"):
+        if out["state"] and out["tg"]:
+            break
+        try:
+            fh = open(name, "rb")
+        except OSError:
+            continue
+        readable = True
+        with fh:
+            pos = fh.seek(0, 2)
+            carry = b""
+            while pos > 0 and left > 0 and not (out["state"] and out["tg"]):
+                n = min(65536, pos, left)
+                pos -= n
+                left -= n
+                fh.seek(pos)
+                parts = (fh.read(n) + carry).split(b"\n")
+                carry = parts[0] if pos > 0 else b""
+                for raw in reversed(parts[1:] if pos > 0 else parts):
+                    line = raw.decode("utf-8", "replace").rstrip()
+                    m = stamp.match(line)
+                    text = m.group(1) if m else line.strip()
+                    if text.startswith("ReflectorLogic: Authentication OK"):
+                        out["state"] = out["state"] or "connected"
+                    elif text.startswith("ReflectorLogic: Disconnected from "):
+                        out["state"] = out["state"] or "down"
+                        out["host"] = out["host"] or ":".join(text[len("ReflectorLogic: Disconnected from "):].split(":", 2)[:2]).strip()
+                    elif text.startswith("NOTICE[ReflectorLogic]: Connected to "):
+                        out["host"] = out["host"] or text.split("Connected to ", 1)[1].split(" ", 1)[0]
+                    elif text.startswith("ReflectorLogic: Connecting to"):
+                        connecting = True
+                    else:
+                        mt = pick.match(text)
+                        if mt:
+                            out["tg"] = out["tg"] or mt.group(1)
+                            continue
+                        ml = link.match(text)
+                        if ml and out["link"] is None:
+                            out["link"] = not ml.group(1)
+    if not readable:
+        return None
+    if not out["state"] and connecting:
+        out["state"] = "connecting"
+    if out["link"] is None:
+        out["link"] = True
+    return out
 
 
 _svx_cache = [None, None]
@@ -1775,16 +1831,16 @@ def read_svx():
     if active is False:
         return _gateway("svx", "down", "SvxLink is stopped", where, src)
     try:
-        with open(SVX_LOG, "rb") as fh:
-            st = os.fstat(fh.fileno())
-            sig = (SVX_LOG, st.st_ino, st.st_size, st.st_mtime_ns)
-            if _svx_cache[0] == sig:
-                ev = _svx_cache[1]
-            else:
-                fh.seek(max(0, st.st_size - SVX_LOG_TAIL))
-                ev = svx_events(fh.read().decode("utf-8", "replace").splitlines())
-                _svx_cache[:] = [sig, ev]
+        st = os.stat(SVX_LOG)
+        sig = (SVX_LOG, st.st_ino, st.st_size, st.st_mtime_ns)
+        if _svx_cache[0] == sig:
+            ev = _svx_cache[1]
+        else:
+            ev = svx_log_state(SVX_LOG)
+            _svx_cache[:] = [sig, ev]
     except OSError:
+        ev = None
+    if ev is None:
         return _gateway("svx", "unknown", "SvxLink log not readable", where, src)
     if not ev["state"]:
         return _gateway("svx", "unknown", "no reflector login in the log yet", where, src)

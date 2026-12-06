@@ -1,4 +1,5 @@
 USED_BY = {
+    "svx_log_state": ("nodetalker", "nodemon", "nodecontrol"),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher"),
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
     "http_get": ("44helper",),
@@ -1965,3 +1966,60 @@ def launcher_remove(path, unit_dir):
         return False
     print(f"  [-] Removed {path} (no other service uses it)")
     return True
+
+
+def svx_log_state(path, limit=4194304):
+    import re
+    stamp = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}: )(.*)$")
+    pick = re.compile(r"ReflectorLogic: Selecting TG #(\d+)")
+    link = re.compile(r"(?:(De)a|A)ctivating link '?ReflectorLink'?")
+    out = {"state": "", "tg": "", "host": "", "link": None}
+    connecting = False
+    left = limit
+    readable = False
+    for name in (path, path + ".1"):
+        if out["state"] and out["tg"]:
+            break
+        try:
+            fh = open(name, "rb")
+        except OSError:
+            continue
+        readable = True
+        with fh:
+            pos = fh.seek(0, 2)
+            carry = b""
+            while pos > 0 and left > 0 and not (out["state"] and out["tg"]):
+                n = min(65536, pos, left)
+                pos -= n
+                left -= n
+                fh.seek(pos)
+                parts = (fh.read(n) + carry).split(b"\n")
+                carry = parts[0] if pos > 0 else b""
+                for raw in reversed(parts[1:] if pos > 0 else parts):
+                    line = raw.decode("utf-8", "replace").rstrip()
+                    m = stamp.match(line)
+                    text = m.group(1) if m else line.strip()
+                    if text.startswith("ReflectorLogic: Authentication OK"):
+                        out["state"] = out["state"] or "connected"
+                    elif text.startswith("ReflectorLogic: Disconnected from "):
+                        out["state"] = out["state"] or "down"
+                        out["host"] = out["host"] or ":".join(text[len("ReflectorLogic: Disconnected from "):].split(":", 2)[:2]).strip()
+                    elif text.startswith("NOTICE[ReflectorLogic]: Connected to "):
+                        out["host"] = out["host"] or text.split("Connected to ", 1)[1].split(" ", 1)[0]
+                    elif text.startswith("ReflectorLogic: Connecting to"):
+                        connecting = True
+                    else:
+                        mt = pick.match(text)
+                        if mt:
+                            out["tg"] = out["tg"] or mt.group(1)
+                            continue
+                        ml = link.match(text)
+                        if ml and out["link"] is None:
+                            out["link"] = not ml.group(1)
+    if not readable:
+        return None
+    if not out["state"] and connecting:
+        out["state"] = "connecting"
+    if out["link"] is None:
+        out["link"] = True
+    return out

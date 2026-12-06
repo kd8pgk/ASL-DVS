@@ -291,6 +291,60 @@ class ConfFile(unittest.TestCase):
         self.assertEqual(nc.get_state().svx_nodes[-1], ("TG 91", "91"))
 
 
+class LiveTalkgroup(Base):
+    LOG = ["Mon Nov 16 10:52:16 2026: ReflectorLogic: Authentication OK",
+           "Mon Nov 16 10:54:44 2026: ReflectorLogic: Selecting TG #240"]
+
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(WORK, "svxlink")
+        self.active = 0
+        self.saved_log, self.saved_run = nc.SVX_LOG, nc.run
+        nc.SVX_LOG = self.log
+        nc.run = lambda cmd, timeout=10: ("", self.active)
+        self.write(self.LOG)
+
+    def tearDown(self):
+        nc.SVX_LOG, nc.run = self.saved_log, self.saved_run
+        nc._svx_live_cache.update(t=-1e9, v=None, hold=0.0)
+        super().tearDown()
+
+    def write(self, lines):
+        with open(self.log, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        nc._svx_live_cache.update(t=-1e9, hold=0.0)
+
+    def shown(self):
+        return nc._svx_shown_tg(nc.get_state_fields("has_svx", "svx_tg"))
+
+    def test_the_talkgroup_comes_from_the_log_not_from_what_was_picked(self):
+        nc.set_state(svx_tg="9")
+        self.assertEqual(self.shown(), "240")
+        self.write(self.LOG + ["Mon Nov 16 10:55:00 2026: ReflectorLogic: Selecting TG #0"])
+        self.assertIsNone(self.shown())
+
+    def test_a_busy_log_still_shows_the_talkgroup(self):
+        self.write(self.LOG + ["Mon Nov 16 10:59:%02d 2026: ReflectorLogic: Talker start on TG #240: N%d" % (i % 60, i) for i in range(30000)])
+        self.assertEqual(self.shown(), "240")
+
+    def test_nothing_is_shown_while_svxlink_is_stopped_or_the_reflector_is_down(self):
+        self.active = 3
+        self.assertIsNone(self.shown())
+        self.active = 0
+        self.write(self.LOG + ["Mon Nov 16 11:00:00 2026: ReflectorLogic: Disconnected from h:5300: refused"])
+        self.assertIsNone(self.shown())
+
+    def test_an_unreadable_log_keeps_the_remembered_pick(self):
+        os.unlink(self.log)
+        nc.set_state(svx_tg="9")
+        self.assertEqual(self.shown(), "9")
+
+    def test_a_pick_is_shown_for_a_moment_before_the_log_catches_up(self):
+        nc.set_state(svx_tg="310")
+        nc._svx_live_cache["hold"] = nc.time.monotonic() + 4.0
+        self.assertEqual(self.shown(), "310")
+
+
 class PageText(unittest.TestCase):
     def test_tab_order_and_edit_pieces(self):
         with open(newest("nodecontrol_v[0-9]*.py")) as fh:
