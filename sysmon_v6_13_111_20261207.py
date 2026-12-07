@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+from __future__ import annotations
+
 import argparse
 import ast
 import base64
@@ -29,6 +31,7 @@ import termios
 import threading
 import time
 from collections import deque
+from typing import Callable
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -43,7 +46,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.110"
+VERSION      = "6.13.111"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -4202,6 +4205,35 @@ body.tab-edit #zone-content{
     <div class="s3-card">
       <div class="s3-card-hdr" style="padding-left:.6rem">
         <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--teal)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--teal)">Callsign</div>
+            <div class="dvsm-card-sub" id="m17-call-sub">USRP2M17.ini [M17 Network] Callsign</div>
+          </div>
+        </div>
+      </div>
+      <div style="padding:.6rem">
+        <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
+          Writes the callsign the same way as 44helper's Identity card, Set everywhere: Callsign in
+          [M17 Network], keeping anything after the call (the module letter). It shows the change first and
+          asks. usrp2m17 is not restarted.
+        </div>
+        <table class="dvsm-fields">
+          <tr><td class="dvsm-lbl">New callsign</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="m17-call" type="text" spellcheck="false"
+              autocomplete="off" maxlength="7" placeholder="3 to 7 letters and digits"
+              onkeydown="if(event.key==='Enter')callsignSet('m17');"></td></tr>
+        </table>
+        <div id="m17-call-note" class="dvsm-note src" style="display:none;margin-top:.5rem;white-space:pre-wrap"></div>
+      </div>
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+        <button class="btn btn-blue btn-sm" id="m17-call-btn" onclick="callsignSet('m17')">Set callsign</button>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
           <div class="dvsm-accent" style="background:var(--red)"></div>
           <div>
             <div class="dvsm-card-title" style="color:var(--red)">Compatibility Checks</div>
@@ -4323,6 +4355,36 @@ body.tab-edit #zone-content{
     <div class="s3-card">
       <div class="s3-card-hdr" style="padding-left:.6rem">
         <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--teal)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--teal)">Callsign</div>
+            <div class="dvsm-card-sub" id="svx-call-sub">svxlink.conf · svxlink.d/UsrpLogic.conf · svxlink.d/ModuleEchoLink.conf</div>
+          </div>
+        </div>
+      </div>
+      <div style="padding:.6rem">
+        <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
+          Writes the callsign the same way as 44helper's Identity card, Set everywhere: CALLSIGN in
+          [SimplexLogic], [RepeaterLogic] and [ReflectorLogic], CALL in [UsrpLogic], and the EchoLink
+          callsign (its -L or -R is kept). Only lines already there change; quotes are kept. It shows the
+          changes first and asks. The service is not restarted.
+        </div>
+        <table class="dvsm-fields">
+          <tr><td class="dvsm-lbl">New callsign</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-call" type="text" spellcheck="false"
+              autocomplete="off" maxlength="7" placeholder="3 to 7 letters and digits"
+              onkeydown="if(event.key==='Enter')callsignSet('svx');"></td></tr>
+        </table>
+        <div id="svx-call-note" class="dvsm-note src" style="display:none;margin-top:.5rem;white-space:pre-wrap"></div>
+      </div>
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+        <button class="btn btn-blue btn-sm" id="svx-call-btn" onclick="callsignSet('svx')">Set callsign</button>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
           <div class="dvsm-accent" style="background:var(--blue)"></div>
           <div>
             <div class="dvsm-card-title" style="color:var(--blue)">Connect to a reflector</div>
@@ -4333,10 +4395,11 @@ body.tab-edit #zone-content{
       </div>
       <div style="padding:.6rem">
         <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
-          Logs SvxLink in to a reflector so the bridge node can reach its talkgroups. It sets
-          [ReflectorLogic] with your callsign from the file, adds the control logic Node Controller's SVX tab
-          uses, joins it all in [ReflectorLink], and restarts svxlink-usrp. Safe to run again. Leave the password
-          blank to keep the one already set.
+          Logs SvxLink in to a reflector so the bridge node can reach its talkgroups, the same change as
+          44helper's step 11. It sets [ReflectorLogic] with your callsign from the file, adds the control logic
+          Node Controller's SVX tab uses, joins it all in [ReflectorLink] (with the radio too, when 44helper set
+          SvxLink up with its own radio and "Radio also joins the reflector"), and restarts svxlink-usrp. Safe to
+          run again. Leave the password blank to keep the one already set.
         </div>
         <table class="dvsm-fields">
           <tr><td class="dvsm-lbl">Reflector host</td>
@@ -11780,6 +11843,39 @@ async function svxRestart() {
   if (!d || !d.ok) { toast(d?.message || "Restart failed", "err"); return; }
   toast("svxlink-usrp restarted", "ok");
   setTimeout(loadSvx, 6000);
+}
+
+async function callsignSet(tab) {
+  const inp = document.getElementById(tab + "-call");
+  const note = document.getElementById(tab + "-call-note");
+  const btn = document.getElementById(tab + "-call-btn");
+  const callsign = ((inp || {}).value || "").trim().toUpperCase();
+  const route = tab === "m17" ? "/api/m17" : "/api/svx";
+  const show = (d) => {
+    if (!note) return;
+    note.style.display = "";
+    note.textContent = (d && d.message) || "No answer";
+    note.className = "dvsm-note " + (d && d.ok ? "src" : "err");
+  };
+  if (btn) btn.disabled = true;
+  const pre = await api(route, "POST", {action: "callsign", callsign, apply: false});
+  show(pre);
+  if (!pre || !pre.ok || !pre.changes) {
+    if (btn) btn.disabled = false;
+    if (!pre || !pre.ok) toast(pre?.message || "Callsign not set", "err");
+    return;
+  }
+  if (!await confirm(`Set the callsign to ${callsign}?\n\nThe changes are listed in the Callsign card.`)) {
+    if (btn) btn.disabled = false;
+    return;
+  }
+  const d = await api(route, "POST", {action: "callsign", callsign, apply: true});
+  if (btn) btn.disabled = false;
+  show(d);
+  if (!d || !d.ok) { toast(d?.message || "Callsign not set", "err"); return; }
+  toast(`Callsign set to ${callsign}`, "ok");
+  if (inp) inp.value = "";
+  if (tab === "m17") loadM17(); else loadSvx();
 }
 
 async function svxConnect() {
@@ -26573,7 +26669,7 @@ def _m17_build_compat(cfg: dict, inst: dict) -> list:
          "enables": "M17 Network Callsign set",
          "status": "pass" if callsign_ok else "fail",
          "value":  cfg["callsign"] or "not set",
-         "fix":    "Set Callsign via an M17 connect on the ASL-DVS-M17 dashboard" if not callsign_ok else None},
+         "fix":    "Set it with the Callsign card above, or 44helper's Identity card, Set everywhere" if not callsign_ok else None},
         {"key": "Reflector connected",
          "enables": "Address is a real reflector, not the disconnect placeholder",
          "status": "pass" if addr_ok else "warn",
@@ -26719,6 +26815,13 @@ def _route_m17_post(h: Handler, data: dict) -> None:
             h.send_json({"ok": True, "message": "usrp2m17 restarted"})
         except Exception as exc:
             h.send_json({"ok": False, "message": str(exc)})
+        return
+
+    if action == "callsign":
+        r = _callsign_set(_m17_call_fields(), data, bool(data.get("apply")), _M17_SERVICE_NAME, False, [
+            "", "Node Controller writes its own callsign into this line on its next M17 connect or disconnect. "
+            "To change it there too, use 44helper's Identity card, Set everywhere."])
+        h.send_json(r, 200 if r["ok"] else 400)
         return
 
     if action == "update_hosts":
@@ -27779,6 +27882,130 @@ def _route_zello_post(h: Handler, data: dict) -> None:
 
     h.send_json({"ok": False, "message": f"unknown action '{action}'"}, 400)
 
+_CFGR_HDR_RE = re.compile(r"^\s*\[([^\]]+)\]")
+_CFGR_MANAGED_BEGIN_RE = re.compile(r"^\s*;\s*>>>.*managed by .*>>>\s*$")
+_CFGR_MANAGED_END_RE = re.compile(r"^\s*;\s*<<<.*<<<\s*$")
+_CFGR_CALL_SUFFIX_RE = re.compile(r"(?:[-/][LR])$")
+_CFGR_SETCALL_RE = re.compile(r"^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{3,7}$")
+_CFGR_SETCALL_AST_RE = re.compile(r"^(\s*[^=;\s][^=]*?\s*=>?\s*)(.*?)(\s*(?:;.*)?)$")
+_CFGR_SETCALL_INI_RE = re.compile(r"^(\s*[^=;#\s][^=]*?\s*=\s*)(.*?)(\s+;.*|\s*)$")
+
+
+def _cfgr_managed_mask(lines: list[str]) -> list[bool]:
+    mask: list[bool] = []
+    inside = False
+    for line in lines:
+        if not inside and _CFGR_MANAGED_BEGIN_RE.match(line):
+            inside = True
+            mask.append(True)
+            continue
+        mask.append(inside)
+        if inside and _CFGR_MANAGED_END_RE.match(line):
+            inside = False
+    return mask
+
+
+def _cfgr_id_parse(form: str, raw: str) -> str:
+    v = raw.strip()
+    if form == "first":
+        return v.split()[0] if v else ""
+    if form == "idrec":
+        if not v.lower().startswith("|i"):
+            return ""
+        rest = v[2:].strip()
+        return rest.split()[0] if rest else ""
+    if form == "echolink":
+        return re.sub(r"-[LRlr]$", "", v)
+    return v
+
+
+def _cfgr_id_render(form: str, value: str, old: str) -> str:
+    if form == "first":
+        parts = old.strip().split(None, 1)
+        return value + (" " + parts[1] if len(parts) > 1 else "")
+    if form == "idrec":
+        lead = old[:len(old) - len(old.lstrip())]
+        rest = old.strip()[2:].strip()
+        parts = rest.split(None, 1)
+        return lead + old.strip()[:2] + value + (" " + parts[1] if len(parts) > 1 else "")
+    if form == "echolink":
+        m = re.search(r"-[LRlr]$", old.strip())
+        return value + (m.group(0) if m else "")
+    return value
+
+
+def _cfgr_setcall_new(form: str, value: str, old: str) -> str | None:
+    if form == "idrec":
+        if not old.strip():
+            return "|i" + value
+        cur = _cfgr_id_parse(form, old)
+        if not cur:
+            return None
+        m = _CFGR_CALL_SUFFIX_RE.search(cur.upper())
+        return _cfgr_id_render(form, value + (cur[m.start():] if m else ""), old)
+    return _cfgr_id_render(form, value, old)
+
+
+def _cfgr_setcall_file(fd: dict, path: str, lines: list[str], value: str, target: tuple[str, str] | None = None,
+                       rewrite: Callable[[dict, str, str], object] | None = None) -> list[dict]:
+    ast = path.startswith("/etc/asterisk/")
+    rx = _CFGR_SETCALL_AST_RE if ast else _CFGR_SETCALL_INI_RE
+    mask = _cfgr_managed_mask(lines) if ast else [False] * len(lines)
+    src, key = fd["src"], fd["key"]
+    sec: str | None = ""
+    done: set[str | None] = set()
+    out: list[dict] = []
+    for i, raw in enumerate(lines):
+        body = raw.rstrip("\r\n")
+        hdr = _CFGR_HDR_RE.match(body)
+        if hdr:
+            sec = None if mask[i] else hdr.group(1).strip()
+            continue
+        if mask[i] or sec is None:
+            continue
+        st = body.strip()
+        if not st or st[0] in "#;" or "=" not in st:
+            continue
+        m = rx.match(body)
+        if not m:
+            continue
+        k = m.group(1).split("=", 1)[0].strip()
+        if src == "flat":
+            ok = k == key
+        elif src == "ini":
+            ok = sec.lower() == fd["section"] and k.lower() == key.lower()
+        elif src == "rpt_key":
+            ok = sec.isdigit() and k.lower() == key
+        else:
+            ok = k.lower() == key
+        if ok and target is not None:
+            ok = sec.lower() == target[0].lower() and k.lower() == target[1].lower()
+        if not ok or (sec in done and not fd.get("multi")):
+            continue
+        done.add(sec)
+        old = m.group(2)
+        q = old[0] if len(old) >= 2 and old[0] == old[-1] and old[0] in "\"'" else ""
+        inner = old[1:-1] if q else old
+        where = (f"[{sec}] {k}" if sec else k)
+        new = rewrite(fd, value, inner) if rewrite is not None else _cfgr_setcall_new(fd["form"], value, inner)
+        if isinstance(new, tuple):
+            out.append({"line": i, "where": where, "old": inner, "skip": new[1]})
+            continue
+        if new is None:
+            out.append({"line": i, "where": where, "old": inner, "skip": "holds a sound file, left alone"})
+            continue
+        out.append({"line": i, "where": where, "old": inner, "new": new,
+                    "text": m.group(1) + q + new + q + m.group(3) + raw[len(body):]})
+    return out
+
+
+def _cfgr_set_callsign_value(payload: dict) -> tuple[str | None, str]:
+    value = str(payload.get("callsign", payload.get("value", ""))).strip().upper()
+    if not _CFGR_SETCALL_RE.match(value):
+        return None, "A callsign is 3 to 7 letters and digits, with at least one digit."
+    return value, ""
+
+
 _SVX_ETC = Path("/usr/local/etc/svxlink")
 _SVX_CONF = _SVX_ETC / "svxlink.conf"
 _SVX_UNIT = "svxlink-usrp"
@@ -27946,6 +28173,105 @@ def _svx_restore(path: Path) -> "tuple[bool, str]":
     os.replace(tmp, path)
     bak.write_text(cur)
     return True, "Went back to the earlier version. The version you replaced is kept, so you can go back again."
+
+
+_H44_CONF = "/etc/44helper/44helper.conf"
+_SVX_CALL_FIELDS: "list[dict]" = [
+    {"label": "SvxLink SimplexLogic callsign", "file": str(_SVX_CONF), "src": "ini",
+     "section": "simplexlogic", "key": "CALLSIGN", "form": "plain"},
+    {"label": "SvxLink RepeaterLogic callsign", "file": str(_SVX_CONF), "src": "ini",
+     "section": "repeaterlogic", "key": "CALLSIGN", "form": "plain"},
+    {"label": "SvxLink ReflectorLogic callsign", "file": str(_SVX_CONF), "src": "ini",
+     "section": "reflectorlogic", "key": "CALLSIGN", "form": "plain"},
+    {"label": "SvxLink UsrpLogic CALL (svxlink.conf)", "file": str(_SVX_CONF), "src": "ini",
+     "section": "usrplogic", "key": "CALL", "form": "plain"},
+    {"label": "SvxLink UsrpLogic CALL", "file": str(_SVX_ETC / "svxlink.d" / "UsrpLogic.conf"), "src": "ini",
+     "section": "usrplogic", "key": "CALL", "form": "plain"},
+    {"label": "SvxLink EchoLink callsign", "file": str(_SVX_ETC / "svxlink.d" / "ModuleEchoLink.conf"), "src": "ini",
+     "section": "moduleecholink", "key": "CALLSIGN", "form": "echolink"},
+]
+
+
+def _m17_call_fields() -> "list[dict]":
+    path = next((str(p) for p in _M17_INI_CANDIDATES if p.exists()), str(_M17_INI_CANDIDATES[0]))
+    return [{"label": "USRP2M17 callsign", "file": path, "src": "ini",
+             "section": "m17 network", "key": "Callsign", "form": "first"}]
+
+
+def _callsign_set(fields: "list[dict]", payload: dict, apply: bool, service: str,
+                  keep_previous: bool, notes: "list[str]") -> dict:
+    value, why = _cfgr_set_callsign_value(payload)
+    if value is None:
+        return {"ok": False, "message": why}
+    plan: "dict[str, dict | None]" = {}
+    report: "list[str]" = []
+    missing: "list[str]" = []
+    for fd in fields:
+        path = fd["file"]
+        if path not in plan:
+            try:
+                with open(path, "rb") as fh:
+                    raw = fh.read()
+            except FileNotFoundError:
+                missing.append(f"{fd['label']}: {path}")
+                plan[path] = None
+                continue
+            except OSError as exc:
+                return {"ok": False, "message": f"Can't read {path}: {exc}. Nothing was changed."}
+            plan[path] = {"lines": raw.decode("utf-8", "replace").splitlines(keepends=True), "edits": []}
+        p = plan[path]
+        if p is None:
+            continue
+        found = _cfgr_setcall_file(fd, path, p["lines"], value)
+        if not found:
+            report.append(f"  {fd['label']}: {path}: no {fd['key']} line, left alone")
+        for e in found:
+            if "skip" in e:
+                report.append(f"  {fd['label']}: {path} {e['where']}: {e['skip']}")
+                continue
+            if e["old"] == e["new"]:
+                report.append(f"  {fd['label']}: {path} {e['where']}: already {e['new']}")
+                continue
+            p["edits"].append(e)
+            report.append(f"  {fd['label']}: {path} {e['where']}: {e['old'] or '(empty)'} -> {e['new']}")
+    changed = [path for path, p in plan.items() if p is not None and p["edits"]]
+    head = [f"Set the callsign to {value} in every file below.", ""]
+    tail: "list[str]" = []
+    if missing:
+        tail += ["", "Not on this node, skipped:"] + ["  " + m for m in missing]
+    if changed:
+        tail += ["", f"No service is restarted. Restart {service} for the change to take effect."]
+    tail += notes
+    if not changed:
+        return {"ok": True, "changes": 0, "message": "\n".join(head + report + tail + ["", "Nothing to change."])}
+    if not apply:
+        return {"ok": True, "changes": len(changed), "message": "\n".join(head + report + tail)}
+    out = [f"Callsign set to {value}.", ""]
+    done: "list[str]" = []
+    for path in changed:
+        p = plan[path]
+        new = list(p["lines"])
+        for e in p["edits"]:
+            new[e["line"]] = e["text"]
+        try:
+            if keep_previous:
+                shutil.copy2(path, path + _SVX_BAK_EXT)
+            atomic_write(path, "".join(new))
+        except OSError as exc:
+            out.append(f"  {path}: NOT written: {exc}")
+            for back in reversed(done):
+                try:
+                    atomic_write(back, "".join(plan[back]["lines"]))
+                    out.append(f"  {back}: put back")
+                except OSError as exc2:
+                    out.append(f"  {back}: NOT put back: {exc2}")
+            out += ["", "A file could not be written, so the files already written were put back. Nothing was changed."]
+            _log(f"Callsign: setting {value} failed: {exc}")
+            return {"ok": False, "message": "\n".join(out + ["", "Changes:"] + report)}
+        out.append(f"  {path}: written")
+        done.append(path)
+    _log(f"Callsign: set to {value} in {len(changed)} file(s)")
+    return {"ok": True, "changes": len(changed), "message": "\n".join(out + ["", "Changes:"] + report + tail)}
 
 
 def _svx_log_lines(n: int = 400) -> "list[str]":
@@ -28263,13 +28589,45 @@ def _svx_addlist(lines: list, key: str, names: list) -> list:
     return lines[:s + 1] + [key + "=" + ",".join(names)] + lines[s + 1:]
 
 
+def _svx_value(lines: list, name: str, key: str) -> str:
+    sec = _svx_section(lines, name)
+    if sec is None:
+        return ""
+    for i in range(sec[0] + 1, sec[1]):
+        m = re.match(r"^\s*" + key + r"\s*=\s*(.*?)\s*$", lines[i])
+        if m:
+            return m.group(1).strip('"')
+    return ""
+
+
+def _svx_radio_joining(lines: list) -> str:
+    try:
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(_H44_CONF)
+        if cp.get("svxlink", "use", fallback="bridge") != "radio":
+            return ""
+        if cp.get("svxlink", "radio_reflector", fallback="no") != "yes":
+            return ""
+    except configparser.Error:
+        return ""
+    for line in lines:
+        m = re.match(r"^\s*LOGICS\s*=\s*(.*?)\s*$", line)
+        if m:
+            for name in [x.strip() for x in m.group(1).split(",") if x.strip()]:
+                if _svx_value(lines, name, "TYPE") in ("Simplex", "Repeater") and \
+                        _svx_value(lines, _svx_value(lines, name, "RX"), "TYPE") != "Dummy":
+                    return name
+    return ""
+
+
 def _svx_connect_text(old: str, host: str, port: str, key: str, tg: str, mon: str) -> "tuple[str, str]":
     if "\r" in old:
         raise ValueError(f"{_SVX_CONF} uses Windows line endings.")
     calls = re.findall(r"(?m)^\s*(?:CALLSIGN|CALL)\s*=\s*\"?([A-Za-z0-9-]+)\"?", old)
     call = next((c.upper() for c in calls if c.upper() not in ("MYCALL", "N0CALL", "OBJECT_NAME")), "")
     if not call:
-        raise ValueError("No callsign is set in svxlink.conf. Use 44helper, SvxLink tab, step 8 first.")
+        raise ValueError("No callsign is set in svxlink.conf. Set it with the Callsign card above "
+                         "(or 44helper's step 8, or its Identity card's Set everywhere) first.")
     lines = old.split("\n")
     pairs = [("TYPE", "Reflector"), ("HOSTS", host), ("HOST_PORT", port), ("CALLSIGN", '"' + call + '"'),
              ("AUTH_KEY", '"' + key + '"'), ("DEFAULT_TG", tg), ("TG_SELECT_TIMEOUT", "3600")]
@@ -28281,8 +28639,12 @@ def _svx_connect_text(old: str, host: str, port: str, key: str, tg: str, mon: st
         ("DTMF_CTRL_PTY", str(_SVX_PTY)), ("SHORT_IDENT_INTERVAL", "0"), ("LONG_IDENT_INTERVAL", "0")])
     lines = _svx_setkeys(lines, "SvxCtrlRx", [("TYPE", "Dummy")])
     lines = _svx_setkeys(lines, "SvxCtrlTx", [("TYPE", "Dummy")])
+    joined = "SvxCtrlLogic:9:TG,UsrpLogic,ReflectorLogic"
+    radio_name = _svx_radio_joining(lines)
+    if radio_name:
+        joined += "," + radio_name + ":9:TG"
     lines = _svx_setkeys(lines, "ReflectorLink", [
-        ("CONNECT_LOGICS", "SvxCtrlLogic:9:TG,UsrpLogic,ReflectorLogic"), ("DEFAULT_ACTIVE", "1")],
+        ("CONNECT_LOGICS", joined), ("DEFAULT_ACTIVE", "1")],
         drop=("TIMEOUT", "ACTIVATE_ON_ACTIVITY", "ACTIVATE_ON_TG"))
     lines = _svx_addlist(lines, "LOGICS", ["ReflectorLogic", "SvxCtrlLogic"])
     lines = _svx_addlist(lines, "LINKS", ["ReflectorLink"])
@@ -28358,6 +28720,11 @@ def _route_svx_post(h: Handler, data: dict) -> None:
             h.send_json({"ok": False, "message": f"Write failed: {exc}"})
             return
         h.send_json({"ok": True, "message": f"Saved {label}. Restart {_SVX_UNIT} to apply."})
+        return
+
+    if action == "callsign":
+        r = _callsign_set(_SVX_CALL_FIELDS, data, bool(data.get("apply")), _SVX_UNIT, True, [])
+        h.send_json(r, 200 if r["ok"] else 400)
         return
 
     if action == "connect":

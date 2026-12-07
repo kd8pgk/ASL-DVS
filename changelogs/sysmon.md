@@ -1,6 +1,17 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_110_20261202.py`. Newest entries first.
+Current file: `sysmon_v6_13_111_20261207.py`. Newest entries first.
+
+## 6.13.111 (2026-12-07)
+
+SVX and M17 tabs follow 44helper. This is a release: a route gains an action and the page logic changed.
+
+- **SVX, Connect to a reflector now matches 44helper's step 11 again.** When 44helper set SvxLink up with its own radio and "Radio also joins the reflector" (`/etc/44helper/44helper.conf`, `[svxlink]` `use=radio`, `radio_reflector=yes`), `[ReflectorLink]` `CONNECT_LOGICS` now keeps that radio logic (`<logic>:9:TG`) as 44helper writes it. Before, a connect from SysMon took the radio out of the reflector link. A node with no such answer is a bridge, as before. The callsign is still read from `svxlink.conf` the same way as 44helper does it; the "no callsign" message now points at the new Callsign card and at 44helper's step 8 and Set everywhere.
+- **New Callsign card on the SVX tab.** It writes a callsign the same way as 44helper's Identity card, Set everywhere: `CALLSIGN` in `[SimplexLogic]`, `[RepeaterLogic]` and `[ReflectorLogic]`, `CALL` in `[UsrpLogic]` of `svxlink.conf` and of `svxlink.d/UsrpLogic.conf`, and the EchoLink callsign in `svxlink.d/ModuleEchoLink.conf` (its `-L` or `-R` kept). Only lines that are already there change, quotes are kept, and commented lines are left alone. It lists the changes first and asks; each written file keeps its previous version, so the Config editor's Restore previous can undo it. `svxlink-usrp` is not restarted.
+- **New Callsign card on the M17 tab.** The same for `USRP2M17.ini` `[M17 Network]` `Callsign`, keeping anything after the call (the module letter). `usrp2m17` is not restarted. Node Controller writes its own callsign into this line on its next M17 connect or disconnect, and the card says so.
+- The functions that find and rewrite the callsign lines (`_cfgr_managed_mask`, `_cfgr_id_parse`, `_cfgr_id_render`, `_cfgr_setcall_new`, `_cfgr_setcall_file`, `_cfgr_set_callsign_value`) are exact copies of 44helper's, listed in `PY_COPIES` in `ci/check_repo.py`, so a change to one fails CI until the other matches. A callsign is 3 to 7 letters and digits with at least one digit, as in 44helper.
+- The M17 "Callsign configured" check's fix text no longer points at the old ASL-DVS-M17 dashboard.
+- `/api/svx` and `/api/m17` take `{"action": "callsign", "callsign": "...", "apply": false|true}` (root login, like the other actions): `apply: false` returns the list of changes, `apply: true` writes them.
 
 ## 6.13.110 (2026-12-02)
 
