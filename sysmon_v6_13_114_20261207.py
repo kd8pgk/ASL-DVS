@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.113"
+VERSION      = "6.13.114"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -3959,7 +3959,11 @@ body.tab-edit #zone-content{
 
     <div class="stfu-tab-hdr">
       <span class="stfu-tab-title">SVX — SvxLink Reflector Bridge</span>
-      <button class="btn btn-blue btn-sm" onclick="loadSvx()">↻ Refresh</button>
+      <span style="display:flex;gap:.4rem">
+        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, svxText)"
+          title="Copy every card on this tab as text. Passwords are shown as &lt;hidden&gt;">⎘ Copy all</button>
+        <button class="btn btn-blue btn-sm" onclick="loadSvx()">↻ Refresh</button>
+      </span>
     </div>
 
     <div class="s3-card">
@@ -11047,6 +11051,7 @@ let _svxLoadedContent = null;
 let _svxLoadedLabel = "";
 let _svxFormFilled = false;
 let _svxRecheck = null;
+let _svxData = null;
 
 window.loadTab_svx = function() { loadSvx(); };
 
@@ -11107,9 +11112,56 @@ async function loadSvx() {
     toast("SVX: failed to load", "warn");
     return;
   }
+  _svxData = d;
   _svxRenderChecks(d);
   _svxRenderConn(d);
   _svxFillFiles(d.files);
+}
+
+function _svxHideSecrets(text) {
+  return String(text || "").split("\n").map(line =>
+    line.replace(/^(\s*[A-Za-z0-9_]*(?:KEY|PASS|PASSWD|PASSWORD|SECRET)[A-Za-z0-9_]*\s*=\s*).+$/i, "$1<hidden>")
+        .replace(/("[^"]*(?:key|pass|passwd|password|secret)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"/gi, '$1"<hidden>"')
+  ).join("\n");
+}
+
+function svxText() {
+  const d = _svxData;
+  if (!d) return "";
+  const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ""; };
+  const shown = id => { const el = document.getElementById(id); return el && el.style.display !== "none" ? el.textContent.trim() : ""; };
+  const r = d.reflector || {};
+  const n = d.count || {};
+  const out = _dtStamp("SVX - SvxLink Reflector Bridge");
+  const counts = ["pass", "fail", "warn"].filter(k => n[k]).map(k => n[k] + " " + k).join(", ");
+  out.push(`[Checks]${counts ? " " + counts : ""}${d.installed ? "" : " - SvxLink not installed"}`);
+  (d.checks || []).forEach(c => {
+    out.push(`  ${(c.status || "-").toUpperCase().padEnd(5)} ${c.key || "-"}${c.enables ? ": " + c.enables : ""}`);
+    if (c.fix) out.push("        -> " + c.fix);
+  });
+  out.push("");
+  out.push("[Callsign]");
+  out.push("  In svxlink.conf: " + (r.callsign || "-"));
+  if (val("svx-call")) out.push("  Typed, not set:  " + val("svx-call"));
+  if (shown("svx-call-note")) out.push(...shown("svx-call-note").split("\n").map(l => "  " + l));
+  out.push("");
+  out.push("[Connect to a reflector]");
+  out.push("  Now:      " + (r.host ? `${r.host}:${r.port} as ${r.callsign || "?"}` : "not set up yet"));
+  out.push("  Password: " + (r.key_set ? "set (not shown)" : "not set"));
+  out.push("  Form:     host " + (val("svx-host") || "-") + ", port " + (val("svx-port") || "-") +
+           ", default TG " + (val("svx-tg") || "-") + ", monitored " + (val("svx-mon") || "-"));
+  if (shown("svx-conn-note")) out.push("  " + shown("svx-conn-note"));
+  out.push("");
+  out.push("[Config editor]");
+  const ta = document.getElementById("svx-textarea");
+  if (_svxLoadedLabel && ta && _svxLoadedContent !== null) {
+    const path = (document.getElementById("svx-editor-path") || {}).textContent || _svxLoadedLabel;
+    out.push("  " + path + (ta.value !== _svxLoadedContent ? " (unsaved changes)" : ""), "");
+    out.push(_svxHideSecrets(ta.value).trimEnd());
+  } else {
+    out.push("  No file open. Files: " + ((d.files || []).join(", ") || "-"));
+  }
+  return out.join("\n").trimEnd();
 }
 
 async function svxRestart() {

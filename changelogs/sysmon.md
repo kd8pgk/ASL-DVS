@@ -1,6 +1,14 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_113_20261207.py`. Newest entries first.
+Current file: `sysmon_v6_13_114_20261207.py`. Newest entries first.
+
+## 6.13.114 (2026-12-07)
+
+SVX tab: **Copy all**. This is a release: new page logic.
+
+- A **⎘ Copy all** button beside Refresh copies every card on the SVX tab as text, built from the last load and the form, not from the screen: the Checks (status, check, detail and each fix line, with the counts), the Callsign card (the callsign in `svxlink.conf`, a callsign typed but not set, and the last result shown), Connect to a reflector (the reflector now set, whether a password is set, and what is in the form) and the Config editor (the open file, with "unsaved changes" when it differs from the saved one, or the list of files when none is open).
+- **Passwords are never copied.** The password field is left out, and in the editor's text every `NAME=value` line whose name has KEY, PASS, PASSWD, PASSWORD or SECRET in it (`AUTH_KEY`, EchoLink's `PASSWORD`) and every JSON value with such a name shows `<hidden>`. The editor's own Copy still copies the file as it is.
+- The copy has the same header (title, SysMon version, time) as the Ports, Services, Overview and Hardware copies.
 
 ## 6.13.113 (2026-12-07)
 
