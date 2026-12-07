@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 import argparse
 import atexit
 import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -39,13 +40,28 @@ CSP = ("default-src 'self'; font-src 'self' data:; script-src 'self' 'unsafe-inl
 MAX_JSON = 64 * 1024
 USER_AGENT = "RouterFlasher/" + VERSION
 HTTP_CONNECT = http.client.HTTPConnection
+WINDOWS = os.name == "nt"
+ACCESS = {"code": ""}
+CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def is_admin():
+    if WINDOWS:
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (OSError, AttributeError):
+            return False
+    return os.geteuid() == 0
 
 
 def _data_dir():
     env = os.environ.get("ROUTERFLASHER_DIR")
     if env:
         return env
-    if os.geteuid() == 0:
+    if WINDOWS:
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "RouterFlasher")
+    if is_admin():
         return "/var/lib/routerflasher"
     return os.path.join(os.path.expanduser("~"), ".local", "share", "routerflasher")
 
@@ -65,6 +81,7 @@ for _u in [OPENWRT_BASE, GL_FILE_BASE] + GL_PAGES:
     if os.environ.get("ROUTERFLASHER_OPENWRT_BASE") or os.environ.get("ROUTERFLASHER_GL_PAGES") or os.environ.get("ROUTERFLASHER_GL_FILEBASE"):
         OVERRIDE_HOSTS.add(urllib.parse.urlsplit(_u).hostname or "")
 OVERRIDE_HOSTS.discard("")
+EXTRA_NICS = {n for n in os.environ.get("ROUTERFLASHER_EXTRA_NICS", "").split(",") if n}
 MAX_FW_DOWNLOAD = 24 * 1024 * 1024
 WAIT_DOWN_SEC = 90
 WAIT_UP_SEC = 480
@@ -149,9 +166,13 @@ def profile():
     return PROFILES[PROFILE_ID]
 
 
+def popen_kw():
+    return {"creationflags": 0x08000000} if WINDOWS else {}
+
+
 def run(argv, timeout=20, env=None, inp=None):
     try:
-        p = subprocess.run(argv, input=inp, capture_output=True, timeout=timeout, env=env)
+        p = subprocess.run(argv, input=inp, capture_output=True, timeout=timeout, env=env, **popen_kw())
     except FileNotFoundError:
         return 127, "not found: " + str(argv[0])
     except subprocess.TimeoutExpired:
@@ -163,6 +184,38 @@ def run(argv, timeout=20, env=None, inp=None):
 
 def have(cmd):
     return shutil.which(cmd) is not None
+
+
+def ps_json(script, timeout=25):
+    argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+            "& {" + script + "} | ConvertTo-Json -Depth 4 -Compress"]
+    try:
+        p = subprocess.run(argv, capture_output=True, timeout=timeout, **popen_kw())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    text = p.stdout.decode("utf-8", "replace").strip()
+    if p.returncode != 0 or not text:
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def ps_run(script, timeout=40):
+    return run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], timeout)
+
+
+def save_file(path, data):
+    if not WINDOWS:
+        return atomic_write(path, data)
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+    return True
 
 
 def jlog(text):
@@ -202,6 +255,8 @@ def ensure_dirs():
 
 
 def valid_nic(name):
+    if WINDOWS:
+        return bool(re.match(r"^\w[\w .()#-]{0,63}$", name or ""))
     return bool(re.match(r"^[A-Za-z0-9_.:-]{1,15}$", name or ""))
 
 
@@ -232,18 +287,145 @@ def read_sys(path):
         return ""
 
 
-def default_route_devs():
-    return {r.get("dev", "") for r in ip_json("route", "show", "default")}
+def default_routes():
+    out = {}
+    for r in ip_json("route", "show", "default"):
+        out.setdefault(r.get("dev", ""), []).append(r.get("gateway", ""))
+    return out
+
+
+WIN_NICS = {"t": 0.0, "list": []}
+WIN_NIC_SCRIPT = (
+    "$a=@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Select-Object Name,InterfaceDescription,ifIndex,"
+    "@{n='Status';e={[string]$_.Status}},MacAddress,MediaType,PhysicalMediaType);"
+    "$i=@(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object InterfaceIndex,IPAddress,PrefixLength);"
+    "$r=@(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Select-Object InterfaceIndex,NextHop);"
+    "$d=@(Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object InterfaceIndex,@{n='Dhcp';e={[string]$_.Dhcp}});"
+    "@{a=$a;i=$i;r=$r;d=$d}")
+
+
+def win_rows(data, key):
+    v = (data or {}).get(key) or []
+    return [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict)]
+
+
+def win_parse_nics(data):
+    out = []
+    for a in win_rows(data, "a"):
+        try:
+            idx = int(a.get("ifIndex") or 0)
+        except (TypeError, ValueError):
+            continue
+        name = str(a.get("Name") or "")
+        if not idx or not valid_nic(name):
+            continue
+        media = " ".join(str(a.get(k) or "") for k in ("MediaType", "PhysicalMediaType", "InterfaceDescription"))
+        addrs = []
+        for x in win_rows(data, "i"):
+            ip = str(x.get("IPAddress") or "")
+            if str(x.get("InterfaceIndex")) == str(idx) and ip and not ip.startswith("169.254."):
+                addrs.append("%s/%s" % (ip, x.get("PrefixLength")))
+        routes = [r for r in win_rows(data, "r") if str(r.get("InterfaceIndex")) == str(idx)]
+        gws = []
+        for r in routes:
+            g = str(r.get("NextHop") or "")
+            if g and g != "0.0.0.0" and g not in gws:
+                gws.append(g)
+        dhcp = any(str(d.get("InterfaceIndex")) == str(idx) and str(d.get("Dhcp")) == "Enabled" for d in win_rows(data, "d"))
+        out.append({
+            "name": name,
+            "index": idx,
+            "wireless": bool(re.search(r"802\.11|wireless|wi-?fi|wlan", media, re.I)),
+            "carrier": str(a.get("Status") or "") == "Up",
+            "state": str(a.get("Status") or ""),
+            "mac": str(a.get("MacAddress") or "").replace("-", ":").lower(),
+            "addrs": addrs,
+            "default_route": bool(routes),
+            "gateways": gws,
+            "dhcp": dhcp,
+        })
+    return out
+
+
+def win_nic_list(fresh=False):
+    with STATE_LOCK:
+        if not fresh and now() - WIN_NICS["t"] < 3:
+            return json.loads(json.dumps(WIN_NICS["list"]))
+    found = win_parse_nics(ps_json(WIN_NIC_SCRIPT))
+    with STATE_LOCK:
+        WIN_NICS.update(t=now(), list=found)
+    return json.loads(json.dumps(found))
+
+
+def nic_source(nic, ip):
+    n = nic_info(nic)
+    if not n or not n["addrs"]:
+        return ""
+    try:
+        target = ipaddress.ip_address(ip)
+        for a in n["addrs"]:
+            if target in ipaddress.ip_interface(a).network:
+                return a.split("/")[0]
+    except ValueError:
+        pass
+    return n["addrs"][0].split("/")[0]
+
+
+def addr_add(nic, cidr, metric=1024):
+    try:
+        iface = ipaddress.ip_interface(cidr)
+    except ValueError:
+        return False, "bad address", {}
+    if not WINDOWS:
+        rc, out = run(["ip", "addr", "add", cidr, "dev", nic, "metric", str(metric)], 8)
+        return rc == 0, out, {}
+    n = nic_info(nic)
+    if not n:
+        return False, "no port named %s" % nic, {}
+    idx = int(n["index"])
+    script = ""
+    if n.get("dhcp"):
+        script += "Set-NetIPInterface -InterfaceIndex %d -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop; " % idx
+    script += ("New-NetIPAddress -InterfaceIndex %d -IPAddress %s -PrefixLength %d -PolicyStore ActiveStore -ErrorAction Stop | Out-Null"
+               % (idx, iface.ip, iface.network.prefixlen))
+    rc, out = ps_run(script, 40)
+    WIN_NICS["t"] = 0.0
+    if rc != 0 and n.get("dhcp"):
+        ps_run("Set-NetIPInterface -InterfaceIndex %d -AddressFamily IPv4 -Dhcp Enabled" % idx, 30)
+    return rc == 0, out, {"index": idx, "dhcp_was_on": bool(n.get("dhcp"))}
+
+
+def addr_del(nic, cidr, rec=None):
+    rec = rec or {}
+    try:
+        iface = ipaddress.ip_interface(cidr)
+    except ValueError:
+        return False, "bad address"
+    if not WINDOWS:
+        rc, out = run(["ip", "addr", "del", cidr, "dev", nic], 8)
+        return rc == 0 or "Cannot assign" in out, out
+    idx = rec.get("index") or (nic_info(nic) or {}).get("index")
+    if not idx:
+        return False, "no port named %s" % nic
+    script = ("Remove-NetIPAddress -InterfaceIndex %d -IPAddress %s -Confirm:$false -ErrorAction SilentlyContinue; "
+              % (int(idx), iface.ip))
+    if rec.get("dhcp_was_on"):
+        script += "Set-NetIPInterface -InterfaceIndex %d -AddressFamily IPv4 -Dhcp Enabled -ErrorAction Stop" % int(idx)
+    rc, out = ps_run(script, 40)
+    WIN_NICS["t"] = 0.0
+    return rc == 0, out
 
 
 def nic_list():
+    if WINDOWS:
+        return win_nic_list()
     out = []
-    defaults = default_route_devs()
+    defaults = default_routes()
     for a in ip_json("addr"):
         name = a.get("ifname", "")
         if name == "lo" or not valid_nic(name) or a.get("link_type") != "ether":
             continue
-        if os.path.exists("/sys/devices/virtual/net/" + name):
+        if os.path.exists("/sys/devices/virtual/net/" + name) and name not in EXTRA_NICS:
             continue
         base = "/sys/class/net/" + name
         addrs = ["%s/%s" % (i.get("local"), i.get("prefixlen")) for i in a.get("addr_info", []) if i.get("family") == "inet"]
@@ -255,6 +437,7 @@ def nic_list():
             "mac": a.get("address", ""),
             "addrs": addrs,
             "default_route": name in defaults,
+            "gateways": [g for g in defaults.get(name, []) if g],
         })
     return out
 
@@ -267,6 +450,8 @@ def nic_info(name):
 
 
 def nic_gateways(name):
+    if WINDOWS:
+        return list((nic_info(name) or {}).get("gateways", []))
     found = []
     for r in ip_json("route", "show", "dev", name):
         gw = r.get("gateway")
@@ -287,6 +472,13 @@ def nic_subnets(name):
 
 
 def neigh_mac(ip, nic=""):
+    if WINDOWS:
+        rc, out = run(["arp", "-a", ip], 8)
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == ip and re.match(r"^([0-9a-fA-F]{2}-){5}[0-9a-fA-F]{2}$", parts[1]):
+                return parts[1].replace("-", ":").lower()
+        return ""
     argv = ["neigh", "show", ip] + (["dev", nic] if nic else [])
     for e in ip_json(*argv):
         if e.get("lladdr"):
@@ -294,21 +486,61 @@ def neigh_mac(ip, nic=""):
     return ""
 
 
-def ping(ip, count=1, wait=1):
-    return run(["ping", "-c", str(count), "-W", str(wait), ip], wait * count + 4)[0] == 0
+def probe_nic(nic=None):
+    if nic is None:
+        with STATE_LOCK:
+            nic = (STATE.get("settings") or {}).get("nic", "")
+    return nic if nic and valid_nic(nic) else ""
 
 
-def tcp_open(ip, port, timeout=0.8):
+def bound_socket(addr, timeout, nic):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
     try:
-        with socket.create_connection((ip, port), timeout=timeout):
-            return True
+        if nic and WINDOWS:
+            src = nic_source(nic, addr[0])
+            if src:
+                sock.bind((src, 0))
+        elif nic:
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, nic.encode())
+            except OSError:
+                pass
+        sock.connect(addr)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def http_conn(ip, port, timeout, nic=None):
+    conn = HTTP_CONNECT(ip, port, timeout=timeout)
+    n = probe_nic(nic)
+    if n and type(conn) is http.client.HTTPConnection:
+        conn._create_connection = lambda addr, t=None, src=None: bound_socket(addr, timeout if t is None else t, n)
+    return conn
+
+
+def ping(ip, count=1, wait=1, nic=None):
+    n = probe_nic(nic)
+    if WINDOWS:
+        src = nic_source(n, ip) if n else ""
+        rc, out = run(["ping", "-n", str(count), "-w", str(wait * 1000)] + (["-S", src] if src else []) + [ip], wait * count + 6)
+        return rc == 0 and "ttl=" in out.lower()
+    return run(["ping", "-c", str(count), "-W", str(wait)] + (["-I", n] if n else []) + [ip], wait * count + 4)[0] == 0
+
+
+def tcp_open(ip, port, timeout=0.8, nic=None):
+    try:
+        bound_socket((ip, port), timeout, probe_nic(nic)).close()
+        return True
     except OSError:
         return False
 
 
-def http_peek(ip, port=80, path="/", timeout=3.0, limit=16384):
+def http_peek(ip, port=80, path="/", timeout=3.0, limit=16384, nic=None):
     try:
-        conn = HTTP_CONNECT(ip, port, timeout=timeout)
+        conn = http_conn(ip, port, timeout, nic)
         conn.request("GET", path, headers={"User-Agent": USER_AGENT, "Connection": "close"})
         resp = conn.getresponse()
         body = resp.read(limit)
@@ -338,12 +570,12 @@ def classify(probe):
     return "silent"
 
 
-def probe_host(ip):
-    probe = {"ip": ip, "ping": ping(ip), "ports": {}, "web": None}
+def probe_host(ip, nic=None):
+    probe = {"ip": ip, "ping": ping(ip, nic=nic), "ports": {}, "web": None}
     for port in (22, 80, 443):
-        probe["ports"][str(port)] = tcp_open(ip, port)
+        probe["ports"][str(port)] = tcp_open(ip, port, nic=nic)
     if probe["ports"]["80"]:
-        probe["web"] = http_peek(ip)
+        probe["web"] = http_peek(ip, nic=nic)
     probe["state"] = classify(probe)
     return probe
 
@@ -362,17 +594,31 @@ SSH_LEGACY = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithm
               "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1"]
 
 
+def askpass_name():
+    return "askpass.cmd" if WINDOWS else "askpass.sh"
+
+
+def askpass_text():
+    if WINDOWS:
+        return ('@"%s" -c "import os,sys;sys.stdout.write(os.environ.get(\'RF_PW\',\'\')+chr(10))"\r\n' % sys.executable)
+    return "#!/bin/sh\nprintf '%s\\n' \"$RF_PW\"\n"
+
+
 def askpass_path():
     d = _ASKPASS["dir"]
     if d is None:
         d = tempfile.mkdtemp(prefix="routerflasher-")
-        p = os.path.join(d, "askpass.sh")
-        with open(p, "w", encoding="utf-8") as fh:
-            fh.write("#!/bin/sh\nprintf '%s\\n' \"$RF_PW\"\n")
+        p = os.path.join(d, askpass_name())
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.write(askpass_text())
         os.chmod(p, 0o700)
         _ASKPASS["dir"] = d
         atexit.register(shutil.rmtree, d, True)
-    return os.path.join(d, "askpass.sh")
+    return os.path.join(d, askpass_name())
+
+
+def ssh_base():
+    return [x.replace("/dev/null", "NUL") for x in SSH_BASE] if WINDOWS else list(SSH_BASE)
 
 
 def ssh_env(password):
@@ -391,9 +637,9 @@ def legacy_needed(text):
 def ssh_run(host, password, command, timeout=30):
     out = ""
     for extra in ([], SSH_LEGACY):
-        argv = ["ssh"] + SSH_BASE + extra + ["root@" + host, command]
+        argv = ["ssh"] + ssh_base() + extra + ["root@" + host, command]
         try:
-            p = subprocess.run(argv, capture_output=True, timeout=timeout, env=ssh_env(password), stdin=subprocess.DEVNULL)
+            p = subprocess.run(argv, capture_output=True, timeout=timeout, env=ssh_env(password), stdin=subprocess.DEVNULL, **popen_kw())
         except FileNotFoundError:
             return 127, "ssh not found"
         except subprocess.TimeoutExpired:
@@ -407,11 +653,11 @@ def ssh_run(host, password, command, timeout=30):
 def ssh_to_file(host, password, command, path, timeout=180):
     last = ""
     for extra in ([], SSH_LEGACY):
-        argv = ["ssh"] + SSH_BASE + extra + ["root@" + host, command]
+        argv = ["ssh"] + ssh_base() + extra + ["root@" + host, command]
         try:
             with open(path, "wb") as fh:
                 p = subprocess.run(argv, stdout=fh, stderr=subprocess.PIPE, timeout=timeout, env=ssh_env(password),
-                                   stdin=subprocess.DEVNULL)
+                                   stdin=subprocess.DEVNULL, **popen_kw())
         except FileNotFoundError:
             return 127, "ssh not found"
         except subprocess.TimeoutExpired:
@@ -424,10 +670,11 @@ def ssh_to_file(host, password, command, path, timeout=180):
 
 def push_file(host, password, local, remote, timeout=240):
     tried = []
+    folder, base = os.path.split(os.path.abspath(local))
     for label, argv, stdin_file in (
-        ("scp -O", ["scp", "-O"] + SSH_BASE + [local, "root@%s:%s" % (host, remote)], None),
-        ("scp", ["scp"] + SSH_BASE + [local, "root@%s:%s" % (host, remote)], None),
-        ("ssh pipe", ["ssh"] + SSH_BASE + ["root@" + host, "cat > " + remote], local),
+        ("scp -O", ["scp", "-O"] + ssh_base() + [base, "root@%s:%s" % (host, remote)], None),
+        ("scp", ["scp"] + ssh_base() + [base, "root@%s:%s" % (host, remote)], None),
+        ("ssh pipe", ["ssh"] + ssh_base() + ["root@" + host, "cat > " + remote], local),
     ):
         for extra in ([], SSH_LEGACY):
             full = argv[:]
@@ -437,9 +684,11 @@ def push_file(host, password, local, remote, timeout=240):
             try:
                 if stdin_file:
                     with open(stdin_file, "rb") as fh:
-                        p = subprocess.run(full, stdin=fh, capture_output=True, timeout=timeout, env=ssh_env(password))
+                        p = subprocess.run(full, stdin=fh, capture_output=True, timeout=timeout, env=ssh_env(password),
+                                           cwd=folder, **popen_kw())
                 else:
-                    p = subprocess.run(full, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, env=ssh_env(password))
+                    p = subprocess.run(full, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, env=ssh_env(password),
+                                       cwd=folder, **popen_kw())
             except FileNotFoundError:
                 tried.append("%s: not installed" % label)
                 break
@@ -475,11 +724,11 @@ def image_checks(path, name, source):
     if name.lower().endswith(".img"):
         tadd(tests, "Image type", False, "this is an .img file for the NAND/NOR model; this router needs the .bin")
     else:
-        tadd(tests, "Image type", name.lower().endswith(".bin"), "a .bin image is required")
+        tadd(tests, "Image type", name.lower().endswith(".bin"), ".bin" if name.lower().endswith(".bin") else "a .bin image is required")
     gl_ok = re.match(prof["gl_re"], name) is not None
     ow_ok = re.match(prof["openwrt_re"], name) is not None
     tadd(tests, "File name is for the %s" % prof["title"], gl_ok or ow_ok,
-         "expected openwrt-ar300m16-....bin (GL.iNet) or ...glinet_gl-ar300m16/nor...sysupgrade.bin (OpenWrt)")
+         ("GL.iNet image" if gl_ok else "OpenWrt image") if (gl_ok or ow_ok) else "expected openwrt-ar300m16-....bin (GL.iNet) or ...glinet_gl-ar300m16/nor...sysupgrade.bin (OpenWrt)")
     if "nand" in name.lower() or "lite" in name.lower():
         tadd(tests, "Not a NAND or Lite image", False, "the name says NAND or Lite")
     tadd(tests, "Size fits the 16 MB flash", prof["min_size"] <= size <= prof["max_size"],
@@ -885,6 +1134,22 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
 _crypt = CryptCheck(lambda text: print(text, file=sys.stderr, flush=True))
 
 
+def login_ok(password):
+    code = ACCESS["code"]
+    if code:
+        typed = re.sub(r"[\s-]", "", password or "").upper().encode()
+        if hmac.compare_digest(typed, code.replace("-", "").encode()):
+            return True
+    if WINDOWS:
+        return False
+    return verify_root_password(password)
+
+
+def new_access_code():
+    raw = "".join(secrets.choice(CODE_LETTERS) for _ in range(12))
+    return "-".join(raw[i:i + 4] for i in range(0, 12, 4))
+
+
 def verify_root_password(password):
     return verify_password(password, AUTH_ACCOUNT, _crypt, lambda text: print(text, file=sys.stderr, flush=True))
 
@@ -904,7 +1169,7 @@ def lib_load():
 
 def lib_save(files):
     ensure_dirs()
-    atomic_write(LIB_INDEX, json.dumps({"files": files}, indent=1, sort_keys=True))
+    save_file(LIB_INDEX, json.dumps({"files": files}, indent=1, sort_keys=True))
 
 
 def safe_name(name):
@@ -1185,7 +1450,7 @@ def uboot_upload(ip, path):
         body = pre + data + ("\r\n--%s--\r\n" % boundary).encode()
         sent = 0
         try:
-            conn = HTTP_CONNECT(ip, 80, timeout=300)
+            conn = http_conn(ip, 80, 300)
             conn.putrequest("POST", action)
             conn.putheader("Content-Type", "multipart/form-data; boundary=" + boundary)
             conn.putheader("Content-Length", str(len(body)))
@@ -1220,18 +1485,60 @@ def net_before(nic):
 
 
 def renew_dhcp(nic):
+    if WINDOWS:
+        rc, out = run(["ipconfig", "/renew", nic], 60)
+        WIN_NICS["t"] = 0.0
+        return "ipconfig /renew" if rc == 0 else ""
     if have("nmcli"):
         rc, out = run(["nmcli", "device", "connect", nic], 25)
         if rc == 0:
             return "nmcli device connect"
+    if have("dhcpcd"):
+        rc, out = run(["dhcpcd", "-n", "-4", nic], 25)
+        if rc != 0:
+            rc, out = run(["dhcpcd", "-1", "-4", "-t", "20", nic], 30)
+        if rc == 0:
+            return "dhcpcd"
+    if have("networkctl"):
+        rc, out = run(["networkctl", "renew", nic], 15)
+        if rc == 0:
+            return "networkctl renew"
     if have("dhclient"):
-        rc, out = run(["dhclient", "-1", "-timeout", "15", nic], 25)
+        run(["dhclient", "-r", nic], 15)
+        rc, out = run(["dhclient", "-1", nic], 40)
         if rc == 0:
             return "dhclient"
     return ""
 
 
-def net_restore():
+NET_PENDING = os.path.join(DATA_DIR, "network-change.json")
+
+
+def net_pending_save(net):
+    try:
+        ensure_dirs()
+        save_file(NET_PENDING, json.dumps(net))
+    except OSError as exc:
+        jlog("could not note the network change: %s" % exc)
+
+
+def net_pending_load():
+    try:
+        with open(NET_PENDING, "r", encoding="utf-8") as fh:
+            net = json.load(fh)
+        return net if isinstance(net, dict) and net.get("added") and net.get("nic") else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def net_pending_clear():
+    try:
+        os.unlink(NET_PENDING)
+    except OSError:
+        pass
+
+
+def net_restore(quick=False):
     tests = []
     with STATE_LOCK:
         net = dict(STATE["net"])
@@ -1243,21 +1550,35 @@ def net_restore():
         tadd(tests, "No network change to undo", True, "this PC's network settings were never changed")
         return tests
     nic = net["nic"]
-    rc, out = run(["ip", "addr", "del", net["added"], "dev", nic], 8)
-    tadd(tests, "Temporary address %s removed from %s" % (net["added"], nic), rc == 0 or "Cannot assign" in out, out.strip())
+    done, out = addr_del(nic, net["added"], net.get("rec"))
+    tadd(tests, "Temporary address %s removed from %s" % (net["added"], nic), done,
+         out.strip() or ("and the port is set to get its address automatically again" if (net.get("rec") or {}).get("dhcp_was_on") else ""))
     now_addrs = net_before(nic)
     tadd(tests, "Temporary address is gone", net["added"] not in now_addrs, ", ".join(now_addrs) or "no addresses")
+    if quick:
+        if tests_ok(tests):
+            with STATE_LOCK:
+                STATE["net"] = {}
+            net_pending_clear()
+        return tests
     method = renew_dhcp(nic)
     tadd(tests, "Address renewed from the network", True if method else None,
-         method or "no nmcli or dhclient found; reconnect the cable or restart networking")
+         method or "no DHCP client answered; reconnect the cable or restart networking")
     time.sleep(2)
     after = net_before(nic)
     lost = [a for a in net.get("before", []) if a not in after]
-    tadd(tests, "Addresses that were there before are back", None if lost else True,
-         ("missing: %s (waiting for DHCP is normal)" % ", ".join(lost)) if lost else "same as before")
+    if not lost:
+        tadd(tests, "This PC has its own address on the port again", True, "same as before: %s" % (", ".join(after) or "none"))
+    elif after:
+        tadd(tests, "This PC has its own address on the port again", True,
+             "%s now (was %s; the router's network can change with new firmware)" % (", ".join(after), ", ".join(lost)))
+    else:
+        tadd(tests, "This PC has its own address on the port again", None,
+             "no address yet (was %s); Wait for the router keeps asking for one" % ", ".join(lost))
     if tests_ok(tests):
         with STATE_LOCK:
             STATE["net"] = {}
+        net_pending_clear()
     return tests
 
 
@@ -1265,7 +1586,7 @@ def net_restore_quiet():
     with STATE_LOCK:
         pending = bool(STATE.get("net", {}).get("added"))
     if pending:
-        net_restore()
+        net_restore(quick=True)
 
 
 def net_arm_timer():
@@ -1311,25 +1632,70 @@ def whereami(nic, extra=""):
     for ip in cands:
         if CANCEL.is_set():
             break
-        probes.append(probe_host(ip))
+        probes.append(probe_host(ip, nic or None))
+    if nic and is_admin() and not any(p["state"] != "silent" for p in probes):
+        for p in list(probes):
+            if CANCEL.is_set():
+                break
+            if any(ipaddress.ip_address(p["ip"]) in net for net in nic_subnets(nic)):
+                continue
+            temp = p["ip"].rsplit(".", 1)[0] + ".2/24"
+            added, out, rec = addr_add(nic, temp)
+            if not added:
+                continue
+            try:
+                jlog("no address in %s's network on %s; probing it from %s for a moment" % (p["ip"], nic, temp))
+                if WINDOWS:
+                    time.sleep(3)
+                q = probe_host(p["ip"], nic)
+            finally:
+                addr_del(nic, temp, rec)
+            q["via"] = temp
+            probes[probes.index(p)] = q
+            if q["state"] != "silent":
+                break
     return probes
 
 
-def step_preflight():
-    tests = []
+def preflight_windows(tests):
+    try:
+        build = sys.getwindowsversion().build
+    except AttributeError:
+        build = 0
+    tadd(tests, "Windows 11", True if build >= 22000 else None,
+         "Windows build %d%s" % (build, "" if build >= 22000 else " (made for Windows 11; Windows 10 may work)"))
+    tadd(tests, "Running as administrator", is_admin(),
+         "" if is_admin() else "close it, open Terminal with Run as administrator and start it again; network changes need it")
+    for tool, how in (("ssh", "Settings > System > Optional features > Add: OpenSSH Client"),
+                      ("scp", "Settings > System > Optional features > Add: OpenSSH Client"),
+                      ("ping", "part of Windows"), ("powershell", "part of Windows"), ("ipconfig", "part of Windows"),
+                      ("arp", "part of Windows")):
+        tadd(tests, "%s is installed" % tool, have(tool), "" if have(tool) else how)
+
+
+def preflight_linux(tests):
     osr = {}
     for line in read_sys("/etc/os-release").splitlines():
         k, _, v = line.partition("=")
         osr[k] = v.strip('"')
     is13 = osr.get("ID") == "debian" and osr.get("VERSION_ID") == "13"
     tadd(tests, "Debian 13", True if is13 else None, osr.get("PRETTY_NAME", "unknown system") + ("" if is13 else " (made for Debian 13; other systems may work)"))
-    tadd(tests, "Running as root", os.geteuid() == 0, "start it with sudo; network changes need root" if os.geteuid() != 0 else "")
+    tadd(tests, "Running as root", is_admin(), "start it with sudo; network changes need root" if not is_admin() else "")
     for tool, pkg in (("ssh", "openssh-client"), ("scp", "openssh-client"), ("ping", "iputils-ping"), ("ip", "iproute2")):
         tadd(tests, "%s is installed" % tool, have(tool), "" if have(tool) else "apt install " + pkg)
-    tadd(tests, "NetworkManager or dhclient found", True if (have("nmcli") or have("dhclient")) else None,
+    tadd(tests, "A DHCP client found (NetworkManager, dhcpcd, systemd-networkd or dhclient)",
+         True if any(have(c) for c in ("nmcli", "dhcpcd", "networkctl", "dhclient")) else None,
          "needed only to get an address back after recovery mode")
+
+
+def step_preflight():
+    tests = []
+    if WINDOWS:
+        preflight_windows(tests)
+    else:
+        preflight_linux(tests)
     rc, out = run(["ssh", "-V"], 5)
-    m = re.search(r"OpenSSH_(\d+)\.(\d+)", out)
+    m = re.search(r"OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)", out)
     tadd(tests, "ssh can take the password without a terminal (OpenSSH 8.4 or newer)",
          True if (m and (int(m.group(1)), int(m.group(2))) >= (8, 4)) else None, out.strip()[:80])
     try:
@@ -1351,13 +1717,42 @@ def pick_nic(settings, tests):
         n = next((x for x in nics if x["name"] == name), None)
         tadd(tests, "Network port %s exists" % name, n is not None, "" if n else "pick one from the list")
         return n
-    cands = [n for n in nics if not n["wireless"] and n["carrier"] and not n["default_route"]]
-    if len(cands) == 1:
-        tadd(tests, "Network port chosen automatically", True, cands[0]["name"])
-        return cands[0]
+    wired = [n for n in nics if not n["wireless"] and n["carrier"]]
+    prof = profile()
+    for label, cands in (
+        ("its default route points at %s, the router's own address" % prof["stock_ip"],
+         [n for n in wired if prof["stock_ip"] in n["gateways"]]),
+        ("the only wired port with a cable that does not carry a default route",
+         [n for n in wired if not n["default_route"]]),
+        ("the only wired port with a cable, and its default route goes to a router address",
+         [n for n in wired if all(g in (prof["stock_ip"], prof["openwrt_ip"]) for g in n["gateways"])]),
+    ):
+        if len(cands) == 1:
+            tadd(tests, "Network port chosen automatically", True, "%s (%s)" % (cands[0]["name"], label))
+            return cands[0]
+        if len(cands) > 1:
+            break
+    dark = [n["name"] for n in nics if not n["wireless"] and not n["carrier"]]
+    hint = "; %s has no link: is the router switched on and wired to it?" % ", ".join(dark) if dark else ""
     tadd(tests, "Network port chosen", False,
-         "%d ports have a cable and do not carry your internet; pick the one wired to the router" % len(cands))
+         "no wired port has a cable; plug the router's LAN port into this PC and check that the router has power" if not wired else
+         "%d wired ports have a cable (%s) and none is clearly the router's; pick the one wired to the router%s"
+         % (len(wired), ", ".join(n["name"] for n in wired), hint))
     return None
+
+
+def internet_check(tests, nic, router_ip, strict):
+    gws = nic.get("gateways", [])
+    if not nic["default_route"]:
+        return tadd(tests, "Not your internet connection", True, "no default route on %s" % nic["name"])
+    prof = profile()
+    if router_ip and gws and all(g in (router_ip, prof["stock_ip"], prof["openwrt_ip"]) for g in gws):
+        return tadd(tests, "Not your internet connection", True,
+                    "the default route on %s points at the router itself (%s), which is normal while it is wired to this PC" % (nic["name"], router_ip))
+    detail = "%s carries your default route through %s" % (nic["name"], ", ".join(gws) or "a gateway")
+    if strict:
+        return tadd(tests, "Not your internet connection", False, detail + "; recovery mode would take it over, use a different port for the router")
+    return tadd(tests, "Not your internet connection", None, detail + "; make sure this cable goes to the router's LAN port")
 
 
 def model_from_ssh(host, tests, settings):
@@ -1388,8 +1783,6 @@ def step_locate():
     with STATE_LOCK:
         STATE["settings"]["nic"] = nic["name"]
     tadd(tests, "Cable is plugged in (link up)", nic["carrier"], "no carrier on %s; check the cable and that the router is on" % nic["name"] if not nic["carrier"] else "link up")
-    tadd(tests, "Not your internet connection", not nic["default_route"],
-         "%s carries your default route; use a different port for the router" % nic["name"] if nic["default_route"] else "")
     tadd(tests, "This PC has an address on the port", True if nic["addrs"] else None,
          ", ".join(nic["addrs"]) or "none yet; the router's DHCP may still be starting, or recovery mode will set one")
     probes = whereami(nic["name"], st["router_ip"])
@@ -1397,11 +1790,19 @@ def step_locate():
         jlog("probe %s: ping=%s ports=%s -> %s" % (p["ip"], p["ping"], p["ports"], p["state"]))
     found = next((p for p in probes if p["state"] != "silent"), None)
     if not tadd(tests, "Something answers", found is not None,
-                "no answer on %s; check the LAN port (not WAN), power, and try recovery mode" % ", ".join(p["ip"] for p in probes) if not found else "%s is %s" % (found["ip"], found["state"])):
+                "no answer on %s; check the LAN port (not WAN), power, and try recovery mode" % ", ".join(p["ip"] for p in probes) if not found else "%s is %s" % (found["ip"], LABELS.get(found["state"], found["state"]))):
         with STATE_LOCK:
             STATE["locate"] = {"state": "silent", "probes": [probe_summary(p) for p in probes], "nic": nic["name"], "at": now()}
         return tests
     state = found["state"]
+    internet_check(tests, nic, found["ip"] if state in ("stock_gl", "openwrt", "uboot") else "", False)
+    if found.get("via") and state in ("stock_gl", "openwrt"):
+        jlog("%s was found from a temporary address; asking it for a normal one" % found["ip"])
+        how = renew_dhcp(nic["name"])
+        reach = any(ipaddress.ip_address(found["ip"]) in net for net in nic_subnets(nic["name"]))
+        tadd(tests, "This PC has an address in the router's network", True if reach else None,
+             ("renewed with %s" % how) if reach else
+             "%s answers only from a temporary address; reconnect the cable or renew the address, then run this step again" % found["ip"])
     labels = {"stock_gl": "GL.iNet stock firmware", "openwrt": "OpenWrt", "uboot": "U-Boot recovery page",
               "unknown_web": "a web server that is not recognised", "unknown_host": "a host with no web page"}
     tadd(tests, "Router state is recognised", state in ("stock_gl", "openwrt", "uboot"), labels.get(state, state))
@@ -1431,7 +1832,7 @@ def step_firmware():
     tests = []
     st = cur_settings()
     name = st["fw"]
-    if not tadd(tests, "A firmware image is selected", bool(name), "download one or choose a file below"):
+    if not tadd(tests, "A firmware image is selected", bool(name), name or "download one or choose a file below"):
         return tests
     meta = lib_load().get(name)
     path = lib_path(name) if safe_name(name) else ""
@@ -1465,31 +1866,50 @@ def step_network():
         if not tadd(tests, "Router address is known", valid_ip(ip), ip or "run Find the router first"):
             return tests
         same = any(ipaddress.ip_address(ip) in net for net in nic_subnets(nic["name"]))
+        if not same:
+            jlog("no address in %s's network on %s; asking the router for one (%s)" % (ip, nic["name"], renew_dhcp(nic["name"]) or "no DHCP client answered"))
+            nic = nic_info(nic["name"]) or nic
+            same = any(ipaddress.ip_address(ip) in net for net in nic_subnets(nic["name"]))
         tadd(tests, "This PC is on the router's network", same, ", ".join(nic["addrs"]) or "no address on %s" % nic["name"])
         tadd(tests, "Router answers ping", ping(ip, 2), ip)
-        tadd(tests, "ssh port is open", tcp_open(ip, 22, 2), "turn ssh on in the router's admin page if it is closed")
+        port22 = tcp_open(ip, 22, 2)
+        tadd(tests, "ssh port is open", port22, "%s:22" % ip if port22 else "turn ssh on in the router's admin page")
         tadd(tests, "No change to this PC's network", True, "Method A leaves the network as it is")
         return tests
-    tadd(tests, "Not your internet connection", not nic["default_route"],
-         "%s carries your default route; a router in recovery mode would take it over" % nic["name"] if nic["default_route"] else "")
-    tadd(tests, "Running as root", os.geteuid() == 0, "needed to set an address")
+    with STATE_LOCK:
+        loc = dict(STATE["locate"])
+    ours = loc.get("nic") == nic["name"] and loc.get("state") in ("stock_gl", "openwrt", "uboot") and loc.get("ip")
+    internet_check(tests, nic, loc.get("ip") if ours else "", True)
+    tadd(tests, "Running as %s" % ("administrator" if WINDOWS else "root"), is_admin(), "needed to set an address")
     net = ipaddress.ip_network("%s/%d" % (prof["pc_ip"], prof["pc_prefix"]), strict=False)
     clash = [a for a in nic["addrs"] if ipaddress.ip_interface(a).network == net and a.split("/")[0] != prof["pc_ip"]]
-    tadd(tests, "No other address in %s on this port" % net, not clash, ", ".join(clash) or "free")
+    others = [n["name"] for n in nic_list() if n["name"] != nic["name"]
+              and any(ipaddress.ip_interface(a).network == net for a in n["addrs"])]
+    if others:
+        tadd(tests, "No other port is on %s" % net, None,
+             "%s is on %s too; the router is reached through %s only, so that network keeps working" % (", ".join(others), net, nic["name"]))
+    if clash and ours and ipaddress.ip_address(loc["ip"]) in net:
+        tadd(tests, "No other address in %s on this port" % net, None,
+             "%s came from the router found at %s; the temporary address is added beside it" % (", ".join(clash), loc["ip"]))
+    else:
+        tadd(tests, "No other address in %s on this port" % net, not clash, ", ".join(clash) or "free")
     if not tests_ok(tests):
         return tests
     added = "%s/%d" % (prof["pc_ip"], prof["pc_prefix"])
     before = net_before(nic["name"])
+    rec = {}
     if added in before:
         tadd(tests, "Temporary address %s" % added, None, "already on %s; it will be removed at the end" % nic["name"])
     else:
-        rc, out = run(["ip", "addr", "add", added, "dev", nic["name"]], 8)
-        if not tadd(tests, "Temporary address %s added to %s" % (added, nic["name"]), rc == 0, out.strip()):
+        done, out, rec = addr_add(nic["name"], added)
+        if not tadd(tests, "Temporary address %s added to %s" % (added, nic["name"]), done,
+                    out.strip() or ("automatic address (DHCP) is off on this port until the network is restored" if rec.get("dhcp_was_on") else "")):
             return tests
     after = net_before(nic["name"])
     tadd(tests, "Address is on the port", added in after, ", ".join(after))
     with STATE_LOCK:
-        STATE["net"] = {"nic": nic["name"], "added": added, "before": [a for a in before if a != added], "at": now()}
+        STATE["net"] = {"nic": nic["name"], "added": added, "before": [a for a in before if a != added], "at": now(), "rec": rec}
+        net_pending_save(STATE["net"])
     net_arm_timer()
     jlog("Network will be restored automatically after 30 minutes if you forget")
     return tests
@@ -1547,7 +1967,7 @@ def step_backup():
     else:
         tadd(tests, "Settings saved (sysupgrade -b)", None, "could not save the settings; the partition backups are complete")
     ensure_dirs()
-    atomic_write(os.path.join(folder, "manifest.json"), json.dumps(manifest, indent=1, sort_keys=True))
+    save_file(os.path.join(folder, "manifest.json"), json.dumps(manifest, indent=1, sort_keys=True))
     with STATE_LOCK:
         STATE["backup"] = {"folder": folder, "files": manifest["files"], "at": now()}
     tadd(tests, "Backup written", True, folder)
@@ -1679,7 +2099,11 @@ def step_wait():
     nic = st["nic"]
     first = cands[0]
     jlog("Waiting for %s to go offline" % first)
+    with STATE_LOCK:
+        before = STATE["locate"].get("state", "")
+        flashed = STATE["flash"].get("done", 0.0)
     seen_down = False
+    back = ""
     t0 = now()
     while now() - t0 < WAIT_DOWN_SEC:
         if CANCEL.is_set():
@@ -1688,9 +2112,17 @@ def step_wait():
         if not ping(first):
             seen_down = True
             break
+        if now() - flashed > 20:
+            p = probe_host(first)
+            if p["state"] in ("stock_gl", "openwrt") and (st["method"] == "B" or p["state"] != before):
+                back = p["state"]
+                break
         time.sleep(2)
-    tadd(tests, "Router went offline to reboot", True if seen_down else None,
-         "seen after %d s" % (now() - t0) if seen_down else "never went offline; it may have been fast or the flash did not start")
+    if back:
+        tadd(tests, "Router went offline to reboot", True, "it has already rebooted: %s now answers as %s" % (first, back))
+    else:
+        tadd(tests, "Router went offline to reboot", True if seen_down else None,
+             "seen after %d s" % (now() - t0) if seen_down else "never went offline; it may have been fast or the flash did not start")
     found = None
     t1 = now()
     last_renew = 0.0
@@ -1698,10 +2130,11 @@ def step_wait():
         if CANCEL.is_set():
             tadd(tests, "Wait", False, "cancelled")
             return tests
-        n = nic_info(nic) if nic else None
-        if n and not n["addrs"] and now() - t1 > 20 and now() - last_renew > 30:
+        if nic and now() - t1 > 20 and now() - last_renew > 45:
             last_renew = now()
-            jlog("no address on %s; asking for one (%s)" % (nic, renew_dhcp(nic) or "no DHCP client"))
+            n = nic_info(nic)
+            jlog("not seen yet; %s has %s, asking the router for a new address (%s)"
+                 % (nic, ", ".join(n["addrs"]) if n and n["addrs"] else "no address", renew_dhcp(nic) or "no DHCP client answered"))
         for ip in cands:
             if ping(ip) and (tcp_open(ip, 80, 1.5) or tcp_open(ip, 22, 1.5)):
                 p = probe_host(ip)
@@ -1727,7 +2160,7 @@ def step_verify():
         wait = dict(STATE["wait"])
         loc = dict(STATE["locate"])
     ip = wait.get("ip", "")
-    if not tadd(tests, "Router address is known", bool(ip), "run Wait for the router first"):
+    if not tadd(tests, "Router address is known", bool(ip), ip or "run Wait for the router first"):
         return tests
     p = probe_host(ip)
     want = "stock_gl" if meta.get("source") == "GL.iNet" else ("openwrt" if meta.get("source") == "OpenWrt" else "")
@@ -1764,8 +2197,8 @@ def step_report():
     stamp = time.strftime("%Y%m%d-%H%M%S")
     jpath = os.path.join(REPORT_DIR, "report-%s.json" % stamp)
     tpath = os.path.join(REPORT_DIR, "report-%s.txt" % stamp)
-    atomic_write(jpath, json.dumps(snap, indent=1, sort_keys=True))
-    atomic_write(tpath, report_text(snap))
+    save_file(jpath, json.dumps(snap, indent=1, sort_keys=True))
+    save_file(tpath, report_text(snap))
     tadd(tests, "Report written", True, tpath)
     with STATE_LOCK:
         STATE["report"] = {"txt": tpath, "json": jpath}
@@ -1809,7 +2242,7 @@ def gate(sid):
             return "the router is already flashed; only the steps after Flash can run"
         if sid in ("backup", "stage", "flash", "network") and method not in ("A", "B"):
             return "choose a method first"
-        if sid in ("backup", "stage", "flash") and not SECRET["password"] and method == "A":
+        if sid in ("backup", "stage", "flash") and not SECRET["password"] and method == "A" and not STATE["locate"].get("ssh"):
             return "enter the router password first"
         for prev in ids[: ids.index(sid)]:
             if steps[prev]["state"] not in ("pass", "skip"):
@@ -1925,6 +2358,14 @@ LABELS = {"stock_gl": "GL.iNet stock firmware", "openwrt": "OpenWrt", "uboot": "
           "silent": "no answer"}
 
 
+def page_text():
+    page = PAGE.replace("__VERSION__", VERSION)
+    if WINDOWS:
+        page = page.replace("Root password of this PC", "Access code shown in the RouterFlasher window")
+        page = page.replace("/home/you/glinet_fw/", "C:\\Users\\you\\Downloads\\")
+    return page
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "RouterFlasher/" + VERSION
     _renew_token = None
@@ -1978,7 +2419,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path == "/":
-            return self.send_data(200, login_ui_inject(PAGE.replace("__VERSION__", VERSION), "login-pw"), "text/html; charset=utf-8")
+            return self.send_data(200, login_ui_inject(page_text(), "login-pw"), "text/html; charset=utf-8")
         if path in ("/healthz", "/api/ping"):
             return self.send_json(200, {"ok": True, "version": VERSION})
         name = GET_ROUTES.get(path)
@@ -2030,7 +2471,7 @@ class Handler(BaseHTTPRequestHandler):
             wait = lock_wait(LOCK_STATE, ip, t)
         if wait > 0:
             return self.send_json(429, {"message": "too many attempts; wait %d s" % int(wait + 0.5)})
-        if not verify_root_password(str(body.get("password", ""))):
+        if not login_ok(str(body.get("password", ""))):
             with SESS_LOCK:
                 wait = lock_fail(LOCK_STATE, ip, t)
             return self.send_json(401, {"message": "wrong password" + ("; wait %d s" % int(wait + 0.5) if wait > 0 else "")})
@@ -2192,7 +2633,25 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = not WINDOWS
+
+
+CONSOLE = {"handler": None}
+
+
+def windows_console_guard():
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+        def handler(event):
+            net_restore_quiet()
+            return False
+        CONSOLE["handler"] = kind(handler)
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE["handler"], True)
+    except (OSError, AttributeError, ImportError):
+        pass
 
 
 def shutdown_net(*_args):
@@ -2225,12 +2684,24 @@ def main():
     except OSError as exc:
         print("cannot listen on %s:%d: %s" % (BIND_HOST, args.port, exc), file=sys.stderr)
         return 1
-    if os.geteuid() != 0:
-        print("warning: not root; network changes will fail. Start it with sudo.", file=sys.stderr)
+    left = net_pending_load()
+    if left:
+        print("The last run left a temporary address (%s on %s); putting the network back." % (left["added"], left["nic"]), flush=True)
+        with STATE_LOCK:
+            STATE["net"] = left
+        net_restore()
+    if not is_admin():
+        print("warning: not %s; network changes will fail. %s" % (("administrator", "Open Terminal with Run as administrator.") if WINDOWS else ("root", "Start it with sudo.")), file=sys.stderr)
     atexit.register(net_restore_quiet)
     signal.signal(signal.SIGTERM, shutdown_net)
     signal.signal(signal.SIGINT, shutdown_net)
-    print("%s %s listening on http://%s:%d (sign in with this PC's root password)" % (APP_NAME, VERSION, BIND_HOST, args.port), flush=True)
+    if WINDOWS:
+        windows_console_guard()
+        ACCESS["code"] = new_access_code()
+        print("%s %s is running. Open http://%s:%d in your browser." % (APP_NAME, VERSION, BIND_HOST, args.port), flush=True)
+        print("Access code: %s   (new each time it starts; keep this window open while you work)" % ACCESS["code"], flush=True)
+    else:
+        print("%s %s listening on http://%s:%d (sign in with this PC's root password)" % (APP_NAME, VERSION, BIND_HOST, args.port), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -2377,7 +2848,7 @@ html[data-theme="light"] *{text-shadow:none!important}
 <script>
 var S=null,J=null,LOOK=null,LIB=[],NICS=[],UI={flash:'',skip:'',imp:''},last='',timer=null,busy=false;
 var DESC={
-preflight:'Checks that this PC can do the job: Debian 13, root, ssh, ping, ip, disk space and a wired port.',
+preflight:'Checks that this PC can do the job: Debian 13 or Windows 11, root or administrator rights, ssh, ping, the network tools, disk space and a wired port.',
 locate:'Finds the router. Plug a cable from this PC into the router LAN port (not WAN). It looks for the stock GL.iNet page, OpenWrt or the U-Boot recovery page and checks the model.',
 firmware:'Look up, download and check the image. The hash is compared with the vendor value when there is one. The AR300M16 needs the .bin for the ar300m16, never the .img for the NAND model.',
 network:'Pick the method. A: the router boots, so the image goes over ssh and sysupgrade. B: recovery mode; this PC takes 192.168.1.2 for a while and sends the image to the U-Boot page.',
@@ -2405,7 +2876,7 @@ async function doLogout(){try{await api('POST','/api/logout',{})}catch(e){}showL
 function say(text,bad){$('jobline').textContent=text;$('jobline').className=bad?'err':'hint'}
 async function act(fn){try{await fn();await refresh(true)}catch(e){say(e.message,true)}}
 function fillSettings(){var s=S.settings;$('profile-line').textContent=S.profile.title+' - '+S.profile.flash;
-var nic=$('s-nic');if(document.activeElement!==nic){nic.textContent='';nic.appendChild(h('option',{value:'',text:'(choose automatically)'}));NICS.forEach(function(n){nic.appendChild(h('option',{value:n.name,text:n.name+(n.wireless?' (Wi-Fi)':'')+(n.carrier?' - cable':' - no cable')+(n.default_route?' - your internet':'')}))});nic.value=s.nic}
+var nic=$('s-nic');if(document.activeElement!==nic){nic.textContent='';nic.appendChild(h('option',{value:'',text:'(choose automatically)'}));NICS.forEach(function(n){nic.appendChild(h('option',{value:n.name,text:n.name+(n.wireless?' (Wi-Fi)':'')+(n.carrier?' - cable':' - no cable')+(n.default_route?(n.gateways&&n.gateways.length?' - default route via '+n.gateways.join(', '):' - default route'):'')}))});nic.value=s.nic}
 if(document.activeElement!==$('s-ip'))$('s-ip').value=s.router_ip;
 $('s-label').checked=!!s.label_ok;$('pw-note').textContent=s.password_set?'password is held in memory only':'not set'}
 async function loadNics(){var j=await api('GET','/api/nics');NICS=j.nics}
