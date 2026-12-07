@@ -29,7 +29,7 @@
     <table>
       <tr><th>Tool</th><th>File</th><th>Version</th></tr>
       <tr><td>Dashboard</td><td class="mono">nodecontrol_pi02w_v9_3_108_20261108.py</td><td>9.3.108-pi02w</td></tr>
-      <tr><td>SysMon</td><td class="mono">sysmon_pi02w_v6_13_83_20261028.py</td><td>6.13.83-pi02w</td></tr>
+      <tr><td>SysMon</td><td class="mono">sysmon_pi02w_v6_13_101_20261207.py</td><td>6.13.101-pi02w</td></tr>
       <tr><td>44helper</td><td class="mono">44helper_v0_1_19_20261108.py</td><td>0.1.19</td></tr>
       <tr><td>instmon</td><td class="mono">instmon_v2_99_0_20261110.py</td><td>2.99.0</td></tr>
       <tr><td>wifimon</td><td class="mono">wifimon_v5_49_0_20261107.py</td><td>5.49.0</td></tr>
@@ -39,7 +39,7 @@
       <tr><td>Pibrary</td><td class="mono">pibrary_v0_16_1_20261104.py</td><td>0.16.1</td></tr>
       <tr><td>Terminal Monitor</td><td class="mono">termon_v0_2_4_20261109.py</td><td>0.2.4</td></tr>
       <tr><td>Uninstaller</td><td class="mono">uninstall_all_v1_10_0_20261110.sh</td><td>1.10.0</td></tr>
-      <tr><td>SysMon <span class="badge full">FULL</span></td><td class="mono">sysmon_v6_13_95_20261028.py</td><td>6.13.95</td></tr>
+      <tr><td>SysMon <span class="badge full">FULL</span></td><td class="mono">sysmon_v6_13_113_20261207.py</td><td>6.13.113</td></tr>
       <tr><td>Dashboard <span class="badge full">FULL</span></td><td class="mono">nodecontrol_v9_3_104_20261108.py</td><td>9.3.104</td></tr>
     </table>
   </div>
@@ -55,9 +55,9 @@
     <li><span class="no">2</span>Installing and updating, in brief</li>
     <li class="pt">Part II · SysMon</li>
     <li><span class="no">3</span>SysMon basics and live status: Overview, Services, Ports, Journal</li>
-    <li><span class="no">4</span>Node and DVSwitch health: ASL-DVS, DVSM, STFU, M17, Phone</li>
-    <li><span class="no">5</span>System care: Tune, Hardware, SD Card, Security, Edit</li>
-    <li><span class="no">6</span>Full-build tabs: Firewall, Reg, Net, Zello, Console</li>
+    <li><span class="no">4</span>Node and DVSwitch health: ASL-DVS, STFU, M17, Phone</li>
+    <li><span class="no">5</span>System care: Tune, Hardware, SD Card, Edit</li>
+    <li><span class="no">6</span>Firewall, Reg and the full-build tabs: Net, Zello, SVX</li>
     <li class="pt">Part III · 44helper</li>
     <li><span class="no">7</span>44helper basics: Overview, Services, Ports, firewall cards, Actions Log</li>
     <li><span class="no">8</span>44Net and remote access: Router Install, Tunnels, Nodes, Cloudflare</li>
@@ -184,7 +184,7 @@ sudo systemctl status sysmon</pre>
     <tr><td>Talk on a DMR talkgroup or a reflector</td><td>Dashboard, the mode's tab</td></tr>
     <tr><td>Link to another AllStar node</td><td>Dashboard, ASL tab</td></tr>
     <tr><td>Find out why something stopped working</td><td>SysMon, Overview and Services, then the matching check tab</td></tr>
-    <tr><td>Check that my config files agree with each other</td><td>SysMon, ASL-DVS and DVSM tabs; 44helper, Config tab</td></tr>
+    <tr><td>Check that my config files agree with each other</td><td>SysMon, ASL-DVS tab; 44helper, Config tab</td></tr>
     <tr><td>Save my config before I change it</td><td>44helper, Config tab (restore point)</td></tr>
     <tr><td>Reach my node from outside my home network</td><td>44helper, Router Install / Tunnel tabs or Cloudflare</td></tr>
     <tr><td>Update the suite</td><td>instmon, GitHub Updates</td></tr>
@@ -216,12 +216,12 @@ sudo systemctl status sysmon</pre>
 
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--yel)">SYSMON</span><span class="meta">v6.13.83-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--yel)">SYSMON</span><span class="meta">v6.13.101-pi02w</span></div>
       <div class="tabs">
         <span class="tab on" style="background:rgb(0,255,229)">Overview</span>
         <span class="tab" style="border-color:rgb(0,255,229)">Services</span>
         <span class="tab" style="border-color:rgb(34,212,255)">Ports</span>
-        <span class="tab off">Firewall</span>
+        <span class="tab" style="border-color:rgb(255,170,34)">Firewall</span>
         <span class="tab" style="border-color:rgb(212,102,255)">Journal</span>
         <span class="tab" style="border-color:rgb(255,61,90)">ASL-DVS</span>
         <span class="tab" style="border-color:rgb(120,180,255)">Reg</span>
@@ -229,19 +229,17 @@ sudo systemctl status sysmon</pre>
         <span class="tab" style="border-color:rgb(255,68,204)">Tune</span>
         <span class="tab" style="border-color:rgb(0,200,120)">Hardware</span>
         <span class="tab off">Net</span>
-        <span class="tab" style="border-color:rgb(255,170,34)">DVSM</span>
         <span class="tab" style="border-color:rgb(0,191,255)">STFU</span>
         <span class="tab" style="border-color:rgb(124,255,60)">M17</span>
         <span class="tab off">Zello</span>
+        <span class="tab off">SVX</span>
         <span class="tab" style="border-color:rgb(180,140,255)">SD Card</span>
-        <span class="tab off">Security</span>
-        <span class="tab off">Console</span>
         <span class="tab" style="border-color:rgb(255,208,64)">Edit</span>
       </div>
     </div>
     <figcaption><b>Figure 1.3 · Illustration.</b> SysMon (port 9999). The 14 solid tabs are in the Pi Zero 2 W build.
-      The 5 faded tabs (Firewall, Net, Zello, Security, Console) are <span class="badge full">FULL</span> build only. From
-      6.13.71-pi02w the Pi Zero 2 W build has the Reg tab again and no Security tab.</figcaption>
+      The 3 faded tabs (Net, Zello, SVX) are <span class="badge full">FULL</span> build only. The Firewall tab is back in
+      the Pi Zero 2 W build from 6.13.100-pi02w. Zello shows only when its bridge is installed.</figcaption>
   </figure>
 
   <figure>
@@ -287,17 +285,21 @@ sudo systemctl status sysmon</pre>
     <div class="box"><h4 style="color:var(--cyan)">Pi Zero 2 W build <span class="badge pi">PI02W</span></h4>
       <p>For the 512 MB Pi Zero 2 W. This manual is written for it.</p>
       <ul><li>Dashboard: every tab is kept. It searches the AllStar and EchoLink lists from disk instead of memory, and refreshes less often.</li>
-        <li>SysMon: drops the Firewall, Reg, Net, Zello, SVX and Console tabs to save memory.</li></ul></div>
+        <li>SysMon: drops the Net, Zello and SVX tabs to save memory.</li></ul></div>
     <div class="box"><h4 style="color:var(--org)">Full build <span class="badge full">FULL</span></h4>
       <p>For a Pi 3, 4 or 5.</p>
       <ul><li>Dashboard: the same tabs, and it keeps the lists in memory.</li>
-        <li>SysMon: all 20 tabs. Chapter 6 covers the six extra ones.</li></ul></div>
+        <li>SysMon: all 17 tabs. Chapter 6 covers the three extra ones, with the Firewall and Reg tabs.</li></ul></div>
   </div>
   <p><b>Which build am I running?</b> Look at the version in the page header. A Pi Zero 2 W build version ends
     in <code>-pi02w</code>, for example <code>6.13.67.11-pi02w</code>. A full build version doesn't, for example
     <code>6.13.77</code>.</p>
   <div class="call note"><span class="t">NOTE</span>Apart from SysMon, the builds look and work the same, so this
     manual points out the full build only where it differs.</div>
+  <div class="call note"><span class="t">REMOVED TABS</span>SysMon no longer has the DVSM, Security and Console tabs.
+    The full build removed all three in 6.13.112; the Pi Zero 2 W build removed DVSM in 6.13.99-pi02w (it had no
+    Security or Console tab). Their code is kept, as it was, in the <code>archive/sysmon/</code> folder of the
+    repository; nothing there is installed.</div>
 
   <h2><span class="n">1.5</span>Logging in</h2>
   <ol class="steps">
@@ -545,7 +547,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
     <li>SysMon basics and live status</li>
     <li>Node and DVSwitch health</li>
     <li>System care</li>
-    <li>Full-build tabs</li>
+    <li>Firewall, Reg and the full-build tabs</li>
   </ol>
 </section>
 
@@ -574,7 +576,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
     editor's header stays pinned above the file text (6.13.82-pi02w, full build 6.13.94).</p>
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--yel)">N0CALL · Node &lt;NODE&gt;</span><span class="meta">UP 3:12:44 · Log Out · v6.13.83-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--yel)">N0CALL · Node &lt;NODE&gt;</span><span class="meta">UP 3:12:44 · Log Out · v6.13.101-pi02w</span></div>
       <div class="row" style="padding-top:.5em"><span class="btn">Node Mon</span><span class="btn">DVSwitch</span><span class="btn">Cockpit</span><span class="btn">USRP2M17</span><span class="btn">WifiMon</span><span class="btn c">Node Control</span></div>
       <div class="cards">
         <div class="card"><b>Host</b><span class="v" style="color:var(--cyan)">node-pi</span></div>
@@ -583,9 +585,9 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
         <div class="card"><b>Temp · Pwr</b><span class="v ok">47.2°C · OK</span></div>
       </div>
       <div class="tabs" style="padding-top:0">
-        <span class="tab on" style="background:rgb(0,255,229)">Overview</span><span class="tab">Services</span><span class="tab">Ports</span><span class="tab">Journal</span>
-        <span class="tab">ASL-DVS</span><span class="tab">Phone</span><span class="tab">Tune</span><span class="tab">Hardware</span><span class="tab">DVSM</span>
-        <span class="tab">STFU</span><span class="tab">M17</span><span class="tab">SD Card</span><span class="tab">Security</span><span class="tab">Edit</span>
+        <span class="tab on" style="background:rgb(0,255,229)">Overview</span><span class="tab">Services</span><span class="tab">Ports</span><span class="tab">Firewall</span><span class="tab">Journal</span>
+        <span class="tab">ASL-DVS</span><span class="tab">Reg</span><span class="tab">Phone</span><span class="tab">Tune</span><span class="tab">Hardware</span>
+        <span class="tab">STFU</span><span class="tab">M17</span><span class="tab">SD Card</span><span class="tab">Edit</span>
       </div>
       <div class="row"><span class="txt" style="color:var(--bright)">Radio:</span><span class="btn">Radio 1</span><span class="btn">Radio 2</span><span class="btn">Radio 3</span><span class="btn">Radio 4</span><span class="btn">Radio 5</span>
         <span style="flex:1"></span><span class="btn">↻ Refresh</span><span class="btn" style="color:var(--org);border-color:var(--org)">⟳ Reboot</span><span class="btn" style="color:var(--red);border-color:var(--red)">⏻ Shutdown</span><span class="btn">⎋ Logout</span></div>
@@ -654,8 +656,8 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
   <table>
     <tr><th>Column</th><th>What it tells you</th></tr>
     <tr><td>Name</td><td>The service. Click it to open its detail panel (3.4).</td></tr>
-    <tr><td>Owner</td><td>The Linux user it runs as. Amber means it runs as root but doesn't need to. Click the amber value for the Security tab's explanation.</td></tr>
-    <tr><td>Perms</td><td>The permissions on its service file. Amber or red means other users could change it. Click for the explanation.</td></tr>
+    <tr><td>Owner</td><td>The Linux user it runs as. Amber means it runs as root but doesn't need to. Hover over the value to see why.</td></tr>
+    <tr><td>Perms</td><td>The permissions on its service file. Amber or red means other users could change it. Hover over the value for the files and the reasons.</td></tr>
     <tr><td>Status</td><td><code>active</code>, <code>inactive</code>, <code>failed</code>, <code>not-inst</code> or <code>unknown</code>.</td></tr>
     <tr><td>Port</td><td>The port it should listen on. If it has restarted on its own since it was last started, this shows <code>NR:</code> and the count instead, with ⚠ above 3.</td></tr>
     <tr><td>[OK] / [DUP]</td><td>For a running service with a port: <code>[DUP]</code> means another program has the same port and protocol, and hovering names both. <code>[OK]</code> means no clash.</td></tr>
@@ -759,7 +761,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
   <ol class="steps">
     <li>On the Overview, note the <code>NR:</code> count. A high count means it keeps crashing.</li>
     <li>Open the Journal tab, click the service, choose 200 lines and filter on <code>error</code>.</li>
-    <li>Fix the cause. It is usually a config file, covered on the ASL-DVS, DVSM, STFU and M17 tabs (Chapter 4).</li>
+    <li>Fix the cause. It is usually a config file, covered on the ASL-DVS, STFU and M17 tabs (Chapter 4).</li>
     <li>On the Overview, press <b>Reset</b>, then <b>Start</b>. Watch the dot turn green.</li>
   </ol>
   <h3>Find out what is using a port</h3>
@@ -823,20 +825,17 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
       <li>The password is checked through PAM, with <code>/etc/shadow</code> as a fallback.</li>
       <li>The page is built once at start-up and sent compressed. Everything after that is small JSON requests.</li>
     </ul>
-<pre><span class="c"># SysMon's own checks, without the web page</span>
-sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   </div>
 </section>
 
 <section class="chapter" id="ch4">
   <div class="kicker">Chapter 4 · SysMon</div>
   <h1 class="ch">Node and DVSwitch health</h1>
-  <p class="ch-lede">Five SysMon tabs check the radio side of the node: ASL-DVS (the Asterisk, Allmon3 and DVSwitch
-    config files), DVSM (DVSwitch Mobile accounts), STFU (BrandMeister), M17 (the USRP2M17 bridge) and Phone
-    (autopatch). They read your files and tell you, in plain words, what is set, what is missing and how to fix it.</p>
+  <p class="ch-lede">Four SysMon tabs check the radio side of the node: ASL-DVS (the Asterisk, Allmon3 and DVSwitch
+    config files), STFU (BrandMeister), M17 (the USRP2M17 bridge) and Phone (autopatch). They read your files and tell you, in plain words, what is set, what is missing and how to fix it.</p>
 
   <h2><span class="n">4.1</span>How the check tabs read</h2>
-  <p>All five tabs use the same badges, so learn them once:</p>
+  <p>All four tabs use the same badges, so learn them once:</p>
   <table>
     <tr><th>Badge</th><th>Means</th><th>What to do</th></tr>
     <tr><td class="ok">PASS / OK</td><td>Set, and set to a real value rather than a default placeholder.</td><td>Nothing.</td></tr>
@@ -897,30 +896,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   </ul>
   <p>Buttons: <b>Edit /etc/ircddbgateway</b>, <b>Restart ircddbgatewayd</b> (asks first; any D-STAR link drops), <b>Refresh</b> and <b>Copy</b>.</p>
 
-  <h2><span class="n">4.3</span>DVSM tab</h2>
-  <p>DVSwitch Mobile (DVSM) is the phone app for talking through your node. This tab reads your files and shows
-    exactly what to type into each of the app's four account types. The <b>Node IP</b> in the tab header is
-    this Pi's address on your network.</p>
-  <table>
-    <tr><th>Card</th><th>Use it for</th><th>Key settings shown</th></tr>
-    <tr><td style="color:var(--blu)">IAX2 Direct</td><td>Phone-mode connection straight to your node.</td><td>Host (LAN and WAN), port, user name and password from <code>iax.conf</code>, CallerID, node. "Phone Mode IAX2" ticked.</td></tr>
-    <tr><td style="color:var(--grn)">IAXRpt</td><td><b>Recommended.</b> Radio mode: least data, and it only sends audio while the channel is active.</td><td>As above, but Caller Num must be <code>0</code> and "Phone Mode IAX2" unticked.</td></tr>
-    <tr><td style="color:var(--vio)">Node Mode</td><td>The app registers as its own AllStarLink node.</td><td>register.allstarlink.org, port 4569, and a <b>spare</b> node number registered to your callsign. Auto Connect unticked.</td></tr>
-    <tr><td style="color:var(--org)">USRP / DVSwitch Bridge</td><td>Connect to Analog_Bridge's USRP port.</td><td>Host (local, LAN or WAN), the TX and RX ports, callsign and DMR ID.</td></tr>
-  </table>
-  <p>Passwords show as <code>●●●●●●●●</code>. Click the eye to see one while you copy it into the app.</p>
-  <h3>Compatibility Checks</h3>
-  <table>
-    <tr><th>Setting (rpt.conf node)</th><th>What it does</th><th>Shown as</th></tr>
-    <tr><td>propagate_dtmf</td><td>Lets DTMF commands from DVSM reach the node.</td><td>INFO if off: only needed for DVSM.</td></tr>
-    <tr><td>phonesendlinks</td><td>Fills the DVSM Status tab's linked-node list.</td><td>INFO if off.</td></tr>
-    <tr><td>propagate_phonedtmf</td><td>Passes phone callers' tones to every linked node, bridges included.</td><td><b>WARN if on.</b> Leave it off unless you need it.</td></tr>
-    <tr><td>remote_dtmf_allowed</td><td>Lets any linked node send commands to this node.</td><td><b>WARN if on.</b></td></tr>
-  </table>
-  <p>It also checks <code>iax.conf</code>: that an <code>[iaxrpt]</code> (or callsign-named) user with a password
-    exists, which IAXRpt needs, and how call tokens are set.</p>
-
-  <h2><span class="n">4.4</span>STFU tab</h2>
+  <h2><span class="n">4.3</span>STFU tab</h2>
   <p>STFU is DVSwitch's BrandMeister terminal: it connects the node to BrandMeister directly, as a hotspot.
     Its settings live in the <code>[STFU]</code> section of <code>DVSwitch.ini</code>.</p>
   <table>
@@ -934,13 +910,14 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   <div class="call tip"><span class="t">TIP</span>The BrandMeister hotspot password is not your BrandMeister login
     password. Set it on brandmeister.network under <b>Self Care → Hotspot Security</b>.</div>
 
-  <h2><span class="n">4.5</span>M17 tab</h2>
+  <h2><span class="n">4.4</span>M17 tab</h2>
   <p>The M17 bridge, USRP2M17, links private node 1917 to an M17 reflector. The Dashboard's M17 tab rewrites its
     settings file every time you connect or disconnect.</p>
   <table>
     <tr><th>Card</th><th>Shows</th></tr>
     <tr><td>Installation</td><td>The program, its service and whether it is running. <b>Restart usrp2m17</b> asks first.</td></tr>
     <tr><td>Configuration</td><td><code>/opt/USRP2M17/USRP2M17.ini</code>: callsign; the reflector name and address (<code>0.0.0.0</code> means not connected); the M17 and USRP ports; gain; logging.</td></tr>
+    <tr><td>Callsign <span class="badge full">FULL</span></td><td>From 6.13.111. Sets <code>Callsign</code> under <code>[M17 Network]</code> the same way as 44helper's Identity card, <b>Set everywhere</b>, keeping anything after the call (the module letter). It shows the change and asks first; <code>usrp2m17</code> is not restarted. The Dashboard writes its own callsign into this line on its next M17 connect or disconnect.</td></tr>
     <tr><td>Compatibility Checks</td><td>Callsign set; reflector connected (WARN when idle, which is normal); USRP ports are 32008 and 34008; service running; <code>rpt.conf</code> has a <code>[1917]</code> node whose <code>rxchannel</code> ports match the ini file.</td></tr>
     <tr><td>Reflector Host File</td><td><code>/var/lib/mmdvm/M17Hosts.json</code>: how many reflectors it lists and how old it is. <b>Update Now</b> downloads a fresh copy.</td></tr>
     <tr><td>Sample USRP2M17.ini</td><td>A complete file built from your values.</td></tr>
@@ -954,7 +931,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     build from 9.3.74; see the node configuration guide, section 4). SysMon before 6.13.67.10 (Pi02w) and 6.13.77
     (full) filled in <code>32010</code>, which is the port MMDVM_Bridge uses for P25.</div>
 
-  <h2><span class="n">4.6</span>Phone tab</h2>
+  <h2><span class="n">4.5</span>Phone tab</h2>
   <p>The Phone tab shows what Asterisk is set up to do for <b>autopatch</b> (radio dials out) and <b>reverse
     autopatch</b> (phone calls in to the radio). It is <b>read-only</b>. You set phone networks up on the
     Dashboard's Edit page, under Phone. The one exception is the Autopatch modules card.</p>
@@ -988,19 +965,13 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     <code>modules.conf</code> before every change. It keeps the last 5 copies next to the file.</div>
   <p>The full story of the phone dialplan is in <code>docs/ASL-DVS_Pi02w_Phone_Dialplan_Guide.pdf</code>.</p>
 
-  <h2><span class="n">4.7</span>Common tasks</h2>
+  <h2><span class="n">4.6</span>Common tasks</h2>
   <h3>No audio between AllStar and DMR</h3>
   <ol class="steps">
     <li>ASL-DVS tab: under <code>rpt.conf</code>, note node 1999's RX and TX ports.</li>
     <li>Under <code>Analog_Bridge.ini</code>, check that its RX Port and TX Port are the same pair the other way round, as the note says.</li>
     <li>Ports tab: check that neither port shows <code>[DUP]</code>.</li>
     <li>Fix the file with Edit, then restart <code>analog_bridge</code> and <code>asterisk</code> on the Overview.</li>
-  </ol>
-  <h3>Set up DVSwitch Mobile</h3>
-  <ol class="steps">
-    <li>DVSM tab: make sure the IAXRpt card shows PASS. If not, follow the Compatibility Checks fix.</li>
-    <li>In the app, add an IAX2 account and copy each field from the IAXRpt card. Use Host (LAN) at home and Host (WAN) away.</li>
-    <li>Untick Phone Mode IAX2 and set Caller Num to 0.</li>
   </ol>
   <h3>Get a new node ready for STFU</h3>
   <ol class="steps">
@@ -1016,19 +987,17 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     <table>
       <tr><th>Tab</th><th>Files and commands</th><th>Endpoint</th></tr>
       <tr><td>ASL-DVS</td><td>every <code>*.conf</code> in <code>/etc/asterisk</code>; <code>/etc/allmon3/*</code>; the DVSwitch files under <code>/opt</code>, <code>/etc</code> and <code>/var/lib/dvswitch/dvs/var.txt</code>; <code>/etc/ircddbgateway</code>, plus <code>ss -Hlunp</code> and <code>ip -o -4 addr</code></td><td><code>/api/asterisk/files</code>, <code>/api/allmon3/files</code>, <code>/api/dvswitch/files</code>, <code>/api/dstar-gw</code></td></tr>
-      <tr><td>DVSM</td><td><code>iax.conf</code>, <code>rpt.conf</code>, Analog_Bridge's ini; the LAN address from the default route</td><td><code>/api/dvsm</code></td></tr>
       <tr><td>STFU</td><td><code>DVSwitch.ini [STFU]</code>, <code>/opt/STFU</code>, <code>stfu.service</code></td><td><code>/api/stfu</code></td></tr>
       <tr><td>M17</td><td><code>/opt/USRP2M17/USRP2M17.ini</code>, <code>rpt.conf [1917]</code>, <code>usrp2m17.service</code>, <code>M17Hosts.json</code></td><td><code>/api/m17</code></td></tr>
       <tr><td>Phone</td><td>Asterisk's files and the CLI (<code>asterisk -rx</code>), <code>/var/log/asterisk/full</code> or <code>messages</code> (last 2 MB), or the journal</td><td><code>/api/phone</code>, <code>/api/phone/routertest</code>, <code>/api/phone/modules</code></td></tr>
     </table>
     <h3>Outside connections</h3>
     <ul>
-      <li><b>DVSM</b> finds your public (WAN) address from <code>api.ipify.org</code>, falling back to <code>checkip.amazonaws.com</code>, with a 2-second limit each. Without internet the WAN rows say "Could not detect".</li>
       <li><b>M17 host file</b> comes from <code>hostfiles.refcheck.radio</code>, falling back to <code>m17-project.github.io</code>. A download is only kept if it is at least 2 KB and lists at least 10 reflectors. The background poll checks every hour and fetches a new copy when the file is over 24 hours old.</li>
     </ul>
     <h3>Secrets</h3>
     <ul>
-      <li>The DVSM and STFU cards send the account passwords to your logged-in page, masked until you press the eye, so you can copy them into an app.</li>
+      <li>The STFU card sends the hotspot password to your logged-in page, masked until you press the eye, so you can copy them into an app.</li>
       <li>The ASL-DVS checks report only whether a password is set, never its value. <code>var.txt</code> password lines are skipped completely.</li>
     </ul>
     <h3>Writes</h3>
@@ -1046,8 +1015,8 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
 <section class="chapter" id="ch5">
   <div class="kicker">Chapter 5 · SysMon</div>
   <h1 class="ch">System care</h1>
-  <p class="ch-lede">The last five SysMon tabs look after the hardware and the Pi itself: Tune (radio audio levels),
-    Hardware (AMBE dongle, audio, power, video), SD Card, Security and Edit (SysMon's own settings). These tabs
+  <p class="ch-lede">The last four SysMon tabs look after the hardware and the Pi itself: Tune (radio audio levels),
+    Hardware (AMBE dongle, audio, power, video), SD Card and Edit (SysMon's own settings). These tabs
     are where SysMon changes things most, so each section says what it writes and whether it restarts anything.</p>
 
   <h2><span class="n">5.1</span>Tune tab</h2>
@@ -1150,39 +1119,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   <div class="call tip"><span class="t">TIP</span>To make the card last longer, use 44helper's System Optimization
     tab (Chapter 10). To keep a spare, take an image with instmon's Disk Image section (Chapter 13).</div>
 
-  <h2><span class="n">5.4</span>Security tab</h2>
-  <div class="call full"><span class="t">FULL BUILD</span>The Pi Zero 2 W build removed this tab in 6.13.71-pi02w; it is
-    now on the full build only.</div>
-  <p>14 passive checks of the node's security. The bar at the top counts Pass, Warn and Fail, with <b>Re-run checks</b>
-    and <b>Copy</b>. The checks are grouped in four cards:</p>
-  <table>
-    <tr><th>Card</th><th>Check</th><th>Severity</th></tr>
-    <tr><td>DVSwitch</td><td>BrandMeister hotspot password set</td><td>medium</td></tr>
-    <tr><td>AllStarLink</td><td>AMI port not reachable from the network</td><td class="bad">high</td></tr>
-    <tr><td></td><td>AMI has no default or weak password</td><td class="bad">high</td></tr>
-    <tr><td></td><td>IAX2 secret strength</td><td>medium</td></tr>
-    <tr><td></td><td>Legacy <code>chan_sip</code> module disabled</td><td>low</td></tr>
-    <tr><td></td><td><code>/etc/asterisk</code> permissions</td><td>low</td></tr>
-    <tr><td>usrp2m17</td><td>USRP bridge ports bound to 127.0.0.1 only</td><td class="bad">high</td></tr>
-    <tr><td></td><td>M17 gateway port exposure</td><td class="bad">high</td></tr>
-    <tr><td>Cross-cutting</td><td>SSH hardening</td><td>medium</td></tr>
-    <tr><td></td><td>fail2ban jails cover the exposed services</td><td>medium</td></tr>
-    <tr><td></td><td>Monit has authentication</td><td>medium</td></tr>
-    <tr><td></td><td>Dashboard companion app requires a login</td><td class="bad">high</td></tr>
-    <tr><td></td><td>Services run as non-root where possible</td><td>medium</td></tr>
-    <tr><td></td><td>Service files and programs not writable by others</td><td class="bad">high</td></tr>
-  </table>
-  <p>Click a check to open its explanation: <b>what it reads</b>, <b>what the result means</b>, <b>why it
-    matters</b>, <b>how to fix it</b> and references. The amber Owner and Perms values on the Overview jump straight
-    to the matching explanation here.</p>
-  <div class="call note"><span class="t">NOTE</span>The checks only read config files, <code>/sys</code>,
-    <code>/proc</code>, <code>ss</code> and systemd. They never connect to AMI, M17, USRP or the Dashboard, so
-    running them can't trigger fail2ban or fill a security log. Checks that read passwords report only yes or no.</div>
-  <div class="call care"><span class="t">CAREFUL</span>Take a FAIL on the USRP port check seriously. USRP has no
-    password: anyone who can reach that port can key your transmitter under your callsign. Bind it to
-    <code>127.0.0.1</code>.</div>
-
-  <h2><span class="n">5.5</span>Edit tab</h2>
+  <h2><span class="n">5.4</span>Edit tab</h2>
   <p>SysMon's own settings. Change the fields, then press <b>Save</b> in the bar at the bottom of the page.
     <b>Reload from file</b> discards your changes.</p>
   <table>
@@ -1202,7 +1139,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   <div class="call care"><span class="t">CAREFUL</span>AllConf output includes passwords and secrets from your
     files. Remove them before you post it anywhere public.</div>
 
-  <h2><span class="n">5.6</span>Common tasks</h2>
+  <h2><span class="n">5.5</span>Common tasks</h2>
   <h3>Set and save radio levels</h3>
   <ol class="steps">
     <li>Tune tab: move RX Mixer Set while someone talks to you, until their audio sounds right on Allmon3 or a linked node.</li>
@@ -1238,7 +1175,6 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     <ul>
       <li><b>Power:</b> <code>vcgencmd get_throttled</code>. <b>Video:</b> <code>/proc/modules</code> (vc4), <code>/sys/class/drm/card*-HDMI-*/status</code>, <code>CmaTotal</code> in <code>/proc/meminfo</code>, <code>vcgencmd get_mem gpu</code> and <code>/proc/asound/cards</code>. A setting is "pending" when <code>config.txt</code> and the live state disagree.</li>
       <li><b>SD card:</b> the root device's identity from <code>/sys/block</code>, <code>df</code>, <code>tune2fs -l</code> (needs root), the kernel I/O counters, the root mount options, and storage lines from the kernel log. The test runs <code>fsck -n</code> in the background; the page polls it every 1.5 s.</li>
-      <li><b>Security:</b> each check lists its exact source in its explanation. The same checks run from the shell with <code>sysmon.py --selftest</code>.</li>
     </ul>
     <h3>Boot-option carry-over on update</h3>
     <p><code>--uninstall</code> records which boot options were on in <code>/etc/sysmon/boot_restore.json</code>
@@ -1250,13 +1186,13 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
 </section>
 
 <section class="chapter" id="ch6">
-  <div class="kicker">Chapter 6 · SysMon <span class="badge full">FULL</span></div>
-  <h1 class="ch">Full-build tabs</h1>
-  <p class="ch-lede">The full SysMon build, for a Pi 3, 4 or 5, adds six tabs the Pi Zero 2 W build leaves out to
-    save memory: Firewall, Reg, Net, Zello, SVX and Console. Everything in Chapters 3 to 5 also applies to the full
-    build, which has the same tabs. From 6.13.71-pi02w the Pi Zero 2 W build has the Reg tab again (6.2).</p>
-  <div class="call full"><span class="t">FULL BUILD</span>This chapter covers <code>sysmon_v6_13_101_20261116.py</code>
-    (version <code>6.13.101.1</code>). On a Pi Zero 2 W you can install the full build with instmon's <b>Full build
+  <div class="kicker">Chapter 6 · SysMon</div>
+  <h1 class="ch">Firewall, Reg and the full-build tabs</h1>
+  <p class="ch-lede">Two tabs that both builds have, Firewall and Reg, and the three tabs the full SysMon build, for a
+    Pi 3, 4 or 5, adds: Net, Zello and SVX. The Pi Zero 2 W build leaves those three out to save memory. Everything in
+    Chapters 3 to 5 also applies to the full build, which has the same tabs.</p>
+  <div class="call full"><span class="t">FULL BUILD</span>This chapter covers <code>sysmon_v6_13_113_20261207.py</code>
+    (version <code>6.13.113</code>) and <code>sysmon_pi02w_v6_13_101_20261207.py</code> (<code>6.13.101-pi02w</code>). On a Pi Zero 2 W you can install the full build with instmon's <b>Full build
     (override)</b> choice, but it uses about twice the memory.</div>
 
   <figure>
@@ -1264,14 +1200,18 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
       <span class="tab">Overview</span><span class="tab">Services</span><span class="tab">Ports</span>
       <span class="tab on" style="background:var(--org)">Firewall</span><span class="tab">Journal</span><span class="tab">ASL-DVS</span>
       <span class="tab on" style="background:var(--org)">Reg</span><span class="tab">Phone</span><span class="tab">Tune</span><span class="tab">Hardware</span>
-      <span class="tab on" style="background:var(--org)">Net</span><span class="tab">DVSM</span><span class="tab">STFU</span><span class="tab">M17</span>
-      <span class="tab on" style="background:var(--org)">Zello</span><span class="tab on" style="background:var(--org)">SVX</span><span class="tab">SD Card</span><span class="tab">Security</span>
-      <span class="tab on" style="background:var(--org)">Console</span><span class="tab">Edit</span>
+      <span class="tab on" style="background:var(--org)">Net</span><span class="tab">STFU</span><span class="tab">M17</span>
+      <span class="tab on" style="background:var(--org)">Zello</span><span class="tab on" style="background:var(--org)">SVX</span><span class="tab">SD Card</span>
+      <span class="tab">Edit</span>
     </div></div>
-    <figcaption><b>Figure 6.1 · Illustration.</b> The full build's 20 tabs. The six highlighted are covered here.</figcaption>
+    <figcaption><b>Figure 6.1 · Illustration.</b> The full build's 17 tabs. The five highlighted are covered here; Net,
+      Zello and SVX are full build only.</figcaption>
   </figure>
 
   <h2><span class="n">6.1</span>Firewall tab</h2>
+  <div class="call note"><span class="t">PI ZERO 2 W</span>The Firewall tab is back in the Pi Zero 2 W build from
+    6.13.100-pi02w, the same as the full build's. A node that saved its tab list before then gets the tab once; after
+    the next save on the Edit tab, the tick box is yours.</div>
   <p>Shows and edits the Pi's own firewall. The <b>Backend</b> bar says which firewall SysMon found (ufw, firewalld,
     nftables or iptables) and whether it is active. A <b>Guide</b> explains ufw, firewalld zones and ASL3's default
     posture in plain words.</p>
@@ -1311,7 +1251,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     6.13.71-pi02w, with an <b>ASL</b> field in the header (REG, WAIT, NOT REG or ASL DOWN, with how long) on every tab.
     The full build doesn't have "Registered as" yet.</div>
 
-  <h2><span class="n">6.3</span>Net tab</h2>
+  <h2><span class="n">6.3</span>Net tab <span class="badge full">FULL</span></h2>
   <table>
     <tr><th>Card</th><th>What it does</th></tr>
     <tr><td>Hostname &amp; name announcer</td><td>Three steps, each with its command shown, <b>Run</b> and <b>Copy</b>: (1) set the hostname (letters, numbers and dashes, up to 63 characters); (2) install and start <code>avahi-daemon</code>, so the node answers to <code>name.local</code>; (3) test it. The IP address keeps working. You log in once more for each new name, and new backup and image file names use it. AllStar and DVSwitch settings aren't touched, and no reboot is needed.</td></tr>
@@ -1323,7 +1263,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   </table>
   <p>Only one job runs at a time; <b>Stop</b> ends it. Output appears in the card's console box.</p>
 
-  <h2><span class="n">6.4</span>Zello tab</h2>
+  <h2><span class="n">6.4</span>Zello tab <span class="badge full">FULL</span></h2>
   <p>For <code>asl-zello-bridge</code>, which links private node 1918 to a Zello channel. It is laid out like the
     STFU and M17 tabs (Chapter 4):</p>
   <table>
@@ -1337,13 +1277,14 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   <div class="call care"><span class="t">CAREFUL</span>The override holds your Zello password in plain text, and
     the editor shows it. Save writes it at once; Restart applies it.</div>
 
-  <h2><span class="n">6.5</span>SVX tab</h2>
+  <h2><span class="n">6.5</span>SVX tab <span class="badge full">FULL</span></h2>
   <p>For SvxLink, the program that joins the node to an SvxReflector (its talkgroups, set up by the SVXLink tab of 44helper, section 9.4).
     It is listed like STFU, M17 and Zello, and you can hide it on the Edit tab. A node that saved its tab list before 6.13.101 gets the
-    tab once; after the next save on the Edit tab, the tick box is yours. The tab opens with the Checks card, then two cards for changing things.</p>
+    tab once; after the next save on the Edit tab, the tick box is yours. The tab opens with the Checks card, then three cards for changing things.</p>
   <table>
     <tr><th>Card</th><th>Shows or does</th></tr>
     <tr><td>Checks</td><td>One row per check, each <b>PASS</b>, <b>FAIL</b>, <b>WARN</b> or <b>INFO</b>, with a line on what to do. The count is in the card's header. It runs when the tab opens and on <b>Refresh</b>, not in the background. <b>Restart svxlink-usrp</b> is at the bottom.</td></tr>
+    <tr><td>Callsign</td><td>From 6.13.111. Sets the callsign the same way as 44helper's Identity card, <b>Set everywhere</b>: <code>CALLSIGN</code> in <code>[SimplexLogic]</code>, <code>[RepeaterLogic]</code> and <code>[ReflectorLogic]</code>, <code>CALL</code> in <code>[UsrpLogic]</code>, and the EchoLink callsign in <code>svxlink.d/ModuleEchoLink.conf</code> (its <code>-L</code> or <code>-R</code> kept). Only lines already there change. It lists the changes and asks first; each file keeps its previous version, so the Config editor's <b>Restore previous</b> undoes it. <code>svxlink-usrp</code> is not restarted.</td></tr>
     <tr><td>Connect to a reflector</td><td>The same change as 44helper's SVXLink step 11: host, port, password, default talkgroup and monitored talkgroups. It sets <code>[ReflectorLogic]</code> (your callsign comes from the file), adds the control logic and <code>[ReflectorLink]</code>, and restarts <code>svxlink-usrp</code>. A blank password keeps the one already set. Safe to run again; a copy of the first version is kept as <code>svxlink.conf.44helper-bak</code>.</td></tr>
     <tr><td>Config editor</td><td>A plain text editor for the SvxLink files: <code>svxlink.conf</code>, <code>svxlink.d/*.conf</code> and the other <code>.conf</code> and <code>.json</code> files beside them. <b>Save</b> checks the file first and keeps the previous version; <b>Restore previous</b> swaps it back (press it again to undo that). It never restarts the service by itself.</td></tr>
   </table>
@@ -1368,48 +1309,9 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   <div class="call care"><span class="t">CAREFUL</span>Changing anything here needs the root login. The editor shows the file as it is, including the reflector
     password; the checks and the Connect card never show it.</div>
 
-  <h2><span class="n">6.6</span>Console tab</h2>
-  <p>A live Asterisk console (<code>asterisk -rvvv</code>) in the browser, plus one-click buttons for the commands you'd
-    otherwise type.</p>
-  <h3>Switching it on and opening it</h3>
-  <ol class="steps">
-    <li>The console starts <b>switched off</b>. Press <b>Enable console</b> and enter the root password.</li>
-    <li>Press <b>Open console</b> and enter the root password again. You need it every time you open the console.</li>
-    <li>Type Asterisk CLI commands as usual. <b>Copy</b> and <b>Clear</b> work on the screen. <b>Close</b> ends the session.</li>
-  </ol>
-  <ul>
-    <li><b>Home network only.</b> It refuses any request that came through a tunnel or proxy (Cloudflare and the like), or from an address outside your LAN.</li>
-    <li><b>Never a shell.</b> The <code>!</code> key, which runs shell commands from the Asterisk CLI, is blocked, and so is Ctrl-Z.</li>
-    <li>Only one console at a time. It closes after 10 minutes with no typing.</li>
-    <li><b>Disable console</b> switches it off again, and needs no password.</li>
-  </ul>
-  <h3>Command buttons</h3>
-  <p>Pick a node in the <b>Node</b> list, then press a button; the result shows below, often with a plain-words summary.</p>
-  <table>
-    <tr><th>Group</th><th>Buttons</th></tr>
-    <tr><td>Nodes</td><td>rpt stats, rpt lstats, node variables, link details, local nodes, registrations, <b>Disconnect all links</b>†</td></tr>
-    <tr><td>Phone</td><td>SIP registrations, endpoints, contacts, <b>Retry sign-in</b>†, SIP log for provider, transports, all calls, call quality, dialplan check, phone settings in Asterisk, phone nodes, phone node clash check, <b>Hang up all calls</b>†</td></tr>
-    <tr><td>AllStar links</td><td>IAX2 peers, registry, channels, link quality</td></tr>
-    <tr><td>Audio and CPU</td><td>codec conversions; audio (RTP) debug on/off; SIP logging on/off</td></tr>
-    <tr><td>Detail level</td><td>verbose 3, verbose 5, debug off</td></tr>
-    <tr><td>Reload</td><td><b>Dialplan reload</b>†, <b>PJSIP reload</b>†</td></tr>
-    <tr><td>Memory</td><td>Swapping now?, programs in swap</td></tr>
-    <tr><td>System</td><td>uptime, version, modules check, <b>Restart Asterisk when idle</b>†</td></tr>
-  </table>
-  <p>† Buttons that change something ask you to confirm. Debug and logging switch themselves off again after 5 minutes.
-    The <b>Troubleshooting</b> card below the buttons runs read-only checks and explains the results.</p>
-  <h3>Half tunnel checks</h3>
-  <p>From SysMon 6.13.84, Troubleshooting has a <b>Half tunnel</b> group, between Network and Dashboard. Its eight
-    read-only checks come from 44helper's half-tunnel card (Chapter 7): <b>Tunnel is up</b>, <b>Internet uses the
-    normal link</b>, <b>DNS works</b>, <b>LAN tools respond</b>, <b>DVSwitch connected</b>, <b>usrp2m17 connected</b>,
-    <b>ASL registration shows your 44 address</b> and <b>EchoLink logged in</b>. Each result also says whether the half
-    tunnel is off, being tested or on, and shows the 44 address from <code>wg0.conf</code>. They work without 44helper,
-    and Run all and Copy report include them. With no half tunnel, the checks that only make sense with one report
-    <b>info</b> instead of failing.</p>
-
   <div class="uth">
     <span class="lbl">UNDER THE HOOD</span>
-    <h2>How the full-build tabs work</h2>
+    <h2>How these tabs work</h2>
     <h3>Firewall</h3>
     <ul>
       <li>Backend detection order: ufw, firewalld, then nftables or iptables (raw listing only). ufw rules come from <code>ufw status numbered</code>; each row's number is what <code>ufw delete</code> removes.</li>
@@ -1431,17 +1333,10 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
       <code>Keyed:</code> and <code>UnKeyed:</code> lines from the journal.</p>
     <h3>SVX</h3>
     <ul>
-      <li><code>GET /api/svx</code> runs the checks. <code>POST /api/svx</code> takes one action: <code>read</code>, <code>save</code>, <code>restore</code>, <code>restart</code> or <code>connect</code>. All of them need the login; every one except the first needs root.</li>
+      <li><code>GET /api/svx</code> runs the checks. <code>POST /api/svx</code> takes one action: <code>read</code>, <code>save</code>, <code>restore</code>, <code>restart</code>, <code>connect</code> or <code>callsign</code> (with <code>apply</code> false it only lists the changes; <code>/api/m17</code> takes the same <code>callsign</code> action). All of them need the login; every one except the first needs root.</li>
       <li>The editor lists the <code>.conf</code> and <code>.json</code> files in <code>/usr/local/etc/svxlink</code> and its <code>svxlink.d</code> folder, and refuses any other name. A save writes <code>NAME.sysmon-bak</code> first and replaces the file in one step.</li>
       <li>A save is refused for an empty file, Windows line endings, JSON that does not parse, a line that is not <code>NAME=value</code>, a comment after a value (SvxLink reads it as part of the value), a port that is not a number, or a <code>LOGICS</code> or <code>LINKS</code> name with no section.</li>
       <li>Connect checks each field (host, port, password of at most 128 characters with no quote or backslash, talkgroup numbers) before it writes <code>svxlink.conf</code> and restarts <code>svxlink-usrp</code>.</li>
-    </ul>
-    <h3>Console</h3>
-    <ul>
-      <li>The on/off switch is the file <code>/etc/sysmon/console.enable</code>. It must be a plain file owned by root and not writable by anyone else, or the console stays off. The page writes who switched it on, from where and when. You can also create or remove it from a shell.</li>
-      <li>Opening gives a one-time ticket, valid 60 seconds and tied to your login. The console then runs in a real terminal over a WebSocket, with its home directory in <code>/var/lib/sysmon/console-home</code>.</li>
-      <li>Refused when the request carries proxy headers (<code>Cf-Connecting-Ip</code>, <code>Cf-Ray</code>, <code>X-Forwarded-For</code> and similar), or comes from an address that isn't loopback, link-local or private.</li>
-      <li>The command buttons run fixed commands from an allow-list (<code>/api/console/run</code>). They don't need the console switched on or open. The node number comes from the list of your local nodes.</li>
     </ul>
   </div>
 </section>
@@ -2029,7 +1924,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
     <li>DVSwitch tab: run every step, including callsign and DMR ID. Fix a port 80 clash if step 1 reports one.</li>
     <li>M17 tab, if you want M17: run the steps and apply the three file edits by hand.</li>
     <li>ASL3 tab step 16: save the Restore point.</li>
-    <li>SysMon: work through the ASL-DVS, DVSM, STFU and M17 tabs until every FAIL is gone.</li>
+    <li>SysMon: work through the ASL-DVS, STFU and M17 tabs until every FAIL is gone.</li>
   </ol>
   <h3>Start a broken install over</h3>
   <ol class="steps">
@@ -3286,7 +3181,7 @@ sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
   <table>
     <tr><th>Symptom</th><th>First stop</th></tr>
     <tr><td>Anything at all</td><td>SysMon Overview: red dots, <code>NR:</code> counts, the Pwr field (Chapter 3)</td></tr>
-    <tr><td>A config looks wrong</td><td>SysMon ASL-DVS, DVSM, STFU and M17 tabs (Chapter 4); 44helper Config: Identity and Port check (Chapter 11)</td></tr>
+    <tr><td>A config looks wrong</td><td>SysMon ASL-DVS, STFU and M17 tabs (Chapter 4); 44helper Config: Identity and Port check (Chapter 11)</td></tr>
     <tr><td>Installs or updates fail</td><td>44helper Update tab, Package recovery (Chapter 10)</td></tr>
     <tr><td>The Pi went off by itself</td><td>wifimon Shutdown reports (Chapter 14)</td></tr>
     <tr><td>Remote access is broken</td><td>44helper Overview and Ports (Chapters 7 and 8)</td></tr>
@@ -3319,7 +3214,7 @@ ss -tlnp | grep 9999</pre></li>
 
   <h2><span class="n">16.4</span>Other nodes can't link to me</h2>
   <ol class="steps">
-    <li>SysMon ASL-DVS: <code>rpt_http_registrations.conf</code> (or <code>iax.conf</code> register lines) has your node and a password. On the full build, the Reg tab shows the live registration.</li>
+    <li>SysMon ASL-DVS: <code>rpt_http_registrations.conf</code> (or <code>iax.conf</code> register lines) has your node and a password. The Reg tab shows the live registration.</li>
     <li>44helper Ports: IAX2 4569/udp must not say <b>needed-but-not-open</b>.</li>
     <li>Behind a home router with no tunnel, the router must forward UDP 4569 to the Pi. With a 44Net tunnel, the 44NetConnect zone must allow <code>iax2</code> (Chapter 7, Firewall).</li>
     <li>Two nodes behind one router need different IAX ports: 44helper Nodes tab (Chapter 8).</li>
@@ -3366,7 +3261,7 @@ ss -tlnp | grep 9999</pre></li>
   <h2><span class="n">16.9</span>I lost remote access</h2>
   <ul>
     <li><b>After starting a tunnel:</b> on the home network, or with a keyboard and screen, use the tunnel tab's Purge, or <code>sudo systemctl disable --now wg-quick@wg0</code>.</li>
-    <li><b>After a firewall change:</b> a runtime-only test goes away with <code>sudo firewall-cmd --reload</code> or a reboot. On the full build, if ufw was turned on with no SSH rule: <code>sudo ufw allow 22/tcp</code> from a local console, or <code>sudo ufw disable</code>.</li>
+    <li><b>After a firewall change:</b> a runtime-only test goes away with <code>sudo firewall-cmd --reload</code> or a reboot. If ufw was turned on with no SSH rule (SysMon's Firewall tab before 6.13.75): <code>sudo ufw allow 22/tcp</code> from a local console, or <code>sudo ufw disable</code>.</li>
     <li><b>Banned by fail2ban:</b> the web pages still work. In 44helper, Update, Custom: <code>fail2ban-client set sshd unbanip &lt;your-ip&gt;</code>. Bans expire after 10 minutes anyway.</li>
     <li><b>Cloudflare hostname not answering:</b> 44helper Cloudflare, Verify the connector, and check the Zero Trust dashboard shows it Healthy.</li>
   </ul>
@@ -3414,8 +3309,6 @@ ss -tulpn | grep &lt;port&gt;
 
 <span class="c"># reinstall a tool from its installed file</span>
 sudo python3 /usr/local/bin/sysmon.py --install
-<span class="c"># SysMon's security checks without the web page</span>
-sudo python3 /usr/local/bin/sysmon.py --selftest
 
 <span class="c"># package system health</span>
 pgrep -a 'apt|dpkg|unattended-upgr'
@@ -3507,7 +3400,6 @@ free -m; zramctl</pre>
     <tr><td class="mono">/etc/asl_dvs/launch_no_*</td><td>memory-saver off switches</td><td>you</td></tr>
     <tr><td class="mono">/etc/asl_dvs/instmon_library/</td><td>tool versions, scripts, configs; <code>config/wg0.conf</code>; <code>config_restore/</code></td><td>instmon, 44helper</td></tr>
     <tr><td class="mono">/etc/sysmon/sysmon.conf</td><td>SysMon settings, pinned list, radio presets</td><td>SysMon</td></tr>
-    <tr><td class="mono">/etc/sysmon/console.enable</td><td>console switch (full build)</td><td>SysMon / you</td></tr>
     <tr><td class="mono">/etc/44helper/44helper.conf</td><td>44helper settings, tunnels, router, peers; <code>[svxlink] use=</code> (bridge or radio) and <code>radio_reflector=</code></td><td>44helper</td></tr>
     <tr><td class="mono">/usr/local/etc/svxlink/svxlink.conf · svxlink.d/</td><td>SvxLink config; copies <code>.44helper-bak</code> (first), <code>.44helper-prev</code> (before the last change) and <code>.sysmon-bak</code> (SysMon's editor)</td><td>44helper, SysMon (SVX tab), you</td></tr>
     <tr><td class="mono">/etc/asl_dvs/nodemon.conf</td><td>Node Monitor settings</td><td>Node Monitor</td></tr>

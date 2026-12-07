@@ -31,7 +31,7 @@
       <tr><td>instmon</td><td class="mono">instmon_v2_116_0_20261121.py</td><td>2.116.0</td></tr>
       <tr><td>Installer</td><td class="mono">install_all_v7_8_0_20261116.sh</td><td>7.8.0</td></tr>
       <tr><td>Dashboard</td><td class="mono">nodecontrol_v9_3_113_20261116.py</td><td>9.3.113</td></tr>
-      <tr><td>SysMon</td><td class="mono">sysmon_v6_13_101_20261116.py</td><td>6.13.101</td></tr>
+      <tr><td>SysMon</td><td class="mono">sysmon_v6_13_113_20261207.py</td><td>6.13.113</td></tr>
       <tr><td>wifimon</td><td class="mono">wifimon_v5_57_0_20261115.py</td><td>5.57.0</td></tr>
       <tr><td>44helper</td><td class="mono">44helper_v0_1_45_20261117.py</td><td>0.1.45</td></tr>
       <tr><td>Node Talker (optional)</td><td class="mono">nodetalker_v0_10_51_20261117.py</td><td>0.10.51</td></tr>
@@ -100,8 +100,8 @@ sudo systemctl status sysmon</pre>
         <li>Polls Asterisk and refreshes the page at the full rate.</li></ul></div>
     <div class="box"><h4 style="color:var(--yel)">SysMon · Full</h4>
       <p>Every tab, including the ones the Pi02w build drops:</p>
-      <ul><li>Console: the in-browser Asterisk console and the Troubleshooting checks.</li>
-        <li>Net, Reg, Firewall and Zello.</li></ul></div>
+      <ul><li>Net, Zello and SVX.</li>
+        <li>Firewall and Reg are in both builds.</li></ul></div>
   </div>
   <p>instmon, wifimon, 44helper and the installer are common: one build for every Pi.</p>
   <div class="call full"><span class="t">PI ZERO 2 W?</span>Use the Pi02w build and its own manual,
@@ -137,7 +137,7 @@ B=https://raw.githubusercontent.com/kd8pgk/ASL-DVS/main
 wget $B/instmon_v2_116_0_20261121.py
 wget $B/install_all_v7_8_0_20261116.sh
 wget $B/nodecontrol_v9_3_113_20261116.py
-wget $B/sysmon_v6_13_101_20261116.py
+wget $B/sysmon_v6_13_113_20261207.py
 wget $B/wifimon_v5_57_0_20261115.py
 <span class="c"># optional</span>
 wget $B/44helper_v0_1_45_20261117.py
@@ -358,12 +358,6 @@ ss -tlnp | grep 9999</pre>
   <h2>A tool misbehaves after an update</h2>
   <p>Turn the memory savers off one at a time (section 8), starting with the pool cap, and restart. If that doesn't
     help, reinstall the previous version from instmon's library.</p>
-  <h2>SysMon's own checks</h2>
-<pre>sudo python3 /usr/local/bin/sysmon.py --selftest</pre>
-  <p>It runs SysMon's security checks against this Pi and prints PASS / WARN / FAIL for each, without starting the
-    web page.</p>
-  <p>On the page, <b>Console → Troubleshooting</b> runs the full set of checks, including the installed Dashboard file,
-    the saved favorites and, from 6.13.84, the <b>Half tunnel</b> group.</p>
 </section>
 
 <section class="chapter">
