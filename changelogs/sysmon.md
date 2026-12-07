@@ -1,6 +1,26 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_111_20261207.py`. Newest entries first.
+Current file: `sysmon_v6_13_113_20261207.py`. Newest entries first.
+
+## 6.13.113 (2026-12-07)
+
+Clean-up after 6.13.112. This is a release: code that nothing could reach any more is removed. Result: 31,550 -> 27,504 lines.
+
+- **The rest of the console is gone.** The Console tab's troubleshooting checks (`_ts_*`, about 60 checks) and its screen summaries (`_cs_*`) put themselves in lists through the `_ts` and `_con_sum` decorators, so they stayed when the tab went: nothing read those lists any more. They are removed with the decorators, the lists and the code only they used: the page self-check (`_selfcheck_one`, `_SELFCHECK_ROUTES`, `_SelfCheckHandler`), the dialplan explorer (`_dpx_*`) and the `iax.conf` readers (`_iax_*`, `_dvsm_read_iax_conf`). They are added to `archive/sysmon/full/console/server.py.txt`.
+- **Two unused helpers** that nothing called removed: `_process_umask` and `_TEMPLATE_SECTION_RE`.
+- Unused imports `ast` and `timedelta` removed.
+- Nothing a user sees changes.
+
+## 6.13.112 (2026-12-07)
+
+DVSM, Security and Console tabs removed (full build). This is a release: three tabs, their routes and `--selftest` are gone. Result: 37,869 -> 31,550 lines.
+
+- **DVSM tab removed:** the tab, its Edit-page checkbox, route `/api/dvsm` and the code only it used (the four account cards and the compatibility checks). The DVSM card helpers that STFU, M17, SVX and Zello also use are kept.
+- **Security tab removed:** the tab, its Edit-page checkbox, the 14 checks, route `/api/security/checks`, and `--selftest` (which ran only those checks). On Overview, the owner and unit-mode cells no longer link to it; their hover text is unchanged.
+- **Console tab removed:** the tab, its Edit-page checkbox, the Asterisk console and its WebSocket, the troubleshooting buttons, the bundled terminal (`/static/xterm.js`, `/static/xterm.css`, `/static/addon-fit.js`) and routes `/api/console/*`. A node set up earlier keeps `/etc/sysmon/console.enable` and `/var/lib/sysmon/console-home` on disk; nothing reads them now.
+- **The removed code is kept** in `archive/sysmon/full/` (`dvsm/`, `security/`, `console/`): the panel, styles, page script and server code of each, as they were in 6.13.111.
+- **Saved tab lists:** a Visible Tabs list from an older version that names these tabs still loads; the names are dropped. The self-check (`_SELFCHECK_ROUTES`) no longer calls the three routes.
+- SysMon no longer carries `_ws_frame` and `_WSProtocolError` (they served only the console), so `USED_BY` in `shared/confio.py` lists 44helper alone for them. Unused imports (`base64`, `fcntl`, `hashlib`, `hmac`, `select`, `stat`) are gone.
 
 ## 6.13.111 (2026-12-07)
 

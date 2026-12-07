@@ -1,0 +1,83 @@
+  <button class="tab-btn"        id="tbtn-console"
+    onclick="switchTab('console','120,255,140')">Console</button>
+  <div id="panel-console" class="tab-panel">
+    <div class="ph-ro">A live Asterisk console (<code>asterisk -rvvv</code>) in the browser. Only the Asterisk console can run here, never a shell: the <b>!</b> key is blocked. Home network only, root password every time you open it.</div>
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Asterisk console</span>
+        <span class="reg-card-status" id="con-status">—</span>
+        <span class="s3-card-meta" id="con-meta">—</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto;flex-wrap:wrap" id="con-hdr-btns">
+          <button class="btn btn-muted btn-sm" id="con-enable-btn" onclick="conAskPw('enable')" style="display:none">Enable console</button>
+          <button class="btn btn-muted btn-sm" id="con-disable-btn" onclick="conDisable()" style="display:none">Disable console</button>
+          <button class="btn btn-sm" id="con-open-btn" onclick="conAskPw('open')" style="display:none">Open console</button>
+          <button class="btn btn-muted btn-sm" id="con-close-btn" onclick="conClose()" style="display:none">Close</button>
+        </div>
+      </div>
+      <div id="con-why" class="ph-note" style="display:none"></div>
+      <div id="con-auth" class="con-auth" style="display:none">
+        <span id="con-auth-lbl">Root password</span>
+        <input type="password" id="con-pw" autocomplete="current-password" onkeydown="if(event.key==='Enter')conPwGo()">
+        <button class="btn btn-sm" id="con-pw-go" onclick="conPwGo()">Open</button>
+        <button class="btn btn-muted btn-sm" onclick="conPwCancel()">Cancel</button>
+        <span id="con-err" class="con-err"></span>
+      </div>
+      <div id="con-tools" class="con-tools" style="display:none">
+        <button class="btn btn-muted btn-sm" onclick="conCopy()">⎘ Copy</button>
+        <button class="btn btn-muted btn-sm" onclick="conClear()">Clear</button>
+        <span class="ph-note" id="con-state"></span>
+      </div>
+      <div id="con-screen" class="con-screen" style="display:none"></div>
+    </div>
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Commands</span>
+        <span class="s3-card-meta" id="con-cmd-meta">results show below</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto;align-items:center">
+          <label class="ph-note" for="con-node">Node</label>
+          <select id="con-node" class="con-select"></select>
+        </div>
+      </div>
+      <div id="con-btns"><div class="stub-panel" style="min-height:40px">Loading…</div></div>
+    </div>
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Troubleshooting</span>
+        <span class="s3-card-meta" id="ts-meta">read-only checks · results show below</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto" id="ts-hdr-btns"></div>
+      </div>
+      <div id="ts-btns"><div class="stub-panel" style="min-height:40px">Loading…</div></div>
+    </div>
+    <div class="s3-card" id="con-dbg-card" style="display:none">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Debug summary</span>
+        <span class="reg-card-status" id="con-dbg-status">—</span>
+        <span class="s3-card-meta" id="con-dbg-meta">—</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto">
+          <button class="btn btn-muted btn-sm" onclick="conDbgCopy()">⎘ Copy</button>
+        </div>
+      </div>
+      <div id="con-dbg-audio" style="display:none">
+        <div class="ph-sub">Audio packets</div>
+        <div class="ph-kv" id="con-dbg-audio-kv"></div>
+        <div class="ph-note" id="con-dbg-audio-note"></div>
+      </div>
+      <div id="con-dbg-sip" style="display:none">
+        <div class="ph-sub">SIP messages (newest first)</div>
+        <table class="ph-tbl" id="con-dbg-sip-tbl"></table>
+      </div>
+    </div>
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Results</span>
+        <span class="s3-card-meta" id="con-res-meta">none yet</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto">
+          <button class="btn btn-muted btn-sm" onclick="conCopyAll()">⎘ Copy all</button>
+          <button class="btn btn-muted btn-sm" onclick="conResClear()">Clear</button>
+        </div>
+      </div>
+      <div id="con-results"></div>
+    </div>
+  </div>
+        <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-console" value="console" onchange="edTabVisChanged()">Console</label>

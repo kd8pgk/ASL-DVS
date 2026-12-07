@@ -1,0 +1,8 @@
+.dvsm-tab-hdr{display:flex;align-items:center;justify-content:space-between;
+  margin-bottom:.75rem;padding:.1rem 0}
+.dvsm-tab-title{font-family:var(--sans);font-size:var(--fs-sm);letter-spacing:.22em;
+  text-transform:uppercase;color:#fff}
+.dvsm-tab-hdr-right{display:flex;align-items:center;gap:.55rem}
+.dvsm-node-ip-lbl{font-family:var(--sans);font-size:var(--fs-xs);color:#fff}
+.dvsm-grid{display:grid;grid-template-columns:1fr 1fr;gap:.65rem;margin-bottom:.65rem}
+@media(max-width:800px){.dvsm-grid{grid-template-columns:1fr}}

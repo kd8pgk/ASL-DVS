@@ -215,11 +215,6 @@ class SharedFileFull(SharedFile):
         self.assertTrue(self.run_at(T0 + 11 * 3600, lambda: self.SM._check_session(token)))
         self.assertTrue(self.run_at(T0 + 12 * 3600 + 60, lambda: self.SM._check_session(token)))
 
-    def test_the_console_uses_the_probe_that_does_not_touch(self):
-        with open(self.SM.__file__, encoding="utf-8") as fh:
-            src = fh.read()
-        self.assertIn("lambda: _check_session(token, touch=False)", src)
-
 
 class FourTools(unittest.TestCase):
     TOOLS = (("NC", NC_PI), ("SM", SM_PI), ("NCF", NC_FULL), ("SMF", SM_FULL), ("NM", NM), ("NT", NT))

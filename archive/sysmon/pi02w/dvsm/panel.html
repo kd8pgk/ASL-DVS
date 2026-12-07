@@ -1,0 +1,101 @@
+  <button class="tab-btn"        id="tbtn-dvsm"
+    onclick="switchTab('dvsm','255,170,34')">DVSM</button>
+  <div id="panel-dvsm" class="tab-panel">
+
+    <div class="dvsm-tab-hdr">
+      <span class="dvsm-tab-title">DVSwitch Mobile — Account Configuration</span>
+      <div class="dvsm-tab-hdr-right">
+        <span class="dvsm-node-ip-lbl">
+          Node IP: <span id="dvsm-node-ip" style="color:var(--orange)">—</span>
+        </span>
+        <button class="btn btn-orange btn-sm" onclick="loadDvsm()">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="dvsm-grid">
+
+      <div class="s3-card">
+        <div class="s3-card-hdr" style="padding-left:.6rem">
+          <div style="display:flex;align-items:center;gap:.55rem">
+            <div class="dvsm-accent" style="background:var(--blue)"></div>
+            <div>
+              <div class="dvsm-card-title" style="color:var(--blue)">IAX2 Direct</div>
+              <div class="dvsm-card-sub">Phone-mode client → this node</div>
+            </div>
+          </div>
+          <span class="dpbadge" id="dvsm-badge-direct">—</span>
+        </div>
+        <div id="dvsm-body-direct">
+          <div class="stub-panel" style="min-height:140px">Loading…</div>
+        </div>
+      </div>
+
+      <div class="s3-card">
+        <div class="s3-card-hdr" style="padding-left:.6rem">
+          <div style="display:flex;align-items:center;gap:.55rem">
+            <div class="dvsm-accent" style="background:var(--green)"></div>
+            <div>
+              <div class="dvsm-card-title" style="color:var(--green)">IAXRpt</div>
+              <div class="dvsm-card-sub">Radio mode — most data-efficient</div>
+            </div>
+          </div>
+          <span class="dpbadge" id="dvsm-badge-iaxrpt">—</span>
+        </div>
+        <div id="dvsm-body-iaxrpt">
+          <div class="stub-panel" style="min-height:140px">Loading…</div>
+        </div>
+      </div>
+
+      <div class="s3-card">
+        <div class="s3-card-hdr" style="padding-left:.6rem">
+          <div style="display:flex;align-items:center;gap:.55rem">
+            <div class="dvsm-accent" style="background:var(--purple)"></div>
+            <div>
+              <div class="dvsm-card-title" style="color:var(--purple)">Node Mode</div>
+              <div class="dvsm-card-sub">DVSM registers as full ASL node</div>
+            </div>
+          </div>
+          <span class="dpbadge" id="dvsm-badge-node">—</span>
+        </div>
+        <div id="dvsm-body-node">
+          <div class="stub-panel" style="min-height:140px">Loading…</div>
+        </div>
+      </div>
+
+      <div class="s3-card">
+        <div class="s3-card-hdr" style="padding-left:.6rem">
+          <div style="display:flex;align-items:center;gap:.55rem">
+            <div class="dvsm-accent" style="background:var(--amber)"></div>
+            <div>
+              <div class="dvsm-card-title" style="color:var(--amber)">USRP / DVSwitch Bridge</div>
+              <div class="dvsm-card-sub">Connect via Analog_Bridge USRP port</div>
+            </div>
+          </div>
+          <span class="dpbadge" id="dvsm-badge-usrp">—</span>
+        </div>
+        <div id="dvsm-body-usrp">
+          <div class="stub-panel" style="min-height:140px">Loading…</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="s3-card" style="margin-bottom:1rem">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--red)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--red)">Compatibility Checks</div>
+            <div class="dvsm-card-sub">rpt.conf · iax.conf flags for DVSM features</div>
+          </div>
+        </div>
+      </div>
+      <div id="dvsm-body-compat">
+        <div class="stub-panel" style="min-height:80px">Loading…</div>
+      </div>
+    </div>
+
+  </div>
+  
+        <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-dvsm" value="dvsm" onchange="edTabVisChanged()">DVSM</label>
