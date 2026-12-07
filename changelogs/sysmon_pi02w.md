@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_100_20261207.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_101_20261207.py`. Newest entries first.
+
+## 6.13.101-pi02w (2026-12-07)
+
+Clean-up. This is a release: two unused helpers are removed. Result: 24,291 -> 24,279 lines.
+
+- `_process_umask` and `_TEMPLATE_SECTION_RE` removed: nothing called them. Nothing a user sees changes.
 
 ## 6.13.100-pi02w (2026-12-07)
 

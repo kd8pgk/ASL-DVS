@@ -7,7 +7,7 @@ brought back or reused. Nothing in this folder is installed or run.
 | --- | --- | --- |
 | `full/dvsm/` | `sysmon_v6_13_111_20261207.py` | `sysmon_v6_13_112_20261207.py` |
 | `full/security/` | `sysmon_v6_13_111_20261207.py` | `sysmon_v6_13_112_20261207.py` |
-| `full/console/` | `sysmon_v6_13_111_20261207.py` | `sysmon_v6_13_112_20261207.py` |
+| `full/console/` | `sysmon_v6_13_111_20261207.py` and `sysmon_v6_13_112_20261207.py` | `sysmon_v6_13_112_20261207.py` and `sysmon_v6_13_113_20261207.py` |
 | `pi02w/dvsm/` | `sysmon_pi02w_v6_13_98_20261201.py` | `sysmon_pi02w_v6_13_99_20261207.py` (merged together with 6.13.100-pi02w) |
 
 Each folder holds the parts of the tool that were removed, in the order they

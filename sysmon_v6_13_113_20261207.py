@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 
+from __future__ import annotations
+
 import argparse
 import codecs
 import configparser
 import glob
 import gzip
-import hashlib
 import io
 import ipaddress
 import json
@@ -23,6 +24,7 @@ import termios
 import threading
 import time
 from collections import deque
+from typing import Callable
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -37,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.100-pi02w"
+VERSION      = "6.13.113"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -109,7 +111,7 @@ _DEFAULT_CONFIG = {
     },
     "ui": {
 
-        "enabled_tabs": "overview,services,ports,firewall,journal,asldvs,reg,phone,tune,hardware,stfu,m17,sdcard,edit",
+        "enabled_tabs": "overview,services,ports,firewall,journal,asldvs,reg,phone,tune,hardware,net,stfu,m17,zello,svx,sdcard,edit",
     },
 }
 
@@ -228,16 +230,6 @@ def load_config(path: Path = CONFIG_FILE) -> configparser.ConfigParser:
     else:
         _log(f"Config not found at {path} — using defaults")
     return p
-
-def _process_umask() -> int:
-    try:
-        with open("/proc/self/status", encoding="ascii") as fh:
-            for line in fh:
-                if line.startswith("Umask:"):
-                    return int(line.split()[1], 8)
-    except (OSError, ValueError, IndexError) as e:
-        log.debug("_process_umask: %s", e)
-    return 0o022
 
 def _atomic_write(path: Path, content: str) -> None:
     atomic_write(path, content, new_mode=0o644)
@@ -581,8 +573,6 @@ _RPT_NON_NODE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_TEMPLATE_SECTION_RE = re.compile(r'^\s*\[[^\]]+\]\s*\(!\s*\)\s*$')
-
 _USRP_RX_RE          = re.compile(r'USRP/([^:]+):(\d+):(\d+)')
 
 def _rpt_callsign(kv: dict) -> str:
@@ -705,48 +695,10 @@ _REGISTER_RE = re.compile(
     r'^\s*register\s*=>\s*(\d+):([^@\s]+)@([\w.\-]+)(?::\d+)?(?:/\S*)?\s*(?:;.*)?$',
     re.IGNORECASE,
 )
+_REG_LIVE_NODE_RE  = re.compile(r'\b(\d{4,6})\b')
+_REG_LIVE_BAD_WORDS = ("unregist", "rejected", "failed", "timeout", "timed out")
 _REG_LIVE_ADDR_RE = re.compile(r'\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5})\b')
 _REG_LIVE_COLS_RE = re.compile(r'^(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(.+?)\s*$')
-
-def reg_nodes(out):
-    import re
-    bad = ("unregist", "rejected", "failed", "timeout", "timed out", "authentication")
-    cols_re = re.compile(r"^\s*(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(.+?)\s*$")
-    nodes = {}
-    for line in (out or "").splitlines():
-        cols = cols_re.match(line)
-        if cols and re.fullmatch(r"\d{4,6}", cols.group(2)):
-            node, text = cols.group(2), cols.group(5).lower()
-        else:
-            toks = line.split()
-            node = next((t for t in toks if re.fullmatch(r"\d{4,6}", t)), "")
-            if not node:
-                continue
-            text = " ".join(t for t in line.lower().split() if "." not in t)
-        if any(w in text for w in bad):
-            state = "unregistered"
-        elif re.search(r"\bregistered\b", text):
-            state = "registered"
-        else:
-            state = "unknown"
-        if nodes.get(node) != "unregistered":
-            nodes[node] = state
-    return nodes
-
-
-def reg_verdict(nodes, main=""):
-    nodes = dict(nodes or {})
-    main = str(main or "").strip()
-    if main and main not in nodes:
-        return "unregistered"
-    if "unregistered" in nodes.values():
-        return "unregistered"
-    if not nodes:
-        return "unknown"
-    if all(v == "registered" for v in nodes.values()):
-        return "registered"
-    return "unknown"
-
 
 def get_live_registrations() -> dict:
 
@@ -758,12 +710,13 @@ def get_live_registrations() -> dict:
             "nodes": {},
         }
 
-    nodes = reg_nodes(out)
+    nodes: "dict[str, str]" = {}
     perceived: "dict[str, str]" = {}
     for line in out.splitlines():
-        node = next((t for t in line.split() if t in nodes), None)
-        if node is None:
+        m = _REG_LIVE_NODE_RE.search(line)
+        if not m:
             continue
+        node = m.group(1)
         cols = _REG_LIVE_COLS_RE.match(line.strip())
         if cols and _REG_LIVE_ADDR_RE.fullmatch(cols.group(3)):
             perceived[node] = cols.group(3)
@@ -772,6 +725,13 @@ def get_live_registrations() -> dict:
             first = (line.split() or [""])[0]
             if len(addrs) >= 2 or (addrs and addrs[0] != first):
                 perceived[node] = addrs[-1]
+        low  = line.lower()
+        if any(w in low for w in _REG_LIVE_BAD_WORDS):
+            nodes[node] = "unregistered"
+        elif "regist" in low:
+            nodes[node] = "registered"
+        else:
+            nodes[node] = "unknown"
     return {"ok": True, "raw": out, "error": None, "nodes": nodes, "perceived": perceived}
 
 def _reg_addr_path(addr: str) -> str:
@@ -1146,6 +1106,11 @@ def _m17hosts_fetch() -> dict:
 
     return {"ok": False, "changed": False, "source": "",
             "count": 0, "generated": "", "error": last_error}
+_ZELLO_SERVICE_PATHS = [
+    Path("/etc/systemd/system/asl-zello-bridge.service"),
+    Path("/lib/systemd/system/asl-zello-bridge.service"),
+]
+_ZELLO_VENV_BIN      = Path("/opt/asl-zello-bridge/venv/bin/asl-zello-bridge")
 
 def _probe_socket(port: str, proto: str) -> bool:
     try:
@@ -1308,12 +1273,16 @@ _PROBE_EVERY     = 10.0
 _bg_beat = time.monotonic()
 _http_ok_at = time.monotonic()
 
-def _health_probe_loop(host: str, port: int) -> None:
+def _health_probe_loop(host: str, port: int, tls: bool = False) -> None:
     global _http_ok_at
     import http.client
+    import ssl as _ssl
     while True:
         time.sleep(_PROBE_EVERY)
-        conn = http.client.HTTPConnection(host, port, timeout=5)
+        if tls:
+            conn = http.client.HTTPSConnection(host, port, timeout=5, context=_ssl._create_unverified_context())
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=5)
         try:
             conn.request("GET", "/healthz")
             resp = conn.getresponse()
@@ -2646,7 +2615,7 @@ body.tab-edit #zone-content{
 
 .stfu-editor-wrap{overflow:hidden;transition:max-height .3s ease;max-height:0}
 .stfu-editor-wrap.open{max-height:600px}
-#stfu-textarea{width:100%;background:#0a1020;color:#ffffff;
+#stfu-textarea,#svx-textarea{width:100%;background:#0a1020;color:#ffffff;
   font-family:var(--sans);font-size:var(--fs-base);line-height:1.65;
   border:none;outline:none;padding:.8rem 1rem;
   resize:none;tab-size:4;white-space:pre;overflow:auto;
@@ -2704,8 +2673,65 @@ body.tab-edit #zone-content{
 .hw-usb-badge.ambe{color:var(--green);border-color:var(--green-dim)}
 .hw-usb-badge.ftdi{color:var(--amber);border-color:var(--amber-dim)}
 
+
+
 .ast-toggle.on{color:var(--text-bright);border-color:var(--teal)}
 
+
+.net-note{margin:.5rem .9rem 0;color:var(--text-dim);font-size:var(--fs-md);line-height:1.5}
+.net-note code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base)}
+.net-note.net-dim{opacity:.7;font-style:italic}
+.net-btn-row{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem .9rem}
+.net-console{margin:.5rem .9rem .9rem;background:#0a1020;color:#ffffff;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base);line-height:1.5;
+  white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto;
+  padding:.6rem .7rem;border-radius:6px;border:1px solid var(--border)}
+.net-kv{display:flex;gap:.6rem;margin:.15rem .9rem;font-size:var(--fs-md)}
+.net-kv-k{color:var(--text-dim);min-width:92px}
+.net-kv-v{color:var(--text-bright);font-family:var(--sans);
+  word-break:break-all}
+.net-kv-note{margin:.4rem .9rem;color:var(--text-dim);font-size:var(--fs-md)}
+.net-select{max-width:100%;padding:.35rem .5rem;border-radius:6px;
+  border:1px solid var(--border);background:#0a1020;color:var(--text-bright);
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-md)}
+
+.net-step{border:1px solid var(--border2);border-radius:6px;background:var(--surface2);
+  padding:.7rem .85rem;margin:.6rem .9rem}
+.net-step-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.net-step-title{font-family:var(--sans);font-size:var(--fs-md);color:var(--text-bright)}
+.net-step-num{color:var(--blue);margin-right:.4rem}
+.net-step-pill{font-family:var(--sans);font-size:var(--fs-xs);letter-spacing:.1em;
+  text-transform:uppercase;padding:.18rem .55rem;border-radius:999px;border:1px solid var(--border2);color:#ffffff}
+.net-step-pill.done{color:var(--green);border-color:var(--green);background:rgba(0,255,176,.10)}
+.net-step-pill.running{color:var(--amber);border-color:var(--amber);background:rgba(255,208,64,.10)}
+.net-step-pill.danger{color:var(--red);border-color:var(--red);background:rgba(255,61,90,.10)}
+.net-step-body{font-size:var(--fs-base);color:var(--text);margin-top:.45rem;line-height:1.55}
+.net-step-body code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base)}
+.net-step-actions{margin-top:.5rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.net-step-cmd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-sm);color:var(--amber);
+  background:#0a1020;border:1px solid var(--border2);border-radius:4px;padding:.4rem .6rem;
+  margin-top:.45rem;white-space:pre-wrap;word-break:break-all}
+.net-step-input{width:100%;max-width:320px;box-sizing:border-box;padding:.35rem .5rem;border-radius:6px;
+  border:1px solid var(--border2);background:#0a1020;color:var(--text-bright);
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-md);margin-top:.45rem}
+.net-step .net-console{margin:.5rem 0 0}
+.net-host-warn{margin:.5rem .9rem 0;padding:.45rem .65rem;border:1px solid var(--amber);border-radius:4px;
+  background:rgba(255,208,64,.10);color:var(--amber);font-size:var(--fs-base);line-height:1.5}
+
+.con-auth{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
+.con-auth input{background:var(--bg2,#111);color:inherit;border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:.25rem .4rem;min-width:12rem}
+.con-err{color:var(--red);font-size:.85em}
+.con-tools{display:flex;gap:.4rem;align-items:center;margin:.4rem 0}
+.con-grp{margin:.35rem 0}.con-grp-name{font-size:.75em;letter-spacing:.12em;text-transform:uppercase;opacity:.7;margin-bottom:.2rem}
+.con-grp-btns{display:flex;flex-wrap:wrap;gap:.3rem}.con-btn-act{border-color:rgba(255,170,34,.6)!important}
+.con-btn-live{border-style:dashed!important}.con-select{background:var(--bg2,#111);color:inherit;border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:.15rem .3rem}
+.con-res{border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:.45rem .6rem;margin:.45rem 0}
+.con-res-hdr{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.con-res-title{font-weight:bold}
+.con-res-cmd{font-family:var(--mono,monospace);font-size:.8em;opacity:.65}.con-res-btns{margin-left:auto;display:flex;gap:.3rem}
+.con-res pre{white-space:pre-wrap;word-break:break-word;font-size:.78em;max-height:22rem;overflow:auto;background:rgba(0,0,0,.35);padding:.4rem;border-radius:4px;margin:.35rem 0 0}
+.con-res .ph-tbl{margin-top:.35rem}.con-res-head{margin:.3rem 0 .1rem}.con-c-pass{color:var(--green)}.con-c-warn{color:var(--amber)}.con-c-fail{color:var(--red)}
+.con-res-full{font-size:.8em;cursor:pointer;opacity:.75;text-decoration:underline;margin-top:.3rem;display:inline-block}
+.con-screen{height:60vh;min-height:280px;background:#000;border-radius:4px;padding:4px;overflow:hidden}
 .hdr-logout{font-family:var(--sans);font-size:var(--fs-sm);color:var(--muted);background:transparent;border:1px solid var(--border2);border-radius:5px;padding:.2rem .5rem;cursor:pointer}
 </style>
 </head>
@@ -2789,10 +2815,16 @@ body.tab-edit #zone-content{
     onclick="switchTab('tune','255,68,204')">Tune</button>
   <button class="tab-btn"        id="tbtn-hardware"
     onclick="switchTab('hardware','0,200,120')">Hardware</button>
+  <button class="tab-btn"        id="tbtn-net"
+    onclick="switchTab('net','64,224,208')">Net</button>
   <button class="tab-btn"        id="tbtn-stfu"
     onclick="switchTab('stfu','0,191,255')">STFU</button>
   <button class="tab-btn"        id="tbtn-m17"
     onclick="switchTab('m17','124,255,60')">M17</button>
+  <button class="tab-btn"        id="tbtn-zello"
+    onclick="switchTab('zello','255,140,0')">Zello</button>
+  <button class="tab-btn"        id="tbtn-svx"
+    onclick="switchTab('svx','163,230,53')">SVX</button>
   <button class="tab-btn"        id="tbtn-sdcard"
     onclick="switchTab('sdcard','180,140,255')">SD Card</button>
   <button class="tab-btn"        id="tbtn-edit"
@@ -3479,6 +3511,160 @@ body.tab-edit #zone-content{
 
   </div>
 
+  <div id="panel-net" class="tab-panel">
+
+    <div class="s3-card" id="net-host-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Hostname &amp; name announcer</span>
+        <span class="s3-card-meta" id="net-host-meta">&mdash;</span>
+      </div>
+      <div class="net-host-warn" id="net-host-root" style="display:none">Sysmon
+        isn't running as root, so Run is turned off. Use Copy and run the
+        commands by hand over SSH.</div>
+      <div class="net-note">Lets this node be reached as
+        <code id="net-host-example">name.local</code> as well as by its IP
+        (the IP keeps working). You'll log in once per name on sysmon and
+        instmon. New backup and disk-image file names start with the new
+        name. AllStar and DVSwitch settings aren't touched; no reboot
+        needed.</div>
+
+      <div class="net-step">
+        <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">1.</span>Set hostname</div>
+          <span class="net-step-pill" id="net-host-pill-host_set">Not run</span></div>
+        <div class="net-step-body">Letters, numbers and dashes only; no dash at
+          the start or end; 63 characters max. Stored lowercase.</div>
+        <input type="text" class="net-step-input" id="net-host-name" maxlength="63"
+               autocomplete="off" autocapitalize="off" spellcheck="false"
+               oninput="netHostEdited=true;netHostRenderCmds()">
+        <div class="net-step-cmd" id="net-host-cmd-host_set"></div>
+        <div class="net-step-actions">
+          <button class="btn btn-blue btn-sm net-host-run" onclick="netHostRun('host_set')">Run</button>
+          <button class="btn btn-muted btn-sm" onclick="netHostCopy('host_set')">&#9106; Copy</button>
+        </div>
+        <pre class="net-console" id="net-host-console-host_set">(not run yet)</pre>
+      </div>
+
+      <div class="net-step">
+        <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">2.</span>Activate name announcer</div>
+          <span class="net-step-pill" id="net-host-pill-host_avahi">Not run</span></div>
+        <div class="net-step-body">Installs avahi-daemon (the name announcer)
+          if it's missing, turns it on at boot, and restarts it.</div>
+        <div class="net-step-cmd" id="net-host-cmd-host_avahi"></div>
+        <div class="net-step-actions">
+          <button class="btn btn-blue btn-sm net-host-run" onclick="netHostRun('host_avahi')">Activate name announcer</button>
+          <button class="btn btn-muted btn-sm" onclick="netHostCopy('host_avahi')">&#9106; Copy</button>
+        </div>
+        <pre class="net-console" id="net-host-console-host_avahi">(not run yet)</pre>
+      </div>
+
+      <div class="net-step">
+        <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">3.</span>Test</div>
+          <span class="net-step-pill" id="net-host-pill-host_test">Not run</span></div>
+        <div class="net-step-body">Checks that this node answers to its
+          <code>.local</code> name, from the node itself.</div>
+        <div class="net-step-cmd" id="net-host-cmd-host_test"></div>
+        <div class="net-step-actions">
+          <button class="btn btn-blue btn-sm net-host-run" onclick="netHostRun('host_test')">Run</button>
+          <button class="btn btn-muted btn-sm" onclick="netHostCopy('host_test')">&#9106; Copy</button>
+        </div>
+        <pre class="net-console" id="net-host-console-host_test">(not run yet)</pre>
+      </div>
+
+      <div class="net-btn-row" style="margin-bottom:.9rem">
+        <button class="btn btn-red btn-sm net-stop" disabled
+                onclick="netCancel()">Stop</button>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">WiFi</span>
+        <span class="s3-card-meta" id="net-wifi-meta">&mdash;</span>
+      </div>
+      <div id="net-wifi-body">
+        <div class="stub-panel" style="min-height:60px">Loading&hellip;</div>
+      </div>
+    </div>
+
+    <div class="s3-card" id="net-mtr-install-card" style="display:none">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Install mtr</span>
+        <span class="s3-card-meta">mtr-tiny</span>
+      </div>
+      <div class="net-note">mtr isn't installed. This runs
+        <code>apt-get install -y mtr-tiny</code> as root.</div>
+      <div class="net-btn-row">
+        <button class="btn btn-amber btn-sm net-run net-fixed"
+                onclick="netRun('install_mtr')">Install mtr-tiny</button>
+        <button class="btn btn-muted btn-sm"
+                onclick="netCopy('sudo apt install mtr-tiny')">&#9106; Copy</button>
+        <button class="btn btn-red btn-sm net-stop" disabled
+                onclick="netCancel()">Stop</button>
+      </div>
+      <pre class="net-console" id="net-install-console">(not run yet)</pre>
+    </div>
+
+    <div class="s3-card" id="net-mtr-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">mtr trace</span>
+        <span class="s3-card-meta">report mode &middot; 5 cycles</span>
+      </div>
+      <div class="net-note" id="net-mtr-hint" style="display:none">
+        Install mtr first (card above) to enable tracing.</div>
+      <div class="net-note net-dim">ASL node-to-node tracing is planned for a
+        later version.</div>
+      <div class="net-btn-row" id="net-mtr-targets"></div>
+      <div class="net-btn-row">
+        <button class="btn btn-red btn-sm net-stop" disabled
+                onclick="netCancel()">Stop</button>
+      </div>
+      <pre class="net-console" id="net-mtr-console">(not run yet)</pre>
+    </div>
+
+    <div class="s3-card" id="net-ping-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Ping</span>
+        <span class="s3-card-meta">5 packets</span>
+      </div>
+      <div class="net-btn-row">
+        <button class="btn btn-muted btn-sm net-run net-fixed"
+                onclick="netRun('ping_google')">Google &middot; 8.8.8.8</button>
+        <button class="btn btn-muted btn-sm net-run net-fixed"
+                onclick="netRun('ping_asl')">allstarlink.org</button>
+      </div>
+      <div class="net-btn-row" id="net-ping-dv"></div>
+      <div class="net-btn-row">
+        <button class="btn btn-red btn-sm net-stop" disabled
+                onclick="netCancel()">Stop</button>
+      </div>
+      <pre class="net-console" id="net-ping-console">(not run yet)</pre>
+    </div>
+
+    <div class="s3-card" id="net-ref-card" style="display:none">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Reflectors</span>
+        <span class="s3-card-meta">from Node Control config</span>
+      </div>
+      <div class="net-note">Ping or trace any reflector configured in the
+        dashboard. Where a reflector has no direct address, its Last-Heard host
+        is used.</div>
+      <div class="net-btn-row">
+        <select id="net-ref-select" class="net-select"
+                onchange="netApplyRefButtons()"></select>
+      </div>
+      <div class="net-btn-row">
+        <button class="btn btn-muted btn-sm net-run" id="net-ref-ping"
+                onclick="netRunRef('ping_ref')">Ping</button>
+        <button class="btn btn-muted btn-sm net-run" id="net-ref-trace"
+                onclick="netRunRef('mtr_ref')">Trace</button>
+        <button class="btn btn-red btn-sm net-stop" disabled
+                onclick="netCancel()">Stop</button>
+      </div>
+      <pre class="net-console" id="net-ref-console">(not run yet)</pre>
+    </div>
+
+  </div>
+
   <div id="panel-stfu" class="tab-panel">
 
     <div class="stfu-tab-hdr">
@@ -3649,6 +3835,35 @@ body.tab-edit #zone-content{
     <div class="s3-card">
       <div class="s3-card-hdr" style="padding-left:.6rem">
         <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--teal)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--teal)">Callsign</div>
+            <div class="dvsm-card-sub" id="m17-call-sub">USRP2M17.ini [M17 Network] Callsign</div>
+          </div>
+        </div>
+      </div>
+      <div style="padding:.6rem">
+        <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
+          Writes the callsign the same way as 44helper's Identity card, Set everywhere: Callsign in
+          [M17 Network], keeping anything after the call (the module letter). It shows the change first and
+          asks. usrp2m17 is not restarted.
+        </div>
+        <table class="dvsm-fields">
+          <tr><td class="dvsm-lbl">New callsign</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="m17-call" type="text" spellcheck="false"
+              autocomplete="off" maxlength="7" placeholder="3 to 7 letters and digits"
+              onkeydown="if(event.key==='Enter')callsignSet('m17');"></td></tr>
+        </table>
+        <div id="m17-call-note" class="dvsm-note src" style="display:none;margin-top:.5rem;white-space:pre-wrap"></div>
+      </div>
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+        <button class="btn btn-blue btn-sm" id="m17-call-btn" onclick="callsignSet('m17')">Set callsign</button>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
           <div class="dvsm-accent" style="background:var(--red)"></div>
           <div>
             <div class="dvsm-card-title" style="color:var(--red)">Compatibility Checks</div>
@@ -3740,6 +3955,290 @@ body.tab-edit #zone-content{
 
   </div>
 
+  <div id="panel-svx" class="tab-panel">
+
+    <div class="stfu-tab-hdr">
+      <span class="stfu-tab-title">SVX — SvxLink Reflector Bridge</span>
+      <button class="btn btn-blue btn-sm" onclick="loadSvx()">↻ Refresh</button>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--red)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--red)">Checks</div>
+            <div class="dvsm-card-sub" id="svx-checks-sub">svxlink.conf · rpt.conf · extensions.conf · log</div>
+          </div>
+        </div>
+        <span class="dpbadge" id="svx-badge-checks">—</span>
+      </div>
+      <div id="svx-body-checks">
+        <div class="stub-panel" style="min-height:80px">Loading…</div>
+      </div>
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+        <button class="btn btn-sm" style="color:var(--green);border-color:var(--green-dim)"
+          onclick="svxRestart()">↺ Restart svxlink-usrp</button>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--teal)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--teal)">Callsign</div>
+            <div class="dvsm-card-sub" id="svx-call-sub">svxlink.conf · svxlink.d/UsrpLogic.conf · svxlink.d/ModuleEchoLink.conf</div>
+          </div>
+        </div>
+      </div>
+      <div style="padding:.6rem">
+        <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
+          Writes the callsign the same way as 44helper's Identity card, Set everywhere: CALLSIGN in
+          [SimplexLogic], [RepeaterLogic] and [ReflectorLogic], CALL in [UsrpLogic], and the EchoLink
+          callsign (its -L or -R is kept). Only lines already there change; quotes are kept. It shows the
+          changes first and asks. The service is not restarted.
+        </div>
+        <table class="dvsm-fields">
+          <tr><td class="dvsm-lbl">New callsign</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-call" type="text" spellcheck="false"
+              autocomplete="off" maxlength="7" placeholder="3 to 7 letters and digits"
+              onkeydown="if(event.key==='Enter')callsignSet('svx');"></td></tr>
+        </table>
+        <div id="svx-call-note" class="dvsm-note src" style="display:none;margin-top:.5rem;white-space:pre-wrap"></div>
+      </div>
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+        <button class="btn btn-blue btn-sm" id="svx-call-btn" onclick="callsignSet('svx')">Set callsign</button>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--blue)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--blue)">Connect to a reflector</div>
+            <div class="dvsm-card-sub" id="svx-conn-sub">svxlink.conf [ReflectorLogic]</div>
+          </div>
+        </div>
+        <span class="dpbadge" id="svx-badge-conn">—</span>
+      </div>
+      <div style="padding:.6rem">
+        <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
+          Logs SvxLink in to a reflector so the bridge node can reach its talkgroups, the same change as
+          44helper's step 11. It sets [ReflectorLogic] with your callsign from the file, adds the control logic
+          Node Controller's SVX tab uses, joins it all in [ReflectorLink] (with the radio too, when 44helper set
+          SvxLink up with its own radio and "Radio also joins the reflector"), and restarts svxlink-usrp. Safe to
+          run again. Leave the password blank to keep the one already set.
+        </div>
+        <table class="dvsm-fields">
+          <tr><td class="dvsm-lbl">Reflector host</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-host" type="text" spellcheck="false"
+              autocomplete="off" placeholder="127.0.0.1 = test reflector"></td></tr>
+          <tr><td class="dvsm-lbl">Reflector port</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-port" type="text" spellcheck="false"
+              autocomplete="off" value="5300"></td></tr>
+          <tr><td class="dvsm-lbl">Password (AUTH_KEY)</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-key" type="password" spellcheck="false"
+              autocomplete="new-password" placeholder="from the sysop"></td></tr>
+          <tr><td class="dvsm-lbl">Default talkgroup (0 = none)</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-tg" type="text" spellcheck="false"
+              autocomplete="off" value="0"></td></tr>
+          <tr><td class="dvsm-lbl">Monitored talkgroups</td>
+            <td class="dvsm-val-cell"><input class="find-inp" id="svx-mon" type="text" spellcheck="false"
+              autocomplete="off" placeholder="91,240+ (blank = none)"></td></tr>
+        </table>
+        <div id="svx-conn-note" class="dvsm-note src" style="display:none;margin-top:.5rem"></div>
+      </div>
+      <div style="padding:.5rem .6rem;border-top:1px solid rgba(255,255,255,.06)">
+        <button class="btn btn-blue btn-sm" id="svx-conn-btn" onclick="svxConnect()">⚡ Connect and restart</button>
+      </div>
+    </div>
+
+    <div class="s3-card" style="margin-bottom:1rem">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--amber)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--amber)">Config editor</div>
+            <div class="dvsm-card-sub" id="svx-editor-path">/usr/local/etc/svxlink</div>
+          </div>
+        </div>
+        <button class="btn btn-muted btn-sm" id="svx-editor-toggle"
+          onclick="svxToggleEditor()">▼ Expand</button>
+      </div>
+      <div class="stfu-editor-wrap" id="svx-editor-wrap">
+        <div style="padding:.5rem .6rem;border-bottom:1px solid rgba(255,255,255,.06)">
+          <select id="svx-file" class="find-inp" onchange="svxOpenEditor()"></select>
+        </div>
+        <textarea id="svx-textarea" spellcheck="false"></textarea>
+        <div class="find-bar" style="margin-top:0;padding:.38rem .9rem;background:#131c2d;border-top:1px solid var(--border)">
+          <input class="find-inp" id="svx-find-inp" type="text" placeholder="Find in the file"
+            spellcheck="false" autocomplete="off"
+            oninput="findStart('svx')" onkeydown="findKey(event, 'svx')">
+          <span class="find-count" id="svx-find-count"></span>
+          <button class="btn btn-muted btn-sm" id="svx-find-prev" onclick="findStep('svx', -1)"
+            title="Previous match (Shift+Enter)" disabled>▲ Prev</button>
+          <button class="btn btn-muted btn-sm" id="svx-find-next" onclick="findStep('svx', 1)"
+            title="Next match (Enter)" disabled>▼ Next</button>
+        </div>
+        <div class="stfu-editor-bar">
+          <button class="btn btn-blue btn-sm" onclick="svxSave()">💾 Save</button>
+          <button class="btn btn-muted btn-sm" id="svx-restore-btn" onclick="svxRestore()">↶ Restore previous</button>
+          <button class="btn btn-muted btn-sm" onclick="svxCopy()">⎘ Copy</button>
+          <button class="btn btn-muted btn-sm" onclick="svxDiscardEdit()">✕ Close</button>
+          <span style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-left:auto">
+            Save keeps the previous version. Restart svxlink-usrp from the Checks card to apply.
+          </span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div id="panel-zello" class="tab-panel">
+
+    <div class="stfu-tab-hdr">
+      <span class="stfu-tab-title">Zello — asl-zello-bridge</span>
+      <button class="btn btn-blue btn-sm" onclick="loadZello()">↻ Refresh</button>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--green)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--green)">Installation</div>
+            <div class="dvsm-card-sub">Binary · Service · Status</div>
+          </div>
+        </div>
+        <span class="dpbadge" id="zello-badge-install">—</span>
+      </div>
+      <div id="zello-body-install">
+        <div class="stub-panel" style="min-height:80px">Loading…</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--teal)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--teal)">Live Status</div>
+            <div class="dvsm-card-sub">From journal — not just process state</div>
+          </div>
+        </div>
+        <button class="btn btn-muted btn-sm" onclick="openServicePanel('asl-zello-bridge','Zello Bridge')">
+          Full Journal ↗</button>
+      </div>
+      <div id="zello-body-status">
+        <div class="stub-panel" style="min-height:60px">Loading…</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--blue)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--blue)">Configuration</div>
+            <div class="dvsm-card-sub" id="zello-config-path">systemd override — Free mode</div>
+          </div>
+        </div>
+        <span class="dpbadge" id="zello-badge-config">—</span>
+      </div>
+      <div id="zello-body-config">
+        <div class="stub-panel" style="min-height:140px">Loading…</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--red)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--red)">Compatibility Checks</div>
+            <div class="dvsm-card-sub">USRP ports · rpt.conf [1918] · credentials</div>
+          </div>
+        </div>
+      </div>
+      <div id="zello-body-compat">
+        <div class="stub-panel" style="min-height:80px">Loading…</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="stfu-sample-hdr">
+        <span class="stfu-sample-title">Sample Override</span>
+        <div class="stfu-sample-btns">
+          <button class="btn btn-muted btn-sm"
+            onclick="zelloCopySample(this)">⎘ Copy Sample</button>
+          <button class="btn btn-blue btn-sm"
+            onclick="zelloOpenEditor()">✎ Edit Override</button>
+        </div>
+      </div>
+      <div class="dvsm-card-sub" style="padding:.3rem .6rem 0">
+        Reference only — shows every known key with placeholders for anything unset.
+        Use Edit Override to change the real, currently-active values.
+      </div>
+      <div id="zello-body-sample">
+        <div class="stub-panel" style="min-height:80px">Loading…</div>
+      </div>
+    </div>
+
+    <div class="s3-card" style="margin-bottom:1rem">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--amber)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--amber)">Edit Override</div>
+            <div class="dvsm-card-sub" id="zello-editor-path">—</div>
+          </div>
+        </div>
+        <button class="btn btn-muted btn-sm" id="zello-editor-toggle"
+          onclick="zelloToggleEditor()">▼ Expand</button>
+      </div>
+      <div class="stfu-editor-wrap" id="zello-editor-wrap">
+        <div style="padding:.5rem .6rem;font-family:var(--sans);font-size:var(--fs-xs);
+          color:var(--amber);border-bottom:1px solid rgba(255,255,255,.06)">
+          ⚠ This is the real, active systemd override — including the plaintext
+          password. Save writes it to disk immediately; changes don't take effect
+          until you Restart below.
+        </div>
+        <textarea id="zello-textarea" spellcheck="false"></textarea>
+        <div class="find-bar" style="margin-top:0;padding:.38rem .9rem;background:#131c2d;border-top:1px solid var(--border)">
+          <input class="find-inp" id="zello-find-inp" type="text" placeholder="Find in the Zello file"
+            spellcheck="false" autocomplete="off"
+            oninput="findStart('zello')" onkeydown="findKey(event, 'zello')">
+          <span class="find-count" id="zello-find-count"></span>
+          <button class="btn btn-muted btn-sm" id="zello-find-prev" onclick="findStep('zello', -1)"
+            title="Previous match (Shift+Enter)" disabled>▲ Prev</button>
+          <button class="btn btn-muted btn-sm" id="zello-find-next" onclick="findStep('zello', 1)"
+            title="Next match (Enter)" disabled>▼ Next</button>
+        </div>
+        <div class="stfu-editor-bar">
+          <button class="btn btn-sm" style="color:var(--blue);border-color:var(--blue-dim)"
+            onclick="zelloAction('start')">▶ Start</button>
+          <button class="btn btn-sm" style="color:var(--red);border-color:var(--red-dim,var(--red))"
+            onclick="zelloAction('stop')">⏹ Stop</button>
+          <button class="btn btn-sm" style="color:var(--green);border-color:var(--green-dim)"
+            onclick="zelloAction('restart')">↺ Restart</button>
+          <button class="btn btn-blue btn-sm"
+            onclick="zelloSave()">💾 Save</button>
+          <button class="btn btn-muted btn-sm"
+            onclick="zelloCopy()">⎘ Copy</button>
+          <button class="btn btn-muted btn-sm"
+            onclick="zelloDiscardEdit()">✕ Close</button>
+          <span style="font-family:var(--sans);font-size:var(--fs-xs);
+            color:#fff;margin-left:auto">
+            Save then Restart to apply changes
+          </span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
   <div id="panel-sdcard" class="tab-panel">
 
     <div class="s3-card">
@@ -3794,9 +4293,15 @@ body.tab-edit #zone-content{
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-hardware" value="hardware" onchange="edTabVisChanged()">Hardware</label>
         <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-net" value="net" onchange="edTabVisChanged()">Net</label>
+        <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-stfu" value="stfu" onchange="edTabVisChanged()">STFU</label>
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-m17" value="m17" onchange="edTabVisChanged()">M17</label>
+        <label class="tab-vis-lbl" title="Only shown while asl-zello-bridge is actually installed, regardless of this checkbox">
+          <input type="checkbox" id="tabchk-zello" value="zello" onchange="edTabVisChanged()">Zello</label>
+        <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-svx" value="svx" onchange="edTabVisChanged()">SVX</label>
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-sdcard" value="sdcard" onchange="edTabVisChanged()">SD Card</label>
         <label class="tab-vis-lbl locked" title="Always on — cannot be hidden">
@@ -3950,7 +4455,7 @@ body.tab-edit #zone-content{
       </div>
     </div>
 
-    <div class="theme-row"><span id="net-note" class="theme-lbl"></span><span class="theme-lbl">Slow link</span><span class="theme-sw" role="group" aria-label="Slow link mode"><button type="button" class="theme-opt" data-net-set="auto" aria-pressed="true">Auto</button><button type="button" class="theme-opt" data-net-set="on" aria-pressed="false">On</button><button type="button" class="theme-opt" data-net-set="off" aria-pressed="false">Off</button></span><span class="theme-lbl">Theme</span><span class="theme-sw" role="group" aria-label="Page theme"><button type="button" class="theme-opt" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" class="theme-opt" data-theme-set="light" aria-pressed="false">Light</button></span></div>
+    <div class="theme-row"><span class="theme-lbl">Theme</span><span class="theme-sw" role="group" aria-label="Page theme"><button type="button" class="theme-opt" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" class="theme-opt" data-theme-set="light" aria-pressed="false">Light</button></span></div>
   </div>
 
 </div>
@@ -4285,11 +4790,12 @@ function doLogout() {
 }
 
 
-const TABS = ["overview","services","ports","firewall","journal","asldvs","reg","phone","tune","hardware","stfu","m17","sdcard","edit"];
+const TABS = ["overview","services","ports","firewall","journal","asldvs","reg","phone","tune","hardware","net","stfu","m17","zello","svx","sdcard","edit"];
 
 let _enabledTabSet = new Set(TABS);
 
 let _savedEnabledTabs = TABS.slice();
+let _zelloInstalled   = false;
 
 let _ptRefreshTimer  = null;
 let _phRefreshTimer  = null;
@@ -4298,7 +4804,8 @@ let _sdTestTimer = null;
 let _statusPollTimer = null;
 
 function _applyTabVisibilityGated() {
-  applyTabVisibility(_savedEnabledTabs.slice());
+  const list = _savedEnabledTabs.filter(t => t !== "zello" || _zelloInstalled);
+  applyTabVisibility(list);
 }
 
 
@@ -4316,7 +4823,7 @@ function stopTabPolling(tab) {
 function startStatusPolling() {
   if (_statusPollTimer) return;
   pollStatus();
-  _statusPollTimer = setInterval(function () { if (!NET.gate("status", 5000, 4)) pollStatus(); }, 5000);
+  _statusPollTimer = setInterval(pollStatus, 5000);
 }
 function stopStatusPolling() {
   if (_statusPollTimer) { clearInterval(_statusPollTimer); _statusPollTimer = null; }
@@ -4382,60 +4889,6 @@ function toast(msg, type, ms) {
   }, ms);
 }
 
-const NET = {mult: 1, avg: 0, forced: "", active: Date.now(), next: {}};
-["pointerdown", "keydown", "touchstart"].forEach(function (name) {
-  document.addEventListener(name, function () { NET.active = Date.now(); }, true);
-});
-NET.read = function () {
-  let v = "";
-  try { const m = document.cookie.match(/(?:^|;\s*)asl_slow=(on|off)(?:;|$)/); if (m) v = m[1]; } catch (e) {}
-  NET.forced = v;
-};
-NET.read();
-NET.show = function () {
-  const el = document.getElementById("net-note");
-  if (el) el.textContent = NET.mult > 1 ? "polling " + NET.mult + "x slower" : "";
-  document.querySelectorAll("[data-net-set]").forEach(function (b) {
-    const v = b.getAttribute("data-net-set");
-    b.setAttribute("aria-pressed", String((v === "auto" ? "" : v) === NET.forced));
-  });
-};
-NET.sample = function (ms) {
-  NET.read();
-  NET.avg = NET.avg ? NET.avg * 0.7 + ms * 0.3 : ms;
-  let m = Math.max(1, Math.min(8, Math.ceil(NET.avg / 400)));
-  if (NET.forced === "on") m = Math.max(m, 6);
-  if (NET.forced === "off") m = 1;
-  NET.mult = m;
-  NET.show();
-};
-NET.set = function (value) {
-  NET.forced = value === "auto" ? "" : value;
-  document.cookie = "asl_slow=" + NET.forced + "; path=/; max-age=" + (NET.forced ? 31536000 : 0) + "; SameSite=Strict";
-  if (NET.forced === "on") NET.mult = Math.max(NET.mult, 6);
-  if (NET.forced === "off") { NET.mult = 1; NET.avg = 0; }
-  NET.show();
-};
-NET.idle = function () { return NET.mult > 1 && Date.now() - NET.active > 120000 ? 2 : 1; };
-NET.factor = function (cap) { return Math.min(NET.mult, cap || 8) * NET.idle(); };
-NET.gate = function (key, ms, cap) {
-  if (document.visibilityState === "hidden") return true;
-  const now = Date.now();
-  if (now < (NET.next[key] || 0)) return true;
-  NET.next[key] = now + ms * (NET.factor(cap) - 1);
-  return false;
-};
-document.addEventListener("click", function (ev) {
-  const b = ev.target && ev.target.closest ? ev.target.closest("[data-net-set]") : null;
-  if (b) NET.set(b.getAttribute("data-net-set"));
-});
-document.addEventListener("DOMContentLoaded", function () { NET.show(); });
-
-const _tags = {};
-function _isTagged(path) {
-  return path.indexOf("/api/services?") === 0 || path.indexOf("/api/ports?") === 0 ||
-         path === "/api/reg/http" || path === "/api/reg/iax";
-}
 async function api(path, method, body) {
   method = method || "GET";
   try {
@@ -4444,22 +4897,8 @@ async function api(path, method, body) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const tagged = method === "GET" && _isTagged(path);
-    if (tagged && _tags[path]) opts.headers["If-None-Match"] = _tags[path].etag;
     const r = await fetch(path, opts);
-    const ms = parseInt(r.headers.get("X-Work-Ms") || "", 10);
-    window._srvMs = isNaN(ms) ? 0 : ms;
     document.body.classList.remove("offline");
-    if (tagged) {
-      if (r.status === 304 && _tags[path]) return JSON.parse(_tags[path].text);
-      const text = await r.text();
-      const etag = r.headers.get("ETag");
-      if (etag && r.status === 200) {
-        if (Object.keys(_tags).length > 24) { Object.keys(_tags).forEach(function (k) { delete _tags[k]; }); }
-        _tags[path] = {etag: etag, text: text};
-      }
-      return JSON.parse(text);
-    }
     return await r.json();
   } catch(e) {
     document.body.classList.add("offline");
@@ -4481,12 +4920,15 @@ function showWfmShutdown(state) {
 }
 
 async function pollStatus() {
-  const t0 = performance.now();
   const d = await api("/api/status");
   if (!d) return;
-  if (document.visibilityState !== "hidden") NET.sample(Math.max(0, performance.now() - t0 - (window._srvMs || 0)));
 
   if (d.wifimon_shutdown && d.wifimon_shutdown.active) showWfmShutdown(d.wifimon_shutdown);
+
+  if (typeof d.zello_installed === "boolean" && d.zello_installed !== _zelloInstalled) {
+    _zelloInstalled = d.zello_installed;
+    _applyTabVisibilityGated();
+  }
 
   window._portConflicts = d.port_conflicts || {};
   if ("reg_summary" in d) renderRegHeader(d.reg_summary);
@@ -4877,7 +5319,7 @@ window.loadTab_services = function() {
   if (!_enabledTabSet.has("services")) return;
   clearInterval(_s3RefreshTimer);
   loadGeneralList();
-  _s3RefreshTimer = setInterval(function () { if (!NET.gate("svc", 30000)) loadGeneralList(); }, 30_000);
+  _s3RefreshTimer = setInterval(loadGeneralList, 30_000);
 }
 
 
@@ -4900,9 +5342,11 @@ let _dpActiveView = "";
 let _dpOriginTab  = "";
 const TAB_RGB = {
   overview:"0,255,229", services:"0,255,229", ports:"34,212,255",
-  firewall:"255,170,34", journal:"212,102,255", asldvs:"255,61,90", reg:"120,180,255", phone:"0,255,176",
-  tune:"255,68,204", hardware:"0,200,120",
-  stfu:"0,191,255", m17:"124,255,60", sdcard:"180,140,255", edit:"255,208,64"
+  firewall:"255,170,34", journal:"212,102,255", asldvs:"255,61,90",
+  reg:"120,180,255", phone:"0,255,176",
+  tune:"255,68,204", hardware:"0,200,120", net:"64,224,208",
+  stfu:"0,191,255", m17:"124,255,60", zello:"255,140,0", svx:"163,230,53", sdcard:"180,140,255",
+  edit:"255,208,64"
 };
 
 function dpUnit() { return _dpUnit; }
@@ -5219,8 +5663,18 @@ window.loadTab_ports = function() {
   if (!_enabledTabSet.has("ports")) return;
   clearInterval(_ptRefreshTimer);
   loadPorts();
-  _ptRefreshTimer = setInterval(function () { if (!NET.gate("ports", 15000)) loadPorts(); }, 15_000);
+  _ptRefreshTimer = setInterval(loadPorts, 15_000);
 };
+
+let _fwBackend = "none";
+let _fwCockpitInstalled = false;
+let _fwRawOpen = false;
+let _fwManualOpen = false;
+
+window.loadTab_firewall = function() { loadFirewall(); };
+
+let _fwRules = [];
+
 
 let _jpUnit  = "";
 let _jpFile  = null;
@@ -6011,7 +6465,7 @@ const _REG_IAX_IDS  = {body: "reg-iax-body",  meta: "reg-iax-meta",  status: "re
 window.loadTab_reg = async function() {
   if (!_enabledTabSet.has("reg")) return;
   if (!_regRefreshTimer) _regRefreshTimer = setInterval(() => {
-    if (document.visibilityState === "visible" && !_pausedByNavigation && !NET.gate("reg", 15000)) loadTab_reg();
+    if (document.visibilityState === "visible" && !_pausedByNavigation) loadTab_reg();
   }, 15000);
   const [dHttp, dIax] = await Promise.all([api("/api/reg/http"), api("/api/reg/iax")]);
 
@@ -6138,7 +6592,7 @@ window.loadTab_phone = async function() {
   _phData = d;
   phRenderAll();
   if (_phRefreshTimer) clearInterval(_phRefreshTimer);
-  _phRefreshTimer = setInterval(function () { if (!NET.gate("phone", 5000)) phPollLive(); }, 5000);
+  _phRefreshTimer = setInterval(phPollLive, 5000);
 };
 
 
@@ -6148,6 +6602,19 @@ window.loadTab_sdcard = function() {
 };
 
 window.loadTab_hardware = function() { loadHardware(); };
+
+let _netTimer = null;
+let _netTargets = {};
+let _netMtrInstalled = false;
+let _netBusy = false;
+
+window.loadTab_net = function() { netLoad(); };
+
+let _netHost = {};
+let _netLastJob = {};
+let _netHostSeenKey = null;
+let netHostEdited = false;
+const _NET_HOST_RE = /^(?!-)[a-z0-9-]{1,63}$/;
 
 const _hwPingCache = {};
 
@@ -7465,6 +7932,8 @@ function portBadgeFromLine(line) {
   return portBadge(port, proto);
 }
 
+const _dvsmRevealed = new Map();
+const _dvsmSecrets  = new Map();
 
 
 window.loadTab_stfu = function() { loadStfu(); };
@@ -7483,6 +7952,13 @@ let _stfuLoadedContent = null;
 let _m17SampleText = "";
 let _m17IniPath = "";
 let _m17LoadedContent = null;
+
+
+let _zelloSampleText    = "";
+let _zelloOverridePath  = "";
+let _zelloLoadedContent = null;
+
+window.loadTab_zello = function() { loadZello(); };
 
 
 function _startApp() {
@@ -7654,13 +8130,6 @@ function ptSetProto(proto) {
 // ========================================================================
 // TAB: Firewall
 // ========================================================================
-let _fwRawOpen = false;
-let _fwCockpitInstalled = false;
-let _fwManualOpen = false;
-let _fwRules = [];
-let _fwBackend = "none";
-window.loadTab_firewall = function() { loadFirewall(); };
-
 // ---- general ----
 function renderFwSummary(el, d, rules) {
   if (!el) return;
@@ -9254,17 +9723,29 @@ function renderVideoSection(v) {
       <td class="hw-pwr-val">${lv.cma_mb != null ? lv.cma_mb + " MB" : "—"}
         <span class="hw-pwr-note">memory kept back for the video driver (CmaTotal)</span></td></tr>
   </table>`;
+  const inUse = [];
+  if ((lv.hdmi || []).some(c => c.status === "connected")) inUse.push("a monitor is connected");
+  if (lv.desktop) inUse.push("this system boots to a desktop (graphical.target)");
+  html += `<div class="hw-diag-note" style="color:var(--amber)">⚠ Only for a headless node.
+    If this computer has a screen you use, such as a laptop or a Pi with a monitor and desktop,
+    do not turn off video: the screen goes blank after the reboot.</div>`;
+  if (inUse.length && !v.video_off) {
+    html += `<div class="hw-diag-note" style="color:var(--red)">⚠ This node does not look headless:
+      ${_esc(inUse.join("; "))}.</div>`;
+  }
   html += `<label class="hw-vid-opt${noVid && !v.video_off ? " disabled" : ""}">
       <input type="checkbox" id="hw-vid-chk-video" ${v.video_off ? "checked" : ""}
         ${noVid && !v.video_off ? "disabled" : ""} onchange="hwBootOpt('video', this)">
       <span>Disable HDMI and video driver (headless)
         <span class="hw-pwr-note">${noVid ? "no dtoverlay=vc4-kms-v3d line in config.txt" :
           "comments out dtoverlay=vc4-kms-v3d; frees the driver and its memory"}</span></span></label>`;
-  html += `<label class="hw-vid-opt">
+  const noGpu = v.gpumem_supported === false && !v.gpumem_low;
+  html += `<label class="hw-vid-opt${noGpu ? " disabled" : ""}">
       <input type="checkbox" id="hw-vid-chk-gpumem" ${v.gpumem_low ? "checked" : ""}
-        onchange="hwBootOpt('gpumem', this)">
+        ${noGpu ? "disabled" : ""} onchange="hwBootOpt('gpumem', this)">
       <span>Lower GPU memory to ${v.gpumem_low_mb} MB
-        <span class="hw-pwr-note">adds gpu_mem=${v.gpumem_low_mb}; camera and video decoding stop working</span></span></label>`;
+        <span class="hw-pwr-note">${noGpu ? "gpu_mem has no effect on a Raspberry Pi 5" :
+          "adds gpu_mem=" + v.gpumem_low_mb + "; camera and video decoding stop working"}</span></span></label>`;
   if ((lv.hdmi_sound || []).length) {
     html += `<div class="hw-diag-note">HDMI sound card(s) (${_esc(lv.hdmi_sound.join(", "))}) go away with the video
       driver, so other sound cards can get a new number.</div>`;
@@ -9286,7 +9767,7 @@ async function hwBootOpt(opt, el) {
   const on = el.checked;
   let msg;
   if (opt === "video") {
-    msg = on ? "Disable HDMI and the video driver in config.txt? Takes effect after a reboot. A monitor will no longer show anything."
+    msg = on ? "Disable HDMI and the video driver in config.txt? Takes effect after a reboot. Only do this on a headless node: on a laptop or a computer with a monitor the screen goes blank."
              : "Turn the HDMI video driver back on in config.txt? Takes effect after a reboot.";
     const refs = document.querySelector(".hw-vid-refs");
     if (on && refs) msg += " Some settings name a sound card by number (listed on the card). Check them after the reboot.";
@@ -9762,6 +10243,323 @@ function _hwApplyPingResult(cached, showInline) {
       if (prod) chipEl.textContent = prod;
     }
   }
+}
+
+// ========================================================================
+// TAB: Net
+// ========================================================================
+// ---- general ----
+async function netLoad() {
+  await netRefreshMeta();
+  const j = await api("/api/net/job");
+  netApplyJob(j || {});
+  if (j && j.status === "running" && !_netTimer) {
+    _netTimer = setInterval(netPoll, 1200);
+  }
+}
+
+async function netRefreshMeta() {
+  const d = await api("/api/net");
+  if (!d) return;
+  netHostRender(d.host || {});
+  netRenderWifi(d.wifi || {});
+  _netTargets = d.targets || {};
+  netRenderInstall(!!d.mtr_installed);
+  netRenderTargets();
+  netRenderReflectors(d.reflectors || {});
+}
+
+function netRow(label, value) {
+  if (!value) return "";
+  return '<div class="net-kv"><span class="net-kv-k">' + _esc(label) +
+         '</span><span class="net-kv-v">' + _esc(value) + '</span></div>';
+}
+
+function netRenderWifi(w) {
+  const meta = document.getElementById("net-wifi-meta");
+  const body = document.getElementById("net-wifi-body");
+  if (!body) return;
+  if (!w.have_wifi) {
+    if (meta) meta.textContent = "no wifi";
+    let h = '<div class="net-kv-note">' + _esc(w.note || "No WiFi interface") + "</div>";
+    h += netRow("Gateway", w.gateway);
+    body.innerHTML = h;
+    return;
+  }
+  if (meta) meta.textContent = (w.link === "up") ? (w.ssid || w.interface) : "down";
+  let h = "";
+  h += netRow("Interface", w.interface);
+  h += netRow("Link", (w.link === "up") ? "connected" : "not connected");
+  h += netRow("SSID", w.ssid);
+  h += netRow("BSSID", w.bssid);
+  h += netRow("Signal", w.signal_dbm ? (w.signal_dbm + " dBm") : "");
+  h += netRow("Bitrate", w.bitrate);
+  h += netRow("Frequency", w.freq ? (w.freq + " MHz") : "");
+  h += netRow("IP", w.ip);
+  h += netRow("Gateway", w.gateway);
+  body.innerHTML = h || '<div class="net-kv-note">No details</div>';
+}
+
+function netTargetButton(kind, t, action, verb) {
+  const label = (kind === "dmr") ? "DMR" : "M17";
+  const okTarget = !!(t && t.ok);
+  const needMtr = (action === "mtr" && !_netMtrInstalled);
+  const disabled = !okTarget || needMtr || _netBusy;
+  const why = (t && t.reason) ? t.reason : "not available";
+  const text = okTarget ? (verb + " " + label + " \u00b7 " + _esc(t.host))
+                        : (verb + " " + label + " \u2014 " + _esc(why));
+  return '<button class="btn btn-muted btn-sm net-run"' +
+    (disabled ? " disabled" : "") +
+    (okTarget ? "" : (' title="' + _esc(why) + '"')) +
+    (okTarget ? (" onclick=\"netRun('" + action + "','" + kind + "')\"") : "") +
+    ">" + text + "</button>";
+}
+
+function netRenderTargets() {
+  const dmr = _netTargets.dmr || {ok: false};
+  const m17 = _netTargets.m17 || {ok: false};
+  const mtrBox = document.getElementById("net-mtr-targets");
+  if (mtrBox) {
+    mtrBox.innerHTML = netTargetButton("dmr", dmr, "mtr", "Trace") +
+                       netTargetButton("m17", m17, "mtr", "Trace");
+  }
+  const pingDv = document.getElementById("net-ping-dv");
+  if (pingDv) {
+    pingDv.innerHTML = netTargetButton("dmr", dmr, "ping_dv", "Ping") +
+                       netTargetButton("m17", m17, "ping_dv", "Ping");
+  }
+}
+
+function netRenderInstall(installed) {
+  _netMtrInstalled = installed;
+  const card = document.getElementById("net-mtr-install-card");
+  if (card) card.style.display = installed ? "none" : "";
+  const hint = document.getElementById("net-mtr-hint");
+  if (hint) hint.style.display = installed ? "none" : "";
+  netApplyRefButtons();
+}
+
+function netConsoleFor(action) {
+  if (action === "host_set" || action === "host_avahi" || action === "host_test") {
+    return document.getElementById("net-host-console-" + action);
+  }
+  if (action === "install_mtr") return document.getElementById("net-install-console");
+  if (action === "mtr")         return document.getElementById("net-mtr-console");
+  if (action === "ping_google" || action === "ping_asl" || action === "ping_dv") {
+    return document.getElementById("net-ping-console");
+  }
+  if (action === "ping_ref" || action === "mtr_ref") {
+    return document.getElementById("net-ref-console");
+  }
+  return null;
+}
+
+function netApplyBusy() {
+  document.querySelectorAll(".net-fixed").forEach(function(b) { b.disabled = _netBusy; });
+  document.querySelectorAll(".net-stop").forEach(function(b) { b.disabled = !_netBusy; });
+  document.querySelectorAll(".net-host-run").forEach(function(b) {
+    b.disabled = _netBusy || !_netHost.root;
+  });
+  netHostPills();
+}
+
+function netSetBusy(running) {
+  _netBusy = running;
+  netApplyBusy();
+  netRenderTargets();
+  netApplyRefButtons();
+}
+
+function netApplyJob(j) {
+  const running = !!(j && j.status === "running");
+  _netLastJob = j || {};
+  netSetBusy(running);
+  if (j && j.action) {
+    const con = netConsoleFor(j.action);
+    if (con) {
+      con.textContent = (j.lines && j.lines.length) ? j.lines.join("\n")
+                        : (running ? "\u2026" : "(no output)");
+      con.scrollTop = con.scrollHeight;
+    }
+  }
+  if (!running && j && j.action === "install_mtr" && j.success) {
+    netRefreshMeta();
+  }
+  if (!running && j && (j.action === "host_set" || j.action === "host_avahi") &&
+      j.finished_key !== _netHostSeenKey) {
+    _netHostSeenKey = j.finished_key;
+    netRefreshMeta();
+  }
+}
+
+function netHostValid(n) { return _NET_HOST_RE.test(n) && !n.endsWith("-"); }
+
+function netHostCmd(action) {
+  const cur = _netHost.hostname || "name";
+  if (action === "host_set") {
+    const n = netHostName() || "name";
+    return "sudo hostnamectl set-hostname " + n + "\n" +
+           "sudo sed -i 's/^127\\.0\\.1\\.1.*/127.0.1.1\\t" + n + "/' /etc/hosts";
+  }
+  if (action === "host_avahi") {
+    return "sudo apt install -y avahi-daemon libnss-mdns\n" +
+           "sudo systemctl enable --now avahi-daemon\n" +
+           "sudo systemctl restart avahi-daemon";
+  }
+  return "getent hosts " + cur + ".local\nping -c 2 " + cur + ".local";
+}
+
+function netHostRenderCmds() {
+  ["host_set", "host_avahi", "host_test"].forEach(function(a) {
+    const el = document.getElementById("net-host-cmd-" + a);
+    if (el) el.textContent = netHostCmd(a);
+  });
+}
+
+function netHostRender(h) {
+  _netHost = h || {};
+  const meta = document.getElementById("net-host-meta");
+  if (meta) {
+    const ann = !_netHost.avahi_installed ? "announcer not installed"
+              : (_netHost.avahi_active ? "announcer on" : "announcer off");
+    meta.textContent = (_netHost.hostname || "?") + " \u00b7 " + ann;
+  }
+  const ex = document.getElementById("net-host-example");
+  if (ex) ex.textContent = (_netHost.hostname || "name") + ".local";
+  const warn = document.getElementById("net-host-root");
+  if (warn) warn.style.display = _netHost.root ? "none" : "";
+  const inp = document.getElementById("net-host-name");
+  if (inp && (!netHostEdited || !inp.value)) inp.value = _netHost.hostname || "";
+  netHostRenderCmds();
+  netApplyBusy();
+}
+
+function netHostPills() {
+  const j = _netLastJob || {};
+  ["host_set", "host_avahi", "host_test"].forEach(function(a) {
+    const el = document.getElementById("net-host-pill-" + a);
+    if (!el) return;
+    let cls = "", label = "Not run";
+    if (j.action === a && j.status === "running") { cls = "running"; label = "Running\u2026"; }
+    else if (j.action === a && j.status === "done") {
+      cls = j.success ? "done" : "danger"; label = j.success ? "OK" : "Failed";
+    } else if (a === "host_set" && _netHost.hosts_ok) { cls = "done"; label = "OK"; }
+    else if (a === "host_avahi" && _netHost.avahi_active) { cls = "done"; label = "OK"; }
+    el.className = "net-step-pill" + (cls ? " " + cls : "");
+    el.textContent = label;
+  });
+}
+
+async function netHostRun(action) {
+  let extra = null, confirmText = netHostCmd(action);
+  if (action === "host_set") {
+    const n = netHostName();
+    if (!netHostValid(n)) {
+      toast("Name must be letters, numbers and dashes, 1\u201363 characters, no dash at either end", "err");
+      return;
+    }
+    extra = {name: n};
+    confirmText = "Set this node's name to \u201c" + n + "\u201d?\n\n" + confirmText;
+  }
+  if (!await confirm("Run this on the node?\n\n" + confirmText)) return;
+  netRun(action, "", extra);
+}
+
+function netHostCopy(action) {
+  const titles = {host_set: "1. Set hostname", host_avahi: "2. Activate name announcer",
+                  host_test: "3. Test"};
+  const con = document.getElementById("net-host-console-" + action);
+  const out = con ? con.textContent : "(not run yet)";
+  netCopy("Step " + titles[action] + "\n$ " + netHostCmd(action).split("\n").join("\n$ ") +
+          "\n\n--- output ---\n" + out);
+}
+
+async function netRun(action, target, extra) {
+  const con = netConsoleFor(action);
+  if (con) con.textContent = "starting\u2026";
+  const body = {action: action};
+  if (target) body.target = target;
+  if (extra) { for (var k in extra) body[k] = extra[k]; }
+  const d = await api("/api/net/run", "POST", body);
+  if (!d || !d.ok) {
+    if (con) con.textContent = (d && d.message) ? d.message : "could not start";
+    toast((d && d.message) || "Could not start", "err");
+    netSetBusy(false);
+    return;
+  }
+  if (!_netTimer) _netTimer = setInterval(netPoll, 1200);
+  netPoll();
+}
+
+async function netPoll() {
+  const j = await api("/api/net/job");
+  netApplyJob(j || {});
+  if (!j || j.status !== "running") {
+    if (_netTimer) { clearInterval(_netTimer); _netTimer = null; }
+  }
+}
+
+async function netCancel() {
+  const d = await api("/api/net/cancel", "POST", {});
+  if (d && d.message) toast(d.message, d.ok ? "ok" : "err");
+  netPoll();
+}
+
+function netCopy(text) { _copyWithVerify(text); }
+
+// ---- card: Hostname & name announcer ----
+function netHostName() {
+  const el = document.getElementById("net-host-name");
+  return el ? el.value.trim().toLowerCase() : "";
+}
+
+// ---- card: Reflectors ----
+function netRenderReflectors(refl) {
+  const card = document.getElementById("net-ref-card");
+  const sel  = document.getElementById("net-ref-select");
+  if (!card || !sel) return;
+  const groups = (refl && refl.available && refl.groups) ? refl.groups : [];
+  let total = 0;
+  groups.forEach(function(g) { total += (g.entries ? g.entries.length : 0); });
+  if (!total) { card.style.display = "none"; return; }
+  card.style.display = "";
+  let html = "";
+  groups.forEach(function(g) {
+    if (!g.entries || !g.entries.length) return;
+    html += '<optgroup label="' + _esc(g.label || g.mode) + '">';
+    g.entries.forEach(function(e, i) {
+      const ok = !!e.ok;
+      const lbl = _esc(e.name) +
+        (ok ? (" \u00b7 " + _esc(e.host)) : (" \u2014 " + _esc(e.reason || "no address")));
+      html += '<option data-mode="' + _esc(g.mode) + '" data-idx="' + i +
+        '" data-ok="' + (ok ? "1" : "0") + '"' + (ok ? "" : " disabled") + ">" +
+        lbl + "</option>";
+    });
+    html += "</optgroup>";
+  });
+  sel.innerHTML = html;
+  netApplyRefButtons();
+}
+
+function netApplyRefButtons() {
+  const sel   = document.getElementById("net-ref-select");
+  const ping  = document.getElementById("net-ref-ping");
+  const trace = document.getElementById("net-ref-trace");
+  if (!sel || !ping || !trace) return;
+  const opt   = sel.options[sel.selectedIndex];
+  const okSel = !!(opt && opt.getAttribute("data-ok") === "1");
+  sel.disabled   = _netBusy;
+  ping.disabled  = _netBusy || !okSel;
+  trace.disabled = _netBusy || !_netMtrInstalled || !okSel;
+}
+
+function netRunRef(action) {
+  const sel = document.getElementById("net-ref-select");
+  if (!sel) return;
+  const opt = sel.options[sel.selectedIndex];
+  if (!opt || opt.getAttribute("data-ok") !== "1") return;
+  netRun(action, null, {mode: opt.getAttribute("data-mode"),
+                        idx:  opt.getAttribute("data-idx")});
 }
 
 // ========================================================================
@@ -10243,6 +11041,388 @@ async function m17Copy() {
 }
 
 // ========================================================================
+// TAB: SVX
+// ========================================================================
+let _svxLoadedContent = null;
+let _svxLoadedLabel = "";
+let _svxFormFilled = false;
+let _svxRecheck = null;
+
+window.loadTab_svx = function() { loadSvx(); };
+
+function _svxRenderChecks(d) {
+  const body = document.getElementById("svx-body-checks");
+  if (body) {
+    const rows = d.checks || [];
+    let html = `<table class="dvsm-compat-tbl">`;
+    rows.forEach(c => { html += _compatRowHtml(c.key, c.enables, c.status, c.fix); });
+    body.innerHTML = html + `</table>`;
+  }
+  const n = d.count || {};
+  const parts = [];
+  if (n.pass) parts.push(n.pass + " pass");
+  if (n.fail) parts.push(n.fail + " fail");
+  if (n.warn) parts.push(n.warn + " warn");
+  const sub = document.getElementById("svx-checks-sub");
+  if (sub) sub.textContent = parts.join(", ") || "svxlink.conf · rpt.conf · extensions.conf · log";
+  const status = !d.installed ? "fail" : n.fail ? "fail" : n.warn ? "warn" : "pass";
+  _dvsmSetBadge("svx-badge-checks", status, !d.installed ? "MISSING" : n.fail ? n.fail + " FAIL" : n.warn ? "WARN" : "PASS");
+}
+
+function _svxRenderConn(d) {
+  const r = d.reflector || {};
+  const set = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== "") el.value = v; };
+  if (!_svxFormFilled) {
+    set("svx-host", r.host);
+    set("svx-port", r.port);
+    set("svx-tg", r.tg);
+    set("svx-mon", r.monitor);
+    _svxFormFilled = true;
+  }
+  const key = document.getElementById("svx-key");
+  if (key) key.placeholder = r.key_set ? "blank = keep current" : "from the sysop";
+  const sub = document.getElementById("svx-conn-sub");
+  if (sub) sub.textContent = r.host ? `Now: ${r.host}:${r.port} as ${r.callsign || "?"}` : "Not set up yet";
+  _dvsmSetBadge("svx-badge-conn", r.host ? "pass" : "info", r.host ? "SET" : "NOT SET");
+  const btn = document.getElementById("svx-conn-btn");
+  if (btn) btn.disabled = !d.installed;
+}
+
+function _svxFillFiles(files) {
+  const sel = document.getElementById("svx-file");
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = (files || []).map(f => `<option value="${_esc(f)}">${_esc(f)}</option>`).join("");
+  if (cur && (files || []).includes(cur)) sel.value = cur;
+  else if ((files || []).includes("svxlink.conf")) sel.value = "svxlink.conf";
+}
+
+async function loadSvx() {
+  _dvsmSetBadge("svx-badge-checks", "info", "...");
+  _dvsmSetBadge("svx-badge-conn", "info", "...");
+  const d = await api("/api/svx");
+  if (!d || !d.ok) {
+    _dvsmSetBadge("svx-badge-checks", "fail", "ERR");
+    _dvsmSetBadge("svx-badge-conn", "fail", "ERR");
+    toast("SVX: failed to load", "warn");
+    return;
+  }
+  _svxRenderChecks(d);
+  _svxRenderConn(d);
+  _svxFillFiles(d.files);
+}
+
+async function svxRestart() {
+  if (!await confirm("Restart svxlink-usrp?")) return;
+  const d = await api("/api/svx", "POST", {action: "restart"});
+  if (!d || !d.ok) { toast(d?.message || "Restart failed", "err"); return; }
+  toast("svxlink-usrp restarted", "ok");
+  setTimeout(loadSvx, 6000);
+}
+
+async function callsignSet(tab) {
+  const inp = document.getElementById(tab + "-call");
+  const note = document.getElementById(tab + "-call-note");
+  const btn = document.getElementById(tab + "-call-btn");
+  const callsign = ((inp || {}).value || "").trim().toUpperCase();
+  const route = tab === "m17" ? "/api/m17" : "/api/svx";
+  const show = (d) => {
+    if (!note) return;
+    note.style.display = "";
+    note.textContent = (d && d.message) || "No answer";
+    note.className = "dvsm-note " + (d && d.ok ? "src" : "err");
+  };
+  if (btn) btn.disabled = true;
+  const pre = await api(route, "POST", {action: "callsign", callsign, apply: false});
+  show(pre);
+  if (!pre || !pre.ok || !pre.changes) {
+    if (btn) btn.disabled = false;
+    if (!pre || !pre.ok) toast(pre?.message || "Callsign not set", "err");
+    return;
+  }
+  if (!await confirm(`Set the callsign to ${callsign}?\n\nThe changes are listed in the Callsign card.`)) {
+    if (btn) btn.disabled = false;
+    return;
+  }
+  const d = await api(route, "POST", {action: "callsign", callsign, apply: true});
+  if (btn) btn.disabled = false;
+  show(d);
+  if (!d || !d.ok) { toast(d?.message || "Callsign not set", "err"); return; }
+  toast(`Callsign set to ${callsign}`, "ok");
+  if (inp) inp.value = "";
+  if (tab === "m17") loadM17(); else loadSvx();
+}
+
+async function svxConnect() {
+  const v = id => (document.getElementById(id) || {}).value || "";
+  const host = v("svx-host").trim(), port = v("svx-port").trim();
+  if (!await confirm(`Connect SvxLink to ${host}:${port}?\n\nThis changes svxlink.conf (a copy of the first version is kept) and restarts svxlink-usrp.`)) return;
+  const btn = document.getElementById("svx-conn-btn");
+  if (btn) btn.disabled = true;
+  const note = document.getElementById("svx-conn-note");
+  const d = await api("/api/svx", "POST", {action: "connect", host, port, key: v("svx-key"),
+                                           tg: v("svx-tg").trim(), monitor: v("svx-mon").trim()});
+  if (btn) btn.disabled = false;
+  if (note) {
+    note.style.display = "";
+    note.textContent = (d && d.message) || "No answer";
+    note.className = "dvsm-note " + (d && d.ok ? "src" : "err");
+  }
+  if (!d || !d.ok) { toast(d?.message || "Connect failed", "err"); return; }
+  const key = document.getElementById("svx-key");
+  if (key) key.value = "";
+  toast("Reflector set; restarting", "ok");
+  _svxFormFilled = false;
+  clearTimeout(_svxRecheck);
+  _svxRecheck = setTimeout(loadSvx, 9000);
+}
+
+async function svxOpenEditor() {
+  const sel = document.getElementById("svx-file");
+  const label = sel ? sel.value : "";
+  if (!label) return;
+  const ta = document.getElementById("svx-textarea");
+  if (ta && _svxLoadedContent !== null && ta.value !== _svxLoadedContent && label !== _svxLoadedLabel) {
+    if (!await confirm(`Discard unsaved changes to ${_svxLoadedLabel}?`)) { sel.value = _svxLoadedLabel; return; }
+  }
+  const d = await api("/api/svx", "POST", {action: "read", label});
+  if (!d || !d.ok) { toast(d?.message || "Could not load the file", "err"); return; }
+  if (ta) ta.value = d.content || "";
+  findReset("svx");
+  _svxLoadedContent = d.content || "";
+  _svxLoadedLabel = label;
+  const pathEl = document.getElementById("svx-editor-path");
+  if (pathEl) pathEl.textContent = d.path;
+  const rb = document.getElementById("svx-restore-btn");
+  if (rb) rb.disabled = !d.has_backup;
+  const wrap = document.getElementById("svx-editor-wrap");
+  const tog = document.getElementById("svx-editor-toggle");
+  if (wrap) wrap.classList.add("open");
+  if (tog) tog.textContent = "▲ Collapse";
+}
+
+function svxToggleEditor() {
+  const wrap = document.getElementById("svx-editor-wrap");
+  const tog = document.getElementById("svx-editor-toggle");
+  if (!wrap) return;
+  const opening = !wrap.classList.contains("open");
+  wrap.classList.toggle("open", opening);
+  if (tog) tog.textContent = opening ? "▲ Collapse" : "▼ Expand";
+  if (opening) svxOpenEditor();
+}
+
+function svxDiscardEdit() {
+  const wrap = document.getElementById("svx-editor-wrap");
+  const tog = document.getElementById("svx-editor-toggle");
+  const ta = document.getElementById("svx-textarea");
+  if (wrap) wrap.classList.remove("open");
+  if (tog) tog.textContent = "▼ Expand";
+  if (ta) ta.value = "";
+  _svxLoadedContent = null;
+  findReset("svx");
+}
+
+async function svxSave() {
+  const ta = document.getElementById("svx-textarea");
+  if (!ta || !_svxLoadedLabel) return;
+  if (!await confirm(`Save changes to ${_svxLoadedLabel}?\n\nThe previous version is kept so you can restore it.`)) return;
+  const d = await api("/api/svx", "POST", {action: "save", label: _svxLoadedLabel, content: ta.value});
+  if (!d || !d.ok) { toast(d?.message || "Save failed", "err"); return; }
+  _svxLoadedContent = ta.value;
+  const rb = document.getElementById("svx-restore-btn");
+  if (rb) rb.disabled = false;
+  toast(d.message, "ok");
+  loadSvx();
+}
+
+async function svxRestore() {
+  if (!_svxLoadedLabel) return;
+  if (!await confirm(`Go back to the previous version of ${_svxLoadedLabel}?`)) return;
+  const d = await api("/api/svx", "POST", {action: "restore", label: _svxLoadedLabel});
+  if (!d || !d.ok) { toast(d?.message || "Restore failed", "err"); return; }
+  toast(d.message, "ok");
+  _svxLoadedContent = null;
+  svxOpenEditor();
+  loadSvx();
+}
+
+async function svxCopy() {
+  const ta = document.getElementById("svx-textarea");
+  if (!ta || !ta.value) { toast("Nothing to copy", "err"); return; }
+  await _copyWithVerify(ta.value);
+}
+
+// ========================================================================
+// TAB: Zello
+// ========================================================================
+// ---- general ----
+function _zelloRenderInstall(bodyId, badgeId, inst) {
+  _renderInstallTable(bodyId, badgeId, inst, {
+    binDefault: "/opt/asl-zello-bridge/venv/bin/asl-zello-bridge",
+    binLabel:   "Bridge installed (pip+venv or setup.py)",
+    binFix:     "See README — pip+venv install (recommended) or deprecated setup.py",
+    unit:       "asl-zello-bridge",
+    unitFix:    "Copy asl-zello-bridge.service to /etc/systemd/system/ → systemctl daemon-reload",
+  });
+}
+
+function _zelloRenderStatus(bodyId, status, inst) {
+  const body = document.getElementById(bodyId);
+  if (!body) return;
+
+  const chip = (label, ok, warnOnly) => {
+    const cls = ok ? "pass" : (warnOnly ? "warn" : "fail");
+    const bc  = _dvsmBadgeClass(cls);
+    return `<span class="dpbadge ${bc}" style="margin-right:.4rem">${_esc(label)}</span>`;
+  };
+
+  let html = `<div style="padding:.5rem .6rem">`;
+  html += chip("Service: " + (inst.service_active ? "active" : "inactive"), inst.service_active);
+  html += chip("Auth: " + (status.authenticated ? "logged in" : "not authenticated"), status.authenticated);
+  html += chip("Channel: " + (status.channel_ready ? "ready" : "not ready"), status.channel_ready);
+  if (status.currently_keyed) {
+    html += chip("On air: " + (status.keyed_by || "unknown"), true);
+  }
+  html += `</div>`;
+
+  const notes = [];
+  if (status.last_activity) {
+    const rel = status.last_activity_at ? ` (${_esc(status.last_activity_at)})` : "";
+    notes.push(`<div class="dvsm-note src">Last activity: ${_esc(status.last_activity)}${rel}</div>`);
+  }
+  if (status.last_warn) {
+    notes.push(`<div class="dvsm-note warn">&#x26A0; ${_esc(status.last_warn)}</div>`);
+  }
+  if (status.last_error) {
+    notes.push(`<div class="dvsm-note err">&#x2717; ${_esc(status.last_error)}</div>`);
+  }
+  if (!status.journal_ok) {
+    notes.push(`<div class="dvsm-note src">No journal history yet — status will populate once the service has logged something</div>`);
+  }
+
+  body.innerHTML = html + notes.join("");
+}
+
+function _zelloRenderSample(bodyId, rawText) {
+  _zelloSampleText = rawText;
+  _renderSampleCode(bodyId, rawText, /^\s*#/, /^(Environment=[^=]+)(=)(.*)/);
+}
+
+function zelloCopySample(btn) {
+  dvsmCopy(btn, _zelloSampleText);
+  const orig = btn.textContent;
+  btn.textContent = "✓ Copied";
+  setTimeout(() => { btn.textContent = orig; }, 1400);
+}
+
+async function loadZello() {
+  ["install", "config"].forEach(k =>
+    _dvsmSetBadge("zello-badge-" + k, "info", "...")
+  );
+
+  const d = await api("/api/zello");
+  if (!d || !d.ok) {
+    ["install", "config"].forEach(k =>
+      _dvsmSetBadge("zello-badge-" + k, "fail", "ERR")
+    );
+    toast("Zello: failed to load config", "warn");
+    return;
+  }
+
+  _zelloOverridePath = d.override_path || "";
+
+  _zelloRenderInstall("zello-body-install", "zello-badge-install", d.install || {});
+  _zelloRenderStatus("zello-body-status", d.status || {}, d.install || {});
+  _dvsmRenderAccount("zello-body-config", "zello-badge-config", d.config || {}, "zello");
+  _dvsmRenderCompat("zello-body-compat", d.compat || []);
+  _zelloRenderSample("zello-body-sample", d.sample_override || "");
+
+  const pathEl = document.getElementById("zello-config-path");
+  if (pathEl) {
+    pathEl.textContent = `${d.config?.mode === "work" ? "Work" : "Free"} mode — ${_zelloOverridePath}`;
+  }
+
+  window._zelloEditableCache = d.editable_content || "";
+}
+
+async function zelloOpenEditor() {
+  const taExisting = document.getElementById("zello-textarea");
+  if (taExisting && _zelloLoadedContent !== null && taExisting.value !== _zelloLoadedContent) {
+    if (!await confirm("Discard unsaved changes to the Zello override?")) return;
+  }
+
+  const d = await api("/api/zello");
+  if (!d || !d.ok) { toast(d?.message || "Could not load Zello config", "err"); return; }
+
+  const ta = document.getElementById("zello-textarea");
+  if (ta) ta.value = d.editable_content || "";
+  findReset("zello");
+  _zelloLoadedContent = d.editable_content || "";
+  _zelloOverridePath  = d.override_path || _zelloOverridePath;
+
+  const pathEl = document.getElementById("zello-editor-path");
+  if (pathEl) pathEl.textContent = _zelloOverridePath;
+
+  const wrap   = document.getElementById("zello-editor-wrap");
+  const togBtn = document.getElementById("zello-editor-toggle");
+  if (wrap)   wrap.classList.add("open");
+  if (togBtn) togBtn.textContent = "▲ Collapse";
+
+  if (wrap) wrap.closest(".s3-card").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function zelloToggleEditor() {
+  const wrap   = document.getElementById("zello-editor-wrap");
+  const togBtn = document.getElementById("zello-editor-toggle");
+  if (!wrap) return;
+  const opening = !wrap.classList.contains("open");
+  wrap.classList.toggle("open", opening);
+  if (togBtn) togBtn.textContent = opening ? "▲ Collapse" : "▼ Expand";
+  if (opening) zelloOpenEditor();
+}
+
+async function zelloAction(action) {
+  const verbs = {start: "Start", stop: "Stop", restart: "Restart"};
+  const verb  = verbs[action] || action;
+  if (!await confirm(`${verb} asl-zello-bridge?`)) return;
+  const d = await api("/api/zello", "POST", {action});
+  if (!d || !d.ok) { toast(d?.message || `${verb} failed`, "err"); return; }
+  toast(`asl-zello-bridge: ${verb.toLowerCase()}ed`, "ok");
+  setTimeout(loadZello, 1200);
+}
+
+function zelloDiscardEdit() {
+  const wrap   = document.getElementById("zello-editor-wrap");
+  const togBtn = document.getElementById("zello-editor-toggle");
+  if (wrap)   wrap.classList.remove("open");
+  if (togBtn) togBtn.textContent = "▼ Expand";
+  _zelloLoadedContent = null;
+}
+
+// ---- card: Edit Override ----
+async function zelloSave() {
+  const ta = document.getElementById("zello-textarea");
+  if (!ta) return;
+  const content = ta.value;
+  if (!await confirm(
+    "Save changes to the Zello systemd override?\n\n" +
+    "This overwrites override.conf on disk, including the plaintext password. " +
+    "Won't take effect until you Restart.")) return;
+
+  const d = await api("/api/zello", "POST", {action: "save_override_raw", content});
+  if (!d || !d.ok) { toast(d?.message || "Save failed", "err"); return; }
+  _zelloLoadedContent = content;
+  toast("Saved — restart to apply", "ok");
+  loadZello();
+}
+
+async function zelloCopy() {
+  const ta = document.getElementById("zello-textarea");
+  if (!ta || !ta.value) { toast("Nothing to copy", "err"); return; }
+  await _copyWithVerify(ta.value);
+}
+
+// ========================================================================
 // TAB: SD Card
 // ========================================================================
 // ---- general ----
@@ -10523,7 +11703,7 @@ function edToggleAslDvs() {
   }
 }
 
-const FIND_TEXTAREA = { ed: "ed-pinned", uf: "uf-textarea", allconf: "allconf-textarea", stfu: "stfu-textarea", m17: "m17-textarea" };
+const FIND_TEXTAREA = { ed: "ed-pinned", uf: "uf-textarea", allconf: "allconf-textarea", stfu: "stfu-textarea", m17: "m17-textarea", zello: "zello-textarea", svx: "svx-textarea" };
 const _findIdx = {};
 
 function findHits(ta, needle) {
@@ -10782,7 +11962,7 @@ async function edSave() {
 
   const visTabs = edGetTabVis();
   payload["ui.enabled_tabs"] = visTabs.join(",");
-  payload["ui.firewall_tab"] = "1";
+  payload["ui.svx_tab"] = "1";
 
   const d = await api("/api/config", "POST", payload);
   if (btn) btn.disabled = false;
@@ -10896,7 +12076,7 @@ async function openAppConfEditor(label) {
 }
 
 // ========================================================================
-// TAB: Ports -- port list and details
+// SHARED: Ports + Firewall
 // ========================================================================
 async function loadPorts() {
   const d = await api("/api/ports?proto=both");
@@ -11009,6 +12189,17 @@ function openPortPanel(p) {
       <button class="btn btn-purple btn-sm"
         onclick="ptViewJournal('${esc(p.service)}.service')">▤ Journal</button>
     </div>` : ""}
+    <div class="dpzone-lbl">Firewall</div>
+    <div id="pt-fw-state" style="padding:.25rem .9rem .35rem;font-family:var(--sans);
+      font-size:var(--fs-xs);${p.fw_state ? "" : "display:none"}">${p.fw_state ? `<span style="color:#fff">Currently</span>&nbsp;
+      <span style="color:${p.fw_state==="allow"?"var(--green)":"var(--red)"}">
+      ${p.fw_state==="allow"?"ALLOWED":"DENIED"}</span>` : ""}</div>
+    <div class="dpbtn-row">
+      <button class="btn btn-green btn-sm"
+        onclick="ptFwAllow('${p.port}','${p.proto}')">+ Allow ${p.port}/${p.proto}</button>
+      <button class="btn btn-red btn-sm"
+        onclick="ptFwDeny('${p.port}','${p.proto}')">✕ Deny ${p.port}/${p.proto}</button>
+    </div>
     <div id="dpanel-output" style="margin:.55rem .9rem;background:#0a1020;
       border:1px solid var(--border);border-radius:3px;min-height:60px;
       max-height:180px;overflow-y:auto;padding:.5rem .7rem;
@@ -11053,12 +12244,133 @@ function ptViewJournal(unit) {
   openJournalPopup(unit);
 }
 
-// ========================================================================
-// TAB: STFU + M17 -- shared card helpers
-// ========================================================================
+async function _ptFw(action, port, proto) {
+  _ptOut(`<span class="dp-out-dim">${action === "allow" ? "Allowing" : "Denying"} ${esc(port)}/${esc(proto)}…</span>`);
+  const d = await api("/api/firewall", "POST",
+    {action, port, proto, src: "Anywhere"});
+  if (!d) { toast("Server unreachable", "err"); _ptOut('<span class="dp-out-fail">Server unreachable</span>'); return; }
+  const msg = d.message || (d.ok ? "Rule added" : "Failed");
+  toast(msg, d.ok ? "ok" : "err");
+  _ptOut(`<span class="${d.ok ? "dp-out-ok" : "dp-out-fail"}">${esc(msg)}</span>`);
+  if (d.ok) {
+    const st = document.getElementById("pt-fw-state");
+    if (st) {
+      st.innerHTML = `<span style="color:#fff">Currently</span>&nbsp;` +
+        `<span style="color:${action === "allow" ? "var(--green)" : "var(--red)"}">` +
+        `${action === "allow" ? "ALLOWED" : "DENIED"}</span>`;
+      st.style.display = "";
+    }
+    if (typeof loadPorts === "function") loadPorts();
+  }
+}
+
+function ptFwAllow(port, proto) { return _ptFw("allow", port, proto); }
+
+function ptFwDeny(port, proto) { return _ptFw("deny", port, proto); }
 
 // ========================================================================
-// SHARED: STFU + M17
+// SHARED: Zello
+// ========================================================================
+function dvsmCopySecret(btn, fid) { dvsmCopy(btn, _dvsmSecrets.get(fid) || ""); }
+
+function dvsmReveal(eyeBtn, fid) {
+  _toggleReveal(eyeBtn, fid, _dvsmRevealed, _dvsmSecrets);
+}
+
+function _dvsmRenderAccount(bodyId, badgeId, acct, cardKey) {
+  _dvsmSetBadge(badgeId, acct.status);
+  const body = document.getElementById(bodyId);
+  if (!body) return;
+
+  if (!acct.fields) {
+    body.innerHTML = `<div class="dvsm-note err">&#x26A0; ${_esc(acct.error || "No data")}</div>`;
+    return;
+  }
+
+  let rows = "";
+  (acct.fields || []).forEach((f, i) => {
+    const fid = "dvsm-fv-" + cardKey + "-" + i;
+    let valTd, actTd;
+
+    if (f.masked) {
+      
+      _dvsmRevealed.delete(fid);
+      if (f.secret) {
+        _dvsmSecrets.set(fid, f.secret);
+        valTd = `<td class="dvsm-val-cell">` +
+                `<span id="${fid}" class="dvsm-val masked">` +
+                `&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;</span></td>`;
+        actTd = `<td class="dvsm-actions">` +
+                `<button class="dvsm-eye" title="Reveal"` +
+                ` onclick="dvsmReveal(this,'${fid}')">&#x1F441;</button>` +
+                `<button class="dvsm-copy"` +
+                ` onclick="dvsmCopySecret(this,'${fid}')">&#x2398;</button>` +
+                `</td>`;
+      } else {
+        
+        valTd = `<td class="dvsm-val-cell">` +
+                `<span class="dvsm-val placeholder">${_esc(f.note || "not found")}</span></td>`;
+        actTd = `<td class="dvsm-actions"></td>`;
+      }
+    } else {
+      const raw = (f.value !== null && f.value !== undefined) ? String(f.value) : "—";
+      const noteHtml = f.note
+        ? `<span style="display:block;font-size:var(--fs-xs);color:#fff;margin-top:.1rem">` +
+          `${_esc(f.note)}</span>`
+        : "";
+      valTd = `<td class="dvsm-val-cell">` +
+              `<span class="dvsm-val${raw === "—" ? " placeholder" : ""}">` +
+              `${_esc(raw)}</span>${noteHtml}</td>`;
+      actTd = raw !== "—"
+        ? `<td class="dvsm-actions">` +
+          `<button class="dvsm-copy" data-copyval="${_esc(raw)}"` +
+          ` onclick="dvsmCopyAttr(this)">&#x2398;</button></td>`
+        : `<td class="dvsm-actions"></td>`;
+    }
+    rows += `<tr><td class="dvsm-lbl">${_esc(f.label)}</td>${valTd}${actTd}</tr>`;
+  });
+
+  let notesHtml = "";
+  (acct.notes   || []).forEach(n => {
+    notesHtml += `<div class="dvsm-note warn">&#x26A0; ${_esc(n)}</div>`;
+  });
+  (acct.missing || []).forEach(n => {
+    notesHtml += `<div class="dvsm-note err">&#x2717; ${_esc(n)}</div>`;
+  });
+  if (acct.error) {
+    notesHtml += `<div class="dvsm-note src">Source error: ${_esc(acct.error)}</div>`;
+  }
+
+  body.innerHTML = `<table class="dvsm-fields">${rows}</table>${notesHtml}`;
+}
+
+function _dvsmRenderCompat(bodyId, compat) {
+  const body = document.getElementById(bodyId);
+  if (!body) return;
+  if (!compat || !compat.length) {
+    body.innerHTML = `<div class="stub-panel" style="min-height:40px">No checks available</div>`;
+    return;
+  }
+
+  let html = "";
+  let curFile = null;
+  compat.forEach(c => {
+    const fileKey = (c.source || "").split(/[\s[]/)[0];
+    if (fileKey !== curFile) {
+      if (curFile !== null) html += `</table>`;
+      curFile = fileKey;
+      html += `<span class="dvsm-sec-lbl">${_esc(c.source)}</span>` +
+              `<table class="dvsm-compat-tbl">`;
+    }
+    const sub = c.fix || (c.status === "info" && c.value ? c.value : null);
+    html += _compatRowHtml(c.key, c.enables, c.status, sub);
+  });
+  if (curFile !== null) html += `</table>`;
+  body.innerHTML = html;
+}
+
+// ========================================================================
+// SHARED: STFU + M17 + Zello
 // ========================================================================
 function _dvsmBadgeClass(status) {
   return {pass: "dpbadge-state-active",
@@ -11558,8 +12870,6 @@ def login_ui_inject(html, input_id, nonce=""):
 
 _HTML_BYTES = login_ui_inject(_HTML_SRC, "login-pw").encode("utf-8")
 _HTML_GZIP  = gzip.compress(_HTML_BYTES, compresslevel=6)
-_HTML_LITE_BYTES = re.sub(rb"@font-face\{[^}]*\}\n?", b"", _HTML_BYTES)
-_HTML_LITE_GZIP  = gzip.compress(_HTML_LITE_BYTES, compresslevel=6)
 
 def _set_tls_note(note: str) -> None:
     global _HTML_BYTES, _HTML_GZIP, _HTML_LITE_BYTES, _HTML_LITE_GZIP
@@ -12006,9 +13316,9 @@ def _pw_stamp() -> str:
 def _issue_session():
     return auth_issue(_SESS_POLICY, _pw_stamp(), _log)
 
-def _check_session(token: str) -> bool:
+def _check_session(token: str, touch: bool = True) -> bool:
     _sess_local.renew = 0
-    ok, age = auth_check(token, _SESS_POLICY, _pw_stamp(), True, _log)
+    ok, age = auth_check(token, _SESS_POLICY, _pw_stamp(), touch, _log)
     if ok and age:
         _sess_local.renew = age
     return ok
@@ -12500,6 +13810,7 @@ def with_work_ms(cls):
 
 AMI_CONF = os.environ.get("SYSMON_AMI_CONF", "/etc/asterisk/manager.conf")
 AMICMD = AmiCmd(AMI_CONF)
+_page_etags: dict = {}
 
 
 def _asterisk_read(command: str, timeout: int = 6) -> "tuple[str, str]":
@@ -12511,12 +13822,8 @@ def _asterisk_read(command: str, timeout: int = 6) -> "tuple[str, str]":
     return ("", text.strip()) if not ok else (text.strip(), "")
 
 
-_page_etags: dict = {}
-
-
 @with_work_ms
 class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
 
     timeout = 20
 
@@ -12550,59 +13857,15 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def send_response(self, code, message=None):
-        self._sent_length = code in (204, 304)
-        super().send_response(code, message)
-
-    def send_header(self, keyword, value):
-        if keyword.lower() in ("content-length", "transfer-encoding"):
-            self._sent_length = True
-        super().send_header(keyword, value)
-
-    def _keep_alive_ok(self) -> bool:
-        try:
-            with self.server._per_ip_lock:
-                held = self.server._per_ip.get(self.client_address[0], 0)
-        except AttributeError:
-            return True
-        return held <= _MAX_CONNS_PER_IP // 2
-
-    def end_headers(self):
-        if not (getattr(self, "_sent_length", False) and self.command == "GET" and self._keep_alive_ok()):
-            self.send_header("Connection", "close")
-        super().end_headers()
-
     def _accepts_gzip(self) -> bool:
         return "gzip" in self.headers.get("Accept-Encoding", "")
 
-    def _wants_lite_page(self) -> bool:
-        if self.headers.get("Save-Data", "").strip().lower() == "on":
-            return True
-        for part in self.headers.get("Cookie", "").split(";"):
-            if part.strip() == "asl_slow=on":
-                return True
-        return False
-
     def send_json(self, data: dict, status: int = 200, extra_headers: dict = None) -> None:
         raw = json.dumps(data, separators=(",", ":")).encode()
-        etag = ""
-        if self.command == "GET" and status == 200:
-            etag = '"' + hashlib.md5(raw).hexdigest() + '"'
-            if self.headers.get("If-None-Match", "") == etag:
-                self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-store")
-                renew = self.__dict__.pop("_renew_cookie", None)
-                if renew:
-                    self.send_header("Set-Cookie", _session_cookie_header(renew[0], renew[1], self._secure()))
-                self.end_headers()
-                return
         self.send_response(status)
         self.send_header("Content-Type",          "application/json")
         self.send_header("Cache-Control",          "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        if etag:
-            self.send_header("ETag", etag)
         renew = self.__dict__.pop("_renew_cookie", None)
         if renew and not (extra_headers and "Set-Cookie" in extra_headers):
             self.send_header("Set-Cookie", _session_cookie_header(renew[0], renew[1], self._secure()))
@@ -12629,22 +13892,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def send_html(self) -> None:
-        lite = self._wants_lite_page()
         packed = self._accepts_gzip()
-        if packed:
-            body = _HTML_LITE_GZIP if lite else _HTML_GZIP
-        else:
-            body = _HTML_LITE_BYTES if lite else _HTML_BYTES
+        body = _HTML_GZIP if packed else _HTML_BYTES
         etag = _page_etags.get(id(body))
         if etag is None:
             etag = _page_etags[id(body)] = etag_of(body)
-        self.send_response(200 if not etag_match(self.headers.get("If-None-Match", ""), etag) else 304)
+        unchanged = etag_match(self.headers.get("If-None-Match", ""), etag)
+        self.send_response(304 if unchanged else 200)
         self.send_header("Content-Type",          "text/html; charset=utf-8")
         self.send_header("Cache-Control",          "no-cache")
         self.send_header("ETag",                   etag)
-        self.send_header("Vary",                   "Accept-Encoding, Cookie")
+        self.send_header("Vary",                   "Accept-Encoding")
         self.send_header("X-Content-Type-Options", "nosniff")
-        if etag_match(self.headers.get("If-None-Match", ""), etag):
+        if unchanged:
             self.end_headers()
             return
         if packed:
@@ -12837,6 +14097,11 @@ def _route_net_job_get(h: "Handler") -> None:
 def _route_html(h: Handler) -> None:
     h.send_html()
 
+def _zello_quick_installed() -> bool:
+    if _ZELLO_VENV_BIN.exists() and os.access(str(_ZELLO_VENV_BIN), os.X_OK):
+        return True
+    return any(p.exists() for p in _ZELLO_SERVICE_PATHS)
+
 def _route_status(h: Handler) -> None:
     snap   = get_state_snapshot()
     mem    = snap.get("memory") or {}
@@ -12866,6 +14131,7 @@ def _route_status(h: Handler) -> None:
         "quick_tests":    snap.get("quick_tests", {}),
         "port_conflicts": snap.get("port_conflicts", {}),
         "needs_restart":  snap.get("needs_restart", False),
+        "zello_installed": _zello_quick_installed(),
         "wifimon_shutdown": snap.get("wifimon_shutdown") or {"active": False},
         "reg_summary":    _reg_summary_for_page(),
     })
@@ -12927,563 +14193,60 @@ def _route_abinfo(h: Handler) -> None:
         "ts":        digital.get("ts",     ""),
     })
 
-_REGISTER_LOOSE_RE = re.compile(r'^\s*register\s*[=:]', re.IGNORECASE)
+_SEC_SSHD_CONFIG     = Path("/etc/ssh/sshd_config")
+_SEC_SSHD_CONFIG_DIR = Path("/etc/ssh/sshd_config.d")
 
-_PLACEHOLDER_NODES = frozenset({"1999", "1998"})
+def _sec_sshd_directives() -> "tuple[dict, list, list]":
+    directives: dict = {}
+    read_files: list = []
+    truncated:  list = []
+    seen:       set  = set()
 
-_PRIVATE_NODE_MAX  = 2000
+    def _walk(path: Path, depth: int = 0) -> None:
+        if depth > 4 or str(path) in seen:
+            return
+        seen.add(str(path))
+        content, err = read_path_file(path)
+        if err:
+            return
+        read_files.append(str(path))
+        if "[truncated" in content:
+            truncated.append(str(path))
+        for line in content.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            key, val = parts[0].lower(), parts[1].strip()
+            if key == "match":
+                break
+            if key == "include":
+                for pattern in val.split():
+                    if not pattern.startswith("/"):
+                        pattern = str(_SEC_SSHD_CONFIG.parent / pattern)
+                    try:
+                        matches = sorted(Path("/").glob(pattern.lstrip("/")))
+                    except Exception as exc:
+                        log.debug("security: sshd Include %s: %s", pattern, exc)
+                        continue
+                    for m in matches:
+                        if m.is_file():
+                            _walk(m, depth + 1)
+                continue
+            directives.setdefault(key, val.split()[0].lower())
 
-_STATPOST_URL_RE   = re.compile(
-    r'^https?://stats\.allstarlink\.org/uhandler\b', re.IGNORECASE
-)
+    if _SEC_SSHD_CONFIG.exists():
+        _walk(_SEC_SSHD_CONFIG)
+    try:
+        if _SEC_SSHD_CONFIG_DIR.is_dir():
+            for f in sorted(_SEC_SSHD_CONFIG_DIR.glob("*.conf")):
+                _walk(f, 1)
+    except Exception as exc:
+        log.debug("security: sshd_config.d: %s", exc)
 
-_NODE_LOOKUP_VALUES = frozenset({"dns", "file", "both"})
-
-_DEFAULT_DNS_DOMAIN = "nodes.allstarlink.org"
-
-def _scan_register_lines(content: str) -> dict:
-
-    entries:   list = []
-    malformed: list = []
-    passwords: dict = {}
-    for line in content.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith(";") or stripped.startswith("#"):
-            continue
-        m = _REGISTER_RE.match(line)
-        if m:
-            node, pwd = m.group(1).strip(), m.group(2).strip()
-            entries.append((node, bool(pwd)))
-            if pwd:
-                passwords[node] = pwd
-            continue
-        if _REGISTER_LOOSE_RE.match(line):
-            malformed.append(stripped)
-    return {"entries": entries, "malformed": malformed, "passwords": passwords}
-
-def _reg_scan_allmon3(content: str) -> "dict[str, dict]":
-
-    nodes: "dict[str, dict]" = {}
-    section = ""
-    kv: "dict[str, str]" = {}
-
-    def _flush(sec: str, kv: dict) -> None:
-        if sec and sec.isdigit():
-            nodes[sec] = dict(kv)
-
-    for raw_line in content.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(("#", ";")):
-            continue
-        sm = _DVS_SECTION_RE.match(raw_line)
-        if sm:
-            _flush(section, kv)
-            section, kv = sm.group(1).strip(), {}
-            continue
-        m = _DVS_KV_RE.match(raw_line)
-        if m:
-            kv[m.group(1)] = m.group(2).strip()
-    _flush(section, kv)
-    return nodes
-
-def _reg_scan_rpt_conf(content: str) -> "tuple[dict, dict]":
-
-    sections, node_sects = _rpt_scan(content)
-    general_kv = next((kv for s, kv in sections.items()
-                        if s.strip().lower() == "general"), {})
-    return node_sects, general_kv
-
-_REG_STATUS_RANK = {"fail": 3, "warn": 2, "info": 1, "none": 1, "pass": 0}
-
-def _reg_overall_status(checks: list) -> str:
-    if not checks:
-        return "info"
-    worst = max(checks, key=lambda c: _REG_STATUS_RANK.get(c.get("status"), 1))
-    return worst.get("status") or "info"
-
-def _reg_load_context() -> dict:
-    http_content, http_err = read_asterisk_file("rpt_http_registrations.conf")
-    iax_content,  iax_err  = read_asterisk_file("iax.conf")
-    rpt_content,  rpt_err  = read_asterisk_file("rpt.conf")
-
-    empty_scan = {"entries": [], "malformed": [], "passwords": {}}
-    http_scan = _scan_register_lines(http_content) if not http_err else dict(empty_scan)
-    iax_scan  = _scan_register_lines(iax_content)  if not iax_err  else dict(empty_scan)
-
-    return {
-        "http_content": http_content, "http_err": http_err, "http_scan": http_scan,
-        "iax_content":  iax_content,  "iax_err":  iax_err,  "iax_scan":  iax_scan,
-        "rpt_content":  rpt_content,  "rpt_err":  rpt_err,
-    }
-
-def _reg_node_password_checks(entries: list, label: str) -> list:
-    checks = []
-    for node, has_pwd in entries:
-        node_ok = node.isdigit() and len(node) >= 4
-        checks.append({
-            "title":  f"{label} Node {node}",
-            "value":  node if node_ok else "invalid",
-            "status": "pass" if node_ok else "fail",
-            "note":   None, "url": None,
-        })
-        checks.append({
-            "title":  "Password", "value": None,
-            "status": "pass" if has_pwd else "fail",
-            "note":   _ASL_NOTE, "url": _ASL_URL,
-        })
-    return checks
-
-def _reg_dual_check(http_active: bool, iax_active: bool) -> list:
-    if http_active and iax_active:
-        return [{
-            "title":  "Dual registration",
-            "value":  "HTTP and IAX both active",
-            "status": "warn",
-            "note":   ("Don't register with both — wastes server load for "
-                       "no gain. Pick one, comment out the other."),
-            "url":    "https://allstarlink.github.io/adv-topics/httpreg/",
-        }]
-    return [{
-        "title":  "Dual registration",
-        "value":  "single protocol only",
-        "status": "pass",
-        "note":   None, "url": None,
-    }]
-
-def _reg_syntax_checks(scan: dict, label: str) -> list:
-    malformed = scan["malformed"]
-    if malformed:
-        return [{
-            "title":  f"{label} register line syntax",
-            "value":  malformed[0][:60],
-            "status": "fail",
-            "note":   ("Looks like a register line but doesn't match the "
-                       "required register=> node:password@host syntax "
-                       "(missing arrow is a common copy/paste mistake)."),
-            "url":    None,
-        }]
-    return [{
-        "title":  f"{label} register line syntax",
-        "value":  "no malformed lines",
-        "status": "pass",
-        "note":   None, "url": None,
-    }]
-
-def _reg_placeholder_check(entries: list, label: str) -> list:
-    if not entries:
-        return []
-    hits = [n for n, _ in entries if n in _PLACEHOLDER_NODES]
-    if hits:
-        return [{
-            "title":  f"{label} placeholder node number",
-            "value":  hits[0],
-            "status": "fail",
-            "note":   "Template default left unchanged — set your real assigned node number.",
-            "url":    None,
-        }]
-    return [{
-        "title":  f"{label} placeholder node number",
-        "value":  "none found",
-        "status": "pass",
-        "note":   None, "url": None,
-    }]
-
-def _reg_module_checks(http_active: bool, iax_active: bool) -> list:
-    if not http_active and not iax_active:
-        return []
-    http_mod = module_state("res_rpt_http_registrations.so")
-    if http_active and http_mod == "noload":
-        return [{
-            "title":  "res_rpt_http_registrations.so",
-            "value":  "noload",
-            "status": "fail",
-            "note":   "HTTP registration is configured but the module is set to noload in modules.conf.",
-            "url":    None,
-        }]
-    if http_active:
-        return [{
-            "title":  "res_rpt_http_registrations.so",
-            "value":  http_mod,
-            "status": "pass" if http_mod in ("load", "require", "blank") else "warn",
-            "note":   None, "url": None,
-        }]
-    if iax_active and http_mod in ("load", "require"):
-        return [{
-            "title":  "res_rpt_http_registrations.so",
-            "value":  http_mod,
-            "status": "warn",
-            "note":   "Only IAX registration is configured, but the HTTP registration module is still loaded.",
-            "url":    None,
-        }]
-    return [{
-        "title":  "res_rpt_http_registrations.so",
-        "value":  http_mod,
-        "status": "pass",
-        "note":   None, "url": None,
-    }]
-
-def _reg_node_coverage_checks(node_sects: dict, registered_nodes: set) -> list:
-    checks = []
-    for nid in sorted(node_sects.keys(), key=int):
-        is_private = nid.isdigit() and int(nid) < _PRIVATE_NODE_MAX
-        if is_private:
-            checks.append({
-                "title":  f"rpt.conf node {nid}",
-                "value":  "private node — registration not required",
-                "status": "pass",
-                "note":   None, "url": None,
-            })
-        elif registered_nodes and nid not in registered_nodes:
-            checks.append({
-                "title":  f"rpt.conf node {nid}",
-                "value":  "no matching registration entry",
-                "status": "warn",
-                "note":   ("Node exists in rpt.conf but isn't in either registration "
-                           "file — check for a typo'd node number."),
-                "url":    None,
-            })
-        else:
-            checks.append({
-                "title":  f"rpt.conf node {nid}",
-                "value":  "has matching registration entry",
-                "status": "pass",
-                "note":   None, "url": None,
-            })
-    return checks
-
-def _reg_lookup_settings_checks(general_kv: dict) -> list:
-    checks = []
-    method = general_kv.get("node_lookup_method", "").strip().lower()
-    if method:
-        checks.append({
-            "title":  "node_lookup_method",
-            "value":  method,
-            "status": "pass" if method in _NODE_LOOKUP_VALUES else "warn",
-            "note":   (None if method in _NODE_LOOKUP_VALUES
-                       else f"Expected one of {', '.join(sorted(_NODE_LOOKUP_VALUES))}."),
-            "url":    None,
-        })
-    domain = general_kv.get("dns_node_domain", "").strip()
-    if domain and domain != _DEFAULT_DNS_DOMAIN:
-        checks.append({
-            "title":  "dns_node_domain",
-            "value":  domain,
-            "status": "info",
-            "note":   f"Overridden from the default ({_DEFAULT_DNS_DOMAIN}) — confirm this is intentional.",
-            "url":    None,
-        })
-    return checks
-
-def _reg_statpost_checks(node_sects: dict, http_entries: list) -> list:
-    checks = []
-    for nid in sorted(node_sects.keys(), key=int):
-        kv = node_sects[nid]
-        statpost = kv.get("statpost_url", "").strip()
-        if not statpost:
-            continue
-        url_ok = bool(_STATPOST_URL_RE.match(statpost))
-        checks.append({
-            "title":  f"statpost {nid}",
-            "value":  statpost if url_ok else "unexpected URL",
-            "status": "pass" if url_ok else "warn",
-            "note":   None, "url": None,
-        })
-        has_reg_entry = any(n == nid and pwd for n, pwd in http_entries)
-        checks.append({
-            "title":  f"statpost {nid} credential",
-            "value":  ("matches HTTP registration password" if has_reg_entry
-                       else "no matching HTTP registration password"),
-            "status": "pass" if has_reg_entry else "warn",
-            "note":   (None if has_reg_entry else
-                       ("statpost can 401 even on an otherwise healthy node if this "
-                        "node/password pair drifts from rpt_http_registrations.conf — "
-                        "this doesn't block registration itself.")),
-            "url":    None,
-        })
-    return checks
-
-def _reg_ami_checks(http_passwords: dict) -> list:
-    checks = []
-
-    allmon3_path = _ALLMON3_DIR / "allmon3.ini"
-    allmon3_content, allmon3_err = read_path_file(allmon3_path) if allmon3_path.is_file() \
-        else ("", f"File not found: {allmon3_path}")
-    manager_content, manager_err = read_asterisk_file("manager.conf")
-
-    if allmon3_err or manager_err:
-        return checks
-
-    allmon3_nodes = _reg_scan_allmon3(allmon3_content)
-    manager_users = {s: kv for s, kv in _parse_sections(manager_content).items()
-                      if s.strip().lower() != "general"}
-
-    for nid in sorted(allmon3_nodes.keys(), key=lambda n: (not n.isdigit(), n)):
-        am_user = allmon3_nodes[nid].get("user", "").strip()
-        am_pass = allmon3_nodes[nid].get("pass", "").strip()
-        if not am_user:
-            continue
-
-        mgr_kv = next((kv for s, kv in manager_users.items() if s.strip() == am_user), None)
-        if mgr_kv is None:
-            checks.append({
-                "title":  f"AMI user [{nid}]",
-                "value":  f"'{am_user}' not found in manager.conf",
-                "status": "warn",
-                "note":   "Allmon3 will fail to connect locally even though AllStarLink registration can still succeed.",
-                "url":    None,
-            })
-        else:
-            checks.append({
-                "title":  f"AMI user [{nid}]",
-                "value":  f"'{am_user}' found in manager.conf",
-                "status": "pass",
-                "note":   None, "url": None,
-            })
-            mgr_secret = mgr_kv.get("secret", "").strip()
-            if am_pass and mgr_secret:
-                if am_pass != mgr_secret:
-                    checks.append({
-                        "title":  f"AMI credential [{nid}]",
-                        "value":  "allmon3.ini password != manager.conf secret",
-                        "status": "warn",
-                        "note":   f"[{am_user}] secret in manager.conf has drifted from the password in allmon3.ini's [{nid}] stanza.",
-                        "url":    None,
-                    })
-                else:
-                    checks.append({
-                        "title":  f"AMI credential [{nid}]",
-                        "value":  "allmon3.ini password matches manager.conf secret",
-                        "status": "pass",
-                        "note":   None, "url": None,
-                    })
-
-        reg_pwd = http_passwords.get(nid)
-        if reg_pwd and am_pass:
-            checks.append({
-                "title":  f"Registration vs AMI password [{nid}]",
-                "value":  "match" if reg_pwd == am_pass else "differ",
-                "status": "pass" if reg_pwd == am_pass else "info",
-                "note":   (None if reg_pwd == am_pass else
-                           "AllStarLink registration and local AMI access are separate credentials — this is only worth a look if you intended them to match."),
-                "url":    None,
-            })
-    return checks
-
-_REG_LIVE_UNREG_NOTE = {
-    "HTTP": ("Config says this node should be registered but the live "
-             "state disagrees — check for a NAT/carrier issue (e.g. a "
-             "hotspot connection that intercepts and redirects HTTP "
-             "traffic) or a blocked outbound HTTPS path."),
-    "IAX": ("Config says this node should be registered but the live "
-            "state disagrees — check for a NAT/carrier issue or a "
-            "blocked outbound UDP/4569 path (IAX2)."),
-}
-
-def _reg_live_checks(entries: list, label: str) -> list:
-    checks = []
-    snap = get_state_snapshot()
-    reg_live = snap.get("reg_live")
-    sm = snap.get("reg_summary")
-    for_txt = (f" (for {_reg_age_text(time.time() - sm['since'])})"
-               if sm and sm.get("state") != "ok" else "")
-    if reg_live is None:
-        checks.append({
-            "title":  "Live registration state",
-            "value":  "not yet polled",
-            "status": "info",
-            "note":   "First background poll hasn't run yet — refresh in a moment.",
-            "url":    None,
-        })
-        return checks
-    if not reg_live.get("ok"):
-        checks.append({
-            "title":  "Live registration state",
-            "value":  (reg_live.get("error") or "unavailable") + for_txt,
-            "status": "warn",
-            "note":   "Couldn't reach the Asterisk CLI — the checks above are config-only until this clears.",
-            "url":    None,
-        })
-        return checks
-
-    live_nodes = reg_live.get("nodes", {})
-    perceived = reg_live.get("perceived", {})
-    configured_nodes = {n for n, _ in entries}
-    for nid in sorted(configured_nodes, key=str):
-        live_state = live_nodes.get(nid, "not shown")
-        if live_state == "registered":
-            checks.append({
-                "title":  f"Live registration [{nid}]",
-                "value":  "registered", "status": "pass",
-                "note":   None, "url": None,
-            })
-            if perceived.get(nid):
-                path = _reg_addr_path(perceived[nid])
-                checks.append({
-                    "title":  f"Registered as [{nid}]",
-                    "value":  perceived[nid], "status": "pass",
-                    "note":   ("The address and port the AllStarLink server sees this node at"
-                               + (f": {path}." if path else ".")),
-                    "url":    None,
-                })
-        elif live_state == "unregistered":
-            checks.append({
-                "title":  f"Live registration [{nid}]",
-                "value":  "not registered" + for_txt,
-                "status": "fail",
-                "note":   _REG_LIVE_UNREG_NOTE.get(label, _REG_LIVE_UNREG_NOTE["HTTP"]),
-                "url":    None,
-            })
-        else:
-            checks.append({
-                "title":  f"Live registration [{nid}]",
-                "value":  live_state + for_txt,
-                "status": "warn",
-                "note":   ("Node is configured but didn't show up clearly in "
-                           "`rpt show registrations` output — worth a manual look."),
-                "url":    None,
-            })
-    return checks
-
-def get_http_reg_status(ctx: dict = None) -> dict:
-    ctx = ctx or _reg_load_context()
-    checks: list = []
-
-    http_scan, iax_scan = ctx["http_scan"], ctx["iax_scan"]
-    http_entries, iax_entries = http_scan["entries"], iax_scan["entries"]
-    http_active, iax_active = bool(http_entries), bool(iax_entries)
-
-    if ctx["http_err"]:
-        checks.append({
-            "title": "rpt_http_registrations.conf", "value": ctx["http_err"],
-            "status": "fail", "note": None, "url": None,
-        })
-    elif not http_active:
-        checks.append({
-            "title": "HTTP registration", "value": "not configured",
-            "status": "fail", "note": None, "url": None,
-        })
-    else:
-        checks.extend(_reg_node_password_checks(http_entries, "HTTP"))
-
-    if http_active or iax_active:
-        checks.extend(_reg_dual_check(http_active, iax_active))
-
-    checks.extend(_reg_syntax_checks(http_scan, "HTTP"))
-    checks.extend(_reg_placeholder_check(http_entries, "HTTP"))
-    checks.extend(_reg_module_checks(http_active, iax_active))
-
-    if ctx["rpt_err"]:
-        checks.append({
-            "title": "rpt.conf", "value": ctx["rpt_err"],
-            "status": "fail", "note": None, "url": None,
-        })
-    else:
-        node_sects, general_kv = _reg_scan_rpt_conf(ctx["rpt_content"])
-        registered_nodes = {n for n, _ in (http_entries + iax_entries)}
-        checks.extend(_reg_node_coverage_checks(node_sects, registered_nodes))
-        checks.extend(_reg_lookup_settings_checks(general_kv))
-        checks.extend(_reg_statpost_checks(node_sects, http_entries))
-        checks.extend(_reg_ami_checks(http_scan["passwords"]))
-
-    checks.extend(_reg_live_checks(http_entries, "HTTP"))
-
-    if not checks:
-        checks.append({
-            "title": "HTTP Registration", "value": "nothing to check",
-            "status": "info", "note": None, "url": None,
-        })
-
-    return {"ok": True, "checks": checks, "status": _reg_overall_status(checks)}
-
-def get_iax_reg_status(ctx: dict = None) -> dict:
-    ctx = ctx or _reg_load_context()
-    checks: list = []
-
-    http_scan, iax_scan = ctx["http_scan"], ctx["iax_scan"]
-    http_entries, iax_entries = http_scan["entries"], iax_scan["entries"]
-    http_active, iax_active = bool(http_entries), bool(iax_entries)
-
-    if ctx["iax_err"]:
-        checks.append({
-            "title": "iax.conf", "value": ctx["iax_err"],
-            "status": "fail", "note": None, "url": None,
-        })
-    elif not iax_active:
-        checks.append({
-            "title": "IAX registration", "value": "not configured",
-            "status": "fail", "note": None, "url": None,
-        })
-    else:
-        checks.extend(_reg_node_password_checks(iax_entries, "IAX"))
-
-    if http_active or iax_active:
-        checks.extend(_reg_dual_check(http_active, iax_active))
-
-    checks.extend(_reg_syntax_checks(iax_scan, "IAX"))
-    checks.extend(_reg_placeholder_check(iax_entries, "IAX"))
-
-    if ctx["rpt_err"]:
-        checks.append({
-            "title": "rpt.conf", "value": ctx["rpt_err"],
-            "status": "fail", "note": None, "url": None,
-        })
-    else:
-        node_sects, general_kv = _reg_scan_rpt_conf(ctx["rpt_content"])
-        registered_nodes = {n for n, _ in (http_entries + iax_entries)}
-        checks.extend(_reg_node_coverage_checks(node_sects, registered_nodes))
-        checks.extend(_reg_lookup_settings_checks(general_kv))
-
-    checks.extend(_reg_live_checks(iax_entries, "IAX"))
-
-    if not checks:
-        checks.append({
-            "title": "IAX Registration", "value": "nothing to check",
-            "status": "info", "note": None, "url": None,
-        })
-
-    return {"ok": True, "checks": checks, "status": _reg_overall_status(checks)}
-
-def _route_reg_http_get(h: Handler) -> None:
-    h.send_json(get_http_reg_status())
-
-def _route_reg_iax_get(h: Handler) -> None:
-    h.send_json(get_iax_reg_status())
-
-def _reg_age_text(sec: float) -> str:
-    sec = max(0, int(sec))
-    if sec < 60:
-        return f"{sec} s"
-    if sec < 3600:
-        return f"{sec // 60} min"
-    return f"{sec // 3600} h {sec % 3600 // 60:02d} min"
-
-def _reg_http_configured() -> bool:
-    content, err = read_asterisk_file("rpt_http_registrations.conf")
-    return not err and bool(_scan_register_lines(content)["entries"])
-
-def _reg_live_summary(rl: dict, prev: "dict | None") -> dict:
-    nodes = dict(rl.get("nodes") or {})
-    if not rl.get("ok"):
-        state = "down"
-    elif not nodes:
-        state = "wait" if _reg_http_configured() else "none"
-    else:
-        state = {"unregistered": "fail", "registered": "ok"}.get(reg_verdict(nodes), "wait")
-    now = time.time()
-    since = prev["since"] if prev and prev.get("state") == state else now
-    return {"state": state, "since": since, "checked": now,
-            "nodes": nodes, "perceived": dict(rl.get("perceived") or {}), "error": rl.get("error")}
-
-def _reg_summary_for_page() -> "dict | None":
-    sm = get_state_snapshot().get("reg_summary")
-    if not sm:
-        return None
-    now = time.time()
-    out = dict(sm)
-    out["age_s"] = int(now - sm["since"])
-    out["checked_age_s"] = int(now - sm["checked"])
-    out["since_text"] = time.strftime("%H:%M", time.localtime(sm["since"]))
-    return out
+    return directives, read_files, truncated
 
 def _tunnel_card_info() -> "dict | None":
     conf = Path("/etc/wireguard/wg0.conf")
@@ -14029,6 +14792,57 @@ def label_ports(ports: list, pinned: list) -> list:
 
     return ports
 
+def _firewalld_all_rules() -> list:
+    rules = []
+    for zone in _firewalld_active_zones():
+        rules.extend(_firewalld_zone_rules(zone))
+    return rules
+
+def _fw_state_map() -> "dict[str, str]":
+    backend = get_firewall_backend()
+    m: "dict[str, str]" = {}
+
+    if backend == "ufw":
+        for r in get_ufw_rules():
+            to = r.get("to", "")
+            if "/" not in to:
+                continue
+            port, proto = to.split("/", 1)
+            if not port.isdigit():
+                continue
+            action = r.get("action", "")
+            if action == "ALLOW":
+                m[f"{port}/{proto}"] = "allow"
+            elif action in ("DENY", "REJECT"):
+                m[f"{port}/{proto}"] = "deny"
+
+    elif backend == "nft":
+        chain_ref = _nft_find_input_chain()
+        if chain_ref:
+            for r in _nft_list_tagged_rules(*chain_ref):
+                to = r.get("to", "")
+                if "/" not in to:
+                    continue
+                m[to] = "allow" if r.get("action") == "ALLOW" else "deny"
+
+    elif backend == "firewalld":
+        for r in _firewalld_all_rules():
+            to = r.get("to", "")
+            if "/" not in to:
+                continue
+            state = "allow" if r.get("action") == "ALLOW" else "deny"
+            p, _, proto = to.partition("/")
+            lo, _, hi = p.partition("-")
+            if not (lo.isdigit() and (not hi or hi.isdigit())):
+                continue
+            if hi and int(hi) - int(lo) > 2048:
+                continue
+            for n in range(int(lo), int(hi or lo) + 1):
+                if state == "allow" or f"{n}/{proto}" not in m:
+                    m[f"{n}/{proto}"] = state
+
+    return m
+
 def _route_ports(h: Handler) -> None:
     qs    = parse_qs(urlparse(h.path).query)
     proto = qs.get("proto", ["both"])[0].strip().lower()
@@ -14037,6 +14851,9 @@ def _route_ports(h: Handler) -> None:
 
     ports = get_open_ports(proto)
     label_ports(ports, _pinned)
+    fw_map = _fw_state_map()
+    for p in ports:
+        p["fw_state"] = fw_map.get(f"{p.get('port')}/{p.get('proto')}", "")
     h.send_json({"ok": True, "ports": ports})
 
 def _probe_targets(port: str, proto: str) -> "list[tuple[int, str]]":
@@ -14152,6 +14969,488 @@ def _route_ports_probe(h: Handler) -> None:
         return
 
     h.send_json({"ok": False, "message": f"Unknown probe type: {kind!r}"}, 400)
+
+def get_raw_ruleset(backend: str) -> str:
+    if backend == "nft":
+        return _run(["nft", "list", "ruleset"], timeout=6)
+    if backend == "iptables":
+        return _run(["iptables", "-L", "-n", "-v", "--line-numbers"], timeout=6)
+    return ""
+
+def _label_fw_rule(rule: dict, pinned: list) -> str:
+    to = rule.get("to", "")
+    port_part = to.split("/")[0] if "/" in to else to
+
+    if "-" in port_part:
+        
+        try:
+            lo_s, hi_s = port_part.split("-", 1)
+            lo, hi = int(lo_s), int(hi_s)
+        except ValueError:
+            return _WELL_KNOWN_PORTS.get(port_part, "")
+        for entry in pinned:
+            if "group" in entry:
+                continue
+            try:
+                ep = int(entry.get("port", -1))
+            except (TypeError, ValueError):
+                continue
+            if lo <= ep <= hi:
+                return entry.get("unit", "").replace(".service", "")
+        return _WELL_KNOWN_PORTS.get(port_part, "")
+
+    if not port_part.isdigit():
+        return ""
+    for entry in pinned:
+        if "group" in entry:
+            continue
+        ep = entry.get("port", "-")
+        if str(ep) == port_part:
+            return entry.get("unit", "").replace(".service", "")
+    return _WELL_KNOWN_PORTS.get(port_part, "")
+
+_WELL_KNOWN_PORTS = {
+    "22":   "SSH",
+    "53":   "DNS",
+    "80":   "Web (HTTP)",
+    "443":  "Web (HTTPS)",
+    "9090": "Cockpit",
+    "5353": "mDNS",
+    "123":  "NTP",
+    "67":   "DHCP",
+    "68":   "DHCP",
+}
+
+def _nft_rule_comment(port: str, proto: str) -> str:
+    return f"{_NFT_COMMENT_PREFIX}-{port}-{proto}"
+
+def _nft_ensure_input_chain() -> "tuple[tuple | None, str]":
+    ref = _nft_find_input_chain()
+    if ref:
+        return ref, ""
+    raw = _run(["nft", "list", "ruleset"], timeout=6)
+    if re.search(r'^\s*type\s+\S+\s+hook\s+input\b', raw, re.M):
+        real_hooks = 0
+        table = None
+        for line in raw.splitlines():
+            mt = re.match(r'^\s*table\s+\w+\s+(\S+)\s*\{', line)
+            if mt:
+                table = mt.group(1)
+            elif re.match(r'^\s*type\s+\S+\s+hook\s+input\b', line) and table \
+                    and not table.lower().startswith(_NFT_BAN_TABLE_PREFIXES) \
+                    and table != _NFT_SELF_CHAIN[1]:
+                real_hooks += 1
+        if real_hooks > 1:
+            return None, ("Found more than one input chain in the live nft "
+                          "ruleset — refusing to guess which one to change. "
+                          "Add/remove the rule manually with nft.")
+    fam, table, chain = _NFT_SELF_CHAIN
+    r1 = subprocess.run(["nft", "add", "table", fam, table],
+                        capture_output=True, text=True, timeout=10)
+    r2 = subprocess.run(["nft", "add", "chain", fam, table, chain,
+                         "{", "type", "filter", "hook", "input", "priority", "0", ";",
+                         "policy", "accept", ";", "}"],
+                        capture_output=True, text=True, timeout=10)
+    if r1.returncode != 0 or r2.returncode != 0:
+        return None, ("Could not create sysmon's nft input chain: "
+                      + (r1.stderr.strip() or r2.stderr.strip() or "failed"))
+    _log("nft: created table inet sysmon (chain input, policy accept)")
+    return _NFT_SELF_CHAIN, ""
+
+def _nft_add_rule(family: str, table: str, chain: str,
+                   port: str, proto: str, verdict: str) -> "tuple[bool, str]":
+    comment = _nft_rule_comment(port, proto)
+    for old in _nft_list_tagged_rules(family, table, chain):
+        if old["to"] == f"{port}/{proto}":
+            _nft_delete_rule(family, table, chain, old["num"])
+    cmd = ["nft", "insert", "rule", family, table, chain,
+           proto, "dport", port, verdict, "comment", f'"{comment}"']
+    r  = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    ok = r.returncode == 0
+    msg = (f"nft {verdict} {port}/{proto} ({family} {table} {chain}): "
+           f"{'OK' if ok else r.stderr.strip() or 'failed'}")
+    return ok, msg
+
+def _nft_delete_rule(family: str, table: str, chain: str, handle: int) -> "tuple[bool, str]":
+    r = subprocess.run(
+        ["nft", "delete", "rule", family, table, chain, "handle", str(handle)],
+        capture_output=True, text=True, timeout=10,
+    )
+    ok  = r.returncode == 0
+    msg = f"nft delete handle {handle}: {'OK' if ok else r.stderr.strip() or 'failed'}"
+    return ok, msg
+
+def _firewalld_zone() -> "str | None":
+    zones = _firewalld_active_zones()
+    if len(zones) == 1:
+        return zones[0]
+    if len(zones) > 1:
+        dz = _run(["firewall-cmd", "--get-default-zone"], timeout=5).strip()
+        if dz in zones:
+            return dz
+    return None
+
+def _firewalld_port_open_via(port: str, proto: str, zone: str) -> list:
+    via = []
+    for r in _firewalld_zone_rules(zone):
+        if r.get("via") != "service":
+            continue
+        for sp in r.get("service_ports", []):
+            p, _, pr = sp.partition("/")
+            if pr != proto:
+                continue
+            lo, _, hi = p.partition("-")
+            try:
+                if int(lo) <= int(port) <= int(hi or lo):
+                    via.append(r["fw_service"])
+            except ValueError:
+                continue
+    return sorted(set(via))
+
+def _firewalld_port(zone: str, port: str, proto: str,
+                    verb: str, label: str) -> "tuple[bool, str]":
+    spec = f"{port}/{proto}"
+    r1 = subprocess.run(
+        ["firewall-cmd", f"--zone={zone}", f"--{verb}-port={spec}"],
+        capture_output=True, text=True, timeout=10,
+    )
+    r2 = subprocess.run(
+        ["firewall-cmd", f"--zone={zone}", f"--{verb}-port={spec}", "--permanent"],
+        capture_output=True, text=True, timeout=10,
+    )
+    ok  = r1.returncode == 0 and r2.returncode == 0
+    detail = (r1.stderr.strip() or r2.stderr.strip()) if not ok else "OK (runtime + permanent)"
+    return ok, f"firewalld {label} {spec} (zone={zone}): {detail}"
+
+def _firewalld_add_port(zone: str, port: str, proto: str) -> "tuple[bool, str]":
+    return _firewalld_port(zone, port, proto, "add", "allow")
+
+def _firewalld_remove_port(zone: str, port: str, proto: str) -> "tuple[bool, str]":
+    return _firewalld_port(zone, port, proto, "remove", "deny (remove-port)")
+
+def _firewalld_remove_service(zone: str, svc: str) -> "tuple[bool, str]":
+    r1 = subprocess.run(["firewall-cmd", f"--zone={zone}", f"--remove-service={svc}"],
+                        capture_output=True, text=True, timeout=10)
+    r2 = subprocess.run(["firewall-cmd", f"--zone={zone}", f"--remove-service={svc}",
+                         "--permanent"], capture_output=True, text=True, timeout=10)
+    ok = r1.returncode == 0 and r2.returncode == 0
+    detail = (r1.stderr.strip() or r2.stderr.strip()) if not ok else "OK (runtime + permanent)"
+    return ok, f"firewalld remove service {svc} (zone={zone}): {detail}"
+
+_FW_TARGET_DESC = {
+    "default":     "blocks anything not explicitly allowed",
+    "ACCEPT":      "allows everything by default (rules here only add extra blocks)",
+    "DROP":        "silently drops anything not explicitly allowed",
+    "REJECT":      "rejects (with an error) anything not explicitly allowed",
+    "%%REJECT%%":  "rejects (with an error) anything not explicitly allowed",
+}
+
+def _fw_target_desc(target: str) -> str:
+    return _FW_TARGET_DESC.get(target, target or "unknown")
+
+def _route_firewall_get(h: Handler) -> None:
+    backend    = get_firewall_backend()
+    status     = ""
+    rules      = []
+    raw        = ""
+    chain_info = None
+    zone_info  = None
+
+    if backend == "ufw":
+        status = get_ufw_status()
+        raw_rules = get_ufw_rules()
+
+        for r in raw_rules:
+            r["service"] = _label_fw_rule(r, _pinned)
+        rules = raw_rules
+    elif backend == "nft":
+        raw = get_raw_ruleset(backend)
+        chain_ref = _nft_find_input_chain()
+        if chain_ref:
+            status = "active"
+            tagged = _nft_list_tagged_rules(*chain_ref)
+            for r in tagged:
+                r["service"] = _label_fw_rule(r, _pinned)
+            rules = tagged
+            chain_info = {
+                "family": chain_ref[0], "table": chain_ref[1], "chain": chain_ref[2],
+            }
+        else:
+            status = "unknown"
+    elif backend == "firewalld":
+        zones = _firewalld_active_zones()
+        if zones:
+            status = "active"
+            main = _firewalld_zone() or zones[0]
+            raws = []
+            for z in zones:
+                zraw = _run(["firewall-cmd", f"--zone={z}", "--list-all"], timeout=6)
+                raws.append(zraw)
+                for r in _firewalld_zone_rules(z, zraw):
+                    r["service"] = _label_fw_rule(r, _pinned)
+                    rules.append(r)
+                if z == main:
+                    zd = _firewalld_parse_list_all(zraw)
+                    zone_info = {
+                        "zone":            z,
+                        "interfaces":      zd["interfaces"],
+                        "target":          zd["target"],
+                        "target_desc":     _fw_target_desc(zd["target"]),
+                        "rich_rule_count": len(zd["rich_rules"]),
+                        "other_zones":     [x for x in zones if x != z],
+                    }
+            raw = "\n".join(raws)
+            for i, r in enumerate(rules, 1):
+                r["display_num"] = i
+        else:
+            status = "unknown"
+    elif backend == "iptables":
+        raw = get_raw_ruleset(backend)
+
+    h.send_json({
+        "ok":               True,
+        "backend":          backend,
+        "status":           status,
+        "rules":            rules,
+        "raw":              raw,
+        "chain_info":       chain_info,
+        "zone_info":        zone_info,
+        "cockpit_installed": get_service_installed("cockpit.service"),
+    })
+
+def _fw_reply(h: Handler, ok: bool, msg: str) -> None:
+    _log(msg, stderr=not ok)
+    h.send_json({"ok": ok, "message": msg})
+
+def _fw_port_fields(h: Handler, data: dict, protos: tuple,
+                    anywhere_only: str = ""):
+    port  = str(data.get("port",  "")).strip()
+    proto = str(data.get("proto", "tcp")).strip().lower()
+    src   = str(data.get("src",   "Anywhere")).strip()
+    if not port.isdigit():
+        h.send_json({"ok": False, "message": f"Invalid port: {port!r}"}, 400)
+        return None
+    if proto not in protos:
+        proto = "tcp"
+    if anywhere_only and src and src != "Anywhere":
+        h.send_json({"ok": False, "message": anywhere_only})
+        return None
+    return port, proto, src
+
+def _fw_rule_num(h: Handler, data: dict):
+    try:
+        return int(data.get("rule_num"))
+    except (TypeError, ValueError):
+        h.send_json({"ok": False, "message": "rule_num must be an integer"}, 400)
+        return None
+
+def _fw_unsupported(h: Handler, action: str, backend: str) -> None:
+    h.send_json({
+        "ok": False,
+        "message": f"'{action}' is not supported for the {backend} backend in this tool.",
+    })
+
+def _fw_unknown(h: Handler, action: str) -> None:
+    h.send_json({"ok": False, "message": f"Unknown firewall action: {action!r}"}, 400)
+
+def _route_firewall_post_nft(h: Handler, data: dict, action: str) -> None:
+    if action in ("allow", "deny"):
+        chain_ref, why = _nft_ensure_input_chain()
+    else:
+        chain_ref = _nft_find_input_chain()
+        why = ("No sysmon-managed nft input chain found — nothing to "
+               "remove. Add/remove the rule manually with nft.")
+    if not chain_ref:
+        h.send_json({"ok": False, "message": why})
+        return
+    family, table, chain = chain_ref
+
+    if action in ("allow", "deny"):
+        f = _fw_port_fields(h, data, ("tcp", "udp"),
+                            "nft rules added through this tool only support "
+                            "source \"Anywhere\" — use the nft CLI directly "
+                            "for source-restricted rules.")
+        if f is None:
+            return
+        port, proto, _src = f
+        verdict = "accept" if action == "allow" else "drop"
+        _fw_reply(h, *_nft_add_rule(family, table, chain, port, proto, verdict))
+        return
+
+    if action == "delete":
+        num = _fw_rule_num(h, data)
+        if num is not None:
+            _fw_reply(h, *_nft_delete_rule(family, table, chain, num))
+        return
+
+    if action in ("enable", "disable", "limit"):
+        _fw_unsupported(h, action, "nft")
+        return
+
+    _fw_unknown(h, action)
+
+def _route_firewall_post_firewalld(h: Handler, data: dict, action: str) -> None:
+    zone = _firewalld_zone()
+    if not zone:
+        h.send_json({
+            "ok": False,
+            "message": ("Could not determine which firewalld zone to change "
+                        "(several are active and none is the default zone) — "
+                        "refusing to guess. Use Cockpit or firewall-cmd "
+                        "--zone=<name>."),
+        })
+        return
+
+    if action in ("allow", "deny"):
+        f = _fw_port_fields(h, data, ("tcp", "udp"),
+                            "firewalld rules added through this tool only "
+                            "support source \"Anywhere\" — use firewall-cmd "
+                            "rich rules directly for source-restricted rules.")
+        if f is None:
+            return
+        port, proto, _src = f
+        if action == "allow":
+            _fw_reply(h, *_firewalld_add_port(zone, port, proto))
+            return
+        ok, msg = _firewalld_remove_port(zone, port, proto)
+        via = _firewalld_port_open_via(port, proto, zone)
+        if via:
+            ok = False
+            msg = (f"{port}/{proto} is still open in zone {zone} through firewalld "
+                   f"service(s) {', '.join(via)} — delete that service row in the "
+                   f"Firewall tab (or in Cockpit) to close it")
+        _fw_reply(h, ok, msg)
+        return
+
+    if action == "delete":
+        spec = str(data.get("rule_num", "")).strip()
+        spec, _, rzone = spec.partition("@")
+        if rzone:
+            if rzone not in _firewalld_active_zones():
+                h.send_json({"ok": False, "message": f"Zone {rzone!r} is not active"}, 400)
+                return
+            zone = rzone
+        if spec.startswith("svc:"):
+            svc = spec[4:]
+            if not _FWD_SERVICE_RE.match(svc):
+                h.send_json({"ok": False, "message": f"Invalid service: {svc!r}"}, 400)
+                return
+            _fw_reply(h, *_firewalld_remove_service(zone, svc))
+            return
+        if spec.startswith("rich:"):
+            h.send_json({"ok": False, "message": "Rich rules are read-only here — "
+                         "change them in Cockpit or with firewall-cmd"}, 400)
+            return
+        port, sep, proto = spec.partition("/")
+        if not sep or not re.match(r"^\d+(-\d+)?$", port) or proto not in ("tcp", "udp", "sctp", "dccp"):
+            h.send_json({"ok": False, "message": f"Invalid rule spec: {spec!r}"}, 400)
+            return
+        _fw_reply(h, *_firewalld_remove_port(zone, port, proto))
+        return
+
+    if action in ("enable", "disable", "limit"):
+        _fw_unsupported(h, action, "firewalld")
+        return
+
+    _fw_unknown(h, action)
+
+def _ufw_cmd(h: Handler, cmd: list, label: str, stdin: "str | None" = None) -> None:
+    r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=10)
+    ok = r.returncode == 0
+    _fw_reply(h, ok, f"{label}: {'OK' if ok else r.stderr.strip() or 'failed'}")
+
+def _ssh_listen_port() -> str:
+    try:
+        directives, _files, _trunc = _sec_sshd_directives()
+    except Exception as exc:
+        log.debug("firewall: sshd port: %s", exc)
+        directives = {}
+    port = str(directives.get("port", "22"))
+    return port if port.isdigit() and 0 < int(port) < 65536 else "22"
+
+def _ufw_missing_ssh_ports() -> list:
+    port  = _ssh_listen_port()
+    added = _run(["ufw", "show", "added"], timeout=6)
+    for line in added.splitlines():
+        t = line.split()
+        if len(t) < 3 or t[0] != "ufw" or t[1] not in ("allow", "limit"):
+            continue
+        if "deny" in t or "reject" in t:
+            continue
+        rest = t[2:]
+        if "in" in rest[:1]:
+            rest = rest[1:]
+        if rest and rest[0] in (port, f"{port}/tcp"):
+            return []
+        if port == "22" and rest and rest[0] in ("ssh", "OpenSSH", "22/tcp"):
+            return []
+        if "port" in rest:
+            i = rest.index("port")
+            if i + 1 < len(rest) and rest[i + 1] == port and \
+               ("proto" not in rest or "tcp" in rest):
+                return []
+        if "app" in rest and "OpenSSH" in rest:
+            return []
+    return [port]
+
+def _route_firewall_post(h: Handler, data: dict) -> None:
+    if os.geteuid() != 0:
+        h.send_json({"ok": False, "message": "root required"}); return
+
+    backend = get_firewall_backend()
+    action  = str(data.get("action", "")).strip().lower()
+
+    if backend == "nft":
+        _route_firewall_post_nft(h, data, action)
+        return
+
+    if backend == "firewalld":
+        _route_firewall_post_firewalld(h, data, action)
+        return
+
+    if backend != "ufw":
+        h.send_json({
+            "ok":      False,
+            "message": f"Firewall mutations require ufw, nft, or firewalld (detected: {backend})",
+        }); return
+
+    if action in ("allow", "deny", "limit"):
+        f = _fw_port_fields(h, data, ("tcp", "udp", "any"))
+        if f is None:
+            return
+        port, proto, src = f
+        rule_spec = f"{port}/{proto}" if proto != "any" else port
+        cmd = ["ufw", action, "from", src, "to", "any", "port", port,
+               "proto", proto] if src != "Anywhere" \
+              else ["ufw", action, rule_spec]
+        _ufw_cmd(h, cmd, f"ufw {action} {rule_spec}")
+        return
+
+    if action == "delete":
+        num = _fw_rule_num(h, data)
+        if num is not None:
+            _ufw_cmd(h, ["ufw", "delete", str(num)], f"ufw delete {num}", stdin="y\n")
+        return
+
+    if action == "enable":
+        added = []
+        for p in _ufw_missing_ssh_ports():
+            r = subprocess.run(["ufw", "allow", f"{p}/tcp"], capture_output=True,
+                               text=True, timeout=10)
+            if r.returncode != 0:
+                _fw_reply(h, False, f"ufw enable: could not add SSH rule {p}/tcp, "
+                                    f"not enabling: {r.stderr.strip() or 'failed'}")
+                return
+            added.append(f"{p}/tcp")
+        label = "ufw enable" + (f" (added SSH rule {', '.join(added)})" if added else "")
+        _ufw_cmd(h, ["ufw", "--force", "enable"], label)
+        return
+
+    if action == "disable":
+        _ufw_cmd(h, ["ufw", "disable"], "ufw disable")
+        return
+
+    _fw_unknown(h, action)
 
 def get_journal_service_list(pinned: list) -> list:
     pinned_units = []
@@ -15485,6 +16784,569 @@ def _route_allmon3_get(h: Handler) -> None:
 def _route_allmon3_post(h: Handler, data: dict) -> None:
     _pathfile_post(h, data, _PATHFILE_ALLMON3)
 
+_REGISTER_LOOSE_RE = re.compile(r'^\s*register\s*[=:]', re.IGNORECASE)
+
+_PLACEHOLDER_NODES = frozenset({"1999", "1998"})
+
+_PRIVATE_NODE_MAX  = 2000
+
+_STATPOST_URL_RE   = re.compile(
+    r'^https?://stats\.allstarlink\.org/uhandler\b', re.IGNORECASE
+)
+
+_NODE_LOOKUP_VALUES = frozenset({"dns", "file", "both"})
+
+_DEFAULT_DNS_DOMAIN = "nodes.allstarlink.org"
+
+def _scan_register_lines(content: str) -> dict:
+
+    entries:   list = []
+    malformed: list = []
+    passwords: dict = {}
+    for line in content.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(";") or stripped.startswith("#"):
+            continue
+        m = _REGISTER_RE.match(line)
+        if m:
+            node, pwd = m.group(1).strip(), m.group(2).strip()
+            entries.append((node, bool(pwd)))
+            if pwd:
+                passwords[node] = pwd
+            continue
+        if _REGISTER_LOOSE_RE.match(line):
+            malformed.append(stripped)
+    return {"entries": entries, "malformed": malformed, "passwords": passwords}
+
+def _reg_scan_allmon3(content: str) -> "dict[str, dict]":
+
+    nodes: "dict[str, dict]" = {}
+    section = ""
+    kv: "dict[str, str]" = {}
+
+    def _flush(sec: str, kv: dict) -> None:
+        if sec and sec.isdigit():
+            nodes[sec] = dict(kv)
+
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        sm = _DVS_SECTION_RE.match(raw_line)
+        if sm:
+            _flush(section, kv)
+            section, kv = sm.group(1).strip(), {}
+            continue
+        m = _DVS_KV_RE.match(raw_line)
+        if m:
+            kv[m.group(1)] = m.group(2).strip()
+    _flush(section, kv)
+    return nodes
+
+def _reg_scan_rpt_conf(content: str) -> "tuple[dict, dict]":
+
+    sections, node_sects = _rpt_scan(content)
+    general_kv = next((kv for s, kv in sections.items()
+                        if s.strip().lower() == "general"), {})
+    return node_sects, general_kv
+
+_REG_STATUS_RANK = {"fail": 3, "warn": 2, "info": 1, "none": 1, "pass": 0}
+
+def _reg_overall_status(checks: list) -> str:
+    if not checks:
+        return "info"
+    worst = max(checks, key=lambda c: _REG_STATUS_RANK.get(c.get("status"), 1))
+    return worst.get("status") or "info"
+
+def _reg_load_context() -> dict:
+    http_content, http_err = read_asterisk_file("rpt_http_registrations.conf")
+    iax_content,  iax_err  = read_asterisk_file("iax.conf")
+    rpt_content,  rpt_err  = read_asterisk_file("rpt.conf")
+
+    empty_scan = {"entries": [], "malformed": [], "passwords": {}}
+    http_scan = _scan_register_lines(http_content) if not http_err else dict(empty_scan)
+    iax_scan  = _scan_register_lines(iax_content)  if not iax_err  else dict(empty_scan)
+
+    return {
+        "http_content": http_content, "http_err": http_err, "http_scan": http_scan,
+        "iax_content":  iax_content,  "iax_err":  iax_err,  "iax_scan":  iax_scan,
+        "rpt_content":  rpt_content,  "rpt_err":  rpt_err,
+    }
+
+def _reg_node_password_checks(entries: list, label: str) -> list:
+    checks = []
+    for node, has_pwd in entries:
+        node_ok = node.isdigit() and len(node) >= 4
+        checks.append({
+            "title":  f"{label} Node {node}",
+            "value":  node if node_ok else "invalid",
+            "status": "pass" if node_ok else "fail",
+            "note":   None, "url": None,
+        })
+        checks.append({
+            "title":  "Password", "value": None,
+            "status": "pass" if has_pwd else "fail",
+            "note":   _ASL_NOTE, "url": _ASL_URL,
+        })
+    return checks
+
+def _reg_dual_check(http_active: bool, iax_active: bool) -> list:
+    if http_active and iax_active:
+        return [{
+            "title":  "Dual registration",
+            "value":  "HTTP and IAX both active",
+            "status": "warn",
+            "note":   ("Don't register with both — wastes server load for "
+                       "no gain. Pick one, comment out the other."),
+            "url":    "https://allstarlink.github.io/adv-topics/httpreg/",
+        }]
+    return [{
+        "title":  "Dual registration",
+        "value":  "single protocol only",
+        "status": "pass",
+        "note":   None, "url": None,
+    }]
+
+def _reg_syntax_checks(scan: dict, label: str) -> list:
+    malformed = scan["malformed"]
+    if malformed:
+        return [{
+            "title":  f"{label} register line syntax",
+            "value":  malformed[0][:60],
+            "status": "fail",
+            "note":   ("Looks like a register line but doesn't match the "
+                       "required register=> node:password@host syntax "
+                       "(missing arrow is a common copy/paste mistake)."),
+            "url":    None,
+        }]
+    return [{
+        "title":  f"{label} register line syntax",
+        "value":  "no malformed lines",
+        "status": "pass",
+        "note":   None, "url": None,
+    }]
+
+def _reg_placeholder_check(entries: list, label: str) -> list:
+    if not entries:
+        return []
+    hits = [n for n, _ in entries if n in _PLACEHOLDER_NODES]
+    if hits:
+        return [{
+            "title":  f"{label} placeholder node number",
+            "value":  hits[0],
+            "status": "fail",
+            "note":   "Template default left unchanged — set your real assigned node number.",
+            "url":    None,
+        }]
+    return [{
+        "title":  f"{label} placeholder node number",
+        "value":  "none found",
+        "status": "pass",
+        "note":   None, "url": None,
+    }]
+
+def _reg_module_checks(http_active: bool, iax_active: bool) -> list:
+    if not http_active and not iax_active:
+        return []
+    http_mod = module_state("res_rpt_http_registrations.so")
+    if http_active and http_mod == "noload":
+        return [{
+            "title":  "res_rpt_http_registrations.so",
+            "value":  "noload",
+            "status": "fail",
+            "note":   "HTTP registration is configured but the module is set to noload in modules.conf.",
+            "url":    None,
+        }]
+    if http_active:
+        return [{
+            "title":  "res_rpt_http_registrations.so",
+            "value":  http_mod,
+            "status": "pass" if http_mod in ("load", "require", "blank") else "warn",
+            "note":   None, "url": None,
+        }]
+    if iax_active and http_mod in ("load", "require"):
+        return [{
+            "title":  "res_rpt_http_registrations.so",
+            "value":  http_mod,
+            "status": "warn",
+            "note":   "Only IAX registration is configured, but the HTTP registration module is still loaded.",
+            "url":    None,
+        }]
+    return [{
+        "title":  "res_rpt_http_registrations.so",
+        "value":  http_mod,
+        "status": "pass",
+        "note":   None, "url": None,
+    }]
+
+def _reg_node_coverage_checks(node_sects: dict, registered_nodes: set) -> list:
+    checks = []
+    for nid in sorted(node_sects.keys(), key=int):
+        is_private = nid.isdigit() and int(nid) < _PRIVATE_NODE_MAX
+        if is_private:
+            checks.append({
+                "title":  f"rpt.conf node {nid}",
+                "value":  "private node — registration not required",
+                "status": "pass",
+                "note":   None, "url": None,
+            })
+        elif registered_nodes and nid not in registered_nodes:
+            checks.append({
+                "title":  f"rpt.conf node {nid}",
+                "value":  "no matching registration entry",
+                "status": "warn",
+                "note":   ("Node exists in rpt.conf but isn't in either registration "
+                           "file — check for a typo'd node number."),
+                "url":    None,
+            })
+        else:
+            checks.append({
+                "title":  f"rpt.conf node {nid}",
+                "value":  "has matching registration entry",
+                "status": "pass",
+                "note":   None, "url": None,
+            })
+    return checks
+
+def _reg_lookup_settings_checks(general_kv: dict) -> list:
+    checks = []
+    method = general_kv.get("node_lookup_method", "").strip().lower()
+    if method:
+        checks.append({
+            "title":  "node_lookup_method",
+            "value":  method,
+            "status": "pass" if method in _NODE_LOOKUP_VALUES else "warn",
+            "note":   (None if method in _NODE_LOOKUP_VALUES
+                       else f"Expected one of {', '.join(sorted(_NODE_LOOKUP_VALUES))}."),
+            "url":    None,
+        })
+    domain = general_kv.get("dns_node_domain", "").strip()
+    if domain and domain != _DEFAULT_DNS_DOMAIN:
+        checks.append({
+            "title":  "dns_node_domain",
+            "value":  domain,
+            "status": "info",
+            "note":   f"Overridden from the default ({_DEFAULT_DNS_DOMAIN}) — confirm this is intentional.",
+            "url":    None,
+        })
+    return checks
+
+def _reg_statpost_checks(node_sects: dict, http_entries: list) -> list:
+    checks = []
+    for nid in sorted(node_sects.keys(), key=int):
+        kv = node_sects[nid]
+        statpost = kv.get("statpost_url", "").strip()
+        if not statpost:
+            continue
+        url_ok = bool(_STATPOST_URL_RE.match(statpost))
+        checks.append({
+            "title":  f"statpost {nid}",
+            "value":  statpost if url_ok else "unexpected URL",
+            "status": "pass" if url_ok else "warn",
+            "note":   None, "url": None,
+        })
+        has_reg_entry = any(n == nid and pwd for n, pwd in http_entries)
+        checks.append({
+            "title":  f"statpost {nid} credential",
+            "value":  ("matches HTTP registration password" if has_reg_entry
+                       else "no matching HTTP registration password"),
+            "status": "pass" if has_reg_entry else "warn",
+            "note":   (None if has_reg_entry else
+                       ("statpost can 401 even on an otherwise healthy node if this "
+                        "node/password pair drifts from rpt_http_registrations.conf — "
+                        "this doesn't block registration itself.")),
+            "url":    None,
+        })
+    return checks
+
+def _reg_ami_checks(http_passwords: dict) -> list:
+    checks = []
+
+    allmon3_path = _ALLMON3_DIR / "allmon3.ini"
+    allmon3_content, allmon3_err = read_path_file(allmon3_path) if allmon3_path.is_file() \
+        else ("", f"File not found: {allmon3_path}")
+    manager_content, manager_err = read_asterisk_file("manager.conf")
+
+    if allmon3_err or manager_err:
+        return checks
+
+    allmon3_nodes = _reg_scan_allmon3(allmon3_content)
+    manager_users = {s: kv for s, kv in _parse_sections(manager_content).items()
+                      if s.strip().lower() != "general"}
+
+    for nid in sorted(allmon3_nodes.keys(), key=lambda n: (not n.isdigit(), n)):
+        am_user = allmon3_nodes[nid].get("user", "").strip()
+        am_pass = allmon3_nodes[nid].get("pass", "").strip()
+        if not am_user:
+            continue
+
+        mgr_kv = next((kv for s, kv in manager_users.items() if s.strip() == am_user), None)
+        if mgr_kv is None:
+            checks.append({
+                "title":  f"AMI user [{nid}]",
+                "value":  f"'{am_user}' not found in manager.conf",
+                "status": "warn",
+                "note":   "Allmon3 will fail to connect locally even though AllStarLink registration can still succeed.",
+                "url":    None,
+            })
+        else:
+            checks.append({
+                "title":  f"AMI user [{nid}]",
+                "value":  f"'{am_user}' found in manager.conf",
+                "status": "pass",
+                "note":   None, "url": None,
+            })
+            mgr_secret = mgr_kv.get("secret", "").strip()
+            if am_pass and mgr_secret:
+                if am_pass != mgr_secret:
+                    checks.append({
+                        "title":  f"AMI credential [{nid}]",
+                        "value":  "allmon3.ini password != manager.conf secret",
+                        "status": "warn",
+                        "note":   f"[{am_user}] secret in manager.conf has drifted from the password in allmon3.ini's [{nid}] stanza.",
+                        "url":    None,
+                    })
+                else:
+                    checks.append({
+                        "title":  f"AMI credential [{nid}]",
+                        "value":  "allmon3.ini password matches manager.conf secret",
+                        "status": "pass",
+                        "note":   None, "url": None,
+                    })
+
+        reg_pwd = http_passwords.get(nid)
+        if reg_pwd and am_pass:
+            checks.append({
+                "title":  f"Registration vs AMI password [{nid}]",
+                "value":  "match" if reg_pwd == am_pass else "differ",
+                "status": "pass" if reg_pwd == am_pass else "info",
+                "note":   (None if reg_pwd == am_pass else
+                           "AllStarLink registration and local AMI access are separate credentials — this is only worth a look if you intended them to match."),
+                "url":    None,
+            })
+    return checks
+
+_REG_LIVE_UNREG_NOTE = {
+    "HTTP": ("Config says this node should be registered but the live "
+             "state disagrees — check for a NAT/carrier issue (e.g. a "
+             "hotspot connection that intercepts and redirects HTTP "
+             "traffic) or a blocked outbound HTTPS path."),
+    "IAX": ("Config says this node should be registered but the live "
+            "state disagrees — check for a NAT/carrier issue or a "
+            "blocked outbound UDP/4569 path (IAX2)."),
+}
+
+def _reg_live_checks(entries: list, label: str) -> list:
+    checks = []
+    snap = get_state_snapshot()
+    reg_live = snap.get("reg_live")
+    sm = snap.get("reg_summary")
+    for_txt = (f" (for {_reg_age_text(time.time() - sm['since'])})"
+               if sm and sm.get("state") != "ok" else "")
+    if reg_live is None:
+        checks.append({
+            "title":  "Live registration state",
+            "value":  "not yet polled",
+            "status": "info",
+            "note":   "First background poll hasn't run yet — refresh in a moment.",
+            "url":    None,
+        })
+        return checks
+    if not reg_live.get("ok"):
+        checks.append({
+            "title":  "Live registration state",
+            "value":  (reg_live.get("error") or "unavailable") + for_txt,
+            "status": "warn",
+            "note":   "Couldn't reach the Asterisk CLI — the checks above are config-only until this clears.",
+            "url":    None,
+        })
+        return checks
+
+    live_nodes = reg_live.get("nodes", {})
+    perceived = reg_live.get("perceived", {})
+    configured_nodes = {n for n, _ in entries}
+    for nid in sorted(configured_nodes, key=str):
+        live_state = live_nodes.get(nid, "not shown")
+        if live_state == "registered":
+            checks.append({
+                "title":  f"Live registration [{nid}]",
+                "value":  "registered", "status": "pass",
+                "note":   None, "url": None,
+            })
+            if perceived.get(nid):
+                path = _reg_addr_path(perceived[nid])
+                checks.append({
+                    "title":  f"Registered as [{nid}]",
+                    "value":  perceived[nid], "status": "pass",
+                    "note":   ("The address and port the AllStarLink server sees this node at"
+                               + (f": {path}." if path else ".")),
+                    "url":    None,
+                })
+        elif live_state == "unregistered":
+            checks.append({
+                "title":  f"Live registration [{nid}]",
+                "value":  "not registered" + for_txt,
+                "status": "fail",
+                "note":   _REG_LIVE_UNREG_NOTE.get(label, _REG_LIVE_UNREG_NOTE["HTTP"]),
+                "url":    None,
+            })
+        else:
+            checks.append({
+                "title":  f"Live registration [{nid}]",
+                "value":  live_state + for_txt,
+                "status": "warn",
+                "note":   ("Node is configured but didn't show up clearly in "
+                           "`rpt show registrations` output — worth a manual look."),
+                "url":    None,
+            })
+    return checks
+
+def get_http_reg_status(ctx: dict = None) -> dict:
+    ctx = ctx or _reg_load_context()
+    checks: list = []
+
+    http_scan, iax_scan = ctx["http_scan"], ctx["iax_scan"]
+    http_entries, iax_entries = http_scan["entries"], iax_scan["entries"]
+    http_active, iax_active = bool(http_entries), bool(iax_entries)
+
+    if ctx["http_err"]:
+        checks.append({
+            "title": "rpt_http_registrations.conf", "value": ctx["http_err"],
+            "status": "fail", "note": None, "url": None,
+        })
+    elif not http_active:
+        checks.append({
+            "title": "HTTP registration", "value": "not configured",
+            "status": "fail", "note": None, "url": None,
+        })
+    else:
+        checks.extend(_reg_node_password_checks(http_entries, "HTTP"))
+
+    if http_active or iax_active:
+        checks.extend(_reg_dual_check(http_active, iax_active))
+
+    checks.extend(_reg_syntax_checks(http_scan, "HTTP"))
+    checks.extend(_reg_placeholder_check(http_entries, "HTTP"))
+    checks.extend(_reg_module_checks(http_active, iax_active))
+
+    if ctx["rpt_err"]:
+        checks.append({
+            "title": "rpt.conf", "value": ctx["rpt_err"],
+            "status": "fail", "note": None, "url": None,
+        })
+    else:
+        node_sects, general_kv = _reg_scan_rpt_conf(ctx["rpt_content"])
+        registered_nodes = {n for n, _ in (http_entries + iax_entries)}
+        checks.extend(_reg_node_coverage_checks(node_sects, registered_nodes))
+        checks.extend(_reg_lookup_settings_checks(general_kv))
+        checks.extend(_reg_statpost_checks(node_sects, http_entries))
+        checks.extend(_reg_ami_checks(http_scan["passwords"]))
+
+    checks.extend(_reg_live_checks(http_entries, "HTTP"))
+
+    if not checks:
+        checks.append({
+            "title": "HTTP Registration", "value": "nothing to check",
+            "status": "info", "note": None, "url": None,
+        })
+
+    return {"ok": True, "checks": checks, "status": _reg_overall_status(checks)}
+
+def get_iax_reg_status(ctx: dict = None) -> dict:
+    ctx = ctx or _reg_load_context()
+    checks: list = []
+
+    http_scan, iax_scan = ctx["http_scan"], ctx["iax_scan"]
+    http_entries, iax_entries = http_scan["entries"], iax_scan["entries"]
+    http_active, iax_active = bool(http_entries), bool(iax_entries)
+
+    if ctx["iax_err"]:
+        checks.append({
+            "title": "iax.conf", "value": ctx["iax_err"],
+            "status": "fail", "note": None, "url": None,
+        })
+    elif not iax_active:
+        checks.append({
+            "title": "IAX registration", "value": "not configured",
+            "status": "fail", "note": None, "url": None,
+        })
+    else:
+        checks.extend(_reg_node_password_checks(iax_entries, "IAX"))
+
+    if http_active or iax_active:
+        checks.extend(_reg_dual_check(http_active, iax_active))
+
+    checks.extend(_reg_syntax_checks(iax_scan, "IAX"))
+    checks.extend(_reg_placeholder_check(iax_entries, "IAX"))
+
+    if ctx["rpt_err"]:
+        checks.append({
+            "title": "rpt.conf", "value": ctx["rpt_err"],
+            "status": "fail", "note": None, "url": None,
+        })
+    else:
+        node_sects, general_kv = _reg_scan_rpt_conf(ctx["rpt_content"])
+        registered_nodes = {n for n, _ in (http_entries + iax_entries)}
+        checks.extend(_reg_node_coverage_checks(node_sects, registered_nodes))
+        checks.extend(_reg_lookup_settings_checks(general_kv))
+
+    checks.extend(_reg_live_checks(iax_entries, "IAX"))
+
+    if not checks:
+        checks.append({
+            "title": "IAX Registration", "value": "nothing to check",
+            "status": "info", "note": None, "url": None,
+        })
+
+    return {"ok": True, "checks": checks, "status": _reg_overall_status(checks)}
+
+def _route_reg_http_get(h: Handler) -> None:
+    h.send_json(get_http_reg_status())
+
+def _route_reg_iax_get(h: Handler) -> None:
+    h.send_json(get_iax_reg_status())
+
+def _reg_age_text(sec: float) -> str:
+    sec = max(0, int(sec))
+    if sec < 60:
+        return f"{sec} s"
+    if sec < 3600:
+        return f"{sec // 60} min"
+    return f"{sec // 3600} h {sec % 3600 // 60:02d} min"
+
+def _reg_http_configured() -> bool:
+    content, err = read_asterisk_file("rpt_http_registrations.conf")
+    return not err and bool(_scan_register_lines(content)["entries"])
+
+def _reg_live_summary(rl: dict, prev: "dict | None") -> dict:
+    nodes = dict(rl.get("nodes") or {})
+    if not rl.get("ok"):
+        state = "down"
+    elif not nodes:
+        state = "wait" if _reg_http_configured() else "none"
+    elif "unregistered" in nodes.values():
+        state = "fail"
+    elif all(v == "registered" for v in nodes.values()):
+        state = "ok"
+    else:
+        state = "wait"
+    now = time.time()
+    since = prev["since"] if prev and prev.get("state") == state else now
+    return {"state": state, "since": since, "checked": now,
+            "nodes": nodes, "perceived": dict(rl.get("perceived") or {}), "error": rl.get("error")}
+
+def _reg_summary_for_page() -> "dict | None":
+    sm = get_state_snapshot().get("reg_summary")
+    if not sm:
+        return None
+    now = time.time()
+    out = dict(sm)
+    out["age_s"] = int(now - sm["since"])
+    out["checked_age_s"] = int(now - sm["checked"])
+    out["since_text"] = time.strftime("%H:%M", time.localtime(sm["since"]))
+    return out
+
+
 _PHONE_SECTIONS: list = []
 
 def _phone_section(sid: str, title: str):
@@ -16422,15 +18284,12 @@ def _ph_fw_fix(ctx: dict, what: str) -> str:
     if "_fw_backend" not in ctx:
         ctx["_fw_backend"] = get_firewall_backend()
     be = ctx["_fw_backend"]
-    ports = what.split()[-1]
     if be == "firewalld":
-        return (f"Open {what} in Cockpit → Networking → Firewall, or: "
-                f"sudo firewall-cmd --permanent --add-port={ports}/udp && sudo firewall-cmd --reload")
+        return f"Open {what} on the Ports/Firewall tab or in Cockpit → Networking → Firewall"
     if be == "nft":
-        return f"Open {what} in /etc/nftables.conf, then: sudo systemctl reload nftables"
-    if be == "ufw":
-        return f"Open {what}: sudo ufw allow {ports.replace('-', ':')}/udp"
-    return f"Open {what} in the Pi's firewall"
+        return (f"Open {what} on the Ports/Firewall tab. nft rules made there close again at "
+                f"reboot -- add them to /etc/nftables.conf to keep them")
+    return f"Open {what} on the Ports/Firewall tab"
 
 def _ph_fw_check(cid: str, title: str, cov: dict, what: str, fix: str) -> dict:
     st = cov["state"]
@@ -19624,7 +21483,7 @@ def _hc_clock() -> dict:
             ["Time sync", "on" if ntp else "off"], ["Synced", "yes" if synced else "no"]]
     if synced:
         return _hc("clock", "Clock", "pass", "Clock is in sync", rows)
-    note = ("The Pi Zero 2 W has no clock battery, so after a power cut its time is wrong until it syncs. "
+    note = ("A Raspberry Pi has no clock battery unless one is added, so after a power cut its time is wrong until it syncs. "
             "A wrong clock breaks HTTPS (GitHub updates), AllStarLink registration and some digital-mode logins. "
             + ("Turn sync on: sudo timedatectl set-ntp true" if not ntp
                else "Sync is on but hasn't worked: check the internet and that UDP port 123 isn't blocked."))
@@ -20181,7 +22040,8 @@ def _video_live_state() -> dict:
                 hdmi_snd.append(f"card {mm.group(1)}: {mm.group(2).strip()}")
     except OSError:
         pass
-    return {"vc4_loaded": vc4, "hdmi": hdmi, "cma_mb": (cma_kb // 1024) if cma_kb is not None else None,
+    desktop = _run(["systemctl", "get-default"], timeout=3) == "graphical.target"
+    return {"vc4_loaded": vc4, "hdmi": hdmi, "desktop": desktop, "cma_mb": (cma_kb // 1024) if cma_kb is not None else None,
             "gpu_mb": gpu_mb, "hdmi_sound": hdmi_snd}
 
 def _video_hw_refs(limit: int = 12) -> list:
@@ -20202,17 +22062,26 @@ def _video_hw_refs(limit: int = 12) -> list:
                 continue
     return refs
 
+def _gpumem_supported() -> bool:
+    try:
+        model = Path("/proc/device-tree/model").read_text(errors="replace")
+    except OSError:
+        return True
+    return not re.search(r'Raspberry Pi 5|Compute Module 5|Raspberry Pi 500', model)
+
 def get_video_state() -> dict:
     try:
         text = BOOT_CONFIG.read_text()
     except OSError:
         return {"available": False, "config": str(BOOT_CONFIG),
-                "message": f"{BOOT_CONFIG} not found (Bookworm or Trixie only)"}
+                "message": f"{BOOT_CONFIG} not found. This card is for a Raspberry Pi on "
+                           "Bookworm or Trixie; it does nothing on a laptop or PC."}
     cfg  = _bootcfg_parse(text)
     live = _video_live_state()
     video_pending = cfg["video_lines"] > 0 and (cfg["video_off"] == live["vc4_loaded"])
+    gpu_ok = _gpumem_supported()
     gpu_pending = False
-    if live["gpu_mb"] is not None:
+    if gpu_ok and live["gpu_mb"] is not None:
         if cfg["gpumem_low"]:
             gpu_pending = live["gpu_mb"] != _GPUMEM_LOW_MB
         else:
@@ -20227,6 +22096,7 @@ def get_video_state() -> dict:
         "gpumem_low":     cfg["gpumem_low"],
         "gpumem_other":   cfg["gpumem_other"],
         "gpumem_low_mb":  _GPUMEM_LOW_MB,
+        "gpumem_supported": gpu_ok,
         "video_pending":  video_pending,
         "gpumem_pending": gpu_pending,
         "backup":         str(BOOT_CONFIG.parent / _BOOTCFG_BACKUP),
@@ -20252,6 +22122,8 @@ def _hw_boot_opt(h: Handler, data: dict) -> None:
         new = _bootcfg_set_video(text, on)
         what = "HDMI and video driver " + ("disabled" if on else "restored")
     else:
+        if on and not _gpumem_supported():
+            h.send_json({"ok": False, "message": "gpu_mem has no effect on a Raspberry Pi 5"}); return
         new = _bootcfg_set_gpumem(text, on)
         what = f"GPU memory {'set to ' + str(_GPUMEM_LOW_MB) + ' MB' if on else 'restored to the default'}"
     if new == text:
@@ -20285,6 +22157,447 @@ def _route_hardware_post(h: Handler, data: dict) -> None:
                      "message": f"unknown action '{action}'"}, 400)
         return
     fn(h, data)
+
+_NET_PING_TIMEOUT    = 30
+
+_NET_MTR_TIMEOUT     = 60
+
+_NET_PING_GOOGLE = "8.8.8.8"
+
+_NET_PING_ASL    = "allstarlink.org"
+
+_NET_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,253}$")
+
+_NET_HOST_RE          = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+
+_NET_HOST_SET_TIMEOUT = 60
+
+_NET_HOST_TEST_TIMEOUT = 30
+
+_NET_HOST_SET_SCRIPT = r"""set -e
+NAME="$1"
+echo "Backing up /etc/hosts to /etc/hosts.sysmon-bak"
+cp -p /etc/hosts /etc/hosts.sysmon-bak
+echo "Setting hostname to $NAME"
+hostnamectl set-hostname "$NAME"
+if grep -q '^127\.0\.1\.1' /etc/hosts; then
+  sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$NAME/" /etc/hosts
+else
+  printf '127.0.1.1\t%s\n' "$NAME" >> /etc/hosts
+fi
+echo "hostname is now: $(hostname)"
+echo "/etc/hosts line: $(grep '^127\.0\.1\.1' /etc/hosts)"
+if systemctl is-active --quiet avahi-daemon; then
+  echo "Restarting avahi-daemon so it announces $NAME.local"
+  systemctl restart avahi-daemon
+else
+  echo "Name announcer is not running yet -- run step 2 next."
+fi
+echo "Done."
+"""
+
+_NET_HOST_AVAHI_SCRIPT = r"""set -e
+if ! dpkg -s avahi-daemon >/dev/null 2>&1 || ! dpkg -s libnss-mdns >/dev/null 2>&1; then
+  echo "Installing avahi-daemon and libnss-mdns..."
+  apt-get install -y avahi-daemon libnss-mdns
+else
+  echo "avahi-daemon and libnss-mdns are already installed."
+fi
+echo "Turning on at boot and starting..."
+systemctl enable --now avahi-daemon
+systemctl restart avahi-daemon
+echo "avahi-daemon: $(systemctl is-active avahi-daemon)"
+echo "Announcing as $(hostname).local"
+"""
+
+_NET_HOST_TEST_SCRIPT = r"""NAME="$(hostname)"
+echo "Looking up $NAME.local ..."
+if ! getent hosts "$NAME.local"; then
+  echo "Could not look up $NAME.local."
+  echo "Run step 2 (Activate name announcer), then test again."
+  exit 1
+fi
+ping -c 2 -W 2 -- "$NAME.local"
+"""
+
+def _net_host_valid(name: str) -> bool:
+    return bool(_NET_HOST_RE.match(name or ""))
+
+def _net_host_info() -> dict:
+    name = ""
+    try:
+        name = _socket.gethostname().split(".")[0]
+    except Exception:
+        pass
+    hosts_ok = False
+    try:
+        for ln in Path("/etc/hosts").read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = ln.split("#", 1)[0].split()
+            if parts and parts[0] == "127.0.1.1" and name in parts[1:]:
+                hosts_ok = True
+                break
+    except Exception:
+        pass
+    def _unit(verb: str) -> bool:
+        try:
+            r = subprocess.run(["systemctl", verb, "--quiet", "avahi-daemon"],
+                               capture_output=True, timeout=5)
+            return r.returncode == 0
+        except Exception:
+            return False
+    installed = bool(shutil.which("avahi-daemon")) or \
+        Path("/usr/sbin/avahi-daemon").exists()
+    return {
+        "hostname": name,
+        "hosts_ok": hosts_ok,
+        "avahi_installed": installed,
+        "avahi_active": _unit("is-active") if installed else False,
+        "avahi_enabled": _unit("is-enabled") if installed else False,
+        "root": os.geteuid() == 0,
+    }
+
+def _net_valid_target(host: str) -> bool:
+    host = (host or "").strip()
+    if not host or host.startswith("-"):
+        return False
+    return bool(_NET_TARGET_RE.match(host))
+
+def _net_targets() -> dict:
+    dmr = {"host": "", "ok": False, "tg": "", "reason": ""}
+    m17 = {"host": "", "ok": False, "name": "", "reason": ""}
+
+    try:
+        stfu = _stfu_read_config()
+        host = (stfu.get("bm_address") or "").strip()
+        if not host:
+            dmr["reason"] = "No BMAddress set in DVSwitch.ini [STFU]"
+        elif host == _DVS_DEF_SERVER:
+            dmr["reason"] = f"Still the default server ({_DVS_DEF_SERVER})"
+        elif not _net_valid_target(host):
+            dmr["reason"] = "BMAddress is not a valid hostname/IP"
+        else:
+            dmr.update(host=host, ok=True, tg=(stfu.get("start_tg") or "").strip())
+    except Exception as e:
+        log.debug("_net_targets stfu: %s", e)
+        dmr["reason"] = "Could not read STFU config"
+
+    try:
+        m = _m17_read_config()
+        host = (m.get("address") or "").strip()
+        if not host:
+            m17["reason"] = "No reflector Address in USRP2M17.ini"
+        elif host == _M17_PLACEHOLDER_ADDRESS:
+            m17["reason"] = "Not connected (placeholder address)"
+        elif not _net_valid_target(host):
+            m17["reason"] = "Reflector Address is not a valid hostname/IP"
+        else:
+            m17.update(host=host, ok=True, name=(m.get("name") or "").strip())
+    except Exception as e:
+        log.debug("_net_targets m17: %s", e)
+        m17["reason"] = "Could not read M17 config"
+
+    return {"dmr": dmr, "m17": m17}
+
+def _net_mtr_installed() -> bool:
+    return bool(shutil.which("mtr"))
+
+_NET_WLAN_RE = re.compile(r"^\s*Interface\s+(\S+)", re.M)
+
+def _net_wifi_iface() -> str:
+    if not shutil.which("iw"):
+        return ""
+    m = _NET_WLAN_RE.search(_run(["iw", "dev"], timeout=4) or "")
+    return m.group(1) if m else ""
+
+def _net_iface_ipv4(iface: str) -> str:
+    if not iface:
+        return ""
+    out = _run(["ip", "-o", "-4", "addr", "show", "dev", iface], timeout=4)
+    m = re.search(r"\binet\s+([0-9.]+)/\d+", out or "")
+    return m.group(1) if m else ""
+
+def _net_default_gateway() -> str:
+    out = _run(["ip", "route", "show", "default"], timeout=4)
+    m = re.search(r"\bdefault\s+via\s+([0-9.]+)", out or "")
+    return m.group(1) if m else ""
+
+def _net_wifi_info() -> dict:
+    info = {
+        "have_wifi": False, "interface": "", "ssid": "", "bssid": "",
+        "signal_dbm": "", "bitrate": "", "freq": "", "ip": "",
+        "gateway": _net_default_gateway(), "link": "", "note": "",
+    }
+    iface = _net_wifi_iface()
+    if not iface:
+        info["note"] = ("No WiFi interface detected"
+                        if shutil.which("iw") else "iw not installed")
+        return info
+    info["have_wifi"] = True
+    info["interface"] = iface
+    info["ip"]        = _net_iface_ipv4(iface)
+
+    link = _run(["iw", "dev", iface, "link"], timeout=4) or ""
+    if link.strip().lower().startswith("not connected"):
+        info["link"] = "down"
+        return info
+    info["link"] = "up"
+    for key, rx in (
+        ("bssid",      r"Connected to ([0-9a-fA-F:]{17})"),
+        ("ssid",       r"SSID:\s*(.+)"),
+        ("freq",       r"freq:\s*(\d+)"),
+        ("signal_dbm", r"signal:\s*(-?\d+)\s*dBm"),
+        ("bitrate",    r"tx bitrate:\s*([\d.]+\s*\S+)"),
+    ):
+        m = re.search(rx, link)
+        if m:
+            info[key] = m.group(1).strip()
+    if not info["ssid"]:
+        sid = _run(["iwgetid", "-r"], timeout=4)
+        if sid:
+            info["ssid"] = sid.strip()
+    return info
+
+def _net_cancel_job() -> dict:
+    with _net_job_lock:
+        proc = _net_proc
+        running = _net_job["status"] == "running"
+    if not running or proc is None:
+        return {"ok": False, "message": "No job is running"}
+    try:
+        proc.kill()
+    except Exception as exc:
+        return {"ok": False, "message": f"Could not stop job: {exc}"}
+    return {"ok": True, "message": "Stopping the running job"}
+
+def _net_dispatch(action: str, target: str = "", mode: str = "", idx: str = "",
+                  name: str = "") -> dict:
+    if action in ("host_set", "host_avahi", "host_test"):
+        if action != "host_test" and os.geteuid() != 0:
+            return {"ok": False, "message": "sysmon is not running as root"}
+        if action == "host_set":
+            name = (name or "").strip().lower()
+            if not _net_host_valid(name):
+                return {"ok": False, "message": "Name must be letters, numbers and "
+                        "dashes, 1-63 characters, no dash at either end"}
+            return _net_start_job("host_set", f"Set hostname to {name}",
+                                  ["bash", "-c", _NET_HOST_SET_SCRIPT, "host_set", name],
+                                  _NET_HOST_SET_TIMEOUT)
+        if action == "host_avahi":
+            return _net_start_job("host_avahi", "Activate name announcer",
+                                  ["bash", "-c", _NET_HOST_AVAHI_SCRIPT, "host_avahi"],
+                                  _NET_INSTALL_TIMEOUT, env=_net_apt_env())
+        return _net_start_job("host_test", "Test .local name",
+                              ["bash", "-c", _NET_HOST_TEST_SCRIPT, "host_test"],
+                              _NET_HOST_TEST_TIMEOUT)
+
+    if action == "install_mtr":
+        if _net_mtr_installed():
+            return {"ok": False, "message": "mtr is already installed"}
+        return _net_start_job("install_mtr", "Installing mtr-tiny",
+                              ["apt-get", "install", "-y", "mtr-tiny"],
+                              _NET_INSTALL_TIMEOUT, env=_net_apt_env())
+
+    if action == "ping_google":
+        return _net_start_job("ping_google", f"ping {_NET_PING_GOOGLE}",
+                              ["ping", "-c", "5", "-W", "2", "--", _NET_PING_GOOGLE],
+                              _NET_PING_TIMEOUT)
+    if action == "ping_asl":
+        return _net_start_job("ping_asl", f"ping {_NET_PING_ASL}",
+                              ["ping", "-c", "5", "-W", "2", "--", _NET_PING_ASL],
+                              _NET_PING_TIMEOUT)
+
+    if action in ("ping_dv", "mtr"):
+        if target not in ("dmr", "m17"):
+            return {"ok": False, "message": "Pick a DMR or M17 target"}
+        t = _net_targets()[target]
+        if not t["ok"]:
+            return {"ok": False, "message": t["reason"] or "Target not available"}
+        host = t["host"]
+        if not _net_valid_target(host):
+            return {"ok": False, "message": "Resolved target failed validation"}
+        if action == "ping_dv":
+            return _net_start_job("ping_dv", f"ping {host}",
+                                  ["ping", "-c", "5", "-W", "2", "--", host],
+                                  _NET_PING_TIMEOUT)
+        if not _net_mtr_installed():
+            return {"ok": False, "message": "mtr is not installed"}
+        return _net_start_job("mtr", f"mtr {host}",
+                              ["mtr", "-r", "-w", "-c", "5", "--", host],
+                              _NET_MTR_TIMEOUT)
+
+    if action in ("ping_ref", "mtr_ref"):
+        host, err = _net_resolve_ref(mode, idx)
+        if not host:
+            return {"ok": False, "message": err or "Target not available"}
+        if action == "ping_ref":
+            return _net_start_job("ping_ref", f"ping {host}",
+                                  ["ping", "-c", "5", "-W", "2", "--", host],
+                                  _NET_PING_TIMEOUT)
+        if not _net_mtr_installed():
+            return {"ok": False, "message": "mtr is not installed"}
+        return _net_start_job("mtr_ref", f"mtr {host}",
+                              ["mtr", "-r", "-w", "-c", "5", "--", host],
+                              _NET_MTR_TIMEOUT)
+
+    return {"ok": False, "message": f"Unknown action '{action}'"}
+
+def _route_net_get(h: "Handler") -> None:
+    h.send_json({
+        "ok": True,
+        "host": _net_host_info(),
+        "wifi": _net_wifi_info(),
+        "targets": _net_targets(),
+        "mtr_installed": _net_mtr_installed(),
+        "reflectors": _net_reflector_payload(),
+    })
+
+def _route_net_run_post(h: "Handler", data: dict) -> None:
+    action = str(data.get("action", "")).strip()
+    target = str(data.get("target", "")).strip().lower()
+    mode = str(data.get("mode", "")).strip()
+    idx = str(data.get("idx", "")).strip()
+    name = str(data.get("name", "")).strip()
+    res = _net_dispatch(action, target, mode, idx, name)
+    h.send_json(res, 200 if res.get("ok") else 409)
+
+def _route_net_cancel_post(h: "Handler", data: dict) -> None:
+    res = _net_cancel_job()
+    h.send_json(res, 200 if res.get("ok") else 409)
+
+_ASL_DVS_CONF = "/etc/asl_dvs/asl_dvs.conf"
+
+_NET_REF_SPECS = (
+    ("DMR",   "DMR_SERVERS", "DMR servers",      ("DMR", "STFU")),
+    ("YSF",   "YSF",         "YSF reflectors",   ("YSF",)),
+    ("M17",   "M17",         "M17 reflectors",   ("M17",)),
+    ("P25",   "P25",         "P25 reflectors",   ("P25",)),
+    ("NXDN",  "NXDN",        "NXDN reflectors",  ("NXDN",)),
+    ("DSTAR", "DSTAR",       "D-STAR reflectors", ("DSTAR",)),
+    ("FCS",   "FCS",         "FCS reflectors",   ("FCS",)),
+    ("XLX",   "XLX",         "XLX reflectors",   ("XLX",)),
+)
+
+def _net_host_from_url(u: str) -> str:
+    u = (u or "").strip()
+    if not u or u == "000000":
+        return ""
+    if "://" not in u:
+        u = "http://" + u
+    try:
+        return (urlparse(u).hostname or "").strip()
+    except Exception:
+        return ""
+
+def _net_asl_dvs_parse():
+    try:
+        text = Path(_ASL_DVS_CONF).read_text(errors="replace")
+    except Exception:
+        return None
+    enabled: set = set()
+    sections: dict = {}
+    net_urls: dict = {}
+    cur = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and "]" in line:
+            cur = line[1:line.index("]")].strip().upper()
+            sections.setdefault(cur, [])
+            continue
+        if cur == "CONFIG":
+            if "=" in line:
+                k, _, v = line.partition("=")
+                if k.strip().lower() == "enabled_tabs":
+                    enabled = {t.strip().upper() for t in v.split(",") if t.strip()}
+            continue
+        if "=" in line and "|" not in line:
+            k, _, v = line.partition("=")
+            if k.strip().lower() == "network_url":
+                net_urls[cur] = v.strip()
+            continue
+        sections.setdefault(cur, []).append([p.strip() for p in line.split("|")])
+    return enabled, sections, net_urls
+
+def _net_ref_host(mode_key: str, parts: list, net_url: str) -> str:
+    cands = []
+    if mode_key == "DMR":
+        if len(parts) >= 3:
+            cands.append(parts[2])
+        if len(parts) >= 4:
+            cands.append(parts[3])
+    elif mode_key == "M17":
+        if len(parts) >= 4:
+            cands.append(parts[3])
+            if len(parts) >= 5:
+                cands.append(parts[4])
+        elif len(parts) >= 2:
+            cands.append(parts[1])
+            if len(parts) >= 3:
+                cands.append(parts[2])
+    elif mode_key == "YSF":
+        if len(parts) >= 2:
+            cands.append(parts[1])
+        if len(parts) >= 3:
+            cands.append(parts[2])
+    else:
+        if len(parts) >= 3:
+            cands.append(parts[2])
+    cands.append(net_url or "")
+    for c in cands:
+        h = _net_host_from_url(c)
+        if "." in h and _net_valid_target(h):
+            return h
+    return ""
+
+def _net_reflector_groups():
+    parsed = _net_asl_dvs_parse()
+    if parsed is None:
+        return None
+    enabled, sections, net_urls = parsed
+    groups = []
+    for mode_key, sect, label, toks in _NET_REF_SPECS:
+        if not any(t in enabled for t in toks):
+            continue
+        entries = []
+        for parts in sections.get(sect, []):
+            name = parts[0] if parts else ""
+            if not name or name.lower() == "blank":
+                continue
+            host = _net_ref_host(mode_key, parts, net_urls.get(sect, ""))
+            if host:
+                entries.append({"name": name, "host": host, "ok": True, "reason": ""})
+            else:
+                entries.append({"name": name, "host": "", "ok": False,
+                                "reason": "no pingable address"})
+        if entries:
+            groups.append({"mode": mode_key, "label": label, "entries": entries})
+    return groups
+
+def _net_reflector_payload() -> dict:
+    g = _net_reflector_groups()
+    if g is None:
+        return {"available": False, "groups": []}
+    return {"available": True, "groups": g}
+
+def _net_resolve_ref(mode: str, idx: str):
+    groups = _net_reflector_groups()
+    if not groups:
+        return "", "No reflector config found"
+    mode = (mode or "").strip().upper()
+    try:
+        i = int(str(idx).strip())
+    except (TypeError, ValueError):
+        return "", "Bad selection"
+    for grp in groups:
+        if grp["mode"] == mode:
+            if 0 <= i < len(grp["entries"]):
+                e = grp["entries"][i]
+                if e["ok"] and _net_valid_target(e["host"]):
+                    return e["host"], ""
+                return "", (e.get("reason") or "Target has no address")
+            return "", "Selection out of range"
+    return "", "Mode not available"
 
 _STFU_SERVICE_NAME  = "stfu"
 
@@ -20553,7 +22866,7 @@ def _m17_build_compat(cfg: dict, inst: dict) -> list:
          "enables": "M17 Network Callsign set",
          "status": "pass" if callsign_ok else "fail",
          "value":  cfg["callsign"] or "not set",
-         "fix":    "Set Callsign via an M17 connect on the ASL-DVS-M17 dashboard" if not callsign_ok else None},
+         "fix":    "Set it with the Callsign card above, or 44helper's Identity card, Set everywhere" if not callsign_ok else None},
         {"key": "Reflector connected",
          "enables": "Address is a real reflector, not the disconnect placeholder",
          "status": "pass" if addr_ok else "warn",
@@ -20701,6 +23014,13 @@ def _route_m17_post(h: Handler, data: dict) -> None:
             h.send_json({"ok": False, "message": str(exc)})
         return
 
+    if action == "callsign":
+        r = _callsign_set(_m17_call_fields(), data, bool(data.get("apply")), _M17_SERVICE_NAME, False, [
+            "", "Node Controller writes its own callsign into this line on its next M17 connect or disconnect. "
+            "To change it there too, use 44helper's Identity card, Set everywhere."])
+        h.send_json(r, 200 if r["ok"] else 400)
+        return
+
     if action == "update_hosts":
         try:
             r = _m17hosts_fetch()
@@ -20731,15 +23051,6 @@ def _cmd_or_problem(argv: list, timeout: int = 8) -> "tuple[str, str]":
     except OSError as exc:
         return "", f"{argv[0]} could not run: {exc}"
     return (r.stdout or "") + (("\n" + r.stderr) if r.stderr and not r.stdout else ""), ""
-
-def _udp_listeners() -> "tuple[dict, str]":
-    out, prob = _cmd_or_problem(["ss", "-Hlunp"], 6)
-    res = {}
-    for ln in out.splitlines():
-        m = re.search(r"\s(\S+):(\d+)\s+\S+\s*(?:users:\(\(\"([^\"]+)\")?", ln)
-        if m:
-            res.setdefault(m.group(2), set()).add(m.group(3) or "?")
-    return res, prob
 
 def _ircddb_read_conf() -> "tuple[dict, str]":
     try:
@@ -21232,6 +23543,1425 @@ def _route_nodelisten_post(h: Handler, data: dict) -> None:
         return
     h.send_json({"ok": False, "message": f"unknown action '{action}'"}, 400)
 
+_ZELLO_SERVICE_NAME  = "asl-zello-bridge"
+
+_ZELLO_OVERRIDE_DIR  = Path("/etc/systemd/system/asl-zello-bridge.service.d")
+
+_ZELLO_OVERRIDE_PATH = _ZELLO_OVERRIDE_DIR / "override.conf"
+
+_ZELLO_EXPECT_USRP_RXPORT = "34012"
+
+_ZELLO_EXPECT_USRP_TXPORT = "32012"
+
+_ZELLO_NODE_ID            = "1918"
+
+_ZELLO_ENV_KEYS = (
+    "USRP_BIND", "USRP_HOST", "USRP_RXPORT", "USRP_TXPORT",
+    "USRP_GAIN_RX_DB", "USRP_GAIN_TX_DB",
+    "ZELLO_USERNAME", "ZELLO_PASSWORD", "ZELLO_CHANNEL",
+    "ZELLO_PRIVATE_KEY", "ZELLO_ISSUER", "ZELLO_WS_ENDPOINT",
+    "ZELLO_API_ENDPOINT",
+    "LOG_LEVEL", "LOG_FORMAT",
+)
+
+def _zello_install_check() -> dict:
+
+    venv_ok   = (
+        _ZELLO_VENV_BIN.exists()
+        and os.access(str(_ZELLO_VENV_BIN), os.X_OK)
+    )
+    path_bin  = "" if venv_ok else _run(["which", "asl_zello_bridge"]).strip()
+    binary_ok = venv_ok or bool(path_bin)
+    binary_path = str(_ZELLO_VENV_BIN) if venv_ok else path_bin
+
+    svc_path, svc_installed, svc_active, svc_enabled = _svc_install_state(
+        _ZELLO_SERVICE_NAME, _ZELLO_SERVICE_PATHS)
+
+    return {
+        "binary_ok":         binary_ok,
+        "binary_path":       binary_path,
+        "service_installed": svc_installed,
+        "service_path":      svc_path,
+        "service_active":    svc_active,
+        "service_enabled":   svc_enabled,
+        "installed":         binary_ok or svc_installed,
+    }
+
+def _zello_parse_env_lines(content: str) -> dict:
+    env: dict = {}
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if not line.lower().startswith("environment="):
+            continue
+        rest = line.split("=", 1)[1].strip()
+        if not rest or "=" not in rest:
+            continue
+        key, val = rest.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key:
+            env[key] = val
+    return env
+
+def _zello_read_env_override() -> dict:
+    env: dict = {}
+    source     = ""
+    override_ok = _ZELLO_OVERRIDE_PATH.exists()
+
+    if override_ok:
+        content, err = read_path_file(_ZELLO_OVERRIDE_PATH)
+        if not err:
+            env    = _zello_parse_env_lines(content)
+            source = "override.conf"
+
+    if not env:
+        raw = _run(
+            ["systemctl", "show", _ZELLO_SERVICE_NAME, "--property=Environment"],
+            timeout=4,
+        )
+        if raw.startswith("Environment="):
+            rest = raw[len("Environment="):]
+            for tok in rest.split():
+                if "=" in tok:
+                    k, v = tok.split("=", 1)
+                    env[k] = v
+            if env:
+                source = "systemctl show (no override.conf yet)"
+
+    return {
+        "env":              {k: env.get(k, "") for k in _ZELLO_ENV_KEYS},
+        "raw_ok":           bool(env),
+        "override_present": override_ok,
+        "override_path":    str(_ZELLO_OVERRIDE_PATH),
+        "source":           source,
+        "mode":             "work" if env.get("ZELLO_API_ENDPOINT") else "free",
+    }
+
+def _zello_libopus_present() -> bool:
+    try:
+        raw = _run(["ldconfig", "-p"], timeout=4)
+        return "libopus.so" in raw
+    except Exception as e:
+        log.debug("_zello_libopus_present: %s", e)
+        return False
+
+def _zello_build_fields(cfg: dict) -> list:
+    env = cfg["env"]
+
+    return [
+
+        {"group": "Zello Account"},
+        {"label": "Username", "value": env["ZELLO_USERNAME"] or None,
+         "masked": False, "secret": None,
+         "note": None if env["ZELLO_USERNAME"] else "Dedicated bridge account — not your personal login"},
+        {"label": "Password", "value": None,
+         "masked": True, "secret": env["ZELLO_PASSWORD"],
+         "note": None if env["ZELLO_PASSWORD"] else "Not set"},
+        {"label": "Channel", "value": env["ZELLO_CHANNEL"] or None,
+         "masked": False, "secret": None,
+         "note": "Case-sensitive, must match exactly" if env["ZELLO_CHANNEL"] else "Not set"},
+
+        {"group": "Zello Free only" if cfg.get("mode") != "work" else "Zello Free only (not used in Work mode)"},
+        {"label": "Private Key Path", "value": env["ZELLO_PRIVATE_KEY"] or None,
+         "masked": False, "secret": None,
+         "note": ("Issuer/Key from developers.zello.com" if env["ZELLO_PRIVATE_KEY"]
+                   else "Not set — required for Zello Free")},
+        {"label": "Issuer", "value": env["ZELLO_ISSUER"] or None,
+         "masked": False, "secret": None,
+         "note": None if env["ZELLO_ISSUER"] else "Not set"},
+        {"label": "WS Endpoint", "value": env["ZELLO_WS_ENDPOINT"] or (None if cfg.get("mode") == "work" else "wss://zello.io/ws"),
+         "masked": False, "secret": None, "note": None},
+
+        {"group": "USRP Bridge Ports"},
+        {"label": "Bind", "value": env["USRP_BIND"] or "127.0.0.1",
+         "masked": False, "secret": None, "note": "Where this bridge listens for ASL"},
+        {"label": "Host", "value": env["USRP_HOST"] or "127.0.0.1",
+         "masked": False, "secret": None, "note": "Where this bridge sends audio back to ASL"},
+        {"label": "RX Port", "value": env["USRP_RXPORT"] or None,
+         "masked": False, "secret": None,
+         "note": f"ASL sends here — expected {_ZELLO_EXPECT_USRP_RXPORT}"},
+        {"label": "TX Port", "value": env["USRP_TXPORT"] or None,
+         "masked": False, "secret": None,
+         "note": f"ASL listens here — expected {_ZELLO_EXPECT_USRP_TXPORT}"},
+        {"label": "RX Gain (dB)", "value": env["USRP_GAIN_RX_DB"] or "0",
+         "masked": False, "secret": None, "note": None},
+        {"label": "TX Gain (dB)", "value": env["USRP_GAIN_TX_DB"] or "0",
+         "masked": False, "secret": None, "note": None},
+
+        {"group": "Logging"},
+        {"label": "Log Level", "value": env["LOG_LEVEL"] or "INFO",
+         "masked": False, "secret": None, "note": None},
+    ]
+
+def _zello_build_compat(cfg: dict, inst: dict) -> list:
+    env = cfg["env"]
+
+    creds_ok  = bool(env["ZELLO_USERNAME"]) and bool(env["ZELLO_PASSWORD"])
+    chan_ok   = bool(env["ZELLO_CHANNEL"])
+
+    key_path  = env["ZELLO_PRIVATE_KEY"]
+    key_ok    = False
+    key_val   = "not set"
+    if key_path:
+        try:
+            p = Path(key_path)
+            key_ok  = p.exists() and os.access(str(p), os.R_OK)
+            key_val = key_path if key_ok else f"{key_path} (unreadable)"
+        except Exception as e:
+            log.debug("_zello_build_compat key check: %s", e)
+            key_val = f"{key_path} (error checking)"
+    issuer_ok = bool(env["ZELLO_ISSUER"])
+    work      = cfg.get("mode") == "work"
+
+    ports_ok  = (env["USRP_RXPORT"] == _ZELLO_EXPECT_USRP_RXPORT and
+                 env["USRP_TXPORT"] == _ZELLO_EXPECT_USRP_TXPORT)
+
+    opus_ok   = _zello_libopus_present()
+
+    compat = [
+        {"key": "Zello credentials set",
+         "enables": "Username + password present",
+         "status": "pass" if creds_ok else "fail",
+         "value":  "set" if creds_ok else "not set",
+         "fix":    "Set ZELLO_USERNAME and ZELLO_PASSWORD in the systemd override" if not creds_ok else None},
+        {"key": "Channel configured",
+         "enables": "ZELLO_CHANNEL present",
+         "status": "pass" if chan_ok else "fail",
+         "value":  env["ZELLO_CHANNEL"] or "not set",
+         "fix":    "Set ZELLO_CHANNEL (must match the Zello channel name exactly)" if not chan_ok else None},
+        {"key": "Private key readable",
+         "enables": "Zello Free token signing",
+         "status": "pass" if (key_ok or work) else "fail",
+         "value":  key_val if not work or key_path else "not needed for Zello Work",
+         "fix":    ("Point ZELLO_PRIVATE_KEY at the .key file saved from developers.zello.com"
+                    if not (key_ok or work) else None)},
+        {"key": "Issuer set",
+         "enables": "Zello Free token signing",
+         "status": "pass" if (issuer_ok or work) else "fail",
+         "value":  env["ZELLO_ISSUER"] or ("not needed for Zello Work" if work else "not set"),
+         "fix":    "Set ZELLO_ISSUER from developers.zello.com → Keys" if not (issuer_ok or work) else None},
+        {"key": "USRP ports match scheme",
+         "enables": f"RXPORT={_ZELLO_EXPECT_USRP_RXPORT} / TXPORT={_ZELLO_EXPECT_USRP_TXPORT}",
+         "status": "pass" if ports_ok else "fail",
+         "value":  f"RX={env['USRP_RXPORT'] or '—'} TX={env['USRP_TXPORT'] or '—'}",
+         "fix":    (f"Set USRP_RXPORT={_ZELLO_EXPECT_USRP_RXPORT} and "
+                    f"USRP_TXPORT={_ZELLO_EXPECT_USRP_TXPORT} — must match rpt.conf "
+                    f"[{_ZELLO_NODE_ID}]'s rxchannel") if not ports_ok else None},
+        {"key": "libopus present",
+         "enables": "Opus encode/decode for Zello audio",
+         "status": "pass" if opus_ok else "fail",
+         "value":  "found" if opus_ok else "not found",
+         "fix":    "apt-get install libopus0 libopus-dev" if not opus_ok else None},
+        {"key": "Service running",
+         "enables": "asl-zello-bridge active",
+         "status": ("pass" if inst["service_active"] else
+                    "warn" if inst["service_installed"] else "fail"),
+         "value":  ("active"    if inst["service_active"]    else
+                    "installed" if inst["service_installed"] else "not installed"),
+         "fix":    ("systemctl start asl-zello-bridge" if inst["service_installed"] and not inst["service_active"]
+                    else "Install asl-zello-bridge.service — see README" if not inst["service_installed"]
+                    else None)},
+    ]
+
+    rpt  = _dvsm_read_rpt_conf()
+    node = _m17_find_rpt_node(rpt, _ZELLO_NODE_ID) if rpt.get("raw_ok") else None
+    if not rpt.get("raw_ok"):
+        compat.append({
+            "key": f"rpt.conf [{_ZELLO_NODE_ID}] node stanza",
+            "enables": "ASL <-> Zello USRP channel wiring",
+            "status": "warn",
+            "value":  "rpt.conf unreadable",
+            "fix":    rpt.get("error") or "Check /etc/asterisk/rpt.conf permissions",
+        })
+    elif node is None:
+        compat.append({
+            "key": f"rpt.conf [{_ZELLO_NODE_ID}] node stanza",
+            "enables": "ASL <-> Zello USRP channel wiring",
+            "status": "warn",
+            "value":  "not found",
+            "fix":    (f"Add a [{_ZELLO_NODE_ID}] node stanza with "
+                       f"rxchannel = USRP/127.0.0.1:{_ZELLO_EXPECT_USRP_RXPORT}:{_ZELLO_EXPECT_USRP_TXPORT}"),
+        })
+    else:
+        rxch = node.get("rxchannel") or ""
+        node_ports_match = (
+            f":{_ZELLO_EXPECT_USRP_RXPORT}:{_ZELLO_EXPECT_USRP_TXPORT}" in rxch
+        )
+        compat.append({
+            "key": f"rpt.conf [{_ZELLO_NODE_ID}] node stanza",
+            "enables": "ASL <-> Zello USRP channel wiring",
+            "status": "pass" if node_ports_match else "fail",
+            "value":  rxch or "present, rxchannel unparsed",
+            "fix":    (None if node_ports_match else
+                       f"rxchannel ports don't match — expect "
+                       f"USRP/127.0.0.1:{_ZELLO_EXPECT_USRP_RXPORT}:{_ZELLO_EXPECT_USRP_TXPORT}"),
+        })
+
+    return compat
+
+def _zello_sample_override(cfg: dict) -> str:
+
+    env = cfg["env"]
+    lines = [
+        "[Service]",
+        f"Environment=USRP_BIND={env['USRP_BIND'] or '127.0.0.1'}",
+        f"Environment=USRP_HOST={env['USRP_HOST'] or '127.0.0.1'}",
+        f"Environment=USRP_RXPORT={env['USRP_RXPORT'] or _ZELLO_EXPECT_USRP_RXPORT}",
+        f"Environment=USRP_TXPORT={env['USRP_TXPORT'] or _ZELLO_EXPECT_USRP_TXPORT}",
+        "",
+        f"Environment=ZELLO_USERNAME={_placeholder(env['ZELLO_USERNAME'], 'bridge account username')}",
+        f"Environment=ZELLO_PASSWORD={_placeholder(env['ZELLO_PASSWORD'], 'bridge account password')}",
+        f'Environment=ZELLO_CHANNEL="{env["ZELLO_CHANNEL"] or "<channel name>"}"',
+        "",
+        f"Environment=ZELLO_PRIVATE_KEY={_placeholder(env['ZELLO_PRIVATE_KEY'], '/opt/asl-zello-bridge/zello.key')}",
+        f"Environment=ZELLO_ISSUER={_placeholder(env['ZELLO_ISSUER'], 'issuer-id from developers.zello.com')}",
+        f"Environment=ZELLO_WS_ENDPOINT={env['ZELLO_WS_ENDPOINT'] or 'wss://zello.io/ws'}",
+        "",
+        f"Environment=USRP_GAIN_RX_DB={env['USRP_GAIN_RX_DB'] or '0'}",
+        f"Environment=USRP_GAIN_TX_DB={env['USRP_GAIN_TX_DB'] or '0'}",
+        f"Environment=LOG_LEVEL={env['LOG_LEVEL'] or 'INFO'}",
+    ]
+    return "\n".join(lines)
+
+_ZELLO_RE_UNKEYED = re.compile(r"UnKeyed:(\S+?)(?:\s*\(([\d.]+)s\))?\s*$")
+
+_ZELLO_RE_KEYED    = re.compile(r"(?<!Un)Keyed:(\S+)\s*$")
+
+_ZELLO_JOURNAL_TS  = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+
+def _zello_relative_time(iso_ts: str) -> str:
+    try:
+        dt   = datetime.strptime(iso_ts, "%Y-%m-%dT%H:%M:%S")
+        secs = (datetime.now() - dt).total_seconds()
+    except Exception as e:
+        log.debug("_zello_relative_time: %s", e)
+        return ""
+    if secs < 0:
+        return "just now"
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{int(secs // 60)}m ago"
+    if secs < 86400:
+        return f"{int(secs // 3600)}h ago"
+    return f"{int(secs // 86400)}d ago"
+
+def _zello_status_from_journal(lines_n: int = 200) -> dict:
+    raw = _run(
+        ["journalctl", "-u", _ZELLO_SERVICE_NAME, f"-n{lines_n}",
+         "--no-pager", "-o", "short-iso"],
+        timeout=8,
+    )
+
+    state = {
+        "authenticated":   False,
+        "channel_ready":   False,
+        "currently_keyed": False,
+        "keyed_by":        None,
+        "last_activity":   None,
+        "last_activity_at": "",
+        "last_warn":       None,
+        "last_error":      None,
+        "journal_ok":      bool(raw),
+    }
+
+    if not raw:
+        return state
+
+    for line in raw.splitlines():
+        m_ts = _ZELLO_JOURNAL_TS.match(line)
+        ts   = m_ts.group(1) if m_ts else ""
+
+        if "Logged in!" in line:
+            state["authenticated"] = True
+            state["last_error"] = None
+        elif "Channel is ready" in line:
+            state["channel_ready"] = True
+        elif "Websocket closed" in line:
+            state["authenticated"] = False
+            state["channel_ready"] = False
+            state["currently_keyed"] = False
+            state["last_warn"] = "Websocket closed"
+        elif "Kicked from channel" in line:
+            state["authenticated"] = False
+            state["channel_ready"] = False
+            state["currently_keyed"] = False
+            state["last_error"] = "Kicked from channel"
+        elif "Woodpecker protection triggered" in line:
+            state["last_warn"] = "Woodpecker protection (rate-limited by Zello)"
+        elif "Channel not ready" in line:
+            state["channel_ready"] = False
+            state["last_warn"] = "Channel not ready"
+            continue
+
+        m_unkeyed = _ZELLO_RE_UNKEYED.search(line)
+        m_keyed   = _ZELLO_RE_KEYED.search(line)
+        if m_unkeyed:
+            user = m_unkeyed.group(1)
+            dur  = m_unkeyed.group(2)
+            state["currently_keyed"] = False
+            state["keyed_by"] = None
+            state["last_activity"] = (
+                f"UnKeyed: {user} ({dur}s)" if dur else f"UnKeyed: {user}"
+            )
+            state["last_activity_at"] = _zello_relative_time(ts) if ts else ""
+        elif m_keyed:
+            user = m_keyed.group(1)
+            state["currently_keyed"] = True
+            state["keyed_by"] = user
+            state["last_activity"] = f"Keyed: {user}"
+            state["last_activity_at"] = _zello_relative_time(ts) if ts else ""
+
+    return state
+
+def _zello_serialize_env(env: dict) -> str:
+
+    def _fmt(key: str, val: str) -> str:
+        if any(c in val for c in (" ", "\t")):
+            escaped = val.replace('"', '\\"')
+            return f'Environment={key}="{escaped}"'
+        return f"Environment={key}={val}"
+
+    groups = [
+        ("USRP", ("USRP_BIND", "USRP_HOST", "USRP_RXPORT", "USRP_TXPORT",
+                  "USRP_GAIN_RX_DB", "USRP_GAIN_TX_DB")),
+        ("Zello", ("ZELLO_USERNAME", "ZELLO_PASSWORD", "ZELLO_CHANNEL")),
+        ("Zello Free auth", ("ZELLO_PRIVATE_KEY", "ZELLO_ISSUER", "ZELLO_WS_ENDPOINT")),
+        ("Zello Work (unused in Free mode)", ("ZELLO_API_ENDPOINT",)),
+        ("Logging", ("LOG_LEVEL", "LOG_FORMAT")),
+    ]
+
+    lines = ["[Service]", ""]
+    for label, keys in groups:
+        block = [_fmt(k, env[k]) for k in keys if env.get(k)]
+        if not block:
+            continue
+        lines.append(f"# {label}")
+        lines.extend(block)
+        lines.append("")
+
+    while lines and lines[-1] == "":
+        lines.pop()
+
+    return "\n".join(lines) + "\n"
+
+def _zello_validate_env_payload(payload: dict) -> "tuple[dict, str]":
+    clean: dict = {}
+    for key, val in (payload or {}).items():
+        if key not in _ZELLO_ENV_KEYS:
+            return {}, f"Unknown config key: {key!r}"
+        if not isinstance(val, str):
+            return {}, f"Value for {key} must be a string"
+        if "\n" in val or "\r" in val:
+            return {}, f"Value for {key} cannot contain newlines"
+        clean[key] = val.strip()
+    return clean, ""
+
+def _build_zello_payload() -> dict:
+    inst = _zello_install_check()
+    cfg  = _zello_read_env_override()
+    env  = cfg["env"]
+
+    fields = _zello_build_fields(cfg)
+    compat = _zello_build_compat(cfg, inst)
+    status = _zello_status_from_journal() if inst["service_installed"] else {
+        "authenticated": False, "channel_ready": False, "currently_keyed": False,
+        "keyed_by": None, "last_activity": None, "last_activity_at": "",
+        "last_warn": None, "last_error": None, "journal_ok": False,
+    }
+
+    creds_ok = bool(env["ZELLO_USERNAME"]) and bool(env["ZELLO_PASSWORD"])
+    chan_ok  = bool(env["ZELLO_CHANNEL"])
+    key_ok   = bool(env["ZELLO_PRIVATE_KEY"]) and bool(env["ZELLO_ISSUER"])
+    config_status = ("pass" if (creds_ok and chan_ok and key_ok) else
+                      "warn" if (creds_ok or chan_ok or key_ok) else "fail")
+
+    if cfg["override_present"]:
+        raw_content, raw_err = read_path_file(_ZELLO_OVERRIDE_PATH)
+        editable_content = raw_content if not raw_err else _zello_serialize_env(env)
+    else:
+        editable_content = _zello_serialize_env(env)
+
+    return {
+        "ok":            True,
+        "install":       inst,
+        "config":        {
+            "raw_ok":           cfg["raw_ok"],
+            "override_present": cfg["override_present"],
+            "override_path":    cfg["override_path"],
+            "mode":             cfg["mode"],
+            "status":           config_status,
+            "fields":           fields,
+        },
+        "compat":            compat,
+        "status":            status,
+        "sample_override":   _zello_sample_override(cfg),
+        "editable_content":  editable_content,
+        "override_path":     cfg["override_path"],
+        "node_id":           _ZELLO_NODE_ID,
+    }
+
+def _route_zello_get(h: Handler) -> None:
+    h.send_json(_build_zello_payload())
+
+def _route_zello_post(h: Handler, data: dict) -> None:
+    if os.geteuid() != 0:
+        h.send_json({"ok": False, "message": "root required"}); return
+
+    action = str(data.get("action", "")).strip().lower()
+
+    if action in ("restart", "start", "stop"):
+        try:
+            _run(["systemctl", action, _ZELLO_SERVICE_NAME], timeout=10)
+            h.send_json({"ok": True, "message": f"{_ZELLO_SERVICE_NAME} {action}ed"})
+        except Exception as exc:
+            h.send_json({"ok": False, "message": str(exc)})
+        return
+
+    if action == "save_override_raw":
+        content = data.get("content", "")
+        if not isinstance(content, str) or not content.strip():
+            h.send_json({"ok": False, "message": "Content must not be empty"}, 400)
+            return
+
+        parsed = _zello_parse_env_lines(content)
+        clean, err = _zello_validate_env_payload(parsed)
+        if err:
+            h.send_json({"ok": False, "message": err}, 400)
+            return
+
+        out_content = _zello_serialize_env(clean)
+        ok, msg = write_path_file(_ZELLO_OVERRIDE_PATH, out_content)
+        if not ok:
+            h.send_json({"ok": False, "message": msg})
+            return
+
+        try:
+            _run(["systemctl", "daemon-reload"], timeout=8)
+        except Exception as e:
+            log.debug("_route_zello_post daemon-reload: %s", e)
+
+        h.send_json({
+            "ok":      True,
+            "message": "Saved — restart asl-zello-bridge to apply",
+        })
+        return
+
+    if action == "save_override":
+        submitted, err = _zello_validate_env_payload(data.get("env", {}))
+        if err:
+            h.send_json({"ok": False, "message": err}, 400)
+            return
+
+        current = _zello_read_env_override()["env"]
+        merged  = {**current, **submitted}
+
+        content = _zello_serialize_env(merged)
+        ok, msg = write_path_file(_ZELLO_OVERRIDE_PATH, content)
+        if not ok:
+            h.send_json({"ok": False, "message": msg})
+            return
+
+        try:
+            _run(["systemctl", "daemon-reload"], timeout=8)
+        except Exception as e:
+            log.debug("_route_zello_post daemon-reload: %s", e)
+
+        h.send_json({
+            "ok":      True,
+            "message": "Saved — restart asl-zello-bridge to apply",
+        })
+        return
+
+    h.send_json({"ok": False, "message": f"unknown action '{action}'"}, 400)
+
+_CFGR_HDR_RE = re.compile(r"^\s*\[([^\]]+)\]")
+_CFGR_MANAGED_BEGIN_RE = re.compile(r"^\s*;\s*>>>.*managed by .*>>>\s*$")
+_CFGR_MANAGED_END_RE = re.compile(r"^\s*;\s*<<<.*<<<\s*$")
+_CFGR_CALL_SUFFIX_RE = re.compile(r"(?:[-/][LR])$")
+_CFGR_SETCALL_RE = re.compile(r"^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{3,7}$")
+_CFGR_SETCALL_AST_RE = re.compile(r"^(\s*[^=;\s][^=]*?\s*=>?\s*)(.*?)(\s*(?:;.*)?)$")
+_CFGR_SETCALL_INI_RE = re.compile(r"^(\s*[^=;#\s][^=]*?\s*=\s*)(.*?)(\s+;.*|\s*)$")
+
+
+def _cfgr_managed_mask(lines: list[str]) -> list[bool]:
+    mask: list[bool] = []
+    inside = False
+    for line in lines:
+        if not inside and _CFGR_MANAGED_BEGIN_RE.match(line):
+            inside = True
+            mask.append(True)
+            continue
+        mask.append(inside)
+        if inside and _CFGR_MANAGED_END_RE.match(line):
+            inside = False
+    return mask
+
+
+def _cfgr_id_parse(form: str, raw: str) -> str:
+    v = raw.strip()
+    if form == "first":
+        return v.split()[0] if v else ""
+    if form == "idrec":
+        if not v.lower().startswith("|i"):
+            return ""
+        rest = v[2:].strip()
+        return rest.split()[0] if rest else ""
+    if form == "echolink":
+        return re.sub(r"-[LRlr]$", "", v)
+    return v
+
+
+def _cfgr_id_render(form: str, value: str, old: str) -> str:
+    if form == "first":
+        parts = old.strip().split(None, 1)
+        return value + (" " + parts[1] if len(parts) > 1 else "")
+    if form == "idrec":
+        lead = old[:len(old) - len(old.lstrip())]
+        rest = old.strip()[2:].strip()
+        parts = rest.split(None, 1)
+        return lead + old.strip()[:2] + value + (" " + parts[1] if len(parts) > 1 else "")
+    if form == "echolink":
+        m = re.search(r"-[LRlr]$", old.strip())
+        return value + (m.group(0) if m else "")
+    return value
+
+
+def _cfgr_setcall_new(form: str, value: str, old: str) -> str | None:
+    if form == "idrec":
+        if not old.strip():
+            return "|i" + value
+        cur = _cfgr_id_parse(form, old)
+        if not cur:
+            return None
+        m = _CFGR_CALL_SUFFIX_RE.search(cur.upper())
+        return _cfgr_id_render(form, value + (cur[m.start():] if m else ""), old)
+    return _cfgr_id_render(form, value, old)
+
+
+def _cfgr_setcall_file(fd: dict, path: str, lines: list[str], value: str, target: tuple[str, str] | None = None,
+                       rewrite: Callable[[dict, str, str], object] | None = None) -> list[dict]:
+    ast = path.startswith("/etc/asterisk/")
+    rx = _CFGR_SETCALL_AST_RE if ast else _CFGR_SETCALL_INI_RE
+    mask = _cfgr_managed_mask(lines) if ast else [False] * len(lines)
+    src, key = fd["src"], fd["key"]
+    sec: str | None = ""
+    done: set[str | None] = set()
+    out: list[dict] = []
+    for i, raw in enumerate(lines):
+        body = raw.rstrip("\r\n")
+        hdr = _CFGR_HDR_RE.match(body)
+        if hdr:
+            sec = None if mask[i] else hdr.group(1).strip()
+            continue
+        if mask[i] or sec is None:
+            continue
+        st = body.strip()
+        if not st or st[0] in "#;" or "=" not in st:
+            continue
+        m = rx.match(body)
+        if not m:
+            continue
+        k = m.group(1).split("=", 1)[0].strip()
+        if src == "flat":
+            ok = k == key
+        elif src == "ini":
+            ok = sec.lower() == fd["section"] and k.lower() == key.lower()
+        elif src == "rpt_key":
+            ok = sec.isdigit() and k.lower() == key
+        else:
+            ok = k.lower() == key
+        if ok and target is not None:
+            ok = sec.lower() == target[0].lower() and k.lower() == target[1].lower()
+        if not ok or (sec in done and not fd.get("multi")):
+            continue
+        done.add(sec)
+        old = m.group(2)
+        q = old[0] if len(old) >= 2 and old[0] == old[-1] and old[0] in "\"'" else ""
+        inner = old[1:-1] if q else old
+        where = (f"[{sec}] {k}" if sec else k)
+        new = rewrite(fd, value, inner) if rewrite is not None else _cfgr_setcall_new(fd["form"], value, inner)
+        if isinstance(new, tuple):
+            out.append({"line": i, "where": where, "old": inner, "skip": new[1]})
+            continue
+        if new is None:
+            out.append({"line": i, "where": where, "old": inner, "skip": "holds a sound file, left alone"})
+            continue
+        out.append({"line": i, "where": where, "old": inner, "new": new,
+                    "text": m.group(1) + q + new + q + m.group(3) + raw[len(body):]})
+    return out
+
+
+def _cfgr_set_callsign_value(payload: dict) -> tuple[str | None, str]:
+    value = str(payload.get("callsign", payload.get("value", ""))).strip().upper()
+    if not _CFGR_SETCALL_RE.match(value):
+        return None, "A callsign is 3 to 7 letters and digits, with at least one digit."
+    return value, ""
+
+
+_SVX_ETC = Path("/usr/local/etc/svxlink")
+_SVX_CONF = _SVX_ETC / "svxlink.conf"
+_SVX_UNIT = "svxlink-usrp"
+_SVX_BIN = Path("/usr/local/bin/svxlink")
+_SVX_LOG = Path("/var/log/svxlink")
+_SVX_PTY = Path("/var/lib/svxlink/dtmf_ctrl")
+_SVX_BAK_EXT = ".sysmon-bak"
+_SVX_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$")
+_SVX_MAX_BYTES = 262144
+_SVX_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+_SVX_KV_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
+_SVX_NUMERIC_KEYS = frozenset(("HOST_PORT", "USRP_TX_PORT", "USRP_RX_PORT"))
+_SVX_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+_SVX_MON_RE = re.compile(r"^$|^\d{1,8}\+?(,\d{1,8}\+?)*$")
+_SVX_LOGIN_OK_RE = re.compile(r"ReflectorLogic.*Authentication OK")
+_SVX_LOGIN_BAD_RE = re.compile(
+    r"ReflectorLogic.*(Disconnected from|Authentication failed|Access denied|Connection timed out|"
+    r"Failed to connect|Heartbeat timeout|Unable to connect)")
+_SVX_TG_RE = re.compile(r"Selecting TG #(\d+)")
+_SVX_LINK_RE = re.compile(r"(?:(De)a|A)ctivating link '?ReflectorLink'?")
+_SVX_CERT_RE = re.compile(r"certificate.*(pending|not signed|waiting|awaiting)|(pending|awaiting).*certificate", re.I)
+
+
+def _svx_files() -> "list[str]":
+    out = []
+    try:
+        for p in sorted(_SVX_ETC.iterdir()):
+            if p.is_file() and p.suffix in (".conf", ".json"):
+                out.append(p.name)
+        sub = _SVX_ETC / "svxlink.d"
+        if sub.is_dir():
+            for p in sorted(sub.iterdir()):
+                if p.is_file() and p.suffix in (".conf", ".json"):
+                    out.append("svxlink.d/" + p.name)
+    except OSError as exc:
+        log.debug("_svx_files: %s", exc)
+    return out
+
+
+def _svx_path(label: str) -> "Path | None":
+    if not isinstance(label, str) or not _SVX_FILE_RE.match(label) or ".." in label:
+        return None
+    if label not in _svx_files():
+        return None
+    return _SVX_ETC / label
+
+
+def _svx_unquote(v: str) -> str:
+    v = v.strip()
+    if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+        return v[1:-1]
+    return v
+
+
+def _svx_parse(text: str) -> "dict[str, dict]":
+    out: "dict[str, dict]" = {}
+    cur = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        m = _SVX_SECTION_RE.match(line)
+        if m:
+            cur = m.group(1).strip()
+            out.setdefault(cur, {})
+            continue
+        m = _SVX_KV_RE.match(line)
+        if m and cur is not None and m.group(1) not in out[cur]:
+            out[cur][m.group(1)] = _svx_unquote(m.group(2))
+    return out
+
+
+def _svx_inline_comment(value: str) -> bool:
+    inside = False
+    prev = " "
+    for ch in value:
+        if ch == '"':
+            inside = not inside
+        elif ch == "#" and not inside and prev in " \t":
+            return True
+        prev = ch
+    return False
+
+
+def _svx_validate(label: str, text: str) -> "list[str]":
+    if not isinstance(text, str) or not text.strip():
+        return ["The file is empty."]
+    if len(text.encode("utf-8", "replace")) > _SVX_MAX_BYTES:
+        return ["The file is larger than 256 KB."]
+    if "\r" in text:
+        return ["The file has Windows line endings; SvxLink reads Unix ones only."]
+    if "\0" in text:
+        return ["The file has a null character."]
+    if label.endswith(".json"):
+        try:
+            json.loads(text)
+        except ValueError as exc:
+            return [f"Not valid JSON: {exc}"]
+        return []
+    problems: "list[str]" = []
+    for n, line in enumerate(text.split("\n"), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            if not _SVX_SECTION_RE.match(line):
+                problems.append(f"Line {n}: a section header needs a closing bracket.")
+            continue
+        m = _SVX_KV_RE.match(line)
+        if not m:
+            problems.append(f"Line {n}: not a setting (NAME=value).")
+            continue
+        key, val = m.group(1), m.group(2)
+        if _svx_inline_comment(val):
+            problems.append(f"Line {n}: {key} has a comment after the value; SvxLink reads it as part of the value. "
+                            "Put the comment on its own line.")
+        if key in _SVX_NUMERIC_KEYS and not _svx_unquote(val).isdigit():
+            problems.append(f"Line {n}: {key} must be a number.")
+    if label == "svxlink.conf":
+        secs = _svx_parse(text)
+        glob_ = secs.get("GLOBAL")
+        if glob_ is None:
+            problems.append("There is no [GLOBAL] section.")
+        else:
+            for key in ("LOGICS", "LINKS"):
+                for name in [x.strip() for x in glob_.get(key, "").split(",") if x.strip()]:
+                    if name not in secs:
+                        problems.append(f"{key} names {name}, but there is no [{name}] section.")
+    return problems
+
+
+def _svx_read(path: Path) -> "tuple[str, str]":
+    try:
+        return path.read_text(errors="replace"), ""
+    except OSError as exc:
+        return "", str(exc)
+
+
+def _svx_swap_write(path: Path, text: str) -> None:
+    bak = path.with_name(path.name + _SVX_BAK_EXT)
+    if path.exists():
+        shutil.copy2(path, bak)
+    tmp = path.with_name(path.name + ".sysmon-tmp")
+    tmp.write_text(text)
+    try:
+        shutil.copystat(path, tmp)
+    except OSError as exc:
+        log.debug("_svx_swap_write: %s", exc)
+    os.replace(tmp, path)
+
+
+def _svx_restore(path: Path) -> "tuple[bool, str]":
+    bak = path.with_name(path.name + _SVX_BAK_EXT)
+    if not bak.exists():
+        return False, "There is no earlier version of this file to go back to."
+    cur, err = _svx_read(path)
+    old, err2 = _svx_read(bak)
+    if err or err2:
+        return False, err or err2
+    tmp = path.with_name(path.name + ".sysmon-tmp")
+    tmp.write_text(old)
+    try:
+        shutil.copystat(path, tmp)
+    except OSError as exc:
+        log.debug("_svx_restore: %s", exc)
+    os.replace(tmp, path)
+    bak.write_text(cur)
+    return True, "Went back to the earlier version. The version you replaced is kept, so you can go back again."
+
+
+_H44_CONF = "/etc/44helper/44helper.conf"
+_SVX_CALL_FIELDS: "list[dict]" = [
+    {"label": "SvxLink SimplexLogic callsign", "file": str(_SVX_CONF), "src": "ini",
+     "section": "simplexlogic", "key": "CALLSIGN", "form": "plain"},
+    {"label": "SvxLink RepeaterLogic callsign", "file": str(_SVX_CONF), "src": "ini",
+     "section": "repeaterlogic", "key": "CALLSIGN", "form": "plain"},
+    {"label": "SvxLink ReflectorLogic callsign", "file": str(_SVX_CONF), "src": "ini",
+     "section": "reflectorlogic", "key": "CALLSIGN", "form": "plain"},
+    {"label": "SvxLink UsrpLogic CALL (svxlink.conf)", "file": str(_SVX_CONF), "src": "ini",
+     "section": "usrplogic", "key": "CALL", "form": "plain"},
+    {"label": "SvxLink UsrpLogic CALL", "file": str(_SVX_ETC / "svxlink.d" / "UsrpLogic.conf"), "src": "ini",
+     "section": "usrplogic", "key": "CALL", "form": "plain"},
+    {"label": "SvxLink EchoLink callsign", "file": str(_SVX_ETC / "svxlink.d" / "ModuleEchoLink.conf"), "src": "ini",
+     "section": "moduleecholink", "key": "CALLSIGN", "form": "echolink"},
+]
+
+
+def _m17_call_fields() -> "list[dict]":
+    path = next((str(p) for p in _M17_INI_CANDIDATES if p.exists()), str(_M17_INI_CANDIDATES[0]))
+    return [{"label": "USRP2M17 callsign", "file": path, "src": "ini",
+             "section": "m17 network", "key": "Callsign", "form": "first"}]
+
+
+def _callsign_set(fields: "list[dict]", payload: dict, apply: bool, service: str,
+                  keep_previous: bool, notes: "list[str]") -> dict:
+    value, why = _cfgr_set_callsign_value(payload)
+    if value is None:
+        return {"ok": False, "message": why}
+    plan: "dict[str, dict | None]" = {}
+    report: "list[str]" = []
+    missing: "list[str]" = []
+    for fd in fields:
+        path = fd["file"]
+        if path not in plan:
+            try:
+                with open(path, "rb") as fh:
+                    raw = fh.read()
+            except FileNotFoundError:
+                missing.append(f"{fd['label']}: {path}")
+                plan[path] = None
+                continue
+            except OSError as exc:
+                return {"ok": False, "message": f"Can't read {path}: {exc}. Nothing was changed."}
+            plan[path] = {"lines": raw.decode("utf-8", "replace").splitlines(keepends=True), "edits": []}
+        p = plan[path]
+        if p is None:
+            continue
+        found = _cfgr_setcall_file(fd, path, p["lines"], value)
+        if not found:
+            report.append(f"  {fd['label']}: {path}: no {fd['key']} line, left alone")
+        for e in found:
+            if "skip" in e:
+                report.append(f"  {fd['label']}: {path} {e['where']}: {e['skip']}")
+                continue
+            if e["old"] == e["new"]:
+                report.append(f"  {fd['label']}: {path} {e['where']}: already {e['new']}")
+                continue
+            p["edits"].append(e)
+            report.append(f"  {fd['label']}: {path} {e['where']}: {e['old'] or '(empty)'} -> {e['new']}")
+    changed = [path for path, p in plan.items() if p is not None and p["edits"]]
+    head = [f"Set the callsign to {value} in every file below.", ""]
+    tail: "list[str]" = []
+    if missing:
+        tail += ["", "Not on this node, skipped:"] + ["  " + m for m in missing]
+    if changed:
+        tail += ["", f"No service is restarted. Restart {service} for the change to take effect."]
+    tail += notes
+    if not changed:
+        return {"ok": True, "changes": 0, "message": "\n".join(head + report + tail + ["", "Nothing to change."])}
+    if not apply:
+        return {"ok": True, "changes": len(changed), "message": "\n".join(head + report + tail)}
+    out = [f"Callsign set to {value}.", ""]
+    done: "list[str]" = []
+    for path in changed:
+        p = plan[path]
+        new = list(p["lines"])
+        for e in p["edits"]:
+            new[e["line"]] = e["text"]
+        try:
+            if keep_previous:
+                shutil.copy2(path, path + _SVX_BAK_EXT)
+            atomic_write(path, "".join(new))
+        except OSError as exc:
+            out.append(f"  {path}: NOT written: {exc}")
+            for back in reversed(done):
+                try:
+                    atomic_write(back, "".join(plan[back]["lines"]))
+                    out.append(f"  {back}: put back")
+                except OSError as exc2:
+                    out.append(f"  {back}: NOT put back: {exc2}")
+            out += ["", "A file could not be written, so the files already written were put back. Nothing was changed."]
+            _log(f"Callsign: setting {value} failed: {exc}")
+            return {"ok": False, "message": "\n".join(out + ["", "Changes:"] + report)}
+        out.append(f"  {path}: written")
+        done.append(path)
+    _log(f"Callsign: set to {value} in {len(changed)} file(s)")
+    return {"ok": True, "changes": len(changed), "message": "\n".join(out + ["", "Changes:"] + report + tail)}
+
+
+def _svx_log_lines(n: int = 400) -> "list[str]":
+    try:
+        with open(_SVX_LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 131072))
+            data = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    return data.splitlines()[-n:]
+
+
+def _svx_login_state(lines: "list[str]") -> str:
+    state = ""
+    for ln in lines:
+        if _SVX_LOGIN_OK_RE.search(ln):
+            state = "ok"
+        elif _SVX_LOGIN_BAD_RE.search(ln):
+            state = "bad:" + ln.strip()[:160]
+    return state
+
+
+def _svx_talkgroup(lines: "list[str]") -> "tuple[str, str]":
+    tg = ""
+    link = ""
+    for ln in lines:
+        m = _SVX_TG_RE.search(ln)
+        if m:
+            tg = m.group(1)
+        m = _SVX_LINK_RE.search(ln)
+        if m:
+            link = "off" if m.group(1) else "on"
+    return tg, link
+
+
+def _svx_rpt_nodes() -> "tuple[dict, str, str]":
+    text, err = read_path_file(_RPT_CONF)
+    if err:
+        return {}, "", err
+    secs: "dict[str, dict]" = {}
+    cur = None
+    nodes_lines: "dict[str, str]" = {}
+    for line in text.splitlines():
+        s = line.split(";", 1)[0].strip()
+        if not s:
+            continue
+        m = _SVX_SECTION_RE.match(s)
+        if m:
+            cur = m.group(1).split("(")[0].strip()
+            secs.setdefault(cur, {})
+            continue
+        if cur is None or "=" not in s:
+            continue
+        k, _, v = s.partition("=")
+        k = k.strip()
+        v = v.strip().lstrip(">").strip()
+        if cur == "nodes":
+            nodes_lines[k] = v
+        else:
+            secs[cur].setdefault(k.lower(), v)
+    return secs, json.dumps(nodes_lines), ""
+
+
+def _svx_iax_bindport() -> str:
+    text, err = read_path_file(Path("/etc/asterisk/iax.conf"))
+    if err:
+        return "4569"
+    m = re.search(r"(?m)^\s*bindport\s*=\s*(\d+)", text)
+    return m.group(1) if m else "4569"
+
+
+def _svx_listeners() -> "list[str]":
+    out = _run(["ss", "-ulnH"], timeout=4)
+    return [ln.split()[3] for ln in out.splitlines() if len(ln.split()) >= 4]
+
+
+def _svx_checks() -> dict:
+    rows: list = []
+
+    def row(key, enables, status, fix=None):
+        rows.append({"key": key, "enables": enables, "status": status, "fix": fix})
+
+    installed = _SVX_BIN.exists()
+    unit_state = get_service_state(_SVX_UNIT + ".service")
+    if not installed:
+        row(str(_SVX_BIN), "SvxLink USRP build installed", "fail",
+            "Not found. Build it from 44helper, SvxLink tab, steps 1 to 8.")
+        return {"installed": False, "state": unit_state, "rows": rows, "reflector": {}}
+    row(f"{_SVX_UNIT}: {unit_state}", "SvxLink service running",
+        "pass" if unit_state == "active" else "fail",
+        None if unit_state == "active" else f"Start it: sudo systemctl start {_SVX_UNIT} (log: {_SVX_LOG})")
+
+    text, err = _svx_read(_SVX_CONF)
+    cfg: "dict[str, dict]" = {}
+    refl: dict = {}
+    if err:
+        row(str(_SVX_CONF), "svxlink.conf readable", "fail", err)
+    else:
+        cfg = _svx_parse(text)
+        problems = _svx_validate("svxlink.conf", text)
+        if problems:
+            row("svxlink.conf", "Config reads cleanly", "fail", problems[0] + (
+                f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""))
+        else:
+            row("svxlink.conf", "Config reads cleanly", "pass")
+        refl = cfg.get("ReflectorLogic", {})
+        need = [k for k in ("HOSTS", "HOST_PORT", "CALLSIGN", "AUTH_KEY") if not refl.get(k)]
+        if "ReflectorLogic" not in cfg:
+            row("[ReflectorLogic]", "Reflector settings", "info",
+                "No reflector set up yet: use the Connect to a reflector card below.")
+        elif need:
+            row("[ReflectorLogic]", "Reflector settings", "fail", "Missing: " + ", ".join(need))
+        else:
+            ident = str(_cfg.get("identity", "callsign", fallback="")).strip().upper()
+            call = refl["CALLSIGN"].upper()
+            if ident and call != ident:
+                row(f"{refl['HOSTS']}:{refl['HOST_PORT']} as {call}", "Reflector settings", "warn",
+                    f"The reflector callsign differs from this node's ({ident}).")
+            else:
+                row(f"{refl['HOSTS']}:{refl['HOST_PORT']} as {call}", "Reflector settings", "pass")
+
+    lines = _svx_log_lines()
+    if refl.get("HOSTS") and refl.get("HOST_PORT", "").isdigit():
+        host, port = refl["HOSTS"].split(",")[0].strip(), int(refl["HOST_PORT"])
+        try:
+            with _socket.create_connection((host, port), timeout=3):
+                row(f"{host}:{port}", "Reflector reachable", "pass")
+        except OSError as exc:
+            row(f"{host}:{port}", "Reflector reachable", "fail",
+                f"No connection ({exc.__class__.__name__}). Check the host, the port and any firewall or router.")
+        state = _svx_login_state(lines)
+        if state == "ok":
+            row("Authentication OK", "Logged in to the reflector", "pass")
+        elif state.startswith("bad:"):
+            row(state[4:], "Logged in to the reflector", "fail",
+                "A wrong password, a blocked port or an unsigned certificate all show here.")
+        else:
+            row("(nothing in the log)", "Logged in to the reflector", "warn",
+                f"No login line in the last {len(lines)} log lines. Restart {_SVX_UNIT} and read the log.")
+        if any(_SVX_CERT_RE.search(ln) for ln in lines):
+            row("certificate", "Reflector has signed this node", "warn",
+                "The log mentions a certificate that is still pending: the reflector's sysop signs it.")
+
+    usrp = dict(cfg.get("UsrpLogic", {}))
+    ulc, uerr = _svx_read(_SVX_ETC / "svxlink.d" / "UsrpLogic.conf")
+    if not uerr:
+        for k, v in _svx_parse(ulc).get("UsrpLogic", {}).items():
+            usrp.setdefault(k, v)
+    rx, tx = usrp.get("USRP_RX_PORT", ""), usrp.get("USRP_TX_PORT", "")
+    secs, nodes_json, rerr = _svx_rpt_nodes()
+    bridge = ""
+    if not (rx.isdigit() and tx.isdigit()):
+        row("UsrpLogic", "SvxLink USRP ports set", "fail",
+            "USRP_RX_PORT and USRP_TX_PORT are not both set. Use 44helper, SvxLink tab, step 8.")
+    elif rerr:
+        row(f"RX {rx}, TX {tx}", "USRP ports mirror rpt.conf", "info", rerr)
+    else:
+        want = f"USRP/127.0.0.1:{rx}:{tx}"
+        for name, sec in secs.items():
+            if name.isdigit() and sec.get("rxchannel", "").replace(" ", "") == want:
+                bridge = name
+                break
+        if bridge:
+            row(f"RX {rx}, TX {tx} = node {bridge}", "USRP ports mirror rpt.conf", "pass")
+        else:
+            row(f"RX {rx}, TX {tx}", "USRP ports mirror rpt.conf", "fail",
+                f"No node in rpt.conf has rxchannel = {want}. Use 44helper, Config tab, Add SvxLink bridge node.")
+
+    if bridge:
+        asl = shutil.which("asterisk")
+        if asl:
+            local = _run(["asterisk", "-rx", "rpt localnodes"], timeout=6)
+            ok = bridge in re.findall(r"\b\d+\b", local)
+            row(f"node {bridge}", "Bridge node loaded in Asterisk", "pass" if ok else "fail",
+                None if ok else "Restart Asterisk: the node is in rpt.conf but not loaded.")
+        ext, eerr = read_path_file(Path("/etc/asterisk/extensions.conf"))
+        if eerr:
+            row("extensions.conf", "Dialplan line for the bridge", "info", eerr)
+        else:
+            good = re.search(rf"(?m)^\s*exten\s*=>\s*{bridge}\s*,\s*1\s*,\s*Rpt\(\s*{bridge}\s*\)", ext)
+            old = re.search(rf"(?m)^\s*exten\s*=>\s*{bridge}\s*,\s*1\s*,\s*rpt\s*,", ext, re.I)
+            if good:
+                row(f"exten => {bridge},1,Rpt({bridge})", "Dialplan line for the bridge", "pass")
+            elif old:
+                row(f"exten => {bridge},1,rpt,{bridge}", "Dialplan line for the bridge", "fail",
+                    f"Asterisk rejects this form. Change it to Rpt({bridge}) (44helper, Config tab, fix extensions).")
+            else:
+                row(f"exten => {bridge}", "Dialplan line for the bridge", "fail",
+                    f"Add: exten => {bridge},1,Rpt({bridge})")
+        try:
+            nodes = json.loads(nodes_json)
+        except ValueError:
+            nodes = {}
+        line = nodes.get(bridge, "")
+        m = re.match(r"^radio@([^:/\s,]+)(?::(\d+))?/", line)
+        bind = _svx_iax_bindport()
+        if not m:
+            row(f"[nodes] {bridge}", "Node line has a host and port", "fail",
+                f"Add: {bridge} = radio@127.0.0.1/{bridge},NONE")
+        elif (m.group(2) or "4569") != bind:
+            row(line, "Node line has a host and port", "fail",
+                f"Asterisk listens on {bind}. Use radio@{m.group(1)}:{bind}/{bridge},NONE")
+        else:
+            row(line, "Node line has a host and port", "pass")
+
+    if "SvxCtrlLogic" in cfg:
+        ok = _SVX_PTY.exists()
+        row(str(_SVX_PTY), "Control device for Node Controller", "pass" if ok else "warn",
+            None if ok else f"Not there yet: restart {_SVX_UNIT}.")
+
+    if rx.isdigit():
+        ports = {rx, tx}
+        wild = [a for a in _svx_listeners() if a.rsplit(":", 1)[-1] in ports and not a.startswith("127.")]
+        ufw = _run(["ufw", "status"], timeout=4) if shutil.which("ufw") else ""
+        allowed = [p for p in ports if re.search(rf"(?m)^{p}(/udp)?\s+ALLOW", ufw)]
+        if allowed:
+            row("UDP " + ", ".join(sorted(allowed)), "Bridge ports closed to the network", "fail",
+                "The firewall allows them. Remove the rule: only this node needs these ports.")
+        elif wild:
+            row("UDP " + ", ".join(sorted(a.rsplit(':', 1)[-1] for a in wild)), "Bridge ports closed to the network",
+                "warn", "SvxLink listens on all interfaces. Keep these UDP ports closed in the firewall.")
+        else:
+            row("UDP " + ", ".join(sorted(ports)), "Bridge ports closed to the network", "pass")
+
+    bad = [ln for ln in lines[-200:] if re.search(r"\*\*\*|WARNING|ERROR", ln)]
+    row(f"{len(bad)} in the last 200 lines", "Warnings in the SvxLink log", "info",
+        bad[-1].strip()[:200] if bad else None)
+    tg, link = _svx_talkgroup(lines)
+    if tg or link:
+        row(("TG " + tg) if tg else "no talkgroup", "Talkgroup now selected", "info",
+            {"on": "The reflector link is on.", "off": "The reflector link is off."}.get(link))
+    return {"installed": True, "state": unit_state, "rows": rows, "reflector": refl}
+
+
+def _build_svx_payload() -> dict:
+    res = _svx_checks()
+    count = {"pass": 0, "fail": 0, "warn": 0, "info": 0}
+    for r in res["rows"]:
+        count[r["status"]] = count.get(r["status"], 0) + 1
+    refl = res["reflector"]
+    return {
+        "ok": True,
+        "installed": res["installed"],
+        "state": res["state"],
+        "checks": res["rows"],
+        "count": count,
+        "files": _svx_files(),
+        "reflector": {
+            "host": refl.get("HOSTS", ""),
+            "port": refl.get("HOST_PORT", ""),
+            "callsign": refl.get("CALLSIGN", ""),
+            "tg": refl.get("DEFAULT_TG", ""),
+            "monitor": refl.get("MONITOR_TGS", ""),
+            "key_set": bool(refl.get("AUTH_KEY")),
+        },
+    }
+
+
+def _route_svx_get(h: Handler) -> None:
+    h.send_json(_build_svx_payload())
+
+
+def _svx_section(lines: list, name: str) -> "tuple[int, int] | None":
+    start = None
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*\[" + re.escape(name) + r"\]\s*$", line):
+            start = i
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if re.match(r"^\s*\[", lines[j]):
+            end = j
+            break
+    return start, end
+
+
+def _svx_setkeys(lines: list, name: str, pairs: list, drop: tuple = ()) -> list:
+    sec = _svx_section(lines, name)
+    if sec is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        return lines + ["", "[" + name + "]"] + [k + "=" + v for k, v in pairs] + [""]
+    s, e = sec
+    seen = set()
+    want = dict(pairs)
+    for i in range(s + 1, e):
+        m = re.match(r"^\s*(#?)\s*([A-Z_]+)\s*=", lines[i])
+        if not m:
+            continue
+        k = m.group(2)
+        if k in want and k not in seen:
+            seen.add(k)
+            lines[i] = k + "=" + want[k]
+        elif k in drop and not m.group(1):
+            lines[i] = "#" + lines[i]
+    add = [k + "=" + v for k, v in pairs if k not in seen]
+    return lines[:s + 1] + add + lines[s + 1:]
+
+
+def _svx_addlist(lines: list, key: str, names: list) -> list:
+    sec = _svx_section(lines, "GLOBAL")
+    if sec is None:
+        raise ValueError(f"{_SVX_CONF} has no [GLOBAL] section.")
+    s, e = sec
+    for i in range(s + 1, e):
+        m = re.match(r"^\s*" + key + r"\s*=\s*(.*)$", lines[i])
+        if m:
+            have = [x.strip() for x in m.group(1).split(",") if x.strip()]
+            lines[i] = key + "=" + ",".join(have + [n for n in names if n not in have])
+            return lines
+    return lines[:s + 1] + [key + "=" + ",".join(names)] + lines[s + 1:]
+
+
+def _svx_value(lines: list, name: str, key: str) -> str:
+    sec = _svx_section(lines, name)
+    if sec is None:
+        return ""
+    for i in range(sec[0] + 1, sec[1]):
+        m = re.match(r"^\s*" + key + r"\s*=\s*(.*?)\s*$", lines[i])
+        if m:
+            return m.group(1).strip('"')
+    return ""
+
+
+def _svx_radio_joining(lines: list) -> str:
+    try:
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(_H44_CONF)
+        if cp.get("svxlink", "use", fallback="bridge") != "radio":
+            return ""
+        if cp.get("svxlink", "radio_reflector", fallback="no") != "yes":
+            return ""
+    except configparser.Error:
+        return ""
+    for line in lines:
+        m = re.match(r"^\s*LOGICS\s*=\s*(.*?)\s*$", line)
+        if m:
+            for name in [x.strip() for x in m.group(1).split(",") if x.strip()]:
+                if _svx_value(lines, name, "TYPE") in ("Simplex", "Repeater") and \
+                        _svx_value(lines, _svx_value(lines, name, "RX"), "TYPE") != "Dummy":
+                    return name
+    return ""
+
+
+def _svx_connect_text(old: str, host: str, port: str, key: str, tg: str, mon: str) -> "tuple[str, str]":
+    if "\r" in old:
+        raise ValueError(f"{_SVX_CONF} uses Windows line endings.")
+    calls = re.findall(r"(?m)^\s*(?:CALLSIGN|CALL)\s*=\s*\"?([A-Za-z0-9-]+)\"?", old)
+    call = next((c.upper() for c in calls if c.upper() not in ("MYCALL", "N0CALL", "OBJECT_NAME")), "")
+    if not call:
+        raise ValueError("No callsign is set in svxlink.conf. Set it with the Callsign card above "
+                         "(or 44helper's step 8, or its Identity card's Set everywhere) first.")
+    lines = old.split("\n")
+    pairs = [("TYPE", "Reflector"), ("HOSTS", host), ("HOST_PORT", port), ("CALLSIGN", '"' + call + '"'),
+             ("AUTH_KEY", '"' + key + '"'), ("DEFAULT_TG", tg), ("TG_SELECT_TIMEOUT", "3600")]
+    if mon:
+        pairs.append(("MONITOR_TGS", mon))
+    lines = _svx_setkeys(lines, "ReflectorLogic", pairs, drop=() if mon else ("MONITOR_TGS",))
+    lines = _svx_setkeys(lines, "SvxCtrlLogic", [
+        ("TYPE", "Simplex"), ("RX", "SvxCtrlRx"), ("TX", "SvxCtrlTx"), ("CALLSIGN", call),
+        ("DTMF_CTRL_PTY", str(_SVX_PTY)), ("SHORT_IDENT_INTERVAL", "0"), ("LONG_IDENT_INTERVAL", "0")])
+    lines = _svx_setkeys(lines, "SvxCtrlRx", [("TYPE", "Dummy")])
+    lines = _svx_setkeys(lines, "SvxCtrlTx", [("TYPE", "Dummy")])
+    joined = "SvxCtrlLogic:9:TG,UsrpLogic,ReflectorLogic"
+    radio_name = _svx_radio_joining(lines)
+    if radio_name:
+        joined += "," + radio_name + ":9:TG"
+    lines = _svx_setkeys(lines, "ReflectorLink", [
+        ("CONNECT_LOGICS", joined), ("DEFAULT_ACTIVE", "1")],
+        drop=("TIMEOUT", "ACTIVATE_ON_ACTIVITY", "ACTIVATE_ON_TG"))
+    lines = _svx_addlist(lines, "LOGICS", ["ReflectorLogic", "SvxCtrlLogic"])
+    lines = _svx_addlist(lines, "LINKS", ["ReflectorLink"])
+    return "\n".join(lines), call
+
+
+def _svx_connect_args(data: dict, current_key: str) -> "tuple[tuple, str]":
+    host = str(data.get("host", "")).strip()
+    port = str(data.get("port", "")).strip()
+    key = str(data.get("key", ""))
+    tg = str(data.get("tg", "0")).strip() or "0"
+    mon = str(data.get("monitor", "")).replace(" ", "")
+    if not _SVX_HOST_RE.match(host):
+        return (), "The reflector host is not a valid host name or address."
+    if not (port.isdigit() and 1 <= int(port) <= 65535):
+        return (), "The reflector port must be a number from 1 to 65535."
+    if not key:
+        key = current_key
+    if not key:
+        return (), "Enter the password (AUTH_KEY) the reflector's sysop gave you."
+    if len(key) > 128 or any(c in key for c in '"\\\n\r\0#'):
+        return (), 'The password may not contain a quote, a backslash, a "#" or a line break, and is at most 128 characters.'
+    if not (tg.isdigit() and len(tg) <= 8):
+        return (), "The default talkgroup must be a number (0 for none)."
+    if not _SVX_MON_RE.match(mon):
+        return (), "Monitored talkgroups are numbers separated by commas, with + after a number for priority."
+    return (host, port, key, tg, mon), ""
+
+
+def _route_svx_post(h: Handler, data: dict) -> None:
+    if os.geteuid() != 0:
+        h.send_json({"ok": False, "message": "root required"}); return
+
+    action = str(data.get("action", "")).strip().lower()
+
+    if action == "restart":
+        try:
+            _run(["systemctl", "restart", _SVX_UNIT], timeout=15)
+            h.send_json({"ok": True, "message": f"{_SVX_UNIT} restarted"})
+        except Exception as exc:
+            h.send_json({"ok": False, "message": str(exc)})
+        return
+
+    if action in ("read", "save", "restore"):
+        path = _svx_path(str(data.get("label", "")))
+        if path is None:
+            h.send_json({"ok": False, "message": "That file is not one of the SvxLink files."}, 400)
+            return
+        label = str(data.get("label"))
+        if action == "read":
+            text, err = _svx_read(path)
+            if err:
+                h.send_json({"ok": False, "message": err})
+                return
+            bak = path.with_name(path.name + _SVX_BAK_EXT)
+            h.send_json({"ok": True, "label": label, "path": str(path), "content": text,
+                         "has_backup": bak.exists()})
+            return
+        if action == "restore":
+            ok, msg = _svx_restore(path)
+            h.send_json({"ok": ok, "message": msg})
+            return
+        content = data.get("content", "")
+        if isinstance(content, str) and not content.endswith("\n"):
+            content += "\n"
+        problems = _svx_validate(label, content)
+        if problems:
+            h.send_json({"ok": False, "message": "Not saved. " + " ".join(problems[:4]), "problems": problems}, 400)
+            return
+        try:
+            _svx_swap_write(path, content)
+        except OSError as exc:
+            h.send_json({"ok": False, "message": f"Write failed: {exc}"})
+            return
+        h.send_json({"ok": True, "message": f"Saved {label}. Restart {_SVX_UNIT} to apply."})
+        return
+
+    if action == "callsign":
+        r = _callsign_set(_SVX_CALL_FIELDS, data, bool(data.get("apply")), _SVX_UNIT, True, [])
+        h.send_json(r, 200 if r["ok"] else 400)
+        return
+
+    if action == "connect":
+        text, err = _svx_read(_SVX_CONF)
+        if err:
+            h.send_json({"ok": False, "message": err})
+            return
+        cur = _svx_parse(text).get("ReflectorLogic", {}).get("AUTH_KEY", "")
+        args, bad = _svx_connect_args(data, cur)
+        if bad:
+            h.send_json({"ok": False, "message": bad}, 400)
+            return
+        try:
+            new, call = _svx_connect_text(text, *args)
+        except ValueError as exc:
+            h.send_json({"ok": False, "message": str(exc)})
+            return
+        problems = _svx_validate("svxlink.conf", new)
+        if problems:
+            h.send_json({"ok": False, "message": "Nothing changed. " + " ".join(problems[:3])})
+            return
+        bak = _SVX_CONF.with_name(_SVX_CONF.name + ".44helper-bak")
+        try:
+            if not bak.exists():
+                shutil.copy2(_SVX_CONF, bak)
+            if new != text:
+                _svx_swap_write(_SVX_CONF, new)
+            _SVX_PTY.parent.mkdir(parents=True, exist_ok=True)
+            _run(["chown", "svxlink:svxlink", str(_SVX_PTY.parent)], timeout=5)
+            _run(["systemctl", "restart", _SVX_UNIT], timeout=20)
+        except OSError as exc:
+            h.send_json({"ok": False, "message": f"Write failed: {exc}"})
+            return
+        _log(f"SVX: reflector set to {args[0]}:{args[1]} as {call}")
+        h.send_json({"ok": True, "message": f"Reflector set to {args[0]}:{args[1]} as {call}; "
+                                            f"{_SVX_UNIT} restarted. The login shows in the checks in a few seconds."})
+        return
+
+    h.send_json({"ok": False, "message": f"unknown action '{action}'"}, 400)
+
 _SD_MANFID = {
     0x01: "Panasonic", 0x02: "Toshiba", 0x03: "SanDisk", 0x08: "Silicon Power",
     0x18: "Infineon",  0x1b: "Samsung", 0x1c: "Transcend", 0x1d: "ADATA",
@@ -21627,6 +25357,19 @@ def _route_sdcard_test_post(h: Handler, data: dict) -> None:
     else:
         h.send_json({"ok": False, "message": f"Unknown action: {action!r}"}, 400)
 
+_PH_NODE_MIN, _PH_NODE_MAX = 1000, 1999
+
+def _udp_listeners() -> "tuple[dict, str]":
+    out, prob = _cmd_or_problem(["ss", "-Hlunp"], 6)
+    res = {}
+    for ln in out.splitlines():
+        m = re.search(r"\s(\S+):(\d+)\s+\S+\s*(?:users:\(\(\"([^\"]+)\")?", ln)
+        if m:
+            res.setdefault(m.group(2), set()).add(m.group(3) or "?")
+    return res, prob
+
+_TS_TX_READS, _TS_TX_GAP = 3, 4.0
+
 def serialize_pinned_services(pinned: list) -> str:
     lines = []
     for entry in pinned:
@@ -21700,7 +25443,7 @@ def unpin_service(unit: str) -> bool:
     return ok
 
 _ALL_TABS = ("overview", "services", "ports", "firewall", "journal",
-             "asldvs", "reg", "phone", "tune", "hardware", "stfu", "m17", "sdcard",
+             "asldvs", "reg", "phone", "tune", "hardware", "net", "stfu", "m17", "zello", "svx", "sdcard",
              "edit")
 
 _LOCKED_TABS = ("overview", "edit")
@@ -21720,8 +25463,8 @@ def _get_enabled_tabs() -> list:
     raw = _cfg.get("ui", "enabled_tabs",
                    fallback=_DEFAULT_CONFIG["ui"]["enabled_tabs"])
     tabs = _sanitize_enabled_tabs(raw)
-    if _cfg.get("ui", "firewall_tab", fallback="") != "1" and "firewall" not in tabs:
-        tabs = [t for t in _ALL_TABS if t in set(tabs) | {"firewall"}]
+    if _cfg.get("ui", "svx_tab", fallback="") != "1" and "svx" not in tabs:
+        tabs = [t for t in _ALL_TABS if t in set(tabs) | {"svx"}]
     return tabs
 
 def validate_config(updates: dict) -> list:
@@ -21876,6 +25619,90 @@ def _route_appconf_get(h: Handler) -> None:
 
 def _route_appconf_post(h: Handler, data: dict) -> None:
     _pathfile_post(h, data, _PATHFILE_APPCONF)
+
+_NFT_COMMENT_PREFIX = "sysmon"
+
+def _nft_find_input_chain() -> "tuple[str, str, str] | None":
+    raw = _run(["nft", "list", "ruleset"], timeout=6)
+    if not raw:
+        return None
+
+    candidates: "list[tuple[str, str, str]]" = []
+    depth = 0
+    cur_family = cur_table = cur_chain = None
+    table_depth = chain_depth = None
+
+    for raw_line in raw.splitlines():
+        line = raw_line.strip()
+
+        m_table = re.match(r'^table\s+(\w+)\s+(\S+)\s*\{', line)
+        if m_table and table_depth is None:
+            cur_family, cur_table = m_table.group(1), m_table.group(2)
+            table_depth = depth
+            depth += 1
+            continue
+
+        m_chain = re.match(r'^chain\s+(\S+)\s*\{', line)
+        if m_chain and cur_table is not None and chain_depth is None:
+            cur_chain = m_chain.group(1)
+            chain_depth = depth
+            depth += 1
+            continue
+
+        if cur_chain is not None and re.match(r'^type\s+\S+\s+hook\s+input\b', line):
+            candidates.append((cur_family, cur_table, cur_chain))
+
+        opens  = line.count("{")
+        closes = line.count("}")
+        depth += opens - closes
+
+        if chain_depth is not None and depth <= chain_depth:
+            cur_chain   = None
+            chain_depth = None
+        if table_depth is not None and depth <= table_depth:
+            cur_table   = None
+            cur_family  = None
+            table_depth = None
+
+    return _nft_pick_chain(list(dict.fromkeys(candidates)))[0]
+
+_NFT_SELF_CHAIN = ("inet", "sysmon", "input")
+
+_NFT_BAN_TABLE_PREFIXES = ("f2b", "sshguard", "crowdsec")
+
+def _nft_pick_chain(candidates: list) -> "tuple[tuple | None, int]":
+    real = [c for c in candidates
+            if not c[1].lower().startswith(_NFT_BAN_TABLE_PREFIXES)]
+    others = [c for c in real if c != _NFT_SELF_CHAIN]
+    if len(others) == 1:
+        return others[0], 1
+    if not others and _NFT_SELF_CHAIN in real:
+        return _NFT_SELF_CHAIN, 1
+    return None, len(others)
+
+def _nft_list_tagged_rules(family: str, table: str, chain: str) -> list:
+    raw = _run(["nft", "-a", "list", "chain", family, table, chain], timeout=6)
+    if not raw:
+        return []
+
+    rules = []
+    pattern = re.compile(
+        r'(tcp|udp)\s+dport\s+(\d+)\s+(accept|drop)\s+'
+        r'comment\s+"' + re.escape(_NFT_COMMENT_PREFIX) + r'-\d+-(?:tcp|udp)"'
+        r'.*?\bhandle\s+(\d+)'
+    )
+    for line in raw.splitlines():
+        m = pattern.search(line.strip())
+        if not m:
+            continue
+        proto, port, verdict, handle = m.groups()
+        rules.append({
+            "num":    int(handle),
+            "to":     f"{port}/{proto}",
+            "action": "ALLOW" if verdict == "accept" else "DENY",
+            "from":   "Anywhere",
+        })
+    return rules
 
 def _get_hidden_files() -> set:
     raw = _cfg.get("asldvs", "hidden_files", fallback="")
@@ -23136,637 +26963,12 @@ def _firewalld_parse_list_all(raw: str) -> dict:
             info["rich_rules"].append(line)
     return info
 
-_SEC_SSHD_CONFIG     = Path("/etc/ssh/sshd_config")
-
-_SEC_SSHD_CONFIG_DIR = Path("/etc/ssh/sshd_config.d")
-
-def _sec_sshd_directives() -> "tuple[dict, list, list]":
-    directives: dict = {}
-    read_files: list = []
-    truncated:  list = []
-    seen:       set  = set()
-
-    def _walk(path: Path, depth: int = 0) -> None:
-        if depth > 4 or str(path) in seen:
-            return
-        seen.add(str(path))
-        content, err = read_path_file(path)
-        if err:
-            return
-        read_files.append(str(path))
-        if "[truncated" in content:
-            truncated.append(str(path))
-        for line in content.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split(None, 1)
-            if len(parts) != 2:
-                continue
-            key, val = parts[0].lower(), parts[1].strip()
-            if key == "match":
-                break
-            if key == "include":
-                for pattern in val.split():
-                    if not pattern.startswith("/"):
-                        pattern = str(_SEC_SSHD_CONFIG.parent / pattern)
-                    try:
-                        matches = sorted(Path("/").glob(pattern.lstrip("/")))
-                    except Exception as exc:
-                        log.debug("security: sshd Include %s: %s", pattern, exc)
-                        continue
-                    for m in matches:
-                        if m.is_file():
-                            _walk(m, depth + 1)
-                continue
-            directives.setdefault(key, val.split()[0].lower())
-
-    if _SEC_SSHD_CONFIG.exists():
-        _walk(_SEC_SSHD_CONFIG)
-    try:
-        if _SEC_SSHD_CONFIG_DIR.is_dir():
-            for f in sorted(_SEC_SSHD_CONFIG_DIR.glob("*.conf")):
-                _walk(f, 1)
-    except Exception as exc:
-        log.debug("security: sshd_config.d: %s", exc)
-
-    return directives, read_files, truncated
-
-def get_raw_ruleset(backend: str) -> str:
-    if backend == "nft":
-        return _run(["nft", "list", "ruleset"], timeout=6)
-    if backend == "iptables":
-        return _run(["iptables", "-L", "-n", "-v", "--line-numbers"], timeout=6)
-    return ""
-
-def _label_fw_rule(rule: dict, pinned: list) -> str:
-    to = rule.get("to", "")
-    port_part = to.split("/")[0] if "/" in to else to
-
-    if "-" in port_part:
-        
-        try:
-            lo_s, hi_s = port_part.split("-", 1)
-            lo, hi = int(lo_s), int(hi_s)
-        except ValueError:
-            return _WELL_KNOWN_PORTS.get(port_part, "")
-        for entry in pinned:
-            if "group" in entry:
-                continue
-            try:
-                ep = int(entry.get("port", -1))
-            except (TypeError, ValueError):
-                continue
-            if lo <= ep <= hi:
-                return entry.get("unit", "").replace(".service", "")
-        return _WELL_KNOWN_PORTS.get(port_part, "")
-
-    if not port_part.isdigit():
-        return ""
-    for entry in pinned:
-        if "group" in entry:
-            continue
-        ep = entry.get("port", "-")
-        if str(ep) == port_part:
-            return entry.get("unit", "").replace(".service", "")
-    return _WELL_KNOWN_PORTS.get(port_part, "")
-
-_WELL_KNOWN_PORTS = {
-    "22":   "SSH",
-    "53":   "DNS",
-    "80":   "Web (HTTP)",
-    "443":  "Web (HTTPS)",
-    "9090": "Cockpit",
-    "5353": "mDNS",
-    "123":  "NTP",
-    "67":   "DHCP",
-    "68":   "DHCP",
-}
-
-def _nft_rule_comment(port: str, proto: str) -> str:
-    return f"{_NFT_COMMENT_PREFIX}-{port}-{proto}"
-
-def _nft_ensure_input_chain() -> "tuple[tuple | None, str]":
-    ref = _nft_find_input_chain()
-    if ref:
-        return ref, ""
-    raw = _run(["nft", "list", "ruleset"], timeout=6)
-    if re.search(r'^\s*type\s+\S+\s+hook\s+input\b', raw, re.M):
-        real_hooks = 0
-        table = None
-        for line in raw.splitlines():
-            mt = re.match(r'^\s*table\s+\w+\s+(\S+)\s*\{', line)
-            if mt:
-                table = mt.group(1)
-            elif re.match(r'^\s*type\s+\S+\s+hook\s+input\b', line) and table \
-                    and not table.lower().startswith(_NFT_BAN_TABLE_PREFIXES) \
-                    and table != _NFT_SELF_CHAIN[1]:
-                real_hooks += 1
-        if real_hooks > 1:
-            return None, ("Found more than one input chain in the live nft "
-                          "ruleset — refusing to guess which one to change. "
-                          "Add/remove the rule manually with nft.")
-    fam, table, chain = _NFT_SELF_CHAIN
-    r1 = subprocess.run(["nft", "add", "table", fam, table],
-                        capture_output=True, text=True, timeout=10)
-    r2 = subprocess.run(["nft", "add", "chain", fam, table, chain,
-                         "{", "type", "filter", "hook", "input", "priority", "0", ";",
-                         "policy", "accept", ";", "}"],
-                        capture_output=True, text=True, timeout=10)
-    if r1.returncode != 0 or r2.returncode != 0:
-        return None, ("Could not create sysmon's nft input chain: "
-                      + (r1.stderr.strip() or r2.stderr.strip() or "failed"))
-    _log("nft: created table inet sysmon (chain input, policy accept)")
-    return _NFT_SELF_CHAIN, ""
-
-def _nft_add_rule(family: str, table: str, chain: str,
-                   port: str, proto: str, verdict: str) -> "tuple[bool, str]":
-    comment = _nft_rule_comment(port, proto)
-    for old in _nft_list_tagged_rules(family, table, chain):
-        if old["to"] == f"{port}/{proto}":
-            _nft_delete_rule(family, table, chain, old["num"])
-    cmd = ["nft", "insert", "rule", family, table, chain,
-           proto, "dport", port, verdict, "comment", f'"{comment}"']
-    r  = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-    ok = r.returncode == 0
-    msg = (f"nft {verdict} {port}/{proto} ({family} {table} {chain}): "
-           f"{'OK' if ok else r.stderr.strip() or 'failed'}")
-    return ok, msg
-
-def _nft_delete_rule(family: str, table: str, chain: str, handle: int) -> "tuple[bool, str]":
-    r = subprocess.run(
-        ["nft", "delete", "rule", family, table, chain, "handle", str(handle)],
-        capture_output=True, text=True, timeout=10,
-    )
-    ok  = r.returncode == 0
-    msg = f"nft delete handle {handle}: {'OK' if ok else r.stderr.strip() or 'failed'}"
-    return ok, msg
-
-def _firewalld_zone() -> "str | None":
-    zones = _firewalld_active_zones()
-    if len(zones) == 1:
-        return zones[0]
-    if len(zones) > 1:
-        dz = _run(["firewall-cmd", "--get-default-zone"], timeout=5).strip()
-        if dz in zones:
-            return dz
-    return None
-
-def _firewalld_port_open_via(port: str, proto: str, zone: str) -> list:
-    via = []
-    for r in _firewalld_zone_rules(zone):
-        if r.get("via") != "service":
-            continue
-        for sp in r.get("service_ports", []):
-            p, _, pr = sp.partition("/")
-            if pr != proto:
-                continue
-            lo, _, hi = p.partition("-")
-            try:
-                if int(lo) <= int(port) <= int(hi or lo):
-                    via.append(r["fw_service"])
-            except ValueError:
-                continue
-    return sorted(set(via))
-
-def _firewalld_port(zone: str, port: str, proto: str,
-                    verb: str, label: str) -> "tuple[bool, str]":
-    spec = f"{port}/{proto}"
-    r1 = subprocess.run(
-        ["firewall-cmd", f"--zone={zone}", f"--{verb}-port={spec}"],
-        capture_output=True, text=True, timeout=10,
-    )
-    r2 = subprocess.run(
-        ["firewall-cmd", f"--zone={zone}", f"--{verb}-port={spec}", "--permanent"],
-        capture_output=True, text=True, timeout=10,
-    )
-    ok  = r1.returncode == 0 and r2.returncode == 0
-    detail = (r1.stderr.strip() or r2.stderr.strip()) if not ok else "OK (runtime + permanent)"
-    return ok, f"firewalld {label} {spec} (zone={zone}): {detail}"
-
-def _firewalld_add_port(zone: str, port: str, proto: str) -> "tuple[bool, str]":
-    return _firewalld_port(zone, port, proto, "add", "allow")
-
-def _firewalld_remove_port(zone: str, port: str, proto: str) -> "tuple[bool, str]":
-    return _firewalld_port(zone, port, proto, "remove", "deny (remove-port)")
-
-def _firewalld_remove_service(zone: str, svc: str) -> "tuple[bool, str]":
-    r1 = subprocess.run(["firewall-cmd", f"--zone={zone}", f"--remove-service={svc}"],
-                        capture_output=True, text=True, timeout=10)
-    r2 = subprocess.run(["firewall-cmd", f"--zone={zone}", f"--remove-service={svc}",
-                         "--permanent"], capture_output=True, text=True, timeout=10)
-    ok = r1.returncode == 0 and r2.returncode == 0
-    detail = (r1.stderr.strip() or r2.stderr.strip()) if not ok else "OK (runtime + permanent)"
-    return ok, f"firewalld remove service {svc} (zone={zone}): {detail}"
-
-_FW_TARGET_DESC = {
-    "default":     "blocks anything not explicitly allowed",
-    "ACCEPT":      "allows everything by default (rules here only add extra blocks)",
-    "DROP":        "silently drops anything not explicitly allowed",
-    "REJECT":      "rejects (with an error) anything not explicitly allowed",
-    "%%REJECT%%":  "rejects (with an error) anything not explicitly allowed",
-}
-
-def _fw_target_desc(target: str) -> str:
-    return _FW_TARGET_DESC.get(target, target or "unknown")
-
-def _route_firewall_get(h: Handler) -> None:
-    backend    = get_firewall_backend()
-    status     = ""
-    rules      = []
-    raw        = ""
-    chain_info = None
-    zone_info  = None
-
-    if backend == "ufw":
-        status = get_ufw_status()
-        raw_rules = get_ufw_rules()
-
-        for r in raw_rules:
-            r["service"] = _label_fw_rule(r, _pinned)
-        rules = raw_rules
-    elif backend == "nft":
-        raw = get_raw_ruleset(backend)
-        chain_ref = _nft_find_input_chain()
-        if chain_ref:
-            status = "active"
-            tagged = _nft_list_tagged_rules(*chain_ref)
-            for r in tagged:
-                r["service"] = _label_fw_rule(r, _pinned)
-            rules = tagged
-            chain_info = {
-                "family": chain_ref[0], "table": chain_ref[1], "chain": chain_ref[2],
-            }
-        else:
-            status = "unknown"
-    elif backend == "firewalld":
-        zones = _firewalld_active_zones()
-        if zones:
-            status = "active"
-            main = _firewalld_zone() or zones[0]
-            raws = []
-            for z in zones:
-                zraw = _run(["firewall-cmd", f"--zone={z}", "--list-all"], timeout=6)
-                raws.append(zraw)
-                for r in _firewalld_zone_rules(z, zraw):
-                    r["service"] = _label_fw_rule(r, _pinned)
-                    rules.append(r)
-                if z == main:
-                    zd = _firewalld_parse_list_all(zraw)
-                    zone_info = {
-                        "zone":            z,
-                        "interfaces":      zd["interfaces"],
-                        "target":          zd["target"],
-                        "target_desc":     _fw_target_desc(zd["target"]),
-                        "rich_rule_count": len(zd["rich_rules"]),
-                        "other_zones":     [x for x in zones if x != z],
-                    }
-            raw = "\n".join(raws)
-            for i, r in enumerate(rules, 1):
-                r["display_num"] = i
-        else:
-            status = "unknown"
-    elif backend == "iptables":
-        raw = get_raw_ruleset(backend)
-
-    h.send_json({
-        "ok":               True,
-        "backend":          backend,
-        "status":           status,
-        "rules":            rules,
-        "raw":              raw,
-        "chain_info":       chain_info,
-        "zone_info":        zone_info,
-        "cockpit_installed": get_service_installed("cockpit.service"),
-    })
-
-def _fw_reply(h: Handler, ok: bool, msg: str) -> None:
-    _log(msg, stderr=not ok)
-    h.send_json({"ok": ok, "message": msg})
-
-def _fw_port_fields(h: Handler, data: dict, protos: tuple,
-                    anywhere_only: str = ""):
-    port  = str(data.get("port",  "")).strip()
-    proto = str(data.get("proto", "tcp")).strip().lower()
-    src   = str(data.get("src",   "Anywhere")).strip()
-    if not port.isdigit():
-        h.send_json({"ok": False, "message": f"Invalid port: {port!r}"}, 400)
-        return None
-    if proto not in protos:
-        proto = "tcp"
-    if anywhere_only and src and src != "Anywhere":
-        h.send_json({"ok": False, "message": anywhere_only})
-        return None
-    return port, proto, src
-
-def _fw_rule_num(h: Handler, data: dict):
-    try:
-        return int(data.get("rule_num"))
-    except (TypeError, ValueError):
-        h.send_json({"ok": False, "message": "rule_num must be an integer"}, 400)
-        return None
-
-def _fw_unsupported(h: Handler, action: str, backend: str) -> None:
-    h.send_json({
-        "ok": False,
-        "message": f"'{action}' is not supported for the {backend} backend in this tool.",
-    })
-
-def _fw_unknown(h: Handler, action: str) -> None:
-    h.send_json({"ok": False, "message": f"Unknown firewall action: {action!r}"}, 400)
-
-def _route_firewall_post_nft(h: Handler, data: dict, action: str) -> None:
-    if action in ("allow", "deny"):
-        chain_ref, why = _nft_ensure_input_chain()
-    else:
-        chain_ref = _nft_find_input_chain()
-        why = ("No sysmon-managed nft input chain found — nothing to "
-               "remove. Add/remove the rule manually with nft.")
-    if not chain_ref:
-        h.send_json({"ok": False, "message": why})
-        return
-    family, table, chain = chain_ref
-
-    if action in ("allow", "deny"):
-        f = _fw_port_fields(h, data, ("tcp", "udp"),
-                            "nft rules added through this tool only support "
-                            "source \"Anywhere\" — use the nft CLI directly "
-                            "for source-restricted rules.")
-        if f is None:
-            return
-        port, proto, _src = f
-        verdict = "accept" if action == "allow" else "drop"
-        _fw_reply(h, *_nft_add_rule(family, table, chain, port, proto, verdict))
-        return
-
-    if action == "delete":
-        num = _fw_rule_num(h, data)
-        if num is not None:
-            _fw_reply(h, *_nft_delete_rule(family, table, chain, num))
-        return
-
-    if action in ("enable", "disable", "limit"):
-        _fw_unsupported(h, action, "nft")
-        return
-
-    _fw_unknown(h, action)
-
-def _route_firewall_post_firewalld(h: Handler, data: dict, action: str) -> None:
-    zone = _firewalld_zone()
-    if not zone:
-        h.send_json({
-            "ok": False,
-            "message": ("Could not determine which firewalld zone to change "
-                        "(several are active and none is the default zone) — "
-                        "refusing to guess. Use Cockpit or firewall-cmd "
-                        "--zone=<name>."),
-        })
-        return
-
-    if action in ("allow", "deny"):
-        f = _fw_port_fields(h, data, ("tcp", "udp"),
-                            "firewalld rules added through this tool only "
-                            "support source \"Anywhere\" — use firewall-cmd "
-                            "rich rules directly for source-restricted rules.")
-        if f is None:
-            return
-        port, proto, _src = f
-        if action == "allow":
-            _fw_reply(h, *_firewalld_add_port(zone, port, proto))
-            return
-        ok, msg = _firewalld_remove_port(zone, port, proto)
-        via = _firewalld_port_open_via(port, proto, zone)
-        if via:
-            ok = False
-            msg = (f"{port}/{proto} is still open in zone {zone} through firewalld "
-                   f"service(s) {', '.join(via)} — delete that service row in the "
-                   f"Firewall tab (or in Cockpit) to close it")
-        _fw_reply(h, ok, msg)
-        return
-
-    if action == "delete":
-        spec = str(data.get("rule_num", "")).strip()
-        spec, _, rzone = spec.partition("@")
-        if rzone:
-            if rzone not in _firewalld_active_zones():
-                h.send_json({"ok": False, "message": f"Zone {rzone!r} is not active"}, 400)
-                return
-            zone = rzone
-        if spec.startswith("svc:"):
-            svc = spec[4:]
-            if not _FWD_SERVICE_RE.match(svc):
-                h.send_json({"ok": False, "message": f"Invalid service: {svc!r}"}, 400)
-                return
-            _fw_reply(h, *_firewalld_remove_service(zone, svc))
-            return
-        if spec.startswith("rich:"):
-            h.send_json({"ok": False, "message": "Rich rules are read-only here — "
-                         "change them in Cockpit or with firewall-cmd"}, 400)
-            return
-        port, sep, proto = spec.partition("/")
-        if not sep or not re.match(r"^\d+(-\d+)?$", port) or proto not in ("tcp", "udp", "sctp", "dccp"):
-            h.send_json({"ok": False, "message": f"Invalid rule spec: {spec!r}"}, 400)
-            return
-        _fw_reply(h, *_firewalld_remove_port(zone, port, proto))
-        return
-
-    if action in ("enable", "disable", "limit"):
-        _fw_unsupported(h, action, "firewalld")
-        return
-
-    _fw_unknown(h, action)
-
-def _ufw_cmd(h: Handler, cmd: list, label: str, stdin: "str | None" = None) -> None:
-    r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=10)
-    ok = r.returncode == 0
-    _fw_reply(h, ok, f"{label}: {'OK' if ok else r.stderr.strip() or 'failed'}")
-
-def _ssh_listen_port() -> str:
-    try:
-        directives, _files, _trunc = _sec_sshd_directives()
-    except Exception as exc:
-        log.debug("firewall: sshd port: %s", exc)
-        directives = {}
-    port = str(directives.get("port", "22"))
-    return port if port.isdigit() and 0 < int(port) < 65536 else "22"
-
-def _ufw_missing_ssh_ports() -> list:
-    port  = _ssh_listen_port()
-    added = _run(["ufw", "show", "added"], timeout=6)
-    for line in added.splitlines():
-        t = line.split()
-        if len(t) < 3 or t[0] != "ufw" or t[1] not in ("allow", "limit"):
-            continue
-        if "deny" in t or "reject" in t:
-            continue
-        rest = t[2:]
-        if "in" in rest[:1]:
-            rest = rest[1:]
-        if rest and rest[0] in (port, f"{port}/tcp"):
-            return []
-        if port == "22" and rest and rest[0] in ("ssh", "OpenSSH", "22/tcp"):
-            return []
-        if "port" in rest:
-            i = rest.index("port")
-            if i + 1 < len(rest) and rest[i + 1] == port and \
-               ("proto" not in rest or "tcp" in rest):
-                return []
-        if "app" in rest and "OpenSSH" in rest:
-            return []
-    return [port]
-
-def _route_firewall_post(h: Handler, data: dict) -> None:
-    if os.geteuid() != 0:
-        h.send_json({"ok": False, "message": "root required"}); return
-
-    backend = get_firewall_backend()
-    action  = str(data.get("action", "")).strip().lower()
-
-    if backend == "nft":
-        _route_firewall_post_nft(h, data, action)
-        return
-
-    if backend == "firewalld":
-        _route_firewall_post_firewalld(h, data, action)
-        return
-
-    if backend != "ufw":
-        h.send_json({
-            "ok":      False,
-            "message": f"Firewall mutations require ufw, nft, or firewalld (detected: {backend})",
-        }); return
-
-    if action in ("allow", "deny", "limit"):
-        f = _fw_port_fields(h, data, ("tcp", "udp", "any"))
-        if f is None:
-            return
-        port, proto, src = f
-        rule_spec = f"{port}/{proto}" if proto != "any" else port
-        cmd = ["ufw", action, "from", src, "to", "any", "port", port,
-               "proto", proto] if src != "Anywhere" \
-              else ["ufw", action, rule_spec]
-        _ufw_cmd(h, cmd, f"ufw {action} {rule_spec}")
-        return
-
-    if action == "delete":
-        num = _fw_rule_num(h, data)
-        if num is not None:
-            _ufw_cmd(h, ["ufw", "delete", str(num)], f"ufw delete {num}", stdin="y\n")
-        return
-
-    if action == "enable":
-        added = []
-        for p in _ufw_missing_ssh_ports():
-            r = subprocess.run(["ufw", "allow", f"{p}/tcp"], capture_output=True,
-                               text=True, timeout=10)
-            if r.returncode != 0:
-                _fw_reply(h, False, f"ufw enable: could not add SSH rule {p}/tcp, "
-                                    f"not enabling: {r.stderr.strip() or 'failed'}")
-                return
-            added.append(f"{p}/tcp")
-        label = "ufw enable" + (f" (added SSH rule {', '.join(added)})" if added else "")
-        _ufw_cmd(h, ["ufw", "--force", "enable"], label)
-        return
-
-    if action == "disable":
-        _ufw_cmd(h, ["ufw", "disable"], "ufw disable")
-        return
-
-    _fw_unknown(h, action)
-
-_NFT_COMMENT_PREFIX = "sysmon"
-
-def _nft_find_input_chain() -> "tuple[str, str, str] | None":
-    raw = _run(["nft", "list", "ruleset"], timeout=6)
-    if not raw:
-        return None
-
-    candidates: "list[tuple[str, str, str]]" = []
-    depth = 0
-    cur_family = cur_table = cur_chain = None
-    table_depth = chain_depth = None
-
-    for raw_line in raw.splitlines():
-        line = raw_line.strip()
-
-        m_table = re.match(r'^table\s+(\w+)\s+(\S+)\s*\{', line)
-        if m_table and table_depth is None:
-            cur_family, cur_table = m_table.group(1), m_table.group(2)
-            table_depth = depth
-            depth += 1
-            continue
-
-        m_chain = re.match(r'^chain\s+(\S+)\s*\{', line)
-        if m_chain and cur_table is not None and chain_depth is None:
-            cur_chain = m_chain.group(1)
-            chain_depth = depth
-            depth += 1
-            continue
-
-        if cur_chain is not None and re.match(r'^type\s+\S+\s+hook\s+input\b', line):
-            candidates.append((cur_family, cur_table, cur_chain))
-
-        opens  = line.count("{")
-        closes = line.count("}")
-        depth += opens - closes
-
-        if chain_depth is not None and depth <= chain_depth:
-            cur_chain   = None
-            chain_depth = None
-        if table_depth is not None and depth <= table_depth:
-            cur_table   = None
-            cur_family  = None
-            table_depth = None
-
-    return _nft_pick_chain(list(dict.fromkeys(candidates)))[0]
-
-_NFT_SELF_CHAIN = ("inet", "sysmon", "input")
-
-_NFT_BAN_TABLE_PREFIXES = ("f2b", "sshguard", "crowdsec")
-
-def _nft_pick_chain(candidates: list) -> "tuple[tuple | None, int]":
-    real = [c for c in candidates
-            if not c[1].lower().startswith(_NFT_BAN_TABLE_PREFIXES)]
-    others = [c for c in real if c != _NFT_SELF_CHAIN]
-    if len(others) == 1:
-        return others[0], 1
-    if not others and _NFT_SELF_CHAIN in real:
-        return _NFT_SELF_CHAIN, 1
-    return None, len(others)
-
-def _nft_list_tagged_rules(family: str, table: str, chain: str) -> list:
-    raw = _run(["nft", "-a", "list", "chain", family, table, chain], timeout=6)
-    if not raw:
-        return []
-
-    rules = []
-    pattern = re.compile(
-        r'(tcp|udp)\s+dport\s+(\d+)\s+(accept|drop)\s+'
-        r'comment\s+"' + re.escape(_NFT_COMMENT_PREFIX) + r'-\d+-(?:tcp|udp)"'
-        r'.*?\bhandle\s+(\d+)'
-    )
-    for line in raw.splitlines():
-        m = pattern.search(line.strip())
-        if not m:
-            continue
-        proto, port, verdict, handle = m.groups()
-        rules.append({
-            "num":    int(handle),
-            "to":     f"{port}/{proto}",
-            "action": "ALLOW" if verdict == "accept" else "DENY",
-            "from":   "Anywhere",
-        })
-    return rules
-
 _GET_ROUTES = {
-    "/api/firewall":           _route_firewall_get,
     "/":                       _route_html,
     "/api/ping":               lambda h: h.send_ping(),
     "/api/whoami":             lambda h: h.send_json({"ok": True}),
     "/api/dashboard-status":   lambda h: h.send_json(action_dashboard_status()),
     "/api/status":             _route_status,
-    "/api/reg/http":           _route_reg_http_get,
-    "/api/reg/iax":            _route_reg_iax_get,
     "/api/config":             _route_config_get,
     "/api/log":                _route_log,
     "/api/overview":           _route_overview,
@@ -23774,6 +26976,7 @@ _GET_ROUTES = {
     "/api/services/detail":    _route_service_detail,
     "/api/ports":              _route_ports,
     "/api/ports/probe":        _route_ports_probe,
+    "/api/firewall":           _route_firewall_get,
     "/api/journal/list":       _route_journal_list,
     "/api/journal/fetch":      _route_journal_fetch,
     "/api/logs/list":          _route_logs_list,
@@ -23799,22 +27002,27 @@ _GET_ROUTES = {
     "/api/hardware/diag":      _route_hardware_diag,
     "/api/health":             _route_health,
     "/healthz":                lambda h: h.send_ping(),
+    "/api/reg/http":           _route_reg_http_get,
+    "/api/reg/iax":            _route_reg_iax_get,
     "/api/phone":              _route_phone_get,
     "/api/stfu":               _route_stfu_get,
     "/api/m17":                _route_m17_get,
     "/api/dstar-gw":           _route_dstar_gw_get,
     "/api/nodelisten":         _route_nodelisten_get,
+    "/api/zello":              _route_zello_get,
+    "/api/svx":                _route_svx_get,
     "/api/sdcard":             _route_sdcard_get,
     "/api/sdcard/test":        _route_sdcard_test_get,
+    "/api/net":                _route_net_get,
     "/api/net/job":            _route_net_job_get,
 }
 
 _POST_ROUTES = {
-    "/api/firewall":        _route_firewall_post,
     "/api/svc":             _route_svc,
     "/api/reboot":          _route_reboot,
     "/api/shutdown":        _route_shutdown,
     "/api/config":          _route_config_post,
+    "/api/firewall":        _route_firewall_post,
     "/api/unit_file":       _route_unit_file_post,
     "/api/asterisk/file":   _route_asterisk_post,
     "/api/allmon3/file":    _route_allmon3_post,
@@ -23830,7 +27038,11 @@ _POST_ROUTES = {
     "/api/m17":             _route_m17_post,
     "/api/dstar-gw":        _route_dstar_gw_post,
     "/api/nodelisten":      _route_nodelisten_post,
+    "/api/zello":           _route_zello_post,
+    "/api/svx":             _route_svx_post,
     "/api/sdcard/test":     _route_sdcard_test_post,
+    "/api/net/run":         _route_net_run_post,
+    "/api/net/cancel":      _route_net_cancel_post,
     "/api/phone/modules":   _route_phone_modules_post,
     "/api/phone/routertest": _route_phone_routertest_post,
 }
@@ -24257,7 +27469,7 @@ def main() -> None:
     if probe_host in ("0.0.0.0", ""):
         probe_host = "127.0.0.1"
     _http_ok_at = time.monotonic()
-    threading.Thread(target=_health_probe_loop, args=(probe_host, server.server_address[1]),
+    threading.Thread(target=_health_probe_loop, args=(probe_host, server.server_address[1], server.ssl_ctx is not None),
                      name="health-probe", daemon=True).start()
     threading.Thread(target=_sd_heartbeat_loop, name="sd-heartbeat", daemon=True).start()
     _sd_notify("READY=1")
