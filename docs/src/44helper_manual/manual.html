@@ -28,7 +28,6 @@
     <table>
       <tr><th>Tool</th><th>File</th><th>Version</th></tr>
       <tr><td>44helper</td><td class="mono">44helper_v0_1_19_20261108.py</td><td>0.1.19</td></tr>
-      <tr><td>SysMon <span class="badge full">FULL</span></td><td class="mono">sysmon_v6_13_95_20261028.py</td><td>6.13.95 (Half tunnel checks)</td></tr>
     </table>
     <p style="font-size:8pt;color:var(--muted)">44helper is a common tool: the same file runs on the Pi Zero 2 W and on
       the full build. The other tools are covered in the user manual, <code>docs/ASL-DVS_User_Manual.pdf</code>.</p>
@@ -514,8 +513,7 @@ sudo python3 /usr/local/bin/44helper.py --boot-report [--json]</pre>
     wg0.conf are kept), deletes the rules and routes, closes the ports it opened, removes the sysctl file and starts
     the tunnel again. If the marked lines can't be taken out, it restores from a backup, root-owned copies first.</p>
   <div class="call note"><span class="t">NOTE</span>While the half tunnel is being tested or is permanent, the Split
-    tab's AllowedIPs repair is switched off: narrowing AllowedIPs would cut off every node outside 44Net. SysMon 6.13.84
-    (full build) has the outside-view checks too: Console → Troubleshooting → Half tunnel.</div>
+    tab's AllowedIPs repair is switched off: narrowing AllowedIPs would cut off every node outside 44Net.</div>
 </section>
 
 <section class="part">
