@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.98-pi02w"
+VERSION      = "6.13.99-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -109,7 +109,7 @@ _DEFAULT_CONFIG = {
     },
     "ui": {
 
-        "enabled_tabs": "overview,services,ports,journal,asldvs,reg,phone,tune,hardware,dvsm,stfu,m17,sdcard,edit",
+        "enabled_tabs": "overview,services,ports,journal,asldvs,reg,phone,tune,hardware,stfu,m17,sdcard,edit",
     },
 }
 
@@ -890,197 +890,8 @@ def read_path_file(path: Path) -> "tuple[str, str | None]":
     except Exception as exc:
         return "", str(exc)
 
-_IAX_CONF  = Path("/etc/asterisk/iax.conf")
 _RPT_CONF  = Path("/etc/asterisk/rpt.conf")
 _AB_CFG    = Path("/etc/dvswitch/analog_bridge.cfg")
-
-_IAX_SECTION_RE = re.compile(r'^\s*\[([^\]]+)\]\s*(?:\(([^)]*)\))?\s*(?:;.*)?$')
-_IAX_INCLUDE_RE = re.compile(r'^\s*#(?:try)?include\s+"?([^"\s;]+)"?', re.IGNORECASE)
-_IAX_INCLUDE_DEPTH = 3
-
-def _iax_expand_includes(content: str, depth: int = 0) -> str:
-    if depth >= _IAX_INCLUDE_DEPTH:
-        return content
-    root = os.path.realpath(str(_IAX_CONF.parent))
-    out: list = []
-    for line in content.splitlines():
-        m = _IAX_INCLUDE_RE.match(line)
-        if not m:
-            out.append(line)
-            continue
-        pat = m.group(1)
-        if not pat.startswith("/"):
-            pat = os.path.join(root, pat)
-        for hit in sorted(glob.glob(pat)):
-            real = os.path.realpath(hit)
-            if not real.startswith(root + os.sep):
-                continue
-            text, err = read_path_file(Path(real))
-            if not err:
-                out.append(_iax_expand_includes(text, depth + 1))
-    return "\n".join(out)
-
-def _iax_parse_sections(content: str) -> "dict[str, dict]":
-    content = _iax_expand_includes(content)
-    sections: "dict[str, dict]" = {}
-    templates: "dict[str, dict]" = {}
-    cur = None
-    cur_spec = ""
-    kv: "dict[str, str]" = {}
-
-    def close() -> None:
-        if cur is None:
-            return
-        parts = [p.strip() for p in cur_spec.split(",") if p.strip()]
-        merged: "dict[str, str]" = {}
-        for p in parts:
-            if p in ("!", "+"):
-                continue
-            merged.update(templates.get(p.lower(), sections.get(p, {})))
-        if "+" in parts and cur in sections:
-            merged = dict(sections[cur])
-        merged.update(kv)
-        if "!" in parts:
-            templates[cur.lower()] = merged
-        else:
-            sections[cur] = merged
-
-    for line in content.splitlines():
-        if _RPT_COMMENT_RE.match(line):
-            continue
-        sm = _IAX_SECTION_RE.match(line)
-        if sm:
-            close()
-            cur = sm.group(1).strip()
-            cur_spec = sm.group(2) or ""
-            kv = {}
-            continue
-        m = _RPT_KV_RE.match(line)
-        if m:
-            kv[m.group(1).lower()] = m.group(2).strip()
-    close()
-    return sections
-
-def _iax_collect_iaxrpt_candidates(sections: "dict[str, dict]") -> list:
-    _IAX_SYSTEM = frozenset({
-        "general", "authentication", "globals",
-        "radio", "allstar-sys", "allstar-public",
-    })
-    candidates: list = []
-    for sname, kv in sections.items():
-        if sname.lower() in _IAX_SYSTEM:
-            continue
-        if sname.isdigit():
-            continue
-        sec_val = kv.get("secret", "").strip()
-        if not sec_val:
-            continue
-        cid = kv.get("callerid", "").strip()
-        if "<" in cid:
-            cid = cid[:cid.index("<")].strip().strip('"')
-        candidates.append({
-            "name":     sname,
-            "secret":   sec_val,
-            "callerid": cid,
-            "requirecalltoken": kv.get("requirecalltoken", "").strip(),
-        })
-    return candidates
-
-def _iax_collect_registers(iax_content: str) -> list:
-    registers: list = []
-    for line in iax_content.splitlines():
-        m = _REGISTER_RE.match(line)
-        if m:
-            registers.append({
-                "node":     m.group(1).strip(),
-                "password": m.group(2).strip(),
-                "host":     m.group(3).strip(),
-            })
-
-    _rpt_http_path = Path("/etc/asterisk/rpt_http_registrations.conf")
-    _rpt_http_content, _rpt_http_err = read_path_file(_rpt_http_path)
-    if not _rpt_http_err:
-        for line in _rpt_http_content.splitlines():
-            m = _REGISTER_RE.match(line)
-            if m:
-                entry = {
-                    "node":     m.group(1).strip(),
-                    "password": m.group(2).strip(),
-                    "host":     m.group(3).strip(),
-                    "source":   "rpt_http_registrations.conf",
-                }
-
-                if not any(r["node"] == entry["node"] and r["host"] == entry["host"]
-                           for r in registers):
-                    registers.append(entry)
-
-    _savenode_path = Path("/etc/asterisk/savenode.conf")
-    _savenode_content, _savenode_err = read_path_file(_savenode_path)
-    if not _savenode_err:
-        _sn_node = ""
-        for line in _savenode_content.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#") or not stripped:
-                continue
-            m = _SAVENODE_KV_RE.match(stripped)
-            if not m:
-                continue
-            k, v = m.group(1), m.group(2).strip()
-            if k == "NODE":
-                _sn_node = v
-            elif k == "PASSWORD" and _sn_node and v:
-                if not any(r["node"] == _sn_node for r in registers):
-                    registers.append({
-                        "node":     _sn_node,
-                        "password": v,
-                        "host":     "register.allstarlink.org",
-                        "source":   "savenode.conf",
-                    })
-                _sn_node = ""
-
-    return registers
-
-def _dvsm_read_iax_conf() -> dict:
-    content, err = read_path_file(_IAX_CONF)
-    if err:
-        return {"raw_ok": False, "error": err,
-                "bindport": "4569", "bindaddr": "0.0.0.0",
-                "requirecalltoken": "", "calltokenopt": "",
-                "iaxrpt_ok": False, "iaxrpt_secret": "",
-                "iaxrpt_callerid": "", "registers": []}
-
-    sections = _iax_parse_sections(content)
-    general  = sections.get("general", {})
-
-    bindport  = general.get("bindport",         "4569").strip() or "4569"
-    bindaddr  = general.get("bindaddr",         "").strip()
-    rct       = general.get("requirecalltoken", "").strip()
-    cto       = general.get("calltokenoptional","").strip()
-
-    iaxrpt    = sections.get("iaxrpt", {})
-    iaxrpt_ok = bool(iaxrpt)
-    secret    = iaxrpt.get("secret",   "").strip()
-    callerid  = iaxrpt.get("callerid", "").strip()
-
-    if "<" in callerid:
-        callerid = callerid[:callerid.index("<")].strip().strip('"')
-
-    iaxrpt_candidates = _iax_collect_iaxrpt_candidates(sections)
-    registers         = _iax_collect_registers(content)
-
-    return {
-        "raw_ok":             True,
-        "error":              "",
-        "bindport":           bindport,
-        "bindaddr":           bindaddr,
-        "requirecalltoken":   rct,
-        "calltokenopt":       cto,
-        "iaxrpt_ok":          iaxrpt_ok,
-        "iaxrpt_secret":      secret,
-        "iaxrpt_callerid":    callerid,
-        "iaxrpt_candidates":  iaxrpt_candidates,
-        "registers":          registers,
-    }
 
 def _dvsm_read_rpt_conf() -> dict:
     content, err = read_path_file(_RPT_CONF)
@@ -2614,15 +2425,7 @@ body.tab-edit #zone-content{
 #uf-textarea::-webkit-scrollbar{width:4px;height:4px}
 #uf-textarea::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
 
-.dvsm-tab-hdr{display:flex;align-items:center;justify-content:space-between;
-  margin-bottom:.75rem;padding:.1rem 0}
-.dvsm-tab-title{font-family:var(--sans);font-size:var(--fs-sm);letter-spacing:.22em;
-  text-transform:uppercase;color:#fff}
-.dvsm-tab-hdr-right{display:flex;align-items:center;gap:.55rem}
-.dvsm-node-ip-lbl{font-family:var(--sans);font-size:var(--fs-xs);color:#fff}
 
-.dvsm-grid{display:grid;grid-template-columns:1fr 1fr;gap:.65rem;margin-bottom:.65rem}
-@media(max-width:800px){.dvsm-grid{grid-template-columns:1fr}}
 
 .dvsm-accent{width:3px;height:1.15rem;border-radius:2px;flex-shrink:0}
 
@@ -2859,8 +2662,6 @@ body.tab-edit #zone-content{
     onclick="switchTab('tune','255,68,204')">Tune</button>
   <button class="tab-btn"        id="tbtn-hardware"
     onclick="switchTab('hardware','0,200,120')">Hardware</button>
-  <button class="tab-btn"        id="tbtn-dvsm"
-    onclick="switchTab('dvsm','255,170,34')">DVSM</button>
   <button class="tab-btn"        id="tbtn-stfu"
     onclick="switchTab('stfu','0,191,255')">STFU</button>
   <button class="tab-btn"        id="tbtn-m17"
@@ -3388,103 +3189,6 @@ body.tab-edit #zone-content{
 
   </div>
 
-  <div id="panel-dvsm" class="tab-panel">
-
-    <div class="dvsm-tab-hdr">
-      <span class="dvsm-tab-title">DVSwitch Mobile — Account Configuration</span>
-      <div class="dvsm-tab-hdr-right">
-        <span class="dvsm-node-ip-lbl">
-          Node IP: <span id="dvsm-node-ip" style="color:var(--orange)">—</span>
-        </span>
-        <button class="btn btn-orange btn-sm" onclick="loadDvsm()">↻ Refresh</button>
-      </div>
-    </div>
-
-    <div class="dvsm-grid">
-
-      <div class="s3-card">
-        <div class="s3-card-hdr" style="padding-left:.6rem">
-          <div style="display:flex;align-items:center;gap:.55rem">
-            <div class="dvsm-accent" style="background:var(--blue)"></div>
-            <div>
-              <div class="dvsm-card-title" style="color:var(--blue)">IAX2 Direct</div>
-              <div class="dvsm-card-sub">Phone-mode client → this node</div>
-            </div>
-          </div>
-          <span class="dpbadge" id="dvsm-badge-direct">—</span>
-        </div>
-        <div id="dvsm-body-direct">
-          <div class="stub-panel" style="min-height:140px">Loading…</div>
-        </div>
-      </div>
-
-      <div class="s3-card">
-        <div class="s3-card-hdr" style="padding-left:.6rem">
-          <div style="display:flex;align-items:center;gap:.55rem">
-            <div class="dvsm-accent" style="background:var(--green)"></div>
-            <div>
-              <div class="dvsm-card-title" style="color:var(--green)">IAXRpt</div>
-              <div class="dvsm-card-sub">Radio mode — most data-efficient</div>
-            </div>
-          </div>
-          <span class="dpbadge" id="dvsm-badge-iaxrpt">—</span>
-        </div>
-        <div id="dvsm-body-iaxrpt">
-          <div class="stub-panel" style="min-height:140px">Loading…</div>
-        </div>
-      </div>
-
-      <div class="s3-card">
-        <div class="s3-card-hdr" style="padding-left:.6rem">
-          <div style="display:flex;align-items:center;gap:.55rem">
-            <div class="dvsm-accent" style="background:var(--purple)"></div>
-            <div>
-              <div class="dvsm-card-title" style="color:var(--purple)">Node Mode</div>
-              <div class="dvsm-card-sub">DVSM registers as full ASL node</div>
-            </div>
-          </div>
-          <span class="dpbadge" id="dvsm-badge-node">—</span>
-        </div>
-        <div id="dvsm-body-node">
-          <div class="stub-panel" style="min-height:140px">Loading…</div>
-        </div>
-      </div>
-
-      <div class="s3-card">
-        <div class="s3-card-hdr" style="padding-left:.6rem">
-          <div style="display:flex;align-items:center;gap:.55rem">
-            <div class="dvsm-accent" style="background:var(--amber)"></div>
-            <div>
-              <div class="dvsm-card-title" style="color:var(--amber)">USRP / DVSwitch Bridge</div>
-              <div class="dvsm-card-sub">Connect via Analog_Bridge USRP port</div>
-            </div>
-          </div>
-          <span class="dpbadge" id="dvsm-badge-usrp">—</span>
-        </div>
-        <div id="dvsm-body-usrp">
-          <div class="stub-panel" style="min-height:140px">Loading…</div>
-        </div>
-      </div>
-
-    </div>
-
-    <div class="s3-card" style="margin-bottom:1rem">
-      <div class="s3-card-hdr" style="padding-left:.6rem">
-        <div style="display:flex;align-items:center;gap:.55rem">
-          <div class="dvsm-accent" style="background:var(--red)"></div>
-          <div>
-            <div class="dvsm-card-title" style="color:var(--red)">Compatibility Checks</div>
-            <div class="dvsm-card-sub">rpt.conf · iax.conf flags for DVSM features</div>
-          </div>
-        </div>
-      </div>
-      <div id="dvsm-body-compat">
-        <div class="stub-panel" style="min-height:80px">Loading…</div>
-      </div>
-    </div>
-
-  </div>
-  
   <div id="panel-stfu" class="tab-panel">
 
     <div class="stfu-tab-hdr">
@@ -3797,8 +3501,6 @@ body.tab-edit #zone-content{
           <input type="checkbox" id="tabchk-tune" value="tune" onchange="edTabVisChanged()">Tune</label>
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-hardware" value="hardware" onchange="edTabVisChanged()">Hardware</label>
-        <label class="tab-vis-lbl">
-          <input type="checkbox" id="tabchk-dvsm" value="dvsm" onchange="edTabVisChanged()">DVSM</label>
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-stfu" value="stfu" onchange="edTabVisChanged()">STFU</label>
         <label class="tab-vis-lbl">
@@ -4291,7 +3993,7 @@ function doLogout() {
 }
 
 
-const TABS = ["overview","services","ports","journal","asldvs","reg","phone","tune","hardware","dvsm","stfu","m17","sdcard","edit"];
+const TABS = ["overview","services","ports","journal","asldvs","reg","phone","tune","hardware","stfu","m17","sdcard","edit"];
 
 let _enabledTabSet = new Set(TABS);
 
@@ -4907,7 +4609,7 @@ let _dpOriginTab  = "";
 const TAB_RGB = {
   overview:"0,255,229", services:"0,255,229", ports:"34,212,255",
   journal:"212,102,255", asldvs:"255,61,90", reg:"120,180,255", phone:"0,255,176",
-  tune:"255,68,204", hardware:"0,200,120", dvsm:"255,170,34",
+  tune:"255,68,204", hardware:"0,200,120",
   stfu:"0,191,255", m17:"124,255,60", sdcard:"180,140,255", edit:"255,208,64"
 };
 
@@ -7471,10 +7173,6 @@ function portBadgeFromLine(line) {
   return portBadge(port, proto);
 }
 
-window.loadTab_dvsm = function() { loadDvsm(); };
-
-const _dvsmRevealed = new Map();
-const _dvsmSecrets  = new Map();
 
 
 window.loadTab_stfu = function() { loadStfu(); };
@@ -9487,37 +9185,6 @@ function _hwApplyPingResult(cached, showInline) {
 }
 
 // ========================================================================
-// TAB: DVSM
-// ========================================================================
-// ---- general ----
-async function loadDvsm() {
-  
-  ["direct", "iaxrpt", "node", "usrp"].forEach(k =>
-    _dvsmSetBadge("dvsm-badge-" + k, "info", "...")
-  );
-
-  const d = await api("/api/dvsm");
-  if (!d) {
-    ["direct", "iaxrpt", "node", "usrp"].forEach(k =>
-      _dvsmSetBadge("dvsm-badge-" + k, "fail", "ERR")
-    );
-    toast("DVSM: failed to load config", "warn");
-    return;
-  }
-
-  const ipEl = document.getElementById("dvsm-node-ip");
-  if (ipEl) ipEl.textContent = d.node_ip || "—";
-
-  const a = d.accounts || {};
-  _dvsmRenderAccount("dvsm-body-direct", "dvsm-badge-direct", a.direct_iax2 || {}, "direct");
-  _dvsmRenderAccount("dvsm-body-iaxrpt", "dvsm-badge-iaxrpt", a.iaxrpt      || {}, "iaxrpt");
-  _dvsmRenderAccount("dvsm-body-node",   "dvsm-badge-node",   a.node_mode   || {}, "node");
-  _dvsmRenderAccount("dvsm-body-usrp",   "dvsm-badge-usrp",   a.usrp        || {}, "usrp");
-
-  _dvsmRenderCompat("dvsm-body-compat", d.compat || []);
-}
-
-// ========================================================================
 // TAB: STFU
 // ========================================================================
 // ---- general ----
@@ -10806,108 +10473,11 @@ function ptViewJournal(unit) {
 }
 
 // ========================================================================
-// TAB: DVSM -- shared card helpers
+// TAB: STFU + M17 -- shared card helpers
 // ========================================================================
-function dvsmCopySecret(btn, fid) { dvsmCopy(btn, _dvsmSecrets.get(fid) || ""); }
-
-function dvsmReveal(eyeBtn, fid) {
-  _toggleReveal(eyeBtn, fid, _dvsmRevealed, _dvsmSecrets);
-}
-
-function _dvsmRenderAccount(bodyId, badgeId, acct, cardKey) {
-  _dvsmSetBadge(badgeId, acct.status);
-  const body = document.getElementById(bodyId);
-  if (!body) return;
-
-  if (!acct.fields) {
-    body.innerHTML = `<div class="dvsm-note err">&#x26A0; ${_esc(acct.error || "No data")}</div>`;
-    return;
-  }
-
-  let rows = "";
-  (acct.fields || []).forEach((f, i) => {
-    const fid = "dvsm-fv-" + cardKey + "-" + i;
-    let valTd, actTd;
-
-    if (f.masked) {
-      
-      _dvsmRevealed.delete(fid);
-      if (f.secret) {
-        _dvsmSecrets.set(fid, f.secret);
-        valTd = `<td class="dvsm-val-cell">` +
-                `<span id="${fid}" class="dvsm-val masked">` +
-                `&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;</span></td>`;
-        actTd = `<td class="dvsm-actions">` +
-                `<button class="dvsm-eye" title="Reveal"` +
-                ` onclick="dvsmReveal(this,'${fid}')">&#x1F441;</button>` +
-                `<button class="dvsm-copy"` +
-                ` onclick="dvsmCopySecret(this,'${fid}')">&#x2398;</button>` +
-                `</td>`;
-      } else {
-        
-        valTd = `<td class="dvsm-val-cell">` +
-                `<span class="dvsm-val placeholder">${_esc(f.note || "not found")}</span></td>`;
-        actTd = `<td class="dvsm-actions"></td>`;
-      }
-    } else {
-      const raw = (f.value !== null && f.value !== undefined) ? String(f.value) : "—";
-      const noteHtml = f.note
-        ? `<span style="display:block;font-size:var(--fs-xs);color:#fff;margin-top:.1rem">` +
-          `${_esc(f.note)}</span>`
-        : "";
-      valTd = `<td class="dvsm-val-cell">` +
-              `<span class="dvsm-val${raw === "—" ? " placeholder" : ""}">` +
-              `${_esc(raw)}</span>${noteHtml}</td>`;
-      actTd = raw !== "—"
-        ? `<td class="dvsm-actions">` +
-          `<button class="dvsm-copy" data-copyval="${_esc(raw)}"` +
-          ` onclick="dvsmCopyAttr(this)">&#x2398;</button></td>`
-        : `<td class="dvsm-actions"></td>`;
-    }
-    rows += `<tr><td class="dvsm-lbl">${_esc(f.label)}</td>${valTd}${actTd}</tr>`;
-  });
-
-  let notesHtml = "";
-  (acct.notes   || []).forEach(n => {
-    notesHtml += `<div class="dvsm-note warn">&#x26A0; ${_esc(n)}</div>`;
-  });
-  (acct.missing || []).forEach(n => {
-    notesHtml += `<div class="dvsm-note err">&#x2717; ${_esc(n)}</div>`;
-  });
-  if (acct.error) {
-    notesHtml += `<div class="dvsm-note src">Source error: ${_esc(acct.error)}</div>`;
-  }
-
-  body.innerHTML = `<table class="dvsm-fields">${rows}</table>${notesHtml}`;
-}
-
-function _dvsmRenderCompat(bodyId, compat) {
-  const body = document.getElementById(bodyId);
-  if (!body) return;
-  if (!compat || !compat.length) {
-    body.innerHTML = `<div class="stub-panel" style="min-height:40px">No checks available</div>`;
-    return;
-  }
-
-  let html = "";
-  let curFile = null;
-  compat.forEach(c => {
-    const fileKey = (c.source || "").split(/[\s[]/)[0];
-    if (fileKey !== curFile) {
-      if (curFile !== null) html += `</table>`;
-      curFile = fileKey;
-      html += `<span class="dvsm-sec-lbl">${_esc(c.source)}</span>` +
-              `<table class="dvsm-compat-tbl">`;
-    }
-    const sub = c.fix || (c.status === "info" && c.value ? c.value : null);
-    html += _compatRowHtml(c.key, c.enables, c.status, sub);
-  });
-  if (curFile !== null) html += `</table>`;
-  body.innerHTML = html;
-}
 
 // ========================================================================
-// SHARED: DVSM + STFU + M17
+// SHARED: STFU + M17
 // ========================================================================
 function _dvsmBadgeClass(status) {
   return {pass: "dpbadge-state-active",
@@ -20135,359 +19705,6 @@ def _route_hardware_post(h: Handler, data: dict) -> None:
         return
     fn(h, data)
 
-def _dvsm_node_ip() -> str:
-    try:
-        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
-        try:
-            s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
-        finally:
-            s.close()
-    except Exception as e:
-        log.debug("_dvsm_node_ip: %s", e)
-        try:
-            return _socket.gethostbyname(_socket.gethostname())
-        except Exception as e:
-            log.debug("_dvsm_node_ip: %s", e)
-            return "unknown"
-
-def _dvsm_wan_ip() -> str:
-    import urllib.request as _urllib
-    for url in ("https://api.ipify.org",
-                "https://checkip.amazonaws.com"):
-        try:
-            with _urllib.urlopen(url, timeout=2) as resp:
-                ip = resp.read().decode().strip()
-
-                if ip and len(ip) <= 45 and all(c in "0123456789.:abcdefABCDEF" for c in ip):
-                    return ip
-        except Exception as e:
-            log.debug("_dvsm_wan_ip: %s", e)
-            continue
-    return ""
-
-def _dvsm_resolve_shared(iax: dict, rpt: dict) -> dict:
-
-    _cfg_cs  = _cfg.get("identity", "callsign", fallback="").strip().upper()
-    callsign = (rpt.get("callsign", "")
-                or iax.get("iaxrpt_callerid", "")
-                or _cfg_cs
-                or "—")
-    bindport = iax.get("bindport", "4569")
-
-    pub_nodes = rpt.get("public_nodes", [])
-    all_nodes = rpt.get("nodes", [])
-    nodes     = pub_nodes if pub_nodes else all_nodes
-    node_id   = nodes[0]["id"] if nodes else "—"
-
-    registers = iax.get("registers", [])
-    pub_registers = [r for r in registers if int(r.get("node","0") or "0") > 1999]
-
-    use_registers = pub_registers if pub_registers else registers
-
-    reg_node  = use_registers[0]["node"]     if use_registers else node_id
-    reg_pass  = use_registers[0]["password"] if use_registers else ""
-    reg_host  = use_registers[0]["host"]     if use_registers else ""
-    reg_source = use_registers[0].get("source", "iax.conf") if use_registers else ""
-    node_mode_ok = any(
-        r["host"].lower() in ("register.allstarlink.org", "allstarlink.org")
-        for r in use_registers
-    )
-
-    _cands = iax.get("iaxrpt_candidates", [])
-    _sel   = next((c for c in _cands if c["name"].lower() == "iaxrpt"), None)
-    if _sel is None and callsign and callsign != "—":
-        _sel = next((c for c in _cands if c["name"].lower() == callsign.lower()), None)
-    if _sel is None and _cands:
-        _sel = _cands[0]
-
-    iaxrpt_ok     = _sel is not None
-    iaxrpt_secret = _sel["secret"] if _sel else ""
-    iaxrpt_name   = _sel["name"]   if _sel else ""
-    iaxrpt_rct    = _sel.get("requirecalltoken", "") if _sel else ""
-
-    return {
-        "callsign": callsign, "bindport": bindport,
-        "nodes": nodes, "node_id": node_id,
-        "reg_node": reg_node, "reg_pass": reg_pass, "reg_host": reg_host,
-        "reg_source": reg_source, "node_mode_ok": node_mode_ok,
-        "iaxrpt_ok": iaxrpt_ok, "iaxrpt_secret": iaxrpt_secret,
-        "iaxrpt_name": iaxrpt_name, "iaxrpt_rct": iaxrpt_rct,
-    }
-
-def _dvsm_account_direct_iax2(sh: dict, iax: dict, node_ip: str, wan_ip: str) -> dict:
-    status = "pass" if (iax["raw_ok"] and sh["iaxrpt_ok"]) else "fail"
-    fields = [
-        {"label": "Protocol",   "value": "IAX2",    "masked": False, "secret": None,
-         "note": "Fixed value — not read from config"},
-        {"label": "Host (LAN)", "value": node_ip,   "masked": False, "secret": None,
-         "note": "Use when on the same network as the node (detected live, not from a config file)"},
-        {"label": "Host (WAN)", "value": wan_ip or None, "masked": False, "secret": None,
-         "note": ("Use when connecting over the internet (via api.ipify.org / checkip.amazonaws.com)"
-                  if wan_ip else "Could not detect — check router WAN address")},
-        {"label": "Port",       "value": sh["bindport"],  "masked": False, "secret": None,
-         "note": "Source: iax.conf [general] bindport"},
-        {"label": "Username",   "value": sh["iaxrpt_name"] or "iaxrpt",
-         "masked": False, "secret": None,
-         "note": (f"Source: iax.conf section [{sh['iaxrpt_name']}]"
-                  if sh["iaxrpt_name"] and sh["iaxrpt_name"] != "iaxrpt"
-                  else "Source: iax.conf section name (defaults to \"iaxrpt\")")},
-        {"label": "Password",   "value": None,      "masked": True,  "secret": sh["iaxrpt_secret"],
-         "note": (f"From [{sh['iaxrpt_name']}] secret= in iax.conf"
-                  if sh["iaxrpt_ok"] else "No user section with secret= found in iax.conf")},
-        {"label": "CallerID",   "value": sh["callsign"],  "masked": False, "secret": None,
-         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
-        {"label": "Caller Number", "value": "(leave blank)", "masked": False, "secret": None,
-         "note": "Optional field on the DVSM account form — leave empty"},
-        {"label": "Node",       "value": sh["node_id"],   "masked": False, "secret": None,
-         "note": "Source: first public node (>1999) in rpt.conf"},
-    ]
-    notes = ["Phone Mode IAX2 connection — CHECK in DVSM account settings"]
-    return {
-        "status": status, "fields": fields, "notes": notes,
-        "error": "" if iax["raw_ok"] else iax["error"],
-    }
-
-def _dvsm_account_iaxrpt(sh: dict, iax: dict, node_ip: str, wan_ip: str) -> dict:
-    status = "pass" if (iax["raw_ok"] and sh["iaxrpt_ok"]) else "fail"
-    fields = [
-        {"label": "Protocol",    "value": "IAX2",          "masked": False, "secret": None,
-         "note": "Fixed value — not read from config"},
-        {"label": "Host (LAN)",  "value": node_ip,         "masked": False, "secret": None,
-         "note": "Use when on the same network as the node (detected live, not from a config file)"},
-        {"label": "Host (WAN)",  "value": wan_ip or None,  "masked": False, "secret": None,
-         "note": ("Use when connecting over the internet (via api.ipify.org / checkip.amazonaws.com)"
-                  if wan_ip else "Could not detect — check router WAN address")},
-        {"label": "Port",        "value": sh["bindport"],  "masked": False, "secret": None,
-         "note": "Source: iax.conf [general] bindport"},
-        {"label": "Username",    "value": sh["iaxrpt_name"] or "iaxrpt",
-         "masked": False, "secret": None,
-         "note": (f"Source: iax.conf section [{sh['iaxrpt_name']}]"
-                  if sh["iaxrpt_name"] and sh["iaxrpt_name"] != "iaxrpt"
-                  else "Source: iax.conf section name (defaults to \"iaxrpt\")")},
-        {"label": "Password",    "value": None,            "masked": True,
-         "secret": sh["iaxrpt_secret"],
-         "note": (f"From [{sh['iaxrpt_name']}] secret= in iax.conf"
-                  if sh["iaxrpt_ok"] else "No user section with secret= found")},
-        {"label": "CallerID",    "value": sh["callsign"],  "masked": False, "secret": None,
-         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
-        {"label": "Caller Num",  "value": "0",             "masked": False, "secret": None,
-         "note": "Fixed value — must be 0 (zero)"},
-        {"label": "Node",        "value": sh["node_id"],   "masked": False, "secret": None,
-         "note": "Source: first public node (>1999) in rpt.conf"},
-    ]
-    missing = (
-        [] if sh["iaxrpt_ok"]
-        else ["No user section with secret= found — add [iaxrpt] or [callsign] section to iax.conf"]
-    )
-    notes = [
-        "Recommended connection method for DVSM — radio mode uses the least data"
-        " and only transfers audio when the channel is active.",
-        "Phone Mode IAX2 connection — UNCHECK · Caller Number MUST BE 0",
-    ]
-    return {
-        "status": status, "fields": fields, "notes": notes, "missing": missing,
-        "error": "" if iax["raw_ok"] else iax["error"],
-    }
-
-def _dvsm_account_node_mode(sh: dict, iax: dict) -> dict:
-    own = sh["reg_node"] if sh["reg_node"] and sh["reg_node"] != "—" else ""
-    not_own = f" Not {own}: that is this node, and two registrations for one number fight." if own else ""
-    fields = [
-        {"label": "Protocol",   "value": "IAX2",
-         "masked": False, "secret": None, "note": "Fixed value — not read from config"},
-        {"label": "Hostname",   "value": "register.allstarlink.org",
-         "masked": False, "secret": None, "note": "Fixed value — always register.allstarlink.org"},
-        {"label": "Port",       "value": "4569",
-         "masked": False, "secret": None, "note": "Fixed value — AllStarLink registration port"},
-        {"label": "Username",   "value": None,
-         "masked": False, "secret": None,
-         "note": ("A node number of yours that is not running anywhere else, from "
-                  "allstarlink.org → Portal → Node Settings." + not_own)},
-        {"label": "Password",   "value": None,  "masked": True,
-         "secret": "",
-         "note": "The password of that unused node, from the same Portal page. This node's own password is not shown here"},
-        {"label": "CallerID",   "value": sh["callsign"],
-         "masked": False, "secret": None,
-         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
-        {"label": "Caller Number", "value": "(leave blank)", "masked": False, "secret": None,
-         "note": "Optional field on the DVSM account form — leave empty"},
-        {"label": "Node",       "value": "(leave blank)",
-         "masked": False, "secret": None,
-         "note": "Leave the Node field empty in DVSM"},
-    ]
-    notes = [
-        "Use an UNUSED node number registered to your callsign at allstarlink.org",
-        "Auto Connect — UNCHECK",
-    ]
-    return {
-        "status": "info", "fields": fields, "notes": notes,
-        "error": "" if iax["raw_ok"] else iax["error"],
-    }
-
-def _dvsm_account_usrp(sh: dict, ab: dict, node_ip: str, wan_ip: str) -> dict:
-    usrp_ok  = ab["raw_ok"] and bool(ab["rx_port"]) and bool(ab["tx_port"])
-    status   = "pass" if usrp_ok else ("warn" if ab["raw_ok"] else "fail")
-    _ab_addr = ab["address"] or "127.0.0.1"
-    dmr_id, dmr_id_source = _resolve_node_dmr_id("")
-    fields = [
-        {"label": "Protocol",    "value": "USRP",
-         "masked": False, "secret": None, "note": "Fixed value — not read from config"},
-        {"label": "Host (local)", "value": _ab_addr,
-         "masked": False, "secret": None,
-         "note": "Where Analog_Bridge sends its audio — Source: Analog_Bridge.ini [USRP] address. On 127.0.0.1 that is Asterisk on this node, not a phone"},
-        {"label": "Host (LAN)",  "value": node_ip,
-         "masked": False, "secret": None,
-         "note": "Use when DVSM is on the same network (detected live, not from a config file)"},
-        {"label": "Host (WAN)",  "value": wan_ip or None,
-         "masked": False, "secret": None,
-         "note": ("Use when connecting over the internet (via api.ipify.org / checkip.amazonaws.com)"
-                  if wan_ip else "Could not detect — check router WAN address")},
-        {"label": "DVSM TX→",   "value": ab["rx_port"] or "—",
-         "masked": False, "secret": None,
-         "note": "Source: Analog_Bridge.ini [USRP] rxPort — DVSM sends audio here"},
-        {"label": "DVSM RX←",  "value": ab["tx_port"] or "—",
-         "masked": False, "secret": None,
-         "note": "Source: Analog_Bridge.ini [USRP] txPort — DVSM receives audio here"},
-        {"label": "Callsign",   "value": sh["callsign"],
-         "masked": False, "secret": None,
-         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
-        {"label": "DMR ID",     "value": dmr_id or "—",
-         "masked": False, "secret": None,
-         "note": (f"Source: {dmr_id_source}" if dmr_id_source
-                  else "Not set — check MMDVM_Bridge.ini [General] Id")},
-    ]
-    notes = [
-        "These are Analog_Bridge's ports, not Asterisk's. DVSM TX → Analog_Bridge rxPort; DVSM RX ← Analog_Bridge txPort.",
-    ]
-    if ab.get("source"):
-        notes.append(f"Source: {ab['source']}")
-    error = "" if ab["raw_ok"] else ab["error"]
-    return {"status": status, "fields": fields, "notes": notes, "error": error}
-
-def _dvsm_compat_checks(sh: dict, iax: dict, rpt: dict) -> list:
-    nodes = sh["nodes"]
-    compat: list = []
-
-    def _compat(key: str, source: str, enables: str, val: bool,
-                fix: "str | None", info_msg: "str | None" = None) -> dict:
-        if info_msg:
-            return {"key": key, "source": source, "enables": enables,
-                    "status": "info", "value": info_msg, "fix": None}
-        return {"key": key, "source": source, "enables": enables,
-                "status": "pass" if val else "fail",
-                "value": "yes" if val else "not set",
-                "fix": fix if not val else None}
-
-    if nodes:
-        nid = nodes[0]["id"]
-        n   = nodes[0]
-        src = f"rpt.conf [{nid}]"
-        def _opt(key: str, enables: str, val: bool, line: str) -> dict:
-            if val:
-                return {"key": key, "source": src, "enables": enables,
-                        "status": "pass", "value": "yes", "fix": None}
-            return {"key": key, "source": src, "enables": enables,
-                    "status": "info", "value": "not set",
-                    "fix": f"Only needed for DVSwitch Mobile -- add '{line}' to [{nid}] in rpt.conf, restart asterisk"}
-
-        def _risky(key: str, enables: str, val: bool, why: str) -> dict:
-            if val:
-                return {"key": key, "source": src, "enables": enables,
-                        "status": "warn", "value": "yes",
-                        "fix": f"On: {why} Leave it off unless you need it."}
-            return {"key": key, "source": src, "enables": enables,
-                    "status": "info", "value": "not set",
-                    "fix": "Off (safer). Only turn on if DVSwitch Mobile really needs it."}
-
-        compat += [
-            _opt("propagate_dtmf", "DTMF commands from DVSM",
-                 n["propagate_dtmf"], "propagate_dtmf = yes"),
-            _risky("propagate_phonedtmf", "Phone DTMF passed to linked nodes",
-                   n["propagate_phonedtmf"],
-                   "phone callers' tones (like *99 and #) are passed to every linked node, bridges included."),
-        ]
-    else:
-        compat.append({
-            "key": "rpt.conf", "source": "rpt.conf", "status": "fail",
-            "enables": "all DVSM rpt features",
-            "value": rpt.get("error", "no node sections found"),
-            "fix": None,
-        })
-
-    rct_val = iax.get("requirecalltoken", "").lower()
-    cto_val = iax.get("calltokenopt",     "").lower()
-    user_rct = (sh.get("iaxrpt_rct") or "").lower()
-    if user_rct:
-        compat.append({
-            "key":     "requirecalltoken",
-            "source":  "iax.conf",
-            "enables": f"Call tokens for [{sh['iaxrpt_name']}] (DVSM, IAXRpt)",
-            "status":  "pass" if user_rct in ("no", "0", "false") else "info",
-            "value":   f"[{sh['iaxrpt_name']}] {user_rct}",
-            "fix":     None,
-        })
-    elif not rct_val and not cto_val:
-        compat.append(_compat(
-            "requirecalltoken", "iax.conf",
-            "Call token enforcement",
-            True, None,
-            info_msg="Not set in [general] or in the user section — Asterisk's default (yes) applies.",
-        ))
-    else:
-        rct_relaxed = rct_val in ("no", "0", "false")
-        compat.append({
-            "key":     "requirecalltoken",
-            "source":  "iax.conf",
-            "enables": "Non-node client connections (HamVoIP compat)",
-            "status":  "pass" if rct_relaxed else "info",
-            "value":   iax.get("requirecalltoken", ""),
-            "fix":     None,
-        })
-
-    compat.append({
-        "key":     f"[{sh['iaxrpt_name']}] section" if sh["iaxrpt_ok"] else "[iaxrpt] section",
-        "source":  "iax.conf",
-        "enables": "IAXRpt radio-mode connections",
-        "status":  "pass" if sh["iaxrpt_ok"] else "fail",
-        "value":   (f"found as [{sh['iaxrpt_name']}]" if sh["iaxrpt_ok"] else "missing"),
-        "fix":     ("No user section with secret= found — add [iaxrpt] or [callsign] section"
-                    if not sh["iaxrpt_ok"] else None),
-    })
-    return compat
-
-def _build_dvsm_payload() -> dict:
-    node_ip  = _dvsm_node_ip()
-    wan_ip   = _dvsm_wan_ip()
-    iax      = _dvsm_read_iax_conf()
-    rpt      = _dvsm_read_rpt_conf()
-    ab       = _dvsm_read_ab()
-
-    sh = _dvsm_resolve_shared(iax, rpt)
-
-    direct    = _dvsm_account_direct_iax2(sh, iax, node_ip, wan_ip)
-    iaxrpt    = _dvsm_account_iaxrpt(sh, iax, node_ip, wan_ip)
-    node_mode = _dvsm_account_node_mode(sh, iax)
-    usrp      = _dvsm_account_usrp(sh, ab, node_ip, wan_ip)
-    compat    = _dvsm_compat_checks(sh, iax, rpt)
-
-    return {
-        "node_ip":  node_ip,
-        "callsign": sh["callsign"],
-        "accounts": {
-            "direct_iax2": direct,
-            "iaxrpt":      iaxrpt,
-            "node_mode":   node_mode,
-            "usrp":        usrp,
-        },
-        "compat": compat,
-    }
-
-def _route_dvsm(h: Handler) -> None:
-    payload = _build_dvsm_payload()
-    payload["ok"] = True
-    h.send_json(payload)
-
 _STFU_SERVICE_NAME  = "stfu"
 
 _STFU_SERVICE_PATHS = [
@@ -21902,7 +21119,7 @@ def unpin_service(unit: str) -> bool:
     return ok
 
 _ALL_TABS = ("overview", "services", "ports", "journal",
-             "asldvs", "reg", "phone", "tune", "hardware", "dvsm", "stfu", "m17", "sdcard",
+             "asldvs", "reg", "phone", "tune", "hardware", "stfu", "m17", "sdcard",
              "edit")
 
 _LOCKED_TABS = ("overview", "edit")
@@ -23376,7 +22593,6 @@ _GET_ROUTES = {
     "/api/health":             _route_health,
     "/healthz":                lambda h: h.send_ping(),
     "/api/phone":              _route_phone_get,
-    "/api/dvsm":               _route_dvsm,
     "/api/stfu":               _route_stfu_get,
     "/api/m17":                _route_m17_get,
     "/api/dstar-gw":           _route_dstar_gw_get,

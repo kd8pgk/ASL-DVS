@@ -50,7 +50,7 @@ SysMon and the Dashboard come in two builds:
 
 - **Full build:** for a Pi 3, 4 or 5.
 - **Pi Zero 2 W fork:** a lighter build for the 512 MB Pi Zero 2 W.
-  - **SysMon:** drops the Console, Net, Firewall and Zello tabs.
+  - **SysMon:** drops the Net, Firewall, Zello and SVX tabs.
   - **Dashboard:** keeps every tab, including Phone and all digital modes. It searches the AllStar and EchoLink lists from disk instead of memory, and polls less often.
 
 All the other tools are **common**, with one build for every node.
@@ -59,8 +59,8 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_13_111_20261207.py` | `sysmon_pi02w_v6_13_98_20261201.py` | `instmon_v2_121_0_20261201.py` |
-| `VERSION` | `6.13.96` | `6.13.84-pi02w` | `2.85.0` |
+| File name | `sysmon_v6_13_112_20261207.py` | `sysmon_pi02w_v6_13_99_20261207.py` | `instmon_v2_121_0_20261201.py` |
+| `VERSION` | `6.13.112` | `6.13.99-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
 read it from there. File names follow `<tool>_vX_Y_Z_YYYYMMDD.py` and change
@@ -539,8 +539,8 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 |---|---|
 | `nodecontrol_v9_3_122_20261206.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_126_20261201.py` | Dashboard, Pi Zero 2 W (current) |
-| `sysmon_v6_13_111_20261207.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_98_20261201.py` | SysMon, Pi Zero 2 W (current) |
+| `sysmon_v6_13_112_20261207.py` | SysMon, full (current) |
+| `sysmon_pi02w_v6_13_99_20261207.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_121_0_20261201.py` | common |
 | `wifimon_v5_63_0_20261202.py` | common |
 | `44helper_v0_1_80_20261201.py` | common |

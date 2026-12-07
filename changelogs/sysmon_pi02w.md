@@ -1,6 +1,14 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_98_20261201.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_99_20261207.py`. Newest entries first.
+
+## 6.13.99-pi02w (2026-12-07)
+
+DVSM tab removed. This is a release: a tab and its route are gone. Result: 23,867 -> 23,083 lines.
+
+- **DVSM tab removed:** the tab, its Edit-page checkbox, route `/api/dvsm` and the code only it used: the four account cards, the compatibility checks, the DVSM card helpers and the `iax.conf` readers they used. STFU and M17 keep the card helpers they share.
+- **The removed code is kept** in `archive/sysmon/pi02w/dvsm/`: the panel, styles, page script and server code, as they were in 6.13.98-pi02w.
+- A saved Visible Tabs list that names DVSM still loads; the name is dropped.
 
 ## 6.13.98-pi02w (2026-12-01)
 

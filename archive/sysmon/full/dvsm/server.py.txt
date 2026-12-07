@@ -1,0 +1,354 @@
+def _dvsm_node_ip() -> str:
+    try:
+        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except Exception as e:
+        log.debug("_dvsm_node_ip: %s", e)
+        try:
+            return _socket.gethostbyname(_socket.gethostname())
+        except Exception as e:
+            log.debug("_dvsm_node_ip: %s", e)
+            return "unknown"
+
+def _dvsm_wan_ip() -> str:
+    import urllib.request as _urllib
+    for url in ("https://api.ipify.org",
+                "https://checkip.amazonaws.com"):
+        try:
+            with _urllib.urlopen(url, timeout=2) as resp:
+                ip = resp.read().decode().strip()
+
+                if ip and len(ip) <= 45 and all(c in "0123456789.:abcdefABCDEF" for c in ip):
+                    return ip
+        except Exception as e:
+            log.debug("_dvsm_wan_ip: %s", e)
+            continue
+    return ""
+
+def _dvsm_resolve_shared(iax: dict, rpt: dict) -> dict:
+
+    _cfg_cs  = _cfg.get("identity", "callsign", fallback="").strip().upper()
+    callsign = (rpt.get("callsign", "")
+                or iax.get("iaxrpt_callerid", "")
+                or _cfg_cs
+                or "—")
+    bindport = iax.get("bindport", "4569")
+
+    pub_nodes = rpt.get("public_nodes", [])
+    all_nodes = rpt.get("nodes", [])
+    nodes     = pub_nodes if pub_nodes else all_nodes
+    node_id   = nodes[0]["id"] if nodes else "—"
+
+    registers = iax.get("registers", [])
+    pub_registers = [r for r in registers if int(r.get("node","0") or "0") > 1999]
+
+    use_registers = pub_registers if pub_registers else registers
+
+    reg_node  = use_registers[0]["node"]     if use_registers else node_id
+    reg_pass  = use_registers[0]["password"] if use_registers else ""
+    reg_host  = use_registers[0]["host"]     if use_registers else ""
+    reg_source = use_registers[0].get("source", "iax.conf") if use_registers else ""
+    node_mode_ok = any(
+        r["host"].lower() in ("register.allstarlink.org", "allstarlink.org")
+        for r in use_registers
+    )
+
+    _cands = iax.get("iaxrpt_candidates", [])
+    _sel   = next((c for c in _cands if c["name"].lower() == "iaxrpt"), None)
+    if _sel is None and callsign and callsign != "—":
+        _sel = next((c for c in _cands if c["name"].lower() == callsign.lower()), None)
+    if _sel is None and _cands:
+        _sel = _cands[0]
+
+    iaxrpt_ok     = _sel is not None
+    iaxrpt_secret = _sel["secret"] if _sel else ""
+    iaxrpt_name   = _sel["name"]   if _sel else ""
+    iaxrpt_rct    = _sel.get("requirecalltoken", "") if _sel else ""
+
+    return {
+        "callsign": callsign, "bindport": bindport,
+        "nodes": nodes, "node_id": node_id,
+        "reg_node": reg_node, "reg_pass": reg_pass, "reg_host": reg_host,
+        "reg_source": reg_source, "node_mode_ok": node_mode_ok,
+        "iaxrpt_ok": iaxrpt_ok, "iaxrpt_secret": iaxrpt_secret,
+        "iaxrpt_name": iaxrpt_name, "iaxrpt_rct": iaxrpt_rct,
+    }
+
+def _dvsm_account_direct_iax2(sh: dict, iax: dict, node_ip: str, wan_ip: str) -> dict:
+    status = "pass" if (iax["raw_ok"] and sh["iaxrpt_ok"]) else "fail"
+    fields = [
+        {"label": "Protocol",   "value": "IAX2",    "masked": False, "secret": None,
+         "note": "Fixed value — not read from config"},
+        {"label": "Host (LAN)", "value": node_ip,   "masked": False, "secret": None,
+         "note": "Use when on the same network as the node (detected live, not from a config file)"},
+        {"label": "Host (WAN)", "value": wan_ip or None, "masked": False, "secret": None,
+         "note": ("Use when connecting over the internet (via api.ipify.org / checkip.amazonaws.com)"
+                  if wan_ip else "Could not detect — check router WAN address")},
+        {"label": "Port",       "value": sh["bindport"],  "masked": False, "secret": None,
+         "note": "Source: iax.conf [general] bindport"},
+        {"label": "Username",   "value": sh["iaxrpt_name"] or "iaxrpt",
+         "masked": False, "secret": None,
+         "note": (f"Source: iax.conf section [{sh['iaxrpt_name']}]"
+                  if sh["iaxrpt_name"] and sh["iaxrpt_name"] != "iaxrpt"
+                  else "Source: iax.conf section name (defaults to \"iaxrpt\")")},
+        {"label": "Password",   "value": None,      "masked": True,  "secret": sh["iaxrpt_secret"],
+         "note": (f"From [{sh['iaxrpt_name']}] secret= in iax.conf"
+                  if sh["iaxrpt_ok"] else "No user section with secret= found in iax.conf")},
+        {"label": "CallerID",   "value": sh["callsign"],  "masked": False, "secret": None,
+         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
+        {"label": "Caller Number", "value": "(leave blank)", "masked": False, "secret": None,
+         "note": "Optional field on the DVSM account form — leave empty"},
+        {"label": "Node",       "value": sh["node_id"],   "masked": False, "secret": None,
+         "note": "Source: first public node (>1999) in rpt.conf"},
+    ]
+    notes = ["Phone Mode IAX2 connection — CHECK in DVSM account settings"]
+    return {
+        "status": status, "fields": fields, "notes": notes,
+        "error": "" if iax["raw_ok"] else iax["error"],
+    }
+
+def _dvsm_account_iaxrpt(sh: dict, iax: dict, node_ip: str, wan_ip: str) -> dict:
+    status = "pass" if (iax["raw_ok"] and sh["iaxrpt_ok"]) else "fail"
+    fields = [
+        {"label": "Protocol",    "value": "IAX2",          "masked": False, "secret": None,
+         "note": "Fixed value — not read from config"},
+        {"label": "Host (LAN)",  "value": node_ip,         "masked": False, "secret": None,
+         "note": "Use when on the same network as the node (detected live, not from a config file)"},
+        {"label": "Host (WAN)",  "value": wan_ip or None,  "masked": False, "secret": None,
+         "note": ("Use when connecting over the internet (via api.ipify.org / checkip.amazonaws.com)"
+                  if wan_ip else "Could not detect — check router WAN address")},
+        {"label": "Port",        "value": sh["bindport"],  "masked": False, "secret": None,
+         "note": "Source: iax.conf [general] bindport"},
+        {"label": "Username",    "value": sh["iaxrpt_name"] or "iaxrpt",
+         "masked": False, "secret": None,
+         "note": (f"Source: iax.conf section [{sh['iaxrpt_name']}]"
+                  if sh["iaxrpt_name"] and sh["iaxrpt_name"] != "iaxrpt"
+                  else "Source: iax.conf section name (defaults to \"iaxrpt\")")},
+        {"label": "Password",    "value": None,            "masked": True,
+         "secret": sh["iaxrpt_secret"],
+         "note": (f"From [{sh['iaxrpt_name']}] secret= in iax.conf"
+                  if sh["iaxrpt_ok"] else "No user section with secret= found")},
+        {"label": "CallerID",    "value": sh["callsign"],  "masked": False, "secret": None,
+         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
+        {"label": "Caller Num",  "value": "0",             "masked": False, "secret": None,
+         "note": "Fixed value — must be 0 (zero)"},
+        {"label": "Node",        "value": sh["node_id"],   "masked": False, "secret": None,
+         "note": "Source: first public node (>1999) in rpt.conf"},
+    ]
+    missing = (
+        [] if sh["iaxrpt_ok"]
+        else ["No user section with secret= found — add [iaxrpt] or [callsign] section to iax.conf"]
+    )
+    notes = [
+        "Recommended connection method for DVSM — radio mode uses the least data"
+        " and only transfers audio when the channel is active.",
+        "Phone Mode IAX2 connection — UNCHECK · Caller Number MUST BE 0",
+    ]
+    return {
+        "status": status, "fields": fields, "notes": notes, "missing": missing,
+        "error": "" if iax["raw_ok"] else iax["error"],
+    }
+
+def _dvsm_account_node_mode(sh: dict, iax: dict) -> dict:
+    own = sh["reg_node"] if sh["reg_node"] and sh["reg_node"] != "—" else ""
+    not_own = f" Not {own}: that is this node, and two registrations for one number fight." if own else ""
+    fields = [
+        {"label": "Protocol",   "value": "IAX2",
+         "masked": False, "secret": None, "note": "Fixed value — not read from config"},
+        {"label": "Hostname",   "value": "register.allstarlink.org",
+         "masked": False, "secret": None, "note": "Fixed value — always register.allstarlink.org"},
+        {"label": "Port",       "value": "4569",
+         "masked": False, "secret": None, "note": "Fixed value — AllStarLink registration port"},
+        {"label": "Username",   "value": None,
+         "masked": False, "secret": None,
+         "note": ("A node number of yours that is not running anywhere else, from "
+                  "allstarlink.org → Portal → Node Settings." + not_own)},
+        {"label": "Password",   "value": None,  "masked": True,
+         "secret": "",
+         "note": "The password of that unused node, from the same Portal page. This node's own password is not shown here"},
+        {"label": "CallerID",   "value": sh["callsign"],
+         "masked": False, "secret": None,
+         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
+        {"label": "Caller Number", "value": "(leave blank)", "masked": False, "secret": None,
+         "note": "Optional field on the DVSM account form — leave empty"},
+        {"label": "Node",       "value": "(leave blank)",
+         "masked": False, "secret": None,
+         "note": "Leave the Node field empty in DVSM"},
+    ]
+    notes = [
+        "Use an UNUSED node number registered to your callsign at allstarlink.org",
+        "Auto Connect — UNCHECK",
+    ]
+    return {
+        "status": "info", "fields": fields, "notes": notes,
+        "error": "" if iax["raw_ok"] else iax["error"],
+    }
+
+def _dvsm_account_usrp(sh: dict, ab: dict, node_ip: str, wan_ip: str) -> dict:
+    usrp_ok  = ab["raw_ok"] and bool(ab["rx_port"]) and bool(ab["tx_port"])
+    status   = "pass" if usrp_ok else ("warn" if ab["raw_ok"] else "fail")
+    _ab_addr = ab["address"] or "127.0.0.1"
+    dmr_id, dmr_id_source = _resolve_node_dmr_id("")
+    fields = [
+        {"label": "Protocol",    "value": "USRP",
+         "masked": False, "secret": None, "note": "Fixed value — not read from config"},
+        {"label": "Host (local)", "value": _ab_addr,
+         "masked": False, "secret": None,
+         "note": "Where Analog_Bridge sends its audio — Source: Analog_Bridge.ini [USRP] address. On 127.0.0.1 that is Asterisk on this node, not a phone"},
+        {"label": "Host (LAN)",  "value": node_ip,
+         "masked": False, "secret": None,
+         "note": "Use when DVSM is on the same network (detected live, not from a config file)"},
+        {"label": "Host (WAN)",  "value": wan_ip or None,
+         "masked": False, "secret": None,
+         "note": ("Use when connecting over the internet (via api.ipify.org / checkip.amazonaws.com)"
+                  if wan_ip else "Could not detect — check router WAN address")},
+        {"label": "DVSM TX→",   "value": ab["rx_port"] or "—",
+         "masked": False, "secret": None,
+         "note": "Source: Analog_Bridge.ini [USRP] rxPort — DVSM sends audio here"},
+        {"label": "DVSM RX←",  "value": ab["tx_port"] or "—",
+         "masked": False, "secret": None,
+         "note": "Source: Analog_Bridge.ini [USRP] txPort — DVSM receives audio here"},
+        {"label": "Callsign",   "value": sh["callsign"],
+         "masked": False, "secret": None,
+         "note": "Source: rpt.conf callsign → iax.conf CallerID → sysmon.conf [identity] (first match wins)"},
+        {"label": "DMR ID",     "value": dmr_id or "—",
+         "masked": False, "secret": None,
+         "note": (f"Source: {dmr_id_source}" if dmr_id_source
+                  else "Not set — check MMDVM_Bridge.ini [General] Id")},
+    ]
+    notes = [
+        "These are Analog_Bridge's ports, not Asterisk's. DVSM TX → Analog_Bridge rxPort; DVSM RX ← Analog_Bridge txPort.",
+    ]
+    if ab.get("source"):
+        notes.append(f"Source: {ab['source']}")
+    error = "" if ab["raw_ok"] else ab["error"]
+    return {"status": status, "fields": fields, "notes": notes, "error": error}
+
+def _dvsm_compat_checks(sh: dict, iax: dict, rpt: dict) -> list:
+    nodes = sh["nodes"]
+    compat: list = []
+
+    def _compat(key: str, source: str, enables: str, val: bool,
+                fix: "str | None", info_msg: "str | None" = None) -> dict:
+        if info_msg:
+            return {"key": key, "source": source, "enables": enables,
+                    "status": "info", "value": info_msg, "fix": None}
+        return {"key": key, "source": source, "enables": enables,
+                "status": "pass" if val else "fail",
+                "value": "yes" if val else "not set",
+                "fix": fix if not val else None}
+
+    if nodes:
+        nid = nodes[0]["id"]
+        n   = nodes[0]
+        src = f"rpt.conf [{nid}]"
+        def _opt(key: str, enables: str, val: bool, line: str) -> dict:
+            if val:
+                return {"key": key, "source": src, "enables": enables,
+                        "status": "pass", "value": "yes", "fix": None}
+            return {"key": key, "source": src, "enables": enables,
+                    "status": "info", "value": "not set",
+                    "fix": f"Only needed for DVSwitch Mobile -- add '{line}' to [{nid}] in rpt.conf, restart asterisk"}
+
+        def _risky(key: str, enables: str, val: bool, why: str) -> dict:
+            if val:
+                return {"key": key, "source": src, "enables": enables,
+                        "status": "warn", "value": "yes",
+                        "fix": f"On: {why} Leave it off unless you need it."}
+            return {"key": key, "source": src, "enables": enables,
+                    "status": "info", "value": "not set",
+                    "fix": "Off (safer). Only turn on if DVSwitch Mobile really needs it."}
+
+        compat += [
+            _opt("propagate_dtmf", "DTMF commands from DVSM",
+                 n["propagate_dtmf"], "propagate_dtmf = yes"),
+            _risky("propagate_phonedtmf", "Phone DTMF passed to linked nodes",
+                   n["propagate_phonedtmf"],
+                   "phone callers' tones (like *99 and #) are passed to every linked node, bridges included."),
+        ]
+    else:
+        compat.append({
+            "key": "rpt.conf", "source": "rpt.conf", "status": "fail",
+            "enables": "all DVSM rpt features",
+            "value": rpt.get("error", "no node sections found"),
+            "fix": None,
+        })
+
+    rct_val = iax.get("requirecalltoken", "").lower()
+    cto_val = iax.get("calltokenopt",     "").lower()
+    user_rct = (sh.get("iaxrpt_rct") or "").lower()
+    if user_rct:
+        compat.append({
+            "key":     "requirecalltoken",
+            "source":  "iax.conf",
+            "enables": f"Call tokens for [{sh['iaxrpt_name']}] (DVSM, IAXRpt)",
+            "status":  "pass" if user_rct in ("no", "0", "false") else "info",
+            "value":   f"[{sh['iaxrpt_name']}] {user_rct}",
+            "fix":     None,
+        })
+    elif not rct_val and not cto_val:
+        compat.append(_compat(
+            "requirecalltoken", "iax.conf",
+            "Call token enforcement",
+            True, None,
+            info_msg="Not set in [general] or in the user section — Asterisk's default (yes) applies.",
+        ))
+    else:
+        rct_relaxed = rct_val in ("no", "0", "false")
+        compat.append({
+            "key":     "requirecalltoken",
+            "source":  "iax.conf",
+            "enables": "Non-node client connections (HamVoIP compat)",
+            "status":  "pass" if rct_relaxed else "info",
+            "value":   iax.get("requirecalltoken", ""),
+            "fix":     None,
+        })
+
+    compat.append({
+        "key":     f"[{sh['iaxrpt_name']}] section" if sh["iaxrpt_ok"] else "[iaxrpt] section",
+        "source":  "iax.conf",
+        "enables": "IAXRpt radio-mode connections",
+        "status":  "pass" if sh["iaxrpt_ok"] else "fail",
+        "value":   (f"found as [{sh['iaxrpt_name']}]" if sh["iaxrpt_ok"] else "missing"),
+        "fix":     ("No user section with secret= found — add [iaxrpt] or [callsign] section"
+                    if not sh["iaxrpt_ok"] else None),
+    })
+    return compat
+
+def _build_dvsm_payload() -> dict:
+    node_ip  = _dvsm_node_ip()
+    wan_ip   = _dvsm_wan_ip()
+    iax      = _dvsm_read_iax_conf()
+    rpt      = _dvsm_read_rpt_conf()
+    ab       = _dvsm_read_ab()
+
+    sh = _dvsm_resolve_shared(iax, rpt)
+
+    direct    = _dvsm_account_direct_iax2(sh, iax, node_ip, wan_ip)
+    iaxrpt    = _dvsm_account_iaxrpt(sh, iax, node_ip, wan_ip)
+    node_mode = _dvsm_account_node_mode(sh, iax)
+    usrp      = _dvsm_account_usrp(sh, ab, node_ip, wan_ip)
+    compat    = _dvsm_compat_checks(sh, iax, rpt)
+
+    return {
+        "node_ip":  node_ip,
+        "callsign": sh["callsign"],
+        "accounts": {
+            "direct_iax2": direct,
+            "iaxrpt":      iaxrpt,
+            "node_mode":   node_mode,
+            "usrp":        usrp,
+        },
+        "compat": compat,
+    }
+
+def _route_dvsm(h: Handler) -> None:
+    payload = _build_dvsm_payload()
+    payload["ok"] = True
+    h.send_json(payload)
+
+    "/api/dvsm":               _route_dvsm,

@@ -12,10 +12,10 @@ CHECK = os.path.join(HERE, "pages_check.mjs")
 CHROME = os.environ.get("ASL_TEST_CHROME") or None
 PLAYWRIGHT_MODULE = os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or None
 
-SYSMON_FULL_TABS = {"asldvs", "console", "dvsm", "edit", "firewall", "hardware", "journal", "m17",
-                    "net", "overview", "phone", "ports", "reg", "sdcard", "security", "services",
+SYSMON_FULL_TABS = {"asldvs", "edit", "firewall", "hardware", "journal", "m17",
+                    "net", "overview", "phone", "ports", "reg", "sdcard", "services",
                     "stfu", "svx", "tune", "zello"}
-SYSMON_PI02W_TABS = {"asldvs", "dvsm", "edit", "hardware", "journal", "m17", "overview", "phone",
+SYSMON_PI02W_TABS = {"asldvs", "edit", "hardware", "journal", "m17", "overview", "phone",
                      "ports", "reg", "sdcard", "services", "stfu", "tune"}
 
 NC_PI02W_TABS = {"tab-asl", "tab-dmr", "tab-dstar", "tab-echo", "tab-edit", "tab-fcs", "tab-m17",
@@ -27,9 +27,9 @@ NM_TABS = {"tab-ov", "tab-main", "tab-linked", "tab-priv", "tab-log"}
 
 PAGE_CASES = {
     "sysmon": {"title": "System Monitor", "tabs": SYSMON_FULL_TABS,
-               "click": ["overview", "services", "ports", "hardware", "journal", "dvsm"]},
+               "click": ["overview", "services", "ports", "hardware", "journal", "stfu"]},
     "sysmon_pi02w": {"title": "System Monitor", "tabs": SYSMON_PI02W_TABS,
-                     "click": ["overview", "services", "ports", "hardware", "journal", "dvsm"]},
+                     "click": ["overview", "services", "ports", "hardware", "journal", "stfu"]},
     "nodecontrol": {"title": "Node Controller", "tabs": None, "click": []},
     "nodecontrol_pi02w": {"title": "Node Controller", "tabs": None, "click": []},
     "nodetalker": {"title": "Node Talker", "tabs": None, "click": []},

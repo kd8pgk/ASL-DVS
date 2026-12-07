@@ -1,0 +1,90 @@
+  <button class="tab-btn"        id="tbtn-security"
+    onclick="switchTab('security','255,90,120')">Security</button>
+  <div id="panel-security" class="tab-panel">
+
+    <div class="sec-summary">
+      <span class="sec-sum-item">Pass <span class="sec-sum-n pass" id="sec-n-pass">–</span></span>
+      <span class="sec-sum-item">Warn <span class="sec-sum-n warn" id="sec-n-warn">–</span></span>
+      <span class="sec-sum-item">Fail <span class="sec-sum-n fail" id="sec-n-fail">–</span></span>
+      <span class="sec-sum-item">Checks <span class="sec-sum-n other" id="sec-n-total">–</span></span>
+      <button class="btn btn-muted btn-sm" id="sec-rerun-all"
+              onclick="secRerun()">&#8635; Re-run checks</button>
+      <button class="btn btn-muted btn-sm" id="sec-copy"
+              onclick="dtCopy(this, secText)"
+              title="Copy every check result as text">&#9112; Copy</button>
+      <span class="sec-sum-ts" id="sec-last-run">not run yet</span>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">DVSwitch</span>
+        <span class="reg-card-status" id="sec-status-dvswitch">&mdash;</span>
+        <span class="s3-card-meta" id="sec-meta-dvswitch">&mdash;</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto">
+          <button class="btn btn-muted btn-sm sec-card-rerun"
+                  onclick="secRerun()">&#8635; Re-run</button>
+        </div>
+      </div>
+      <div id="sec-body-dvswitch">
+        <div class="stub-panel" style="min-height:60px">Loading&hellip;</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">AllStarLink</span>
+        <span class="reg-card-status" id="sec-status-asl">&mdash;</span>
+        <span class="s3-card-meta" id="sec-meta-asl">&mdash;</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto">
+          <button class="btn btn-muted btn-sm sec-card-rerun"
+                  onclick="secRerun()">&#8635; Re-run</button>
+        </div>
+      </div>
+      <div id="sec-body-asl">
+        <div class="stub-panel" style="min-height:60px">Loading&hellip;</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">usrp2m17</span>
+        <span class="reg-card-status" id="sec-status-usrp2m17">&mdash;</span>
+        <span class="s3-card-meta" id="sec-meta-usrp2m17">&mdash;</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto">
+          <button class="btn btn-muted btn-sm sec-card-rerun"
+                  onclick="secRerun()">&#8635; Re-run</button>
+        </div>
+      </div>
+      <div id="sec-body-usrp2m17">
+        <div class="stub-panel" style="min-height:60px">Loading&hellip;</div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Cross-cutting</span>
+        <span class="reg-card-status" id="sec-status-cross-cutting">&mdash;</span>
+        <span class="s3-card-meta" id="sec-meta-cross-cutting">&mdash;</span>
+        <div style="display:flex;gap:.3rem;margin-left:auto">
+          <button class="btn btn-muted btn-sm sec-card-rerun"
+                  onclick="secRerun()">&#8635; Re-run</button>
+        </div>
+      </div>
+      <div id="sec-body-cross-cutting">
+        <div class="stub-panel" style="min-height:60px">Loading&hellip;</div>
+      </div>
+    </div>
+
+    <div class="sec-scope-note">
+      Passive checks only &mdash; every result above comes from config files,
+      /sys, /proc, <span class="sec-cmd">ss -tlnpu</span>,
+      systemd state, and the local <span class="sec-cmd">asterisk -rx</span> and
+      <span class="sec-cmd">fail2ban-client</span> commands. This tab never connects to AMI, M17, USRP or the
+      dashboard, so running it cannot pollute security.log or trip fail2ban.
+      Checks that read credentials report booleans only; no secret value is
+      sent to this page.
+    </div>
+
+  </div>
+        <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-security" value="security" onchange="edTabVisChanged()">Security</label>
