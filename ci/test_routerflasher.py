@@ -124,7 +124,7 @@ class FakeRouter:
                 self.mode = "uboot"
                 self.await_recovery = False
 
-    def ping(self, ip, count=1, wait=1):
+    def ping(self, ip, count=1, wait=1, nic=None):
         if ip == "192.168.1.1" and self.await_recovery:
             self.tick()
             return self.mode == "uboot"
@@ -133,12 +133,12 @@ class FakeRouter:
             return False
         return bool(self.ip()) and ip == self.ip()
 
-    def tcp_open(self, ip, port, timeout=0.8):
+    def tcp_open(self, ip, port, timeout=0.8, nic=None):
         if not self.ip() or ip != self.ip():
             return False
         return port == 80 or (port == 22 and self.mode in ("stock", "openwrt"))
 
-    def http_peek(self, ip, port=80, path="/", timeout=3.0, limit=16384):
+    def http_peek(self, ip, port=80, path="/", timeout=3.0, limit=16384, nic=None):
         if not self.ip() or ip != self.ip() or port != 80:
             return None
         bodies = {"stock": "<html><title>GL.iNet Admin Panel</title></html>",
@@ -306,6 +306,7 @@ class Rig:
         m.HTTP_CONNECT = router.conn_factory(http.client.HTTPConnection)
         m.nic_list = lambda: [
             {"name": "eth9", "wireless": False, "carrier": True, "state": "UP", "mac": "aa:aa:aa:aa:aa:09", "addrs": list(router.host_addrs), "default_route": False},
+            {"name": "eth8", "wireless": False, "carrier": True, "state": "UP", "mac": "aa:aa:aa:aa:aa:08", "addrs": list(router.host_addrs), "default_route": False},
             {"name": "wlan0", "wireless": True, "carrier": True, "state": "UP", "mac": "aa:aa:aa:aa:aa:10", "addrs": ["10.0.0.5/24"], "default_route": True}]
         m.nic_gateways = lambda nic: []
         m.neigh_mac = lambda ip, nic="": router.mac if router.ip() and ip == router.ip() else ""
@@ -503,6 +504,12 @@ class FlowB(unittest.TestCase):
             r.api.call("POST", "/api/settings", {"fw": GL_NAME, "unverified_ok": True})
             self.assertEqual(r.step("firmware")["state"], "pass")
             router.host_addrs.append("192.168.1.77/24")
+            s = r.step("network")
+            self.assertEqual(s["state"], "pass", failed(s))
+            clash = [t for t in s["tests"] if t["name"] == "No other address in 192.168.1.0/24 on this port"]
+            self.assertEqual(clash[0]["level"], "warn")
+            r.api.call("POST", "/api/net/restore", {})
+            r.api.call("POST", "/api/settings", {"nic": "eth8"})
             s = r.step("network")
             self.assertEqual(s["state"], "fail")
             self.assertIn("No other address in 192.168.1.0/24 on this port", failed(s))

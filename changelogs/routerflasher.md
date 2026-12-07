@@ -1,6 +1,21 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_1_0_20261205.py`. Newest entries first.
+Current file: `routerflasher_v0_1_1_20261207.py`. Newest entries first.
+
+## 0.1.1 (2026-12-07)
+
+Fixes found by running the whole checklist against a test router (`routerlab/`): a router in its own network namespace with busybox and dropbear like the real firmware, a fake `sysupgrade`, a U-Boot recovery page, DHCP, real reboots and real timings.
+
+- **Getting an address back works.** `dhclient -1 -timeout 15` failed every time: dhclient 4.4 (Debian 13) has no `-timeout`. It now runs `dhclient -r` then `dhclient -1`, and tries `dhcpcd` (Debian 13's default for ifupdown) and `networkctl renew` too.
+- **The router's own default route is normal.** A GL.iNet router hands out itself as the gateway, so its port carries a default route on a laptop. The port was refused as "your internet connection". A default route that points at the router is now accepted; a port whose default route goes anywhere else is only a warning for Method A and still refused for Method B. The port list shows the gateway instead of "your internet".
+- **Port choice.** It prefers the port whose gateway is 192.168.8.1, then the only wired port with no default route. It never picks a port whose default route goes elsewhere, and when the router's port has no link it says so ("is the router switched on?").
+- **New firmware on a new network.** After flashing stock to OpenWrt the router moves from 192.168.8.1 to 192.168.1.1 while the PC keeps its 12-hour lease. Wait for the router now asks for a new address every 45 s once 20 s have gone by, instead of only when the port had none.
+- **A router that is already back** (the PC was still busy getting an address) is noticed at once instead of after 90 s of waiting for it to go offline.
+- **Probes stay on the router's port.** Ping, port checks, the web check and the U-Boot upload are bound to the chosen port, so a home network that is also 192.168.1.x is never probed. When nothing answers, Find the router adds a short-lived 192.168.x.2 address to reach a router in U-Boot or on a fresh OpenWrt, then removes it. Method B's temporary address gets route metric 1024, so it does not take over another port's network.
+- **An OpenWrt router with no password** (as after a fresh flash) can be backed up and flashed: the router password is needed only when ssh did not already log in.
+- **Method B beside an OpenWrt lease.** A 192.168.1.x address handed out by the router that was found is a warning, not a refusal.
+- **Messages.** Tests that pass show what they found, not the hint for a failure; the router state is named in words.
+- `ROUTERFLASHER_EXTRA_NICS` lets the test lab use its virtual ports.
 
 ## 0.1.0 (2026-12-05)
 
