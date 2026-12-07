@@ -1,6 +1,18 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_1_1_20261207.py`. Newest entries first.
+Current file: `routerflasher_v0_2_0_20261207.py`. Newest entries first.
+
+## 0.2.0 (2026-12-07)
+
+Runs on Windows 11 as well as Debian 13: the same file, the same page and steps. It picks the Windows parts when it starts on Windows. Not yet tried on a real Windows PC.
+
+- **Start it** from Terminal opened with **Run as administrator**: `python routerflasher_v0_2_0_20261207.py`, then open http://127.0.0.1:5555. Needs Python 3.10 or newer from python.org and the Windows OpenSSH Client (Settings > System > Optional features).
+- **Sign in with an access code.** Windows has no root password to check, so each start prints a new code (`XXXX-XXXX-XXXX`) in the window; dashes, spaces and letter case do not matter. On Debian the PC's root password still works as before.
+- **Ports and addresses** come from PowerShell (`Get-NetAdapter -Physical`, `Get-NetIPAddress`, `Get-NetRoute`, `Get-NetIPInterface`), read once and kept for 3 s. Only the port's number reaches a PowerShell command, never its name.
+- **Method B's 192.168.1.2.** Windows cannot mix automatic (DHCP) and fixed addresses on one port, so the port's DHCP is turned off, 192.168.1.2/24 is added for this session only (`-PolicyStore ActiveStore`, gone after a reboot), and both are undone afterwards. A port with a fixed address keeps it. If the tool or the PC stops in between, the change is written to `network-change.json` and the next start puts it back; closing the window also puts it back.
+- **Probes stay on the router's port** by sending from that port's own address (`ping -S`, bound sockets). Windows `ping` returns success for "Destination host unreachable", so a reply counts only with a TTL in it.
+- **Other Windows parts:** the MAC address from `arp -a`, a new address with `ipconfig /renew`, the ssh password passed by a small `askpass.cmd`, known hosts to `NUL`, `scp` given a bare file name (a `C:\` path looks like a host name to it), no console windows popping up, data in `%LOCALAPPDATA%\RouterFlasher`, and the port is not shared with another program (`SO_REUSEADDR` off on Windows).
+- **Check this PC** on Windows looks for Windows 11, administrator rights, ssh, scp, ping, PowerShell, ipconfig and arp, and reads `OpenSSH_for_Windows_9.5p1` versions.
 
 ## 0.1.1 (2026-12-07)
 

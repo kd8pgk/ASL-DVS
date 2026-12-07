@@ -888,5 +888,257 @@ class SshHelpers(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+NICS_JSON = {
+    "a": [
+        {"Name": "Ethernet 2", "InterfaceDescription": "Realtek USB GbE Family Controller", "ifIndex": 7, "Status": "Up",
+         "MacAddress": "00-E0-4C-68-01-02", "MediaType": "802.3", "PhysicalMediaType": "802.3"},
+        {"Name": "Wi-Fi", "InterfaceDescription": "Intel(R) Wi-Fi 6 AX201 160MHz", "ifIndex": 12, "Status": "Up",
+         "MacAddress": "AA-BB-CC-DD-EE-FF", "MediaType": "Native 802.11", "PhysicalMediaType": "Native 802.11"},
+        {"Name": "Ethernet", "InterfaceDescription": "Intel(R) Ethernet Connection I219-V", "ifIndex": 4, "Status": "Disconnected",
+         "MacAddress": "11-22-33-44-55-66", "MediaType": "802.3", "PhysicalMediaType": "802.3"},
+        {"Name": "bad;name", "ifIndex": 9, "Status": "Up"},
+    ],
+    "i": [
+        {"InterfaceIndex": 7, "IPAddress": "192.168.8.123", "PrefixLength": 24},
+        {"InterfaceIndex": 12, "IPAddress": "192.168.1.50", "PrefixLength": 24},
+        {"InterfaceIndex": 4, "IPAddress": "169.254.10.20", "PrefixLength": 16},
+    ],
+    "r": [{"InterfaceIndex": 7, "NextHop": "192.168.8.1"}, {"InterfaceIndex": 12, "NextHop": "192.168.1.1"}],
+    "d": [{"InterfaceIndex": 7, "Dhcp": "Enabled"}, {"InterfaceIndex": 12, "Dhcp": "Enabled"}, {"InterfaceIndex": 4, "Dhcp": "Disabled"}],
+}
+
+
+def load_windows():
+    tmp = tempfile.mkdtemp(prefix="rfwin-")
+    mod = load({"ROUTERFLASHER_DIR": tmp})
+    mod.WINDOWS = True
+    mod.state_reset()
+    mod._tmp = tmp
+    return mod
+
+
+class Calls:
+    def __init__(self, answers=None):
+        self.argv = []
+        self.answers = answers or []
+
+    def __call__(self, argv, timeout=20, env=None, inp=None):
+        self.argv.append(list(argv))
+        for match, rc, out in self.answers:
+            if match(argv):
+                return rc, out
+        return 0, ""
+
+
+class WindowsLayer(unittest.TestCase):
+    def setUp(self):
+        self.m = load_windows()
+        self.ps = []
+        m = self.m
+
+        def fake_ps_json(script, timeout=25):
+            self.ps.append(script)
+            return json.loads(json.dumps(NICS_JSON))
+        m.ps_json = fake_ps_json
+
+    def tearDown(self):
+        shutil.rmtree(self.m._tmp, ignore_errors=True)
+
+    def test_ports_are_read_from_powershell(self):
+        nics = {n["name"]: n for n in self.m.nic_list()}
+        self.assertEqual(set(nics), {"Ethernet 2", "Wi-Fi", "Ethernet"})
+        e = nics["Ethernet 2"]
+        self.assertEqual((e["index"], e["carrier"], e["wireless"], e["dhcp"]), (7, True, False, True))
+        self.assertEqual(e["addrs"], ["192.168.8.123/24"])
+        self.assertEqual(e["gateways"], ["192.168.8.1"])
+        self.assertEqual(e["mac"], "00:e0:4c:68:01:02")
+        self.assertTrue(nics["Wi-Fi"]["wireless"])
+        self.assertEqual(nics["Ethernet"]["addrs"], [], "an APIPA 169.254 address is not an address from the router")
+        self.assertFalse(nics["Ethernet"]["carrier"])
+        self.m.nic_list()
+        self.assertEqual(len(self.ps), 1, "the list is kept for 3 s so probes do not start PowerShell each time")
+
+    def test_one_adapter_comes_back_as_an_object_not_a_list(self):
+        one = {"a": NICS_JSON["a"][0], "i": NICS_JSON["i"][0], "r": NICS_JSON["r"][0], "d": NICS_JSON["d"][0]}
+        nics = self.m.win_parse_nics(one)
+        self.assertEqual([n["name"] for n in nics], ["Ethernet 2"])
+        self.assertEqual(nics[0]["gateways"], ["192.168.8.1"])
+
+    def test_port_choice_on_a_laptop(self):
+        tests = []
+        n = self.m.pick_nic({"nic": ""}, tests)
+        self.assertEqual(n["name"], "Ethernet 2", tests)
+
+    def test_port_names_with_spaces_are_allowed_and_odd_ones_are_not(self):
+        v = self.m.valid_nic
+        self.assertTrue(v("Ethernet 2"))
+        self.assertTrue(v("Ethernet (USB)"))
+        for bad in ("a;b", "$(calc)", "x`y", "", "a\"b", "a&b", "a|b", "-dash"):
+            self.assertFalse(v(bad), bad)
+
+    def test_ping_needs_a_real_reply(self):
+        m = self.m
+        m.run = Calls([(lambda a: a[0] == "ping" and a[-1] == "192.168.8.1", 0,
+                        "Pinging 192.168.8.1 with 32 bytes of data:\r\nReply from 192.168.8.1: bytes=32 time<1ms TTL=64\r\n"),
+                       (lambda a: a[0] == "ping" and a[-1] == "192.168.1.1", 0,
+                        "Pinging 192.168.1.1 with 32 bytes of data:\r\nReply from 192.168.8.123: Destination host unreachable.\r\n")])
+        self.assertTrue(m.ping("192.168.8.1", nic="Ethernet 2"))
+        self.assertFalse(m.ping("192.168.1.1", nic="Ethernet 2"), "Windows ping exits 0 on 'Destination host unreachable'")
+        argv = m.run.argv[0]
+        self.assertEqual(argv[:5], ["ping", "-n", "1", "-w", "1000"])
+        self.assertEqual(argv[5:7], ["-S", "192.168.8.123"])
+
+    def test_mac_from_arp(self):
+        m = self.m
+        m.run = Calls([(lambda a: a[0] == "arp", 0,
+                        "\r\nInterface: 192.168.8.123 --- 0x7\r\n  Internet Address      Physical Address      Type\r\n"
+                        "  192.168.8.1           94-83-c4-aa-bb-cc     dynamic   \r\n")])
+        self.assertEqual(m.neigh_mac("192.168.8.1", "Ethernet 2"), "94:83:c4:aa:bb:cc")
+        self.assertEqual(m.neigh_mac("192.168.8.9", "Ethernet 2"), "")
+
+    def test_temporary_address_turns_dhcp_off_and_back_on(self):
+        m = self.m
+        scripts = []
+        m.ps_run = lambda script, timeout=40: (scripts.append(script) or (0, ""))
+        ok, out, rec = m.addr_add("Ethernet 2", "192.168.1.2/24")
+        self.assertTrue(ok)
+        self.assertEqual(rec, {"index": 7, "dhcp_was_on": True})
+        self.assertIn("Set-NetIPInterface -InterfaceIndex 7 -AddressFamily IPv4 -Dhcp Disabled", scripts[0])
+        self.assertIn("New-NetIPAddress -InterfaceIndex 7 -IPAddress 192.168.1.2 -PrefixLength 24 -PolicyStore ActiveStore", scripts[0])
+        ok, out = m.addr_del("Ethernet 2", "192.168.1.2/24", rec)
+        self.assertTrue(ok)
+        self.assertIn("Remove-NetIPAddress -InterfaceIndex 7 -IPAddress 192.168.1.2", scripts[1])
+        self.assertIn("-Dhcp Enabled", scripts[1])
+
+    def test_a_static_port_keeps_its_settings(self):
+        m = self.m
+        scripts = []
+        m.ps_run = lambda script, timeout=40: (scripts.append(script) or (0, ""))
+        ok, out, rec = m.addr_add("Ethernet", "192.168.1.2/24")
+        self.assertNotIn("Dhcp", scripts[0])
+        m.addr_del("Ethernet", "192.168.1.2/24", rec)
+        self.assertNotIn("Dhcp", scripts[1])
+
+    def test_a_failed_add_turns_dhcp_back_on(self):
+        m = self.m
+        scripts = []
+        m.ps_run = lambda script, timeout=40: (scripts.append(script) or (1 if "New-NetIPAddress" in script else 0, "Access is denied"))
+        ok, out, rec = m.addr_add("Ethernet 2", "192.168.1.2/24")
+        self.assertFalse(ok)
+        self.assertIn("-Dhcp Enabled", scripts[-1])
+
+    def test_only_checked_values_reach_powershell(self):
+        m = self.m
+        scripts = []
+        m.ps_run = lambda script, timeout=40: (scripts.append(script) or (0, ""))
+        self.assertFalse(m.addr_add("Ethernet 2", "192.168.1.2/24; Remove-Item C:\\")[0])
+        self.assertFalse(m.addr_add("nope", "192.168.1.2/24")[0])
+        self.assertEqual(scripts, [])
+
+    def test_dhcp_renew_uses_ipconfig(self):
+        m = self.m
+        m.run = Calls()
+        self.assertEqual(m.renew_dhcp("Ethernet 2"), "ipconfig /renew")
+        self.assertEqual(m.run.argv[0], ["ipconfig", "/renew", "Ethernet 2"])
+
+    def test_ssh_password_helper_and_known_hosts(self):
+        m = self.m
+        text = m.askpass_text()
+        self.assertTrue(text.startswith('@"%s" -c ' % sys.executable))
+        self.assertIn("RF_PW", text)
+        self.assertTrue(text.endswith("\r\n"))
+        self.assertNotIn("%", text.replace(sys.executable, ""), "cmd would expand %...% in the password helper")
+        self.assertEqual(m.askpass_name(), "askpass.cmd")
+        base = m.ssh_base()
+        self.assertIn("UserKnownHostsFile=NUL", base)
+        self.assertNotIn("UserKnownHostsFile=/dev/null", base)
+
+    def test_scp_gets_a_bare_file_name(self):
+        m = self.m
+        seen = []
+
+        class P:
+            returncode = 0
+            stdout = b""
+            stderr = b""
+
+        def fake(argv, **kw):
+            seen.append((argv, kw.get("cwd")))
+            return P()
+        real = m.subprocess
+        m.subprocess = types.SimpleNamespace(run=fake, DEVNULL=real.DEVNULL, PIPE=real.PIPE, TimeoutExpired=real.TimeoutExpired)
+        local = os.path.join(m._tmp, "openwrt-ar300m16-4.3.25-0614-1718335000.bin")
+        open(local, "wb").close()
+        ok, how, tried = m.push_file("192.168.8.1", "pw", local, "/tmp/fw.bin")
+        self.assertTrue(ok)
+        argv, cwd = seen[0]
+        self.assertIn("openwrt-ar300m16-4.3.25-0614-1718335000.bin", argv)
+        self.assertNotIn(local, argv, "scp would read C:\\... as a host name")
+        self.assertEqual(cwd, m._tmp)
+
+    def test_access_code_login(self):
+        m = self.m
+        m.verify_root_password = lambda pw: True
+        m.ACCESS["code"] = "ABCD-EFGH-JKLM"
+        self.assertTrue(m.login_ok("ABCD-EFGH-JKLM"))
+        self.assertTrue(m.login_ok("abcd efgh jklm"))
+        self.assertTrue(m.login_ok("abcdefghjklm"))
+        self.assertFalse(m.login_ok("ABCD-EFGH-JKLN"))
+        self.assertFalse(m.login_ok(""))
+        self.assertFalse(m.login_ok("rootpw"), "Windows has no root password to fall back to")
+        code = m.new_access_code()
+        self.assertRegex(code, r"^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+        self.assertFalse(set(code) & set("01IO"))
+
+    def test_preflight_on_windows(self):
+        m = self.m
+        m.have = lambda c: c != "scp"
+        m.is_admin = lambda: False
+        m.sys = types.SimpleNamespace(getwindowsversion=lambda: types.SimpleNamespace(build=26100), executable=sys.executable,
+                                      stderr=sys.stderr)
+        m.run = Calls([(lambda a: a[:2] == ["ssh", "-V"], 0, "OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2")])
+        m.nic_list = lambda: [{"name": "Ethernet 2", "wireless": False}]
+        tests = {t["name"]: t for t in m.step_preflight()}
+        self.assertEqual(tests["Windows 11"]["level"], "pass")
+        self.assertEqual(tests["Running as administrator"]["level"], "fail")
+        self.assertIn("Run as administrator", tests["Running as administrator"]["detail"])
+        self.assertEqual(tests["scp is installed"]["level"], "fail")
+        self.assertIn("OpenSSH Client", tests["scp is installed"]["detail"])
+        self.assertEqual(tests["ssh can take the password without a terminal (OpenSSH 8.4 or newer)"]["level"], "pass")
+        self.assertNotIn("Debian 13", tests)
+
+    def test_page_names_the_access_code(self):
+        page = self.m.page_text()
+        self.assertIn("Access code shown in the RouterFlasher window", page)
+        self.assertNotIn("Root password of this PC", page)
+
+    def test_a_change_left_by_a_crash_is_found_and_undone(self):
+        m = self.m
+        scripts = []
+        m.ps_run = lambda script, timeout=40: (scripts.append(script) or (0, ""))
+        m.renew_dhcp = lambda nic: "ipconfig /renew"
+        m.time = types.SimpleNamespace(sleep=lambda s: None, time=m.time.time, strftime=m.time.strftime)
+        net = {"nic": "Ethernet 2", "added": "192.168.1.2/24", "before": [], "at": 1, "rec": {"index": 7, "dhcp_was_on": True}}
+        m.net_pending_save(net)
+        left = m.net_pending_load()
+        self.assertEqual(left["added"], "192.168.1.2/24")
+        with m.STATE_LOCK:
+            m.STATE["net"] = left
+        tests = m.net_restore()
+        self.assertTrue(m.tests_ok(tests), tests)
+        self.assertIn("-Dhcp Enabled", scripts[-1])
+        self.assertEqual(m.net_pending_load(), {})
+
+    def test_quick_restore_for_a_closing_window_skips_the_renew(self):
+        m = self.m
+        m.ps_run = lambda script, timeout=40: (0, "")
+        called = []
+        m.renew_dhcp = lambda nic: called.append(nic) or "x"
+        with m.STATE_LOCK:
+            m.STATE["net"] = {"nic": "Ethernet 2", "added": "192.168.1.2/24", "before": [], "rec": {"index": 7, "dhcp_was_on": True}}
+        m.net_restore_quiet()
+        self.assertEqual(called, [])
+        self.assertEqual(m.STATE["net"], {})
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
