@@ -100,6 +100,9 @@ PY_COPIES = (
         "_bridge_tune", "_default_tune_mode", "tuned_now", "_has_line", "Server", "_write_launcher",
         "_remove_launcher_if_unused", "_systemctl", "_replace_link", "setup_pending", "setup_mark",
         "_print_digital")),
+    ("sysmon", "44helper", (
+        "_cfgr_managed_mask", "_cfgr_id_parse", "_cfgr_id_render", "_cfgr_setcall_new", "_cfgr_setcall_file",
+        "_cfgr_set_callsign_value")),
 )
 KT_SRC = "app/src/main/java/io/github/kd8pgk/"
 KT_COPIES = (
