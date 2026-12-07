@@ -1,6 +1,14 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_99_20261207.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_100_20261207.py`. Newest entries first.
+
+## 6.13.100-pi02w (2026-12-07)
+
+Firewall tab restored from the full build (removed when the build branched, in 6.13.67-pi02w). This is a release: a tab, its route and page logic are back. Result: 23,083 -> 24,291 lines.
+
+- **Firewall tab** as in full build 6.13.112: the ufw, nftables and firewalld rule views, adding and deleting rules, enable and disable, the raw ruleset and the manual. Route `/api/firewall` (GET and POST), with the code it uses copied unchanged from the full build (`get_raw_ruleset`, the `_nft_*`, `_firewalld_*`, `_fw_*` and `_ufw_*` helpers, `_sec_sshd_directives` for the SSH-port guard). The tab sits between Ports and Journal and has its Edit-page checkbox.
+- **Saved tab lists:** a Visible Tabs list saved by an older version gets Firewall turned on once (`[ui] firewall_tab`, as the full build does for SVX). After you save the Edit page, your own choice is kept.
+- Not brought back: the Firewall zone in the Ports tab's port details, so `/api/ports` still does not read the firewall on each refresh.
 
 ## 6.13.99-pi02w (2026-12-07)
 

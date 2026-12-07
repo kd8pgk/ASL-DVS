@@ -15,7 +15,7 @@ PLAYWRIGHT_MODULE = os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or None
 SYSMON_FULL_TABS = {"asldvs", "edit", "firewall", "hardware", "journal", "m17",
                     "net", "overview", "phone", "ports", "reg", "sdcard", "services",
                     "stfu", "svx", "tune", "zello"}
-SYSMON_PI02W_TABS = {"asldvs", "edit", "hardware", "journal", "m17", "overview", "phone",
+SYSMON_PI02W_TABS = {"asldvs", "edit", "firewall", "hardware", "journal", "m17", "overview", "phone",
                      "ports", "reg", "sdcard", "services", "stfu", "tune"}
 
 NC_PI02W_TABS = {"tab-asl", "tab-dmr", "tab-dstar", "tab-echo", "tab-edit", "tab-fcs", "tab-m17",
