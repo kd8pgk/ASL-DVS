@@ -4,6 +4,13 @@ const armed = new Map();
 const CONFIRM_MS = 5000;
 let last = null;
 let launcher = null;
+
+function launcherTitle() {
+  const win = Boolean(launcher && launcher.win);
+  if (launcher && launcher.installed) return win ? 'Take Null Downloader out of the Start menu and off the desktop, and stop nulldl: and dsdl: links opening here' : 'Take Null Downloader out of your applications menu and desktop, and stop nulldl: and dsdl: links opening here';
+  return win ? 'Copy this exe into your user folder, add it to the Start menu and the desktop, and open nulldl: and dsdl: links here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open nulldl: and dsdl: links here';
+}
+
 let hiddenNotice = '';
 let menu = null;
 
@@ -570,7 +577,7 @@ menu = Chrome.menu($('menubtn'), $('menu'), [
   { id: 'linksbtn', keep: true, deliberate: true, label: () => (last && last.links ? 'Links: On (one link)' : 'Links: Off'), cls: () => (last && last.links ? 'warn' : ''), title: 'Let one link open in your browser (turns itself off after one use or a minute)', action: () => act(window.dd.linksToggle()) },
   { id: 'linebtn', keep: true, label: () => `Line: ${MODE_LABEL[last ? last.line.mode : 'off'] || 'Fast'}`, title: 'Slow line: fetch in small pieces so a drop loses little. Auto turns it on when the line is slow.', action: () => act(window.dd.lineMode(MODE_NEXT[last ? last.line.mode : 'off'] || 'auto')) },
   { id: 'folder', label: () => `Save to: ${folderName(last && last.dest)}…`, title: () => (last ? `Released files go to ${last.dest}` : ''), action: () => act(window.dd.chooseFolder()) },
-  { id: 'launcher', shown: () => Boolean(launcher && launcher.available), label: () => (launcher && launcher.installed ? 'Remove from menu' : 'Add to menu'), title: () => (launcher && launcher.installed ? 'Take Null Downloader out of your applications menu and desktop, and stop nulldl: and dsdl: links opening here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open nulldl: and dsdl: links here'), action: () => {
+  { id: 'launcher', shown: () => Boolean(launcher && launcher.available), label: () => (launcher && launcher.installed ? 'Remove from menu' : 'Add to menu'), title: launcherTitle, action: () => {
     const p = launcher && launcher.installed ? window.dd.removeLauncher() : window.dd.addLauncher();
     p.then((r) => {
       if (r && r.status) launcher = r.status;

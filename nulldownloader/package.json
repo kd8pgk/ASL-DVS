@@ -1,7 +1,7 @@
 {
   "name": "null-downloader",
   "productName": "Null Downloader",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "A download manager for slow lines: one file at a time, resumed after drops, checked in a RAM quarantine before release",
   "private": true,
   "main": "src/main.js",
