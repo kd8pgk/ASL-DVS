@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, Menu, ipcMain, session, dialog, screen, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, dialog, screen, clipboard, powerSaveBlocker } = require('electron');
 const P = require('./policy');
 const R = require('./ram');
 const T = require('./text');
@@ -394,6 +394,10 @@ ipcMain.handle('pib-forget', () => {
   return { saved: st.pibAddr, note };
 });
 
+ipcMain.handle('clear-clipboard', () => {
+  clipboard.clear();
+  return true;
+});
 let awakeId = -1;
 ipcMain.handle('awake', (e, on) => {
   if (on && awakeId < 0) awakeId = powerSaveBlocker.start('prevent-display-sleep');

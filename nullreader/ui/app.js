@@ -840,6 +840,10 @@ window.nr.version().then((v) => {
   $('ver').textContent = v;
 });
 
+document.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (e.isTrusted && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) setTimeout(() => window.nr.clearClipboard(), 0);
+});
 document.addEventListener('keydown', (ev) => {
   if (!ev.ctrlKey || ev.altKey || ev.metaKey) return;
   const k = ev.key.toLowerCase();
