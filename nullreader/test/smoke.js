@@ -413,7 +413,7 @@ async function main() {
   assert.equal(await win.textContent('#here .mlabel'), 'Page 1');
   await closeBox(win, 'marks-box');
   await openBox(win, 'contentsbtn', 'contents-box');
-  assert.match(await win.textContent('#contents-box .hint'), /no contents list of its own/);
+  await waitFor(async () => /no contents list of its own/.test((await win.textContent('#contents-box .hint')) || ''), 'the PDF without an outline');
   await closeBox(win, 'contents-box');
   await findFor(win, 'paragraph 3');
   await win.waitForSelector('#find-hits li', { timeout: 30000 });
