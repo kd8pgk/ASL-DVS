@@ -1,6 +1,11 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_0_20261207.py`. Newest entries first.
+Current file: `routerflasher_v0_2_1_20261208.py`. Newest entries first.
+
+## 0.2.1 (2026-12-08)
+
+- **Access code on Linux too.** Each start prints a new code (`XXXX-XXXX-XXXX`) in the terminal, as on Windows, so a Debian PC that uses only `sudo` and has no root password can sign in. The root password still works; the login box says so.
+- **Check this PC installs what is missing.** A new row, **Packages this tool needs**, names the Debian packages that are missing (`openssh-client` for ssh and scp, or when ssh is older than 8.4; `iputils-ping`; `iproute2`; `dhcpcd-base` when there is no DHCP client) with the `sudo apt install` line. While any are missing the card shows **Install missing packages**: it runs `apt-get install -y --no-install-recommends` for those packages only (a fixed list, nothing from the page), runs `apt-get update` once if the package lists are too old to find them, then runs the checks again. Debian only; it needs `sudo`. A missing DHCP client stays a warning.
 
 ## 0.2.0 (2026-12-07)
 
