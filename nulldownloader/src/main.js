@@ -608,7 +608,7 @@ function feedTick(manual) {
 }
 
 function launcherReply(extra = {}) {
-  return { ...extra, status: winLauncher ? winLauncher.status() : L.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
+  return { ...extra, status: winLauncher ? { ...winLauncher.status(), win: true } : L.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()) };
 }
 
 function push() {

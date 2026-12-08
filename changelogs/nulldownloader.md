@@ -1,6 +1,10 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.19.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.20.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.20.0 (2026-12-08)
+
+**Add to menu says the right thing on Windows.** The hover text on the ⋮ menu's **Add to menu** / **Remove from menu** spoke of "this AppImage", "your home folder" and "your applications menu" on Windows too. On the Windows exe it now says "this exe", "your user folder" and "the Start menu". The Linux text is unchanged. This is a release: the launcher status now carries `win` on Windows and the page picks the wording from it (`launcherTitle`).
 
 ## 0.19.0 (2026-12-08)
 
