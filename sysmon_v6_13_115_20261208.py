@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.114"
+VERSION      = "6.13.115"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -24265,6 +24265,7 @@ _SVX_BAK_EXT = ".sysmon-bak"
 _SVX_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$")
 _SVX_MAX_BYTES = 262144
 _SVX_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+_SVX_RPT_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:\([^)]*\))?\s*$")
 _SVX_KV_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
 _SVX_NUMERIC_KEYS = frozenset(("HOST_PORT", "USRP_TX_PORT", "USRP_RX_PORT"))
 _SVX_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
@@ -24569,9 +24570,9 @@ def _svx_rpt_nodes() -> "tuple[dict, str, str]":
         s = line.split(";", 1)[0].strip()
         if not s:
             continue
-        m = _SVX_SECTION_RE.match(s)
+        m = _SVX_RPT_SECTION_RE.match(s)
         if m:
-            cur = m.group(1).split("(")[0].strip()
+            cur = m.group(1).strip()
             secs.setdefault(cur, {})
             continue
         if cur is None or "=" not in s:
@@ -24656,6 +24657,11 @@ def _svx_checks() -> dict:
         state = _svx_login_state(lines)
         if state == "ok":
             row("Authentication OK", "Logged in to the reflector", "pass")
+        elif state.startswith("bad:") and "Protocol error" in state:
+            row(state[4:], "Logged in to the reflector", "fail",
+                "The reflector sent something this SvxLink does not understand: usually the two run different "
+                "protocol versions. Ask the reflector's sysop which SvxLink version it needs, then compare it with "
+                "the version at the top of " + str(_SVX_LOG) + ".")
         elif state.startswith("bad:"):
             row(state[4:], "Logged in to the reflector", "fail",
                 "A wrong password, a blocked port or an unsigned certificate all show here.")
