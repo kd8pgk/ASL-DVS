@@ -1,6 +1,16 @@
 # Null Browser changelog
 
-Current version: `0.27.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.28.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.28.0 (2026-12-08)
+
+**Works like Null Browser Mobile.** The owner prefers the phone app's workflow, so the desktop app follows it as closely as a desktop allows. This is a release: the page script changed.
+
+- **The ⋮ menu** is built by `ui/chrome.js` (an exact copy of Null Downloader's, the desktop `Chrome.kt`) in Android's order and with its labels: Slow, Images, Save-Data, Read ahead, Screenshot, Screenshot includes toolbar, Bookmarks, Send page to Null Downloader, View, Pop-ups, Clipboard, Links, then the desktop-only RAM folder, Add to menu and JIT. Each is a switch that changes with a click; Clipboard and Links still need a real click.
+- **The input row** keeps the address field, its **✕** and ⋮. The Home button is gone (✕ already leaves a blank page) and the ☆ button moved into the menu as **Bookmarks** (it was seldom used).
+- **Boxes, not bars.** View, the "Leave this site?" question and the JIT restart question are pop-up boxes, shown as sheets under the toolbar that push the page down (the page is a separate view, so a box cannot cover it). Closing the leave box means Stay; closing the JIT box keeps the current mode.
+- **One question bar.** The screenshot's Save question and the Send to Null Downloader question share the bar under the toolbar, one at a time.
+- Bookmarks and Pop-ups stay sheets, because Pick works on the page under them.
 
 ## 0.27.0 (2026-12-05)
 

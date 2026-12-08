@@ -65,8 +65,6 @@ body {
   box-shadow: 0 8px 24px rgba(0,0,0,.6);
 }
 #menu { width: auto; }
-#menu button, #menu select, #menu .lbl { width: 100%; text-align: left; }
-#menu .lbl { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .logo {
   font-size: var(--fs-md);
   color: var(--amber);
@@ -102,7 +100,6 @@ button.primary { color: var(--green); border-color: var(--green-dim); }
 .dl-badge { font-size: var(--fs-xs); font-weight: bold; color: var(--cyan); border: 1px solid var(--cyan); border-radius: 3px; padding: 0 .3rem; }
 .dl-all { color: var(--amber); }
 #popbtn[aria-expanded="true"] { color: var(--amber); border-color: var(--amber); }
-.view-panel { width: 430px; }
 .view-row { display: flex; align-items: center; gap: .5rem; padding: .35rem .7rem; font-size: var(--fs-md); cursor: pointer; }
 #viewbtn[aria-expanded="true"] { color: var(--amber); border-color: var(--amber); }
 .pop-panel { width: 460px; }
@@ -193,3 +190,6 @@ button.primary { color: var(--green); border-color: var(--green-dim); }
 .bm-link:hover { background: var(--surface2); color: var(--text-bright); }
 .bm-remove { padding: .15rem .4rem; color: var(--red); border-color: var(--red-dim); }
 .panel-empty { margin: 0; padding: .7rem; font-size: var(--fs-sm); color: var(--muted); }
+.box-back { align-items: flex-start; background: rgba(0, 0, 0, .35); }
+.box { margin-top: calc(var(--top, 74px) + 8px); max-height: calc(600px - var(--top, 74px) - 16px); }
+.box .view-row { padding: .3rem 0; }
