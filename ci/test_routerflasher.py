@@ -917,6 +917,95 @@ def load_windows():
     return mod
 
 
+class LinuxParts(unittest.TestCase):
+    def test_access_code_or_root_password(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            m.WINDOWS = False
+            m.verify_root_password = lambda pw: pw == "rootpw"
+            m.ACCESS["code"] = "ABCD-EFGH-JKLM"
+            self.assertTrue(m.login_ok("abcd-efgh-jklm"))
+            self.assertTrue(m.login_ok("rootpw"), "a root password still works on Linux")
+            self.assertFalse(m.login_ok("ABCD-EFGH-JKLN"))
+            self.assertFalse(m.login_ok(""))
+            self.assertIn("Access code shown in the terminal", m.page_text())
+            self.assertIn("/home/you/glinet_fw/", m.page_text())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_missing_packages_and_apt_install(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            m.WINDOWS = False
+            present = {"ssh", "ip"}
+            m.have = lambda c: c in present
+            calls = []
+
+            def fake_run(argv, timeout=20, env=None, inp=None):
+                calls.append(list(argv))
+                if argv[:2] == ["ssh", "-V"]:
+                    return 0, "OpenSSH_9.2p1 Debian-2, OpenSSL 3.0.15"
+                if argv[:2] == ["apt-get", "install"]:
+                    present.update({"scp", "ping", "dhcpcd"})
+                    self.assertEqual(env.get("DEBIAN_FRONTEND"), "noninteractive")
+                    return 0, "Setting up iputils-ping ..."
+                return 0, ""
+            m.run = fake_run
+            m.nic_list = lambda: []
+            self.assertEqual(m.missing_packages(), ["openssh-client", "iputils-ping", "dhcpcd-base"])
+            tests = []
+            m.preflight_linux(tests)
+            row = next(t for t in tests if t["name"] == "Packages this tool needs")
+            self.assertEqual(row["level"], "fail")
+            self.assertIn("sudo apt install openssh-client iputils-ping dhcpcd-base", row["detail"])
+            out = m.job_install_deps()
+            self.assertIn(["apt-get", "install", "-y", "--no-install-recommends", "openssh-client", "iputils-ping", "dhcpcd-base"], calls)
+            self.assertEqual(out[0]["level"], "pass")
+            self.assertEqual(m.missing_packages(), [])
+            row = next(t for t in out if t["name"] == "Packages this tool needs")
+            self.assertEqual(row["level"], "pass")
+            present.clear()
+            present.update({"ssh", "scp", "ping", "ip"})
+            self.assertEqual(m.missing_packages(), ["dhcpcd-base"])
+            tests = []
+            m.preflight_linux(tests)
+            self.assertEqual(next(t for t in tests if t["name"] == "Packages this tool needs")["level"], "warn")
+            m.run = lambda argv, timeout=20, env=None, inp=None: (0, "OpenSSH_8.2p1 Ubuntu")
+            present.add("dhcpcd")
+            self.assertEqual(m.missing_packages(), ["openssh-client"])
+            m.WINDOWS = True
+            self.assertEqual(m.missing_packages(), [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_old_package_lists_are_updated_once(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            m.WINDOWS = False
+            present = {"ssh", "scp", "ip", "dhcpcd"}
+            m.have = lambda c: c in present
+            calls = []
+
+            def fake_run(argv, timeout=20, env=None, inp=None):
+                calls.append(argv[:2])
+                if argv[:2] == ["apt-get", "install"]:
+                    if ["apt-get", "update"] not in calls:
+                        return 100, "E: Unable to locate package iputils-ping"
+                    present.add("ping")
+                return 0, "OpenSSH_9.2p1"
+            m.run = fake_run
+            m.nic_list = lambda: []
+            out = m.job_install_deps()
+            self.assertEqual([c for c in calls if c[0] == "apt-get"],
+                             [["apt-get", "install"], ["apt-get", "update"], ["apt-get", "install"]])
+            self.assertEqual(out[0]["level"], "pass")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Calls:
     def __init__(self, answers=None):
         self.argv = []

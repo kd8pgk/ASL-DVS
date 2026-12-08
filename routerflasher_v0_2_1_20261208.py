@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 import argparse
 import atexit
@@ -1681,11 +1681,74 @@ def preflight_linux(tests):
     is13 = osr.get("ID") == "debian" and osr.get("VERSION_ID") == "13"
     tadd(tests, "Debian 13", True if is13 else None, osr.get("PRETTY_NAME", "unknown system") + ("" if is13 else " (made for Debian 13; other systems may work)"))
     tadd(tests, "Running as root", is_admin(), "start it with sudo; network changes need root" if not is_admin() else "")
-    for tool, pkg in (("ssh", "openssh-client"), ("scp", "openssh-client"), ("ping", "iputils-ping"), ("ip", "iproute2")):
-        tadd(tests, "%s is installed" % tool, have(tool), "" if have(tool) else "apt install " + pkg)
+    for tool, pkg in DEP_TOOLS:
+        tadd(tests, "%s is installed" % tool, have(tool), "" if have(tool) else "package " + pkg)
     tadd(tests, "A DHCP client found (NetworkManager, dhcpcd, systemd-networkd or dhclient)",
-         True if any(have(c) for c in ("nmcli", "dhcpcd", "networkctl", "dhclient")) else None,
-         "needed only to get an address back after recovery mode")
+         True if have_dhcp() else None,
+         "needed only to get an address back after recovery mode" + ("" if have_dhcp() else "; package " + DHCP_PKG))
+    miss = missing_packages()
+    tadd(tests, "Packages this tool needs", True if not miss else (False if set(miss) - {DHCP_PKG} else None),
+         "all installed" if not miss else "missing: %s. Press 'Install missing packages', or run: sudo apt install %s" % (", ".join(miss), " ".join(miss)))
+
+
+DEP_TOOLS = (("ssh", "openssh-client"), ("scp", "openssh-client"), ("ping", "iputils-ping"), ("ip", "iproute2"))
+DHCP_PKG = "dhcpcd-base"
+APT_ALLOWED = ("openssh-client", "iputils-ping", "iproute2", DHCP_PKG)
+
+
+def have_dhcp():
+    return any(have(c) for c in ("nmcli", "dhcpcd", "networkctl", "dhclient"))
+
+
+def ssh_too_old():
+    rc, out = run(["ssh", "-V"], 5)
+    m = re.search(r"OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)", out)
+    return bool(m) and (int(m.group(1)), int(m.group(2))) < (8, 4)
+
+
+def missing_packages():
+    if WINDOWS:
+        return []
+    out = []
+    for tool, pkg in DEP_TOOLS:
+        if not have(tool) and pkg not in out:
+            out.append(pkg)
+    if have("ssh") and "openssh-client" not in out and ssh_too_old():
+        out.append("openssh-client")
+    if not have_dhcp():
+        out.append(DHCP_PKG)
+    return out
+
+
+MISSING_CACHE = {"at": 0.0, "list": []}
+
+
+def missing_cached():
+    if now() - MISSING_CACHE["at"] > 10:
+        MISSING_CACHE.update(at=now(), list=missing_packages())
+    return list(MISSING_CACHE["list"])
+
+
+def job_install_deps():
+    miss = [p for p in missing_packages() if p in APT_ALLOWED]
+    tests = []
+    if not miss:
+        tadd(tests, "Nothing to install", True, "every package is already here")
+        return tests + step_preflight()
+    jlog("Installing: " + " ".join(miss))
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    argv = ["apt-get", "install", "-y", "--no-install-recommends"] + miss
+    rc, out = run(argv, 900, env=env)
+    if rc != 0 and re.search(r"Unable to locate package|has no installation candidate|404", out):
+        jlog("Package lists look old; running apt-get update")
+        run(["apt-get", "update"], 600, env=env)
+        rc, out = run(argv, 900, env=env)
+    for line in out.strip().splitlines()[-12:]:
+        jlog(line[:200])
+    MISSING_CACHE["at"] = 0.0
+    tadd(tests, "apt-get install " + " ".join(miss), rc == 0,
+         "finished" if rc == 0 else "failed (exit %d): %s" % (rc, out.strip().splitlines()[-1][:200] if out.strip() else "no output"))
+    return tests + step_preflight()
 
 
 def step_preflight():
@@ -2327,6 +2390,8 @@ def state_view():
                       "applies": not d["only"] or d["only"] == (method or "A"), "blocked": gate(d["id"])} for d in STEP_DEFS]
     view["profile"] = {"id": PROFILE_ID, "title": profile()["title"], "flash": profile()["flash"]}
     view["version"] = VERSION
+    view["windows"] = WINDOWS
+    view["missing"] = missing_cached()
     return view
 
 
@@ -2347,6 +2412,7 @@ POST_ROUTES = {
     "/api/step/run": "post_step_run",
     "/api/step/skip": "post_step_skip",
     "/api/firmware/download": "post_download",
+    "/api/deps/install": "post_deps_install",
     "/api/firmware/import": "post_import",
     "/api/firmware/remove": "post_remove",
     "/api/job/cancel": "post_cancel",
@@ -2362,6 +2428,9 @@ def page_text():
     page = PAGE.replace("__VERSION__", VERSION)
     if WINDOWS:
         page = page.replace("Root password of this PC", "Access code shown in the RouterFlasher window")
+    else:
+        page = page.replace("Root password of this PC", "Access code shown in the terminal, or this PC's root password")
+    if WINDOWS:
         page = page.replace("/home/you/glinet_fw/", "C:\\Users\\you\\Downloads\\")
     return page
 
@@ -2582,6 +2651,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(409, {"message": msg})
         self.send_json(200, {"ok": True})
 
+    def post_deps_install(self, body):
+        if WINDOWS:
+            raise ValueError("installing packages is for Debian; on Windows follow the hints in the list")
+        if not is_admin():
+            raise ValueError("start RouterFlasher with sudo to install packages")
+        if not have("apt-get"):
+            raise ValueError("apt-get was not found; install the packages with this system's own tool")
+        ok, msg = start_job("step", "preflight", job_install_deps)
+        if not ok:
+            return self.send_json(409, {"message": msg})
+        self.send_json(200, {"ok": True})
+
     def post_import(self, body):
         path = str(body.get("path", ""))
         if not path or "\x00" in path or len(path) > 400:
@@ -2695,13 +2776,14 @@ def main():
     atexit.register(net_restore_quiet)
     signal.signal(signal.SIGTERM, shutdown_net)
     signal.signal(signal.SIGINT, shutdown_net)
+    ACCESS["code"] = new_access_code()
     if WINDOWS:
         windows_console_guard()
-        ACCESS["code"] = new_access_code()
         print("%s %s is running. Open http://%s:%d in your browser." % (APP_NAME, VERSION, BIND_HOST, args.port), flush=True)
         print("Access code: %s   (new each time it starts; keep this window open while you work)" % ACCESS["code"], flush=True)
     else:
-        print("%s %s listening on http://%s:%d (sign in with this PC's root password)" % (APP_NAME, VERSION, BIND_HOST, args.port), flush=True)
+        print("%s %s listening on http://%s:%d" % (APP_NAME, VERSION, BIND_HOST, args.port), flush=True)
+        print("Access code: %s   (new each time it starts; this PC's root password also works; keep this terminal open while you work)" % ACCESS["code"], flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -2890,6 +2972,7 @@ function testList(tests){if(!tests||!tests.length)return null;var ul=h('ul',{cls
 function runBtn(id,label,extra){var o=S.order.filter(function(x){return x.id===id})[0],st=S.steps[id].state;var b=h('button',{cls:'go',type:'button',text:label||(st==='pass'?'Run again':'Run this step'),onclick:function(){act(async function(){var body={step:id};if(extra)for(var k in extra)body[k]=extra[k]();await api('POST','/api/step/run',body)})}});
 if(o.blocked||(J&&J.state==='running'))b.disabled=true;return b}
 function controls(id,o){var st=S.steps[id].state,box=h('div',{cls:'row'});
+if(id==='preflight'&&!S.windows&&S.missing&&S.missing.length){var ib=h('button',{type:'button',text:'Install missing packages ('+S.missing.join(', ')+')',onclick:function(){act(function(){return api('POST','/api/deps/install',{})})}});if(J&&J.state==='running')ib.disabled=true;box.appendChild(ib)}
 if(id==='network'){var m=S.settings.method;box.appendChild(h('label',{style:'min-width:0'},h('input',{type:'radio',name:'meth',checked:m==='A'?'checked':false,onchange:function(){setMethod('A')}})," Method A: the router boots (ssh + sysupgrade)"));
 box.appendChild(h('label',{style:'min-width:0'},h('input',{type:'radio',name:'meth',checked:m==='B'?'checked':false,onchange:function(){setMethod('B')}})," Method B: U-Boot recovery"));
 if(S.locate.suggest)box.appendChild(h('span',{cls:'hint',text:'Suggested from what was found: Method '+S.locate.suggest}))}
