@@ -310,6 +310,7 @@ function updateBox() {
     buttons: [
       { label: 'Android apps', cls: 'primary', action: () => act(window.dd.addUpdate('android')) },
       { label: 'Desktop apps', cls: 'primary', action: () => act(window.dd.addUpdate('desktop')) },
+      ...(launcher && launcher.win ? [] : [{ label: 'Windows apps', cls: 'primary', id: 'update-windows', action: () => act(window.dd.addUpdate('windows')) }]),
       { label: 'Cancel' },
     ],
   });

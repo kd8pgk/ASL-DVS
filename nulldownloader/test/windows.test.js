@@ -101,6 +101,11 @@ test('Update Null apps picks the Windows exe builds on Windows and the AppImages
   assert.deepEqual(win.map(([l, a]) => [l, a.name]), [['Node Controller Desktop Win', 'NodeControllerWin-0.15.0.exe'], ['Null Browser Win', 'NullBrowserWin-0.26.0.exe'], ['Null Reader Win', 'NullReaderWin-0.5.0.exe']]);
   const linux = GH.updatesFrom(assets, 'desktop', 'linux');
   assert.deepEqual(linux.map(([l]) => l), ['Null Browser']);
+  const wantWin = GH.updatesFrom(assets, 'windows', 'linux');
+  assert.deepEqual(wantWin.map(([l]) => l), win.map(([l]) => l), 'the Windows list can be asked for from Linux');
+  assert.equal(GH.updateFamilies('windows', 'linux').length, 4);
+  assert.equal(GH.platformName('windows'), 'Windows');
+  assert.ok(GH.updateFamilies('desktop', 'linux').some(([f]) => f === 'desktop'), 'Node Controller Desktop is offered on Linux too');
   assert.equal(GH.updateFamilies('desktop', 'win32').length, 4);
   assert.equal(GH.updateFamilies('android', 'win32').length, 4);
   assert.match(GH.updatePage(win, 'desktop', { 'nullreader-win': '0.5.0' }, 'win32').reason, /: 2, 1 up to date, 1 not found/);

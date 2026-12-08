@@ -229,8 +229,8 @@ function lookupUpdate(platform) {
       if (GH.updatesFrom(assets, platform, process.platform).length === families) break;
     }
     const found = GH.updatesFrom(assets, platform, process.platform);
-    if (!found.length) return { state: 'failed', reason: `No testing build of the Null ${platform === 'android' ? 'Android' : 'desktop'} apps was found on GitHub` };
-    const u = GH.updatePage(found, platform, platform === 'desktop' ? { [IS_WIN ? 'nulldownloader-win' : 'nulldownloader']: app.getVersion() } : {}, process.platform);
+    if (!found.length) return { state: 'failed', reason: `No testing build of the Null ${GH.platformName(platform)} apps was found on GitHub` };
+    const u = GH.updatePage(found, platform, platform === 'desktop' || (platform === 'windows' && IS_WIN) ? { [IS_WIN ? 'nulldownloader-win' : 'nulldownloader']: app.getVersion() } : {}, process.platform);
     if (!u.page) return { state: 'failed', reason: u.reason };
     return { state: 'page', page: u.page, got: 0, total: 0, validator: '', reason: u.reason };
   })();
@@ -1007,9 +1007,9 @@ function registerIpc() {
   ipcMain.handle('verify-digest', (e, id, text) => verifyDigest(Number(id), typeof text === 'string' ? text.slice(0, 2000) : ''));
   ipcMain.handle('copy-extract', (e, id) => copyExtract(Number(id)));
   ipcMain.handle('add-update', (e, platform) => {
-    if (platform !== 'android' && platform !== 'desktop') return 0;
-    const added = queue.add([{ url: GH.updateUrl(platform), host: 'github.com', name: `Null ${platform === 'android' ? 'Android' : 'desktop'} apps (testing)` }]);
-    say(`Looking up the newest testing builds of the Null ${platform === 'android' ? 'Android' : 'desktop'} apps. Tick the ones you want, then they download like any file.`);
+    if (platform !== 'android' && platform !== 'desktop' && platform !== 'windows') return 0;
+    const added = queue.add([{ url: GH.updateUrl(platform), host: 'github.com', name: `Null ${GH.platformName(platform)} apps (testing)` }]);
+    say(`Looking up the newest testing builds of the Null ${GH.platformName(platform)} apps. Tick the ones you want, then they download like any file.`);
     return added.length;
   });
   ipcMain.handle('ai-key', (e, provider, key, model) => setAiKey(String(provider || ''), key, model));

@@ -25,6 +25,9 @@ class UpdateTest {
         rel("nulldownloader-v0.12.0", 1, "NullDownloader-0.12.0.AppImage"),
         rel("nullreader-v0.6.0", 1, "NullReader-0.6.0.AppImage", pre = false),
         rel("nullreader-v0.6.1", 1, "NullReader-0.6.1.AppImage"),
+        rel("desktop-v0.14.0", 1, "NodeController-0.14.0.AppImage"),
+        rel("nullbrowser-win-v0.28.0", 1, "NullBrowserWin-0.28.0.exe"),
+        rel("nulldownloader-win-v0.20.0", 1, "NullDownloaderWin-0.20.0.exe"),
     ).joinToString(",") + "]"
 
     private fun fetch(asked: MutableList<String>): (String) -> GitHubAnswer = { url ->
@@ -40,6 +43,7 @@ class UpdateTest {
     fun onlyTheExactUpdateLinkIsRecognised() {
         assertEquals("android", GitHub.updatePlatform(GitHub.updateUrl("android")))
         assertEquals("desktop", GitHub.updatePlatform(GitHub.updateUrl("desktop")))
+        assertEquals("windows", GitHub.updatePlatform(GitHub.updateUrl("windows")))
         for (u in listOf("https://github.com/kd8pgk/ASL-DVS", "https://github.com/kd8pgk/ASL-DVS?update=other", "https://github.com/kd8pgk/ASL-DVS?update=android&x=1", "http://github.com/kd8pgk/ASL-DVS?update=android", "https://github.com/evil/ASL-DVS?update=android", "https://evil.example/kd8pgk/ASL-DVS?update=android")) assertNull(u, GitHub.updatePlatform(u))
         assertNull(GitHub.match(GitHub.updateUrl("android")))
         assertTrue(Links.normalize(GitHub.updateUrl("desktop")).first!!.url.endsWith("?update=desktop"))
@@ -61,7 +65,16 @@ class UpdateTest {
     fun desktopListsTheNewestTestingAppImageAndSkipsStableOnes() {
         val r = GitHub.lookupUpdate("desktop", "http://api.test", fetch = fetch(mutableListOf()))
         assertEquals(DownloadQueue.PAGE, r.state)
-        assertEquals(listOf("NullBrowser-0.24.1.AppImage", "NullDownloader-0.12.0.AppImage", "NullReader-0.6.1.AppImage"), r.page!!.files.map { it.name })
+        assertEquals(listOf("NodeController-0.14.0.AppImage", "NullBrowser-0.24.1.AppImage", "NullDownloader-0.12.0.AppImage", "NullReader-0.6.1.AppImage"), r.page!!.files.map { it.name })
+    }
+
+    @Test
+    fun windowsListsTheNewestTestingExeOfEachNullApp() {
+        val r = GitHub.lookupUpdate("windows", "http://api.test", fetch = fetch(mutableListOf()))
+        assertEquals(DownloadQueue.PAGE, r.state)
+        assertEquals(listOf("NullBrowserWin-0.28.0.exe", "NullDownloaderWin-0.20.0.exe"), r.page!!.files.map { it.name })
+        assertEquals("Windows", GitHub.platformName("windows"))
+        assertEquals(4, GitHub.updateFamilies("windows").size)
     }
 
     @Test

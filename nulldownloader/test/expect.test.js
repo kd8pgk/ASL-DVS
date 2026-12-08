@@ -53,6 +53,7 @@ test('the release list carries the published digest', () => {
 test('update links are recognised only exactly', () => {
   assert.equal(GH.updatePlatform('https://github.com/kd8pgk/ASL-DVS?update=android'), 'android');
   assert.equal(GH.updatePlatform('https://github.com/kd8pgk/ASL-DVS?update=desktop'), 'desktop');
+  assert.equal(GH.updatePlatform('https://github.com/kd8pgk/ASL-DVS?update=windows'), 'windows');
   for (const u of ['https://github.com/kd8pgk/ASL-DVS', 'http://github.com/kd8pgk/ASL-DVS?update=android', 'https://github.com/kd8pgk/ASL-DVS?update=ios', 'https://github.com/other/ASL-DVS?update=android', 'https://github.com/kd8pgk/ASL-DVS?update=android&x=1', 'https://github.com:444/kd8pgk/ASL-DVS?update=android', 'nonsense']) assert.equal(GH.updatePlatform(u), '', u);
 });
 
@@ -69,10 +70,10 @@ test('the newest testing build of each app is chosen', () => {
   assert.deepEqual(found.map(([l, a]) => [l, a.name]), [['Null Browser', 'NullBrowser-0.9.0.AppImage'], ['Null Reader', 'NullReader-0.9.0.AppImage']]);
   const android = GH.updatesFrom(GH.assetsFrom(body, 'kd8pgk', 'ASL-DVS'), 'android');
   assert.deepEqual(android.map(([l]) => l), ['Null Reader Mobile']);
-  assert.match(GH.updatePage(found, 'desktop').reason, /: 2, 1 not found/);
+  assert.match(GH.updatePage(found, 'desktop').reason, /: 2, 2 not found/);
   const some = GH.updatePage(found, 'desktop', { nullreader: '0.9.0' });
   assert.deepEqual(some.page.files.map((f) => f.name), ['NullBrowser-0.9.0.AppImage']);
-  assert.match(some.reason, /: 1, 1 up to date, 1 not found/);
+  assert.match(some.reason, /: 1, 1 up to date, 2 not found/);
   const none = GH.updatePage(found, 'desktop', { nullreader: '0.10.0', nullbrowser: '0.9.0' });
   assert.equal(none.page, null);
   assert.match(none.reason, /^Everything installed is up to date/);

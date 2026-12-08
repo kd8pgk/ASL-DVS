@@ -1,6 +1,14 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.23.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.24.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.24.0 (2026-12-08)
+
+**Update Null apps… can fetch the Windows exes, and lists Node Controller Desktop.** As Null Downloader 0.21.0.
+
+- The ⋮ menu's **Update Null apps…** now shows a list: **Android apps**, **Desktop apps (Linux)** and **Windows apps** (`?update=windows`: Node Controller Desktop Win, Null Browser Win, Null Downloader Win, Null Reader Win). The old two-button box had no room for a third choice.
+- **Desktop apps** now includes Node Controller Desktop (`desktop-vX.Y.Z`).
+- The unit tests cover the Windows list and the new family.
 
 ## 0.23.0 (2026-12-08)
 

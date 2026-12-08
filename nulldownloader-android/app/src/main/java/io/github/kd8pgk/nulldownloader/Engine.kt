@@ -166,9 +166,9 @@ object Engine {
             say(why)
             return
         }
-        val name = "Null " + (if (platform == "android") "Android" else "desktop") + " apps (testing)"
+        val name = "Null " + GitHub.platformName(platform) + " apps (testing)"
         queue.add(listOf(Triple(inc.url, inc.host, name)))
-        notice = "Looking up the newest testing builds of the Null " + (if (platform == "android") "Android" else "desktop") + " apps. Tick the ones you want, then they download like any file."
+        notice = "Looking up the newest testing builds of the Null " + GitHub.platformName(platform) + " apps. Tick the ones you want, then they download like any file."
         queue.changed()
     }
 
