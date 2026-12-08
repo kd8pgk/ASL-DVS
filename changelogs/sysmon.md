@@ -1,6 +1,13 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_114_20261207.py`. Newest entries first.
+Current file: `sysmon_v6_13_115_20261208.py`. Newest entries first.
+
+## 6.13.115 (2026-12-08)
+
+SVX tab: the bridge node is found again. This is a release: a fix in what the checks read.
+
+- **"USRP ports mirror rpt.conf" failed on a working node.** The SVX tab's reader of `rpt.conf` took only a bare section header (`[1900]`), so a node with a template (`[1900](node-main)`, the ASL3 form and the one 44helper's **Add SvxLink bridge node** writes) was never seen, and its `rxchannel` line was counted under the section before it. Headers with a template are read now. The three checks that run only once the bridge node is found (loaded in Asterisk, the dialplan line, the `[nodes]` line) show again.
+- **"Logged in to the reflector": a hint for `Protocol error`.** When SvxLink's last disconnect says `Protocol error`, the fix line says the two ends most likely run different protocol versions, instead of the wrong password, port or certificate hint.
 
 ## 6.13.114 (2026-12-07)
 
