@@ -24660,6 +24660,17 @@ def _svx_cert_state(lines: "list[str]") -> "tuple[bool, bool]":
             any(_SVX_CERT_BAD_RE.search(ln) for ln in last))
 
 
+def _svx_cafile(refl: dict) -> str:
+    if refl.get("CERT_CAFILE"):
+        return refl["CERT_CAFILE"]
+    if refl.get("CERT_PKI_DIR"):
+        return refl["CERT_PKI_DIR"].rstrip("/") + "/ca-bundle.crt"
+    for d in ("/usr/local/var/lib/svxlink/pki", "/var/lib/svxlink/pki"):
+        if Path(d, "ca-bundle.crt").exists():
+            return d + "/ca-bundle.crt"
+    return "ca-bundle.crt in SvxLink's pki folder"
+
+
 def _svx_talkgroup(lines: "list[str]") -> "tuple[str, str]":
     tg = ""
     link = ""
@@ -24791,8 +24802,9 @@ def _svx_checks() -> dict:
                 "Reflector's certificate trusted", "fail",
                 "This node's CA bundle is older than the reflector's"
                 + (" (SvxLink says: update your CA bundle)" if ca_old else "")
-                + ". Ask the reflector's sysop for the current CA bundle, put it in place of the one in "
-                "SvxLink's PKI folder, then restart " + _SVX_UNIT + ".")
+                + ". SvxLink fetches the reflector's bundle only when it has none: move the old one aside "
+                "(mv " + _svx_cafile(refl) + " " + _svx_cafile(refl) + ".old) and restart " + _SVX_UNIT
+                + ". The log then says: Writing received CA bundle.")
         if any(_SVX_CERT_RE.search(ln) for ln in lines):
             row("certificate", "Reflector has signed this node", "warn",
                 "The log mentions a certificate that is still pending: the reflector's sysop signs it.")
