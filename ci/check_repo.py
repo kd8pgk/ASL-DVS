@@ -64,6 +64,7 @@ JS_COPIES = (
     ("nullreader/src/ram.js", "nulldownloader/src/ram.js", ("removeRamDir",)),
     ("nulldownloader/src/page.js", "nullbrowser/src/bookmarks.js", ("ENTITIES", "unescapeHtml")),
     ("desktop/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
+    ("nullreader/src/launcher.js", "nullbrowser/src/launcher.js", ("desktopDirFrom", "execQuote", "readText", "writeAtomic")),
     ("desktop/src/policy.js", "nullbrowser/src/policy.js", ("unsafeSwitches", "isPrivateHost")),
     ("nullbrowser/src/viewmain.js", "nullbrowser/src/popguard.js", ("contents",)),
     ("nullreader/ui/app.js", "nulldownloader/ui/app.js", ("$",)),

@@ -1,6 +1,14 @@
 # Null Reader changelog
 
-Current version: `0.7.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.8.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.8.0 (2026-12-08)
+
+**Add to menu, and a `nullreader:` link Null Downloader can use.** This is a release: new files and behaviour. Linux AppImage and Windows exe (the exe follows the AppImage).
+
+- **Add to menu** (⋮ menu, AppImage or portable exe only, `src/launcher.js`, `src/winlauncher.js`): copies the AppImage to `~/.local/share/null-reader/`, writes `~/.local/share/applications/nullreader.desktop`, the icon and the same entry on the Desktop, like Null Browser's. The entry lists the book and document types Null Reader reads (EPUB, FictionBook, ODT, DOCX, RTF, MOBI, CBZ, PDF, text and Markdown), so it shows in **Open with**; **it takes no file type as the default**, the user chooses that in the file manager. **Remove from menu** takes everything away. Nothing is written until the button is pressed; a RAM-folder home is refused. On Windows: copy to `%LOCALAPPDATA%\Programs\Null Reader\`, a Start menu and a Desktop shortcut (no file-type registration, which would need the registry). This is a written exception to "bookmarks are the only thing written", after a deliberate click, like the other Null apps.
+- **`nullreader:` links** (`src/offer.js`). Add to menu registers the scheme (the entry's `x-scheme-handler/nullreader`, and `~/.config/mimeapps.list`, keeping any other handler after it; Windows `setAsDefaultProtocolClient`). A link carries one absolute file path (plain or percent-encoded, or a `file:///` address); a relative path, a network or `file://host` path, a control character or a long one is refused. It **never opens anything by itself**: the window asks **Open NAME? / Ignore** (only the file name is shown, and the path stays in the main process). Plain files from the file manager, or `open-file` as before, open directly because the user asked.
+- Tests: `test/launcher.test.js`, `test/winlauncher.test.js`, `test/offer.test.js` and the smoke test (install, update, remove, the hidden button on a plain run, the question answered Ignore and Open). `desktopDirFrom`, `execQuote`, `readText` and `writeAtomic` are exact copies from Null Browser (`JS_COPIES`).
 
 ## 0.7.0 (2026-12-08)
 
