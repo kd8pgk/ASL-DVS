@@ -1,6 +1,17 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_115_20261208.py`. Newest entries first.
+Current file: `sysmon_v6_13_116_20261208.py`. Newest entries first.
+
+## 6.13.116 (2026-12-08)
+
+SVX tab: a **SvxLink log** card, and a check for an out-of-date CA bundle. This is a release: new page logic, a new request and a new check.
+
+- A card under Checks shows the last lines of `/var/log/svxlink` (100, 200 or 500), newest at the bottom, with **↻ Refresh** and **⎘ Copy**. It loads with the tab.
+- **Reflector lines only** keeps the `ReflectorLogic` lines and the `SvxLink v…` start line, so a login, a drop and the version that was running read in order.
+- Lines with ERROR, `***` or `Disconnected from` show in red, WARNING in amber and `Authentication OK` in green; the badge counts the red ones.
+- **Copy** copies the lines as loaded, with the usual header (title, SysMon version, time). **Copy all** adds a `[SvxLink log]` section with the last 50 of them. In both, and on screen, the value after any `NAME=` or `NAME:` whose name has KEY, PASS, PASSWORD or SECRET in it shows `<hidden>`, wherever it is in the line (log lines start with the time).
+- **New check: "Reflector's certificate trusted".** It reads the lines since SvxLink last connected to the reflector; when they say `Certificate verification failed` or `update your CA bundle`, it fails and says to get the current CA bundle from the reflector's sysop and restart `svxlink-usrp`. "Logged in to the reflector" then points at it instead of a version mismatch: SvxLink reports a failed certificate check as `Protocol error`, so 6.13.115's hint was wrong for this case.
+- The server side is a `log` action on the existing `POST /api/svx` (root only, like the others there). It reads only `/var/log/svxlink`, only its last 128 KB, and takes only 100, 200 or 500 as the count; nothing the page sends reaches a path.
 
 ## 6.13.115 (2026-12-08)
 

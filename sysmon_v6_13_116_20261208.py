@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.115"
+VERSION      = "6.13.116"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -2682,6 +2682,10 @@ body.tab-edit #zone-content{
 .net-note code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base)}
 .net-note.net-dim{opacity:.7;font-style:italic}
 .net-btn-row{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem .9rem}
+.svx-log-box{max-height:420px}
+.svx-log-ok{color:var(--green)}
+.svx-log-bad{color:var(--red)}
+.svx-log-warn{color:var(--amber)}
 .net-console{margin:.5rem .9rem .9rem;background:#0a1020;color:#ffffff;
   font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base);line-height:1.5;
   white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto;
@@ -3984,6 +3988,35 @@ body.tab-edit #zone-content{
         <button class="btn btn-sm" style="color:var(--green);border-color:var(--green-dim)"
           onclick="svxRestart()">↺ Restart svxlink-usrp</button>
       </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--amber)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--amber)">SvxLink log</div>
+            <div class="dvsm-card-sub" id="svx-log-sub">/var/log/svxlink</div>
+          </div>
+        </div>
+        <span class="dpbadge" id="svx-badge-log">—</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.5rem .6rem 0">
+        <select id="svx-log-lines" class="find-inp" style="width:11rem;flex:0 0 11rem" onchange="svxLoadLog()"
+          title="How many of the last lines to show">
+          <option value="100">Last 100 lines</option>
+          <option value="200" selected>Last 200 lines</option>
+          <option value="500">Last 500 lines</option>
+        </select>
+        <label style="display:flex;align-items:center;gap:.3rem;cursor:pointer"
+          title="Only the reflector's lines and the SvxLink version line">
+          <input type="checkbox" id="svx-log-refl" onchange="svxLoadLog()"> Reflector lines only</label>
+        <span style="flex:1"></span>
+        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, svxLogText)"
+          title="Copy the lines shown, as loaded">⎘ Copy</button>
+        <button class="btn btn-blue btn-sm" onclick="svxLoadLog()">↻ Refresh</button>
+      </div>
+      <pre class="net-console svx-log-box" id="svx-log-box">Loading…</pre>
     </div>
 
     <div class="s3-card">
@@ -11116,6 +11149,66 @@ async function loadSvx() {
   _svxRenderChecks(d);
   _svxRenderConn(d);
   _svxFillFiles(d.files);
+  svxLoadLog();
+}
+
+let _svxLog = null;
+
+function _svxHideLog(line) {
+  return String(line || "").replace(/(\b[A-Za-z0-9_]*(?:KEY|PASS|PASSWD|PASSWORD|SECRET)[A-Za-z0-9_]*\s*[=:]\s*)\S+/gi, "$1<hidden>");
+}
+
+function _svxLogClass(line) {
+  if (/Authentication OK/.test(line)) return "svx-log-ok";
+  if (/Disconnected from|\*\*\*|ERROR/.test(line)) return "svx-log-bad";
+  if (/WARNING/.test(line)) return "svx-log-warn";
+  return "";
+}
+
+async function svxLoadLog() {
+  const box = document.getElementById("svx-log-box");
+  if (!box) return;
+  const sel = document.getElementById("svx-log-lines");
+  const refl = document.getElementById("svx-log-refl");
+  const lines = parseInt(sel ? sel.value : "200", 10) || 200;
+  const reflector = !!(refl && refl.checked);
+  _dvsmSetBadge("svx-badge-log", "info", "...");
+  const d = await api("/api/svx", "POST", {action: "log", lines, reflector});
+  if (!d || !d.ok) {
+    _svxLog = null;
+    box.textContent = (d && d.message) || "Could not read the log.";
+    _dvsmSetBadge("svx-badge-log", "fail", "ERR");
+    return;
+  }
+  _svxLog = d;
+  const shown = (d.lines || []).map(l => _svxHideLog(l));
+  const bad = shown.filter(l => _svxLogClass(l) === "svx-log-bad").length;
+  if (!shown.length) {
+    box.textContent = d.exists ? "(no lines)" : d.path + " is not there yet.";
+  } else {
+    box.innerHTML = shown.map(l => {
+      const cls = _svxLogClass(l);
+      return cls ? `<span class="${cls}">${_esc(l)}</span>` : _esc(l);
+    }).join("\n");
+  }
+  box.scrollTop = box.scrollHeight;
+  const sub = document.getElementById("svx-log-sub");
+  if (sub) sub.textContent = `${d.path} · ${shown.length} lines${d.reflector ? " · reflector only" : ""}`;
+  _dvsmSetBadge("svx-badge-log", bad ? "warn" : "pass", bad ? bad + " ERR" : "OK");
+}
+
+function _svxLogLines(n) {
+  const d = _svxLog;
+  if (!d || !(d.lines || []).length) return [];
+  return d.lines.slice(n ? -n : 0).map(l => "  " + _svxHideLog(l));
+}
+
+function svxLogText() {
+  const body = _svxLogLines(0);
+  if (!body.length) return "";
+  const out = _dtStamp("SVX - SvxLink log");
+  out.push(`[${_svxLog.path}] last ${body.length} lines${_svxLog.reflector ? ", reflector lines only" : ""}`);
+  return out.concat(body).join("\n");
 }
 
 function _svxHideSecrets(text) {
@@ -11160,6 +11253,12 @@ function svxText() {
     out.push(_svxHideSecrets(ta.value).trimEnd());
   } else {
     out.push("  No file open. Files: " + ((d.files || []).join(", ") || "-"));
+  }
+  const logLines = _svxLogLines(50);
+  if (logLines.length) {
+    out.push("");
+    out.push(`[SvxLink log] last ${logLines.length} lines${_svxLog.reflector ? ", reflector lines only" : ""}`);
+    out.push(...logLines);
   }
   return out.join("\n").trimEnd();
 }
@@ -24270,6 +24369,11 @@ _SVX_KV_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
 _SVX_NUMERIC_KEYS = frozenset(("HOST_PORT", "USRP_TX_PORT", "USRP_RX_PORT"))
 _SVX_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 _SVX_MON_RE = re.compile(r"^$|^\d{1,8}\+?(,\d{1,8}\+?)*$")
+_SVX_CONNECTED_RE = re.compile(r"ReflectorLogic.*Connected to ")
+_SVX_CA_OLD_RE = re.compile(r"update your CA bundle", re.I)
+_SVX_CERT_BAD_RE = re.compile(r"Certificate verification failed", re.I)
+_SVX_LOG_COUNTS = (100, 200, 500)
+_SVX_LOG_KEEP_RE = re.compile(r"ReflectorLogic|SvxLink v\d")
 _SVX_LOGIN_OK_RE = re.compile(r"ReflectorLogic.*Authentication OK")
 _SVX_LOGIN_BAD_RE = re.compile(
     r"ReflectorLogic.*(Disconnected from|Authentication failed|Access denied|Connection timed out|"
@@ -24546,6 +24650,16 @@ def _svx_login_state(lines: "list[str]") -> str:
     return state
 
 
+def _svx_cert_state(lines: "list[str]") -> "tuple[bool, bool]":
+    start = 0
+    for i, ln in enumerate(lines):
+        if _SVX_CONNECTED_RE.search(ln):
+            start = i
+    last = lines[start:]
+    return (any(_SVX_CA_OLD_RE.search(ln) for ln in last),
+            any(_SVX_CERT_BAD_RE.search(ln) for ln in last))
+
+
 def _svx_talkgroup(lines: "list[str]") -> "tuple[str, str]":
     tg = ""
     link = ""
@@ -24655,8 +24769,12 @@ def _svx_checks() -> dict:
             row(f"{host}:{port}", "Reflector reachable", "fail",
                 f"No connection ({exc.__class__.__name__}). Check the host, the port and any firewall or router.")
         state = _svx_login_state(lines)
+        ca_old, cert_bad = _svx_cert_state(lines)
         if state == "ok":
             row("Authentication OK", "Logged in to the reflector", "pass")
+        elif state.startswith("bad:") and (ca_old or cert_bad):
+            row(state[4:], "Logged in to the reflector", "fail",
+                "The reflector's certificate did not verify, so the encrypted link was dropped: see the next check.")
         elif state.startswith("bad:") and "Protocol error" in state:
             row(state[4:], "Logged in to the reflector", "fail",
                 "The reflector sent something this SvxLink does not understand: usually the two run different "
@@ -24668,6 +24786,13 @@ def _svx_checks() -> dict:
         else:
             row("(nothing in the log)", "Logged in to the reflector", "warn",
                 f"No login line in the last {len(lines)} log lines. Restart {_SVX_UNIT} and read the log.")
+        if ca_old or cert_bad:
+            row("Certificate verification failed" if cert_bad else "CA bundle out of date",
+                "Reflector's certificate trusted", "fail",
+                "This node's CA bundle is older than the reflector's"
+                + (" (SvxLink says: update your CA bundle)" if ca_old else "")
+                + ". Ask the reflector's sysop for the current CA bundle, put it in place of the one in "
+                "SvxLink's PKI folder, then restart " + _SVX_UNIT + ".")
         if any(_SVX_CERT_RE.search(ln) for ln in lines):
             row("certificate", "Reflector has signed this node", "warn",
                 "The log mentions a certificate that is still pending: the reflector's sysop signs it.")
@@ -24934,6 +25059,21 @@ def _route_svx_post(h: Handler, data: dict) -> None:
         h.send_json({"ok": False, "message": "root required"}); return
 
     action = str(data.get("action", "")).strip().lower()
+
+    if action == "log":
+        try:
+            count = int(data.get("lines", 200))
+        except (TypeError, ValueError):
+            count = 200
+        if count not in _SVX_LOG_COUNTS:
+            count = 200
+        only = data.get("reflector") is True
+        lines = _svx_log_lines(2000 if only else count)
+        if only:
+            lines = [ln for ln in lines if _SVX_LOG_KEEP_RE.search(ln)][-count:]
+        h.send_json({"ok": True, "path": str(_SVX_LOG), "exists": _SVX_LOG.exists(),
+                     "reflector": only, "lines": lines})
+        return
 
     if action == "restart":
         try:
