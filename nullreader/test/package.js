@@ -56,7 +56,7 @@ async function main() {
   for (const [k, v] of Object.entries(EXPECT_FUSES)) assert.equal(got[k], v, `fuse ${k}`);
 
   const files = asarFiles().filter((f) => !f.endsWith('/') && f !== '/');
-  const allowed = /^\/(package\.json|src|ui|src\/[a-z]+\.js|ui\/(app\.js|chrome\.js|chrome\.css|reflow\.js|index\.html|style\.css|icon\.png|fonts|fonts\/readex-pro-(300|300-ext|400|700)\.woff2|fonts\/OFL\.txt|vendor|vendor\/pdfjs(\/[A-Za-z0-9_.-]+){0,2}))$/;
+  const allowed = /^\/(package\.json|src|ui|src\/[a-z]+\.js|ui\/(app\.js|chrome\.js|chrome\.css|reflow\.js|outline\.js|index\.html|style\.css|icon\.png|fonts|fonts\/readex-pro-(300|300-ext|400|700)\.woff2|fonts\/OFL\.txt|vendor|vendor\/pdfjs(\/[A-Za-z0-9_.-]+){0,2}))$/;
   for (const f of files) assert.match(f, allowed, `unexpected file in the app archive: ${f}`);
   assert.ok(files.includes('/src/main.js') && files.includes('/ui/index.html'));
   assert.equal(files.some((f) => f.includes('node_modules') || f.includes('/test/')), false);

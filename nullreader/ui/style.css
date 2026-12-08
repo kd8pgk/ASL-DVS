@@ -195,3 +195,5 @@ body.light {
 body.light #bar, body.light #inrow { background: var(--surface); }
 body.light .logo, body.light .empty h1 { text-shadow: none; }
 body.light #drop { background: rgba(253,250,243,.85); }
+#doc .found { background: rgba(240,180,41,.22); border-radius: 4px; transition: background .4s; }
+#find-out { margin-top: .6rem; max-height: 50vh; overflow: auto; }

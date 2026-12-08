@@ -277,6 +277,8 @@ class MainActivity : Activity() {
     private fun showMenu(anchor: View) {
         Chrome.showMenu(anchor, listOf(
             Chrome.Item({ "Bookmark" }, { markOn }) { addMark() },
+            Chrome.Item({ "Contents" }, { listOn }) { showContents() },
+            Chrome.Item({ "Find" }, { listOn }) { showFind() },
             Chrome.Item({ "Bookmarks" }, { listOn }) { showMarks() },
             Chrome.Item({ modeLabel }, { modeOn }, true) { toggleMode() },
             Chrome.Item({ "Text smaller" }, keepOpen = true) { resize(-2) },
@@ -626,6 +628,58 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun needText(): Boolean {
+        if (blocks.isEmpty()) return false
+        if (pagesShown()) {
+            say("Pages shows the PDF as printed. Switch to Reflow to list its headings or find words.")
+            return false
+        }
+        say("")
+        return true
+    }
+
+    private fun showContents() {
+        if (!needText()) return
+        val rows = Outline.contents(blocks)
+        if (rows.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Contents").setMessage("This book has no headings to list.").setPositiveButton("OK", null).show()
+            return
+        }
+        val labels = rows.map { "    ".repeat(it.level - 1) + it.text + " \u00b7 " + pctOf(it.at) + "%" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Contents")
+            .setItems(labels) { _, which -> goTo(rows[which].at) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showFind() {
+        if (!needText()) return
+        val input = WipeEditText(this)
+        input.inputType = InputType.TYPE_CLASS_TEXT
+        input.hint = "Find in this book"
+        AlertDialog.Builder(this)
+            .setTitle("Find")
+            .setView(input)
+            .setPositiveButton("Find") { _, _ -> showFound(Outline.search(blocks, input.text.toString())) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showFound(r: Found) {
+        if (r.hits.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Find").setMessage("Not found. Type at least two letters.").setPositiveButton("OK", null).show()
+            return
+        }
+        val labels = r.hits.map { it.text + " \u00b7 " + pctOf(it.at) + "%" }.toTypedArray()
+        val n = r.hits.size
+        AlertDialog.Builder(this)
+            .setTitle(if (r.more) "First $n matches" else "$n match" + if (n == 1) "" else "es")
+            .setItems(labels) { _, which -> goTo(r.hits[which].at) }
+            .setNegativeButton("Close", null)
             .show()
     }
 
