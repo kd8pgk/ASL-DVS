@@ -51,7 +51,7 @@ body {
   background: linear-gradient(90deg, #0f1a2e, #161e2e 50%, #0f1a2e);
   border-bottom: 2px solid var(--amber);
 }
-#menubtn { margin-left: auto; font-size: 1.3rem; line-height: 1; padding: .1rem .6rem; }
+#menubtn { font-size: 1.3rem; line-height: 1; padding: .1rem .6rem; }
 #menu {
   position: fixed;
   top: 74px;
@@ -69,8 +69,6 @@ body {
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0,0,0,.6);
 }
-#menu button, #menu select, #menu .lbl { width: 100%; text-align: left; }
-#menu .lbl { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .logo {
   font-size: var(--fs-md);
   color: var(--amber);
@@ -109,7 +107,7 @@ select {
   padding: .25rem .4rem;
 }
 .lbl { font-size: var(--fs-sm); color: var(--muted); display: inline-flex; align-items: center; gap: .35rem; }
-.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-bright); font-size: var(--fs-sm); }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-bright); font-size: var(--fs-sm); }
 #notice { flex: none; padding: 0 .7rem; color: var(--amber); font-size: var(--fs-sm); min-height: 0; }
 #notice:not(:empty) { padding: .3rem .7rem; border-bottom: 1px solid var(--border); }
 #notice.bad { color: var(--red); }
@@ -154,22 +152,11 @@ main { flex: 1; min-width: 0; overflow-y: auto; outline: none; position: relativ
 #doc .row { display: flex; gap: 1em; border-bottom: 1px solid var(--border); padding: .2em 0; }
 #doc .row span { flex: 1; min-width: 0; }
 #doc .marked { box-shadow: -.9em 0 0 -.6em var(--amber); }
-.marks { flex: none; width: 300px; max-width: 40%; overflow-y: auto; border-left: 1px solid var(--border); background: var(--surface); padding: .6rem .7rem; }
-.marks h2 { margin: 0 0 .4rem; font-size: var(--fs-md); color: var(--amber); }
-.marks h3 { margin: .8rem 0 .2rem; font-size: var(--fs-sm); color: var(--muted); font-weight: 400; letter-spacing: .06em; text-transform: uppercase; }
-.marks ul { list-style: none; margin: 0; padding: 0; }
-.marks li { padding: .4rem 0; border-bottom: 1px solid var(--border); }
 .mlabel { display: block; color: var(--text-bright); overflow-wrap: anywhere; cursor: pointer; }
 .mlabel:hover { color: var(--amber); }
 .mmeta { display: block; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-.marks .actions { display: flex; gap: .3rem; margin-top: .3rem; }
-.marks .actions button { padding: .1rem .45rem; font-size: var(--fs-xs); }
-.marks input { width: 100%; font-family: var(--sans); font-size: var(--fs-sm); color: var(--text); background: var(--bg); border: 1px solid var(--amber); border-radius: 4px; padding: .25rem .4rem; }
-#pibbtn[aria-expanded="true"], #marksbtn[aria-expanded="true"] { color: var(--amber); border-color: var(--amber); }
 #foot { flex: none; display: flex; gap: .8rem; padding: .2rem .7rem; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 #drop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(13,17,23,.85); border: 3px dashed var(--amber); color: var(--amber); font-size: var(--fs-logo); pointer-events: none; }
-.pib { flex: none; width: 300px; max-width: 40%; overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface); padding: .6rem .7rem; }
-.pib h2 { margin: 0 0 .4rem; font-size: var(--fs-md); color: var(--amber); }
 .pib .field { display: flex; flex-direction: column; gap: .2rem; font-size: var(--fs-sm); color: var(--muted); margin-bottom: .45rem; }
 .pib input { width: 100%; font-family: var(--sans); font-size: var(--fs-sm); color: var(--text); background: var(--bg); border: 1px solid var(--border2); border-radius: 4px; padding: .3rem .45rem; }
 .pib input:focus { outline: none; border-color: var(--amber); }
@@ -190,3 +177,21 @@ main { flex: 1; min-width: 0; overflow-y: auto; outline: none; position: relativ
 #doc.pdf .pg { flex: none; background: #fff; box-shadow: 0 0 0 1px var(--border), 0 4px 16px rgba(0,0,0,.5); }
 #doc.pdf .pg canvas { display: block; width: 100%; height: 100%; }
 #doc.pdf .pg.marked { box-shadow: 0 0 0 2px var(--amber), 0 4px 16px rgba(0,0,0,.5); }
+.marks-h { margin: .6rem 0 .2rem; font-size: var(--fs-sm); color: var(--muted); font-weight: 400; letter-spacing: .06em; text-transform: uppercase; }
+.marks-list { list-style: none; margin: 0; padding: 0; }
+.marks-list li { padding: .4rem 0; border-bottom: 1px solid var(--border); }
+.pib { min-width: 0; }
+#holder { display: none; }
+body.light {
+  --bg:#fdfaf3;--surface:#e6e0d2;--surface2:#d8d0bd;
+  --border:#cbc2ad;--border2:#b3a88f;
+  --amber:#8a5a00;--amber-dim:#d6c08f;
+  --green:#0b7a4b;--green-dim:#9fd1b9;
+  --red:#b3122c;--red-dim:#e4aab3;
+  --blue:#0b5cad;--blue-dim:#9dbbdc;
+  --text:#1b1b1b;--text-bright:#1b1b1b;--muted:#5a5a5a;
+  color-scheme: light;
+}
+body.light #bar, body.light #inrow { background: var(--surface); }
+body.light .logo, body.light .empty h1 { text-shadow: none; }
+body.light #drop { background: rgba(253,250,243,.85); }
