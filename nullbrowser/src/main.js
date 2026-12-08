@@ -182,7 +182,7 @@ function lineRows(l) {
 
 function bars() {
   const s = state();
-  return (s.notice ? 1 : 0) + (s.ask ? 1 : 0) + (s.popup ? 1 : 0) + (s.jsAsk === null ? 0 : 1) + (s.leave ? 1 : 0) + (s.ext ? 1 : 0) + (s.shot ? 1 : 0) + lineRows(s.line) + (s.gates.clip || s.gates.links ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
+  return (s.notice ? 1 : 0) + (s.ask || s.shot ? 1 : 0) + (s.popup ? 1 : 0) + (s.ext ? 1 : 0) + lineRows(s.line) + (s.gates.clip || s.gates.links ? 1 : 0) + (st.tabs.length > 1 ? 1 : 0);
 }
 
 function layout() {

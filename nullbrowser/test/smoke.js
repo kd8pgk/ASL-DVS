@@ -502,10 +502,11 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/`);
 
   const gateText = (id) => win.textContent(`#${id}`);
+  const ON_TEXT = { Links: 'ON (one link)', Clipboard: 'ON (one use)' };
   const turn = async (id, label, on) => {
     await openMenu(win);
-    if ((await gateText(id)) !== `${label}: ${on ? 'On' : 'Off'}`) await win.click(`#${id}`);
-    await waitFor(async () => (await gateText(id)) === `${label}: ${on ? 'On' : 'Off'}`, `${label} is ${on ? 'on' : 'off'}`);
+    if ((await gateText(id)) !== `${label}: ${on ? ON_TEXT[label] : 'Off'}`) await win.click(`#${id}`);
+    await waitFor(async () => (await gateText(id)) === `${label}: ${on ? ON_TEXT[label] : 'Off'}`, `${label} is ${on ? 'on' : 'off'}`);
     if (await win.locator('#menu').isVisible()) await win.click('#menubtn');
   };
   assert.equal(await gateText('linksbtn'), 'Links: Off', 'links start off');
@@ -536,23 +537,23 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/leave`, 'the page with a link to another site');
   await pageEval(`document.getElementById('elsewhere').click()`, true);
   await win.waitForFunction(() => /Links are off/.test(document.getElementById('notice').textContent), null, { timeout: 8000 });
-  assert.equal(await win.isVisible('#leavebar'), false, 'with Links off a link to another site is not even asked about');
+  assert.equal(await win.locator('#leave-box').count(), 0, 'with Links off a link to another site is not even asked about');
   await turn('linksbtn', 'Links', true);
   await pageEval(`document.getElementById('elsewhere').click()`, true);
-  await win.waitForSelector('#leavebar:not([hidden])');
-  assert.match(await win.textContent('#leave-text'), /Leave 127\.0\.0\.1 for localhost\?/);
+  await win.waitForSelector('#leave-box');
+  assert.match(await win.textContent('#leave-box h2'), /^Leave 127\.0\.0\.1 for localhost\?$/);
   await sleep(300);
   assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/leave`, 'a link to another site waits for an answer');
   await win.click('#leave-stay');
-  await win.waitForSelector('#leavebar', { state: 'hidden' });
+  await win.waitForSelector('#leave-box', { state: 'detached' });
   assert.equal(await pageUrl(), `http://127.0.0.1:${portA}/leave`, 'Stay keeps the page');
-  assert.equal(await gateText('linksbtn'), 'Links: On', 'Stay keeps Links on');
+  assert.equal(await gateText('linksbtn'), 'Links: ON (one link)', 'Stay keeps Links on');
   await pageEval(`document.getElementById('elsewhere').click()`, true);
-  await win.waitForSelector('#leavebar:not([hidden])');
+  await win.waitForSelector('#leave-box');
   await win.click('#leave-go');
   await waitFor(async () => (await pageUrl()) === `http://localhost:${portA}/landing`, 'Go opens the other site');
   await waitFor(async () => (await gateText('linksbtn')) === 'Links: Off', 'Go turns Links off');
-  await win.waitForSelector('#leavebar', { state: 'hidden' });
+  await win.waitForSelector('#leave-box', { state: 'detached' });
 
   await go(`http://127.0.0.1:${portA}/trap`);
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/trap`, 'the leave-site trap page');
@@ -594,33 +595,33 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   const shotBefore = fs.existsSync(path.join(realHome, 'Downloads')) ? fs.readdirSync(path.join(realHome, 'Downloads')).length : 0;
   await openMenu(win);
   await win.click('#ls-shot');
-  await win.waitForSelector('#shotbar:not([hidden])', { timeout: 30000 });
-  await win.waitForFunction(() => !/Making/.test(document.getElementById('shot-text').textContent), null, { timeout: 30000 });
-  assert.match(await win.textContent('#shot-text'), /^Save the screenshot \(PDF, \d+ KB, \d+ pages?\) to your Downloads folder\?$/, 'the question says what the file is');
+  await win.waitForSelector('#ask:not([hidden])', { timeout: 30000 });
+  await win.waitForFunction(() => !/Making/.test(document.getElementById('ask-text').textContent), null, { timeout: 30000 });
+  assert.match(await win.textContent('#ask-text'), /^Save the screenshot \(PDF, \d+ KB, \d+ pages?\) to your Downloads folder\?$/, 'the question says what the file is');
   assert.equal(fs.existsSync(path.join(realHome, 'Downloads')) ? fs.readdirSync(path.join(realHome, 'Downloads')).length : 0, shotBefore, 'nothing is saved until Save is pressed');
-  await win.click('#shot-cancel');
-  await win.waitForSelector('#shotbar', { state: 'hidden' });
+  await win.click('#ask-cancel');
+  await win.waitForSelector('#ask', { state: 'hidden' });
   assert.equal(fs.existsSync(path.join(realHome, 'Downloads')) ? fs.readdirSync(path.join(realHome, 'Downloads')).length : 0, shotBefore, 'a cancelled screenshot is not saved');
   await openMenu(win);
-  assert.equal(await win.textContent('#ls-shotwin'), 'Include toolbar: Off', 'the toolbar option is off by default');
+  assert.equal(await win.textContent('#ls-shotwin'), 'Screenshot includes toolbar: No', 'the toolbar option is off by default');
   await win.click('#ls-shotwin');
-  await waitFor(async () => (await win.textContent('#ls-shotwin')) === 'Include toolbar: On', 'the toolbar option is on');
+  await waitFor(async () => (await win.textContent('#ls-shotwin')) === 'Screenshot includes toolbar: Yes', 'the toolbar option is on');
   assert.equal(await win.isVisible('#menu'), true, 'a toggle keeps the menu open');
   await win.click('#ls-shot');
   assert.equal(await win.isVisible('#menu'), false, 'an action closes the menu');
-  await win.waitForSelector('#shotbar:not([hidden])', { timeout: 30000 });
-  await win.waitForFunction(() => !/Making/.test(document.getElementById('shot-text').textContent), null, { timeout: 30000 });
-  assert.match(await win.textContent('#shot-text'), /^Save the screenshot \(PDF, \d+ KB, 1 page\) to your Downloads folder\?$/, 'the whole window is one page');
-  await win.click('#shot-cancel');
-  await win.waitForSelector('#shotbar', { state: 'hidden' });
+  await win.waitForSelector('#ask:not([hidden])', { timeout: 30000 });
+  await win.waitForFunction(() => !/Making/.test(document.getElementById('ask-text').textContent), null, { timeout: 30000 });
+  assert.match(await win.textContent('#ask-text'), /^Save the screenshot \(PDF, \d+ KB, 1 page\) to your Downloads folder\?$/, 'the whole window is one page');
+  await win.click('#ask-cancel');
+  await win.waitForSelector('#ask', { state: 'hidden' });
   await openMenu(win);
   await win.click('#ls-shotwin');
-  await waitFor(async () => (await win.textContent('#ls-shotwin')) === 'Include toolbar: Off', 'the toolbar option is off again');
+  await waitFor(async () => (await win.textContent('#ls-shotwin')) === 'Screenshot includes toolbar: No', 'the toolbar option is off again');
   await win.click('#ls-shot');
-  await win.waitForSelector('#shotbar:not([hidden])', { timeout: 30000 });
-  await win.click('#shot-save');
+  await win.waitForSelector('#ask:not([hidden])', { timeout: 30000 });
+  await win.click('#ask-open');
   await waitFor(() => fs.existsSync(path.join(realHome, 'Downloads')) && fs.readdirSync(path.join(realHome, 'Downloads')).length === shotBefore + 1, 'the screenshot is saved to Downloads');
-  await win.waitForSelector('#shotbar', { state: 'hidden' });
+  await win.waitForSelector('#ask', { state: 'hidden' });
   await go(`http://127.0.0.1:${portA}/two`);
   await go(`http://127.0.0.1:${portA}/fp`);
   await waitFor(() => fpSeen.length >= 2, 'the minimal-info page twice');
@@ -639,19 +640,19 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/`, 'the page that sets a cookie');
   await openMenu(win);
   await win.click('#ls-shot');
-  await win.waitForSelector('#shotbar:not([hidden])', { timeout: 30000 });
-  await win.waitForFunction(() => !/Making/.test(document.getElementById('shot-text').textContent), null, { timeout: 30000 });
+  await win.waitForSelector('#ask:not([hidden])', { timeout: 30000 });
+  await win.waitForFunction(() => !/Making/.test(document.getElementById('ask-text').textContent), null, { timeout: 30000 });
   const seenBefore = seenA.length;
   await win.click('#wipe');
   await win.waitForFunction(() => /Cleared: this run/.test(document.getElementById('notice').textContent), null, { timeout: 10000 });
-  assert.equal(await win.isVisible('#shotbar'), true, 'the quarantined screenshot is kept by the X');
+  assert.equal(await win.isVisible('#ask'), true, 'the quarantined screenshot is kept by the X');
   await go(`http://127.0.0.1:${portA}/`);
   await waitFor(() => seenA.length > seenBefore, 'the page is asked for again after the X');
   const last = seenA[seenA.length - 1];
   assert.doesNotMatch(last.cookie, /fp=1/, 'the X wipes the cookies the site set');
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/`, 'back on the page after the X');
-  await win.click('#shot-cancel');
-  await win.waitForSelector('#shotbar', { state: 'hidden' });
+  await win.click('#ask-cancel');
+  await win.waitForSelector('#ask', { state: 'hidden' });
 
   const offerDir = path.join(tmp, 'offer-dd');
   fs.mkdirSync(offerDir, { recursive: true });
@@ -724,7 +725,7 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   const viewSeenBefore = vimgSeen.length;
   await openMenu(win);
   await win.click('#viewbtn');
-  await win.waitForSelector('#view-panel:not([hidden])');
+  await win.waitForSelector('#view-box');
   await win.uncheck('#vt-text');
   await waitFor(async () => (await galleryCount()) === 3, 'pictures only: three pictures stay (the small one and the icon are dropped)');
   assert.equal(await pageEval("document.querySelector('main').innerText.trim()"), '', 'no text at all');
@@ -759,7 +760,7 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await win.check('#vt-scripts');
   await waitFor(async () => (await pageEval('window.__ran === true')) === true, 'the full page runs its script again');
   await win.click('#view-close');
-  await win.waitForSelector('#view-panel', { state: 'hidden' });
+  await win.waitForSelector('#view-box', { state: 'detached' });
 
   await go(`http://127.0.0.1:${portA}/popspam`);
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/popspam`, 'the pop-up test page');
@@ -926,13 +927,15 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
   }, bmFile);
+  await openMenu(win);
+  assert.equal(await win.textContent('#bm'), 'Bookmarks');
   await win.click('#bm');
   await win.waitForSelector('#bm-panel:not([hidden])');
   await win.click('#bm-import');
   await win.waitForFunction(() => /1 bookmark imported/.test(document.getElementById('notice').textContent));
   await win.waitForSelector('#bm-list li');
   assert.equal(await win.locator('#bm-list li').count(), 1, 'only the http(s) link was imported');
-  assert.match(await win.textContent('#bm'), /★ 1/);
+  assert.equal(await win.textContent('#bm'), 'Bookmarks (1)');
 
   await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
@@ -944,18 +947,19 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/`, 'clicking a bookmark opens it');
   assert.equal(await win.locator('#bm-panel').isHidden(), true, 'the panel closes after a bookmark is opened');
 
+  await openMenu(win);
   await win.click('#bm');
   await win.click('.bm-remove');
   await win.waitForSelector('#bm-empty:not([hidden])');
-  assert.match(await win.textContent('#bm'), /☆/, 'the bookmark star shows empty once the list is empty');
+  assert.equal(await win.textContent('#bm'), 'Bookmarks', 'the menu shows no count once the list is empty');
 
   assert.match(await win.textContent('#fastjs'), /JIT: Off/);
   await openMenu(win);
   await win.click('#fastjs');
-  await win.waitForSelector('#jsbar:not([hidden])');
-  assert.match(await win.textContent('#jsbar-text'), /Turn on faster JavaScript/);
-  await win.click('#jsbar-no');
-  await win.waitForFunction(() => document.getElementById('jsbar').hidden);
+  await win.waitForSelector('#js-box');
+  assert.match(await win.textContent('#js-box h2'), /Turn on faster JavaScript/);
+  await win.click('#js-no');
+  await win.waitForSelector('#js-box', { state: 'detached' });
 
   await go(`http://pub.test:${portPurge}/`);
   await waitFor(async () => (await pageUrl()) === `http://pub.test:${portPurge}/`, 'the purge-test page (first visit)');
@@ -1007,7 +1011,7 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await crashOnce();
   await win.waitForFunction(() => /Watchdog: wd\.test crashed repeatedly/.test(document.getElementById('notice').textContent));
 
-  await win.click('#home');
+  await win.click('#wipe');
   await win.waitForSelector('#blank:not([hidden])');
 
   const ramDir = path.join(ramBase, ramDirs[0]);
@@ -1056,15 +1060,15 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   const relBefore = fs.existsSync(downloadsReal) ? fs.readdirSync(downloadsReal).length : 0;
   await openMenu(relWin);
   await relWin.click('#ls-shot');
-  await relWin.waitForSelector('#shotbar:not([hidden])', { timeout: 30000 });
-  await relWin.waitForFunction(() => !/Making/.test(document.getElementById('shot-text').textContent), null, { timeout: 30000 });
-  await relWin.click('#shot-save');
+  await relWin.waitForSelector('#ask:not([hidden])', { timeout: 30000 });
+  await relWin.waitForFunction(() => !/Making/.test(document.getElementById('ask-text').textContent), null, { timeout: 30000 });
+  await relWin.click('#ask-open');
   await waitFor(() => fs.existsSync(downloadsReal) && fs.readdirSync(downloadsReal).length === relBefore + 1, 'a launcher-style run saves the screenshot to the real Downloads folder, not the RAM folder');
   assert.equal(fs.existsSync(path.join(pre2, 'home', 'Downloads')), false, 'nothing is saved inside the RAM folder');
   await openMenu(relWin);
   await relWin.click('#fastjs');
-  await relWin.waitForSelector('#jsbar:not([hidden])');
-  await relWin.click('#jsbar-yes');
+  await relWin.waitForSelector('#js-box');
+  await relWin.click('#js-yes');
   await waitFor(() => fs.existsSync(relLog) && /PID=\d+/.test(fs.readFileSync(relLog, 'utf8')), 'the restart goes through the AppImage', 30000);
   const relText = fs.readFileSync(relLog, 'utf8');
   assert.match(relText, /ARGS=.*--nb-fast-js/, 'the restart carries the faster-JavaScript marker');
