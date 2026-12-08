@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
 <title>Null Downloader</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="chrome.css">
 </head>
 <body>
 <header id="bar">
@@ -13,64 +14,35 @@
 </header>
 <div id="inrow">
   <form id="addform" autocomplete="off">
-    <input id="link" type="text" spellcheck="false" placeholder="Paste or drop a link (several, separated by spaces or lines)" aria-label="Link">
+    <input id="link" type="text" spellcheck="false" placeholder="Paste or drop a link, or github/owner for its releases" aria-label="Link">
     <button id="addbtn" class="primary" type="submit">Add</button>
   </form>
   <button id="menubtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Menu" title="Menu">&#8942;</button>
 </div>
-<div id="menu" role="menu" hidden>
-  <label class="lbl" for="mode">Line
-    <select id="mode" title="Slow line: fetch in small pieces so a drop loses little">
-      <option value="auto">Auto</option>
-      <option value="on">Slow</option>
-      <option value="off">Fast</option>
-    </select>
-  </label>
-  <button id="all" type="button" data-keep title="Stop the queue after the current file, or start it again">Pause all</button>
-  <button id="feedsbtn" type="button" aria-expanded="false" aria-controls="feeds" title="Podcasts and feeds you follow">Feeds</button>
-  <select id="update" title="Look up the newest testing builds of the Null apps">
-    <option value="">Update Null apps&hellip;</option>
-    <option value="android">Android apps</option>
-    <option value="desktop">Desktop apps</option>
-  </select>
-  <button id="linksbtn" type="button" data-keep title="Let one link open in your browser (turns itself off after one use or a minute)">Links: Off</button>
-  <button id="clear" type="button" title="Take saved and cancelled files off the list">Clear finished</button>
-  <button id="launcher" type="button" hidden>Add to menu</button>
-</div>
-<div class="linecard">
-  <span>Line: <b id="linestate">fast</b></span>
-  <span>Speed: <b id="linerate">-</b></span>
-  <span class="spacer"></span>
-  <span>Save to</span>
-  <span id="dest" class="dest"></span>
-  <button id="folder" type="button">Folder&hellip;</button>
-</div>
-<div id="notice" role="status" aria-live="polite"></div>
-<section id="feeds" class="feeds" hidden aria-labelledby="feeds-h">
-  <div class="feeds-head"><h2 id="feeds-h">Followed feeds</h2><button id="feeds-check" type="button">Check all now</button></div>
-  <p class="hint">New episodes are added to the queue when the app starts and every 6 hours, once nothing else is downloading. They still wait in quarantine for you.</p>
-  <ul id="feeds-list"></ul>
-</section>
-<section id="incoming" class="incoming" hidden aria-labelledby="incoming-h">
-  <h2 id="incoming-h">Add to queue?</h2>
-  <p class="hint">These links came from another app. Check where they lead before adding them.</p>
-  <ul id="incoming-list"></ul>
-  <div class="actions">
-    <button id="incoming-add" class="primary" type="button">Add</button>
-    <button id="incoming-ignore" class="danger" type="button">Ignore</button>
-  </div>
-</section>
-<div id="bulk">
-  <button id="releaseall" type="button" title="Save every finished file that has no warning, in queue order">Release all</button>
-  <button id="removeall" type="button" title="Take every download off the list, in queue order">Remove all</button>
-</div>
+<div id="menu" role="menu" hidden></div>
 <main>
-  <div id="empty" class="empty">
-    <h1>Null Downloader</h1>
-    <p>Paste a link above. Files download one at a time, resume after a drop,<br>and wait in a RAM quarantine until you release them.</p>
+  <div id="line" class="line"><span id="linetext"></span> <span id="destline">Saves to <span id="dest" class="dest"></span>.</span></div>
+  <section id="feeds" class="card feeds" hidden aria-labelledby="feeds-h">
+    <div class="feeds-head"><h2 id="feeds-h">Followed feeds</h2><button id="feeds-check" type="button">Check all now</button></div>
+    <ul id="feeds-list"></ul>
+  </section>
+  <div id="notice" role="status" aria-live="polite" title="Click to clear"></div>
+  <section id="incoming" class="card incoming" hidden aria-labelledby="incoming-h">
+    <h2 id="incoming-h">Add to queue?</h2>
+    <ul id="incoming-list"></ul>
+    <div class="actions">
+      <button id="incoming-add" class="primary" type="button">Add</button>
+      <button id="incoming-ignore" class="danger" type="button">Ignore</button>
+    </div>
+  </section>
+  <div id="bulk">
+    <button id="releaseall" type="button" title="Save every finished file that has no warning, in queue order">Release all</button>
+    <button id="removeall" type="button" title="Take every download off the list, in queue order">Remove all</button>
   </div>
+  <p id="empty" class="empty">The queue is empty. Paste or drop a link above, or send one from Null Browser.</p>
   <ul id="list"></ul>
 </main>
+<script src="chrome.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

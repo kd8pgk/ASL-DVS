@@ -1,333 +1,11 @@
 const $ = (id) => document.getElementById(id);
+const { el } = Chrome;
 const armed = new Map();
-const forms = new Set();
-const labs = new Set();
-const verifies = new Set();
-const picks = new Map();
+const CONFIRM_MS = 5000;
 let last = null;
-
-const STATE_TEXT = {
-  waiting: 'waiting',
-  fetching: 'downloading',
-  paused: 'paused',
-  checking: 'checking',
-  ready: 'in quarantine',
-  released: 'saved',
-  failed: 'failed',
-  login: 'sign-in',
-  cancelled: 'cancelled',
-  room: 'needs room',
-  page: 'page',
-  feed: 'feed',
-  book: 'book',
-};
-
-const bookChoice = new Map();
-
-function bookChooser(item) {
-  const book = item.book;
-  const box = el('div', 'picker book-pick');
-  const choice = bookChoice.get(item.id) || { key: book.formats[0] ? book.formats[0].key : '', credit: false };
-  bookChoice.set(item.id, choice);
-  const list = el('div', 'formats');
-  list.setAttribute('role', 'radiogroup');
-  list.setAttribute('aria-label', 'Format');
-  for (const f of book.formats) {
-    const label = el('label', 'format');
-    const r = el('input');
-    r.type = 'radio';
-    r.name = `fmt-${item.id}`;
-    r.value = f.key;
-    r.checked = choice.key === f.key;
-    r.addEventListener('change', () => {
-      choice.key = f.key;
-    });
-    const facts = f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : f.size ? size(f.size) : '';
-    label.append(r, el('span', 'pname', f.label), el('span', 'host', facts));
-    list.appendChild(label);
-  }
-  const bar = el('div', 'picker-bar');
-  const credit = el('label', 'tick');
-  const c = el('input');
-  c.type = 'checkbox';
-  c.checked = choice.credit;
-  c.addEventListener('change', () => {
-    choice.credit = c.checked;
-  });
-  credit.append(c, el('span', '', 'Save a credit file (title, author, licence, source)'));
-  const go = btn('Queue', 'primary', 'Add the chosen format to the queue, right after this row', () => {
-    window.dd.bookQueue(item.id, choice.key, choice.credit).then(() => {
-      bookChoice.delete(item.id);
-      refresh();
-    });
-  });
-  bar.append(go, credit);
-  box.append(list, bar);
-  return box;
-}
-
-let feedsOpen = false;
-
-function following(url) {
-  return Boolean(last && Array.isArray(last.feeds) && last.feeds.some((f) => f.url === url));
-}
-
-function clock(secs) {
-  if (!(secs > 0)) return '';
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
-}
-
-function episodePicker(item) {
-  const state = picks.get(item.id);
-  const box = el('div', 'picker');
-  const eps = (item.feed && item.feed.episodes) || [];
-  const count = el('span', 'hint');
-  const queueBtn = btn('Queue ticked', 'primary', 'Add the ticked episodes to the queue, oldest first, right after this feed', () => {
-    window.dd.feedPick(item.id, [...state.ticked]).then(() => {
-      state.ticked.clear();
-      picks.delete(item.id);
-      refresh();
-    });
-  });
-  const update = () => {
-    count.textContent = `${state.ticked.size} of ${eps.length} ticked`;
-    queueBtn.disabled = state.ticked.size === 0;
-    for (const c of box.querySelectorAll('input[type=checkbox]')) c.checked = state.ticked.has(c.value);
-  };
-  const bar = el('div', 'picker-bar');
-  bar.append(
-    btn('Newest', '', 'Tick the newest episode', () => {
-      state.ticked.clear();
-      if (eps[0]) state.ticked.add(eps[0].key);
-      update();
-    }),
-    btn('Newest 5', '', 'Tick the five newest episodes', () => {
-      state.ticked.clear();
-      for (const e of eps.slice(0, 5)) state.ticked.add(e.key);
-      update();
-    }),
-    btn('Tick all', '', '', () => {
-      for (const e of eps) state.ticked.add(e.key);
-      update();
-    }),
-    btn('Tick none', '', '', () => {
-      state.ticked.clear();
-      update();
-    }),
-    queueBtn,
-    count,
-  );
-  box.appendChild(bar);
-  const list = el('ul', 'picker-list');
-  for (const e of eps) {
-    const li = el('li');
-    const label = el('label');
-    const c = el('input');
-    c.type = 'checkbox';
-    c.value = e.key;
-    c.addEventListener('change', () => {
-      if (c.checked) state.ticked.add(e.key);
-      else state.ticked.delete(e.key);
-      update();
-    });
-    const facts = [e.date, e.size ? size(e.size) : '', clock(e.duration)].filter(Boolean).join(' · ');
-    label.append(c, el('span', 'pname', e.title), el('span', 'host', facts));
-    label.title = e.url;
-    li.appendChild(label);
-    list.appendChild(li);
-  }
-  if (!eps.length) list.appendChild(el('li', 'hint', 'This feed lists no episodes with a file.'));
-  box.appendChild(list);
-  update();
-  return box;
-}
-
-function keyForm(provider) {
-  const f = el('form', 'signin');
-  f.autocomplete = 'off';
-  const value = el('input');
-  value.type = 'password';
-  value.spellcheck = false;
-  value.placeholder = provider === 'claude' ? 'Anthropic API key (sk-ant-…)' : 'Gemini API key';
-  value.setAttribute('aria-label', provider === 'claude' ? 'Anthropic API key' : 'Gemini API key');
-  const parts = [value];
-  let model = null;
-  if (provider === 'gemini') {
-    model = el('input');
-    model.type = 'text';
-    model.spellcheck = false;
-    model.value = (last && last.ai && last.ai.geminiModel) || '';
-    model.setAttribute('aria-label', 'Gemini model');
-    model.title = 'The Gemini model to ask; change it if Google has renamed or retired this one';
-    parts.push(model);
-  }
-  const go = el('button', 'primary', provider === 'claude' ? 'Use this Anthropic key' : 'Use this Gemini key');
-  go.type = 'submit';
-  const err = el('div', 'reason bad');
-  f.append(...parts, go, err);
-  f.addEventListener('submit', (e) => {
-    e.preventDefault();
-    window.dd.aiKey(provider, value.value, model ? model.value : '').then((r) => {
-      value.value = '';
-      if (r && r.ok) refresh();
-      else err.textContent = (r && r.message) || 'Not accepted.';
-    });
-  });
-  return f;
-}
-
-function analysisPanel(item) {
-  const box = el('div', 'picker analysis');
-  const look = item.look;
-  const keys = (last && last.ai) || {};
-  if (look) {
-    const list = el('ul', 'picker-list');
-    for (const r of look.regions) list.appendChild(el('li', '', `${r.label}: bytes ${r.start}–${r.end - 1} (${r.end - r.start} bytes)`));
-    if (!look.regions.length) list.appendChild(el('li', 'hint', 'No suspicious part could be pointed to.'));
-    box.appendChild(list);
-    box.appendChild(el('div', 'hint', `Only this extract is sent, not the file: ${look.chars} characters${look.cut ? ' (cut to fit; the file holds more)' : ''}, with the file's name, size and why it was held. It is sent only when you press a Send button, straight to that company, and not saved.`));
-    const pre = el('pre', 'extract', look.preview + (look.chars > look.preview.length ? `\n… ${look.chars - look.preview.length} more characters` : ''));
-    box.appendChild(pre);
-    box.appendChild(btn('Copy extract', '', 'Copy the whole extract to the clipboard; the clipboard is cleared after 60 seconds', () => act(window.dd.copyExtract(item.id))));
-  }
-  const bar = el('div', 'picker-bar');
-  const send = (provider, label) => {
-    const b = btn(label, 'warn', keys[provider] ? `Send the extract to ${label.replace('Send to ', '')}` : 'Add a key below first', () => act(window.dd.analyze(item.id, provider)));
-    const a = item.answers && item.answers[provider];
-    b.disabled = !keys[provider] || Boolean(a && a.busy);
-    return b;
-  };
-  bar.append(send('claude', 'Send to Claude'), send('gemini', 'Send to Gemini'));
-  if (keys.claude || keys.gemini) bar.append(btn('Forget keys', '', 'Drop the pasted API keys now', () => act(window.dd.aiForget())));
-  box.appendChild(bar);
-  if (!keys.claude) box.appendChild(keyForm('claude'));
-  if (!keys.gemini) box.appendChild(keyForm('gemini'));
-  if (!keys.claude || !keys.gemini) box.appendChild(el('div', 'hint', 'Keys are kept in memory only, never written to disk, and forgotten when the app closes.'));
-  for (const [provider, who] of [['claude', 'Claude'], ['gemini', 'Gemini']]) {
-    const a = item.answers && item.answers[provider];
-    if (!a) continue;
-    if (a.busy) {
-      box.appendChild(el('div', 'hint', `Waiting for ${who}… (this can take a minute or two)`));
-      continue;
-    }
-    box.appendChild(el('div', a.ok ? 'meta' : 'reason bad', a.ok ? `${who}${a.model ? ` (${a.model})` : ''} says:` : a.text));
-    if (a.ok) box.appendChild(el('pre', 'answer', a.text));
-  }
-  return box;
-}
-
-function verifyForm(item) {
-  const f = el('form', 'signin');
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.placeholder = 'Paste the SHA-256 the publisher gives';
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  input.setAttribute('aria-label', 'SHA-256');
-  const go = btn('Check', 'primary', 'Compare it with this file', () => {});
-  go.type = 'submit';
-  f.append(input, go);
-  f.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = input.value;
-    input.value = '';
-    verifies.delete(item.id);
-    act(window.dd.verifyDigest(item.id, text));
-  });
-  return f;
-}
-
-function signinForm(item) {
-  const f = el('form', 'signin');
-  f.autocomplete = 'off';
-  const kind = el('select');
-  kind.setAttribute('aria-label', 'Header');
-  for (const n of ['Cookie', 'Authorization']) {
-    const o = el('option', '', n);
-    o.value = n;
-    kind.appendChild(o);
-  }
-  const value = el('input');
-  value.type = 'password';
-  value.spellcheck = false;
-  value.placeholder = 'Paste the value (for example from your browser\'s developer tools)';
-  value.setAttribute('aria-label', 'Sign-in value');
-  const go = el('button', 'primary', 'Retry with sign-in');
-  go.type = 'submit';
-  const note = el('div', 'hint', `Kept in memory only, sent only to ${item.host}, never written to disk, and forgotten when the file is done or the app closes.`);
-  const err = el('div', 'reason bad');
-  f.append(kind, value, go, note, err);
-  f.addEventListener('submit', (e) => {
-    e.preventDefault();
-    window.dd.setSignin(item.id, kind.value, value.value).then((r) => {
-      if (r && r.ok) {
-        value.value = '';
-        forms.delete(item.id);
-        refresh();
-      } else {
-        err.textContent = (r && r.message) || 'Not accepted.';
-      }
-    });
-  });
-  setTimeout(() => value.focus(), 0);
-  return f;
-}
-
-function pagePicker(item) {
-  const state = picks.get(item.id);
-  const box = el('div', 'picker');
-  const files = (item.page && item.page.files) || [];
-  const count = el('span', 'hint');
-  const queueBtn = btn('Queue ticked', 'primary', 'Add the ticked files to the queue, right after this page', () => {
-    window.dd.pagePick(item.id, [...state.ticked]).then(() => {
-      state.ticked.clear();
-      picks.delete(item.id);
-      refresh();
-    });
-  });
-  const update = () => {
-    count.textContent = `${state.ticked.size} of ${files.length} ticked`;
-    queueBtn.disabled = state.ticked.size === 0;
-    for (const c of box.querySelectorAll('input[type=checkbox]')) c.checked = state.ticked.has(c.value);
-  };
-  const bar = el('div', 'picker-bar');
-  bar.append(
-    btn('Tick all', '', '', () => {
-      for (const f of files) state.ticked.add(f.href);
-      update();
-    }),
-    btn('Tick none', '', '', () => {
-      state.ticked.clear();
-      update();
-    }),
-    queueBtn,
-    count,
-  );
-  box.appendChild(bar);
-  const list = el('ul', 'picker-list');
-  for (const f of files) {
-    const li = el('li');
-    const label = el('label');
-    const c = el('input');
-    c.type = 'checkbox';
-    c.value = f.href;
-    c.addEventListener('change', () => {
-      if (c.checked) state.ticked.add(f.href);
-      else state.ticked.delete(f.href);
-      update();
-    });
-    label.append(c, el('span', 'pname', f.name), el('span', 'host', f.note ? f.note : `${f.host}${f.media ? ' · on the page' : ''}`));
-    label.title = f.href;
-    li.appendChild(label);
-    list.appendChild(li);
-  }
-  if (!files.length) list.appendChild(el('li', 'hint', 'No file links were found on this page.'));
-  box.appendChild(list);
-  update();
-  return box;
-}
+let launcher = null;
+let hiddenNotice = '';
+let menu = null;
 
 function size(n) {
   if (!(n > 0)) return '0 B';
@@ -338,7 +16,7 @@ function size(n) {
 }
 
 function rate(n) {
-  return n > 0 ? `${size(n)}/s` : '-';
+  return n > 0 ? `${size(n)}/s` : '';
 }
 
 function left(item) {
@@ -349,243 +27,512 @@ function left(item) {
   return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min left`;
 }
 
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
+function clock(secs) {
+  if (!(secs > 0)) return '';
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
 }
 
-function btn(label, cls, title, fn) {
-  const b = el('button', cls, label);
-  b.type = 'button';
-  if (title) b.title = title;
-  b.addEventListener('click', fn);
-  return b;
+function ago(t) {
+  if (!(t > 0)) return 'not checked yet';
+  const m = Math.floor((Date.now() - t) / 60000);
+  if (m < 1) return 'checked just now';
+  if (m < 60) return `checked ${m} min ago`;
+  if (m < 48 * 60) return `checked ${Math.floor(m / 60)} h ago`;
+  return `checked ${Math.floor(m / 1440)} days ago`;
+}
+
+function folderName(p) {
+  const parts = String(p || '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : String(p || '');
+}
+
+function following(url) {
+  return Boolean(last && Array.isArray(last.feeds) && last.feeds.some((f) => f.url === url));
 }
 
 function act(p) {
-  Promise.resolve(p).then(refresh, refresh);
+  return Promise.resolve(p).then(refresh, refresh);
 }
 
-function releaseButton(item) {
-  const key = `r${item.id}`;
-  if (item.verdict === 'clean') return btn('Release', 'primary', 'Save it to the folder above', () => act(window.dd.release(item.id, false)));
-  const first = item.verdict === 'program' ? 'Release program' : 'Release anyway';
-  if (armed.get(key)) {
-    return btn('Click again to release', 'danger', 'Save it to the folder above even so', () => {
-      armed.delete(key);
-      act(window.dd.release(item.id, true));
-    });
+function refresh() {
+  return window.dd.state().then(render);
+}
+
+function stateLabel(item) {
+  switch (item.state) {
+    case 'waiting': return 'Waiting';
+    case 'fetching': return 'Downloading';
+    case 'paused': return 'Paused';
+    case 'checking': return 'Checking';
+    case 'ready':
+      if (item.verdict === 'clean') return `Checked: ${item.label || 'file'}, ready to release`;
+      if (item.verdict === 'program') return `A program (${item.label}): released only on a second click`;
+      return `Held: ${item.label || 'this file'}`;
+    case 'released': return item.saved ? `Saved as ${item.saved}` : 'Saved';
+    case 'failed': return 'Failed';
+    case 'login': return 'Needs a sign-in';
+    case 'room': return 'Needs room';
+    case 'page': return /^GitHub /.test(item.reason || '') ? 'GitHub releases' : 'Web page';
+    case 'feed': return `Podcast feed${item.feed && following(item.feed.url) ? ' (following)' : ''}`;
+    case 'book': return 'Book';
+    default: return 'Cancelled';
   }
-  return btn(first, 'warn', 'Asks once more before saving', () => {
-    armed.set(key, true);
-    setTimeout(() => {
-      armed.delete(key);
-      render(last);
-    }, 5000);
-    render(last);
+}
+
+function filesBox(item) {
+  const files = (item.page && item.page.files) || [];
+  if (!files.length) return;
+  Chrome.ticks({
+    id: 'pick-files',
+    title: `Files on ${item.host}`,
+    text: item.page.total > files.length ? `The first ${files.length} of ${item.page.total} file links are listed.` : '',
+    items: files.map((f) => ({ value: f.href, name: f.name, note: f.note ? f.note : `${f.host}${f.media ? ' · on the page' : ''}`, title: f.href })),
+    quick: [{ label: 'Tick all', values: () => files.map((f) => f.href) }],
+    add: 'Add ticked',
+    allLabel: `Add all ${files.length}`,
+    onAdd: (hrefs) => act(window.dd.pagePick(item.id, hrefs)),
   });
 }
 
-function actions(item, index, count) {
-  const box = el('div', 'actions');
-  const add = (b) => box.appendChild(b);
-  const s = item.state;
-  if (s === 'waiting' || s === 'paused') {
-    const up = btn('Up', '', 'Move up the queue', () => act(window.dd.move(item.id, -1)));
-    up.disabled = index === 0;
-    const down = btn('Down', '', 'Move down the queue', () => act(window.dd.move(item.id, 1)));
-    down.disabled = index === count - 1;
-    add(up);
-    add(down);
-  }
-  if (s === 'waiting' || s === 'fetching') add(btn('Pause', '', 'Keep what has arrived and move on', () => act(window.dd.pause(item.id))));
-  if (s === 'paused') add(btn('Resume', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
-  if (s === 'room') add(btn('Stage on disk', 'warn', 'Download it to a private folder on disk instead of RAM; it is still checked there before release', () => act(window.dd.stageDisk(item.id))));
-  if (s === 'login') {
-    add(btn('Open in browser', '', 'Open the link in your default browser to sign in', () => act(window.dd.openBrowser(item.id))));
-    const nb = btn('Open in Null Browser', '', last && last.nullbrowser ? 'Open the link in Null Browser to sign in there, then send it back with its sign-in' : 'Needs Null Browser 0.22.0 or later, added to your menu', () => act(window.dd.openNullBrowser(item.id)));
-    nb.disabled = !(last && last.nullbrowser);
-    add(nb);
-    add(btn(forms.has(item.id) ? 'Hide sign-in' : 'Add sign-in…', 'warn', 'Paste a Cookie or Authorization value for this one file', () => {
-      if (forms.has(item.id)) forms.delete(item.id);
-      else forms.add(item.id);
-      render(last);
-    }));
-  }
-  if (item.signin && s !== 'login') add(btn('Forget sign-in', '', 'Drop the pasted sign-in now', () => act(window.dd.forgetSignin(item.id))));
-  if (s === 'page') {
-    const open = picks.has(item.id);
-    add(btn(open ? 'Hide files' : 'Choose files…', 'primary', 'Tick the files on this page to queue', () => {
-      if (open) picks.delete(item.id);
-      else picks.set(item.id, { ticked: new Set() });
-      render(last);
-    }));
-    add(btn('Download the page itself', '', 'Save the page as a file instead', () => act(window.dd.pageAsFile(item.id))));
-    for (const f of (item.page && item.page.feeds) || []) add(btn(`Open feed: ${f.title}`, 'warn', `Read the feed at ${f.href}`, () => act(window.dd.pageFeed(item.id, f.href))));
-  }
-  if (s === 'feed') {
-    const open = picks.has(item.id);
-    add(btn(open ? 'Hide episodes' : 'Choose episodes…', 'primary', 'Tick the episodes to download', () => {
-      if (open) picks.delete(item.id);
-      else picks.set(item.id, { ticked: new Set() });
-      render(last);
-    }));
-    const on = item.feed && following(item.feed.url);
-    add(btn(on ? 'Unfollow' : 'Follow', on ? '' : 'warn', on ? 'Stop adding new episodes of this feed' : 'Add new episodes of this feed to the queue when the app starts and every 6 hours', () => act(on ? window.dd.feedUnfollow(item.feed.url) : window.dd.feedFollow(item.id))));
-    add(btn('Download the feed itself', '', 'Save the feed file instead', () => act(window.dd.pageAsFile(item.id))));
-  }
-  if (s === 'failed' || s === 'login' || s === 'room') add(btn('Retry', 'primary', 'Back in the queue, from where it stopped', () => act(window.dd.resume(item.id))));
-  if (s === 'ready') add(releaseButton(item));
-  if (s === 'ready') add(btn(verifies.has(item.id) ? 'Hide verify' : 'Verify SHA-256…', '', 'Check the file against a SHA-256 the publisher gives', () => {
-    if (verifies.has(item.id)) verifies.delete(item.id);
-    else verifies.add(item.id);
-    render(last);
-  }));
-  if (s === 'ready' && item.verdict !== 'clean') {
-    if (!item.look) add(btn('Look inside', '', 'Find the hidden parts and show what they say; nothing is sent anywhere', () => act(window.dd.lookInside(item.id))));
-    if (item.look && item.look.cleanable && item.look.regions.length) add(btn('Make clean copy', 'primary', 'Rebuild the file from its own parts only, check it again, and add it ready to release; the original stays held', () => act(window.dd.cleanCopy(item.id))));
-    add(btn(labs.has(item.id) ? 'Hide analysis' : 'Analyze…', 'warn', 'Send the hidden parts to Claude or Gemini for a second opinion', () => {
-      if (labs.has(item.id)) labs.delete(item.id);
-      else {
-        labs.add(item.id);
-        if (!item.look) window.dd.lookInside(item.id).then(refresh, refresh);
-      }
-      render(last);
-    }));
-  }
-  if (s === 'released') {
-    if (item.verdict === 'clean') add(btn('Open', 'primary', 'Open with your usual app', () => act(window.dd.open(item.id))));
-    add(btn('Show in folder', '', '', () => act(window.dd.show(item.id))));
-  }
-  if (['waiting', 'fetching', 'paused', 'failed', 'login', 'room'].includes(s)) add(btn('Cancel', 'danger', 'Stop and delete what has arrived', () => act(window.dd.cancel(item.id))));
-  if (s === 'ready') add(btn('Delete', 'danger', 'Delete it from quarantine', () => act(window.dd.cancel(item.id))));
-  if (['released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book'].includes(s)) add(btn('Remove', '', 'Take it off the list', () => act(window.dd.remove(item.id))));
-  if (s === 'ready' && labs.has(item.id)) {
-    const wrap = el('div', 'actions-wide');
-    wrap.append(box, analysisPanel(item));
-    return wrap;
-  }
-  if (s === 'ready' && verifies.has(item.id)) {
-    const wrap = el('div', 'actions-wide');
-    wrap.append(box, verifyForm(item));
-    return wrap;
-  }
-  if (s === 'login' && forms.has(item.id)) {
-    const wrap = el('div', 'actions-wide');
-    wrap.append(box, signinForm(item));
-    return wrap;
-  }
-  if (s === 'page' && picks.has(item.id)) {
-    const wrap = el('div', 'actions-wide');
-    wrap.append(box, pagePicker(item));
-    return wrap;
-  }
-  if (s === 'book' && item.book) {
-    const wrap = el('div', 'actions-wide');
-    wrap.append(box, bookChooser(item));
-    return wrap;
-  }
-  if (s === 'feed' && picks.has(item.id)) {
-    const wrap = el('div', 'actions-wide');
-    wrap.append(box, episodePicker(item));
-    return wrap;
-  }
-  return box;
+function episodesBox(item) {
+  const eps = (item.feed && item.feed.episodes) || [];
+  if (!eps.length) return;
+  const newest = Math.min(10, eps.length);
+  Chrome.ticks({
+    id: 'pick-episodes',
+    title: item.feed.title || item.name,
+    text: 'Ticked episodes are added oldest first, right after this feed.',
+    items: eps.map((e) => ({ value: e.key, name: e.title, note: [e.date, e.size ? size(e.size) : '', clock(e.duration)].filter(Boolean).join(' · '), title: e.url })),
+    quick: [
+      { label: 'Newest', values: () => eps.slice(0, 1).map((e) => e.key) },
+      { label: 'Newest 5', values: () => eps.slice(0, 5).map((e) => e.key) },
+      { label: 'Tick all', values: () => eps.map((e) => e.key) },
+    ],
+    add: 'Add ticked',
+    allLabel: `Add newest ${newest}`,
+    allValues: () => eps.slice(0, newest).map((e) => e.key),
+    onAdd: (keys) => act(window.dd.feedPick(item.id, keys)),
+  });
 }
 
-function info(item) {
-  const li = el('div', 'info');
-  const top = el('div', 'top');
-  top.appendChild(el('span', 'name', item.name || item.url));
-  top.appendChild(el('span', 'host', item.host));
-  const label = item.state === 'ready' ? (item.verdict === 'clean' ? 'ready' : item.verdict === 'program' ? 'program' : 'held') : STATE_TEXT[item.state] || item.state;
-  top.appendChild(el('span', `badge ${item.state}${item.state === 'ready' ? ` ${item.verdict}` : ''}`, label));
-  li.appendChild(top);
+function bookBox(item) {
+  const book = item.book;
+  if (!book || !book.formats.length) return;
+  const credit = el('label', 'tick');
+  const c = el('input');
+  c.type = 'checkbox';
+  c.id = 'book-credit';
+  credit.append(c, el('span', '', 'Save a credit file (title, author, licence, source)'));
+  const kind = book.site === 'gutenberg' ? `Project Gutenberg eBook #${book.id}` : `LibriVox audiobook${book.chapters.length ? `, ${book.chapters.length} chapters` : ''}`;
+  Chrome.choose({
+    id: 'pick-book',
+    title: item.name,
+    text: `${kind}. Choose a format; it is added right after this row.`,
+    options: book.formats.map((f) => ({
+      value: f.key,
+      label: f.label,
+      note: f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : f.size ? size(f.size) : '',
+    })),
+    extra: [credit],
+    ok: 'Queue',
+    onOk: (key) => act(window.dd.bookQueue(item.id, key, c.checked)),
+  });
+}
 
-  const bar = el('div', 'progress');
-  const fill = el('span');
-  if (item.state === 'ready' || item.state === 'released' || item.state === 'checking') {
-    bar.classList.add('done');
-    fill.style.width = '100%';
-  } else if (item.total > 0) {
-    fill.style.width = `${Math.min(100, (item.got * 100) / item.total).toFixed(1)}%`;
-  } else if (item.state === 'fetching') {
-    bar.classList.add('unknown');
+function signinBox(item) {
+  const note = el('p', '', `Sign in to ${item.host} in your browser, then copy the Cookie (or Authorization) value it sends and paste it here. It is kept in memory only, never saved, sent only to ${item.host}, and forgotten when the file is done or the app closes.`);
+  const radios = el('div', 'radios');
+  let kind = 'Cookie';
+  for (const n of ['Cookie', 'Authorization']) {
+    const l = el('label');
+    const r = el('input');
+    r.type = 'radio';
+    r.name = 'signin-kind';
+    r.value = n;
+    r.checked = n === kind;
+    r.addEventListener('change', () => {
+      if (r.checked) kind = n;
+    });
+    l.append(r, el('span', '', n));
+    radios.appendChild(l);
   }
-  bar.appendChild(fill);
-  li.appendChild(bar);
+  const f = Chrome.field({ placeholder: 'Paste the value', secret: true, id: 'signin-value' });
+  const err = el('div', 'reason bad');
+  Chrome.box({
+    id: 'signin-box',
+    title: `Add sign-in for ${item.name}`,
+    body: [note, radios, f.wrap, err],
+    onClose: () => {
+      f.input.value = '';
+    },
+    buttons: [
+      { label: 'Retry with sign-in', cls: 'primary', default: true, action: (b) => {
+        window.dd.setSignin(item.id, kind, f.input.value).then((r) => {
+          if (r && r.ok) {
+            b.close();
+            refresh();
+          } else err.textContent = (r && r.message) || 'Not accepted.';
+        });
+        return false;
+      } },
+      { label: 'Cancel' },
+    ],
+  });
+}
 
-  const meta = [];
-  if (item.total > 0) meta.push(`${size(item.got)} of ${size(item.total)}`);
-  else if (item.got > 0) meta.push(size(item.got));
-  if (item.state === 'fetching') {
-    if (item.rate > 0) meta.push(rate(item.rate));
-    const l = left(item);
-    if (l) meta.push(l);
-  }
-  if (item.label) meta.push(item.label);
-  if (item.stage === 'disk' && item.state !== 'released') meta.push('staged on disk');
-  if (item.saved) meta.push(item.saved);
-  if (meta.length) li.appendChild(el('div', 'meta', meta.join(' · ')));
+function verifyBox(item) {
+  const f = Chrome.field({ placeholder: 'Paste the SHA-256 the publisher gives', id: 'verify-value' });
+  Chrome.box({
+    id: 'verify-box',
+    title: `Verify ${item.name}`,
+    body: [f.wrap],
+    buttons: [
+      { label: 'Check', cls: 'primary', default: true, action: () => {
+        const text = f.input.value;
+        f.input.value = '';
+        act(window.dd.verifyDigest(item.id, text));
+      } },
+      { label: 'Cancel' },
+    ],
+  });
+}
 
-  let why = '';
-  let bad = false;
-  if (item.retrying) why = `${item.retrying.reason}; trying again in ${Math.max(1, Math.round((item.retrying.at - Date.now()) / 1000))} s`;
-  else if (item.reason) {
-    why = item.reason;
-    bad = item.state === 'failed' || (item.state === 'ready' && item.verdict === 'held');
+function keysBox() {
+  const ai = (last && last.ai) || {};
+  const note = el('p', '', 'Paste an API key for either or both. Keys are kept in memory only, never saved, and forgotten when the app closes or you press Forget keys.');
+  const claude = Chrome.field({ label: 'Anthropic', placeholder: ai.claude ? 'Anthropic key (set; paste to replace)' : 'Anthropic API key (sk-ant-…)', secret: true, id: 'key-claude' });
+  const gemini = Chrome.field({ label: 'Gemini', placeholder: ai.gemini ? 'Gemini key (set; paste to replace)' : 'Gemini API key', secret: true, id: 'key-gemini' });
+  const model = Chrome.field({ label: 'Gemini model', value: ai.geminiModel || '', id: 'key-model' });
+  const err = el('div', 'reason bad');
+  const wipe = () => {
+    claude.input.value = '';
+    gemini.input.value = '';
+  };
+  Chrome.box({
+    id: 'keys-box',
+    title: 'Analysis keys',
+    body: [note, claude.wrap, gemini.wrap, model.wrap, err],
+    onClose: wipe,
+    buttons: [
+      { label: 'Use', cls: 'primary', default: true, action: (b) => {
+        const jobs = [];
+        if (claude.input.value.trim()) jobs.push(window.dd.aiKey('claude', claude.input.value, '').then((r) => (r && r.ok ? '' : `Anthropic: ${(r && r.message) || 'not accepted'}`)));
+        if (gemini.input.value.trim()) jobs.push(window.dd.aiKey('gemini', gemini.input.value, model.input.value).then((r) => (r && r.ok ? '' : `Gemini: ${(r && r.message) || 'not accepted'}`)));
+        wipe();
+        Promise.all(jobs).then((problems) => {
+          const bad = problems.filter(Boolean);
+          if (bad.length) err.textContent = bad.join('\n');
+          else b.close();
+          refresh();
+        });
+        return false;
+      } },
+      { label: 'Forget keys', action: () => {
+        act(window.dd.aiForget());
+      } },
+      { label: 'Cancel' },
+    ],
+  });
+}
+
+function analyzeBox(item) {
+  const look = item.look;
+  if (!look) return;
+  const ai = (last && last.ai) || {};
+  const parts = look.regions.length ? look.regions.map((r) => `• ${r.label}: bytes ${r.start}–${r.end - 1}`).join('\n') : 'No suspicious part could be pointed to.';
+  const regions = el('p', '', parts);
+  regions.style.whiteSpace = 'pre-line';
+  const note = el('p', '', `Only this extract is sent, not the file: ${look.chars} characters${look.cut ? ' (cut to fit; the file holds more)' : ''}, with the file's name, size and why it was held. It goes straight to the company you choose, only when you press Send, and is not saved.`);
+  const pre = el('pre', '', look.preview + (look.chars > look.preview.length ? `\n… ${look.chars - look.preview.length} more characters` : ''));
+  const copy = look.chars ? Chrome.button('Copy extract', '', () => act(window.dd.copyExtract(item.id)), 'Copy the whole extract; the clipboard is cleared after 60 seconds') : null;
+  const keys = el('p', 'hint', `Keys: Anthropic ${ai.claude ? 'set' : 'not set'}, Gemini ${ai.gemini ? `set (${ai.geminiModel})` : 'not set'}. Kept in memory only.`);
+  const send = (provider) => {
+    if (!ai[provider]) {
+      keysBox();
+      return;
+    }
+    act(window.dd.analyze(item.id, provider));
+  };
+  Chrome.box({
+    id: 'analyze-box',
+    title: `Analyze ${item.name}`,
+    wide: true,
+    body: [regions, note, pre, copy, keys],
+    buttons: [
+      { label: 'Send to Claude', cls: 'warn', action: () => send('claude') },
+      { label: 'Send to Gemini', cls: 'warn', action: () => send('gemini') },
+      { label: 'Keys…', action: () => keysBox() },
+      { label: 'Close' },
+    ],
+  });
+}
+
+function openAnalyze(item) {
+  if (item.look) {
+    analyzeBox(item);
+    return;
   }
-  if (item.state === 'login') why = `${item.reason} Sign in with your browser, or paste a sign-in for this file.`;
+  window.dd.lookInside(item.id).then(() => refresh()).then(() => {
+    const fresh = last && last.items.find((i) => i.id === item.id);
+    if (fresh && fresh.look) analyzeBox(fresh);
+  });
+}
+
+function answersText(item) {
+  const all = item.answers || {};
+  return [['claude', 'Claude'], ['gemini', 'Gemini']].map(([p, who]) => {
+    const a = all[p];
+    if (!a) return '';
+    if (a.busy) return `${who}: waiting for an answer…`;
+    if (a.ok) return `${who}${a.model ? ` (${a.model})` : ''} says:\n\n${a.text}`;
+    return `${who}: ${a.text}`;
+  }).filter(Boolean).join('\n\n────────\n\n');
+}
+
+function answersBox(item) {
+  Chrome.box({ id: 'answers-box', title: `About ${item.name}`, wide: true, body: [el('pre', '', answersText(item))] });
+}
+
+function updateBox() {
+  Chrome.box({
+    id: 'update-box',
+    title: 'Update Null apps',
+    text: 'Get the newest testing build (from the main branch) of the Null apps. You pick the files afterwards; nothing downloads until you tick it.',
+    buttons: [
+      { label: 'Android apps', cls: 'primary', action: () => act(window.dd.addUpdate('android')) },
+      { label: 'Desktop apps', cls: 'primary', action: () => act(window.dd.addUpdate('desktop')) },
+      { label: 'Cancel' },
+    ],
+  });
+}
+
+function removeAll() {
+  const n = last ? last.items.length : 0;
+  if (!n) return;
+  Chrome.confirm({
+    title: `Remove all ${n}?`,
+    text: `Every download is taken off the list in queue order. Ones still running or waiting are cancelled, and files not yet released are deleted from quarantine. Released files in ${folderName(last.dest)} stay.`,
+    yes: 'Remove all',
+    danger: true,
+  }).then((yes) => {
+    if (yes) act(window.dd.removeAll());
+  });
+}
+
+function release(item) {
+  if (item.verdict === 'clean') {
+    act(window.dd.release(item.id, false));
+    return;
+  }
+  const key = item.id;
+  if ((armed.get(key) || 0) > Date.now()) {
+    armed.delete(key);
+    act(window.dd.release(item.id, true));
+    return;
+  }
+  armed.set(key, Date.now() + CONFIRM_MS);
+  setTimeout(() => render(last), CONFIRM_MS + 50);
+  render(last);
+}
+
+function buttonsFor(item) {
+  const id = item.id;
+  const armedNow = (armed.get(id) || 0) > Date.now();
+  const b = (label, fn, cls, title) => Chrome.button(label, cls || '', fn, title);
+  const out = [];
+  if (item.signin) out.push(b('Forget sign-in', () => act(window.dd.forgetSignin(id))));
+  switch (item.state) {
+    case 'waiting':
+      out.push(b('Pause', () => act(window.dd.pause(id))), b('Up', () => act(window.dd.move(id, -1))), b('Down', () => act(window.dd.move(id, 1))), b('Cancel', () => act(window.dd.cancel(id)), 'danger'));
+      break;
+    case 'fetching':
+      out.push(b('Pause', () => act(window.dd.pause(id))), b('Cancel', () => act(window.dd.cancel(id)), 'danger'));
+      break;
+    case 'paused':
+      out.push(b('Resume', () => act(window.dd.resume(id)), 'primary'), b('Cancel', () => act(window.dd.cancel(id)), 'danger'));
+      break;
+    case 'ready': {
+      const label = item.verdict === 'clean' ? 'Release' : armedNow ? 'Release now' : item.verdict === 'program' ? 'Release program' : 'Release anyway';
+      out.push(b(label, () => release(item), item.verdict === 'clean' ? 'primary' : armedNow ? 'danger' : 'warn'));
+      if (item.verdict !== 'clean') {
+        if (!item.look) out.push(b('Look inside', () => act(window.dd.lookInside(id)), '', 'Find the hidden parts and show what they say; nothing is sent anywhere'));
+        if (item.look && item.look.cleanable && item.look.regions.length) out.push(b('Make clean copy', () => act(window.dd.cleanCopy(id)), 'primary', 'Rebuild the file from its own parts only, check it again, and add it ready to release; the original stays held'));
+        out.push(b('Analyze…', () => openAnalyze(item), 'warn', 'Send the hidden parts to Claude or Gemini for a second opinion'));
+      }
+      out.push(b('Verify SHA-256…', () => verifyBox(item), '', 'Check the file against a SHA-256 the publisher gives'));
+      if (item.answers && Object.values(item.answers).some((a) => a && !a.busy)) out.push(b('Answers', () => answersBox(item)));
+      out.push(b('Discard', () => act(window.dd.cancel(id)), 'danger', 'Delete it from quarantine'));
+      break;
+    }
+    case 'released':
+      if (item.verdict === 'clean') out.push(b('Open', () => act(window.dd.open(id)), 'primary', 'Open with your usual app'));
+      out.push(b('Show in folder', () => act(window.dd.show(id))), b('Remove', () => act(window.dd.remove(id))));
+      break;
+    case 'login': {
+      out.push(b('Add sign-in…', () => signinBox(item), 'warn'), b('Open in browser', () => act(window.dd.openBrowser(id)), '', 'Open the link in your default browser to sign in (turn Links on first)'));
+      const nb = b('Open in Null Browser', () => act(window.dd.openNullBrowser(id)), '', last && last.nullbrowser ? 'Open the link in Null Browser to sign in there, then send it back with its sign-in' : 'Needs Null Browser 0.22.0 or later, added to your menu');
+      nb.disabled = !(last && last.nullbrowser);
+      out.push(nb, b('Retry', () => act(window.dd.resume(id)), 'primary'), b('Remove', () => act(window.dd.remove(id))));
+      break;
+    }
+    case 'room':
+      out.push(b('Stage on disk', () => act(window.dd.stageDisk(id)), 'warn', 'Download it to a private folder on disk instead of RAM; it is still checked there before release'), b('Retry', () => act(window.dd.resume(id)), 'primary'), b('Cancel', () => act(window.dd.cancel(id)), 'danger'));
+      break;
+    case 'feed': {
+      const eps = (item.feed && item.feed.episodes) || [];
+      if (eps.length) out.push(b('Choose episodes', () => episodesBox(item), 'primary'));
+      const on = item.feed && following(item.feed.url);
+      out.push(on ? b('Unfollow', () => act(window.dd.feedUnfollow(item.feed.url))) : b('Follow', () => act(window.dd.feedFollow(id)), 'warn', 'Add new episodes of this feed to the queue when the app starts and every 6 hours'));
+      out.push(b('Download the feed itself', () => act(window.dd.pageAsFile(id))), b('Remove', () => act(window.dd.remove(id))));
+      break;
+    }
+    case 'page': {
+      const files = (item.page && item.page.files) || [];
+      if (files.length) out.push(b('Choose files', () => filesBox(item), 'primary'));
+      for (const f of (item.page && item.page.feeds) || []) out.push(b(`Open feed: ${f.title}`, () => act(window.dd.pageFeed(id, f.href)), 'warn', `Read the feed at ${f.href}`));
+      out.push(b('Download the page itself', () => act(window.dd.pageAsFile(id))), b('Open in browser', () => act(window.dd.openBrowser(id))), b('Remove', () => act(window.dd.remove(id))));
+      break;
+    }
+    case 'book':
+      if (item.book && item.book.formats.length) out.push(b('Choose format', () => bookBox(item), 'primary'));
+      out.push(b('Remove', () => act(window.dd.remove(id))));
+      break;
+    case 'failed':
+      out.push(b('Retry', () => act(window.dd.resume(id)), 'primary'), b('Remove', () => act(window.dd.remove(id))));
+      break;
+    case 'cancelled':
+      out.push(b('Remove', () => act(window.dd.remove(id))));
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+function details(item) {
+  const lines = [];
   if (item.state === 'book' && item.book) {
-    why = '';
-    const b = item.book;
-    const kind = b.site === 'gutenberg' ? `Project Gutenberg eBook #${b.id}` : `LibriVox audiobook${b.chapters.length ? `, ${b.chapters.length} chapters` : ''}${b.totalSeconds ? `, ${clock(b.totalSeconds)}` : ''}`;
-    const parts = [kind, b.authors.length ? `by ${b.authors.join('; ')}` : '', b.language, b.rights].filter(Boolean);
-    li.appendChild(el('div', 'meta', `${parts.join(' · ').replace(/\.+$/, '')}.${item.reason ? ` ${item.reason[0].toUpperCase()}${item.reason.slice(1)}.` : ''}`));
+    const bk = item.book;
+    const kind = bk.site === 'gutenberg' ? `Project Gutenberg eBook #${bk.id}` : `LibriVox audiobook${bk.chapters.length ? `, ${bk.chapters.length} chapters` : ''}${bk.totalSeconds ? `, ${clock(bk.totalSeconds)}` : ''}`;
+    lines.push(`${[kind, bk.authors.length ? `by ${bk.authors.join('; ')}` : '', bk.language, bk.rights].filter(Boolean).join(' · ').replace(/\.+$/, '')}.`);
   }
   if (item.state === 'feed' && item.feed) {
-    why = '';
     const n = item.feed.episodes.length;
     const newest = n ? item.feed.episodes[0].date : '';
-    li.appendChild(el('div', 'meta', `A podcast or RSS feed: ${n} episode${n === 1 ? '' : 's'} with a file${newest ? `, newest ${newest}` : ''}.${following(item.feed.url) ? ' Following.' : ''}${item.reason ? ` ${item.reason}.` : ''}`));
-  }
-  if (item.state === 'page' && item.page && item.page.feeds && item.page.feeds.length) {
-    li.appendChild(el('div', 'hint', `This page links ${item.page.feeds.length === 1 ? 'a feed' : `${item.page.feeds.length} feeds`}: ${item.page.feeds.map((f) => f.title).join(', ')}.`));
+    lines.push(`A podcast or RSS feed: ${n} episode${n === 1 ? '' : 's'} with a file${newest ? `, newest ${newest}` : ''}.`);
   }
   if (item.state === 'page' && item.page) {
-    why = '';
-    if (/^GitHub /.test(item.reason || '')) li.appendChild(el('div', 'meta', `${item.reason}. Choose files… lists them, newest version of each app first.`));
-    else li.appendChild(el('div', 'meta', `A web page, not a file: ${item.page.total} file link${item.page.total === 1 ? '' : 's'}${item.page.total > item.page.files.length ? ` (the first ${item.page.files.length} listed)` : ''}${item.page.others ? `, ${item.page.others} other link${item.page.others === 1 ? '' : 's'} left out` : ''}.${item.reason ? ` ${item.reason}.` : ''}`));
+    if (/^GitHub /.test(item.reason || '')) lines.push(`${item.reason}. Choose files lists them, newest version of each app first.`);
+    else lines.push(`A web page, not a file: ${item.page.total} file link${item.page.total === 1 ? '' : 's'}${item.page.total > item.page.files.length ? ` (the first ${item.page.files.length} listed)` : ''}${item.page.others ? `, ${item.page.others} other link${item.page.others === 1 ? '' : 's'} left out` : ''}.`);
+    if (item.page.feeds && item.page.feeds.length) lines.push(`This page links ${item.page.feeds.length === 1 ? 'a feed' : `${item.page.feeds.length} feeds`}: ${item.page.feeds.map((f) => f.title).join(', ')}.`);
   }
-  if (item.signin) li.appendChild(el('div', 'hint', 'A pasted sign-in is held in memory for this file.'));
-  if (why) li.appendChild(el('div', `reason${bad ? ' bad' : ''}`, why));
-  if (item.sha && (item.state === 'ready' || item.state === 'released')) li.appendChild(el('div', 'hash', `SHA-256 ${item.sha}`));
-  return li;
+  return lines;
 }
 
-function rowFor(old, item, index, count) {
+function reasonOf(item) {
+  const out = [];
+  if (item.retrying) out.push(`${item.retrying.reason}; trying again in ${Math.max(1, Math.round((item.retrying.at - Date.now()) / 1000))} s`);
+  else if (item.reason && !(item.state === 'page' && /^GitHub /.test(item.reason))) out.push(item.reason);
+  if (item.state === 'login') out.push('Sign in with your browser, or paste a sign-in for this file.');
+  if (item.signin) out.push(`A sign-in is held in memory for this file, sent only to ${item.host}.`);
+  for (const [p, who] of [['claude', 'Claude'], ['gemini', 'Gemini']]) if (item.answers && item.answers[p] && item.answers[p].busy) out.push(`Waiting for ${who}… (this can take a minute or two)`);
+  if ((armed.get(item.id) || 0) > Date.now()) out.push(`Click again to release it to ${folderName(last && last.dest)}.`);
+  return out.join('\n');
+}
+
+function rowFor(old, item) {
   const li = old || el('li');
   li.className = `item${item.state === 'fetching' ? ' current' : ''}`;
   li.dataset.id = String(item.id);
   li.dataset.state = item.state;
-  const wait = item.retrying ? Math.round((item.retrying.at - Date.now()) / 1000) : '';
-  const infoKey = JSON.stringify([item.name, item.host, item.state, item.verdict, item.label, item.got, item.total, item.rate, item.reason, item.saved, item.sha, item.stage, Boolean(item.signin), item.page ? item.page.total : 0, item.feed ? item.feed.episodes.length : 0, item.feed ? following(item.feed.url) : false, wait]);
-  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, index === 0, index === count - 1, Boolean(armed.get(`r${item.id}`)), forms.has(item.id), picks.has(item.id), Boolean(item.signin), item.page ? item.page.files.length : 0, item.feed ? following(item.feed.url) : false, item.book ? item.book.formats.length : 0, Boolean(item.look), labs.has(item.id), verifies.has(item.id), item.look ? item.look.chars : 0, item.answers || null, last && last.ai ? [last.ai.claude, last.ai.gemini, last.ai.geminiModel] : null]);
+  const sizeText = item.total > 0 ? `${size(item.got)} of ${size(item.total)}` : item.got > 0 ? size(item.got) : '';
+  const meta = [item.host, sizeText, item.state === 'fetching' ? rate(item.rate) : '', item.state === 'fetching' ? left(item) : '', item.stage === 'disk' && item.state !== 'released' ? 'staged on disk' : ''].filter(Boolean);
+  const reason = reasonOf(item);
+  const infoKey = JSON.stringify([item.name, item.url, stateLabel(item), meta, reason, details(item), item.sha, item.total, item.got, item.state, item.verdict]);
   if (li.dataset.infoKey !== infoKey) {
-    const fresh = info(item);
-    if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(fresh, li.firstChild);
-    else li.insertBefore(fresh, li.firstChild);
+    const info = el('div', 'info');
+    info.appendChild(el('div', 'name', item.name || item.url));
+    const m = el('div', 'meta');
+    m.append(el('span', `st ${item.state}${item.state === 'ready' ? ` ${item.verdict}` : ''}`, stateLabel(item)));
+    if (meta.length) m.append(` · ${meta.join(' · ')}`);
+    info.appendChild(m);
+    const showBar = ['fetching', 'paused', 'checking'].includes(item.state) || (item.state === 'waiting' && item.got > 0);
+    if (showBar) {
+      const bar = el('div', 'progress');
+      const fill = el('span');
+      if (item.state === 'checking') {
+        bar.classList.add('done');
+        fill.style.width = '100%';
+      } else if (item.total > 0) fill.style.width = `${Math.min(100, (item.got * 100) / item.total).toFixed(1)}%`;
+      else if (item.state === 'fetching') bar.classList.add('unknown');
+      bar.appendChild(fill);
+      info.appendChild(bar);
+    }
+    for (const d of details(item)) info.appendChild(el('div', 'meta', d));
+    if (reason) info.appendChild(el('div', `reason${item.state === 'failed' || (item.state === 'ready' && item.verdict === 'held') ? ' bad' : ''}`, reason));
+    if (item.sha && (item.state === 'ready' || item.state === 'released')) info.appendChild(el('div', 'hash', `SHA-256 ${item.sha}`));
+    if (li.firstChild && li.firstChild.classList.contains('info')) li.replaceChild(info, li.firstChild);
+    else li.insertBefore(info, li.firstChild);
     li.dataset.infoKey = infoKey;
   }
+  const actKey = JSON.stringify([last && last.nullbrowser, item.state, item.verdict, (armed.get(item.id) || 0) > Date.now(), Boolean(item.signin), item.page ? [item.page.files.length, (item.page.feeds || []).length] : 0, item.feed ? [item.feed.episodes.length, following(item.feed.url)] : 0, item.book ? item.book.formats.length : 0, Boolean(item.look), item.look ? [item.look.cleanable, item.look.regions.length] : 0, item.answers ? Object.values(item.answers).map((a) => a && a.busy) : 0]);
   if (li.dataset.actKey !== actKey) {
-    const fresh = actions(item, index, count);
-    if (li.lastChild && (li.lastChild.classList.contains('actions') || li.lastChild.classList.contains('actions-wide'))) li.replaceChild(fresh, li.lastChild);
-    else li.appendChild(fresh);
+    const box = el('div', 'actions');
+    box.append(...buttonsFor(item));
+    if (li.lastChild && li.lastChild.classList.contains('actions')) li.replaceChild(box, li.lastChild);
+    else li.appendChild(box);
     li.dataset.actKey = actKey;
   }
   return li;
+}
+
+function lineText(s) {
+  const parts = [];
+  if (s.stopped) parts.push('Paused: press Resume all in the menu.');
+  if (s.line.slow) parts.push('Slow line: files come in 256 KB pieces.');
+  if (s.line.rate > 0) parts.push(`Last speed ${rate(s.line.rate)}.`);
+  return parts.length ? parts.join(' ') : 'One file at a time, in the order of the queue.';
+}
+
+function renderFeeds(s) {
+  const list = s.feeds || [];
+  $('feeds').hidden = list.length === 0;
+  const key = JSON.stringify([list, Math.floor(Date.now() / 60000)]);
+  if ($('feeds-list').dataset.key === key) return;
+  $('feeds-list').dataset.key = key;
+  $('feeds-list').replaceChildren(...list.map((f) => {
+    const li = el('li');
+    li.dataset.url = f.url;
+    const text = el('div', 'feed-text');
+    text.append(el('b', '', f.title), el('span', 'host', [f.host, f.checking ? 'checking now…' : ago(f.checked), f.note].filter(Boolean).join(' · ')));
+    const acts = el('div', 'actions');
+    const check = Chrome.button('Check now', '', () => act(window.dd.feedCheck(f.url)), 'Look for new episodes now');
+    check.disabled = f.checking;
+    acts.append(check, Chrome.button('Unfollow', 'danger', () => act(window.dd.feedUnfollow(f.url)), 'Stop adding new episodes'));
+    li.append(text, acts);
+    return li;
+  }));
+}
+
+function renderIncoming(s) {
+  const inc = s.incoming || [];
+  $('incoming').hidden = inc.length === 0;
+  const key = JSON.stringify(inc.map((x) => [x.id, x.from]));
+  if ($('incoming-list').dataset.key === key) return;
+  $('incoming-list').dataset.key = key;
+  const froms = [...new Set(inc.map((x) => x.from).filter(Boolean))];
+  $('incoming-h').textContent = froms.length === 1 ? `Add to queue? (from ${froms[0]})` : 'Add to queue?';
+  const rows = inc.slice(0, 10).map((x) => {
+    const li = el('li');
+    li.append(el('b', 'host', x.host), el('span', 'inc-url', x.url));
+    if (froms.length > 1 && x.from) li.appendChild(el('span', 'host', `from ${x.from}`));
+    if (x.signin) li.appendChild(el('span', 'badge login', `with a sign-in for ${x.host}`));
+    return li;
+  });
+  if (inc.length > 10) rows.push(el('li', 'hint', `…and ${inc.length - 10} more`));
+  $('incoming-list').replaceChildren(...rows);
 }
 
 function render(s) {
@@ -593,55 +540,44 @@ function render(s) {
   last = s;
   const list = $('list');
   const old = new Map([...list.children].map((li) => [li.dataset.id, li]));
-  const rows = s.items.map((it, i) => rowFor(old.get(String(it.id)), it, i, s.items.length));
+  const rows = s.items.map((it) => rowFor(old.get(String(it.id)), it));
   const kept = new Set(rows);
   for (const li of old.values()) if (!kept.has(li)) list.removeChild(li);
   rows.forEach((li, i) => {
     if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null);
   });
   $('empty').hidden = s.items.length > 0;
-  $('linestate').textContent = s.line.slow ? 'slow (small pieces)' : 'fast';
-  $('linestate').className = s.line.slow ? 'slow' : 'fast';
-  $('linerate').textContent = rate(s.line.rate);
-  $('mode').value = s.line.mode;
-  $('linksbtn').textContent = s.links ? 'Links: On' : 'Links: Off';
-  $('linksbtn').classList.toggle('warn', Boolean(s.links));
+  $('linetext').textContent = lineText(s);
+  $('linetext').className = s.line.slow ? 'slow' : '';
   $('dest').textContent = s.dest;
   $('dest').title = s.dest;
-  $('all').textContent = s.stopped ? 'Resume all' : 'Pause all';
-  $('all').classList.toggle('warn', s.stopped);
-  $('notice').textContent = s.notice || '';
+  const notice = s.notice || '';
+  if (notice !== hiddenNotice) hiddenNotice = '';
+  $('notice').textContent = hiddenNotice ? '' : notice;
+  $('notice').hidden = !notice || Boolean(hiddenNotice);
   renderFeeds(s);
-  const inc = s.incoming || [];
-  $('incoming').hidden = inc.length === 0;
-  const key = JSON.stringify(inc.map((x) => x.id));
-  if ($('incoming-list').dataset.key !== key) {
-    $('incoming-list').dataset.key = key;
-    $('incoming-list').replaceChildren(...inc.map((x) => {
-      const li = el('li');
-      li.append(el('b', 'host', x.host), el('span', 'inc-url', x.url));
-      if (x.signin) li.appendChild(el('span', 'badge login', 'with sign-in'));
-      return li;
-    }));
-    $('incoming-add').textContent = inc.length === 1 ? 'Add it' : `Add all ${inc.length}`;
-  }
+  renderIncoming(s);
+  if (menu) menu.refresh();
 }
 
-function showLauncher(st) {
-  const b = $('launcher');
-  if (!st || !st.available) {
-    b.hidden = true;
-    return;
-  }
-  b.hidden = false;
-  b.textContent = st.installed ? 'Remove from menu' : 'Add to menu';
-  b.title = st.installed ? 'Take Null Downloader out of your applications menu and desktop, and stop nulldl: and dsdl: links opening here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open nulldl: and dsdl: links here';
-  b.dataset.installed = st.installed ? '1' : '';
-}
+const MODE_NEXT = { auto: 'on', on: 'off', off: 'auto' };
+const MODE_LABEL = { auto: 'Auto', on: 'Slow', off: 'Fast' };
 
-function refresh() {
-  return window.dd.state().then(render);
-}
+menu = Chrome.menu($('menubtn'), $('menu'), [
+  { id: 'all', keep: true, label: () => (last && last.stopped ? 'Resume all' : 'Pause all'), cls: () => (last && last.stopped ? 'warn' : ''), title: 'Stop the queue after the current file, or start it again', action: () => act(last && last.stopped ? window.dd.resumeAll() : window.dd.pauseAll()) },
+  { id: 'clear', label: 'Clear finished', title: 'Take saved and cancelled files off the list', action: () => act(window.dd.clearFinished()) },
+  { id: 'update', label: 'Update Null apps…', title: 'Look up the newest testing builds of the Null apps', action: () => updateBox() },
+  { id: 'linksbtn', keep: true, deliberate: true, label: () => (last && last.links ? 'Links: On (one link)' : 'Links: Off'), cls: () => (last && last.links ? 'warn' : ''), title: 'Let one link open in your browser (turns itself off after one use or a minute)', action: () => act(window.dd.linksToggle()) },
+  { id: 'linebtn', keep: true, label: () => `Line: ${MODE_LABEL[last ? last.line.mode : 'off'] || 'Fast'}`, title: 'Slow line: fetch in small pieces so a drop loses little. Auto turns it on when the line is slow.', action: () => act(window.dd.lineMode(MODE_NEXT[last ? last.line.mode : 'off'] || 'auto')) },
+  { id: 'folder', label: () => `Save to: ${folderName(last && last.dest)}…`, title: () => (last ? `Released files go to ${last.dest}` : ''), action: () => act(window.dd.chooseFolder()) },
+  { id: 'launcher', shown: () => Boolean(launcher && launcher.available), label: () => (launcher && launcher.installed ? 'Remove from menu' : 'Add to menu'), title: () => (launcher && launcher.installed ? 'Take Null Downloader out of your applications menu and desktop, and stop nulldl: and dsdl: links opening here' : 'Copy this AppImage into your home folder, add it to your applications menu and desktop, and open nulldl: and dsdl: links here'), action: () => {
+    const p = launcher && launcher.installed ? window.dd.removeLauncher() : window.dd.addLauncher();
+    p.then((r) => {
+      if (r && r.status) launcher = r.status;
+      refresh();
+    });
+  } },
+]);
 
 $('addform').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -652,65 +588,10 @@ $('addform').addEventListener('submit', (e) => {
     refresh();
   });
 });
-
-function closeMenu() {
-  $('menu').hidden = true;
-  $('menubtn').setAttribute('aria-expanded', 'false');
-}
-$('menubtn').addEventListener('click', () => {
-  $('menu').hidden = !$('menu').hidden;
-  $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
-});
-$('menu').addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (b && !b.hasAttribute('data-keep')) closeMenu();
-});
-$('menu').addEventListener('change', (e) => {
-  if (e.target.id === 'update') closeMenu();
-});
-document.addEventListener('mousedown', (e) => {
-  if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeMenu();
-});
-window.dd.version().then((v) => {
-  $('ver').textContent = v;
-});
-$('update').addEventListener('change', () => {
-  const v = $('update').value;
-  $('update').value = '';
-  if (v) act(window.dd.addUpdate(v));
-});
-$('linksbtn').addEventListener('click', (e) => {
-  if (e.isTrusted) act(window.dd.linksToggle());
-});
 document.addEventListener('paste', (e) => {
   const t = e.target;
   if (e.isTrusted && t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) setTimeout(() => window.dd.clearClipboard(), 0);
 });
-$('mode').addEventListener('change', () => act(window.dd.lineMode($('mode').value)));
-$('all').addEventListener('click', () => act(last && last.stopped ? window.dd.resumeAll() : window.dd.pauseAll()));
-$('releaseall').addEventListener('click', () => act(window.dd.releaseAll()));
-let removeArmed = false;
-$('removeall').addEventListener('click', () => {
-  const b = $('removeall');
-  if (!removeArmed) {
-    removeArmed = true;
-    b.textContent = 'Click again to remove all';
-    setTimeout(() => {
-      removeArmed = false;
-      b.textContent = 'Remove all';
-    }, 5000);
-    return;
-  }
-  removeArmed = false;
-  b.textContent = 'Remove all';
-  act(window.dd.removeAll());
-});
-$('clear').addEventListener('click', () => act(window.dd.clearFinished()));
-$('folder').addEventListener('click', () => act(window.dd.chooseFolder()));
-
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => {
   e.preventDefault();
@@ -719,55 +600,25 @@ document.addEventListener('drop', (e) => {
   const text = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').split('\n').filter((l) => !l.startsWith('#')).join('\n');
   if (text.trim()) act(window.dd.add(text));
 });
-
-$('incoming-add').addEventListener('click', () => act(window.dd.incomingAnswer(true)));
-$('incoming-ignore').addEventListener('click', () => act(window.dd.incomingAnswer(false)));
-$('feedsbtn').addEventListener('click', () => {
-  feedsOpen = !feedsOpen;
-  $('feedsbtn').setAttribute('aria-expanded', feedsOpen ? 'true' : 'false');
+$('notice').addEventListener('click', () => {
+  hiddenNotice = (last && last.notice) || '';
   render(last);
 });
+$('releaseall').addEventListener('click', () => act(window.dd.releaseAll()));
+$('removeall').addEventListener('click', removeAll);
+$('incoming-add').addEventListener('click', () => act(window.dd.incomingAnswer(true)));
+$('incoming-ignore').addEventListener('click', () => act(window.dd.incomingAnswer(false)));
 $('feeds-check').addEventListener('click', () => act(window.dd.feedCheck('')));
-$('launcher').addEventListener('click', () => {
-  const p = $('launcher').dataset.installed ? window.dd.removeLauncher() : window.dd.addLauncher();
-  p.then((r) => {
-    showLauncher(r && r.status);
-    refresh();
-  });
-});
-window.dd.launcherStatus().then(showLauncher);
 
+window.dd.version().then((v) => {
+  $('ver').textContent = v;
+});
+window.dd.launcherStatus().then((st) => {
+  launcher = st || null;
+  if (menu) menu.refresh();
+});
 window.dd.onState(render);
 refresh();
 setInterval(() => {
   if (last && last.items.some((i) => i.retrying)) render(last);
 }, 1000);
-
-function renderFeeds(s) {
-  const list = s.feeds || [];
-  $('feedsbtn').textContent = list.length ? `Feeds (${list.length})` : 'Feeds';
-  $('feeds').hidden = !feedsOpen;
-  if (!feedsOpen) return;
-  const key = JSON.stringify(list);
-  if ($('feeds-list').dataset.key === key) return;
-  $('feeds-list').dataset.key = key;
-  $('feeds-check').disabled = list.length === 0;
-  if (!list.length) {
-    $('feeds-list').replaceChildren(el('li', 'hint', 'No feeds followed. Add a feed link above, then press Follow on it.'));
-    return;
-  }
-  $('feeds-list').replaceChildren(...list.map((f) => {
-    const li = el('li');
-    li.dataset.url = f.url;
-    const when = f.checking ? 'checking now…' : f.checked ? `checked ${new Date(f.checked).toLocaleString()}` : 'not checked yet';
-    const text = el('div', 'feed-text');
-    text.append(el('b', '', f.title), el('span', 'host', `${f.host} · ${when}`));
-    if (f.note) text.appendChild(el('span', 'reason', f.note));
-    const acts = el('div', 'actions');
-    const check = btn('Check now', '', 'Look for new episodes now', () => act(window.dd.feedCheck(f.url)));
-    check.disabled = f.checking;
-    acts.append(check, btn('Unfollow', 'danger', 'Stop adding new episodes', () => act(window.dd.feedUnfollow(f.url))));
-    li.append(text, acts);
-    return li;
-  }));
-}
