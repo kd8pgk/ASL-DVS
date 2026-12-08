@@ -123,6 +123,10 @@ KT_COPIES = (
 FILE_COPIES = (
     ("nullreader-reflow-android/app/src/main/assets/engine/reflow.js", "nullreader/ui/reflow.js"),
     ("nullreader-reflow-android/app/src/main/assets/pdfjs/MANIFEST.json", "nullreader/ui/vendor/pdfjs/MANIFEST.json"),
+    ("nullreader/ui/chrome.js", "nulldownloader/ui/chrome.js"),
+    ("nullreader/ui/chrome.css", "nulldownloader/ui/chrome.css"),
+    ("nullbrowser/ui/chrome.js", "nulldownloader/ui/chrome.js"),
+    ("nullbrowser/ui/chrome.css", "nulldownloader/ui/chrome.css"),
 )
 JS_TOP_RE = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^const\s+([A-Za-z_$][\w$]*)\s*=")
 CODING_RE = re.compile(r"^#.*coding[:=]")

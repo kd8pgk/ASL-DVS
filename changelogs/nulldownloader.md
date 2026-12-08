@@ -1,6 +1,20 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.18.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.19.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.19.0 (2026-12-08)
+
+**Works like Null Downloader Mobile.** The page now follows the phone app's workflow, as closely as a desktop allows. This is a release: the page's behaviour changed (its JavaScript), not the downloading, the checks or the hand-off. The Windows exe gets the same page.
+
+- **Shared menu and boxes** (`ui/chrome.js`, `ui/chrome.css`), the desktop counterpart of the Android apps' `Chrome.kt`. They build the **⋮** menu from a list of items (some stay open after a click, some need a real click), and they make the pop-up boxes: questions, tick lists and forms. Null Reader and Null Browser will take exact copies (`FILE_COPIES` in `ci/check_repo.py`).
+- **Menu in the phone's order:** Pause all, Clear finished, Update Null apps…, Links, Line, then the desktop-only items Save to: *folder*… and Add to menu. **Line** is a switch that moves Auto → Slow → Fast with each click, as on the phone, instead of a drop-down. **Update Null apps…** asks in a box (Android apps / Desktop apps / Cancel). **Links: On (one link)** says what it allows.
+- **Boxes, not forms in the row.** **Choose files**, **Choose episodes** and **Choose format** (Project Gutenberg, LibriVox) open a box with ticks and **Add ticked** / **Add all N** (episodes: **Add newest N**, at most 10) / **Cancel**. **Add sign-in…** (Cookie or Authorization), **Verify SHA-256…**, **Analyze…** (with **Keys…** for the Anthropic and Gemini keys) and **Answers** are boxes too. **Remove all** asks for confirmation in a box.
+- **One status line** in place of the line card: "One file at a time, in the order of the queue.", the slow line, the last speed, and where released files go.
+- **Followed feeds** show as a card as soon as you follow one (the **Feeds** button is gone), each with **Check now** and **Unfollow** and when it was last checked.
+- **Rows read like the phone's:** the name, then the state in words ("Checked: PDF, ready to release", "Held: …", "A program (…): released only on a second click") with the host, size and speed, the bar only while downloading, the reason, the SHA-256 and the buttons. The labels match the phone: **Release now** on the second click (with "Click again to release it to *folder*."), **Discard** for a checked file, **Open in browser** on a web page. Desktop-only buttons stay (**Show in folder**, **Open in Null Browser**, **Stage on disk**, **Open feed**).
+- **Add to queue?** names the app the links came from in its title ("from another app", "from the command line"), or beside each link when they came from different places, lists the first 10, and has **Add** / **Ignore**.
+- A notice is cleared by clicking it, as on the phone.
+- **Not carried over:** **Wi-Fi only** (a desktop app cannot reliably tell Wi-Fi from a wired or metered line).
 
 ## 0.18.0 (2026-12-05)
 

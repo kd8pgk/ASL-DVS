@@ -184,6 +184,15 @@ async function win2Click(w, id, text) {
   await w.locator(`#list li[data-id="${id}"] button`, { hasText: new RegExp(`^${text}$`) }).click();
 }
 
+async function setLine(w, label) {
+  for (let i = 0; i < 3; i += 1) {
+    await openMenu(w);
+    if ((await w.textContent('#linebtn')) === `Line: ${label}`) return;
+    await w.click('#linebtn');
+  }
+  assert.equal(await w.textContent('#linebtn'), `Line: ${label}`);
+}
+
 async function states(win) {
   return win.$$eval('#list li', (els) => els.map((e) => e.dataset.state));
 }
@@ -244,7 +253,8 @@ async function main() {
 
   await btnIn(2, 'Release anyway').click();
   assert.equal(fs.existsSync(path.join(dest, 'invoice.pdf')), false, 'one click does not release a held file');
-  await btnIn(2, 'Click again to release').click();
+  assert.match(await row(2).textContent(), /Click again to release it to Downloads/);
+  await btnIn(2, 'Release now').click();
   await waitFor(async () => (await states(win))[2] === 'released', 'held file released on the second click');
   assert.equal(fs.statSync(path.join(dest, 'invoice.pdf')).mode & 0o111, 0);
   assert.equal(await btnIn(2, 'Open').count(), 0, 'a held file offers no Open');
@@ -252,19 +262,18 @@ async function main() {
   assert.deepEqual(fs.readdirSync(path.join(ram, 'quarantine')), [], 'quarantine is empty after release');
 
   log.length = 0;
-  await openMenu(win);
-  await win.selectOption('#mode', 'on');
+  await setLine(win, 'Slow');
   await win.fill('#link', `${base}/slow.bin`);
   await win.click('#addbtn');
   await waitFor(async () => (await states(win))[3] === 'ready', 'slow file in quarantine', 30000);
   assert.deepEqual(log.map((l) => l.range), ['bytes=0-262143', 'bytes=262144-524287', 'bytes=524288-786431'], 'slow line asks in 256 KB pieces');
-  assert.match(await win.textContent('#linestate'), /slow/);
+  assert.match(await win.textContent('#linetext'), /Slow line/);
 
+  await setLine(win, 'Auto');
   await openMenu(win);
-  await win.selectOption('#mode', 'auto');
   assert.equal(await win.textContent('#linksbtn'), 'Links: Off');
   await win.click('#linksbtn');
-  await waitFor(async () => (await win.textContent('#linksbtn')) === 'Links: On', 'links gate on');
+  await waitFor(async () => (await win.textContent('#linksbtn')) === 'Links: On (one link)', 'links gate on');
   await win.click('#linksbtn');
   await waitFor(async () => (await win.textContent('#linksbtn')) === 'Links: Off', 'links gate off');
   await openMenu(win);
@@ -277,7 +286,7 @@ async function main() {
   await openMenu(win);
   await win.click('#all');
   await waitFor(async () => (await states(win))[4] === 'ready', 'resumed queue runs');
-  await btnIn(4, 'Delete').click();
+  await btnIn(4, 'Discard').click();
   await waitFor(async () => (await states(win))[4] === 'cancelled', 'deleted from quarantine');
   await openMenu(win);
   await win.click('#clear');
@@ -299,7 +308,7 @@ async function main() {
   await w2.waitForSelector('#addform');
   await waitFor(async () => (await states(w2))[0] === 'ready', 'the checked file is back after a restart');
   assert.match(await w2.textContent('#notice'), /1 item picked up/);
-  assert.equal(await w2.inputValue('#mode'), 'auto');
+  assert.equal((await stateOf(w2)).line.mode, 'auto');
 
   log.length = 0;
   await w2.fill('#link', `${base}/trickle-a.bin`);
@@ -357,7 +366,7 @@ async function main() {
   assert.deepEqual(fs.readFileSync(path.join(dest, 'roomy.bin')), BIG);
   assert.deepEqual(fs.readdirSync(path.join(dataDir, 'staging', 'quarantine')), [], 'nothing left in the disk quarantine');
 
-  for (const id of [4, 7]) await win2Click(w2, id, id === 4 ? 'Release' : 'Delete');
+  for (const id of [4, 7]) await win2Click(w2, id, id === 4 ? 'Release' : 'Discard');
   await waitFor(async () => (await stateOf(w2)).items.every((i) => ['released', 'cancelled'].includes(i.state)), 'everything finished');
   await openMenu(w2);
   await w2.click('#clear');
@@ -377,10 +386,14 @@ async function main() {
   assert.equal(page.others, 1);
   assert.equal(log.some((l) => l.url === '/elsewhere'), false, 'the page script never ran');
   assert.equal(fs.readdirSync(path.join(ram, 'dlq')).length, 0, 'the page itself is not kept');
-  await win2Click(w3, 9, 'Choose files…');
-  for (const n of ['a.zip', 'b.pdf']) await w3.locator(`#list li[data-id="9"] input[type=checkbox][value="${base}/files/${n}"]`).check();
-  assert.match(await w3.locator('#list li[data-id="9"] .picker-bar').textContent(), /2 of 3 ticked/);
-  await win2Click(w3, 9, 'Queue ticked');
+  await win2Click(w3, 9, 'Choose files');
+  await w3.waitForSelector('#pick-files');
+  assert.equal(await w3.locator('#pick-files #box-add').isDisabled(), true, 'nothing ticked yet');
+  for (const n of ['a.zip', 'b.pdf']) await w3.locator(`#pick-files input[type=checkbox][value="${base}/files/${n}"]`).check();
+  assert.match(await w3.locator('#pick-files .box-quick').textContent(), /2 of 3 ticked/);
+  assert.equal(await w3.textContent('#pick-files #box-all'), 'Add all 3');
+  await w3.click('#pick-files #box-add');
+  await w3.waitForSelector('#pick-files', { state: 'detached' });
   await waitFor(async () => ((await itemOf(w3, 11)) || {}).state === 'ready', 'the picked files download');
   assert.deepEqual((await stateOf(w3)).items.map((i) => [i.id, i.name]), [[9, 'files'], [10, 'a.zip'], [11, 'b.pdf']]);
   assert.equal((await itemOf(w3, 10)).label, 'ZIP');
@@ -396,9 +409,10 @@ async function main() {
   assert.equal(await w3.locator('#list li[data-id="12"] button', { hasText: /^Open in browser$/ }).count(), 1);
   for (const id of [12, 13]) {
     await win2Click(w3, id, 'Add sign-in…');
-    await w3.locator(`#list li[data-id="${id}"] form.signin select`).selectOption('Cookie');
-    await w3.locator(`#list li[data-id="${id}"] form.signin input`).fill('Cookie: sid=ok');
-    await w3.locator(`#list li[data-id="${id}"] form.signin button[type=submit]`).click();
+    await w3.locator('#signin-box input[type=radio][value="Cookie"]').check();
+    await w3.fill('#signin-value', 'Cookie: sid=ok');
+    await w3.locator('#signin-box button', { hasText: 'Retry with sign-in' }).click();
+    await w3.waitForSelector('#signin-box', { state: 'detached' });
   }
   await waitFor(async () => ['ready'].includes(((await itemOf(w3, 12)) || {}).state) && ((await itemOf(w3, 13)) || {}).state === 'ready', 'both download with the sign-in', 30000);
   assert.equal(log.filter((l) => l.url === '/private.bin').pop().cookie, 'sid=ok', 'the sign-in reached its own site');
@@ -423,13 +437,16 @@ async function main() {
   const second = require('node:child_process').spawnSync(require('electron'), [root, '--no-sandbox', `dsdl://${base}/files/b.pdf`, `${base}/roomy.bin`, 'file:///etc/passwd'], { env, timeout: 30000, encoding: 'utf8' });
   assert.equal(second.status, 0, 'a second start hands its links over and exits');
   await waitFor(async () => (await stateOf(w4)).incoming.length === 3, 'the second start\'s links join the confirm list');
-  await waitFor(async () => (await w4.textContent('#incoming-add')) === 'Add all 3', 'the confirm button counts the links');
+  await waitFor(async () => (await w4.locator('#incoming-list li').count()) === 3, 'the card lists the three links');
+  assert.equal(await w4.textContent('#incoming-h'), 'Add to queue?', 'links from two places name each sender');
+  assert.match(await w4.textContent('#incoming-list'), /from the command line[\s\S]*from another app/);
   await w4.click('#incoming-ignore');
   await waitFor(async () => (await stateOf(w4)).incoming.length === 0, 'ignored');
   assert.equal((await stateOf(w4)).items.length, before, 'ignored links are not queued');
   const third = require('node:child_process').spawnSync(require('electron'), [root, '--no-sandbox', `dsdl:${base}/report.pdf`], { env, timeout: 30000, encoding: 'utf8' });
   assert.equal(third.status, 0);
   await waitFor(async () => (await stateOf(w4)).incoming.length === 1, 'another link offered');
+  await waitFor(async () => (await w4.textContent('#incoming-h')) === 'Add to queue? (from another app)', 'one sender is named in the title');
   await w4.click('#incoming-add');
   await waitFor(async () => (await stateOf(w4)).items.length === before + 1, 'a confirmed link is queued');
 
@@ -497,11 +514,13 @@ async function main() {
   const feedItem = await find5((i) => i.url === `${base}/podcast.xml`);
   assert.equal(feedItem.name, 'My Show');
   assert.deepEqual(feedItem.feed.episodes.map((e) => e.title), ['Episode Three', 'Episode Two', 'Episode One'], 'newest first');
-  await win2Click(w5, feedItem.id, 'Choose episodes…');
-  await win2Click(w5, feedItem.id, 'Newest');
-  await w5.locator(`#list li[data-id="${feedItem.id}"] input[type=checkbox][value="ep-1"]`).check();
-  assert.match(await w5.locator(`#list li[data-id="${feedItem.id}"] .picker-bar`).textContent(), /2 of 3 ticked/);
-  await win2Click(w5, feedItem.id, 'Queue ticked');
+  await win2Click(w5, feedItem.id, 'Choose episodes');
+  await w5.waitForSelector('#pick-episodes');
+  await w5.locator('#pick-episodes .box-quick button', { hasText: /^Newest$/ }).click();
+  await w5.locator('#pick-episodes input[type=checkbox][value="ep-1"]').check();
+  assert.match(await w5.locator('#pick-episodes .box-quick').textContent(), /2 of 3 ticked/);
+  assert.equal(await w5.textContent('#pick-episodes #box-all'), 'Add newest 3');
+  await w5.click('#pick-episodes #box-add');
   const one = 'My Show - 2026-10-01 - Episode One.mp3';
   const three = 'My Show - 2026-11-30 - Episode Three.mp3';
   await waitFor(async () => ((await find5((i) => i.url === `${base}/ep/3.mp3`)) || {}).state === 'ready', 'the picked episodes download', 30000);
@@ -519,8 +538,6 @@ async function main() {
   const followed = JSON.parse(fs.readFileSync(path.join(dataDir, 'feeds.json'), 'utf8'));
   assert.deepEqual(followed.feeds[0].seen.sort(), ['ep-1', 'ep-2', 'ep-3'], 'what was listed is not downloaded later');
   assert.equal(fs.statSync(path.join(dataDir, 'feeds.json')).mode & 0o777, 0o600);
-  await openMenu(w5);
-  await w5.click('#feedsbtn');
   await w5.waitForSelector('#feeds:not([hidden])');
   assert.match(await w5.textContent('#feeds-list'), /My Show/);
   EPISODES.push(['4', '2026-12-01', 'Episode Four']);
@@ -539,8 +556,6 @@ async function main() {
   await waitFor(async () => (await stateOf(w6)).feeds[0].checking === false, 'the start check finishes');
   await sleep(500);
   assert.equal((await stateOf(w6)).items.filter((i) => i.url === `${base}/ep/4.mp3`).length, 1, 'nothing already seen is queued again');
-  await openMenu(w6);
-  await w6.click('#feedsbtn');
   await w6.locator('#feeds-list button', { hasText: 'Unfollow' }).click();
   await waitFor(async () => (await stateOf(w6)).feeds.length === 0, 'unfollowed');
   await app6.close();
@@ -564,9 +579,11 @@ async function main() {
   assert.equal(gBook.name, 'Austen, Jane - Pride and Prejudice');
   assert.deepEqual(gBook.book.formats.map((f) => f.label), ['EPUB, no images', 'EPUB 3 with images', 'Kindle (KF8)', 'Plain text (UTF-8)']);
   assert.equal(log.some((l) => l.url === '/ebooks/1342'), false, 'only the catalogue record is fetched, not the web page');
-  assert.equal(await w7.locator(`#list li[data-id="${gBook.id}"] input[type=radio][value="epub-small"]`).isChecked(), true, 'the smallest format is picked first');
-  await w7.locator(`#list li[data-id="${gBook.id}"] .tick input`).check();
-  await win2Click(w7, gBook.id, 'Queue');
+  await win2Click(w7, gBook.id, 'Choose format');
+  await w7.waitForSelector('#pick-book');
+  assert.equal(await w7.locator('#pick-book input[type=radio][value="epub-small"]').isChecked(), true, 'the smallest format is picked first');
+  await w7.locator('#book-credit').check();
+  await w7.locator('#pick-book button', { hasText: /^Queue$/ }).click();
   const epubName = 'Austen, Jane - Pride and Prejudice.epub';
   await waitFor(async () => ((await find7((i) => i.name === epubName)) || {}).state === 'ready', 'the EPUB downloads', 20000);
   const epubItem = await find7((i) => i.name === epubName);
@@ -582,8 +599,10 @@ async function main() {
   await waitFor(async () => ((await find7((i) => i.url === lvUrl)) || {}).state === 'book', 'a LibriVox book page is read through the catalogue', 20000);
   const lvBook = await find7((i) => i.url === lvUrl);
   assert.equal(lvBook.book.chapters.length, 2, 'only chapters hosted on archive.org are listed');
-  assert.equal(await w7.locator(`#list li[data-id="${lvBook.id}"] input[type=radio][value="chapters"]`).isChecked(), true, 'chapter by chapter is picked first');
-  await win2Click(w7, lvBook.id, 'Queue');
+  await win2Click(w7, lvBook.id, 'Choose format');
+  await w7.waitForSelector('#pick-book');
+  assert.equal(await w7.locator('#pick-book input[type=radio][value="chapters"]').isChecked(), true, 'chapter by chapter is picked first');
+  await w7.locator('#pick-book button', { hasText: /^Queue$/ }).click();
   const ch1 = 'Jane Austen - Pride and Prejudice - 01 - Chapter 01.mp3';
   const ch2 = 'Jane Austen - Pride and Prejudice - 02 - Chapter 02.mp3';
   await waitFor(async () => ((await find7((i) => i.name === ch2)) || {}).state === 'ready', 'both chapters download, the second after a drop', 30000);
