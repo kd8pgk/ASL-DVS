@@ -343,8 +343,9 @@ async function main() {
   w2 = await app2.firstWindow();
   await w2.waitForSelector('#addform');
   await waitFor(async () => /gone from the RAM folder/.test(await w2.textContent('#notice')), 'the lost files are reported');
-  assert.ok(['waiting', 'fetching', 'checking'].includes((await itemOf(w2, 4)).state), 'a checked file lost with the RAM folder goes back in the queue');
   await waitFor(async () => ((await itemOf(w2, 4)) || {}).state === 'ready', 'the lost checked file downloads again', 30000);
+  const lostPath = new URL((await itemOf(w2, 4)).url).pathname;
+  assert.ok(log.some((l) => l.url === lostPath), 'a checked file lost with the RAM folder goes back in the queue and is fetched again');
   await waitFor(async () => ((await itemOf(w2, 7)) || {}).state === 'ready', 'the lost slow file downloads again', 40000);
   assert.equal(log.find((l) => l.url === '/trickle-b.bin').range, '', 'after a reboot the lost file starts from the beginning');
   await app2.close();

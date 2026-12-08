@@ -6,6 +6,8 @@ Current version: `0.20.0`. The app is in `nulldownloader/` (was `downloader/`); 
 
 **Add to menu says the right thing on Windows.** The hover text on the ⋮ menu's **Add to menu** / **Remove from menu** spoke of "this AppImage", "your home folder" and "your applications menu" on Windows too. On the Windows exe it now says "this exe", "your user folder" and "the Start menu". The Linux text is unchanged. This is a release: the launcher status now carries `win` on Windows and the page picks the wording from it (`launcherTitle`).
 
+- **Test fix.** The smoke test checked that a file lost with the RAM folder was back in the queue by sampling its state just after the restart; a small file could already be fetched and checked by then, so the test failed on a fast runner. It now waits for the file to be ready again and checks that the server was asked for it again.
+
 ## 0.19.0 (2026-12-08)
 
 **Works like Null Downloader Mobile.** The page now follows the phone app's workflow, as closely as a desktop allows. This is a release: the page's behaviour changed (its JavaScript), not the downloading, the checks or the hand-off. The Windows exe gets the same page.
