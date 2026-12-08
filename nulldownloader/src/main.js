@@ -26,6 +26,7 @@ const SU = require('./suspect');
 const AN = require('./analyze');
 const G = require('./gutenberg');
 const LV = require('./librivox');
+const RD = require('./reader');
 
 app.setName('Null Downloader');
 R.moveLegacyDir(path.join(app.getPath('appData'), 'Desktop Downloader'), path.join(app.getPath('appData'), 'Null Downloader'));
@@ -438,7 +439,7 @@ function lookView(id) {
 }
 
 function state() {
-  return { ai: { claude: ai.keys.has('claude'), gemini: ai.keys.has('gemini'), geminiModel: ai.geminiModel, claudeModel: AN.CLAUDE_MODEL }, items: queue.snapshot().map((i) => ({ ...i, signin: secrets.has(i.id), look: lookView(i.id), answers: ai.answers.get(i.id) || null })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), links: links.armed(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
+  return { ai: { claude: ai.keys.has('claude'), gemini: ai.keys.has('gemini'), geminiModel: ai.geminiModel, claudeModel: AN.CLAUDE_MODEL }, items: queue.snapshot().map((i) => ({ ...i, readable: i.state === 'released' && i.verdict === 'clean' && RD.canRead(i.name), signin: secrets.has(i.id), look: lookView(i.id), answers: ai.answers.get(i.id) || null })), line: lineInfo(), dest: st.dest, stopped: queue.isStopped(), links: links.armed(), notice: st.notice, ram: st.ram ? st.ram.dir : '', incoming: incoming.map(({ id, url, host, from, cookie }) => ({ id, url, host, from, signin: Boolean(cookie) })), nullbrowser: nullBrowserHandles(), nullreader: nullReaderHandles(), feeds: feedState.list.map((f) => ({ url: f.url, host: f.host, title: f.title, checked: f.checked, note: f.note, checking: feedState.checking === f.url })) };
 }
 
 function offer(links, how, quiet) {
@@ -498,34 +499,44 @@ function answerIncoming(add) {
   return added.length;
 }
 
-let nbCache = { at: 0, on: false };
-function nullBrowserHandles() {
-  if (Date.now() - nbCache.at < 5000) return nbCache.on;
+const schemeCache = new Map();
+function schemeHandled(scheme) {
+  const hit = schemeCache.get(scheme);
+  if (hit && Date.now() - hit.at < 5000) return hit.on;
+  let on = false;
   if (IS_WIN) {
     let name = '';
     try {
-      name = app.getApplicationNameForProtocol('nullbrowser://open');
+      name = app.getApplicationNameForProtocol(`${scheme}://open`);
     } catch {
       name = '';
     }
-    nbCache = { at: Date.now(), on: Boolean(name) };
-    return nbCache.on;
+    on = Boolean(name);
+  } else {
+    let text = '';
+    try {
+      text = fs.readFileSync(launcherNow.launcherPaths().mimeapps, 'utf8');
+    } catch {
+      text = '';
+    }
+    let section = '';
+    const want = new RegExp(`^\\s*x-scheme-handler/${scheme}\\s*=\\s*\\S`);
+    for (const line of text.split('\n')) {
+      const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+      if (head) section = head[1];
+      else if (section === 'Default Applications' && want.test(line)) on = true;
+    }
   }
-  let text = '';
-  try {
-    text = fs.readFileSync(launcherNow.launcherPaths().mimeapps, 'utf8');
-  } catch {
-    text = '';
-  }
-  let section = '';
-  let on = false;
-  for (const line of text.split('\n')) {
-    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-    if (head) section = head[1];
-    else if (section === 'Default Applications' && /^\s*x-scheme-handler\/nullbrowser\s*=\s*\S/.test(line)) on = true;
-  }
-  nbCache = { at: Date.now(), on };
+  schemeCache.set(scheme, { at: Date.now(), on });
   return on;
+}
+
+function nullBrowserHandles() {
+  return schemeHandled('nullbrowser');
+}
+
+function nullReaderHandles() {
+  return schemeHandled('nullreader');
 }
 
 function episodeEntry(show, ep) {
@@ -922,6 +933,18 @@ function registerIpc() {
     if (err) say(`Could not open ${item.name}: ${err}`);
     return !err;
   });
+  ipcMain.handle('open-nullreader', async (e, id) => {
+    const item = queue.get(id);
+    if (!item || item.state !== 'released' || item.verdict !== 'clean' || !item.saved || !RD.canRead(item.name) || !nullReaderHandles()) return false;
+    try {
+      await shell.openExternal(RD.readerLink(item.saved));
+      say(`Asked Null Reader to open ${item.name}. It asks before it opens it.`);
+      return true;
+    } catch {
+      say('Null Reader could not be opened.');
+      return false;
+    }
+  });
   ipcMain.handle('show', (e, id) => {
     const item = queue.get(id);
     if (!item || item.state !== 'released' || !item.saved) return false;
@@ -1246,12 +1269,15 @@ if (!primary) {
     const first = L.linksFromArgv(process.argv.slice(1));
     if (first.length) offer(first, 'the command line');
     let nbWas = nullBrowserHandles();
+    let nrWas = nullReaderHandles();
     let linksWas = false;
     setInterval(() => {
       const now = nullBrowserHandles();
+      const nr = nullReaderHandles();
       const on = links.armed();
-      if (now !== nbWas || on !== linksWas) {
+      if (now !== nbWas || nr !== nrWas || on !== linksWas) {
         nbWas = now;
+        nrWas = nr;
         linksWas = on;
         push();
       }
