@@ -8,7 +8,8 @@ const FILE = 'queue.json';
 const FORMAT = 1;
 const MAX_ITEMS = 500;
 const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book']);
-const SITES = new Set(['gutenberg', 'librivox']);
+const SITES = new Set(['gutenberg', 'librivox', 'archive', 'commons', 'peertube']);
+const MAX_FORMATS = 24;
 const MAX_CHAPTERS = 500;
 const MAX_CREDIT = 8192;
 const MAX_EPISODES = 500;
@@ -61,14 +62,20 @@ function cleanBook(raw) {
     return n.error ? '' : n.url;
   };
   const formats = [];
-  for (const f of Array.isArray(raw.formats) ? raw.formats.slice(0, 12) : []) {
+  for (const f of Array.isArray(raw.formats) ? raw.formats.slice(0, MAX_FORMATS) : []) {
     if (!f || typeof f !== 'object') continue;
     const key = text(f.key, 20);
     if (!/^[a-z0-9-]+$/.test(key) || formats.some((x) => x.key === key)) continue;
     const url = link(f.url);
-    if (key !== 'chapters' && !url) continue;
+    const files = [];
+    for (const x of Array.isArray(f.files) ? f.files.slice(0, MAX_CHAPTERS) : []) {
+      if (!x || typeof x !== 'object') continue;
+      const u = link(x.url);
+      if (u) files.push({ url: u, name: Q.safeFileName(text(x.name, 200) || Q.nameFromUrl(u)), size: count(x.size), seconds: count(x.seconds) });
+    }
+    if (key !== 'chapters' && !url && !files.length) continue;
     const ext = /^\.[a-z0-9]{2,5}$/.test(f.ext) ? f.ext : '';
-    formats.push({ key, label: text(f.label, 80), ext, url, size: count(f.size) });
+    formats.push({ key, label: text(f.label, 80), ext, url, size: count(f.size), ...(files.length ? { files } : {}) });
   }
   const chapters = [];
   for (const c of Array.isArray(raw.chapters) ? raw.chapters.slice(0, MAX_CHAPTERS) : []) {
@@ -88,6 +95,9 @@ function cleanBook(raw) {
     totalSeconds: count(raw.totalSeconds),
     formats,
     chapters,
+    ...(raw.site === 'archive' ? { ident: text(raw.ident, 100), date: text(raw.date, 40), licence: text(raw.licence, 300) } : {}),
+    ...(raw.site === 'commons' ? { fileName: Q.safeFileName(text(raw.fileName, 240) || 'file'), licence: text(raw.licence, 200), licenceUrl: link(raw.licenceUrl), creditLine: text(raw.creditLine, 300), attribution: raw.attribution === true } : {}),
+    ...(raw.site === 'peertube' ? { licence: text(raw.licence, 120) } : {}),
   };
 }
 

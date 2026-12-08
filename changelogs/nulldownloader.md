@@ -1,6 +1,17 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.22.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.23.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.23.0 (2026-12-08)
+
+**Internet Archive, Wikimedia Commons and PeerTube** (media plan B2). This is a release: three new site readers. They work like the Project Gutenberg and LibriVox ones: a pasted link is looked up through the site's own public API, the row shows what was found, **Choose format** picks one, and the chosen files are queued right after the row with fixed names and go through the usual quarantine and release. **Save a credit file** writes the title, author, source and licence beside the first file on release.
+
+- **Internet Archive** (`src/archive.js`). An item page (`https://archive.org/details/<item>`) is read from its metadata record (`/metadata/<item>`, 8 MB at most). Its files are grouped by format (`512Kb MPEG4`, `VBR MP3`, `Text PDF` and so on, originals marked), smallest group first, at most 24 groups of 500 files. A group of several files is queued file by file, each resuming on its own. Metadata, torrents, thumbnails, OCR and scan internals, private files and file names that climb out of the item are left out. **Lending library items are refused** (the Internet Archive lends them only in its own reader), as are collections (open one of their items) and dark items. A direct `/download/...` link still downloads as a file.
+- **Wikimedia Commons** (`src/commons.js`). A file page (`https://commons.wikimedia.org/wiki/File:...`, also the mobile site and `index.php?title=File:...`) is read through the Commons API (`prop=imageinfo`, 1 MB at most). It offers a smaller copy (1280 px wide, for pictures larger than that) and the original file, only from upload.wikimedia.org. The author, licence and credit line come from the file's own metadata. When the licence asks for credit, the credit-file box starts ticked.
+- **PeerTube** (`src/peertube.js`). A video link on any PeerTube server (`/w/<id>` or `/videos/watch/<id>`) is read through that server's API (`/api/v1/videos/<id>`, 2 MB at most). It offers one file per resolution, smallest first, preferring the plain web-video files and then the stream's files. **The owner's choice is respected:** a video with downloads turned off is refused, as is a live stream; a private video says it needs a sign-in. A plain-http file from an https server is left out. If a link of the same shape turns out not to be a PeerTube video, it is read as a normal page or file.
+- The saved queue keeps the new rows (`src/store.js`, cleaned like new input); `src/sites.js` now builds every library's queue entries and credit text in one place.
+- **Terms.** The readers follow the sites' published rules as known when this was written: the Internet Archive's terms allow downloading its public items, but not lending items; everything on Commons is freely licensed and many licences ask for credit; on PeerTube each video's owner decides whether downloads are allowed (`downloadEnabled`). These pages, like the APIs themselves, could not be reached from the build session, so the readers follow the documented formats and still need checking against the live sites.
+- The Windows exe gets the same readers (they are plain JavaScript with no platform-specific parts). Null Downloader Mobile does not have them yet.
 
 ## 0.22.0 (2026-12-08)
 

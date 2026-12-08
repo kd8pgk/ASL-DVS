@@ -654,7 +654,9 @@
   hand-off (0.4.0); 5 the Null Browser hand-off over a socket in the RAM
   folder, with Null Browser 0.22.0 (0.5.0). Media plan (legal sources only):
   A podcasts and RSS (0.6.0); B Project Gutenberg and LibriVox with a ticked
-  credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube; C HLS for
+  credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube (0.23.0,
+  `src/archive.js`, `src/commons.js`, `src/peertube.js`: lending items refused,
+  a PeerTube video's `downloadEnabled` respected); C HLS for
   open streams with DRM refused; D Null Browser offers media from allowed
   sites.
 - **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in

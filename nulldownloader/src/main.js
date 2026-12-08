@@ -26,6 +26,9 @@ const SU = require('./suspect');
 const AN = require('./analyze');
 const G = require('./gutenberg');
 const LV = require('./librivox');
+const IA = require('./archive');
+const WC = require('./commons');
+const PT = require('./peertube');
 const RD = require('./reader');
 
 app.setName('Null Downloader');
@@ -180,7 +183,7 @@ function lookupBook(item, m) {
       if (!r.ok) return { state: 'failed', reason: /404/.test(r.reason || '') ? 'Project Gutenberg has no book with that number' : `Project Gutenberg did not answer (${r.reason})` };
       book = G.parseRdf(r.body, m.lookup);
       if (!book.error) book.source = m.page;
-    } else {
+    } else if (m.site === 'librivox') {
       const page = await step(m.lookupPage, LV.MAX_PAGE_BYTES);
       if (page.aborted && stopped) return null;
       if (!page.ok) return { state: 'failed', reason: `LibriVox did not answer (${page.reason})` };
@@ -191,9 +194,26 @@ function lookupBook(item, m) {
       if (!r.ok) return { state: 'failed', reason: `the LibriVox catalogue did not answer (${r.reason})` };
       book = LV.parseApi(r.body);
       if (!book.error && !book.source) book.source = m.page;
+    } else if (m.site === 'archive') {
+      const r = await step(m.lookup, IA.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok) return { state: 'failed', reason: `the Internet Archive did not answer (${r.reason})` };
+      book = IA.parseMetadata(r.body, m);
+    } else if (m.site === 'commons') {
+      const r = await step(m.lookup, WC.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok) return { state: 'failed', reason: `Wikimedia Commons did not answer (${r.reason})` };
+      book = WC.parseApi(r.body);
+      if (!book.error && !book.source) book.source = m.page;
+    } else {
+      const r = await step(m.lookup, PT.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok && /\b(401|403)\b/.test(r.reason || '')) return { state: 'failed', reason: 'this PeerTube video is private or needs a sign-in' };
+      book = r.ok ? PT.parseVideo(r.body, m) : { notSite: true };
+      if (book.notSite) return { state: 'waiting', noSite: true, reason: '' };
     }
     if (book.error) return { state: 'failed', reason: book.error };
-    if (!book.formats.length) return { state: 'failed', reason: 'no downloadable format was listed for this book' };
+    if (!book.formats.length) return { state: 'failed', reason: m.site === 'gutenberg' || m.site === 'librivox' ? 'no downloadable format was listed for this book' : 'no downloadable file was listed' };
     return { state: 'book', book, name: Q.safeFileName([book.authors[0], book.title].filter(Boolean).join(' - ')), got: 0, total: 0, validator: '', reason: '' };
   })();
   return {
@@ -297,7 +317,7 @@ function runItem(item, notify) {
   if (up) return lookupUpdate(up);
   const gh = !item.asFile ? GH.match(item.url) : null;
   if (gh) return lookupGithub(item, gh);
-  const siteMatch = !item.asFile ? SI.match(item.url) : null;
+  const siteMatch = !item.asFile && !item.noSite ? SI.match(item.url) : null;
   if (siteMatch) return lookupBook(item, siteMatch);
   item.file = partOf(item);
   const handle = F.fetchToFile(item, {
@@ -1077,14 +1097,8 @@ function registerIpc() {
     const book = item.book;
     const f = book.formats.find((x) => x.key === key);
     if (!f) return 0;
-    const credit = wantCredit === true ? (book.site === 'gutenberg' ? G.credit(book, book.source || item.url) : LV.credit(book)) : '';
-    let entries;
-    if (book.site === 'librivox' && f.key === 'chapters') {
-      entries = book.chapters.map((c, i) => ({ url: c.url, host: P.normalizeLink(c.url).host || '', name: LV.chapterName(book, c), fixedName: LV.chapterName(book, c), credit: i === 0 ? credit : '' }));
-    } else {
-      const fixedName = book.site === 'gutenberg' ? G.bookName(book, f.ext) : LV.zipName(book);
-      entries = [{ url: f.url, host: P.normalizeLink(f.url).host || '', name: fixedName, fixedName, credit }];
-    }
+    const credit = wantCredit === true ? SI.credit(book, item.url) : '';
+    const entries = SI.entries(book, f, credit);
     const room = Math.max(0, QU.MAX_ITEMS - queue.snapshot().length);
     const added = queue.addAfter(id, entries.slice(0, room));
     if (!added.length) {

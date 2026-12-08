@@ -59,6 +59,8 @@ function podcastXml() {
   const items = EPISODES.map(([n, d, t]) => `<item><title>${t}</title><guid>ep-${n}</guid><pubDate>${new Date(`${d}T09:00:00Z`).toUTCString()}</pubDate><enclosure url="/ep/${n}.mp3" type="audio/mpeg" length="${MP3.length}"/></item>`).join('');
   return `<?xml version="1.0"?><rss version="2.0"><channel><title>My Show</title>${items}</channel></rss>`;
 }
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypisom'), Buffer.from([0, 0, 2, 0]), Buffer.from([0, 0, 0x07, 0xd8]), Buffer.from('mdat'), Buffer.alloc(2000)]);
+const SRT = Buffer.from('1\n00:00:01,000 --> 00:00:02,000\nThey are coming to get you\n');
 const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), crypto.randomBytes(3000)]);
 const log = [];
 let live = 0;
@@ -174,6 +176,20 @@ const server = http.createServer((req, res) => {
         return undefined;
       }
       return serveRange(req, res, MP3, { 'content-type': 'audio/mpeg', etag: '"m2"' });
+    }
+    if (req.url === '/metadata/night_of_the_living_dead') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'fixtures', 'archive-item.json'), 'utf8'));
+    }
+    if (/^\/download\/night_of_the_living_dead\/subs\/part%20[12]\.srt$/.test(req.url)) return serveRange(req, res, SRT, { 'content-type': 'application/x-subrip' });
+    if (req.url === '/api/v1/videos/kkGMgK9ZtnKfYAgnEtQxbv') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'fixtures', 'peertube-video.json'), 'utf8').replaceAll('https://framatube.org', `http://tube.example:${port}`));
+    }
+    if (req.url === '/download/web-videos/9c9de5e8-360.mp4') return serveRange(req, res, MP4, { 'content-type': 'video/mp4' });
+    if (req.url === '/w/abcdefghijkmnopqrstuvw') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<!doctype html><title>Not a video</title><a href="/doc.pdf">doc</a>');
     }
     res.writeHead(404);
     return res.end();
@@ -565,7 +581,7 @@ async function main() {
   await app6.close();
 
   const port = server.address().port;
-  const app7 = await _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', '--host-resolver-rules=MAP www.gutenberg.org 127.0.0.1,MAP librivox.org 127.0.0.1,MAP www.archive.org 127.0.0.1'], env });
+  const app7 = await _electron.launch({ executablePath: require('electron'), args: [root, '--no-sandbox', '--host-resolver-rules=MAP www.gutenberg.org 127.0.0.1,MAP librivox.org 127.0.0.1,MAP www.archive.org 127.0.0.1,MAP archive.org 127.0.0.1,MAP tube.example 127.0.0.1'], env });
   const w7 = await app7.firstWindow();
   await w7.waitForSelector('#addform');
   const find7 = async (fn) => (await stateOf(w7)).items.find(fn);
@@ -616,6 +632,48 @@ async function main() {
   const order7 = (await stateOf(w7)).items.map((i) => i.name);
   assert.ok(order7.indexOf(ch1) < order7.indexOf(ch2), 'chapters are queued in order');
   assert.equal((await find7((i) => i.name === ch1)).credit, '', 'no credit file unless ticked');
+
+  const iaUrl = `http://archive.org:${port}/details/night_of_the_living_dead`;
+  await w7.fill('#link', iaUrl);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === iaUrl)) || {}).state === 'book', 'an Internet Archive item is read from its metadata', 20000);
+  const iaItem = await find7((i) => i.url === iaUrl);
+  assert.deepEqual(iaItem.book.formats.map((f) => f.label), ['SubRip (original), 2 files', '512Kb MPEG4', 'Ogg Video', 'MPEG2 (original)']);
+  await waitFor(async () => (await w7.locator(`#list li[data-id="${iaItem.id}"]`).getAttribute('data-state')) === 'book', 'the window shows the item row', 10000);
+  assert.match(await w7.locator(`#list li[data-id="${iaItem.id}"]`).textContent(), /Internet Archive item/);
+  await win2Click(w7, iaItem.id, 'Choose format');
+  await w7.waitForSelector('#pick-book');
+  await w7.locator('#book-credit').check();
+  await w7.locator('#pick-book button', { hasText: /^Queue$/ }).click();
+  const sub1 = 'George A. Romero - Night of the Living Dead - part 1.srt';
+  const sub2 = 'George A. Romero - Night of the Living Dead - part 2.srt';
+  await waitFor(async () => ((await find7((i) => i.name === sub2)) || {}).state === 'ready', 'both files of the group download', 20000);
+  const s1 = await find7((i) => i.name === sub1);
+  assert.equal(s1.state, 'ready');
+  await win2Click(w7, s1.id, s1.verdict === 'clean' ? 'Release' : 'Release anyway');
+  if (s1.verdict !== 'clean') await win2Click(w7, s1.id, 'Release now');
+  await waitFor(() => fs.existsSync(path.join(dest, 'George A. Romero - Night of the Living Dead - part 1 - credit.txt')), 'the Internet Archive credit file is saved beside the first file');
+  assert.match(fs.readFileSync(path.join(dest, 'George A. Romero - Night of the Living Dead - part 1 - credit.txt'), 'utf8'), /Internet Archive item night_of_the_living_dead[\s\S]*publicdomain\/mark/);
+
+  const ptUrl = `http://tube.example:${port}/w/kkGMgK9ZtnKfYAgnEtQxbv`;
+  await w7.fill('#link', ptUrl);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === ptUrl)) || {}).state === 'book', 'a PeerTube video is read through its server API', 20000);
+  const ptItem = await find7((i) => i.url === ptUrl);
+  assert.deepEqual(ptItem.book.formats.map((f) => f.key), ['r0', 'r360', 'r720', 'r1080']);
+  await win2Click(w7, ptItem.id, 'Choose format');
+  await w7.waitForSelector('#pick-book');
+  await w7.locator('#pick-book input[type=radio][value="r360"]').check();
+  await w7.locator('#pick-book button', { hasText: /^Queue$/ }).click();
+  const mp4Name = 'Join PeerTube - What is PeerTube_ (360p).mp4';
+  await waitFor(async () => ((await find7((i) => i.name === mp4Name)) || {}).state === 'ready', 'the chosen PeerTube file downloads', 20000);
+  assert.equal((await find7((i) => i.name === mp4Name)).verdict, 'clean');
+
+  const notPt = `http://tube.example:${port}/w/abcdefghijkmnopqrstuvw`;
+  await w7.fill('#link', notPt);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === notPt)) || {}).state === 'page', 'a link shaped like a PeerTube video on another kind of site is read as a page', 20000);
+  assert.ok(log.some((l) => l.url === '/api/v1/videos/abcdefghijkmnopqrstuvw'), 'the PeerTube API was asked first');
   await app7.close();
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);

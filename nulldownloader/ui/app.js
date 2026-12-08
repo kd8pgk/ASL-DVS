@@ -83,9 +83,27 @@ function stateLabel(item) {
     case 'room': return 'Needs room';
     case 'page': return /^GitHub /.test(item.reason || '') ? 'GitHub releases' : 'Web page';
     case 'feed': return `Podcast feed${item.feed && following(item.feed.url) ? ' (following)' : ''}`;
-    case 'book': return 'Book';
+    case 'book': return bookLabel(item.book);
     default: return 'Cancelled';
   }
+}
+
+function bookLabel(book) {
+  const site = book && book.site;
+  if (site === 'archive') return 'Internet Archive item';
+  if (site === 'commons') return 'Wikimedia Commons file';
+  if (site === 'peertube') return 'PeerTube video';
+  return 'Book';
+}
+
+function bookKind(book, long) {
+  const length = long && book.totalSeconds ? `, ${clock(book.totalSeconds)}` : '';
+  if (book.site === 'gutenberg') return `Project Gutenberg eBook #${book.id}`;
+  if (book.site === 'librivox') return `LibriVox audiobook${book.chapters.length ? `, ${book.chapters.length} chapters` : ''}${length}`;
+  if (book.site === 'archive') return `Internet Archive item ${book.ident || ''}${long && book.date ? `, ${book.date}` : ''}`.trim();
+  if (book.site === 'commons') return `Wikimedia Commons file${book.attribution ? ' (its licence asks for credit)' : ''}`;
+  if (book.site === 'peertube') return `PeerTube video${length}`;
+  return 'Book';
 }
 
 function filesBox(item) {
@@ -132,7 +150,8 @@ function bookBox(item) {
   c.type = 'checkbox';
   c.id = 'book-credit';
   credit.append(c, el('span', '', 'Save a credit file (title, author, licence, source)'));
-  const kind = book.site === 'gutenberg' ? `Project Gutenberg eBook #${book.id}` : `LibriVox audiobook${book.chapters.length ? `, ${book.chapters.length} chapters` : ''}`;
+  const kind = bookKind(book, false);
+  if (book.attribution) c.checked = true;
   Chrome.choose({
     id: 'pick-book',
     title: item.name,
@@ -140,7 +159,7 @@ function bookBox(item) {
     options: book.formats.map((f) => ({
       value: f.key,
       label: f.label,
-      note: f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : f.size ? size(f.size) : '',
+      note: f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : [f.size ? size(f.size) : '', f.files && f.files.length > 1 ? 'each file resumes on its own' : ''].filter(Boolean).join(' · '),
     })),
     extra: [credit],
     ok: 'Queue',
@@ -428,7 +447,7 @@ function details(item) {
   const lines = [];
   if (item.state === 'book' && item.book) {
     const bk = item.book;
-    const kind = bk.site === 'gutenberg' ? `Project Gutenberg eBook #${bk.id}` : `LibriVox audiobook${bk.chapters.length ? `, ${bk.chapters.length} chapters` : ''}${bk.totalSeconds ? `, ${clock(bk.totalSeconds)}` : ''}`;
+    const kind = bookKind(bk, true);
     lines.push(`${[kind, bk.authors.length ? `by ${bk.authors.join('; ')}` : '', bk.language, bk.rights].filter(Boolean).join(' · ').replace(/\.+$/, '')}.`);
   }
   if (item.state === 'feed' && item.feed) {
