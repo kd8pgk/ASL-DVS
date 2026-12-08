@@ -1,6 +1,13 @@
 # Null Reader Mobile changelog
 
-Current version: `0.10.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.11.0`. The app is in `nullreader-android/`; its version is `appVersion` in `nullreader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.11.0 (2026-12-08)
+
+**Contents and Find**, as on desktop Null Reader 0.9.0 (`Outline.kt`, `OutlineTest.kt`).
+
+- **Contents** (⋮ menu) lists the headings, indented by level, with the percent; tapping one goes there. **Find** asks for two letters or more and lists up to 200 matches with a snippet; tapping one goes there. Nothing is saved.
+- They work on text, e-books and a PDF in **Reflow**. In **Pages** Android's `PdfRenderer` gives no text or outline, so the menu says to switch to Reflow (no library, as before).
 
 ## 0.10.0 (2026-12-04)
 

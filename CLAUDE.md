@@ -722,6 +722,12 @@
   `src/formats.js` (sniffs and dispatches), `src/blocks.js` (blocks, offsets into
   a plain text, pictures as checked `data:` URIs). DRM is refused, never removed.
   `test/bookmaker.js` builds the fixture books.
+- **Contents and Find (0.9.0, `ui/outline.js`).** The ⋮ menu's **Contents** (Ctrl+T)
+  lists the headings of what is on screen (a PDF in Pages: pdf.js's own outline);
+  **Find** (Ctrl+F) lists up to 200 matches of two letters or more (a PDF in Pages:
+  its text read page by page). Run in the page, kept nowhere: no search history,
+  no index. Null Reader Mobile 0.11.0 has the same (`Outline.kt`) except in
+  Pages, where `PdfRenderer` gives neither, so it says to use Reflow.
 - **Plan:** 1 text, Markdown, bookmarks, RAM (0.1.0); 1b Pibrary (0.2.0); 2 its own readers for
   EPUB, FictionBook, ODT, DOCX, RTF, MOBI and CBZ (0.3.0); 3 PDF
   with **pdf.js bundled** (0.4.0; the owner approved this one library, vendored,
@@ -1093,6 +1099,8 @@
   `Prose.kt` and `Markdown.kt` stay faithful ports of `nullreader/src/text.js`
   and `markdown.js` (the hyphen is kept when a line ends in one, for example).
   Change the desktop original and the port in the same pull request.
+- **Contents and Find (0.11.0, `Outline.kt`).** As desktop Null Reader 0.9.0; in PDF
+  Pages `PdfRenderer` gives no outline or text, so the menu says to use Reflow.
 - **Plan** (phases): 1 text, Markdown, bookmarks (0.1.0); 2 e-books (EPUB,
   FictionBook, ODT, DOCX, RTF, MOBI, CBZ), ported to Kotlin with
   `java.util.zip`, with the desktop caps (encrypted and zip64 refused, no DOCTYPE

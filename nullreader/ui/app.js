@@ -586,6 +586,147 @@ async function pdfDraw(p, n) {
   }
 }
 
+function textItems() {
+  const out = [];
+  for (const e of blockEls()) out.push({ at: Number(e.dataset.at), level: /^H[1-4]$/.test(e.tagName) ? Number(e.tagName[1]) : 0, text: e.textContent });
+  return out;
+}
+
+async function pdfOutline(p) {
+  const raw = await p.doc.getOutline();
+  const items = [];
+  const walk = async (nodes, depth) => {
+    for (const n of nodes || []) {
+      if (items.length >= 500 || p.closed) return;
+      try {
+        let dest = n.dest;
+        if (typeof dest === 'string') dest = await p.doc.getDestination(dest);
+        if (Array.isArray(dest) && dest[0] !== null && dest[0] !== undefined) {
+          const idx = typeof dest[0] === 'object' ? await p.doc.getPageIndex(dest[0]) : Number(dest[0]);
+          if (Number.isInteger(idx) && idx >= 0) items.push({ at: idx * window.NRReflow.UNIT, level: depth, text: n.title });
+        }
+      } catch {}
+      await walk(n.items, depth + 1);
+    }
+  };
+  await walk(raw, 1);
+  return items;
+}
+
+async function pdfTexts(p, onPage) {
+  if (!p.texts) {
+    p.texts = [];
+    for (let n = 1; n <= p.doc.numPages; n += 1) {
+      const page = await p.doc.getPage(n);
+      const tc = await page.getTextContent();
+      if (p.closed || view.pdf !== p) return null;
+      p.texts.push({ at: (n - 1) * window.NRReflow.UNIT, text: tc.items.map((i) => i.str).join(' ') });
+      if (onPage) onPage(n);
+    }
+  }
+  return p.texts;
+}
+
+function jumpTo(at) {
+  goTo(at);
+  const kids = blockEls();
+  if (!kids.length) return;
+  const e = kids[findIndex(at)];
+  e.classList.add('found');
+  setTimeout(() => e.classList.remove('found'), 2500);
+  $('page').focus();
+}
+
+function hitList(id, rows, onPick) {
+  const ul = el('ul', 'marks-list');
+  ul.id = id;
+  for (const r of rows) {
+    const li = el('li');
+    li.style.paddingLeft = `${Math.max(0, (r.level || 1) - 1) * 1.1}em`;
+    const label = el('span', 'mlabel', r.text);
+    label.tabIndex = 0;
+    label.addEventListener('click', () => onPick(r));
+    label.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') onPick(r);
+    });
+    li.appendChild(label);
+    if (r.meta) li.appendChild(el('span', 'mmeta', r.meta));
+    ul.appendChild(li);
+  }
+  return ul;
+}
+
+async function showContents() {
+  if (!view.book || (view.pdf && !view.pdf.doc)) return;
+  const b = Chrome.box({ id: 'contents-box', title: 'Contents', wide: true });
+  let items;
+  if (pdfPagesShown()) {
+    b.body.replaceChildren(el('p', 'hint', 'Reading the PDF\u2019s contents\u2026'));
+    try {
+      items = await pdfOutline(view.pdf);
+    } catch {
+      items = [];
+    }
+  } else {
+    items = textItems().filter((x) => x.level);
+  }
+  const rows = window.NROutline.contents(items);
+  if (!rows.length) {
+    b.body.replaceChildren(el('p', 'hint', view.pdf && view.pdf.mode === 'pages' ? 'This PDF has no contents list of its own. Reflow lists the headings it finds.' : 'This book has no headings to list.'));
+    return;
+  }
+  b.body.replaceChildren(hitList('contents-list', rows.map((r) => ({ ...r, meta: `${pctOf(r.at)}%` })), (r) => {
+    b.close();
+    jumpTo(r.at);
+  }));
+}
+
+function showFind() {
+  if (!view.book || (view.pdf && !view.pdf.doc)) return;
+  const f = Chrome.field({ placeholder: 'Find in this book', id: 'find-q' });
+  f.input.maxLength = 120;
+  const out = el('div', 'find-out');
+  out.id = 'find-out';
+  let seq = 0;
+  const run = async () => {
+    const mine = (seq += 1);
+    const q = f.input.value;
+    if (q.trim().length < 2) {
+      out.replaceChildren(el('p', 'hint', 'Type at least two letters.'));
+      return;
+    }
+    let items;
+    if (pdfPagesShown()) {
+      out.replaceChildren(el('p', 'hint', 'Reading the PDF\u2019s text\u2026'));
+      items = await pdfTexts(view.pdf, (n) => {
+        if (mine === seq) out.firstChild.textContent = `Reading page ${n} of ${view.pdf.doc.numPages}\u2026`;
+      });
+      if (!items || mine !== seq) return;
+    } else {
+      items = textItems();
+    }
+    const r = window.NROutline.search(items, q);
+    if (!r.hits.length) {
+      out.replaceChildren(el('p', 'hint', 'Not found.'));
+      return;
+    }
+    const note = el('p', 'hint', r.more ? `First ${r.hits.length} matches.` : `${r.hits.length} match${r.hits.length === 1 ? '' : 'es'}.`);
+    note.id = 'find-count';
+    out.replaceChildren(note, hitList('find-hits', r.hits.map((h) => ({ ...h, meta: view.pdf && view.pdf.mode === 'pages' ? `page ${Math.floor(h.at / window.NRReflow.UNIT) + 1}` : `${pctOf(h.at)}%` })), (h) => {
+      b.close();
+      jumpTo(h.at);
+    }));
+  };
+  const b = Chrome.box({
+    id: 'find-box',
+    title: 'Find',
+    wide: true,
+    body: [f.wrap, out],
+    buttons: [{ label: 'Find', cls: 'primary', default: true, id: 'find-go', action: () => { run(); return false; } }, { label: 'Close' }],
+  });
+  f.input.focus();
+}
+
 function addMark() {
   if (!view.book || (view.pdf && !view.pdf.doc)) return;
   const i = currentIndex();
@@ -850,6 +991,8 @@ window.nr.onPibNote((n) => {
 
 menu = Chrome.menu($('menubtn'), $('menu'), [
   { id: 'mark', label: 'Bookmark', enabled: () => Boolean(view.book && (!view.pdf || view.pdf.doc)), title: 'Bookmark this place (Ctrl+D)', action: addMark },
+  { id: 'contentsbtn', label: 'Contents', enabled: () => Boolean(view.book && (!view.pdf || view.pdf.doc)), title: 'Chapters and headings (Ctrl+T)', action: showContents },
+  { id: 'findbtn', label: 'Find', enabled: () => Boolean(view.book && (!view.pdf || view.pdf.doc)), title: 'Find words in this book (Ctrl+F)', action: showFind },
   { id: 'marksbtn', label: 'Bookmarks', title: 'Bookmarks (Ctrl+B)', action: showMarks },
   { id: 'mode', keep: true, label: modeLabel, enabled: modeOn, title: () => (view.pdf ? 'Pages shows the PDF as printed; Reflow shows its text in Readex Pro' : 'Formatted joins wrapped lines into paragraphs; As written keeps the file\'s own line breaks'), action: toggleMode },
   { id: 'smaller', keep: true, label: 'Text smaller', title: 'Smaller text (Ctrl+-)', action: () => resize(-1) },
@@ -878,6 +1021,8 @@ document.addEventListener('keydown', (ev) => {
   if (k === 'o') openDialog();
   else if (k === 'd') addMark();
   else if (k === 'b') showMarks();
+  else if (k === 't') showContents();
+  else if (k === 'f') showFind();
   else if (k === 'l') showPib();
   else if (k === '=' || k === '+') resize(1);
   else if (k === '-') resize(-1);

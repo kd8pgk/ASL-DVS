@@ -41,6 +41,17 @@ async function showMarks(w) {
   await w.waitForSelector('#marks-box');
 }
 
+async function openBox(w, btn, id) {
+  await menuClick(w, btn);
+  await w.waitForSelector(`#${id}`);
+}
+
+async function findFor(w, q) {
+  await openBox(w, 'findbtn', 'find-box');
+  await w.fill('#find-q', q);
+  await w.click('#find-go');
+}
+
 async function closeBox(w, id) {
   if (await w.locator(`#${id}`).count()) {
     await w.keyboard.press('Escape');
@@ -361,6 +372,20 @@ async function main() {
   await win.waitForSelector('#doc .l');
   await setMode(win, 'Formatted');
   await win.waitForSelector('#doc figure.img', { state: 'attached' });
+  await openBox(win, 'contentsbtn', 'contents-box');
+  assert.deepEqual(await win.locator('#contents-list .mlabel').allTextContents(), ['Chapter I', 'Chapter II']);
+  await win.locator('#contents-list .mlabel', { hasText: 'Chapter II' }).click();
+  await win.waitForSelector('#contents-box', { state: 'detached' });
+  await waitFor(() => win.evaluate(() => document.querySelector('#doc h2').classList.contains('found')), 'the heading marked after Contents');
+  await findFor(win, 'AT DAWN');
+  await win.waitForSelector('#find-hits li');
+  assert.equal(await win.locator('#find-hits li').count(), 1);
+  assert.match(await win.textContent('#find-hits .mlabel'), /At dawn the boat was there/);
+  await win.click('#find-hits .mlabel');
+  await win.waitForSelector('#find-box', { state: 'detached' });
+  await findFor(win, 'zzzzq');
+  await waitFor(async () => /Not found/.test((await win.textContent('#find-out')) || ''), 'a search with no match');
+  await closeBox(win, 'find-box');
   fs.writeFileSync(path.join(secret, 'watch.cbz'), BM.makeCbz());
   await app.evaluate(({ BrowserWindow }, p) => BrowserWindow.getAllWindows()[0].webContents.send('open-file', p), path.join(secret, 'watch.cbz'));
   await waitFor(async () => (await win.locator('#doc.comic figure.img img').count()) === 3, 'the comic pages');
@@ -387,6 +412,22 @@ async function main() {
   await waitFor(async () => (await win.locator('#here li').count()) === 1, 'a PDF bookmark');
   assert.equal(await win.textContent('#here .mlabel'), 'Page 1');
   await closeBox(win, 'marks-box');
+  await openBox(win, 'contentsbtn', 'contents-box');
+  assert.match(await win.textContent('#contents-box .hint'), /no contents list of its own/);
+  await closeBox(win, 'contents-box');
+  await findFor(win, 'paragraph 3');
+  await win.waitForSelector('#find-hits li', { timeout: 30000 });
+  assert.equal(await win.locator('#find-hits li').count(), 1);
+  assert.equal(await win.textContent('#find-hits .mmeta'), 'page 2');
+  await win.click('#find-hits .mlabel');
+  await win.waitForSelector('#find-box', { state: 'detached' });
+  await setMode(win, 'Reflow');
+  await win.waitForSelector('#doc h1, #doc h2');
+  await openBox(win, 'contentsbtn', 'contents-box');
+  assert.deepEqual(await win.locator('#contents-list .mlabel').allTextContents(), ['Chapter One', 'Chapter Two']);
+  await closeBox(win, 'contents-box');
+  await setMode(win, 'Pages');
+  await win.waitForSelector('#doc.pdf .pg canvas', { timeout: 20000 });
   await setMode(win, 'Reflow');
   await win.waitForSelector('#doc h1, #doc h2');
   assert.deepEqual(await win.locator('#doc h1, #doc h2').allTextContents(), ['Chapter One', 'Chapter Two']);

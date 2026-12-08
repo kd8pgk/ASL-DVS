@@ -1,6 +1,14 @@
 # Null Reader changelog
 
-Current version: `0.8.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.9.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.9.0 (2026-12-08)
+
+**Contents and Find.** This is a release: new menu items and page logic (`ui/outline.js`). Linux AppImage and Windows exe.
+
+- **Contents** (⋮ menu, Ctrl+T): lists the book's headings (H1 to H4, indented by level, with the percent) from what is on screen, so it covers every format Null Reader reads, and a PDF in **Reflow**. A PDF in **Pages** lists the PDF's own outline (bookmarks) read by pdf.js, or says it has none. Choosing an entry goes there and marks the block for a moment.
+- **Find** (⋮ menu, Ctrl+F): case-insensitive search for two letters or more, a snippet for each match (first 200), the place as a percent (a page number in **Pages**). In **Pages** the PDF's text is read page by page the first time, with progress, and kept for the rest of the visit. Nothing is saved: no history of searches, no index on disk.
+- Both run in the page on what the main process already sent; nothing new reaches the network or the disk. `test/outline.test.js` and the smoke test (EPUB contents and find, PDF pages find and no outline, Reflow contents) cover them.
 
 ## 0.8.0 (2026-12-08)
 
