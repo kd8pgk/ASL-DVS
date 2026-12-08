@@ -1,6 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const SIZES = [14, 15, 16, 17, 19, 21, 23, 26, 29, 33];
-const view = { mode: 'formatted', weight: '300', size: 4, book: null, blocks: [], marks: { here: [], others: [], problem: '' }, editing: '' };
+const view = { mode: 'formatted', weight: '300', size: 4, book: null, blocks: [], marks: { here: [], others: [], problem: '' }, light: false, awake: false };
+const WEIGHTS = [['300', 'Light'], ['400', 'Regular'], ['700', 'Bold']];
+let menu = null;
+let marksOpen = null;
+let pibOpen = null;
 let noticeTimer = null;
 let posTimer = null;
 let placeTimer = null;
@@ -129,12 +133,9 @@ function render(v, at, frac) {
     pdfOpen(v, at, frac);
     return;
   }
-  $('pdfmode').hidden = true;
-  $('mode').hidden = false;
   view.book = v;
   view.blocks = v.blocks;
   view.mode = v.mode;
-  $('mode').value = v.mode;
   view.marks = v.marks;
   const doc = $('doc');
   doc.replaceChildren();
@@ -146,9 +147,8 @@ function render(v, at, frac) {
   $('name').textContent = v.name;
   document.title = `${v.name} - Null Reader`;
   $('name').title = v.name;
-  $('mark').disabled = false;
   $('info').textContent = `${v.title ? `${v.title} \u00b7 ` : ''}${v.encoding} \u00b7 ${sizeText(v.size)}${v.kind === 'markdown' ? ' \u00b7 Markdown' : ''}`;
-  $('mode').disabled = v.kind === 'mono' || v.comic;
+  if (menu) menu.refresh();
   doc.classList.toggle('comic', Boolean(v.comic));
   applyLook();
   drawMarks();
@@ -259,17 +259,87 @@ function headingBefore(i) {
 
 function drawMarks() {
   const m = view.marks || { here: [], others: [], problem: '' };
-  $('marks-problem').hidden = !m.problem;
-  $('marks-problem').textContent = m.problem ? `Note: ${m.problem}.` : '';
-  $('here-h').hidden = !m.here.length;
-  $('others-h').hidden = !m.others.length;
-  $('marks-empty').hidden = Boolean(m.here.length || m.others.length);
-  fillList($('here'), m.here, true);
-  const sorted = m.others.slice().sort((a, b) => a.name.localeCompare(b.name) || a.at - b.at);
-  fillList($('others'), sorted, false);
   for (const e of $('doc').querySelectorAll('.marked')) e.classList.remove('marked');
   const kids = blockEls();
   if (kids.length) for (const b of m.here) kids[findIndex(b.at)].classList.add('marked');
+  if (marksOpen) fillMarks(marksOpen);
+  if (menu) menu.refresh();
+}
+
+function fillMarks(box) {
+  const m = view.marks || { here: [], others: [], problem: '' };
+  const parts = [];
+  if (m.problem) parts.push(el('p', 'reason', `Note: ${m.problem}.`));
+  if (m.here.length) {
+    parts.push(el('h3', 'marks-h', 'In this file'));
+    const ul = el('ul', 'marks-list');
+    ul.id = 'here';
+    fillList(ul, m.here, true);
+    parts.push(ul);
+  }
+  if (m.others.length) {
+    parts.push(el('h3', 'marks-h', 'Other files'));
+    const ul = el('ul', 'marks-list');
+    ul.id = 'others';
+    fillList(ul, m.others.slice().sort((a, b) => a.name.localeCompare(b.name) || a.at - b.at), false);
+    parts.push(ul);
+  }
+  if (!m.here.length && !m.others.length) parts.push(el('p', 'hint', view.book ? 'This book has no bookmarks yet. Choose Bookmark in the menu (Ctrl+D) to keep your place.' : 'No bookmarks yet.'));
+  box.body.replaceChildren(...parts);
+}
+
+async function showMarks() {
+  view.marks = await window.nr.marks();
+  if (marksOpen) marksOpen.close();
+  marksOpen = Chrome.box({
+    id: 'marks-box',
+    title: 'Bookmarks (right-click to rename or remove)',
+    wide: true,
+    onClose: () => {
+      marksOpen = null;
+    },
+  });
+  fillMarks(marksOpen);
+}
+
+function manageMark(b) {
+  Chrome.box({
+    id: 'manage-box',
+    title: b.label || 'Bookmark',
+    buttons: [
+      { label: 'Rename', action: () => renameMark(b) },
+      { label: 'Remove', cls: 'danger', action: () => removeMark(b) },
+      { label: 'Cancel' },
+    ],
+  });
+}
+
+function renameMark(b) {
+  const f = Chrome.field({ value: b.label, id: 'rename-value' });
+  f.input.maxLength = 120;
+  Chrome.box({
+    id: 'rename-box',
+    title: 'Rename bookmark',
+    body: [f.wrap],
+    buttons: [
+      { label: 'Save', cls: 'primary', default: true, action: () => {
+        window.nr.markRename(b.id, f.input.value).then((r) => {
+          view.marks = r.marks;
+          if (r.error) notice(r.error, true);
+          drawMarks();
+        });
+      } },
+      { label: 'Cancel' },
+    ],
+  });
+  setTimeout(() => f.input.select(), 0);
+}
+
+async function removeMark(b) {
+  const r = await window.nr.markRemove(b.id);
+  view.marks = r.marks;
+  if (r.error) notice(r.error, true);
+  drawMarks();
 }
 
 function fillList(ul, list, here) {
@@ -277,58 +347,29 @@ function fillList(ul, list, here) {
   for (const b of list) {
     const li = el('li');
     li.dataset.id = b.id;
-    if (view.editing === b.id) {
-      const input = el('input');
-      input.value = b.label;
-      input.maxLength = 120;
-      input.setAttribute('aria-label', 'Bookmark name');
-      input.addEventListener('keydown', async (ev) => {
-        if (ev.key === 'Enter') {
-          view.editing = '';
-          const r = await window.nr.markRename(b.id, input.value);
-          view.marks = r.marks;
-          if (r.error) notice(r.error, true);
-          drawMarks();
-        } else if (ev.key === 'Escape') {
-          view.editing = '';
-          drawMarks();
-        }
-      });
-      li.appendChild(input);
-      setTimeout(() => input.focus(), 0);
-    } else {
-      const label = el('span', 'mlabel', b.label || `${b.pct}%`);
-      label.tabIndex = 0;
-      label.title = here ? 'Go to this place' : `Find ${b.name} to go to this place`;
-      label.addEventListener('click', () => go(b.id));
-      label.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') go(b.id);
-      });
-      li.appendChild(label);
-    }
+    const label = el('span', 'mlabel', b.label || `${b.pct}%`);
+    label.tabIndex = 0;
+    label.title = here ? 'Go to this place' : `Find ${b.name} to go to this place`;
+    label.addEventListener('click', () => go(b.id));
+    label.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') go(b.id);
+      else if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) {
+        ev.preventDefault();
+        manageMark(b);
+      }
+    });
+    li.appendChild(label);
     li.appendChild(el('span', 'mmeta', here ? `${b.pct}%` : `${b.name} \u00b7 ${b.pct}%`));
-    const actions = el('div', 'actions');
-    const ren = el('button', '', 'Rename');
-    ren.type = 'button';
-    ren.addEventListener('click', () => {
-      view.editing = b.id;
-      drawMarks();
+    li.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      manageMark(b);
     });
-    const del = el('button', 'danger', 'Remove');
-    del.type = 'button';
-    del.addEventListener('click', async () => {
-      const r = await window.nr.markRemove(b.id);
-      view.marks = r.marks;
-      if (r.error) notice(r.error, true);
-      drawMarks();
-    });
-    actions.append(ren, del);
-    li.appendChild(actions);
     ul.appendChild(li);
   }
 }
 
 async function go(id) {
+  if (marksOpen) marksOpen.close();
   const r = await window.nr.markGo(id, view.mode);
   if (r.canceled) return;
   if (r.error) {
@@ -382,14 +423,11 @@ async function pdfOpen(v, at, frac) {
   view.book = v;
   view.blocks = [];
   view.marks = v.marks;
-  $('mode').hidden = true;
-  $('pdfmode').hidden = false;
-  $('pdfmode').value = p.mode;
   $('empty').hidden = true;
   $('name').textContent = v.name;
   $('name').title = v.name;
   document.title = `${v.name} - Null Reader`;
-  $('mark').disabled = true;
+  if (menu) menu.refresh();
   $('doc').replaceChildren();
   $('doc').hidden = false;
   $('where').textContent = 'Opening\u2026';
@@ -428,7 +466,7 @@ async function pdfOpen(v, at, frac) {
     } catch {}
     v.title = title;
     $('info').textContent = `${title ? `${title} \u00b7 ` : ''}PDF \u00b7 ${doc.numPages} page${doc.numPages === 1 ? '' : 's'} \u00b7 ${sizeText(v.size)}`;
-    $('mark').disabled = false;
+    if (menu) menu.refresh();
     const start = frac > 0 ? Math.floor(frac * v.length) : at || 0;
     await pdfShow(start);
   } catch (err) {
@@ -462,7 +500,8 @@ async function pdfShow(at) {
     if (!p.reflow.length) notice('this PDF has no text to reflow (it may be scanned pictures); showing the pages');
     if (!p.reflow.length) {
       p.mode = 'pages';
-      $('pdfmode').value = 'pages';
+      view.pdfMode = 'pages';
+      if (menu) menu.refresh();
       return pdfShow(at);
     }
     const frag = document.createDocumentFragment();
@@ -524,25 +563,31 @@ async function pdfDraw(p, n) {
   }
 }
 
-async function addMark() {
-  if (!view.book) return;
+function addMark() {
+  if (!view.book || (view.pdf && !view.pdf.doc)) return;
   const i = currentIndex();
   const at = currentAt();
   const pct = pctOf(at);
   const head = pdfPagesShown() ? `Page ${i + 1}` : headingBefore(i);
-  const label = head || (view.pdf ? `Page ${Math.floor(at / window.NRReflow.UNIT) + 1}` : `Place at ${pct}%`);
-  const r = await window.nr.markAdd(at, pct, label);
-  if (r.marks) view.marks = r.marks;
-  if (r.error) notice(r.error, true);
-  else notice(`Bookmarked: ${r.entry.label}`);
-  drawMarks();
-  if (!r.error) toggleMarks(true);
-}
-
-function toggleMarks(open) {
-  const show = typeof open === 'boolean' ? open : $('marks').hidden;
-  $('marks').hidden = !show;
-  $('marksbtn').setAttribute('aria-expanded', String(show));
+  const f = Chrome.field({ value: head || (view.pdf ? `Page ${Math.floor(at / window.NRReflow.UNIT) + 1}` : `${pct}%`), id: 'mark-label' });
+  f.input.maxLength = 120;
+  Chrome.box({
+    id: 'addmark-box',
+    title: 'Add bookmark',
+    body: [f.wrap],
+    buttons: [
+      { label: 'Add', cls: 'primary', default: true, action: () => {
+        window.nr.markAdd(at, pct, f.input.value).then((r) => {
+          if (r.marks) view.marks = r.marks;
+          if (r.error) notice(r.error, true);
+          else notice(`Bookmarked: ${r.entry.label}`);
+          drawMarks();
+        });
+      } },
+      { label: 'Cancel' },
+    ],
+  });
+  setTimeout(() => f.input.select(), 0);
 }
 
 function opened(r) {
@@ -569,6 +614,51 @@ async function setMode(mode) {
   if (r.view) render(r.view, at);
 }
 
+function modeOn() {
+  if (!view.book) return false;
+  if (view.pdf) return Boolean(view.pdf.doc);
+  return !(view.book.kind === 'mono' || view.book.comic);
+}
+
+function modeLabel() {
+  if (view.pdf) return view.pdf.mode === 'reflow' ? 'Pages' : 'Reflow';
+  return view.mode === 'written' ? 'Formatted' : 'As written';
+}
+
+function toggleMode() {
+  if (!modeOn()) return;
+  if (view.pdf) {
+    const at = currentAt();
+    view.pdfMode = view.pdf.mode === 'reflow' ? 'pages' : 'reflow';
+    view.pdf.mode = view.pdfMode;
+    pdfShow(at).then(() => menu.refresh());
+    return;
+  }
+  setMode(view.mode === 'written' ? 'formatted' : 'written').then(() => menu.refresh());
+}
+
+function turn(dir) {
+  if (!view.book) return;
+  const p = $('page');
+  p.scrollBy({ top: dir * Math.round(p.clientHeight * 0.9), behavior: 'smooth' });
+}
+
+function nextWeight() {
+  const i = WEIGHTS.findIndex((w) => w[0] === view.weight);
+  view.weight = WEIGHTS[(i + 1) % WEIGHTS.length][0];
+  applyLook();
+}
+
+function toggleTheme() {
+  view.light = !view.light;
+  document.body.classList.toggle('light', view.light);
+}
+
+async function toggleAwake() {
+  view.awake = Boolean(await window.nr.awake(!view.awake));
+  menu.refresh();
+}
+
 function resize(step) {
   const at = currentAt();
   if (pdfPagesShown()) {
@@ -583,27 +673,8 @@ function resize(step) {
 }
 
 $('open').addEventListener('click', openDialog);
-$('mode').addEventListener('change', () => setMode($('mode').value));
-$('pdfmode').addEventListener('change', () => {
-  view.pdfMode = $('pdfmode').value;
-  if (!view.pdf) return;
-  const at = currentAt();
-  view.pdf.mode = view.pdfMode;
-  pdfShow(at);
-});
-$('weight').addEventListener('change', () => {
-  view.weight = $('weight').value;
-  applyLook();
-});
-$('smaller').addEventListener('click', () => resize(-1));
-$('larger').addEventListener('click', () => resize(1));
-$('mark').addEventListener('click', addMark);
-$('marksbtn').addEventListener('click', async () => {
-  const r = await window.nr.marks();
-  view.marks = r;
-  drawMarks();
-  toggleMarks();
-});
+$('prev').addEventListener('click', () => turn(-1));
+$('next').addEventListener('click', () => turn(1));
 $('page').addEventListener('scroll', () => {
   clearTimeout(posTimer);
   posTimer = setTimeout(showWhere, 80);
@@ -684,6 +755,7 @@ function shelfResult(r) {
 }
 
 async function openShelf(it) {
+  if (pibOpen) pibOpen.close();
   notice(`Fetching ${it.name}\u2026`);
   const r = await window.nr.pibOpen(it.kind, it.id, view.mode);
   if (r.error) {
@@ -696,11 +768,19 @@ async function openShelf(it) {
   drawPib();
 }
 
-async function togglePib(open) {
-  const show = typeof open === 'boolean' ? open : $('pib').hidden;
-  $('pib').hidden = !show;
-  $('pibbtn').setAttribute('aria-expanded', String(show));
-  if (!show) return;
+async function showPib() {
+  if (pibOpen) return;
+  const node = $('pib');
+  pibOpen = Chrome.box({
+    id: 'pib-box',
+    title: 'Pibrary',
+    wide: true,
+    body: [node],
+    onClose: () => {
+      pibOpen = null;
+      $('holder').appendChild(node);
+    },
+  });
   const s = await window.nr.pibState();
   pib.saved = s.saved;
   pib.origin = s.origin;
@@ -709,7 +789,6 @@ async function togglePib(open) {
   if (!pib.origin) ($('pib-addr').value ? $('pib-pass') : $('pib-addr')).focus();
 }
 
-$('pibbtn').addEventListener('click', () => togglePib());
 $('pib-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   $('pib-connect').disabled = true;
@@ -746,25 +825,17 @@ window.nr.onPibNote((n) => {
   drawPib();
 });
 
-function closeMenu() {
-  $('menu').hidden = true;
-  $('menubtn').setAttribute('aria-expanded', 'false');
-}
-$('menubtn').addEventListener('click', () => {
-  $('menu').hidden = !$('menu').hidden;
-  $('menubtn').setAttribute('aria-expanded', $('menu').hidden ? 'false' : 'true');
-});
-$('menu').addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (b && !b.hasAttribute('data-keep')) closeMenu();
-});
-$('menu').addEventListener('change', closeMenu);
-document.addEventListener('mousedown', (e) => {
-  if (!$('menu').hidden && !$('menu').contains(e.target) && !$('menubtn').contains(e.target)) closeMenu();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeMenu();
-});
+menu = Chrome.menu($('menubtn'), $('menu'), [
+  { id: 'mark', label: 'Bookmark', enabled: () => Boolean(view.book && (!view.pdf || view.pdf.doc)), title: 'Bookmark this place (Ctrl+D)', action: addMark },
+  { id: 'marksbtn', label: 'Bookmarks', title: 'Bookmarks (Ctrl+B)', action: showMarks },
+  { id: 'mode', keep: true, label: modeLabel, enabled: modeOn, title: () => (view.pdf ? 'Pages shows the PDF as printed; Reflow shows its text in Readex Pro' : 'Formatted joins wrapped lines into paragraphs; As written keeps the file\'s own line breaks'), action: toggleMode },
+  { id: 'smaller', keep: true, label: 'Text smaller', title: 'Smaller text (Ctrl+-)', action: () => resize(-1) },
+  { id: 'larger', keep: true, label: 'Text larger', title: 'Larger text (Ctrl+=)', action: () => resize(1) },
+  { id: 'weight', keep: true, label: () => `Text: ${(WEIGHTS.find((w) => w[0] === view.weight) || WEIGHTS[0])[1]}`, title: 'Font weight', action: nextWeight },
+  { id: 'theme', label: () => (view.light ? 'Theme: Light' : 'Theme: Dark'), title: 'Light or dark page (not saved)', action: toggleTheme },
+  { id: 'awake', keep: true, label: () => (view.awake ? 'Awake: on' : 'Awake: off'), title: 'Keep the screen on while Null Reader is open (not saved)', action: toggleAwake },
+  { id: 'pibbtn', label: 'Pibrary…', title: 'Books on your Pibrary (Ctrl+L)', action: showPib },
+]);
 window.nr.version().then((v) => {
   $('ver').textContent = v;
 });
@@ -774,8 +845,8 @@ document.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
   if (k === 'o') openDialog();
   else if (k === 'd') addMark();
-  else if (k === 'b') $('marksbtn').click();
-  else if (k === 'l') togglePib();
+  else if (k === 'b') showMarks();
+  else if (k === 'l') showPib();
   else if (k === '=' || k === '+') resize(1);
   else if (k === '-') resize(-1);
   else if (k === '0') {

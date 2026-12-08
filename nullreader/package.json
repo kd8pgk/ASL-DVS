@@ -1,7 +1,7 @@
 {
   "name": "null-reader",
   "productName": "Null Reader",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A private reader for PDF (pages or reflowed), e-books (EPUB, Kindle, FictionBook, Word, OpenDocument, RTF, comics), text and Markdown in Readex Pro, with books from your Pibrary: runs in a RAM folder and keeps nothing but its bookmarks",
   "private": true,
   "main": "src/main.js",

@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('nr', {
   markRename: (id, label) => ipcRenderer.invoke('mark-rename', String(id || ''), String(label || '')),
   markGo: (id, mode) => ipcRenderer.invoke('mark-go', String(id || ''), String(mode || '')),
   closeBook: () => ipcRenderer.invoke('close-book'),
+  awake: (on) => ipcRenderer.invoke('awake', Boolean(on)),
   pdfData: () => ipcRenderer.invoke('pdf-data'),
   pdfPages: (n) => ipcRenderer.invoke('pdf-pages', Number(n)),
   pdfAsset: (kind, filename) => ipcRenderer.invoke('pdf-asset', String(kind || ''), String(filename || '')),

@@ -1,6 +1,17 @@
 # Null Reader changelog
 
-Current version: `0.5.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.6.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.6.0 (2026-12-08)
+
+**Works like Null Reader Mobile.** The page follows the phone app's workflow, as closely as a desktop allows. This is a release: the page's behaviour changed, and the main process gained the Awake switch. Reading, the formats, bookmarks on disk, Pibrary and the lockdown are unchanged. The Windows exe gets the same page.
+
+- **Top row as on the phone:** Open…, the file name, **Prev** and **Next** (one screen back or on, smooth), then **⋮**.
+- **Menu as on the phone** (`ui/chrome.js`, `ui/chrome.css`, exact copies of Null Downloader's): Bookmark, Bookmarks, the view switch, Text smaller, Text larger, then Text: Light/Regular/Bold (desktop only, kept), Theme, Awake and Pibrary…. The view switch names what it switches to, as on the phone: **As written** / **Formatted**, or for a PDF **Reflow** / **Pages**. Items that need a book are greyed out until one is open. The drop-downs are gone.
+- **Bookmark** asks for a name in a box, with the heading (or the page, or the percent) filled in, as on the phone. **Bookmarks** opens a box: this file's bookmarks and, desktop only, the other files'. Click one to go there; right-click it (or the menu key) for **Rename** or **Remove**, the desktop's long-press. The side panel is gone.
+- **Theme: Dark / Light** (new): a paper-coloured page with dark text, as on the phone. Not saved.
+- **Awake: off / on** (new): keeps the screen from sleeping while Null Reader is open (Electron's `powerSaveBlocker`, `prevent-display-sleep`). Not saved; it ends when the app closes.
+- **Pibrary…** opens in a box instead of a side pane (the phone has no Pibrary). Picking a book closes it. Ctrl+L still opens it, Ctrl+B the bookmarks, Ctrl+D a bookmark.
 
 ## 0.5.0 (2026-12-05)
 
