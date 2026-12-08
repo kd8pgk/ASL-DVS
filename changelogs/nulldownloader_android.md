@@ -1,6 +1,16 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.22.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.23.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.23.0 (2026-12-08)
+
+**Project Gutenberg and LibriVox**, as on the desktop app (Null Downloader 0.7.0), in `Books.kt`.
+
+- **A Project Gutenberg book link** (`https://www.gutenberg.org/ebooks/1342`) is read from its catalogue record only (`/ebooks/<n>.rdf`, 2 MB at most). The row shows the title, author, language and rights, and **Choose format** lists what the record offers, smallest first: EPUB without images, EPUB 3, EPUB with images, Kindle (KF8 and older), plain text, HTML. Only files on gutenberg.org are offered. A direct file link (`…/1342.epub.noimages`) still downloads as a file.
+- **A LibriVox book page** (`https://librivox.org/<book>/`) is read once for the book's number, then its catalogue (the LibriVox API, 2 MB at most). **Choose format** offers the book chapter by chapter (one MP3 per chapter, each resuming on its own, with the total length) or the whole book as one ZIP. Only files on archive.org are offered (at most 500 chapters).
+- The chosen format is added right after the book's row with fixed names (`Author - Title.epub`, `Author - Title - 01 - Chapter.mp3`) and goes through the same quarantine and release as any file. Nothing is fetched that you did not pick; there is no Follow or bulk download for Gutenberg, and after 10 Gutenberg books in one run the app says that Project Gutenberg asks for its mirrors to be used for larger collections.
+- **Save a credit file** (a tick box in **Choose format**): the app writes `Author - Title - credit.txt` next to the book in Downloads when the book (or its first chapter) is released, with the title, author, source, language and rights (and the readers, for LibriVox). It is written by the app, never downloaded. The credit text is kept with the queue in `queue.json` (it is public, not a secret); a book row itself is looked up again after a restart, like a page or a feed.
+- The lookups follow at most 5 redirects, only within the library's own site and never from https to http.
 
 ## 0.22.0 (2026-12-04)
 

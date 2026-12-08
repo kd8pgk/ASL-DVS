@@ -15,6 +15,8 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var picked = 0
     @Volatile var fixedName = ""
     @Volatile var feed: FeedInfo? = null
+    @Volatile var book: BookInfo? = null
+    @Volatile var credit = ""
     val job = FetchJob(url)
 }
 
@@ -28,6 +30,7 @@ class ItemResult(
     val size: Long = 0,
     val page: PageFiles? = null,
     val feed: FeedInfo? = null,
+    val book: BookInfo? = null,
 )
 
 interface Runner {
@@ -55,7 +58,8 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         const val CANCELLED = "cancelled"
         const val PAGE = "page"
         const val FEED = "feed"
-        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED)
+        const val BOOK = "book"
+        val FINAL = setOf(RELEASED, FAILED, LOGIN, CANCELLED, PAGE, FEED, BOOK)
         val STOPPABLE = setOf(WAITING, FETCHING, PAUSED, READY, FAILED, LOGIN)
 
         fun releasable(views: List<ItemView>): List<Int> = views.filter { it.state == READY && it.verdict == Quarantine.CLEAN }.map { it.id }
@@ -121,6 +125,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     if (r.size > 0) item.size = r.size
                     item.page = r.page
                     item.feed = r.feed
+                    item.book = r.book
                     if (Offenders.disguised(r.verdict, r.reason)) Offenders.note(item.host)
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED
@@ -194,6 +199,27 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
         return added
     }
 
+    fun addBook(id: Int, entries: List<BookEntry>): List<Item> {
+        val added = mutableListOf<Item>()
+        synchronized(lock) {
+            val at = items.indexOfFirst { it.id == id }
+            var pos = if (at >= 0) at + 1 else items.size
+            for (e in entries) {
+                if (items.size >= MAX_ITEMS) break
+                seq += 1
+                val it = Item(seq, e.url, e.host, e.name)
+                it.fixedName = e.name
+                it.credit = e.credit
+                items.add(pos, it)
+                pos += 1
+                added += it
+            }
+            ensureWorker()
+        }
+        kick()
+        return added
+    }
+
     fun addReady(afterId: Int, url: String, host: String, name: String, verdict: String, label: String, sha: String, size: Long, reason: String): Item? {
         val it: Item
         synchronized(lock) {
@@ -221,10 +247,11 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
     fun asFile(id: Int): Boolean {
         synchronized(lock) {
             val it = items.firstOrNull { x -> x.id == id } ?: return false
-            if (it.state != PAGE && it.state != FEED) return false
+            if (it.state != PAGE && it.state != FEED && it.state != BOOK) return false
             it.asFile = true
             it.page = null
             it.feed = null
+            it.book = null
             it.state = WAITING
             it.reason = ""
             it.job.got = 0

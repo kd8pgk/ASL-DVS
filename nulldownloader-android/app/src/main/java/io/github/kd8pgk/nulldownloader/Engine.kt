@@ -320,6 +320,31 @@ object Engine {
         return notice
     }
 
+    @Volatile var gutenbergQueued = 0
+
+    fun pickBook(id: Int, key: String, wantCredit: Boolean): String {
+        val item = queue.get(id) ?: return "That book is gone."
+        val book = item.book ?: return "That book is gone."
+        if (item.state != DownloadQueue.BOOK) return "That book is gone."
+        val (f, entries) = Books.entries(book, key, wantCredit, item.url) ?: return "That format is gone."
+        val room = maxOf(0, DownloadQueue.MAX_ITEMS - queue.size())
+        val added = queue.addBook(id, entries.take(room))
+        if (added.isEmpty()) {
+            say("The queue is full (${DownloadQueue.MAX_ITEMS}).")
+            return notice
+        }
+        val credit = wantCredit && entries.any { it.credit.isNotEmpty() }
+        item.reason = "${Books.summary(book)}\nQueued: ${f.label}${if (credit) ", with a credit file" else ""}"
+        var note = ""
+        if (book.site == Gutenberg.SITE) {
+            gutenbergQueued += 1
+            if (gutenbergQueued == Gutenberg.BATCH_NOTE + 1) note = " Project Gutenberg asks that many books not be fetched from its website in a row: for larger collections, use one of its mirrors or its offline catalogue."
+        }
+        val left = entries.size - added.size
+        say((if (added.size == 1) "${added[0].name} added to the queue." else "${added.size} files of ${book.title} added to the queue.") + (if (left > 0) " $left did not fit (the queue holds ${DownloadQueue.MAX_ITEMS})." else "") + note)
+        return notice
+    }
+
     fun follow(id: Int): String {
         val feed = queue.get(id)?.feed ?: return "That feed is gone."
         val msg = FeedWatch.follow(app, feed)
@@ -365,6 +390,21 @@ object Engine {
         } ?: return "${item.name} could not be saved to Downloads. It stays in quarantine."
         queue.markReleased(id, saved.first, saved.second)
         held.delete()
-        return "Saved to Downloads as ${saved.second}."
+        return "Saved to Downloads as ${saved.second}." + saveCredit(item, saved.second)
+    }
+
+    private fun saveCredit(item: Item, savedName: String): String {
+        if (item.credit.isEmpty()) return ""
+        val name = Books.creditName(savedName)
+        val tmp = File(downloader.quarantine, "${item.id}.credit")
+        return try {
+            tmp.writeText(item.credit + "\n", Charsets.UTF_8)
+            val r = Saver.save(app, tmp, name, "text/plain", Quarantine.sha256(tmp))
+            if (r == null) " The credit file could not be written." else " Credit saved as ${r.second}."
+        } catch (e: Exception) {
+            " The credit file could not be written."
+        } finally {
+            tmp.delete()
+        }
     }
 }
