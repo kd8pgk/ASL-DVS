@@ -275,6 +275,11 @@ async function main() {
   if (pibServer) {
     await menuClick(win, 'pibbtn');
     await win.waitForSelector('#pib-box #pib-form');
+    await app.evaluate(({ clipboard }) => clipboard.writeText('secret-from-elsewhere'));
+    await win.click('#pib-pass');
+    await win.keyboard.press('Control+V');
+    await waitFor(async () => (await app.evaluate(({ clipboard }) => clipboard.readText())) === '', 'the clipboard is cleared after a paste into a field');
+    await win.fill('#pib-pass', '');
     await win.fill('#pib-addr', '8.8.8.8');
     await win.fill('#pib-pass', 'shelf-pass');
     await win.click('#pib-connect');

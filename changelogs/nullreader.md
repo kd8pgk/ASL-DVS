@@ -1,6 +1,12 @@
 # Null Reader changelog
 
-Current version: `0.6.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+Current version: `0.7.0`. The app is in `nullreader/`; its version is `version` in `nullreader/package.json`. Newest entries first.
+
+## 0.7.0 (2026-12-08)
+
+**The clipboard is cleared after a paste into a field**, as in every other Null app (Null Downloader 0.16.0, the Mobile apps). This is a release: a paste hook and a main-process handler were added.
+
+- A real (trusted) paste into any text box or field of the window (the Pibrary address and password, the bookmark name boxes) empties the clipboard right after (`clear-clipboard`), so a password copied from a manager does not stay on the clipboard. The smoke test pastes into the Pibrary password field and checks the clipboard is empty.
 
 ## 0.6.0 (2026-12-08)
 
