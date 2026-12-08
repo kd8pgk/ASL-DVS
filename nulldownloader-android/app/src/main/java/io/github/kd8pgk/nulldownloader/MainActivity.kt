@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -376,6 +377,7 @@ class MainActivity : Activity() {
         DownloadQueue.LOGIN -> "Needs a sign-in"
         DownloadQueue.PAGE -> if (v.reason.startsWith("GitHub ")) "GitHub releases" else "Web page"
         DownloadQueue.FEED -> "Podcast feed" + if (FeedWatch.following(v.url)) " (following)" else ""
+        DownloadQueue.BOOK -> if (Engine.queue.get(v.id)?.book?.site == Gutenberg.SITE) "Project Gutenberg book" else "LibriVox audiobook"
         else -> "Cancelled"
     }
 
@@ -448,6 +450,10 @@ class MainActivity : Activity() {
                 val files = q.get(id)?.page?.files ?: emptyList()
                 (if (files.isNotEmpty()) listOf("Choose files" to { choose(id) }) else emptyList()) +
                     listOf("Download the page itself" to { q.asFile(id); Unit }, "Open in browser" to { browse(v.url) }, "Remove" to { q.remove(id); Unit })
+            }
+            DownloadQueue.BOOK -> {
+                val formats = q.get(id)?.book?.formats ?: emptyList()
+                (if (formats.isNotEmpty()) listOf("Choose format" to { chooseBook(id) }) else emptyList()) + listOf("Remove" to { q.remove(id); Unit })
             }
             DownloadQueue.FAILED -> listOf("Retry" to { q.resume(id); Unit }, "Remove" to { q.remove(id); Unit })
             DownloadQueue.CANCELLED -> listOf("Remove" to { q.remove(id); Unit })
@@ -562,6 +568,45 @@ class MainActivity : Activity() {
             }
             .setNeutralButton("Add newest $newest") { _, _ ->
                 Engine.pickEpisodes(id, eps.take(newest).map { it.key })
+                askNotes()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun chooseBook(id: Int) {
+        val item = Engine.queue.get(id) ?: return
+        val book = item.book ?: return
+        if (book.formats.isEmpty()) return
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        val note = TextView(this)
+        note.text = "${Books.kind(book)}. Choose a format; it is added right after this row."
+        note.textSize = 13f
+        box.addView(note)
+        val group = RadioGroup(this)
+        group.orientation = RadioGroup.VERTICAL
+        val keys = HashMap<Int, String>()
+        for (f in book.formats) {
+            val r = RadioButton(this)
+            r.id = View.generateViewId()
+            val extra = Books.note(book, f)
+            r.text = if (extra.isEmpty()) f.label else "${f.label}  ($extra)"
+            keys[r.id] = f.key
+            group.addView(r)
+        }
+        group.check(group.getChildAt(0).id)
+        box.addView(group)
+        val credit = CheckBox(this)
+        credit.text = "Save a credit file (title, author, licence, source)"
+        box.addView(credit)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(item.name)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Queue") { _, _ ->
+                val key = keys[group.checkedRadioButtonId] ?: return@setPositiveButton
+                Engine.pickBook(id, key, credit.isChecked)
                 askNotes()
             }
             .setNegativeButton("Cancel", null)

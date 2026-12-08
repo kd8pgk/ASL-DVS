@@ -1043,7 +1043,8 @@
   sign-in (in memory only) (0.3.0); 4 hand-off from Null Browser Mobile, the
   card naming the sender, a sign-in only from a key-checked Null Browser
   (`HandOffActivity`) (0.4.0, with Null Browser Mobile 0.11.0); 5 podcasts
-  and feeds (0.5.0); then Project Gutenberg and LibriVox, as on desktop.
+  and feeds (0.5.0); 6 Project Gutenberg and LibriVox, as on desktop, with the
+  ticked credit file written on release (0.23.0, `Books.kt`).
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
   an entry at the top of `changelogs/nulldownloader_android.md` with its

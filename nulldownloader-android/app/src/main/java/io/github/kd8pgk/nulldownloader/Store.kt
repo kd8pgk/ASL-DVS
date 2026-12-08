@@ -13,7 +13,7 @@ object QueueStore {
     const val MAX_NUMBER = 1e15
     private val STATES = setOf(
         DownloadQueue.WAITING, DownloadQueue.FETCHING, DownloadQueue.PAUSED, DownloadQueue.CHECKING, DownloadQueue.READY,
-        DownloadQueue.RELEASED, DownloadQueue.FAILED, DownloadQueue.LOGIN, DownloadQueue.PAGE, DownloadQueue.FEED,
+        DownloadQueue.RELEASED, DownloadQueue.FAILED, DownloadQueue.LOGIN, DownloadQueue.PAGE, DownloadQueue.FEED, DownloadQueue.BOOK,
     )
     private val VERDICTS = setOf("", Quarantine.CLEAN, Quarantine.PROGRAM, Quarantine.HELD)
     private val SHA = Regex("^[0-9a-f]{64}$")
@@ -46,7 +46,7 @@ object QueueStore {
             val fields = listOf(
                 "url" to it.url, "host" to it.host, "name" to it.name, "state" to it.state, "reason" to it.reason,
                 "verdict" to it.verdict, "label" to it.label, "sha" to it.sha, "saved" to it.saved, "savedName" to it.savedName,
-                "fixedName" to it.fixedName, "expect" to it.expect, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
+                "fixedName" to it.fixedName, "expect" to it.expect, "credit" to it.credit, "validator" to j.validator, "type" to j.type, "serverName" to j.serverName, "finalUrl" to j.finalUrl,
             )
             b.append("{\"id\":").append(it.id)
             for ((k, v) in fields) b.append(',').append(quote(k)).append(':').append(quote(v))
@@ -68,12 +68,13 @@ object QueueStore {
         if (state !in STATES) return null
         val id = count(m["id"]).toInt()
         val it = Item(if (id in 1..1_000_000) id else 0, link.url, link.host, Names.safe(MiniJson.text(m["name"], MAX_TEXT).ifEmpty { Names.fromUrl(link.url) }))
-        val reread = state == DownloadQueue.PAGE || state == DownloadQueue.FEED
+        val reread = state == DownloadQueue.PAGE || state == DownloadQueue.FEED || state == DownloadQueue.BOOK
         it.state = if (reread) DownloadQueue.WAITING else state
         it.reason = if (reread) "" else MiniJson.text(m["reason"], MAX_TEXT)
         val fixed = MiniJson.text(m["fixedName"], MAX_TEXT)
         it.fixedName = if (fixed.isEmpty()) "" else Names.safe(fixed)
         it.asFile = m["asFile"] == true
+        it.credit = Books.cleanCredit(MiniJson.text(m["credit"], Books.MAX_CREDIT + 200))
         it.expect = MiniJson.text(m["expect"], 64).takeIf { s -> SHA.matches(s) } ?: ""
         it.verdict = MiniJson.text(m["verdict"], 20).takeIf { v -> v in VERDICTS } ?: ""
         it.label = MiniJson.text(m["label"], 60)
@@ -141,6 +142,7 @@ object QueueStore {
         copy.asFile = it.asFile
         copy.fixedName = it.fixedName
         copy.expect = it.expect
+        copy.credit = it.credit
         if (copy.state == DownloadQueue.READY) {
             copy.state = DownloadQueue.WAITING
             copy.verdict = ""
