@@ -18,6 +18,29 @@ function notice(text, bad) {
   if (text) noticeTimer = setTimeout(() => notice(''), 8000);
 }
 
+let launcher = null;
+
+function launcherLabel() {
+  if (!launcher || !launcher.installed) return 'Add to menu';
+  return launcher.fromInstalled ? 'Remove from menu' : 'Update menu copy';
+}
+
+function launcherTitle() {
+  const win = Boolean(launcher && launcher.win);
+  if (!launcher || !launcher.installed) return win ? 'Copy this exe into your user folder and add Null Reader to the Start menu and the desktop' : 'Copy this AppImage into your home folder and add Null Reader to your applications menu and desktop, so it shows in Open with for books and PDFs';
+  if (!launcher.fromInstalled) return `Replace the copy the menu starts (${launcher.installedVersion || 'unknown version'}) with this one`;
+  return win ? 'Take Null Reader out of the Start menu and off the desktop' : 'Take Null Reader out of your applications menu and desktop';
+}
+
+async function launcherClick() {
+  if (!launcher) return;
+  const removing = launcher.installed && launcher.fromInstalled;
+  const r = await (removing ? window.nr.removeLauncher() : window.nr.addLauncher());
+  if (r && r.status) launcher = r.status;
+  if (r && (r.error || r.message)) notice(r.error || r.message, Boolean(r.error));
+  if (menu) menu.refresh();
+}
+
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -835,7 +858,12 @@ menu = Chrome.menu($('menubtn'), $('menu'), [
   { id: 'theme', label: () => (view.light ? 'Theme: Light' : 'Theme: Dark'), title: 'Light or dark page (not saved)', action: toggleTheme },
   { id: 'awake', keep: true, label: () => (view.awake ? 'Awake: on' : 'Awake: off'), title: 'Keep the screen on while Null Reader is open (not saved)', action: toggleAwake },
   { id: 'pibbtn', label: 'Pibrary…', title: 'Books on your Pibrary (Ctrl+L)', action: showPib },
+  { id: 'launcher', shown: () => Boolean(launcher && launcher.available), label: launcherLabel, title: launcherTitle, action: launcherClick },
 ]);
+window.nr.launcherStatus().then((st) => {
+  launcher = st || null;
+  if (menu) menu.refresh();
+});
 window.nr.version().then((v) => {
   $('ver').textContent = v;
 });
@@ -880,6 +908,11 @@ document.addEventListener('drop', async (ev) => {
 });
 
 window.nr.onOpenFile(async (p) => opened(await window.nr.openPath(p, view.mode)));
+window.nr.onOfferFile(async (name) => {
+  const yes = await Chrome.confirm({ title: `Open ${name}?`, text: 'Another app asked Null Reader to open this file. Nothing opens until you say so.', yes: 'Open', no: 'Ignore' });
+  if (yes) opened(await window.nr.offerOpen(view.mode));
+  else window.nr.offerIgnore();
+});
 window.nr.marks().then((m) => {
   view.marks = m;
   drawMarks();

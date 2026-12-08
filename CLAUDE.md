@@ -732,13 +732,23 @@
   policy has no `connect-src`. Reflow is `ui/reflow.js` (also loaded by the unit
   tests). PDF places are page-based (`PDF_UNIT` 10000 per page); a Pibrary PDF's
   place uses the key `book:@pdf/<rel>:<size>`.
+- **Add to menu and `nullreader:` links (0.8.0, `src/launcher.js`,
+  `src/winlauncher.js`, `src/offer.js`).** Same as the other apps' launcher
+  (AppImage or portable exe only, nothing written until the button is pressed):
+  the copy, the menu entry, the icon, the Desktop entry and `nullreader:` in
+  `~/.config/mimeapps.list` (Windows `setAsDefaultProtocolClient`). The entry lists
+  the book types for **Open with** and **takes no file type as default**. A
+  `nullreader:` link carries one absolute path and only shows **Open / Ignore**;
+  network paths are refused and the page sees only the file name. A written
+  exception to "bookmarks are the only thing written", after a click.
 - **Lockdown**, like the other apps: every page request cancelled (only
   `file:` loads; the main process talks only to the connected Pibrary), sandbox on, no Node in the page, no devtools, permissions
   denied, no navigation or new windows, GPU acceleration off, debugging
   switches refused when packaged, no updater, telemetry, crash reporter or log.
 - **Copies:** `DISABLED_FEATURES`, `SWITCHES`, `UNSAFE_SWITCHES`,
   `unsafeSwitches`, `ramBase`, `ownerTag`, `prelaunchDir` and `alive` are exact
-  copies from `nullbrowser/src/`, and `removeRamDir` from `nulldownloader/src/`
+  copies from `nullbrowser/src/`, and so are `desktopDirFrom`, `execQuote`, `readText`
+  and `writeAtomic` in `src/launcher.js`, and `removeRamDir` from `nulldownloader/src/`
   (`JS_COPIES`). The `rammaid*` names stay in `nullbrowser/` only.
 - **Version** is `version` in `nullreader/package.json` (`X.Y.Z`); any change
   under `nullreader/` raises it and adds an entry at the top of

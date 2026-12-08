@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, Menu, ipcMain, session, dialog, screen, clipboard, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, dialog, screen, clipboard, powerSaveBlocker, shell } = require('electron');
 const P = require('./policy');
 const R = require('./ram');
 const T = require('./text');
@@ -9,6 +9,9 @@ const M = require('./markdown');
 const B = require('./bookmarks');
 const PB = require('./pibrary');
 const F = require('./formats');
+const LN = require('./launcher');
+const WL = require('./winlauncher');
+const OF = require('./offer');
 const PDF_UNIT = 10000;
 const MAX_PDF_BYTES = 128 * 1024 * 1024;
 const VENDOR = path.join(__dirname, '..', 'ui', 'vendor', 'pdfjs');
@@ -31,6 +34,9 @@ const preDir = R.prelaunchDir(process.env.NULLREADER_PRELAUNCH_DIR);
 const REAL_CONFIG = R.realConfig(process.env, REAL_HOME, Boolean(preDir));
 const ram = preDir ? R.adoptRamDir(preDir) : R.createRamDir(base.dir);
 const START_CWD = process.cwd();
+const IS_WIN = process.platform === 'win32';
+const REAL_WIN = R.winOriginals(process.env);
+const REAL_DESKTOP = IS_WIN ? app.getPath('desktop') : '';
 
 process.env.NULLREADER_REAL_HOME = REAL_HOME;
 process.env.NULLREADER_REAL_CONFIG = REAL_CONFIG;
@@ -69,7 +75,7 @@ const OPEN_FILTERS = [
   { name: 'All files', extensions: ['*'] },
 ];
 
-const st = { win: null, book: null, marks: null, marksProblem: '', pibAddr: '', closing: false, cleaned: false, shelf: [], place: null, placeSent: 0, placeTimer: null, quitting: false };
+const st = { win: null, book: null, marks: null, marksProblem: '', pibAddr: '', closing: false, cleaned: false, shelf: [], place: null, placeSent: 0, placeTimer: null, quitting: false, offer: '' };
 const pib = PB.createClient();
 const PLACE_EVERY_MS = 15000;
 
@@ -227,7 +233,7 @@ function fileFromArgv(argv, cwd) {
   const args = argv.slice(app.isPackaged ? 1 : 2);
   for (const a of args) {
     const s = String(a);
-    if (!s || s.startsWith('-')) continue;
+    if (!s || s.startsWith('-') || OF.isSchemeArg(s)) continue;
     const p = path.resolve(cwd || START_CWD, s.startsWith('file://') ? decodeURIComponent(new URL(s).pathname) : s);
     try {
       if (fs.statSync(p).isFile()) return p;
@@ -236,6 +242,21 @@ function fileFromArgv(argv, cwd) {
     }
   }
   return '';
+}
+
+function offerFromArgv(argv) {
+  return OF.offerFromArgv(argv.slice(app.isPackaged ? 1 : 2), (f) => {
+    try {
+      return fs.statSync(f).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+function offerFile(file) {
+  st.offer = file;
+  send('offer-file', path.basename(file).slice(0, 120));
 }
 
 function harden(ses) {
@@ -394,6 +415,41 @@ ipcMain.handle('pib-forget', () => {
   return { saved: st.pibAddr, note };
 });
 
+const launcherNow = LN.launcherEnv({ packaged: app.isPackaged, env: process.env, home: REAL_HOME });
+const winLauncher = IS_WIN ? WL.winLauncher({ app, shell, env: process.env, real: { ...REAL_WIN, desktop: REAL_DESKTOP } }) : null;
+const launcherStatusNow = () => (winLauncher ? { ...winLauncher.status(), win: true } : LN.launcherStatus(launcherNow.launcherPaths(), launcherNow.runningAppImage(), app.getVersion()));
+ipcMain.handle('offer-open', (e, mode) => {
+  const f = st.offer;
+  st.offer = '';
+  if (!f) return { canceled: true };
+  return openPath(f, mode);
+});
+ipcMain.handle('offer-ignore', () => {
+  st.offer = '';
+  return true;
+});
+ipcMain.handle('launcher-status', () => launcherStatusNow());
+ipcMain.handle('launcher-install', () => {
+  let r;
+  try {
+    let icon = null;
+    try {
+      icon = fs.readFileSync(path.join(__dirname, '..', 'ui', 'icon.png'));
+    } catch {
+      icon = null;
+    }
+    r = winLauncher ? winLauncher.install() : LN.installLauncher({ paths: launcherNow.launcherPaths(), running: launcherNow.runningAppImage(), iconPng: icon, version: app.getVersion() });
+  } catch (err) {
+    return { error: `The launcher could not be added (${err && err.code ? err.code : 'error'}).` };
+  }
+  if (r.error) return { error: r.error };
+  return { ok: true, message: r.shortcut ? 'Added Null Reader to the app menu and the desktop.' : 'Added Null Reader to the app menu.', status: launcherStatusNow() };
+});
+ipcMain.handle('launcher-remove', () => {
+  if (winLauncher) winLauncher.remove();
+  else LN.removeLauncher({ paths: launcherNow.launcherPaths() });
+  return { ok: true, message: 'Removed Null Reader from the app menu and the desktop.', status: launcherStatusNow() };
+});
 ipcMain.handle('clear-clipboard', () => {
   clipboard.clear();
   return true;
@@ -412,7 +468,7 @@ ipcMain.handle('close-book', () => {
   return { marks: marksView() };
 });
 
-function createWindow(first) {
+function createWindow(first, offered) {
   const work = screen.getPrimaryDisplay().workAreaSize;
   st.win = new BrowserWindow({
     width: Math.min(1100, work.width),
@@ -439,6 +495,7 @@ function createWindow(first) {
   st.win.webContents.once('did-finish-load', () => {
     process.stderr.write('shell-ready\n');
     if (first) send('open-file', first);
+    if (offered) offerFile(offered);
   });
   st.win.on('closed', () => {
     st.win = null;
@@ -473,12 +530,14 @@ if (!primary) {
     st.win.focus();
     const f = fileFromArgv(argv, cwd);
     if (f) send('open-file', f);
+    const o = offerFromArgv(argv);
+    if (o) offerFile(o);
   });
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     harden(session.defaultSession);
-    createWindow(fileFromArgv(process.argv, START_CWD));
+    createWindow(fileFromArgv(process.argv, START_CWD), offerFromArgv(process.argv));
   });
 
   app.on('window-all-closed', () => app.quit());
