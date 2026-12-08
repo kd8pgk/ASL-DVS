@@ -225,7 +225,8 @@ object GitHub {
     const val UPDATE_PAGES = 6
     const val UPDATE_PER_PAGE = 50
     val UPDATE_ANDROID = listOf("nullbrowser-android" to "Null Browser Mobile", "nulldownloader-android" to "Null Downloader Mobile", "nullreader-android" to "Null Reader Mobile", "nullreader-reflow-android" to "Null Reader Reflow")
-    val UPDATE_DESKTOP = listOf("nullbrowser" to "Null Browser", "nulldownloader" to "Null Downloader", "nullreader" to "Null Reader")
+    val UPDATE_DESKTOP = listOf("desktop" to "Node Controller Desktop", "nullbrowser" to "Null Browser", "nulldownloader" to "Null Downloader", "nullreader" to "Null Reader")
+    val UPDATE_WINDOWS = listOf("desktop-win" to "Node Controller Desktop Win", "nullbrowser-win" to "Null Browser Win", "nulldownloader-win" to "Null Downloader Win", "nullreader-win" to "Null Reader Win")
     private val FAMILY_RE = Regex("^(.+)-v\\d+(?:\\.\\d+){1,3}$")
 
     fun updateUrl(platform: String) = "https://github.com/$UPDATE_OWNER/$UPDATE_REPO?update=$platform"
@@ -241,13 +242,28 @@ object GitHub {
         return when (u.rawQuery) {
             "update=android" -> "android"
             "update=desktop" -> "desktop"
+            "update=windows" -> "windows"
             else -> null
         }
     }
 
-    fun updateFamilies(platform: String) = if (platform == "android") UPDATE_ANDROID else UPDATE_DESKTOP
+    fun updateFamilies(platform: String) = when (platform) {
+        "android" -> UPDATE_ANDROID
+        "windows" -> UPDATE_WINDOWS
+        else -> UPDATE_DESKTOP
+    }
 
-    fun updateExt(platform: String) = if (platform == "android") "apk" else "appimage"
+    fun platformName(platform: String) = when (platform) {
+        "android" -> "Android"
+        "windows" -> "Windows"
+        else -> "desktop"
+    }
+
+    fun updateExt(platform: String) = when (platform) {
+        "android" -> "apk"
+        "windows" -> "exe"
+        else -> "appimage"
+    }
 
     fun updatesFrom(assets: List<GitHubAsset>, platform: String): List<Pair<String, GitHubAsset>> {
         val families = updateFamilies(platform)
@@ -302,7 +318,7 @@ object GitHub {
             if (updatesFrom(assets, platform).size == families.size) break
         }
         val found = updatesFrom(assets, platform)
-        val name = if (platform == "android") "Android" else "desktop"
+        val name = platformName(platform)
         if (found.isEmpty()) return ItemResult(DownloadQueue.FAILED, "No testing build of the Null $name apps was found on GitHub")
         val current = mutableListOf<String>()
         val files = mutableListOf<PageFile>()

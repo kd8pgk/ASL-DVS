@@ -472,13 +472,13 @@
 - **After a Null Browser build is merged, post its AppImage link** (check the
   release exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/nullbrowser-vX.Y.Z/NullBrowser-X.Y.Z.AppImage`
-- **Bookmarks.** A star button opens a panel of bookmarks, with **Import…**
+- **Bookmarks.** The ⋮ menu's **Bookmarks** (since 0.28.0; it was a star button) opens a panel of bookmarks, with **Import…**
   for a bookmarks export (the `.html` file Chrome, Firefox, Edge and Safari
   write, in the Netscape bookmark format). Only `http://` and `https://`
   links are read in; everything else in the file is skipped. The imported
   list lives only in memory, capped at 500, and is gone once Null Browser
   closes; nothing is written to disk.
-- **Faster JavaScript.** A toolbar button (**JIT: Off**/**JIT: On**) asks
+- **Faster JavaScript.** The ⋮ menu's **JIT: Off**/**JIT: On** asks
   first, then restarts Null Browser as a whole new process with the JIT
   compiler on or off for that run only; nothing is written to disk to
   remember the choice, so the next start is JIT off again.
@@ -513,8 +513,8 @@
 
 - **Null Downloader** (named Desktop Downloader until 0.7.0) is a separate
   download manager in `nulldownloader/`, an Electron app in JavaScript, independent
-  of Null Browser (nothing shared at run time). Linux AppImage. Not on the
-  stable/testing channels.
+  of Null Browser (nothing shared at run time). Linux AppImage and, since 0.17.0,
+  a Windows portable exe (see below). Not on the stable/testing channels.
 - **Naming (0.8.0).** Renamed throughout: folder `nulldownloader/`,
   `changelogs/nulldownloader.md`, workflow and tags `nulldownloader-vX.Y.Z`,
   package `null-downloader`, app id `io.github.kd8pgk.nulldownloader`,
@@ -568,7 +568,7 @@
   gets focus and clears those sites). **Open in browser** and **Open in Null
   Browser** work only after **Links** is on in the ⋮ menu, and it turns itself
   off after one use or a minute (`gate.js` is an exact copy of Null Browser's).
-  A paste into the link box or any sign-in or key field clears the clipboard.
+  A paste into the link box or any sign-in or key field clears the clipboard (Null Reader 0.7.0 does the same for its Pibrary and bookmark fields).
   Line starts Off (Fast).
 - **Hand-off and launcher (0.4.0, `src/launcher.js`).** Links come from the
   command line, a second start (`requestSingleInstanceLock` data) or a `nulldl:`
@@ -663,7 +663,7 @@
   `changelogs/nulldownloader.md` with its "Current version" line updated. No
   comments in its `.js`, `.css` or `.html` files; no runtime libraries (only
   `electron`, `electron-builder` and `@electron/fuses`); Electron 44.x; the
-  shared look in `downloader/ui/style.css`.
+  shared look in `nulldownloader/ui/style.css`.
 - **Run before pushing:** `npm test`, `xvfb-run -a npm run smoke` and, after
   `npm run dist`, `xvfb-run -a npm run check-package` in `nulldownloader/`, plus
   `python3 ci/check_repo.py --base origin/main`. The `nulldownloader` workflow
@@ -990,8 +990,10 @@
   and MP4 `ftyp`/`moov`/`mdat`/fragment boxes are kept (MP4 removed boxes become
   same-size `free` boxes); the desktop app has the same since 0.11.0 (`src/suspect.js`).
 - **Update Null apps (0.18.0, `GitHub.lookupUpdate`).** The ⋮ menu's **Update
-  Null apps…** asks for **Android** or **Desktop** and queues a lookup of the
-  exact link `https://github.com/kd8pgk/ASL-DVS?update=android|desktop`; the
+  Null apps…** asks for **Android**, **Desktop** or **Windows** (desktop 0.21.0,
+  Mobile 0.24.0; a Windows exe leaves the Windows entry out, since Desktop already is
+  it) and queues a lookup of the
+  exact link `https://github.com/kd8pgk/ASL-DVS?update=android|desktop|windows`; the
   answer is the newest testing (pre-release) APK of each Null Android app or
   AppImage of each Null desktop app (`UPDATE_ANDROID`, `UPDATE_DESKTOP`; add a
   new Null app there), listed in the usual page picker. Nothing downloads until

@@ -1,6 +1,14 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.20.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.21.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.21.0 (2026-12-08)
+
+**Update Null apps… can fetch the Windows exes from any system, and lists Node Controller Desktop on Linux too.** This is a release: a new update platform and a changed list.
+
+- The box has a third button, **Windows apps** (`?update=windows`): the newest testing exe of Node Controller Desktop Win, Null Browser Win, Null Downloader Win and Null Reader Win, so a Linux or Android machine can fetch the files for a Windows PC. A Windows exe leaves it out, since **Desktop apps** already means the exes there.
+- **Desktop apps** on Linux now includes Node Controller Desktop (`desktop-vX.Y.Z`), which only the Windows list had.
+- Null Downloader Mobile 0.24.0 has the same (it can also offer the exes).
 
 ## 0.20.0 (2026-12-08)
 

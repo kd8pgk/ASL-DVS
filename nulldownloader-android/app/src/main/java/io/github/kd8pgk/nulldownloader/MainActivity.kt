@@ -250,11 +250,10 @@ class MainActivity : Activity() {
     }
 
     private fun askUpdate() {
+        val platforms = arrayOf("android", "desktop", "windows")
         val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Update Null apps")
-            .setMessage("Get the newest testing build (from the main branch) of the Null apps. You pick the files afterwards; nothing downloads until you tick it.")
-            .setPositiveButton("Android apps") { _, _ -> Engine.addUpdate("android") }
-            .setNeutralButton("Desktop apps") { _, _ -> Engine.addUpdate("desktop") }
+            .setTitle("Update Null apps: newest testing builds")
+            .setItems(arrayOf("Android apps", "Desktop apps (Linux)", "Windows apps")) { _, which -> Engine.addUpdate(platforms[which]) }
             .setNegativeButton("Cancel", null)
             .create()
         d.show()
