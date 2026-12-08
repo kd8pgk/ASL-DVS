@@ -218,7 +218,7 @@ async function main() {
   await win.fill('#link', `${base}/report.pdf\n${base}/drop.bin ${base}/invoice.pdf ftp://nope/x`);
   await win.click('#addbtn');
   await waitFor(async () => (await states(win)).length === 3, 'three items');
-  assert.match(await win.textContent('#notice'), /3 added.*Not added: ftp:\/\/nope\/x: ftp links/);
+  await waitFor(async () => /3 added.*Not added: ftp:\/\/nope\/x: ftp links/.test(await win.textContent('#notice')), 'the notice about the three added and the refused one');
   assert.equal(await win.inputValue('#link'), '');
   await waitFor(async () => (await states(win)).every((s) => s === 'ready'), 'all three in quarantine', 30000);
 
@@ -246,6 +246,8 @@ async function main() {
   await waitFor(async () => (await states(win))[0] === 'released', 'report released');
   assert.deepEqual(fs.readFileSync(path.join(dest, 'report.pdf')), PDF);
   assert.equal(fs.statSync(path.join(dest, 'report.pdf')).mode & 0o111, 0);
+  assert.equal(await btnIn(0, 'Open in Null Reader').isDisabled(), true, 'a released PDF offers Open in Null Reader, off until Null Reader takes its links');
+  assert.equal((await win.evaluate(() => window.dd.state())).nullreader, false);
 
   await btnIn(1, 'Release').click();
   await waitFor(async () => (await states(win))[1] === 'released', 'binary released');
@@ -493,12 +495,13 @@ async function main() {
   assert.equal(log.filter((l) => l.url === '/private.bin?nb=1').pop().cookie, 'sid=ok');
   assert.deepEqual(await handOver({ v: 1, links: [{ url: 'ftp://x' }] }), { ok: false, message: 'no web links' });
 
-  fs.writeFileSync(path.join(lhome, '.config', 'mimeapps.list'), '[Default Applications]\nx-scheme-handler/nullbrowser=nullbrowser.desktop\n');
+  fs.writeFileSync(path.join(lhome, '.config', 'mimeapps.list'), '[Default Applications]\nx-scheme-handler/nullbrowser=nullbrowser.desktop\nx-scheme-handler/nullreader=nullreader.desktop\n');
   await w4.fill('#link', `${base}/private.bin?nb=2`);
   await w4.click('#addbtn');
   await waitFor(async () => ((await stateOf(w4)).items.find((i) => i.url.endsWith('?nb=2')) || {}).state === 'login', 'a private file asks for a sign-in');
   const loginId = (await stateOf(w4)).items.find((i) => i.url.endsWith('?nb=2')).id;
   await waitFor(async () => !(await w4.locator(`#list li[data-id="${loginId}"] button`, { hasText: 'Open in Null Browser' }).isDisabled()), 'Open in Null Browser turns on once Null Browser takes links', 15000);
+  await waitFor(async () => (await stateOf(w4)).nullreader === true, 'Open in Null Reader turns on once Null Reader takes links', 15000);
   await app4.close();
   assert.equal(fs.existsSync(sock), false, 'the socket is removed on quit');
 

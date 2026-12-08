@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('dd', {
   stageDisk: (id) => ipcRenderer.invoke('stage-disk', Number(id)),
   openBrowser: (id) => ipcRenderer.invoke('open-browser', Number(id)),
   openNullBrowser: (id) => ipcRenderer.invoke('open-nullbrowser', Number(id)),
+  openNullReader: (id) => ipcRenderer.invoke('open-nullreader', Number(id)),
   setSignin: (id, name, value) => ipcRenderer.invoke('set-signin', Number(id), String(name || ''), String(value || '')),
   forgetSignin: (id) => ipcRenderer.invoke('forget-signin', Number(id)),
   lookInside: (id) => ipcRenderer.invoke('look-inside', Number(id)),

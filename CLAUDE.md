@@ -609,6 +609,11 @@
   manual/guide/handbook/readme) and scripts (`.py`, `.sh`, `.js`, `.ps1` and
   the like) are left out (the owner's choice). Null Downloader Mobile 0.6.0
   has the same (`GitHub.kt`).
+- **Open in Null Reader (0.22.0, `src/reader.js`).** A released, clean book or
+  document gets this button next to **Open**; it opens `nullreader:<path>` and Null
+  Reader asks before it opens it. Off until Null Reader has taken its links (the
+  same `schemeHandled` check as **Open in Null Browser**); not behind **Links**
+  (it reaches no network).
 - **Hidden code and a second opinion (0.10.0, `src/suspect.js`,
   `src/analyze.js`).** On a held file, **Look inside** finds the hidden parts
   (data after a picture's end, a picture's text blocks, web page code, `#!`

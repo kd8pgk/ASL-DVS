@@ -376,6 +376,11 @@ function buttonsFor(item) {
     }
     case 'released':
       if (item.verdict === 'clean') out.push(b('Open', () => act(window.dd.open(id)), 'primary', 'Open with your usual app'));
+      if (item.readable) {
+        const nr = b('Open in Null Reader', () => act(window.dd.openNullReader(id)), '', last && last.nullreader ? 'Open this book or document in Null Reader (it asks before it opens it)' : 'Needs Null Reader 0.8.0 or later, added to your menu');
+        nr.disabled = !(last && last.nullreader);
+        out.push(nr);
+      }
       out.push(b('Show in folder', () => act(window.dd.show(id))), b('Remove', () => act(window.dd.remove(id))));
       break;
     case 'login': {

@@ -1,6 +1,14 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.21.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.22.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.22.0 (2026-12-08)
+
+**Open in Null Reader.** This is a release: a new button and a new check.
+
+- A released, clean book or document (EPUB, FictionBook, ODT, DOCX, RTF, MOBI, AZW3, CBZ, PDF, text, Markdown: `src/reader.js`) gets **Open in Null Reader** next to **Open**. It asks Null Reader through `nullreader:` (Null Reader 0.8.0 and its **Add to menu**), and Null Reader asks before it opens it. The button is off until Null Reader has taken its links (the same check as **Open in Null Browser**, now one function for both schemes: `~/.config/mimeapps.list` on Linux, `getApplicationNameForProtocol` on Windows).
+- It is not behind **Links**: it opens a file on this computer, it does not reach the internet.
+- **Test fix.** The smoke test read the "3 added" notice as soon as the three items showed, but the notice is set just after they are queued, so on a fast runner it was still empty (this failed the main build of 0.21.0 once). It now waits for the notice.
 
 ## 0.21.0 (2026-12-08)
 
