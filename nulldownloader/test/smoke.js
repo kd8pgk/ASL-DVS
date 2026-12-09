@@ -60,6 +60,13 @@ function podcastXml() {
   return `<?xml version="1.0"?><rss version="2.0"><channel><title>My Show</title>${items}</channel></rss>`;
 }
 const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypisom'), Buffer.from([0, 0, 2, 0]), Buffer.from([0, 0, 0x07, 0xd8]), Buffer.from('mdat'), Buffer.alloc(2000)]);
+const TS = (fill) => {
+  const b = Buffer.alloc(188 * 20, fill);
+  for (let i = 0; i < 20; i += 1) b[i * 188] = 0x47;
+  return b;
+};
+const HLS_MASTER = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\n720/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=640x360\n360/index.m3u8\n';
+const HLS_MEDIA = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\nseg1.ts\n#EXTINF:2,\nseg2.ts\n#EXT-X-ENDLIST\n';
 const SRT = Buffer.from('1\n00:00:01,000 --> 00:00:02,000\nThey are coming to get you\n');
 const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), crypto.randomBytes(3000)]);
 const log = [];
@@ -187,6 +194,12 @@ const server = http.createServer((req, res) => {
       return res.end(fs.readFileSync(path.join(__dirname, 'fixtures', 'peertube-video.json'), 'utf8').replaceAll('https://framatube.org', `http://tube.example:${port}`));
     }
     if (req.url === '/download/web-videos/9c9de5e8-360.mp4') return serveRange(req, res, MP4, { 'content-type': 'video/mp4' });
+    if (req.url === '/hls/ep1/master.m3u8' || req.url === '/hls/ep1/360/index.m3u8' || req.url === '/hls/live.m3u8') {
+      res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+      return res.end(req.url === '/hls/ep1/master.m3u8' ? HLS_MASTER : req.url === '/hls/live.m3u8' ? HLS_MEDIA.replace('#EXT-X-ENDLIST\n', '') : HLS_MEDIA);
+    }
+    const seg = /^\/hls\/ep1\/360\/seg([0-2])\.ts$/.exec(req.url);
+    if (seg) return serveRange(req, res, TS(Number(seg[1]) + 1), { 'content-type': 'video/mp2t' });
     if (req.url === '/w/abcdefghijkmnopqrstuvw') {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end('<!doctype html><title>Not a video</title><a href="/doc.pdf">doc</a>');
@@ -674,6 +687,28 @@ async function main() {
   await w7.click('#addbtn');
   await waitFor(async () => ((await find7((i) => i.url === notPt)) || {}).state === 'page', 'a link shaped like a PeerTube video on another kind of site is read as a page', 20000);
   assert.ok(log.some((l) => l.url === '/api/v1/videos/abcdefghijkmnopqrstuvw'), 'the PeerTube API was asked first');
+
+  const hlsUrl = `http://tube.example:${port}/hls/ep1/master.m3u8`;
+  await w7.fill('#link', hlsUrl);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === hlsUrl)) || {}).state === 'book', 'an HLS master list offers its versions', 20000);
+  const hlsItem = await find7((i) => i.url === hlsUrl);
+  assert.deepEqual(hlsItem.book.formats.map((f) => f.label), ['360p, 600 kb/s', '720p, 1.5 Mb/s']);
+  await waitFor(async () => (await w7.locator(`#list li[data-id="${hlsItem.id}"]`).getAttribute('data-state')) === 'book', 'the window shows the stream row', 10000);
+  assert.match(await w7.locator(`#list li[data-id="${hlsItem.id}"]`).textContent(), /Stream/);
+  await win2Click(w7, hlsItem.id, 'Choose format');
+  await w7.waitForSelector('#pick-book');
+  assert.equal(await w7.locator('#book-credit').count(), 0, 'a stream has no credit file');
+  await w7.locator('#pick-book button', { hasText: /^Queue$/ }).click();
+  await waitFor(async () => ((await find7((i) => i.name === 'ep1 (360p).ts')) || {}).state === 'ready', 'the parts of the chosen version download into one file', 20000);
+  const hlsDone = await find7((i) => i.name === 'ep1 (360p).ts');
+  assert.deepEqual([hlsDone.verdict, hlsDone.label, hlsDone.total], ['clean', 'MPEG-TS', 188 * 60]);
+  assert.ok(['/hls/ep1/360/seg0.ts', '/hls/ep1/360/seg1.ts', '/hls/ep1/360/seg2.ts'].every((u) => log.some((l) => l.url === u)), 'every part was fetched');
+  const liveUrl = `http://tube.example:${port}/hls/live.m3u8`;
+  await w7.fill('#link', liveUrl);
+  await w7.click('#addbtn');
+  await waitFor(async () => ((await find7((i) => i.url === liveUrl)) || {}).state === 'failed', 'a live stream is refused', 20000);
+  assert.match((await find7((i) => i.url === liveUrl)).reason, /live stream/);
   await app7.close();
   const walk = (dir) => fs.readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);

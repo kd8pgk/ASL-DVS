@@ -1,6 +1,17 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.23.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.24.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.24.0 (2026-12-09)
+
+**HLS streams** (media plan C). This is a release: a new kind of link and two new file kinds in the quarantine.
+
+- **A stream list** (an `.m3u8` answer that starts with `#EXTM3U` and has HLS tags, `src/hls.js`, 2 MB at most) is recognised after the first fetch, whatever its name or content type. A plain music `.m3u` (no `#EXT-X-TARGETDURATION` or `#EXT-X-STREAM-INF`) is still an ordinary file.
+- **A master list** (several versions) becomes a **Stream** row; **Choose format** lists the versions smallest first (`360p, 800 kb/s`, `720p, 2.5 Mb/s`), at most 24. A version whose sound comes from a separate list says "picture only; the sound is separate", and the sound lists are offered as their own choices (`Sound: English`): the app does not remux the two into one file. There is no credit box for a stream.
+- **A media list** (one version) is downloaded part by part, in order, into one file in the RAM folder (or on disk after **Stage on disk**), each part through the usual fetcher with its retries. The row shows "part 3 of 120" and an estimated total. Paused, stopped or failed, it carries on after the last whole part (kept in `queue.json`: `hlsSeg`, `hlsBytes`, `hlsCount`); if the list changed or the partial file is gone it starts again. The file is named after the stream (`ep1 (720p).ts`; a list called `index`, `master`, `playlist` and the like takes its folder's name) and gets `.ts`, `.mp4` (with an `EXT-X-MAP` init part) or `.aac`, then goes through the usual quarantine and release.
+- **Only open streams.** Any `EXT-X-KEY` or `EXT-X-SESSION-KEY` other than `METHOD=NONE` (AES-128, SAMPLE-AES, FairPlay, Widevine, PlayReady…) is refused with "this stream is encrypted … never removes DRM". A live list (no `#EXT-X-ENDLIST`) is refused, and so are lists whose parts are byte ranges of one file, parts on plain http from an https list, more than 20,000 parts, and a list or part that asks for a sign-in.
+- **Quarantine** (`src/quarantine.js`): new kinds **MPEG-TS** (`video/mp2t`: every 188-byte packet starts with 0x47 and the size adds up) and **AAC** (`audio/aac`: an ADTS frame, after any ID3 timestamp tags). They are matched by content type only, never by the `.ts` name, so a TypeScript file is not taken for a video. A file that starts with ID3 tags and then AAC frames is now named AAC instead of MP3.
+- The smoke test downloads a three-part stream chosen from a master list, and checks that a live list is refused. The Windows exe has the same code. Null Downloader Mobile does not have HLS yet.
 
 ## 0.23.0 (2026-12-08)
 

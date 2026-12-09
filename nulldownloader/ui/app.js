@@ -93,6 +93,7 @@ function bookLabel(book) {
   if (site === 'archive') return 'Internet Archive item';
   if (site === 'commons') return 'Wikimedia Commons file';
   if (site === 'peertube') return 'PeerTube video';
+  if (site === 'hls') return 'Stream';
   return 'Book';
 }
 
@@ -103,6 +104,7 @@ function bookKind(book, long) {
   if (book.site === 'archive') return `Internet Archive item ${book.ident || ''}${long && book.date ? `, ${book.date}` : ''}`.trim();
   if (book.site === 'commons') return `Wikimedia Commons file${book.attribution ? ' (its licence asks for credit)' : ''}`;
   if (book.site === 'peertube') return `PeerTube video${length}`;
+  if (book.site === 'hls') return `A stream in ${book.formats.length} version${book.formats.length === 1 ? '' : 's'}`;
   return 'Book';
 }
 
@@ -155,13 +157,13 @@ function bookBox(item) {
   Chrome.choose({
     id: 'pick-book',
     title: item.name,
-    text: `${kind}. Choose a format; it is added right after this row.`,
+    text: book.site === 'hls' ? `${kind}. Choose one; its parts are fetched one by one into one file, right after this row.` : `${kind}. Choose a format; it is added right after this row.`,
     options: book.formats.map((f) => ({
       value: f.key,
       label: f.label,
       note: f.key === 'chapters' ? [book.totalSeconds ? clock(book.totalSeconds) : '', 'each chapter resumes on its own'].filter(Boolean).join(' · ') : [f.size ? size(f.size) : '', f.files && f.files.length > 1 ? 'each file resumes on its own' : ''].filter(Boolean).join(' · '),
     })),
-    extra: [credit],
+    extra: book.site === 'hls' ? [] : [credit],
     ok: 'Queue',
     onOk: (key) => act(window.dd.bookQueue(item.id, key, c.checked)),
   });

@@ -4,6 +4,7 @@ const LV = require('./librivox');
 const IA = require('./archive');
 const WC = require('./commons');
 const PT = require('./peertube');
+const HL = require('./hls');
 
 const NOT_ALLOWED = [
   { hosts: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'], name: 'YouTube', hint: 'If it is your own video, use the Download button in YouTube Studio, or Google Takeout.' },
@@ -38,7 +39,7 @@ function match(url) {
   return G.match(url) || LV.match(url) || IA.match(url) || WC.match(url) || PT.match(url) || null;
 }
 
-const KINDS = { gutenberg: 'Project Gutenberg eBook', librivox: 'LibriVox audiobook', archive: 'Internet Archive item', commons: 'Wikimedia Commons file', peertube: 'PeerTube video' };
+const KINDS = { gutenberg: 'Project Gutenberg eBook', librivox: 'LibriVox audiobook', archive: 'Internet Archive item', commons: 'Wikimedia Commons file', peertube: 'PeerTube video', hls: 'Stream' };
 
 function credit(book, itemUrl) {
   if (book.site === 'gutenberg') return G.credit(book, book.source || itemUrl);
@@ -58,8 +59,9 @@ function entries(book, f, creditText) {
   else if (book.site === 'librivox') list = [{ url: f.url, name: LV.zipName(book) }];
   else if (book.site === 'commons') list = [{ url: f.url, name: WC.fileName(book, f) }];
   else if (book.site === 'peertube') list = [{ url: f.url, name: PT.fileName(book, f) }];
+  else if (book.site === 'hls') list = [{ url: f.url, name: HL.entryName(book, f), init: (it) => Object.assign(it, { hls: true, hlsSeg: 0, hlsBytes: 0 }) }];
   else list = [];
-  return list.filter((e) => e.url && !notAllowed(e.url)).map((e, i) => ({ url: e.url, host: host(e.url), name: e.name, fixedName: e.name, credit: i === 0 ? creditText : '' }));
+  return list.filter((e) => e.url && !notAllowed(e.url)).map((e, i) => ({ url: e.url, host: host(e.url), name: e.name, fixedName: e.name, credit: i === 0 ? creditText : '', ...(e.init ? { init: e.init } : {}) }));
 }
 
 module.exports = { NOT_ALLOWED, KINDS, notAllowed, match, credit, entries };

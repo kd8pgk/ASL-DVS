@@ -8,7 +8,7 @@ const FILE = 'queue.json';
 const FORMAT = 1;
 const MAX_ITEMS = 500;
 const STATES = new Set(['waiting', 'paused', 'ready', 'released', 'failed', 'login', 'cancelled', 'room', 'page', 'feed', 'book']);
-const SITES = new Set(['gutenberg', 'librivox', 'archive', 'commons', 'peertube']);
+const SITES = new Set(['gutenberg', 'librivox', 'archive', 'commons', 'peertube', 'hls']);
 const MAX_FORMATS = 24;
 const MAX_CHAPTERS = 500;
 const MAX_CREDIT = 8192;
@@ -155,6 +155,7 @@ function cleanItem(raw) {
     serverName: text(raw.serverName, 300),
     type: text(raw.type, 200),
     asFile: raw.asFile === true,
+    ...(raw.hls === true ? { hls: true, hlsSeg: count(raw.hlsSeg), hlsBytes: count(raw.hlsBytes), hlsCount: count(raw.hlsCount) } : {}),
     fixedName: raw.fixedName ? Q.safeFileName(text(raw.fixedName, 300)) : '',
     credit: lines(raw.credit, MAX_CREDIT),
     expect: SHA_RE.test(String(raw.expect || '')) ? raw.expect : '',

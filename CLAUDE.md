@@ -657,8 +657,12 @@
   credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube (0.23.0,
   `src/archive.js`, `src/commons.js`, `src/peertube.js`: lending items refused,
   a PeerTube video's `downloadEnabled` respected); C HLS for
-  open streams with DRM refused; D Null Browser offers media from allowed
-  sites.
+  open streams with DRM refused (0.24.0, `src/hls.js`: any `EXT-X-KEY` or
+  `EXT-X-SESSION-KEY` other than `METHOD=NONE`, live lists and byte ranges
+  refused; parts fetched in order into one file, resumed after the last
+  whole part; no remuxing, so a version whose sound is separate is offered
+  with its sound as a second choice); D Null Browser offers media from
+  allowed sites.
 - **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
   the page, permissions denied, no navigation, no cookies sent except one the
   user pastes for one file, GPU acceleration
