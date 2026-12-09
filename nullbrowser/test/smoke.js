@@ -135,7 +135,7 @@ async function main() {
       s.writeHead(200, { 'Content-Type': 'application/pdf' });
       return s.end('<!doctype html><script>alert(1)</script>');
     }
-    if (q.url === '/talk.mp3') {
+    if (q.url === '/talk.mp3' || q.url === '/media/song.mp3') {
       s.writeHead(200, { 'Content-Type': 'audio/mpeg' });
       return s.end(Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(64)]));
     }
@@ -151,6 +151,18 @@ async function main() {
       };
       s.on('error', () => {});
       return more();
+    }
+    if (q.url === '/mediapage') {
+      s.writeHead(200, { 'Content-Type': 'text/html' });
+      return s.end('<!doctype html><title>media page</title><audio id="au" src="/media/song.mp3" preload="auto"></audio><script>fetch("/hls/master.m3u8").then(function(){return fetch("/hls/720/index.m3u8")}).then(function(){return fetch("/hls/720/seg0.ts")}).then(function(){window.__media=1})</script>');
+    }
+    if (q.url.startsWith('/hls/')) {
+      if (q.url.endsWith('.ts')) {
+        s.writeHead(200, { 'Content-Type': 'video/mp2t' });
+        return s.end(Buffer.alloc(188, 0x47));
+      }
+      s.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
+      return s.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n720/index.m3u8\n');
     }
     if (q.url === '/popup-target') {
       s.writeHead(200, { 'Content-Type': 'text/html' });
@@ -707,6 +719,24 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await win.click('#sendpage');
   await waitFor(() => offerGot.length === 2, 'the page address reaches Null Downloader');
   assert.deepEqual(offerGot[1].links, [{ url: `http://127.0.0.1:${portA}/dlpage` }], 'the page goes without a sign-in');
+  await go(`http://127.0.0.1:${portA}/mediapage`);
+  await waitFor(async () => (await pageEval('window.__media === 1')) === true, 'the media page fetches its stream');
+  await openMenu(win);
+  await win.waitForFunction(() => document.getElementById('mediabtn').textContent === 'Media on this page (2)', null, { timeout: 10000 });
+  await win.click('#mediabtn');
+  await win.waitForSelector('#media-box');
+  assert.deepEqual(await win.$$eval('#media-box .pname', (els) => els.map((e) => e.textContent).sort()), ['master.m3u8', 'song.mp3'], 'the sound and the stream are listed; the variant list and the parts are not');
+  for (const c of await win.$$('#media-box input[type=checkbox]')) await c.check();
+  await win.click('#media-box #box-add');
+  await waitFor(() => offerGot.length === 3, 'the ticked media reach Null Downloader');
+  assert.deepEqual(offerGot[2].links.map((l) => l.url).sort(), [`http://127.0.0.1:${portA}/hls/master.m3u8`, `http://127.0.0.1:${portA}/media/song.mp3`], 'both go as plain links');
+  assert.ok(offerGot[2].links.every((l) => Object.keys(l).length === 1), 'with no sign-in');
+  await win.waitForFunction(() => /Sent 2 links to Null Downloader/.test(document.getElementById('notice').textContent));
+  await go(`http://127.0.0.1:${portA}/dlpage`);
+  await waitFor(async () => (await pageUrl()) === `http://127.0.0.1:${portA}/dlpage`, 'back on the page with files');
+  await openMenu(win);
+  await win.waitForFunction(() => document.getElementById('mediabtn').textContent === 'Media on this page');
+  await win.click('#menubtn');
   await sleep(2100);
   offerFlags = ['127.0.0.1'];
   await app.evaluate(({ BrowserWindow }) => {

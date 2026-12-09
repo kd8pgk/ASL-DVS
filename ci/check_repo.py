@@ -69,6 +69,7 @@ JS_COPIES = (
     ("nullbrowser/src/viewmain.js", "nullbrowser/src/popguard.js", ("contents",)),
     ("nullreader/ui/app.js", "nulldownloader/ui/app.js", ("$",)),
     ("nullbrowser/src/gate.js", "nulldownloader/src/gate.js", ("LIMIT_MS", "createGate")),
+    ("nullbrowser/src/media.js", "nulldownloader/src/sites.js", ("NOT_ALLOWED", "hostOf", "notAllowed")),
 )
 PY_COPIES = (
     ("noderecorder", "nodetalker", (

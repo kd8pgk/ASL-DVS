@@ -51,6 +51,7 @@ object QueueStore {
             b.append("{\"id\":").append(it.id)
             for ((k, v) in fields) b.append(',').append(quote(k)).append(':').append(quote(v))
             b.append(",\"asFile\":").append(it.asFile)
+            if (it.hls) b.append(",\"hls\":true,\"hlsSeg\":").append(it.hlsSeg).append(",\"hlsBytes\":").append(it.hlsBytes).append(",\"hlsCount\":").append(it.hlsCount)
             b.append(",\"size\":").append(it.size).append(",\"got\":").append(j.got).append(",\"total\":").append(j.total).append('}')
         }
         return b.append("]}\n").toString()
@@ -74,6 +75,12 @@ object QueueStore {
         val fixed = MiniJson.text(m["fixedName"], MAX_TEXT)
         it.fixedName = if (fixed.isEmpty()) "" else Names.safe(fixed)
         it.asFile = m["asFile"] == true
+        it.hls = m["hls"] == true
+        if (it.hls) {
+            it.hlsSeg = count(m["hlsSeg"]).toInt().coerceAtMost(Hls.MAX_SEGMENTS + 1)
+            it.hlsBytes = count(m["hlsBytes"])
+            it.hlsCount = count(m["hlsCount"]).toInt().coerceAtMost(Hls.MAX_SEGMENTS + 1)
+        }
         it.credit = Books.cleanCredit(MiniJson.text(m["credit"], Books.MAX_CREDIT + 200))
         it.expect = MiniJson.text(m["expect"], 64).takeIf { s -> SHA.matches(s) } ?: ""
         it.verdict = MiniJson.text(m["verdict"], 20).takeIf { v -> v in VERDICTS } ?: ""
@@ -143,6 +150,7 @@ object QueueStore {
         copy.fixedName = it.fixedName
         copy.expect = it.expect
         copy.credit = it.credit
+        copy.hls = it.hls
         if (copy.state == DownloadQueue.READY) {
             copy.state = DownloadQueue.WAITING
             copy.verdict = ""

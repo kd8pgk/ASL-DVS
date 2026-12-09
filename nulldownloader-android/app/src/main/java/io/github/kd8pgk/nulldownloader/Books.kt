@@ -36,7 +36,7 @@ class BookInfo(
 
 class BookParse(val book: BookInfo?, val error: String = "")
 
-class BookEntry(val url: String, val host: String, val name: String, val credit: String)
+class BookEntry(val url: String, val host: String, val name: String, val credit: String, val hls: Boolean = false)
 
 object Gutenberg {
     const val SITE = "gutenberg"
@@ -294,6 +294,7 @@ object Books {
         LibriVox.SITE -> "LibriVox audiobook"
         Archive.SITE -> "Internet Archive item"
         Commons.SITE -> "Wikimedia Commons file"
+        Hls.SITE -> "Stream"
         else -> "PeerTube video"
     }
 
@@ -304,6 +305,7 @@ object Books {
         LibriVox.SITE -> "LibriVox audiobook" + (if (book.chapters.isNotEmpty()) ", ${book.chapters.size} chapters" else "") + if (book.totalSeconds > 0) ", ${clock(book.totalSeconds)}" else ""
         Archive.SITE -> "Internet Archive item ${book.ident}" + if (book.date.isNotEmpty()) ", ${book.date}" else ""
         Commons.SITE -> "Wikimedia Commons file"
+        Hls.SITE -> "Stream, ${book.formats.size} version${if (book.formats.size == 1) "" else "s"}"
         else -> "PeerTube video" + if (book.totalSeconds > 0) ", ${clock(book.totalSeconds)}" else ""
     }
 
@@ -409,9 +411,10 @@ object Books {
             book.site == LibriVox.SITE -> listOf(f.url to LibriVox.zipName(book))
             book.site == Commons.SITE -> listOf(f.url to Commons.fileName(book, f))
             book.site == PeerTube.SITE -> listOf(f.url to PeerTube.fileName(book, f))
+            book.site == Hls.SITE -> listOf(f.url to Hls.entryName(book, f))
             else -> emptyList()
         }
-        return f to list.filter { it.first.isNotEmpty() && Links.notAllowed(it.first) == null }.mapIndexed { i, (url, name) -> BookEntry(url, Links.normalize(url).first?.host ?: "", name, if (i == 0) credit else "") }
+        return f to list.filter { it.first.isNotEmpty() && Links.notAllowed(it.first) == null }.mapIndexed { i, (url, name) -> BookEntry(url, Links.normalize(url).first?.host ?: "", name, if (i == 0) credit else "", book.site == Hls.SITE) }
     }
 
     fun credit(book: BookInfo, itemUrl: String): String = when (book.site) {

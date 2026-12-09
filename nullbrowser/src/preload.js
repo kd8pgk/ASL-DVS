@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('nb', {
   trustCert: () => ipcRenderer.invoke('trust-cert'),
   fileAnswer: (id, send) => ipcRenderer.invoke('file-answer', id, send),
   sendPage: () => ipcRenderer.invoke('send-page'),
+  mediaList: () => ipcRenderer.invoke('media-list'),
+  mediaSend: (ids) => ipcRenderer.invoke('media-send', Array.isArray(ids) ? ids.map(Number).slice(0, 50) : []),
   gateToggle: (which) => ipcRenderer.invoke('gate-toggle', String(which)),
   gatesOff: () => ipcRenderer.invoke('gates-off'),
   clipUsed: () => ipcRenderer.send('nb-clip-used'),

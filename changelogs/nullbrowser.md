@@ -1,6 +1,14 @@
 # Null Browser changelog
 
-Current version: `0.28.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.29.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.29.0 (2026-12-09)
+
+**Media on this page** (media plan D): Null Browser offers the sound, video and streams a page plays to Null Downloader. This is a release: the page script changed.
+
+- **What is noticed.** While a tab loads, the main process notes the answers that are audio, video or HLS stream lists (by their type, or for media requests by the file extension), in `src/media.js`. Stream parts (`.ts`, `.m4s` and the like), a stream's own variant lists under one already noted, `blob:` and `data:` addresses, failed answers and anything but GET are left out; at most 20 per tab. The list lives in memory for that tab only: it is emptied when the tab goes to a new page, on **✕** and when the tab closes. Nothing is written.
+- **Allowed sites only.** Media from a service whose terms forbid downloading (the same list as Null Downloader's, `NOT_ALLOWED`, kept an exact copy by `ci/check_repo.py`), or played on such a page, is never listed.
+- **The ⋮ menu's Media on this page (N)** opens a box with the noticed media (name, kind and host); the ticked ones go to Null Downloader as plain links with no sign-in, over the usual hand-off. What is sent comes only from the browser's own stored list, by number, never from a string the window sends. With Null Downloader not running, one link goes out as a `nulldl:` link as before; several ask to start Null Downloader first. Null Downloader reads streams itself (0.24.0) and asks before it downloads anything.
 
 ## 0.28.0 (2026-12-08)
 

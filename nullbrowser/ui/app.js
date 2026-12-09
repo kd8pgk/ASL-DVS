@@ -11,6 +11,7 @@
   const NEXT_MODE = { auto: 'on', on: 'off', off: 'auto' };
   const MODE_LABEL = { auto: 'Slow: Auto', on: 'Slow: On', off: 'Slow: Off' };
   let gatesNow = {};
+  let mediaNow = 0;
   let bookmarksNow = [];
   let viewBox = null;
   let leaveBox = null;
@@ -170,6 +171,7 @@
     const lineRows = renderLine(s.line || lineNow);
     renderView(s.view || {});
     renderPop(s.pop || {});
+    mediaNow = Number(s.media) || 0;
     const gateRows = renderGates(s.gates || {});
     const rows = (s.notice ? 1 : 0) + (s.ask || s.shot ? 1 : 0) + (s.popup ? 1 : 0) + (s.ext ? 1 : 0) + lineRows + gateRows + (s.tabs && s.tabs.length > 1 ? 1 : 0);
     document.documentElement.style.setProperty('--top', `${74 + 34 * rows}px`);
@@ -502,6 +504,20 @@
     reportPanels();
   }).observe(document.body, { childList: true });
 
+  async function showMedia() {
+    const r = await window.nb.mediaList();
+    if (!r) return;
+    Chrome.ticks({
+      id: 'media-box',
+      title: 'Media on this page',
+      text: r.items.length ? 'Sound, video and streams this page has played. Ticked links go to Null Downloader without any sign-in; it asks before it downloads anything.' : '',
+      empty: 'Nothing played yet. Start the video or sound on the page, then look again. Media from services that forbid downloads is never listed.',
+      items: r.items,
+      add: 'Send ticked',
+      onAdd: (ids) => window.nb.mediaSend(ids),
+    });
+  }
+
   menu = Chrome.menu($('menubtn'), $('menu'), [
     { id: 'ls-mode', keep: true, label: () => MODE_LABEL[lineNow.mode] || 'Slow: Off', title: 'Slow mode: Auto turns it on when pages arrive slowly', action: () => window.nb.lineSet('mode', NEXT_MODE[lineNow.mode] || 'auto') },
     { id: 'ls-images', keep: true, label: () => (lineNow.images ? 'Images: On' : 'Images: Off'), title: 'Images: Off shows text only', action: () => window.nb.lineSet('images', !lineNow.images) },
@@ -516,6 +532,7 @@
       show($('bm-panel'), true);
     } },
     { id: 'sendpage', label: 'Send page to Null Downloader', title: 'Send this page\'s address to Null Downloader, which lists its files and asks before it downloads anything', action: () => window.nb.sendPage() },
+    { id: 'mediabtn', label: () => (mediaNow ? `Media on this page (${mediaNow})` : 'Media on this page'), title: 'Send the sound, video and streams this page has played to Null Downloader, which asks before it downloads anything', action: showMedia },
     { id: 'viewbtn', label: () => `View: ${viewNow.short || 'Full'}`, title: 'How much of each page to show: pictures only, or more', action: showView },
     { id: 'popbtn', label: 'Pop-ups', title: 'Find pop-ups on this page and block them (the list lasts until Null Browser closes)', action: () => {
       if (viewBox) viewBox.close();
