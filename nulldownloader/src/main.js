@@ -139,6 +139,7 @@ async function moveToDisk(item) {
 
 function netOpen({ url, headers }) {
   const req = net.request({ method: 'GET', url, session: st.ses, credentials: 'omit', useSessionCookies: false, redirect: 'manual' });
+  req.on('login', (info, answer) => answer());
   for (const [k, v] of Object.entries(headers || {})) {
     try {
       req.setHeader(k, v);
@@ -828,6 +829,7 @@ function netPost(req) {
     const chunks = [];
     let size = 0;
     const r = net.request({ method: 'POST', url: req.url, session: st.ses, credentials: 'omit', useSessionCookies: false, redirect: 'error' });
+    r.on('login', (info, answer) => answer());
     const finish = (x) => {
       if (done) return;
       done = true;

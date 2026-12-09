@@ -15,6 +15,10 @@ test('the file chooser runs inside the app, so its recent-files list stays in th
   assert.ok(P.READER_SWITCHES.includes('xdg-portal-required-version=999'));
 });
 
+test('Chromium never asks the desktop keyring for a password', () => {
+  assert.ok(P.SWITCHES.includes('password-store=basic'));
+});
+
 test('only local files load; every network address is cancelled', () => {
   assert.equal(P.localOnly('file:///app/ui/index.html'), true);
   for (const u of ['https://example.com/', 'http://127.0.0.1/', 'ws://x/', 'data:text/html,x', 'blob:x', 'nonsense']) assert.equal(P.localOnly(u), false, u);

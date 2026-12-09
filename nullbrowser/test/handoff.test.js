@@ -13,7 +13,12 @@ test('the menu offers Null Downloader only for web links that are not blocked', 
   assert.deepEqual(HO.ddPlan({ linkURL: 'https://a.example/f.iso' }, ok).map((i) => i.id), ['link-dd', 'link-dd-signin']);
   assert.deepEqual(HO.ddPlan({ linkURL: 'https://ads.example/x' }, ok, (h) => h === 'ads.example'), []);
   for (const u of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/plain,x', '', `https://a.example/${'x'.repeat(5000)}`]) assert.deepEqual(HO.ddPlan({ linkURL: u }, ok), [], u);
-  assert.deepEqual(HO.ddPlan({ mediaType: 'image', srcURL: 'https://a.example/p.png' }, ok), [], 'pictures are not offered');
+  assert.deepEqual(HO.ddPlan({ mediaType: 'image', srcURL: 'https://cdn.example/p.png' }, ok).map((i) => [i.id, i.url, i.host]), [['img-dd', 'https://cdn.example/p.png', 'cdn.example']], 'a picture is offered on its own, with no sign-in');
+  assert.deepEqual(HO.ddPlan({ linkURL: 'https://a.example/page', mediaType: 'image', srcURL: 'https://cdn.example/p.png' }, ok).map((i) => i.id), ['link-dd', 'link-dd-signin', 'img-dd'], 'a picture in a link offers both');
+  for (const u of ['blob:https://a.example/1', 'data:image/png;base64,AAAA', 'file:///tmp/p.png']) assert.deepEqual(HO.ddPlan({ mediaType: 'image', srcURL: u }, ok), [], u);
+  assert.deepEqual(HO.ddPlan({ mediaType: 'image', srcURL: 'https://ads.example/p.png' }, ok, (h) => h === 'ads.example'), [], 'blocked hosts are left out');
+  assert.deepEqual(HO.ddPlan({ mediaType: 'video', srcURL: 'https://a.example/v.mp4' }, ok), [], 'only pictures');
+  assert.equal(HO.ddLabel({ id: 'img-dd', host: 'cdn.example' }), 'Send image to Null Downloader (cdn.example)');
   assert.equal(HO.ddLabel({ id: 'link-dd', host: 'a.example' }), 'Send link to Null Downloader (a.example)');
   assert.equal(HO.ddLabel({ id: 'link-dd-signin', host: 'a.example' }), 'Send link with a.example sign-in to Null Downloader');
 });

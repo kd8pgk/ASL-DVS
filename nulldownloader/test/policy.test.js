@@ -30,7 +30,7 @@ test('debugging switches are refused in the packaged app', () => {
 });
 
 test('Chromium background services are off, so the idle app talks to no one', () => {
-  for (const sw of ['disable-background-networking', 'disable-component-update', 'disable-domain-reliability', 'no-pings', 'dns-over-https-mode=off']) assert.ok(P.SWITCHES.includes(sw), sw);
+  for (const sw of ['disable-background-networking', 'disable-component-update', 'disable-domain-reliability', 'no-pings', 'dns-over-https-mode=off', 'password-store=basic']) assert.ok(P.SWITCHES.includes(sw), sw);
   for (const f of ['OptimizationHints', 'CertificateTransparencyComponentUpdater', 'NetworkTimeServiceQuerying', 'DnsOverHttpsUpgrade', 'AsyncDns']) assert.ok(P.DISABLED_FEATURES.includes(f), f);
   const main = src('src/main.js');
   assert.match(main, /appendSwitch\('disable-features', P\.DISABLED_FEATURES\.join\(','\)\)/);

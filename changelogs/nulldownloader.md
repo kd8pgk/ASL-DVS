@@ -1,6 +1,13 @@
 # Null Downloader changelog (was Desktop Downloader)
 
-Current version: `0.24.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+Current version: `0.25.0`. The app is in `nulldownloader/` (was `downloader/`); its version is `version` in `nulldownloader/package.json`. Newest entries first.
+
+## 0.25.0 (2026-12-09)
+
+**A password is asked for only when a server asks for one.**
+
+- **No keyring password prompt.** Chromium inside the app looked for the desktop keyring (GNOME Keyring or KWallet) when the first download started, and the download waited until the window was answered, and on some desktops that popped up a window asking for a keyring password. The startup switches now include `password-store=basic`, so Chromium never asks the keyring for anything. Nothing is stored less safely: the app keeps no saved passwords or cookies on disk. The switch list is shared, an exact copy, by Null Browser, Null Downloader and Null Reader, so all three changed together.
+- **A server's own sign-in request never opens a dialog.** Every request now answers Chromium's sign-in question (an HTTP 401 with `WWW-Authenticate: Basic`) itself, with no password, so the file goes to **Needs a sign-in** like any other refused file. The only place to give a password is still **Add sign-in…** on that row, opened by you, and what you paste goes only to that file's own site. The smoke test's private file now sends a Basic challenge.
 
 ## 0.24.0 (2026-12-09)
 

@@ -41,19 +41,20 @@ function readToken(file) {
 
 function ddPlan(params, ok, blocked) {
   const p = params || {};
-  const u = p.linkURL;
-  if (typeof u !== 'string' || !u || u.length > 4096 || !ok(u) || !/^https?:/i.test(u)) return [];
-  const host = P.hostOf(u);
-  if (blocked && blocked(host)) return [];
-  return [
-    { id: 'link-dd', url: u, host },
-    { id: 'link-dd-signin', url: u, host },
-  ];
+  const good = (u) => typeof u === 'string' && u.length > 0 && u.length <= 4096 && ok(u) && /^https?:/i.test(u) && !(blocked && blocked(P.hostOf(u)));
+  const out = [];
+  if (good(p.linkURL)) {
+    const host = P.hostOf(p.linkURL);
+    out.push({ id: 'link-dd', url: p.linkURL, host }, { id: 'link-dd-signin', url: p.linkURL, host });
+  }
+  if (p.mediaType === 'image' && good(p.srcURL)) out.push({ id: 'img-dd', url: p.srcURL, host: P.hostOf(p.srcURL) });
+  return out;
 }
 
 function ddLabel(item) {
   const h = item.host || 'this address';
   if (item.id === 'link-dd') return `Send link to Null Downloader (${h})`;
+  if (item.id === 'img-dd') return `Send image to Null Downloader (${h})`;
   return `Send link with ${h} sign-in to Null Downloader`;
 }
 

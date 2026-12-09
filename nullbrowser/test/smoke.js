@@ -1271,6 +1271,10 @@ fetch('/${tag}report?ls=' + encodeURIComponent(String(had)) + '&before=' + encod
   await rightClick(50, 40);
   await waitFor(() => ddGot.length === 2, 'the link with its sign-in reaches Null Downloader');
   assert.deepEqual(ddGot[1].links, [{ url: `http://127.0.0.1:${portA}/two`, cookie: 'sid=ok' }], 'the sign-in is the site\'s own cookie');
+  await pick('img-dd');
+  await rightClick(400, 120);
+  await waitFor(() => ddGot.length === 3, 'the picture reaches Null Downloader');
+  assert.deepEqual(ddGot[2].links, [{ url: `http://127.0.0.1:${portA}/pic.png` }], 'a picture inside a link goes on its own, as a plain link with no sign-in');
   ddServer.close();
   await tabRun.evaluate((_, v) => { process.env.NULLBROWSER_DD_SOCKET = v; }, path.join(ddDir, 'gone.sock'));
   const opensBefore = fs.readFileSync(openLog, 'utf8');
