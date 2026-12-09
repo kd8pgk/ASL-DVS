@@ -11,7 +11,7 @@ Current version: `0.23.0`. The app is in `nulldownloader/` (was `downloader/`); 
 - **PeerTube** (`src/peertube.js`). A video link on any PeerTube server (`/w/<id>` or `/videos/watch/<id>`) is read through that server's API (`/api/v1/videos/<id>`, 2 MB at most). It offers one file per resolution, smallest first, preferring the plain web-video files and then the stream's files. **The owner's choice is respected:** a video with downloads turned off is refused, as is a live stream; a private video says it needs a sign-in. A plain-http file from an https server is left out. If a link of the same shape turns out not to be a PeerTube video, it is read as a normal page or file.
 - The saved queue keeps the new rows (`src/store.js`, cleaned like new input); `src/sites.js` now builds every library's queue entries and credit text in one place.
 - **Terms.** The readers follow the sites' published rules as known when this was written: the Internet Archive's terms allow downloading its public items, but not lending items; everything on Commons is freely licensed and many licences ask for credit; on PeerTube each video's owner decides whether downloads are allowed (`downloadEnabled`). These pages, like the APIs themselves, could not be reached from the build session, so the readers follow the documented formats and still need checking against the live sites.
-- The Windows exe gets the same readers (they are plain JavaScript with no platform-specific parts). Null Downloader Mobile does not have them yet.
+- The Windows exe gets the same readers (they are plain JavaScript with no platform-specific parts). Null Downloader Mobile 0.25.0 has the same (`Media.kt`).
 
 ## 0.22.0 (2026-12-08)
 

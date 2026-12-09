@@ -1,6 +1,17 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.24.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.25.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.25.0 (2026-12-09)
+
+**Internet Archive, Wikimedia Commons and PeerTube** (media plan B2), as on the desktop app (Null Downloader 0.23.0), in `Media.kt`. They work like the Project Gutenberg and LibriVox readers: a pasted or shared link is looked up through the site's own public API, the row shows what was found, **Choose format** picks one, and the chosen files are queued right after the row with fixed names and go through the usual quarantine and release. **Save a credit file** writes the title, author, source and licence beside the first file on release.
+
+- **Internet Archive.** An item page (`https://archive.org/details/<item>`) is read from its metadata record (`/metadata/<item>`, 8 MB at most). Its files are grouped by format (originals marked), smallest group first, at most 24 groups of 500 files; a group of several files is queued file by file, each resuming on its own. Metadata, torrents, thumbnails, OCR and scan internals, private files and file names that climb out of the item are left out. **Lending library items are refused**, as are collections and dark items. A direct `/download/...` link still downloads as a file.
+- **Wikimedia Commons.** A file page (`/wiki/File:...`, the mobile site, or `index.php?title=File:...`) is read through the Commons API (1 MB at most). It offers a smaller copy (1280 px wide, for pictures larger than that) and the original file, only from upload.wikimedia.org. The author, licence and credit line come from the file's own metadata; when the licence asks for credit, the credit-file box starts ticked.
+- **PeerTube.** A video link on any PeerTube server (`/w/<id>` or `/videos/watch/<id>`) is read through that server's API (2 MB at most, redirects only within that server). It offers one file per resolution, smallest first. **The owner's choice is respected:** a video with downloads turned off is refused, as is a live stream; a private video says it needs a sign-in. A plain-http file from an https server is left out. If a link of the same shape turns out not to be a PeerTube video, it downloads as a normal page or file (`Item.noSite`, not saved).
+- `BookFormat` can now hold several files (`BookFile`), and `Books.entries` and `Books.credit` build every site's queue entries and credit text in one place; the credit goes on the first file that is actually queued.
+- **Terms.** As on desktop: the readers follow the sites' published rules as known when this was written (Internet Archive public items yes, lending items no; Commons freely licensed, often asking for credit; PeerTube per-video `downloadEnabled`). The sites could not be reached from the build session, so the readers follow the documented formats and still need checking against the live sites.
+- Unit tests (`MediaTest.kt`) use the same sample records as the desktop tests.
 
 ## 0.24.0 (2026-12-08)
 

@@ -1,0 +1,13 @@
+{"created":1733650000,"d1":"ia800300.us.archive.org","dir":"/1/items/night_of_the_living_dead","files":[
+{"name":"night_of_the_living_dead.mpeg","source":"original","format":"MPEG2","size":"1530000000","md5":"a1","length":"5739.00"},
+{"name":"night_of_the_living_dead_512kb.mp4","source":"derivative","format":"512Kb MPEG4","size":"320000000","original":"night_of_the_living_dead.mpeg","length":"5739.03"},
+{"name":"night_of_the_living_dead.ogv","source":"derivative","format":"Ogg Video","size":"410000000"},
+{"name":"subs/part 1.srt","source":"original","format":"SubRip","size":"40000"},
+{"name":"subs/part 2.srt","source":"original","format":"SubRip","size":"42000"},
+{"name":"night_of_the_living_dead_meta.xml","source":"metadata","format":"Metadata","size":"1500"},
+{"name":"night_of_the_living_dead_files.xml","source":"original","format":"Metadata","size":"3000"},
+{"name":"night_of_the_living_dead_archive.torrent","source":"metadata","format":"Archive BitTorrent","size":"30000"},
+{"name":"__ia_thumb.jpg","source":"original","format":"Item Tile","size":"9000"},
+{"name":"secret.mp4","source":"original","format":"MPEG4","size":"100","private":"true"},
+{"name":"../escape.mp4","source":"original","format":"MPEG4","size":"100"}
+],"files_count":11,"item_size":2260000000,"metadata":{"identifier":"night_of_the_living_dead","mediatype":"movies","collection":["feature_films","moviesandfilms"],"creator":["George A. Romero"],"title":"Night of the Living Dead","date":"1968","language":"eng","licenseurl":"http://creativecommons.org/publicdomain/mark/1.0/","description":"<p>A classic.</p>"},"server":"ia800300.us.archive.org","uniq":12345,"workable_servers":["ia800300.us.archive.org"]}

@@ -376,7 +376,7 @@ class MainActivity : Activity() {
         DownloadQueue.LOGIN -> "Needs a sign-in"
         DownloadQueue.PAGE -> if (v.reason.startsWith("GitHub ")) "GitHub releases" else "Web page"
         DownloadQueue.FEED -> "Podcast feed" + if (FeedWatch.following(v.url)) " (following)" else ""
-        DownloadQueue.BOOK -> if (Engine.queue.get(v.id)?.book?.site == Gutenberg.SITE) "Project Gutenberg book" else "LibriVox audiobook"
+        DownloadQueue.BOOK -> Books.siteName(Engine.queue.get(v.id)?.book?.site ?: "")
         else -> "Cancelled"
     }
 
@@ -599,6 +599,7 @@ class MainActivity : Activity() {
         box.addView(group)
         val credit = CheckBox(this)
         credit.text = "Save a credit file (title, author, licence, source)"
+        credit.isChecked = book.attribution
         box.addView(credit)
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(item.name)

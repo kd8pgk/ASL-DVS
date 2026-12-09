@@ -6,9 +6,11 @@ import java.net.URI
 import java.net.URL
 import java.util.Locale
 
-class BookMatch(val site: String, val lookup: String, val page: String, val base: String)
+class BookMatch(val site: String, val lookup: String, val page: String, val base: String, val id: String = "")
 
-class BookFormat(val key: String, val label: String, val ext: String, val url: String, val size: Long)
+class BookFile(val url: String, val name: String, val size: Long, val seconds: Int)
+
+class BookFormat(val key: String, val label: String, val ext: String, val url: String, val size: Long, val files: List<BookFile> = emptyList())
 
 class Chapter(val number: Int, val title: String, val url: String, val seconds: Int, val readers: List<String>)
 
@@ -23,6 +25,13 @@ class BookInfo(
     val chapters: List<Chapter>,
     val totalSeconds: Int = 0,
     var source: String = "",
+    val ident: String = "",
+    val date: String = "",
+    val licence: String = "",
+    val licenceUrl: String = "",
+    val creditLine: String = "",
+    val attribution: Boolean = false,
+    val fileName: String = "",
 )
 
 class BookParse(val book: BookInfo?, val error: String = "")
@@ -266,21 +275,41 @@ object Books {
     const val MAX_CREDIT = 4000
     const val MAX_REDIRECTS = 5
 
-    fun match(url: String): BookMatch? = Gutenberg.match(url) ?: LibriVox.match(url)
+    fun match(url: String): BookMatch? = Gutenberg.match(url) ?: LibriVox.match(url) ?: Archive.match(url) ?: Commons.match(url) ?: PeerTube.match(url)
 
     fun lines(all: List<String>): String = all.filterIndexed { i, l -> l.isNotEmpty() || (i > 0 && all[i - 1].isNotEmpty()) }.joinToString("\n")
 
     fun cleanCredit(v: String?): String = (v ?: "").replace("\r\n", "\n").replace(Regex("[\\x00-\\x09\\x0b-\\x1f\\x7f]"), "").take(MAX_CREDIT).trimEnd()
 
-    fun hostsFor(site: String): List<String> = if (site == Gutenberg.SITE) Gutenberg.HOSTS else LibriVox.HOSTS
+    fun hostsFor(m: BookMatch): List<String> = when (m.site) {
+        Gutenberg.SITE -> Gutenberg.HOSTS
+        LibriVox.SITE -> LibriVox.HOSTS
+        Archive.SITE -> Archive.HOSTS
+        Commons.SITE -> Commons.HOSTS
+        else -> listOf(Media.host(m.base)).filter { it.isNotEmpty() }
+    }
+
+    fun siteName(site: String): String = when (site) {
+        Gutenberg.SITE -> "Project Gutenberg book"
+        LibriVox.SITE -> "LibriVox audiobook"
+        Archive.SITE -> "Internet Archive item"
+        Commons.SITE -> "Wikimedia Commons file"
+        else -> "PeerTube video"
+    }
 
     fun clock(s: Int): String = if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.US, "%d:%02d", s / 60, s % 60)
 
-    fun kind(book: BookInfo): String = if (book.site == Gutenberg.SITE) "Project Gutenberg eBook #${book.id}" else "LibriVox audiobook" + (if (book.chapters.isNotEmpty()) ", ${book.chapters.size} chapters" else "") + if (book.totalSeconds > 0) ", ${clock(book.totalSeconds)}" else ""
+    fun kind(book: BookInfo): String = when (book.site) {
+        Gutenberg.SITE -> "Project Gutenberg eBook #${book.id}"
+        LibriVox.SITE -> "LibriVox audiobook" + (if (book.chapters.isNotEmpty()) ", ${book.chapters.size} chapters" else "") + if (book.totalSeconds > 0) ", ${clock(book.totalSeconds)}" else ""
+        Archive.SITE -> "Internet Archive item ${book.ident}" + if (book.date.isNotEmpty()) ", ${book.date}" else ""
+        Commons.SITE -> "Wikimedia Commons file"
+        else -> "PeerTube video" + if (book.totalSeconds > 0) ", ${clock(book.totalSeconds)}" else ""
+    }
 
     fun summary(book: BookInfo): String = listOf(kind(book), if (book.authors.isNotEmpty()) "by ${book.authors.joinToString("; ")}" else "", book.language, book.rights).filter { it.isNotEmpty() }.joinToString(" · ").trimEnd('.') + "."
 
-    fun note(book: BookInfo, f: BookFormat): String = if (f.key == "chapters") listOf(if (book.totalSeconds > 0) clock(book.totalSeconds) else "", "each chapter resumes on its own").filter { it.isNotEmpty() }.joinToString(" · ") else GitHub.sizeText(f.size)
+    fun note(book: BookInfo, f: BookFormat): String = if (f.files.size > 1) listOf(GitHub.sizeText(f.size), "each file resumes on its own").filter { it.isNotEmpty() }.joinToString(" · ") else if (book.site == LibriVox.SITE && f.key == "chapters") listOf(if (book.totalSeconds > 0) clock(book.totalSeconds) else "", "each chapter resumes on its own").filter { it.isNotEmpty() }.joinToString(" · ") else GitHub.sizeText(f.size)
 
     fun get(url: String, max: Int, hosts: List<String>, userAgent: String): GitHubAnswer {
         var current = url
@@ -340,7 +369,19 @@ object Books {
         } catch (e: Exception) {
             GitHubAnswer(-1, null)
         }
-        val parsed = if (m.site == Gutenberg.SITE) {
+        val parsed = if (m.site == Archive.SITE) {
+            val r = step(m.lookup, Archive.MAX_JSON_BYTES)
+            if (r.code != 200) return ItemResult(DownloadQueue.FAILED, "the Internet Archive did not answer (${why(r.code)})")
+            Archive.parseMetadata(r.body, m)
+        } else if (m.site == Commons.SITE) {
+            val r = step(m.lookup, Commons.MAX_JSON_BYTES)
+            if (r.code != 200) return ItemResult(DownloadQueue.FAILED, "Wikimedia Commons did not answer (${why(r.code)})")
+            Commons.parseApi(r.body).also { p -> p.book?.let { if (it.source.isEmpty()) it.source = m.page } }
+        } else if (m.site == PeerTube.SITE) {
+            val r = step(m.lookup, PeerTube.MAX_JSON_BYTES)
+            if (r.code == 401 || r.code == 403) return ItemResult(DownloadQueue.FAILED, "this PeerTube video is private or needs a sign-in")
+            (if (r.code == 200) PeerTube.parseVideo(r.body, m) else null) ?: return ItemResult(DownloadQueue.WAITING, "", noSite = true)
+        } else if (m.site == Gutenberg.SITE) {
             val r = step(m.lookup, Gutenberg.MAX_RDF_BYTES)
             if (r.code != 200) return ItemResult(DownloadQueue.FAILED, if (r.code == 404) "Project Gutenberg has no book with that number" else "Project Gutenberg did not answer (${why(r.code)})")
             Gutenberg.parseRdf(r.body, m.lookup).also { p -> p.book?.source = m.page }
@@ -354,20 +395,32 @@ object Books {
             LibriVox.parseApi(r.body).also { p -> p.book?.let { if (it.source.isEmpty()) it.source = m.page } }
         }
         val book = parsed.book ?: return ItemResult(DownloadQueue.FAILED, parsed.error)
-        if (book.formats.isEmpty()) return ItemResult(DownloadQueue.FAILED, "no downloadable format was listed for this book")
+        if (book.formats.isEmpty()) return ItemResult(DownloadQueue.FAILED, if (book.site == Gutenberg.SITE || book.site == LibriVox.SITE) "no downloadable format was listed for this book" else "no downloadable file was listed")
         return ItemResult(DownloadQueue.BOOK, summary(book), name = Names.safe(listOfNotNull(book.authors.firstOrNull(), book.title).joinToString(" - ")), book = book)
     }
 
     fun entries(book: BookInfo, key: String, wantCredit: Boolean, itemUrl: String): Pair<BookFormat, List<BookEntry>>? {
         val f = book.formats.firstOrNull { it.key == key } ?: return null
-        val credit = if (!wantCredit) "" else if (book.site == Gutenberg.SITE) Gutenberg.credit(book, book.source.ifEmpty { itemUrl }) else LibriVox.credit(book)
-        val list = if (book.site == LibriVox.SITE && f.key == "chapters") {
-            book.chapters.mapIndexed { i, c -> BookEntry(c.url, Links.normalize(c.url).first?.host ?: "", LibriVox.chapterName(book, c), if (i == 0) credit else "") }
-        } else {
-            val name = if (book.site == Gutenberg.SITE) Gutenberg.bookName(book, f.ext) else LibriVox.zipName(book)
-            listOf(BookEntry(f.url, Links.normalize(f.url).first?.host ?: "", name, credit))
+        val credit = if (wantCredit) credit(book, itemUrl) else ""
+        val list: List<Pair<String, String>> = when {
+            book.site == LibriVox.SITE && f.key == "chapters" -> book.chapters.map { c -> c.url to LibriVox.chapterName(book, c) }
+            book.site == Archive.SITE -> f.files.map { x -> x.url to Archive.fileName(book, f, x) }
+            book.site == Gutenberg.SITE -> listOf(f.url to Gutenberg.bookName(book, f.ext))
+            book.site == LibriVox.SITE -> listOf(f.url to LibriVox.zipName(book))
+            book.site == Commons.SITE -> listOf(f.url to Commons.fileName(book, f))
+            book.site == PeerTube.SITE -> listOf(f.url to PeerTube.fileName(book, f))
+            else -> emptyList()
         }
-        return f to list.filter { it.url.isNotEmpty() && Links.notAllowed(it.url) == null }
+        return f to list.filter { it.first.isNotEmpty() && Links.notAllowed(it.first) == null }.mapIndexed { i, (url, name) -> BookEntry(url, Links.normalize(url).first?.host ?: "", name, if (i == 0) credit else "") }
+    }
+
+    fun credit(book: BookInfo, itemUrl: String): String = when (book.site) {
+        Gutenberg.SITE -> Gutenberg.credit(book, book.source.ifEmpty { itemUrl })
+        LibriVox.SITE -> LibriVox.credit(book)
+        Archive.SITE -> Archive.credit(book)
+        Commons.SITE -> Commons.credit(book)
+        PeerTube.SITE -> PeerTube.credit(book)
+        else -> ""
     }
 
     fun creditName(savedName: String): String = Names.safe(savedName.replace(Regex("\\.[A-Za-z0-9]{1,6}$"), "") + " - credit.txt")
