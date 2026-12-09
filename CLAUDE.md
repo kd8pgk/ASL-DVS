@@ -341,7 +341,8 @@
     after it); **Remove from menu** gives it back.
   - **Hand-off with Null Downloader (0.22.0, renamed in 0.24.0, `src/handoff.js`).** The
     right-click menu on a link adds **Send link to Null Downloader** and
-    **Send link with *host* sign-in…** (that site's cookies from the in-memory
+    **Send link with *host* sign-in…**, and on a picture **Send image to Null
+    Downloader** (0.30.0: that picture's own address only, plain, no sign-in) (that site's cookies from the in-memory
     session, one line, 8 KB at most), sent over the downloader's socket
     (`/dev/shm/null-downloader-<uid>/hand.sock`, then the old
     `desktop-downloader-<uid>` one), never written; the same socket answers one
@@ -438,6 +439,11 @@
     driver caches on disk). The user agent is plain Chromium; nothing else is
     disguised. It is private, not anonymous.
   - The packaged app refuses debugging and certificate switches.
+  - **No keyring prompt (0.30.0).** `SWITCHES` carries `password-store=basic`
+    (copied exactly into Null Downloader and Null Reader), so Chromium never asks
+    the desktop keyring for a password; Null Downloader also answers a server's
+    Basic sign-in request with nothing (`req.on('login')`), so the only password
+    box is its own **Add sign-in…**, after a 401/403.
 - **Windows build (0.26.0, `NullBrowserWin-X.Y.Z.exe`, `npm run dist:win`).**
   A portable exe that follows the AppImage (the owner's rule, 2026-12-05). The
   working folder is in the Windows temp folder **on disk**, not RAM, removed on

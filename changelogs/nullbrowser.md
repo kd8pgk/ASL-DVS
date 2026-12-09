@@ -1,6 +1,12 @@
 # Null Browser changelog
 
-Current version: `0.29.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+Current version: `0.30.0`. The app is in `nullbrowser/`; its version is `version` in `nullbrowser/package.json`. Newest entries first.
+
+## 0.30.0 (2026-12-09)
+
+**Send image to Null Downloader.** Right-clicking a picture now offers **Send image to Null Downloader (*host*)**, which sends that one picture's own address as a plain link with no sign-in. Before, the only way to send a picture was **Send link** or **Send page**, which hand over a web page that Null Downloader reads and lists every file of, so all of the page's pictures turned up. A picture inside a link offers both the link items and the picture item. Pictures the page makes itself (`blob:`, `data:`) and hosts on the block list get no item. Null Browser Mobile already sends a pressed-and-held picture the same way.
+
+- **No keyring password prompt.** Chromium inside the app looked for the desktop keyring (GNOME Keyring or KWallet) when its network first started, and on some desktops that popped up a window asking for a keyring password. The startup switches now include `password-store=basic`, so Chromium never asks the keyring for anything. Nothing is stored less safely: the app keeps no saved passwords or cookies on disk. The switch list is shared, an exact copy, by Null Browser, Null Downloader and Null Reader, so all three changed together.
 
 ## 0.29.0 (2026-12-09)
 

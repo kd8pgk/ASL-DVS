@@ -141,7 +141,7 @@ const server = http.createServer((req, res) => {
     if (req.url === '/files/pic.png') return serveRange(req, res, ZIP);
     if (req.url.split('?')[0] === '/private.bin' || req.url === '/private-away') {
       if (req.headers.cookie !== 'sid=ok') {
-        res.writeHead(401);
+        res.writeHead(401, { 'www-authenticate': 'Basic realm="lab"' });
         return res.end();
       }
       if (req.url === '/private-away') {

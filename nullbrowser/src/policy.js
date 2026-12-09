@@ -27,6 +27,7 @@ const SWITCHES = [
   'no-pings',
   'no-default-browser-check',
   'dns-over-https-mode=off',
+  'password-store=basic',
 ];
 
 const JS_FLAGS = '--no-opt --no-maglev --no-sparkplug --regexp-interpret-all --wasm-jitless';
