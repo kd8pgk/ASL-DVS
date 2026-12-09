@@ -33,7 +33,7 @@ object Hls {
     private val GENERIC = setOf("index", "master", "playlist", "prog_index", "stream", "manifest", "main", "video", "audio", "chunklist", "media", "mono", "hls")
     private val ATTR = Regex("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)")
 
-    fun looksLikePlaylist(head: String?): Boolean = Regex("^﻿?\\s*#EXTM3U").containsMatchIn(head ?: "")
+    fun looksLikePlaylist(head: String?): Boolean = Regex("^\uFEFF?\\s*#EXTM3U").containsMatchIn(head ?: "")
 
     fun attrs(s: String): Map<String, String> {
         val out = HashMap<String, String>()
@@ -54,7 +54,7 @@ object Hls {
     }
 
     fun parse(text: String?, base: String): HlsList {
-        val lines = (text ?: "").removePrefix("﻿").split(Regex("\r?\n")).map { it.trim() }
+        val lines = (text ?: "").removePrefix("\uFEFF").split(Regex("\r?\n")).map { it.trim() }
         if (lines.isEmpty() || !lines[0].startsWith("#EXTM3U")) return HlsList("none")
         val master = lines.any { it.startsWith("#EXT-X-STREAM-INF") }
         val media = lines.any { it.startsWith("#EXT-X-TARGETDURATION") }

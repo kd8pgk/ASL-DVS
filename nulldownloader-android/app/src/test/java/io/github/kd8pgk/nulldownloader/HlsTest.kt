@@ -25,7 +25,7 @@ class HlsTest {
 
     @Test
     fun aMasterListOffersItsVersionsSmallestFirst() {
-        assertTrue(Hls.looksLikePlaylist("﻿ #EXTM3U\n"))
+        assertTrue(Hls.looksLikePlaylist("\uFEFF #EXTM3U\n"))
         assertFalse(Hls.looksLikePlaylist("<html>"))
         val pl = Hls.parse(masterText, "https://cdn.example/show/talk/master.m3u8")
         assertEquals("master", pl.kind)
