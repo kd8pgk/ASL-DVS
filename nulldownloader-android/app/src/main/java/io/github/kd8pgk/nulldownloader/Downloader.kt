@@ -37,7 +37,7 @@ class Downloader(
     override fun run(item: Item): ItemResult? {
         if (!item.asFile) GitHub.updatePlatform(item.url)?.let { return GitHub.lookupUpdate(it, gitHubApi, installedOf, gitHubGet) }
         if (!item.asFile) GitHub.match(item.url)?.let { return GitHub.lookup(it, gitHubApi, gitHubGet) }
-        if (!item.asFile) Books.match(item.url)?.let { m -> return Books.lookup(m) { url, max -> bookGet(url, max, Books.hostsFor(m.site)) } }
+        if (!item.asFile && !item.noSite) Books.match(item.url)?.let { m -> return Books.lookup(m) { url, max -> bookGet(url, max, Books.hostsFor(m)) } }
         val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
         fetchers[item.id] = f
         val secret = secretOf(item)

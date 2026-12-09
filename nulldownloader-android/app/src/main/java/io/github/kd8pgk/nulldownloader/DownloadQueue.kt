@@ -11,6 +11,7 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var savedName = ""
     @Volatile var size = 0L
     @Volatile var asFile = false
+    @Volatile var noSite = false
     @Volatile var page: PageFiles? = null
     @Volatile var picked = 0
     @Volatile var fixedName = ""
@@ -31,6 +32,7 @@ class ItemResult(
     val page: PageFiles? = null,
     val feed: FeedInfo? = null,
     val book: BookInfo? = null,
+    val noSite: Boolean = false,
 )
 
 interface Runner {
@@ -126,6 +128,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                     item.page = r.page
                     item.feed = r.feed
                     item.book = r.book
+                    if (r.noSite) item.noSite = true
                     if (Offenders.disguised(r.verdict, r.reason)) Offenders.note(item.host)
                 } else if (r == null && (item.state == FETCHING || item.state == CHECKING)) {
                     item.state = PAUSED

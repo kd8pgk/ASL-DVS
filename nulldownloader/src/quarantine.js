@@ -13,6 +13,8 @@ const KINDS = {
   webp: { ext: '.webp', mimes: ['image/webp'], label: 'WebP' },
   png: { ext: '.png', mimes: ['image/png'], label: 'PNG' },
   gif: { ext: '.gif', mimes: ['image/gif'], label: 'GIF' },
+  ts: { ext: '.ts', mimes: ['video/mp2t'], label: 'MPEG-TS' },
+  aac: { ext: '.aac', mimes: ['audio/aac', 'audio/aacp', 'audio/x-aac'], label: 'AAC' },
 };
 
 const IMAGE_KINDS = ['jpg', 'webp', 'png', 'gif'];
@@ -57,10 +59,29 @@ function kindOfHead(buf) {
   if (startsWith(buf, [0xff, 0xd8, 0xff])) return 'jpg';
   if (startsWith(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
   if (startsWith(buf, Buffer.from('GIF87a')) || startsWith(buf, Buffer.from('GIF89a'))) return 'gif';
+  if (buf.length >= 377 && buf[0] === 0x47 && buf[188] === 0x47 && buf[376] === 0x47) return 'ts';
   if (startsWith(buf, [0, 0, 1, 0xba]) || startsWith(buf, [0, 0, 1, 0xb3])) return 'mpeg';
+  const at = afterId3(buf);
+  if (at < 0) return 'mp3';
+  if (isAdts(buf, at)) return 'aac';
   if (startsWith(buf, Buffer.from('ID3'))) return 'mp3';
   if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return 'mp3';
   return '';
+}
+
+function afterId3(buf) {
+  let at = 0;
+  while (startsWith(buf, Buffer.from('ID3'), at)) {
+    if (at + 10 > buf.length) return -1;
+    const s = buf.subarray(at + 6, at + 10);
+    if (s.some((b) => b & 0x80)) return -1;
+    at += 10 + ((s[0] << 21) | (s[1] << 14) | (s[2] << 7) | s[3]);
+  }
+  return at;
+}
+
+function isAdts(buf, at) {
+  return at + 7 <= buf.length && buf[at] === 0xff && (buf[at + 1] & 0xf6) === 0xf0;
 }
 
 function startsWith(buf, bytes, at = 0) {
@@ -163,6 +184,16 @@ function structureOk(kind, buf) {
     if (buf.readUInt32LE(4) + 8 > buf.length) return { ok: false, reason: 'it is cut short' };
     const chunk = buf.toString('latin1', 12, 16);
     if (chunk !== 'VP8 ' && chunk !== 'VP8L' && chunk !== 'VP8X') return { ok: false, reason: 'it has no image data' };
+    return { ok: true };
+  }
+  if (kind === 'ts') {
+    if (buf.length % 188 !== 0) return { ok: false, reason: 'its packets do not add up' };
+    for (let at = 0; at < buf.length; at += 188) if (buf[at] !== 0x47) return { ok: false, reason: 'its packets do not add up' };
+    return { ok: true };
+  }
+  if (kind === 'aac') {
+    const at = afterId3(buf);
+    if (at < 0 || !isAdts(buf, at)) return { ok: false, reason: 'it has no audio frames' };
     return { ok: true };
   }
   if (kind === 'mpeg') {

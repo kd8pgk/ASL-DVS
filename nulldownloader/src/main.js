@@ -26,7 +26,11 @@ const SU = require('./suspect');
 const AN = require('./analyze');
 const G = require('./gutenberg');
 const LV = require('./librivox');
+const IA = require('./archive');
+const WC = require('./commons');
+const PT = require('./peertube');
 const RD = require('./reader');
+const HL = require('./hls');
 
 app.setName('Null Downloader');
 R.moveLegacyDir(path.join(app.getPath('appData'), 'Desktop Downloader'), path.join(app.getPath('appData'), 'Null Downloader'));
@@ -98,7 +102,7 @@ function heldOf(item) {
 
 function discard(item) {
   for (const where of [st.ram, st.disk]) {
-    for (const f of [path.join(where.sub.dlq, `${item.id}.part`), path.join(where.sub.quarantine, `${item.id}.bin`)]) {
+    for (const f of [path.join(where.sub.dlq, `${item.id}.part`), path.join(where.sub.dlq, `${item.id}.seg`), path.join(where.sub.quarantine, `${item.id}.bin`)]) {
       try {
         fs.rmSync(f, { force: true });
       } catch {}
@@ -180,7 +184,7 @@ function lookupBook(item, m) {
       if (!r.ok) return { state: 'failed', reason: /404/.test(r.reason || '') ? 'Project Gutenberg has no book with that number' : `Project Gutenberg did not answer (${r.reason})` };
       book = G.parseRdf(r.body, m.lookup);
       if (!book.error) book.source = m.page;
-    } else {
+    } else if (m.site === 'librivox') {
       const page = await step(m.lookupPage, LV.MAX_PAGE_BYTES);
       if (page.aborted && stopped) return null;
       if (!page.ok) return { state: 'failed', reason: `LibriVox did not answer (${page.reason})` };
@@ -191,9 +195,26 @@ function lookupBook(item, m) {
       if (!r.ok) return { state: 'failed', reason: `the LibriVox catalogue did not answer (${r.reason})` };
       book = LV.parseApi(r.body);
       if (!book.error && !book.source) book.source = m.page;
+    } else if (m.site === 'archive') {
+      const r = await step(m.lookup, IA.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok) return { state: 'failed', reason: `the Internet Archive did not answer (${r.reason})` };
+      book = IA.parseMetadata(r.body, m);
+    } else if (m.site === 'commons') {
+      const r = await step(m.lookup, WC.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok) return { state: 'failed', reason: `Wikimedia Commons did not answer (${r.reason})` };
+      book = WC.parseApi(r.body);
+      if (!book.error && !book.source) book.source = m.page;
+    } else {
+      const r = await step(m.lookup, PT.MAX_JSON_BYTES);
+      if (r.aborted && stopped) return null;
+      if (!r.ok && /\b(401|403)\b/.test(r.reason || '')) return { state: 'failed', reason: 'this PeerTube video is private or needs a sign-in' };
+      book = r.ok ? PT.parseVideo(r.body, m) : { notSite: true };
+      if (book.notSite) return { state: 'waiting', noSite: true, reason: '' };
     }
     if (book.error) return { state: 'failed', reason: book.error };
-    if (!book.formats.length) return { state: 'failed', reason: 'no downloadable format was listed for this book' };
+    if (!book.formats.length) return { state: 'failed', reason: m.site === 'gutenberg' || m.site === 'librivox' ? 'no downloadable format was listed for this book' : 'no downloadable file was listed' };
     return { state: 'book', book, name: Q.safeFileName([book.authors[0], book.title].filter(Boolean).join(' - ')), got: 0, total: 0, validator: '', reason: '' };
   })();
   return {
@@ -292,12 +313,66 @@ function lookupGithub(item, m) {
   };
 }
 
+async function holdAndCheck(item, name, type) {
+  queue.setChecking(item.id);
+  const held = heldOf(item);
+  try {
+    fs.renameSync(item.file, held);
+    const sha = await Q.hashFile(held);
+    const check = EX.judge(await Q.checkFile(held, name, type), sha, item.expect);
+    if (offenders.disguised(check.verdict, check.reason) && offenders.note(item.host)) say(offenders.announcement());
+    return { state: 'ready', name, sha, verdict: check.verdict, label: check.label, reason: check.reason, total: check.size, got: check.size };
+  } catch (err) {
+    return { state: 'failed', reason: `the quarantine check failed (${err.code || err.message})` };
+  }
+}
+
+function runStream(item, notify) {
+  item.file = partOf(item);
+  const handle = HL.download(item, {
+    small: fetchSmall,
+    part: item.file,
+    seg: path.join(stageOf(item).sub.dlq, `${item.id}.seg`),
+    notify,
+    fetch: (job, onProgress) => F.fetchToFile(job, { open: netOpen, meter, slow: slowNow, room: roomFor(item), onProgress }),
+  });
+  const promise = handle.promise.then(async (r) => {
+    if (!r) return null;
+    item.retrying = null;
+    if (!r.ok) {
+      if (r.room && item.stage !== 'disk') return { state: 'room', reason: `${r.reason}. Stage it on disk instead, or free some memory and retry.` };
+      if (r.room) return { state: 'failed', reason: 'not enough room on the disk either' };
+      return { state: 'failed', reason: r.reason };
+    }
+    const stem = (item.fixedName || HL.streamName(item.url)).replace(/\.(m3u8?|ts|mp4|aac)$/i, '');
+    return holdAndCheck(item, Q.safeFileName(`${stem}${r.ext}`), r.type);
+  });
+  return { promise, abort: handle.abort };
+}
+
+function playlistResult(item) {
+  let pl;
+  try {
+    pl = HL.parsePlaylist(fs.readFileSync(item.file).toString('utf8'), item.finalUrl || item.url);
+  } catch (err) {
+    return { state: 'failed', reason: `the stream list could not be read (${err.code || err.message})` };
+  }
+  if (pl.kind === 'none') return null;
+  discard(item);
+  const no = HL.refusal(pl);
+  if (no) return { state: 'failed', reason: no, got: 0, total: 0, validator: '' };
+  const name = HL.streamName(item.finalUrl || item.url);
+  if (pl.kind === 'master') return { state: 'book', book: HL.masterBook(pl, item.finalUrl || item.url, name), name, got: 0, total: 0, validator: '', reason: '' };
+  return { state: 'waiting', hls: true, name, fixedName: item.fixedName || name, got: 0, total: 0, validator: '', reason: '', hlsSeg: 0, hlsBytes: 0 };
+}
+
 function runItem(item, notify) {
+  if (item.hls) return runStream(item, notify);
   const up = !item.asFile ? GH.updatePlatform(item.url) : '';
   if (up) return lookupUpdate(up);
   const gh = !item.asFile ? GH.match(item.url) : null;
   if (gh) return lookupGithub(item, gh);
-  const siteMatch = !item.asFile ? SI.match(item.url) : null;
+  const siteMatch = !item.asFile && !item.noSite ? SI.match(item.url) : null;
   if (siteMatch) return lookupBook(item, siteMatch);
   item.file = partOf(item);
   const handle = F.fetchToFile(item, {
@@ -333,6 +408,10 @@ function runItem(item, notify) {
       } catch {
         head = '';
       }
+      if (item.got <= HL.MAX_PLAYLIST_BYTES && HL.looksLikePlaylist(head)) {
+        const r = playlistResult(item);
+        if (r) return r;
+      }
       if (FE.looksLikeFeed(item.type, head)) {
         try {
           const parsed = FE.parseFeed(fs.readFileSync(item.file).toString('utf8'), item.finalUrl || item.url);
@@ -353,22 +432,12 @@ function runItem(item, notify) {
         return { state: 'failed', reason: `the page could not be read (${err.code || err.message})` };
       }
     }
-    queue.setChecking(item.id);
     let name = Q.safeFileName(item.fixedName || item.serverName || Q.nameFromUrl(item.finalUrl || item.url));
     if (item.fixedName && !path.extname(name)) {
       const ext = path.extname(Q.safeFileName(item.serverName || Q.nameFromUrl(item.finalUrl || item.url)));
       if (/^\.[A-Za-z0-9]{2,5}$/.test(ext)) name = Q.safeFileName(`${name}${ext}`);
     }
-    const held = heldOf(item);
-    try {
-      fs.renameSync(item.file, held);
-      const sha = await Q.hashFile(held);
-      const check = EX.judge(await Q.checkFile(held, name, item.type), sha, item.expect);
-      if (offenders.disguised(check.verdict, check.reason) && offenders.note(item.host)) say(offenders.announcement());
-      return { state: 'ready', name, sha, verdict: check.verdict, label: check.label, reason: check.reason, total: check.size, got: check.size };
-    } catch (err) {
-      return { state: 'failed', reason: `the quarantine check failed (${err.code || err.message})` };
-    }
+    return holdAndCheck(item, name, item.type);
   });
   return { promise, abort: handle.abort };
 }
@@ -1077,14 +1146,8 @@ function registerIpc() {
     const book = item.book;
     const f = book.formats.find((x) => x.key === key);
     if (!f) return 0;
-    const credit = wantCredit === true ? (book.site === 'gutenberg' ? G.credit(book, book.source || item.url) : LV.credit(book)) : '';
-    let entries;
-    if (book.site === 'librivox' && f.key === 'chapters') {
-      entries = book.chapters.map((c, i) => ({ url: c.url, host: P.normalizeLink(c.url).host || '', name: LV.chapterName(book, c), fixedName: LV.chapterName(book, c), credit: i === 0 ? credit : '' }));
-    } else {
-      const fixedName = book.site === 'gutenberg' ? G.bookName(book, f.ext) : LV.zipName(book);
-      entries = [{ url: f.url, host: P.normalizeLink(f.url).host || '', name: fixedName, fixedName, credit }];
-    }
+    const credit = wantCredit === true ? SI.credit(book, item.url) : '';
+    const entries = SI.entries(book, f, credit);
     const room = Math.max(0, QU.MAX_ITEMS - queue.snapshot().length);
     const added = queue.addAfter(id, entries.slice(0, room));
     if (!added.length) {

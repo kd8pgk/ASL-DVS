@@ -654,9 +654,15 @@
   hand-off (0.4.0); 5 the Null Browser hand-off over a socket in the RAM
   folder, with Null Browser 0.22.0 (0.5.0). Media plan (legal sources only):
   A podcasts and RSS (0.6.0); B Project Gutenberg and LibriVox with a ticked
-  credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube; C HLS for
-  open streams with DRM refused; D Null Browser offers media from allowed
-  sites.
+  credit file (0.7.0); B2 Internet Archive, Wikimedia Commons and PeerTube (0.23.0,
+  `src/archive.js`, `src/commons.js`, `src/peertube.js`: lending items refused,
+  a PeerTube video's `downloadEnabled` respected); C HLS for
+  open streams with DRM refused (0.24.0, `src/hls.js`: any `EXT-X-KEY` or
+  `EXT-X-SESSION-KEY` other than `METHOD=NONE`, live lists and byte ranges
+  refused; parts fetched in order into one file, resumed after the last
+  whole part; no remuxing, so a version whose sound is separate is offered
+  with its sound as a second choice); D Null Browser offers media from
+  allowed sites.
 - **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
   the page, permissions denied, no navigation, no cookies sent except one the
   user pastes for one file, GPU acceleration
@@ -1067,7 +1073,9 @@
   card naming the sender, a sign-in only from a key-checked Null Browser
   (`HandOffActivity`) (0.4.0, with Null Browser Mobile 0.11.0); 5 podcasts
   and feeds (0.5.0); 6 Project Gutenberg and LibriVox, as on desktop, with the
-  ticked credit file written on release (0.23.0, `Books.kt`).
+  ticked credit file written on release (0.23.0, `Books.kt`); 6b Internet
+  Archive, Wikimedia Commons and PeerTube, as desktop 0.23.0 (0.25.0,
+  `Media.kt`).
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
   an entry at the top of `changelogs/nulldownloader_android.md` with its
