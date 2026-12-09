@@ -1,6 +1,15 @@
 # Null Downloader Mobile changelog
 
-Current version: `0.25.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.26.0`. The app is in `nulldownloader-android/`; its version is `appVersion` in `nulldownloader-android/app/build.gradle.kts`. Newest entries first.
+
+## 0.26.0 (2026-12-09)
+
+**HLS streams** (media plan C), as on the desktop app (Null Downloader 0.24.0), in `Hls.kt`. Only open streams: DRM is refused, never removed.
+
+- **A stream list is recognised by its content** (`#EXTM3U` with `#EXT-X-STREAM-INF` or `#EXT-X-TARGETDURATION`; a music `.m3u` is not a stream). A list of versions becomes a **Stream** row: **Choose format** offers each version smallest first (`720p, 2.5 Mb/s`; "picture only; the sound is separate" when its sound is a separate list) and each separate sound, and the chosen one is queued after the row as `Name (720p)`. There is no credit file for a stream.
+- **Refused:** any `EXT-X-KEY` or `EXT-X-SESSION-KEY` other than `METHOD=NONE`, live lists (no `EXT-X-ENDLIST`), byte ranges, parts on plain http under an https list or that are not web links, a sign-in, and more than 20000 parts.
+- **Fetched in order into one file**: each part (and the `EXT-X-MAP` start, if any) goes through the usual fetcher into a `.seg` file and is added to the `.part` file; the row says "part i of n". A stop, a failed part or a restart resumes after the last whole part (`hls`, `hlsSeg`, `hlsBytes` and `hlsCount` are kept in `queue.json`); a changed list starts again. No remuxing: the file is `.ts`, `.aac` or `.mp4` as the stream sent it.
+- **Quarantine** knows MPEG-TS (`video/mp2t`, by type only, since `.ts` is also TypeScript: every 188-byte packet must start with `0x47`) and AAC (ADTS frames, after any ID3 tags).
 
 ## 0.25.0 (2026-12-09)
 

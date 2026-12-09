@@ -272,7 +272,9 @@
     file the page makes itself (`blob:`, `data:`) is refused with a notice. PDF,
     audio and video pages are still turned into offers by a
     `Content-Disposition: attachment` header. The menu has **Send page to Null
-    Downloader**. Nothing starts at launch: no downloads question, and View
+    Downloader** and **Media on this page** (0.29.0, `src/media.js`: the sound,
+    video and stream links the tab played, in memory per tab, emptied on a new
+    page; sent as plain links, by number from the browser's own list). Nothing starts at launch: no downloads question, and View
     starts at the full page.
   - Two written exceptions now: the **Screenshot** (0.13.0) and the **Add to
     menu** launcher (0.18.0). Each writes outside the RAM folder only after a
@@ -662,7 +664,10 @@
   refused; parts fetched in order into one file, resumed after the last
   whole part; no remuxing, so a version whose sound is separate is offered
   with its sound as a second choice); D Null Browser offers media from
-  allowed sites.
+  allowed sites (Null Browser 0.29.0, `src/media.js`: the ⋮ menu's **Media on
+  this page** sends the ticked sound, video and stream links a tab played, as
+  plain links; services in `NOT_ALLOWED`, a copy of Null Downloader's, never
+  listed).
 - **Lockdown**, like the other two apps: sandbox on, no devtools, no Node in
   the page, permissions denied, no navigation, no cookies sent except one the
   user pastes for one file, GPU acceleration
@@ -1038,7 +1043,7 @@
   verdict and says so in the reason; a mismatch makes the file `held`. A file
   with no expected digest is unchanged (the app's own hash only proves the copy
   was not damaged). `expect` is kept in `queue.json`; it is public, not a secret.
-- **Desktop top (Null Downloader 0.13.0, Null Reader 0.4.3, Null Browser 0.24.3; Null Browser's menu since 0.28.0).** The three desktop apps use the Android top: a title line (name and small version from `app.getVersion()`), an input row and a right-justified **⋮** menu (`#menubtn`, `#menu`) that holds the rest; the smoke tests open it with `openMenu`. Null Browser's toolbar is 74 px (`TOOLBAR` in `src/main.js` and the `74` in `ui/style.css` and `ui/app.js` go together). Null Browser's **✕** (clear everything) sits at the end of the address field in the input row, never in the menu, so it is always reachable; its menu holds Slow, Images, Save-Data, Read ahead, Screenshot, Screenshot includes toolbar, Bookmarks, Send page, View, Pop-ups, Clipboard, Links, RAM folder, Add to menu and JIT; there is no Home button.
+- **Desktop top (Null Downloader 0.13.0, Null Reader 0.4.3, Null Browser 0.24.3; Null Browser's menu since 0.28.0).** The three desktop apps use the Android top: a title line (name and small version from `app.getVersion()`), an input row and a right-justified **⋮** menu (`#menubtn`, `#menu`) that holds the rest; the smoke tests open it with `openMenu`. Null Browser's toolbar is 74 px (`TOOLBAR` in `src/main.js` and the `74` in `ui/style.css` and `ui/app.js` go together). Null Browser's **✕** (clear everything) sits at the end of the address field in the input row, never in the menu, so it is always reachable; its menu holds Slow, Images, Save-Data, Read ahead, Screenshot, Screenshot includes toolbar, Bookmarks, Send page, Media on this page, View, Pop-ups, Clipboard, Links, RAM folder, Add to menu and JIT; there is no Home button.
 - **Desktop works like Mobile (Null Downloader 0.19.0, Null Reader 0.6.0, Null Browser 0.28.0).** The owner prefers the phone apps' workflow: the desktop apps follow it as closely as a desktop allows. `ui/chrome.js` and `ui/chrome.css` (the desktop `Chrome.kt`) build the **⋮** menu from a list of items (switches that change with each click, not drop-downs; `keep` stays open, `deliberate` needs a real click) and the pop-up boxes (`box`, `confirm`, `ticks`, `choose`, `field`). Pickers, sign-in, verify, analyze and confirmations are boxes, never forms that open inside a row. Null Downloader is the reference; the other two keep exact copies (`FILE_COPIES`). Desktop-only features stay (tabs, Pibrary, Save to, Show in folder, Add to menu, JIT).
 - **Release all / Remove all (0.20.0, desktop 0.12.0).** Release all saves only ready files with a clean verdict, in queue order; anything with a warning stays held. Remove all cancels and removes every item in queue order (a confirm first) and never touches files already released.
 - **Desktop catch-up (Null Downloader 0.11.0).** The desktop app has the same
@@ -1075,7 +1080,7 @@
   and feeds (0.5.0); 6 Project Gutenberg and LibriVox, as on desktop, with the
   ticked credit file written on release (0.23.0, `Books.kt`); 6b Internet
   Archive, Wikimedia Commons and PeerTube, as desktop 0.23.0 (0.25.0,
-  `Media.kt`).
+  `Media.kt`); 6c HLS for open streams, as desktop 0.24.0 (0.26.0, `Hls.kt`).
 - **Version** is `appVersion` (`X.Y.Z`) in
   `nulldownloader-android/app/build.gradle.kts`; any change raises it and adds
   an entry at the top of `changelogs/nulldownloader_android.md` with its

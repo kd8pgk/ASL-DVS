@@ -1,6 +1,7 @@
 package io.github.kd8pgk.nulldownloader
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -24,6 +25,7 @@ class Downloader(
     val dlq = File(base, "dlq")
     val quarantine = File(base, "quarantine")
     private val fetchers = ConcurrentHashMap<Int, Fetcher>()
+    private val aborted = ConcurrentHashMap.newKeySet<Int>()
 
     init {
         dlq.mkdirs()
@@ -34,7 +36,11 @@ class Downloader(
 
     fun heldOf(item: Item) = File(quarantine, "${item.id}.bin")
 
+    private fun segOf(item: Item) = File(dlq, "${item.id}.seg")
+
     override fun run(item: Item): ItemResult? {
+        aborted.remove(item.id)
+        if (item.hls && !item.asFile) return runStream(item)
         if (!item.asFile) GitHub.updatePlatform(item.url)?.let { return GitHub.lookupUpdate(it, gitHubApi, installedOf, gitHubGet) }
         if (!item.asFile) GitHub.match(item.url)?.let { return GitHub.lookup(it, gitHubApi, gitHubGet) }
         if (!item.asFile && !item.noSite) Books.match(item.url)?.let { m -> return Books.lookup(m) { url, max -> bookGet(url, max, Books.hostsFor(m)) } }
@@ -60,6 +66,21 @@ class Downloader(
                 partOf(item).inputStream().use { s -> val b = ByteArray(2048); val n = s.read(b); if (n > 0) String(b, 0, n, Charsets.UTF_8) else "" }
             } catch (e: Exception) {
                 ""
+            }
+            if (item.job.got <= Hls.MAX_PLAYLIST_BYTES && Hls.looksLikePlaylist(head)) {
+                val base = item.job.finalUrl.ifEmpty { item.url }
+                val pl = try {
+                    Hls.parse(partOf(item).readText(Charsets.UTF_8), base)
+                } catch (e: Exception) {
+                    HlsList("none")
+                }
+                if (pl.kind != "none") {
+                    partOf(item).delete()
+                    item.job.got = 0
+                    item.job.total = 0
+                    item.job.validator = ""
+                    return streamFound(item, pl, base)
+                }
             }
             if (Feed.looksLikeFeed(item.job.type, head)) {
                 return try {
@@ -88,6 +109,116 @@ class Downloader(
                 ItemResult(DownloadQueue.FAILED, "the page could not be read (${e.javaClass.simpleName})")
             }
         }
+        return hold(item)
+    }
+
+    private fun streamFound(item: Item, pl: HlsList, base: String): ItemResult {
+        val no = Hls.refusal(pl)
+        if (no.isNotEmpty()) return ItemResult(DownloadQueue.FAILED, no)
+        val name = Hls.streamName(base)
+        if (pl.kind == "master") {
+            val book = Hls.masterBook(pl, item.url, name)
+            return ItemResult(DownloadQueue.BOOK, Books.summary(book), name = name, book = book)
+        }
+        item.hls = true
+        item.hlsSeg = 0
+        item.hlsBytes = 0
+        item.hlsCount = 0
+        if (item.fixedName.isEmpty()) item.fixedName = name
+        return ItemResult(DownloadQueue.WAITING, "a stream of ${Hls.parts(pl).size} parts", name = item.fixedName)
+    }
+
+    private fun fetchOne(item: Item, url: String, file: File): Pair<FetchResult, FetchJob> {
+        val job = FetchJob(url)
+        val f = Fetcher(depsFor(FetchDeps(meter = meter, slow = slow, room = room, onProgress = onProgress)))
+        fetchers[item.id] = f
+        return try {
+            f.fetch(job, file, null) to job
+        } finally {
+            fetchers.remove(item.id)
+        }
+    }
+
+    private fun runStream(item: Item): ItemResult? {
+        val list = File(dlq, "${item.id}.m3u8")
+        list.delete()
+        val (r, job) = fetchOne(item, item.url, list)
+        if (!r.ok) {
+            list.delete()
+            if (r.stopped || item.id in aborted) return null
+            if (r.login) return ItemResult(DownloadQueue.FAILED, "this stream asks for a sign-in: Null Downloader downloads only open streams")
+            return ItemResult(DownloadQueue.FAILED, "the stream's list did not load (${r.reason})")
+        }
+        if (list.length() > Hls.MAX_PLAYLIST_BYTES) {
+            list.delete()
+            return ItemResult(DownloadQueue.FAILED, "the stream's list is too big")
+        }
+        val text = try {
+            list.readText(Charsets.UTF_8)
+        } catch (e: Exception) {
+            ""
+        } finally {
+            list.delete()
+        }
+        val base = job.finalUrl.ifEmpty { item.url }
+        val pl = Hls.parse(text, base)
+        if (pl.kind == "none") return ItemResult(DownloadQueue.FAILED, "this is not a stream list any more")
+        if (pl.kind == "master") return streamFound(item, pl, base)
+        val no = Hls.refusal(pl)
+        if (no.isNotEmpty()) return ItemResult(DownloadQueue.FAILED, no)
+        val parts = Hls.parts(pl)
+        val part = partOf(item)
+        if (item.hlsSeg <= 0 || item.hlsBytes <= 0 || !part.exists() || part.length() < item.hlsBytes || item.hlsCount != parts.size) {
+            item.hlsSeg = 0
+            item.hlsBytes = 0
+        }
+        item.hlsCount = parts.size
+        try {
+            java.io.RandomAccessFile(part, "rw").use { it.setLength(item.hlsBytes) }
+        } catch (e: Exception) {
+            return ItemResult(DownloadQueue.FAILED, "the stream could not be written (${e.javaClass.simpleName})")
+        }
+        item.job.got = item.hlsBytes
+        val seg = segOf(item)
+        for (i in item.hlsSeg until parts.size) {
+            if (item.id in aborted) return null
+            item.reason = "part ${i + 1} of ${parts.size}"
+            onProgress()
+            seg.delete()
+            val (sr, _) = fetchOne(item, parts[i], seg)
+            if (!sr.ok) {
+                seg.delete()
+                if (sr.stopped || item.id in aborted) return null
+                if (sr.login) return ItemResult(DownloadQueue.FAILED, "this stream asks for a sign-in: Null Downloader downloads only open streams")
+                return ItemResult(DownloadQueue.FAILED, "part ${i + 1} of ${parts.size} did not download (${sr.reason})")
+            }
+            if (!room(seg.length())) {
+                seg.delete()
+                return ItemResult(DownloadQueue.FAILED, "there is not enough room for the stream")
+            }
+            try {
+                FileOutputStream(part, true).use { out -> seg.inputStream().use { it.copyTo(out, 64 * 1024) }; out.fd.sync() }
+            } catch (e: Exception) {
+                seg.delete()
+                return ItemResult(DownloadQueue.FAILED, "the stream could not be written (${e.javaClass.simpleName})")
+            }
+            item.hlsBytes += seg.length()
+            item.hlsSeg = i + 1
+            seg.delete()
+            item.job.got = item.hlsBytes
+            item.job.total = if (i + 1 >= parts.size) item.hlsBytes else item.hlsBytes * parts.size / (i + 1)
+            onProgress()
+        }
+        val out = Hls.outputOf(pl)
+        item.job.type = out.type
+        item.job.serverName = "${Hls.streamName(base)}${out.ext}"
+        item.job.finalUrl = base
+        item.reason = ""
+        if (item.fixedName.isNotEmpty() && !item.fixedName.endsWith(out.ext)) item.fixedName = Names.safe("${item.fixedName}${out.ext}")
+        return hold(item)
+    }
+
+    private fun hold(item: Item): ItemResult {
         onChecking(item.id)
         val fromServer = Names.safe(item.job.serverName.ifEmpty { Names.fromUrl(item.job.finalUrl.ifEmpty { item.url }) })
         val name = if (item.fixedName.isEmpty()) fromServer else {
@@ -108,6 +239,7 @@ class Downloader(
     }
 
     override fun abort(item: Item) {
+        aborted += item.id
         fetchers[item.id]?.stop()
     }
 

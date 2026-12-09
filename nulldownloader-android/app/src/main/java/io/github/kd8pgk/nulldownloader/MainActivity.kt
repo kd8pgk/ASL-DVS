@@ -600,7 +600,7 @@ class MainActivity : Activity() {
         val credit = CheckBox(this)
         credit.text = "Save a credit file (title, author, licence, source)"
         credit.isChecked = book.attribution
-        box.addView(credit)
+        if (book.site != Hls.SITE) box.addView(credit)
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(item.name)
             .setView(ScrollView(this).apply { addView(box) })

@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersion = "0.25.0"
+val appVersion = "0.26.0"
 
 android {
     namespace = "io.github.kd8pgk.nulldownloader"

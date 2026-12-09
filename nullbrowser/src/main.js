@@ -79,6 +79,7 @@ const PV = require('./viewmain');
 const { hardenShell, pageLang, fingerprint, showFingerprint, topUrlOf, litterbugRequest, thirdParty } = require('./network');
 const { line, meter, starts, served, ahead, own, pageId, slowActive, lineState, lineChanged, serve, resetLine, clearAhead, stopImages, holdImage, pump, onReport, setLine, lineErrored, tellPage } = require('./slowline');
 const SC = require('./siteclear');
+const MD = require('./media');
 
 const TOOLBAR = 74;
 const BAR = 34;
@@ -173,6 +174,7 @@ function state() {
     pop: PG.popState(),
     view: PV.viewState(),
     gates: { clip: clipGate.armed(), links: linkGate.armed() },
+    media: st.activeTab && st.activeTab.media ? st.activeTab.media.size() : 0,
   };
 }
 
@@ -252,6 +254,7 @@ function wipeAll() {
   st.pendingCert = null;
   st.error = null;
   st.pendingFile = null;
+  for (const tab of st.tabs) if (tab.media) tab.media.clear();
   for (const name of fs.readdirSync(ram.sub.files)) {
     if (name === 'quarantine') continue;
     try {
@@ -403,6 +406,7 @@ function hardenPage(s) {
   });
   s.webRequest.onErrorOccurred(lineErrored);
   s.webRequest.onHeadersReceived((details, callback) => {
+    noteMedia(details);
     const doc = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
     const asks = P.dropHintAsks(details.responseHeaders);
     if (asks) details = { ...details, responseHeaders: asks };
@@ -588,6 +592,7 @@ function createTab(init = {}) {
     image: '',
     pendingImage: false,
     s: { error: null, pendingCert: null, pendingLeave: null, blockedSite: '' },
+    media: MD.createList(),
   };
   st.tabSeq += 1;
   tab.id = st.tabSeq;
@@ -632,6 +637,7 @@ function createTab(init = {}) {
       const s = slot();
       s.pendingLeave = null;
       purgeIfSiteChanged(tab, url);
+      tab.media.clear();
       if (!String(url).startsWith('nbimg:')) tab.kind = 'page';
       if (mine()) {
         PG.resetPage();
@@ -939,6 +945,27 @@ async function pollFlags() {
   }
 }
 
+function noteMedia(details) {
+  if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') return;
+  const tab = tabOfContents(details.webContentsId);
+  if (!tab || !tab.media) return;
+  const hit = MD.seen(details, topUrlOf(details));
+  if (hit && tab.media.note(hit) && tab === st.activeTab) setImmediate(push);
+}
+
+async function sendManyToDownloader(urls) {
+  if (urls.length === 1) return sendToDownloader(urls[0], false);
+  let r = { ok: false, reason: 'not-running' };
+  for (const file of ddFiles()) {
+    r = await HO.sendLinks(file, urls.map((url) => ({ url })), ddOpts());
+    if (r.ok || r.reason !== 'not-running') break;
+  }
+  if (r.ok) say(`Sent ${urls.length} links to Null Downloader. Confirm them there.`);
+  else if (r.reason === 'not-running') say('Start Null Downloader first to send several links at once, or send them one at a time.');
+  else say('Null Downloader did not take the links.');
+  return undefined;
+}
+
 async function sendToDownloader(url, withSignin) {
   const host = P.hostOf(url);
   const files = ddFiles();
@@ -1079,6 +1106,18 @@ function register() {
     }
     sendToDownloader(url, false);
     return { ok: true };
+  });
+  ipcMain.handle('media-list', (e) => {
+    if (!fromShell(e)) return null;
+    const list = st.activeTab && st.activeTab.media ? st.activeTab.media.list() : [];
+    return { host: P.hostOf(displayUrl()), items: MD.choices(list) };
+  });
+  ipcMain.handle('media-send', (e, ids) => {
+    if (!fromShell(e) || !st.activeTab || !st.activeTab.media) return { ok: false };
+    const picked = st.activeTab.media.pick(ids);
+    if (!picked.length) return { ok: false };
+    sendManyToDownloader(picked.map((x) => x.url));
+    return { ok: true, count: picked.length };
   });
   ipcMain.handle('gate-toggle', (e, which) => {
     if (!fromShell(e)) return { ok: false };

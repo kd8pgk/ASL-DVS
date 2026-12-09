@@ -18,6 +18,10 @@ class Item(val id: Int, val url: String, val host: String, var name: String) {
     @Volatile var feed: FeedInfo? = null
     @Volatile var book: BookInfo? = null
     @Volatile var credit = ""
+    @Volatile var hls = false
+    @Volatile var hlsSeg = 0
+    @Volatile var hlsBytes = 0L
+    @Volatile var hlsCount = 0
     val job = FetchJob(url)
 }
 
@@ -213,6 +217,7 @@ class DownloadQueue(private val runner: Runner, private val discard: (Item) -> U
                 val it = Item(seq, e.url, e.host, e.name)
                 it.fixedName = e.name
                 it.credit = e.credit
+                it.hls = e.hls
                 items.add(pos, it)
                 pos += 1
                 added += it

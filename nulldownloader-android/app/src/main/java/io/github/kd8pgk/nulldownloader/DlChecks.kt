@@ -12,6 +12,8 @@ enum class DlKind(val ext: String, val label: String, val mimes: List<String>, v
     WEBP(".webp", "WebP", listOf("image/webp"), true),
     PNG(".png", "PNG", listOf("image/png"), true),
     GIF(".gif", "GIF", listOf("image/gif"), true),
+    TS(".ts", "MPEG-TS", listOf("video/mp2t")),
+    AAC(".aac", "AAC", listOf("audio/aac", "audio/aacp", "audio/x-aac")),
 }
 
 object DlChecks {
@@ -24,7 +26,7 @@ object DlChecks {
     val EXTS: Map<String, DlKind> = mapOf(
         ".pdf" to DlKind.PDF, ".mp3" to DlKind.MP3, ".wav" to DlKind.WAV, ".webm" to DlKind.WEBM, ".mp4" to DlKind.MP4,
         ".jpg" to DlKind.JPG, ".jpeg" to DlKind.JPG, ".mpeg" to DlKind.MPEG, ".mpg" to DlKind.MPEG,
-        ".webp" to DlKind.WEBP, ".png" to DlKind.PNG, ".gif" to DlKind.GIF,
+        ".webp" to DlKind.WEBP, ".png" to DlKind.PNG, ".gif" to DlKind.GIF, ".aac" to DlKind.AAC,
     )
     val DYNAMIC = listOf("php", "asp", "aspx", "jsp", "cgi", "do", "action", "pl", "py", "cfm", "ashx", "axd")
 
@@ -86,10 +88,25 @@ object DlChecks {
         if (has(b, 0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return DlKind.PNG
         if (hasText(b, 0, "GIF87a") || hasText(b, 0, "GIF89a")) return DlKind.GIF
         if (has(b, 0, 0, 0, 1, 0xba) || has(b, 0, 0, 0, 1, 0xb3)) return DlKind.MPEG
+        if (b.size >= 377 && has(b, 0, 0x47) && has(b, 188, 0x47) && has(b, 376, 0x47)) return DlKind.TS
+        val at = afterId3(b)
+        if (isAdts(b, at)) return DlKind.AAC
         if (hasText(b, 0, "ID3")) return DlKind.MP3
         if ((b[0].toInt() and 0xff) == 0xff && (b[1].toInt() and 0xe0) == 0xe0) return DlKind.MP3
         return null
     }
+
+    fun afterId3(b: ByteArray): Int {
+        var at = 0
+        while (hasText(b, at, "ID3")) {
+            if (at + 10 > b.size) return -1
+            for (i in 6..9) if ((b[at + i].toInt() and 0x80) != 0) return -1
+            at += 10 + (((b[at + 6].toInt() and 0x7f) shl 21) or ((b[at + 7].toInt() and 0x7f) shl 14) or ((b[at + 8].toInt() and 0x7f) shl 7) or (b[at + 9].toInt() and 0x7f))
+        }
+        return at
+    }
+
+    fun isAdts(b: ByteArray, at: Int): Boolean = at >= 0 && at + 7 <= b.size && (b[at].toInt() and 0xff) == 0xff && (b[at + 1].toInt() and 0xf6) == 0xf0
 
     fun kindOfProbe(head: ByteArray, contentType: String?): DlKind? {
         val byHead = kindOfHead(head) ?: return null
@@ -185,6 +202,17 @@ object DlChecks {
                 if (u32le(b, 4) + 8 > b.size) return Result(false, "it is cut short")
                 val chunk = latin(b, 12, 16)
                 if (chunk != "VP8 " && chunk != "VP8L" && chunk != "VP8X") return Result(false, "it has no image data")
+            }
+            DlKind.TS -> {
+                if (b.size % 188 != 0) return Result(false, "its packets do not add up")
+                var at = 0
+                while (at < b.size) {
+                    if ((b[at].toInt() and 0xff) != 0x47) return Result(false, "its packets do not add up")
+                    at += 188
+                }
+            }
+            DlKind.AAC -> {
+                if (!isAdts(b, afterId3(b))) return Result(false, "it has no audio frames")
             }
             DlKind.MPEG -> {
                 val found = listOf(0xba, 0xb3).any { indexOf(b, byteArrayOf(0, 0, 1, it.toByte()), 0, 64) >= 0 }
