@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.121"
+VERSION      = "6.13.122"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -11265,7 +11265,7 @@ async function svxCaMove(action) {
 let _svxLog = null;
 
 function _svxHideLog(line) {
-  return String(line || "").replace(/(\b[A-Za-z0-9_]*(?:KEY|PASS|PASSWD|PASSWORD|SECRET)[A-Za-z0-9_]*\s*[=:]\s*)\S+/gi, "$1<hidden>");
+  return String(line || "").replace(/(\b[A-Za-z0-9_]*(?:KEY|PASS|PASSWD|PASSWORD|SECRET)S?(?:_[A-Za-z0-9_]*)?\s*[=:]\s*)\S+/gi, "$1<hidden>");
 }
 
 function _svxLogClass(line) {

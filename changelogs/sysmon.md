@@ -1,6 +1,15 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_121_20261210.py`. Newest entries first.
+Current file: `sysmon_v6_13_122_20261210.py`. Newest entries first.
+
+## 6.13.122 (2026-12-10)
+
+Log cards no longer hide who keyed up. This is a release: the page's log filter changed.
+
+- The Zello log card hid the callsign on every key-up line (`Keyed:<hidden>`, `UnKeyed:<hidden> (4.2s)`), and Live Status above it showed it. The secret filter took any word with KEY, PASS, PASSWORD or SECRET in it as a setting name, so `Keyed:` matched, and so did words like `passed:`.
+- The filter now hides the value only when the name ends in the secret word, or has it followed by `_` and more of the name: `ZELLO_PASSWORD=`, `password:`, `AUTH_KEY=`, `api_key:`, `apiKey=`, `SECRET_TOKEN=`, `secrets:` are still hidden; `Keyed:`, `UnKeyed:` and `passed:` are not.
+- The same filter serves the SVX tab's SvxLink log card and the Copy and Copy all text of both tabs, so they change the same way. The editor's own secret filter is unchanged.
+- Tests in `ci/test_sysmon_zello.py` run the page's filter in Node: key-up lines keep the callsign; secrets are still hidden.
 
 ## 6.13.121 (2026-12-10)
 
