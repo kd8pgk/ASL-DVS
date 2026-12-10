@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+import os, sys, signal, subprocess, secrets, time
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+import envparse
+ORIG = os.environ["ZL_ORIG_BIN"] + "/systemctl"
+ST = os.environ["ZL_STATE"]
+UNITS = os.path.join(os.environ["STUB_DIR"], "units")
+OVR = "/etc/systemd/system/asl-zello-bridge.service.d/override.conf"
+UNIT = "/etc/systemd/system/asl-zello-bridge.service"
+args = sys.argv[1:]
+with open(os.path.join(ST, "systemctl.log"), "a") as f:
+    f.write(" ".join(args) + "\n")
+names, skip = [], False
+for a in args:
+    if skip: skip = False; continue
+    if a in ("-p", "--property", "-n", "--lines", "-o", "--output", "-t", "--type", "--state"): skip = True; continue
+    if not a.startswith("-"): names.append(a)
+cmd = names[0] if names else ""
+units = [u[:-8] if u.endswith(".service") else u for u in names[1:]]
+if units != ["asl-zello-bridge"]:
+    os.execv(ORIG, [ORIG] + args)
+def rd(n, d=""):
+    try: return open(os.path.join(ST, n)).read().strip()
+    except OSError: return d
+def wr(n, v):
+    open(os.path.join(ST, n), "w").write(v)
+def pid():
+    p = rd("bridge.pid")
+    if not p.isdigit(): return 0
+    try:
+        os.kill(int(p), 0)
+        st = open(f"/proc/{p}/stat").read().split()[2]
+        return 0 if st == "Z" else int(p)
+    except OSError: return 0
+def sync():
+    os.makedirs(UNITS, exist_ok=True)
+    s = "active" if pid() else ("failed" if rd("failed") else "inactive")
+    if os.path.isfile(UNIT) or os.path.isfile(OVR):
+        open(os.path.join(UNITS, "asl-zello-bridge.state"), "w").write(s + "\n")
+        open(os.path.join(UNITS, "asl-zello-bridge.enabled"), "w").write(rd("enabled", "disabled") + "\n")
+    return s
+def stop():
+    p = pid()
+    if p:
+        os.kill(p, signal.SIGTERM)
+        for _ in range(50):
+            if not pid(): break
+            time.sleep(0.05)
+def start():
+    stop()
+    if not (os.path.isfile(UNIT)):
+        print("Failed to start asl-zello-bridge.service: Unit asl-zello-bridge.service not found.", file=sys.stderr); sys.exit(5)
+    env = dict(envparse.parse(OVR)); env["ZL_STATE"] = ST
+    inv = secrets.token_hex(16); wr("invocation", inv); env["ZL_INV"] = inv
+    p = subprocess.Popen([sys.executable, os.path.join(HERE, "fakebridge.py")], env=env, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=open(os.path.join(ST, "bridge.err"), "a"))
+    wr("bridge.pid", str(p.pid)); wr("failed", "")
+    n = int(rd("starts", "0")) + 1; wr("starts", str(n))
+    time.sleep(0.3)
+if cmd in ("start", "restart"):
+    start(); sync(); sys.exit(0)
+if cmd == "stop":
+    stop(); sync(); sys.exit(0)
+if cmd in ("enable", "disable"):
+    wr("enabled", cmd + "d"); sync(); sys.exit(0)
+if cmd == "is-active":
+    s = sync(); print(s); sys.exit(0 if s == "active" else 3)
+if cmd == "is-enabled":
+    e = rd("enabled", "disabled") if os.path.isfile(UNIT) else "not-found"
+    print(e); sys.exit(0 if e == "enabled" else 1)
+if cmd == "is-failed":
+    s = sync(); print(s); sys.exit(0 if s == "failed" else 1)
+if cmd == "status":
+    s = sync(); print(f"asl-zello-bridge.service - fake\n   Active: {s}"); sys.exit(0 if s == "active" else (3 if os.path.isfile(UNIT) else 4))
+if cmd == "show":
+    s = sync(); dropin = os.path.isfile("/etc/systemd/system/asl-zello-bridge.service.d/10-restart.conf")
+    props = {"MainPID": str(pid()), "InvocationID": rd("invocation") if pid() else "", "ActiveState": s,
+             "LoadState": "loaded" if os.path.isfile(UNIT) else "not-found",
+             "UnitFileState": rd("enabled", "disabled") if os.path.isfile(UNIT) else "",
+             "RestartUSec": "2s" if dropin else "100ms", "StartLimitIntervalUSec": "0" if dropin else "10s",
+             "FragmentPath": UNIT if os.path.isfile(UNIT) else "", "SubState": "running" if s == "active" else "dead",
+             "ActiveEnterTimestamp": "", "NRestarts": "0", "Result": "success"}
+    want = [args[i + 1] for i, a in enumerate(args) if a == "-p" and i + 1 < len(args)]
+    want += [a[3:] for a in args if a.startswith("-p=")] + [a[11:] for a in args if a.startswith("--property=")]
+    want = [w for x in want for w in x.split(",")] or list(props)
+    for k in want:
+        print(props.get(k, "") if "--value" in args else f"{k}={props.get(k, '')}")
+    sys.exit(0)
+sys.exit(0)

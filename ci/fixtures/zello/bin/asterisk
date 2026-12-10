@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+import os, sys, json, re, fcntl
+ST = os.environ["ZL_STATE"]
+args = sys.argv[1:]
+cmd = args[args.index("-rx") + 1] if "-rx" in args else " ".join(args)
+with open(os.path.join(ST, "asterisk.log"), "a") as f:
+    f.write(cmd + "\n")
+p = os.path.join(ST, "links.json")
+with open(p + ".lock", "w") as lk:
+    fcntl.flock(lk, fcntl.LOCK_EX)
+    try: links = json.load(open(p))
+    except (OSError, ValueError): links = {}
+    m = re.fullmatch(r"rpt cmd (\d+) ilink (\d+) (\d+)", cmd.strip())
+    if m:
+        node, op, peer = m.groups()
+        cur = links.setdefault(node, [])
+        if op in ("2", "3", "12", "13") and peer not in cur:
+            cur.append(peer)
+        elif op in ("1", "11") and peer in cur:
+            cur.remove(peer)
+        elif op == "6":
+            links[node] = []
+        json.dump(links, open(p, "w"))
+        sys.exit(0)
+    m = re.fullmatch(r"rpt show variables (\d+)", cmd.strip())
+    if m:
+        peers = links.get(m.group(1), [])
+        print("RPT_LINKS=" + ",".join([str(len(peers))] + ["T" + x for x in peers]))
+        print("RPT_NUMLINKS=%d" % len(peers))
+        print("RPT_TXKEYED=0\nRPT_RXKEYED=0")
+        sys.exit(0)
+    m = re.fullmatch(r"rpt lstats (\d+)", cmd.strip())
+    if m:
+        print("NODE      PEER                RECONNECTS  DIRECTION  CONNECT TIME        CONNECT STATE")
+        print("----      ----                ----------  ---------  ------------        -------------")
+        for peer in links.get(m.group(1), []):
+            print(f"{peer:<9} 127.0.0.1           0           OUT        00:00:12            ESTABLISHED")
+        sys.exit(0)
+    m = re.fullmatch(r"rpt (?:nodes|xnode) (\d+)", cmd.strip())
+    if m and cmd.startswith("rpt nodes"):
+        peers = links.get(m.group(1), [])
+        print("************************* CONNECTED NODES *************************")
+        print(", ".join("T" + x for x in peers) if peers else "<NONE>")
+        sys.exit(0)
+    if m:
+        peers = links.get(m.group(1), [])
+        print(",".join(f"{x}=127.0.0.1=0=OUT=00:00:12=ESTABLISHED" for x in peers))
+        print("RPT_TXKEYED=0\ntot_ena=1")
+        sys.exit(0)
+sys.exit(0)
