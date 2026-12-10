@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.86"
+APP_VERSION = "0.1.87"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -1520,6 +1520,8 @@ def _detect_installed_products(force: bool = False) -> list[dict]:
                 parts.append("amp-hub")
             if parts:
                 notes.append("Parts: " + ", ".join(parts))
+        if p["key"] == "zello" and installed:
+            notes.extend(_zl_overview_notes(any(u["unit"] == "asl-zello-bridge.service" and u["active"] == "active" for u in units)))
         masked = [u["unit"] for u in units if u["masked"]]
         if masked:
             notes.append("Masked: " + ", ".join(masked))
@@ -7992,6 +7994,29 @@ def _zl_login_state(text: str) -> dict:
         elif "Websocket closed" in line:
             st.update(logged_in=False, ready=False)
     return st
+
+def _zl_overview_notes(running: bool) -> list[str]:
+    notes: list[str] = []
+    try:
+        notes.append("Bridge: " + _ZL_SOURCES[_zl_source()]["label"])
+        chan = _zl_env_parse(_zl_override_text() or "").get("ZELLO_CHANNEL", "")
+        notes.append("Channel: " + chan if chan else "No channel set yet (account card on the Zello tab)")
+        if running:
+            st = _zl_login_state(_zl_journal(200))
+            if st["problem"]:
+                notes.append("Login: " + st["problem"])
+            elif st["logged_in"]:
+                notes.append("Login: logged in, channel ready" if st["ready"] else "Login: logged in, waiting for the channel")
+            else:
+                notes.append("Login: not logged in (yet)")
+        w = _zl_wiring_safe()
+        if w.get("node"):
+            notes.append(f"Bridge node {w['node']}: " + (f"wired, USRP {w['a']}/{w['b']}" if w.get("wired") else "needs a look (Zello tab, card 7)"))
+        else:
+            notes.append("No bridge node in rpt.conf yet (Zello tab, card 7)")
+    except Exception as e:
+        notes.append(f"Zello details unavailable: {e}")
+    return notes
 
 def _zl_proc_env(pid: str) -> dict[str, str] | None:
     try:

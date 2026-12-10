@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.request
 
 import test_servers as ts
 
@@ -200,7 +201,7 @@ def wait(fn, t=10):
 
 
 def h44(s):
-    print("\n=== 44helper 0.1.86: Zello tab ===")
+    print("\n=== 44helper 0.1.87: Zello tab ===")
     st, d = get(s, "/api/zello/status?force=1")
     check("44h status answers", st == 200 and "preflight" in d and "account" in d, d)
     check("44h account starts incomplete", not d["account"]["complete"] and "username" in d["account"]["missing"], d["account"])
@@ -288,6 +289,13 @@ def h44(s):
     print("     verify:", [(c["id"], c["status"]) for c in d["checks"]])
     check("44h Verify passes with the bridge up (service, boot, restart, node, values, login, health)",
           d["ok"] and all(by[k]["status"] == "pass" for k in ("active", "enabled", "restart", "node", "values", "login", "health")), d)
+    st, d = get(s, "/api/overview?force=1")
+    row = next((p for p in d.get("installed", []) if p.get("key") == "zello"), {})
+    check("44h Overview lists the Zello bridge installed and running", row.get("state") == "installed" and "asl-zello-bridge.service" in row.get("running", []), row)
+    check("44h Overview Zello row: source, channel, login, bridge node",
+          all(n in row.get("notes", []) for n in ("Bridge: G4ZWH fork (extra reliability settings)", "Channel: Test Channel",
+                                                   "Login: logged in, channel ready", "Bridge node 1918: wired, USRP 34012/32012"))
+          and ZPW not in json.dumps(d), row.get("notes"))
     set_override("ZELLO_CHANNEL", "Edited Not Restarted")
     st, d = get(s, "/api/zello/verify")
     check("44h Verify catches settings the running bridge did not get", any(c["id"] == "values" and c["status"] == "fail" and "ZELLO_CHANNEL" in c.get("detail", json.dumps(c)) for c in d["checks"]), [c for c in d["checks"] if c["id"] == "values"])
@@ -444,6 +452,106 @@ def pages(servers):
     post(servers["nodecontrol"], "/api/action", {"action": "zello-disc"})
 
 
+def health_mode(m):
+    write(f"{ST}/health_mode", m)
+
+
+def free_port():
+    with ts.socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+def ast(cmd):
+    subprocess.run([os.path.join(FIX, "bin", "asterisk"), "-rx", cmd], env=dict(os.environ, ZL_STATE=ST), capture_output=True)
+
+
+def timed(fn):
+    t = time.time()
+    v = fn()
+    return v, time.time() - t
+
+
+def health(servers):
+    print("\n=== G4ZWH health port (HEALTH_PORT 8099) ===")
+    hs, sm, ncs = servers["44helper"], servers["sysmon"], servers["nodecontrol"]
+    env0 = rd(OVR)
+    def sm_status():
+        return get(sm, "/api/zello")[1].get("status", {})
+    def nc_live():
+        return get(ncs, "/api/status")[1].get("zello") or {}
+    def verify():
+        d = get(hs, "/api/zello/verify")[1]
+        return d, {c["id"]: c for c in d["checks"]}
+    def badge(s):
+        return (get(s, "/api/status")[1].get("link") or {}).get("label", "")
+    try:
+        health_mode("ok")
+        check("health: bridge up with HEALTH_PORT 8099", override_env().get("HEALTH_PORT") == "8099" and wait(lambda: port_busy(8099)), override_env().get("HEALTH_PORT"))
+        with urllib.request.urlopen("http://127.0.0.1:8099/", timeout=3) as r:
+            hp = json.loads(r.read())
+        check("health: page answers ok, logged in, channel ready", hp.get("ok") and hp["zello"]["logged_in"] and hp["zello"]["channel_ready"], hp)
+        stt = sm_status()
+        check("health ok: SysMon reads it (ok, logged in, ready)", stt.get("health") == {"ok": True, "logged_in": True, "channel_ready": True} and stt.get("channel_ready"), stt.get("health"))
+        d, by = verify()
+        check("health ok: 44h Verify health check passes", by.get("health", {}).get("status") == "pass", by.get("health"))
+        check("health ok: NC ready", wait(lambda: nc_live().get("ready")), nc_live())
+
+        ast("rpt cmd 652702 ilink 3 1918")
+        health_mode("notready")
+        stt = sm_status()
+        check("health not ready: SysMon trusts the page over the journal (channel not ready)",
+              stt.get("health", {}).get("ok") is False and stt.get("authenticated") is True and stt.get("channel_ready") is False, stt)
+        d, by = verify()
+        check("health not ready: 44h Verify warns (not fails) and shows the page's state",
+              by.get("health", {}).get("status") == "warn" and "not ok" in by["health"].get("detail", json.dumps(by["health"])) and d["ok"], by.get("health"))
+        check("health not ready: NC logged in but not ready", wait(lambda: (lambda z: z.get("logged_in") and z.get("ready") is False)(nc_live())), nc_live())
+        for k, lbl in (("nodetalker", "NT"), ("noderecorder", "NR")):
+            check(f"health not ready: {lbl} link badge says not ready", wait(lambda: "not ready" in badge(servers[k]), 15), badge(servers[k]))
+
+        health_mode("garbage")
+        stt = sm_status()
+        check("health not JSON: SysMon reports a health error and falls back to the journal",
+              stt.get("health", {}).get("ok") is False and stt["health"].get("error") and stt.get("channel_ready") is True, stt)
+        d, by = verify()
+        check("health not JSON: 44h Verify warns", by.get("health", {}).get("status") == "warn", by.get("health"))
+        for k, lbl in (("nodetalker", "NT"), ("noderecorder", "NR")):
+            check(f"health not JSON: {lbl} badge back to the channel alone", wait(lambda: badge(servers[k]) and "not ready" not in badge(servers[k]), 15), badge(servers[k]))
+
+        health_mode("slow")
+        stt, t = timed(sm_status)
+        check("health hung: SysMon answers in time with a time-out error", t < 10 and stt.get("health", {}).get("ok") is False and "timed out" in str(stt["health"].get("error", "")), (round(t, 1), stt.get("health")))
+        (d, by), t = timed(verify)
+        check("health hung: 44h Verify answers in time and warns", t < 12 and by.get("health", {}).get("status") == "warn", (round(t, 1), by.get("health")))
+        z, t = timed(nc_live)
+        check("health hung: NC status answers in time", t < 10 and z.get("running"), (round(t, 1), z))
+        health_mode("ok")
+        time.sleep(6.5)
+
+        port = free_port()
+        set_override("HEALTH_PORT", str(port))
+        stt = sm_status()
+        check("health port with nothing on it: SysMon health error, journal still says ready",
+              stt.get("health", {}).get("ok") is False and stt["health"].get("error") and stt.get("channel_ready") is True, stt)
+        d, by = verify()
+        check("health port with nothing on it: 44h Verify warns 'No answer on 127.0.0.1:<port>'",
+              by.get("health", {}).get("status") == "warn" and f"127.0.0.1:{port}" in json.dumps(by["health"]), by.get("health"))
+        check("health port changed, not restarted: 44h Verify values check names HEALTH_PORT",
+              by.get("values", {}).get("status") == "fail" and "HEALTH_PORT" in json.dumps(by["values"]), by.get("values"))
+
+        write(OVR, "\n".join(ln for ln in env0.splitlines() if "HEALTH_PORT=" not in ln) + "\n")
+        stt = sm_status()
+        check("no HEALTH_PORT (upstream): SysMon reads no health page, status from the journal",
+              stt.get("health") is None and stt.get("authenticated") and stt.get("channel_ready"), stt)
+        d, by = verify()
+        check("no HEALTH_PORT (upstream): 44h Verify has no health check", "health" not in by, list(by))
+        check("no HEALTH_PORT (upstream): NC ready from the journal", wait(lambda: nc_live().get("ready")), nc_live())
+    finally:
+        health_mode("ok")
+        write(OVR, env0)
+        ast("rpt cmd 652702 ilink 1 1918")
+
+
 
 def playwright_ready():
     return bool(shutil.which("node")) and subprocess.run(
@@ -523,7 +631,12 @@ class ZelloLive(unittest.TestCase):
         pages(self.servers)
         self.assertEqual(FAILS, [], "\n".join(FAILS))
 
-    def test_7_server_logs_have_no_errors(self):
+    def test_7_g4zwh_health_port(self):
+        del FAILS[:]
+        health(self.servers)
+        self.assertEqual(FAILS, [], f"{len(FAILS)} check(s) failed:\n" + "\n".join(FAILS))
+
+    def test_8_server_logs_have_no_errors(self):
         del FAILS[:]
         for k, s in self.servers.items():
             log = rd(s.log_path)

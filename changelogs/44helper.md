@@ -1,6 +1,13 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_86_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_87_20261210.py`. Newest entries first.
+
+## 0.1.87 (2026-12-10)
+
+Zello on the Overview, in more detail. This is a release: the Overview reads the bridge's log and rpt.conf.
+
+- **Overview, Installed software card:** the Zello bridge row now also shows the bridge source (upstream or the G4ZWH fork), the channel, the login state while the bridge runs (logged in and channel ready, waiting for the channel, not logged in, or the problem from the log such as not authorized or kicked), and the bridge node with its USRP ports, or that card 7 on the Zello tab still needs doing. Never the password. A failure to read them is a note on the row, not an error.
+- Tests: `ci/test_h44_zello.py` (`OverviewNotes`) and a check in `ci/test_zello_live.py`.
 
 ## 0.1.86 (2026-12-10)
 
