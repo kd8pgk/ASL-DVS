@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_82_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_83_20261210.py`. Newest entries first.
+
+## 0.1.83 (2026-12-10)
+
+Zello stage 3 of 6: **Test account** logs in to Zello once with the saved account, before anything is installed. This is a release: a new action that connects to Zello.
+
+- **Test account** (on the account card once something is saved, after a question) makes the same login the bridge makes and disconnects: for Friends & Family a token signed with the saved key (RS256, `iss` and a 5-minute `exp`, signed with `openssl dgst -sha256 -sign`), then `logon` with the username, password and channel over `wss://zello.io/ws` (Work: the saved Work address, no token). Nothing is installed and nothing extra is needed: openssl and Python's own `ssl` and `socket`.
+- **Zello's own answer**, explained: logged in and the channel online (with the users online); logged in but the channel not online (join it in the app, check the spelling); **not authorized** (check the username and password, that the Issuer and Private Key came from the same Add Key, and the clock; Work: the network name); no answer in time; a failed secure connection (check the clock).
+- The password, key and token are never shown or logged; the Actions Log gets one line (who, which server, logged in or failed). The last result and its time are shown on the card (`[zello] tested` in `44helper.conf`).
+- Testing signs that account out of anywhere else it is signed in (the phone app, or a running bridge); the question says so.
+- Tests in `ci/test_h44_zello.py`: the token verifies against the key's public half with openssl; a fake Zello server on a socket pair checks the handshake, masked frames, ping and pong, the logon payload and the channel status; not authorized and no answer are explained; a wrong handshake answer is refused. Found and fixed while testing: the handshake no longer throws away a frame the server sends right after it.
 
 ## 0.1.82 (2026-12-10)
 

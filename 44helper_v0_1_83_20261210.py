@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.82"
+APP_VERSION = "0.1.83"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -7363,7 +7363,8 @@ def _zl_account() -> dict:
            "tx_max": env.get("ZELLO_TX_MAX_SEC", "300"), "rx_max": env.get("ZELLO_RX_MAX_SEC", "300"),
            "prekey": env.get("USRP_PREKEY_MS", "0"),
            "ticks": _zl_ticks(), "tick_list": {m: [{"id": i, "text": s} for i, s in v] for m, v in _ZL_TICKS.items()},
-           "override_path": _ZL_OVERRIDE, "key_path": _ZL_KEY, "saved": _zl_override_text() is not None}
+           "override_path": _ZL_OVERRIDE, "key_path": _ZL_KEY, "saved": _zl_override_text() is not None,
+           "tested": _zl_cfg_get("tested", "")}
     missing: list[str] = []
     for label, ok in (("username", acc["username"]), ("password", acc["password_set"]), ("channel", acc["channel"])):
         if not ok:
@@ -7501,6 +7502,195 @@ def _zl_account_forget() -> dict:
         _zl_cmd(["systemctl", "daemon-reload"], timeout=20)
     return {"success": True, "output": ("Removed " + " and ".join(gone) + ".") if gone else "Nothing was saved."}
 
+
+_ZL_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+def _zl_b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+def _zl_jwt(issuer: str, key_path: str, ttl: int = 300) -> tuple[str, str]:
+    head = _zl_b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    body = _zl_b64url(json.dumps({"iss": issuer, "exp": int(time.time()) + ttl}, separators=(",", ":")).encode())
+    signing = (head + "." + body).encode("ascii")
+    try:
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path], input=signing,
+                           capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "", f"openssl could not run: {e}"
+    if r.returncode != 0 or not r.stdout:
+        return "", "openssl could not sign with the saved private key."
+    return head + "." + body + "." + _zl_b64url(r.stdout), ""
+
+def _zl_ws_client_frame(opcode: int, payload: bytes) -> bytes:
+    mask = os.urandom(4)
+    n = len(payload)
+    b0 = 0x80 | opcode
+    if n < 126:
+        hdr = struct.pack("!BB", b0, 0x80 | n)
+    elif n < 65536:
+        hdr = struct.pack("!BBH", b0, 0x80 | 126, n)
+    else:
+        hdr = struct.pack("!BBQ", b0, 0x80 | 127, n)
+    return hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+def _zl_recv_exact(sock, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("the connection closed")
+        buf += chunk
+    return buf
+
+def _zl_ws_read_frame(sock) -> tuple[int, bytes]:
+    b0, b1 = _zl_recv_exact(sock, 2)
+    n = b1 & 0x7F
+    if n == 126:
+        n = struct.unpack("!H", _zl_recv_exact(sock, 2))[0]
+    elif n == 127:
+        n = struct.unpack("!Q", _zl_recv_exact(sock, 8))[0]
+    if n > 1 << 20:
+        raise ConnectionError("frame too large")
+    mask = _zl_recv_exact(sock, 4) if b1 & 0x80 else b""
+    data = _zl_recv_exact(sock, n)
+    if mask:
+        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    return b0 & 0x0F, data
+
+def _zl_ws_handshake(sock, host: str, path: str) -> str:
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    req = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nUser-Agent: 44helper/{APP_VERSION}\r\n\r\n")
+    sock.sendall(req.encode("ascii"))
+    head = b""
+    while not head.endswith(b"\r\n\r\n"):
+        chunk = sock.recv(1)
+        if not chunk:
+            return "the server closed the connection during the WebSocket handshake"
+        head += chunk
+        if len(head) > 16384:
+            return "the WebSocket handshake answer was too long"
+    lines = head.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")
+    if not lines or " 101 " not in lines[0] + " ":
+        return f"the server did not accept the WebSocket ({lines[0] if lines else 'no answer'})"
+    want = base64.b64encode(hashlib.sha1((key + _ZL_WS_GUID).encode()).digest()).decode()
+    got = ""
+    for line in lines[1:]:
+        if line.lower().startswith("sec-websocket-accept:"):
+            got = line.split(":", 1)[1].strip()
+    if got != want:
+        return "the WebSocket handshake answer did not match"
+    return ""
+
+def _zl_logon_exchange(sock, payload: dict, deadline: float) -> dict:
+    sock.sendall(_zl_ws_client_frame(0x1, json.dumps(payload).encode("utf-8")))
+    result: dict = {"answer": None, "channel": None}
+    while time.monotonic() < deadline:
+        sock.settimeout(max(0.1, deadline - time.monotonic()))
+        try:
+            op, data = _zl_ws_read_frame(sock)
+        except socket.timeout:
+            break
+        if op == 0x9:
+            sock.sendall(_zl_ws_client_frame(0xA, data))
+            continue
+        if op == 0x8:
+            result["closed"] = True
+            break
+        if op != 0x1:
+            continue
+        try:
+            msg = json.loads(data.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("seq") == payload["seq"]:
+            result["answer"] = msg
+            if not msg.get("success"):
+                break
+            deadline = min(deadline, time.monotonic() + 4)
+        elif msg.get("command") == "on_channel_status":
+            result["channel"] = msg
+            if result["answer"] is not None:
+                break
+    return result
+
+def _zl_explain(res: dict, mode: str) -> tuple[bool, str]:
+    ans = res.get("answer")
+    if ans is None:
+        return False, "Zello did not answer the login in time. Check the internet link and Re-check the preflight."
+    if ans.get("success"):
+        ch = res.get("channel") or {}
+        st = ch.get("status")
+        if st == "online":
+            return True, (f"Logged in, and the channel is online (users online: {ch.get('users_online', '?')}). "
+                          "The account and key work; you can install.")
+        if st:
+            return True, (f"Logged in, but Zello reports the channel as {st}. The account works; check that it has "
+                          "joined the channel in the phone app and that the channel name is spelled exactly.")
+        return True, "Logged in. Zello sent no channel status in time; check the channel name if the bridge later says Channel not ready."
+    err = str(ans.get("error", "unknown error"))
+    if err == "not authorized":
+        tips = ["the username (case-sensitive) and password"]
+        if mode == "free":
+            tips += ["that the Issuer and Private Key came from the same Add Key", "that the clock is synced (preflight)"]
+        else:
+            tips += ["the network name"]
+        return False, "Zello said: not authorized. Check " + ", ".join(tips) + "."
+    if err == "channels limit exceeded":
+        return False, "Zello said: channels limit exceeded. Friends & Family allows one channel per connection."
+    return False, f"Zello said: {err}."
+
+def _zl_account_test() -> dict:
+    err = _require_root()
+    if err:
+        return err
+    env = _zl_env_parse(_zl_override_text() or "")
+    mode = _zl_mode()
+    user, pw, chan = env.get("ZELLO_USERNAME", ""), env.get("ZELLO_PASSWORD", ""), env.get("ZELLO_CHANNEL", "")
+    if not (user and pw and chan):
+        return {"success": False, "output": "Save the username, password and channel first."}
+    url = env.get("ZELLO_WS_ENDPOINT") or "wss://zello.io/ws"
+    payload: dict = {"command": "logon", "seq": 1, "username": user, "password": pw, "channels": [chan]}
+    if mode == "free":
+        if not os.path.isfile(_ZL_KEY) or not env.get("ZELLO_ISSUER"):
+            return {"success": False, "output": "Save the issuer and private key first."}
+        token, why = _zl_jwt(env["ZELLO_ISSUER"], _ZL_KEY)
+        if why:
+            return {"success": False, "output": why}
+        payload["auth_token"] = token
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "wss" or not u.hostname:
+        return {"success": False, "output": f"The saved WebSocket address is not a wss:// address: {url}"}
+    import ssl
+    sock = None
+    try:
+        raw = socket.create_connection((u.hostname, u.port or 443), timeout=10)
+        sock = ssl.create_default_context().wrap_socket(raw, server_hostname=u.hostname)
+        why = _zl_ws_handshake(sock, u.hostname, u.path or "/")
+        if why:
+            return {"success": False, "output": f"Could not reach Zello: {why}."}
+        res = _zl_logon_exchange(sock, payload, time.monotonic() + 12)
+        try:
+            sock.sendall(_zl_ws_client_frame(0x8, struct.pack("!H", 1000)))
+        except OSError:
+            pass
+    except ssl.SSLError as e:
+        return {"success": False, "output": f"The secure connection to {u.hostname} failed: {e}. Check the clock (preflight)."}
+    except (OSError, ConnectionError) as e:
+        return {"success": False, "output": f"Could not reach {u.hostname}:443: {e}."}
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+    ok, text = _zl_explain(res, mode)
+    log(f"Zello: account test for {user} on {u.hostname}: {'logged in' if ok else 'failed'}")
+    _zl_cfg_set({"tested": f"{int(time.time())}:{'ok' if ok else 'fail'}"})
+    return {"success": ok, "output": text}
+
 def _dispatch_zello_account(payload: dict) -> dict:
     action = str(payload.get("action", ""))
     if action == "save":
@@ -7521,6 +7711,8 @@ def _dispatch_zello_account(payload: dict) -> dict:
         return {"success": True, "output": "Mode saved."}
     if action == "forget":
         return _zl_account_forget()
+    if action == "test":
+        return _zl_account_test()
     return {"success": False, "output": f"Unknown action: {action}", "message": f"Unknown action: {action}"}
 
 def _route_zello_status(query: dict) -> tuple[int, str, bytes]:
@@ -28249,7 +28441,13 @@ function zlRenderAccount(d) {
     html += zlField('prekey', 'Key-up lead-in (ms)', a.prekey, 'text', '0', 'G4ZWH fork. Silence sent before a Zello over so the radio path opens; try 200.');
   }
   html += '</details>';
+  var tested = (a.tested || '').split(':');
+  if (tested.length === 2) {
+    html += '<div class="step-body" style="font-family:var(--sans);font-size:var(--fs-sm);color:' + (tested[1] === 'ok' ? 'var(--green)' : 'var(--amber)') + '">Last account test: ' +
+      (tested[1] === 'ok' ? 'logged in' : 'failed') + ' at ' + zlEsc(new Date(parseInt(tested[0], 10) * 1000).toLocaleString()) + '</div>';
+  }
   html += '<div class="step-actions"><button class="btn-run" onclick="zlSaveAccount(this)">Save account</button> ' +
+    (a.saved ? '<button class="btn-copy" onclick="zlTestAccount(this)">Test account</button> ' : '') +
     (a.saved ? '<button class="btn-purge" onclick="zlForget(this)">Forget saved account</button>' : '') + '</div>';
   html += '<div class="asl3-console" id="zl-acct-out" style="display:none"></div></div>';
   return html;
@@ -28289,6 +28487,14 @@ function zlSaveAccount(btn) {
     if (r.success) { _zlForm = null; }
     refreshZello(true).then(function() { zlShowOut('zl-acct-out', r); });
   }).catch(function(e) { btn.disabled = false; zlShowOut('zl-acct-out', {success: false, output: 'Request failed: ' + e}); });
+}
+function zlTestAccount(btn) {
+  if (!confirm('Log in to Zello once with the saved account, then disconnect?\n\nNothing is installed. If that account is signed in somewhere else (the phone app, or a running bridge), Zello signs it out there.')) { return; }
+  btn.disabled = true;
+  btn.textContent = 'Testing…';
+  zlPost('/api/zello/account', {action: 'test'}).then(function(r) {
+    refreshZello().then(function() { zlShowOut('zl-acct-out', r); });
+  }).catch(function(e) { zlShowOut('zl-acct-out', {success: false, output: 'Request failed: ' + e}); });
 }
 function zlForget(btn) {
   if (!confirm('Delete the saved Zello account? This removes the bridge settings file (username, password, channel) and the private key file from this node.')) { return; }
