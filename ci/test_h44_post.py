@@ -28,7 +28,7 @@ PATHS = {
     "/api/router/config", "/api/pi_install/action", "/api/router_install/action", "/api/firewall/action", "/api/build/action",
     "/api/config/action", "/api/system_opt/action", "/api/nodes/peer_add", "/api/nodes/peer_edit", "/api/nodes/peer_remove",
     "/api/nodes/save_snippet", "/api/asl3/action", "/api/dvswitch/action", "/api/svxlink/action", "/api/m17/action", "/api/amp/action",
-    "/api/cr/action", "/api/cf/action", "/api/zello/settings", "/api/zello/account", "/api/zello/action", "/api/update/action", "/api/repair/action", "/api/guard/action", "/api/quiet/action",
+    "/api/cr/action", "/api/cf/action", "/api/zello/settings", "/api/zello/account", "/api/zello/action", "/api/zello/node", "/api/update/action", "/api/repair/action", "/api/guard/action", "/api/quiet/action",
     "/api/update/lookup_installed", "/api/update/lookup_policy",
 }
 

@@ -39,7 +39,7 @@ SERVERS = {
                               "INSTMON_RECORDER_STATUS_URL": None}},
     "wifimon": {"file": "wifimon_v5_63_0_20261202.py", "port": 8991, "scheme": "http", "health": "/api/whoami",
                 "health_expect": b'"version"', "error_keys": ("message",)},
-    "44helper": {"file": "44helper_v0_1_84_20261210.py", "port": 9997, "scheme": "http",
+    "44helper": {"file": "44helper_v0_1_85_20261210.py", "port": 9997, "scheme": "http",
                  "error_keys": ("message",)},
     "routerflasher": {"file": "routerflasher_v0_2_1_20261208.py", "port": 5555, "scheme": "http",
                       "no_launcher": True, "dirs_env": {"ROUTERFLASHER_DIR": "data"}, "error_keys": ("message",)},
