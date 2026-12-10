@@ -40,7 +40,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.121.0"
+VERSION ="2.122.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -5234,10 +5234,7 @@ def _docs_mark_deleted(add=(), remove=()):
             return
         try:
             os.makedirs(CONFIG_DIR, exist_ok=True)
-            tmp = _DOCS_DELETED_PATH + ".tmp"
-            with open(tmp, "w") as fh:
-                json.dump(sorted(new), fh)
-            os.replace(tmp, _DOCS_DELETED_PATH)
+            atomic_write(_DOCS_DELETED_PATH, json.dumps(sorted(new)), new_mode=0o644)
         except OSError as exc:
             log_event(f"Manuals: could not write {_DOCS_DELETED_PATH}: {exc}", "warn")
 
@@ -5309,8 +5306,7 @@ def _docs_parse_listing(raw):
 def _docs_mark_fetched():
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(_DOCS_FETCHED_PATH, "w") as fh:
-            fh.write(datetime.now().strftime("%Y-%m-%d %H:%M") + "\n")
+        atomic_write(_DOCS_FETCHED_PATH, datetime.now().strftime("%Y-%m-%d %H:%M") + "\n", new_mode=0o644)
     except OSError as exc:
         log_event(f"Manuals: could not write {_DOCS_FETCHED_PATH}: {exc}", "warn")
 
@@ -5560,8 +5556,7 @@ def app_path(name):
 def _app_mark_fetched():
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(_APP_FETCHED_PATH, "w") as fh:
-            fh.write(datetime.now().strftime("%Y-%m-%d %H:%M") + "\n")
+        atomic_write(_APP_FETCHED_PATH, datetime.now().strftime("%Y-%m-%d %H:%M") + "\n", new_mode=0o644)
     except OSError as exc:
         log_event(f"Node Talker Mobile: could not write {_APP_FETCHED_PATH}: {exc}", "warn")
 

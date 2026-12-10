@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_101_20261207.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_102_20261210.py`. Newest entries first.
+
+## 6.13.102-pi02w (2026-12-10)
+
+Settings and state files written safely. This is a release: how files are written changed.
+
+- **`boot_restore.json` is written atomically** with the shared `atomic_write` (a temporary file renamed into place, then synced). A power cut while it was written could leave a cut-off file.
 
 ## 6.13.101-pi02w (2026-12-07)
 

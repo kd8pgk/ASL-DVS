@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.22.3"
+VERSION = "0.22.4"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -174,6 +174,66 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
 
 
 def service_content(run_path):
@@ -468,9 +528,13 @@ def _atomic_write(path, data, mode=0o644, like=None):
 
 
 def save_config(cfg):
-    body = [f"{key} = {'true' if cfg[key] is True else 'false' if cfg[key] is False else cfg[key]}" for key in DEFAULT_CONFIG]
-    lines = [f"[{CONFIG_SECTION}]"] + body
-    _atomic_write(CONFIG_PATH, "\n".join(lines) + "\n", 0o644)
+    vals = {key: 'true' if cfg[key] is True else 'false' if cfg[key] is False else cfg[key] for key in DEFAULT_CONFIG}
+    try:
+        with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    _atomic_write(CONFIG_PATH, ini_update(text, CONFIG_SECTION, vals), 0o644)
 
 
 def config_update(body):

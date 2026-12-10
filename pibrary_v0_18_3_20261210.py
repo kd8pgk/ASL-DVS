@@ -9,7 +9,6 @@ import hashlib
 import hmac
 import http.client
 import http.server
-import io
 import ipaddress
 import json
 import os
@@ -31,7 +30,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.18.2"
+VERSION = "0.18.3"
 DATE_STR = "2026-11-13"
 APP_NAME = "Pibrary"
 
@@ -366,8 +365,7 @@ def load_config():
 
 
 def save_config(cfg):
-    parser = configparser.ConfigParser(interpolation=None)
-    parser[CONFIG_SECTION] = {
+    vals = {
         "port": str(cfg["port"]),
         "auth_enabled": "true" if cfg["auth_enabled"] else "false",
         "library_root": cfg["library_root"],
@@ -389,9 +387,12 @@ def save_config(cfg):
         "revert_deadline": str(cfg["revert_deadline"]),
         "log_file": "true" if cfg["log_file"] else "false",
     }
-    buf = io.StringIO()
-    parser.write(buf)
-    _atomic_write(CONFIG_PATH, buf.getvalue().encode("utf-8"), 0o644)
+    try:
+        with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    _atomic_write(CONFIG_PATH, ini_update(text, CONFIG_SECTION, vals).encode("utf-8"), 0o600)
     _note_sd_write("config")
     try:
         _drive_config_copy(cfg)
@@ -1067,6 +1068,66 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
 
 
 def _atomic_write(path, data, mode=0o644):

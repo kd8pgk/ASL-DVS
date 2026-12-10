@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.88"
+APP_VERSION = "0.1.89"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -23908,8 +23908,7 @@ def _apply_targeted_conf_edit(path: str, line_no: int | None, new_text: str, sta
     ))
 
     try:
-        with open(path, "w") as f:
-            f.write(new_full_text)
+        atomic_write(path, new_full_text)
     except OSError as e:
         return {"success": False, "output": f"Write failed after backup was made ({backup_path}): {e}", "backup_path": backup_path}
 

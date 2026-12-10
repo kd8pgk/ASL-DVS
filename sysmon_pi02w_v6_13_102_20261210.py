@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.101-pi02w"
+VERSION      = "6.13.102-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -20070,9 +20070,7 @@ def _bootcfg_save_for_update() -> bool:
         return False
     try:
         _BOOT_RESTORE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(_BOOT_RESTORE_FILE, "w") as fh:
-            json.dump({"saved_at": time.time(), "video_off": video, "gpumem_low": gpu}, fh)
-        os.chmod(_BOOT_RESTORE_FILE, 0o600)
+        atomic_write(_BOOT_RESTORE_FILE, json.dumps({"saved_at": time.time(), "video_off": video, "gpumem_low": gpu}), mode=0o600)
     except OSError:
         return False
     return True

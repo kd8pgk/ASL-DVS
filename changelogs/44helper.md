@@ -1,6 +1,12 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_88_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_89_20261210.py`. Newest entries first.
+
+## 0.1.89 (2026-12-10)
+
+Settings and state files written safely. This is a release: how files are written changed.
+
+- **A targeted edit to a config file is written atomically** with the shared `atomic_write` (`_apply_targeted_conf_edit`, the config editor's one-line change). The file was rewritten in place, so a power cut during the write could leave `rpt.conf` or another Asterisk file cut off. The file keeps its owner and mode, and the backup copy is still made first.
 
 ## 0.1.88 (2026-12-10)
 

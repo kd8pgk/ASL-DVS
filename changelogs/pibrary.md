@@ -1,6 +1,13 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_18_2_20261201.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_18_3_20261210.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.18.3 (2026-12-10)
+
+Settings and state files written safely. This is a release: how files are written changed.
+
+- **Saving settings keeps what it does not know.** The settings file is now updated in place with the shared `ini_update` (`shared/confio.py`): the tool's own keys get their new values and any missing key is added at the end of its section, while comments, other sections and keys this version does not know are left as they were. A key that a newer version wrote is no longer dropped when an older version saves. A file that cannot be read as settings at all is still written fresh. A line break in a value is folded onto one line, so a value can never add a key or a section.
+- **`pibrary.conf` is written readable by root only (0600).** Its notify and heartbeat addresses work like passwords. Pi-Piper and Node Recorder, which read it, run as root.
 
 ## 0.18.2 (2026-12-01)
 

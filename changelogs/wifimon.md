@@ -1,6 +1,13 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_63_0_20261202.py`. Newest entries first.
+Current file: `wifimon_v5_64_0_20261210.py`. Newest entries first.
+
+## 5.64.0 (2026-12-10)
+
+Settings and state files written safely. This is a release: how files are written changed.
+
+- **Every state and settings file is written with the shared `atomic_write`:** `roam_restore.json` (it was written in place), `shutdown_state.json`, `net_reboots.json`, `health.json`, `state.json`, `hotspot.json`, the reports and every file `_durable_write` and `_write_if_changed` write. The temporary file now gets a random name and is never followed through a link. Each file keeps the mode it had before (0600 or 0644).
+- **A hidden WiFi network is saved as `hidden = true`** (it was `yes`). Both are still read.
 
 ## 5.63.0 (2026-12-02)
 

@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.63.0"
+APP_VERSION = "5.64.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -251,7 +251,7 @@ def save_wifi_networks(networks: List[Dict[str, object]], quiet: bool = False) -
             if n.get(key):
                 section[key] = str(n[key])
         if n.get("hidden"):
-            section["hidden"] = "yes"
+            section["hidden"] = "true"
         cfg[f"network_{i}"] = section
     _write_config_atomic(cfg)
     if not quiet:
@@ -504,9 +504,7 @@ def _roam_save_for_update() -> bool:
         return False
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(ROAM_RESTORE_FILE, "w") as fh:
-            json.dump({"saved_at": time.time(), "text": text}, fh)
-        os.chmod(ROAM_RESTORE_FILE, 0o600)
+        atomic_write(ROAM_RESTORE_FILE, json.dumps({"saved_at": time.time(), "text": text}), mode=0o600)
     except OSError:
         return False
     return True
@@ -1463,13 +1461,7 @@ def _write_shutdown_state(reason: str, trigger: str, action: str = "poweroff") -
             "action":  action,
             "since":   time.time(),
         }
-        tmp_path = SHUTDOWN_STATE_FILE + ".tmp"
-        with open(tmp_path, "w") as f:
-            json.dump(payload, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, SHUTDOWN_STATE_FILE)
-        os.chmod(SHUTDOWN_STATE_FILE, 0o644)
+        atomic_write(SHUTDOWN_STATE_FILE, json.dumps(payload), mode=0o644)
     except OSError as e:
         log.warning("_write_shutdown_state: failed to write state file: %s", e)
 
@@ -2113,12 +2105,7 @@ def _net_reboots_record(when: Optional[float] = None) -> List[float]:
     stamps = _net_reboots_load() + [time.time() if when is None else when]
     try:
         os.makedirs(os.path.dirname(NET_REBOOT_FILE), exist_ok=True)
-        tmp = NET_REBOOT_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(stamps, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, NET_REBOOT_FILE)
+        atomic_write(NET_REBOOT_FILE, json.dumps(stamps), mode=0o644)
     except OSError as e:
         log.warning("Couldn't record the reboot in %s: %s", NET_REBOOT_FILE, e)
     return stamps
@@ -2178,10 +2165,7 @@ def _health_save_locked() -> None:
         os.makedirs(SHUTDOWN_STATE_DIR, exist_ok=True)
         body = json.dumps({"date": _health["date"], "blips": _health["blips"],
                            "drops": _health["drops"]})
-        tmp = HEALTH_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(body)
-        os.replace(tmp, HEALTH_FILE)
+        atomic_write(HEALTH_FILE, body, mode=0o644)
     except OSError as e:
         log.debug("Couldn't write %s: %s", HEALTH_FILE, e)
 
@@ -3452,11 +3436,7 @@ def _save_state_locked(data: Dict[str, object]) -> None:
     if _read_text(STATE_FILE) == body:
         return
     os.makedirs(CONFIG_DIR, exist_ok=True)
-    tmp = STATE_FILE + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(body)
-    os.replace(tmp, STATE_FILE)
+    atomic_write(STATE_FILE, body, mode=0o600)
 
 def _set_interface(name: str, persist: bool = True) -> None:
     global INTERFACE, _counters_prev
@@ -4736,25 +4716,7 @@ _KIND_WORDS = {"shutdown": "Shutdown", "test": "Test report", "unclean": "Unclea
 def _durable_write(path: str, data: bytes, dir_mode: int = 0o700) -> None:
     folder = os.path.dirname(path)
     os.makedirs(folder, mode=dir_mode, exist_ok=True)
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        view = memoryview(data)
-        while view:
-            n = os.write(fd, view)
-            view = view[n:]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
-    try:
-        dfd = os.open(folder, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
-    except OSError:
-        pass
+    atomic_write(path, data, mode=0o600)
 
 def _report_files() -> List[str]:
     try:
@@ -5586,11 +5548,7 @@ def _write_if_changed(path: str, body: str, mode: int = 0o644) -> None:
     if _read_text(path) == body:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "w") as f:
-        f.write(body)
-    os.replace(tmp, path)
+    atomic_write(path, body, mode=mode)
 
 def _country_apply(code: str) -> Tuple[bool, str, Optional[str]]:
     if shutil.which("raspi-config"):
@@ -5667,11 +5625,7 @@ def _hotspot_persist() -> None:
             os.remove(HOTSPOT_FILE)
             return
         os.makedirs(SHUTDOWN_STATE_DIR, exist_ok=True)
-        tmp = HOTSPOT_FILE + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump({k: h.get(k) for k in ("uuid", "ssid", "previous")}, f)
-        os.replace(tmp, HOTSPOT_FILE)
+        atomic_write(HOTSPOT_FILE, json.dumps({k: h.get(k) for k in ("uuid", "ssid", "previous")}), mode=0o600)
     except FileNotFoundError:
         pass
     except OSError as e:
