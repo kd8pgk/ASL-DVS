@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_85_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_86_20261210.py`. Newest entries first.
+
+## 0.1.86 (2026-12-10)
+
+Zello stage 6 of 6: start, verify, the rest of the purge, and Zello on the Overview and Services tabs. This is a release: a new step, a new card and a new route.
+
+- **Step 8, Start the bridge and wait for Zello:** enables the bridge at boot and restarts it (so it reads the saved settings), then waits up to about 25 seconds for `Logged in!` and `Channel is ready` in the log of this start, shows that log, and fails with a pointer to the Verify card when the login did not come up. It runs only once the bridge node (card 7) is wired.
+- **Verify card (9), read-only:** service running; starts at boot; restarts after a crash (`RestartSec=2`, no start limit); the bridge node wired; **the running bridge received exactly the saved values** (its environment compared with the settings file key by key, names only, never values); logged in with the channel ready, from the log, with a plain answer and fix for not authorized, no answer, kicked (signed in elsewhere), woodpecker protection and channel not ready; with the G4ZWH fork, its status page on 127.0.0.1:8099.
+- **Purge:** step 3 now says the bridge node stays in rpt.conf (remove it on card 7). New step 4, **Optional: delete the saved Zello account too**, is not run by the automatic purge and asks first; the default keeps the account so a reinstall needs no retyping.
+- **Overview:** the Installed software card lists the Zello bridge (found by its program or service). **Services:** `asl-zello-bridge.service` in a Zello group.
+- Route: `GET /api/zello/verify`. Tests in `ci/test_h44_zello.py`: log lines to plain answers, running values compared by name only (no value in the answer), start refused until the node is wired, the start command passes `bash -n`, the account purge step is never automatic; the step-card golden file updated for the Zello lists.
 
 ## 0.1.85 (2026-12-10)
 

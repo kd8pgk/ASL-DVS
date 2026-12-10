@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.85"
+APP_VERSION = "0.1.86"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -1397,6 +1397,11 @@ _INSTALLED_PRODUCTS: list[dict] = [
      "core_files": ["/usr/bin/svxlink", "/usr/local/bin/svxlink"], "core_units": [],
      "units": ["svxlink.service", "svxlink-usrp.service", "remotetrx.service"],
      "leftover_paths": ["/etc/svxlink", "/usr/local/etc/svxlink"], "expect_files": []},
+    {"key": "zello", "name": "Zello bridge (asl-zello-bridge)", "tab": "zello",
+     "pkgs": [], "core_pkgs": [], "pkg_regex": r"^asl-zello",
+     "core_files": ["/opt/asl-zello-bridge/venv/bin/asl-zello-bridge"], "core_units": ["asl-zello-bridge.service"],
+     "units": ["asl-zello-bridge.service"],
+     "leftover_paths": ["/opt/asl-zello-bridge"], "expect_files": []},
     {"key": "amp", "name": "Ampersand (amp-server / amp-hub)", "tab": "amp",
      "pkgs": [], "core_pkgs": [], "pkg_regex": r"^amp-",
      "core_files": ["/usr/bin/amp-server", "/usr/etc/amp-hub.env"],
@@ -7758,6 +7763,16 @@ _ZL_UNIT_CMD = (f"d={_ZL_DIR}; u={_ZL_UNIT}; dd={_ZL_DROPIN_DIR}; "
                 "sudo tee $dd/10-restart.conf >/dev/null && sudo systemctl daemon-reload && "
                 "systemctl show asl-zello-bridge -p FragmentPath -p RestartUSec -p StartLimitIntervalUSec -p DropInPaths")
 
+_ZL_START_CMD = ("sudo systemctl enable asl-zello-bridge && sudo systemctl restart asl-zello-bridge && sleep 2; "
+                 "inv=$(systemctl show -p InvocationID --value asl-zello-bridge); ok=''; "
+                 "for i in $(seq 1 25); do "
+                 "j=$(journalctl _SYSTEMD_INVOCATION_ID=$inv -o cat --no-pager 2>/dev/null); "
+                 "case \"$j\" in *'Channel is ready'*) ok=ready; break;; *'Authentication failed'*|*'not authorized'*) break;; esac; "
+                 "sleep 1; done; echo \"service: $(systemctl is-active asl-zello-bridge)\"; "
+                 "journalctl _SYSTEMD_INVOCATION_ID=$inv -o cat --no-pager -n 25 2>/dev/null; "
+                 "if [ \"$ok\" = ready ]; then echo; echo 'Logged in and the channel is ready.'; "
+                 "else echo; echo 'Not logged in yet: see the Verify card below for what to check.'; exit 1; fi")
+
 def _zl_install_steps(src: str) -> list[dict]:
     s = _ZL_SOURCES[src]
     return [
@@ -7783,6 +7798,11 @@ def _zl_install_steps(src: str) -> list[dict]:
                  "StartLimitIntervalSec=0. Upstream's unit restarts with no delay, so a few quick crashes make "
                  "systemd give up for good (\"start request repeated too quickly\"). The service is not started "
                  "here: wire the bridge node first."},
+        {"id": "zl_start", "num": 8, "title": "Start the bridge and wait for Zello",
+         "cmd": _ZL_START_CMD,
+         "note": "Enables the bridge at boot and (re)starts it, so it reads the saved settings, then waits up to about "
+                 "25 seconds for Logged in! and Channel is ready in its log. Shows the log of this start (the bridge "
+                 "never logs the password). Runs once the bridge node (card 7) is wired."},
     ]
 
 def _zl_purge_steps() -> list[dict]:
@@ -7799,7 +7819,13 @@ def _zl_purge_steps() -> list[dict]:
         {"id": "zl_purge_dir", "num": 3, "title": "Remove the bridge program",
          "cmd": f"sudo rm -rf {_ZL_DIR} && echo 'Removed {_ZL_DIR}.'",
          "note": f"Removes {_ZL_DIR} (the download and its Python setup). The shared libraries from step 3 are left: "
-                 "other programs may use them."},
+                 "other programs may use them. The bridge node stays in rpt.conf: remove it on card 7."},
+        {"id": "zl_purge_account", "num": 4, "title": "Optional: delete the saved Zello account too", "auto": False,
+         "cmd": f"sudo rm -f {_ZL_OVERRIDE} {_ZL_KEY} && sudo systemctl daemon-reload; echo 'Removed the saved account files.'",
+         "confirm_text": "Delete the saved Zello account (the settings file with the password, and the private key)? "
+                         "A reinstall then needs everything typed in again.",
+         "note": "Not run by the automatic purge: press Run only to forget the account as well (same as Forget saved "
+                 "account on the account card)."},
     ]
 
 _ZL_SCRIPTS: dict[str, dict[str, list[dict]]] = {
@@ -7813,7 +7839,7 @@ def _zl_lookup_step(mode: str, distro: str, step_id: str) -> dict | None:
             return step
     return None
 
-def _zl_install_gate() -> str:
+def _zl_install_gate(step_id: str = "") -> str:
     st = _zl_status(False)
     if not st["preflight_ok"]:
         bad = [c["title"] for c in st["preflight"] if c["status"] == "fail"]
@@ -7822,11 +7848,13 @@ def _zl_install_gate() -> str:
     acc = st["account"]
     if not acc["complete"]:
         return "The Zello account card is not complete yet: " + ", ".join(acc["missing"]) + "."
+    if step_id == "zl_start" and not (st.get("wiring") or {}).get("wired"):
+        return "Wire the bridge node first (card 7: Add Zello bridge node, then Restart Asterisk)."
     return ""
 
 def _dispatch_zello_action(payload: dict) -> dict:
     if payload.get("mode") == "install":
-        why = _zl_install_gate()
+        why = _zl_install_gate(str(payload.get("step_id", "")))
         if why:
             return {"success": False, "output": why, "message": why, "status": "done"}
     return _dispatch_tab_action(payload, _zl_lookup_step, "zl", valid_distros=tuple(_ZL_SOURCES))
@@ -7932,6 +7960,105 @@ def _dispatch_zello_node(payload: dict) -> dict:
     if action == "restart":
         return _cfgr_act_restart({"groups": ["asl3"]})
     return {"success": False, "output": f"Unknown action: {action}", "message": f"Unknown action: {action}"}
+
+
+def _zl_journal(lines: int = 300) -> str:
+    rc, inv = _zl_cmd(["systemctl", "show", "-p", "InvocationID", "--value", _ZL_SERVICE])
+    argv = ["journalctl", "-o", "cat", "--no-pager", "-n", str(lines)]
+    argv += [f"_SYSTEMD_INVOCATION_ID={inv}"] if rc == 0 and inv else ["-u", _ZL_SERVICE]
+    return _zl_cmd(argv, timeout=8)[1]
+
+def _zl_login_state(text: str) -> dict:
+    st = {"logged_in": False, "ready": False, "problem": "", "fix": ""}
+    for line in text.splitlines():
+        if "Logged in!" in line:
+            st.update(logged_in=True, problem="", fix="")
+        elif "Channel is ready" in line:
+            st["ready"] = True
+        elif "not authorized" in line or "Authentication failed" in line:
+            st.update(logged_in=False, ready=False, problem="Zello said: not authorized.",
+                      fix="Check the username, password, issuer and key on the account card (Test account), and the clock.")
+        elif "Authentication timeout" in line:
+            st.update(problem="Zello did not answer the login.", fix="Check the internet link and DNS (preflight).")
+        elif "Kicked from channel" in line or "'kicked'" in line:
+            st.update(logged_in=False, ready=False, problem="Kicked from the channel.",
+                      fix="The account signed in somewhere else (the phone app, or another bridge). Sign it out there.")
+        elif "Woodpecker" in line or "woodpecker" in line:
+            st.update(problem="Zello's woodpecker protection: too many short key-ups in a row.",
+                      fix="It clears by itself; look for a radio or link that keys up over and over.")
+        elif "Channel not ready" in line or "channel is not ready" in line:
+            st.update(ready=False, problem="The channel is not ready.",
+                      fix="Check that the account has joined the channel and the name is spelled exactly.")
+        elif "Websocket closed" in line:
+            st.update(logged_in=False, ready=False)
+    return st
+
+def _zl_proc_env(pid: str) -> dict[str, str] | None:
+    try:
+        with open(f"/proc/{int(pid)}/environ", "rb") as fh:
+            raw = fh.read()
+    except (OSError, ValueError):
+        return None
+    out = {}
+    for item in raw.split(b"\0"):
+        if b"=" in item:
+            k, v = item.split(b"=", 1)
+            out[k.decode("utf-8", "replace")] = v.decode("utf-8", "replace")
+    return out
+
+def _zl_verify() -> dict:
+    checks: list[dict] = []
+    rc, active = _zl_cmd(["systemctl", "is-active", _ZL_SERVICE])
+    rc, enabled = _zl_cmd(["systemctl", "is-enabled", _ZL_SERVICE])
+    checks.append(_zl_chk("active", "Service running", "pass" if active == "active" else "fail",
+                          f"asl-zello-bridge is {active or 'not installed'}.",
+                          "Run step 8 (Start the bridge)." if active != "active" else ""))
+    checks.append(_zl_chk("enabled", "Starts at boot", "pass" if enabled == "enabled" else "warn",
+                          f"systemctl is-enabled: {enabled or 'unknown'}.", "Step 8 enables it." if enabled != "enabled" else ""))
+    rc, show = _zl_cmd(["systemctl", "show", _ZL_SERVICE, "-p", "RestartUSec", "-p", "StartLimitIntervalUSec", "-p", "MainPID"])
+    props = dict(x.split("=", 1) for x in show.splitlines() if "=" in x)
+    rs_ok = props.get("RestartUSec") in ("2s", "2000000") and props.get("StartLimitIntervalUSec") in ("0", "infinity", "0s")
+    checks.append(_zl_chk("restart", "Restarts after a crash", "pass" if rs_ok else "warn",
+                          f"RestartUSec={props.get('RestartUSec', '?')}, StartLimitIntervalUSec={props.get('StartLimitIntervalUSec', '?')}.",
+                          "" if rs_ok else "Run step 6 again to put back 10-restart.conf."))
+    w = _zl_wiring_safe()
+    checks.append(_zl_chk("node", "Bridge node wired", "pass" if w.get("wired") else "fail",
+                          f"Node {w['node']}, USRP/127.0.0.1:{w['a']}:{w['b']}." if w.get("node") else "No node in rpt.conf uses the bridge's ports.",
+                          "" if w.get("wired") else "Card 7: Add Zello bridge node, then Restart Asterisk."))
+    want = _zl_env_parse(_zl_override_text() or "")
+    pid = props.get("MainPID", "0")
+    got = _zl_proc_env(pid) if active == "active" and pid not in ("", "0") else None
+    if got is None:
+        checks.append(_zl_chk("values", "Bridge received the saved values", "info",
+                              "Checked once the bridge is running." if active != "active" else "Could not read the running bridge's settings."))
+    else:
+        keys = [k for k in _ZL_ENV_KEYS if want.get(k)]
+        diff = [k for k in keys if got.get(k) != want.get(k)]
+        checks.append(_zl_chk("values", "Bridge received the saved values", "fail" if diff else "pass",
+                              ("These differ from the settings file: " + ", ".join(diff) + ".") if diff
+                              else f"All {len(keys)} saved values reached the bridge unchanged.",
+                              "Restart the bridge (step 8); if they still differ, save the account again." if diff else ""))
+    st = _zl_login_state(_zl_journal()) if active == "active" else {"logged_in": False, "ready": False, "problem": "", "fix": ""}
+    if st["logged_in"] and st["ready"] and not st["problem"]:
+        checks.append(_zl_chk("login", "Logged in, channel ready", "pass", "The bridge's log says Logged in! and Channel is ready."))
+    else:
+        checks.append(_zl_chk("login", "Logged in, channel ready", "fail" if active == "active" else "info",
+                              st["problem"] or ("Logged in, waiting for the channel." if st["logged_in"] else "Not logged in (yet)."),
+                              st["fix"] or ("" if active != "active" else "Wait a few seconds and Verify again; the log is on step 8.")))
+    hp = want.get("HEALTH_PORT", "")
+    if hp.isdigit() and active == "active":
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(hp)}/", timeout=3) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            checks.append(_zl_chk("health", "G4ZWH status page", "pass" if data.get("ok") else "warn",
+                                  "ok: Zello logged in, channel ready, USRP socket and target up." if data.get("ok")
+                                  else "The status page says not ok: " + json.dumps({k: data.get(k) for k in ("zello", "usrp")})[:300]))
+        except (OSError, ValueError) as e:
+            checks.append(_zl_chk("health", "G4ZWH status page", "warn", f"No answer on 127.0.0.1:{hp}: {e}."))
+    return {"checks": checks, "ok": not any(c["status"] == "fail" for c in checks)}
+
+def _route_zello_verify(query: dict) -> tuple[int, str, bytes]:
+    return 200, "application/json", json.dumps(_zl_verify()).encode("utf-8")
 
 def _route_zello_status(query: dict) -> tuple[int, str, bytes]:
     force = (query.get("force") or [""])[0] == "1"
@@ -13204,6 +13331,7 @@ _SERVICE_UNIT_DEFS: list[tuple[str, str, str, bool]] = [
     ("Ampersand Server (amp-server)", "amp-server.service", "Ampersand", False),
     ("Ampersand Hub (amp-hub)", "amp-hub.service", "Ampersand", False),
     ("Cloudflare Tunnel (cloudflared)", "cloudflared.service", "Cloudflare Tunnel", False),
+    ("Zello bridge (asl-zello-bridge)", "asl-zello-bridge.service", "Zello", False),
     ("Dashboard (nodecontrol)", "nodecontrol.service", "Dashboards (should stay private)", True),
     ("Dashboard (asl_dvs_dashboard, before the rename)", "asl_dvs_dashboard.service", "Dashboards (should stay private)", True),
     ("dvs_dashboard", "dvs_dashboard.service", "Dashboards (should stay private)", True),
@@ -28768,6 +28896,30 @@ function zlNode(btn, action) {
     refreshZello(true).then(function() { zlShowOut('zl-node-out', r); });
   }).catch(function(e) { btn.disabled = false; zlShowOut('zl-node-out', {success: false, output: 'Request failed: ' + e}); });
 }
+
+var _zlVerify = null;
+function zlRenderVerify() {
+  var v = _zlVerify;
+  var pill = !v ? ['Not checked', 'not_started'] : (v.ok ? ['All good', 'done'] : ['Needs a look', 'danger']);
+  var html = '<div class="step-card"><div class="step-head"><div class="step-title">9. Verify</div>';
+  html += '<span class="step-pill ' + pill[1] + '">' + pill[0] + '</span></div>';
+  html += '<div class="step-body">Read-only: service running and enabled, the restart settings, the bridge node, that the running bridge received exactly the saved values (compared by name, never shown), and the login from its log. With the G4ZWH fork, its status page too.</div>';
+  (v ? v.checks : []).forEach(function(c) {
+    var p = zlPillFor(c.status);
+    html += '<div class="step-body" style="font-family:var(--sans);font-size:var(--fs-base);line-height:1.5"><span class="step-pill ' + p[1] + '" style="margin-right:.5rem">' + p[0] + '</span><b>' +
+      zlEsc(c.title) + '</b> — ' + zlEsc(c.detail) + (c.fix && c.status !== 'pass' ? '<br><span style="color:var(--muted)">' + zlEsc(c.fix) + '</span>' : '') + '</div>';
+  });
+  html += '<div class="step-actions"><button class="btn-run" onclick="zlDoVerify(this)">Verify</button></div></div>';
+  return html;
+}
+function zlDoVerify(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  fetch('/api/zello/verify').then(function(r) { return r.json(); }).then(function(v) {
+    _zlVerify = v;
+    var el = document.getElementById('zl-verify');
+    if (el) { el.innerHTML = zlRenderVerify(); }
+  }).catch(function() { if (btn) { btn.disabled = false; btn.textContent = 'Verify'; } });
+}
 function zlRender() {
   var d = _zlData;
   if (!d) { return; }
@@ -28779,6 +28931,8 @@ function zlRender() {
   if (ac) { ac.innerHTML = zlRenderAccount(d); }
   var nd = document.getElementById('zl-node');
   if (nd) { nd.innerHTML = zlRenderNode(d); }
+  var vf = document.getElementById('zl-verify');
+  if (vf) { vf.innerHTML = zlRenderVerify(); }
 }
 function zlSaveSource(sel) {
   zlPost('/api/zello/settings', {source: sel.value}).then(function(r) {
@@ -32160,11 +32314,12 @@ def _render_zello_panel() -> str:
   </div>
   <div id="zl-preflight"></div>
   <div id="zl-account"></div>
-  <div class="step-warn" style="margin-top:.6rem">Install (steps 3 to 6). Each step runs only when the preflight passes and the account card is complete.
+  <div class="step-warn" style="margin-top:.6rem">Install (steps 3 to 6, then 8 after card 7). Each step runs only when the preflight passes and the account card is complete.
     <button class="btn-purge" id="zs-purge-btn" style="display:none" onclick="zsTogglePurge()">Remove the Zello bridge (runs automatically)</button></div>
   <div id="zs-purge-steps"></div>
   <div id="zs-steps"></div>
   <div id="zl-node"></div>
+  <div id="zl-verify"></div>
 </div>
 """
 
@@ -36049,6 +36204,7 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/cf/script": _route_cf_script,
     "/api/zello/status": _route_zello_status,
     "/api/zello/script": _route_zello_script,
+    "/api/zello/verify": _route_zello_verify,
     "/api/cr/script": _route_cr_script,
     "/api/update/script": _route_update_script,
     "/api/update/status": _route_update_status,
