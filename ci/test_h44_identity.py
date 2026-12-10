@@ -1194,29 +1194,20 @@ class SvxStep8Defaults(unittest.TestCase):
     def step(self):
         return next(s for s in h44._SVXLINK_SCRIPTS["install"]["usrp"] if s["id"] == "usrp_logic_conf")
 
-    def test_defaults_are_the_mirror_image_of_node_1900(self):
-        f = {x["id"]: x for x in self.step()["fields"]}
-        self.assertEqual(f["port"]["default"], str(h44._CFGR_SVX_BRIDGE_RX))
-        self.assertEqual(f["rx_port"]["default"], str(h44._CFGR_SVX_BRIDGE_TX))
-        self.assertEqual((f["port"]["default"], f["rx_port"]["default"]), ("32000", "34000"))
-        self.assertIn("ASL3 node", f["port"]["label"])
-        self.assertIn("ASL3 node", f["rx_port"]["label"])
+    def test_ports_are_not_asked_and_mirror_node_1900(self):
+        ids = [x["id"] for x in self.step()["fields"]]
+        self.assertNotIn("port", ids)
+        self.assertNotIn("rx_port", ids)
+        self.assertEqual(ids[0], "callsign")
+        self.assertIn(f"TX='{h44._CFGR_SVX_BRIDGE_RX}' RX='{h44._CFGR_SVX_BRIDGE_TX}'", self.step()["cmd_template"])
+        self.assertIn("SvxLink bridge node card", self.step()["note"])
 
     def test_default_command_uses_the_same_ports(self):
         st = self.step()
         self.assertIn("TX='32000' RX='34000'", st["cmd"])
-        cmd, why = h44._step_command(st, {"callsign": "AA1AA", "port": "32000", "rx_port": "34000", "svx_use": "bridge", "svx_rtype": "cm108", "svx_audio": "auto", "svx_rdev": "auto", "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no"})
+        cmd, why = h44._step_command(st, {"callsign": "AA1AA", "svx_use": "bridge", "svx_rtype": "cm108", "svx_audio": "auto", "svx_rdev": "auto", "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no"})
         self.assertEqual(why, "")
         self.assertIn("CALL='AA1AA' TX='32000' RX='34000'", cmd)
-
-    def test_other_ports_can_still_be_entered(self):
-        cmd, why = h44._step_command(self.step(), {"callsign": "AA1AA", "port": "41234", "rx_port": "41233", "svx_use": "bridge", "svx_rtype": "cm108", "svx_audio": "auto", "svx_rdev": "auto", "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no"})
-        self.assertEqual(why, "")
-        self.assertIn("TX='41234' RX='41233'", cmd)
-
-    def test_step_8_and_the_bridge_button_agree(self):
-        self.assertEqual(h44._CFGR_SVX_BRIDGE_NODE, "1900")
-        self.assertIn("1900", self.step()["note"])
 
 
 NI = "/usr/local/etc/svxlink/node_info.json"
@@ -1359,23 +1350,21 @@ class ExtenLineFix(SvxBase):
         self.assertTrue(r["success"], r["output"])
         self.assertNotIn("exten => 1900", self.fs.files["/etc/asterisk/extensions.conf"])
 
-    def test_m17_script_repairs_and_undo_restores(self):
+    def test_m17_script_undoes_what_the_old_step_added(self):
         src = h44._M17_CONF_PY
         ns = {"__name__": "x"}
-        with mock.patch.object(sys, "argv", ["m17", "apply"]):
+        with mock.patch.object(sys, "argv", ["m17", "undo"]):
             exec(compile(src.split("\nif mode == ")[0], "m17", "exec"), ns)
-        ns["node"] = "1917"
-        new, notes = ns["apply_ext"]("[radio-secure]\nexten => 1917,1,rpt,1917\n")
-        self.assertIn("exten => 1917,1,Rpt(1917) ; 44helper M17 (was: exten => 1917,1,rpt,1917)", new)
-        self.assertIn("Rpt(1917)", notes[0])
-        back, _ = ns["undo_ext"](new)
+        self.assertNotIn("apply_ext", ns)
+        back, _ = ns["undo_ext"]("[radio-secure]\nexten => 1917,1,Rpt(1917) ; 44helper M17 (was: exten => 1917,1,rpt,1917)\n")
         self.assertIn("exten => 1917,1,rpt,1917", back)
         self.assertNotIn("Rpt(1917)", back)
-        fresh, _ = ns["apply_ext"]("[radio-secure]\nexten => _XXXX!,1,Set(X=1)\n")
-        self.assertIn("exten => 1917,1,Rpt(1917) ; 44helper M17", fresh)
-        same, n2 = ns["apply_ext"](fresh)
-        self.assertEqual(same, fresh)
-        self.assertEqual(n2, ["extension already there"])
+        gone, _ = ns["undo_ext"]("[radio-secure]\nexten => 1917,1,Rpt(1917) ; 44helper M17\n")
+        self.assertNotIn("1917", gone)
+        rpt, notes = ns["undo_rpt"]("[nodes]\n1917 = radio@127.0.0.1/1917,NONE ; 44helper M17\n\n"
+                                    "; BEGIN 44helper M17 node 1917\n[1917]\nduplex = 0\n; END 44helper M17 node 1917\n")
+        self.assertNotIn("1917", rpt)
+        self.assertEqual(notes, ["removed 2 item(s)"])
 
 
 RPT_MESSY = ("[general]\nx = 1\n\n[nodes]\n1921 = radio@127.0.0.1:4574/1921,NONE\n1921 = /1921,NONE\n\n"
@@ -1488,6 +1477,175 @@ class NodesLineTidy(SvxBase):
             t = h44._pn_nodes_tidy(lines, "4569")
         self.assertEqual(t["lines"], lines)
         self.assertEqual(t["issues"], [])
+
+
+M17INI = "/opt/USRP2M17/USRP2M17.ini"
+M17INI_TEXT = "[General]\nCallsign=AA1AA\n\n[USRP Network]\nAddress=127.0.0.1\nDstPort=32008\nLocalPort=34008\n"
+
+
+class M17Node(Base):
+    def setUp(self):
+        super().setUp()
+        self.fs.files = {"/etc/asterisk/rpt.conf": RPT_BARE, "/etc/asterisk/extensions.conf": EXT_BARE,
+                         "/etc/asterisk/modules.conf": MOD_BARE, M17INI: M17INI_TEXT}
+        p = mock.patch.object(h44, "_cfgr_installed", lambda: {g: g in ("asl3", "m17") for g in h44._CFGR_GROUPS})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def m17_pairs(self):
+        return [x for x in h44._cfgr_usrp_scan()["pairs"] if x.get("bridge") == "USRP2M17"]
+
+    def test_ports_come_from_the_ini_or_the_defaults(self):
+        self.assertEqual(h44._m17_ports(), ("34008", "32008"))
+        self.fs.files[M17INI] = M17INI_TEXT.replace("32008", "32010").replace("34008", "34010")
+        self.assertEqual(h44._m17_ports(), ("34010", "32010"))
+        del self.fs.files[M17INI]
+        self.assertEqual(h44._m17_ports(), ("34008", "32008"))
+
+    def test_preview_writes_nothing(self):
+        r = h44._m17_act_node({"node": "1917"}, False)
+        self.assertTrue(r["success"], r["output"])
+        self.assertEqual(self.fs.written, {})
+        self.assertIn("rxchannel = USRP/127.0.0.1:34008:32008", r["output"])
+
+    def test_apply_wires_the_node_and_the_check_passes(self):
+        r = h44._m17_act_node({"node": "1917"}, True)
+        self.assertTrue(r["success"], r["output"])
+        rpt = self.fs.files["/etc/asterisk/rpt.conf"]
+        self.assertIn(h44._PN_NOTE, rpt)
+        self.assertIn("rxchannel = USRP/127.0.0.1:34008:32008", rpt)
+        self.assertIn("Rpt(1917)", self.fs.files["/etc/asterisk/extensions.conf"])
+        self.assertEqual([(x["node"], x["state"]) for x in self.m17_pairs()], [("1917", "ok")])
+        self.assertIn("1917", h44._pn_scan(h44._cfgr_lines(rpt))["ours"])
+
+    def test_empty_node_uses_the_default(self):
+        r = h44._m17_act_node({}, True)
+        self.assertTrue(r["success"], r["output"])
+        self.assertIn("[1917]", self.fs.files["/etc/asterisk/rpt.conf"])
+
+    def test_running_it_again_changes_nothing(self):
+        h44._m17_act_node({"node": "1917"}, True)
+        self.fs.written.clear()
+        r = h44._m17_act_node({"node": "1918"}, True)
+        self.assertTrue(r["success"], r["output"])
+        self.assertEqual(self.fs.written, {})
+        self.assertEqual(r["node"], "1917")
+        self.assertIn("already wired", r["output"])
+
+    def test_a_node_from_the_old_step_is_left_alone(self):
+        self.fs.files["/etc/asterisk/rpt.conf"] = RPT_BARE + "\n; BEGIN 44helper M17 node 1917\n[1917]\nduplex = 0\n; END 44helper M17 node 1917\n"
+        r = h44._m17_act_node({"node": "1917"}, True)
+        self.assertTrue(r["success"], r["output"])
+        self.assertEqual(self.fs.written, {})
+        self.assertIn("earlier version", r["output"])
+
+    def test_no_rpt_conf_fails(self):
+        del self.fs.files["/etc/asterisk/rpt.conf"]
+        r = h44._m17_act_node({"node": "1917"}, True)
+        self.assertFalse(r["success"])
+        self.assertIn("Install ASL3 first", r["output"])
+
+    def test_undo_removes_what_apply_added(self):
+        h44._m17_act_node({"node": "1917"}, True)
+        with mock.patch.object(h44, "_run_argv", side_effect=AssertionError("old script must not run")):
+            r = h44._m17_act_node_undo()
+        self.assertTrue(r["success"], r["output"])
+        rpt = self.fs.files["/etc/asterisk/rpt.conf"]
+        self.assertNotIn("[1917]", rpt)
+        self.assertNotIn("34008:32008", rpt)
+        self.assertEqual(self.m17_pairs(), [])
+
+    def test_undo_leaves_other_private_nodes(self):
+        h44._cfgr_act_pn_add({"node": "1999", "kind": "usrp", "tx_port": "34100", "rx_port": "32100", "ext": True}, True)
+        h44._m17_act_node({"node": "1917"}, True)
+        with mock.patch.object(h44, "_run_argv", side_effect=AssertionError("old script must not run")):
+            h44._m17_act_node_undo()
+        rpt = self.fs.files["/etc/asterisk/rpt.conf"]
+        self.assertNotIn("[1917]", rpt)
+        self.assertIn("[1999]", rpt)
+
+    def test_undo_runs_the_old_script_for_old_tags(self):
+        self.fs.files["/etc/asterisk/rpt.conf"] = RPT_BARE + "\n; BEGIN 44helper M17 node 1917\n[1917]\n; END 44helper M17 node 1917\n"
+        ran = []
+        with mock.patch.object(h44, "_run_argv", lambda argv, **kw: ran.append(argv) or {"success": True, "output": "undone"}):
+            r = h44._m17_act_node_undo()
+        self.assertTrue(r["success"])
+        self.assertEqual(len(ran), 1)
+        self.assertEqual(ran[0][:2], ["bash", "-c"])
+        self.assertIn("undo", ran[0][2])
+
+    def test_undo_with_nothing_to_do(self):
+        r = h44._m17_act_node_undo()
+        self.assertTrue(r["success"])
+        self.assertIn("Nothing to undo", r["output"])
+
+
+class StepActions(Base):
+    def setUp(self):
+        super().setUp()
+        self.fs.files = {"/etc/asterisk/rpt.conf": RPT_BARE, "/etc/asterisk/extensions.conf": EXT_BARE,
+                         "/etc/asterisk/modules.conf": MOD_BARE, M17INI: M17INI_TEXT}
+        p = mock.patch.object(h44, "_cfgr_installed", lambda: {g: g in ("asl3", "m17") for g in h44._CFGR_GROUPS})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_new_actions_are_registered(self):
+        for k in ("dv_gateways", "m17_node", "m17_node_undo", "asl3_restart"):
+            self.assertIn(k, h44._PI_INSTALL_SIMPLE_ACTIONS)
+
+    def test_actions_need_root(self):
+        with mock.patch.object(h44, "_require_root", lambda: {"success": False, "output": "root"}):
+            r = h44._PI_INSTALL_SIMPLE_ACTIONS["m17_node"]({"step": "m17_node", "fields": {"node": "1917"}})
+        self.assertFalse(r["success"])
+        self.assertEqual(self.fs.written, {})
+
+    def test_m17_action_takes_the_step_fields(self):
+        with mock.patch.object(h44, "_require_root", lambda: None):
+            r = h44._PI_INSTALL_SIMPLE_ACTIONS["m17_node"]({"step": "m17_node", "fields": {"node": "1920"}})
+        self.assertTrue(r["success"], r["output"])
+        self.assertIn("[1920]", self.fs.files["/etc/asterisk/rpt.conf"])
+
+    def test_bad_fields_fall_back_to_the_default(self):
+        self.assertEqual(h44._step_fields({"fields": "x"}), {})
+        self.assertEqual(h44._step_fields({}), {})
+        self.assertEqual(h44._step_fields({"fields": {"node": "1"}}), {"node": "1"})
+
+    def test_restart_action_restarts_asl3(self):
+        seen = []
+        with mock.patch.object(h44, "_require_root", lambda: None), \
+                mock.patch.object(h44, "_cfgr_act_restart", lambda p: seen.append(p) or {"success": True, "output": ""}):
+            h44._PI_INSTALL_SIMPLE_ACTIONS["asl3_restart"]({"step": "asl3_restart"})
+        self.assertEqual(seen, [{"groups": ["asl3"]}])
+
+
+class SvxBridgeState(SvxBase):
+    def test_nothing_wired(self):
+        self.fs.files = {"/etc/asterisk/rpt.conf": RPT_BARE, SVX: SVX_STOCK, SVXU: SVXU_STOCK}
+        st = h44._svx_bridge_state()
+        self.assertFalse(st["wired"])
+
+    def test_wired_by_the_card(self):
+        self.fs.files = {"/etc/asterisk/rpt.conf": RPT_BARE, "/etc/asterisk/extensions.conf": EXT_BARE,
+                         "/etc/asterisk/modules.conf": MOD_BARE, SVX: SVX_STOCK, SVXU: SVXU_STOCK}
+        with mock.patch.object(h44, "_cfgr_installed", lambda: {g: g in ("asl3", "svx") for g in h44._CFGR_GROUPS}):
+            self.assertTrue(h44._cfgr_act_svx_bridge({}, True)["success"])
+        st = h44._svx_bridge_state()
+        self.assertTrue(st["wired"])
+        self.assertEqual((st["node"], st["a"], st["b"], st["state"]), ("1900", "34000", "32000", "ok"))
+        self.assertTrue(st["ours"])
+        self.assertTrue(st["ready"])
+
+    def test_route_answers_json_and_survives_an_error(self):
+        self.fs.files = {"/etc/asterisk/rpt.conf": RPT_BARE, SVX: SVX_STOCK, SVXU: SVXU_STOCK}
+        code, ctype, body = h44._route_svxlink_bridge({})
+        self.assertEqual((code, ctype), (200, "application/json"))
+        self.assertIn("wired", json.loads(body))
+        with mock.patch.object(h44, "_svx_bridge_state", side_effect=RuntimeError("boom")):
+            code, _, body = h44._route_svxlink_bridge({})
+        d = json.loads(body)
+        self.assertEqual(code, 200)
+        self.assertFalse(d["wired"])
+        self.assertEqual(d["message"], "boom")
 
 
 if __name__ == "__main__":

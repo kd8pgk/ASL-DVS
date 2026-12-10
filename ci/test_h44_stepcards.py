@@ -94,7 +94,7 @@ Object.keys(CAT).forEach(function(mode) {
 var SYN = {install: {syn: [
   {id: 's1', num: 1, title: 'T1 <b>', cmd: 'echo "a" && b', note: 'note <x> & "y"'},
   {id: 's2', num: 2, title: 'T2', manual: true, cmd: 'by hand "x"', note: 'n'},
-  {id: 's3', num: 3, title: 'T3', config_save: true, cmd: 'save', note: 'n3'},
+  {id: 's3', num: 3, title: 'T3', pi_action: true, fields: [{id: 'node', label: 'Node', type: 'text', default: '1917'}], cmd_template: 'act {{node}}', cmd: 'act 1917', note: 'n3'},
   {id: 's4', num: 4, title: 'T4', fields: [{id: 'f1', label: 'L1 <i>', type: 'text', default: 'd"1'}, {id: 'f2', label: 'L2', type: 'password'}], cmd: 'x'},
   {id: 's5', num: 5, title: 'T5', cmd: 'plain'},
   {id: 's8', num: 8, title: 'T8', pi_action: true, button: 'Do <it>', cmd: 'pi'},

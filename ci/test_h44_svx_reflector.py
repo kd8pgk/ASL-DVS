@@ -551,7 +551,7 @@ class StepsAndFields(unittest.TestCase):
     def test_order(self):
         order = [(s["num"], s["id"]) for s in h44._SVXLINK_SCRIPTS["install"]["usrp"]][8:]
         self.assertEqual(order, [(9, "usrp_service_unit"), (10, "usrp_refl_test"), (11, "usrp_refl_conn"),
-                                 (12, "configure_callsign"), (13, "install_cockpit"), (14, "enable_cockpit")])
+                                 (12, "install_cockpit"), (13, "enable_cockpit")])
 
     def test_fields_are_checked(self):
         st = self.steps()["usrp_refl_conn"]

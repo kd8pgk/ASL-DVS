@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.87"
+APP_VERSION = "0.1.88"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -2963,14 +2963,6 @@ def _cockpit_purge_step(num: int) -> dict:
                 "else on this node still wants Cockpit.",
     }
 
-def _config_save_step(step_id: str, num: int) -> dict:
-    return {"id": step_id, "num": num, "title": "Save original configs as Restore point",
-            "config_save": True,
-            "note": "Do not run this until ASL3, DVSwitch and USRP2M17 (whichever of them you will use) are all "
-                    "installed and set up. It saves the config files of every installed system to the library as "
-                    "the Restore point, once. Running it again only adds systems installed since; saved files are "
-                    "never overwritten. The Restore point, Config Saves and presets are on the Config tab."}
-
 _SYSTEM_CACHE: dict = {"data": None}
 
 def _system() -> dict:
@@ -3701,7 +3693,6 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
                  "channel to drive it, so it is not run via the Run button here. SSH into the node (or use "
                  "the Cockpit terminal at the address shown for the Cockpit-socket step above) and run "
                  "`sudo asl-menu` there to complete Node Settings / radio interface configuration."},
-        _config_save_step("asl3_save_restore", 24),
     ]
 
 _ASL3_INSTALL_BOOKWORM: list[dict] = _asl3_install_steps("deb12")
@@ -3762,31 +3753,6 @@ _ASL3_SCRIPTS: dict[str, dict[str, list[dict]]] = {
     "install": {"bookworm": _ASL3_INSTALL_BOOKWORM, "trixie": _ASL3_INSTALL_TRIXIE},
     "purge": {"bookworm": _ASL3_PURGE_BOOKWORM, "trixie": _ASL3_PURGE_TRIXIE},
 }
-
-def _dv_config_field_step(num: int) -> dict:
-    return {
-        "id": "configure_node_identity", "num": num, "title": "Set Callsign / DMR ID / BrandMeister password",
-        "fields": [
-            {"id": "callsign", "label": "Callsign", "type": "text", "default": ""},
-            {"id": "dmrid", "label": "DMR ID (+ 2-digit instance suffix, e.g. 320123401)", "type": "text",
-             "default": ""},
-            {"id": "password", "label": "BrandMeister Password", "type": "password", "default": ""},
-        ],
-        "cmd_template": "sudo sed -i 's/^Callsign=.*/Callsign={{callsign}}/' /opt/MMDVM_Bridge/MMDVM_Bridge.ini && "
-                        "sudo sed -i 's/^Id=.*/Id={{dmrid}}/' /opt/MMDVM_Bridge/MMDVM_Bridge.ini && "
-                        "sudo sed -i 's/^Password=.*/Password={{password}}/' /opt/MMDVM_Bridge/MMDVM_Bridge.ini && "
-                        "sudo systemctl restart mmdvm_bridge analog_bridge md380-emu",
-        "cmd": "sudo sed -i 's/^Callsign=.*/Callsign=YOURCALL/' /opt/MMDVM_Bridge/MMDVM_Bridge.ini && "
-               "sudo sed -i 's/^Id=.*/Id=320123401/' /opt/MMDVM_Bridge/MMDVM_Bridge.ini && "
-               "sudo sed -i 's/^Password=.*/Password=CHANGE_ME/' /opt/MMDVM_Bridge/MMDVM_Bridge.ini && "
-               "sudo systemctl restart mmdvm_bridge analog_bridge md380-emu",
-        "note": "Best-effort in-place edit — matches on the key name (Callsign=/Id=/Password=), not the "
-                "existing value, so it works regardless of the installer's shipped placeholder. Only touches "
-                "MMDVM_Bridge.ini's first matching line per key; if you enable more than one DMR network "
-                "profile with its own Password= line, verify the result by hand afterward. Analog_Bridge.ini "
-                "and md380-emu.ini keep their installer defaults — edit those yourself if you need non-default "
-                "USRP ports or AMBE settings.",
-    }
 
 _DV_COMPONENTS = ("dvswitch-server analog-bridge mmdvm-bridge md380-emu "
                   "ircddbgateway ysfgateway p25gateway nxdngateway")
@@ -3895,19 +3861,12 @@ _DV_ENABLE_CMD = (
     "if [ -n \"$missing\" ]; then echo \"NOT installed as services:$missing -- re-run the install step\"; exit 1; fi"
 )
 
-_DV_GATEWAYS_ENABLE_CMD = (
-    "found=''; missing=''; "
-    "for u in ircddbgatewayd ysfgateway p25gateway nxdngateway; do "
-    "if systemctl cat $u.service >/dev/null 2>&1; then found=\"$found $u\"; else missing=\"$missing $u\"; fi; done; "
-    "if systemctl cat stfu.service >/dev/null 2>&1; then found=\"$found stfu\"; fi; "
-    "if [ -n \"$found\" ]; then sudo systemctl enable --now $found || exit 1; echo \"enabled:$found\"; fi; "
-    "if [ -n \"$missing\" ]; then echo \"NOT installed as services:$missing -- re-run the DVSwitch install step\"; exit 1; fi"
-)
 _DV_GATEWAYS_NOTE = ("Enables and starts the digital-mode gateways: ircddbgatewayd (D-Star and XLX), ysfgateway (YSF and "
                      "FCS), p25gateway, nxdngateway, and stfu when it exists. p25gateway and nxdngateway are installed "
                      "but disabled, so without this step P25 and NXDN do not work until their dashboard page is "
-                     "opened. FAILS naming any of the four that are not installed as services. The dashboard still "
-                     "starts and restarts a gateway when you open and leave its page.")
+                     "opened. FAILS naming any of the four that are not installed as services. It is the same code "
+                     "as the Config tab's Digital-mode gateways card, so that card's Undo turns off what this step "
+                     "turned on. The dashboard still starts and restarts a gateway when you open and leave its page.")
 
 _DV_DISABLE_CMD = (
     f"for u in {_DV_UNITS}; do "
@@ -3960,13 +3919,12 @@ def _dvswitch_install_steps_bookworm() -> list[dict]:
         {"id": "bw_enable_services", "num": 5, "title": "Enable DVSwitch services at boot",
          "cmd": _DV_ENABLE_CMD, "note": _DV_ENABLE_NOTE},
         {"id": "bw_enable_gateways", "num": 6, "title": "Enable the digital-mode gateways at boot",
-         "cmd": _DV_GATEWAYS_ENABLE_CMD, "note": _DV_GATEWAYS_NOTE},
+         "pi_action": "dv_gateways", "cmd": "44helper action: enable the digital-mode gateways (Config tab card)",
+         "note": _DV_GATEWAYS_NOTE},
         _dv_netcheck_step("bw_netcheck_safe", 7),
         _cockpit_install_step(8),
         _cockpit_enable_step(9),
-        _dv_config_field_step(10),
-        *_dv_web_clash_steps(11),
-        _config_save_step("dv_save_restore", 13),
+        *_dv_web_clash_steps(10),
     ]
 
 def _dvswitch_install_steps_trixie() -> list[dict]:
@@ -3998,13 +3956,12 @@ def _dvswitch_install_steps_trixie() -> list[dict]:
         {"id": "tx_enable_services", "num": 7, "title": "Enable DVSwitch services at boot",
          "cmd": _DV_ENABLE_CMD, "note": _DV_ENABLE_NOTE},
         {"id": "tx_enable_gateways", "num": 8, "title": "Enable the digital-mode gateways at boot",
-         "cmd": _DV_GATEWAYS_ENABLE_CMD, "note": _DV_GATEWAYS_NOTE},
+         "pi_action": "dv_gateways", "cmd": "44helper action: enable the digital-mode gateways (Config tab card)",
+         "note": _DV_GATEWAYS_NOTE},
         _dv_netcheck_step("tx_netcheck_safe", 9),
         _cockpit_install_step(10),
         _cockpit_enable_step(11),
-        _dv_config_field_step(12),
-        *_dv_web_clash_steps(13),
-        _config_save_step("dv_save_restore", 15),
+        *_dv_web_clash_steps(12),
     ]
 
 def _dvswitch_purge_steps_bookworm() -> list[dict]:
@@ -4931,12 +4888,8 @@ def _svxlink_install_steps_usrp() -> list[dict]:
          "note": "Read-only. A third-party fork's CMakeLists can differ from upstream's — this lists what "
                  "the build step actually installed and where, since the service in step 9 "
                  "starts the binary from there."},
-        {"id": "usrp_logic_conf", "num": 8, "title": "Switch UsrpLogic on and set its ports",
+        {"id": "usrp_logic_conf", "num": 8, "title": "Switch UsrpLogic on and set the callsign",
          "fields": [{"id": "callsign", "label": "Callsign", "type": "text", "default": ""},
-                    {"id": "port", "label": "Port the ASL3 node LISTENS on (SvxLink sends to it)", "type": "text",
-                     "default": "32000"},
-                    {"id": "rx_port", "label": "Port the ASL3 node SENDS to (SvxLink listens on it)", "type": "text",
-                     "default": "34000"},
                     {"id": "svx_use", "label": "How will SvxLink be used here?", "type": "select",
                      "options": [["bridge", "Bridge under ASL3 (no radio)"], ["radio", "With its own radio"]],
                      "default": "bridge"},
@@ -4953,7 +4906,7 @@ def _svxlink_install_steps_usrp() -> list[dict]:
                      "type": "text", "default": "auto", "show_if": "svx_use=radio"},
                     {"id": "svx_rrefl", "label": "Radio also joins the reflector", "type": "select",
                      "options": [["no", "No"], ["yes", "Yes"]], "default": "no", "show_if": "svx_use=radio"}],
-         "cmd_template": _svx_usrp_wire_cmd("{{callsign}}", "{{port}}", "{{rx_port}}", "{{svx_use}}",
+         "cmd_template": _svx_usrp_wire_cmd("{{callsign}}", "32000", "34000", "{{svx_use}}",
                                             "{{svx_rtype}}", "{{svx_audio}}", "{{svx_rdev}}", "{{svx_sqlpin}}",
                                             "{{svx_pttpin}}", "{{svx_rrefl}}"),
          "cmd": _svx_usrp_wire_cmd("YOURCALL", "32000", "34000"),
@@ -4969,7 +4922,7 @@ def _svxlink_install_steps_usrp() -> list[dict]:
                  "GPIO. The radio fields only appear for the radio answer; leave them at auto to use the first USB "
                  "sound card and the usual device and pins. It stops, changing nothing, if Asterisk's SimpleUSB or "
                  "USBRadio node would use the same USB device. It sets the callsign everywhere, and in UsrpLogic the "
-                 "callsign, USRP_HOST=127.0.0.1, the two ports and DV_USER_INFOFILE (the fork's template points at "
+                 "callsign, USRP_HOST=127.0.0.1, the default ports and DV_USER_INFOFILE (the fork's template points at "
                  "/etc/svxlink, this build installs it under /usr/local/etc/svxlink). The answer is saved in "
                  "/etc/44helper/44helper.conf ([svxlink] use=), and the reflector step reads it. A copy of the first "
                  "version of svxlink.conf is kept as svxlink.conf.44helper-bak, and the version before this run as "
@@ -4977,10 +4930,9 @@ def _svxlink_install_steps_usrp() -> list[dict]:
                  "radio sections are never deleted, only listed or unlisted. Restart svxlink-usrp afterwards. The "
                  "other end is ASL3's private node 1900 (rxchannel = USRP/127.0.0.1:34000:32000 in rpt.conf), so the "
                  "defaults are its mirror image: SvxLink sends to 32000 and listens on 34000. The node itself is "
-                 "added on the Config tab: Add SvxLink bridge node does it in one step and sets these two ports "
-                 "again to match, picking other numbers if 1900 or the ports are taken. To bridge to something "
-                 "else, enter that program's ports here. Keep everything on 127.0.0.1; never open these ports in a "
-                 "firewall."},
+                 "added on the SvxLink bridge node card at the end of this list: it adds the node and sets these two "
+                 "ports to match, picking other numbers if 1900 or the ports are taken. Keep everything on "
+                 "127.0.0.1; never open these ports in a firewall."},
         {"id": "usrp_service_unit", "num": 9, "title": "Install & start the svxlink-usrp service",
          "cmd": _SVX_USRP_SERVICE_CMD,
          "timeout": 60,
@@ -5027,11 +4979,8 @@ def _svxlink_install_steps_usrp() -> list[dict]:
                  "talkgroups: traffic on these is heard when no talkgroup is picked; add + after a number to give it "
                  "priority (for example 91,240+). A reflector that signs certificates instead of using passwords keeps "
                  "this node's request waiting until its sysop signs it."},
-        _svx_config_field_step(12, conf_path=f"{_SVX_USRP_ETC}/svxlink.conf", svc="svxlink-usrp") |
-        {"title": "(Optional) Change the callsign", "note": "Step 8 already sets it. Use this to change it later: "
-                 "it sets CALLSIGN= in every logic of the build's svxlink.conf and restarts svxlink-usrp."},
-        _cockpit_install_step(13),
-        _cockpit_enable_step(14),
+        _cockpit_install_step(12),
+        _cockpit_enable_step(13),
     ]
 
 def _svxlink_purge_steps_usrp() -> list[dict]:
@@ -5166,7 +5115,6 @@ import shutil
 import sys
 
 mode = sys.argv[1]
-node = os.environ.get("NODE", "")
 RPT = "/etc/asterisk/rpt.conf"
 MOD = "/etc/asterisk/modules.conf"
 EXT = "/etc/asterisk/extensions.conf"
@@ -5174,109 +5122,10 @@ TAG = "44helper M17"
 BEGIN = "; BEGIN " + TAG
 END = "; END " + TAG
 
-STANZA = [
-    "rxchannel = USRP/127.0.0.1:34008:32008",
-    "duplex = 0",
-    "hangtime = 0",
-    "althangtime = 0",
-    "holdofftelem = 1",
-    "telemdefault = 0",
-    "telemdynamic = 0",
-    "linktolink = no",
-    "nounkeyct = 1",
-    "tx_timeout = 170000",
-]
-
 
 def fail(msg):
     print("STOPPED: " + msg + " Nothing was changed.")
     sys.exit(1)
-
-
-def section(lines, name):
-    start = None
-    for i, line in enumerate(lines):
-        if re.match(r"^\s*\[" + re.escape(name) + r"\]", line):
-            start = i
-            break
-    if start is None:
-        return None
-    end = len(lines)
-    for j in range(start + 1, len(lines)):
-        if re.match(r"^\s*\[", lines[j]):
-            end = j
-            break
-    return start, end
-
-
-def insert_point(lines, start, end):
-    k = end
-    while k > start + 1 and lines[k - 1].strip() == "":
-        k -= 1
-    return k
-
-
-def apply_rpt(text):
-    lines = text.split("\n")
-    notes = []
-    sec = section(lines, "nodes")
-    if sec is None:
-        fail("rpt.conf has no [nodes] stanza.")
-    s, e = sec
-    if any(re.match(r"^\s*" + node + r"\s*=", x) for x in lines[s + 1:e]):
-        notes.append("[nodes] line already there")
-    else:
-        lines.insert(insert_point(lines, s, e), node + " = radio@127.0.0.1/" + node + ",NONE ; " + TAG)
-        notes.append("added " + node + " to [nodes]")
-    ours = any(x.strip() == BEGIN + " node " + node for x in lines)
-    if ours:
-        notes.append("[" + node + "] stanza already there")
-    else:
-        if any(re.match(r"^\s*\[" + node + r"\]", x) for x in lines):
-            fail("Node " + node + " is already defined in rpt.conf and was not added by this helper. Use another node number.")
-        while lines and lines[-1].strip() == "":
-            lines.pop()
-        lines += ["", BEGIN + " node " + node, "[" + node + "]"] + STANZA + [END + " node " + node, ""]
-        notes.append("added the [" + node + "] stanza")
-    return "\n".join(lines), notes
-
-
-def apply_mod(text):
-    lines = text.split("\n")
-    if any(re.match(r"^\s*load\s*=>?\s*chan_usrp\.so\b", x) for x in lines):
-        return text, ["chan_usrp already loaded"]
-    hit = False
-    for i, x in enumerate(lines):
-        m = re.match(r"^(\s*)noload(\s*=>?\s*)chan_usrp\.so\b.*$", x)
-        if m:
-            lines[i] = m.group(1) + "load" + m.group(2) + "chan_usrp.so ; " + TAG + " (was: " + x.strip() + ")"
-            hit = True
-    if hit:
-        return "\n".join(lines), ["changed noload to load for chan_usrp"]
-    sec = section(lines, "modules")
-    if sec is None:
-        fail("modules.conf has no [modules] stanza.")
-    lines.insert(insert_point(lines, sec[0], sec[1]), "load => chan_usrp.so ; " + TAG + " (added)")
-    return "\n".join(lines), ["added load for chan_usrp"]
-
-
-def apply_ext(text):
-    lines = text.split("\n")
-    sec = section(lines, "radio-secure")
-    if sec is None:
-        fail("extensions.conf has no [radio-secure] stanza.")
-    s, e = sec
-    body = lines[s + 1:e]
-    for i in range(s + 1, e):
-        if re.match(r"^\s*exten\s*=>\s*" + node + r"\s*,\s*1\s*,\s*rpt\s*,\s*" + node + r"\b", lines[i]):
-            lines[i] = "exten => " + node + ",1,Rpt(" + node + ") ; " + TAG + " (was: " + lines[i].strip() + ")"
-            return "\n".join(lines), ["changed the extension to Rpt(" + node + "): ASL3's Asterisk rejects the old rpt," + node + " form"]
-    if any(re.match(r"^\s*exten\s*=>\s*" + node + r"\s*,\s*1\s*,\s*rpt\s*\(\s*" + node + r"\s*\)", x, re.I) for x in body):
-        return text, ["extension already there"]
-    if any(re.match(r"^\s*exten\s*=>\s*" + node + r"\s*,", x) for x in body):
-        fail("Extension " + node + " is already used in [radio-secure] for something else.")
-    lines.insert(insert_point(lines, s, e), "exten => " + node + ",1,Rpt(" + node + ") ; " + TAG)
-    return "\n".join(lines), ["added extension " + node]
 
 
 def undo_rpt(text):
@@ -5354,11 +5203,7 @@ def read(path):
         return f.read()
 
 
-if mode == "apply":
-    if not re.fullmatch(r"[0-9]{4,7}", node):
-        fail("The node number must be 4 to 7 digits.")
-    steps = [(RPT, apply_rpt), (MOD, apply_mod), (EXT, apply_ext)]
-elif mode == "undo":
+if mode == "undo":
     steps = [(RPT, undo_rpt), (MOD, undo_mod), (EXT, undo_ext)]
 else:
     fail("Unknown mode.")
@@ -5399,14 +5244,12 @@ if done:
     print("Backups: <file>.44helper-bak (kept from the first change). Restart Asterisk to apply.")
 """
 
-def _m17_conf_cmd(mode: str, node: str = "") -> str:
-    env = f"NODE='{node}' " if node else ""
-    return f"sudo env {env}python3 - {mode} <<'PYEOF'\n{_M17_CONF_PY}PYEOF"
+_M17_NODE_DEFAULT = "1917"
+_M17_TX_DEFAULT = 34008
+_M17_RX_DEFAULT = 32008
+_M17_OLD_TAG = "; BEGIN 44helper M17 node "
 
-_M17_RESTART_CMD = (
-    "if command -v astres.sh >/dev/null 2>&1; then sudo astres.sh; "
-    "else sudo systemctl restart asterisk && echo 'Asterisk restarted (systemctl).'; fi"
-)
+_M17_UNDO_CMD = f"python3 - undo <<'PYEOF'\n{_M17_CONF_PY}PYEOF"
 
 _M17_INSTALL_PREP = (
     "cd /tmp/USRP2M17-Selector 2>/dev/null || { echo 'No /tmp/USRP2M17-Selector -- run step 3 first.'; exit 1; }; "
@@ -5462,26 +5305,28 @@ def _m17_install_steps() -> list[dict]:
                  "Backup: Open in terminal runs the same installer interactively if Run fails."},
         {"id": "m17_asterisk_conf", "num": 5, "title": "Add the M17 node to rpt.conf, modules.conf and extensions.conf",
          "fields": [
-             {"id": "node", "label": "M17 node number", "type": "text", "default": "1917"},
+             {"id": "node", "label": "M17 node number", "type": "text", "default": _M17_NODE_DEFAULT},
          ],
-         "cmd_template": _m17_conf_cmd("apply", "{{node}}"),
-         "cmd": _m17_conf_cmd("apply", "1917"),
-         "timeout": 60,
-         "note": "1917 is upstream's example node number; use whatever number you want for M17 traffic. In "
-                 "/etc/asterisk it adds the [node] stanza and its line in [nodes] (rpt.conf), changes "
-                 "noload=chan_usrp.so to load (modules.conf) and adds the extension to [radio-secure] "
-                 "(extensions.conf). Safe to run again: anything already there is left alone. It stops without "
-                 "changing anything if the node number is already used, or a stanza is missing. A copy of each file "
-                 "is kept as <file>.44helper-bak the first time it is changed, and the files are put back if the "
-                 "result does not read back correctly. Every line added is tagged 44helper M17, so Purge can remove "
-                 "it. The optional NODE1 line in rpt.conf [globals], which the upstream README reports without "
-                 "confirming it is needed, is not added: add it by hand if your ASL3 config uses NODE/NODE1 globals."},
+         "pi_action": "m17_node",
+         "cmd_template": "44helper action: add private node {{node}} for USRP2M17 (Config tab private-node code)",
+         "cmd": "44helper action: add private node 1917 for USRP2M17 (Config tab private-node code)",
+         "note": "1917 is upstream's example node number; use whatever private number (1000 to 1999) you want for "
+                 "M17 traffic. It uses the Config tab's private-node code, like the Zello bridge node: the [node] "
+                 "stanza with the main node's template and the quiet USRP2M17 values, rxchannel = "
+                 "USRP/127.0.0.1:A:B with A and B read from USRP2M17.ini [USRP Network] (LocalPort and DstPort, "
+                 "34008/32008 when the file has none), its line in [nodes], chan_usrp set to load in modules.conf "
+                 "and the extension in [radio-secure]. Your current files are saved first as an automatic copy. "
+                 "Safe to run again: a node that is already wired is left alone, and so is one added by an earlier "
+                 "version of this step. It stops without changing anything if the node number is already used. "
+                 "The node is listed under Private nodes on the Config tab. The optional NODE1 line in rpt.conf "
+                 "[globals], which the upstream README reports without confirming it is needed, is not added: add it "
+                 "by hand if your ASL3 config uses NODE/NODE1 globals."},
         {"id": "m17_restart_asterisk", "num": 6, "title": "Restart Asterisk",
-         "cmd": _M17_RESTART_CMD,
-         "note": "Uses astres.sh, ASL3/HamVOIP's Asterisk-restart helper, when the node has it, and "
-                 "`systemctl restart asterisk` when it does not."},
-        _config_save_step("m17_save_restore", 7),
-        {"id": "m17_sudoers", "num": 8, "title": "Install sudoers rule for the web UI",
+         "pi_action": "asl3_restart",
+         "cmd": "44helper action: restart the ASL3 services (Config tab, Restart services)",
+         "note": "Restarts Asterisk and the other ASL3 services with the same code as the Config tab's Restart "
+                 "services card. Every link on this node drops for a few seconds."},
+        {"id": "m17_sudoers", "num": 7, "title": "Install sudoers rule for the web UI",
          "cmd": "printf 'www-data ALL=(ALL) NOPASSWD: /var/www/html/m17/update_usrp2m17.sh\\n"
                 "www-data ALL=(ALL) NOPASSWD: /bin/systemctl restart usrp2m17\\n"
                 "www-data ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart usrp2m17\\n' | "
@@ -5493,21 +5338,25 @@ def _m17_install_steps() -> list[dict]:
                  "a drop-in is safer to install/remove unattended. Assumes ASL3-Appliance's Apache runs as "
                  "www-data; if this node is HamVOIP instead (runs its web server as `http`), edit the "
                  "installed file afterward and swap www-data for http, matching upstream's HamVOIP block."},
-        _cockpit_install_step(9),
-        _cockpit_enable_step(10),
+        _cockpit_install_step(8),
+        _cockpit_enable_step(9),
     ]
 
 def _m17_purge_steps() -> list[dict]:
     return [
-        {"id": "m17_purge_conf", "num": 1, "title": "Undo the Asterisk config edits (rpt.conf, modules.conf, extensions.conf)",
-         "cmd": _m17_conf_cmd("undo"),
-         "timeout": 60,
-         "note": "Removes only the lines tagged 44helper M17 that the install step added, and puts noload back "
-                 "where it changed it. Edits you made by hand are not touched. Each file keeps its "
-                 "<file>.44helper-bak copy from the first change."},
+        {"id": "m17_purge_conf", "num": 1, "title": "Remove the M17 node (rpt.conf, extensions.conf)",
+         "pi_action": "m17_node_undo",
+         "cmd": "44helper action: remove the M17 private node",
+         "note": "Removes the M17 node that the install step added: the private node whose USRP ports are "
+                 "USRP2M17's, with its [nodes] and [radio-secure] lines, through the Config tab's private-node code "
+                 "(an automatic copy is saved first). A node added by an earlier version of the install step (lines "
+                 "tagged 44helper M17) is removed the old way, which also puts noload back in modules.conf. "
+                 "modules.conf is otherwise left alone, since other nodes may use chan_usrp. Edits you made by hand "
+                 "are not touched."},
         {"id": "m17_purge_restart", "num": 2, "title": "Restart Asterisk",
-         "cmd": _M17_RESTART_CMD,
-         "note": "Applies the undone config. Skip it if you will restart Asterisk another way."},
+         "pi_action": "asl3_restart",
+         "cmd": "44helper action: restart the ASL3 services (Config tab, Restart services)",
+         "note": "Applies the removed node. Skip it if you will restart Asterisk another way."},
         {"id": "m17_purge_stop", "num": 3, "title": "Stop & disable USRP2M17",
          "cmd": "sudo systemctl disable --now usrp2m17 2>&1; true",
          "note": "Trailing `; true` so this doesn't report failure if the unit was never installed."},
@@ -22102,6 +21951,26 @@ def _cfgr_svx_bridge_pick(node_want: str) -> tuple[str, int, int, list[str]] | s
             return node, tx, rx, notes
     return "No free USRP port pair was found from 34000/32000 to 34099/32099."
 
+def _svx_bridge_state() -> dict:
+    texts = [t for t in (_cfgr_text(_CFGR_SVX_USRP), _cfgr_text(_CFGR_SVX_CONF)) if t is not None]
+    ready = any("usrplogic" in _cfgr_id_ini(t) for t in texts)
+    pairs = [p for p in _cfgr_usrp_scan()["pairs"] if p.get("bridge") == "SvxLink"]
+    ok = [p for p in pairs if p.get("state") == "ok"]
+    p = (ok or pairs or [None])[0]
+    if p is None:
+        return {"ready": ready, "wired": False}
+    rpt = _cfgr_text(_CFGR_RPT) or ""
+    node = str(p["node"])
+    return {"ready": ready, "wired": p["state"] == "ok", "node": node, "a": p["a"], "b": p["b"], "state": p["state"],
+            "send": p.get("send", ""), "ours": node in _pn_scan(_cfgr_lines(rpt))["ours"]}
+
+def _route_svxlink_bridge(query: dict) -> tuple[int, str, bytes]:
+    try:
+        st = _svx_bridge_state()
+    except Exception as e:
+        st = {"ready": False, "wired": False, "error": str(e)[:200], "message": str(e)[:200]}
+    return 200, "application/json", json.dumps(st).encode("utf-8")
+
 def _cfgr_act_svx_bridge(payload: dict, apply: bool) -> dict:
     texts = [t for t in (_cfgr_text(_CFGR_SVX_USRP), _cfgr_text(_CFGR_SVX_CONF)) if t is not None]
     if not any("usrplogic" in _cfgr_id_ini(t) for t in texts):
@@ -22138,6 +22007,68 @@ def _cfgr_act_svx_bridge(payload: dict, apply: bool) -> dict:
 
     return _cfgr_act_pn_add({"node": node, "kind": "usrp", "tx_port": str(tx), "rx_port": str(rx),
                              "ext": payload.get("ext", True)}, apply, more)
+
+def _m17_ports() -> tuple[str, str]:
+    t = _cfgr_text(_CFGR_M17INI)
+    d = _cfgr_ini_sections(t).get("usrp network", {}) if t is not None else {}
+    tx, rx = d.get("localport", ""), d.get("dstport", "")
+    if _CFGR_PORT_RE.match(tx) and _CFGR_PORT_RE.match(rx):
+        return tx, rx
+    return str(_M17_TX_DEFAULT), str(_M17_RX_DEFAULT)
+
+def _m17_act_node(payload: dict, apply: bool) -> dict:
+    rpt = _cfgr_text(_CFGR_RPT)
+    if rpt is None:
+        return {"success": False, "output": f"{_CFGR_RPT} not found. Install ASL3 first."}
+    if _M17_OLD_TAG in rpt:
+        return {"success": True, "changes": [], "output": "The M17 node was added by an earlier version of this step "
+                "(lines tagged 44helper M17). Nothing to change; Purge step 1 still removes it."}
+    wired = [p for p in _cfgr_usrp_scan()["pairs"] if p.get("bridge") == "USRP2M17" and p.get("state") == "ok"]
+    if wired:
+        return {"success": True, "changes": [], "node": str(wired[0]["node"]),
+                "output": f"USRP2M17 is already wired to node {wired[0]['node']} "
+                          f"(USRP/127.0.0.1:{wired[0]['a']}:{wired[0]['b']}). Nothing to change."}
+    node = str(payload.get("node", "")).strip() or _M17_NODE_DEFAULT
+    tx, rx = _m17_ports()
+
+    def more(changes: dict, notes: list[str]) -> None:
+        notes.append(f"Ports from USRP2M17.ini [USRP Network]: USRP2M17 listens on {tx} and sends to {rx}.")
+        notes.append("Restart Asterisk (next step) for the node to come up.")
+
+    return _cfgr_act_pn_add({"node": node, "kind": "usrp", "tx_port": tx, "rx_port": rx, "ext": True}, apply, more)
+
+def _m17_act_node_undo() -> dict:
+    out: list[str] = []
+    ok = True
+    rpt = _cfgr_text(_CFGR_RPT)
+    if rpt is None:
+        return {"success": True, "output": f"{_CFGR_RPT} not found. Nothing to undo."}
+    tx, rx = _m17_ports()
+    lines = _cfgr_lines(rpt)
+    ours = _pn_scan(lines)["ours"]
+    want = f"USRP/127.0.0.1:{tx}:{rx}"
+    for node in sorted(n for n, o in ours.items() if str(o.get("rxchannel", "")).replace(" ", "") == want):
+        res = _cfgr_act_pn_remove({"node": node}, True)
+        ok = ok and bool(res.get("success"))
+        out.append(str(res.get("output", "")))
+    if _M17_OLD_TAG in rpt or "44helper M17" in (_cfgr_text(_CFGR_EXT) or ""):
+        r = _run_argv(["bash", "-c", _M17_UNDO_CMD], timeout=60)
+        ok = ok and r["success"]
+        out.append(r["output"])
+    if not out:
+        out.append("No M17 node added by 44helper was found in rpt.conf. Nothing to undo.")
+    return {"success": ok, "output": "\n".join(x for x in out if x)}
+
+def _step_cfg(fn: Callable[[dict], dict], payload: dict) -> dict:
+    err = _require_root()
+    if err:
+        return err
+    with _CFGR_LOCK:
+        return fn(payload)
+
+def _step_fields(payload: dict) -> dict:
+    f = payload.get("fields")
+    return f if isinstance(f, dict) else {}
 
 def _cfgr_act_pn_remove(payload: dict, apply: bool) -> dict:
     node = str(payload.get("node", "")).strip()
@@ -22511,21 +22442,6 @@ function cfgPnAdd(btn, apply) {
   });
 }
 
-function cfgSvxBridge(btn, apply) {
-  var p = {action: apply ? 'svx_bridge' : 'svx_bridge_preview', node: document.getElementById('cfg-pn-node').value.trim(),
-           ext: document.getElementById('cfg-pn-ext').checked};
-  if (!apply) { cfgPost(p, 'cfg-pn-out', btn); return; }
-  p.action = 'svx_bridge_preview';
-  cfgPost(p, 'cfg-pn-out', btn).then(function(res) {
-    if (!res || !res.success || !(res.changes || []).length) return;
-    if (!confirm('Add SvxLink bridge node ' + res.node + ' and set the SvxLink USRP ports to match?\n\n' +
-                 'An automatic copy of the current files is saved first. Nothing is restarted.')) return;
-    p.action = 'svx_bridge';
-    p.node = res.node;
-    cfgPost(p, 'cfg-pn-out', btn);
-  });
-}
-
 function cfgPnRemove(btn, node, apply) {
   if (apply && !confirm('Remove private node ' + node + ' (its stanza, [nodes] line and exten line)?\n\n' +
                         'An automatic copy of the current files is saved first. Asterisk is not restarted.')) return;
@@ -22591,7 +22507,7 @@ function cfgRender(d) {
   if (d.error) { banner.className = 'ov-banner lvl-danger'; banner.textContent = 'Could not read the library: ' + d.error; banner.style.display = 'block'; return; }
   if (!d.restore.exists) {
     banner.className = 'ov-banner lvl-warn';
-    banner.textContent = 'No Restore point yet. Save one when your installs are finished (button below, or the save step on the install tab).';
+    banner.textContent = 'No Restore point yet. Save one when your installs are finished (card 1 below).';
     banner.style.display = 'block';
   } else {
     var late = order.filter(function(g) { return d.installed[g] && !d.restore.groups[g]; });
@@ -22663,8 +22579,6 @@ function cfgRender(d) {
   if (keep) { for (var i = 0; i < sel.options.length; i++) { if (sel.options[i].value === keep) { sel.value = keep; break; } } }
   cfgOnPointChange();
   cfgPnRender(d.private_nodes);
-  var sb = document.getElementById('cfg-svx-bridge');
-  if (sb) sb.style.display = (d.installed && d.installed.svx && d.private_nodes && d.private_nodes.available) ? '' : 'none';
   document.getElementById('cfg-library').textContent = d.library;
   document.getElementById('cfg-checked-at').textContent = 'checked ' + d.checked_at;
 }
@@ -23030,7 +22944,7 @@ def _render_config_panel() -> str:
   <div id="cfg-banner" class="ov-banner lvl-warn" style="display:none"></div>
 
   <div class="step-card">
-    <div class="step-head"><div class="step-title">Restore point</div></div>
+    <div class="step-head"><div class="step-title">1. Restore point</div></div>
     <div class="step-body">The original config files, saved once after your installs are finished. Each system's
       files are kept apart; saving again only adds systems that were installed later.</div>
     <div id="cfg-status"></div>
@@ -23041,58 +22955,32 @@ def _render_config_panel() -> str:
     <div class="asl3-console shown placeholder" id="cfg-diff-out">(press View diff next to a changed file)</div>
   </div>
 
-  <div class="step-card">
-    <div class="step-head"><div class="step-title">Restore</div></div>
-    <label style="font-family:var(--sans);font-size:var(--fs-base);color:var(--muted)">From:
-      <select id="cfg-point" style="max-width:100%" onchange="cfgOnPointChange()"></select>
-    </label>
-    <div id="cfg-groups" style="margin:.5rem 0"></div>
-    <div class="step-actions">
-      <button class="btn-run" id="cfg-restore-btn" onclick="cfgRestore(this)">Restore selected</button>
-      <button class="btn-purge" id="cfg-delete-btn" style="display:none" onclick="cfgDelete(this)">Delete</button>
-    </div>
-    <div class="asl3-console shown placeholder" id="cfg-restore-out">(nothing run yet)</div>
-  </div>
-
-  <div class="step-card" id="cfg-bundle">
-    <div class="step-head"><div class="step-title">Full config replacement</div></div>
-    <div class="step-body"><b>For a Pi Zero 2 W.</b> Replaces the config files of the systems installed on this node
-      with the standard set from GitHub. Config only: install ASL3, DVSwitch and USRP2M17 from their tabs first. A system that is not
-      installed is skipped. This card does not touch the firewall or WireGuard: for the split tunnel, paste this node's
-      own WireGuard config (from 44Net Connect) on the Split Tunnel tab and run its steps. Passwords and keys are not in
-      the bundle: each one keeps the value this node has now. The current files are saved first as an automatic
-      restore point.</div>
-    <label style="font-family:var(--sans);font-size:var(--fs-base);color:var(--muted)">Version (GitHub branch or tag)
-      <input type="text" class="asl3-cmd-input" id="cfg-bundle-ref" value="main" maxlength="40" autocomplete="off">
-    </label>
-    <div class="step-actions">
-      <button class="btn-run" onclick="cfgBundleFetch(this)">Get bundle from GitHub</button>
-    </div>
-    <div id="cfg-bundle-status"></div>
-    <div id="cfg-bundle-fields" style="display:none;margin:.5rem 0"></div>
-    <div class="step-actions" id="cfg-bundle-actions" style="display:none">
-      <button class="btn-recheck" onclick="cfgBundlePreview(this)">Preview</button>
-      <button class="btn-purge" onclick="cfgBundleApply(this)">Replace config</button>
-    </div>
-    <div class="asl3-console shown placeholder" id="cfg-bundle-out">(nothing run yet)</div>
-  </div>
-
-  <div class="step-card" id="cfg-restart" style="display:none">
-    <div class="step-head"><div class="step-title">Restart services</div></div>
-    <div id="cfg-restart-btns" style="margin:.4rem 0"></div>
-    <div class="asl3-console shown placeholder" id="cfg-restart-out"></div>
-  </div>
 
   <div class="step-card">
-    <div class="step-head"><div class="step-title">Create Config Save</div></div>
+    <div class="step-head"><div class="step-title">2. Create Config Save</div></div>
     <div class="step-body">Saves the current config files of every installed system under a name of your choice.</div>
     <input type="text" class="asl3-cmd-input" id="cfg-point-name" maxlength="40" placeholder="Name, e.g. before reflector change">
     <div class="step-actions"><button class="btn-run" onclick="cfgCreatePoint(this)">Create Config Save</button></div>
     <div class="asl3-console shown placeholder" id="cfg-create-out">(nothing run yet)</div>
   </div>
 
+
+  <div class="step-card" id="cfg-id-card">
+    <div class="step-head"><div class="step-title">3. Identity</div>
+      <span class="cfg-hint" id="cfg-id-state"></span></div>
+    <div class="step-body">Callsigns, IDs and passwords in this node's config files, grouped by which copies must hold the
+      same value. Every value is shown in the clear, passwords included: this page needs the root login, and anyone looking
+      at the screen can read them. Set everywhere on the Callsign line writes a new callsign to every callsign field listed,
+      to the dashboard's asl_dvs.conf and to 44helper's own config, after a preview and an automatic Config Save. It
+      restarts nothing. Change other values in their file, or for phone accounts on the dashboard's Phone tab.
+      The Travel Node preset never carries any of these.</div>
+    <div id="cfg-id"></div>
+    <div class="asl3-console shown placeholder" id="cfg-id-call-out">(type a value on a section line and press its Set button)</div>
+  </div>
+
+
   <div class="step-card" id="cfg-pn-card">
-    <div class="step-head"><div class="step-title">Add private node</div>
+    <div class="step-head"><div class="step-title">4. Private nodes</div>
       <span class="cfg-hint" id="cfg-pn-state"></span></div>
     <div class="step-body">Adds a private node (1000-1999) to rpt.conf: its stanza with the main node's template, its
       [nodes] line on this node's IAX port and, if ticked, its exten line in extensions.conf [radio-secure]. A USRP
@@ -23133,34 +23021,17 @@ def _render_config_panel() -> str:
       <button class="btn-copy" id="cfg-pn-fixrefs-prev" onclick="cfgPost({action: 'pn_fix_refs_preview'}, 'cfg-pn-out', this)">Preview fix</button>
       <button class="btn-run" id="cfg-pn-fixrefs-run" onclick="if (confirm('Rename the misnamed section in rpt.conf? An automatic copy of the current files is saved first. Asterisk is not restarted.')) cfgPost({action: 'pn_fix_refs'}, 'cfg-pn-out', this)">Fix section names</button>
     </div>
-    <div class="step-actions" id="cfg-svx-bridge" style="display:none">
-      <span class="cfg-hint">SvxLink USRP is installed. One step: adds the bridge node (1900, ports 34000/32000, or the next free
-        ones; a number typed above is used instead) and sets SvxLink's [UsrpLogic] ports to match.</span>
-      <button class="btn-copy" onclick="cfgSvxBridge(this,false)">Preview SvxLink bridge</button>
-      <button class="btn-run" onclick="cfgSvxBridge(this,true)">Add SvxLink bridge node</button>
-    </div>
     <div id="cfg-pn-list"></div>
     <div class="asl3-console shown placeholder" id="cfg-pn-out">(nothing run yet)</div>
   </div>
 
-  <div class="step-card" id="cfg-id-card">
-    <div class="step-head"><div class="step-title">Identity</div>
-      <span class="cfg-hint" id="cfg-id-state"></span></div>
-    <div class="step-body">Callsigns, IDs and passwords in this node's config files, grouped by which copies must hold the
-      same value. Every value is shown in the clear, passwords included: this page needs the root login, and anyone looking
-      at the screen can read them. Set everywhere on the Callsign line writes a new callsign to every callsign field listed,
-      to the dashboard's asl_dvs.conf and to 44helper's own config, after a preview and an automatic Config Save. It
-      restarts nothing. Change other values in their file, or for phone accounts on the dashboard's Phone tab.
-      The Travel Node preset never carries any of these.</div>
-    <div id="cfg-id"></div>
-    <div class="asl3-console shown placeholder" id="cfg-id-call-out">(type a value on a section line and press its Set button)</div>
-  </div>
 
   <div class="step-card">
-    <div class="step-head"><div class="step-title">Digital-mode gateways</div></div>
+    <div class="step-head"><div class="step-title">5. Digital-mode gateways</div></div>
     <div class="step-body">The services behind D-Star, XLX, YSF, FCS, P25, NXDN and STFU. P25 and NXDN are installed but
       disabled, so they only run after their dashboard page has been opened. Enabling them makes every mode work
-      from the dvs tool right after boot.</div>
+      from the dvs tool right after boot. The DVSwitch install step for the gateways runs this same code, so Undo also turns
+      off what that step turned on.</div>
     <div id="cfg-gw"></div>
     <div class="step-actions">
       <button class="btn-run" onclick="cfgGateways(this,'gateways_apply')">Enable and start at boot</button>
@@ -23169,26 +23040,71 @@ def _render_config_panel() -> str:
     <div class="asl3-console shown placeholder" id="cfg-gw-out">(nothing run yet)</div>
   </div>
 
+
   <div class="step-card">
-    <div class="step-head"><div class="step-title">Port check</div></div>
+    <div class="step-head"><div class="step-title">6. Port check</div></div>
     <div class="step-body">UDP ports that more than one program listens on, across rpt.conf, Analog_Bridge.ini,
       DVSwitch.ini, MMDVM_Bridge.ini, USRP2M17.ini, ircddbgateway and the YSF, P25 and NXDN gateways. A sender
       pointing at a listener is a pair, not a clash. It also checks that each gateway's ports mirror MMDVM_Bridge's and
       that DVSwitch.ini's RemotePort matches the gateway's command port, and that each rpt.conf USRP channel
       (rxchannel = USRP/127.0.0.1:A:B) has a bridge that listens on A and sends to B: Analog_Bridge [USRP] rxPort/txPort
       or USRP2M17 [USRP Network] LocalPort/DstPort. "Verify with SysMon" runs SysMon's own check, if SysMon is
-      installed, and compares the two. "Check what is listening now" reads the live
-      listening ports and the firewall: it shows which ports are reachable from the network, flags the gateway command
-      ports and any port that is only open through a broad firewall range, and lists configured ports nothing listens on.</div>
+      installed, and compares the two. What is listening right now, and what the firewall lets in, is on the Ports tab.</div>
     <div id="cfg-ports"></div>
-    <div class="step-actions"><button class="btn-copy" onclick="cfgListening(this)">Check what is listening now</button>
-      <button class="btn-copy" id="cfg-usrp-verify-btn" onclick="cfgPost({action: 'usrp_verify'}, 'cfg-usrp-out', this)">Verify with SysMon</button></div>
-    <div id="cfg-listen"></div>
+    <div class="step-actions">
+      <button class="btn-copy" id="cfg-usrp-verify-btn" onclick="cfgPost({action: 'usrp_verify'}, 'cfg-usrp-out', this)">Verify with SysMon</button>
+      <button class="btn-copy" onclick="clickTab('ports')">Open the Ports tab</button></div>
     <div class="asl3-console shown placeholder" id="cfg-usrp-out">(press Verify with SysMon to compare the USRP pairs with SysMon's own check)</div>
   </div>
 
+
+  <div class="step-card" id="cfg-restart" style="display:none">
+    <div class="step-head"><div class="step-title">7. Restart services</div></div>
+    <div id="cfg-restart-btns" style="margin:.4rem 0"></div>
+    <div class="asl3-console shown placeholder" id="cfg-restart-out"></div>
+  </div>
+
+
+  <div class="step-card">
+    <div class="step-head"><div class="step-title">8. Restore</div></div>
+    <label style="font-family:var(--sans);font-size:var(--fs-base);color:var(--muted)">From:
+      <select id="cfg-point" style="max-width:100%" onchange="cfgOnPointChange()"></select>
+    </label>
+    <div id="cfg-groups" style="margin:.5rem 0"></div>
+    <div class="step-actions">
+      <button class="btn-run" id="cfg-restore-btn" onclick="cfgRestore(this)">Restore selected</button>
+      <button class="btn-purge" id="cfg-delete-btn" style="display:none" onclick="cfgDelete(this)">Delete</button>
+    </div>
+    <div class="asl3-console shown placeholder" id="cfg-restore-out">(nothing run yet)</div>
+  </div>
+
+
+  <div class="step-card" id="cfg-bundle">
+    <div class="step-head"><div class="step-title">9. Full config replacement</div></div>
+    <div class="step-body"><b>For a Pi Zero 2 W.</b> Replaces the config files of the systems installed on this node
+      with the standard set from GitHub. Config only: install ASL3, DVSwitch and USRP2M17 from their tabs first. A system that is not
+      installed is skipped. This card does not touch the firewall or WireGuard: for the split tunnel, paste this node's
+      own WireGuard config (from 44Net Connect) on the Split Tunnel tab and run its steps. Passwords and keys are not in
+      the bundle: each one keeps the value this node has now. The current files are saved first as an automatic
+      restore point.</div>
+    <label style="font-family:var(--sans);font-size:var(--fs-base);color:var(--muted)">Version (GitHub branch or tag)
+      <input type="text" class="asl3-cmd-input" id="cfg-bundle-ref" value="main" maxlength="40" autocomplete="off">
+    </label>
+    <div class="step-actions">
+      <button class="btn-run" onclick="cfgBundleFetch(this)">Get bundle from GitHub</button>
+    </div>
+    <div id="cfg-bundle-status"></div>
+    <div id="cfg-bundle-fields" style="display:none;margin:.5rem 0"></div>
+    <div class="step-actions" id="cfg-bundle-actions" style="display:none">
+      <button class="btn-recheck" onclick="cfgBundlePreview(this)">Preview</button>
+      <button class="btn-purge" onclick="cfgBundleApply(this)">Replace config</button>
+    </div>
+    <div class="asl3-console shown placeholder" id="cfg-bundle-out">(nothing run yet)</div>
+  </div>
+
+
   <div class="step-card" id="cfg-reinstall" style="display:none">
-    <div class="step-head"><div class="step-title">Finish: reinstall the tools and reboot</div></div>
+    <div class="step-head"><div class="step-title">10. Finish: reinstall the tools and reboot</div></div>
     <div class="step-body" id="cfg-ri-head"></div>
     <div class="step-actions" id="cfg-ri-btns"></div>
     <div id="cfg-ri-steps"></div>
@@ -24166,20 +24082,12 @@ function stepCardsHtml(c) {
       html += '</div>';
       return;
     }
-    if (c.config && step.config_save) {
-      html += '<span class="step-pill not_started">Config</span></div>';
-      if (step.note) html += renderStepWarn(esc(step.note));
-      html += '<div class="step-actions"><button class="btn-run" onclick="cfgSaveRestore(this,\\'' + p + '-out-' + stateKey + '\\')">Save Restore point</button></div>';
-      html += '<div class="asl3-console shown placeholder" id="' + p + '-out-' + stateKey + '">(not saved from here yet)</div>';
-      html += '</div>';
-      return;
-    }
     var consoleHtml = '<div class="asl3-console shown' + (st.status === 'fail' ? ' fail' : (st.status === 'ok' ? ' ok' : (st.output ? '' : ' placeholder'))) + '" id="' + p + '-out-' + stateKey + '">' + (st.output ? esc(st.output) : '(not run yet)') + '</div>';
     var pillClass = st.status === 'ok' ? 'done' : (st.status === 'fail' ? 'danger' : (st.status === 'attempted' ? 'attempted_unconfirmed' : 'not_started'));
     var pillLabel = st.status === 'ok' ? 'OK' : (st.status === 'fail' ? 'Failed' : (st.status === 'attempted' ? 'Running…' : 'Not run'));
     html += '<span class="step-pill ' + pillClass + '" id="' + p + '-pill-' + stateKey + '">' + pillLabel + '</span></div>';
     if (step.note) html += renderStepWarn(esc(step.note));
-    if (c.pi && step.pi_action) {
+    if (c.pi && step.pi_action && !step.fields) {
       html += '<div class="step-actions"><button class="btn-run" id="' + p + '-btn-' + stateKey + '" onclick="' + c.run + '(this,' + args + ')">' + esc(step.button || 'Run') + '</button>' + copyBtn + '</div>';
       html += consoleHtml;
       html += '</div>';
@@ -24218,6 +24126,12 @@ function stepCardsHtml(c) {
     html += consoleHtml;
     html += '</div>';
   });
+  if (html && c.config && c.mode === 'install') {
+    html += '<div class="step-card"><div class="step-head"><div class="step-title">Next: save the Restore point</div></div>' +
+      '<div class="step-body">When every system you will use (ASL3, DVSwitch, USRP2M17) is installed and set up, save the Restore point on the Config tab (card 1). ' +
+      'Callsigns, IDs and passwords are set on the same tab (Identity).</div>' +
+      '<div class="step-actions"><button class="btn-copy" onclick="clickTab(\\'config\\')">Open the Config tab</button></div></div>';
+  }
   return html || '<div class="step-body">(no steps defined)</div>';
 }
 
@@ -26891,7 +26805,7 @@ function asl3ReconnectRunningJobs(distro) {
   ['install', 'purge'].forEach(function(mode) {
     var steps = ((window._asl3Scripts || {})[mode] || {})[distro] || [];
     steps.forEach(function(step) {
-      if (step.manual || step.config_save) return;
+      if (step.manual) return;
       var stateKey = mode + '_' + distro + '_' + step.id;
       var jobKey = 'asl3_' + stateKey;
       fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(status) {
@@ -27164,7 +27078,7 @@ function dvExecuteStep(mode, distro, stepId, cmd, btn, values) {
     return fetch('/api/pi_install/action', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
-      body: JSON.stringify({step: piStep.pi_action})
+      body: JSON.stringify({step: piStep.pi_action, fields: values || {}})
     }).then(function(r) { return r.json(); }).then(function(result) {
       return dvFinishStep(stateKey, result, pill, btn);
     }).catch(function(e) {
@@ -27190,7 +27104,7 @@ function dvReconnectRunningJobs(distro) {
   ['install', 'purge'].forEach(function(mode) {
     var steps = ((window._dvScripts || {})[mode] || {})[distro] || [];
     steps.forEach(function(step) {
-      if (step.manual || step.config_save || step.pi_action) return;
+      if (step.manual || step.pi_action) return;
       var stateKey = mode + '_' + distro + '_' + step.id;
       var jobKey = 'dv_' + stateKey;
       fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(status) {
@@ -27384,9 +27298,69 @@ function svxRender() {
     customEl.style.display = 'none';
     purgeBtn.style.display = 'inline-block';
     stepsEl.style.display = 'block';
-    stepsEl.innerHTML = svxRenderStepList('install', distro);
+    stepsEl.innerHTML = svxRenderStepList('install', distro) + (distro === 'usrp' ? '<div id="svx-bridge"></div>' : '');
     svxReconnectRunningJobs(distro);
+    if (distro === 'usrp') { svxLoadBridge(); }
   }
+}
+
+function svxLoadBridge() {
+  return fetch('/api/svxlink/bridge').then(function(r) { return r.json(); }).then(function(d) {
+    var el = document.getElementById('svx-bridge');
+    if (el) { el.innerHTML = svxRenderBridge(d); }
+  }).catch(function() {});
+}
+
+function svxRenderBridge(d) {
+  var esc = svxEscapeAttr;
+  var pill = d.wired ? ['Wired: node ' + d.node, 'done'] : (d.state === 'mismatch' ? ['Ports do not match', 'danger'] : ['Not wired yet', 'not_started']);
+  var html = '<div class="step-card"><div class="step-head"><div class="step-title">SvxLink bridge node (AllStarLink), after step 8</div>';
+  html += '<span class="step-pill ' + pill[1] + '">' + esc(pill[0]) + '</span></div>';
+  html += '<div class="step-body">Adds the private node that bridges ASL3 to SvxLink (1900 and ports 34000/32000, or the next free ones), ' +
+    'quiet like the other bridge nodes, with its dialplan and [nodes] lines, and sets SvxLink [UsrpLogic] ports to match. ' +
+    'Step 8 must have run first. Your current files are saved first as an automatic copy (Config tab). Preview shows the changes. ' +
+    'Restart Asterisk and svxlink-usrp afterwards.</div>';
+  if (d.node) {
+    html += '<div class="step-body" style="font-family:var(--sans)">rpt.conf: node ' + esc(d.node) + ' rxchannel = USRP/127.0.0.1:' + esc(d.a) + ':' + esc(d.b) +
+      (d.state === 'mismatch' ? ' (SvxLink sends to ' + esc(d.send) + ', not ' + esc(d.b) + ')' : '') + '</div>';
+  }
+  if (!d.wired) {
+    html += '<label style="display:block;font-family:var(--sans);font-size:var(--fs-base);color:var(--muted);margin-top:.4rem">Node number (empty: 1900, or the next free one):' +
+      '<input type="text" class="asl3-cmd-input" id="svx-bridge-node" maxlength="4" inputmode="numeric" autocomplete="off"></label>';
+  }
+  html += '<div class="step-actions">';
+  if (!d.wired) {
+    html += '<button class="btn-copy" data-act="preview" onclick="svxBridge(this)">Preview</button> ' +
+      '<button class="btn-run" data-act="add" onclick="svxBridge(this)"' + (d.ready ? '' : ' disabled title="Run step 8 first"') + '>Add SvxLink bridge node</button> ';
+  }
+  html += '<button class="btn-run" data-act="restart" onclick="svxBridge(this)">Restart Asterisk and SvxLink</button> ';
+  if (d.node && d.ours) { html += '<button class="btn-purge" data-act="remove" data-node="' + esc(d.node) + '" onclick="svxBridge(this)">Remove bridge node</button>'; }
+  html += '</div><div class="asl3-console shown placeholder" id="svx-bridge-out">(nothing run yet)</div></div>';
+  return html;
+}
+
+function svxBridge(btn) {
+  var act = btn.getAttribute('data-act');
+  var el = document.getElementById('svx-bridge-node');
+  var node = el ? el.value.trim() : '';
+  var after = function() { svxLoadBridge(); };
+  if (act === 'preview') { cfgPost({action: 'svx_bridge_preview', node: node, ext: true}, 'svx-bridge-out', btn); return; }
+  if (act === 'restart') {
+    if (!confirm('Restart Asterisk, Allmon3 and svxlink-usrp? Every link on this node drops for a few seconds.')) { return; }
+    cfgPost({action: 'restart', groups: ['asl3', 'svx']}, 'svx-bridge-out', btn);
+    return;
+  }
+  if (act === 'remove') {
+    var n = btn.getAttribute('data-node');
+    if (!confirm('Remove the SvxLink bridge node ' + n + ' from rpt.conf (its stanza, [nodes] line and exten line)? An automatic copy is saved first.')) { return; }
+    cfgPost({action: 'pn_remove', node: n}, 'svx-bridge-out', btn).then(after);
+    return;
+  }
+  cfgPost({action: 'svx_bridge_preview', node: node, ext: true}, 'svx-bridge-out', btn).then(function(res) {
+    if (!res || !res.success || !(res.changes || []).length) { after(); return; }
+    if (!confirm('Add SvxLink bridge node ' + res.node + ' and set the SvxLink USRP ports to match? An automatic copy of the current files is saved first. Nothing is restarted.')) { return; }
+    cfgPost({action: 'svx_bridge', node: res.node, ext: true}, 'svx-bridge-out', btn).then(after);
+  });
 }
 
 function svxOnDistroChange() {
@@ -27675,7 +27649,7 @@ function m17EscapeAttr(s) {
 }
 
 function m17RenderStepList(mode, distro) {
-  return stepCardsHtml({pfx: 'm17', run: 'm17RunStep', copy: 'm17CopyStep', mode: mode, distro: distro, steps: ((window._m17Scripts || {})[mode] || {})[distro] || [], state: window._m17State, esc: m17EscapeAttr, block: 'any', config: true, pi: false, vis: false});
+  return stepCardsHtml({pfx: 'm17', run: 'm17RunStep', copy: 'm17CopyStep', mode: mode, distro: distro, steps: ((window._m17Scripts || {})[mode] || {})[distro] || [], state: window._m17State, esc: m17EscapeAttr, block: 'any', config: true, pi: true, vis: false});
 }
 
 function m17Render() {
@@ -27776,6 +27750,18 @@ function m17ExecuteStep(mode, distro, stepId, cmd, btn, values) {
   var outEl = document.getElementById('m17-out-' + stateKey);
   if (outEl) { outEl.className = 'asl3-console shown placeholder'; outEl.textContent = 'Running\u2026'; }
   if (btn) btn.disabled = true;
+  var piStep = m17FindStep(mode, distro, stepId);
+  if (piStep && piStep.pi_action) {
+    return fetch('/api/pi_install/action', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+      body: JSON.stringify({step: piStep.pi_action, fields: values || {}})
+    }).then(function(r) { return r.json(); }).then(function(result) {
+      return m17FinishStep(stateKey, result, pill, btn);
+    }).catch(function(e) {
+      return m17FinishStep(stateKey, {success: false, output: 'Request failed: ' + e}, pill, btn);
+    });
+  }
   return fetch('/api/m17/action', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
@@ -27795,7 +27781,7 @@ function m17ReconnectRunningJobs(distro) {
   ['install', 'purge'].forEach(function(mode) {
     var steps = ((window._m17Scripts || {})[mode] || {})[distro] || [];
     steps.forEach(function(step) {
-      if (step.manual || step.manual_block || step.config_save) return;
+      if (step.manual || step.manual_block || step.pi_action) return;
       var stateKey = mode + '_' + distro + '_' + step.id;
       var jobKey = 'm17_' + stateKey;
       fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(status) {
@@ -31350,13 +31336,13 @@ var _@P@Tabs = {
   iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@',
   half: 'split_tunnel', fullx: 'full_tunnel', ports: 'ports', preset: 'config', boot: 'split_tunnel', wiring: 'config',
   radio: 'config', save: 'config', reboot: 'boot', preflight: '@TAB@',
-  svx: 'svxlink', svx_wire: 'config', svx_reflector: 'svxlink', svx_checks: 'svxlink'
+  svx: 'svxlink', svx_wire: 'svxlink', svx_reflector: 'svxlink', svx_checks: 'svxlink'
 };
 var _@P@StageNames = {
   tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
   restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
   boot: 'Split Tunnel tab, card 6b', wiring: 'Config tab', radio: 'Config tab', save: 'Config tab',
-  reboot: 'Boot tab', preflight: 'this tab', svx: 'SVXLink tab', svx_wire: 'Config tab', svx_reflector: 'SVXLink tab, step 11',
+  reboot: 'Boot tab', preflight: 'this tab', svx: 'SVXLink tab', svx_wire: 'SVXLink tab, bridge node card', svx_reflector: 'SVXLink tab, step 11',
   svx_checks: 'SVXLink tab'
 };
 
@@ -32056,6 +32042,13 @@ def _render_ports_panel() -> str:
     <div class="step-body">Reads the IAX port from <code>iax.conf</code>, sends an IAX POKE to it and shows Asterisk's <code>iax2 show</code> settings, peers, registry, channels and netstats.</div>
     <div class="step-actions"><button class="btn-run" onclick="iaxCheck(this)">Run IAX check</button></div>
     <div class="cmd-preview" id="iax-check-out" style="display:none;white-space:pre-wrap;max-height:360px;overflow-y:auto"></div>
+  </div>
+  <div class="step-card"><div class="step-head"><div class="step-title">What is listening now</div></div>
+    <div class="step-body">Reads the live listening ports and the firewall: it shows which ports are reachable from the network,
+      flags the gateway command ports and any port that is only open through a broad firewall range, and lists ports the config
+      files name that nothing listens on. Config file clashes are on the Config tab, Port check.</div>
+    <div class="step-actions"><button class="btn-run" onclick="cfgListening(this)">Check what is listening now</button></div>
+    <div id="cfg-listen"></div>
   </div>
 </div>
 """
@@ -33775,7 +33768,7 @@ _BLD_PREFILL = {
     "refl_monitor": "svx_mon",
 }
 _BLD_PREFILL_STEP = {
-    ("configure_node_identity", "password"): "pw_bm", ("usrp_refl_conn", "refl_key"): "pw_reflector",
+    ("usrp_refl_conn", "refl_key"): "pw_reflector",
     ("allmon3_set_admin", "password"): "pw_allmon", ("m17_asterisk_conf", "node"): "m17_node",
 }
 
@@ -35681,7 +35674,7 @@ def _bld_step_fields(sid: str, step_id: str, form: dict) -> dict:
     if step_id == "usrp_clone":
         return {"branch": "svxlink-usrp"}
     if step_id == "usrp_logic_conf":
-        return {"callsign": form.get("callsign", ""), "port": "32000", "rx_port": "34000",
+        return {"callsign": form.get("callsign", ""),
                 "svx_use": form.get("svx_use", "bridge"), "svx_rtype": "cm108", "svx_audio": "auto", "svx_rdev": "auto",
                 "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no"}
     return {}
@@ -35710,11 +35703,14 @@ def _bld_install_plan(sid: str, form: dict) -> tuple[dict, list[dict]] | str:
         if step is None:
             return f"The install step {step_id} is not in this version. Nothing was started."
         fields = _bld_step_fields(sid, step_id, form)
-        cmd, why = _step_command(step, fields)
-        if why:
-            return f"{step.get('title', step_id)}: {why} Nothing was started."
+        if step.get("pi_action"):
+            cmd = ""
+        else:
+            cmd, why = _step_command(step, fields)
+            if why:
+                return f"{step.get('title', step_id)}: {why} Nothing was started."
         plan.append({"id": step_id, "num": step.get("num"), "title": step.get("title", step_id), "cmd": cmd,
-                     "fields": fields, "soft": step_id in _BLD_SOFT})
+                     "fields": fields, "soft": step_id in _BLD_SOFT, "pi_action": step.get("pi_action", "")})
     spec = {"prefix": prefix, "lookup": lookup, "valid": valid, "distro": distro, "name": _BLD_INSTALL_NAME[sid]}
     return spec, plan
 
@@ -35745,6 +35741,19 @@ def _bld_install_worker(build_key: str, spec: dict, plan: list[dict]) -> dict:
     for st in plan:
         head = f"== {spec['name']} step {st['num']}: {st['title']} =="
         _job_append_output(build_key, head + "\n")
+        if st.get("pi_action"):
+            try:
+                res = _PI_INSTALL_SIMPLE_ACTIONS[st["pi_action"]]({"step": st["pi_action"], "fields": st["fields"]})
+            except Exception as exc:
+                res = {"success": False, "output": f"failed: {type(exc).__name__}"}
+            _job_append_output(build_key, str(res.get("output", "")).strip() + "\n")
+            if not res.get("success"):
+                _job_append_output(build_key, f"the step failed ({st['id']})\n")
+                if st["soft"]:
+                    continue
+                ok = False
+                break
+            continue
         res = _dispatch_tab_action({"mode": "install", "distro": spec["distro"], "step_id": st["id"],
                                     "command_text": st["cmd"], "fields": st["fields"]},
                                    spec["lookup"], spec["prefix"], spec["valid"])
@@ -36228,6 +36237,7 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/amp/script": _route_amp_script,
     "/api/cf/script": _route_cf_script,
     "/api/zello/status": _route_zello_status,
+    "/api/svxlink/bridge": _route_svxlink_bridge,
     "/api/zello/script": _route_zello_script,
     "/api/zello/verify": _route_zello_verify,
     "/api/cr/script": _route_cr_script,
@@ -36269,6 +36279,10 @@ _PI_INSTALL_SIMPLE_ACTIONS: dict[str, Callable[[dict], dict]] = {
     "boot_order_apply": lambda p: action_boot_order_apply(),
     "boot_order_revert": lambda p: action_boot_order_revert(),
     "dv_boot_ready": lambda p: action_dv_boot_ready(),
+    "dv_gateways": lambda p: _step_cfg(_cfgr_act_gateways_apply, {}),
+    "m17_node": lambda p: _step_cfg(lambda q: _m17_act_node(q, True), _step_fields(p)),
+    "m17_node_undo": lambda p: _step_cfg(lambda q: _m17_act_node_undo(), {}),
+    "asl3_restart": lambda p: _step_cfg(_cfgr_act_restart, {"groups": ["asl3"]}),
     "dv_boot_undo": lambda p: action_dv_boot_undo(),
     "load_wg_from_library": lambda p: action_load_wg_from_library(),
     "convert_current": lambda p: action_convert_current(p.get("target_kind", "")),

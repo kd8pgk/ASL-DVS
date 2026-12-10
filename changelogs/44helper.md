@@ -1,6 +1,23 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_87_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_88_20261210.py`. Newest entries first.
+
+## 0.1.88 (2026-12-10)
+
+The Config tab in a working order, and no work done twice between the install tabs and the Config tab. This is a release: steps now run the Config tab's code, a new route and a fix to the Travel Node build.
+
+- **Config tab, in order and numbered:** 1 Restore point, 2 Create Config Save, 3 Identity, 4 Private nodes, 5 Digital-mode gateways, 6 Port check, 7 Restart services, 8 Restore, 9 Full config replacement, 10 Finish: reinstall the tools and reboot. The banner points at card 1.
+- **Removed from the install tabs, because the Config tab does it:**
+  - DVSwitch: **Set Callsign / DMR ID / BrandMeister password** (the Identity card sets the same values in the same files). The web-server clash steps are now 10 and 11 (Bookworm) and 12 and 13 (Trixie).
+  - SvxLink (USRP build): **(Optional) Change the callsign**. Cockpit is now steps 12 and 13.
+  - ASL3, DVSwitch and M17: **Save original configs as Restore point**. Each install list now ends with a **Next: save the Restore point** card with a button to the Config tab.
+  - Kept: the package SvxLink **Set Callsign** step. The Identity card does not write `/etc/svxlink/svxlink.conf`, so that step is not a duplicate.
+- **M17 step 5 uses the private-node code.** It adds node 1917 (or the number typed) as a private node with `USRP/127.0.0.1:LocalPort:DstPort` read from `USRP2M17.ini` (34008/32008 by default), the way the Config tab's Private nodes card does, instead of its own script. If USRP2M17 is already wired to a node, nothing changes. A node added by an earlier version (lines tagged `44helper M17`) is left as it is. **Purge step 1** removes the node either way: through the private-node code, or the old script for the old tags. Restart Asterisk (install step 6, purge step 2) uses the Config tab's restart. The separate save step is gone; sudoers is step 7 and Cockpit steps 8 and 9.
+- **DVSwitch "Enable the digital-mode gateways at boot"** (Bookworm 6, Trixie 8) runs the Config tab's Digital-mode gateways code instead of a copy of it. The card's note says so.
+- **SvxLink bridge node card moved to the SVXLink tab** (USRP build, after the steps), with Preview, Add, Restart and Remove and its state from the new `GET /api/svxlink/bridge`. Step 8 is now **Switch UsrpLogic on and set the callsign**: it no longer asks for ports (32000/34000, the mirror of node 1900) and points at the bridge card. The Config tab no longer has the card. The Magic Box points at the SVXLink tab for it.
+- **"What is listening now" moved to the Ports tab.** The Config tab's Port check says so and has a button to the Ports tab.
+- **Fix: the Travel Node / Magic Box build could not run a step that runs 44helper code.** Such a step had no command and failed with "No command text provided" (DVSwitch Bookworm step 7, *Start DVSwitch after the network is ready*, was one). The build now runs these steps in the program, with their fields.
+- Tests: `ci/test_h44_identity.py` (`M17Node`, `StepActions`, `SvxBridgeState`), `ci/test_h44_install.py` (a 44helper-code step runs in the build), `ci/test_h44_values.py`, `ci/test_h44_svx_reflector.py`, and the step-card golden file.
 
 ## 0.1.87 (2026-12-10)
 

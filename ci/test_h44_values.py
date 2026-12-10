@@ -295,8 +295,8 @@ class DoneWrites(unittest.TestCase):
 
 class Prefill(unittest.TestCase):
     CAT = {"bookworm": {"std": [
-        {"id": "configure_node_identity", "fields": [{"id": "callsign", "type": "text", "default": ""}, {"id": "dmrid", "type": "text", "default": ""},
-                                                       {"id": "password", "type": "password", "default": ""}]},
+        {"id": "usrp_logic_conf", "fields": [{"id": "callsign", "type": "text", "default": ""}, {"id": "dmrid", "type": "text", "default": ""},
+                                             {"id": "password", "type": "password", "default": ""}]},
         {"id": "usrp_refl_test", "fields": [{"id": "callsign", "type": "text", "default": ""}, {"id": "refl_key", "type": "text", "default": ""}]},
         {"id": "usrp_refl_conn", "fields": [{"id": "refl_key", "type": "text", "default": ""}, {"id": "refl_host", "type": "text", "default": ""},
                                             {"id": "refl_port", "type": "text", "default": "5300"}]},
@@ -310,7 +310,7 @@ class Prefill(unittest.TestCase):
     def test_known_fields_are_filled_where_empty(self):
         steps = self.fill(pw_bm="bmpw", pw_reflector="rk", svx_host="refl.example.org", svx_port="35300", pw_allmon="ap")
         f = {s["id"]: {x["id"]: x["default"] for x in s["fields"]} for s in steps}
-        self.assertEqual(f["configure_node_identity"], {"callsign": "KD8PGK", "dmrid": "3123456", "password": "bmpw"})
+        self.assertEqual(f["usrp_logic_conf"], {"callsign": "KD8PGK", "dmrid": "3123456", "password": ""})
         self.assertEqual(f["usrp_refl_conn"], {"refl_key": "rk", "refl_host": "refl.example.org", "refl_port": "5300"})
         self.assertEqual(f["allmon3_set_admin"], {"username": "admin", "password": "ap"})
 
@@ -330,7 +330,7 @@ class Prefill(unittest.TestCase):
 
     def test_the_real_routes_return_filled_json(self):
         with mock.patch.object(h44, "_bld_form_load", lambda: dict(BASE)):
-            body = json.loads(h44._route_dvswitch_script({})[2])
+            body = json.loads(h44._route_svxlink_script({})[2])
         blob = json.dumps(body)
         self.assertIn("KD8PGK", blob)
 

@@ -50,6 +50,10 @@ class Plans(unittest.TestCase):
                 step = spec_["lookup"]("install", spec_["distro"], st["id"])
                 self.assertIsNotNone(step, st["id"])
                 self.assertFalse(step.get("manual"), st["id"])
+                if step.get("pi_action"):
+                    self.assertEqual((st["cmd"], st["pi_action"]), ("", step["pi_action"]))
+                    self.assertIn(st["pi_action"], h44._PI_INSTALL_SIMPLE_ACTIONS)
+                    continue
                 cmd, why = h44._step_command(step, st["fields"])
                 self.assertEqual(why, "", st["id"])
                 self.assertEqual(cmd, st["cmd"])
@@ -87,6 +91,12 @@ class Plans(unittest.TestCase):
         self.assertIn("m17_asterisk_conf", self.ids("m17", rpt="[1918](node-main)\n"))
         self.assertIn("m17_restart_asterisk", self.ids("m17", rpt="[1917]\n"))
 
+    def test_steps_that_run_44helper_code(self):
+        by = {s["id"]: s for s in plan("m17")[1]}
+        self.assertEqual(by["m17_asterisk_conf"]["pi_action"], "m17_node")
+        self.assertEqual(by["m17_restart_asterisk"]["pi_action"], "asl3_restart")
+        self.assertEqual({s["id"]: s["pi_action"] for s in plan("dvs")[1] if s["pi_action"]}, {"bw_enable_gateways": "dv_gateways", "bw_netcheck_safe": "dv_boot_ready"})
+
     def test_m17_fields_come_from_the_form(self):
         by = {s["id"]: s for s in plan("m17", {"m17_node": "1930"})[1]}
         self.assertEqual(by["m17_run_install"]["fields"], {"callsign": "KD8PGK"})
@@ -95,7 +105,9 @@ class Plans(unittest.TestCase):
     def test_svx_uses_the_bridge_ports_and_the_form_answer(self):
         by = {s["id"]: s for s in plan("svx", {"svx_use": "radio"})[1]}
         f = by["usrp_logic_conf"]["fields"]
-        self.assertEqual((f["rx_port"], f["port"], f["svx_use"], f["callsign"]), ("34000", "32000", "radio", "KD8PGK"))
+        self.assertEqual((f["svx_use"], f["callsign"]), ("radio", "KD8PGK"))
+        self.assertNotIn("port", f)
+        self.assertNotIn("rx_port", f)
         self.assertNotIn("usrp_refl_conn", by)
         self.assertNotIn("usrp_refl_test", by)
 
@@ -156,6 +168,23 @@ class Worker(unittest.TestCase):
         self.assertEqual(started, ["a", "b"])
         out, started, _ = self.run_plan(["a", "b"], {"a": {"success": False, "output": "x", "status": "done"}, "b": {"job_key": "ok"}}, soft=("a",))
         self.assertTrue(out["success"])
+
+    def test_a_44helper_action_step_runs_in_process(self):
+        spec_ = {"prefix": "m17", "lookup": None, "valid": ("standard",), "distro": "standard", "name": "Test"}
+        plan_ = [{"id": "n", "num": 1, "title": "node", "cmd": "", "fields": {"node": "1930"}, "soft": False, "pi_action": "m17_node"},
+                 {"id": "r", "num": 2, "title": "restart", "cmd": "", "fields": {}, "soft": False, "pi_action": "asl3_restart"}]
+        calls, appended = [], []
+        acts = {"m17_node": lambda p: calls.append(p) or {"success": True, "output": "added 1930"},
+                "asl3_restart": lambda p: calls.append(p) or {"success": False, "output": "asterisk: FAILED"}}
+        with mock.patch.dict(h44._PI_INSTALL_SIMPLE_ACTIONS, acts), \
+                mock.patch.object(h44, "_dispatch_tab_action", lambda *a: self.fail("no shell step expected")), \
+                mock.patch.object(h44, "_job_status", lambda k: {"status": "running", "output": "".join(appended)}), \
+                mock.patch.object(h44, "_job_append_output", lambda k, t: appended.append(t)):
+            out = h44._bld_install_worker("build_x_y", spec_, plan_)
+        self.assertFalse(out["success"])
+        self.assertEqual(calls, [{"step": "m17_node", "fields": {"node": "1930"}}, {"step": "asl3_restart", "fields": {}}])
+        self.assertIn("added 1930", "".join(appended))
+        self.assertIn("the step failed (r)", "".join(appended))
 
     def test_wait_times_out(self):
         with mock.patch.object(h44, "_job_status", lambda k: {"status": "running", "output": "x"}), \
