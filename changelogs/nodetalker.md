@@ -1,6 +1,13 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_1_20261210.py`. Newest entries first.
+Current file: `nodetalker_v0_17_2_20261210.py`. Newest entries first.
+
+## 0.17.2 (2026-12-10)
+
+The link badge shows the Zello channel. This is a release.
+
+- **ZELLO badge.** While the Zello bridge node is linked, the link badge reads ZELLO and the channel, in orange, like SVX shows its talk group. It adds who is talking on Zello, "logging in", "not ready" or Zello's error while the bridge is not on the channel, and "bridge stopped" when asl-zello-bridge is not running.
+- **Shared reader** `zello_bridge_state` (`shared/confio.py`, copied unchanged, as in SysMon and Node Controller) reads the bridge's journal; `zello_now` keeps the answer for 3 seconds. Node Recorder keeps exact copies of `zello_text` and `zello_now`.
 
 ## 0.17.1 (2026-12-10)
 
