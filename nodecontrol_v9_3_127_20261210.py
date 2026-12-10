@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.126"
+VERSION      = "9.3.127"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -9221,7 +9221,7 @@ body.offline.perm-linked #perm-link-bar {
 }
 #tg-indicator.ind-idle{color: #ffffff;border-color:var(--border2)}
 #tg-indicator.ind-unconfirmed{border-style:dashed}
-#tg-indicator.ind-asl,#tg-indicator.ind-dmr,#tg-indicator.ind-stfu,#tg-indicator.ind-ysf,#tg-indicator.ind-fcs,#tg-indicator.ind-p25,#tg-indicator.ind-nxdn,#tg-indicator.ind-dstar,#tg-indicator.ind-xlx,#tg-indicator.ind-m17,#tg-indicator.ind-svx,#tg-indicator.ind-echo{color:var(--mc);border-color:rgba(var(--mc-rgb),.4);background:rgba(var(--mc-rgb),.07);text-shadow:0 0 8px rgba(var(--mc-rgb),.5)}
+#tg-indicator.ind-asl,#tg-indicator.ind-dmr,#tg-indicator.ind-stfu,#tg-indicator.ind-ysf,#tg-indicator.ind-fcs,#tg-indicator.ind-p25,#tg-indicator.ind-nxdn,#tg-indicator.ind-dstar,#tg-indicator.ind-xlx,#tg-indicator.ind-m17,#tg-indicator.ind-svx,#tg-indicator.ind-zello,#tg-indicator.ind-echo{color:var(--mc);border-color:rgba(var(--mc-rgb),.4);background:rgba(var(--mc-rgb),.07);text-shadow:0 0 8px rgba(var(--mc-rgb),.5)}
 #tg-indicator.ind-asl{--mc:var(--teal);--mc-rgb:0,255,229}
 #tg-indicator.ind-echo{--mc:var(--amber);--mc-rgb:255,208,64}
 #tg-indicator.ind-dmr{--mc:var(--blue);--mc-rgb:34,212,255}
@@ -9230,6 +9230,7 @@ body.offline.perm-linked #perm-link-bar {
 #tg-indicator.ind-fcs{--mc:var(--fcs);--mc-rgb:0,196,160}
 #tg-indicator.ind-p25{--mc:var(--orange);--mc-rgb:255,170,34}
 #tg-indicator.ind-nxdn,#tg-indicator.ind-svx{--mc:var(--lime);--mc-rgb:212,255,0}
+#tg-indicator.ind-zello{--mc:var(--orange);--mc-rgb:255,170,34}
 #tg-indicator.ind-dstar{--mc:var(--pink);--mc-rgb:255,68,204}
 #tg-indicator.ind-xlx{--mc:var(--teal);--mc-rgb:0,255,229}
 #tg-indicator.ind-m17{--mc:var(--purple);--mc-rgb:212,102,255}
@@ -11212,7 +11213,7 @@ async function zelloConnect(chan,name){
   try{await apiAction(
     {action:'zello-connect',channel:chan,name},
     `Zello: ${chan}…`,
-    d=>{_lastZelloChan=chan;renderZelloGrid(_lastZello,_lastZelloChan);showReady(`ZELLO — ${name}`);},
+    d=>{_lastZelloChan=chan;renderZelloGrid(_lastZello,_lastZelloChan);setIndicator(chan,'ZELLO',false,name);showReady(`ZELLO — ${name}`);},
     45000
   );}finally{undimGrid('ZELLO');}
 }
@@ -11233,7 +11234,7 @@ async function doZelloDisc(){
   await apiAction(
     {action:'zello-disc'},
     'Zello disconnecting…',
-    ()=>{showReady('ZELLO — off');setTimeout(refresh,300);},
+    ()=>{setIndicator(null,'ZELLO',false);showReady('ZELLO — off');setTimeout(refresh,300);},
     30000
   );
 }
@@ -13405,6 +13406,9 @@ function applyServerState(d){
     // already handled above
   }else if(d.page==='SVX'){
     setIndicator(_lastSvxTg,'SVX',_lastKeyed);
+  }else if(d.page==='ZELLO'){
+    const zc=(!d.zello_off&&d.zello&&d.zello.channel)||null;
+    setIndicator(zc,'ZELLO',_lastKeyed,zc?(d.zello.ready?zc+' (channel ready)':zc+' (channel not ready)'):'');
   }else if(d.page==='XLX'&&d.current_fav){
     // current_fav is a D-Star-family tune string e.g. "XLX334AL". v7.762:
     // pass the raw tg as the indicator value (matches DSTAR and every other

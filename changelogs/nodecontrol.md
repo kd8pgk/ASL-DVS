@@ -1,6 +1,13 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_126_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_127_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.127 (2026-12-10)
+
+Zello stage 5 of 5: the indicator badge shows the Zello channel. This is a release: page logic changed. Full build only.
+
+- On the Zello tab the badge under the title bar reads the channel the bridge is on, with "channel ready" or "channel not ready" as its tooltip, in orange. It follows a Connect, a Disconnect (back to "ZELLO") and every status poll, so a channel changed from 44helper or SysMon shows up too.
+- The Zello work in Node Controller is complete: the fifth bridge slot (9.3.123), the tab that links the bridge while open (9.3.124), the status line (9.3.125), channel favourites with Connect and Disconnect (9.3.126) and the badge.
 
 ## 9.3.126 (2026-12-10)
 

@@ -537,7 +537,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 
 | File | Build |
 |---|---|
-| `nodecontrol_v9_3_126_20261210.py` | Dashboard, full (current) |
+| `nodecontrol_v9_3_127_20261210.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_126_20261201.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_13_121_20261210.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_101_20261207.py` | SysMon, Pi Zero 2 W (current) |
