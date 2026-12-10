@@ -1,6 +1,16 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_120_20261210.py`. Newest entries first.
+Current file: `sysmon_v6_13_121_20261210.py`. Newest entries first.
+
+## 6.13.121 (2026-12-10)
+
+Zello tab, stage 5 of 5: the Zello password is never sent to the page. This is a release: what the Zello route returns and how a save treats the password changed.
+
+- **Configuration card:** the password row shows that it is set (●●●●●●●●) with no reveal or copy button; the value stays on the node. Change it on 44helper's Zello account card or in the editor. STFU, M17 and SVX are unchanged.
+- **Sample Override:** a saved password shows as `<hidden>` (it used to show the real value).
+- **Edit Override:** the editor gets the file with the password's value replaced by `<redacted:…>`. Saving with the placeholder still there keeps the saved password; typing a new value saves the new one; a placeholder with no saved password is refused with "type the password". The same applies to the `save_override` action. Other keys are unchanged.
+- Closes, for the Zello tab, the 6.5.32 audit finding that secrets were served in plaintext.
+- Tests in `ci/test_sysmon_zello.py`: nothing in the Zello payload carries the password (fields, sample, editor text); saving the redacted editor text keeps it; a typed password replaces it; a placeholder without a saved password is refused.
 
 ## 6.13.120 (2026-12-10)
 
