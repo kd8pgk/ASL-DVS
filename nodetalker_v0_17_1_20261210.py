@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.0"
+VERSION = "0.17.1"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -4525,6 +4525,12 @@ SVX_TTL_SEC = 3.0
 SVX_CTRL_PTY = "/var/lib/svxlink/dtmf_ctrl"
 ASL_DVS_CONF = os.environ.get("NODETALKER_ASL_DVS_CONF", "/etc/asl_dvs/asl_dvs.conf")
 SVX_TG_MAX = 10 ** 9
+ZELLO_SERVICE = "asl-zello-bridge"
+ZELLO_OVERRIDE = os.environ.get("NODETALKER_ZELLO_OVERRIDE", "/etc/systemd/system/asl-zello-bridge.service.d/override.conf")
+DEFAULT_ZELLO_BRIDGE = "1918"
+ZELLO_PORTS = frozenset((34012, 32012))
+ZELLO_TTL_SEC = 3.0
+ZELLO_CHAN_MAX = 128
 SVC_ACTIONS = ("start", "stop", "restart")
 BLANK_NAME, BLANK_ADDR = "blank", "000000"
 _DMR_ADDR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:\d{1,5}$")
@@ -5318,6 +5324,58 @@ def _usrp_nodes():
     return out
 
 
+def _zello_env_words(rest):
+    words, cur, quote, started, i = [], [], "", False, 0
+    while i < len(rest):
+        ch = rest[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(rest):
+                nxt = rest[i + 1]
+                cur.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote, started = ch, True
+        elif ch in " \t":
+            if started:
+                words.append("".join(cur))
+                cur, started = [], False
+        elif ch == "\\" and i + 1 < len(rest):
+            cur.append(rest[i + 1])
+            started = True
+            i += 2
+            continue
+        else:
+            cur.append(ch)
+            started = True
+        i += 1
+    if started:
+        words.append("".join(cur))
+    return [w.replace("%%", "%") for w in words]
+
+
+def _zello_env():
+    env = {}
+    try:
+        with open(ZELLO_OVERRIDE, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return env
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.lower().startswith("environment="):
+            continue
+        for word in _zello_env_words(line.split("=", 1)[1]):
+            k, eq, v = word.partition("=")
+            if eq and k:
+                env[k] = v
+    return env
+
+
 _bridge_cache = {"t": -60.0, "v": None}
 
 
@@ -5353,13 +5411,27 @@ def bridge_nodes(max_age=30.0):
             continue
     if svx_ports in usrp:
         node, src = usrp[svx_ports], "rpt.conf"
-    elif len(dash) > 2 and dash[2].isdigit():
-        node, src = dash[2], "Node Controller"
+    elif len(dash) > 3 and dash[3].isdigit():
+        node, src = dash[3], "Node Controller"
     elif DEFAULT_SVX_BRIDGE in usrp.values():
         node, src = DEFAULT_SVX_BRIDGE, "default"
     else:
         node, src = "", ""
     out["svx"], out["svx_src"] = node, src
+    env = _zello_env()
+    try:
+        zports = frozenset((int(env["USRP_RXPORT"]), int(env["USRP_TXPORT"])))
+    except (KeyError, ValueError):
+        zports = ZELLO_PORTS
+    if zports in usrp:
+        node, src = usrp[zports], "rpt.conf"
+    elif len(dash) > 4 and dash[4].isdigit():
+        node, src = dash[4], "Node Controller"
+    elif DEFAULT_ZELLO_BRIDGE in usrp.values():
+        node, src = DEFAULT_ZELLO_BRIDGE, "default"
+    else:
+        node, src = "", ""
+    out["zello"], out["zello_src"] = node, src
     _bridge_cache.update(t=time.monotonic(), v=out)
     return out
 
@@ -7082,11 +7154,12 @@ def live_link(links, links_ok, nc, favs, unsure=False):
         return {"state": "none", "mode": "", "label": "", "tag": ""}
     bridges = bridge_nodes(5.0)
     dig, m17, svx = bridges.get("digital", ""), bridges.get("m17", ""), bridges.get("svx", "")
+    zello = bridges.get("zello", "")
     linked = {l["node"] for l in links}
-    linked_bridge = bool(linked & {dig, m17, svx} - {""})
+    linked_bridge = bool(linked & {dig, m17, svx, zello} - {""})
     dvs = (nc_dvs_current() or {}) if nc and dig in linked else {}
     m17_now = m17_current() if nc and m17 in linked else ""
-    infra = {TX_NODE, dig, m17, svx} - {""}
+    infra = {TX_NODE, dig, m17, svx, zello} - {""}
 
     bridge = None
     for l in links:

@@ -1,6 +1,15 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_0_20261206.py`. Newest entries first.
+Current file: `noderecorder_v0_22_1_20261210.py`. Newest entries first.
+
+## 0.22.1 (2026-12-10)
+
+Node Recorder knows the Zello bridge node. This is a release.
+
+- **Zello bridge node.** `bridge_nodes` (an exact copy of Node Talker 0.17.1's) also finds the Zello bridge: by the USRP ports in asl-zello-bridge's settings matched against `rpt.conf`, then Node Controller's fifth bridge field, then node 1918.
+- **Fix: SvxLink bridge from Node Controller.** The fallback took Node Controller's Phone bridge field; it now takes the SvxLink one.
+- The Zello bridge counts as one of the node's own links on the link badge.
+- New `_zello_env_words` and `_zello_env`, exact copies of Node Talker's.
 
 ## 0.22.0 (2026-12-06)
 

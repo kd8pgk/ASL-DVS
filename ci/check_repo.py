@@ -98,7 +98,7 @@ PY_COPIES = (
         "_tg_host_rows", "_stfu_rows", "_dstar_rows", "_m17_rows", "_tune_paths", "tune_list",
         "_astdb_rows", "_echodb_rows", "_tune_fav", "_tune_connect_impl", "tune_connect", "tune_disconnect",
         "_tune_disconnect_impl", "tuned_text", "_dvs_label", "astdb_name", "svx_events", "_svx_ready",
-        "_svx_send", "_svx_saved_rows", "_svx_link_bridge", "svx_release", "svx_text", "svx_now",
+        "_svx_send", "_svx_saved_rows", "_zello_env_words", "_zello_env", "_svx_link_bridge", "svx_release", "svx_text", "svx_now",
         "_bridge_tune", "_default_tune_mode", "tuned_now", "_has_line", "Server", "_write_launcher",
         "_remove_launcher_if_unused", "_systemctl", "_replace_link", "setup_pending", "setup_mark",
         "_print_digital")),
