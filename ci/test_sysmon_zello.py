@@ -169,5 +169,63 @@ class LogCard(unittest.TestCase):
         self.assertEqual(seen[0][:3], ["journalctl", "-u", "asl-zello-bridge"])
 
 
+class NoPasswordToPage(unittest.TestCase):
+    PW = 'Sup3r%"secret\\'
+
+    def setUp(self):
+        d = tempfile.mkdtemp(dir=WORK)
+        from pathlib import Path
+        self.path = Path(d) / "override.conf"
+        self.path.write_text(SM._zello_serialize_env({"ZELLO_USERNAME": "bridge", "ZELLO_PASSWORD": self.PW,
+                                                       "ZELLO_CHANNEL": "Chan One", "USRP_RXPORT": "34012"}))
+        self.p = mock.patch.object(SM, "_ZELLO_OVERRIDE_PATH", self.path)
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+
+    def post(self, data):
+        class H:
+            def send_json(self, d, code=200):
+                self.d = (code, d)
+        h = H()
+        with mock.patch("os.geteuid", lambda: 0), mock.patch.object(SM, "_run", lambda argv, timeout=5: ""):
+            SM._route_zello_post(h, data)
+        return h.d
+
+    def test_payload_never_carries_the_password(self):
+        import json
+        d = SM._build_zello_payload()
+        blob = json.dumps(d)
+        self.assertNotIn("Sup3r", blob)
+        self.assertIn("<redacted:", d["editable_content"])
+        pw = [f for f in d["config"]["fields"] if f.get("label") == "Password"][0]
+        self.assertTrue(pw["set"])
+        self.assertIsNone(pw["secret"])
+        self.assertIn("<hidden>", d["sample_override"])
+
+    def test_saving_the_redacted_editor_text_keeps_the_password(self):
+        text = SM._build_zello_payload()["editable_content"].replace("Chan One", "Chan Two")
+        code, d = self.post({"action": "save_override_raw", "content": text})
+        self.assertTrue(d["ok"], d)
+        env = SM._zello_parse_env_lines(self.path.read_text())
+        self.assertEqual(env["ZELLO_PASSWORD"], self.PW)
+        self.assertEqual(env["ZELLO_CHANNEL"], "Chan Two")
+
+    def test_a_typed_password_replaces_it(self):
+        text = SM._zello_redact(self.path.read_text())
+        text = re.sub(r'"ZELLO_PASSWORD=<redacted:[0-9a-f]{8}>"', '"ZELLO_PASSWORD=newpw"', text)
+        code, d = self.post({"action": "save_override_raw", "content": text})
+        self.assertTrue(d["ok"], d)
+        self.assertEqual(SM._zello_parse_env_lines(self.path.read_text())["ZELLO_PASSWORD"], "newpw")
+
+    def test_placeholder_without_a_saved_password_is_refused(self):
+        self.path.write_text(SM._zello_serialize_env({"ZELLO_USERNAME": "bridge"}))
+        code, d = self.post({"action": "save_override_raw",
+                             "content": '[Service]\nEnvironment="ZELLO_PASSWORD=<redacted:0000abcd>"\n'})
+        self.assertFalse(d["ok"])
+        self.assertIn("type the password", d["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.120"
+VERSION      = "6.13.121"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -12676,6 +12676,12 @@ function _dvsmRenderAccount(bodyId, badgeId, acct, cardKey) {
                 `<button class="dvsm-copy"` +
                 ` onclick="dvsmCopySecret(this,'${fid}')">&#x2398;</button>` +
                 `</td>`;
+      } else if (f.set) {
+        valTd = `<td class="dvsm-val-cell">` +
+                `<span class="dvsm-val masked">&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;&#x25CF;</span>` +
+                (f.note ? `<span style="display:block;font-size:var(--fs-xs);color:#fff;margin-top:.1rem">${_esc(f.note)}</span>` : "") +
+                `</td>`;
+        actTd = `<td class="dvsm-actions"></td>`;
       } else {
         
         valTd = `<td class="dvsm-val-cell">` +
@@ -24143,8 +24149,9 @@ def _zello_build_fields(cfg: dict) -> list:
          "masked": False, "secret": None,
          "note": None if env["ZELLO_USERNAME"] else "Dedicated bridge account — not your personal login"},
         {"label": "Password", "value": None,
-         "masked": True, "secret": env["ZELLO_PASSWORD"],
-         "note": None if env["ZELLO_PASSWORD"] else "Not set"},
+         "masked": True, "secret": None, "set": bool(env["ZELLO_PASSWORD"]),
+         "note": ("Set, never sent to this page (change it on 44helper's Zello account card or in the editor)"
+                  if env["ZELLO_PASSWORD"] else "Not set")},
         {"label": "Channel", "value": env["ZELLO_CHANNEL"] or None,
          "masked": False, "secret": None,
          "note": "Case-sensitive, must match exactly" if env["ZELLO_CHANNEL"] else "Not set"},
@@ -24375,7 +24382,7 @@ def _zello_sample_override(cfg: dict) -> str:
         f"Environment=USRP_TXPORT={env['USRP_TXPORT'] or _ZELLO_EXPECT_USRP_TXPORT}",
         "",
         f"Environment=ZELLO_USERNAME={_placeholder(env['ZELLO_USERNAME'], 'bridge account username')}",
-        f"Environment=ZELLO_PASSWORD={_placeholder(env['ZELLO_PASSWORD'], 'bridge account password')}",
+        f"Environment=ZELLO_PASSWORD={'<hidden>' if env['ZELLO_PASSWORD'] else '<bridge account password>'}",
         f'Environment=ZELLO_CHANNEL="{env["ZELLO_CHANNEL"] or "<channel name>"}"',
         "",
         f"Environment=ZELLO_PRIVATE_KEY={_placeholder(env['ZELLO_PRIVATE_KEY'], '/opt/asl-zello-bridge/zello.key')}",
@@ -24471,6 +24478,43 @@ def _zello_validate_env_payload(payload: dict) -> "tuple[dict, str]":
         clean[key] = val.strip()
     return clean, ""
 
+
+_ZELLO_SECRET_KEYS = ("ZELLO_PASSWORD",)
+_ZELLO_TAG_RE = re.compile(r"<redacted:[0-9a-f]{8}>")
+
+def _zello_redact(content: str) -> str:
+    import hashlib
+    out = []
+    for raw in content.splitlines():
+        line = raw.strip()
+        if line.lower().startswith("environment="):
+            words = _zello_env_words(line.split("=", 1)[1])
+            if any(w.split("=", 1)[0] in _ZELLO_SECRET_KEYS for w in words if "=" in w):
+                parts = []
+                for w in words:
+                    k, _sep, v = w.partition("=")
+                    if k in _ZELLO_SECRET_KEYS and v:
+                        v = "<redacted:%08x>" % (int(hashlib.sha256(v.encode("utf-8")).hexdigest()[:8], 16))
+                    esc = (k + "=" + v).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+                    parts.append(f'"{esc}"')
+                out.append("Environment=" + " ".join(parts))
+                continue
+        out.append(raw)
+    return "\n".join(out) + ("\n" if content.endswith("\n") else "")
+
+def _zello_unredact(env: dict) -> "tuple[dict, str]":
+    current = None
+    out = dict(env)
+    for k in _ZELLO_SECRET_KEYS:
+        v = out.get(k, "")
+        if v and _ZELLO_TAG_RE.search(v):
+            if current is None:
+                current = _zello_read_env_override()["env"]
+            if not current.get(k):
+                return {}, f"{k} is shown as <redacted:…> but no saved value was found; type the password instead."
+            out[k] = current[k]
+    return out, ""
+
 def _build_zello_payload() -> dict:
     inst = _zello_install_check()
     cfg  = _zello_read_env_override()
@@ -24495,6 +24539,7 @@ def _build_zello_payload() -> dict:
         editable_content = raw_content if not raw_err else _zello_serialize_env(env)
     else:
         editable_content = _zello_serialize_env(env)
+    editable_content = _zello_redact(editable_content)
 
     return {
         "ok":            True,
@@ -24550,7 +24595,10 @@ def _route_zello_post(h: Handler, data: dict) -> None:
             h.send_json({"ok": False, "message": "Content must not be empty"}, 400)
             return
 
-        parsed = _zello_parse_env_lines(content)
+        parsed, err = _zello_unredact(_zello_parse_env_lines(content))
+        if err:
+            h.send_json({"ok": False, "message": err}, 400)
+            return
         clean, err = _zello_validate_env_payload(parsed)
         if err:
             h.send_json({"ok": False, "message": err}, 400)
@@ -24575,6 +24623,8 @@ def _route_zello_post(h: Handler, data: dict) -> None:
 
     if action == "save_override":
         submitted, err = _zello_validate_env_payload(data.get("env", {}))
+        if not err:
+            submitted, err = _zello_unredact(submitted)
         if err:
             h.send_json({"ok": False, "message": err}, 400)
             return
