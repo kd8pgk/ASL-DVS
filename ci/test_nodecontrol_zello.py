@@ -64,5 +64,92 @@ class Slot(unittest.TestCase):
         self.assertIn("Zello Bridge", err)
 
 
+class Base(unittest.TestCase):
+    def setUp(self):
+        m = nc
+        self.calls = []
+        self.saved = {}
+        fakes = {
+            "_dvs": lambda sub, arg=None: (self.calls.append((sub, arg)), (True, ""))[1],
+            "_asterisk": lambda cmd: self.calls.append(("ast", cmd)),
+            "_query_linked_nodes": lambda timeout=3: [],
+            "_link_wait": lambda node: "linked",
+            "_nodelisten_skip_set": lambda: set(),
+            "_nodelisten_keep_set": lambda: set(),
+            "_nodelisten_tx_relink": lambda: None,
+            "_gateway_svc_enter": lambda page: True,
+            "_gateway_svc_leave": lambda prev, nxt: None,
+            "_cpuweight_apply_for_page": lambda page: None,
+            "_phone_all_nodes": lambda: set(),
+            "_phone_on": lambda: False,
+            "_phone_hangup_all": lambda: None,
+            "_log_teardown_survivors_async": lambda what: None,
+            "_read_perm_links": lambda: frozenset(),
+            "_detect_zello": lambda: True,
+        }
+        for name, fake in fakes.items():
+            self.saved[name] = getattr(m, name)
+            setattr(m, name, fake)
+        self.saved_sleep = m.time.sleep
+        m.time.sleep = lambda s: None
+        self.saved_bridges = list(m._cfg.bridge_nodes)
+        m._cfg.bridge_nodes = ["1999", "1917", "1001", "", ""]
+        m.set_state(has_asl=True, has_dvs=True, has_m17=False, has_svx=False, has_zello=True, page="ASL", status="",
+                    current_fav=None, current_fav_node=None, echo_fav=None, svx_tg=None,
+                    linked_node=None, linked_nodes=frozenset(), link_known=True)
+
+    def tearDown(self):
+        for name, real in self.saved.items():
+            setattr(nc, name, real)
+        nc.time.sleep = self.saved_sleep
+        nc._cfg.bridge_nodes = self.saved_bridges
+
+    def links(self):
+        return [c[1] for c in self.calls if c[0] == "ast" and " ilink 3 " in c[1]]
+
+
+class Tab(Base):
+    def test_shape(self):
+        self.assertEqual(nc.ALL_PAGES[:4], ("ASL", "ECHO", "SVX", "ZELLO"))
+        self.assertEqual(nc.BRIDGE_SLOT_PAGES[nc.BRIDGE_SLOT_ZELLO], {"ZELLO"})
+        self.assertIn("ZELLO", nc._PAGE_ENTER)
+        self.assertIn(nc.BRIDGE_SLOT_ZELLO, nc._bridge_slot_down_polls)
+
+    def test_entering_the_tab_links_the_bridge(self):
+        self.assertEqual(nc._enter_page("ZELLO"), "")
+        self.assertTrue(any(l.endswith(" 1918") for l in self.links()), self.calls)
+
+    def test_watchdog_relinks_a_dropped_bridge(self):
+        nc._enter_page("ZELLO")
+        self.calls.clear()
+        saved = (nc._BRIDGE_DOWN_THRESHOLD, nc._BRIDGE_RECONNECT_COOLDOWN)
+        try:
+            nc._BRIDGE_DOWN_THRESHOLD, nc._BRIDGE_RECONNECT_COOLDOWN = 1, 0
+            nc._bridge_slot_last_reconnect[nc.BRIDGE_SLOT_ZELLO] = 0.0
+            nc._bridge_watchdog(frozenset())
+        finally:
+            nc._BRIDGE_DOWN_THRESHOLD, nc._BRIDGE_RECONNECT_COOLDOWN = saved
+        self.assertTrue(any(l.endswith(" 1918") for l in self.links()), self.calls)
+
+    def test_no_bridge_installed_no_link(self):
+        nc.set_state(has_zello=False)
+        nc._enter_page("ZELLO")
+        self.assertFalse(any(l.endswith(" 1918") for l in self.links()))
+
+    def test_tab_setting_is_written_to_the_conf(self):
+        path = os.path.join(WORK, "asl_dvs.conf")
+        saved = (nc.ASL_DVS_CONF, set(nc._cfg.enabled_tabs))
+        try:
+            nc.ASL_DVS_CONF = path
+            nc._cfg.enabled_tabs = set(nc._cfg.enabled_tabs) - {"ZELLO"}
+            st = nc.get_state()
+            nc._write_conf(list(st.asl_nodes), list(st.talkgroups), list(st.echo_nodes))
+            text = open(path).read()
+            self.assertIn("zello_tab=off", text)
+            self.assertIn("bridge_nodes=1999,1917,1001,,", text)
+        finally:
+            nc.ASL_DVS_CONF, nc._cfg.enabled_tabs = saved[0], saved[1]
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,16 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_123_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_124_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.124 (2026-12-10)
+
+Zello stage 2 of 5: a **Zello** tab, after SVX. This is a release: a new tab and page logic. Full build only.
+
+- **Shown when** ASL3 is installed and asl-zello-bridge is, and Zello is ticked under Visible Tabs (a new **Zello** box on the Edit tab).
+- **Opening the tab links the main node to the Zello bridge node** (the Zello Bridge field, or 1918 when it is blank) and keeps it linked while the tab is open, like the M17 and SVX tabs; the watchdog relinks it if it drops, and leaving the tab drops the link. With the bridge not installed nothing is linked. The page says so; the status card, channel favourites and the badge come in the next stages.
+- **Mixed versions:** like `svx_tab`, the config also writes `zello_tab=on|off` and a missing `zello_tab` counts as on, so an older Node Controller's save does not hide the tab.
+- Orange is the Zello colour (tab, rows, card).
+- Tests: the tab in `ci/test_nodecontrol_zello.py` (page and slot, entering links 1918, the watchdog relinks, no bridge no link, `zello_tab` and five bridge values written); `tab-zello` in `ci/test_pages.py`.
 
 ## 9.3.123 (2026-12-10)
 

@@ -20,7 +20,7 @@ SYSMON_PI02W_TABS = {"asldvs", "edit", "firewall", "hardware", "journal", "m17",
 
 NC_PI02W_TABS = {"tab-asl", "tab-dmr", "tab-dstar", "tab-echo", "tab-edit", "tab-fcs", "tab-m17",
                  "tab-nxdn", "tab-p25", "tab-phone", "tab-stfu", "tab-xlx", "tab-ysf"}
-NC_FULL_TABS = NC_PI02W_TABS | {"tab-svx"}
+NC_FULL_TABS = NC_PI02W_TABS | {"tab-svx", "tab-zello"}
 NT_TABS = {"nav-connect", "nav-listen", "nav-setup"}
 NR_TABS = {"nav-connect", "nav-record", "nav-setup"}
 NM_TABS = {"tab-ov", "tab-main", "tab-linked", "tab-priv", "tab-log"}
