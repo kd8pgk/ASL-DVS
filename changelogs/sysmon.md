@@ -1,6 +1,16 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_118_20261210.py`. Newest entries first.
+Current file: `sysmon_v6_13_119_20261210.py`. Newest entries first.
+
+## 6.13.119 (2026-12-10)
+
+Zello tab, stage 3 of 5: a **Zello log** card. This is a release: new page logic and a new action.
+
+- A card under Live Status shows the last lines of the bridge's journal (100, 200 or 500), newest at the bottom, with **↻ Refresh** and **⎘ Copy**, like the SVX tab's SvxLink log. It loads with the tab.
+- `Logged in!` and `Channel is ready` show in green; `ERROR`, `Kicked from channel`, `not authorized`, `Authentication failed` and tracebacks in red; `WARNING`, woodpecker, `Channel not ready`, `Websocket closed` and `Authentication timeout` in amber. The badge counts the red lines.
+- On screen and in Copy, the value after any `NAME=` or `NAME:` with KEY, PASS, PASSWORD or SECRET in its name shows `<hidden>` (the bridge already redacts its password; this is a second guard).
+- The server side is a `log` action on the existing `POST /api/zello` (root only, like the others there). It runs only `journalctl -u asl-zello-bridge` and takes only 100, 200 or 500 as the count.
+- Test in `ci/test_sysmon_zello.py`.
 
 ## 6.13.118 (2026-12-10)
 

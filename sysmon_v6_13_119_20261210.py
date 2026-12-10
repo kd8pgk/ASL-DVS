@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.118"
+VERSION      = "6.13.119"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -4204,6 +4204,32 @@ body.tab-edit #zone-content{
       <div id="zello-body-status">
         <div class="stub-panel" style="min-height:60px">Loading…</div>
       </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr" style="padding-left:.6rem">
+        <div style="display:flex;align-items:center;gap:.55rem">
+          <div class="dvsm-accent" style="background:var(--amber)"></div>
+          <div>
+            <div class="dvsm-card-title" style="color:var(--amber)">Zello log</div>
+            <div class="dvsm-card-sub" id="zello-log-sub">journalctl -u asl-zello-bridge</div>
+          </div>
+        </div>
+        <span class="dpbadge" id="zello-badge-log">—</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.5rem .6rem 0">
+        <select id="zello-log-lines" class="find-inp" style="width:11rem;flex:0 0 11rem" onchange="zelloLoadLog()"
+          title="How many of the last lines to show">
+          <option value="100">Last 100 lines</option>
+          <option value="200" selected>Last 200 lines</option>
+          <option value="500">Last 500 lines</option>
+        </select>
+        <span style="flex:1"></span>
+        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, zelloLogText)"
+          title="Copy the lines shown, as loaded">⎘ Copy</button>
+        <button class="btn btn-blue btn-sm" onclick="zelloLoadLog()">↻ Refresh</button>
+      </div>
+      <pre class="net-console svx-log-box" id="zello-log-box">Loading…</pre>
     </div>
 
     <div class="s3-card">
@@ -11583,6 +11609,61 @@ async function loadZello() {
   }
 
   window._zelloEditableCache = d.editable_content || "";
+  zelloLoadLog();
+}
+
+
+let _zelloLog = null;
+
+function _zelloLogClass(line) {
+  if (/Logged in!|Channel is ready/.test(line)) return "svx-log-ok";
+  if (/ERROR|Kicked from channel|not authorized|Authentication failed|Traceback/.test(line)) return "svx-log-bad";
+  if (/WARNING|Woodpecker|Channel not ready|Websocket closed|Authentication timeout/.test(line)) return "svx-log-warn";
+  return "";
+}
+
+async function zelloLoadLog() {
+  const box = document.getElementById("zello-log-box");
+  if (!box) return;
+  const sel = document.getElementById("zello-log-lines");
+  const lines = parseInt(sel ? sel.value : "200", 10) || 200;
+  _dvsmSetBadge("zello-badge-log", "info", "...");
+  const d = await api("/api/zello", "POST", {action: "log", lines});
+  if (!d || !d.ok) {
+    _zelloLog = null;
+    box.textContent = (d && d.message) || "Could not read the log.";
+    _dvsmSetBadge("zello-badge-log", "fail", "ERR");
+    return;
+  }
+  _zelloLog = d;
+  const shown = (d.lines || []).map(l => _svxHideLog(l));
+  const bad = shown.filter(l => _zelloLogClass(l) === "svx-log-bad").length;
+  if (!shown.length) {
+    box.textContent = "(no lines: the bridge has not run yet, or its journal is empty)";
+  } else {
+    box.innerHTML = shown.map(l => {
+      const cls = _zelloLogClass(l);
+      return cls ? `<span class="${cls}">${_esc(l)}</span>` : _esc(l);
+    }).join("\n");
+  }
+  box.scrollTop = box.scrollHeight;
+  const sub = document.getElementById("zello-log-sub");
+  if (sub) sub.textContent = `${d.path} · ${shown.length} lines`;
+  _dvsmSetBadge("zello-badge-log", bad ? "warn" : "pass", bad ? bad + " ERR" : "OK");
+}
+
+function _zelloLogLines(n) {
+  const d = _zelloLog;
+  if (!d || !(d.lines || []).length) return [];
+  return d.lines.slice(n ? -n : 0).map(l => "  " + _svxHideLog(l));
+}
+
+function zelloLogText() {
+  const body = _zelloLogLines(0);
+  if (!body.length) return "";
+  const out = _dtStamp("Zello - asl-zello-bridge log");
+  out.push(`[${_zelloLog.path}] last ${body.length} lines`);
+  return out.concat(body).join("\n");
 }
 
 async function zelloOpenEditor() {
@@ -24393,6 +24474,18 @@ def _route_zello_post(h: Handler, data: dict) -> None:
         h.send_json({"ok": False, "message": "root required"}); return
 
     action = str(data.get("action", "")).strip().lower()
+
+    if action == "log":
+        try:
+            n = int(data.get("lines", 200))
+        except (TypeError, ValueError):
+            n = 200
+        if n not in (100, 200, 500):
+            n = 200
+        raw = _run(["journalctl", "-u", _ZELLO_SERVICE_NAME, "-n", str(n), "--no-pager", "-o", "short-iso"], timeout=10)
+        lines = [ln for ln in raw.splitlines() if ln.strip() and not ln.startswith("-- ")]
+        h.send_json({"ok": True, "lines": lines[-n:], "count": len(lines[-n:]), "path": "journalctl -u asl-zello-bridge"})
+        return
 
     if action in ("restart", "start", "stop"):
         try:
