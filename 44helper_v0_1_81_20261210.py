@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.80"
+APP_VERSION = "0.1.81"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -6995,6 +6995,199 @@ def _cf_lookup_step(mode: str, distro: str, step_id: str) -> dict | None:
 
 def _dispatch_cf_action(payload: dict) -> dict:
     return _dispatch_tab_action(payload, _cf_lookup_step, "cf", valid_distros=("token", "quick"))
+
+
+_ZL_SERVICE = "asl-zello-bridge"
+_ZL_DIR = "/opt/asl-zello-bridge"
+_ZL_VENV_BIN = _ZL_DIR + "/venv/bin/asl-zello-bridge"
+_ZL_UNIT = "/etc/systemd/system/asl-zello-bridge.service"
+_ZL_DROPIN_DIR = "/etc/systemd/system/asl-zello-bridge.service.d"
+_ZL_OVERRIDE = _ZL_DROPIN_DIR + "/override.conf"
+_ZL_KEY_DIR = "/etc/asl-zello-bridge"
+_ZL_KEY = _ZL_KEY_DIR + "/zello.key"
+_ZL_NODE_DEFAULT = "1918"
+_ZL_TX_DEFAULT, _ZL_RX_DEFAULT = 34012, 32012
+_ZL_SOURCES: dict[str, dict[str, str]] = {
+    "upstream": {"label": "Upstream (mattmelling, default)",
+                 "url": "https://github.com/mattmelling/asl-zello-bridge.git",
+                 "commit": "6d808ecbea149e204fa3eef710d1ae88b82a09dd", "date": "2026-09-29"},
+    "g4zwh": {"label": "G4ZWH fork (extra reliability settings)",
+              "url": "https://github.com/g4zwh/asl-zello-bridge.git",
+              "commit": "72b6df15324aa045a9c7054bc251b4646f2264e2", "date": "2026-11-25"},
+}
+_ZL_PREFLIGHT_TTL = 30.0
+_ZL_PREFLIGHT_CACHE: dict = {"at": 0.0, "data": None}
+_ZL_WARNING = """Bridges one <b>Zello</b> channel to AllStarLink with <b>asl-zello-bridge</b> (G4IYT), over a
+  private USRP node (1918, ports 34012/32012). Work down the cards in order: the <b>preflight</b> checks this node,
+  then the account card collects everything Zello needs <b>before anything is installed</b>. Nothing is installed
+  until both are complete. Zello Friends &amp; Family (free) needs a dedicated Zello account with a developer key
+  (Issuer and Private Key from developers.zello.com); Zello Work needs your network name and a user on it.
+  The bridge connects out to Zello on port 443: no port forwarding is needed, and 34012/32012 stay on this node."""
+
+def _zl_cmd(argv: list[str], timeout: float = 5) -> tuple[int, str]:
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return -1, str(e)
+
+def _zl_cfg_get(key: str, default: str = "") -> str:
+    try:
+        return _cfg.get("zello", key, fallback=default).strip()
+    except (configparser.Error, AttributeError):
+        return default
+
+def _zl_cfg_set(values: dict[str, str]) -> None:
+    if not _cfg.has_section("zello"):
+        _cfg.add_section("zello")
+    for k, v in values.items():
+        _cfg.set("zello", k, v)
+    save_config(_cfg)
+
+def _zl_source() -> str:
+    s = _zl_cfg_get("source", "upstream")
+    return s if s in _ZL_SOURCES else "upstream"
+
+def _zl_mode() -> str:
+    m = _zl_cfg_get("mode", "free")
+    return m if m in ("free", "work") else "free"
+
+def _zl_installed() -> bool:
+    return os.path.isfile(_ZL_VENV_BIN) or os.path.isfile(_ZL_UNIT)
+
+def _zl_chk(cid: str, title: str, status: str, detail: str, fix: str = "") -> dict:
+    return {"id": cid, "title": title, "status": status, "detail": detail, "fix": fix}
+
+def _zl_pf_asl() -> dict:
+    if not os.path.isfile(_CFGR_RPT):
+        return _zl_chk("asl3", "ASL3 installed", "fail", f"{_CFGR_RPT} not found.",
+                       "Install ASL3 from the ASL3 tab first.")
+    rc, out = _zl_cmd(["systemctl", "is-active", "asterisk"])
+    if out != "active":
+        return _zl_chk("asl3", "ASL3 installed", "fail", f"rpt.conf is there, but Asterisk is {out or 'not running'}.",
+                       "Start Asterisk: sudo systemctl start asterisk")
+    return _zl_chk("asl3", "ASL3 installed", "pass", "rpt.conf found and Asterisk is running.")
+
+def _zl_pf_os() -> dict:
+    code = ""
+    try:
+        with open("/etc/os-release", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VERSION_CODENAME="):
+                    code = line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    if code in ("bookworm", "trixie"):
+        return _zl_chk("os", "Debian Bookworm or Trixie", "pass", f"This system is {code}.")
+    return _zl_chk("os", "Debian Bookworm or Trixie", "warn", f"This system is {code or 'unknown'}.",
+                   "The bridge is tested on Debian 12 and 13; other releases may need other package names.")
+
+def _zl_pf_venv() -> dict:
+    rc, _out = _zl_cmd(["python3", "-c", "import venv, ensurepip"])
+    if rc == 0:
+        return _zl_chk("venv", "Python venv", "pass", "python3 can make the bridge's own Python setup.")
+    return _zl_chk("venv", "Python venv", "info", "python3-venv is not installed yet.",
+                   "The install step installs it.")
+
+def _zl_pf_clock() -> dict:
+    rc, out = _zl_cmd(["timedatectl", "show", "-p", "NTPSynchronized", "--value"])
+    if rc != 0:
+        return _zl_chk("clock", "Clock synced", "warn", "timedatectl did not answer, so the clock could not be checked.",
+                       "Check the time with: timedatectl")
+    if out.strip() == "yes":
+        return _zl_chk("clock", "Clock synced", "pass", "The clock is synced to network time.")
+    return _zl_chk("clock", "Clock synced", "fail",
+                   "The clock is not synced. Zello refuses a login token made with the wrong time (\"not authorized\").",
+                   "sudo timedatectl set-ntp true, then check the internet and DNS and Re-check here.")
+
+def _zl_pf_reach() -> dict:
+    host = "zellowork.io" if _zl_mode() == "work" else "zello.io"
+    try:
+        with socket.create_connection((host, 443), timeout=5):
+            pass
+        return _zl_chk("reach", f"{host} reachable", "pass", f"Connected to {host} on port 443.")
+    except socket.gaierror as e:
+        return _zl_chk("reach", f"{host} reachable", "fail", f"Name lookup for {host} failed: {e}.",
+                       "Check DNS on this node (the Overview and the tunnel tabs have DNS checks).")
+    except OSError as e:
+        return _zl_chk("reach", f"{host} reachable", "fail", f"Could not connect to {host}:443: {e}.",
+                       "Check the internet link and that outbound port 443 is not blocked.")
+
+def _zl_pf_disk() -> dict:
+    where = "/opt" if os.path.isdir("/opt") else "/"
+    try:
+        free = shutil.disk_usage(where).free
+    except OSError as e:
+        return _zl_chk("disk", "Free disk space", "warn", f"Could not read free space on {where}: {e}.")
+    mb = free // (1024 * 1024)
+    if mb >= 300:
+        return _zl_chk("disk", "Free disk space", "pass", f"{mb} MB free on {where}.")
+    if mb >= 100:
+        return _zl_chk("disk", "Free disk space", "warn", f"Only {mb} MB free on {where}.",
+                       "The packages and the bridge's Python setup take a little over 100 MB; free some space first.")
+    return _zl_chk("disk", "Free disk space", "fail", f"Only {mb} MB free on {where}.",
+                   "Free at least 300 MB first (Update tab: clean the package cache).")
+
+def _zl_pf_node() -> dict:
+    rpt_b = _cfgr_read(_CFGR_RPT)
+    if rpt_b is None:
+        return _zl_chk("node", "Bridge node and ports", "info", "rpt.conf not found; checked again after ASL3 is installed.")
+    sc = _pn_scan(_cfgr_lines(rpt_b.decode("utf-8", "replace")))
+    busy = {int(p) for p in sc["ports"]}
+    for port, who, _where in _cfgr_listeners():
+        if port.isdigit() and who != "Zello":
+            busy.add(int(port))
+    issues = []
+    if _ZL_NODE_DEFAULT in sc["used"]:
+        issues.append(f"node {_ZL_NODE_DEFAULT} is already in rpt.conf")
+    taken = [p for p in (_ZL_TX_DEFAULT, _ZL_RX_DEFAULT) if p in busy]
+    if taken:
+        issues.append("port " + " and ".join(map(str, taken)) + " already in use")
+    if not issues:
+        return _zl_chk("node", "Bridge node and ports", "pass",
+                       f"Node {_ZL_NODE_DEFAULT} and ports {_ZL_TX_DEFAULT}/{_ZL_RX_DEFAULT} are free.")
+    return _zl_chk("node", "Bridge node and ports", "info", "; ".join(issues).capitalize() + ".",
+                   "The bridge node step picks the next free node number and port pair and sets the bridge to match.")
+
+def _zl_pf_masked() -> dict:
+    rc, out = _zl_cmd(["systemctl", "is-enabled", _ZL_SERVICE])
+    if out.strip() == "masked":
+        return _zl_chk("masked", "asl-zello-bridge not masked", "fail", "The asl-zello-bridge service is masked.",
+                       "sudo systemctl unmask asl-zello-bridge")
+    if _zl_installed():
+        return _zl_chk("masked", "asl-zello-bridge not masked", "info",
+                       "asl-zello-bridge is already installed here; running the install again updates it.")
+    return _zl_chk("masked", "asl-zello-bridge not masked", "pass", "Not installed yet, and not masked.")
+
+def _zl_preflight(force: bool = False) -> list[dict]:
+    now = time.monotonic()
+    if not force and _ZL_PREFLIGHT_CACHE["data"] is not None and now - _ZL_PREFLIGHT_CACHE["at"] < _ZL_PREFLIGHT_TTL:
+        return _ZL_PREFLIGHT_CACHE["data"]
+    checks = []
+    for fn in (_zl_pf_asl, _zl_pf_os, _zl_pf_venv, _zl_pf_clock, _zl_pf_reach, _zl_pf_disk, _zl_pf_node, _zl_pf_masked):
+        try:
+            checks.append(fn())
+        except Exception as e:
+            checks.append(_zl_chk(fn.__name__, fn.__name__, "warn", f"Check failed to run: {e}"))
+    _ZL_PREFLIGHT_CACHE.update(at=now, data=checks)
+    return checks
+
+def _zl_status(force: bool = False) -> dict:
+    checks = _zl_preflight(force)
+    return {"preflight": checks, "preflight_ok": not any(c["status"] == "fail" for c in checks),
+            "source": _zl_source(), "mode": _zl_mode(), "installed": _zl_installed(),
+            "sources": {k: v["label"] for k, v in _ZL_SOURCES.items()}}
+
+def _route_zello_status(query: dict) -> tuple[int, str, bytes]:
+    force = (query.get("force") or [""])[0] == "1"
+    return 200, "application/json", json.dumps(_zl_status(force)).encode("utf-8")
+
+def _dispatch_zello_settings(payload: dict) -> dict:
+    src = str(payload.get("source", "")).strip()
+    if src not in _ZL_SOURCES:
+        return {"success": False, "output": "Unknown bridge source.", "message": "Unknown bridge source."}
+    _zl_cfg_set({"source": src})
+    return {"success": True, "output": f"Bridge source: {_ZL_SOURCES[src]['label']}."}
 
 _QM_STATE_FILE = str(CONFIG_DIR / "44helper_quiet_state.json")
 _QM_LOCK = threading.Lock()
@@ -15699,6 +15892,7 @@ header {
 .tab.t-m17{--mc:var(--teal);--mc-rgb:0,255,229}
 .tab.t-amp{--mc:var(--orange);--mc-rgb:255,170,34}
 .tab.t-cloudflare{--mc:var(--cloudflare);--mc-rgb:243,128,32}
+.tab.t-zello{--mc:var(--orange);--mc-rgb:255,170,34}
 .tab.t-update{--mc:var(--orange);--mc-rgb:255,170,34}
 .tab.t-boot{--mc:var(--amber);--mc-rgb:255,208,64}
 .tab.t-build{--mc:var(--teal);--mc-rgb:0,255,229}
@@ -22106,6 +22300,7 @@ TABS: list[tuple[str, str, str, str]] = [
     ("m17", "M17", "t-m17", "Stage 1 (USRP2M17-Selector install helper; manual file-edit steps for rpt.conf/modules.conf/extensions.conf)"),
     ("amp", "Ampersand", "t-amp", "Stages 1-4 (amp-server radio node + amp-hub conference hub; S3 tarball install, conflict pre-flight, service, udev and hub settings from the page)"),
     ("cloudflare", "Cloudflare", "t-cloudflare", "Stages 1-4 (cloudflared connector: token dashboard-managed + quick TryCloudflare; outbound-only, no inbound ports, WireGuard-coexistence pre-flight)"),
+    ("zello", "Zello", "t-zello", "Zello bridge (asl-zello-bridge): preflight, account, install, ASL wiring"),
     ("claude-remote", "Claude Remote", "t-claude-remote", "Node.js 22 and Claude Code on this node, sign-in, and claude remote-control as a systemd service (Debian 12 and 13, Debian or Armbian)"),
     ("update", "Update", "t-update", "apt maintenance — default flow + aggressive alts"),
     ("system_opt", "System Optimization", "t-system-opt", "Stage 4 (done) — SD-card wear reduction: journald, rsyslog, fstab noatime, mandb"),
@@ -22940,6 +23135,7 @@ var _TAB_FIRST = {
   m17: function() { refreshM17(); },
   amp: function() { refreshAmp(); },
   cloudflare: function() { refreshCF(); },
+  zello: function() { refreshZello(); },
   'claude-remote': function() { refreshCr(); },
   update: function() { refreshUpdate(); },
   system_opt: function() { refreshSystemOpt(); },
@@ -27616,6 +27812,61 @@ function cfTogglePurge() {
 
 """
 
+_JS_ZELLO = r"""
+var _zlData = null;
+function zlEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function zlPost(url, body) {
+  return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify(body || {})}).then(function(r) { return r.json(); });
+}
+function refreshZello(force) {
+  return fetch('/api/zello/status' + (force === true ? '?force=1' : '')).then(function(r) { return r.json(); }).then(function(d) {
+    _zlData = d;
+    zlRender();
+    return d;
+  }).catch(function() {});
+}
+function zlRecheck(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  refreshZello(true).then(function() { if (btn) { btn.disabled = false; btn.textContent = 'Re-check'; } });
+}
+function zlPillFor(st) {
+  return {pass: ['OK', 'done'], info: ['Note', 'not_started'], warn: ['Check', 'attempted_unconfirmed'], fail: ['Fix first', 'danger']}[st] || ['?', 'not_started'];
+}
+function zlRenderPreflight(d) {
+  var checks = d.preflight || [];
+  var pill = d.preflight_ok ? ['Ready', 'done'] : ['Fix first', 'danger'];
+  var html = '<div class="step-card"><div class="step-head"><div class="step-title">1. Preflight (read-only)</div>';
+  html += '<span class="step-pill ' + pill[1] + '">' + pill[0] + '</span></div>';
+  html += '<div class="step-body">Checks this node before anything is installed. Changes nothing. Anything marked Fix first must pass before the install steps run.</div>';
+  checks.forEach(function(c) {
+    var p = zlPillFor(c.status);
+    html += '<div class="step-body" style="font-family:var(--sans);font-size:var(--fs-base);line-height:1.5">';
+    html += '<span class="step-pill ' + p[1] + '" style="margin-right:.5rem">' + p[0] + '</span><b>' + zlEsc(c.title) + '</b> — ' + zlEsc(c.detail);
+    if (c.fix && c.status !== 'pass') { html += '<br><span style="color:var(--muted)">' + zlEsc(c.fix) + '</span>'; }
+    html += '</div>';
+  });
+  html += '<div class="step-actions"><button class="btn-run" onclick="zlRecheck(this)">Re-check</button></div></div>';
+  return html;
+}
+function zlRender() {
+  var d = _zlData;
+  if (!d) { return; }
+  var sel = document.getElementById('zl-source');
+  if (sel && d.source) { sel.value = d.source; }
+  var pf = document.getElementById('zl-preflight');
+  if (pf) { pf.innerHTML = zlRenderPreflight(d); }
+}
+function zlSaveSource(sel) {
+  zlPost('/api/zello/settings', {source: sel.value}).then(function(r) {
+    if (!r.success) { alert(r.output || 'Not saved.'); }
+    refreshZello();
+  });
+}
+"""
+
 _JS_UPDATE = """
 // ── Update tab — flat step list (no distro), each step optionally
 // carrying nested "alt" cards (more aggressive variant + warning banner).
@@ -30367,6 +30618,7 @@ _JS = (
     + _JS_M17
     + _JS_AMP
     + _JS_CF
+    + _JS_ZELLO
     + _JS_UPDATE
     + _JS_SYSTEM_OPT
     + _JS_CONFIG
@@ -30715,6 +30967,21 @@ def _render_cf_panel() -> str:
   <div id="cf-steps"></div>
 </div>
 """.format(warning=_CF_WARNING)
+
+
+def _render_zello_panel() -> str:
+    opts = "".join(f'<option value="{k}">{v["label"]}</option>' for k, v in _ZL_SOURCES.items())
+    return f"""
+<div class="tab-panel hidden" id="panel-zello">
+  <div class="step-warn-box"><button type="button" class="step-warn-toggle" onclick="toggleStepWarn(this)" aria-expanded="false" title="Show note">&#9660;</button><div class="step-warn sw-hidden">{_ZL_WARNING}</div></div>
+  <div class="asl3-topbar">
+    <label style="font-family:var(--sans);font-size:var(--fs-base);color:var(--muted)">Bridge source:
+      <select id="zl-source" onchange="zlSaveSource(this)">{opts}</select>
+    </label>
+  </div>
+  <div id="zl-preflight"></div>
+</div>
+"""
 
 def _render_update_panel() -> str:
     return """
@@ -31079,6 +31346,7 @@ _PANEL_RENDERERS: dict[str, Callable[[], str]] = {
     "m17": _render_m17_panel,
     "amp": _render_amp_panel,
     "cloudflare": _render_cf_panel,
+    "zello": _render_zello_panel,
     "claude-remote": _render_cr_panel,
     "update": _render_update_panel,
     "system_opt": _render_system_opt_panel,
@@ -34594,6 +34862,7 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/m17/script": _route_m17_script,
     "/api/amp/script": _route_amp_script,
     "/api/cf/script": _route_cf_script,
+    "/api/zello/status": _route_zello_status,
     "/api/cr/script": _route_cr_script,
     "/api/update/script": _route_update_script,
     "/api/update/status": _route_update_status,
@@ -35156,6 +35425,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/amp/action": lambda p, h: _dispatch_amp_action(p),
     "/api/cr/action": lambda p, h: _dispatch_cr_action(p),
     "/api/cf/action": lambda p, h: _dispatch_cf_action(p),
+    "/api/zello/settings": lambda p, h: _dispatch_zello_settings(p),
     "/api/update/action": lambda p, h: _dispatch_update_action(p),
     "/api/repair/action": _post_dict_only(lambda p: _dispatch_repair_action(p)),
     "/api/guard/action": _post_dict_only(lambda p: _dispatch_guard_action(p)),

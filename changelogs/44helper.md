@@ -1,6 +1,15 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_80_20261201.py`. Newest entries first.
+Current file: `44helper_v0_1_81_20261210.py`. Newest entries first.
+
+## 0.1.81 (2026-12-10)
+
+Zello stage 1 of 6: a new **Zello** tab with a node preflight. This is a release: a new tab, two new routes and new checks.
+
+- **New Zello tab** (after Cloudflare) for the Zello bridge, asl-zello-bridge by G4IYT, on a private USRP node (1918, ports 34012/32012). Later stages add the account card, the install steps, the bridge node, start and verify, and the purge.
+- **Bridge source** picker: **Upstream (mattmelling, default)**, pinned to commit `6d808ec` (2026-09-29, the tail-end cut-off fix), or the **G4ZWH fork** (extra reliability settings), pinned to `72b6df1` (2026-11-25). Saved in `[zello] source` in `44helper.conf`.
+- **Preflight (read-only)**, re-checked with **Re-check**: ASL3 installed and Asterisk running; Debian Bookworm or Trixie; Python venv available; clock synced (Zello refuses a login token made with the wrong time); `zello.io` (or `zellowork.io` for Zello Work) reachable on port 443; free disk space; node 1918 and ports 34012/32012 free (otherwise the bridge node step will pick the next free ones); asl-zello-bridge not masked. A check marked **Fix first** blocks the install steps (stage 4). The result is kept for 30 seconds unless Re-check is pressed.
+- Routes: `GET /api/zello/status`, `POST /api/zello/settings`. Tests: the Zello tab in `ci/test_h44_tabs.py`, the new POST route in `ci/test_h44_post.py`.
 
 ## 0.1.80 (2026-12-01)
 
