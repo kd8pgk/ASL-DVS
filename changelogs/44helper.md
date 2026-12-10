@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_83_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_84_20261210.py`. Newest entries first.
+
+## 0.1.84 (2026-12-10)
+
+Zello stage 4 of 6: the install steps. This is a release: new steps that install packages and the bridge, and a new route.
+
+- **Steps 3 to 6**, each with its command shown, Copy, and live output like the other install tabs: **Install the packages** (the Opus, Ogg, FLAC and Vorbis libraries PyOgg loads, git, python3-venv, python3-pip, openssl); **Download the bridge** (clones the chosen source into `/opt/asl-zello-bridge` and checks out its pinned commit; a folder there that is not a git download is moved aside, never deleted; running it again moves to the pinned commit); **Python setup, PyOgg and the bridge** (the bridge's own venv and pip; PyOgg from its source because the PyPI package is a pre-release pip will not pick; the bridge reinstalled each time so a new commit is used; ends by loading PyOgg, PyJWT, aiohttp and cryptography); **Install the service** (the bridge's own unit with Windows line endings removed, plus `10-restart.conf`: `RestartSec=2` and `StartLimitIntervalSec=0`, because upstream's unit restarts with no delay and systemd gives up after a few quick crashes). The service is not started yet.
+- **The install steps run only when the preflight passes and the account card is complete**, checked on the node, not only on the page: a refused step says which preflight check failed or what the account still lacks.
+- **Remove the Zello bridge** (runs the purge steps in order, after two questions): stop and disable the service, remove the unit and the restart settings (the saved account and key are kept, so a reinstall needs no retyping), remove `/opt/asl-zello-bridge`. The shared libraries are left.
+- The masked-service guard covers `asl-zello-bridge.service` on this tab (`zl`), and a failed step offers the usual repair help.
+- Routes: `GET /api/zello/script`, `POST /api/zello/action`. Tests: the gate in `ci/test_h44_zello.py` (refused until the preflight passes, refused until the account is complete, a purge always goes through, steps pinned and on one line); the Zello lists in `ci/test_h44_stepcards.py` and its golden file; `_ZL_SCRIPTS` in `ci/test_ci.py`. The download and service commands were also run against temporary paths and a local git repository.
 
 ## 0.1.83 (2026-12-10)
 

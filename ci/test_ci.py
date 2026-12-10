@@ -920,7 +920,7 @@ STEP_SAMPLES = {"callsign": "W1TEST", "dmrid": "3123456", "port": "8080", "rx_po
                 "svx_rdev": "auto", "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no",
                 "svx_host": "reflector.example.org", "svx_login": "W1TEST-N", "svx_monitor": "24020,9990"}
 STEP_TABLES = ("_ASL3_SCRIPTS", "_DVSWITCH_SCRIPTS", "_SVXLINK_SCRIPTS", "_M17_SCRIPTS", "_AMP_SCRIPTS",
-               "_CF_SCRIPTS", "_CR_SCRIPTS")
+               "_CF_SCRIPTS", "_CR_SCRIPTS", "_ZL_SCRIPTS")
 
 
 class Helper44StepTests(unittest.TestCase):

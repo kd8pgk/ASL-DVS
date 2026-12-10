@@ -282,5 +282,47 @@ class AccountTest(unittest.TestCase):
         a.close(); b.close()
 
 
+class InstallGate(unittest.TestCase):
+    def setUp(self):
+        self.orig = (h44._zl_status, h44._dispatch_tab_action)
+        self.calls = []
+        h44._dispatch_tab_action = lambda p, fn, pfx, valid_distros=(): self.calls.append((p, pfx, valid_distros)) or {"success": True}
+
+    def tearDown(self):
+        h44._zl_status, h44._dispatch_tab_action = self.orig
+
+    def status(self, pf_ok, complete):
+        return lambda force=False: {"preflight_ok": pf_ok, "preflight": [{"title": "Clock synced", "status": "pass" if pf_ok else "fail"}],
+                                    "account": {"complete": complete, "missing": [] if complete else ["issuer"]}}
+
+    def test_install_refused_until_preflight_passes(self):
+        h44._zl_status = self.status(False, True)
+        r = h44._dispatch_zello_action({"mode": "install", "distro": "upstream", "step_id": "zl_pkgs"})
+        self.assertFalse(r["success"])
+        self.assertIn("Clock synced", r["output"])
+        self.assertEqual(self.calls, [])
+
+    def test_install_refused_until_account_complete(self):
+        h44._zl_status = self.status(True, False)
+        r = h44._dispatch_zello_action({"mode": "install", "distro": "upstream", "step_id": "zl_pkgs"})
+        self.assertFalse(r["success"])
+        self.assertIn("issuer", r["output"])
+
+    def test_ready_install_and_any_purge_go_through(self):
+        h44._zl_status = self.status(True, True)
+        h44._dispatch_zello_action({"mode": "install", "distro": "g4zwh", "step_id": "zl_get"})
+        h44._zl_status = self.status(False, False)
+        h44._dispatch_zello_action({"mode": "purge", "distro": "upstream", "step_id": "x"})
+        self.assertEqual([c[1] for c in self.calls], ["zl", "zl"])
+        self.assertEqual(self.calls[0][2], ("upstream", "g4zwh"))
+
+    def test_steps_are_pinned_and_single_line(self):
+        for src, s in h44._ZL_SOURCES.items():
+            steps = h44._ZL_SCRIPTS["install"][src]
+            self.assertIn(s["commit"], [x for x in steps if x["id"] == "zl_get"][0]["cmd"])
+            for st in steps:
+                self.assertNotIn("\n", st["cmd"], st["id"])
+
+
 if __name__ == "__main__":
     unittest.main()
