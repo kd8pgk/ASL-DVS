@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.117"
+VERSION      = "6.13.118"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -24051,6 +24051,74 @@ def _zello_build_fields(cfg: dict) -> list:
          "masked": False, "secret": None, "note": None},
     ]
 
+
+_ZELLO_QUEUE_RE = re.compile(r"Receive queue exceeds the threshold")
+
+def _zello_extra_checks(cfg: dict, inst: dict, znode: "dict | None") -> list:
+    env = cfg["env"]
+    rows: list = []
+    if inst.get("service_installed"):
+        show = _run(["systemctl", "show", _ZELLO_SERVICE_NAME, "-p", "RestartUSec", "-p", "StartLimitIntervalUSec"], timeout=4)
+        props = dict(x.split("=", 1) for x in show.splitlines() if "=" in x)
+        rs = props.get("RestartUSec", "")
+        sl = props.get("StartLimitIntervalUSec", "")
+        ok = rs not in ("", "0", "100ms") and sl in ("0", "infinity", "0s")
+        rows.append({"key": "Restarts after a crash", "enables": "RestartSec and no start limit",
+                     "status": "pass" if ok else "warn", "value": f"RestartUSec={rs or '?'}, StartLimitIntervalUSec={sl or '?'}",
+                     "fix": None if ok else ("Upstream's unit restarts with no delay, so a few quick crashes make systemd give up "
+                                             "(\"start request repeated too quickly\"). Run 44helper's Zello step 6, or add "
+                                             "RestartSec=2 and StartLimitIntervalSec=0 in a drop-in.")})
+    sync = _run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=4).strip()
+    rows.append({"key": "Clock synced", "enables": "Zello login token time",
+                 "status": "pass" if sync == "yes" else ("warn" if not sync else "fail"),
+                 "value": sync or "unknown",
+                 "fix": None if sync == "yes" else "Zello refuses a token made with the wrong time (not authorized): "
+                                                  "sudo timedatectl set-ntp true, then check the internet and DNS."})
+    key_path = env.get("ZELLO_PRIVATE_KEY", "")
+    if key_path and cfg.get("mode") != "work":
+        try:
+            st = os.stat(key_path)
+            private = (st.st_mode & 0o077) == 0
+            rc = subprocess.run(["openssl", "pkey", "-in", key_path, "-noout"], capture_output=True, timeout=10).returncode
+            good = rc == 0
+            rows.append({"key": "Private key private and valid", "enables": "Zello Free token signing",
+                         "status": "pass" if (private and good) else "fail",
+                         "value": f"mode {oct(st.st_mode & 0o777)}" + ("" if good else ", openssl cannot read it"),
+                         "fix": None if (private and good) else
+                         (("chmod 600 " + key_path + ". ") if not private else "") +
+                         ("" if good else "Paste the whole key again on 44helper's Zello account card.")})
+        except (OSError, subprocess.SubprocessError) as e:
+            rows.append({"key": "Private key private and valid", "enables": "Zello Free token signing",
+                         "status": "fail", "value": f"cannot read: {e}", "fix": "Check ZELLO_PRIVATE_KEY's path."})
+    py = Path(str(_ZELLO_VENV_BIN.parent / "python"))
+    if py.exists():
+        rc = subprocess.run([str(py), "-c", "import pyogg"], capture_output=True, timeout=20).returncode
+        rows.append({"key": "PyOgg loads", "enables": "Opus audio in the bridge",
+                     "status": "pass" if rc == 0 else "fail", "value": "yes" if rc == 0 else "import pyogg failed",
+                     "fix": None if rc == 0 else "Run 44helper's Zello step 5 again (PyOgg from its source into the bridge's venv)."})
+    main = _nl_main_node({})
+    if znode and main:
+        lok, links = _nl_lstats(main)
+        if lok:
+            up = znode["id"] in links
+            rows.append({"key": f"Node {znode['id']} " + ("linked to" if up else "not linked to") + f" {main}",
+                         "enables": "Zello audio reaching the main node", "status": "pass" if up else "info",
+                         "value": "linked" if up else "not linked",
+                         "fix": None if up else f"Link it when you want Zello on the air (Node Controller's Zello tab, or *3{znode['id']})."})
+    hits = 0
+    for p in _PH_LOG_FILES:
+        txt = _ph_tail(p)
+        if txt:
+            hits = len(_ZELLO_QUEUE_RE.findall(txt))
+            break
+    rows.append({"key": "chan_usrp receive queue", "enables": "Long Zello overs without dropouts",
+                 "status": "warn" if hits else "pass",
+                 "value": f"{hits} 'Receive queue exceeds the threshold' line(s) in the Asterisk log" if hits else "no overflow lines",
+                 "fix": None if not hits else ("A known AllStarLink limit, not a setup error: chan_usrp's queue of 25 packets is "
+                                               "too small for Zello's bursts (app_rpt issue #1223), so a long over can drop for a "
+                                               "moment. Shorter overs, or the G4ZWH fork's pacing, make it rarer.")})
+    return rows
+
 def _zello_build_compat(cfg: dict, inst: dict) -> list:
     env = cfg["env"]
 
@@ -24160,7 +24228,10 @@ def _zello_build_compat(cfg: dict, inst: dict) -> list:
                        f"rxchannel ports don't match — expect "
                        f"USRP/127.0.0.1:{want_rx}:{want_tx}"),
         })
-
+    try:
+        compat.extend(_zello_extra_checks(cfg, inst, node))
+    except Exception as e:
+        log.debug("_zello_extra_checks: %s", e)
     return compat
 
 def _zello_sample_override(cfg: dict) -> str:
