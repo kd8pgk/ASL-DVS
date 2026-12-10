@@ -463,5 +463,44 @@ class Verify(ZelloBase):
         self.assertEqual([s["id"] for s in steps if s.get("auto") is False], ["zl_purge_account"])
 
 
+class OverviewNotes(ZelloBase):
+    def notes(self, running, journal, wiring):
+        orig = (h44._zl_journal, h44._zl_wiring_safe)
+        try:
+            h44._zl_journal = lambda lines=300: journal
+            h44._zl_wiring_safe = lambda: wiring
+            return h44._zl_overview_notes(running)
+        finally:
+            h44._zl_journal, h44._zl_wiring_safe = orig
+
+    def test_running_bridge_shows_source_channel_login_and_node(self):
+        h44._dispatch_zello_account({"action": "save", "mode": "work", "username": "u", "password": "TOPSECRET",
+                                     "channel": "Ohio Hams", "network": "net"})
+        n = self.notes(True, "Logged in!\nChannel is ready\n", {"wired": True, "node": "1918", "a": 34012, "b": 32012})
+        self.assertIn("Channel: Ohio Hams", n)
+        self.assertIn("Login: logged in, channel ready", n)
+        self.assertIn("Bridge node 1918: wired, USRP 34012/32012", n)
+        self.assertTrue(n[0].startswith("Bridge: Upstream"))
+        self.assertNotIn("TOPSECRET", repr(n))
+
+    def test_problems_and_missing_parts_are_named(self):
+        n = self.notes(True, "Authentication failed: not authorized\n", {"wired": False})
+        self.assertIn("No channel set yet (account card on the Zello tab)", n)
+        self.assertIn("Login: Zello said: not authorized.", n)
+        self.assertIn("No bridge node in rpt.conf yet (Zello tab, card 7)", n)
+        n = self.notes(False, "Logged in!\n", {"wired": False, "node": "1918", "a": 34012, "b": 32012, "state": "port"})
+        self.assertFalse(any(x.startswith("Login:") for x in n))
+        self.assertIn("Bridge node 1918: needs a look (Zello tab, card 7)", n)
+
+    def test_a_failure_is_a_note_not_an_error(self):
+        orig = h44._zl_override_text
+        try:
+            h44._zl_override_text = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+            n = self.notes(True, "", {})
+        finally:
+            h44._zl_override_text = orig
+        self.assertTrue(any("Zello details unavailable: boom" in x for x in n), n)
+
+
 if __name__ == "__main__":
     unittest.main()
