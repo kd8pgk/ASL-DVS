@@ -188,5 +188,72 @@ class Status(unittest.TestCase):
         self.assertEqual(z["channel"], "My %Chan")
 
 
+class Favorites(Base):
+    def setUp(self):
+        super().setUp()
+        self.ovr = os.path.join(WORK, "override-fav.conf")
+        with open(self.ovr, "w") as fh:
+            fh.write('[Service]\nEnvironment=ZELLO_USERNAME="u" ZELLO_CHANNEL="Old"\nEnvironment=ZELLO_PASSWORD="p%%w"\n')
+        os.chmod(self.ovr, 0o600)
+        self.saved["ZELLO_OVERRIDE"] = nc.ZELLO_OVERRIDE
+        self.saved["run"] = nc.run
+        nc.ZELLO_OVERRIDE = self.ovr
+        self.runs = []
+        nc.run = lambda argv, timeout=10: (self.runs.append(argv), ("", 0))[1]
+
+    def test_connect_sets_the_channel_restarts_and_links(self):
+        ok, msg = nc.action_zello_connect("New Chan", "New")
+        self.assertTrue(ok, msg)
+        env = nc._zello_env()
+        self.assertEqual(env["ZELLO_CHANNEL"], "New Chan")
+        self.assertEqual(env["ZELLO_USERNAME"], "u")
+        self.assertEqual(env["ZELLO_PASSWORD"], "p%w")
+        self.assertEqual(oct(os.stat(self.ovr).st_mode & 0o777), "0o600")
+        self.assertIn(["systemctl", "restart", "asl-zello-bridge"], self.runs)
+        self.assertTrue(any(l.endswith(" 1918") for l in self.links()))
+        self.assertEqual(nc.get_state().page, "ZELLO")
+
+    def test_same_channel_does_not_restart(self):
+        nc.action_zello_connect("Old", "Old")
+        self.assertNotIn(["systemctl", "restart", "asl-zello-bridge"], self.runs)
+
+    def test_bad_channel_is_refused(self):
+        ok, msg = nc.action_zello_connect("a|b", "")
+        self.assertFalse(ok)
+
+    def test_disconnect_holds_until_connect_or_reentry(self):
+        nc._enter_page("ZELLO")
+        ok, _msg = nc.action_zello_disconnect()
+        self.assertTrue(ok)
+        self.assertTrue(any(c[1].endswith("ilink 1 1918") for c in self.calls if c[0] == "ast"))
+        self.calls.clear()
+        saved = (nc._BRIDGE_DOWN_THRESHOLD, nc._BRIDGE_RECONNECT_COOLDOWN)
+        try:
+            nc._BRIDGE_DOWN_THRESHOLD, nc._BRIDGE_RECONNECT_COOLDOWN = 1, 0
+            nc._bridge_slot_last_reconnect[nc.BRIDGE_SLOT_ZELLO] = 0.0
+            nc._bridge_watchdog(frozenset())
+        finally:
+            nc._BRIDGE_DOWN_THRESHOLD, nc._BRIDGE_RECONNECT_COOLDOWN = saved
+        self.assertEqual(self.links(), [], "the watchdog leaves it off")
+        nc._enter_page("ZELLO")
+        self.assertFalse(nc.get_state().zello_off)
+
+    def test_favorites_round_trip_through_the_conf(self):
+        path = os.path.join(WORK, "asl_dvs_fav.conf")
+        saved = nc.ASL_DVS_CONF
+        try:
+            nc.ASL_DVS_CONF = path
+            ok, msg = nc.action_save_zello([{"name": "Net", "channel": "My Net"}, {"name": "", "channel": ""}])
+            self.assertTrue(ok, msg)
+            self.assertIn("[ZELLO]\n", open(path).read())
+            self.assertEqual(nc._zello_parse(path), [("Net", "My Net")])
+            self.assertFalse(nc.action_save_zello([{"name": "x", "channel": "a|b"}])[0])
+            ok, msg = nc.action_save_zello_favorite("Other", "")
+            self.assertTrue(ok, msg)
+            self.assertEqual(nc._zello_parse(path), [("Net", "My Net"), ("Other", "Other")])
+        finally:
+            nc.ASL_DVS_CONF = saved
+
+
 if __name__ == "__main__":
     unittest.main()

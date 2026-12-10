@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.125"
+VERSION      = "9.3.126"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -389,6 +389,8 @@ class AppState:
     has_m17:            bool                = False
     has_svx:            bool                = False
     has_zello:          bool                = False
+    zello_channels:     list                = field(default_factory=list)
+    zello_off:          bool                = False
     svx_nodes:          list                = field(default_factory=list)
     svx_tg:             Optional[str]       = None
 
@@ -3789,10 +3791,11 @@ def _try_load_conf_from(path: Path) -> Optional[tuple]:
             merged_urls["SVX"] = svx_url
         if str(cfg.get("svx_tab", "on")).strip().lower() != "off":
             _apply_config({"enabled_tabs": sorted(_cfg.enabled_tabs | {"SVX"})})
+        zello_rows = _zello_parse(str(path))
         if str(cfg.get("zello_tab", "on")).strip().lower() != "off":
             _apply_config({"enabled_tabs": sorted(_cfg.enabled_tabs | {"ZELLO"})})
         set_state(xlx_reflectors=xlx_refs, mode_net_urls=merged_urls,
-                  m17_reflectors=m17_refs, svx_nodes=svx_rows)
+                  m17_reflectors=m17_refs, svx_nodes=svx_rows, zello_channels=zello_rows)
         return nodes, tgs, echo_nodes, xlx_skipped, legacy_sec_url
     except Exception as exc:
         log.warning("load_conf: could not load %s: %s", path, exc)
@@ -3991,6 +3994,10 @@ def _write_conf(node_entries: list, tg_entries: list, echo_entries: list):
         lines.append(f"network_url={_st_urls.get('SVX', _MODE_NET_URL_DEFAULTS['SVX'])}\n")
         for sname, stg in get_state().svx_nodes:
             lines.append(f"{sname}|{stg}\n")
+        lines.append("\n[ZELLO]\n")
+        lines.append("# name|channel  (Zello channels; Connect writes the channel into asl-zello-bridge and restarts it)\n")
+        for zname, zchan in get_state().zello_channels:
+            lines.append(f"{zname}|{zchan}\n")
         for m in DIGITAL_MODES:
             mode_tgs = [(n, t, u) for mode, n, t, u in tg_entries if mode == m]
             if mode_tgs:
@@ -4023,7 +4030,7 @@ def _write_conf(node_entries: list, tg_entries: list, echo_entries: list):
                          else f"{mname}|{mbase}|{mmodule}|{mip}\n")
         for _ in range(max(0, 10 - len(m17_refs))):
             lines.append(f"{bn}|{bn}|@ALL|{ba}\n")
-        _REGENERATED = {"CONFIG", "ASL", "ECHO", "SVX", "XLX", "M17", "FCS"} | set(DIGITAL_MODES)
+        _REGENERATED = {"CONFIG", "ASL", "ECHO", "SVX", "ZELLO", "XLX", "M17", "FCS"} | set(DIGITAL_MODES)
         if conf_path.is_file():
             try:
                 existing = conf_path.read_text(errors="replace")
@@ -6941,7 +6948,7 @@ def _bridge_watchdog(bridge_linked_nodes: "FrozenSet[str]") -> None:
         return
     if active_slot == BRIDGE_SLOT_SVX and not st["has_svx"]:
         return
-    if active_slot == BRIDGE_SLOT_ZELLO and not st["has_zello"]:
+    if active_slot == BRIDGE_SLOT_ZELLO and (not st["has_zello"] or get_state().zello_off):
         return
 
     node = _slot_node(active_slot)
@@ -7543,6 +7550,8 @@ def _enter_page(page: str, retune: bool = False) -> str:
     if spec is None:
         log.warning("_enter_page: unknown page %r — ignored", page)
         return f"Unknown page '{page}'"
+    if page == "ZELLO":
+        set_state(zello_off=False)
     dvs_mode = spec["dvs_mode"]
     _link_enter()
     try:
@@ -8163,6 +8172,147 @@ def _svx_shown_tg(st: dict) -> Optional[str]:
         return st["svx_tg"]
     return live[0] or None
 
+
+_ZELLO_CHAN_BAD = re.compile(r"[\x00-\x1f\x7f|]")
+
+def _zello_chan_ok(chan: str) -> bool:
+    return bool(chan) and len(chan) <= 128 and not _ZELLO_CHAN_BAD.search(chan) and chan == chan.strip()
+
+def _zello_parse(path: str) -> list:
+    rows: list = []
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return rows
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if section != "ZELLO" or "|" not in line:
+            continue
+        name, _, chan = line.partition("|")
+        chan = chan.strip()
+        if _zello_chan_ok(chan):
+            rows.append((_clip_label(name.strip() or chan), chan))
+    return rows[:50]
+
+def _zello_sd_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+def _zello_set_channel(chan: str) -> Tuple[bool, str]:
+    try:
+        old = Path(ZELLO_OVERRIDE).read_text(errors="replace")
+    except OSError as e:
+        return False, f"The bridge settings file is not there ({e}). Set the account up on 44helper's Zello tab first."
+    out: list = []
+    for raw in old.splitlines():
+        line = raw.strip()
+        if line.lower().startswith("environment="):
+            words = _zello_env_words(line.split("=", 1)[1])
+            if any(w.split("=", 1)[0] == "ZELLO_CHANNEL" for w in words if "=" in w):
+                rest = [w for w in words if "=" in w and w.split("=", 1)[0] != "ZELLO_CHANNEL"]
+                if rest:
+                    out.append("Environment=" + " ".join(_zello_sd_quote(w) for w in rest))
+                continue
+        out.append(raw.rstrip())
+    idx = next((i for i, x in enumerate(out) if x.strip().lower() == "[service]"), None)
+    line = "Environment=ZELLO_CHANNEL=" + _zello_sd_quote(chan)
+    if idx is None:
+        out += ["[Service]", line]
+    else:
+        end = next((i for i in range(idx + 1, len(out)) if out[i].strip().startswith("[")), len(out))
+        out.insert(end, line)
+    try:
+        atomic_write(ZELLO_OVERRIDE, "\n".join(out).rstrip("\n") + "\n", mode=0o600)
+    except OSError as e:
+        return False, f"Could not write the bridge settings: {e}"
+    run(["systemctl", "daemon-reload"], timeout=20)
+    rc = run(["systemctl", "restart", ZELLO_SERVICE], timeout=30)[1]
+    _zello_live_cache["v"] = None
+    if rc != 0:
+        return False, "The channel was saved, but asl-zello-bridge did not restart. Check it on SysMon's Zello tab."
+    return True, ""
+
+@_link_locked
+def action_zello_connect(chan: str, name: str) -> Tuple[bool, str]:
+    chan = str(chan).strip()
+    if not _zello_chan_ok(chan):
+        return False, "Channel name: 1 to 128 characters, no | or line breaks."
+    name = name or chan
+    st = get_state()
+    if not st.has_zello:
+        return False, "asl-zello-bridge is not installed on this node. Install it from 44helper's Zello tab."
+    if not st.has_asl:
+        return False, "ASL3 is not installed on this node."
+    msg = ""
+    if _zello_env().get("ZELLO_CHANNEL", "") != chan:
+        ok, why = _zello_set_channel(chan)
+        if not ok:
+            return False, why
+        msg = " (the bridge restarted and is logging in)"
+    set_state(zello_off=False)
+    if st.page != "ZELLO":
+        err = _enter_page("ZELLO")
+        if err:
+            return False, err
+    else:
+        node = _slot_node(BRIDGE_SLOT_ZELLO)
+        if node:
+            _asterisk(f"rpt cmd {_cfg.asl_node} ilink 3 {node}")
+    set_state(page="ZELLO", status=f"Zello | {name}")
+    return True, f"Zello channel {chan} ({name}) on{msg}"
+
+@_link_locked
+def action_zello_disconnect() -> Tuple[bool, str]:
+    node = _slot_node(BRIDGE_SLOT_ZELLO)
+    set_state(zello_off=True, status="Zello | Off — press Connect to link again")
+    if node:
+        _disconnect(node)
+    return True, "Zello bridge unlinked — it stays off until you press Connect or open the tab again"
+
+def _zello_rows_sanitized(rows: list) -> list:
+    out = []
+    for e in rows if isinstance(rows, list) else []:
+        if not isinstance(e, dict):
+            continue
+        name = _clip_label(str(e.get("name", "")).strip().replace("|", " "))
+        chan = str(e.get("channel", "")).strip()
+        if not name and not chan:
+            continue
+        if not _zello_chan_ok(chan):
+            raise ValueError(f"Zello channel '{chan[:40]}': 1 to 128 characters, no | or line breaks")
+        out.append((name or chan, chan))
+    return out[:50]
+
+def action_save_zello(rows: list) -> Tuple[bool, str]:
+    try:
+        clean = _zello_rows_sanitized(rows)
+    except ValueError as e:
+        return False, str(e)
+    set_state(zello_channels=clean)
+    st = get_state()
+    ok, msg = _write_conf(list(st.asl_nodes), list(st.talkgroups), list(st.echo_nodes))
+    return (True, f"Saved {len(clean)} Zello channels") if ok else (False, msg)
+
+def action_save_zello_favorite(chan: str, name: str) -> Tuple[bool, str]:
+    chan = str(chan).strip()
+    if not _zello_chan_ok(chan):
+        return False, "Channel name: 1 to 128 characters, no | or line breaks."
+    rows = list(get_state().zello_channels)
+    if any(c == chan for _n, c in rows):
+        return False, f"{chan} is already in the Zello favorites"
+    if len(rows) >= 50:
+        return False, "The Zello favorites list is full (50)"
+    rows.append((_clip_label((name or chan).replace("|", " ")), chan))
+    set_state(zello_channels=rows)
+    st = get_state()
+    ok, msg = _write_conf(list(st.asl_nodes), list(st.talkgroups), list(st.echo_nodes))
+    return (True, f"{chan} saved to the Zello favorites") if ok else (False, msg)
+
 def _svx_release() -> None:
     live = _svx_live_tg()
     if (get_state().svx_tg or (live and live[0])) and _svx_ready():
@@ -8759,7 +8909,7 @@ def build_status() -> dict:
         "has_echo", "echo_fav", "linked_node", "linked_nodes", "link_known", "tune_state",
         "asl_nodes", "echo_nodes",
         "callsign", "stfu_server", "dmr_servers", "active_dmr_server",
-        "conf_warnings", "has_m17", "has_svx", "has_zello", "svx_nodes", "svx_tg",
+        "conf_warnings", "has_m17", "has_svx", "has_zello", "zello_channels", "zello_off", "svx_nodes", "svx_tg",
     )
 
     return {
@@ -8782,6 +8932,8 @@ def build_status() -> dict:
         "svx_tg":            _svx_shown_tg(st),
         "svx_ready":         _svx_ready() if st["has_svx"] else False,
         "zello":             _zello_live() if st["has_zello"] else None,
+        "zello_channels":    [{"name": n, "channel": c} for n, c in st["zello_channels"]],
+        "zello_off":         st["zello_off"],
         "echo_fav":          _shown_echo(st) if st["page"] == "ECHO" else st["echo_fav"],
         "asl_node":          _cfg.asl_node,
         "enabled_tabs":      _cfg.enabled_tabs_sorted,
@@ -10297,7 +10449,19 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
         <div id="pg-ZELLO" class="hidden">
           <div id="zello-card" class="tgc-card tgc-zello">
             <div id="zello-status" class="zello-status" role="status">Loading…</div>
-            <div id="zello-card-msg" class="tgc-card-msg" role="status">The Zello bridge node is linked while this tab is open, and dropped when you leave it.</div>
+            <input id="zello-chan" class="tgc-input" type="text" maxlength="128"
+              placeholder="Channel name" aria-label="Zello channel"
+              autocomplete="off" spellcheck="false" oninput="zelloButtons()"
+              onkeydown="if(event.key==='Enter')zelloConnectTyped()">
+            <button id="zello-connect-btn" class="btn btn-orange" onclick="zelloConnectTyped()" disabled>Connect</button>
+            <button id="zello-save-btn" class="btn btn-muted" onclick="zelloSave()" disabled
+              aria-label="Save this channel to favorites" title="Save to favorites">Save</button>
+            <div id="zello-card-msg" class="tgc-card-msg" role="status">The Zello bridge node is linked while this tab is open, and dropped when you leave it. Connect to another channel restarts the bridge on it.</div>
+          </div>
+          <div class="net-sel-hdr zello-fav-hdr">Favorites</div>
+          <div id="zello-grid"></div>
+          <div class="act-bar">
+            <button class="btn btn-red" onclick="doZelloDisc()">Disconnect</button>
           </div>
         </div>
         <div id="pg-DMR" class="hidden">
@@ -11019,6 +11183,60 @@ const MODE_CAPS={
 };
 const STATIC_PAGES=Object.keys(MODE_CAPS);
 
+
+let _lastZello=[],_lastZelloChan='';
+function renderZelloGrid(list,chan){
+  const el=byId('zello-grid');if(!el)return;_wireGridClicks(el);let n=0;
+  el.innerHTML=(list||[]).map(r=>{
+    n++;
+    const active=!!chan&&chan===r.channel;
+    return `<div class="${active?'row-grid active-zello':'row-grid'}" data-role="zello-row" data-chan="${esc(r.channel)}" data-name="${esc(r.name)}" title="${esc(r.name)} (${esc(r.channel)})">
+      <span class="row-num">${n}</span>
+      <div class="dot ${active?'dot-on':'dot-off'}"></div>
+      <span class="row-name">${esc(r.name)}</span></div>`;
+  }).join('');
+  if(!n)el.innerHTML='<div style="padding:1rem;color:var(--muted);font-family:var(--sans);font-size:.858rem">No Zello channels saved</div>';
+}
+function zelloTyped(){
+  const v=((byId('zello-chan')||{}).value||'').trim();
+  return v&&v.length<=128&&!/[|\u0000-\u001f]/.test(v)?v:'';
+}
+function zelloButtons(){
+  const ok=!!zelloTyped();
+  const c=byId('zello-connect-btn'),s=byId('zello-save-btn');
+  if(c)c.disabled=!ok;if(s)s.disabled=!ok;
+}
+async function zelloConnect(chan,name){
+  if(busy)return;
+  dimGrid('ZELLO');
+  try{await apiAction(
+    {action:'zello-connect',channel:chan,name},
+    `Zello: ${chan}…`,
+    d=>{_lastZelloChan=chan;renderZelloGrid(_lastZello,_lastZelloChan);showReady(`ZELLO — ${name}`);},
+    45000
+  );}finally{undimGrid('ZELLO');}
+}
+function zelloConnectTyped(){
+  const ch=zelloTyped();if(!ch)return;
+  const fav=(_lastZello||[]).find(r=>r.channel===ch);
+  zelloConnect(ch,fav?fav.name:ch);
+}
+async function zelloSave(){
+  const ch=zelloTyped()||_lastZelloChan;if(!ch)return;
+  await apiAction(
+    {action:'save-zello-favorite',channel:ch,name:ch},
+    'Saving…',
+    d=>{toast(d.message,'ok');const i=byId('zello-chan');if(i)i.value='';zelloButtons();setTimeout(refresh,300);}
+  );
+}
+async function doZelloDisc(){
+  await apiAction(
+    {action:'zello-disc'},
+    'Zello disconnecting…',
+    ()=>{showReady('ZELLO — off');setTimeout(refresh,300);},
+    30000
+  );
+}
 function renderZello(z){
   const el=byId('zello-status');if(!el)return;
   if(!z){el.textContent='asl-zello-bridge is not installed (44helper, Zello tab).';return;}
@@ -11326,6 +11544,9 @@ function _gridClick(e){
       break;
     case 'svx-row':
       svxConnect(row.dataset.tg,row.dataset.name);
+      break;
+    case 'zello-row':
+      zelloConnect(row.dataset.chan,row.dataset.name);
       break;
     case 'dmr-net-row':
       switchDmrServer(row.dataset.name);
@@ -13243,6 +13464,8 @@ function applyGridState(d,changed){
     renderEchoGrid(_lastEchoNodes,_lastEchoFav);
     _lastSvx=d.svx||[];_lastSvxTg=d.svx_tg||null;_svxReady=!!d.svx_ready;
     renderZello(d.zello);
+    _lastZello=d.zello_channels||[];_lastZelloChan=(d.zello&&d.zello.channel)||'';
+    renderZelloGrid(_lastZello,_lastZelloChan);
     renderSvxGrid(_lastSvx,_lastSvxTg);svxMsg();
     // T2 guard: only render TG grids once loadTgData() has successfully fetched
     // real data.  Before that, _lastTgs is {} and every renderTGGrid call would
@@ -13295,7 +13518,7 @@ async function refresh(){
     const hash=JSON.stringify([d.page,d.current_fav,d.echo_fav,
                                d.has_asl,d.has_dvs,d.has_stfu,d.has_echo,
                                aslFP,echoFP,(d.enabled_tabs||[]).join(),
-                               d.has_svx,d.svx_tg,d.svx_ready,svxFP,JSON.stringify(d.zello||null)]);
+                               d.has_svx,d.svx_tg,d.svx_ready,svxFP,JSON.stringify(d.zello||null),JSON.stringify(d.zello_channels||[]),d.zello_off]);
     const changed=hash!==_lastHash;_lastHash=hash;
     applyTabState(d);
     applyServerState(d);
@@ -13311,7 +13534,7 @@ async function refresh(){
     }
   }
 }
-let edRows=[],ndRows=[],ecRows=[],svRows=[],xlxEdRows=[],m17EdRows=[],modeNetUrls={},rowNetUrlDefaults={};
+let edRows=[],ndRows=[],ecRows=[],svRows=[],zlRows=[],xlxEdRows=[],m17EdRows=[],modeNetUrls={},rowNetUrlDefaults={};
 async function cfgLoad(){
   try{
     const d=await(await fetch('/api/config')).json();
@@ -14138,6 +14361,8 @@ async function edReload(){
     while(ecRows.length<10)ecRows.push({name:TG_BLANK_NAME,node:TG_BLANK_ADDR});
     svRows=(_lastSvx||[]).map(r=>({name:r.name,tg:String(r.tg)}));
     while(svRows.length<10)svRows.push({name:'',tg:''});
+    zlRows=(_lastZello||[]).map(r=>({name:r.name,channel:r.channel}));
+    while(zlRows.length<10)zlRows.push({name:'',channel:''});
     while(xlxEdRows.length<10)xlxEdRows.push({name:TG_BLANK_NAME,tg:TG_BLANK_ADDR,url:''});
     while(m17EdRows.length<10)m17EdRows.push({name:TG_BLANK_NAME,base:TG_BLANK_NAME,module:'@ALL',ip:TG_BLANK_ADDR,url:''});
     const DM=['DMR','STFU','YSF','FCS','P25','NXDN','DSTAR'];edRows=[];
@@ -14245,6 +14470,13 @@ function svSyncFromDOM(){
   });
 }
 function svFieldChanged(i,f,v){if(svRows[i])svRows[i][f]=v}
+function zlSyncFromDOM(){
+  syncEdRowsFromDOM('.zl-row',zlRows,(row,entry)=>{
+    const n=row.querySelector('.zl-inp-name');const c=row.querySelector('.zl-inp-chan');
+    if(n)entry.name=n.value;if(c)entry.channel=c.value;
+  });
+}
+function zlFieldChanged(i,f,v){if(zlRows[i])zlRows[i][f]=v}
 function modeNetUrlChanged(m,v){modeNetUrls[m]=v;}
 function xlxUrlChanged(i,v){if(xlxEdRows[i])xlxEdRows[i].url=v;}
 function m17UrlChanged(i,v){if(m17EdRows[i])m17EdRows[i].url=v;}
@@ -14313,7 +14545,7 @@ function edRender(){
   // Default all sections to collapsed on first entry to the edit tab.
   // _edCollapsed persists for the session, so sections the user has explicitly
   // opened stay open on subsequent edReload() calls.
-  const allSids=['eds-tabs','eds-phone','eds-ASL','eds-ECHO','eds-SVX','eds-DSTAR','eds-XLX','eds-M17',
+  const allSids=['eds-tabs','eds-phone','eds-ASL','eds-ECHO','eds-SVX','eds-ZELLO','eds-DSTAR','eds-XLX','eds-M17',
                  'eds-DMR-NET','eds-FCS',
                  ...DM.map(m=>`eds-${m}`),
                  ...Object.keys(dmrSrvRows||{}).map(k=>`eds-TGS-${k}`)];
@@ -14349,6 +14581,16 @@ function edRender(){
     h+=svRows.map((r,i)=>`<div class="sv-row ed-row" data-idx="${i}">
     <input class="ed-inp sv-inp-name" value="${esc(r.name)}" placeholder="Name" oninput="svFieldChanged(${i},'name',this.value)">
     <input class="ed-inp sv-inp-tg" value="${esc(r.tg)}" placeholder="Talkgroup #" inputmode="numeric" maxlength="9" oninput="svFieldChanged(${i},'tg',this.value)">
+    </div>`).join('');
+    h+='</div></div>';
+  }
+  if(PAGES.includes('ZELLO')){
+    h+=`<div class="ed-sec-hdr"><span>Zello</span><button onclick="toggleEdSection('eds-ZELLO')">Hide</button></div>`;
+    h+=`<div id="eds-ZELLO">`;
+    h+=`<div class="ed-list-grid">`;
+    h+=zlRows.map((r,i)=>`<div class="zl-row ed-row" data-idx="${i}">
+    <input class="ed-inp zl-inp-name" value="${esc(r.name)}" placeholder="Name" oninput="zlFieldChanged(${i},'name',this.value)">
+    <input class="ed-inp zl-inp-chan" value="${esc(r.channel)}" placeholder="Channel (exact spelling)" maxlength="128" oninput="zlFieldChanged(${i},'channel',this.value)">
     </div>`).join('');
     h+='</div></div>';
   }
@@ -14528,7 +14770,7 @@ function edRender(){
 async function edSave(){
   if(busy)return;busy=true;
   if(document.activeElement?.closest('.ed-row'))document.activeElement.blur();
-  edSyncFromDOM();ndSyncFromDOM();ecSyncFromDOM();svSyncFromDOM();xlxSyncFromDOM();m17SyncFromDOM();showWorking('Saving…');
+  edSyncFromDOM();ndSyncFromDOM();ecSyncFromDOM();svSyncFromDOM();zlSyncFromDOM();xlxSyncFromDOM();m17SyncFromDOM();showWorking('Saving…');
   try{
     if(!await cfgSave())return;
     if(_ph.loaded&&_ph.dirty)await phSave(true);
@@ -14558,6 +14800,11 @@ async function edSave(){
         const dv=await api({action:'save-svx',rows:svRows.filter(r=>String(r.name||'').trim()||String(r.tg||'').trim())});
         if(!dv.ok)toast(dv.message,'err');
         else{_lastSvx=svRows.filter(r=>String(r.tg||'').trim()).map(r=>({name:String(r.name||'').trim()||'TG '+Number(r.tg),tg:String(Number(r.tg))}));}
+      }
+      if(PAGES.includes('ZELLO')){
+        const dz=await api({action:'save-zello',rows:zlRows.filter(r=>String(r.name||'').trim()||String(r.channel||'').trim())});
+        if(!dz.ok)toast(dz.message,'err');
+        else{_lastZello=zlRows.filter(r=>String(r.channel||'').trim()).map(r=>({name:String(r.name||'').trim()||String(r.channel).trim(),channel:String(r.channel).trim()}));}
       }
       edRender();
       loadTgData();
@@ -15803,6 +16050,7 @@ _REC_BLOCKED_ACTIONS = frozenset((
     "connect-by-number", "echo-connect", "echo-connect-by-number", "echo-disc", "dstar-connect", "xlx-connect",
     "dstar-disconnect", "xlx-disconnect", "m17-connect", "m17-disconnect", "disc-all", "switch-dmr-server",
     "svx-connect", "svx-disc", "save-svx", "save-svx-favorite",
+    "zello-connect", "zello-disc", "save-zello", "save-zello-favorite",
     "save-all", "save-dmr-server-tgs", "save-xlx", "save-m17", "save-config", "save-phone", "phone-select",
     "phone-apply", "phone-activate", "phone-revert", "phone-dial", "phone-test", "phone-patch"))
 _REC_BRIDGE_ACTIONS = frozenset((
@@ -16268,6 +16516,9 @@ _POST_ACTIONS: dict = {
     "echo-disc":         lambda h, d: action_echo_disconnect(drop_all=True),
     "svx-connect":       lambda h, d: action_svx_connect(_arg(d, "tg"), _clip_label(_arg(d, "name"))),
     "svx-disc":          lambda h, d: action_svx_disconnect(),
+    "zello-connect":     lambda h, d: action_zello_connect(_arg(d, "channel"), _clip_label(_arg(d, "name"))),
+    "zello-disc":        lambda h, d: action_zello_disconnect(),
+    "save-zello-favorite": lambda h, d: action_save_zello_favorite(_arg(d, "channel"), _clip_label(_arg(d, "name"))),
     "save-svx-favorite": lambda h, d: action_save_svx_favorite(_arg(d, "tg"), _clip_label(_arg(d, "name"))),
     "dstar-connect":     lambda h, d: action_dstar_connect(
         _arg_s(d, "base"), _arg_s(d, "module"),
@@ -16298,6 +16549,7 @@ _POST_ACTIONS: dict = {
     "save-xlx":          _act_rows(lambda rows: action_save_xlx(rows)),
     "save-m17":          _act_rows(lambda rows: action_save_m17(rows)),
     "save-svx":          _act_rows(lambda rows: action_save_svx(rows)),
+    "save-zello":        _act_rows(lambda rows: action_save_zello(rows)),
     "save-config":       _act_save_config,
     "save-phone":        lambda h, d: action_save_phone(d.get("phone", {})),
     "phone-select":      lambda h, d: action_phone_select(_arg_s(d, "network")),

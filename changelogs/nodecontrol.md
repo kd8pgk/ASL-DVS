@@ -1,6 +1,16 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_125_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_126_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.126 (2026-12-10)
+
+Zello stage 4 of 5: Zello channel favourites, Connect and Disconnect. This is a release: new actions that change the bridge's settings, a new config section and page logic. Full build only.
+
+- **Connect** (a typed channel or a favourite): when the channel differs from the bridge's, writes it into the bridge's settings file (`ZELLO_CHANNEL` in `override.conf`, the file 44helper and SysMon use; other lines kept, file stays 0600, value quoted with `%` doubled and quote marks and backslashes escaped), reloads systemd and restarts asl-zello-bridge, then links the Zello bridge node. The same channel just links. A channel is 1 to 128 characters, with no `|` or line breaks, spelled exactly as Zello shows it.
+- **Disconnect** unlinks the Zello bridge node and keeps it off (the watchdog leaves it alone) until Connect or the tab is opened again.
+- **Favourites:** a list on the Zello tab (click a row to connect) and a **Save** button beside Connect; a **Zello** section on the Edit tab with name and channel rows. Kept as `name|channel` lines in a new `[ZELLO]` section of `asl_dvs.conf` (50 at most).
+- **Mixed versions:** an older Node Controller keeps the `[ZELLO]` section when it saves (it only rewrites the sections it knows).
+- Actions `zello-connect`, `zello-disc`, `save-zello`, `save-zello-favorite`; refused while a recording holds the link, like SVX. Tests in `ci/test_nodecontrol_zello.py`: connect writes the channel (other values and the file mode kept), restarts and links; the same channel does not restart; a bad channel is refused; disconnect holds against the watchdog until the tab is opened again; favourites round-trip through the config.
 
 ## 9.3.125 (2026-12-10)
 
