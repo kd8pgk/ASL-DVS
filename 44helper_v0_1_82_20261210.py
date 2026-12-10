@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.81"
+APP_VERSION = "0.1.82"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -7176,7 +7176,352 @@ def _zl_status(force: bool = False) -> dict:
     checks = _zl_preflight(force)
     return {"preflight": checks, "preflight_ok": not any(c["status"] == "fail" for c in checks),
             "source": _zl_source(), "mode": _zl_mode(), "installed": _zl_installed(),
-            "sources": {k: v["label"] for k, v in _ZL_SOURCES.items()}}
+            "sources": {k: v["label"] for k, v in _ZL_SOURCES.items()}, "account": _zl_account()}
+
+
+_ZL_ENV_KEYS = ("USRP_BIND", "USRP_HOST", "USRP_RXPORT", "USRP_TXPORT", "USRP_GAIN_RX_DB", "USRP_GAIN_TX_DB",
+                "ZELLO_USERNAME", "ZELLO_PASSWORD", "ZELLO_CHANNEL", "ZELLO_PRIVATE_KEY", "ZELLO_ISSUER",
+                "ZELLO_WS_ENDPOINT", "ZELLO_API_ENDPOINT", "LOG_LEVEL",
+                "HEALTH_BIND", "HEALTH_PORT", "ZELLO_TX_MAX_SEC", "ZELLO_RX_MAX_SEC", "USRP_PREKEY_MS")
+_ZL_FORK_KEYS = ("HEALTH_BIND", "HEALTH_PORT", "ZELLO_TX_MAX_SEC", "ZELLO_RX_MAX_SEC", "USRP_PREKEY_MS")
+_ZL_HEALTH_PORT = "8099"
+_ZL_TICKS: dict[str, list[tuple[str, str]]] = {
+    "free": [("acct", "A dedicated Zello account for the bridge, made in the Zello phone app (not your own login). "
+                      "Write the username down exactly: it is case-sensitive."),
+             ("email", "Its email address is verified, if the channel only lets verified accounts in."),
+             ("join", "That account has joined the channel in the phone app, and a test talk was heard."),
+             ("signout", "That account is signed out of the phone app, so the bridge is not kicked off."),
+             ("dev", "Signed in at developers.zello.com with that account, filled in every profile field and pressed Submit."),
+             ("key", "Keys, then Add Key: the Issuer and the whole Private Key are copied. The Sample Development "
+                     "Token is not needed (the bridge makes its own tokens).")],
+    "work": [("wacct", "A user on your Zello Work network for the bridge, allowed to talk on the channel."),
+             ("wchan", "The channel name is copied exactly as the admin console shows it (it is case-sensitive)."),
+             ("wsignout", "That user is signed out of the Zello app, so the bridge is not kicked off.")],
+}
+_ZL_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_ZL_ISSUER_RE = re.compile(r"[A-Za-z0-9+/=._:\-]{8,512}")
+_ZL_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
+_ZL_NET_RE = re.compile(r"[a-z0-9][a-z0-9\-]{0,62}")
+_ZL_GAIN_RE = re.compile(r"-?\d{1,2}(\.\d)?")
+_ZL_PEM_RE = re.compile(r"-----BEGIN ((?:RSA |EC |ENCRYPTED )?PRIVATE KEY)-----\n[A-Za-z0-9+/=\n]+\n-----END \1-----\n?")
+
+def _zl_sd_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+def _zl_env_words(rest: str) -> list[str]:
+    words: list[str] = []
+    cur: list[str] = []
+    quote = ""
+    started = False
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(rest):
+                nxt = rest[i + 1]
+                cur.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote = ch
+            started = True
+        elif ch in " \t":
+            if started:
+                words.append("".join(cur))
+                cur, started = [], False
+        elif ch == "\\" and i + 1 < len(rest):
+            cur.append(rest[i + 1])
+            started = True
+            i += 2
+            continue
+        else:
+            cur.append(ch)
+            started = True
+        i += 1
+    if started:
+        words.append("".join(cur))
+    return [w.replace("%%", "%") for w in words]
+
+def _zl_env_parse(text: str) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line.lower().startswith("environment="):
+            continue
+        for word in _zl_env_words(line.split("=", 1)[1]):
+            if "=" in word:
+                k, v = word.split("=", 1)
+                if k:
+                    env[k] = v
+    return env
+
+def _zl_override_text() -> str | None:
+    try:
+        with open(_ZL_OVERRIDE, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+def _zl_override_render(old: str | None, updates: dict[str, str | None]) -> str:
+    keep: list[str] = []
+    for raw in (old or "").splitlines():
+        line = raw.strip()
+        if line.lower().startswith("environment="):
+            words = _zl_env_words(line.split("=", 1)[1])
+            keys = {w.split("=", 1)[0] for w in words if "=" in w}
+            if keys & set(updates):
+                rest = [w for w in words if "=" in w and w.split("=", 1)[0] not in updates]
+                if rest:
+                    keep.append("Environment=" + " ".join(_zl_sd_quote(w) for w in rest))
+                continue
+        keep.append(raw.rstrip())
+    while keep and not keep[-1].strip():
+        keep.pop()
+    if not any(x.strip().lower() == "[service]" for x in keep):
+        keep = keep + ([""] if keep else []) + ["[Service]"]
+    idx = max(i for i, x in enumerate(keep) if x.strip().lower() == "[service]")
+    end = len(keep)
+    for i in range(idx + 1, len(keep)):
+        if keep[i].strip().startswith("["):
+            end = i
+            break
+    new = [f"Environment={k}={_zl_sd_quote(v)}" for k, v in updates.items() if v is not None]
+    out = keep[:end] + new + keep[end:]
+    return "\n".join(out) + "\n"
+
+def _zl_override_write(updates: dict[str, str | None]) -> None:
+    os.makedirs(_ZL_DROPIN_DIR, mode=0o755, exist_ok=True)
+    atomic_write(_ZL_OVERRIDE, _zl_override_render(_zl_override_text(), updates), mode=0o600)
+    if os.path.isfile(_ZL_UNIT):
+        _zl_cmd(["systemctl", "daemon-reload"], timeout=20)
+
+def _zl_key_status() -> dict:
+    try:
+        st = os.stat(_ZL_KEY)
+    except OSError:
+        return {"set": False}
+    return {"set": True, "mode": oct(st.st_mode & 0o777), "private": (st.st_mode & 0o077) == 0}
+
+def _zl_key_clean(pem: str) -> tuple[str, str]:
+    text = pem.replace("\r\n", "\n").replace("\r", "\n").strip()
+    lines = [x.strip() for x in text.split("\n") if x.strip()]
+    text = "\n".join(lines) + "\n"
+    if _ZL_JWT_RE.fullmatch(text.strip()):
+        return "", ("That is the Sample Development Token, not the private key. Paste the Private Key: the block that "
+                    "starts with -----BEGIN and ends with -----END.")
+    if not text.startswith("-----BEGIN"):
+        return "", "The key must start with its -----BEGIN ... PRIVATE KEY----- line. Copy the whole Private Key with Select All."
+    if not _ZL_PEM_RE.fullmatch(text):
+        return "", ("The key is incomplete or its lines were joined. Copy the whole Private Key again with Select All, "
+                    "including the -----BEGIN and -----END lines.")
+    if "ENCRYPTED" in text.split("\n", 1)[0]:
+        return "", "This key is protected by a passphrase; the bridge needs the plain key from developers.zello.com."
+    return text, ""
+
+def _zl_key_save(pem: str) -> str:
+    text, why = _zl_key_clean(pem)
+    if why:
+        return why
+    os.makedirs(_ZL_KEY_DIR, mode=0o700, exist_ok=True)
+    os.chmod(_ZL_KEY_DIR, 0o700)
+    fd, tmp = tempfile.mkstemp(dir=_ZL_KEY_DIR, prefix=".zello.key.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o600)
+        rc, out = _zl_cmd(["openssl", "pkey", "-in", tmp, "-noout"], timeout=15)
+        if rc != 0:
+            return "openssl could not read this key, so it was not saved. Copy the whole Private Key again."
+        os.replace(tmp, _ZL_KEY)
+        tmp = ""
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return ""
+
+def _zl_ticks() -> list[str]:
+    return [x for x in _zl_cfg_get("ticks", "").split(",") if x]
+
+def _zl_account() -> dict:
+    env = _zl_env_parse(_zl_override_text() or "")
+    mode = _zl_mode()
+    key = _zl_key_status()
+    net = _zl_cfg_get("network", "")
+    acc = {"mode": mode, "username": env.get("ZELLO_USERNAME", ""), "channel": env.get("ZELLO_CHANNEL", ""),
+           "issuer": env.get("ZELLO_ISSUER", ""), "network": net,
+           "password_set": bool(env.get("ZELLO_PASSWORD")), "key_set": key["set"],
+           "key_private": key.get("private", False),
+           "rx_gain": env.get("USRP_GAIN_RX_DB", "0"), "tx_gain": env.get("USRP_GAIN_TX_DB", "0"),
+           "log_level": env.get("LOG_LEVEL", "INFO"),
+           "tx_max": env.get("ZELLO_TX_MAX_SEC", "300"), "rx_max": env.get("ZELLO_RX_MAX_SEC", "300"),
+           "prekey": env.get("USRP_PREKEY_MS", "0"),
+           "ticks": _zl_ticks(), "tick_list": {m: [{"id": i, "text": s} for i, s in v] for m, v in _ZL_TICKS.items()},
+           "override_path": _ZL_OVERRIDE, "key_path": _ZL_KEY, "saved": _zl_override_text() is not None}
+    missing: list[str] = []
+    for label, ok in (("username", acc["username"]), ("password", acc["password_set"]), ("channel", acc["channel"])):
+        if not ok:
+            missing.append(label)
+    if mode == "free":
+        if not acc["issuer"]:
+            missing.append("issuer")
+        if not acc["key_set"]:
+            missing.append("private key")
+    elif not net:
+        missing.append("network name")
+    unticked = [i for i, _s in _ZL_TICKS[mode] if i not in acc["ticks"]]
+    if unticked:
+        missing.append(f"{len(unticked)} checklist item" + ("s" if len(unticked) > 1 else ""))
+    acc["missing"] = missing
+    acc["complete"] = not missing
+    return acc
+
+def _zl_text_field(payload: dict, key: str, label: str, max_len: int, required: bool) -> tuple[str, str]:
+    v = str(payload.get(key, ""))
+    if key != "password":
+        v = v.strip()
+    if not v:
+        return "", (f"{label} is needed." if required else "")
+    if len(v) > max_len or _ZL_CTRL_RE.search(v):
+        return "", f"{label}: up to {max_len} characters, no line breaks or control characters."
+    return v, ""
+
+def _zl_num_field(payload: dict, key: str, label: str, lo: float, hi: float, default: str) -> tuple[str, str]:
+    v = str(payload.get(key, default)).strip() or default
+    if not _ZL_GAIN_RE.fullmatch(v) and not re.fullmatch(r"\d{1,4}", v):
+        return "", f"{label}: a number from {lo:g} to {hi:g}."
+    if not lo <= float(v) <= hi:
+        return "", f"{label}: a number from {lo:g} to {hi:g}."
+    return v, ""
+
+def _zl_account_save(payload: dict) -> dict:
+    mode = str(payload.get("mode", "free"))
+    if mode not in ("free", "work"):
+        return {"success": False, "output": "Pick Zello Friends & Family or Zello Work."}
+    env = _zl_env_parse(_zl_override_text() or "")
+    errs: list[str] = []
+    user, e = _zl_text_field(payload, "username", "Username", 64, True)
+    errs += [e] if e else []
+    chan, e = _zl_text_field(payload, "channel", "Channel", 128, True)
+    errs += [e] if e else []
+    pw, e = _zl_text_field(payload, "password", "Password", 256, not env.get("ZELLO_PASSWORD"))
+    errs += [e] if e else []
+    issuer = net = ""
+    if mode == "free":
+        issuer = str(payload.get("issuer", "")).strip()
+        if not issuer:
+            errs.append("Issuer is needed (developers.zello.com, Keys).")
+        elif _ZL_JWT_RE.fullmatch(issuer):
+            errs.append("Issuer: that is the Sample Development Token. Paste the Issuer value instead.")
+        elif not _ZL_ISSUER_RE.fullmatch(issuer):
+            errs.append("Issuer: copy it exactly from developers.zello.com (letters, digits and + / = . _ : - only).")
+    else:
+        net = str(payload.get("network", "")).strip().lower()
+        if not _ZL_NET_RE.fullmatch(net):
+            errs.append("Network name: the part before .zellowork.com, lower case letters, digits and dashes.")
+    rxg, e = _zl_num_field(payload, "rx_gain", "RX gain (dB)", -20, 20, "0")
+    errs += [e] if e else []
+    txg, e = _zl_num_field(payload, "tx_gain", "TX gain (dB)", -20, 20, "0")
+    errs += [e] if e else []
+    level = str(payload.get("log_level", "INFO")).strip().upper() or "INFO"
+    if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+        errs.append("Log level: DEBUG, INFO, WARNING or ERROR.")
+    fork = _zl_source() == "g4zwh"
+    txm = rxm = pre = ""
+    if fork:
+        txm, e = _zl_num_field(payload, "tx_max", "Radio to Zello time-out (s)", 0, 3600, "300")
+        errs += [e] if e else []
+        rxm, e = _zl_num_field(payload, "rx_max", "Zello to radio time-out (s)", 0, 3600, "300")
+        errs += [e] if e else []
+        pre, e = _zl_num_field(payload, "prekey", "Key-up lead-in (ms)", 0, 1000, "0")
+        errs += [e] if e else []
+    key_text = str(payload.get("key", ""))
+    if mode == "free" and not key_text.strip() and not _zl_key_status()["set"]:
+        errs.append("Private key is needed (developers.zello.com, Keys).")
+    if errs:
+        msg = "Not saved:\n- " + "\n- ".join(errs)
+        return {"success": False, "output": msg, "message": msg}
+    err = _require_root()
+    if err:
+        return err
+    if mode == "free" and key_text.strip():
+        why = _zl_key_save(key_text)
+        if why:
+            return {"success": False, "output": "Not saved: " + why, "message": why}
+    tx = _zl_cfg_get("tx_port", str(_ZL_TX_DEFAULT))
+    rx = _zl_cfg_get("rx_port", str(_ZL_RX_DEFAULT))
+    upd: dict[str, str | None] = {k: None for k in _ZL_ENV_KEYS}
+    upd.update({"USRP_BIND": "127.0.0.1", "USRP_HOST": "127.0.0.1", "USRP_RXPORT": tx, "USRP_TXPORT": rx,
+                "USRP_GAIN_RX_DB": rxg, "USRP_GAIN_TX_DB": txg,
+                "ZELLO_USERNAME": user, "ZELLO_PASSWORD": pw or env.get("ZELLO_PASSWORD", ""),
+                "ZELLO_CHANNEL": chan, "LOG_LEVEL": level})
+    if mode == "free":
+        upd.update({"ZELLO_PRIVATE_KEY": _ZL_KEY, "ZELLO_ISSUER": issuer, "ZELLO_WS_ENDPOINT": "wss://zello.io/ws"})
+    else:
+        upd.update({"ZELLO_API_ENDPOINT": f"https://{net}.zellowork.com",
+                    "ZELLO_WS_ENDPOINT": f"wss://zellowork.io/ws/{net}"})
+    if fork:
+        upd.update({"HEALTH_BIND": "127.0.0.1", "HEALTH_PORT": _ZL_HEALTH_PORT, "ZELLO_TX_MAX_SEC": txm,
+                    "ZELLO_RX_MAX_SEC": rxm, "USRP_PREKEY_MS": pre})
+    try:
+        _zl_override_write(upd)
+    except OSError as e:
+        return {"success": False, "output": f"Could not write {_ZL_OVERRIDE}: {e}", "message": str(e)}
+    _zl_cfg_set({"mode": mode, "network": net})
+    _ZL_PREFLIGHT_CACHE["data"] = None
+    saved = ["username", "channel", "password" if pw else "password (kept)"]
+    if mode == "free":
+        saved += ["issuer", "private key" if key_text.strip() else "private key (kept)"]
+    else:
+        saved += ["network name"]
+    return {"success": True, "output": "Saved " + ", ".join(saved) + f" to {_ZL_OVERRIDE}"
+                                       + (f" and {_ZL_KEY}" if mode == "free" and key_text.strip() else "") + "."}
+
+def _zl_account_forget() -> dict:
+    err = _require_root()
+    if err:
+        return err
+    gone = []
+    for p in (_ZL_OVERRIDE, _ZL_KEY):
+        try:
+            os.unlink(p)
+            gone.append(p)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            return {"success": False, "output": f"Could not remove {p}: {e}", "message": str(e)}
+    _zl_cfg_set({"ticks": "", "network": ""})
+    if os.path.isfile(_ZL_UNIT):
+        _zl_cmd(["systemctl", "daemon-reload"], timeout=20)
+    return {"success": True, "output": ("Removed " + " and ".join(gone) + ".") if gone else "Nothing was saved."}
+
+def _dispatch_zello_account(payload: dict) -> dict:
+    action = str(payload.get("action", ""))
+    if action == "save":
+        return _zl_account_save(payload)
+    if action == "ticks":
+        ids = payload.get("ticks", [])
+        known = {i for v in _ZL_TICKS.values() for i, _s in v}
+        if not isinstance(ids, list) or any(not isinstance(x, str) or x not in known for x in ids):
+            return {"success": False, "output": "Unknown checklist item.", "message": "Unknown checklist item."}
+        _zl_cfg_set({"ticks": ",".join(sorted(set(ids)))})
+        return {"success": True, "output": "Checklist saved."}
+    if action == "mode":
+        m = str(payload.get("mode", ""))
+        if m not in ("free", "work"):
+            return {"success": False, "output": "Unknown mode.", "message": "Unknown mode."}
+        _zl_cfg_set({"mode": m})
+        _ZL_PREFLIGHT_CACHE["data"] = None
+        return {"success": True, "output": "Mode saved."}
+    if action == "forget":
+        return _zl_account_forget()
+    return {"success": False, "output": f"Unknown action: {action}", "message": f"Unknown action: {action}"}
 
 def _route_zello_status(query: dict) -> tuple[int, str, bytes]:
     force = (query.get("force") or [""])[0] == "1"
@@ -27851,6 +28196,108 @@ function zlRenderPreflight(d) {
   html += '<div class="step-actions"><button class="btn-run" onclick="zlRecheck(this)">Re-check</button></div></div>';
   return html;
 }
+
+var _zlForm = null;
+function zlField(id, label, value, type, placeholder, hint) {
+  var v = (_zlForm && _zlForm[id] !== undefined) ? _zlForm[id] : (value || '');
+  var inp = type === 'textarea'
+    ? '<textarea id="zl-f-' + id + '" rows="6" spellcheck="false" placeholder="' + zlEsc(placeholder || '') + '" oninput="zlKeep(this)" style="background:#0a1020;color:var(--text-bright);border:1px solid var(--border2);border-radius:4px;padding:.2rem .4rem;width:100%;max-width:40rem;font-family:var(--mono);font-size:var(--fs-sm)">' + zlEsc(v) + '</textarea>'
+    : '<input id="zl-f-' + id + '" type="' + (type || 'text') + '" value="' + zlEsc(v) + '" placeholder="' + zlEsc(placeholder || '') + '" oninput="zlKeep(this)" autocomplete="off" style="background:#0a1020;color:var(--text-bright);border:1px solid var(--border2);border-radius:4px;padding:.2rem .4rem;width:100%;max-width:26rem">';
+  return '<div class="step-body" style="font-family:var(--sans);font-size:var(--fs-base)"><label><b>' + zlEsc(label) + '</b><br>' + inp + '</label>' +
+    (hint ? '<br><span style="color:var(--muted);font-size:var(--fs-sm)">' + hint + '</span>' : '') + '</div>';
+}
+function zlKeep(el) {
+  _zlForm = _zlForm || {};
+  _zlForm[el.id.replace('zl-f-', '')] = el.value;
+}
+function zlRenderAccount(d) {
+  var a = d.account || {};
+  var mode = (_zlForm && _zlForm.mode) || a.mode || 'free';
+  var pill = a.complete ? ['Complete', 'done'] : ['Missing: ' + (a.missing || []).join(', '), 'danger'];
+  var html = '<div class="step-card"><div class="step-head"><div class="step-title">2. Zello account (saved before install)</div>';
+  html += '<span class="step-pill ' + pill[1] + '">' + zlEsc(pill[0]) + '</span></div>';
+  html += '<div class="step-body">Get everything from Zello first. The password and key are saved straight into the bridge’s own files (root only): <code>' +
+    zlEsc(a.override_path) + '</code> and <code>' + zlEsc(a.key_path) + '</code>. They are never shown again here; leave a box empty to keep what is saved.</div>';
+  html += '<div class="step-body" style="font-family:var(--sans);font-size:var(--fs-base)"><b>Zello service:</b> ' +
+    '<label><input type="radio" name="zl-mode" value="free"' + (mode === 'free' ? ' checked' : '') + ' onchange="zlSetMode(this.value)"> Friends &amp; Family (free)</label> &nbsp; ' +
+    '<label><input type="radio" name="zl-mode" value="work"' + (mode === 'work' ? ' checked' : '') + ' onchange="zlSetMode(this.value)"> Zello Work</label></div>';
+  var ticks = (a.tick_list || {})[mode] || [];
+  html += '<div class="step-body" style="font-family:var(--sans);font-size:var(--fs-base)"><b>Before you fill this in</b>' +
+    (mode === 'free' ? ' (<a href="https://developers.zello.com/" target="_blank" rel="noopener">developers.zello.com</a>)' : '') + ':';
+  ticks.forEach(function(tk) {
+    var on = (a.ticks || []).indexOf(tk.id) >= 0;
+    html += '<br><label><input type="checkbox" class="zl-tick" value="' + zlEsc(tk.id) + '"' + (on ? ' checked' : '') + ' onchange="zlSaveTicks()"> ' + zlEsc(tk.text) + '</label>';
+  });
+  html += '</div>';
+  html += zlField('username', 'Username', a.username, 'text', 'bridge account username', 'Case-sensitive. The bridge account, not your own.');
+  html += zlField('password', 'Password', '', 'password', a.password_set ? 'Saved ✓ — leave empty to keep' : 'bridge account password', '');
+  html += zlField('channel', 'Channel', a.channel, 'text', 'channel name', 'Exactly as Zello shows it, capitals and spaces included.');
+  if (mode === 'free') {
+    html += zlField('issuer', 'Issuer', a.issuer, 'text', 'from developers.zello.com, Keys', 'Not the Sample Development Token.');
+    html += zlField('key', 'Private Key', '', 'textarea', a.key_set ? 'Saved ✓ — leave empty to keep' : '-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----',
+      'Paste the whole key, with its -----BEGIN and -----END lines. It is checked with openssl before it is saved.');
+  } else {
+    html += zlField('network', 'Network name', a.network, 'text', 'mynetwork', 'The part before .zellowork.com.');
+  }
+  html += '<details class="step-body"><summary>Optional settings</summary>';
+  html += zlField('rx_gain', 'RX gain (dB), Zello to radio', a.rx_gain, 'text', '0', '');
+  html += zlField('tx_gain', 'TX gain (dB), radio to Zello', a.tx_gain, 'text', '0', '');
+  html += zlField('log_level', 'Log level', a.log_level, 'text', 'INFO', 'DEBUG, INFO, WARNING or ERROR.');
+  if (d.source === 'g4zwh') {
+    html += zlField('tx_max', 'Radio to Zello time-out (s)', a.tx_max, 'text', '300', 'G4ZWH fork. 0 turns it off.');
+    html += zlField('rx_max', 'Zello to radio time-out (s)', a.rx_max, 'text', '300', 'G4ZWH fork. 0 turns it off.');
+    html += zlField('prekey', 'Key-up lead-in (ms)', a.prekey, 'text', '0', 'G4ZWH fork. Silence sent before a Zello over so the radio path opens; try 200.');
+  }
+  html += '</details>';
+  html += '<div class="step-actions"><button class="btn-run" onclick="zlSaveAccount(this)">Save account</button> ' +
+    (a.saved ? '<button class="btn-purge" onclick="zlForget(this)">Forget saved account</button>' : '') + '</div>';
+  html += '<div class="asl3-console" id="zl-acct-out" style="display:none"></div></div>';
+  return html;
+}
+function zlSetMode(m) {
+  _zlForm = _zlForm || {};
+  _zlForm.mode = m;
+  zlPost('/api/zello/account', {action: 'mode', mode: m}).then(function() { refreshZello(true); });
+}
+function zlSaveTicks() {
+  var ids = [];
+  document.querySelectorAll('.zl-tick').forEach(function(el) { if (el.checked) { ids.push(el.value); } });
+  var keep = ((_zlData || {}).account || {}).ticks || [];
+  var mode = ((_zlForm && _zlForm.mode) || ((_zlData || {}).account || {}).mode || 'free');
+  var other = ((((_zlData || {}).account || {}).tick_list || {})[mode === 'free' ? 'work' : 'free'] || []).map(function(t) { return t.id; });
+  keep.forEach(function(id) { if (other.indexOf(id) >= 0) { ids.push(id); } });
+  zlPost('/api/zello/account', {action: 'ticks', ticks: ids}).then(function() { refreshZello(); });
+}
+function zlShowOut(id, r) {
+  var el = document.getElementById(id);
+  if (!el) { return; }
+  el.style.display = '';
+  el.className = 'asl3-console shown ' + (r && r.success ? 'ok' : 'fail');
+  el.textContent = (r && r.output) || '(no answer)';
+}
+function zlSaveAccount(btn) {
+  var a = (_zlData || {}).account || {};
+  var mode = (_zlForm && _zlForm.mode) || a.mode || 'free';
+  var body = {action: 'save', mode: mode};
+  ['username', 'password', 'channel', 'issuer', 'key', 'network', 'rx_gain', 'tx_gain', 'log_level', 'tx_max', 'rx_max', 'prekey'].forEach(function(k) {
+    var el = document.getElementById('zl-f-' + k);
+    if (el) { body[k] = el.value; }
+  });
+  btn.disabled = true;
+  zlPost('/api/zello/account', body).then(function(r) {
+    btn.disabled = false;
+    if (r.success) { _zlForm = null; }
+    refreshZello(true).then(function() { zlShowOut('zl-acct-out', r); });
+  }).catch(function(e) { btn.disabled = false; zlShowOut('zl-acct-out', {success: false, output: 'Request failed: ' + e}); });
+}
+function zlForget(btn) {
+  if (!confirm('Delete the saved Zello account? This removes the bridge settings file (username, password, channel) and the private key file from this node.')) { return; }
+  btn.disabled = true;
+  zlPost('/api/zello/account', {action: 'forget'}).then(function(r) {
+    _zlForm = null;
+    refreshZello(true).then(function() { zlShowOut('zl-acct-out', r); });
+  });
+}
 function zlRender() {
   var d = _zlData;
   if (!d) { return; }
@@ -27858,6 +28305,8 @@ function zlRender() {
   if (sel && d.source) { sel.value = d.source; }
   var pf = document.getElementById('zl-preflight');
   if (pf) { pf.innerHTML = zlRenderPreflight(d); }
+  var ac = document.getElementById('zl-account');
+  if (ac) { ac.innerHTML = zlRenderAccount(d); }
 }
 function zlSaveSource(sel) {
   zlPost('/api/zello/settings', {source: sel.value}).then(function(r) {
@@ -30980,6 +31429,7 @@ def _render_zello_panel() -> str:
     </label>
   </div>
   <div id="zl-preflight"></div>
+  <div id="zl-account"></div>
 </div>
 """
 
@@ -35426,6 +35876,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/cr/action": lambda p, h: _dispatch_cr_action(p),
     "/api/cf/action": lambda p, h: _dispatch_cf_action(p),
     "/api/zello/settings": lambda p, h: _dispatch_zello_settings(p),
+    "/api/zello/account": lambda p, h: _dispatch_zello_account(p),
     "/api/update/action": lambda p, h: _dispatch_update_action(p),
     "/api/repair/action": _post_dict_only(lambda p: _dispatch_repair_action(p)),
     "/api/guard/action": _post_dict_only(lambda p: _dispatch_guard_action(p)),
