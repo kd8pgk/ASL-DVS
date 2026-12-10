@@ -1245,6 +1245,15 @@
   - `--install` or `--uninstall` code: `ASL_TEST_INSTALL=1 python3
     ci/test_install.py`, as root, only on a disposable machine (it installs
     into the system folders).
+  - Zello code in 44helper, SysMon, Node Controller, Node Talker or Node
+    Recorder: the matching `ci/test_*_zello.py` file, then `sudo python3
+    ci/test_zello_live.py` with `ASL_TEST_ROOT_PASSWORD` (and Playwright for
+    its page test), only on a disposable machine. It runs the five tools
+    together against a fake Zello node in `ci/fixtures/zello/` (stub
+    systemctl, journalctl and asterisk, a fake AMI, bridge and Zello server),
+    refuses to run over a real Asterisk or Zello install, and puts
+    `/etc/asl_dvs` and `/etc/44helper` back as it found them. A new Zello
+    function in any of the five gets a check there in the same pull request.
   - The logged-in checks need `ASL_TEST_ROOT_PASSWORD`. CI sets it; never set
     a root password on a node or a shared machine for a test.
 - **The security table is the contract.** `EXPECT` in `ci/test_security.py`

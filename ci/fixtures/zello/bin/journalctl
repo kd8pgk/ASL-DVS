@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+import os, sys, json
+ST = os.environ.get("ZL_STATE", "")
+a = sys.argv[1:]
+inv = next((x.split("=", 1)[1] for x in a if x.startswith("_SYSTEMD_INVOCATION_ID=")), None)
+unit = a[a.index("-u") + 1] if "-u" in a and a.index("-u") + 1 < len(a) else next((x[7:] for x in a if x.startswith("--unit=")), None)
+if not ST or (inv is None and (unit or "").replace(".service", "") != "asl-zello-bridge"):
+    sys.exit(0)
+n = int(a[a.index("-n") + 1]) if "-n" in a else next((int(x[2:]) for x in a if x.startswith("-n") and x[2:].isdigit()), next((int(x[8:]) for x in a if x.startswith("--lines=")), 10**9))
+fmt = a[a.index("-o") + 1] if "-o" in a else "short"
+rows = []
+try:
+    for line in open(os.path.join(ST, "journal.jsonl")):
+        r = json.loads(line)
+        if inv is None or r["inv"] == inv:
+            rows.append(r)
+except OSError:
+    pass
+for r in rows[-n:] if n else []:
+    print(r["msg"] if fmt == "cat" else f"{r['ts']} testnode asl-zello-bridge[{r['pid']}]: {r['msg']}")
