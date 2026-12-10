@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.123"
+VERSION      = "9.3.124"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -278,7 +278,7 @@ def _sd_notify(state):
     return sd_notify(state)
 
 DIGITAL_MODES    = ("DMR", "STFU", "YSF", "P25", "NXDN", "DSTAR")
-ALL_PAGES        = ("ASL", "ECHO", "SVX") + DIGITAL_MODES + ("FCS", "XLX", "M17", "PHONE")
+ALL_PAGES        = ("ASL", "ECHO", "SVX", "ZELLO") + DIGITAL_MODES + ("FCS", "XLX", "M17", "PHONE")
 VALID_CONF_MODES = {"DMR", "STFU", "YSF", "FCS", "P25", "NXDN", "DSTAR"}
 TUNE_MODES       = set(DIGITAL_MODES) | {"FCS"}
 
@@ -287,6 +287,7 @@ BRIDGE_SLOT_PAGES = {
     BRIDGE_SLOT_M17:     {"M17"},
     BRIDGE_SLOT_PHONE:   {"PHONE"},
     BRIDGE_SLOT_SVX:     {"SVX"},
+    BRIDGE_SLOT_ZELLO:   {"ZELLO"},
 }
 
 @dataclass
@@ -3788,6 +3789,8 @@ def _try_load_conf_from(path: Path) -> Optional[tuple]:
             merged_urls["SVX"] = svx_url
         if str(cfg.get("svx_tab", "on")).strip().lower() != "off":
             _apply_config({"enabled_tabs": sorted(_cfg.enabled_tabs | {"SVX"})})
+        if str(cfg.get("zello_tab", "on")).strip().lower() != "off":
+            _apply_config({"enabled_tabs": sorted(_cfg.enabled_tabs | {"ZELLO"})})
         set_state(xlx_reflectors=xlx_refs, mode_net_urls=merged_urls,
                   m17_reflectors=m17_refs, svx_nodes=svx_rows)
         return nodes, tgs, echo_nodes, xlx_skipped, legacy_sec_url
@@ -3971,6 +3974,7 @@ def _write_conf(node_entries: list, tg_entries: list, echo_entries: list):
             f"callsign={_cfg.callsign}\n",
             f"enabled_tabs={','.join(_cfg.enabled_tabs_sorted)}\n",
             f"svx_tab={'on' if 'SVX' in _cfg.enabled_tabs else 'off'}\n",
+            f"zello_tab={'on' if 'ZELLO' in _cfg.enabled_tabs else 'off'}\n",
             f"cpuweight_enabled={str(_cfg.cpuweight_enabled).lower()}\n\n",
             "[ASL]\n",
         ]
@@ -6766,7 +6770,7 @@ def _bridge_reaper(page: str, active_slot: Optional[int],
 
 def _bridge_watchdog(bridge_linked_nodes: "FrozenSet[str]") -> None:
 
-    st = get_state_fields("page", "has_asl", "has_m17", "has_svx")
+    st = get_state_fields("page", "has_asl", "has_m17", "has_svx", "has_zello")
     page = st["page"]
 
     active_slot = None
@@ -6786,6 +6790,8 @@ def _bridge_watchdog(bridge_linked_nodes: "FrozenSet[str]") -> None:
     if active_slot == BRIDGE_SLOT_M17 and not st["has_m17"]:
         return
     if active_slot == BRIDGE_SLOT_SVX and not st["has_svx"]:
+        return
+    if active_slot == BRIDGE_SLOT_ZELLO and not st["has_zello"]:
         return
 
     node = _slot_node(active_slot)
@@ -7340,6 +7346,8 @@ _PAGE_ENTER = {
               "msg": "Echo | Ready"},
     "SVX":   {"dvs_mode": None,    "settle": 1.0, "status": "SVX | Ready — pick a talkgroup",
               "msg": "SVX ready — pick a talkgroup"},
+    "ZELLO": {"dvs_mode": None,    "settle": 1.0, "status": "Zello | Bridge linked",
+              "msg": "Zello ready — the bridge is linked while this tab is open"},
     "DMR":   {"dvs_mode": "DMR",   "settle": 0.0, "status": "DMR | Ready — pick a TG",
               "msg": "DMR ready — pick a TG"},
     "STFU":  {"dvs_mode": "STFU",  "settle": 0.0, "status": "STFU | Ready — pick a TG",
@@ -7418,7 +7426,8 @@ def _enter_page(page: str, retune: bool = False) -> str:
                 log.warning("_enter_page: mode switch to %s failed — the next tune will "
                             "try it again", dvs_mode)
 
-        if keep and st.has_asl and (page != "M17" or st.has_m17) and (page != "SVX" or st.has_svx):
+        if keep and st.has_asl and (page != "M17" or st.has_m17) and (page != "SVX" or st.has_svx) \
+                and (page != "ZELLO" or st.has_zello):
             _connect(keep)
 
         set_state(page=page, current_fav=None, current_fav_node=None, echo_fav=None,
@@ -7503,6 +7512,7 @@ _PAGE_RETUNE_MSG = {
     "ASL":   "ASL re-tuned",
     "ECHO":  "Echo re-tuned",
     "SVX":   "SVX re-tuned",
+    "ZELLO": "Zello re-linked",
     "M17":   "M17 re-tuned",
     "XLX":   "XLX re-tuned",
     "FCS":   "FCS re-tuned",
@@ -8599,7 +8609,7 @@ def build_status() -> dict:
         "has_echo", "echo_fav", "linked_node", "linked_nodes", "link_known", "tune_state",
         "asl_nodes", "echo_nodes",
         "callsign", "stfu_server", "dmr_servers", "active_dmr_server",
-        "conf_warnings", "has_m17", "has_svx", "svx_nodes", "svx_tg",
+        "conf_warnings", "has_m17", "has_svx", "has_zello", "svx_nodes", "svx_tg",
     )
 
     return {
@@ -8617,6 +8627,7 @@ def build_status() -> dict:
         "has_echo":          st["has_echo"],
         "has_m17":           st["has_m17"],
         "has_svx":           st["has_svx"],
+        "has_zello":         st["has_zello"],
         "svx":               [{"name": n, "tg": t} for n, t in st["svx_nodes"]],
         "svx_tg":            _svx_shown_tg(st),
         "svx_ready":         _svx_ready() if st["has_svx"] else False,
@@ -8954,10 +8965,11 @@ body.offline.perm-linked #perm-link-bar {
 .tab:hover { color: var(--text-bright); border-color: #5a7898; background: #253550; }
 /* v8.9.0: tabs go grey and ignore taps while a card menu or search box is in use */
 .tabs.tabs-locked .tab { opacity: .3; filter: grayscale(1); pointer-events: none; cursor: default; }
-.tab.t-asl,.tab.t-echo,.tab.t-svx,.tab.t-dmr,.tab.t-stfu,.tab.t-ysf,.tab.t-fcs,.tab.t-p25,.tab.t-nxdn,.tab.t-dstar,.tab.t-xlx,.tab.t-m17,.tab.t-phone,.tab.t-edit{color:var(--mc);border-color:var(--mc);background:rgba(var(--mc-rgb),.18);box-shadow:0 -2px 18px rgba(var(--mc-rgb),.35);text-shadow:0 0 14px rgba(var(--mc-rgb),1)}
+.tab.t-asl,.tab.t-echo,.tab.t-svx,.tab.t-zello,.tab.t-dmr,.tab.t-stfu,.tab.t-ysf,.tab.t-fcs,.tab.t-p25,.tab.t-nxdn,.tab.t-dstar,.tab.t-xlx,.tab.t-m17,.tab.t-phone,.tab.t-edit{color:var(--mc);border-color:var(--mc);background:rgba(var(--mc-rgb),.18);box-shadow:0 -2px 18px rgba(var(--mc-rgb),.35);text-shadow:0 0 14px rgba(var(--mc-rgb),1)}
 .tab.t-asl{--mc:var(--teal);--mc-rgb:0,255,229}
 .tab.t-echo{--mc:var(--amber);--mc-rgb:255,208,64}
 .tab.t-svx{--mc:var(--lime);--mc-rgb:212,255,0}
+.tab.t-zello{--mc:var(--orange);--mc-rgb:255,170,34}
 .tab.t-dmr{--mc:var(--blue);--mc-rgb:34,212,255}
 .tab.t-stfu{--mc:var(--green);--mc-rgb:0,255,176}
 .tab.t-ysf{--mc:var(--purple);--mc-rgb:212,102,255}
@@ -9002,10 +9014,11 @@ body:not(.tabs-ready) .tab:not(#tab-edit) { display: none; }
 .row-grid:hover      { background: var(--surface2); }
 
 /* ── Active states ── */
-.row-grid.active-asl,.row-grid.active-echo,.row-grid.active-svx,.row-grid.active-dmr,.row-grid.active-stfu,.row-grid.active-ysf,.row-grid.active-fcs,.row-grid.active-p25,.row-grid.active-nxdn,.row-grid.active-dstar,.row-grid.active-xlx{background:rgba(var(--mc-rgb),.1);border-left:3px solid var(--mc);padding-left:calc(.9rem - 3px);box-shadow:inset 3px 0 12px rgba(var(--mc-rgb),.1)}
+.row-grid.active-asl,.row-grid.active-echo,.row-grid.active-svx,.row-grid.active-zello,.row-grid.active-dmr,.row-grid.active-stfu,.row-grid.active-ysf,.row-grid.active-fcs,.row-grid.active-p25,.row-grid.active-nxdn,.row-grid.active-dstar,.row-grid.active-xlx{background:rgba(var(--mc-rgb),.1);border-left:3px solid var(--mc);padding-left:calc(.9rem - 3px);box-shadow:inset 3px 0 12px rgba(var(--mc-rgb),.1)}
 .row-grid.active-asl{--mc:var(--teal);--mc-rgb:0,255,229}
 .row-grid.active-echo{--mc:var(--amber);--mc-rgb:255,208,64}
 .row-grid.active-svx{--mc:var(--lime);--mc-rgb:212,255,0}
+.row-grid.active-zello{--mc:var(--orange);--mc-rgb:255,170,34}
 .row-grid.active-dmr{--mc:var(--blue);--mc-rgb:34,212,255}
 .row-grid.active-phone{--mc:var(--green);--mc-rgb:0,255,176;background:rgba(var(--mc-rgb),.1);border-left:3px solid var(--mc);padding-left:calc(.9rem - 3px);box-shadow:inset 3px 0 12px rgba(var(--mc-rgb),.1)}
 .pt-call{font-family:var(--sans);font-size:.858rem;color:var(--muted);padding:.45rem .9rem;min-height:1.4em;border-bottom:1px solid var(--border)}
@@ -9537,6 +9550,7 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
 .tgc-card.tgc-asl  { --tc: var(--teal); --tc-dim: var(--teal-dim); --tc-rgb: 0,255,229; }
 .tgc-card.tgc-echo { --tc: var(--amber); --tc-dim: var(--amber-dim); --tc-rgb: 255,208,64; }
 .tgc-card.tgc-svx { --tc: var(--lime); --tc-dim: var(--lime-dim); --tc-rgb: 212,255,0; }   /* v9.3.60 */
+.tgc-card.tgc-zello { --tc: var(--orange); --tc-dim: var(--orange-dim); --tc-rgb: 255,170,34; }
 .tgc-card.grid-busy { opacity: .25; pointer-events: none; }
 .tgc-input, .tgc-select {
   font-family: var(--sans);
@@ -10047,6 +10061,7 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
         <div class="tab" id="tab-asl"   onclick="clickTab('ASL')">ASL</div>
         <div class="tab" id="tab-echo"  onclick="clickTab('ECHO')">Echo</div>
         <div class="tab" id="tab-svx"   onclick="clickTab('SVX')">SVX</div>
+        <div class="tab" id="tab-zello" onclick="clickTab('ZELLO')">Zello</div>
         <div class="tab" id="tab-dmr"   onclick="clickTab('DMR')">DMR</div>
         <div class="tab" id="tab-stfu"  onclick="clickTab('STFU')">STFU</div>
         <div class="tab" id="tab-ysf"   onclick="clickTab('YSF')">YSF</div>
@@ -10124,6 +10139,11 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
           <div id="svx-grid"></div>
           <div class="act-bar">
             <button class="btn btn-red" onclick="doSvxDisc()">Disconnect</button>
+          </div>
+        </div>
+        <div id="pg-ZELLO" class="hidden">
+          <div id="zello-card" class="tgc-card tgc-zello">
+            <div id="zello-card-msg" class="tgc-card-msg" role="status">The Zello bridge node is linked while this tab is open, and dropped when you leave it.</div>
           </div>
         </div>
         <div id="pg-DMR" class="hidden">
@@ -10432,6 +10452,7 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
               <label class="tab-chk-lbl"><input type="checkbox" id="chk-ASL"   value="ASL">ASL</label>
               <label class="tab-chk-lbl"><input type="checkbox" id="chk-ECHO"  value="ECHO">Echo</label>
               <label class="tab-chk-lbl"><input type="checkbox" id="chk-SVX"   value="SVX">SVX</label>
+              <label class="tab-chk-lbl"><input type="checkbox" id="chk-ZELLO" value="ZELLO">Zello</label>
               <label class="tab-chk-lbl"><input type="checkbox" id="chk-DMR"   value="DMR">DMR</label>
               <label class="tab-chk-lbl"><input type="checkbox" id="chk-STFU"  value="STFU">STFU</label>
               <label class="tab-chk-lbl"><input type="checkbox" id="chk-YSF"   value="YSF">YSF</label>
@@ -10556,8 +10577,8 @@ const byId=id=>document.getElementById(id);
 // applyTabVisibility() on first load anyway. Keep this list in sync with
 // MODE_CAPS' keys below if a mode is ever added/removed at the Object.keys
 // level; applyTabVisibility() itself no longer needs this list at all.
-const PAGES=['ASL','ECHO','SVX','DMR','STFU','YSF','FCS','P25','NXDN','DSTAR','XLX','M17'];
-let TAB_LABELS={ASL:'ASL',ECHO:'ECHO',SVX:'SVX',DMR:'DMR',STFU:'STFU',YSF:'YSF',FCS:'FCS',P25:'P25',NXDN:'NXDN',DSTAR:'DSTAR',XLX:'XLX'};
+const PAGES=['ASL','ECHO','SVX','ZELLO','DMR','STFU','YSF','FCS','P25','NXDN','DSTAR','XLX','M17'];
+let TAB_LABELS={ASL:'ASL',ECHO:'ECHO',SVX:'SVX',ZELLO:'Zello',DMR:'DMR',STFU:'STFU',YSF:'YSF',FCS:'FCS',P25:'P25',NXDN:'NXDN',DSTAR:'DSTAR',XLX:'XLX'};
 const TG_BLANK_NAME='blank';
 const TG_BLANK_ADDR='000000';
 const TG_DISCONNECT='disconnect';
@@ -10577,7 +10598,7 @@ function _saveTabState(){try{sessionStorage.setItem('dashLastTab',curPage);}catc
 // torn down (Edit-page round-trips).  Used by clickTab to restore the
 // correct indicator immediately on tab entry without waiting for a tune event.
 const _curTgPerMode = {};
-let _hasAsl=true,_hasDvs=true,_hasStfu=false,_hasEcho=false,_hasM17=false,_hasSvx=false,_lastHash='',_firstPoll=true,_failCount=0,_lastKeyed=false;
+let _hasAsl=true,_hasDvs=true,_hasStfu=false,_hasEcho=false,_hasM17=false,_hasSvx=false,_hasZello=false,_lastHash='',_firstPoll=true,_failCount=0,_lastKeyed=false;
 let _uptimeBase=0,_uptimeAt=0;
 let _tuneState='';   // server verdict for the tuned talkgroup: '', pending, confirmed, unconfirmed, sent
 let _abTimer=0;
@@ -10830,6 +10851,7 @@ const MODE_CAPS={
   ASL:   {requires:['hasAsl'],            isDigital:false, reflectorGrid:false, tgRefresh:false},
   ECHO:  {requires:['hasAsl','hasEcho'],  isDigital:false, reflectorGrid:false, tgRefresh:false},
   SVX:   {requires:['hasAsl','hasSvx'],   isDigital:false, reflectorGrid:false, tgRefresh:false},
+  ZELLO: {requires:['hasAsl','hasZello'], isDigital:false, reflectorGrid:false, tgRefresh:false},
   DMR:   {requires:['hasDvs'],            isDigital:true,  reflectorGrid:false, tgRefresh:true},
   STFU:  {requires:['hasDvs'],            isDigital:true,  reflectorGrid:false, tgRefresh:true},
   YSF:   {requires:['hasDvs'],            isDigital:true,  reflectorGrid:false, tgRefresh:true},
@@ -10842,8 +10864,8 @@ const MODE_CAPS={
   PHONE: {requires:['hasAsl'],            isDigital:false, reflectorGrid:false, tgRefresh:false},
 };
 const STATIC_PAGES=Object.keys(MODE_CAPS);
-function applyTabVisibility(enabled,hasAsl,hasDvs,hasStfu,hasEcho,hasM17,hasSvx){
-  const flags={hasAsl,hasDvs,hasStfu,hasEcho,hasM17,hasSvx};
+function applyTabVisibility(enabled,hasAsl,hasDvs,hasStfu,hasEcho,hasM17,hasSvx,hasZello){
+  const flags={hasAsl,hasDvs,hasStfu,hasEcho,hasM17,hasSvx,hasZello};
   const before=PAGES.slice().sort().join();
   PAGES.length=0;
   STATIC_PAGES.forEach(p=>{
@@ -12856,14 +12878,14 @@ async function doReboot(){if(!await confirm1('Reboot the system?'))return;const 
 async function doShutdown(){if(!await confirm1('Shut down the system?'))return;const d=await api({action:'shutdown'});if(!d||!d.ok){toast(d?.message||'Shutdown failed','err');return}toast(d.message||'Shutting down…','info')}
 function applyTabState(d){
   if(_firstPoll){
-    _hasAsl=!!d.has_asl;_hasDvs=!!d.has_dvs;_hasStfu=!!d.has_stfu;_hasEcho=!!d.has_echo;_hasM17=!!d.has_m17;_hasSvx=!!d.has_svx;
+    _hasAsl=!!d.has_asl;_hasDvs=!!d.has_dvs;_hasStfu=!!d.has_stfu;_hasEcho=!!d.has_echo;_hasM17=!!d.has_m17;_hasSvx=!!d.has_svx;_hasZello=!!d.has_zello;
     if(!d.has_asl&&!d.has_dvs){
       byId('tabs-strip').style.display='none';
       PAGES.length=0;inEdit=true;syncPageDisplay();edReload();
       document.body.classList.add('tabs-ready');
       _firstPoll=false;return;
     }
-    applyTabVisibility(d.enabled_tabs||[],_hasAsl,_hasDvs,_hasStfu,_hasEcho,_hasM17,_hasSvx);
+    applyTabVisibility(d.enabled_tabs||[],_hasAsl,_hasDvs,_hasStfu,_hasEcho,_hasM17,_hasSvx,_hasZello);
     // X2 — one-shot startup warnings from the backend (e.g. legacy XLX rows
     // dropped during conf parse). Gated on _firstPoll so it surfaces exactly
     // once per page load, never repeats on subsequent poll cycles.
@@ -12912,8 +12934,8 @@ function applyTabState(d){
     document.body.classList.add('tabs-ready');
     _firstPoll=false;
   }else if(Array.isArray(d.enabled_tabs)){
-    _hasStfu=!!d.has_stfu;_hasEcho=!!d.has_echo;_hasM17=!!d.has_m17;_hasSvx=!!d.has_svx;
-    const pc=applyTabVisibility(d.enabled_tabs,_hasAsl,_hasDvs,_hasStfu,_hasEcho,_hasM17,_hasSvx);
+    _hasStfu=!!d.has_stfu;_hasEcho=!!d.has_echo;_hasM17=!!d.has_m17;_hasSvx=!!d.has_svx;_hasZello=!!d.has_zello;
+    const pc=applyTabVisibility(d.enabled_tabs,_hasAsl,_hasDvs,_hasStfu,_hasEcho,_hasM17,_hasSvx,_hasZello);
     if(pc){
       if(curPage&&!PAGES.includes(curPage)){curPage=PAGES.length?PAGES[0]:null;if(!inEdit)inEdit=!curPage}
       syncPageDisplay();_lastHash='';
@@ -14369,7 +14391,7 @@ async function edSave(){
       loadTgData();
       _refreshLhBtns();
       const en=STATIC_PAGES.filter(m=>byId('chk-'+m)?.checked);
-      applyTabVisibility(en,_hasAsl,_hasDvs,_hasStfu,_hasEcho,_hasM17,_hasSvx);syncPageDisplay();setTimeout(refresh,400);
+      applyTabVisibility(en,_hasAsl,_hasDvs,_hasStfu,_hasEcho,_hasM17,_hasSvx,_hasZello);syncPageDisplay();setTimeout(refresh,400);
     }
   }finally{hideWorking();busy=false}
 }
