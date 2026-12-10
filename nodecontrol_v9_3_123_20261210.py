@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.122"
+VERSION      = "9.3.123"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -70,14 +70,21 @@ SVX_SERVICE   = "svxlink-usrp"
 SVX_CTRL_PTY  = "/var/lib/svxlink/dtmf_ctrl"
 SVX_LOG       = "/var/log/svxlink"
 
+ZELLO_NODE     = "1918"
+ZELLO_SERVICE  = "asl-zello-bridge"
+ZELLO_BIN      = "/opt/asl-zello-bridge/venv/bin/asl-zello-bridge"
+ZELLO_UNITS    = ("/etc/systemd/system/asl-zello-bridge.service", "/lib/systemd/system/asl-zello-bridge.service")
+ZELLO_OVERRIDE = "/etc/systemd/system/asl-zello-bridge.service.d/override.conf"
+
 BRIDGE_SLOT_DIGITAL    = 0
 BRIDGE_SLOT_M17        = 1
 BRIDGE_SLOT_PHONE      = 2
 BRIDGE_SLOT_SVX        = 3
-BRIDGE_SLOT_COUNT      = 4
-BRIDGE_SLOT_LABELS     = ("Digital Voice Bridge", "M17 Bridge", "Phone Bridge", "SvxLink Bridge")
+BRIDGE_SLOT_ZELLO      = 4
+BRIDGE_SLOT_COUNT      = 5
+BRIDGE_SLOT_LABELS     = ("Digital Voice Bridge", "M17 Bridge", "Phone Bridge", "SvxLink Bridge", "Zello Bridge")
 PHONE_NODE             = "1001"
-DEFAULT_BRIDGE_NODES   = [ASL_BRIDGE_NODE, M17_NODE, PHONE_NODE, ""]
+DEFAULT_BRIDGE_NODES   = [ASL_BRIDGE_NODE, M17_NODE, PHONE_NODE, "", ""]
 
 _M17_USRP_DST_PORT   = 32008
 _M17_USRP_LOCAL_PORT = 34008
@@ -380,6 +387,7 @@ class AppState:
     m17_reflectors:     list                = field(default_factory=list)
     has_m17:            bool                = False
     has_svx:            bool                = False
+    has_zello:          bool                = False
     svx_nodes:          list                = field(default_factory=list)
     svx_tg:             Optional[str]       = None
 
@@ -1213,6 +1221,8 @@ def _phone_reserved_nodes() -> Set[str]:
             r.add(nd)
     if not _cfg.bridge_nodes[BRIDGE_SLOT_SVX] and _detect_svx():
         r.add(SVX_NODE)
+    if not _cfg.bridge_nodes[BRIDGE_SLOT_ZELLO] and _detect_zello():
+        r.add(ZELLO_NODE)
     return r
 
 def _phone_hand_nodes() -> Set[str]:
@@ -4326,6 +4336,8 @@ def _bridge_set() -> Set[str]:
     s = set(filter(None, _cfg.bridge_nodes))
     if not _cfg.bridge_nodes[BRIDGE_SLOT_SVX] and _detect_svx():
         s.add(SVX_NODE)
+    if not _cfg.bridge_nodes[BRIDGE_SLOT_ZELLO] and _detect_zello():
+        s.add(ZELLO_NODE)
     try:
         s.update(_phone_all_nodes())
     except Exception as e:
@@ -4345,6 +4357,8 @@ def _slot_node(slot: Optional[int]) -> str:
     node = _cfg.bridge_nodes[slot] if slot < len(_cfg.bridge_nodes) else ""
     if slot == BRIDGE_SLOT_SVX and not node:
         return SVX_NODE
+    if slot == BRIDGE_SLOT_ZELLO and not node:
+        return ZELLO_NODE
     return node
 
 def _bridge_slot_of(node: str) -> Optional[int]:
@@ -4356,6 +4370,8 @@ def _bridge_slot_of(node: str) -> Optional[int]:
             return slot
     if node == SVX_NODE and not _cfg.bridge_nodes[BRIDGE_SLOT_SVX] and _detect_svx():
         return BRIDGE_SLOT_SVX
+    if node == ZELLO_NODE and not _cfg.bridge_nodes[BRIDGE_SLOT_ZELLO] and _detect_zello():
+        return BRIDGE_SLOT_ZELLO
     try:
         if node in _phone_all_nodes():
             return BRIDGE_SLOT_PHONE
@@ -4433,6 +4449,7 @@ _detection_cache: Dict[str, Tuple[Optional[bool], float]] = {
     "sysmon": (None, 0.0),
     "m17":    (None, 0.0),
     "svx":    (None, 0.0),
+    "zello":  (None, 0.0),
     "nodelisten": (None, 0.0),
 }
 _STFU_CACHE_TTL   = 60.0
@@ -4444,6 +4461,7 @@ _NODELISTEN_PORT      = 8993
 _NODELISTEN_CACHE_TTL = 15.0
 _M17_CACHE_TTL    = 60.0
 _SVX_CACHE_TTL    = 60.0
+_ZELLO_CACHE_TTL  = 60.0
 _detection_lock = threading.Lock()
 
 class _ListCache:
@@ -4674,6 +4692,14 @@ def _svx_live_tg() -> Optional[Tuple[str, str]]:
         log.warning("_svx_live_tg: %s", e)
     _svx_live_cache.update(t=now, v=val)
     return val
+
+def _detect_zello() -> bool:
+
+    def _probe_zello() -> bool:
+        if Path(ZELLO_BIN).is_file() or any(Path(p).is_file() for p in ZELLO_UNITS):
+            return True
+        return bool(shutil.which("systemctl")) and run(["systemctl", "status", ZELLO_SERVICE], timeout=3)[1] in (0, 3)
+    return _cached_detect("zello", _ZELLO_CACHE_TTL, _probe_zello)
 
 def _svx_ready() -> bool:
     try:
@@ -7293,7 +7319,8 @@ def _link_poll_loop() -> None:
         if time.monotonic() - last_detect >= 60.0:
             last_detect = time.monotonic()
             try:
-                set_state(has_stfu=_detect_stfu(), has_echo=_detect_echo(), has_svx=_detect_svx())
+                set_state(has_stfu=_detect_stfu(), has_echo=_detect_echo(), has_svx=_detect_svx(),
+                          has_zello=_detect_zello())
             except Exception as e:
                 log.warning("_link_poll_loop: capability re-detect error: %s", e)
 
@@ -10386,6 +10413,10 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
                 <input id="cfg-bridge-node-3" class="cfg-inp" type="text" inputmode="numeric" placeholder="e.g. 1900" maxlength="10" title="The private node SvxLink USRP is wired to (blank = 1900)">
               </div>
               <div class="cfg-field">
+                <label class="cfg-lbl" for="cfg-bridge-node-4">Zello Bridge</label>
+                <input id="cfg-bridge-node-4" class="cfg-inp" type="text" inputmode="numeric" placeholder="e.g. 1918" maxlength="10" title="The private node asl-zello-bridge is wired to (blank = 1918)">
+              </div>
+              <div class="cfg-field">
                 <label class="cfg-lbl" for="cfg-port">Web UI Port</label>
                 <input id="cfg-port" class="cfg-inp" type="text" inputmode="numeric" placeholder="e.g. 8989" maxlength="5">
               </div>
@@ -13092,8 +13123,8 @@ async function cfgLoad(){
     const d=await(await fetch('/api/config')).json();
     byId('cfg-callsign').value=d.callsign||'';
     byId('cfg-asl-node').value=d.asl_node||'';
-    const bn=Array.isArray(d.bridge_nodes)?d.bridge_nodes:['','','',''];
-    for(let i=0;i<4;i++){
+    const bn=Array.isArray(d.bridge_nodes)?d.bridge_nodes:['','','','',''];
+    for(let i=0;i<5;i++){
       const el=byId('cfg-bridge-node-'+i);
       if(el)el.value=bn[i]||'';
     }
@@ -13115,7 +13146,7 @@ async function cfgLoad(){
 async function cfgSave(){
   const callsign=byId('cfg-callsign').value.trim().toUpperCase();
   const asl_node=byId('cfg-asl-node').value.trim();
-  const bridge_nodes=[0,1,2,3].map(i=>{
+  const bridge_nodes=[0,1,2,3,4].map(i=>{
     const el=byId('cfg-bridge-node-'+i);
     return el?el.value.trim():'';
   });
@@ -16471,11 +16502,14 @@ def startup() -> None:
     has_dvs = _detect_dvs()
     has_m17 = _detect_m17()
     has_svx = _detect_svx()
-    set_state(has_asl=has_asl, has_dvs=has_dvs, has_m17=has_m17, has_svx=has_svx)
+    has_zello = _detect_zello()
+    set_state(has_asl=has_asl, has_dvs=has_dvs, has_m17=has_m17, has_svx=has_svx, has_zello=has_zello)
     if has_m17:
         log.info("M17 bridge detected — tab enabled")
     if has_svx:
         log.info("SvxLink USRP detected — SVX tab enabled")
+    if has_zello:
+        log.info("asl-zello-bridge detected — node %s counts as the Zello bridge", ZELLO_NODE)
 
     cs = _read_callsign()
     set_state(callsign=cs)
@@ -16934,7 +16968,7 @@ def main() -> None:
     pad = " " * max(0, 32 - len(_cfg.asl_node))
     lpad = " " * max(0, 15 - len(str(_cfg.port)))
     npad = " " * max(0, 24 - len(ip) - len(str(_cfg.port)))
-    _bridge_short_labels = ("Digital", "M17", "Phone", "SvxLink")
+    _bridge_short_labels = ("Digital", "M17", "Phone", "SvxLink", "Zello")
     _bridge_lines = []
     for _i in range(BRIDGE_SLOT_COUNT):
         _val = _cfg.bridge_nodes[_i] or "—"

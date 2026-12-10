@@ -1,6 +1,16 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_122_20261206.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_123_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.123 (2026-12-10)
+
+Zello stage 1 of 5: Node Controller knows the Zello bridge and gets a fifth bridge slot. This is a release: a new bridge slot and a new detection. Full build only.
+
+- **Zello Bridge**, a fifth field on the Edit tab beside SvxLink Bridge (blank means 1918, the node 44helper's Zello tab adds). `bridge_nodes` in `asl_dvs.conf` now holds five values.
+- **Detection:** asl-zello-bridge counts as installed when its program (`/opt/asl-zello-bridge/venv/bin/asl-zello-bridge`) or its unit file is there, or `systemctl status` knows it; checked every 60 s like SvxLink.
+- With the Zello Bridge field blank, node 1918 counts as a bridge node wherever Node Controller checks (the link poller, the watchdog, Connect by number, the phone node picker) when the bridge is installed, so it is never taken for a foreign link. The startup banner lists the fifth slot.
+- **Mixed versions:** an older Node Controller keeps four values when it saves, which drops the fifth; blank means 1918, so nothing changes on a node with the default.
+- The Zello tab itself comes in 9.3.124. Tests: `ci/test_nodecontrol_zello.py` (the slot, blank means 1918, 1918 a bridge only when installed, an old four-value list padded).
 
 ## 9.3.122 (2026-12-06)
 
