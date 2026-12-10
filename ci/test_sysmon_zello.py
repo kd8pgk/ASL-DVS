@@ -150,5 +150,24 @@ class ExtraChecks(unittest.TestCase):
         self.assertIn("3 ", r["chan_usrp"]["value"])
 
 
+class LogCard(unittest.TestCase):
+    def test_log_action_reads_the_journal_with_a_safe_count(self):
+        seen = []
+        class H:
+            def send_json(self, d, code=200):
+                self.d = d
+        h = H()
+        j = "-- Journal begins --\n2026-12-10T10:00:00+0000 h b[1]: INFO:Z:Logged in!\n"
+        def fake_run(argv, timeout=5):
+            seen.append(argv)
+            return j
+        with mock.patch.object(SM, "_run", fake_run), mock.patch("os.geteuid", lambda: 0):
+            SM._route_zello_post(h, {"action": "log", "lines": "999"})
+        self.assertTrue(h.d["ok"])
+        self.assertEqual(h.d["lines"], ["2026-12-10T10:00:00+0000 h b[1]: INFO:Z:Logged in!"])
+        self.assertIn("200", seen[0])
+        self.assertEqual(seen[0][:3], ["journalctl", "-u", "asl-zello-bridge"])
+
+
 if __name__ == "__main__":
     unittest.main()
