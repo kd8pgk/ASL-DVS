@@ -1,6 +1,18 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_117_20261210.py`. Newest entries first.
+Current file: `sysmon_v6_13_118_20261210.py`. Newest entries first.
+
+## 6.13.118 (2026-12-10)
+
+Zello tab, stage 2 of 5: six more checks on the Compatibility card. This is a release: new checks.
+
+- **Restarts after a crash:** `RestartUSec` and `StartLimitIntervalUSec` of asl-zello-bridge. Upstream's unit restarts with no delay, so a few quick crashes make systemd give up ("start request repeated too quickly"); the fix points at 44helper's Zello step 6 (or a drop-in with `RestartSec=2` and `StartLimitIntervalSec=0`).
+- **Clock synced:** Zello refuses a login token made with the wrong time (not authorized).
+- **Private key private and valid** (Friends & Family): the key file is readable by root only and openssl can read it.
+- **PyOgg loads** in the bridge's own Python (only when the venv is there).
+- **Bridge node linked to the main node:** the node found by its ports in the main node's `rpt lstats`. Not linked is a note, not a failure (Node Controller links it while its Zello tab is open).
+- **chan_usrp receive queue:** counts `Receive queue exceeds the threshold` lines in the Asterisk log. A warning, explained as a known AllStarLink limit (chan_usrp's queue of 25 packets against Zello's bursts, app_rpt issue #1223), not a setup error.
+- Tests in `ci/test_sysmon_zello.py` (all passing, and each problem named with its fix).
 
 ## 6.13.117 (2026-12-10)
 

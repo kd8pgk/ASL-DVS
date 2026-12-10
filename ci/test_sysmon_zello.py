@@ -110,5 +110,45 @@ class SharedState(unittest.TestCase):
         self.assertFalse(st["authenticated"])
 
 
+class ExtraChecks(unittest.TestCase):
+    def run_checks(self, show, sync, key_mode, links, log_text):
+        d = tempfile.mkdtemp(dir=WORK)
+        kp = os.path.join(d, "zello.key")
+        key = subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:1024"],
+                             capture_output=True, text=True, check=True).stdout
+        with open(kp, "w") as fh:
+            fh.write(key)
+        os.chmod(kp, key_mode)
+        def fake_run(argv, timeout=5):
+            if argv[0] == "systemctl":
+                return show
+            if argv[0] == "timedatectl":
+                return sync
+            return ""
+        cfg = {"env": {"ZELLO_PRIVATE_KEY": kp}, "mode": "free"}
+        with mock.patch.object(SM, "_run", fake_run), \
+             mock.patch.object(SM, "_nl_main_node", lambda cfg: "652702"), \
+             mock.patch.object(SM, "_nl_lstats", lambda node: (True, links)), \
+             mock.patch.object(SM, "_ph_tail", lambda p: log_text):
+            rows = SM._zello_extra_checks(cfg, {"service_installed": True}, {"id": "1918"})
+        return {r["key"].split(" ")[0] + (" " + r["key"].split(" ")[1] if r["key"].startswith("Node") else ""): r for r in rows}
+
+    def test_all_good(self):
+        r = self.run_checks("RestartUSec=2s\nStartLimitIntervalUSec=0", "yes", 0o600, ["1918"], "nothing\n")
+        self.assertTrue(all(x["status"] == "pass" for x in r.values()), r)
+
+    def test_problems_are_named(self):
+        r = self.run_checks("RestartUSec=100ms\nStartLimitIntervalUSec=10s", "no", 0o644, [],
+                            "x WARNING chan_usrp.c: Receive queue exceeds the threshold of 25\n" * 3)
+        self.assertEqual(r["Restarts"]["status"], "warn")
+        self.assertEqual(r["Clock"]["status"], "fail")
+        self.assertEqual(r["Private"]["status"], "fail")
+        self.assertIn("chmod 600", r["Private"]["fix"])
+        self.assertEqual(r["Node 1918"]["status"], "info")
+        self.assertEqual(r["chan_usrp"]["status"], "warn")
+        self.assertIn("#1223", r["chan_usrp"]["fix"])
+        self.assertIn("3 ", r["chan_usrp"]["value"])
+
+
 if __name__ == "__main__":
     unittest.main()
