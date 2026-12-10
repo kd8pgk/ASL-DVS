@@ -1,6 +1,14 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_2_20261210.py`. Newest entries first.
+Current file: `noderecorder_v0_22_3_20261210.py`. Newest entries first.
+
+## 0.22.3 (2026-12-10)
+
+Zello is a mode on the Tune card and in schedules. This is a release.
+
+- **Tune card: ZELLO** works as in Node Talker 0.17.3: a saved or typed channel; Connect sets the bridge's channel (restarting it only when the channel changed) and links the Zello bridge node; Disconnect unlinks the node.
+- **Schedules** can record a Zello channel (mode ZELLO, field Channel); a scheduled recording checks the Zello bridge node is linked.
+- The favorite and tune functions stay exact copies of Node Talker 0.17.3's.
 
 ## 0.22.2 (2026-12-10)
 

@@ -1,6 +1,15 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_2_20261210.py`. Newest entries first.
+Current file: `nodetalker_v0_17_3_20261210.py`. Newest entries first.
+
+## 0.17.3 (2026-12-10)
+
+Zello is a mode on the Tune card and in favorites. This is a release.
+
+- **Tune card: ZELLO.** Pick ZELLO, then a channel from Node Controller's saved Zello channels (its `[ZELLO]` section) or type a channel name (1 to 128 characters, no `|`). **Connect** sets the bridge's channel (`ZELLO_CHANNEL` in asl-zello-bridge's settings, 0600), reloads systemd and restarts the bridge only when the channel changed or the bridge was stopped, then links the Zello bridge node. **Disconnect** unlinks the bridge node; the bridge stays on its channel.
+- **Favorites.** A Zello channel can be saved as a favorite (section `[ZELLO]`, `label|channel`) and connected from the Connect tab.
+- It needs the bridge set up on 44helper's Zello tab first, and says so when it is not.
+- Node Recorder keeps exact copies of the new functions and of the changed favorite and tune functions.
 
 ## 0.17.2 (2026-12-10)
 
