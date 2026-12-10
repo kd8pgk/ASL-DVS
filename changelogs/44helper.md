@@ -1,6 +1,19 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_81_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_82_20261210.py`. Newest entries first.
+
+## 0.1.82 (2026-12-10)
+
+Zello stage 2 of 6: the account card collects everything Zello needs before anything is installed. This is a release: a new card, a new route and new files written.
+
+- **Zello account card** with a **Friends & Family (free)** / **Zello Work** choice and a checklist to tick first. Free: a dedicated account made in the phone app, email verified if the channel needs it, the channel joined and a test talk heard, signed out of the app, the developer profile submitted, and the Issuer and Private Key copied (the Sample Development Token is not used: the bridge makes its own tokens). Work: a network user allowed to talk, the channel name copied exactly, signed out of the app.
+- **Fields:** username, password, channel; Free adds issuer and private key, Work adds the network name (which gives `https://<name>.zellowork.com` and `wss://zellowork.io/ws/<name>`). Optional: RX/TX gain, log level, and with the G4ZWH fork its time-outs and key-up lead-in (its status page is turned on at 127.0.0.1:8099).
+- **Saved in one place each.** Account values and the password go straight into the bridge's own settings file, `/etc/systemd/system/asl-zello-bridge.service.d/override.conf` (0600), the file SysMon's Zello tab already reads and edits; lines that are not 44helper's are kept. The key goes to `/etc/asl-zello-bridge/zello.key` (0600, folder 0700), outside `/opt/asl-zello-bridge` so the install's download can run and the key survives a purge. `44helper.conf` keeps only the mode, the Work network name and the ticked items. The password and key are never sent back to the page ("Saved ✓", leave empty to keep).
+- **Checks on Save:** every required field; the key is cleaned (Windows line endings, stray spaces) and refused if it is the sample token, has its lines joined, lacks its BEGIN/END lines or is passphrase-protected, then tested with `openssl pkey` before it replaces the saved one; an issuer that is a token is refused. A refused save writes nothing.
+- **Escaping for systemd.** Values are written as `Environment=KEY="value"` with `%` doubled and quote marks and backslashes escaped, so a password with those characters reaches the bridge unchanged.
+- **Forget saved account** removes the settings file and the key after a question.
+- The card shows **Complete** or what is still missing (fields and unticked items). Stage 4's install steps need it complete.
+- Route: `POST /api/zello/account` (`save`, `ticks`, `mode`, `forget`); `GET /api/zello/status` gains `account`. Tests: `ci/test_h44_zello.py` (escaping round trips, keeping other lines, key checks, file modes, blank fields keeping saved values, Work mode, the checklist, fork settings, forget).
 
 ## 0.1.81 (2026-12-10)
 
