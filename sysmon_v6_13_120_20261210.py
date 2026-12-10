@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.119"
+VERSION      = "6.13.120"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -84,6 +84,8 @@ _DEFAULT_CONFIG = {
             "ysfgateway.service |  | - | - | -\n"
             "__GROUP__:M17\n"
             "usrp2m17.service |  | - | - | -\n"
+            "__GROUP__:Zello\n"
+            "asl-zello-bridge.service |  | - | - | -\n"
         ),
     },
     "asldvs": {
@@ -4170,7 +4172,11 @@ body.tab-edit #zone-content{
 
     <div class="stfu-tab-hdr">
       <span class="stfu-tab-title">Zello — asl-zello-bridge</span>
-      <button class="btn btn-blue btn-sm" onclick="loadZello()">↻ Refresh</button>
+      <span style="display:flex;gap:.4rem">
+        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, zelloText)"
+          title="Copy every card on this tab as text. Passwords are shown as &lt;hidden&gt;">⎘ Copy all</button>
+        <button class="btn btn-blue btn-sm" onclick="loadZello()">↻ Refresh</button>
+      </span>
     </div>
 
     <div class="s3-card">
@@ -11596,6 +11602,7 @@ async function loadZello() {
   }
 
   _zelloOverridePath = d.override_path || "";
+  window._zelloLast = d;
 
   _zelloRenderInstall("zello-body-install", "zello-badge-install", d.install || {});
   _zelloRenderStatus("zello-body-status", d.status || {}, d.install || {});
@@ -11664,6 +11671,48 @@ function zelloLogText() {
   const out = _dtStamp("Zello - asl-zello-bridge log");
   out.push(`[${_zelloLog.path}] last ${body.length} lines`);
   return out.concat(body).join("\n");
+}
+
+
+function zelloText() {
+  const d = window._zelloLast;
+  if (!d) return "";
+  const out = _dtStamp("Zello - asl-zello-bridge");
+  const inst = d.install || {};
+  out.push("[Installation]");
+  out.push(..._dtTable(["Item", "Value"], [
+    ["Program", inst.binary_ok ? (inst.binary_path || "found") : "not found"],
+    ["Service file", inst.service_installed ? (inst.service_path || "found") : "not installed"],
+    ["Service", inst.service_active ? "active" : "inactive"],
+    ["At boot", inst.service_enabled ? "enabled" : "not enabled"],
+  ]).map(l => "  " + l));
+  const st = d.status || {};
+  out.push("", "[Live status]");
+  out.push("  Logged in: " + (st.authenticated ? "yes" : "no") + "   Channel ready: " + (st.channel_ready ? "yes" : "no") +
+           (st.currently_keyed ? "   On air: " + (st.keyed_by || "unknown") : ""));
+  if (st.last_activity) out.push("  Last activity: " + st.last_activity + (st.last_activity_at ? " (" + st.last_activity_at + ")" : ""));
+  if (st.last_warn) out.push("  Warning: " + st.last_warn);
+  if (st.last_error) out.push("  Error: " + st.last_error);
+  if (st.health) out.push("  G4ZWH status page: " + (st.health.ok ? "ok" : ("not ok" + (st.health.error ? " (" + st.health.error + ")" : ""))));
+  const cfg = d.config || {};
+  out.push("", "[Configuration] " + (cfg.mode === "work" ? "Zello Work" : "Zello Friends & Family") + " - " + (cfg.override_path || ""));
+  let group = "";
+  (cfg.fields || []).forEach(fd => {
+    if (fd.group) { group = fd.group; out.push("  " + group + ":"); return; }
+    const val = fd.masked ? (fd.secret || fd.set ? "<hidden>" : "not set") : (fd.value == null || fd.value === "" ? "not set" : fd.value);
+    out.push("    " + fd.label + ": " + val);
+  });
+  const rows = (d.compat || []).map(c => [String(c.status || "").toUpperCase(), c.key, c.value == null ? "" : String(c.value)]);
+  const bad = (d.compat || []).filter(c => c.status === "fail").length;
+  out.push("", `[Checks] ${rows.length} checks, ${bad} failed`);
+  out.push(..._dtTable(["Status", "Check", "Value"], rows).map(l => "  " + l));
+  (d.compat || []).filter(c => c.fix && c.status !== "pass").forEach(c => out.push("  fix (" + c.key + "): " + c.fix));
+  const log = _zelloLogLines(50);
+  if (log.length) {
+    out.push("", "[Zello log] last " + log.length + " lines");
+    out.push(...log);
+  }
+  return out.join("\n");
 }
 
 async function zelloOpenEditor() {
