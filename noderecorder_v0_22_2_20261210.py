@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.22.1"
+VERSION = "0.22.2"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -4580,6 +4580,111 @@ def svx_now():
     return text
 
 
+def zello_bridge_state(health_port="", lines=200):
+    import json
+    import re
+    import subprocess
+    import urllib.request
+    try:
+        raw = subprocess.run(["journalctl", "-u", "asl-zello-bridge", "-n", str(int(lines)), "--no-pager", "-o", "short-iso"],
+                             capture_output=True, text=True, timeout=8).stdout or ""
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raw = ""
+    st = {"authenticated": False, "channel_ready": False, "currently_keyed": False, "keyed_by": None,
+          "radio_keyed": False, "last_activity": None, "last_activity_ts": "", "last_warn": None,
+          "last_error": None, "journal_ok": bool(raw), "health": None}
+    ts_re = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+    unkeyed = re.compile(r"UnKeyed:(\S+)(?:\s*\(([\d.]+)s\))?")
+    keyed = re.compile(r"(?<!Un)Keyed:(\S+)\s*$")
+    for line in raw.splitlines():
+        m = ts_re.match(line)
+        ts = m.group(1) if m else ""
+        if "Logged in!" in line:
+            st["authenticated"] = True
+            st["last_error"] = None
+        elif "Channel is ready" in line:
+            st["channel_ready"] = True
+        elif "Websocket closed" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False, radio_keyed=False,
+                      last_warn="Websocket closed")
+        elif "Kicked from channel" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False,
+                      last_error="Kicked from channel")
+        elif "not authorized" in line or "Authentication failed" in line:
+            st.update(authenticated=False, channel_ready=False, last_error="Not authorized")
+        elif "Authentication timeout" in line:
+            st["last_warn"] = "Zello did not answer the login"
+        elif "Woodpecker protection triggered" in line or "woodpecker prohibited" in line:
+            st["last_warn"] = "Woodpecker protection (rate-limited by Zello)"
+        elif "Channel not ready" in line or "channel is not ready" in line:
+            st["channel_ready"] = False
+            st["last_warn"] = "Channel not ready"
+            continue
+        mu = unkeyed.search(line)
+        mk = None if mu else keyed.search(line)
+        if mu:
+            user, dur = mu.group(1), mu.group(2)
+            if user == "USRP":
+                st["radio_keyed"] = False
+            else:
+                st["currently_keyed"] = False
+                st["keyed_by"] = None
+            st["last_activity"] = f"UnKeyed: {user} ({dur}s)" if dur else f"UnKeyed: {user}"
+            st["last_activity_ts"] = ts
+        elif mk:
+            user = mk.group(1)
+            if user == "USRP":
+                st["radio_keyed"] = True
+            else:
+                st["currently_keyed"] = True
+                st["keyed_by"] = user
+            st["last_activity"] = f"Keyed: {user}"
+            st["last_activity_ts"] = ts
+    if str(health_port).isdigit():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(health_port)}/", timeout=2) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            z = data.get("zello") if isinstance(data.get("zello"), dict) else {}
+            st["health"] = {"ok": bool(data.get("ok")), "logged_in": bool(z.get("logged_in")),
+                            "channel_ready": bool(z.get("channel_ready"))}
+            st["authenticated"] = st["health"]["logged_in"]
+            st["channel_ready"] = st["health"]["channel_ready"]
+        except (OSError, ValueError) as e:
+            st["health"] = {"ok": False, "error": str(e)[:200]}
+    return st
+
+
+def zello_text():
+    if not _svc_active(ZELLO_SERVICE):
+        return "bridge stopped"
+    env = _zello_env()
+    chan = env.get("ZELLO_CHANNEL", "") or "no channel"
+    st = zello_bridge_state(env.get("HEALTH_PORT", ""), 200)
+    if st["last_error"]:
+        return f"{chan} · {st['last_error'].lower()}"
+    if not st["journal_ok"]:
+        return chan
+    if not st["authenticated"]:
+        return f"{chan} · logging in"
+    if not st["channel_ready"]:
+        return f"{chan} · not ready"
+    if st["currently_keyed"] and st["keyed_by"]:
+        return f"{chan} · {st['keyed_by']}"
+    return chan
+
+
+_zello_cache = {"t": -1e9, "v": ""}
+
+
+def zello_now():
+    now = time.monotonic()
+    if now - _zello_cache["t"] < ZELLO_TTL_SEC or WARM.stale_ok(_zello_cache["t"]):
+        return _zello_cache["v"]
+    text = zello_text()
+    _zello_cache.update(t=now, v=text)
+    return text
+
+
 def _bridge_tune(n, nc, dvs, m17_now, dig, m17):
     if nc:
         if n == m17 and m17_now:
@@ -4610,6 +4715,9 @@ def live_link(links, links_ok, nc, favs):
     for l in links:
         if svx and l["node"] == svx:
             bridge = ("SVX", svx_now(), "linking" if str(l.get("state", "")).upper().startswith("CONN") else "connected")
+            break
+        if zello and l["node"] == zello:
+            bridge = ("ZELLO", zello_now(), "linking" if str(l.get("state", "")).upper().startswith("CONN") else "connected")
             break
         if l["node"] in (dig, m17):
             mode, label = _bridge_tune(l["node"], nc, dvs, m17_now, dig, m17)
@@ -7424,7 +7532,7 @@ async function doShutdown() {
 }
 function fmtDb(db) { return db <= -119 ? '-inf' : ((Math.round(db) || 0) + ' dBFS'); }
 function dbPct(db) { return Math.max(0, Math.min(100, (db + 60) / 60 * 100)); }
-function modeName(m) { return m === 'DSTAR' ? 'D-STAR' : m; }
+function modeName(m) { return m === 'DSTAR' ? 'D-STAR' : m === 'ZELLO' ? 'Zello' : m; }
 let linkedNodes = new Set();
 async function setupCheck() {
   if ($('setup-dlg').open) return;
@@ -8811,6 +8919,7 @@ html[data-theme="light"] *{text-shadow:none!important}
 #c-mode[data-mode="M17"]{color:rgb(212,102,255)!important}
 .lk-badge[data-mode="M17"]{border-color:rgb(212,102,255)!important;color:rgb(212,102,255)!important}
 .lk-badge[data-mode="SVX"]{border-color:rgb(212,255,0)!important;color:rgb(212,255,0)!important}
+.lk-badge[data-mode="ZELLO"]{border-color:rgb(255,170,34)!important;color:rgb(255,170,34)!important}
 /* v0.9.64.1: Connect card Connect/Disconnect buttons match the Tune card pair and fill the row */
 #tab-connect .sel-card .btn-pair{gap:var(--tn-gap)}
 #tab-connect .sel-card .btn-pair>.btn{flex:1 1 0;width:auto;min-width:0;min-height:var(--tn-h);padding:0 14px}

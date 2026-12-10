@@ -1,6 +1,13 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_1_20261210.py`. Newest entries first.
+Current file: `noderecorder_v0_22_2_20261210.py`. Newest entries first.
+
+## 0.22.2 (2026-12-10)
+
+The link badge shows the Zello channel. This is a release.
+
+- **ZELLO badge.** While the Zello bridge node is linked, the link badge reads ZELLO and the channel (with who is talking, or why the bridge is not on the channel), and key-ups through the bridge are labelled ZELLO and the channel in the key-up list; a recording started while it is linked is named after the channel.
+- `zello_bridge_state` is copied unchanged from `shared/confio.py`; `zello_text` and `zello_now` are exact copies of Node Talker 0.17.2's.
 
 ## 0.22.1 (2026-12-10)
 
