@@ -227,5 +227,35 @@ class NoPasswordToPage(unittest.TestCase):
         self.assertIn("type the password", d["message"])
 
 
+class LogFilterTests(unittest.TestCase):
+    def run_filter(self, lines):
+        import json
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        with open(SM.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        m = re.search(r"function _svxHideLog\(line\) \{\n.*?\n\}", src, re.S)
+        self.assertIsNotNone(m, "the page has no _svxHideLog")
+        js = m.group(0) + "\nconsole.log(JSON.stringify(" + json.dumps(lines) + ".map(_svxHideLog)));"
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_key_up_lines_keep_the_callsign(self):
+        lines = ["2026-12-10T12:00:00 n asl-zello-bridge[1]: Keyed:W8XYZ",
+                 "2026-12-10T12:00:04 n asl-zello-bridge[1]: UnKeyed:W8XYZ (4.2s)",
+                 "Keyed:USRP", "passed: 3 checks"]
+        self.assertEqual(self.run_filter(lines), lines)
+
+    def test_secrets_are_still_hidden(self):
+        got = self.run_filter(["ZELLO_PASSWORD=abc", "x: password: hunter2", "AUTH_KEY=abc", "api_key: abc",
+                               "apiKey=abc", "SECRET_TOKEN=abc", "secrets: abc", "PASSWORD = abc"])
+        for line in got:
+            self.assertTrue(line.endswith("<hidden>"), line)
+            self.assertNotIn("abc", line)
+            self.assertNotIn("hunter2", line)
+
+
 if __name__ == "__main__":
     unittest.main()
