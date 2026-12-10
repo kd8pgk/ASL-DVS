@@ -324,5 +324,89 @@ class InstallGate(unittest.TestCase):
                 self.assertNotIn("\n", st["cmd"], st["id"])
 
 
+RPT = """[general]
+
+[nodes]
+652702 = radio@127.0.0.1/652702,NONE
+
+[node-main](!)
+rxchannel = SimpleUSB/usb
+duplex = 1
+
+[652702](node-main)
+rxchannel = SimpleUSB/usb
+"""
+
+
+class BridgeNode(ZelloBase):
+    def setUp(self):
+        super().setUp()
+        self.files = {h44._CFGR_RPT: RPT.encode(), h44._CFGR_EXT: b"[radio-secure]\nexten => 652702,1,rpt,652702\n"}
+        self.written = {}
+        real = self.saved["_cfgr_read_real"] = h44._cfgr_read
+        for name in ("_cfgr_write_file", "_cfgr_auto_point", "_cfgr_meta_of", "_cfgr_installed", "_cfgr_bindport"):
+            self.saved[name] = getattr(h44, name)
+        h44._cfgr_read = lambda path: self.files.get(path) if path in self.files else (real(path) if path == h44._ZL_OVERRIDE else None)
+        def write(path, data, uid, gid, mode):
+            self.files[path] = data
+            self.written[path] = data
+            return "written"
+        h44._cfgr_write_file = write
+        h44._cfgr_auto_point = lambda reason, groups: ("auto1", [])
+        h44._cfgr_meta_of = lambda path: (None, None, 0o644)
+        h44._cfgr_installed = lambda: {}
+        h44._cfgr_bindport = lambda: "4569"
+
+    def tearDown(self):
+        h44._cfgr_read = self.saved.pop("_cfgr_read_real")
+        super().tearDown()
+
+    def save_account(self):
+        h44._dispatch_zello_account({"action": "save", "mode": "work", "username": "u", "password": "SECRETPW",
+                                     "channel": "c", "network": "net"})
+
+    def test_preview_changes_nothing_and_never_shows_the_password(self):
+        self.save_account()
+        r = h44._dispatch_zello_node({"action": "bridge_preview"})
+        self.assertTrue(r["success"], r)
+        self.assertIn("[1918]", r["output"])
+        self.assertIn("USRP/127.0.0.1:34012:32012", r["output"])
+        self.assertNotIn("SECRETPW", r["output"])
+        self.assertEqual(self.written, {})
+
+    def test_add_wires_the_node_and_sets_the_bridge_ports(self):
+        self.save_account()
+        h44._zl_override_write({"USRP_RXPORT": "1", "USRP_TXPORT": "2"})
+        r = h44._dispatch_zello_node({"action": "bridge"})
+        self.assertTrue(r["success"], r)
+        self.assertNotIn("SECRETPW", r["output"])
+        rpt = self.files[h44._CFGR_RPT].decode()
+        self.assertIn("[1918](node-main)", rpt)
+        self.assertIn("rxchannel = USRP/127.0.0.1:34012:32012", rpt)
+        env = h44._zl_env_parse(open(h44._ZL_OVERRIDE).read())
+        self.assertEqual((env["USRP_RXPORT"], env["USRP_TXPORT"]), ("34012", "32012"))
+        self.assertEqual(env["ZELLO_PASSWORD"], "SECRETPW")
+        self.assertEqual(stat.S_IMODE(os.stat(h44._ZL_OVERRIDE).st_mode), 0o600)
+        self.assertNotIn(h44._ZL_OVERRIDE, self.written)
+        w = h44._zl_wiring()
+        self.assertTrue(w["wired"])
+        self.assertEqual(w["node"], "1918")
+        again = h44._dispatch_zello_node({"action": "bridge"})
+        self.assertIn("already wired", again["output"])
+
+    def test_taken_node_and_ports_move_to_the_next_free(self):
+        self.files[h44._CFGR_RPT] = (RPT + "\n[1918]\nrxchannel = USRP/127.0.0.1:34012:32012\n").encode()
+        pick = h44._zl_bridge_pick("")
+        self.assertNotEqual(pick[0], "1918")
+        self.assertEqual(pick[1:3], (34013, 32013))
+
+    def test_remove_takes_out_the_node_44helper_added(self):
+        self.save_account()
+        h44._dispatch_zello_node({"action": "bridge"})
+        r = h44._dispatch_zello_node({"action": "remove"})
+        self.assertTrue(r["success"], r)
+        self.assertNotIn("[1918]", self.files[h44._CFGR_RPT].decode())
+
+
 if __name__ == "__main__":
     unittest.main()

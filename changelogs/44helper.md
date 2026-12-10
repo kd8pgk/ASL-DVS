@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_84_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_85_20261210.py`. Newest entries first.
+
+## 0.1.85 (2026-12-10)
+
+Zello stage 5 of 6: the Zello bridge node. This is a release: a new card that changes rpt.conf, the bridge settings and the port scan.
+
+- **Zello bridge node card (7).** **Add Zello bridge node** adds a private node with a USRP channel through the Config tab's own private-node code, like Add SvxLink bridge node: node 1918 and `USRP/127.0.0.1:34012:32012` by default, or the next free node number and port pair when those are taken (a typed number is used as given); the quiet bridge profile (no telemetry, no hang time, no courtesy tone); the template of the main node; the dialplan and `[nodes]` lines. The current files are saved first as an automatic copy. **Preview** shows the rpt.conf changes and writes nothing.
+- **The bridge's ports follow the node.** After rpt.conf, `USRP_RXPORT` (the bridge listens) and `USRP_TXPORT` (the bridge sends to Asterisk) are set in the bridge's settings file and kept for the account card. That file is written on its own, never through the preview diff, so the password is never shown.
+- **Already wired** is recognised (a node whose `rxchannel` matches the bridge's ports): the card shows **Wired: node N** and changes nothing; ports that do not match are shown as such. **Remove bridge node** takes out a node 44helper added. **Restart Asterisk** restarts the ASL3 services (after a question).
+- **Zello in the USRP scan.** The Config tab's USRP pairing and port checks now read the bridge's settings (`USRP_RXPORT`/`USRP_TXPORT`), so its node shows as paired with Zello and its port counts as taken. The preflight shows a wired node as passed.
+- Route: `POST /api/zello/node` (`bridge_preview`, `bridge`, `remove_preview`, `remove`, `restart`); `GET /api/zello/status` gains `wiring`. Tests in `ci/test_h44_zello.py` with a sample ASL3 rpt.conf: preview writes nothing and never shows the password, add wires the node and sets the ports (file stays 0600, password kept), a second add changes nothing, taken node and ports move to the next free pair, remove takes the node out.
 
 ## 0.1.84 (2026-12-10)
 

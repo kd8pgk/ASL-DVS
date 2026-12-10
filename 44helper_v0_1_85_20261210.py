@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.84"
+APP_VERSION = "0.1.85"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -7138,6 +7138,10 @@ def _zl_pf_node() -> dict:
     for port, who, _where in _cfgr_listeners():
         if port.isdigit() and who != "Zello":
             busy.add(int(port))
+    w = _zl_wiring_safe()
+    if w.get("wired"):
+        return _zl_chk("node", "Bridge node and ports", "pass",
+                       f"Already wired: node {w['node']}, USRP/127.0.0.1:{w['a']}:{w['b']}.")
     issues = []
     if _ZL_NODE_DEFAULT in sc["used"]:
         issues.append(f"node {_ZL_NODE_DEFAULT} is already in rpt.conf")
@@ -7177,7 +7181,14 @@ def _zl_status(force: bool = False) -> dict:
     checks = _zl_preflight(force)
     return {"preflight": checks, "preflight_ok": not any(c["status"] == "fail" for c in checks),
             "source": _zl_source(), "mode": _zl_mode(), "installed": _zl_installed(),
-            "sources": {k: v["label"] for k, v in _ZL_SOURCES.items()}, "account": _zl_account()}
+            "sources": {k: v["label"] for k, v in _ZL_SOURCES.items()}, "account": _zl_account(),
+            "wiring": _zl_wiring_safe()}
+
+def _zl_wiring_safe() -> dict:
+    try:
+        return _zl_wiring()
+    except Exception as e:
+        return {"wired": False, "error": str(e)}
 
 
 _ZL_ENV_KEYS = ("USRP_BIND", "USRP_HOST", "USRP_RXPORT", "USRP_TXPORT", "USRP_GAIN_RX_DB", "USRP_GAIN_TX_DB",
@@ -7822,6 +7833,105 @@ def _dispatch_zello_action(payload: dict) -> dict:
 
 def _route_zello_script(query: dict) -> tuple[int, str, bytes]:
     return 200, "application/json", json.dumps(_ZL_SCRIPTS).encode("utf-8")
+
+
+def _cfgr_zello_usrp(override: dict[str, bytes] | None = None) -> dict | None:
+    t = _cfgr_text(_ZL_OVERRIDE, override)
+    if t is None:
+        return None
+    env = _zl_env_parse(t)
+    if not (env.get("USRP_RXPORT") or env.get("USRP_TXPORT")):
+        return None
+    return {"listen": env.get("USRP_RXPORT", ""), "send": env.get("USRP_TXPORT", ""),
+            "where": "asl-zello-bridge override.conf"}
+
+def _zl_wiring() -> dict:
+    pairs = [p for p in _cfgr_usrp_scan()["pairs"] if p.get("bridge") == "Zello"]
+    ok = [p for p in pairs if p.get("state") == "ok"]
+    p = (ok or pairs or [None])[0]
+    if p is None:
+        return {"wired": False}
+    return {"wired": p["state"] == "ok", "node": str(p["node"]), "a": p["a"], "b": p["b"], "state": p["state"],
+            "send": p.get("send", "")}
+
+def _zl_bridge_pick(node_want: str) -> tuple[str, int, int, list[str]] | str:
+    rpt_b = _cfgr_read(_CFGR_RPT)
+    if rpt_b is None:
+        return f"{_CFGR_RPT} not found. Install ASL3 first."
+    sc = _pn_scan(_cfgr_lines(rpt_b.decode("utf-8", "replace")))
+    notes: list[str] = []
+    node = node_want or _ZL_NODE_DEFAULT
+    if not node_want and node in sc["used"]:
+        node = _pn_next_free(sc["used"])
+        if not node:
+            return "No free private node number left (1000-1999)."
+        notes.append(f"Node {_ZL_NODE_DEFAULT} is already in rpt.conf, so the next free number, {node}, is used.")
+    busy = set(sc["ports"])
+    for port, who, _where in _cfgr_listeners():
+        if who != "Zello" and port.isdigit():
+            busy.add(int(port))
+    for k in range(100):
+        tx, rx = _ZL_TX_DEFAULT + k, _ZL_RX_DEFAULT + k
+        if tx not in busy and rx not in busy:
+            if k:
+                notes.append(f"Ports {_ZL_TX_DEFAULT}/{_ZL_RX_DEFAULT} are already used, so {tx}/{rx} are used.")
+            return node, tx, rx, notes
+    return "No free USRP port pair was found from 34012/32012 to 34111/32111."
+
+def _zl_act_bridge(payload: dict, apply: bool) -> dict:
+    w = _zl_wiring()
+    if w.get("wired"):
+        return {"success": True, "changes": [], "node": w["node"],
+                "output": f"The bridge is already wired to node {w['node']} (USRP/127.0.0.1:{w['a']}:{w['b']}). Nothing to change."}
+    node_want = str(payload.get("node", "")).strip()
+    pick = _zl_bridge_pick(node_want)
+    if isinstance(pick, str):
+        return {"success": False, "output": pick}
+    node, tx, rx, pick_notes = pick
+
+    def more(changes: dict, notes: list[str]) -> None:
+        notes[:0] = pick_notes
+        notes.append(f"asl-zello-bridge settings: USRP_RXPORT={tx} (the bridge listens), USRP_TXPORT={rx} "
+                     f"(the bridge sends to Asterisk), USRP_BIND and USRP_HOST 127.0.0.1. Written to {_ZL_OVERRIDE} "
+                     "after rpt.conf, and saved for the account card.")
+        notes.append("Restart Asterisk (button below), and the bridge if it is running, for the node to come up.")
+
+    res = _cfgr_act_pn_add({"node": node, "kind": "usrp", "tx_port": str(tx), "rx_port": str(rx),
+                            "ext": payload.get("ext", True)}, apply, more)
+    if apply and res.get("success"):
+        _zl_cfg_set({"node": node, "tx_port": str(tx), "rx_port": str(rx)})
+        if _zl_override_text() is not None:
+            try:
+                _zl_override_write({"USRP_BIND": "127.0.0.1", "USRP_HOST": "127.0.0.1",
+                                    "USRP_RXPORT": str(tx), "USRP_TXPORT": str(rx)})
+                res["output"] = res.get("output", "") + f"\n  {_ZL_OVERRIDE}: ports set"
+            except OSError as e:
+                res["output"] = res.get("output", "") + f"\n  {_ZL_OVERRIDE}: NOT written ({e})"
+        _ZL_PREFLIGHT_CACHE["data"] = None
+    return res
+
+def _dispatch_zello_node(payload: dict) -> dict:
+    action = str(payload.get("action", ""))
+    if action in ("bridge", "remove", "restart"):
+        err = _require_root()
+        if err:
+            return err
+    if action == "bridge_preview":
+        return _zl_act_bridge(payload, False)
+    if action == "bridge":
+        return _zl_act_bridge(payload, True)
+    if action in ("remove_preview", "remove"):
+        w = _zl_wiring()
+        node = w.get("node") or _zl_cfg_get("node", "")
+        if not node:
+            return {"success": False, "output": "No Zello bridge node was found in rpt.conf."}
+        res = _cfgr_act_pn_remove({"node": node}, action == "remove")
+        if action == "remove" and res.get("success"):
+            _ZL_PREFLIGHT_CACHE["data"] = None
+        return res
+    if action == "restart":
+        return _cfgr_act_restart({"groups": ["asl3"]})
+    return {"success": False, "output": f"Unknown action: {action}", "message": f"Unknown action: {action}"}
 
 def _route_zello_status(query: dict) -> tuple[int, str, bytes]:
     force = (query.get("force") or [""])[0] == "1"
@@ -19770,6 +19880,9 @@ def _cfgr_listeners(override: dict[str, bytes] | None = None) -> list[tuple[str,
     sv = _cfgr_svx_usrp(override)
     if sv is not None and _CFGR_PORT_RE.match(sv["listen"]):
         found.append((sv["listen"], "SvxLink", f"{sv['where']} USRP_RX_PORT"))
+    zl = _cfgr_zello_usrp(override)
+    if zl is not None and _CFGR_PORT_RE.match(zl["listen"]):
+        found.append((zl["listen"], "Zello", f"{zl['where']} USRP_RXPORT"))
     t = _cfgr_text(_CFGR_IRCDDB, override)
     if t is not None:
         d = _cfgr_ini_sections(t).get("", {})
@@ -19884,6 +19997,10 @@ def _cfgr_usrp_scan(override: dict[str, bytes] | None = None) -> dict:
     if sv is not None:
         bridges.append({"bridge": "SvxLink", "where": f"{sv['where']} USRP_RX_PORT/USRP_TX_PORT",
                         "listen": sv["listen"], "send": sv["send"]})
+    zl = _cfgr_zello_usrp(override)
+    if zl is not None:
+        bridges.append({"bridge": "Zello", "where": f"{zl['where']} USRP_RXPORT/USRP_TXPORT",
+                        "listen": zl["listen"], "send": zl["send"]})
     bridges = [b for b in bridges if _CFGR_PORT_RE.match(b["listen"]) or _CFGR_PORT_RE.match(b["send"])]
     pairs: list[dict] = []
     used: set[str] = set()
@@ -28613,6 +28730,44 @@ function zlForget(btn) {
     refreshZello(true).then(function() { zlShowOut('zl-acct-out', r); });
   });
 }
+
+function zlRenderNode(d) {
+  var w = d.wiring || {};
+  var pill = w.wired ? ['Wired: node ' + w.node, 'done'] : (w.state === 'mismatch' ? ['Ports do not match', 'danger'] : ['Not wired yet', 'not_started']);
+  var html = '<div class="step-card"><div class="step-head"><div class="step-title">7. Zello bridge node (AllStarLink)</div>';
+  html += '<span class="step-pill ' + pill[1] + '">' + zlEsc(pill[0]) + '</span></div>';
+  html += '<div class="step-body">Adds a private node with a USRP channel for the bridge (1918 and ports 34012/32012, or the next free ones), ' +
+    'quiet like the other bridge nodes (no telemetry, no hang time, no courtesy tone), with its dialplan and [nodes] lines, and sets the bridge’s ports to match. ' +
+    'Your current files are saved first as an automatic copy (Config tab). Preview shows the rpt.conf changes.</div>';
+  if (w.node) {
+    html += '<div class="step-body" style="font-family:var(--sans)">rpt.conf: node ' + zlEsc(w.node) + ' rxchannel = USRP/127.0.0.1:' + zlEsc(w.a) + ':' + zlEsc(w.b) +
+      (w.state === 'mismatch' ? ' — the bridge sends to ' + zlEsc(w.send) + ', not ' + zlEsc(w.b) : '') + '</div>';
+  }
+  if (!w.wired) {
+    html += zlField('node', 'Node number (empty: 1918, or the next free one)', '', 'text', '1918', '');
+  }
+  html += '<div class="step-actions">';
+  if (!w.wired) {
+    html += '<button class="btn-copy" onclick="zlNode(this, \'bridge_preview\')">Preview</button> <button class="btn-run" onclick="zlNode(this, \'bridge\')">Add Zello bridge node</button> ';
+  }
+  html += '<button class="btn-run" onclick="zlNode(this, \'restart\')">Restart Asterisk</button> ';
+  if (w.node) { html += '<button class="btn-purge" onclick="zlNode(this, \'remove\')">Remove bridge node</button>'; }
+  html += '</div><div class="asl3-console" id="zl-node-out" style="display:none"></div></div>';
+  return html;
+}
+function zlNode(btn, action) {
+  var q = {bridge: 'Add the Zello bridge node to rpt.conf and set the bridge’s ports to match?',
+           restart: 'Restart Asterisk and the other ASL3 services? Every link on this node drops for a few seconds.',
+           remove: 'Remove the Zello bridge node from rpt.conf (only a node added by 44helper is removed)?'}[action];
+  if (q && !confirm(q)) { return; }
+  var el = document.querySelector('#zl-node input[type=text]');
+  btn.disabled = true;
+  zlPost('/api/zello/node', {action: action, node: el ? el.value.trim() : ''}).then(function(r) {
+    btn.disabled = false;
+    if (action === 'preview' || action === 'bridge_preview') { zlShowOut('zl-node-out', r); return; }
+    refreshZello(true).then(function() { zlShowOut('zl-node-out', r); });
+  }).catch(function(e) { btn.disabled = false; zlShowOut('zl-node-out', {success: false, output: 'Request failed: ' + e}); });
+}
 function zlRender() {
   var d = _zlData;
   if (!d) { return; }
@@ -28622,6 +28777,8 @@ function zlRender() {
   if (pf) { pf.innerHTML = zlRenderPreflight(d); }
   var ac = document.getElementById('zl-account');
   if (ac) { ac.innerHTML = zlRenderAccount(d); }
+  var nd = document.getElementById('zl-node');
+  if (nd) { nd.innerHTML = zlRenderNode(d); }
 }
 function zlSaveSource(sel) {
   zlPost('/api/zello/settings', {source: sel.value}).then(function(r) {
@@ -32007,6 +32164,7 @@ def _render_zello_panel() -> str:
     <button class="btn-purge" id="zs-purge-btn" style="display:none" onclick="zsTogglePurge()">Remove the Zello bridge (runs automatically)</button></div>
   <div id="zs-purge-steps"></div>
   <div id="zs-steps"></div>
+  <div id="zl-node"></div>
 </div>
 """
 
@@ -36456,6 +36614,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/zello/settings": lambda p, h: _dispatch_zello_settings(p),
     "/api/zello/account": lambda p, h: _dispatch_zello_account(p),
     "/api/zello/action": lambda p, h: _dispatch_zello_action(p),
+    "/api/zello/node": lambda p, h: _dispatch_zello_node(p),
     "/api/update/action": lambda p, h: _dispatch_update_action(p),
     "/api/repair/action": _post_dict_only(lambda p: _dispatch_repair_action(p)),
     "/api/guard/action": _post_dict_only(lambda p: _dispatch_guard_action(p)),
