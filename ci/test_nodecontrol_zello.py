@@ -151,5 +151,42 @@ class Tab(Base):
             nc.ASL_DVS_CONF, nc._cfg.enabled_tabs = saved[0], saved[1]
 
 
+class Status(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(WORK, "override.conf")
+        with open(self.path, "w") as fh:
+            fh.write('[Service]\nEnvironment=ZELLO_CHANNEL="My %%Chan"\nEnvironment="HEALTH_PORT=8099"\n')
+        self.saved = (nc.ZELLO_OVERRIDE, nc.run, nc.zello_bridge_state)
+        nc.ZELLO_OVERRIDE = self.path
+        nc._zello_live_cache.update(t=-1e9, v=None)
+        self.reads = []
+
+    def tearDown(self):
+        nc.ZELLO_OVERRIDE, nc.run, nc.zello_bridge_state = self.saved
+        nc._zello_live_cache.update(t=-1e9, v=None)
+
+    def test_running_bridge(self):
+        nc.run = lambda argv, timeout=3: ("active", 0)
+        def state(port, lines):
+            self.reads.append(port)
+            return {"authenticated": True, "channel_ready": True, "currently_keyed": True, "keyed_by": "alice",
+                    "radio_keyed": False, "last_activity": "Keyed: alice", "last_warn": None, "last_error": None}
+        nc.zello_bridge_state = state
+        z = nc._zello_live()
+        self.assertEqual(z["channel"], "My %Chan")
+        self.assertTrue(z["logged_in"] and z["ready"])
+        self.assertEqual(z["keyed_by"], "alice")
+        self.assertEqual(self.reads, ["8099"])
+        nc._zello_live()
+        self.assertEqual(self.reads, ["8099"], "cached for 3 s")
+
+    def test_stopped_bridge_does_not_read_the_log(self):
+        nc.run = lambda argv, timeout=3: ("inactive", 3)
+        nc.zello_bridge_state = lambda port, lines: self.fail("log read")
+        z = nc._zello_live()
+        self.assertFalse(z["running"])
+        self.assertEqual(z["channel"], "My %Chan")
+
+
 if __name__ == "__main__":
     unittest.main()

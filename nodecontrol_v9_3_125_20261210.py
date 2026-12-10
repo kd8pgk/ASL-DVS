@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.124"
+VERSION      = "9.3.125"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -4672,6 +4672,156 @@ def svx_log_state(path, limit=4194304):
         out["link"] = True
     return out
 
+
+def _zello_env_words(rest: str) -> list:
+    words: list = []
+    cur: list = []
+    quote = ""
+    started = False
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(rest):
+                nxt = rest[i + 1]
+                cur.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote = ch
+            started = True
+        elif ch in " \t":
+            if started:
+                words.append("".join(cur))
+                cur, started = [], False
+        elif ch == "\\" and i + 1 < len(rest):
+            cur.append(rest[i + 1])
+            started = True
+            i += 2
+            continue
+        else:
+            cur.append(ch)
+            started = True
+        i += 1
+    if started:
+        words.append("".join(cur))
+    return [w.replace("%%", "%") for w in words]
+
+def _zello_env() -> Dict[str, str]:
+    env: Dict[str, str] = {}
+    try:
+        text = Path(ZELLO_OVERRIDE).read_text(errors="replace")
+    except OSError:
+        return env
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.lower().startswith("environment="):
+            continue
+        for word in _zello_env_words(line.split("=", 1)[1]):
+            if "=" in word:
+                k, v = word.split("=", 1)
+                if k:
+                    env[k] = v
+    return env
+
+_zello_live_cache: dict = {"t": -1e9, "v": None}
+
+def _zello_live() -> dict:
+    now = time.monotonic()
+    if now - _zello_live_cache["t"] < 3.0 and _zello_live_cache["v"] is not None:
+        return _zello_live_cache["v"]
+    env = _zello_env()
+    out = {"channel": env.get("ZELLO_CHANNEL", ""), "running": False, "logged_in": False, "ready": False,
+           "keyed_by": None, "radio_keyed": False, "last_activity": None, "last_warn": None, "last_error": None}
+    try:
+        out["running"] = run(["systemctl", "is-active", ZELLO_SERVICE], timeout=3)[1] == 0
+        if out["running"]:
+            st = zello_bridge_state(env.get("HEALTH_PORT", ""), 200)
+            out.update(logged_in=st["authenticated"], ready=st["channel_ready"],
+                       keyed_by=st["keyed_by"] if st["currently_keyed"] else None, radio_keyed=st["radio_keyed"],
+                       last_activity=st["last_activity"], last_warn=st["last_warn"], last_error=st["last_error"])
+    except Exception as e:
+        log.warning("_zello_live: %s", e)
+    _zello_live_cache.update(t=now, v=out)
+    return out
+
+def zello_bridge_state(health_port="", lines=200):
+    import json
+    import re
+    import subprocess
+    import urllib.request
+    try:
+        raw = subprocess.run(["journalctl", "-u", "asl-zello-bridge", "-n", str(int(lines)), "--no-pager", "-o", "short-iso"],
+                             capture_output=True, text=True, timeout=8).stdout or ""
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raw = ""
+    st = {"authenticated": False, "channel_ready": False, "currently_keyed": False, "keyed_by": None,
+          "radio_keyed": False, "last_activity": None, "last_activity_ts": "", "last_warn": None,
+          "last_error": None, "journal_ok": bool(raw), "health": None}
+    ts_re = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+    unkeyed = re.compile(r"UnKeyed:(\S+)(?:\s*\(([\d.]+)s\))?")
+    keyed = re.compile(r"(?<!Un)Keyed:(\S+)\s*$")
+    for line in raw.splitlines():
+        m = ts_re.match(line)
+        ts = m.group(1) if m else ""
+        if "Logged in!" in line:
+            st["authenticated"] = True
+            st["last_error"] = None
+        elif "Channel is ready" in line:
+            st["channel_ready"] = True
+        elif "Websocket closed" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False, radio_keyed=False,
+                      last_warn="Websocket closed")
+        elif "Kicked from channel" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False,
+                      last_error="Kicked from channel")
+        elif "not authorized" in line or "Authentication failed" in line:
+            st.update(authenticated=False, channel_ready=False, last_error="Not authorized")
+        elif "Authentication timeout" in line:
+            st["last_warn"] = "Zello did not answer the login"
+        elif "Woodpecker protection triggered" in line or "woodpecker prohibited" in line:
+            st["last_warn"] = "Woodpecker protection (rate-limited by Zello)"
+        elif "Channel not ready" in line or "channel is not ready" in line:
+            st["channel_ready"] = False
+            st["last_warn"] = "Channel not ready"
+            continue
+        mu = unkeyed.search(line)
+        mk = None if mu else keyed.search(line)
+        if mu:
+            user, dur = mu.group(1), mu.group(2)
+            if user == "USRP":
+                st["radio_keyed"] = False
+            else:
+                st["currently_keyed"] = False
+                st["keyed_by"] = None
+            st["last_activity"] = f"UnKeyed: {user} ({dur}s)" if dur else f"UnKeyed: {user}"
+            st["last_activity_ts"] = ts
+        elif mk:
+            user = mk.group(1)
+            if user == "USRP":
+                st["radio_keyed"] = True
+            else:
+                st["currently_keyed"] = True
+                st["keyed_by"] = user
+            st["last_activity"] = f"Keyed: {user}"
+            st["last_activity_ts"] = ts
+    if str(health_port).isdigit():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(health_port)}/", timeout=2) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            z = data.get("zello") if isinstance(data.get("zello"), dict) else {}
+            st["health"] = {"ok": bool(data.get("ok")), "logged_in": bool(z.get("logged_in")),
+                            "channel_ready": bool(z.get("channel_ready"))}
+            st["authenticated"] = st["health"]["logged_in"]
+            st["channel_ready"] = st["health"]["channel_ready"]
+        except (OSError, ValueError) as e:
+            st["health"] = {"ok": False, "error": str(e)[:200]}
+    return st
+
 _svx_live_cache: dict = {"t": -1e9, "v": None, "hold": 0.0}
 
 def _svx_live_tg() -> Optional[Tuple[str, str]]:
@@ -8631,6 +8781,7 @@ def build_status() -> dict:
         "svx":               [{"name": n, "tg": t} for n, t in st["svx_nodes"]],
         "svx_tg":            _svx_shown_tg(st),
         "svx_ready":         _svx_ready() if st["has_svx"] else False,
+        "zello":             _zello_live() if st["has_zello"] else None,
         "echo_fav":          _shown_echo(st) if st["page"] == "ECHO" else st["echo_fav"],
         "asl_node":          _cfg.asl_node,
         "enabled_tabs":      _cfg.enabled_tabs_sorted,
@@ -9551,6 +9702,8 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
 .tgc-card.tgc-echo { --tc: var(--amber); --tc-dim: var(--amber-dim); --tc-rgb: 255,208,64; }
 .tgc-card.tgc-svx { --tc: var(--lime); --tc-dim: var(--lime-dim); --tc-rgb: 212,255,0; }   /* v9.3.60 */
 .tgc-card.tgc-zello { --tc: var(--orange); --tc-dim: var(--orange-dim); --tc-rgb: 255,170,34; }
+.zello-status{display:flex;flex-wrap:wrap;gap:.4rem .9rem;align-items:center;font-family:var(--sans);font-size:.9rem;width:100%}
+.zello-status .zs-ok{color:var(--green)}.zello-status .zs-bad{color:var(--red)}.zello-status .zs-warn{color:var(--amber)}
 .tgc-card.grid-busy { opacity: .25; pointer-events: none; }
 .tgc-input, .tgc-select {
   font-family: var(--sans);
@@ -10143,6 +10296,7 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
         </div>
         <div id="pg-ZELLO" class="hidden">
           <div id="zello-card" class="tgc-card tgc-zello">
+            <div id="zello-status" class="zello-status" role="status">Loading…</div>
             <div id="zello-card-msg" class="tgc-card-msg" role="status">The Zello bridge node is linked while this tab is open, and dropped when you leave it.</div>
           </div>
         </div>
@@ -10864,6 +11018,23 @@ const MODE_CAPS={
   PHONE: {requires:['hasAsl'],            isDigital:false, reflectorGrid:false, tgRefresh:false},
 };
 const STATIC_PAGES=Object.keys(MODE_CAPS);
+
+function renderZello(z){
+  const el=byId('zello-status');if(!el)return;
+  if(!z){el.textContent='asl-zello-bridge is not installed (44helper, Zello tab).';return;}
+  const item=(ok,label,warn)=>`<span class="${ok?'zs-ok':(warn?'zs-warn':'zs-bad')}">${ok?'●':'○'} ${esc(label)}</span>`;
+  let h=item(z.running,z.running?'Bridge running':'Bridge stopped');
+  if(z.running){
+    h+=item(z.logged_in,z.logged_in?'Logged in':'Not logged in');
+    h+=item(z.ready,z.ready?'Channel ready':'Channel not ready',!z.logged_in);
+  }
+  h+=`<span>Channel: <b>${esc(z.channel||'(not set)')}</b></span>`;
+  if(z.keyed_by)h+=`<span class="zs-ok">On air from Zello: ${esc(z.keyed_by)}</span>`;
+  else if(z.radio_keyed)h+=`<span class="zs-ok">On air to Zello (radio side)</span>`;
+  if(z.last_error)h+=`<span class="zs-bad">${esc(z.last_error)}</span>`;
+  else if(z.last_warn)h+=`<span class="zs-warn">${esc(z.last_warn)}</span>`;
+  el.innerHTML=h;
+}
 function applyTabVisibility(enabled,hasAsl,hasDvs,hasStfu,hasEcho,hasM17,hasSvx,hasZello){
   const flags={hasAsl,hasDvs,hasStfu,hasEcho,hasM17,hasSvx,hasZello};
   const before=PAGES.slice().sort().join();
@@ -13071,6 +13242,7 @@ function applyGridState(d,changed){
     // action (which was the only place this used to be called from).
     renderEchoGrid(_lastEchoNodes,_lastEchoFav);
     _lastSvx=d.svx||[];_lastSvxTg=d.svx_tg||null;_svxReady=!!d.svx_ready;
+    renderZello(d.zello);
     renderSvxGrid(_lastSvx,_lastSvxTg);svxMsg();
     // T2 guard: only render TG grids once loadTgData() has successfully fetched
     // real data.  Before that, _lastTgs is {} and every renderTGGrid call would
@@ -13123,7 +13295,7 @@ async function refresh(){
     const hash=JSON.stringify([d.page,d.current_fav,d.echo_fav,
                                d.has_asl,d.has_dvs,d.has_stfu,d.has_echo,
                                aslFP,echoFP,(d.enabled_tabs||[]).join(),
-                               d.has_svx,d.svx_tg,d.svx_ready,svxFP]);
+                               d.has_svx,d.svx_tg,d.svx_ready,svxFP,JSON.stringify(d.zello||null)]);
     const changed=hash!==_lastHash;_lastHash=hash;
     applyTabState(d);
     applyServerState(d);

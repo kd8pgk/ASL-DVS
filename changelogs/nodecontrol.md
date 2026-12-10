@@ -1,6 +1,15 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_124_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_125_20261210.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.125 (2026-12-10)
+
+Zello stage 3 of 5: the Zello tab shows the bridge's state. This is a release: new status fields and page logic. Full build only.
+
+- **Status line on the Zello tab:** bridge running or stopped; logged in; channel ready; the channel the bridge is set to (from its settings file); who is talking (a Zello user, or the radio side going to Zello); the last error (not authorized, kicked) or warning (woodpecker, channel not ready).
+- **Shared reader** `zello_bridge_state` (`shared/confio.py`, copied unchanged; SysMon has used it since 6.13.117): the bridge's journal, or with the G4ZWH fork its status page on `HEALTH_PORT`. Read at most every 3 s, and only while the bridge is running; `/api/status` gains `zello` (null when the bridge is not installed).
+- The settings file is read with systemd's quoting rules, like 44helper and SysMon.
+- Tests in `ci/test_nodecontrol_zello.py`: the channel and the state from a running bridge, the 3 s cache, a stopped bridge reads no log.
 
 ## 9.3.124 (2026-12-10)
 
