@@ -1,6 +1,17 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_116_20261208.py`. Newest entries first.
+Current file: `sysmon_v6_13_117_20261210.py`. Newest entries first.
+
+## 6.13.117 (2026-12-10)
+
+Zello tab, stage 1 of 5: reads the bridge settings the way 44helper writes them, and finds the bridge node by its ports. This is a release: how the Zello settings are read and written changed, and a new shared reader.
+
+- **Settings read and written like 44helper.** The settings file (`override.conf`) is now read with systemd's own quoting rules: `KEY="value"`, `"KEY=value"`, several assignments on one line, `%%` for `%`, `\"` and `\\`. Saving from the editor writes every value quoted, with `%` doubled and quote marks and backslashes escaped, so a password with those characters is no longer changed by a save. The `systemctl show` fallback uses the same reader (a channel name with spaces no longer splits).
+- **The G4ZWH fork's settings are accepted.** `HEALTH_BIND`, `HEALTH_PORT`, `ZELLO_TX_MAX_SEC`, `ZELLO_RX_MAX_SEC`, `USRP_PREKEY_MS`, `ZELLO_WS_HEARTBEAT_SEC`, `ZELLO_RECONNECT_BASE_SEC` and `ZELLO_LOGIN_WEDGE_EXIT_SEC` were refused as unknown, so saving a file 44helper wrote for the fork failed. They are kept, in their own group.
+- **The bridge node is found by its ports.** The checks look for the USRP node whose `rxchannel` matches the bridge's `USRP_RXPORT`/`USRP_TXPORT` (44helper moves to the next free node and ports when 1918 or 34012/32012 are taken), and fall back to node 1918. **USRP ports match scheme** is now **USRP ports match a node** and names the node.
+- **Zello in the USRP pairing scan:** the bridge's ports pair with its node as `asl-zello-bridge` instead of showing the node as having no bridge.
+- **Shared reader** `zello_bridge_state` (`shared/confio.py`, used by SysMon now and by Node Controller, Node Talker and Node Recorder in their Zello releases): reads the bridge's journal for the login, channel, who is talking (a Zello user or the radio side, `Keyed:USRP`), the last activity and the last warning or error (not authorized, kicked, woodpecker, channel not ready; the fork's `UnKeyed:user (no audio …)` lines too), and with the G4ZWH fork its status page on `HEALTH_PORT`. Live Status uses it.
+- Tests: `ci/test_sysmon_zello.py` (44helper's escaped form read back, the writer's form round trips, whole-assignment quotes, fork keys accepted, node found by its ports, the shared reader on sample journal lines).
 
 ## 6.13.116 (2026-12-08)
 

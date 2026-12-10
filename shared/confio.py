@@ -1,5 +1,6 @@
 USED_BY = {
     "svx_log_state": ("nodetalker", "nodemon", "nodecontrol", "noderecorder"),
+    "zello_bridge_state": ("sysmon",),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher"),
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
     "http_get": ("44helper",),
@@ -2023,3 +2024,77 @@ def svx_log_state(path, limit=4194304):
     if out["link"] is None:
         out["link"] = True
     return out
+
+
+def zello_bridge_state(health_port="", lines=200):
+    import json
+    import re
+    import subprocess
+    import urllib.request
+    try:
+        raw = subprocess.run(["journalctl", "-u", "asl-zello-bridge", "-n", str(int(lines)), "--no-pager", "-o", "short-iso"],
+                             capture_output=True, text=True, timeout=8).stdout or ""
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raw = ""
+    st = {"authenticated": False, "channel_ready": False, "currently_keyed": False, "keyed_by": None,
+          "radio_keyed": False, "last_activity": None, "last_activity_ts": "", "last_warn": None,
+          "last_error": None, "journal_ok": bool(raw), "health": None}
+    ts_re = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+    unkeyed = re.compile(r"UnKeyed:(\S+)(?:\s*\(([\d.]+)s\))?")
+    keyed = re.compile(r"(?<!Un)Keyed:(\S+)\s*$")
+    for line in raw.splitlines():
+        m = ts_re.match(line)
+        ts = m.group(1) if m else ""
+        if "Logged in!" in line:
+            st["authenticated"] = True
+            st["last_error"] = None
+        elif "Channel is ready" in line:
+            st["channel_ready"] = True
+        elif "Websocket closed" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False, radio_keyed=False,
+                      last_warn="Websocket closed")
+        elif "Kicked from channel" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False,
+                      last_error="Kicked from channel")
+        elif "not authorized" in line or "Authentication failed" in line:
+            st.update(authenticated=False, channel_ready=False, last_error="Not authorized")
+        elif "Authentication timeout" in line:
+            st["last_warn"] = "Zello did not answer the login"
+        elif "Woodpecker protection triggered" in line or "woodpecker prohibited" in line:
+            st["last_warn"] = "Woodpecker protection (rate-limited by Zello)"
+        elif "Channel not ready" in line or "channel is not ready" in line:
+            st["channel_ready"] = False
+            st["last_warn"] = "Channel not ready"
+            continue
+        mu = unkeyed.search(line)
+        mk = None if mu else keyed.search(line)
+        if mu:
+            user, dur = mu.group(1), mu.group(2)
+            if user == "USRP":
+                st["radio_keyed"] = False
+            else:
+                st["currently_keyed"] = False
+                st["keyed_by"] = None
+            st["last_activity"] = f"UnKeyed: {user} ({dur}s)" if dur else f"UnKeyed: {user}"
+            st["last_activity_ts"] = ts
+        elif mk:
+            user = mk.group(1)
+            if user == "USRP":
+                st["radio_keyed"] = True
+            else:
+                st["currently_keyed"] = True
+                st["keyed_by"] = user
+            st["last_activity"] = f"Keyed: {user}"
+            st["last_activity_ts"] = ts
+    if str(health_port).isdigit():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(health_port)}/", timeout=2) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            z = data.get("zello") if isinstance(data.get("zello"), dict) else {}
+            st["health"] = {"ok": bool(data.get("ok")), "logged_in": bool(z.get("logged_in")),
+                            "channel_ready": bool(z.get("channel_ready"))}
+            st["authenticated"] = st["health"]["logged_in"]
+            st["channel_ready"] = st["health"]["channel_ready"]
+        except (OSError, ValueError) as e:
+            st["health"] = {"ok": False, "error": str(e)[:200]}
+    return st
