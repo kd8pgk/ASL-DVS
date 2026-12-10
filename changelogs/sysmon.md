@@ -1,6 +1,13 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_119_20261210.py`. Newest entries first.
+Current file: `sysmon_v6_13_120_20261210.py`. Newest entries first.
+
+## 6.13.120 (2026-12-10)
+
+Zello tab, stage 4 of 5: **Copy all**, and Zello in the default pinned services. This is a release: new page logic and a changed default.
+
+- A **⎘ Copy all** button beside Refresh copies every card on the Zello tab as text, built from the last load, not from the screen: Installation, Live status (with the G4ZWH status page when there is one), Configuration (the password shows as `<hidden>`), the Checks with their status, value and fix lines, and the last 50 lines of the Zello log (secrets hidden as on the log card). It has the same header (title, SysMon version, time) as the other Copy all buttons.
+- **Pinned services:** a new **Zello** group with `asl-zello-bridge.service` in the default list, after M17. Only nodes without a saved pinned list get it; a saved list is left as it is.
 
 ## 6.13.119 (2026-12-10)
 
