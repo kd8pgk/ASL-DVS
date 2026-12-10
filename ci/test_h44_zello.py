@@ -192,5 +192,95 @@ class Account(ZelloBase):
         self.assertFalse(os.path.exists(h44._ZL_OVERRIDE) or os.path.exists(h44._ZL_KEY))
 
 
+class AccountTest(unittest.TestCase):
+    def test_token_is_rs256_signed_by_the_key(self):
+        import base64, json
+        with tempfile.TemporaryDirectory() as d:
+            kp = os.path.join(d, "k.pem")
+            open(kp, "w").write(make_key())
+            tok, why = h44._zl_jwt("ISSUER.x=", kp)
+            self.assertEqual(why, "")
+            head, body, sig = tok.split(".")
+            pad = lambda s: s + "=" * (-len(s) % 4)
+            self.assertEqual(json.loads(base64.urlsafe_b64decode(pad(head))), {"alg": "RS256", "typ": "JWT"})
+            claims = json.loads(base64.urlsafe_b64decode(pad(body)))
+            self.assertEqual(claims["iss"], "ISSUER.x=")
+            pub = os.path.join(d, "p.pem")
+            subprocess.run(["openssl", "pkey", "-in", kp, "-pubout", "-out", pub], check=True)
+            sf = os.path.join(d, "s.bin")
+            open(sf, "wb").write(base64.urlsafe_b64decode(pad(sig)))
+            r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", pub, "-signature", sf],
+                               input=(head + "." + body).encode(), capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def fake_server(self, replies):
+        import base64, hashlib, json, socket, threading
+        a, b = socket.socketpair()
+        seen = {}
+
+        def serve():
+            head = b""
+            while b"\r\n\r\n" not in head:
+                head += b.recv(1024)
+            key = [l.split(":", 1)[1].strip() for l in head.decode().split("\r\n") if l.lower().startswith("sec-websocket-key")][0]
+            acc = base64.b64encode(hashlib.sha1((key + h44._ZL_WS_GUID).encode()).digest()).decode()
+            b.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                       f"Sec-WebSocket-Accept: {acc}\r\n\r\n").encode())
+            b.sendall(h44._ws_frame(0x9, b"hi"))
+            for _i in range(2):
+                op, data = h44._zl_ws_read_frame(b)
+                if op == 0xA:
+                    seen["pong"] = (op, data)
+                else:
+                    seen["logon"] = json.loads(data)
+            for r in replies:
+                b.sendall(h44._ws_frame(0x1, json.dumps(r).encode()))
+
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        return a, b, th, seen
+
+    def test_handshake_logon_and_channel_status(self):
+        import time
+        a, b, th, seen = self.fake_server([{"seq": 1, "success": True, "refresh_token": "x"},
+                                           {"command": "on_channel_status", "status": "online", "users_online": 3}])
+        self.assertEqual(h44._zl_ws_handshake(a, "zello.io", "/ws"), "")
+        payload = {"command": "logon", "seq": 1, "username": "u", "password": "p", "channels": ["c"], "auth_token": "t"}
+        res = h44._zl_logon_exchange(a, payload, time.monotonic() + 5)
+        th.join(2)
+        self.assertEqual(seen["pong"], (0xA, b"hi"))
+        self.assertEqual(seen["logon"], payload)
+        ok, text = h44._zl_explain(res, "free")
+        self.assertTrue(ok)
+        self.assertIn("online", text)
+        a.close(); b.close()
+
+    def test_not_authorized_explains_what_to_check(self):
+        import time
+        a, b, th, seen = self.fake_server([{"seq": 1, "error": "not authorized"}])
+        h44._zl_ws_handshake(a, "zello.io", "/ws")
+        res = h44._zl_logon_exchange(a, {"command": "logon", "seq": 1}, time.monotonic() + 5)
+        ok, text = h44._zl_explain(res, "free")
+        self.assertFalse(ok)
+        self.assertIn("same Add Key", text)
+        self.assertIn("clock", text)
+        a.close(); b.close()
+
+    def test_no_answer_is_reported(self):
+        ok, text = h44._zl_explain({"answer": None}, "work")
+        self.assertFalse(ok)
+        self.assertIn("did not answer", text)
+
+    def test_bad_handshake_answer_is_refused(self):
+        import socket, threading
+        a, b = socket.socketpair()
+        def serve():
+            b.recv(4096)
+            b.sendall(b"HTTP/1.1 101 OK\r\nSec-WebSocket-Accept: wrong\r\n\r\n")
+        threading.Thread(target=serve, daemon=True).start()
+        self.assertIn("did not match", h44._zl_ws_handshake(a, "zello.io", "/ws"))
+        a.close(); b.close()
+
+
 if __name__ == "__main__":
     unittest.main()
