@@ -408,5 +408,60 @@ class BridgeNode(ZelloBase):
         self.assertNotIn("[1918]", self.files[h44._CFGR_RPT].decode())
 
 
+class Verify(ZelloBase):
+    def test_log_lines_map_to_plain_answers(self):
+        ok = h44._zl_login_state("INFO:ZelloController:Logging in...\nINFO:ZelloController:Logged in!\nINFO:ZelloController:Channel is ready\n")
+        self.assertTrue(ok["logged_in"] and ok["ready"])
+        bad = h44._zl_login_state("ERROR:ZelloController:Server error: {'seq': 1, 'error': 'not authorized'}\nERROR:ZelloController:Authentication failed\n")
+        self.assertFalse(bad["logged_in"])
+        self.assertIn("not authorized", bad["problem"])
+        kicked = h44._zl_login_state("Logged in!\nChannel is ready\nERROR:ZelloController:Kicked from channel\n")
+        self.assertFalse(kicked["ready"])
+        self.assertIn("signed in somewhere else", kicked["fix"])
+
+    def test_running_bridge_values_are_compared_by_name_only(self):
+        h44._dispatch_zello_account({"action": "save", "mode": "work", "username": "u", "password": "TOPSECRET",
+                                     "channel": "c", "network": "net"})
+        want = h44._zl_env_parse(open(h44._ZL_OVERRIDE).read())
+        got = dict(want, ZELLO_PASSWORD="wrong")
+        answers = {("systemctl", "is-active"): "active", ("systemctl", "is-enabled"): "enabled",
+                   ("systemctl", "show"): "RestartUSec=2s\nStartLimitIntervalUSec=0\nMainPID=4242"}
+        orig = (h44._zl_cmd, h44._zl_proc_env, h44._zl_wiring_safe, h44._zl_journal)
+        try:
+            h44._zl_cmd = lambda argv, timeout=5: (0, answers.get(tuple(argv[:2]), ""))
+            h44._zl_proc_env = lambda pid: got if pid == "4242" else None
+            h44._zl_wiring_safe = lambda: {"wired": True, "node": "1918", "a": "34012", "b": "32012"}
+            h44._zl_journal = lambda lines=300: "Logged in!\nChannel is ready\n"
+            v = h44._zl_verify()
+        finally:
+            h44._zl_cmd, h44._zl_proc_env, h44._zl_wiring_safe, h44._zl_journal = orig
+        byid = {c["id"]: c for c in v["checks"]}
+        self.assertEqual(byid["values"]["status"], "fail")
+        self.assertIn("ZELLO_PASSWORD", byid["values"]["detail"])
+        self.assertNotIn("TOPSECRET", repr(v))
+        self.assertNotIn("wrong", repr(v))
+        self.assertEqual(byid["login"]["status"], "pass")
+        self.assertEqual(byid["restart"]["status"], "pass")
+        self.assertFalse(v["ok"])
+
+    def test_start_needs_a_wired_node(self):
+        orig = h44._zl_status
+        try:
+            h44._zl_status = lambda force=False: {"preflight_ok": True, "preflight": [], "wiring": {"wired": False},
+                                                  "account": {"complete": True, "missing": []}}
+            self.assertIn("Wire the bridge node", h44._zl_install_gate("zl_start"))
+            self.assertEqual(h44._zl_install_gate("zl_pkgs"), "")
+        finally:
+            h44._zl_status = orig
+
+    def test_start_command_is_valid_shell(self):
+        r = subprocess.run(["bash", "-n", "-c", h44._ZL_START_CMD], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_optional_account_purge_is_not_automatic(self):
+        steps = h44._ZL_SCRIPTS["purge"]["upstream"]
+        self.assertEqual([s["id"] for s in steps if s.get("auto") is False], ["zl_purge_account"])
+
+
 if __name__ == "__main__":
     unittest.main()
