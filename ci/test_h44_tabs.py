@@ -29,7 +29,7 @@ TAB_REFRESH = {
     "router_install": ["refreshRouterInstall"], "full_tunnel": ["refreshPiInstall:full", "refreshFullX"], "split_tunnel": ["refreshPiInstall:split"],
     "nodes": ["refreshNodes"], "services": ["refreshServices"], "ports": ["refreshPorts"], "actions_log": ["refreshActionsLog"],
     "asl3": ["refreshAsl3"], "dvswitch": ["refreshDvswitch"], "svxlink": ["refreshSvxlink"], "m17": ["refreshM17"], "amp": ["refreshAmp"],
-    "cloudflare": ["refreshCF"], "claude-remote": ["refreshCr"], "update": ["refreshUpdate"], "system_opt": ["refreshSystemOpt"],
+    "cloudflare": ["refreshCF"], "zello": ["refreshZello"], "claude-remote": ["refreshCr"], "update": ["refreshUpdate"], "system_opt": ["refreshSystemOpt"],
     "config": ["refreshConfig"],
 }
 NAMES = sorted({x.split(":")[0] for v in TAB_REFRESH.values() for x in v})
