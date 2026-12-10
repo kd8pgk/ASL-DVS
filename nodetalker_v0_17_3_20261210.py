@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.2"
+VERSION = "0.17.3"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -4495,7 +4495,7 @@ FAV_MAX = 15
 FAV_JSON_MAX = 10
 DMR_NET_MAX = 10
 DVS_MODES = ("DMR", "STFU", "YSF", "P25", "NXDN", "DSTAR")
-FAV_MODES = ("ASL", "EchoLink", "SVX") + DVS_MODES + ("M17",)
+FAV_MODES = ("ASL", "EchoLink", "SVX") + DVS_MODES + ("M17", "ZELLO")
 DVS_SEARCH_PATHS = tuple(p for p in (os.environ.get("NODETALKER_DVSWITCH", ""), "/opt/MMDVM_Bridge/dvswitch.sh",
                                      "/usr/local/sbin/dvswitch.sh", "/var/lib/dvswitch/dvswitch.sh") if p)
 DVS_TIMEOUT = {"mode": 40, "tune": 40}
@@ -4531,6 +4531,7 @@ DEFAULT_ZELLO_BRIDGE = "1918"
 ZELLO_PORTS = frozenset((34012, 32012))
 ZELLO_TTL_SEC = 3.0
 ZELLO_CHAN_MAX = 128
+_ZELLO_CHAN_BAD = re.compile(r"[\x00-\x1f\x7f|]")
 SVC_ACTIONS = ("start", "stop", "restart")
 BLANK_NAME, BLANK_ADDR = "blank", "000000"
 _DMR_ADDR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:\d{1,5}$")
@@ -4680,7 +4681,7 @@ def _lstats_invalidate():
     WARM.kick()
 
 
-MODE_LABEL = {"DSTAR": "D-STAR"}
+MODE_LABEL = {"DSTAR": "D-STAR", "ZELLO": "Zello"}
 
 
 def _file_key(path):
@@ -4704,7 +4705,7 @@ def _mode_of(value):
     m = str(value or "").strip().upper().replace("-", "")
     if m.startswith("ECHO"):
         return "EchoLink"
-    if m in ("ASL", "M17", "SVX") or m in DVS_MODES:
+    if m in ("ASL", "M17", "SVX", "ZELLO") or m in DVS_MODES:
         return m
     raise ValueError(f"Unknown mode {str(value)[:20]!r}")
 
@@ -4784,6 +4785,11 @@ def _norm_fav_core(f, nets=None):
         if not num.isdigit() or not 0 < int(num) < SVX_TG_MAX:
             raise ValueError("SVX talkgroup must be digits, 1 to 999999999")
         return {"mode": "SVX", "num": str(int(num)), "label": _label(f.get("label"), f"SVX TG {int(num)}")}
+    if mode == "ZELLO":
+        chan = str(f.get("num", "") or "").strip()
+        if not chan or len(chan) > ZELLO_CHAN_MAX or _ZELLO_CHAN_BAD.search(chan) or _GAIN_TOKEN_RE.fullmatch(chan):
+            raise ValueError(f"Zello channel: 1 to {ZELLO_CHAN_MAX} characters, with no | or control characters")
+        return {"mode": "ZELLO", "num": chan, "label": _label(f.get("label"), f"Zello {chan}")}
     if mode in DVS_MODES:
         tg = _clean_tg(f.get("num"), mode)
         if mode == "DSTAR":
@@ -4838,12 +4844,16 @@ def fav_target(f):
         return f"{f['num']}|{f['module']}"
     if f["mode"] == "SVX":
         return f"SVX|{f['num']}"
+    if f["mode"] == "ZELLO":
+        return f"ZELLO|{f['num']}"
     if f["mode"] in DVS_MODES:
         return f"{f['mode']}|{f.get('net', '')}|{f['num']}"
     return f["num"] if f["mode"] == "ASL" else "3" + f["num"].zfill(6)
 
 
 def fav_name(f):
+    if f["mode"] == "ZELLO":
+        return f"Zello {f['num']}"
     if f["mode"] == "DMR":
         return f"DMR {f.get('net', '')} {f['num']}"
     if f["mode"] == "DSTAR":
@@ -4920,7 +4930,7 @@ def parse_fav_conf(text, fav_limit=FAV_MAX, net_limit=DMR_NET_MAX):
             f = {"mode": "DMR", "num": val, "label": name, "key": section[4:]}
         elif section in ("ASL", "ECHO"):
             f = {"mode": "ASL" if section == "ASL" else "EchoLink", "num": val, "label": name}
-        elif (section in DVS_MODES and section != "DMR") or section == "SVX":
+        elif (section in DVS_MODES and section != "DMR") or section in ("SVX", "ZELLO"):
             f = {"mode": section, "num": val, "label": name}
         elif section == "M17":
             if len(parts) >= 4:
@@ -6371,6 +6381,8 @@ def _fav_connect_impl(index, net_action=None):
         return {"ok": False, "error": err}
     if f["mode"] == "SVX":
         return svx_connect(f, node)
+    if f["mode"] == "ZELLO":
+        return zello_connect(f, node)
     if f["mode"] in DVS_MODES:
         return solo_dvs(f, node, net_action if net_action in ("add", "once") else None)
     if f["mode"] == "M17":
@@ -6426,6 +6438,8 @@ def _fav_disconnect_impl(index=None):
             return {"ok": False, "error": "Pick a favorite."}
         if f["mode"] == "SVX":
             return svx_release(node)
+        if f["mode"] == "ZELLO":
+            return zello_release(node)
         favs = [f]
     targets = {fav_target(f): f for f in favs}
     _, links = rpt_links(node, max_age=0)
@@ -6661,6 +6675,10 @@ def tune_list(mode):
         rows = [[tg, f"{tg} · {name}", ""] for name, tg in _svx_saved_rows()]
         found = os.path.isfile(ASL_DVS_CONF)
         return {"ok": True, "mode": mode, "found": found, "rows": rows, "files": [ASL_DVS_CONF] if found else []}
+    if mode == "ZELLO":
+        rows = [[chan, chan if name == chan else f"{chan} · {name}", ""] for name, chan in _zello_saved_rows()]
+        found = os.path.isfile(ASL_DVS_CONF)
+        return {"ok": True, "mode": mode, "found": found, "rows": rows, "files": [ASL_DVS_CONF] if found else []}
     if mode not in TUNE_LIST_FILES and mode != "M17":
         return {"ok": True, "mode": mode, "found": False, "rows": [], "files": []}
     paths = _tune_paths(mode)
@@ -6793,6 +6811,8 @@ def _tune_connect_impl(b):
     node, err = _connect_node()
     if f["mode"] == "SVX":
         return svx_connect(f, node)
+    if f["mode"] == "ZELLO":
+        return zello_connect(f, node)
     if not node:
         return {"ok": False, "error": err}
     if f["mode"] == "M17":
@@ -6844,6 +6864,8 @@ def _tune_disconnect_impl(b=None):
     node, err = _connect_node()
     if isinstance(b, dict) and _mode_safe(b) == "SVX":
         return svx_release(node)
+    if isinstance(b, dict) and _mode_safe(b) == "ZELLO":
+        return zello_release(node)
     if not node:
         return {"ok": False, "error": err}
     if isinstance(b, dict) and _mode_safe(b) in ("ASL", "EchoLink") and b.get("num"):
@@ -7207,6 +7229,124 @@ def zello_bridge_state(health_port="", lines=200):
         except (OSError, ValueError) as e:
             st["health"] = {"ok": False, "error": str(e)[:200]}
     return st
+
+
+def _zello_saved_rows():
+    try:
+        with open(ASL_DVS_CONF, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    rows, section = [], None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if section != "ZELLO" or "|" not in line:
+            continue
+        name, _, chan = line.partition("|")
+        chan = chan.strip()
+        if chan and len(chan) <= ZELLO_CHAN_MAX and not _ZELLO_CHAN_BAD.search(chan):
+            rows.append(((name.strip() or chan)[:24], chan))
+    return rows[:50]
+
+
+def _zello_sd_quote(value):
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def _zello_set_channel(chan):
+    try:
+        with open(ZELLO_OVERRIDE, "r", encoding="utf-8", errors="replace") as fh:
+            old = fh.read()
+    except OSError:
+        return "The Zello bridge is not set up. Set it up on 44helper's Zello tab first."
+    out = []
+    for raw in old.splitlines():
+        line = raw.strip()
+        if line.lower().startswith("environment="):
+            words = [w for w in _zello_env_words(line.split("=", 1)[1]) if "=" in w]
+            if any(w.split("=", 1)[0] == "ZELLO_CHANNEL" for w in words):
+                rest = [w for w in words if w.split("=", 1)[0] != "ZELLO_CHANNEL"]
+                if rest:
+                    out.append("Environment=" + " ".join(_zello_sd_quote(w) for w in rest))
+                continue
+        out.append(raw.rstrip())
+    idx = next((i for i, x in enumerate(out) if x.strip().lower() == "[service]"), None)
+    line = "Environment=ZELLO_CHANNEL=" + _zello_sd_quote(chan)
+    if idx is None:
+        out += ["[Service]", line]
+    else:
+        end = next((i for i in range(idx + 1, len(out)) if out[i].strip().startswith("[")), len(out))
+        out.insert(end, line)
+    try:
+        _atomic_write(ZELLO_OVERRIDE, "\n".join(out).rstrip("\n") + "\n", 0o600)
+    except OSError as exc:
+        return f"Could not write the Zello bridge settings: {exc}"
+    _systemctl("daemon-reload", timeout=30)
+    res = _systemctl("restart", ZELLO_SERVICE, timeout=60)
+    if res.returncode != 0:
+        return "The channel was saved, but asl-zello-bridge did not restart: " + ((res.stderr or res.stdout or "").strip()[:160] or "no answer")
+    return ""
+
+
+_zello_linked = {"node": "", "bridge": ""}
+
+
+def _zello_link_bridge(node):
+    bridge = bridge_nodes(0).get("zello", "")
+    if not node or not bridge:
+        return "", ""
+    ok, links = rpt_links(node, max_age=0)
+    if not ok:
+        return "", NO_LINK_LIST
+    if any(l["node"] == bridge for l in links):
+        return "", ""
+    if not _tune_lock.acquire(timeout=1.0):
+        return "", _busy()["error"]
+    try:
+        ok, out = ilink(node, 3, bridge)
+    finally:
+        _tune_lock.release()
+    if not ok:
+        return "", f"Asterisk refused to link Zello bridge node {bridge}: {out.strip()[:160] or 'no answer'}"
+    _zello_linked.update(node=node, bridge=bridge)
+    _lstats_invalidate()
+    log_event(f"Zello: linked bridge node {bridge} to node {node}", "ok")
+    return bridge, ""
+
+
+def zello_connect(f, node=None):
+    chan = str(f.get("num", ""))
+    if not os.path.isfile(ZELLO_OVERRIDE):
+        return {"ok": False, "error": "The Zello bridge is not set up. Set it up on 44helper's Zello tab first."}
+    moved = _zello_env().get("ZELLO_CHANNEL", "") != chan
+    if moved or not _svc_active(ZELLO_SERVICE):
+        err = _zello_set_channel(chan)
+        if err:
+            return {"ok": False, "error": err}
+        log_event(f"Zello: bridge {'moved to' if moved else 'started on'} channel {chan}", "ok")
+    linked, err = _zello_link_bridge(node)
+    if err:
+        return {"ok": False, "error": err}
+    _zello_cache["t"] = -1e9
+    return {"ok": True, "message": f"Zello bridge on channel {chan}" + (" (restarting, it logs in again in a few seconds)." if moved else ".")
+            + (f" Bridge node {linked} linked." if linked else "")}
+
+
+def zello_release(node=None):
+    _zello_cache["t"] = -1e9
+    bridge = bridge_nodes(0).get("zello", "") or _zello_linked["bridge"]
+    _zello_linked.update(node="", bridge="")
+    if bridge and node and _linked(node, bridge):
+        drop_link(node, bridge)
+        _lstats_invalidate()
+        log_event(f"Zello: unlinked bridge node {bridge}", "info")
+        return {"ok": True, "message": f"Zello bridge node {bridge} unlinked. The bridge stays on its channel."}
+    return {"ok": True, "message": "The Zello bridge node is not linked."}
 
 
 def zello_text():
@@ -8771,7 +8911,7 @@ const FAV_HINT = {ASL: ['Node', 'Node number', 'numeric'], EchoLink: ['Number', 
   DMR: ['TG', 'DMR talkgroup', 'numeric'], STFU: ['TG', 'STFU talkgroup', 'numeric'], YSF: ['Reflector', 'YSF reflector', 'text'],
   P25: ['TG', 'P25 talkgroup', 'numeric'], NXDN: ['TG', 'NXDN talkgroup', 'numeric'],
   DSTAR: ['REF001 C', 'D-STAR reflector and module', 'text'], M17: ['M17-USA A', 'Reflector and module', 'text'],
-  SVX: ['TG', 'SvxLink talkgroup', 'numeric']};
+  SVX: ['TG', 'SvxLink talkgroup', 'numeric'], ZELLO: ['Channel', 'Zello channel', 'text']};
 let ws = null, wsReady = false, wsRetry = null, talking = false, keyed = false, keyedAt = 0, totSec = 120;
 let micPending = false, jitterSec = 0.25, sysmonPort = null;
 let capCtx = null, micStream = null, capSrc = null, capNode = null, capSink = null, workletReady = false, preKey = [], talkTimer = null;
@@ -11903,17 +12043,18 @@ async function netAnswer(action) {
   await connectFlow(Object.assign({}, a.body, {net_action: action}), a.label, text, a.url, a.box);
 }
 
-const TN_MODES = ['ASL', 'EchoLink', 'DMR', 'STFU', 'YSF', 'P25', 'NXDN', 'DSTAR', 'M17', 'SVX'];
+const TN_MODES = ['ASL', 'EchoLink', 'DMR', 'STFU', 'YSF', 'P25', 'NXDN', 'DSTAR', 'M17', 'SVX', 'ZELLO'];
 const TN_SEARCH = ['ASL', 'EchoLink'];
 const TN_HINT = {ASL: 'Node #, call or place', EchoLink: 'Node # or call', DMR: 'TG number', STFU: 'TG, ID or name', YSF: 'Name, # or IP:port', P25: 'TG # or host',
-  NXDN: 'TG # or host', DSTAR: 'REF001 C or callsign', M17: 'M17-USA A', SVX: 'TG number'};
+  NXDN: 'TG # or host', DSTAR: 'REF001 C or callsign', M17: 'M17-USA A', SVX: 'TG number', ZELLO: 'Channel name'};
 const TN_NOUN = {ASL: 'nodes', EchoLink: 'stations', STFU: 'talkgroups', YSF: 'reflectors', P25: 'talkgroups', NXDN: 'talkgroups', DSTAR: 'reflectors', M17: 'reflectors',
-  SVX: 'talkgroups'};
+  SVX: 'talkgroups', ZELLO: 'channels'};
 const TN_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const TN_TYPED = {ASL: /^\d{1,7}$/, EchoLink: /^\d{1,6}$/, DMR: /^\d{1,8}$/, STFU: /^\d{1,8}$/, P25: /^\d{1,8}$/, NXDN: /^\d{1,8}$/,
   YSF: /^(\d{1,5}|[A-Za-z0-9.-]+:\d{1,5})$/,
   DSTAR: /^(?:(?:REF|XRF|DCS)\d{3}|[A-Z0-9]{1,3}\d[A-Z]{1,4})(?:\s+[A-Z])?$/i,
-  M17: /^[A-Z0-9]+-[A-Z0-9-]{1,14}(?:\s+(?:[A-Z]|@ALL))?$/i, SVX: /^\d{1,9}$/};
+  M17: /^[A-Z0-9]+-[A-Z0-9-]{1,14}(?:\s+(?:[A-Z]|@ALL))?$/i, SVX: /^\d{1,9}$/,
+  ZELLO: /^[^|\x00-\x1f\x7f]{1,128}$/};
 const SIZE_SETS = {
   tn: {store: 'nlTuneSize', def: {h: 40, font: 14}},
   lt: {store: 'nlListenSize', def: {font: 15, h: 64}},

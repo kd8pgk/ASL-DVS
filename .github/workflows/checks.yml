@@ -124,6 +124,8 @@ jobs:
         run: python3 ci/test_nodetalker_svx.py
       - name: SvxLink tune tests (Node Talker)
         run: python3 ci/test_nodetalker_svx_tune.py
+      - name: Zello bridge tests (Node Talker)
+        run: python3 ci/test_nodetalker_zello.py
       - name: Node Talker transmit audio to the recorder tests
         run: python3 ci/test_nodetalker_tx_record.py
       - name: Link, tune and disconnect tests (Node Recorder)
@@ -132,6 +134,8 @@ jobs:
         run: python3 ci/test_noderecorder_slowlink.py
       - name: SvxLink tune and badge tests (Node Recorder)
         run: python3 ci/test_noderecorder_svx.py
+      - name: Zello bridge tests (Node Recorder)
+        run: python3 ci/test_noderecorder_zello.py
       - name: Key-up tracking tests (Node Recorder)
         run: python3 ci/test_noderecorder_keyups.py
       - name: Slow link tests (Pibrary)

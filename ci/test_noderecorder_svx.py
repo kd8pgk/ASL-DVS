@@ -114,9 +114,13 @@ class BridgeFinder(unittest.TestCase):
         got = self.find({frozenset((34000, 32000)): "1555"})
         self.assertEqual(got["svx"], "1555")
 
-    def test_node_controllers_third_slot_is_used_when_rpt_conf_has_no_match(self):
-        got = self.find({}, ("1999", "1917", "1801"))
+    def test_node_controllers_fourth_slot_is_used_when_rpt_conf_has_no_match(self):
+        got = self.find({}, ("1999", "1917", "1960", "1801"))
         self.assertEqual((got["svx"], got["svx_src"]), ("1801", "Node Controller"))
+
+    def test_node_controllers_third_slot_is_the_phone_bridge_not_svx(self):
+        got = self.find({}, ("1999", "1917", "1801"))
+        self.assertEqual((got["svx"], got["svx_src"]), ("", ""))
 
     def test_the_default_applies_only_when_that_node_exists_and_otherwise_nothing(self):
         got = self.find({frozenset((40000, 40001)): "1900"})
