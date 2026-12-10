@@ -51,6 +51,7 @@ TABS = [
     ("amp", "_JS_AMP", "ampRenderStepList", "_AMP_SCRIPTS"),
     ("cr", "_JS_AMP", "crRenderStepList", "_CR_SCRIPTS"),
     ("cf", "_JS_CF", "cfRenderStepList", "_CF_SCRIPTS"),
+    ("zs", "_JS_ZELLO_STEPS", "zsRenderStepList", "_ZL_SCRIPTS"),
 ]
 
 STUBS = r"""

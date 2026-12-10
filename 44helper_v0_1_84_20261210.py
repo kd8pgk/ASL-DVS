@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.83"
+APP_VERSION = "0.1.84"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/44helper")
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
@@ -5583,6 +5583,7 @@ _GUARD_TAB_UNITS: dict[str, list[str]] = {
     "m17": ["usrp2m17.service"],
     "amp": ["amp-server.service", "amp-hub.service"],
     "cf": ["cloudflared.service"],
+    "zl": ["asl-zello-bridge.service"],
     "cr": ["claude-remote.service"],
 }
 _GUARD_TAB_UNITS["update"] = sorted({u for units in _GUARD_TAB_UNITS.values() for u in units})
@@ -7714,6 +7715,113 @@ def _dispatch_zello_account(payload: dict) -> dict:
     if action == "test":
         return _zl_account_test()
     return {"success": False, "output": f"Unknown action: {action}", "message": f"Unknown action: {action}"}
+
+
+_ZL_PKGS_CMD = ("sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libogg-dev libopusenc-dev "
+                "libflac-dev libopusfile-dev libopus-dev libvorbis-dev libopus0 git python3-venv python3-pip openssl")
+
+def _zl_get_cmd(src: str) -> str:
+    s = _ZL_SOURCES[src]
+    return (f"d={_ZL_DIR}; url={s['url']}; c={s['commit']}; "
+            "if [ -d $d ] && [ ! -d $d/.git ]; then o=$d.old-$(date +%s); sudo mv $d $o && echo \"Moved the old $d to $o.\"; fi; "
+            "if [ -d $d/.git ]; then sudo git -C $d remote set-url origin $url && "
+            "sudo git -c http.version=HTTP/1.1 -C $d fetch -q origin; "
+            "else sudo git -c http.version=HTTP/1.1 clone -q $url $d; fi && "
+            "sudo git -C $d checkout -q --force $c && "
+            "sudo git -C $d log -1 --format='Bridge source: %h (%ad) %s' --date=short")
+
+_ZL_PY_CMD = (f"set -e; d={_ZL_DIR}; t=$(mktemp -d); "
+              "sudo python3 -m venv $d/venv; "
+              "sudo $d/venv/bin/pip install -q --upgrade pip setuptools wheel; "
+              "git -c http.version=HTTP/1.1 clone -q --depth 1 https://github.com/TeamPyOgg/PyOgg.git $t/PyOgg; "
+              "sudo $d/venv/bin/pip install -q $t/PyOgg; rm -rf $t; "
+              "sudo $d/venv/bin/pip install -q --force-reinstall --no-deps $d; "
+              "sudo $d/venv/bin/pip install -q $d; "
+              "sudo $d/venv/bin/python -c 'import pyogg, jwt, aiohttp, cryptography; "
+              "print(\"PyOgg, PyJWT, aiohttp and cryptography load.\")'; "
+              "ls -l $d/venv/bin/asl-zello-bridge")
+
+_ZL_UNIT_CMD = (f"d={_ZL_DIR}; u={_ZL_UNIT}; dd={_ZL_DROPIN_DIR}; "
+                r"""sudo sh -c "tr -d '\r' < $d/asl-zello-bridge.service > $u" && sudo chmod 0644 $u && """
+                r"sudo mkdir -p $dd && printf '[Unit]\nStartLimitIntervalSec=0\n\n[Service]\nRestartSec=2\n' | "
+                "sudo tee $dd/10-restart.conf >/dev/null && sudo systemctl daemon-reload && "
+                "systemctl show asl-zello-bridge -p FragmentPath -p RestartUSec -p StartLimitIntervalUSec -p DropInPaths")
+
+def _zl_install_steps(src: str) -> list[dict]:
+    s = _ZL_SOURCES[src]
+    return [
+        {"id": "zl_pkgs", "num": 3, "title": "Install the packages",
+         "cmd": _ZL_PKGS_CMD,
+         "note": "The Opus, Ogg, FLAC and Vorbis libraries PyOgg loads, git, the Python venv module and openssl. "
+                 "Runs only when the preflight passes and the account card is complete."},
+        {"id": "zl_get", "num": 4, "title": "Download the bridge",
+         "cmd": _zl_get_cmd(src),
+         "note": f"Downloads {s['url']} into {_ZL_DIR} and checks out commit {s['commit'][:7]} ({s['date']}), "
+                 "the version 44helper was checked against. Running it again moves an existing download to that "
+                 "commit. A folder there that is not a git download is moved aside first, never deleted."},
+        {"id": "zl_py", "num": 5, "title": "Python setup, PyOgg and the bridge",
+         "cmd": _ZL_PY_CMD,
+         "note": "Makes the bridge's own Python setup in /opt/asl-zello-bridge/venv and installs everything with "
+                 "its own pip (upstream's README uses the system pip3 for setuptools, which Bookworm and Trixie "
+                 "refuse). PyOgg comes from its source (TeamPyOgg/PyOgg), because the package on PyPI is a "
+                 "pre-release pip will not pick. Then the bridge itself, reinstalled each time so a new commit is used."},
+        {"id": "zl_unit", "num": 6, "title": "Install the service (restarts after 2 s, never gives up)",
+         "cmd": _ZL_UNIT_CMD,
+         "note": "Copies the bridge's own asl-zello-bridge.service to /etc/systemd/system (Windows line endings "
+                 "removed), and adds 10-restart.conf beside the settings file: RestartSec=2 and "
+                 "StartLimitIntervalSec=0. Upstream's unit restarts with no delay, so a few quick crashes make "
+                 "systemd give up for good (\"start request repeated too quickly\"). The service is not started "
+                 "here: wire the bridge node first."},
+    ]
+
+def _zl_purge_steps() -> list[dict]:
+    return [
+        {"id": "zl_purge_stop", "num": 1, "title": "Stop and disable asl-zello-bridge",
+         "cmd": "sudo systemctl disable --now asl-zello-bridge 2>&1; true",
+         "note": "Stops the bridge and takes it out of the boot order. The trailing ; true keeps a not-installed "
+                 "service from stopping the purge."},
+        {"id": "zl_purge_unit", "num": 2, "title": "Remove the service files (the saved account is kept)",
+         "cmd": f"sudo rm -f {_ZL_UNIT} {_ZL_DROPIN_DIR}/10-restart.conf && sudo systemctl daemon-reload && "
+                f"echo 'Kept: {_ZL_OVERRIDE} and {_ZL_KEY} (Forget saved account on the account card removes them).'",
+         "note": "Removes the unit and 44helper's restart settings. The settings file with the account and the key "
+                 "file stay, so a reinstall needs no retyping."},
+        {"id": "zl_purge_dir", "num": 3, "title": "Remove the bridge program",
+         "cmd": f"sudo rm -rf {_ZL_DIR} && echo 'Removed {_ZL_DIR}.'",
+         "note": f"Removes {_ZL_DIR} (the download and its Python setup). The shared libraries from step 3 are left: "
+                 "other programs may use them."},
+    ]
+
+_ZL_SCRIPTS: dict[str, dict[str, list[dict]]] = {
+    "install": {src: _zl_install_steps(src) for src in _ZL_SOURCES},
+    "purge": {src: _zl_purge_steps() for src in _ZL_SOURCES},
+}
+
+def _zl_lookup_step(mode: str, distro: str, step_id: str) -> dict | None:
+    for step in _ZL_SCRIPTS.get(mode, {}).get(distro, []):
+        if step["id"] == step_id:
+            return step
+    return None
+
+def _zl_install_gate() -> str:
+    st = _zl_status(False)
+    if not st["preflight_ok"]:
+        bad = [c["title"] for c in st["preflight"] if c["status"] == "fail"]
+        return ("The preflight has checks marked Fix first (" + ", ".join(bad) +
+                "). Fix them and press Re-check, then run this step again.")
+    acc = st["account"]
+    if not acc["complete"]:
+        return "The Zello account card is not complete yet: " + ", ".join(acc["missing"]) + "."
+    return ""
+
+def _dispatch_zello_action(payload: dict) -> dict:
+    if payload.get("mode") == "install":
+        why = _zl_install_gate()
+        if why:
+            return {"success": False, "output": why, "message": why, "status": "done"}
+    return _dispatch_tab_action(payload, _zl_lookup_step, "zl", valid_distros=tuple(_ZL_SOURCES))
+
+def _route_zello_script(query: dict) -> tuple[int, str, bytes]:
+    return 200, "application/json", json.dumps(_ZL_SCRIPTS).encode("utf-8")
 
 def _route_zello_status(query: dict) -> tuple[int, str, bytes]:
     force = (query.get("force") or [""])[0] == "1"
@@ -28359,6 +28467,7 @@ function zlPost(url, body) {
     body: JSON.stringify(body || {})}).then(function(r) { return r.json(); });
 }
 function refreshZello(force) {
+  if (!window._zsScripts && typeof refreshZs === 'function') { refreshZs(); }
   return fetch('/api/zello/status' + (force === true ? '?force=1' : '')).then(function(r) { return r.json(); }).then(function(d) {
     _zlData = d;
     zlRender();
@@ -28517,9 +28626,265 @@ function zlRender() {
 function zlSaveSource(sel) {
   zlPost('/api/zello/settings', {source: sel.value}).then(function(r) {
     if (!r.success) { alert(r.output || 'Not saved.'); }
-    refreshZello();
+    refreshZello().then(function() { if (typeof zsOnDistroChange === 'function') { zsOnDistroChange(); } });
   });
 }
+"""
+
+_JS_ZELLO_STEPS = """
+function zsCurrentDistro() {
+  var el = document.getElementById('zl-source');
+  return el ? el.value : 'upstream';
+}
+
+function zsEscapeAttr(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function zsRenderStepList(mode, distro) {
+  return stepCardsHtml({pfx: 'zs', run: 'zsRunStep', copy: 'zsCopyStep', mode: mode, distro: distro, steps: ((window._zsScripts || {})[mode] || {})[distro] || [], state: window._zsState, esc: zsEscapeAttr, block: 'any', config: false, pi: false, vis: false});
+}
+
+function zsRender() {
+  var distro = zsCurrentDistro();
+  var stepsEl = document.getElementById('zs-steps');
+  var purgeBtn = document.getElementById('zs-purge-btn');
+  if (purgeBtn) { purgeBtn.style.display = (((window._zsScripts || {}).purge || {})[distro] || []).length ? 'inline-block' : 'none'; }
+  stepsEl.style.display = 'block';
+  stepsEl.innerHTML = zsRenderStepList('install', distro);
+  zsReconnectRunningJobs(distro);
+}
+
+function zsOnDistroChange() {
+  document.getElementById('zs-purge-steps').innerHTML = '';
+  window._zsPurgeShown = false;
+  zsRender();
+}
+
+function refreshZs() {
+  fetch('/api/zello/script').then(function(r) { return r.json(); }).then(function(data) {
+    window._zsScripts = data;
+    window._zsState = window._zsState || {};
+    zsRender();
+  });
+}
+
+function zsFindStep(mode, distro, stepId) {
+  var steps = ((window._zsScripts || {})[mode] || {})[distro] || [];
+  for (var i = 0; i < steps.length; i++) { if (steps[i].id === stepId) return steps[i]; }
+  return null;
+}
+
+function zsFinishStep(stateKey, result, pill, btn) {
+  window._zsState[stateKey] = {status: result.success ? 'ok' : 'fail', output: result.output || ''};
+  if (pill) { pill.className = 'step-pill ' + (result.success ? 'done' : 'danger'); pill.textContent = result.success ? 'OK' : 'Failed'; }
+  var out = document.getElementById('zs-out-' + stateKey);
+  if (out) {
+    out.className = 'asl3-console shown' + (result.success ? ' ok' : ' fail');
+    out.textContent = result.output || '(no output)';
+  }
+  if (btn) btn.disabled = false;
+  if (result && result.success) { if (typeof jobHelpHide === 'function') jobHelpHide('zl', stateKey); }
+  else if (typeof jobHelpShow === 'function') jobHelpShow('zl', stateKey, result);
+  return result;
+}
+
+function zsPollJob(jobKey, stateKey, pill, btn) {
+  var startedAt = Date.now();
+  var firstFailureAt = null;
+  var POLL_FAIL_GIVEUP_MS = Infinity;  // v0.0.111: never give up while the node may still be running it
+  return new Promise(function(resolve) {
+    var timer = setInterval(function() {
+      if (!jobPollDue(firstFailureAt)) return;
+      fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(status) {
+        firstFailureAt = null;
+        var out = document.getElementById('zs-out-' + stateKey);
+        if (out && status.status !== 'unknown') {
+          out.className = 'asl3-console shown';
+          out.textContent = status.output || '(no output yet)';
+        }
+        if (pill && status.status === 'running') {
+          var secs = jobElapsedSec(status, startedAt);
+          pill.textContent = jobRunningLabel(secs);
+        }
+        if (status.status === 'done' || status.status === 'unknown') {
+          clearInterval(timer);
+          resolve(zsFinishStep(stateKey, {success: status.success, output: status.output}, pill, btn));
+        }
+      }).catch(function(e) {
+        if (firstFailureAt === null) firstFailureAt = Date.now();
+        if (pill) pill.textContent = jobReconnectLabel();
+        if (Date.now() - firstFailureAt >= POLL_FAIL_GIVEUP_MS) {
+          clearInterval(timer);
+          resolve(zsFinishStep(stateKey, {success: false, output: 'Lost the polling connection for over 30s: ' + e +
+            '\\n\\nThe command may still be running on the node \u2014 reload the page to reconnect and check.'}, pill, btn));
+        }
+      });
+    }, jobPollMs(500));
+  });
+}
+
+function zsExecuteStep(mode, distro, stepId, cmd, btn, values) {
+  var stateKey = mode + '_' + distro + '_' + stepId;
+  window._zsState = window._zsState || {};
+  window._zsState[stateKey] = {status: 'attempted', output: ''};
+  var pill = document.getElementById('zs-pill-' + stateKey);
+  if (pill) { pill.className = 'step-pill attempted_unconfirmed'; pill.textContent = 'Running\u2026'; }
+  var outEl = document.getElementById('zs-out-' + stateKey);
+  if (outEl) { outEl.className = 'asl3-console shown placeholder'; outEl.textContent = 'Running\u2026'; }
+  if (btn) btn.disabled = true;
+  return fetch('/api/zello/action', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({mode: mode, distro: distro, step_id: stepId, command_text: cmd, fields: values || {}})
+  }).then(function(r) { return r.json(); }).then(function(startResult) {
+    if (startResult.status === 'done') {
+      return zsFinishStep(stateKey, startResult, pill, btn);
+    }
+    return zsPollJob(startResult.job_key, stateKey, pill, btn);
+  }).catch(function(e) {
+    return zsFinishStep(stateKey, {success: false, output: 'Request failed: ' + e}, pill, btn);
+  });
+}
+
+function zsReconnectRunningJobs(distro) {
+  window._zsState = window._zsState || {};
+  ['install', 'purge'].forEach(function(mode) {
+    var steps = ((window._zsScripts || {})[mode] || {})[distro] || [];
+    steps.forEach(function(step) {
+      if (step.manual || step.manual_block) return;
+      var stateKey = mode + '_' + distro + '_' + step.id;
+      var jobKey = 'zl_' + stateKey;
+      fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(status) {
+        var pill = document.getElementById('zs-pill-' + stateKey);
+        var btn = document.getElementById('zs-btn-' + stateKey);
+        var out = document.getElementById('zs-out-' + stateKey);
+        if (status.status === 'running') {
+          window._zsState[stateKey] = {status: 'attempted', output: status.output || ''};
+          if (pill) { pill.className = 'step-pill attempted_unconfirmed'; pill.textContent = 'Running\u2026'; }
+          if (out) { out.className = 'asl3-console shown'; out.textContent = status.output || 'Running\u2026'; }
+          if (btn) btn.disabled = true;
+          zsPollJob(jobKey, stateKey, pill, btn);
+        } else if (status.status === 'done') {
+          zsFinishStep(stateKey, {success: status.success, output: status.output}, pill, btn);
+        }
+      }).catch(function() {});
+    });
+  });
+}
+
+function zsResolveCommand(mode, distro, stepId) {
+  var stateKey = mode + '_' + distro + '_' + stepId;
+  var step = zsFindStep(mode, distro, stepId);
+  if (step && step.fields) {
+    var values = {};
+    var missing = false;
+    step.fields.forEach(function(f) {
+      var el = document.getElementById('zs-field-' + f.id + '-' + stateKey);
+      var v = el ? el.value : '';
+      if (!v) missing = true;
+      values[f.id] = v;
+    });
+    if (missing) return {cmd: null, confirmText: null};
+    var cmd = step.cmd_template;
+    var maskedCmd = step.cmd_template;
+    Object.keys(values).forEach(function(k) {
+      cmd = cmd.split('{{' + k + '}}').join(values[k]);
+      var masked = (k === 'password') ? '\u2022'.repeat(values[k].length || 6) : values[k];
+      maskedCmd = maskedCmd.split('{{' + k + '}}').join(masked);
+    });
+    return {cmd: cmd, confirmText: maskedCmd, values: values};
+  } else {
+    var inputEl = document.getElementById('zs-cmd-' + stateKey);
+    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    return {cmd: cmd2, confirmText: cmd2};
+  }
+}
+
+function zsRunStep(btn, mode, distro, stepId) {
+  var resolved = zsResolveCommand(mode, distro, stepId);
+  if (resolved.cmd === null) { alert('Fill in all fields before running.'); return; }
+  if (!resolved.cmd.trim()) return;
+  var _cst = zsFindStep(mode, distro, stepId);
+  if (_cst && _cst.confirm_text && !confirm(_cst.confirm_text)) return;
+  if (!confirm('Run this on the node?\\n\\n' + resolved.confirmText)) return;
+  zsExecuteStep(mode, distro, stepId, resolved.cmd, btn, resolved.values);
+}
+
+function zsCopyStep(btn, mode, distro, stepId) {
+  var stateKey = mode + '_' + distro + '_' + stepId;
+  var step = zsFindStep(mode, distro, stepId);
+  var label = 'Step ' + (step ? step.num : '?') + '. ' + (step ? step.title : stepId);
+  var text;
+  if (step && step.manual_block) {
+    var blockEl = document.getElementById('zs-block-' + stateKey);
+    var blockText = blockEl ? blockEl.value : step.cmd;
+    text = label + '\\n' + blockText;
+  } else if (step && step.manual) {
+    text = label + '\\n$ ' + step.cmd + '\\n\\n--- output ---\\n(manual step \u2014 not run through this engine)';
+  } else {
+    var resolved = zsResolveCommand(mode, distro, stepId);
+    if (resolved.cmd === null) { alert('Fill in all fields before copying.'); return; }
+    var outEl = document.getElementById('zs-out-' + stateKey);
+    var output = outEl ? outEl.textContent : '(not run yet)';
+    text = label + '\\n$ ' + resolved.cmd + '\\n\\n--- output ---\\n' + output;
+  }
+  copyTextToClipboard(text, btn);
+}
+
+function zsPurgeSetSummary(text, cls) {
+  var el = document.getElementById('zs-purge-summary');
+  if (el) { el.textContent = text; el.className = 'step-warn' + (cls ? ' ' + cls : ''); }
+}
+
+function zsRunAllPurge(distro) {
+  var steps = ((window._zsScripts || {}).purge || {})[distro] || [];
+  var autoSteps = steps.filter(function(s) { return !s.manual && !s.manual_block && s.auto !== false; });
+  if (!autoSteps.length) { zsPurgeSetSummary('No automatic purge steps defined for ' + distro + '.'); return; }
+  var i = 0;
+  var okCount = 0;
+  function runNext() {
+    if (i >= autoSteps.length) {
+      zsPurgeSetSummary('Purge: ' + okCount + '/' + autoSteps.length + ' steps OK \u2014 complete.');
+      return;
+    }
+    var step = autoSteps[i];
+    var stateKey = 'purge_' + distro + '_' + step.id;
+    var btn = document.getElementById('zs-btn-' + stateKey);
+    zsPurgeSetSummary('Purge: running step ' + (i + 1) + '/' + autoSteps.length + ' \u2014 ' + step.title + '\u2026');
+    zsExecuteStep('purge', distro, step.id, step.cmd, btn).then(function(result) {
+      if (result && result.success) {
+        okCount++;
+        i++;
+        runNext();
+      } else {
+        zsPurgeSetSummary('Purge stopped at step ' + (i + 1) + '/' + autoSteps.length + ' (' + step.title +
+          ') \u2014 see its console below for output. Fix the issue, then re-run that step\\'s Run button, or ' +
+          'toggle Purge off and on again to restart the whole sequence.', 'fail');
+        if (result && result.gate === 'pkg_health' && typeof repairThenPurgeOffer === 'function') {
+          repairThenPurgeOffer('zs-purge-summary', function() { zsRunAllPurge(distro); });
+        }
+      }
+    });
+  }
+  runNext();
+}
+
+function zsTogglePurge() {
+  if (window._zsPurgeShown) {
+    document.getElementById('zs-purge-steps').innerHTML = '';
+    window._zsPurgeShown = false;
+    return;
+  }
+  var distro = zsCurrentDistro();
+  if (!confirm('This will run the purge steps for removing the Zello bridge (' + distro + '). Continue?')) return;
+  if (!confirm('Are you sure? Purge steps are destructive and cannot be undone automatically. Confirm again to run them.')) return;
+  document.getElementById('zs-purge-steps').innerHTML =
+    '<div class="step-warn" id="zs-purge-summary">Starting purge\u2026</div>' + zsRenderStepList('purge', distro);
+  window._zsPurgeShown = true;
+  zsRunAllPurge(distro);
+}
+
 """
 
 _JS_UPDATE = """
@@ -29776,6 +30141,7 @@ var JOBHELP_TABS = {
   m17: {tab: 'm17', label: 'M17', guard: 'm17'},
   amp: {tab: 'amp', label: 'Ampersand', guard: 'amp'},
   cf: {tab: 'cloudflare', label: 'Cloudflare', guard: 'cf'},
+  zl: {tab: 'zello', label: 'Zello', guard: 'zl'},
   cr: {tab: 'claude-remote', label: 'Claude Remote', guard: 'cr'}
 };
 function jobHelpSplitKey(stateKey) {
@@ -31274,6 +31640,7 @@ _JS = (
     + _JS_AMP
     + _JS_CF
     + _JS_ZELLO
+    + _JS_ZELLO_STEPS
     + _JS_UPDATE
     + _JS_SYSTEM_OPT
     + _JS_CONFIG
@@ -31636,6 +32003,10 @@ def _render_zello_panel() -> str:
   </div>
   <div id="zl-preflight"></div>
   <div id="zl-account"></div>
+  <div class="step-warn" style="margin-top:.6rem">Install (steps 3 to 6). Each step runs only when the preflight passes and the account card is complete.
+    <button class="btn-purge" id="zs-purge-btn" style="display:none" onclick="zsTogglePurge()">Remove the Zello bridge (runs automatically)</button></div>
+  <div id="zs-purge-steps"></div>
+  <div id="zs-steps"></div>
 </div>
 """
 
@@ -35519,6 +35890,7 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/amp/script": _route_amp_script,
     "/api/cf/script": _route_cf_script,
     "/api/zello/status": _route_zello_status,
+    "/api/zello/script": _route_zello_script,
     "/api/cr/script": _route_cr_script,
     "/api/update/script": _route_update_script,
     "/api/update/status": _route_update_status,
@@ -36083,6 +36455,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/cf/action": lambda p, h: _dispatch_cf_action(p),
     "/api/zello/settings": lambda p, h: _dispatch_zello_settings(p),
     "/api/zello/account": lambda p, h: _dispatch_zello_account(p),
+    "/api/zello/action": lambda p, h: _dispatch_zello_action(p),
     "/api/update/action": lambda p, h: _dispatch_update_action(p),
     "/api/repair/action": _post_dict_only(lambda p: _dispatch_repair_action(p)),
     "/api/guard/action": _post_dict_only(lambda p: _dispatch_guard_action(p)),

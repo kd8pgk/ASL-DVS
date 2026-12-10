@@ -262,5 +262,45 @@
  "svx:purge:usrp (fresh)": {
   "sha256": "fca341105b98ae3d4cb1b0139aba4485e5c164f7f1dcf94b4431529f0fdc968e",
   "length": 16347
+ },
+ "zs:install:empty": {
+  "sha256": "8c179179e97f9f18cc3b1097fa28b585a25e37c34e5c9e6016305f4e1808c09c",
+  "length": 47
+ },
+ "zs:install:g4zwh": {
+  "sha256": "613d3872e2291607d9496b2db3c91a0ceadc8c0520f0f2eb29350fbb623e3639",
+  "length": 6691
+ },
+ "zs:install:g4zwh (fresh)": {
+  "sha256": "bbc447b37f161cbb5cdf0031e4893942046130f9de7a4842e751008b1b596827",
+  "length": 6663
+ },
+ "zs:install:syn": {
+  "sha256": "27cd5aa87e3745c1faed02e17ba4809e076e4c5311457ccd5342ec1f8ec57e75",
+  "length": 6816
+ },
+ "zs:install:upstream": {
+  "sha256": "d164d0c00b4adef7bcb3c6386e3ac02390834a9a65baf2e499631d0270417cc8",
+  "length": 6775
+ },
+ "zs:install:upstream (fresh)": {
+  "sha256": "69d0025180972ca7f8302912e6ec5ea4f21bd540806c503e58516f50e7b9c198",
+  "length": 6747
+ },
+ "zs:purge:g4zwh": {
+  "sha256": "540c26b3dd3ea2dea344cec42b93ebbc22ec0b2179cd590276eb3cdda5e00cc8",
+  "length": 3633
+ },
+ "zs:purge:g4zwh (fresh)": {
+  "sha256": "8b7333da7ea1490a6b6e634ff784b36712935080ad96d2c484b8cb11c3f8544c",
+  "length": 3616
+ },
+ "zs:purge:upstream": {
+  "sha256": "b83d68b1cae0cfb3558415ada10450173775c1b9823815f3c2c945cbf4987c74",
+  "length": 3687
+ },
+ "zs:purge:upstream (fresh)": {
+  "sha256": "afd602490ff8dd31bd4eee175ae100e1da48740dc543582c23987920677aa8b4",
+  "length": 3670
  }
 }
