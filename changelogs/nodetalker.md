@@ -1,6 +1,15 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_0_20261206.py`. Newest entries first.
+Current file: `nodetalker_v0_17_1_20261210.py`. Newest entries first.
+
+## 0.17.1 (2026-12-10)
+
+Node Talker knows the Zello bridge node. This is a release.
+
+- **Zello bridge node.** `bridge_nodes` now also finds the Zello bridge (asl-zello-bridge): first by the USRP ports in its settings (`USRP_RXPORT` and `USRP_TXPORT` in `/etc/systemd/system/asl-zello-bridge.service.d/override.conf`, 34012/32012 when they are not set) matched against `rpt.conf`, then by Node Controller's fifth bridge field, then node 1918 when `rpt.conf` has it.
+- **Fix: SvxLink bridge from Node Controller.** When `rpt.conf` did not name the SvxLink bridge, Node Talker took Node Controller's third bridge field, which is the Phone bridge. It now takes the fourth, the SvxLink one.
+- The Zello bridge counts as one of the node's own links: the link badge does not show it as an ASL station, and it says "Bridge linked, nothing tuned" when only the bridge is linked.
+- New `_zello_env_words` and `_zello_env` read the bridge's settings file the way systemd does (quotes, escapes, `%%`). Node Recorder keeps exact copies.
 
 ## 0.17.0 (2026-12-06)
 
