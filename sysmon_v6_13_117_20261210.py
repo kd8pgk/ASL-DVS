@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.116"
+VERSION      = "6.13.117"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -950,6 +950,10 @@ def _usrp_pairs_scan() -> dict:
     if m17.get("raw_ok") and (m17.get("usrp_local_port") or m17.get("usrp_dst_port")):
         bridges.append({"bridge": "USRP2M17", "listen": m17.get("usrp_local_port", ""),
                         "send": m17.get("usrp_dst_port", ""), "source": m17.get("ini_path", "")})
+    zenv = _zello_read_env_override()
+    if zenv.get("override_present") and (zenv["env"].get("USRP_RXPORT") or zenv["env"].get("USRP_TXPORT")):
+        bridges.append({"bridge": "asl-zello-bridge", "listen": zenv["env"].get("USRP_RXPORT", ""),
+                        "send": zenv["env"].get("USRP_TXPORT", ""), "source": zenv["override_path"]})
     pairs: list = []
     used: set = set()
     for n in chans:
@@ -23798,7 +23802,82 @@ _ZELLO_ENV_KEYS = (
     "ZELLO_PRIVATE_KEY", "ZELLO_ISSUER", "ZELLO_WS_ENDPOINT",
     "ZELLO_API_ENDPOINT",
     "LOG_LEVEL", "LOG_FORMAT",
+    "HEALTH_BIND", "HEALTH_PORT", "ZELLO_TX_MAX_SEC", "ZELLO_RX_MAX_SEC", "USRP_PREKEY_MS",
+    "ZELLO_WS_HEARTBEAT_SEC", "ZELLO_RECONNECT_BASE_SEC", "ZELLO_LOGIN_WEDGE_EXIT_SEC",
 )
+
+def zello_bridge_state(health_port="", lines=200):
+    import json
+    import re
+    import subprocess
+    import urllib.request
+    try:
+        raw = subprocess.run(["journalctl", "-u", "asl-zello-bridge", "-n", str(int(lines)), "--no-pager", "-o", "short-iso"],
+                             capture_output=True, text=True, timeout=8).stdout or ""
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raw = ""
+    st = {"authenticated": False, "channel_ready": False, "currently_keyed": False, "keyed_by": None,
+          "radio_keyed": False, "last_activity": None, "last_activity_ts": "", "last_warn": None,
+          "last_error": None, "journal_ok": bool(raw), "health": None}
+    ts_re = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
+    unkeyed = re.compile(r"UnKeyed:(\S+)(?:\s*\(([\d.]+)s\))?")
+    keyed = re.compile(r"(?<!Un)Keyed:(\S+)\s*$")
+    for line in raw.splitlines():
+        m = ts_re.match(line)
+        ts = m.group(1) if m else ""
+        if "Logged in!" in line:
+            st["authenticated"] = True
+            st["last_error"] = None
+        elif "Channel is ready" in line:
+            st["channel_ready"] = True
+        elif "Websocket closed" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False, radio_keyed=False,
+                      last_warn="Websocket closed")
+        elif "Kicked from channel" in line:
+            st.update(authenticated=False, channel_ready=False, currently_keyed=False,
+                      last_error="Kicked from channel")
+        elif "not authorized" in line or "Authentication failed" in line:
+            st.update(authenticated=False, channel_ready=False, last_error="Not authorized")
+        elif "Authentication timeout" in line:
+            st["last_warn"] = "Zello did not answer the login"
+        elif "Woodpecker protection triggered" in line or "woodpecker prohibited" in line:
+            st["last_warn"] = "Woodpecker protection (rate-limited by Zello)"
+        elif "Channel not ready" in line or "channel is not ready" in line:
+            st["channel_ready"] = False
+            st["last_warn"] = "Channel not ready"
+            continue
+        mu = unkeyed.search(line)
+        mk = None if mu else keyed.search(line)
+        if mu:
+            user, dur = mu.group(1), mu.group(2)
+            if user == "USRP":
+                st["radio_keyed"] = False
+            else:
+                st["currently_keyed"] = False
+                st["keyed_by"] = None
+            st["last_activity"] = f"UnKeyed: {user} ({dur}s)" if dur else f"UnKeyed: {user}"
+            st["last_activity_ts"] = ts
+        elif mk:
+            user = mk.group(1)
+            if user == "USRP":
+                st["radio_keyed"] = True
+            else:
+                st["currently_keyed"] = True
+                st["keyed_by"] = user
+            st["last_activity"] = f"Keyed: {user}"
+            st["last_activity_ts"] = ts
+    if str(health_port).isdigit():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{int(health_port)}/", timeout=2) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            z = data.get("zello") if isinstance(data.get("zello"), dict) else {}
+            st["health"] = {"ok": bool(data.get("ok")), "logged_in": bool(z.get("logged_in")),
+                            "channel_ready": bool(z.get("channel_ready"))}
+            st["authenticated"] = st["health"]["logged_in"]
+            st["channel_ready"] = st["health"]["channel_ready"]
+        except (OSError, ValueError) as e:
+            st["health"] = {"ok": False, "error": str(e)[:200]}
+    return st
 
 def _zello_install_check() -> dict:
 
@@ -23823,24 +23902,55 @@ def _zello_install_check() -> dict:
         "installed":         binary_ok or svc_installed,
     }
 
+def _zello_env_words(rest: str) -> list:
+    words: list = []
+    cur: list = []
+    quote = ""
+    started = False
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(rest):
+                nxt = rest[i + 1]
+                cur.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote = ch
+            started = True
+        elif ch in " \t":
+            if started:
+                words.append("".join(cur))
+                cur, started = [], False
+        elif ch == "\\" and i + 1 < len(rest):
+            cur.append(rest[i + 1])
+            started = True
+            i += 2
+            continue
+        else:
+            cur.append(ch)
+            started = True
+        i += 1
+    if started:
+        words.append("".join(cur))
+    return [w.replace("%%", "%") for w in words]
+
 def _zello_parse_env_lines(content: str) -> dict:
     env: dict = {}
     for raw_line in content.splitlines():
         line = raw_line.strip()
-        if not line or line.startswith("#") or line.startswith(";"):
-            continue
         if not line.lower().startswith("environment="):
             continue
-        rest = line.split("=", 1)[1].strip()
-        if not rest or "=" not in rest:
-            continue
-        key, val = rest.split("=", 1)
-        key = key.strip()
-        val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        if key:
-            env[key] = val
+        for word in _zello_env_words(line.split("=", 1)[1]):
+            if "=" in word:
+                key, val = word.split("=", 1)
+                if key:
+                    env[key] = val
     return env
 
 def _zello_read_env_override() -> dict:
@@ -23860,8 +23970,7 @@ def _zello_read_env_override() -> dict:
             timeout=4,
         )
         if raw.startswith("Environment="):
-            rest = raw[len("Environment="):]
-            for tok in rest.split():
+            for tok in _zello_env_words(raw[len("Environment="):]):
                 if "=" in tok:
                     k, v = tok.split("=", 1)
                     env[k] = v
@@ -23884,6 +23993,15 @@ def _zello_libopus_present() -> bool:
     except Exception as e:
         log.debug("_zello_libopus_present: %s", e)
         return False
+
+def _zello_find_node(rpt: dict, rxport: str, txport: str) -> "dict | None":
+    if not rpt.get("raw_ok"):
+        return None
+    if rxport and txport:
+        for n in rpt.get("nodes", []):
+            if n.get("usrp_rx") == rxport and n.get("usrp_tx") == txport:
+                return n
+    return _m17_find_rpt_node(rpt, _ZELLO_NODE_ID)
 
 def _zello_build_fields(cfg: dict) -> list:
     env = cfg["env"]
@@ -23953,8 +24071,10 @@ def _zello_build_compat(cfg: dict, inst: dict) -> list:
     issuer_ok = bool(env["ZELLO_ISSUER"])
     work      = cfg.get("mode") == "work"
 
-    ports_ok  = (env["USRP_RXPORT"] == _ZELLO_EXPECT_USRP_RXPORT and
-                 env["USRP_TXPORT"] == _ZELLO_EXPECT_USRP_TXPORT)
+    rpt_z = _dvsm_read_rpt_conf()
+    znode = _zello_find_node(rpt_z, env["USRP_RXPORT"], env["USRP_TXPORT"])
+    ports_ok = bool(znode and env["USRP_RXPORT"] and znode.get("usrp_rx") == env["USRP_RXPORT"]
+                    and znode.get("usrp_tx") == env["USRP_TXPORT"])
 
     opus_ok   = _zello_libopus_present()
 
@@ -23980,13 +24100,14 @@ def _zello_build_compat(cfg: dict, inst: dict) -> list:
          "status": "pass" if (issuer_ok or work) else "fail",
          "value":  env["ZELLO_ISSUER"] or ("not needed for Zello Work" if work else "not set"),
          "fix":    "Set ZELLO_ISSUER from developers.zello.com → Keys" if not (issuer_ok or work) else None},
-        {"key": "USRP ports match scheme",
-         "enables": f"RXPORT={_ZELLO_EXPECT_USRP_RXPORT} / TXPORT={_ZELLO_EXPECT_USRP_TXPORT}",
+        {"key": "USRP ports match a node",
+         "enables": "USRP_RXPORT / USRP_TXPORT = a USRP node's rxchannel in rpt.conf",
          "status": "pass" if ports_ok else "fail",
-         "value":  f"RX={env['USRP_RXPORT'] or '—'} TX={env['USRP_TXPORT'] or '—'}",
-         "fix":    (f"Set USRP_RXPORT={_ZELLO_EXPECT_USRP_RXPORT} and "
-                    f"USRP_TXPORT={_ZELLO_EXPECT_USRP_TXPORT} — must match rpt.conf "
-                    f"[{_ZELLO_NODE_ID}]'s rxchannel") if not ports_ok else None},
+         "value":  (f"RX={env['USRP_RXPORT'] or '—'} TX={env['USRP_TXPORT'] or '—'}"
+                    + (f" → node {znode['id']}" if ports_ok else "")),
+         "fix":    (f"Use 44helper's Zello tab, card 7 (Add Zello bridge node), or set the bridge's ports to match "
+                    f"a node's rxchannel (default USRP/127.0.0.1:{_ZELLO_EXPECT_USRP_RXPORT}:{_ZELLO_EXPECT_USRP_TXPORT} "
+                    f"on node {_ZELLO_NODE_ID})") if not ports_ok else None},
         {"key": "libopus present",
          "enables": "Opus encode/decode for Zello audio",
          "status": "pass" if opus_ok else "fail",
@@ -24003,11 +24124,14 @@ def _zello_build_compat(cfg: dict, inst: dict) -> list:
                     else None)},
     ]
 
-    rpt  = _dvsm_read_rpt_conf()
-    node = _m17_find_rpt_node(rpt, _ZELLO_NODE_ID) if rpt.get("raw_ok") else None
+    rpt  = rpt_z
+    node = znode
+    node_label = f"rpt.conf [{node['id']}] node stanza" if node else f"rpt.conf [{_ZELLO_NODE_ID}] node stanza"
+    want_rx = env["USRP_RXPORT"] or _ZELLO_EXPECT_USRP_RXPORT
+    want_tx = env["USRP_TXPORT"] or _ZELLO_EXPECT_USRP_TXPORT
     if not rpt.get("raw_ok"):
         compat.append({
-            "key": f"rpt.conf [{_ZELLO_NODE_ID}] node stanza",
+            "key": node_label,
             "enables": "ASL <-> Zello USRP channel wiring",
             "status": "warn",
             "value":  "rpt.conf unreadable",
@@ -24015,7 +24139,7 @@ def _zello_build_compat(cfg: dict, inst: dict) -> list:
         })
     elif node is None:
         compat.append({
-            "key": f"rpt.conf [{_ZELLO_NODE_ID}] node stanza",
+            "key": node_label,
             "enables": "ASL <-> Zello USRP channel wiring",
             "status": "warn",
             "value":  "not found",
@@ -24025,16 +24149,16 @@ def _zello_build_compat(cfg: dict, inst: dict) -> list:
     else:
         rxch = node.get("rxchannel") or ""
         node_ports_match = (
-            f":{_ZELLO_EXPECT_USRP_RXPORT}:{_ZELLO_EXPECT_USRP_TXPORT}" in rxch
+            f":{want_rx}:{want_tx}" in rxch
         )
         compat.append({
-            "key": f"rpt.conf [{_ZELLO_NODE_ID}] node stanza",
+            "key": node_label,
             "enables": "ASL <-> Zello USRP channel wiring",
             "status": "pass" if node_ports_match else "fail",
             "value":  rxch or "present, rxchannel unparsed",
             "fix":    (None if node_ports_match else
                        f"rxchannel ports don't match — expect "
-                       f"USRP/127.0.0.1:{_ZELLO_EXPECT_USRP_RXPORT}:{_ZELLO_EXPECT_USRP_TXPORT}"),
+                       f"USRP/127.0.0.1:{want_rx}:{want_tx}"),
         })
 
     return compat
@@ -24087,80 +24211,27 @@ def _zello_relative_time(iso_ts: str) -> str:
     return f"{int(secs // 86400)}d ago"
 
 def _zello_status_from_journal(lines_n: int = 200) -> dict:
-    raw = _run(
-        ["journalctl", "-u", _ZELLO_SERVICE_NAME, f"-n{lines_n}",
-         "--no-pager", "-o", "short-iso"],
-        timeout=8,
-    )
-
-    state = {
-        "authenticated":   False,
-        "channel_ready":   False,
-        "currently_keyed": False,
-        "keyed_by":        None,
-        "last_activity":   None,
-        "last_activity_at": "",
-        "last_warn":       None,
-        "last_error":      None,
-        "journal_ok":      bool(raw),
+    env = _zello_read_env_override()["env"]
+    st = zello_bridge_state(env.get("HEALTH_PORT", ""), lines_n)
+    ts = st.get("last_activity_ts") or ""
+    return {
+        "authenticated":    st["authenticated"],
+        "channel_ready":    st["channel_ready"],
+        "currently_keyed":  st["currently_keyed"] or st.get("radio_keyed", False),
+        "keyed_by":         st["keyed_by"] or ("the radio side (USRP)" if st.get("radio_keyed") else None),
+        "last_activity":    st["last_activity"],
+        "last_activity_at": _zello_relative_time(ts) if ts else "",
+        "last_warn":        st["last_warn"],
+        "last_error":       st["last_error"],
+        "journal_ok":       st["journal_ok"],
+        "health":           st.get("health"),
     }
-
-    if not raw:
-        return state
-
-    for line in raw.splitlines():
-        m_ts = _ZELLO_JOURNAL_TS.match(line)
-        ts   = m_ts.group(1) if m_ts else ""
-
-        if "Logged in!" in line:
-            state["authenticated"] = True
-            state["last_error"] = None
-        elif "Channel is ready" in line:
-            state["channel_ready"] = True
-        elif "Websocket closed" in line:
-            state["authenticated"] = False
-            state["channel_ready"] = False
-            state["currently_keyed"] = False
-            state["last_warn"] = "Websocket closed"
-        elif "Kicked from channel" in line:
-            state["authenticated"] = False
-            state["channel_ready"] = False
-            state["currently_keyed"] = False
-            state["last_error"] = "Kicked from channel"
-        elif "Woodpecker protection triggered" in line:
-            state["last_warn"] = "Woodpecker protection (rate-limited by Zello)"
-        elif "Channel not ready" in line:
-            state["channel_ready"] = False
-            state["last_warn"] = "Channel not ready"
-            continue
-
-        m_unkeyed = _ZELLO_RE_UNKEYED.search(line)
-        m_keyed   = _ZELLO_RE_KEYED.search(line)
-        if m_unkeyed:
-            user = m_unkeyed.group(1)
-            dur  = m_unkeyed.group(2)
-            state["currently_keyed"] = False
-            state["keyed_by"] = None
-            state["last_activity"] = (
-                f"UnKeyed: {user} ({dur}s)" if dur else f"UnKeyed: {user}"
-            )
-            state["last_activity_at"] = _zello_relative_time(ts) if ts else ""
-        elif m_keyed:
-            user = m_keyed.group(1)
-            state["currently_keyed"] = True
-            state["keyed_by"] = user
-            state["last_activity"] = f"Keyed: {user}"
-            state["last_activity_at"] = _zello_relative_time(ts) if ts else ""
-
-    return state
 
 def _zello_serialize_env(env: dict) -> str:
 
     def _fmt(key: str, val: str) -> str:
-        if any(c in val for c in (" ", "\t")):
-            escaped = val.replace('"', '\\"')
-            return f'Environment={key}="{escaped}"'
-        return f"Environment={key}={val}"
+        escaped = val.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+        return f'Environment={key}="{escaped}"'
 
     groups = [
         ("USRP", ("USRP_BIND", "USRP_HOST", "USRP_RXPORT", "USRP_TXPORT",
@@ -24169,6 +24240,8 @@ def _zello_serialize_env(env: dict) -> str:
         ("Zello Free auth", ("ZELLO_PRIVATE_KEY", "ZELLO_ISSUER", "ZELLO_WS_ENDPOINT")),
         ("Zello Work (unused in Free mode)", ("ZELLO_API_ENDPOINT",)),
         ("Logging", ("LOG_LEVEL", "LOG_FORMAT")),
+        ("G4ZWH fork", ("HEALTH_BIND", "HEALTH_PORT", "ZELLO_TX_MAX_SEC", "ZELLO_RX_MAX_SEC", "USRP_PREKEY_MS",
+                        "ZELLO_WS_HEARTBEAT_SEC", "ZELLO_RECONNECT_BASE_SEC", "ZELLO_LOGIN_WEDGE_EXIT_SEC")),
     ]
 
     lines = ["[Service]", ""]
