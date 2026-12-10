@@ -48,6 +48,8 @@ jobs:
         run: python3 ci/test_h44_identity.py
       - name: chan_svx step tests (44helper)
         run: python3 ci/test_h44_chan_svx.py
+      - name: Zello tab tests (44helper)
+        run: python3 ci/test_h44_zello.py
       - name: Config tab group tests (44helper)
         run: python3 ci/test_h44_config_groups.py
       - name: SvxReflector step tests (44helper)
@@ -108,6 +110,8 @@ jobs:
         run: python3 ci/test_h44_dock.py
       - name: SVX tab tests (Node Controller full build)
         run: python3 ci/test_nodecontrol_svx.py
+      - name: Zello tab tests (Node Controller full build)
+        run: python3 ci/test_nodecontrol_zello.py
       - name: Link, tune and disconnect tests (Node Controller)
         run: python3 ci/test_nodecontrol_links.py
       - name: Link, tune and transmit tests (Node Talker)
@@ -182,6 +186,8 @@ jobs:
         run: python3 ci/test_nodetalker_internet.py
       - name: SysMon SVX tab tests
         run: python3 ci/test_sysmon_svx.py
+      - name: SysMon Zello tab tests
+        run: python3 ci/test_sysmon_zello.py
       - name: Repo checks
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
