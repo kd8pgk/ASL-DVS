@@ -1,6 +1,12 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_92_20261211.py`. Newest entries first.
+Current file: `44helper_v0_1_93_20261211.py`. Newest entries first.
+
+## 0.1.93 (2026-12-11)
+
+Safe saves. This is a release: two files are now saved the same way as the rest.
+
+- **Build settings saved safely.** `/etc/44helper/build.json` (the Build form) and `build_marks.json` (the build marks) are now written with the shared `atomic_write` (a random temporary name opened without following links, the file and folder flushed to disk) instead of a fixed `.tmp` name. Both stay 0600; what they hold is unchanged.
 
 ## 0.1.92 (2026-12-11)
 

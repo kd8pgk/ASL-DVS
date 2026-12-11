@@ -1,6 +1,12 @@
 # instmon changelog
 
-Current file: `instmon_v2_124_0_20261211.py`.
+Current file: `instmon_v2_125_0_20261211.py`.
+
+## 2.125.0 (2026-12-11)
+
+Safe saves. This is a release: one file is now saved the same way as the rest.
+
+- **GitHub version cache saved safely.** The cache of versions read from GitHub (`_GH_VERSION_PATH`, under `/var/lib/asl_dvs/instmon`) is now written with the shared `atomic_write` instead of a fixed `.tmp` name, and its own folder is created if missing (it used to create the config folder). Still 0644; what it holds is unchanged.
 
 ## 2.124.0 (2026-12-11)
 
