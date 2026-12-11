@@ -41,7 +41,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.124.0"
+VERSION ="2.125.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -5811,11 +5811,8 @@ def _gh_version_store(blob, ver):
         _gh_version_cache.clear()
     _gh_version_cache[blob] = ver
     try:
-        os.makedirs(CONFIG_DIR, exist_ok=True)
-        tmp = _GH_VERSION_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(dict(_gh_version_cache), fh)
-        os.replace(tmp, _GH_VERSION_PATH)
+        os.makedirs(os.path.dirname(_GH_VERSION_PATH), exist_ok=True)
+        atomic_write(_GH_VERSION_PATH, json.dumps(dict(_gh_version_cache)), new_mode=0o644)
     except OSError:
         pass
 

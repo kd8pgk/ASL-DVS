@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.92"
+APP_VERSION = "0.1.93"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -34041,12 +34041,7 @@ def _bld_form_clean(payload: dict, base: dict | None = None) -> dict:
 
 def _bld_form_write(form: dict) -> None:
     os.makedirs(os.path.dirname(_BLD_FILE), mode=0o755, exist_ok=True)
-    tmp = _BLD_FILE + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({k: form.get(k, _BLD_DEFAULT[k]) for k in _BLD_FIELDS}, f, indent=1)
-        f.write("\n")
-    os.replace(tmp, _BLD_FILE)
+    atomic_write(_BLD_FILE, json.dumps({k: form.get(k, _BLD_DEFAULT[k]) for k in _BLD_FIELDS}, indent=1) + "\n", mode=0o600)
 
 def _bld_bypass_tokens(text: str) -> list[str]:
     return [t for t in re.split(r"[\s,]+", text) if t]
@@ -35959,19 +35954,11 @@ def _bld_marks_load() -> dict:
 
 def _bld_mark_ready() -> None:
     os.makedirs(os.path.dirname(_BLD_MARKS), mode=0o755, exist_ok=True)
-    tmp = _BLD_MARKS + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(dict(_bld_marks_load(), ready_at=int(time.time())), f)
-    os.replace(tmp, _BLD_MARKS)
+    atomic_write(_BLD_MARKS, json.dumps(dict(_bld_marks_load(), ready_at=int(time.time()))), mode=0o600)
 
 def _bld_mark_set(key: str, value: object = None) -> None:
     os.makedirs(os.path.dirname(_BLD_MARKS), mode=0o755, exist_ok=True)
-    tmp = _BLD_MARKS + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(dict(_bld_marks_load(), **{key: int(time.time()) if value is None else value}), f)
-    os.replace(tmp, _BLD_MARKS)
+    atomic_write(_BLD_MARKS, json.dumps(dict(_bld_marks_load(), **{key: int(time.time()) if value is None else value})), mode=0o600)
 
 def _bld_boot_ready_line() -> str:
     bid = _bt_boot_id()
