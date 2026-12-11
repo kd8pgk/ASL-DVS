@@ -30,7 +30,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.18.3"
+VERSION = "0.18.4"
 DATE_STR = "2026-11-13"
 APP_NAME = "Pibrary"
 
@@ -41,7 +41,8 @@ SERVICE_NAME = "pibrary.service"
 STAGED_DIR = os.environ.get("PIBRARY_STAGE_DIR", os.path.join(INSTALL_DIR, "staged"))
 ROLLBACK_DIR = os.path.join(STAGED_DIR, "rollback")
 
-CONFIG_DIR = os.environ.get("PIBRARY_CONFIG_DIR", "/etc/pibrary")
+CONFIG_DIR = os.environ.get("PIBRARY_CONFIG_DIR", "/etc/asl_dvs/pibrary")
+LEGACY_CONFIG_DIR = "/etc/pibrary"
 CONFIG_NAME = os.environ.get("PIBRARY_CONFIG_NAME", "pibrary.conf")
 CONFIG_PATH = os.path.join(CONFIG_DIR, CONFIG_NAME)
 CONFIG_SECTION = "pibrary"
@@ -1068,6 +1069,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
 def ini_update(text, section, values):
@@ -10825,6 +10870,8 @@ if __name__ == "__main__":
     if args.config:
         CONFIG_PATH = os.path.abspath(args.config)
         CONFIG_DIR = os.path.dirname(CONFIG_PATH)
+    elif "PIBRARY_CONFIG_DIR" not in os.environ and os.geteuid() == 0:
+        move_dir(LEGACY_CONFIG_DIR, CONFIG_DIR, 0o755)
 
     if args.install:
         install_service()

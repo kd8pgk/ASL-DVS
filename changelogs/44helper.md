@@ -1,6 +1,12 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_89_20261210.py`. Newest entries first.
+Current file: `44helper_v0_1_90_20261211.py`. Newest entries first.
+
+## 0.1.90 (2026-12-11)
+
+Files reorganized (phase 2). This is a release: where the tool keeps its files changed.
+
+- **Settings folder moved to `/etc/asl_dvs/44helper/`** (was `/etc/44helper/`, 0700) and **working data to `/var/lib/asl_dvs/44helper/`** (was `/var/lib/44helper/`: `boot.log`, `boots/`). Each old path is left as a link to the new place, so older versions, the other tools, the installer, bootstrap, confgetter and confputter keep finding everything. The move runs as root when the tool starts or installs (shared `move_dir` and `move_file`, `shared/confio.py`); it never moves over an existing folder, and if a rename is not possible the new path is made a link to the old folder instead. The scripts 44helper writes for SvxLink, the reflector and boot keep their old paths and work through the links.
 
 ## 0.1.89 (2026-12-10)
 

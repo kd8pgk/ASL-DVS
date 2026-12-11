@@ -3,6 +3,8 @@ USED_BY = {
     "zello_bridge_state": ("sysmon", "nodecontrol", "nodetalker", "noderecorder"),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher"),
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
+    "move_dir": ("sysmon_pi02w", "wifimon", "44helper", "pibrary", "instmon", "nodetalker", "noderecorder"),
+    "move_file": ("sysmon_pi02w", "wifimon", "44helper", "pibrary", "instmon", "nodetalker", "noderecorder"),
     "ini_update": ("nodetalker", "noderecorder", "nodemon", "pibrary", "termon", "piper_dashboard"),
     "http_get": ("44helper",),
     "fill_secrets": ("44helper", "confputter"),
@@ -154,6 +156,51 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
 def ini_update(text, section, values):

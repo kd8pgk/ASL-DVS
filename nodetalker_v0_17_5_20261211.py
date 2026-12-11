@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.4"
+VERSION = "0.17.5"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -48,12 +48,13 @@ LEGACY_SERVICE_PATH = "/etc/systemd/system/nodelisten.service"
 _SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 
 CONFIG_DIR = os.environ.get("NODETALKER_CONFIG_DIR", "/etc/asl_dvs")
+DATA_DIR = os.environ.get("NODETALKER_DATA_DIR") or (CONFIG_DIR if "NODETALKER_CONFIG_DIR" in os.environ else "/var/lib/asl_dvs/nodetalker")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "nodetalker.conf")
 CONFIG_SECTION = "nodetalker"
 LEGACY_SECTION = "nodelisten"
-BACKUP_DIR = os.path.join(CONFIG_DIR, "nodetalker_backups")
+BACKUP_DIR = os.path.join(DATA_DIR, "nodetalker_backups")
 BACKUP_KEEP = 10
-RESTORE_PATH = os.path.join(CONFIG_DIR, "nodetalker_restore.json")
+RESTORE_PATH = os.path.join(DATA_DIR, "nodetalker_restore.json")
 RESTORE_MAX_AGE_SEC = 1800
 RPT_CONF = os.environ.get("NODETALKER_RPT_CONF", "/etc/asterisk/rpt.conf")
 FEED_PYTHON = "/usr/bin/python3"
@@ -180,6 +181,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
 def ini_update(text, section, values):
@@ -1762,7 +1807,7 @@ def suitelog_put(kind, data, always=False):
     return True
 
 
-KERCHUNK_LOG_PATH = os.path.join(CONFIG_DIR, "nodetalker_bursts.csv")
+KERCHUNK_LOG_PATH = os.path.join(DATA_DIR, "nodetalker_bursts.csv")
 KERCHUNK_MIN_SEC = 0.1
 KERCHUNK_LOG_MAX = 2000
 KERCHUNK_LEARN_MIN = 6
@@ -4555,7 +4600,7 @@ AST_BIN = os.environ.get("NODETALKER_ASTERISK", "asterisk")
 DASH_CONF = os.environ.get("NODETALKER_DASH_CONF", "/etc/asl_dvs/asl_dvs.conf")
 FAV_PATH = os.path.join(CONFIG_DIR, "nodetalker_favorites.json")
 FAV_CONF_PATH = os.path.join(CONFIG_DIR, "nodetalker_favorites.conf")
-TUNED_PATH = os.path.join(CONFIG_DIR, "nodetalker_tuned.json")
+TUNED_PATH = os.path.join(DATA_DIR, "nodetalker_tuned.json")
 FAV_MAX = 15
 FAV_JSON_MAX = 10
 DMR_NET_MAX = 10
@@ -8329,7 +8374,7 @@ class LoadGuard:
 
 GUARD = LoadGuard()
 
-BALANCE_PATH = os.path.join(CONFIG_DIR, "nodetalker_balance.json")
+BALANCE_PATH = os.path.join(DATA_DIR, "nodetalker_balance.json")
 BALANCE_KEYS = ("rx_agc", "rx_gain_db", "tx_gain_db", "rx_gate", "rx_hpf", "jitter_ms", "tx_buffer_ms", "tune_enabled")
 
 
@@ -14738,7 +14783,7 @@ def allmon3_sync(text, add=(), remove=(), own=""):
     return "\n".join(out) + "\n", notes
 
 
-SETUP_PATH = os.path.join(CONFIG_DIR, "nodetalker_setup.json")
+SETUP_PATH = os.path.join(DATA_DIR, "nodetalker_setup.json")
 
 
 def setup_pending():
@@ -14971,6 +15016,19 @@ def uninstall_service():
     print(f"  [{mark}] {msg}")
 
 
+def _move_files():
+    if os.geteuid() != 0 or DATA_DIR == CONFIG_DIR:
+        return
+    migrate_legacy()
+    try:
+        os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    except OSError:
+        return
+    move_dir(os.path.join(CONFIG_DIR, "nodetalker_backups"), BACKUP_DIR, 0o700)
+    for path in (RESTORE_PATH, KERCHUNK_LOG_PATH, TUNED_PATH, BALANCE_PATH, SETUP_PATH):
+        move_file(os.path.join(CONFIG_DIR, os.path.basename(path)), path, link=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=f"{APP_NAME} v{VERSION}: an ASL node's audio in the browser")
     parser.add_argument("--install", action="store_true", help="Install as a systemd service & start")
@@ -14981,6 +15039,7 @@ def main():
     args = parser.parse_args()
     if args.feed is not None:
         return run_feed(args.feed)
+    _move_files()
     if args.install:
         install_service()
         return 0

@@ -40,7 +40,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.122.0"
+VERSION ="2.123.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -134,8 +134,10 @@ StandardError=journal
 WantedBy=multi-user.target
 """
 
-LIBRARY_DIR =os .environ .get ("INSTMON_LIBRARY_DIR","/etc/asl_dvs/instmon_library")
+LIBRARY_DIR = os.environ.get("INSTMON_LIBRARY_DIR", "/var/lib/asl_dvs/instmon/library")
+LEGACY_LIBRARY_DIR = "/etc/asl_dvs/instmon_library"
 CONFIG_DIR =os .environ .get ("INSTMON_CONFIG_DIR","/etc/asl_dvs")
+STATE_DIR = os.environ.get("INSTMON_STATE_DIR") or (CONFIG_DIR if "INSTMON_CONFIG_DIR" in os.environ else "/var/lib/asl_dvs/instmon")
 DOCS_DIR = os.path.join(LIBRARY_DIR, "docs")
 APP_DIR = os.path.join(LIBRARY_DIR, "apps")
 SNAP_DIR = os.path.join(LIBRARY_DIR, "snapshots")
@@ -4877,7 +4879,7 @@ def _gh_gunzip(data, max_bytes, shown):
 GITHUB_MAX_REDIRECTS = 5
 GITHUB_REDIRECT_CODES = (301, 302, 303, 307, 308)
 PARTIAL_KEEP_SEC = 7 * 24 * 3600
-PARTIAL_DIR = os.path.join(CONFIG_DIR, "instmon_partial")
+PARTIAL_DIR = os.path.join(STATE_DIR, "instmon_partial")
 _gh_conns = threading.local()
 
 def _gh_conn_pool():
@@ -5212,7 +5214,7 @@ _DOCS_NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.pdf$')
 _DOCS_MANUAL_RE = re.compile(r'^ASL-DVS_[A-Za-z0-9._-]*_(?:Manual|Guide)\.pdf$')
 _docs_lock = threading.Lock()
 _docs_state = {"phase": "idle", "error": None, "msg": "", "checked_at": None}
-_DOCS_FETCHED_PATH = os.path.join(CONFIG_DIR, "instmon_manuals_fetched")
+_DOCS_FETCHED_PATH = os.path.join(STATE_DIR, "instmon_manuals_fetched")
 _DOCS_FIRST_FETCH_DELAYS = (5, 60, 120, 300)
 _DOCS_DELETED_PATH = os.path.join(CONFIG_DIR, "instmon_manuals_deleted.json")
 _docs_remote = []
@@ -5473,7 +5475,7 @@ _APP_TAG_RE = re.compile(r'^android-v(\d{1,3})\.(\d{1,3})\.(\d{1,4})$')
 _APP_NAME_RE = re.compile(r'^NodeTalker-(\d{1,3}\.\d{1,3}\.\d{1,4})(-debug)?\.apk$')
 _app_lock = threading.Lock()
 _app_state = {"phase": "idle", "error": None, "msg": "", "checked_at": None, "latest": None}
-_APP_FETCHED_PATH = os.path.join(CONFIG_DIR, "instmon_app_fetched")
+_APP_FETCHED_PATH = os.path.join(STATE_DIR, "instmon_app_fetched")
 _APP_FIRST_FETCH_DELAYS = (20, 90, 180, 360)
 
 def _app_vkey(version):
@@ -5726,7 +5728,7 @@ def _gh_local_files (category ,glob ):
         out .append ((n ,ver ,_version_sort_key (ver ),full ))
     return out 
 
-_GH_VERSION_PATH = os.path.join(CONFIG_DIR, "instmon_versions.json")
+_GH_VERSION_PATH = os.path.join(STATE_DIR, "instmon_versions.json")
 _gh_versions_state = {"loaded": False}
 
 def _gh_versions_load():
@@ -6030,7 +6032,7 @@ def _gh_check_bg (gen =None ,auto =False ):
 
 FETCH_MISSING_MAX = max(0, int(os.environ.get("INSTMON_FETCH_MISSING_MAX", "8")))
 SLOW_FETCH_MISSING_MAX = max(0, int(os.environ.get("INSTMON_SLOW_FETCH_MISSING_MAX", "2")))
-_FETCHED_PATH = os.path.join(CONFIG_DIR, "instmon_fetched.json")
+_FETCHED_PATH = os.path.join(STATE_DIR, "instmon_fetched.json")
 _fetched_lock = threading.Lock()
 
 def _fetched_read():
@@ -16582,6 +16584,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     return True
 
 
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
+
+
 def launcher_write(path, code):
     atomic_write(path, code, 0o755)
     print(f"  [+] Wrote launcher {path}")
@@ -16825,6 +16871,19 @@ def close_firewall_port(port, proto="tcp"):
     return "=", "no active firewall (ufw or firewalld), so there is no %s rule to close" % spec
 
 
+def _move_files() -> None:
+    if os.geteuid() != 0 or STATE_DIR == CONFIG_DIR:
+        return
+    try:
+        os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    except OSError:
+        return
+    if "INSTMON_LIBRARY_DIR" not in os.environ:
+        move_dir(LEGACY_LIBRARY_DIR, LIBRARY_DIR, 0o755)
+    move_dir(os.path.join(CONFIG_DIR, "instmon_partial"), PARTIAL_DIR, 0o755)
+    for path in (_DOCS_FETCHED_PATH, _APP_FETCHED_PATH, _GH_VERSION_PATH, _FETCHED_PATH):
+        move_file(os.path.join(CONFIG_DIR, os.path.basename(path)), path, link=True)
+
 def install_service ()->None :
     if os .geteuid ()!=0 :
         print ("Error: Installation requires root privileges. Run with 'sudo'.")
@@ -17000,6 +17059,7 @@ if __name__ =="__main__":
     parser .add_argument ("--install",action ="store_true",help ="Install instmon as a systemd service & start")
     parser .add_argument ("--uninstall",action ="store_true",help ="Stop & remove instmon systemd service")
     args =parser .parse_args ()
+    _move_files ()
 
     if args .install :
         install_service ()
