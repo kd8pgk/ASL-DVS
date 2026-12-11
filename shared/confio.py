@@ -58,8 +58,9 @@ USED_BY = {
     "auth_lock_ok": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
     "login_ui_html": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher"),
     "login_ui_inject": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher"),
-    "tls_lan_ips": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon"),
-    "tls_ensure_cert": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon"),
+    "tls_lan_ips": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon"),
+    "tls_ensure_cert": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon"),
+    "tls_node_dir": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "nodemon"),
     "tls_set_aside": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon"),
     "tls_context": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon"),
     "tls_redirect": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon"),
@@ -1436,6 +1437,57 @@ def tls_ensure_cert(tls_dir, fallback_name, log=None):
     os.replace(cert_tmp, cert)
     say("Created a self-signed HTTPS certificate for %s (%s)" % (host, san), "ok")
     return True
+
+
+def tls_node_dir(node_dir, sources, fallback_name, log=None):
+    import fcntl
+    import os
+    import ssl
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(node_dir, "cert.pem"), os.path.join(node_dir, "key.pem")
+    try:
+        os.makedirs(os.path.dirname(node_dir), mode=0o700, exist_ok=True)
+        lock = os.open(node_dir + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(cert) and os.path.exists(key):
+            return node_dir
+        os.makedirs(node_dir, mode=0o700, exist_ok=True)
+        os.chmod(node_dir, 0o700)
+        for src in sources:
+            s_cert, s_key = os.path.join(src, "cert.pem"), os.path.join(src, "key.pem")
+            if not (os.path.isfile(s_cert) and os.path.isfile(s_key)):
+                continue
+            try:
+                ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(s_cert, s_key)
+                with open(s_key, "rb") as fh:
+                    key_data = fh.read()
+                with open(s_cert, "rb") as fh:
+                    cert_data = fh.read()
+            except (ssl.SSLError, OSError):
+                continue
+            for path, data, mode in ((key, key_data, 0o600), (cert, cert_data, 0o644)):
+                tmp = path + ".adopt"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.chmod(tmp, mode)
+                os.replace(tmp, path)
+            say("The node's HTTPS certificate is now the one from %s" % src, "ok")
+            return node_dir
+        if tls_ensure_cert(node_dir, fallback_name, log):
+            return node_dir
+        return None
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    finally:
+        os.close(lock)
 
 
 def tls_set_aside(tls_dir, log=None):

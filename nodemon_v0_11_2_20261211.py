@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.1"
+VERSION = "0.11.2"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -38,6 +38,8 @@ _SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 
 CONFIG_DIR = os.environ.get("NODEMON_CONFIG_DIR", "/etc/asl_dvs")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "nodemon.conf")
+NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", os.path.join(CONFIG_DIR, "tls", "node"))
+TALKER_TLS_DIR = os.path.join(CONFIG_DIR, "nodetalker_tls")
 CONFIG_SECTION = "nodemon"
 RPT_CONF = os.environ.get("NODEMON_RPT_CONF", "/etc/asterisk/rpt.conf")
 AMI_CONF = os.environ.get("NODEMON_AMI_CONF", "/etc/asterisk/manager.conf")
@@ -212,6 +214,130 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tls_lan_ips():
+    import re
+    import socket
+    import subprocess
+    ips = set()
+    try:
+        r = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3)
+        ips.update(x for x in r.stdout.split() if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", x))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.0.2.1", 9))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    ips.add("127.0.0.1")
+    return sorted(ips)
+
+
+def tls_ensure_cert(tls_dir, fallback_name, log=None):
+    import os
+    import re
+    import shutil
+    import socket
+    import subprocess
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(tls_dir, "cert.pem"), os.path.join(tls_dir, "key.pem")
+    if os.path.exists(cert) and os.path.exists(key):
+        return True
+    openssl = shutil.which("openssl")
+    if not openssl:
+        say("openssl not found: can't create the HTTPS certificate", "err")
+        return False
+    host = socket.gethostname().split(".")[0]
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$", host):
+        host = fallback_name
+    try:
+        os.makedirs(tls_dir, mode=0o700, exist_ok=True)
+        os.chmod(tls_dir, 0o700)
+    except OSError as exc:
+        say("Can't create %s: %s" % (tls_dir, exc), "err")
+        return False
+    san = ",".join(["DNS:%s" % host, "DNS:%s.local" % host] + ["IP:%s" % ip for ip in tls_lan_ips()])
+    key_tmp, cert_tmp = key + ".tmp", cert + ".tmp"
+    cmd = [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+           "-keyout", key_tmp, "-out", cert_tmp, "-days", "3650", "-subj", "/CN=%s" % host,
+           "-addext", "subjectAltName=%s" % san]
+    old_umask = os.umask(0o077)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (subprocess.SubprocessError, OSError) as exc:
+        say("openssl failed: %s" % exc, "err")
+        return False
+    finally:
+        os.umask(old_umask)
+    if r.returncode != 0 or not (os.path.exists(key_tmp) and os.path.exists(cert_tmp)):
+        say("openssl failed: %s" % r.stderr.strip()[:300], "err")
+        for p in (key_tmp, cert_tmp):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        return False
+    os.chmod(key_tmp, 0o600)
+    os.chmod(cert_tmp, 0o644)
+    os.replace(key_tmp, key)
+    os.replace(cert_tmp, cert)
+    say("Created a self-signed HTTPS certificate for %s (%s)" % (host, san), "ok")
+    return True
+
+
+def tls_node_dir(node_dir, sources, fallback_name, log=None):
+    import fcntl
+    import os
+    import ssl
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(node_dir, "cert.pem"), os.path.join(node_dir, "key.pem")
+    try:
+        os.makedirs(os.path.dirname(node_dir), mode=0o700, exist_ok=True)
+        lock = os.open(node_dir + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(cert) and os.path.exists(key):
+            return node_dir
+        os.makedirs(node_dir, mode=0o700, exist_ok=True)
+        os.chmod(node_dir, 0o700)
+        for src in sources:
+            s_cert, s_key = os.path.join(src, "cert.pem"), os.path.join(src, "key.pem")
+            if not (os.path.isfile(s_cert) and os.path.isfile(s_key)):
+                continue
+            try:
+                ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(s_cert, s_key)
+                with open(s_key, "rb") as fh:
+                    key_data = fh.read()
+                with open(s_cert, "rb") as fh:
+                    cert_data = fh.read()
+            except (ssl.SSLError, OSError):
+                continue
+            for path, data, mode in ((key, key_data, 0o600), (cert, cert_data, 0o644)):
+                tmp = path + ".adopt"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.chmod(tmp, mode)
+                os.replace(tmp, path)
+            say("The node's HTTPS certificate is now the one from %s" % src, "ok")
+            return node_dir
+        if tls_ensure_cert(node_dir, fallback_name, log):
+            return node_dir
+        return None
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    finally:
+        os.close(lock)
 
 
 def ini_update(text, section, values):
@@ -3390,7 +3516,16 @@ WantedBy=multi-user.target
 
 
 def _ensure_tls():
-    if _tls_on() or _cfg_get("https"):
+    auto = (os.path.join(CONFIG_DIR, "tls", "nodemon.crt"), os.path.join(CONFIG_DIR, "tls", "nodemon.key"))
+    if _cfg_get("https") or (_tls_on() and (_cfg_get("cert_file"), _cfg_get("key_file")) != auto):
+        return
+    node = tls_node_dir(NODE_TLS_DIR, (TALKER_TLS_DIR,), "nodemon", lambda msg, level="info": print("  [i] " + msg))
+    if node:
+        save_config(dict(_config, cert_file=os.path.join(node, "cert.pem"), key_file=os.path.join(node, "key.pem")))
+        load_config()
+        print(f"  [+] Node Monitor uses the node's HTTPS certificate in {node}")
+        return
+    if _tls_on():
         return
     tls_dir = os.path.join(CONFIG_DIR, "tls")
     os.makedirs(tls_dir, mode=0o700, exist_ok=True)

@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.103-pi02w"
+VERSION      = "6.13.104-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -179,6 +179,57 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tls_node_dir(node_dir, sources, fallback_name, log=None):
+    import fcntl
+    import os
+    import ssl
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(node_dir, "cert.pem"), os.path.join(node_dir, "key.pem")
+    try:
+        os.makedirs(os.path.dirname(node_dir), mode=0o700, exist_ok=True)
+        lock = os.open(node_dir + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(cert) and os.path.exists(key):
+            return node_dir
+        os.makedirs(node_dir, mode=0o700, exist_ok=True)
+        os.chmod(node_dir, 0o700)
+        for src in sources:
+            s_cert, s_key = os.path.join(src, "cert.pem"), os.path.join(src, "key.pem")
+            if not (os.path.isfile(s_cert) and os.path.isfile(s_key)):
+                continue
+            try:
+                ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(s_cert, s_key)
+                with open(s_key, "rb") as fh:
+                    key_data = fh.read()
+                with open(s_cert, "rb") as fh:
+                    cert_data = fh.read()
+            except (ssl.SSLError, OSError):
+                continue
+            for path, data, mode in ((key, key_data, 0o600), (cert, cert_data, 0o644)):
+                tmp = path + ".adopt"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.chmod(tmp, mode)
+                os.replace(tmp, path)
+            say("The node's HTTPS certificate is now the one from %s" % src, "ok")
+            return node_dir
+        if tls_ensure_cert(node_dir, fallback_name, log):
+            return node_dir
+        return None
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    finally:
+        os.close(lock)
 
 
 def move_dir(old, new, mode=0o755):
@@ -12263,6 +12314,8 @@ def tls_secure(connection, headers=None, proxied=False):
     return bool(proxied and headers is not None and headers.get("X-Forwarded-Proto", "").strip().lower() == "https")
 
 _TLS_DIR = "/etc/asl_dvs/sysmon_tls"
+NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", "/etc/asl_dvs/tls/node")
+TALKER_TLS_DIR = "/etc/asl_dvs/nodetalker_tls"
 
 def _https_wanted() -> bool:
     return _cfg.get("server", "https", fallback="true").strip().lower() not in ("0", "false", "no", "off")
@@ -24281,7 +24334,8 @@ def main() -> None:
     host = _cfg.get("server", "host", fallback="0.0.0.0")
 
     server = _ThreadingHTTPServer((host, port), Handler)
-    tls_note = tls_start(server, _https_wanted(), _TLS_DIR, "sysmon", _tls_log)
+    _tls_dir = (tls_node_dir(NODE_TLS_DIR, (TALKER_TLS_DIR, _TLS_DIR), "sysmon", _tls_log) if _https_wanted() else None) or _TLS_DIR
+    tls_note = tls_start(server, _https_wanted(), _tls_dir, "sysmon", _tls_log)
     _set_tls_note(tls_note)
     scheme = "https" if server.ssl_ctx is not None else "http"
 

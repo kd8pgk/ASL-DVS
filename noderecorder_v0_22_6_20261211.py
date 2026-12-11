@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.22.5"
+VERSION = "0.22.6"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -175,6 +175,57 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tls_node_dir(node_dir, sources, fallback_name, log=None):
+    import fcntl
+    import os
+    import ssl
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(node_dir, "cert.pem"), os.path.join(node_dir, "key.pem")
+    try:
+        os.makedirs(os.path.dirname(node_dir), mode=0o700, exist_ok=True)
+        lock = os.open(node_dir + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(cert) and os.path.exists(key):
+            return node_dir
+        os.makedirs(node_dir, mode=0o700, exist_ok=True)
+        os.chmod(node_dir, 0o700)
+        for src in sources:
+            s_cert, s_key = os.path.join(src, "cert.pem"), os.path.join(src, "key.pem")
+            if not (os.path.isfile(s_cert) and os.path.isfile(s_key)):
+                continue
+            try:
+                ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(s_cert, s_key)
+                with open(s_key, "rb") as fh:
+                    key_data = fh.read()
+                with open(s_cert, "rb") as fh:
+                    cert_data = fh.read()
+            except (ssl.SSLError, OSError):
+                continue
+            for path, data, mode in ((key, key_data, 0o600), (cert, cert_data, 0o644)):
+                tmp = path + ".adopt"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.chmod(tmp, mode)
+                os.replace(tmp, path)
+            say("The node's HTTPS certificate is now the one from %s" % src, "ok")
+            return node_dir
+        if tls_ensure_cert(node_dir, fallback_name, log):
+            return node_dir
+        return None
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    finally:
+        os.close(lock)
 
 
 def move_dir(old, new, mode=0o755):
@@ -2378,6 +2429,9 @@ BLANK_NAME, BLANK_ADDR = "blank", "000000"
 _DMR_ADDR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:\d{1,5}$")
 _CALLSIGN_RE = re.compile(r"^[A-Z0-9][A-Z0-9/-]{2,9}$")
 TLS_DIR = os.path.join(CONFIG_DIR, "noderecorder_tls")
+_ETC_DIR = CONFIG_DIR if "NODERECORDER_CONFIG_DIR" in os.environ else "/etc/asl_dvs"
+NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", os.path.join(_ETC_DIR, "tls", "node"))
+TALKER_TLS_DIR = os.path.join(_ETC_DIR, "nodetalker_tls")
 REC_NODE = "1921"
 REC_USRP_OUT = 32018
 REC_USRP_IN = 34018
@@ -9919,7 +9973,8 @@ def run_server():
     except OSError as exc:
         log_event(f"Cannot listen on port {port}: {exc}", "err")
         return 1
-    _TLS_NOTE = tls_start(httpd, _cfg_get("https"), TLS_DIR, "noderecorder", log_event)
+    tls_dir = (tls_node_dir(NODE_TLS_DIR, (TALKER_TLS_DIR, TLS_DIR), "noderecorder", log_event) if _cfg_get("https") else None) or TLS_DIR
+    _TLS_NOTE = tls_start(httpd, _cfg_get("https"), tls_dir, "noderecorder", log_event)
     _solo_load()
     fav_doc()
     KEYUPS.load()

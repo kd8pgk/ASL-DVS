@@ -59,7 +59,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_13_122_20261210.py` | `sysmon_pi02w_v6_13_103_20261211.py` | `instmon_v2_123_0_20261211.py` |
+| File name | `sysmon_v6_13_122_20261210.py` | `sysmon_pi02w_v6_13_104_20261211.py` | `instmon_v2_123_0_20261211.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -168,7 +168,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_17_5_20261211.py --install
+  sudo python3 nodetalker_v0_17_6_20261211.py --install
   ```
 
 Then:
@@ -538,18 +538,18 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | File | Build |
 |---|---|
 | `nodecontrol_v9_3_127_20261210.py` | Dashboard, full (current) |
-| `nodecontrol_pi02w_v9_3_126_20261201.py` | Dashboard, Pi Zero 2 W (current) |
+| `nodecontrol_pi02w_v9_3_127_20261211.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_13_122_20261210.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_103_20261211.py` | SysMon, Pi Zero 2 W (current) |
+| `sysmon_pi02w_v6_13_104_20261211.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_123_0_20261211.py` | common |
 | `wifimon_v5_65_0_20261211.py` | common |
 | `44helper_v0_1_90_20261211.py` | common |
-| `nodetalker_v0_17_5_20261211.py` | common |
-| `noderecorder_v0_22_5_20261211.py` | common |
+| `nodetalker_v0_17_6_20261211.py` | common |
+| `noderecorder_v0_22_6_20261211.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_18_4_20261211.py` | common |
 | `termon_v0_2_9_20261210.py` | common (stands alone for now) |
-| `nodemon_v0_11_1_20261210.py` | common |
+| `nodemon_v0_11_2_20261211.py` | common |
 | `piper_dashboard_v0_9_4_20261210.py` | common |
 | `routerflasher_v0_2_1_20261208.py` | PC only (not installed on a node) |
 | `install_all_v7_9_0_20261121.sh` | common |

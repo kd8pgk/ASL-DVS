@@ -82,7 +82,7 @@ def get(srv, tls, path="/", headers=None):
 
 class Standalone(unittest.TestCase):
     def test_every_function_runs_with_only_the_tls_functions_around_it(self):
-        self.assertEqual(len(NAMES), 8)
+        self.assertEqual(len(NAMES), 9)
 
     def test_used_by_lists_them_all(self):
         used = next(ast.literal_eval(n.value) for n in _tree.body if isinstance(n, ast.Assign)

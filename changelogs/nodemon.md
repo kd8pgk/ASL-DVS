@@ -1,6 +1,12 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_1_20261210.py`. Newest entries first.
+Current file: `nodemon_v0_11_2_20261211.py`. Newest entries first.
+
+## 0.11.2 (2026-12-11)
+
+Shared node certificate. This is a release: which certificate the tool serves changed.
+
+- **One HTTPS certificate for the whole node.** At install or update, when Node Monitor uses the certificate it made itself (or none), `cert_file` and `key_file` now point at the node's shared certificate in `/etc/asl_dvs/tls/node/` (shared `tls_node_dir`, `shared/confio.py`), taking Node Talker's certificate if the folder is new. A certificate you set yourself is left alone. If the folder cannot be made, the old self-made certificate is made or kept as before. `ASL_DVS_NODE_TLS` sets another folder.
 
 ## 0.11.1 (2026-12-10)
 
