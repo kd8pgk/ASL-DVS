@@ -1,6 +1,13 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_127_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_128_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.128-pi02w (2026-12-11)
+
+Files reorganized (phase 3). This is a release: what the tool writes at start changed.
+
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/nodecontrol.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
+- Uses the ports registry (shared `tool_ports`): the Node Mon, InstMon and WiFiMon quick links, the SysMon link (and its http or https) and Node Talker's port follow the registry, with today's fixed numbers when a tool has no entry. New `/api/tools` (login required) gives the page the ports and schemes.
 
 ## 9.3.127-pi02w (2026-12-11)
 

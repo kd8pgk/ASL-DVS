@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# uninstall_all.sh  v1.11.0  (2026-11-16)
+# uninstall_all.sh  v1.12.0  (2026-12-11)
 set -u
 
 RED=$'\033[0;31m'; GRN=$'\033[0;32m'; YEL=$'\033[0;33m'; CYN=$'\033[0;36m'; RST=$'\033[0m'
@@ -76,6 +76,47 @@ else
 fi
 echo
 
+OWNED=/var/lib/asl_dvs/owned_files.json
+echo "-- system files the tools left behind --"
+if [[ -f "$OWNED" ]]; then
+    left=0
+    while IFS= read -r -d '' f; do
+        if rm -f -- "$f"; then
+            ok "Removed ${f}"
+            left=1
+        else
+            warn "Could not remove ${f} — check manually"
+        fi
+    done < <(python3 - "$OWNED" <<'PY'
+import glob, json, os, re, sys
+try:
+    tools = json.load(open(sys.argv[1], encoding="utf-8")).get("tools", {})
+except (OSError, ValueError, AttributeError):
+    tools = {}
+tag = re.compile(r"44helper|wifimon|asl_dvs|sysmon")
+seen = set()
+for ent in tools.values() if isinstance(tools, dict) else ():
+    pats = ent.get("patterns", []) if isinstance(ent, dict) else []
+    for p in pats if isinstance(pats, list) else []:
+        if not isinstance(p, str) or not p.startswith("/etc/") or "/../" in p or not tag.search(os.path.basename(p)):
+            continue
+        for f in glob.glob(p):
+            if f not in seen and (os.path.islink(f) or os.path.isfile(f)) and tag.search(os.path.basename(f)):
+                seen.add(f)
+                sys.stdout.write(f + "\0")
+PY
+)
+    if [[ "$left" == 1 ]]; then
+        systemctl daemon-reload 2>/dev/null || true
+        warn "Reboot to apply the removed system settings"
+    else
+        info "None left"
+    fi
+else
+    info "No list at ${OWNED}, skipping"
+fi
+echo
+
 BOOT_CFG=/boot/firmware/config.txt
 echo "-- config.txt (HDMI/video driver, GPU memory) --"
 if [[ -f "$BOOT_CFG" ]] && grep -q -e '^#ASL-DVS-VIDEO-OFF# ' -e '^#ASL-DVS-GPUMEM-BEGIN' "$BOOT_CFG"; then
@@ -93,8 +134,8 @@ fi
 echo
 
 echo "== Done =="
-echo "Untouched by design: instmon (and /usr/local/lib/asl_dvs/instmon), /etc/asl_dvs/ (config + instmon_library),"
-echo "/etc/sysmon/, /etc/wifimon/ and /etc/44helper/. Terminal Monitor's settings, certificate (/etc/asl_dvs/termon_tls)"
+echo "Untouched by design: instmon (and /usr/local/lib/asl_dvs/instmon), /etc/asl_dvs/ (config, including sysmon,"
+echo "wifimon, 44helper and pibrary), /var/lib/asl_dvs/ (working data and the instmon library). Terminal Monitor's settings, certificate (/etc/asl_dvs/termon_tls)"
 echo "and its 'termon' system user also stay. So do Node Monitor's settings (/etc/asl_dvs/nodemon.conf)."
 if grep -q -e 'nodelisten' -e 'nodetalker' /etc/asterisk/rpt.conf 2>/dev/null; then
     warn "rpt.conf still has Node Talker lines (nodelisten / nodetalker) — check /etc/asterisk/rpt.conf"

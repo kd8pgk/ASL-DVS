@@ -1,6 +1,13 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_90_20261211.py`. Newest entries first.
+Current file: `44helper_v0_1_91_20261211.py`. Newest entries first.
+
+## 0.1.91 (2026-12-11)
+
+Files reorganized (phase 3). This is a release: what the tool writes at start changed.
+
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/44helper.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
+- **Owned system files.** At start (as root) the tool lists the system drop-in files it may write, as patterns, in `/var/lib/asl_dvs/owned_files.json` with the files that exist now (shared `owned_record`). The uninstaller 1.12.0 removes what is left of them.
 
 ## 0.1.90 (2026-12-11)
 

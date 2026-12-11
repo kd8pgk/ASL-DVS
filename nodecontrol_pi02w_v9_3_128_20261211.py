@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.127-pi02w"
+VERSION      = "9.3.128-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -241,6 +241,49 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def tls_node_dir(node_dir, sources, fallback_name, log=None):
@@ -4599,7 +4642,7 @@ def _detect_sysmon() -> bool:
     import socket as _socket
     def _probe():
         try:
-            s = _socket.create_connection(("127.0.0.1", _SYSMON_PORT), timeout=1.0)
+            s = _socket.create_connection(("127.0.0.1", _tool_port("sysmon", _SYSMON_PORT)), timeout=1.0)
             s.close()
             return True
         except OSError:
@@ -4616,10 +4659,19 @@ def _detect_m17() -> bool:
         return False
     return _cached_detect("m17", _M17_CACHE_TTL, _probe_m17)
 
+def _tool_port(name: str, default: int) -> int:
+    return tool_ports().get(name, {}).get("port", default)
+
 def action_sysmon_status() -> dict:
-    return {"running": _detect_sysmon(), "port": _SYSMON_PORT}
+    info = tool_ports().get("sysmon", {})
+    return {"running": _detect_sysmon(), "port": info.get("port", _SYSMON_PORT), "scheme": info.get("scheme", "https")}
+
+def action_tools() -> dict:
+    return {"ok": True, "tools": {k: {"port": v["port"], "scheme": v["scheme"]} for k, v in tool_ports().items()}}
 
 def _nodelisten_port() -> int:
+    if "nodetalker" in tool_ports():
+        return tool_ports()["nodetalker"]["port"]
     for path in _NODELISTEN_CONFS:
         try:
             text = Path(path).read_text(errors="replace")
@@ -9903,7 +9955,7 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
   <div>
     <div class="sec-lbl-row">
       <div class="ql-group ql-left">
-        <a class="ql" data-ql-port="7777" href="#" target="_blank" rel="noopener">Node Mon</a>
+        <a class="ql" data-ql-port="7777" data-ql-tool="nodemon" href="#" target="_blank" rel="noopener">Node Mon</a>
         <a class="ql" data-ql-path="/dvswitch" href="#" target="_blank" rel="noopener">DVSwitch</a>
         <a class="ql" data-ql-port="9090" href="#" target="_blank" rel="noopener">Cockpit</a>
       </div>
@@ -9912,8 +9964,8 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
         <a id="lnk-listen" class="ql ql-listen ql-off" href="#" aria-disabled="true" title="Node Talker is not running">Listen</a>
       </div>
       <div class="ql-group ql-right">
-        <a class="ql" data-ql-port="8990" href="#" target="_blank" rel="noopener">InstMon</a>
-        <a class="ql" data-ql-port="8991" href="#" target="_blank" rel="noopener">WiFiMon</a>
+        <a class="ql" data-ql-port="8990" data-ql-tool="instmon" href="#" target="_blank" rel="noopener">InstMon</a>
+        <a class="ql" data-ql-port="8991" data-ql-tool="wifimon" href="#" target="_blank" rel="noopener">WiFiMon</a>
         <a id="lnk-sysmon" class="ql ql-off" href="#" aria-disabled="true" title="SysMon is not running">SysMon</a>
       </div>
     </div>
@@ -14432,6 +14484,13 @@ function _initQuickLinks() {
     a.href = a.dataset.qlPath ? `http://${host}${a.dataset.qlPath}`
                               : `${(a.dataset.qlPort === '7777' || a.dataset.qlPort === '9090') ? 'https' : 'http'}://${host}:${a.dataset.qlPort}/`;
   });
+  fetch('/api/tools').then(r => r.ok ? r.json() : null).then(d => {
+    if (!d || !d.tools) return;
+    document.querySelectorAll('.ql[data-ql-tool]').forEach(a => {
+      const t = d.tools[a.dataset.qlTool];
+      if (t && Number.isInteger(t.port)) a.href = `${t.scheme === 'https' ? 'https' : 'http'}://${host}:${t.port}/`;
+    });
+  }).catch(() => {});
 }
 
 /* ── SysMon link probe ─────────────────────────────────────── */
@@ -14443,7 +14502,7 @@ async function _probeSysMon() {
     if (!r.ok) return;
     const d = await r.json();
     if (d.running) {
-      btn.href = `https://${window.location.hostname}:${d.port}/`;
+      btn.href = `${d.scheme === 'http' ? 'http' : 'https'}://${window.location.hostname}:${d.port}/`;
       btn.classList.remove('ql-off');
       btn.removeAttribute('aria-disabled');
       btn.removeAttribute('title');
@@ -16262,6 +16321,7 @@ _GET_ROUTES: dict = {
     "/healthz":        lambda h: h.send_ping(),
     "/api/whoami":     lambda h: h.send_json({"ok": True}),
     "/api/sysmon-status": lambda h: h.send_json(action_sysmon_status()),
+    "/api/tools": lambda h: h.send_json(action_tools()),
     "/api/nodelisten-status": lambda h: h.send_json(action_nodelisten_status()),
     "/api/status":     lambda h: h.send_status(),
     "/api/recording":  lambda h: h.send_json_tagged(recording_view()),
@@ -17087,6 +17147,7 @@ def main() -> None:
     _tls_dir = (tls_node_dir(NODE_TLS_DIR, (TALKER_TLS_DIR, _TLS_DIR), "nodecontrol", _tls_log) if _cfg.https else None) or _TLS_DIR
     _set_tls_note(tls_start(server, _cfg.https, _tls_dir, "nodecontrol", _tls_log))
     scheme = "https" if server.ssl_ctx is not None else "http"
+    tool_announce("nodecontrol", _cfg.port, scheme, VERSION)
 
     def _sigterm(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()

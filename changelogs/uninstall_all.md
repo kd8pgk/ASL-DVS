@@ -1,6 +1,13 @@
 # Uninstaller (uninstall_all) changelog
 
-Current file: `uninstall_all_v1_11_0_20261116.sh`. Newest entries first.
+Current file: `uninstall_all_v1_12_0_20261211.sh`. Newest entries first.
+
+## 1.12.0 (2026-12-11)
+
+Files reorganized (phase 3). This is a release: the uninstaller removes more.
+
+- **System files the tools left behind.** After each tool's own `--uninstall`, the uninstaller reads `/var/lib/asl_dvs/owned_files.json` (written by wifimon 5.66.0, 44helper 0.1.91 and SysMon 6.13.105-pi02w) and removes the files that still match the patterns listed there (NetworkManager, modprobe, sysctl, journald, resolved, udev, profile and unit drop-ins). Only files under `/etc/` whose name carries `44helper`, `wifimon`, `asl_dvs` or `sysmon` are removed, never a folder; then `systemctl daemon-reload` and a reminder to reboot. No list: nothing is removed.
+- The closing note names the new places: settings under `/etc/asl_dvs/` (sysmon, wifimon, 44helper and pibrary included) and working data under `/var/lib/asl_dvs/`.
 
 ## 1.11.0 (2026-11-16)
 

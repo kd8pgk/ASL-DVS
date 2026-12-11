@@ -1,6 +1,13 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_2_20261211.py`. Newest entries first.
+Current file: `nodemon_v0_11_3_20261211.py`. Newest entries first.
+
+## 0.11.3 (2026-12-11)
+
+Files reorganized (phase 3). This is a release: what the tool writes at start changed.
+
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/nodemon.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
+- Uses the ports registry (shared `tool_ports`): the quick links use a tool's registered port and scheme when it has one.
 
 ## 0.11.2 (2026-12-11)
 

@@ -242,10 +242,11 @@ class Served(unittest.TestCase):
 
 class AutoCheck(unittest.TestCase):
     def setUp(self):
-        try:
-            os.remove(im._AUTOCHECK_PATH)
-        except OSError:
-            pass
+        for path in (im._AUTOCHECK_PATH, im.INSTMON_CONF):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
     def test_setting_is_saved(self):
         self.assertEqual(im.autocheck_set("yes")[0], 400)

@@ -59,7 +59,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_13_122_20261210.py` | `sysmon_pi02w_v6_13_104_20261211.py` | `instmon_v2_123_0_20261211.py` |
+| File name | `sysmon_v6_13_122_20261210.py` | `sysmon_pi02w_v6_13_105_20261211.py` | `instmon_v2_124_0_20261211.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -116,7 +116,7 @@ This downloads the installer and runs it. On a node with nothing installed, the 
 1. Copy the files you want onto the Pi, all in one folder.
 2. Install instmon first:
    ```
-   sudo python3 instmon_v2_123_0_20261211.py --install
+   sudo python3 instmon_v2_124_0_20261211.py --install
    ```
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
@@ -168,7 +168,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_17_6_20261211.py --install
+  sudo python3 nodetalker_v0_17_7_20261211.py --install
   ```
 
 Then:
@@ -386,7 +386,7 @@ over a USB drive or the SD card, with resume positions, played markers, a restor
 trash, a duplicate finder, drive health and an optional import from a plugged-in
 drive. It is one stdlib-only file, `pibrary_v*.py`, and a common tool.
 
-- Install: `sudo python3 pibrary_v0_18_4_20261211.py --install`, or from instmon.
+- Install: `sudo python3 pibrary_v0_18_5_20261211.py --install`, or from instmon.
   It listens on port 9000 (the port in `/etc/pibrary/pibrary.conf`). Install opens
   the port in `ufw` or `firewalld` and uninstall closes it.
 - Login is on by default: sign in with the Pibrary password, or the node's root password
@@ -523,7 +523,7 @@ memory settles from the next restart on.
 ## Removing everything
 
 ```
-sudo bash uninstall_all_v1_11_0_20261116.sh
+sudo bash uninstall_all_v1_12_0_20261211.sh
 ```
 
 This removes every tool except instmon. It leaves `/etc/asl_dvs/`,
@@ -538,22 +538,22 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | File | Build |
 |---|---|
 | `nodecontrol_v9_3_127_20261210.py` | Dashboard, full (current) |
-| `nodecontrol_pi02w_v9_3_127_20261211.py` | Dashboard, Pi Zero 2 W (current) |
+| `nodecontrol_pi02w_v9_3_128_20261211.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_13_122_20261210.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_104_20261211.py` | SysMon, Pi Zero 2 W (current) |
-| `instmon_v2_123_0_20261211.py` | common |
-| `wifimon_v5_65_0_20261211.py` | common |
-| `44helper_v0_1_90_20261211.py` | common |
-| `nodetalker_v0_17_6_20261211.py` | common |
-| `noderecorder_v0_22_6_20261211.py` | common |
+| `sysmon_pi02w_v6_13_105_20261211.py` | SysMon, Pi Zero 2 W (current) |
+| `instmon_v2_124_0_20261211.py` | common |
+| `wifimon_v5_66_0_20261211.py` | common |
+| `44helper_v0_1_91_20261211.py` | common |
+| `nodetalker_v0_17_7_20261211.py` | common |
+| `noderecorder_v0_22_7_20261211.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
-| `pibrary_v0_18_4_20261211.py` | common |
+| `pibrary_v0_18_5_20261211.py` | common |
 | `termon_v0_2_9_20261210.py` | common (stands alone for now) |
-| `nodemon_v0_11_2_20261211.py` | common |
-| `piper_dashboard_v0_9_4_20261210.py` | common |
+| `nodemon_v0_11_3_20261211.py` | common |
+| `piper_dashboard_v0_9_5_20261211.py` | common |
 | `routerflasher_v0_2_1_20261208.py` | PC only (not installed on a node) |
 | `install_all_v7_9_0_20261121.sh` | common |
-| `uninstall_all_v1_11_0_20261116.sh` | common |
+| `uninstall_all_v1_12_0_20261211.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
 | `confputter_v1_0_0_20261027.py` | common |
 | `wifi_menu_v3_1_20261011.sh` | common |

@@ -1,6 +1,12 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_6_20261211.py`. Newest entries first.
+Current file: `noderecorder_v0_22_7_20261211.py`. Newest entries first.
+
+## 0.22.7 (2026-12-11)
+
+Files reorganized (phase 3). This is a release: what the tool writes at start changed.
+
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/noderecorder.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
 
 ## 0.22.6 (2026-12-11)
 
