@@ -49,6 +49,9 @@ USED_BY = {
     "lock_wait": ("nodetalker", "noderecorder", "instmon", "pibrary", "wifimon", "44helper", "nodecontrol_pi02w", "sysmon_pi02w", "nodecontrol", "sysmon", "nodemon", "piper_dashboard", "routerflasher"),
     "lock_fail": ("nodetalker", "noderecorder", "instmon", "pibrary", "wifimon", "44helper", "nodecontrol_pi02w", "sysmon_pi02w", "nodecontrol", "sysmon", "nodemon", "piper_dashboard", "routerflasher"),
     "lock_ok": ("nodetalker", "noderecorder", "instmon", "pibrary", "wifimon", "44helper", "nodecontrol_pi02w", "sysmon_pi02w", "nodecontrol", "sysmon", "nodemon", "piper_dashboard", "routerflasher"),
+    "sess_tokens_from": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
+    "sess_cookies_set": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
+    "sess_refused_note": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
     "auth_shared_mutate": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
     "auth_sess_load": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
     "auth_sess_save": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w"),
@@ -1130,6 +1133,35 @@ def sess_load(store, data, boot, now):
     return loaded
 
 
+def sess_tokens_from(cookie_header, name):
+    found = {"__Host-" + name: [], name: []}
+    for part in (cookie_header or "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key in found and value and value not in found[key]:
+            found[key].append(value)
+    out = []
+    for value in found["__Host-" + name] + found[name]:
+        if value not in out:
+            out.append(value)
+    return out[:4]
+
+
+def sess_cookies_set(name, token, max_age, secure, twin=False):
+    out = [sess_cookie(name, token, max_age, secure)]
+    if secure and twin:
+        out.append(sess_cookie(name, token, max_age, False))
+    return out
+
+
+def sess_refused_note(state, ip, count, now, every=300):
+    if not count or now - state.get(ip, 0) < every:
+        return False
+    if len(state) >= 200:
+        state.clear()
+    state[ip] = now
+    return True
+
+
 def sess_cookie_name(name, secure):
     return ("__Host-" if secure else "") + name
 
@@ -1193,55 +1225,72 @@ def auth_shared_mutate(mutator, warn=None):
     import json
     import os
     folder = str(globals().get("_SHARED_AUTH_DIR", "/run/asl_dvs"))
-    try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
+    kept = auth_shared_mutate.__dict__
+
+    def clean(data):
+        if not isinstance(data, dict):
+            data = {}
+        for key in ("sessions", "failures", "locked"):
+            if not isinstance(data.get(key), dict):
+                data[key] = {}
+        if "meta" in data and not isinstance(data["meta"], dict):
+            del data["meta"]
+        lock = data.get("lock")
+        if lock is not None and not (isinstance(lock, dict) and isinstance(lock.get("ip", {}), dict)
+                                     and isinstance(lock.get("wan", []), list)
+                                     and all(isinstance(r, dict) for r in lock.get("ip", {}).values())):
+            del data["lock"]
+        return data
+
+    problem = None
+    for _attempt in (0, 1):
         try:
-            os.chmod(folder, 0o700)
-        except OSError:
-            pass
-        fd = os.open(os.path.join(folder, "auth_session.json"), os.O_RDWR | os.O_CREAT, 0o600)
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            try:
+                os.chmod(folder, 0o700)
+            except OSError:
+                pass
+            fd = os.open(os.path.join(folder, "auth_session.json"), os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            problem = exc
+            continue
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            chunks = []
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            raw = b"".join(chunks)
             try:
-                chunks = []
-                while True:
-                    chunk = os.read(fd, 65536)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                raw = b"".join(chunks)
-                try:
-                    data = json.loads(raw) if raw else {}
-                except ValueError:
-                    data = {}
-                if not isinstance(data, dict):
-                    data = {}
-                data.setdefault("sessions", {})
-                data.setdefault("failures", {})
-                data.setdefault("locked", {})
-                mutator(data)
-                out = json.dumps(data).encode()
-                os.lseek(fd, 0, os.SEEK_SET)
-                os.ftruncate(fd, 0)
-                os.write(fd, out)
-                os.fsync(fd)
-                return data
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                data = json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                data = {}
+                if warn:
+                    warn("auth_shared_mutate: auth_session.json was damaged; it starts again empty")
+            data = clean(data)
+            mutator(data)
+            out = memoryview(json.dumps(data).encode())
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            while out:
+                out = out[os.write(fd, out):]
+            os.fsync(fd)
+            if kept.pop("memory", None) is not None and warn:
+                warn("auth_shared_mutate: the shared session file works again")
+            return data
+        except OSError as exc:
+            problem = exc
         finally:
             os.close(fd)
-    except Exception as exc:
-        kept = auth_shared_mutate.__dict__
-        if "memory" not in kept:
-            kept["memory"] = {"sessions": {}, "failures": {}, "locked": {}}
-            if warn:
-                warn("auth_shared_mutate: %s; sessions are kept in memory for this tool only" % exc)
-        data = kept["memory"]
-        try:
-            mutator(data)
-        except Exception:
-            pass
-        return data
+    if "memory" not in kept:
+        kept["memory"] = {"sessions": {}, "failures": {}, "locked": {}}
+        if warn:
+            warn("auth_shared_mutate: %s; sessions are kept in memory for this tool only" % problem)
+    data = clean(kept["memory"])
+    mutator(data)
+    return data
 
 
 def auth_sess_load(d):
@@ -1277,6 +1326,10 @@ def auth_issue(policy, stamp, warn=None):
     def mut(d):
         now = time.time()
         store = auth_sess_load(d)
+        for key in [k for k, r in store.items() if sess_dead(r, now)]:
+            del store[key]
+        while len(store) >= policy["max"]:
+            del store[min(store, key=lambda k: store[k]["idle"])]
         box["result"] = sess_new(store, policy, now, stamp)
         auth_sess_save(d, store, now)
     auth_shared_mutate(mut, warn)

@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.22.8"
+VERSION = "0.22.9"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -961,17 +961,18 @@ def _pw_stamp():
     now = time.time()
     if now - _stamp_cache[0] > 5:
         try:
-            value = sess_stamp(_read_shadow_hash(_AUTH_ACCOUNT) or "")
+            hashed = _read_shadow_hash(_AUTH_ACCOUNT)
         except Exception:
-            value = ""
-        _stamp_cache[0] = now
-        _stamp_cache[1] = value
-    return _stamp_cache[1]
+            hashed = None
+        if hashed is not None:
+            _stamp_cache[0] = now
+            _stamp_cache[1] = sess_stamp(hashed)
+    return _stamp_cache[1] or None
 
 
 def _issue_session():
     with _sessions_lock:
-        return sess_new(_sessions, _SESS_POLICY, _sess_now(), _pw_stamp())
+        return sess_new(_sessions, _SESS_POLICY, _sess_now(), _pw_stamp() or "")
 
 
 def _check_session(token):
