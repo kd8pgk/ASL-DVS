@@ -1,6 +1,12 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_5_20261211.py`. Newest entries first.
+Current file: `noderecorder_v0_22_6_20261211.py`. Newest entries first.
+
+## 0.22.6 (2026-12-11)
+
+Shared node certificate. This is a release: which certificate the tool serves changed.
+
+- **One HTTPS certificate for the whole node.** With HTTPS on, Node Recorder now serves the node's shared certificate in `/etc/asl_dvs/tls/node/` (shared `tls_node_dir`, `shared/confio.py`). When the folder is first made it takes Node Talker's certificate if there is one, else Node Recorder's own, else makes a new one. If the folder cannot be made, `noderecorder_tls/` is used as before; it is never removed. `ASL_DVS_NODE_TLS` sets another folder.
 
 ## 0.22.5 (2026-12-11)
 

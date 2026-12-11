@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_103_20261211.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_104_20261211.py`. Newest entries first.
+
+## 6.13.104-pi02w (2026-12-11)
+
+Shared node certificate. This is a release: which certificate the tool serves changed.
+
+- **One HTTPS certificate for the whole node.** With HTTPS on, SysMon now serves the node's shared certificate in `/etc/asl_dvs/tls/node/` (shared `tls_node_dir`, `shared/confio.py`). The first tool to start makes that folder: it takes Node Talker's certificate if there is one (Node Talker Mobile already trusts it), else this tool's own, else makes a new one. If the folder cannot be made, `sysmon_tls/` is used as before; it is never removed, so an older version or the full build still finds it. `ASL_DVS_NODE_TLS` sets another folder.
 
 ## 6.13.103-pi02w (2026-12-11)
 

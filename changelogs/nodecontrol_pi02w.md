@@ -1,6 +1,12 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_126_20261201.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_127_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.127-pi02w (2026-12-11)
+
+Shared node certificate. This is a release: which certificate the tool serves changed.
+
+- **One HTTPS certificate for the whole node.** With HTTPS on, Node Controller now serves the node's shared certificate in `/etc/asl_dvs/tls/node/` (shared `tls_node_dir`, `shared/confio.py`). The first tool to start makes that folder: it takes Node Talker's certificate if there is one (Node Talker Mobile already trusts it), else this tool's own, else makes a new one. A browser then accepts one certificate for every tool on the node. If the folder cannot be made, the tool's own certificate in `nodecontrol_tls/` is used as before; it is never removed, so an older version still finds it. `ASL_DVS_NODE_TLS` sets another folder.
 
 ## 9.3.126-pi02w (2026-12-01)
 
