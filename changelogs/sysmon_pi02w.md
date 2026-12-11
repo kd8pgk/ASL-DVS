@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_102_20261210.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_103_20261211.py`. Newest entries first.
+
+## 6.13.103-pi02w (2026-12-11)
+
+Files reorganized (phase 2). This is a release: where the tool keeps its files changed.
+
+- **Settings folder moved to `/etc/asl_dvs/sysmon/`** (was `/etc/sysmon/`). Each old path is left as a link to the new place, so older versions, the other tools, the installer, bootstrap, confgetter and confputter keep finding everything. The move runs as root when the tool starts or installs (shared `move_dir` and `move_file`, `shared/confio.py`); it never moves over an existing folder, and if a rename is not possible the new path is made a link to the old folder instead. The full build, which still uses `/etc/sysmon/`, works through the link. `boot_restore.json` stays with the settings: the version after an update reads it, and that can be the full build.
 
 ## 6.13.102-pi02w (2026-12-10)
 

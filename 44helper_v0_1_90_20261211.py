@@ -45,9 +45,12 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.89"
+APP_VERSION = "0.1.90"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
-CONFIG_DIR = Path("/etc/44helper")
+CONFIG_DIR = Path("/etc/asl_dvs/44helper")
+LEGACY_CONFIG_DIR = "/etc/44helper"
+STATE_DIR = "/var/lib/asl_dvs/44helper"
+LEGACY_STATE_DIR = "/var/lib/44helper"
 CONFIG_FILE = CONFIG_DIR / "44helper.conf"
 
 _DEFAULT_CONFIG: dict[str, dict[str, str]] = {
@@ -146,6 +149,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
 def http_get(url, max_bytes, timeout=20):
@@ -11147,7 +11194,7 @@ _BOOT_DROPIN_NAME = "44helper-boot.conf"
 _BOOT_WG_UNIT = "wg-quick@wg0.service"
 _BOOT_LIMIT = 180
 _BOOT_LATE_LIMIT = 1200
-_BOOT_LOG = "/var/lib/44helper/boot.log"
+_BOOT_LOG = STATE_DIR + "/boot.log"
 _BOOT_TIME_SCRIPT_PATH = "/usr/local/sbin/44helper-timewait"
 _BOOT_TIME_WAIT = 90
 _BOOT_SCRIPT = """#!/bin/bash
@@ -32894,7 +32941,7 @@ def _route_version(query: dict) -> tuple[int, str, bytes]:
     payload = {"app": APP_TITLE, "version": APP_VERSION, "stage": APP_STAGE}
     return 200, "application/json", json.dumps(payload).encode("utf-8")
 
-_BT_DIR = "/var/lib/44helper/boots"
+_BT_DIR = STATE_DIR + "/boots"
 _BT_KEEP = 5
 _BT_SNAP_MAX = 64 * 1024
 _BT_REPORT_MAX = 60 * 1024
@@ -38640,6 +38687,9 @@ if __name__ == "__main__":
     parser.add_argument("--boot-report", action="store_true", help="Print the Boot tab's report (with --json: as JSON) and exit")
     parser.add_argument("--json", action="store_true", help="With --boot-report: print JSON")
     args = parser.parse_args()
+    if os.geteuid() == 0:
+        move_dir(LEGACY_CONFIG_DIR, str(CONFIG_DIR), 0o700)
+        move_dir(LEGACY_STATE_DIR, STATE_DIR, 0o755)
 
     if args.boot_report:
         _out, sys.stdout = sys.stdout, sys.stderr

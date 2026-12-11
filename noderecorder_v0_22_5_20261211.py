@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.22.4"
+VERSION = "0.22.5"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -47,11 +47,12 @@ SYSTEMD_SERVICE_PATH = "/etc/systemd/system/noderecorder.service"
 _SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 
 CONFIG_DIR = os.environ.get("NODERECORDER_CONFIG_DIR", "/etc/asl_dvs/noderecorder")
+DATA_DIR = os.environ.get("NODERECORDER_DATA_DIR") or (CONFIG_DIR if "NODERECORDER_CONFIG_DIR" in os.environ else "/var/lib/asl_dvs/noderecorder")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "noderecorder.conf")
 CONFIG_SECTION = "noderecorder"
-BACKUP_DIR = os.path.join(CONFIG_DIR, "noderecorder_backups")
+BACKUP_DIR = os.path.join(DATA_DIR, "noderecorder_backups")
 BACKUP_KEEP = 10
-RESTORE_PATH = os.path.join(CONFIG_DIR, "noderecorder_restore.json")
+RESTORE_PATH = os.path.join(DATA_DIR, "noderecorder_restore.json")
 RESTORE_MAX_AGE_SEC = 1800
 RPT_CONF = os.environ.get("NODERECORDER_RPT_CONF", "/etc/asterisk/rpt.conf")
 
@@ -176,6 +177,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     return True
 
 
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
+
+
 def ini_update(text, section, values):
     import configparser
     import re
@@ -271,8 +316,8 @@ KEYUP_BLOCK_SEC = 300
 KEYUP_KEEP_DAYS = 3
 KEYUP_FLUSH_SEC = 60.0
 KEYUP_MAX_ROWS = 5000
-KEYUP_DIR = os.path.join(CONFIG_DIR, "keyups")
-KEYUP_CURRENT_PATH = os.path.join(CONFIG_DIR, "keyups_current.json")
+KEYUP_DIR = os.path.join(DATA_DIR, "keyups")
+KEYUP_CURRENT_PATH = os.path.join(DATA_DIR, "keyups_current.json")
 _KEYUP_FILE_RE = re.compile(r"keyups_(\d{8})\.json")
 _KEYUP_DAY_RE = re.compile(r"\d{8}")
 _KEYUP_NAME_RE = re.compile(r"today|\d{8}")
@@ -2288,7 +2333,7 @@ AST_BIN = os.environ.get("NODERECORDER_ASTERISK", "asterisk")
 DASH_CONF = os.environ.get("NODERECORDER_DASH_CONF", "/etc/asl_dvs/asl_dvs.conf")
 FAV_PATH = os.path.join(CONFIG_DIR, "noderecorder_favorites.json")
 FAV_CONF_PATH = os.path.join(CONFIG_DIR, "noderecorder_favorites.conf")
-TUNED_PATH = os.path.join(CONFIG_DIR, "noderecorder_tuned.json")
+TUNED_PATH = os.path.join(DATA_DIR, "noderecorder_tuned.json")
 FAV_MAX = 15
 FAV_JSON_MAX = 10
 DMR_NET_MAX = 10
@@ -6379,7 +6424,7 @@ ENGINE = RecordingEngine()
 
 
 SCHEDULE_PATH = os.path.join(CONFIG_DIR, "schedule.json")
-SCHEDULE_STATE_PATH = os.path.join(CONFIG_DIR, "schedule_state.json")
+SCHEDULE_STATE_PATH = os.path.join(DATA_DIR, "schedule_state.json")
 SCHEDULE_MAX = 40
 SCHEDULE_GAP_MIN = 0
 SCHEDULE_EDGE_SEC = 60
@@ -10116,7 +10161,7 @@ def allmon3_sync(text, add=(), remove=(), own=""):
     return "\n".join(out) + "\n", notes
 
 
-SETUP_PATH = os.path.join(CONFIG_DIR, "noderecorder_setup.json")
+SETUP_PATH = os.path.join(DATA_DIR, "noderecorder_setup.json")
 
 
 def setup_pending():
@@ -10267,12 +10312,26 @@ def uninstall_service():
     print(f"  [{mark}] {msg}")
 
 
+def _move_files():
+    if os.geteuid() != 0 or DATA_DIR == CONFIG_DIR:
+        return
+    try:
+        os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    except OSError:
+        return
+    move_dir(os.path.join(CONFIG_DIR, "noderecorder_backups"), BACKUP_DIR, 0o700)
+    move_dir(os.path.join(CONFIG_DIR, "keyups"), KEYUP_DIR, 0o700)
+    for path in (RESTORE_PATH, KEYUP_CURRENT_PATH, TUNED_PATH, SCHEDULE_STATE_PATH, SETUP_PATH):
+        move_file(os.path.join(CONFIG_DIR, os.path.basename(path)), path, link=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=f"{APP_NAME} v{VERSION}: scheduled recording of an ASL node's audio")
     parser.add_argument("--install", action="store_true", help="Install as a systemd service & start")
     parser.add_argument("--uninstall", action="store_true", help="Stop & remove the systemd service")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION} ({DATE_STR})")
     args = parser.parse_args()
+    _move_files()
     if args.install:
         install_service()
         return 0

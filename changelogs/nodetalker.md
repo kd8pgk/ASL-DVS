@@ -1,6 +1,12 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_4_20261210.py`. Newest entries first.
+Current file: `nodetalker_v0_17_5_20261211.py`. Newest entries first.
+
+## 0.17.5 (2026-12-11)
+
+Files reorganized (phase 2). This is a release: where the tool keeps its files changed.
+
+- **Working data moved out of `/etc/asl_dvs/` to `/var/lib/asl_dvs/nodetalker/`** (0700): `nodetalker_backups/` (the `rpt.conf` backups), `nodetalker_restore.json`, `nodetalker_bursts.csv`, `nodetalker_tuned.json`, `nodetalker_balance.json` and `nodetalker_setup.json`. Each old path is left as a link to the new place, so older versions, the other tools, the installer, bootstrap, confgetter and confputter keep finding everything. The move runs as root when the tool starts or installs (shared `move_dir` and `move_file`, `shared/confio.py`); it never moves over an existing folder, and if a rename is not possible the new path is made a link to the old folder instead. A file an older version writes again at the old path is moved back at the next start. Settings, favorites and the certificate stay in `/etc/asl_dvs/`. The old-name (`nodelisten_*`) move runs first. `NODETALKER_DATA_DIR` sets the new folder; with only `NODETALKER_CONFIG_DIR` set (the tests), nothing moves. Nothing moves when Asterisk starts the `--feed` helper.
 
 ## 0.17.4 (2026-12-10)
 

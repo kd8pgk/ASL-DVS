@@ -1,6 +1,12 @@
 # instmon changelog
 
-Current file: `instmon_v2_122_0_20261210.py`.
+Current file: `instmon_v2_123_0_20261211.py`.
+
+## 2.123.0 (2026-12-11)
+
+Files reorganized (phase 2). This is a release: where the tool keeps its files changed.
+
+- **Working data moved out of `/etc/asl_dvs/` to `/var/lib/asl_dvs/instmon/`:** the library (`instmon_library` is now `library/`: apps, manuals, snapshots), `instmon_partial/`, `instmon_versions.json`, `instmon_fetched.json`, `instmon_manuals_fetched` and `instmon_app_fetched`. Each old path is left as a link to the new place, so older versions, the other tools, the installer, bootstrap, confgetter and confputter keep finding everything. The move runs as root when the tool starts or installs (shared `move_dir` and `move_file`, `shared/confio.py`); it never moves over an existing folder, and if a rename is not possible the new path is made a link to the old folder instead. A file an older version writes again at the old path is moved back at the next start. Settings and choices stay in `/etc/asl_dvs/` (channel, build, locks, stopped services, deleted manuals, schedules), and so do the full-update and disk-image job files, which a running job from the version before may still write. `INSTMON_STATE_DIR` sets the new folder; with only `INSTMON_CONFIG_DIR` set (the tests), nothing moves.
 
 ## 2.122.0 (2026-12-10)
 

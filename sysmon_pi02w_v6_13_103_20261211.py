@@ -37,10 +37,11 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.102-pi02w"
+VERSION      = "6.13.103-pi02w"
 BUILD_DATE   = "20261121"
 
-CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
+CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
+LEGACY_CONFIG_DIR = "/etc/sysmon"
 DEFAULT_PORT    = 9999
 DASHBOARD_PORT  = 8989
 LOG_MAXLEN   = 500
@@ -178,6 +179,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
 def _log(msg: str, stderr: bool = False) -> None:
@@ -21743,7 +21788,7 @@ def reload_config() -> None:
 
 _APPCONF_FILES: "list[Path]" = [
     Path("/etc/asl_dvs/asl_dvs.conf"),
-    Path("/etc/sysmon/sysmon.conf"),
+    CONFIG_FILE,
 ]
 
 def _route_config_get(h: Handler) -> None:
@@ -24198,7 +24243,14 @@ def uninstall_service() -> None:
     print(f"  [{mark}] {msg}")
     print(f"\nUninstall complete. {CONFIG_FILE} was not touched.")
 
+def _move_files() -> None:
+    if os.geteuid() != 0:
+        return
+    move_dir(LEGACY_CONFIG_DIR, str(CONFIG_FILE.parent), 0o755)
+    reload_config()
+
 def main() -> None:
+    _move_files()
     parser = argparse.ArgumentParser(description="ASL-DVS SYSMON")
     parser.add_argument("--install", action="store_true", help="Install sysmon as a systemd service")
     parser.add_argument("--uninstall", action="store_true", help="Remove sysmon systemd service")

@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.64.0"
+APP_VERSION = "5.65.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -86,7 +86,10 @@ LOOP_STALL_SECS       = 180
 
 DEVMODE_CHECK_SECS    = 10
 
-CONFIG_DIR  = "/etc/wifimon"
+CONFIG_DIR  = "/etc/asl_dvs/wifimon"
+LEGACY_CONFIG_DIR = "/etc/wifimon"
+STATE_DIR   = "/var/lib/asl_dvs/wifimon"
+LEGACY_STATE_DIR = "/var/lib/wifimon"
 CONFIG_FILE = os.path.join(CONFIG_DIR, "wifimon.conf")
 TLS_DIR     = os.path.join(CONFIG_DIR, "tls")
 TLS_CERT    = os.path.join(TLS_DIR, "cert.pem")
@@ -103,10 +106,10 @@ HEALTH_FILE         = os.path.join(SHUTDOWN_STATE_DIR, "health.json")
 WIFI_LINK_FILE      = "/run/asl_dvs/wifi_link.json"
 ROAM_MODPROBE       = "/etc/modprobe.d/wifimon-brcmfmac.conf"
 REPORT_DIR          = "/var/log/wifimon"
-RUN_MARKER          = "/var/lib/wifimon/running.json"
-NET_REBOOT_FILE     = "/var/lib/wifimon/net_reboots.json"
+RUN_MARKER          = os.path.join(STATE_DIR, "running.json")
+NET_REBOOT_FILE     = os.path.join(STATE_DIR, "net_reboots.json")
 ALERTS_FILE         = os.path.join(CONFIG_DIR, "alerts.json")
-ALERTS_QUEUE_FILE   = "/var/lib/wifimon/alerts_queue.json"
+ALERTS_QUEUE_FILE   = os.path.join(STATE_DIR, "alerts_queue.json")
 ASL_REG_STATUS_FILE = "/run/asl_dvs/asl_reg.json"
 HW_WD_CONF_FILE     = "/etc/systemd/system.conf.d/90-asl_dvs-hwwatchdog.conf"
 
@@ -179,6 +182,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def move_dir(old, new, mode=0o755):
+    import os
+    try:
+        if os.path.isdir(new) and not os.path.islink(new):
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+        if os.path.isdir(old) and not os.path.islink(old) and not os.path.lexists(new):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.rename(old, new)
+            except OSError:
+                os.symlink(old, new)
+                return new
+            os.symlink(new, old)
+            return new
+        if not os.path.lexists(new) and (not os.path.lexists(old) or os.path.islink(old)):
+            os.makedirs(new, mode=mode)
+            if not os.path.lexists(old):
+                os.symlink(new, old)
+            return new
+    except OSError:
+        pass
+    return new if os.path.isdir(new) else old
+
+def move_file(old, new, link=False):
+    import os
+    import shutil
+    try:
+        if os.path.isfile(old) and not os.path.islink(old):
+            os.makedirs(os.path.dirname(new), mode=0o755, exist_ok=True)
+            try:
+                os.replace(old, new)
+            except OSError:
+                shutil.copy2(old, new + ".moving")
+                os.replace(new + ".moving", new)
+                os.remove(old)
+        if link and os.path.exists(new) and not os.path.lexists(old):
+            os.symlink(new, old)
+    except OSError:
+        pass
+    return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
 def _write_config_atomic(cfg: "configparser.ConfigParser") -> None:
@@ -691,6 +738,12 @@ def system_profile(root="/"):
         "wifi_ifaces": ifaces,
     }
 
+
+def _move_files() -> None:
+    if os.geteuid() != 0:
+        return
+    move_dir(LEGACY_CONFIG_DIR, CONFIG_DIR, 0o700)
+    move_dir(LEGACY_STATE_DIR, STATE_DIR, 0o755)
 
 def install_service() -> None:
     if os.geteuid() != 0:
@@ -10894,6 +10947,7 @@ if __name__ == "__main__":
     parser.add_argument("--enable-changes", action="store_true", help="Does nothing now: dashboard changes are always on")
     parser.add_argument("--disable-changes", action="store_true", help="Does nothing now: dashboard changes are always on")
     args = parser.parse_args()
+    _move_files()
 
     if args.enable_changes or args.disable_changes:
         print("  [i] Dashboard changes are always on now. Login and a local-network address are still required,")
