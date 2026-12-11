@@ -35,7 +35,12 @@ class QuickLinks(unittest.TestCase):
         for pat in ("nodecontrol_pi02w_v*.py", "nodecontrol_v[0-9]*.py"):
             s = src(pat)
             self.assertIn("a.dataset.qlPort === '7777' || a.dataset.qlPort === '9090'", s, pat)
-            self.assertIn("btn.href = `https://${window.location.hostname}:${d.port}/`", s, pat)
+            if "pi02w" in pat:
+                self.assertIn("btn.href = `${d.scheme === 'http' ? 'http' : 'https'}://${window.location.hostname}:${d.port}/`", s, pat)
+                self.assertIn('"scheme": info.get("scheme", "https")', s, pat)
+                self.assertIn("a.href = `${t.scheme === 'https' ? 'https' : 'http'}://${host}:${t.port}/`", s, pat)
+            else:
+                self.assertIn("btn.href = `https://${window.location.hostname}:${d.port}/`", s, pat)
             self.assertIn("a.href = `https://${window.location.hostname}:${d.port}/`", s, pat)
 
     def test_sysmon_links(self):

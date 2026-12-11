@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.2"
+VERSION = "0.11.3"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -214,6 +214,49 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def tls_lan_ips():
@@ -2106,7 +2149,10 @@ def quick_links():
         return _links_cache["v"]
     own = _cfg_get("port")
     out = []
+    reg = tool_ports()
     for key, label, port, scheme, path in TOOL_LINKS:
+        if key in reg:
+            port, scheme = reg[key]["port"], reg[key]["scheme"]
         if port != own and port_open(port):
             out.append({"key": key, "label": label, "port": port, "scheme": scheme, "path": path})
     for key, label, path in WEB_PAGES:
@@ -3476,6 +3522,7 @@ def run_server():
     threading.Thread(target=_warm_loop, name="warm", daemon=True).start()
     threading.Thread(target=_watchdog_loop, args=(port,), name="watchdog", daemon=True).start()
     scheme = "https" if _tls_on() else "http"
+    tool_announce("nodemon", port, scheme, VERSION)
     log_event(f"{APP_NAME} v{VERSION} on {scheme} {_cfg_get('bind_addr')}:{port}", "ok")
     _sd_notify("READY=1")
 

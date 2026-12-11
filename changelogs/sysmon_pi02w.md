@@ -1,6 +1,14 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_104_20261211.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_105_20261211.py`. Newest entries first.
+
+## 6.13.105-pi02w (2026-12-11)
+
+Files reorganized (phase 3). This is a release: what the tool writes at start changed.
+
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/sysmon.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
+- Uses the ports registry (shared `tool_ports`): the Node Controller, Node Mon and WiFiMon quick links and the Node Controller probe follow the registry, with the fixed numbers as before when a tool has no entry. New `/api/tools` (login required).
+- **Owned system files.** At start (as root) the tool lists the system drop-in files it may write, as patterns, in `/var/lib/asl_dvs/owned_files.json` with the files that exist now (shared `owned_record`). The uninstaller 1.12.0 removes what is left of them.
 
 ## 6.13.104-pi02w (2026-12-11)
 

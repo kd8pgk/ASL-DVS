@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.65.0"
+APP_VERSION = "5.66.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -184,6 +184,110 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     return True
 
 
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
+
+
+def owned_record(tool, patterns, list_path="/var/lib/asl_dvs/owned_files.json"):
+    import fcntl
+    import glob
+    import json
+    import os
+    try:
+        os.makedirs(os.path.dirname(list_path), mode=0o755, exist_ok=True)
+        fd = os.open(list_path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with open(list_path, encoding="utf-8") as fh:
+                tools = json.load(fh).get("tools")
+        except (OSError, ValueError, AttributeError):
+            tools = None
+        if not isinstance(tools, dict):
+            tools = {}
+        pats = sorted({p for p in patterns if isinstance(p, str) and p.startswith("/etc/") and "/../" not in p})
+        files = sorted({f for p in pats for f in glob.glob(p) if os.path.islink(f) or os.path.isfile(f)})
+        tools[str(tool)] = {"patterns": pats, "files": files}
+        atomic_write(list_path, json.dumps({"v": 1, "tools": tools}, indent=1, sort_keys=True) + "\n",
+                     mode=0o644, new_mode=0o644)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def move_dir(old, new, mode=0o755):
     import os
     try:
@@ -228,11 +332,60 @@ def move_file(old, new, link=False):
     return old if os.path.isfile(old) and not os.path.islink(old) else new
 
 
+_conf_lock = threading.RLock()
+
 def _write_config_atomic(cfg: "configparser.ConfigParser") -> None:
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    buf = io.StringIO()
-    cfg.write(buf)
-    atomic_write(CONFIG_FILE, buf.getvalue(), mode=0o600)
+    with _conf_lock:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        old = configparser.ConfigParser(interpolation=None)
+        try:
+            old.read(CONFIG_FILE)
+        except configparser.Error:
+            pass
+        for section in old.sections():
+            if not section.startswith("network_") and not cfg.has_section(section):
+                cfg[section] = dict(old.items(section))
+        buf = io.StringIO()
+        cfg.write(buf)
+        atomic_write(CONFIG_FILE, buf.getvalue(), mode=0o600)
+
+def _section_text(section: str, old_path: str) -> str:
+    raw = None
+    conf_mtime = -1
+    with _conf_lock:
+        try:
+            conf_mtime = os.stat(CONFIG_FILE).st_mtime_ns
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.optionxform = str
+            cp.read(CONFIG_FILE)
+            if cp.has_section(section):
+                raw = {k: json.loads(v) for k, v in cp.items(section)}
+        except (OSError, ValueError, configparser.Error):
+            raw = None
+    try:
+        old_newer = os.stat(old_path).st_mtime_ns > conf_mtime
+    except OSError:
+        old_newer = False
+    if raw is not None and not old_newer:
+        return json.dumps(raw, sort_keys=True)
+    return _read_text(old_path) or ""
+
+def _section_save(section: str, data: Dict[str, object]) -> None:
+    with _conf_lock:
+        try:
+            text = _read_text(CONFIG_FILE) or ""
+        except OSError:
+            text = ""
+        kept = []
+        skip = False
+        for line in text.splitlines():
+            head = line.strip()
+            if head.startswith("[") and head.endswith("]"):
+                skip = head[1:-1].strip() == section
+            if not skip:
+                kept.append(line)
+        values = {k: json.dumps(v, sort_keys=True) for k, v in data.items()}
+        atomic_write(CONFIG_FILE, ini_update("\n".join(kept), section, values), mode=0o600)
 
 def _ensure_config() -> None:
     if os.path.exists(CONFIG_FILE):
@@ -744,6 +897,10 @@ def _move_files() -> None:
         return
     move_dir(LEGACY_CONFIG_DIR, CONFIG_DIR, 0o700)
     move_dir(LEGACY_STATE_DIR, STATE_DIR, 0o755)
+    owned_record("wifimon", OWNED_PATTERNS)
+
+OWNED_PATTERNS = ("/etc/NetworkManager/conf.d/90-wifimon-*.conf", "/etc/modprobe.d/wifimon-*.conf",
+                  "/etc/systemd/system.conf.d/90-asl_dvs-hwwatchdog.conf")
 
 def install_service() -> None:
     if os.geteuid() != 0:
@@ -1563,7 +1720,7 @@ def _alerts_defaults() -> Dict[str, object]:
 def _alerts_cfg() -> Dict[str, object]:
     cfg = _alerts_defaults()
     try:
-        data = json.loads(_read_text(ALERTS_FILE) or "{}")
+        data = json.loads(_section_text("alerts", ALERTS_FILE) or "{}")
     except ValueError:
         data = {}
     if isinstance(data, dict):
@@ -1641,6 +1798,7 @@ def _alerts_validate(raw: object) -> Tuple[Optional[Dict[str, object]], str]:
 
 def _alerts_save(cfg: Dict[str, object]) -> None:
     _durable_write(ALERTS_FILE, json.dumps(cfg, sort_keys=True).encode("utf-8"))
+    _section_save("alerts", cfg)
 
 def _alert_header(text: str) -> str:
     return text.encode("latin-1", "replace").decode("latin-1")[:200]
@@ -1850,7 +2008,7 @@ def _tg_defaults() -> Dict[str, object]:
 def _tg_cfg() -> Dict[str, object]:
     cfg = _tg_defaults()
     try:
-        data = json.loads(_read_text(TG_FILE) or "{}")
+        data = json.loads(_section_text("tunnel_guard", TG_FILE) or "{}")
     except ValueError:
         data = {}
     if isinstance(data, dict):
@@ -3479,17 +3637,18 @@ def _save_state(data: Dict[str, object]) -> None:
 def _save_state_locked(data: Dict[str, object]) -> None:
     merged: Dict[str, object] = {}
     try:
-        old = json.loads(_read_text(STATE_FILE) or "{}")
+        old = json.loads(_section_text("settings", STATE_FILE) or "{}")
         if isinstance(old, dict):
             merged.update(old)
     except ValueError:
         pass
     merged.update(data)
     body = json.dumps(merged, sort_keys=True)
-    if _read_text(STATE_FILE) == body:
+    if _read_text(STATE_FILE) == body and _section_text("settings", STATE_FILE) == body:
         return
     os.makedirs(CONFIG_DIR, exist_ok=True)
     atomic_write(STATE_FILE, body, mode=0o600)
+    _section_save("settings", merged)
 
 def _set_interface(name: str, persist: bool = True) -> None:
     global INTERFACE, _counters_prev
@@ -3505,7 +3664,7 @@ def _set_interface(name: str, persist: bool = True) -> None:
             log.warning("Couldn't save the chosen WiFi device to %s: %s", STATE_FILE, e)
 
 def _load_saved_interface() -> None:
-    txt = _read_text(STATE_FILE)
+    txt = _section_text("settings", STATE_FILE)
     if not txt:
         return
     try:
@@ -3859,7 +4018,7 @@ def _keepoff_sync() -> None:
         log.warning("Keep off: couldn't update %s: %s", KEEPOFF_NM_CONF, _log_safe(e))
 
 def _load_dev_modes() -> None:
-    txt = _read_text(STATE_FILE)
+    txt = _section_text("settings", STATE_FILE)
     if not txt:
         return
     try:
@@ -4565,7 +4724,7 @@ def _set_watchdogs(wifi: Optional[bool] = None, voltage: Optional[bool] = None,
 
 def _load_watchdogs() -> None:
     try:
-        data = json.loads(_read_text(STATE_FILE) or "{}")
+        data = json.loads(_section_text("settings", STATE_FILE) or "{}")
     except ValueError:
         return
     saved = data.get("watchdogs") if isinstance(data, dict) else None
@@ -4580,7 +4739,7 @@ def _load_watchdogs() -> None:
 
 def _saved_hw_watchdog() -> bool:
     try:
-        data = json.loads(_read_text(STATE_FILE) or "{}")
+        data = json.loads(_section_text("settings", STATE_FILE) or "{}")
     except ValueError:
         return bool(HW_WATCHDOG_ON)
     saved = (data.get("settings") or {}) if isinstance(data, dict) else {}
@@ -4589,7 +4748,7 @@ def _saved_hw_watchdog() -> bool:
 
 def _load_saved_settings() -> None:
     try:
-        data = json.loads(_read_text(STATE_FILE) or "{}")
+        data = json.loads(_section_text("settings", STATE_FILE) or "{}")
     except ValueError:
         return
     saved = data.get("settings") if isinstance(data, dict) else None
@@ -8134,6 +8293,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             _durable_write(TG_FILE, json.dumps(cfg, sort_keys=True).encode("utf-8"))
+            _section_save("tunnel_guard", cfg)
         except OSError as e:
             self._json(500, {"error": f"Couldn't save the tunnel watchdog settings: {e}"})
             return
@@ -10926,6 +11086,7 @@ def run() -> None:
 
         threading.Thread(target=_stopper, name="web-stop", daemon=True).start()
         scheme = "https" if _service_info["tls"] else "http"
+        tool_announce("wifimon", HTTP_PORT, scheme, APP_VERSION)
         log.info("Dashboard listening on %s://%s:%d", scheme, HTTP_BIND, HTTP_PORT)
         try:
             httpd.serve_forever(poll_interval=0.5)

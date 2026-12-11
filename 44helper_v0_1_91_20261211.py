@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.90"
+APP_VERSION = "0.1.91"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -149,6 +149,50 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def owned_record(tool, patterns, list_path="/var/lib/asl_dvs/owned_files.json"):
+    import fcntl
+    import glob
+    import json
+    import os
+    try:
+        os.makedirs(os.path.dirname(list_path), mode=0o755, exist_ok=True)
+        fd = os.open(list_path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with open(list_path, encoding="utf-8") as fh:
+                tools = json.load(fh).get("tools")
+        except (OSError, ValueError, AttributeError):
+            tools = None
+        if not isinstance(tools, dict):
+            tools = {}
+        pats = sorted({p for p in patterns if isinstance(p, str) and p.startswith("/etc/") and "/../" not in p})
+        files = sorted({f for p in pats for f in glob.glob(p) if os.path.islink(f) or os.path.isfile(f)})
+        tools[str(tool)] = {"patterns": pats, "files": files}
+        atomic_write(list_path, json.dumps({"v": 1, "tools": tools}, indent=1, sort_keys=True) + "\n",
+                     mode=0o644, new_mode=0o644)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def move_dir(old, new, mode=0o755):
@@ -11191,6 +11235,10 @@ _BOOT_SCRIPT_PATH = "/usr/local/sbin/44helper-netready"
 _BOOT_HEAL_PATH = "/usr/local/sbin/44helper-bootheal"
 _BOOT_HEAL_APT_PATH = "/etc/apt/apt.conf.d/99-44helper-bootheal"
 _BOOT_DROPIN_NAME = "44helper-boot.conf"
+OWNED_PATTERNS = ("/etc/apt/apt.conf.d/99-44helper-bootheal", "/etc/fail2ban/jail.d/44helper-fail2ban.conf",
+                  "/etc/profile.d/44helper-*.sh", "/etc/sysctl.d/90-44helper-*.conf",
+                  "/etc/systemd/resolved.conf.d/44helper-dns.conf", "/etc/systemd/journald.conf.d/44helper-sysopt.conf",
+                  "/etc/systemd/system/*.d/44helper-boot.conf", "/etc/NetworkManager/dispatcher.d/90-44helper-endpoint")
 _BOOT_WG_UNIT = "wg-quick@wg0.service"
 _BOOT_LIMIT = 180
 _BOOT_LATE_LIMIT = 1200
@@ -38668,6 +38716,7 @@ def main() -> None:
     if probe_host in ("0.0.0.0", ""):
         probe_host = "127.0.0.1"
     _HB_HTTP_OK_AT = time.monotonic()
+    tool_announce("44helper", probe_port, "http", APP_VERSION)
     threading.Thread(target=_hb_probe_loop, args=(probe_host, probe_port), name="health-probe", daemon=True).start()
     threading.Thread(target=_hb_loop, name="sd-heartbeat", daemon=True).start()
     _sd_notify("READY=1")
@@ -38690,6 +38739,7 @@ if __name__ == "__main__":
     if os.geteuid() == 0:
         move_dir(LEGACY_CONFIG_DIR, str(CONFIG_DIR), 0o700)
         move_dir(LEGACY_STATE_DIR, STATE_DIR, 0o755)
+        owned_record("44helper", OWNED_PATTERNS)
 
     if args.boot_report:
         _out, sys.stdout = sys.stdout, sys.stderr

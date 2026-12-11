@@ -137,7 +137,8 @@ def make_group_case(key, pattern):
             self.assertEqual(labels, [LABELS[key], "DVSwitch", "Cockpit"])
 
         def test_the_button_opens_node_monitor_by_port(self):
-            self.assertIn('<a class="ql" data-ql-port="7777" href="#" target="_blank" rel="noopener">%s</a>' % LABELS[key], self.group)
+            tool = ' data-ql-tool="nodemon"' if key == "nodecontrol_pi02w" else ""
+            self.assertIn('<a class="ql" data-ql-port="7777"%s href="#" target="_blank" rel="noopener">%s</a>' % (tool, LABELS[key]), self.group)
             self.assertNotIn('data-ql-path="/allmon3"', self.src)
             self.assertNotIn(">Allmon3</a>", self.src)
 

@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.104-pi02w"
+VERSION      = "6.13.105-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -179,6 +179,80 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def owned_record(tool, patterns, list_path="/var/lib/asl_dvs/owned_files.json"):
+    import fcntl
+    import glob
+    import json
+    import os
+    try:
+        os.makedirs(os.path.dirname(list_path), mode=0o755, exist_ok=True)
+        fd = os.open(list_path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with open(list_path, encoding="utf-8") as fh:
+                tools = json.load(fh).get("tools")
+        except (OSError, ValueError, AttributeError):
+            tools = None
+        if not isinstance(tools, dict):
+            tools = {}
+        pats = sorted({p for p in patterns if isinstance(p, str) and p.startswith("/etc/") and "/../" not in p})
+        files = sorted({f for p in pats for f in glob.glob(p) if os.path.islink(f) or os.path.isfile(f)})
+        tools[str(tool)] = {"patterns": pats, "files": files}
+        atomic_write(list_path, json.dumps({"v": 1, "tools": tools}, indent=1, sort_keys=True) + "\n",
+                     mode=0o644, new_mode=0o644)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def tls_node_dir(node_dir, sources, fallback_name, log=None):
@@ -560,14 +634,18 @@ def _validate_unit(unit: str) -> bool:
 def _detect_dashboard() -> bool:
     import socket as _socket
     try:
-        s = _socket.create_connection(("127.0.0.1", DASHBOARD_PORT), timeout=1.0)
+        s = _socket.create_connection(("127.0.0.1", tool_ports().get("nodecontrol", {}).get("port", DASHBOARD_PORT)), timeout=1.0)
         s.close()
         return True
     except OSError:
         return False
 
 def action_dashboard_status() -> dict:
-    return {"running": _detect_dashboard(), "port": DASHBOARD_PORT}
+    return {"running": _detect_dashboard(), "port": tool_ports().get("nodecontrol", {}).get("port", DASHBOARD_PORT)}
+
+
+def action_tools() -> dict:
+    return {"ok": True, "tools": {k: {"port": v["port"], "scheme": v["scheme"]} for k, v in tool_ports().items()}}
 
 def get_service_state(unit: str) -> str:
     if not _validate_unit(unit):
@@ -7596,6 +7674,15 @@ function _startApp() {
     const el = document.getElementById(id);
     if (el) el.href = `http://${qlHost}${path}`;
   }
+  api("/api/tools").then(d => {
+    if (!d || !d.tools) return;
+    const qlTools = {"lnk-dashboard": "nodecontrol", "lnk-nodemon": "nodemon", "lnk-wifimon": "wifimon"};
+    for (const [id, name] of Object.entries(qlTools)) {
+      const el = document.getElementById(id);
+      const t = d.tools[name];
+      if (el && t && Number.isInteger(t.port)) el.href = `${t.scheme === "https" ? "https" : "http"}://${qlHost}:${t.port}/`;
+    }
+  });
 
   api("/api/config").then(d => {
     if (d && d.ok) {
@@ -23848,6 +23935,7 @@ _GET_ROUTES = {
     "/api/ping":               lambda h: h.send_ping(),
     "/api/whoami":             lambda h: h.send_json({"ok": True}),
     "/api/dashboard-status":   lambda h: h.send_json(action_dashboard_status()),
+    "/api/tools":              lambda h: h.send_json(action_tools()),
     "/api/status":             _route_status,
     "/api/reg/http":           _route_reg_http_get,
     "/api/reg/iax":            _route_reg_iax_get,
@@ -24301,6 +24389,7 @@ def _move_files() -> None:
         return
     move_dir(LEGACY_CONFIG_DIR, str(CONFIG_FILE.parent), 0o755)
     reload_config()
+    owned_record("sysmon", ("/etc/udev/rules.d/99-ambe-sysmon.rules",))
 
 def main() -> None:
     _move_files()
@@ -24338,6 +24427,7 @@ def main() -> None:
     tls_note = tls_start(server, _https_wanted(), _tls_dir, "sysmon", _tls_log)
     _set_tls_note(tls_note)
     scheme = "https" if server.ssl_ctx is not None else "http"
+    tool_announce("sysmon", port, scheme, VERSION)
 
     def _sigterm(sig, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()

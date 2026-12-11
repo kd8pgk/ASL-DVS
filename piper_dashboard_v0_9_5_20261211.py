@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.4"
+VERSION = "0.9.5"
 
 import argparse
 import configparser
@@ -3141,6 +3141,7 @@ def main():
     srv.daemon_threads = True
     signal.signal(signal.SIGTERM,
                   lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
+    tool_announce("piper_dashboard", a.port, "http", VERSION)
     sd_notify("READY=1\nSTATUS=listening on %s:%d" % (a.host, a.port))
     start_watchdog(a.host, a.port)
     if a.preload and ENGINE_ERR is None:
@@ -3517,6 +3518,19 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def ini_update(text, section, values):

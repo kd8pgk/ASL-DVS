@@ -1,6 +1,14 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_65_0_20261211.py`. Newest entries first.
+Current file: `wifimon_v5_66_0_20261211.py`. Newest entries first.
+
+## 5.66.0 (2026-12-11)
+
+Files reorganized (phase 3). This is a release: where wifimon keeps its settings changed.
+
+- **Settings in `wifimon.conf`.** The chosen device, adapter and watchdog settings (`[settings]`), alerts (`[alerts]`) and the tunnel watchdog (`[tunnel_guard]`) are now kept in `wifimon.conf` (0600) next to the `[network_N]` sections, one JSON value per key. Saving the networks keeps those sections (it used to rewrite the file with networks only). `state.json`, `alerts.json` and `tunnel_guard.json` are still written for older versions; when one of them is newer than `wifimon.conf`, it is read.
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/wifimon.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
+- **Owned system files.** At start (as root) the tool lists the system drop-in files it may write, as patterns, in `/var/lib/asl_dvs/owned_files.json` with the files that exist now (shared `owned_record`). The uninstaller 1.12.0 removes what is left of them.
 
 ## 5.65.0 (2026-12-11)
 

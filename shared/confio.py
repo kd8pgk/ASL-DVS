@@ -5,7 +5,10 @@ USED_BY = {
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
     "move_dir": ("sysmon_pi02w", "wifimon", "44helper", "pibrary", "instmon", "nodetalker", "noderecorder"),
     "move_file": ("sysmon_pi02w", "wifimon", "44helper", "pibrary", "instmon", "nodetalker", "noderecorder"),
-    "ini_update": ("nodetalker", "noderecorder", "nodemon", "pibrary", "termon", "piper_dashboard"),
+    "ini_update": ("nodetalker", "noderecorder", "nodemon", "pibrary", "termon", "piper_dashboard", "instmon", "wifimon"),
+    "tool_announce": ("nodecontrol_pi02w", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "wifimon", "44helper", "pibrary", "piper_dashboard"),
+    "tool_ports": ("nodecontrol_pi02w", "sysmon_pi02w", "instmon", "nodemon"),
+    "owned_record": ("wifimon", "44helper", "sysmon_pi02w"),
     "http_get": ("44helper",),
     "fill_secrets": ("44helper", "confputter"),
     "firewall_backend": ("termon", "nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
@@ -158,6 +161,80 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
         pass
     return True
 
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
+
+
+def owned_record(tool, patterns, list_path="/var/lib/asl_dvs/owned_files.json"):
+    import fcntl
+    import glob
+    import json
+    import os
+    try:
+        os.makedirs(os.path.dirname(list_path), mode=0o755, exist_ok=True)
+        fd = os.open(list_path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with open(list_path, encoding="utf-8") as fh:
+                tools = json.load(fh).get("tools")
+        except (OSError, ValueError, AttributeError):
+            tools = None
+        if not isinstance(tools, dict):
+            tools = {}
+        pats = sorted({p for p in patterns if isinstance(p, str) and p.startswith("/etc/") and "/../" not in p})
+        files = sorted({f for p in pats for f in glob.glob(p) if os.path.islink(f) or os.path.isfile(f)})
+        tools[str(tool)] = {"patterns": pats, "files": files}
+        atomic_write(list_path, json.dumps({"v": 1, "tools": tools}, indent=1, sort_keys=True) + "\n",
+                     mode=0o644, new_mode=0o644)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 def move_dir(old, new, mode=0o755):
     import os

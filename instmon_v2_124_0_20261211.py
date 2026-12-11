@@ -2,6 +2,7 @@
 
 import argparse
 import collections
+import configparser
 import contextlib
 import fcntl
 import fnmatch
@@ -40,7 +41,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.123.0"
+VERSION ="2.124.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -2838,8 +2839,7 @@ def _diskimg_schedule_load():
     cfg = dict(_DISKIMG_SCHEDULE_DEFAULTS)
     with _diskimg_schedule_lock:
         try:
-            with open(_DISKIMG_SCHEDULE_PATH, "r", encoding="utf-8") as f:
-                on_disk = json.load(f)
+            on_disk = _pref_load("diskimg_schedule", _DISKIMG_SCHEDULE_PATH)
             if isinstance(on_disk, dict):
                 cfg.update({k: v for k, v in on_disk.items() if k in cfg})
         except FileNotFoundError:
@@ -2851,7 +2851,7 @@ def _diskimg_schedule_load():
 def _diskimg_schedule_save(cfg):
     with _diskimg_schedule_lock:
         try:
-            compare_before_write(_DISKIMG_SCHEDULE_PATH, json.dumps(cfg, indent=2).encode("utf-8"))
+            _pref_save("diskimg_schedule", _DISKIMG_SCHEDULE_PATH, cfg)
         except OSError as exc:
             log_event(f"Could not save disk-image schedule config: {exc}", "err")
 
@@ -3098,6 +3098,12 @@ ALLOWED_EXT ={
 "confgetter":(".sh",),
 "confputter":(".py",),
 }
+
+def _comp_port (comp ):
+    if comp .get ("port")is None :
+        return None 
+    return tool_ports ().get (comp ["service"],{}).get ("port",comp ["port"])
+
 
 COMPONENTS =[
 {
@@ -3386,13 +3392,68 @@ def compare_before_write (dest_path ,data_bytes ):
     return True ,"written"
 
 
+INSTMON_CONF = os.path.join(CONFIG_DIR, "instmon.conf")
+_PREF_SECTION = "instmon"
+_PREF_PLAIN = {"channel": "channel", "build": "pi02w_build", "skip_manuals": "on"}
+_pref_lock = threading.Lock()
+
+
+def _pref_encode(key, obj):
+    if key in _PREF_PLAIN:
+        val = obj.get(_PREF_PLAIN[key]) if isinstance(obj, dict) else None
+        if isinstance(val, bool):
+            return "true" if val else "false"
+        return str(val if val is not None else "")
+    return json.dumps(obj, sort_keys=True)
+
+
+def _pref_decode(key, text):
+    if key in _PREF_PLAIN:
+        field = _PREF_PLAIN[key]
+        if field == "on":
+            return {field: text.strip().lower() in ("true", "on", "yes", "1")}
+        return {field: text.strip()}
+    return json.loads(text)
+
+
+def _pref_load(key, old_path):
+    try:
+        conf_mtime = os.stat(INSTMON_CONF).st_mtime_ns
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(INSTMON_CONF, encoding="utf-8")
+        raw = cp.get(_PREF_SECTION, key, fallback=None)
+    except (OSError, configparser.Error):
+        conf_mtime, raw = -1, None
+    try:
+        old_newer = os.stat(old_path).st_mtime_ns > conf_mtime
+    except OSError:
+        old_newer = False
+    if raw is not None and not old_newer:
+        try:
+            return _pref_decode(key, raw)
+        except ValueError:
+            pass
+    with open(old_path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _pref_save(key, old_path, obj):
+    with _pref_lock:
+        compare_before_write(old_path, json.dumps(obj, indent=2).encode("utf-8"))
+        try:
+            with open(INSTMON_CONF, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            text = ""
+        atomic_write(INSTMON_CONF, ini_update(text, _PREF_SECTION, {key: _pref_encode(key, obj)}), mode=0o644, new_mode=0o644)
+
+
 LOCKS_PATH = os.path.join(CONFIG_DIR, "instmon_locks.json")
 _locks_mutex = threading.Lock()
 
 def _locks_read():
     try:
-        with open(LOCKS_PATH) as fh:
-            data = json.load(fh)
+        data = _pref_load("locks", LOCKS_PATH)
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -3431,7 +3492,7 @@ def lib_lock_set(category, name, locked, confirm=False):
             names.discard(name)
         ensure_dirs()
         payload = {c: sorted(v) for c, v in sorted(locks.items()) if v}
-        compare_before_write(LOCKS_PATH, json.dumps(payload, indent=2).encode("utf-8"))
+        _pref_save("locks", LOCKS_PATH, payload)
     if locked:
         log_event(f"Locked {name} in the {category} library: it can't be deleted or overwritten", "ok")
         return 200, {"message": f"{name} is locked: it can't be deleted or overwritten until you unlock it.", "level": "ok"}
@@ -4249,7 +4310,7 @@ def attempt_rollback (dest_path ,backup_path ,comp ):
     subprocess .run (["systemctl","restart",unit_of (comp )],capture_output =True ,text =True ,timeout =10 )
     time .sleep (1.5 )
     state =systemctl_is_active (unit_of (comp ))
-    listening =port_open (comp ["port"])
+    listening =port_open (_comp_port (comp ))
     log_event (f"Rolled back {comp ['name']} to previous version (now {state })","warn")
     return True ,state ,listening 
 
@@ -4314,7 +4375,7 @@ def install_file_with_verification (data ,dest_path ,comp ):
 
     time .sleep (1.5 )
     state =systemctl_is_active (unit_of (comp ))
-    listening =port_open (comp ["port"])
+    listening =port_open (_comp_port (comp ))
     result ["active"]=state 
     result ["listening"]=listening 
 
@@ -4622,13 +4683,14 @@ def build_status ():
     boot_states =_boot_states ([unit_of (c )for c in COMPONENTS ])
     for comp in COMPONENTS :
         state =systemctl_is_active (unit_of (comp ))
-        listening =port_open (comp ["port"])
+        cport =_comp_port (comp )
+        listening =port_open (cport )
         installed_target =resolve_installed_target (comp )
         components .append ({
         "name":comp ["name"],
         "service":comp ["service"],
-        "port":comp ["port"],
-        "scheme":port_scheme (comp ["port"],comp .get ("scheme","http"))if listening else comp .get ("scheme","http"),
+        "port":cport ,
+        "scheme":port_scheme (cport ,comp .get ("scheme","http"))if listening else comp .get ("scheme","http"),
         "user_stopped":comp ["service"]in stopped_by_user ,
         "boot":boot_states .get (unit_of (comp ),""),
         "category":comp ["category"],
@@ -4785,8 +4847,7 @@ GITHUB_STABLE_URL =GITHUB_RAW_BASE +"/channels/stable.json"
 
 def channel_get ():
     try :
-        with open (_CHANNEL_PREF_PATH )as fh :
-            val =json .load (fh ).get ("channel")
+        val =_pref_load ("channel",_CHANNEL_PREF_PATH ).get ("channel")
     except (OSError ,ValueError ,AttributeError ):
         return "stable"
     return val if val in _CHANNELS else "stable"
@@ -4797,7 +4858,7 @@ def channel_set (choice ,confirm =False ):
     if choice =="testing"and not confirm :
         return False ,"Switching to Testing needs confirmation.","warn"
     ensure_dirs ()
-    compare_before_write (_CHANNEL_PREF_PATH ,json .dumps ({"channel":choice },indent =2 ).encode ("utf-8"))
+    _pref_save ("channel",_CHANNEL_PREF_PATH ,{"channel":choice })
     with _gh_lock :
         was_checking =_gh_state ["phase"]=="checking"
         _gh_state ["gen"]+=1 
@@ -6185,8 +6246,7 @@ AUTOCHECK_TICK_SEC = 600
 
 def autocheck_get():
     try:
-        with open(_AUTOCHECK_PATH, encoding="utf-8") as fh:
-            d = json.load(fh)
+        d = _pref_load("autocheck", _AUTOCHECK_PATH)
     except (OSError, ValueError):
         d = {}
     if not isinstance(d, dict):
@@ -6199,7 +6259,7 @@ def autocheck_get():
 
 def _autocheck_write(state):
     ensure_dirs()
-    compare_before_write(_AUTOCHECK_PATH, json.dumps(state, indent=2).encode("utf-8"))
+    _pref_save("autocheck", _AUTOCHECK_PATH, state)
 
 def autocheck_set(on):
     if not isinstance(on, bool):
@@ -6215,8 +6275,7 @@ _SKIP_MANUALS_PATH = os.path.join(CONFIG_DIR, "instmon_skip_manuals.json")
 
 def skip_manuals_get():
     try:
-        with open(_SKIP_MANUALS_PATH, encoding="utf-8") as fh:
-            d = json.load(fh)
+        d = _pref_load("skip_manuals", _SKIP_MANUALS_PATH)
     except (OSError, ValueError):
         d = {}
     return {"on": isinstance(d, dict) and d.get("on") is True}
@@ -6225,7 +6284,7 @@ def skip_manuals_set(on):
     if not isinstance(on, bool):
         return _fail(400, "on must be true or false")
     ensure_dirs()
-    compare_before_write(_SKIP_MANUALS_PATH, json.dumps({"on": on}, indent=2).encode("utf-8"))
+    _pref_save("skip_manuals", _SKIP_MANUALS_PATH, {"on": on})
     log_event("Skip manuals turned " + ("on (Full Update leaves the manuals alone)" if on
               else "off (Full Update checks the manuals again)"), "ok")
     return 200, {"on": on, "level": "ok",
@@ -6864,8 +6923,7 @@ def is_pi02w():
 
 def build_pref_get():
     try:
-        with open(_BUILD_PREF_PATH) as fh:
-            val = json.load(fh).get("pi02w_build")
+        val = _pref_load("build", _BUILD_PREF_PATH).get("pi02w_build")
     except (OSError, ValueError, AttributeError):
         return "fork"
     return val if val in _BUILD_CHOICES else "fork"
@@ -6876,7 +6934,7 @@ def build_pref_set(choice):
     if not is_pi02w():
         return False, "This isn't a Pi Zero 2 W -- the build choice only applies there.", "warn"
     ensure_dirs()
-    compare_before_write(_BUILD_PREF_PATH, json.dumps({"pi02w_build": choice}, indent=2).encode("utf-8"))
+    _pref_save("build", _BUILD_PREF_PATH, {"pi02w_build": choice})
     label = "Pi02w fork (default)" if choice == "fork" else "Full build (override)"
     log_event(f"Pi Zero 2 W build set to: {label}", "ok" if choice == "fork" else "warn")
     full_update_preview()
@@ -7901,7 +7959,10 @@ def recorder_busy():
         return _recorder_cache["v"]
     busy = None
     try:
-        with urllib.request.urlopen(RECORDER_STATUS_URL, timeout=0.6) as resp:
+        url = RECORDER_STATUS_URL
+        if "INSTMON_RECORDER_STATUS_URL" not in os.environ and "noderecorder" in tool_ports():
+            url = "http://127.0.0.1:%d/api/recorder/status" % tool_ports()["noderecorder"]["port"]
+        with urllib.request.urlopen(url, timeout=0.6) as resp:
             d = json.loads(resp.read(65536).decode("utf-8", "replace"))
         if isinstance(d, dict) and d.get("ok") and d.get("busy"):
             busy = {k: d.get(k, "") for k in ("state", "entry", "start", "end", "elapsed", "file")}
@@ -8165,7 +8226,7 @@ def _fu_wait_healthy(comp, what="start and answer", stoppable=True):
             if stoppable and _fu_stop_ev.is_set():
                 return False, "stopped by you"
             state = systemctl_is_active(unit_of(comp))
-            if state == "active" and (comp["port"] is None or port_open(comp["port"])):
+            if state == "active" and (comp["port"] is None or port_open(_comp_port(comp))):
                 return True, state
             time.sleep(2)
     finally:
@@ -8221,7 +8282,7 @@ def _watch_steady(comp, secs=None, stop_ev=None):
         if base is not None and n is not None and n > base:
             return False, f"restarted {n - base} time(s) within {secs}s"
         if comp.get("port"):
-            if port_open(comp["port"]) and _http_alive(comp["port"]):
+            if port_open(_comp_port(comp)) and _http_alive(_comp_port(comp)):
                 http_fails = 0
             else:
                 http_fails += 1
@@ -16584,6 +16645,109 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     return True
 
 
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def move_dir(old, new, mode=0o755):
     import os
     try:
@@ -17045,6 +17209,7 @@ def run ():
 
     server_address =("",PORT )
     httpd =InstmonServer (server_address ,InstmonHandler )
+    tool_announce ("instmon",PORT ,"https"if getattr (httpd ,"ssl_ctx",None )is not None else "http",VERSION )
     _sd_notify ("READY=1")
     print (f"Starting instmon web installer v{VERSION } on port {PORT }...")
     try :

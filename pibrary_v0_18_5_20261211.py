@@ -30,7 +30,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.18.4"
+VERSION = "0.18.5"
 DATE_STR = "2026-11-13"
 APP_NAME = "Pibrary"
 
@@ -1069,6 +1069,19 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def move_dir(old, new, mode=0o755):
@@ -10842,6 +10855,7 @@ def run(port_override=None):
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, _on_sigterm)
+    tool_announce("pibrary", PORT, "http", VERSION)
     _sd_notify("READY=1")
     print(f"Starting Pibrary v{VERSION} on port {PORT}...")
     try:

@@ -1,6 +1,14 @@
 # instmon changelog
 
-Current file: `instmon_v2_123_0_20261211.py`.
+Current file: `instmon_v2_124_0_20261211.py`.
+
+## 2.124.0 (2026-12-11)
+
+Files reorganized (phase 3). This is a release: where instmon keeps its preferences changed.
+
+- **Preferences in one file.** The update channel, the Pi Zero 2 W build choice, Skip manuals, the daily GitHub check, the disk-image schedule and the library locks are now kept in `/etc/asl_dvs/instmon.conf` (`[instmon]`, 0644; plain values for the first three, JSON for the rest; shared `ini_update`). The old `instmon_channel.json`, `instmon_build.json`, `instmon_skip_manuals.json`, `instmon_autocheck.json`, `instmon_diskimg_schedule.json` and `instmon_locks.json` are still written beside it, so an older instmon (after a switch back to Stable) keeps the same choices; when one of them is newer than `instmon.conf` (an older version changed it), that one is read.
+- **Ports registry.** At start the tool writes its port, scheme (http or https), version and process number to `/run/asl_dvs/tools/instmon.json` (shared `tool_announce`, `shared/confio.py`; 0644, in a folder only root can write), so the other tools can link to it after its port is changed. Nothing reads it from an older version; a missing or stale entry (its process gone) is ignored.
+- Uses the ports registry (shared `tool_ports`): each tool's port on the status page, its Go button, the post-update health checks and Node Recorder's busy check follow the registry, with the fixed numbers when a tool has no entry.
 
 ## 2.123.0 (2026-12-11)
 
