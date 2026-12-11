@@ -30,7 +30,7 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.9"
+VERSION = "0.2.10"
 DATE_STR = "2026-11-13"
 APP_NAME = "Terminal Monitor"
 SERVICE_NAME = "termon.service"
@@ -46,7 +46,7 @@ BTOP_MIN_MS = 100
 BTOP_MAX_MS = 10000
 PYTHON_BIN = "/usr/bin/python3"
 RPT_CONF = os.environ.get("TERMON_RPT_CONF", "/etc/asterisk/rpt.conf")
-TALKER_SERVICES = ("nodetalker.service", "nodelisten.service")
+TALKER_SERVICES = ("nodetalker.service",)
 LOCK_PATH = os.environ.get("TERMON_LOCK", "/run/termon.lock" if os.geteuid() == 0 else "/run/termon/termon.lock")
 HELPER_SOCK = os.environ.get("TERMON_HELPER_SOCK", "/run/termon-helper/helper.sock")
 HELPER_LOCK = os.environ.get("TERMON_HELPER_LOCK", "/run/termon-helper/helper.lock")

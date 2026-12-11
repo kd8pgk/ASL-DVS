@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.7"
+VERSION = "0.17.8"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -51,7 +51,6 @@ CONFIG_DIR = os.environ.get("NODETALKER_CONFIG_DIR", "/etc/asl_dvs")
 DATA_DIR = os.environ.get("NODETALKER_DATA_DIR") or (CONFIG_DIR if "NODETALKER_CONFIG_DIR" in os.environ else "/var/lib/asl_dvs/nodetalker")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "nodetalker.conf")
 CONFIG_SECTION = "nodetalker"
-LEGACY_SECTION = "nodelisten"
 BACKUP_DIR = os.path.join(DATA_DIR, "nodetalker_backups")
 BACKUP_KEEP = 10
 RESTORE_PATH = os.path.join(DATA_DIR, "nodetalker_restore.json")
@@ -594,7 +593,7 @@ def load_config():
         cp.read(CONFIG_PATH)
     except configparser.Error as exc:
         log_event(f"Config: {CONFIG_PATH} could not be read ({exc}); using defaults", "warn")
-    sec = CONFIG_SECTION if cp.has_section(CONFIG_SECTION) else LEGACY_SECTION
+    sec = CONFIG_SECTION
     if cp.has_section(sec):
         for key, norm in _NORMALIZERS.items():
             if cp.has_option(sec, key):
@@ -738,8 +737,19 @@ def save_config(cfg):
             text = fh.read()
     except OSError:
         text = ""
-    text = ini_update(ini_update(text, CONFIG_SECTION, vals), LEGACY_SECTION, vals)
-    _atomic_write(CONFIG_PATH, text, 0o644)
+    _atomic_write(CONFIG_PATH, ini_update(_drop_section(text, "nodelisten"), CONFIG_SECTION, vals), 0o644)
+
+
+def _drop_section(text, name):
+    out = []
+    skip = False
+    for line in text.splitlines():
+        head = line.strip()
+        if head.startswith("[") and head.endswith("]"):
+            skip = head[1:-1].strip().lower() == name
+        if not skip:
+            out.append(line)
+    return "\n".join(out)
 
 
 def config_update(body):
@@ -4662,11 +4672,9 @@ def build_status(full):
 
 AST_BIN = os.environ.get("NODETALKER_ASTERISK", "asterisk")
 DASH_CONF = os.environ.get("NODETALKER_DASH_CONF", "/etc/asl_dvs/asl_dvs.conf")
-FAV_PATH = os.path.join(CONFIG_DIR, "nodetalker_favorites.json")
 FAV_CONF_PATH = os.path.join(CONFIG_DIR, "nodetalker_favorites.conf")
 TUNED_PATH = os.path.join(DATA_DIR, "nodetalker_tuned.json")
 FAV_MAX = 15
-FAV_JSON_MAX = 10
 DMR_NET_MAX = 10
 DVS_MODES = ("DMR", "STFU", "YSF", "P25", "NXDN", "DSTAR")
 FAV_MODES = ("ASL", "EchoLink", "SVX") + DVS_MODES + ("M17", "ZELLO")
@@ -5200,58 +5208,25 @@ _fav_lock = threading.RLock()
 _fav_cache = {"key": None, "data": None}
 
 
-def _json_favs():
-    try:
-        with open(FAV_PATH, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return []
-    out = []
-    for f in data if isinstance(data, list) else []:
-        if not isinstance(f, dict) or _mode_safe(f) not in ("ASL", "EchoLink", "M17"):
-            continue
-        try:
-            out.append(_norm_fav(f))
-        except ValueError:
-            continue
-    return out[:FAV_JSON_MAX]
-
 
 def _write_fav_doc(favs, nets, cfg):
     with _fav_lock:
         _atomic_write(FAV_CONF_PATH, render_fav_conf(favs, nets, cfg), 0o600)
         _fav_cache["key"] = None
-        mirror = []
-        for f in favs:
-            if f["mode"] in ("ASL", "EchoLink", "M17") and len(mirror) < FAV_JSON_MAX:
-                mirror.append({k: f[k] for k in ("mode", "num", "module", "label") if k in f})
-        try:
-            _atomic_write(FAV_PATH, json.dumps(mirror, indent=1) + "\n", 0o644)
-        except OSError as exc:
-            log_event(f"Could not write {FAV_PATH} (the copy for older versions): {exc}", "warn")
 
 
 def fav_doc():
     with _fav_lock:
         key = _file_key(FAV_CONF_PATH)
         if key is None:
-            old = _json_favs()
-            if old or os.path.exists(FAV_PATH):
-                try:
-                    _write_fav_doc(old, [], {})
-                    log_event(f"Favorites moved to {FAV_CONF_PATH} ({len(old)})", "ok")
-                except OSError as exc:
-                    return {"favs": old, "nets": [], "cfg": {}, "bad": [], "more": 0, "error": str(exc)}
-            key = _file_key(FAV_CONF_PATH)
-            if key is None:
-                return {"favs": [], "nets": [], "cfg": {}, "bad": [], "more": 0}
+            return {"favs": [], "nets": [], "cfg": {}, "bad": [], "more": 0}
         if key == _fav_cache["key"]:
             return _fav_cache["data"]
         try:
             with open(FAV_CONF_PATH, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         except OSError as exc:
-            return {"favs": _json_favs(), "nets": [], "cfg": {}, "bad": [], "more": 0, "error": str(exc)}
+            return {"favs": [], "nets": [], "cfg": {}, "bad": [], "more": 0, "error": str(exc)}
         data = parse_fav_conf(text)
         for b in data["bad"][:5]:
             log_event(f"Favorites file: skipped {b}", "warn")
@@ -14534,7 +14509,7 @@ class Server(ThreadingHTTPServer):
 
 def run_server():
     global _TLS_NOTE
-    migrate_legacy()
+    drop_retired()
     load_config()
     port = _cfg_get("port")
     try:
@@ -14678,43 +14653,26 @@ def _restore_after_update():
         print("      Asterisk needs no restart, unless it was restarted while Node Talker was out.")
 
 
-LEGACY_DATA = (("nodelisten.conf", "nodetalker.conf"), ("nodelisten_favorites.conf", "nodetalker_favorites.conf"),
-               ("nodelisten_favorites.json", "nodetalker_favorites.json"), ("nodelisten_tuned.json", "nodetalker_tuned.json"),
-               ("nodelisten_restore.json", "nodetalker_restore.json"), ("nodelisten_tls", "nodetalker_tls"),
-               ("nodelisten_backups", "nodetalker_backups"))
+LEGACY_LINKS = ("nodelisten.conf", "nodelisten_favorites.conf", "nodelisten_favorites.json", "nodelisten_tuned.json",
+                "nodelisten_restore.json", "nodelisten_tls", "nodelisten_backups")
+RETIRED_FILES = ("nodetalker_favorites.json",)
 LEGACY_ASIDE = ".pre-nodetalker"
 
 
-def migrate_legacy(say=None):
-    for old_name, new_name in LEGACY_DATA:
-        old, new = os.path.join(CONFIG_DIR, old_name), os.path.join(CONFIG_DIR, new_name)
+def drop_retired(say=None):
+    for name in LEGACY_LINKS + RETIRED_FILES:
+        path = os.path.join(CONFIG_DIR, name)
         try:
-            if os.path.islink(old):
+            if name in LEGACY_LINKS and not os.path.islink(path):
                 continue
-            if os.path.isdir(old):
-                if not os.path.lexists(new):
-                    os.rename(old, new)
-                    if say:
-                        say(f"  [+] Moved {old} -> {new}")
-                else:
-                    continue
-            elif os.path.isfile(old):
-                if os.path.lexists(new) and os.path.getmtime(old) <= os.path.getmtime(new):
-                    os.replace(old, old + LEGACY_ASIDE)
-                    if say:
-                        say(f"  [i] Kept {new}; the older {old} is now {old + LEGACY_ASIDE}")
-                else:
-                    os.replace(old, new)
-                    if say:
-                        say(f"  [+] Moved {old} -> {new}")
-            if not os.path.lexists(old) and os.path.lexists(new):
-                os.symlink(new_name, old)
-        except OSError as exc:
-            msg = f"Could not move {old} to {new}: {exc}"
+            if name in RETIRED_FILES and (os.path.islink(path) or not os.path.isfile(path)):
+                continue
+            os.unlink(path)
             if say:
-                say(f"  [!] {msg}")
-            else:
-                log_event(msg, "warn")
+                say(f"  [-] Removed {path} (no longer used)")
+        except OSError as exc:
+            if say:
+                say(f"  [!] Could not remove {path}: {exc}")
 
 
 def _replace_link(path, target):
@@ -14945,7 +14903,7 @@ def install_service():
     _replace_link(INSTALL_BIN_PATH, dest)
     print(f"  [+] Symlinked {INSTALL_BIN_PATH} -> {dest}")
     _write_launcher()
-    migrate_legacy(print)
+    drop_retired(print)
     if not os.path.exists(CONFIG_PATH):
         save_config(dict(DEFAULT_CONFIG))
         print(f"  [+] Wrote {CONFIG_PATH}")
@@ -15078,7 +15036,7 @@ def uninstall_service():
     print(f"  Settings kept in {CONFIG_PATH}, {FAV_CONF_PATH} and {BACKUP_DIR}")
     cp = configparser.ConfigParser()
     cp.read(CONFIG_PATH)
-    sec = CONFIG_SECTION if cp.has_section(CONFIG_SECTION) else LEGACY_SECTION
+    sec = CONFIG_SECTION
     mark, msg = close_firewall_port(cp.getint(sec, "port", fallback=DEFAULT_CONFIG["port"]))
     print(f"  [{mark}] {msg}")
 
@@ -15086,7 +15044,7 @@ def uninstall_service():
 def _move_files():
     if os.geteuid() != 0 or DATA_DIR == CONFIG_DIR:
         return
-    migrate_legacy()
+    drop_retired()
     try:
         os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
     except OSError:

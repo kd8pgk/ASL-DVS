@@ -1,6 +1,12 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_128_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_129_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.129-pi02w (2026-12-11)
+
+Old copies retired (phase 4). This is a release: files the tool used to keep for old versions are no longer written or read.
+
+- **Old copies retired.** The one-time copy of `/etc/dvswitch/dvswitch.conf` to `/etc/asl_dvs/asl_dvs.conf` at start is gone, and Node Talker's port is read from `nodetalker.conf` only (no longer from `nodelisten.conf`). The old `; nodelisten:` notes in `rpt.conf` are still recognized.
 
 ## 9.3.128-pi02w (2026-12-11)
 

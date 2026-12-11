@@ -85,7 +85,7 @@ PY_COPIES = (
         "_lstats_invalidate", "_file_key", "_label", "_server_key", "_mode_of", "_mode_safe", "_clean_tg",
         "dstar_tune_str", "_norm_m17_fav", "_norm_gain_opt", "_norm_fav", "_norm_net", "nets_public",
         "fav_target", "fav_name", "_fav_section", "_fav_gain_tail", "_fav_line", "parse_fav_conf",
-        "dashboard_conf", "main_node", "_json_favs", "_write_fav_doc", "fav_doc", "fav_load", "nets_load",
+        "dashboard_conf", "main_node", "_write_fav_doc", "fav_doc", "fav_load", "nets_load",
         "favcfg", "nets_save", "nets_import", "_norm_callsign", "digital_save", "_ini_read", "_ports_of",
         "bridge_nodes", "callsign_now", "port_open", "port_open_cached", "_read_local_key", "local_key",
         "dash_call", "_connect_node", "m17_current", "_has_m17", "nc_running", "dvs_path", "dvs",

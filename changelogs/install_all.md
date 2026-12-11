@@ -1,6 +1,12 @@
 # Installer (install_all) changelog
 
-Current file: `install_all_v7_9_0_20261121.sh`. Newest entries first.
+Current file: `install_all_v7_10_0_20261211.sh`. Newest entries first.
+
+## 7.10.0 (2026-12-11)
+
+Old copies retired (phase 4). This is a release: the installer no longer migrates a config from before Node Controller kept it in `/etc/asl_dvs/`.
+
+- **`/etc/dvswitch/dvswitch.conf` is no longer copied** to `/etc/asl_dvs/asl_dvs.conf` on a first install. With no `asl_dvs.conf` the installer asks for the callsign and node number, as on a new node. Node Controller 9.3.129-pi02w no longer does this copy either.
 
 ## 7.9.0 (2026-11-21)
 

@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.105-pi02w"
+VERSION      = "6.13.106-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -21055,10 +21055,10 @@ def _route_dstar_gw_post(h: Handler, data: dict) -> None:
         return
     h.send_json({"ok": False, "message": f"unknown action '{action}'"}, 400)
 
-_NL_BINS      = (Path("/usr/local/bin/nodetalker.py"), Path("/usr/local/bin/nodelisten.py"))
-_NL_CONFS     = (Path("/etc/asl_dvs/nodetalker.conf"), Path("/etc/asl_dvs/nodelisten.conf"))
+_NL_BINS      = (Path("/usr/local/bin/nodetalker.py"),)
+_NL_CONFS     = (Path("/etc/asl_dvs/nodetalker.conf"),)
 _NL_DASH_CONF = Path("/etc/asl_dvs/asl_dvs.conf")
-_NL_SERVICES  = ("nodetalker.service", "nodelisten.service")
+_NL_SERVICES  = ("nodetalker.service",)
 _NL_FEED_MARKS = ("nodelisten.py,--feed,", "nodetalker.py,--feed,")
 
 def _nl_conf_path() -> Path:
@@ -21087,7 +21087,7 @@ def _nl_read_conf() -> "tuple[dict, str]":
         cp.read(str(conf))
     except (configparser.Error, OSError) as exc:
         return cfg, f"can't read it: {exc}"
-    name = next((s for s in ("nodetalker", "nodelisten") if cp.has_section(s)), "")
+    name = "nodetalker" if cp.has_section("nodetalker") else ""
     if name:
         sec = cp[name]
         for k in ("port", "udp_port", "max_listeners"):

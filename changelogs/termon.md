@@ -1,6 +1,12 @@
 # Terminal Monitor (termon) changelog
 
-Current file: `termon_v0_2_9_20261210.py`. Newest entries first.
+Current file: `termon_v0_2_10_20261211.py`. Newest entries first.
+
+## 0.2.10 (2026-12-11)
+
+Old copies retired (phase 4). This is a release: files the tool used to keep for old versions are no longer written or read.
+
+- **Node Listen service name retired.** Only `nodetalker.service` is checked (the `nodelisten.service` name is an alias of it).
 
 ## 0.2.9 (2026-12-10)
 

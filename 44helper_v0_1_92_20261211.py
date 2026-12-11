@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.91"
+APP_VERSION = "0.1.92"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -18441,7 +18441,7 @@ def _cfgr_write_plan(plan: dict[str, dict], changed: list[str], lines_out: list[
 
 _CFGR_NODE_FILES_ASL = (_CFGR_RPT, _CFGR_RPT_HTTP, _CFGR_SAVENODE, _CFGR_ALLMON, _CFGR_ECHOLINK,
                         "/etc/asterisk/custom/echolink.conf", _CFGR_EXT)
-_CFGR_NODE_FILES_TOOLS = (_CFGR_ASLDVS_CONF, "/etc/asl_dvs/nodetalker.conf", "/etc/asl_dvs/nodelisten.conf",
+_CFGR_NODE_FILES_TOOLS = (_CFGR_ASLDVS_CONF, "/etc/asl_dvs/nodetalker.conf",
                           "/etc/sysmon/sysmon.conf")
 _CFGR_NODE_NAMED_FILES = ("/etc/asterisk/simpleusb.conf", "/etc/asterisk/usbradio.conf", "/etc/asterisk/voter.conf",
                           "/etc/allmon3/web.ini", "/etc/hostname", "/etc/hosts")
@@ -18449,7 +18449,7 @@ _CFGR_NODE_SERVICES: dict[str, str] = {
     _CFGR_RPT: "asterisk", _CFGR_RPT_HTTP: "asterisk", _CFGR_ECHOLINK: "asterisk",
     "/etc/asterisk/custom/echolink.conf": "asterisk", _CFGR_EXT: "asterisk", _CFGR_ALLMON: "allmon3",
     _CFGR_ASLDVS_CONF: "nodecontrol", "/etc/asl_dvs/nodetalker.conf": "nodetalker",
-    "/etc/asl_dvs/nodelisten.conf": "nodelisten", "/etc/sysmon/sysmon.conf": "sysmon"}
+    "/etc/sysmon/sysmon.conf": "sysmon"}
 _CFGR_NODE_SECRET_HINT = re.compile(r"(?i)pass|secret|pwd|register|key|token")
 
 def _cfgr_node_public(rpt_text: str | None) -> list[str]:
@@ -18500,7 +18500,7 @@ def _cfgr_node_edit_lines(path: str, lines: list[str], old: str, new: str) -> li
             text, what = num.sub(new, body), "node number"
         elif path == _CFGR_ASLDVS_CONF and re.match(r"^\s*asl_node\s*=\s*" + re.escape(old) + r"\s*$", body):
             text, what = num.sub(new, body), "asl_node"
-        elif path in ("/etc/asl_dvs/nodetalker.conf", "/etc/asl_dvs/nodelisten.conf", "/etc/sysmon/sysmon.conf") \
+        elif path in ("/etc/asl_dvs/nodetalker.conf", "/etc/sysmon/sysmon.conf") \
                 and re.match(r"^\s*node\s*=\s*" + re.escape(old) + r"\s*$", body):
             text, what = num.sub(new, body), "[" + sec + "] node"
         if text is not None and text != body:

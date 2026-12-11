@@ -1,6 +1,13 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_7_20261211.py`. Newest entries first.
+Current file: `nodetalker_v0_17_8_20261211.py`. Newest entries first.
+
+## 0.17.8 (2026-12-11)
+
+Old copies retired (phase 4). This is a release: files the tool used to keep for old versions are no longer written or read.
+
+- **No more copies for Node Listen.** Settings are saved in `[nodetalker]` only; the `[nodelisten]` copy is no longer written (it is taken out of `nodetalker.conf` at the next save) or read. The favorites are no longer mirrored to `nodetalker_favorites.json`, and a missing `nodetalker_favorites.conf` is no longer filled from that file (`.conf` has been the favorites file since Node Listen 0.5.0, and every tool that reads Node Talker's favorites reads it first). At start the leftover `nodetalker_favorites.json` and the old-name links (`nodelisten.conf`, `nodelisten_favorites.*`, `nodelisten_tuned.json`, `nodelisten_restore.json`, `nodelisten_tls`, `nodelisten_backups`) are removed, and old-name files are no longer moved across.
+- **Kept on purpose:** `/usr/local/bin/nodelisten.py` and the `nodelisten.service` alias, because `rpt.conf` on nodes hooked before the rename still runs the feed by that name, and the old `; nodelisten:` notes in `rpt.conf` are still recognized.
 
 ## 0.17.7 (2026-12-11)
 

@@ -1,6 +1,12 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_105_20261211.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_106_20261211.py`. Newest entries first.
+
+## 6.13.106-pi02w (2026-12-11)
+
+Old copies retired (phase 4). This is a release: files the tool used to keep for old versions are no longer written or read.
+
+- **Node Listen names retired** in the Node Talker card: it looks only for `nodetalker.py`, `nodetalker.conf` (`[nodetalker]`) and `nodetalker.service`, no longer for `nodelisten.py`, `nodelisten.conf`, `[nodelisten]` or `nodelisten.service`. The `rpt.conf` feed lines of either name are still recognized.
 
 ## 6.13.105-pi02w (2026-12-11)
 

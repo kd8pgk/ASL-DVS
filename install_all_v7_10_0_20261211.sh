@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install_all.sh  v7.9.0  (2026-11-21)
+# install_all.sh  v7.10.0  (2026-12-11)
 
 set -euo pipefail
 
@@ -122,8 +122,6 @@ fi
 DASH_PORT=8989
 DASH_CONF_DIR="${ASL_DVS_ETC}"
 DASH_CONF="${DASH_CONF_DIR}/asl_dvs.conf"
-LEGACY_CONF="/etc/dvswitch/dvswitch.conf"
-
 SYSMON_BIN="/usr/local/bin/sysmon.py"
 SYSMON_SERVICE="sysmon"
 SYSMON_PORT=9999
@@ -2394,20 +2392,6 @@ if [[ -n "${DASH_CHOSEN}" ]]; then
         if [[ -f "${DASH_CONF}" ]]; then
             ok "Config already exists: ${DASH_CONF}"
             info "Dashboard config unchanged"
-        elif [[ -f "${LEGACY_CONF}" ]]; then
-            info "Migrating legacy config from ${LEGACY_CONF}…"
-            TS="$(date +%Y%m%d_%H%M%S)"
-            BAK_COUNT=0
-            for bak in "${LEGACY_CONF}".*.bak; do
-                [[ -f "${bak}" ]] || continue
-                cp -- "${bak}" "${DASH_CONF_DIR}/$(basename "${bak}")"
-                (( BAK_COUNT++ )) || true
-            done
-            cp -- "${LEGACY_CONF}" "${DASH_CONF}"
-            cp -- "${DASH_CONF}" "${DASH_CONF}.${TS}.bak"
-            ok "Migrated → ${DASH_CONF}"
-            [[ "${BAK_COUNT}" -gt 0 ]] && ok "Moved ${BAK_COUNT} legacy .bak file(s)"
-            info "Original files in ${LEGACY_CONF%/*}/ left untouched"
         else
             hdr "Dashboard — first-run configuration"
             echo "  ${BLD}Enter your callsign and node number for the dashboard:${RST}"; echo
