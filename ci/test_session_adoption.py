@@ -245,9 +245,12 @@ class Adoption(unittest.TestCase):
         self.assertNotIn("Log out all devices", src)
 
 class StaleCookieTests(unittest.TestCase):
-    def stub(self, cookie):
+    def stub(self, cookie, mod=None, name=None):
         import types
-        return types.SimpleNamespace(headers={"Cookie": cookie})
+        ns = types.SimpleNamespace(headers={"Cookie": cookie})
+        if mod is not None and hasattr(mod, "sess_tokens_from"):
+            ns._tokens = lambda: mod.sess_tokens_from(cookie, name)
+        return ns
 
     def test_the_prefixed_cookie_wins_over_an_old_one_of_the_same_name(self):
         cases = (("nodetalker", "_token", "_SESSION_COOKIE_NAME", "Handler"),
@@ -259,11 +262,23 @@ class StaleCookieTests(unittest.TestCase):
             fn = getattr(getattr(mod, cls), meth)
             for cookie in ("%s=old; __Host-%s=new" % (name, name), "__Host-%s=new; %s=old" % (name, name)):
                 with self.subTest(tool=key, cookie=cookie):
-                    self.assertEqual(fn(self.stub(cookie)), "new")
+                    self.assertEqual(fn(self.stub(cookie, mod, name)), "new")
             with self.subTest(tool=key, case="old only"):
-                self.assertEqual(fn(self.stub("%s=old" % name)), "old")
+                self.assertEqual(fn(self.stub("%s=old" % name, mod, name)), "old")
             with self.subTest(tool=key, case="none"):
-                self.assertFalse(fn(self.stub("a=b")))
+                self.assertFalse(fn(self.stub("a=b", mod, name)))
+
+    def test_every_cookie_of_the_shared_name_is_tried(self):
+        mod = NODETALKER
+        name = mod._SESSION_COOKIE_NAME
+        self.assertEqual(mod.sess_tokens_from("%s=old; __Host-%s=new" % (name, name), name), ["new", "old"])
+        self.assertEqual(mod.sess_tokens_from("%s=same; __Host-%s=same" % (name, name), name), ["same"])
+        self.assertEqual(mod.sess_tokens_from("a=b", name), [])
+        both = mod.sess_cookies_set(name, "t", 60, True, True)
+        self.assertEqual([c.split("=")[0] for c in both], ["__Host-" + name, name])
+        self.assertIn("Secure", both[0])
+        self.assertNotIn("Secure", both[1])
+        self.assertEqual(len(mod.sess_cookies_set(name, "t", 60, True, False)), 1)
 
 
 if __name__ == "__main__":

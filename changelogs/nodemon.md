@@ -1,6 +1,16 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_3_20261211.py`. Newest entries first.
+Current file: `nodemon_v0_11_4_20261211.py`. Newest entries first.
+
+## 0.11.4 (2026-12-11)
+
+One shared login, and sessions that hold. This is a release: how sessions are read, written and checked changed.
+
+- **One shared login.** Node Controller, SysMon, Node Talker and Node Monitor share one session list, but the browser could hold two login cookies for the node: `asl_dvs_session` from a page on http (Node Controller) and `__Host-asl_dvs_session` from a page on https. The tool read only the first one the browser sent, usually the older one, so a stale cookie kept the page at the login screen even right after a good login, until you logged in on the other tool. Every cookie of that name is now tried and the first valid one is used (shared `sess_tokens_from`). A tool on https now writes the same token into both cookies at login and at each hourly refresh (shared `sess_cookies_set`), so one login covers the tools on http and https alike; logout clears both. When the browser sends two different tokens, the good one is written over the stale one at once. A login from the internet or through a proxy writes only the https cookie.
+- **A failed read of `/etc/shadow` no longer ends sessions.** Sessions are tied to the root password, and a read that failed for a moment (for example too many open files) counted as a password change for 5 s, deleting every session checked in that time. The last good reading is kept; before the first one, the password check is skipped.
+- **The shared session file is written safely** (shared `auth_shared_mutate`): the whole file is written and checked, a file error is tried once more before the tool falls back to its own memory (and it goes back to the file as soon as that works), a damaged file or a field of the wrong type is reset on its own instead of making every call fail, and a change is never applied twice.
+- **A full session list drops the least recently used login** (shared `auth_issue`), not the oldest one, which was usually the one in use.
+- **Refused logins are logged**, at most once every 5 min per address: how many session cookies were sent and refused.
 
 ## 0.11.3 (2026-12-11)
 

@@ -1,6 +1,12 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_8_20261211.py`. Newest entries first.
+Current file: `noderecorder_v0_22_9_20261211.py`. Newest entries first.
+
+## 0.22.9 (2026-12-11)
+
+A failed read of the password file no longer ends sessions. This is a release: how sessions are checked changed.
+
+- Sessions are tied to the root password. A read of `/etc/shadow` that failed for a moment (for example too many open files) counted as a password change for 5 s and ended every session checked in that time. The last good reading is now kept; before the first one, the password check is skipped. `_pw_stamp` stays an exact copy of Node Talker 0.17.9's.
 
 ## 0.22.8 (2026-12-11)
 
