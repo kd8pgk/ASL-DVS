@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -212,6 +212,66 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
 
 def _atomic_write(path, data, mode=0o644, like=None):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -1285,7 +1345,7 @@ _CONFIG_KEYS = ("port", "poll_sec", "allow_wan", "main_node", "bind_addr", "cert
 
 def _cfg_text(key, value):
     if isinstance(value, bool):
-        return "on" if value else "off"
+        return "true" if value else "false"
     if isinstance(value, list):
         return ",".join(str(x) for x in value)
     return str(value)
@@ -1300,11 +1360,14 @@ def save_config(cfg):
     bind = str(cfg.get("bind_addr", "0.0.0.0"))
     if _clean_bind(bind) != bind:
         raise ValueError("bind_addr must be an IPv4 address")
-    lines = [f"[{CONFIG_SECTION}]"]
-    for key in _CONFIG_KEYS:
-        lines.append(f"{key} = {_cfg_text(key, cfg.get(key, DEFAULT_CONFIG[key]))}")
+    vals = {key: _cfg_text(key, cfg.get(key, DEFAULT_CONFIG[key])) for key in _CONFIG_KEYS}
     os.makedirs(CONFIG_DIR, exist_ok=True)
-    _atomic_write(CONFIG_PATH, "\n".join(lines) + "\n", 0o644)
+    try:
+        with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    _atomic_write(CONFIG_PATH, ini_update(text, CONFIG_SECTION, vals), 0o644)
 
 
 def _is_private_node(name):

@@ -1,6 +1,12 @@
 # instmon changelog
 
-Current file: `instmon_v2_121_0_20261201.py`.
+Current file: `instmon_v2_122_0_20261210.py`.
+
+## 2.122.0 (2026-12-10)
+
+Settings and state files written safely. This is a release: how files are written changed.
+
+- **Manual and app bookkeeping is written atomically** with the shared `atomic_write`: `instmon_manuals_deleted.json`, `instmon_manuals_fetched` and `instmon_app_fetched`. The first used a fixed temporary name and no sync; the other two were written in place.
 
 ## 2.121.0 (2026-12-01)
 

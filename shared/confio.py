@@ -3,6 +3,7 @@ USED_BY = {
     "zello_bridge_state": ("sysmon", "nodecontrol", "nodetalker", "noderecorder"),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher"),
     "ami_credentials": ("nodetalker", "noderecorder", "nodemon", "sysmon_pi02w", "sysmon"),
+    "ini_update": ("nodetalker", "noderecorder", "nodemon", "pibrary", "termon", "piper_dashboard"),
     "http_get": ("44helper",),
     "fill_secrets": ("44helper", "confputter"),
     "firewall_backend": ("termon", "nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard"),
@@ -153,6 +154,66 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
 
 
 def http_get(url, max_bytes, timeout=20):

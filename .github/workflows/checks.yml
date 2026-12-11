@@ -144,6 +144,8 @@ jobs:
         run: python3 ci/test_sessions.py
       - name: HTTPS serving rules (shared code)
         run: python3 ci/test_tls_shared.py
+      - name: Settings file update keeps other lines (shared code)
+        run: python3 ci/test_ini_update.py
       - name: SysMon health check on its own address
         run: python3 ci/test_sysmon_health_probe.py
       - name: Login screen (shared look and eye)

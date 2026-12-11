@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.3"
+VERSION = "0.9.4"
 
 import argparse
 import configparser
@@ -2157,7 +2157,12 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, AttributeError, configparser.Error) as e:
             return self._json(400, {"message": str(e)})
         try:
-            _atomic_write(CONFIG_PATH, config_text(vals), 0o644)
+            try:
+                with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
+                    old = fh.read()
+            except FileNotFoundError:
+                old = ""
+            _atomic_write(CONFIG_PATH, config_text(vals, old), 0o644)
         except OSError as e:
             return self._json(500, {"message": "could not write %s: %s" % (CONFIG_PATH, e)})
         self._json(200, {"ok": True, "message": "Saved. Restart the service to apply."})
@@ -3188,19 +3193,18 @@ def config_values(cp):
     }
 
 
-def config_text(v):
-    cp = configparser.ConfigParser(interpolation=None)
-    cp["server"] = {"host": v["host"], "port": str(v["port"])}
-    cp["paths"] = {"voices": DATA_ROOT + "/voices", "workdir": DATA_ROOT + "/input",
-                   "outdir": DATA_ROOT + "/output", "venv": DATA_ROOT + "/venv"}
-    cp["engine"] = {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"]}
-    cp["catalog"] = {"voices_base": v["voices_base"]}
-    cp["radio"] = {"nodes": v["nodes"], "sounds_dir": v["sounds_dir"],
-                   "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"]}
-    cp["pibrary"] = {"root": v["pibrary_root"]}
-    buf = io.StringIO()
-    cp.write(buf)
-    return buf.getvalue()
+def config_text(v, text=""):
+    sections = (("server", {"host": v["host"], "port": str(v["port"])}),
+                ("paths", {"voices": DATA_ROOT + "/voices", "workdir": DATA_ROOT + "/input",
+                           "outdir": DATA_ROOT + "/output", "venv": DATA_ROOT + "/venv"}),
+                ("engine", {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"]}),
+                ("catalog", {"voices_base": v["voices_base"]}),
+                ("radio", {"nodes": v["nodes"], "sounds_dir": v["sounds_dir"],
+                           "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"]}),
+                ("pibrary", {"root": v["pibrary_root"]}))
+    for name, vals in sections:
+        text = ini_update(text, name, vals)
+    return text
 
 
 def _clean_path(value, what):
@@ -3513,6 +3517,66 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def ini_update(text, section, values):
+    import configparser
+    import re
+    try:
+        configparser.ConfigParser(interpolation=None).read_string(text or "")
+    except configparser.Error:
+        text = ""
+    head = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    pair = re.compile(r"^([^=:#;\s][^=:]*?)\s*[=:]")
+    want = {}
+    for key, value in values.items():
+        clean = " ".join(str(value).splitlines()).strip()
+        want[str(key).strip().lower()] = (str(key).strip(), clean)
+    lines = (text or "").splitlines()
+    out = []
+    cur = None
+    seen = set()
+    last = None
+    skipping = False
+    for line in lines:
+        m = head.match(line)
+        if m:
+            skipping = False
+            cur = m.group(1).strip()
+            out.append(line)
+            if cur == section:
+                last = len(out)
+            continue
+        if cur == section:
+            if skipping and line[:1] in (" ", "\t") and line.strip():
+                continue
+            skipping = False
+            p = pair.match(line)
+            if p and p.group(1).strip().lower() in want:
+                k = p.group(1).strip().lower()
+                skipping = True
+                if k in seen:
+                    continue
+                seen.add(k)
+                out.append("%s = %s" % want[k])
+                last = len(out)
+                continue
+            out.append(line)
+            if line.strip():
+                last = len(out)
+            continue
+        out.append(line)
+    missing = ["%s = %s" % want[k] for k in want if k not in seen]
+    if last is None:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.append("[%s]" % section)
+        out.extend(missing)
+    else:
+        out[last:last] = missing
+    return "\n".join(out) + "\n"
 
 
 def firewall_backend():

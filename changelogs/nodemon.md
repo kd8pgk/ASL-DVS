@@ -1,6 +1,13 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_0_20261206.py`. Newest entries first.
+Current file: `nodemon_v0_11_1_20261210.py`. Newest entries first.
+
+## 0.11.1 (2026-12-10)
+
+Settings and state files written safely. This is a release: how files are written changed.
+
+- **Saving settings keeps what it does not know.** The settings file is now updated in place with the shared `ini_update` (`shared/confio.py`): the tool's own keys get their new values and any missing key is added at the end of its section, while comments, other sections and keys this version does not know are left as they were. A key that a newer version wrote is no longer dropped when an older version saves. A file that cannot be read as settings at all is still written fresh. A line break in a value is folded onto one line, so a value can never add a key or a section.
+- **On/off settings are written `true` or `false`,** like the other tools (they were `on` and `off`). Both spellings are still read.
 
 ## 0.11.0 (2026-12-06)
 
