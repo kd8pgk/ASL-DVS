@@ -15645,7 +15645,7 @@ class Handler(BaseHTTPRequestHandler):
     def _require_auth(self) -> bool:
         tokens = self._session_tokens()
         self.__dict__.pop("_renew_cookie", None)
-        for token in tokens:
+        for token in tokens or [""]:
             if _check_session(token):
                 age = getattr(_sess_local, "renew", 0)
                 if not age and len(tokens) > 1:

@@ -3244,7 +3244,7 @@ class Handler(BaseHTTPRequestHandler):
         self._good_token = ""
         tokens = self._tokens()
         bind = self._session_ip()
-        for token in tokens:
+        for token in tokens or [""]:
             if _check_session(token, bind):
                 self._good_token = token
                 if not getattr(_sess_local, "renew", 0) and len(tokens) > 1:
