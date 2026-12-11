@@ -65,13 +65,13 @@
    "version": "9.3.122"
   },
   "nodecontrol_pi02w": {
-   "blob": "8bc72b8b891120913ece30e7561f8e9dcd2fc3b8",
-   "commit": "5d5a69d4a81ce74e2183b59ec19996d9b8cb8343",
-   "file": "nodecontrol_pi02w_v9_3_124_20261201.py",
-   "landed": "2026-12-01T19:56:56Z",
-   "promoted": "2026-12-11T05:03:20Z",
+   "blob": "51335481e413dd29aa0453de1d79d7f9745b1140",
+   "commit": "6d2a73dc02e150b9259cfbb84cb5620a9d3a615f",
+   "file": "nodecontrol_pi02w_v9_3_125_20261201.py",
+   "landed": "2026-12-01T23:15:32Z",
+   "promoted": "2026-12-11T05:33:59Z",
    "reason": "count",
-   "version": "9.3.124-pi02w"
+   "version": "9.3.125-pi02w"
   },
   "nodemon": {
    "blob": "347ef9150551c1ca40793b5c24eaa2e1501078ae",
@@ -137,13 +137,13 @@
    "version": "6.13.101-pi02w"
   },
   "termon": {
-   "blob": "65bd3b4467798cf43bb5f6485277f1f08998fe4e",
-   "commit": "d6baa56fee62207afded77e5476598a041d55ca5",
-   "file": "termon_v0_2_5_20261113.py",
-   "landed": "2026-11-13T10:33:46Z",
-   "promoted": "2026-11-27T10:33:46Z",
-   "reason": "age",
-   "version": "0.2.5"
+   "blob": "cd5c3ddbb03c0b73064d33bccd2d2d12eeda7b29",
+   "commit": "5d5a69d4a81ce74e2183b59ec19996d9b8cb8343",
+   "file": "termon_v0_2_6_20261201.py",
+   "landed": "2026-12-01T19:56:56Z",
+   "promoted": "2026-12-11T05:33:59Z",
+   "reason": "count",
+   "version": "0.2.6"
   },
   "uninstall_all": {
    "blob": "7acb546da9725e69afd694f25f4fa2401adfd92c",
