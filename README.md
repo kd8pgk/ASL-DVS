@@ -59,7 +59,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_13_122_20261210.py` | `sysmon_pi02w_v6_13_105_20261211.py` | `instmon_v2_124_0_20261211.py` |
+| File name | `sysmon_v6_13_122_20261210.py` | `sysmon_pi02w_v6_13_106_20261211.py` | `instmon_v2_124_0_20261211.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -121,7 +121,7 @@ This downloads the installer and runs it. On a node with nothing installed, the 
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
    ```
-   sudo bash install_all_v7_9_0_20261121.sh
+   sudo bash install_all_v7_10_0_20261211.sh
    ```
    - The installer (7.3.0 and later) only needs its own file. A tool with no file on the Pi is downloaded from this repo (stable channel; set `ASL_DVS_CHANNEL=testing` for `main`). It also installs instmon when it isn't installed.
    - **Menu (7.7.0 and later):** an interactive run asks `Choose [1-5/q]`: 1 full first install, 2 full upgrade, 3 full replace, 4 component install, 5 reset only. Enter is 1 on a fresh node and 2 on an installed one; the old keys `c`, `i` and `u` still work. Before anything changes it shows the plan and asks `Go ahead?`; type `C` or `D` there to leave out the manuals or the reset (a replace needs `skip` typed to drop the reset). `--reset-only` is the quick repair. Without a terminal and without `--action` or `--reset-only` the run is the same as 7.6.0.
@@ -168,7 +168,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_17_7_20261211.py --install
+  sudo python3 nodetalker_v0_17_8_20261211.py --install
   ```
 
 Then:
@@ -538,21 +538,21 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | File | Build |
 |---|---|
 | `nodecontrol_v9_3_127_20261210.py` | Dashboard, full (current) |
-| `nodecontrol_pi02w_v9_3_128_20261211.py` | Dashboard, Pi Zero 2 W (current) |
+| `nodecontrol_pi02w_v9_3_129_20261211.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_13_122_20261210.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_105_20261211.py` | SysMon, Pi Zero 2 W (current) |
+| `sysmon_pi02w_v6_13_106_20261211.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_124_0_20261211.py` | common |
 | `wifimon_v5_66_0_20261211.py` | common |
-| `44helper_v0_1_91_20261211.py` | common |
-| `nodetalker_v0_17_7_20261211.py` | common |
-| `noderecorder_v0_22_7_20261211.py` | common |
+| `44helper_v0_1_92_20261211.py` | common |
+| `nodetalker_v0_17_8_20261211.py` | common |
+| `noderecorder_v0_22_8_20261211.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_18_5_20261211.py` | common |
-| `termon_v0_2_9_20261210.py` | common (stands alone for now) |
+| `termon_v0_2_10_20261211.py` | common (stands alone for now) |
 | `nodemon_v0_11_3_20261211.py` | common |
 | `piper_dashboard_v0_9_5_20261211.py` | common |
 | `routerflasher_v0_2_1_20261208.py` | PC only (not installed on a node) |
-| `install_all_v7_9_0_20261121.sh` | common |
+| `install_all_v7_10_0_20261211.sh` | common |
 | `uninstall_all_v1_12_0_20261211.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
 | `confputter_v1_0_0_20261027.py` | common |

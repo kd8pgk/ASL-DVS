@@ -606,7 +606,6 @@ class InlineComments(DmrBase):
         self.assertIn("Callsign=BB2BB\n", self.fs.files[MB])
 ASLDVS = "/etc/asl_dvs/asl_dvs.conf"
 NT = "/etc/asl_dvs/nodetalker.conf"
-NL = "/etc/asl_dvs/nodelisten.conf"
 SYSMON = "/etc/sysmon/sysmon.conf"
 EXT = "/etc/asterisk/extensions.conf"
 RPT = "/etc/asterisk/rpt.conf"
@@ -622,7 +621,6 @@ RENAME_FILES.update({
     EXT: "[globals]\nNODE = 123456\nHOMENPA = 330\n\n[radio-secure]\nexten => 123456,1,rpt,123456\nexten => 1999,1,rpt,1999\n",
     ASLDVS: "[CONFIG]\nasl_node=123456\nbridge_node=1999\nport=8989\n",
     NT: "[nodetalker]\nport = 8993\nnode = 123456\n",
-    NL: "[nodetalker]\nport = 8993\nnode = 123456\n\n[nodelisten]\nport = 8993\nnode = 123456\n",
     SYSMON: "[identity]\ncallsign = AA1AA\nnode = 123456\nlabel = Radio Node 123456\n",
     SIMPLEUSB: "[123456](node-main)\ndevstr = x\n",
     WEBINI: "CONFIG_HEADER_TITLE = Allmon3 123456 Radio Node\n",
@@ -691,12 +689,11 @@ class NodeRename(RenameBase):
         self.assertIn("exten => 1999,1,rpt,1999", f[EXT])
         self.assertIn("asl_node=654321", f[ASLDVS])
         self.assertIn("node = 654321", f[NT])
-        self.assertEqual(f[NL].count("node = 654321"), 2)
         self.assertIn("node = 654321\nlabel = Radio Node 123456", f[SYSMON])
         self.assertEqual(f[SIMPLEUSB], RENAME_FILES[SIMPLEUSB])
         self.assertEqual(f[WEBINI], RENAME_FILES[WEBINI])
         self.assertNotIn("oldnodepw", r["output"])
-        for name in ("asterisk", "allmon3", "nodecontrol", "nodetalker", "nodelisten", "sysmon"):
+        for name in ("asterisk", "allmon3", "nodecontrol", "nodetalker", "sysmon"):
             self.assertIn(name, r["output"])
 
     def test_two_public_nodes_ask_which(self):
@@ -717,7 +714,7 @@ class NodeRename(RenameBase):
         self.assertFalse(self.rename("654321", False, node="999999")["success"])
 
     def test_missing_tool_files_are_skipped(self):
-        for path in (NT, NL, SYSMON, ASLDVS):
+        for path in (NT, SYSMON, ASLDVS):
             del self.fs.files[path]
         r = self.rename("654321", True)
         self.assertTrue(r["success"], r["output"])
@@ -737,7 +734,7 @@ class NodeRename(RenameBase):
 
         def flaky(path, data, uid, gid, mode):
             calls.append(path)
-            if path == NL and calls.count(NL) == 1:
+            if path == SYSMON and calls.count(SYSMON) == 1:
                 return "NOT written: disk full"
             return real(path, data, uid, gid, mode)
 

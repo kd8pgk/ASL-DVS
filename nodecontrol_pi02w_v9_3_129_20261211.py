@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.128-pi02w"
+VERSION      = "9.3.129-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -3814,40 +3814,6 @@ def _generate_default_conf() -> None:
     except Exception as exc:
         log.warning("Could not write default config: %s", exc)
 
-def _migrate_legacy_conf() -> None:
-    new_conf = Path(ASL_DVS_CONF)
-    old_conf = Path("/etc/dvswitch/dvswitch.conf")
-
-    if new_conf.is_file():
-        return
-    if not old_conf.is_file():
-        return
-
-    try:
-        new_conf.parent.mkdir(parents=True, exist_ok=True)
-
-        bak_files = sorted(_glob.glob(str(old_conf) + ".*.bak"))
-        moved_baks = 0
-        for bak in bak_files:
-            dest = new_conf.parent / Path(bak).name
-            try:
-                dest.write_bytes(Path(bak).read_bytes())
-                moved_baks += 1
-                log.info("migration: copied bak %s → %s", bak, dest)
-            except Exception as exc:
-                log.warning("migration: could not copy bak %s: %s", bak, exc)
-
-        new_conf.write_bytes(old_conf.read_bytes())
-        log.info(
-            "migration: copied %s → %s  (%d bak file(s) moved)",
-            old_conf, new_conf, moved_baks,
-        )
-
-        _rotate_backup(new_conf)
-
-    except Exception as exc:
-        log.warning("migration: failed: %s", exc)
-
 def _try_load_conf_from(path: Path) -> Optional[tuple]:
     try:
         (nodes, tgs, echo_nodes, cfg, xlx_refs, net_urls,
@@ -4513,7 +4479,7 @@ _STFU_CACHE_TTL   = 60.0
 _ECHO_CACHE_TTL   = 120.0
 _SYSMON_PORT      = 9999
 _SYSMON_CACHE_TTL = 15.0
-_NODELISTEN_CONFS     = ("/etc/asl_dvs/nodetalker.conf", "/etc/asl_dvs/nodelisten.conf")
+_NODELISTEN_CONFS     = ("/etc/asl_dvs/nodetalker.conf",)
 _NODELISTEN_PORT      = 8993
 _NODELISTEN_CACHE_TTL = 15.0
 _M17_CACHE_TTL    = 60.0
@@ -16694,7 +16660,6 @@ def startup() -> None:
         log.warning("Callsign not found in any INI file — checked: %s",
                     ", ".join(_CALLSIGN_SEARCH_PATHS))
 
-    _migrate_legacy_conf()
     nodes, tgs, echo_nodes = load_conf()
     set_state(talkgroups=tgs, asl_nodes=nodes, echo_nodes=echo_nodes)
 

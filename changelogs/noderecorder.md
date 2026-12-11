@@ -1,6 +1,12 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_22_7_20261211.py`. Newest entries first.
+Current file: `noderecorder_v0_22_8_20261211.py`. Newest entries first.
+
+## 0.22.8 (2026-12-11)
+
+Old copies retired (phase 4). This is a release: files the tool used to keep for old versions are no longer written or read.
+
+- **Favorites JSON copies retired.** The favorites are no longer mirrored to `noderecorder_favorites.json` (the leftover file is removed at start, as root), and Node Talker's favorites are read from `nodetalker_favorites.conf` only (Node Talker 0.17.8 no longer writes the JSON copy). `NODERECORDER_TALKER_FAV_JSON` is gone.
 
 ## 0.22.7 (2026-12-11)
 

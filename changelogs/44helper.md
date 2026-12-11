@@ -1,6 +1,12 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_91_20261211.py`. Newest entries first.
+Current file: `44helper_v0_1_92_20261211.py`. Newest entries first.
+
+## 0.1.92 (2026-12-11)
+
+Old copies retired (phase 4). This is a release: files the tool used to keep for old versions are no longer written or read.
+
+- **Node Listen file retired.** Changing the node number no longer looks for `/etc/asl_dvs/nodelisten.conf` (Node Talker 0.17.8 removes that old link).
 
 ## 0.1.91 (2026-12-11)
 

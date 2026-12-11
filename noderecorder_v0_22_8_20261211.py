@@ -35,7 +35,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.22.7"
+VERSION = "0.22.8"
 DATE_STR = "2026-11-16"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -2395,11 +2395,9 @@ def build_status(full):
 
 AST_BIN = os.environ.get("NODERECORDER_ASTERISK", "asterisk")
 DASH_CONF = os.environ.get("NODERECORDER_DASH_CONF", "/etc/asl_dvs/asl_dvs.conf")
-FAV_PATH = os.path.join(CONFIG_DIR, "noderecorder_favorites.json")
 FAV_CONF_PATH = os.path.join(CONFIG_DIR, "noderecorder_favorites.conf")
 TUNED_PATH = os.path.join(DATA_DIR, "noderecorder_tuned.json")
 FAV_MAX = 15
-FAV_JSON_MAX = 10
 DMR_NET_MAX = 10
 DVS_MODES = ("DMR", "STFU", "YSF", "P25", "NXDN", "DSTAR")
 FAV_MODES = ("ASL", "EchoLink", "SVX") + DVS_MODES + ("M17", "ZELLO")
@@ -2912,58 +2910,25 @@ _fav_lock = threading.RLock()
 _fav_cache = {"key": None, "data": None}
 
 
-def _json_favs():
-    try:
-        with open(FAV_PATH, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return []
-    out = []
-    for f in data if isinstance(data, list) else []:
-        if not isinstance(f, dict) or _mode_safe(f) not in ("ASL", "EchoLink", "M17"):
-            continue
-        try:
-            out.append(_norm_fav(f))
-        except ValueError:
-            continue
-    return out[:FAV_JSON_MAX]
-
 
 def _write_fav_doc(favs, nets, cfg):
     with _fav_lock:
         _atomic_write(FAV_CONF_PATH, render_fav_conf(favs, nets, cfg), 0o600)
         _fav_cache["key"] = None
-        mirror = []
-        for f in favs:
-            if f["mode"] in ("ASL", "EchoLink", "M17") and len(mirror) < FAV_JSON_MAX:
-                mirror.append({k: f[k] for k in ("mode", "num", "module", "label") if k in f})
-        try:
-            _atomic_write(FAV_PATH, json.dumps(mirror, indent=1) + "\n", 0o644)
-        except OSError as exc:
-            log_event(f"Could not write {FAV_PATH} (the copy for older versions): {exc}", "warn")
 
 
 def fav_doc():
     with _fav_lock:
         key = _file_key(FAV_CONF_PATH)
         if key is None:
-            old = _json_favs()
-            if old or os.path.exists(FAV_PATH):
-                try:
-                    _write_fav_doc(old, [], {})
-                    log_event(f"Favorites moved to {FAV_CONF_PATH} ({len(old)})", "ok")
-                except OSError as exc:
-                    return {"favs": old, "nets": [], "cfg": {}, "bad": [], "more": 0, "error": str(exc)}
-            key = _file_key(FAV_CONF_PATH)
-            if key is None:
-                return {"favs": [], "nets": [], "cfg": {}, "bad": [], "more": 0}
+            return {"favs": [], "nets": [], "cfg": {}, "bad": [], "more": 0}
         if key == _fav_cache["key"]:
             return _fav_cache["data"]
         try:
             with open(FAV_CONF_PATH, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         except OSError as exc:
-            return {"favs": _json_favs(), "nets": [], "cfg": {}, "bad": [], "more": 0, "error": str(exc)}
+            return {"favs": [], "nets": [], "cfg": {}, "bad": [], "more": 0, "error": str(exc)}
         data = parse_fav_conf(text)
         for b in data["bad"][:5]:
             log_event(f"Favorites file: skipped {b}", "warn")
@@ -7350,7 +7315,6 @@ def recording_stop():
 
 
 TALKER_FAV_PATH = os.environ.get("NODERECORDER_TALKER_FAV", "/etc/asl_dvs/nodetalker_favorites.conf")
-TALKER_FAV_JSON = os.environ.get("NODERECORDER_TALKER_FAV_JSON", "/etc/asl_dvs/nodetalker_favorites.json")
 
 
 _DSTAR_TUNE_RE = re.compile(r"^([A-Z0-9]{3,6}) *([A-Z])L$")
@@ -7375,12 +7339,6 @@ def _read_talker_favs():
         with open(TALKER_FAV_PATH, "r", encoding="utf-8", errors="replace") as fh:
             return True, [_fav_pick(f) for f in parse_fav_conf(fh.read())["favs"]]
     except OSError:
-        pass
-    try:
-        with open(TALKER_FAV_JSON, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        return True, [_fav_pick(f) for f in data if isinstance(f, dict) and f.get("mode") and f.get("num")]
-    except (OSError, ValueError):
         return False, []
 
 
@@ -10384,6 +10342,12 @@ def uninstall_service():
 def _move_files():
     if os.geteuid() != 0 or DATA_DIR == CONFIG_DIR:
         return
+    old_json = os.path.join(CONFIG_DIR, "noderecorder_favorites.json")
+    if os.path.isfile(old_json) and not os.path.islink(old_json):
+        try:
+            os.unlink(old_json)
+        except OSError:
+            pass
     try:
         os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
     except OSError:
