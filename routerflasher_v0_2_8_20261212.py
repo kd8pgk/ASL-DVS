@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 
 import argparse
 import atexit
@@ -85,6 +85,7 @@ EXTRA_NICS = {n for n in os.environ.get("ROUTERFLASHER_EXTRA_NICS", "").split(",
 MAX_FW_DOWNLOAD = 24 * 1024 * 1024
 WAIT_DOWN_SEC = 90
 WAIT_UP_SEC = 480
+WAIT_UBOOT_SEC = 120
 RECOVERY_SEC = 240
 POLL_SEC = 5
 MAX_PAGE = 2 * 1024 * 1024
@@ -2440,6 +2441,8 @@ def step_wait():
     t1 = now()
     last_renew = 0.0
     held = {"readd": 0}
+    seen = {}
+    uboot_since = 0.0
     while now() - t1 < WAIT_UP_SEC:
         if CANCEL.is_set():
             tadd(tests, "Wait", False, "cancelled")
@@ -2459,8 +2462,21 @@ def step_wait():
                 if p["state"] in ("stock_gl", "openwrt", "unknown_web"):
                     found = p
                     break
+                if seen.get(ip) != p["state"]:
+                    seen[ip] = p["state"]
+                    jlog("%s answers as %s; still waiting for the new firmware" % (ip, LABELS.get(p["state"], p["state"])))
+                if p["state"] == "uboot":
+                    uboot_since = uboot_since or now()
+                else:
+                    uboot_since = 0.0
         if found:
             break
+        if uboot_since and now() - uboot_since >= WAIT_UBOOT_SEC:
+            tadd(tests, "Router is back and serves a web page", False,
+                 "the router came back in recovery mode (the upload page at %s) and stayed there %d s, so the new firmware did not start. "
+                 "Make sure reset is not held or stuck, then run Flash again: the recovery page is still waiting for an image"
+                 % (cands[0], now() - uboot_since))
+            return tests
         jlog("not back yet (%d s)" % (now() - t1))
         time.sleep(POLL_SEC)
     if not tadd(tests, "Router is back and serves a web page", found is not None, "gave up after %d s; check power and LEDs, then press Where am I?" % WAIT_UP_SEC if not found else "%s is %s after %d s" % (found["ip"], found["state"], now() - t1)):
