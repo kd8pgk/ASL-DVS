@@ -1,6 +1,13 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_93_20261211.py`. Newest entries first.
+Current file: `44helper_v0_1_94_20261212.py`. Newest entries first.
+
+## 0.1.94 (2026-12-12)
+
+SvxLink callsign suffix. This is a release: a new Build-form field and a change in how the callsign is set everywhere.
+
+- **Magic Box: SvxLink callsign suffix.** A new optional field on the Magic Box form. Blank (the default) keeps the callsign alone; `M` makes step 8 set SvxLink's callsign to CALL-M, so the reflector sees a login of its own. 1 to 3 letters or digits, as step 8 accepts; a leading `-` is dropped. The reflector status check compares with the full callsign.
+- **Set everywhere keeps the suffix.** SvxLink's SimplexLogic, RepeaterLogic, ReflectorLogic and UsrpLogic callsigns use the new shared `svx` form: setting the callsign everywhere to KD8ABC turns KD8PGK-M into KD8ABC-M and KD8PGK into KD8ABC. The EchoLink module keeps its own form.
 
 ## 0.1.93 (2026-12-11)
 

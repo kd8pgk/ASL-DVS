@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.93"
+APP_VERSION = "0.1.94"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -17644,15 +17644,15 @@ _CFGR_ID_FIELDS: list[dict] = [
     {"fid": "m17_call", "label": "USRP2M17 callsign", "src": "ini", "file": _CFGR_M17INI,
      "section": "m17 network", "key": "Callsign", "groups": ("callsign",), "form": "first", "kind": "value", "expect": True},
     {"fid": "svx_simplex_call", "label": "SvxLink SimplexLogic callsign", "src": "ini", "file": _CFGR_SVX_CONF,
-     "section": "simplexlogic", "key": "CALLSIGN", "groups": ("callsign",), "form": "plain", "kind": "value"},
+     "section": "simplexlogic", "key": "CALLSIGN", "groups": ("callsign",), "form": "svx", "kind": "value"},
     {"fid": "svx_repeater_call", "label": "SvxLink RepeaterLogic callsign", "src": "ini", "file": _CFGR_SVX_CONF,
-     "section": "repeaterlogic", "key": "CALLSIGN", "groups": ("callsign",), "form": "plain", "kind": "value"},
+     "section": "repeaterlogic", "key": "CALLSIGN", "groups": ("callsign",), "form": "svx", "kind": "value"},
     {"fid": "svx_reflector_call", "label": "SvxLink ReflectorLogic callsign", "src": "ini", "file": _CFGR_SVX_CONF,
-     "section": "reflectorlogic", "key": "CALLSIGN", "groups": ("callsign",), "form": "plain", "kind": "value"},
+     "section": "reflectorlogic", "key": "CALLSIGN", "groups": ("callsign",), "form": "svx", "kind": "value"},
     {"fid": "svx_usrp_call", "label": "SvxLink UsrpLogic CALL (svxlink.conf)", "src": "ini", "file": _CFGR_SVX_CONF,
-     "section": "usrplogic", "key": "CALL", "groups": ("callsign",), "form": "plain", "kind": "value"},
+     "section": "usrplogic", "key": "CALL", "groups": ("callsign",), "form": "svx", "kind": "value"},
     {"fid": "svx_usrp_call_d", "label": "SvxLink UsrpLogic CALL", "src": "ini", "file": _CFGR_SVX_USRP,
-     "section": "usrplogic", "key": "CALL", "groups": ("callsign",), "form": "plain", "kind": "value", "expect": True},
+     "section": "usrplogic", "key": "CALL", "groups": ("callsign",), "form": "svx", "kind": "value", "expect": True},
     {"fid": "svx_el_call", "label": "SvxLink EchoLink callsign", "src": "ini", "file": _CFGR_SVX_EL,
      "section": "moduleecholink", "key": "CALLSIGN", "groups": ("callsign",), "form": "echolink", "kind": "value"},
     {"fid": "svx_usrp_dmrid", "label": "SvxLink UsrpLogic DMRID (svxlink.conf)", "src": "ini", "file": _CFGR_SVX_CONF,
@@ -17683,6 +17683,7 @@ _CFGR_PHONE_KEYS: list[tuple[str, str, str]] = [
     ("dmr_id", "DMR ID", "value"), ("extension", "Extension", "value"), ("email", "Email", "value"),
     ("pin", "Incoming-call PIN", "secret"), ("voicemail_pin", "Voicemail PIN", "secret")]
 _CFGR_CALL_SUFFIX_RE = re.compile(r"(?:[-/][LR])$")
+_CFGR_SVX_SUFFIX_RE = re.compile(r"-[A-Za-z0-9]{1,4}$")
 _CFGR_REG_RE = re.compile(r"^(\s*register\s*=>\s*)(\d+)(:)([^@\s;]*)(@.*)$", re.I)
 
 def _cfgr_id_parse(form: str, raw: str) -> str:
@@ -17696,6 +17697,8 @@ def _cfgr_id_parse(form: str, raw: str) -> str:
         return rest.split()[0] if rest else ""
     if form == "echolink":
         return re.sub(r"-[LRlr]$", "", v)
+    if form == "svx":
+        return _CFGR_SVX_SUFFIX_RE.sub("", v)
     return v
 
 def _cfgr_id_render(form: str, value: str, old: str) -> str:
@@ -17710,6 +17713,9 @@ def _cfgr_id_render(form: str, value: str, old: str) -> str:
     if form == "echolink":
         m = re.search(r"-[LRlr]$", old.strip())
         return value + (m.group(0) if m else "")
+    if form == "svx":
+        m = _CFGR_SVX_SUFFIX_RE.search(old.strip())
+        return value + (m.group(0).upper() if m and not _CFGR_SVX_SUFFIX_RE.search(value) else "")
     return value
 
 def _cfgr_id_norm(norm: str, value: str) -> str:
@@ -31992,6 +31998,8 @@ _BLD_SVX_ROWS = (
     '      <tr><td>SvxLink use</td><td><select id="@P@-svx_use" onchange="@F@Dirty()">'
     '<option value="bridge">Bridge under ASL3 (no radio of its own)</option>'
     '<option value="radio">With its own radio</option></select> <span class="cfg-hint" id="@P@-e-svx_use"></span></td></tr>\n'
+    '      <tr><td>SvxLink callsign suffix</td><td><input type="text" class="asl3-cmd-input" id="@P@-svx_suffix" maxlength="4" placeholder="M" autocomplete="off" oninput="@F@Dirty()"> '
+    '<span class="cfg-hint" id="@P@-e-svx_suffix"></span> <span class="cfg-hint">optional: M makes SvxLink log in as CALL-M; blank uses the callsign alone</span></td></tr>\n'
     '      <tr><td>Reflector host</td><td><input type="text" class="asl3-cmd-input" id="@P@-svx_host" maxlength="253" autocomplete="off" oninput="@F@Dirty()"> '
     '<span class="cfg-hint" id="@P@-e-svx_host"></span></td></tr>\n'
     '      <tr><td>Reflector port</td><td><input type="text" class="asl3-cmd-input" id="@P@-svx_port" maxlength="5" inputmode="numeric" autocomplete="off" oninput="@F@Dirty()"> '
@@ -32014,7 +32022,7 @@ _BLD_STFU_FIELDS = ("stfu_master", "stfu_other", "stfu_port", "stfu_tg", "stfu_l
 _BLD_VALUE_FIELDS = _BLD_LOCATION_FIELDS + _BLD_SECRET_FIELDS + ("el_node", "ta") + _BLD_EL_FIELDS + _BLD_STFU_FIELDS
 _BLD_FIELDS_TRAVEL = ["callsign", "node", "iax_port", "dmr_id", "nxdn_id", "m17_node", "bypass", "suite_build", "suite_channel"] + [
     k for k in _BLD_VALUE_FIELDS if k != "pw_reflector"]
-_BLD_FIELDS_MAGIC = _BLD_FIELDS_TRAVEL + ["svx_use", "svx_host", "svx_port", "svx_tg", "svx_mon", "pw_reflector"]
+_BLD_FIELDS_MAGIC = _BLD_FIELDS_TRAVEL + ["svx_use", "svx_suffix", "svx_host", "svx_port", "svx_tg", "svx_mon", "pw_reflector"]
 
 def _render_build_panel(pfx: str = "bld", fn: str = "build", magic: bool = False) -> str:
     tab = "magic" if magic else "build"
@@ -33945,9 +33953,9 @@ _BLD_NODETALKER = "/usr/local/bin/nodetalker.py"
 _BLD_CM_VENDORS = {"0d8c": "C-Media", "0c76": "JMTek"}
 _BLD_MODES = {"half": "Half tunnel", "split": "Split tunnel", "full": "Full tunnel with exceptions", "none": "No tunnel"}
 _BLD_FIELDS = ("mode", "callsign", "node", "iax_port", "dmr_id", "nxdn_id", "m17_node", "usb", "bypass",
-               "svx_use", "svx_host", "svx_port", "svx_tg", "svx_mon", "suite_build", "suite_channel") + _BLD_VALUE_FIELDS
+               "svx_use", "svx_suffix", "svx_host", "svx_port", "svx_tg", "svx_mon", "suite_build", "suite_channel") + _BLD_VALUE_FIELDS
 _BLD_DEFAULT = {"mode": "half", "callsign": "", "node": "", "iax_port": "", "dmr_id": "", "nxdn_id": "", "m17_node": "1917",
-                "usb": "", "bypass": "", "svx_use": "bridge", "svx_host": "", "svx_port": "", "svx_tg": "0", "svx_mon": "",
+                "usb": "", "bypass": "", "svx_use": "bridge", "svx_suffix": "", "svx_host": "", "svx_port": "", "svx_tg": "0", "svx_mon": "",
                 "suite_build": "auto", "suite_channel": "stable", **{k: "" for k in _BLD_VALUE_FIELDS}}
 _BLD_DEFAULT["el_owner"] = "auto"
 _BLD_PROFILES = ("travel", "magic")
@@ -34034,6 +34042,7 @@ def _bld_form_clean(payload: dict, base: dict | None = None) -> dict:
     if form["suite_channel"] not in _BLD_SUITE_CHANNELS:
         form["suite_channel"] = _BLD_DEFAULT["suite_channel"]
     form["callsign"] = form["callsign"].upper()
+    form["svx_suffix"] = form["svx_suffix"].lstrip("-").upper()
     form["el_call"] = form["el_call"].upper()
     if not form["el_owner"]:
         form["el_owner"] = "auto"
@@ -34059,6 +34068,8 @@ def _bld_bypass_bad(token: str) -> bool:
 
 def _bld_svx_errors(form: dict) -> dict:
     errs: dict = {}
+    if form.get("svx_suffix") and not re.fullmatch(r"[A-Z0-9]{1,3}", form["svx_suffix"]):
+        errs["svx_suffix"] = "use 1 to 3 letters or digits, such as M (blank = none)"
     host, port = form.get("svx_host", ""), form.get("svx_port", "")
     if host and (re.fullmatch(r"[0-9.]+", host) and _bld_bypass_bad(host) or _BLD_HOST_RE.fullmatch(host) is None):
         errs["svx_host"] = "not a host name or IPv4 address"
@@ -34434,8 +34445,9 @@ def _bld_svx_stage(sid: str, g: dict, form: dict, radio: dict) -> tuple[str, str
             return "todo", f"svxlink.conf has {r['host']}:{r['port']}, the form says {form['svx_host']}:{form.get('svx_port') or '?'}."
         if not r["key_set"]:
             return "todo", f"{r['host']}:{r['port']} has no password yet: SVXLink tab, step 11."
-        if form.get("callsign") and r["callsign"] and r["callsign"].upper() != form["callsign"].upper():
-            return "warn", f"Reflector callsign {r['callsign']} differs from the form's {form['callsign']}."
+        want_call = _bld_svx_call(form)
+        if want_call and r["callsign"] and r["callsign"].upper() != want_call.upper():
+            return "warn", f"Reflector callsign {r['callsign']} differs from the form's {want_call}."
         return "done", f"{r['host']}:{r['port']} as {r['callsign'] or '?'}."
     rows = []
     if not g["active"]:
@@ -35755,6 +35767,10 @@ def _bld_codename() -> str:
     m = re.search(r"^VERSION_CODENAME=(\S+)", _bld_read("/etc/os-release"), re.M)
     return m.group(1).strip('"') if m else ""
 
+def _bld_svx_call(form: dict) -> str:
+    call, suffix = form.get("callsign", ""), form.get("svx_suffix", "")
+    return f"{call}-{suffix}" if call and suffix else call
+
 def _bld_step_fields(sid: str, step_id: str, form: dict) -> dict:
     if step_id in ("m17_run_install",):
         return {"callsign": form.get("callsign", "")}
@@ -35763,7 +35779,7 @@ def _bld_step_fields(sid: str, step_id: str, form: dict) -> dict:
     if step_id == "usrp_clone":
         return {"branch": "svxlink-usrp"}
     if step_id == "usrp_logic_conf":
-        return {"callsign": form.get("callsign", ""),
+        return {"callsign": _bld_svx_call(form),
                 "svx_use": form.get("svx_use", "bridge"), "svx_rtype": "cm108", "svx_audio": "auto", "svx_rdev": "auto",
                 "svx_sqlpin": "auto", "svx_pttpin": "auto", "svx_rrefl": "no"}
     return {}
@@ -36063,7 +36079,7 @@ def build_build_report(profile: str = "travel") -> str:
     for k in ("callsign", "node", "dmr_id", "nxdn_id", "m17_node", "usb"):
         out.append(f"  {k}: {form.get(k) or '(blank)'}")
     if profile == "magic":
-        for k in ("svx_use", "svx_host", "svx_port", "svx_tg", "svx_mon"):
+        for k in ("svx_use", "svx_suffix", "svx_host", "svx_port", "svx_tg", "svx_mon"):
             out.append(f"  {k}: {form.get(k) or '(blank)'}")
     r = st["radio"]
     out += ["", "Radio", f"  main node: {r.get('node') or '(none)'}, rxchannel {r.get('rxchannel') or '(none)'}, "

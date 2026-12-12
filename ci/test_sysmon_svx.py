@@ -280,7 +280,7 @@ class Checks(Base):
             if str(p) == "/etc/asterisk/extensions.conf":
                 return ext, None
             if str(p) == "/etc/asterisk/iax.conf":
-                return f"[general]\nbindport={bind}\n", None
+                return f"[general]\nbindport={bind}\n\n[radio]\ncontext = radio\n", None
             return real(p)
 
         def fake_run(cmd, timeout=5):
@@ -296,11 +296,12 @@ class Checks(Base):
                                    side_effect=lambda self_: True if str(self_) == str(SM._SVX_BIN) and installed
                                    else (False if str(self_) == str(SM._SVX_BIN) else os.path.lexists(self_)))
         conn = mock.MagicMock()
+        dns = mock.patch.object(SM._socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("192.0.2.1", 5300))])
         sock = mock.patch.object(SM._socket, "create_connection",
                                  side_effect=(lambda *a, **k: conn) if reach else OSError("refused"))
         with mock.patch.object(SM, "_RPT_CONF", rpt_path), mock.patch.object(SM, "read_path_file", fake_read), \
                 mock.patch.object(SM, "_run", fake_run), mock.patch.object(SM, "get_service_state", return_value=unit), \
-                mock.patch.object(SM.shutil, "which", return_value="/usr/bin/x"), exists, sock:
+                mock.patch.object(SM.shutil, "which", return_value="/usr/bin/x"), exists, sock, dns:
             return SM._svx_checks()
 
     def row(self, res, enables):
@@ -319,10 +320,12 @@ class Checks(Base):
         self.assertEqual(self.row(res, "SvxLink service running")["status"], "pass")
         self.assertEqual(self.row(res, "Config reads cleanly")["status"], "pass")
         self.assertEqual(self.row(res, "Reflector settings")["status"], "info")
-        self.assertEqual(self.row(res, "USRP ports mirror rpt.conf")["status"], "pass")
-        self.assertEqual(self.row(res, "Bridge node loaded in Asterisk")["status"], "pass")
-        self.assertEqual(self.row(res, "Dialplan line for the bridge")["status"], "pass")
-        self.assertEqual(self.row(res, "Node line has a host and port")["status"], "pass")
+        self.assertEqual(self.row(res, "USRP channel mirrors SvxLink")["status"], "pass")
+        self.assertEqual(self.row(res, "Private node running in Asterisk")["status"], "pass")
+        self.assertEqual(self.row(res, "Dialplan line for the private node")["status"], "pass")
+        self.assertEqual(self.row(res, "Node line in [nodes]")["status"], "pass")
+        self.assertEqual(self.row(res, "duplex like 652703 (0)")["status"], "warn")
+        self.assertEqual({r["group"] for r in res["rows"]} >= {"SvxLink", "Private node (the bridge in Asterisk)"}, True)
         self.assertEqual(self.row(res, "Bridge ports closed to the network")["status"], "pass")
 
     def test_service_stopped(self):
@@ -332,7 +335,8 @@ class Checks(Base):
         conf, _ = SM._svx_connect_text(BASE, "refl.example.net", "5300", "pw", "240", "")
         res = self.run_checks(conf=conf, log="ReflectorLogic: Authentication OK\nReflectorLogic: Selecting TG #240\n"
                                              "Activating link 'ReflectorLink'\n")
-        self.assertEqual(self.row(res, "Reflector settings")["status"], "pass")
+        self.assertEqual(self.row(res, "Reflector password set")["status"], "pass")
+        self.assertEqual(self.row(res, "Reflector host name found")["status"], "pass")
         self.assertEqual(self.row(res, "Reflector reachable")["status"], "pass")
         self.assertEqual(self.row(res, "Logged in to the reflector")["status"], "pass")
         tg = self.row(res, "Talkgroup now selected")
@@ -351,32 +355,34 @@ class Checks(Base):
 
     def test_missing_reflector_fields(self):
         conf = BASE + "\n[ReflectorLogic]\nHOSTS=h\n"
-        r = self.row(self.run_checks(conf=conf), "Reflector settings")
-        self.assertEqual(r["status"], "fail")
-        self.assertIn("AUTH_KEY", r["fix"])
+        res = self.run_checks(conf=conf)
+        r = self.row(res, "Reflector password set")
+        self.assertEqual((r["status"], r["key"]), ("fail", "AUTH_KEY"))
+        self.assertEqual(self.row(res, "Reflector host and port set")["status"], "fail")
 
     def test_usrp_ports_not_in_rpt(self):
         res = self.run_checks(rpt=RPT.replace("34000:32000", "34005:32005"))
-        self.assertEqual(self.row(res, "USRP ports mirror rpt.conf")["status"], "fail")
-        self.assertNotIn("Bridge node loaded in Asterisk", [r["enables"] for r in res["rows"]])
+        r = self.row(res, "USRP channel mirrors SvxLink")
+        self.assertEqual((r["status"], r["act"]["id"]), ("fail", "rxchannel"))
 
     def test_bridge_node_not_loaded(self):
-        self.assertEqual(self.row(self.run_checks(local="1999"), "Bridge node loaded in Asterisk")["status"], "fail")
+        r = self.row(self.run_checks(local="1999"), "Private node running in Asterisk")
+        self.assertEqual((r["status"], r["act"]["id"]), ("fail", "restart"))
 
     def test_dialplan_forms(self):
-        old = self.row(self.run_checks(ext="exten => 1900,1,rpt,1900\n"), "Dialplan line for the bridge")
+        old = self.row(self.run_checks(ext="exten => 1900,1,rpt,1900\n"), "Dialplan line for the private node")
         self.assertEqual(old["status"], "fail")
         self.assertIn("Rpt(1900)", old["fix"])
-        self.assertEqual(self.row(self.run_checks(ext="[radio]\n"), "Dialplan line for the bridge")["status"], "fail")
+        self.assertEqual(self.row(self.run_checks(ext="[radio]\n"), "Dialplan line for the private node")["status"], "fail")
 
     def test_nodes_line(self):
-        bad = self.row(self.run_checks(rpt=RPT.replace("radio@127.0.0.1/1900", "1900,NONE")), "Node line has a host and port")
+        bad = self.row(self.run_checks(rpt=RPT.replace("radio@127.0.0.1/1900", "1900,NONE")), "Node line in [nodes]")
         self.assertEqual(bad["status"], "fail")
-        port = self.row(self.run_checks(bind="4570"), "Node line has a host and port")
+        port = self.row(self.run_checks(bind="4570"), "Node line in [nodes]")
         self.assertEqual(port["status"], "fail")
         self.assertIn("4570", port["fix"])
         ok = self.row(self.run_checks(bind="4570", rpt=RPT.replace("127.0.0.1/1900", "127.0.0.1:4570/1900")),
-                      "Node line has a host and port")
+                      "Node line in [nodes]")
         self.assertEqual(ok["status"], "pass")
 
     def test_firewall_rows(self):

@@ -24,7 +24,7 @@ SHARED_AUTH_STATE = "/run/asl_dvs/auth_session.json"
 SERVERS = {
     "nodecontrol": {"file": "nodecontrol_v9_3_128_20261211.py", "port": 8989, "scheme": "http"},
     "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_130_20261211.py", "port": 8989, "scheme": "https", "plain_loopback": True},
-    "sysmon": {"file": "sysmon_v6_13_123_20261211.py", "port": 9999, "scheme": "https", "plain_loopback": True},
+    "sysmon": {"file": "sysmon_v6_13_124_20261212.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "sysmon_pi02w": {"file": "sysmon_pi02w_v6_13_107_20261211.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "nodetalker": {"file": "nodetalker_v0_17_9_20261211.py", "port": 8993, "scheme": "https", "health": "/api/health", "plain_loopback": True},
     "amp_nodetalker": {"file": "amp_nodetalker_v0_3_7_20261101.py", "port": 8993, "scheme": "https", "health": "/api/health"},
@@ -39,7 +39,7 @@ SERVERS = {
                               "INSTMON_RECORDER_STATUS_URL": None}},
     "wifimon": {"file": "wifimon_v5_67_0_20261212.py", "port": 8991, "scheme": "http", "health": "/api/whoami",
                 "health_expect": b'"version"', "error_keys": ("message",)},
-    "44helper": {"file": "44helper_v0_1_93_20261211.py", "port": 9997, "scheme": "http",
+    "44helper": {"file": "44helper_v0_1_94_20261212.py", "port": 9997, "scheme": "http",
                  "error_keys": ("message",)},
     "routerflasher": {"file": "routerflasher_v0_2_1_20261208.py", "port": 5555, "scheme": "http",
                       "no_launcher": True, "dirs_env": {"ROUTERFLASHER_DIR": "data"}, "error_keys": ("message",)},
