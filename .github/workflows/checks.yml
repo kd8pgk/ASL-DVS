@@ -154,6 +154,8 @@ jobs:
         run: python3 ci/test_tool_ports.py
       - name: Owned system files list (shared code)
         run: python3 ci/test_owned_files.py
+      - name: wifimon network tidy-up (duplicate profiles, idle systemd-networkd)
+        run: python3 ci/test_wifimon_tidy.py
       - name: SysMon health check on its own address
         run: python3 ci/test_sysmon_health_probe.py
       - name: Login screen (shared look and eye)

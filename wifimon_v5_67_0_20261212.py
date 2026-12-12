@@ -21,6 +21,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -33,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.66.0"
+APP_VERSION = "5.67.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -100,6 +101,7 @@ SHUTDOWN_STATE_FILE = os.path.join(SHUTDOWN_STATE_DIR, "shutdown_state.json")
 PENDING_FILE        = os.path.join(SHUTDOWN_STATE_DIR, "pending_change.json")
 STATE_FILE          = os.path.join(CONFIG_DIR, "state.json")
 NM_CONN_DIR         = "/etc/NetworkManager/system-connections"
+NM_RUN_CONN_DIR     = "/run/NetworkManager/system-connections"
 NM_CONF_FILE        = "/etc/NetworkManager/conf.d/90-wifimon-connectivity.conf"
 NM_PS_CONF_FILE     = "/etc/NetworkManager/conf.d/90-wifimon-powersave.conf"
 HEALTH_FILE         = os.path.join(SHUTDOWN_STATE_DIR, "health.json")
@@ -5214,6 +5216,214 @@ def _mark_networks_changed() -> None:
     _networks_changed.set()
     _nm_sync_wanted.set()
 
+def _nm_profile_files() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for line in _run_text(["nmcli", "-t", "-f", "UUID,FILENAME", "connection", "show"]).splitlines():
+        f = _nmcli_split(line)
+        if len(f) >= 2 and f[0]:
+            out[f[0]] = ":".join(f[1:])
+    return out
+
+def _nm_modify_auto(uuid_: str, props: Dict[str, str]) -> Tuple[bool, str]:
+    args = ["connection", "modify"]
+    if _nm_profile_files().get(uuid_, "").startswith(NM_RUN_CONN_DIR + "/"):
+        args.append("--temporary")
+    args += ["uuid", uuid_]
+    for k, v in props.items():
+        args += [k, v]
+    return _nmcli_ok(args)
+
+_NM_TEMP_RE = re.compile(r"^(.+\.nmconnection)\.[A-Za-z0-9]{6}$")
+_NM_TIDY_MIN_AGE = 600
+_NM_TIDY_MAX_READ = 65536
+NETWORKD_OFF_FILE = os.path.join(STATE_DIR, "networkd_off.json")
+_tidy_lock = threading.Lock()
+
+def _nm_keyfile_ids(path: str) -> Tuple[str, str]:
+    try:
+        with open(path, "rb") as f:
+            text = f.read(_NM_TIDY_MAX_READ).decode("utf-8", "replace")
+    except OSError:
+        return "", ""
+    section, uid, name = "", "", ""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip().lower()
+            continue
+        if section != "connection" or "=" not in s:
+            continue
+        k, _, v = s.partition("=")
+        k = k.strip().lower()
+        if k == "uuid" and not uid:
+            uid = v.strip()
+        elif k == "id" and not name:
+            name = v.strip()
+    return uid, name
+
+def _nm_tidy_scan() -> Dict[str, object]:
+    now = time.time()
+    try:
+        names = sorted(os.listdir(NM_CONN_DIR))
+    except OSError as e:
+        return {"ok": False, "message": f"Couldn't read {NM_CONN_DIR}: {e.strerror or e}", "remove": [], "keep": []}
+    files: Dict[str, Dict[str, object]] = {}
+    for n in names:
+        path = os.path.join(NM_CONN_DIR, n)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        files[n] = {"name": n, "size": st.st_size, "mtime": st.st_mtime, "age": now - st.st_mtime}
+    in_use = {os.path.basename(p) for p in _nm_profile_files().values()
+              if os.path.dirname(p) == NM_CONN_DIR}
+    remove: List[Dict[str, object]] = []
+    keep: List[Dict[str, object]] = []
+    groups: Dict[str, List[Dict[str, object]]] = {}
+    for n, f in files.items():
+        m = _NM_TEMP_RE.match(n)
+        if m:
+            if m.group(1) in files and f["age"] >= _NM_TIDY_MIN_AGE:
+                remove.append({"name": n, "why": "a leftover temporary copy of " + m.group(1) +
+                               " (a write that a reset or power cut stopped)"})
+            continue
+        if not n.endswith(".nmconnection"):
+            continue
+        if f["size"] == 0:
+            if n not in in_use and f["age"] >= _NM_TIDY_MIN_AGE:
+                remove.append({"name": n, "why": "an empty profile file"})
+            continue
+        uid, label = _nm_keyfile_ids(os.path.join(NM_CONN_DIR, n))
+        if uid:
+            f["label"] = label or uid
+            groups.setdefault(uid, []).append(f)
+    for uid, group in groups.items():
+        if len(group) < 2:
+            continue
+        used = [g for g in group if g["name"] in in_use]
+        kept = used[0] if used else max(group, key=lambda g: (g["mtime"], g["name"]))
+        keep.append({"name": kept["name"], "why": ("the copy NetworkManager uses" if used else "the newest copy") +
+                     " of " + str(kept["label"])})
+        for g in group:
+            if g is not kept and g["name"] not in in_use:
+                remove.append({"name": g["name"], "why": "another saved copy of " + str(g["label"]) +
+                               " (same profile ID)"})
+    remove.sort(key=lambda r: str(r["name"]))
+    return {"ok": True, "folder": NM_CONN_DIR, "remove": remove, "keep": keep}
+
+def _nm_tidy_clean(names: List[str]) -> Tuple[int, List[str]]:
+    with _tidy_lock:
+        allowed = {str(r["name"]) for r in _nm_tidy_scan().get("remove", [])}
+        removed, problems = 0, []
+        for n in names:
+            if n not in allowed or "/" in n or n in (".", ".."):
+                continue
+            path = os.path.join(NM_CONN_DIR, n)
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    continue
+                os.remove(path)
+                removed += 1
+            except OSError as e:
+                problems.append(f"{n}: {e.strerror or e}")
+        if removed:
+            ok, msg = _nmcli_ok(["connection", "reload"])
+            if not ok:
+                problems.append("nmcli connection reload: " + msg)
+        return removed, problems
+
+def _systemctl_word(verb: str, unit: str) -> str:
+    try:
+        r = subprocess.run(["systemctl", verb, unit], capture_output=True, text=True, timeout=10)
+    except (subprocess.SubprocessError, OSError):
+        return "unknown"
+    return (r.stdout or "").strip().splitlines()[0] if (r.stdout or "").strip() else "unknown"
+
+def _networkd_units() -> List[Tuple[str, str]]:
+    out = []
+    for line in _run_text(["systemctl", "list-unit-files", "--no-legend", "--no-pager",
+                           "systemd-networkd*"], timeout=10).splitlines():
+        f = line.split()
+        if len(f) >= 2 and re.match(r"^systemd-networkd[A-Za-z0-9-]*\.(service|socket)$", f[0]):
+            out.append((f[0], f[1]))
+    return out
+
+def _networkd_off_record() -> Dict[str, object]:
+    try:
+        with open(NETWORKD_OFF_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("units"), list):
+        return {}
+    units = [u for u in data["units"] if isinstance(u, str) and re.match(
+        r"^systemd-networkd[A-Za-z0-9-]*\.(service|socket)$", u)]
+    return {"units": units, "at": data.get("at")}
+
+def _netwait_scan() -> Dict[str, object]:
+    nm = _systemctl_word("is-active", "NetworkManager.service") == "active"
+    nd = _systemctl_word("is-active", "systemd-networkd.service") == "active"
+    managed: List[str] = []
+    if nd:
+        for line in _run_text(["networkctl", "list", "--no-legend", "--no-pager"], timeout=10).splitlines():
+            f = line.split()
+            if len(f) >= 5 and f[1] != "lo" and f[4] not in ("unmanaged",):
+                managed.append(f"{f[1]} ({f[4]})")
+    rec = _networkd_off_record()
+    state = "ok"
+    if nm and nd and not managed:
+        state = "idle_networkd"
+    elif nm and nd and managed:
+        state = "both"
+    return {"networkmanager": nm, "networkd": nd, "networkd_links": managed, "state": state,
+            "turned_off": rec.get("units") or [], "turned_off_at": rec.get("at")}
+
+def _netwait_fix() -> Tuple[bool, str]:
+    with _tidy_lock:
+        scan = _netwait_scan()
+        if scan["state"] != "idle_networkd":
+            return False, "Nothing to fix: systemd-networkd is not running idle next to NetworkManager."
+        units = [u for u, st in _networkd_units() if st == "enabled"]
+        prev = _networkd_off_record().get("units") or []
+        try:
+            _durable_write(NETWORKD_OFF_FILE, json.dumps(
+                {"units": sorted(set(units) | set(prev)), "at": int(time.time())}, sort_keys=True).encode("utf-8"))
+        except OSError as e:
+            return False, f"Couldn't save what is being turned off: {e}"
+        notes = []
+        if units:
+            ok, msg = _nmcli_free_run(["systemctl", "disable"] + units)
+            if not ok:
+                notes.append(msg)
+        names = [u for u, _st in _networkd_units()]
+        socks = [u for u in names if u.endswith(".socket")]
+        ok, msg = _nmcli_free_run(["systemctl", "stop"] + socks + ["systemd-networkd.service"])
+        if not ok:
+            notes.append(msg)
+        still = _systemctl_word("is-active", "systemd-networkd.service") == "active"
+        if still:
+            return False, "systemd-networkd is still running. " + "; ".join(notes)
+        return True, "systemd-networkd is off. NetworkManager keeps running the network." + (
+            " " + "; ".join(notes) if notes else "")
+
+def _netwait_undo() -> Tuple[bool, str]:
+    with _tidy_lock:
+        units = _networkd_off_record().get("units") or []
+        if not units:
+            return False, "wifimon has not turned systemd-networkd off on this node."
+        ok, msg = _nmcli_free_run(["systemctl", "enable"] + list(units))
+        start = [u for u in units if u.endswith(".socket")] + ["systemd-networkd.service"]
+        ok2, msg2 = _nmcli_free_run(["systemctl", "start"] + start)
+        if not (ok and ok2):
+            return False, "Couldn't turn systemd-networkd back on: " + "; ".join(m for m in (msg, msg2) if m)
+        try:
+            os.remove(NETWORKD_OFF_FILE)
+        except OSError:
+            pass
+        return True, "systemd-networkd is back on, as it was."
+
 def _sync_nm_priorities() -> None:
     if not _nm_on():
         return
@@ -5227,8 +5437,7 @@ def _sync_nm_priorities() -> None:
         target = want.get(str(prof["ssid"]))
         if target is None or prof.get("nm_priority") == target:
             continue
-        ok, msg = _nmcli_ok(["connection", "modify", "uuid", str(prof["uuid"]),
-                             "connection.autoconnect-priority", str(target)])
+        ok, msg = _nm_modify_auto(str(prof["uuid"]), {"connection.autoconnect-priority": str(target)})
         if ok:
             changed.append(f"{prof['name']}={target}")
         else:
@@ -5460,8 +5669,7 @@ def _apply_keep_powersave_off(enabled: bool) -> Optional[str]:
         fixed = 0
         for p in _nm_wifi_profiles():
             if p.get("powersave") in (1, 3):
-                ok, msg = _nmcli_ok(["connection", "modify", "uuid", str(p["uuid"]),
-                                     "802-11-wireless.powersave", "2"])
+                ok, msg = _nm_modify_auto(str(p["uuid"]), {"802-11-wireless.powersave": "2"})
                 if ok:
                     fixed += 1
                 else:
@@ -6871,7 +7079,8 @@ _PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X
                   "Forwarded", "Via", "Cf-Connecting-Ip", "Cf-Ray", "Cf-Visitor", "Cf-Ipcountry")
 _CONTROL_PATHS = frozenset({"/api/radio", "/api/device/disconnect", "/api/device/switch",
                             "/api/device/mode", "/api/device/forget", "/api/service/restart",
-                            "/api/install/start", "/api/lanscan/start", "/api/drivers/start"})
+                            "/api/install/start", "/api/lanscan/start", "/api/drivers/start",
+                            "/api/tidy/clean", "/api/netwait/fix", "/api/netwait/undo"})
 
 def _source_allowed(ip: str) -> bool:
     try:
@@ -7322,6 +7531,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._handle_alerts_test(body)
         elif path == "/api/tunnel_guard":
             self._handle_tunnel_guard(body)
+        elif path == "/api/tidy":
+            self._handle_tidy(body)
+        elif path == "/api/tidy/clean":
+            self._handle_tidy_clean(body)
+        elif path == "/api/netwait/fix":
+            self._handle_netwait(body, True)
+        elif path == "/api/netwait/undo":
+            self._handle_netwait(body, False)
         else:
             self._json(404, {"error": "Not found."})
 
@@ -8303,6 +8520,41 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "message": "Tunnel watchdog " + ("on." if cfg["enabled"] else "off."),
                          "tunnel_guard": _tg_public()})
 
+    def _handle_tidy(self, body: Dict[str, object]) -> None:
+        self._json(200, {"ok": True, "profiles": _nm_tidy_scan(), "netwait": _netwait_scan()})
+
+    def _handle_tidy_clean(self, body: Dict[str, object]) -> None:
+        if body.get("confirm") is not True:
+            self._json(400, {"error": "This change needs confirmation."})
+            return
+        names = body.get("names")
+        if not isinstance(names, list) or not names or len(names) > 500 or \
+                not all(isinstance(n, str) and 0 < len(n) <= 255 for n in names):
+            self._json(400, {"error": "Say which files to remove."})
+            return
+        removed, problems = _nm_tidy_clean(names)
+        log.info("Dashboard: %d NetworkManager file(s) tidied away by %s", removed, self.client_address[0])
+        payload = {"profiles": _nm_tidy_scan(), "netwait": _netwait_scan()}
+        if problems:
+            self._json(500, dict(payload, error=f"Removed {removed}; some couldn't be removed: " + "; ".join(problems)))
+        elif not removed:
+            self._json(409, dict(payload, error="Nothing was removed: the list changed. Check again."))
+        else:
+            self._json(200, dict(payload, ok=True, message=f"Removed {removed} file(s) and reloaded NetworkManager."))
+
+    def _handle_netwait(self, body: Dict[str, object], fix: bool) -> None:
+        if body.get("confirm") is not True:
+            self._json(400, {"error": "This change needs confirmation."})
+            return
+        ok, msg = _netwait_fix() if fix else _netwait_undo()
+        log.info("Dashboard: systemd-networkd %s by %s: %s", "turned off" if fix else "turned back on",
+                 self.client_address[0], msg)
+        payload = {"profiles": _nm_tidy_scan(), "netwait": _netwait_scan()}
+        if ok:
+            self._json(200, dict(payload, ok=True, message=msg))
+        else:
+            self._json(409, dict(payload, error=msg))
+
     def _handle_alerts_test(self, body: Dict[str, object]) -> None:
         if body.get("confirm") is not True:
             self._json(400, {"error": "This needs confirmation."})
@@ -8804,6 +9056,13 @@ a.btnlink:hover{border-color:var(--blue)}
       <div id="dr-out"></div>
       <p class="note" id="dr-job" hidden></p>
       <pre class="pre" id="dr-log" role="log" aria-live="polite" hidden style="max-height:240px;overflow:auto"></pre>
+    </section>
+    <section class="card" id="card-tidy" aria-labelledby="td-h">
+      <h2 id="td-h">Network tidy-up</h2>
+      <p class="muted" style="margin:0 0 8px">Looks for extra saved copies of the same WiFi profile, empty profile files and leftover temporary files in NetworkManager's folder, and for a systemd-networkd that runs next to NetworkManager without a network to manage (it makes the daily apt jobs and anything else that waits for the network time out). It only reads until you press a button.</p>
+      <div class="actions"><button type="button" id="td-start">Check</button></div>
+      <p class="note" id="td-note" hidden></p>
+      <div id="td-out"></div>
     </section>
     <section class="card" id="card-lanscan" aria-labelledby="ls-h">
       <h2 id="ls-h">Find nodes on the network</h2>
@@ -10691,6 +10950,98 @@ a.btnlink:hover{border-color:var(--blue)}
     $("dr-start").disabled = false;
   }
   $("dr-start").addEventListener("click", drCheck);
+  let tdLast = null;
+  function tdLine(parent, text, cls) {
+    const d = document.createElement("div");
+    if (cls) d.className = cls;
+    d.textContent = text;
+    parent.appendChild(d);
+    return d;
+  }
+  function tdRender(d) {
+    tdLast = d;
+    const out = $("td-out"), note = $("td-note");
+    out.textContent = "";
+    note.hidden = true;
+    const p = d.profiles || {}, w = d.netwait || {};
+    const box = document.createElement("div");
+    box.style.cssText = "margin:8px 0";
+    const h = document.createElement("strong");
+    box.appendChild(h);
+    if (p.ok === false) {
+      h.textContent = "Saved profiles: can't tell";
+      tdLine(box, p.message || "", "muted");
+    } else if (!(p.remove || []).length) {
+      h.textContent = "Saved profiles: nothing to tidy";
+    } else {
+      h.textContent = "Saved profiles: " + p.remove.length + " file(s) to remove";
+      (p.keep || []).forEach((k) => tdLine(box, "Keep " + k.name + ": " + k.why, "muted"));
+      p.remove.forEach((r) => tdLine(box, "Remove " + r.name + ": " + r.why, "muted"));
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "Remove these files";
+      b.addEventListener("click", tdClean);
+      box.appendChild(b);
+    }
+    out.appendChild(box);
+    const box2 = document.createElement("div");
+    box2.style.cssText = "margin:8px 0";
+    const h2 = document.createElement("strong");
+    box2.appendChild(h2);
+    if (w.state === "idle_networkd") {
+      h2.textContent = "Network wait: systemd-networkd runs with nothing to manage";
+      tdLine(box2, "NetworkManager runs this node's network, but systemd-networkd is running too and manages no link. Anything that waits for it (the daily apt jobs, for example) waits and then fails.", "muted");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "Turn systemd-networkd off";
+      b.addEventListener("click", () => tdNetwait(true));
+      box2.appendChild(b);
+    } else if (w.state === "both") {
+      h2.textContent = "Network wait: two network managers";
+      tdLine(box2, "NetworkManager and systemd-networkd both run, and systemd-networkd manages: " + (w.networkd_links || []).join(", ") + ". wifimon leaves this alone; a link systemd-networkd waits for that never comes up makes the network wait time out.", "muted");
+    } else {
+      h2.textContent = "Network wait: fine";
+    }
+    if ((w.turned_off || []).length) {
+      tdLine(box2, "wifimon turned off: " + w.turned_off.join(", ") + ".", "muted");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "Turn systemd-networkd back on";
+      b.addEventListener("click", () => tdNetwait(false));
+      box2.appendChild(b);
+    }
+    out.appendChild(box2);
+  }
+  async function tdCall(path, body) {
+    const r = await post(path, body);
+    if (r && r.data && (r.data.profiles || r.data.netwait)) tdRender(r.data);
+  }
+  function tdClean() {
+    const names = ((tdLast && tdLast.profiles && tdLast.profiles.remove) || []).map((r) => r.name);
+    if (!names.length) return;
+    if (!confirm("Remove these files from NetworkManager's folder and reload NetworkManager?\n\n" + names.join("\n") + "\n\nThe profile NetworkManager uses now is kept.")) return;
+    tdCall("/api/tidy/clean", { names: names, confirm: true });
+  }
+  function tdNetwait(fix) {
+    const q = fix ? "Turn systemd-networkd off? It manages no network on this node; NetworkManager keeps running the network. It can be turned back on here."
+                  : "Turn systemd-networkd back on, as it was?";
+    if (!confirm(q)) return;
+    tdCall(fix ? "/api/netwait/fix" : "/api/netwait/undo", { confirm: true });
+  }
+  async function tdCheck() {
+    $("td-start").disabled = true;
+    $("td-note").hidden = false;
+    $("td-note").textContent = "Checking…";
+    try {
+      const r = await api("/api/tidy", {});
+      if (r.status === 200) tdRender(r.data);
+      else $("td-note").textContent = r.data.message || r.data.error || ("Status " + r.status);
+    } catch (e) {
+      $("td-note").textContent = "Lost contact with the node.";
+    }
+    $("td-start").disabled = false;
+  }
+  $("td-start").addEventListener("click", tdCheck);
   drJobPoll();
 
   const TABS = ["status", "networks", "devices", "watchdogs", "system"];
