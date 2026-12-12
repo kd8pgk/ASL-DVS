@@ -94,6 +94,7 @@ class FakeRouter:
         self.mode = mode
         self.pw = "goodpass"
         self.after_mode = "stock"
+        self.upgrade_reply = None
         self.version = "3.300"
         self.reboot_pings = 0
         self.await_recovery = False
@@ -179,6 +180,8 @@ class FakeRouter:
         if command.startswith("sysupgrade -n -v"):
             self.mode = "rebooting"
             self.reboot_pings = 4
+            if self.upgrade_reply:
+                return self.upgrade_reply
             return 0, "Commencing upgrade. Closing all shell sessions.\n"
         if command.startswith("cat /etc/openwrt_release"):
             return 0, "DISTRIB_RELEASE='%s'\nphy0\n" % self.version
@@ -807,6 +810,27 @@ class Refusals(unittest.TestCase):
             self.assertEqual(s["state"], "fail")
             self.assertIn("Router accepts the image (sysupgrade -T)", failed(s))
             self.assertIn("Method B", " ".join(t["detail"] for t in s["tests"]))
+        finally:
+            r.stop()
+
+    def test_dropped_ubus_call_after_commencing_counts_as_started(self):
+        router = FakeRouter("stock")
+        router.upgrade_reply = (1, "Sat Oct 17 22:02:56 GMT 2026 upgrade: Commencing upgrade. Closing all shell sessions.\n"
+                                   "Command failed: ubus call system sysupgrade { \"path\": \"/tmp/fw.bin\" } (Connection failed)\n")
+        r = Rig(router)
+        try:
+            r.login()
+            r.api.call("POST", "/api/settings", {"nic": "eth9", "password": "goodpass", "label_ok": True, "unverified_ok": True})
+            for sid in ("preflight", "locate"):
+                self.assertEqual(r.step(sid)["state"], "pass")
+            r.download("GL.iNet")
+            r.api.call("POST", "/api/settings", {"fw": GL_NAME})
+            for sid in ("firmware", "network", "backup", "stage"):
+                s = r.step(sid)
+                self.assertEqual(s["state"], "pass", (sid, failed(s)))
+            s = r.step("flash", confirm="FLASH")
+            self.assertEqual(s["state"], "pass", failed(s))
+            self.assertIn("Commencing upgrade", r.names(s) and s["tests"][-1]["detail"])
         finally:
             r.stop()
 
