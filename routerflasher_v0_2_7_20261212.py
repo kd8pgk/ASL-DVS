@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 
 import argparse
 import atexit
@@ -2365,7 +2365,7 @@ def step_flash():
         jlog("Flashing. Do not unplug the power.")
         rc, out = ssh_run(ip, SECRET["password"], "sysupgrade -n -v /tmp/fw.bin", 90)
         bad = re.search(r"image check failed|invalid image|permission denied|not found|cannot|no such file", out, re.I)
-        started = rc in (0, 255) and not bad
+        started = ("Commencing upgrade" in out and not bad) or (rc in (0, 255) and not bad)
         tadd(tests, "Flash command started", started, (out.strip()[-300:] or "the connection closed as the router restarted"))
     else:
         jlog("Uploading to the recovery page. Do not unplug the power.")

@@ -1,6 +1,10 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_6_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_7_20261212.py`. Newest entries first.
+
+## 0.2.7 (2026-12-12)
+
+- **Method A on OpenWrt 25.12 no longer fails a flash that started.** Found on a real run: the router printed "Commencing upgrade. Closing all shell sessions." and began flashing, but it closes the ssh session on purpose, so `sysupgrade` ended with "Command failed: ubus call system sysupgrade … (Connection failed)" and exit code 1, and Flash failed "Flash command started". Wait for the router could then not run. "Commencing upgrade" now counts as started, unless the reply also shows a failed image check or another known error.
 
 ## 0.2.6 (2026-12-12)
 
