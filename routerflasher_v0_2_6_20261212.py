@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 
 import argparse
 import atexit
@@ -120,9 +120,9 @@ STEP_DEFS = [
     {"id": "backup", "title": "Back up the router", "only": "A"},
     {"id": "stage", "title": "Prepare the router", "only": ""},
     {"id": "flash", "title": "Flash", "only": ""},
-    {"id": "restore", "title": "Restore this PC's network", "only": ""},
     {"id": "wait", "title": "Wait for the router", "only": ""},
     {"id": "verify", "title": "Verify", "only": ""},
+    {"id": "restore", "title": "Restore this PC's network", "only": ""},
     {"id": "report", "title": "Report", "only": ""},
 ]
 STEP_IDS = [s["id"] for s in STEP_DEFS]
@@ -219,7 +219,8 @@ def run(argv, timeout=20, env=None, inp=None):
         rc, out = 126, str(exc)
     else:
         rc, out = p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
-    if log_wanted() or rc != 0:
+    quiet = rc == 0 and [str(a) for a in argv[:2]] in (["ip", "-j"], ["ssh", "-V"])
+    if (log_wanted() and not quiet) or rc != 0:
         tail = " | ".join(x.strip() for x in out.strip().splitlines()[-4:] if x.strip())
         flog("$ %s  -> rc %d in %.1f s%s" % (" ".join(str(a) for a in argv)[:400], rc, time.time() - t0,
                                               (": " + tail[:400]) if tail else ""))
@@ -448,7 +449,7 @@ def addr_del(nic, cidr, rec=None):
         return False, "bad address"
     if not WINDOWS:
         rc, out = run(["ip", "addr", "del", cidr, "dev", nic], 8)
-        return rc == 0 or "Cannot assign" in out, out
+        return rc == 0 or "Cannot assign" in out or "Address not found" in out, out
     idx = rec.get("index") or (nic_info(nic) or {}).get("index")
     if not idx:
         return False, "no port named %s" % nic
@@ -1607,7 +1608,9 @@ def uboot_upload(ip, path):
             continue
         if re.search(r"fail|error|invalid|wrong|not support", text, re.I):
             return {"ok": False, "action": action, "field": field, "detail": "the router refused it: " + re.sub(r"<[^>]+>", " ", text)[:200].strip()}
-        return {"ok": True, "action": action, "field": field, "detail": "answered %d to POST %s" % (status, action)}
+        said = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text))).strip()
+        return {"ok": True, "action": action, "field": field,
+                "detail": "answered %d to POST %s%s" % (status, action, ("; the page says: " + said[:160]) if said else "")}
     return {"ok": False, "action": "", "field": "", "detail": last}
 
 
@@ -1683,6 +1686,8 @@ def net_restore(quick=False):
         return tests
     nic = net["nic"]
     done, out = addr_del(nic, net["added"], net.get("rec"))
+    if "Address not found" in out or (not done and net["added"] not in net_before(nic)):
+        done, out = True, "it was already gone"
     tadd(tests, "Temporary address %s removed from %s" % (net["added"], nic), done,
          out.strip() or ("and the port is set to get its address automatically again" if (net.get("rec") or {}).get("dhcp_was_on") else ""))
     now_addrs = net_before(nic)
@@ -1706,7 +1711,7 @@ def net_restore(quick=False):
              "%s now (was %s; the router's network can change with new firmware)" % (", ".join(after), ", ".join(lost)))
     else:
         tadd(tests, "This PC has its own address on the port again", None,
-             "no address yet (was %s); Wait for the router keeps asking for one" % ", ".join(lost))
+             "no address yet (was %s); it usually comes within a minute; if not, unplug the cable for a few seconds" % ", ".join(lost))
     if tests_ok(tests):
         with STATE_LOCK:
             STATE["net"] = {}
@@ -2385,6 +2390,21 @@ def listen_candidates(st):
     return out
 
 
+def wait_hold_temp(nic, held):
+    with STATE_LOCK:
+        net = dict(STATE.get("net") or {})
+    added = net.get("added", "")
+    if not added or not nic or net.get("nic", nic) != nic:
+        return ""
+    n = nic_info(nic)
+    if n and n["carrier"] and added not in n["addrs"]:
+        ok, out, _rec = addr_add(nic, added)
+        held["readd"] += 1
+        jlog("%s was no longer on %s; put it back so the router can be reached at its new address%s"
+             % (added, nic, "" if ok else " (failed: %s)" % out.strip()[:160]))
+    return added
+
+
 def step_wait():
     tests = []
     st = cur_settings()
@@ -2419,15 +2439,20 @@ def step_wait():
     found = None
     t1 = now()
     last_renew = 0.0
+    held = {"readd": 0}
     while now() - t1 < WAIT_UP_SEC:
         if CANCEL.is_set():
             tadd(tests, "Wait", False, "cancelled")
             return tests
+        added = wait_hold_temp(nic, held)
         if nic and now() - t1 > 20 and now() - last_renew > 45:
-            last_renew = now()
             n = nic_info(nic)
-            jlog("not seen yet; %s has %s, asking the router for a new address (%s)"
-                 % (nic, ", ".join(n["addrs"]) if n and n["addrs"] else "no address", renew_dhcp(nic) or "no DHCP client answered"))
+            own = [a for a in (n["addrs"] if n else []) if a != added]
+            if not own:
+                last_renew = now()
+                jlog("not seen yet; %s has %s, asking the router for a new address (%s)"
+                     % (nic, ", ".join(n["addrs"]) if n and n["addrs"] else "no address", renew_dhcp(nic) or "no DHCP client answered"))
+                wait_hold_temp(nic, held)
         for ip in cands:
             if ping(ip) and (tcp_open(ip, 80, 1.5) or tcp_open(ip, 22, 1.5)):
                 p = probe_host(ip)

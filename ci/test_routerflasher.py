@@ -423,14 +423,14 @@ class FlowA(unittest.TestCase):
         self.assertIn("FLASH", s["message"])
         s = r.step("flash", confirm="FLASH")
         self.assertEqual(s["state"], "pass", failed(s))
-        s = r.step("restore")
-        self.assertEqual(s["state"], "pass", failed(s))
         s = r.step("wait")
         self.assertEqual(s["state"], "pass", failed(s))
         s = r.step("verify")
         self.assertEqual(s["state"], "pass", failed(s))
         self.assertEqual(r.names(s)["MAC address is unchanged"], "pass")
         self.assertEqual(r.names(s)["Firmware version matches"], "pass")
+        s = r.step("restore")
+        self.assertEqual(s["state"], "pass", failed(s))
         s = r.step("report")
         self.assertEqual(s["state"], "pass", failed(s))
         st, text = r.api.call("GET", "/api/report")
@@ -504,15 +504,17 @@ class FlowB(unittest.TestCase):
             s = r.step("flash", confirm="FLASH")
             self.assertEqual(s["state"], "pass", failed(s))
             self.assertEqual(router.fw, OW_BYTES)
+            router.host_addrs.remove("192.168.1.2/24")
+            s = r.step("wait")
+            self.assertEqual(s["state"], "pass", failed(s))
+            self.assertEqual(r.state()["wait"]["state"], "openwrt")
+            self.assertIn("192.168.1.2/24", router.host_addrs)
+            s = r.step("verify")
+            self.assertEqual(s["state"], "pass", failed(s))
             s = r.step("restore")
             self.assertEqual(s["state"], "pass", failed(s))
             self.assertEqual(router.host_addrs, before)
             self.assertEqual(r.state()["net"], {})
-            s = r.step("wait")
-            self.assertEqual(s["state"], "pass", failed(s))
-            self.assertEqual(r.state()["wait"]["state"], "openwrt")
-            s = r.step("verify")
-            self.assertEqual(s["state"], "pass", failed(s))
         finally:
             r.stop()
 
@@ -823,7 +825,6 @@ class Refusals(unittest.TestCase):
                 self.assertEqual(s["state"], "pass", (sid, failed(s)))
             router.after_mode = "off"
             self.assertEqual(r.step("flash", confirm="FLASH")["state"], "pass")
-            self.assertEqual(r.step("restore")["state"], "pass")
             r.mod.WAIT_UP_SEC = 1
             s = r.step("wait")
             self.assertEqual(s["state"], "fail")
@@ -1081,6 +1082,39 @@ class LinuxParts(unittest.TestCase):
             self.assertFalse(m.login_ok(""))
             self.assertIn("Access code shown in the terminal", m.page_text())
             self.assertIn("/home/you/glinet_fw/", m.page_text())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_restore_passes_when_the_address_is_already_gone(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            m.WINDOWS = False
+            m.run = lambda argv, timeout=20, env=None, inp=None: (2, "Error: ipv4: Address not found.")
+            m.net_before = lambda nic: []
+            m.renew_dhcp = lambda nic: "nmcli device connect"
+            m.time = types.SimpleNamespace(sleep=lambda s: None, time=m.time.time, strftime=m.time.strftime)
+            with m.STATE_LOCK:
+                m.STATE["net"] = {"nic": "eno2", "added": "192.168.1.2/24", "before": [], "rec": {}}
+            tests = m.net_restore()
+            self.assertTrue(m.tests_ok(tests), tests)
+            self.assertEqual(tests[0]["detail"], "it was already gone")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_quiet_reads_stay_out_of_the_log(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            m.log_wanted = lambda: True
+            seen = []
+            m.flog = lambda text: seen.append(text)
+            m.run([sys.executable, "-c", "pass"])
+            m.run(["ip", "-j", "addr"])
+            m.run(["ssh", "-V"])
+            self.assertEqual(len(seen), 1, seen)
+            m.run(["ip", "-j", "no-such-object"])
+            self.assertEqual(len(seen), 2, seen)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
