@@ -792,6 +792,18 @@ class Web(unittest.TestCase):
         self.assertIn(b"RouterFlasher", page)
         self.assertEqual(api.call("POST", "/api/login", {"password": "x"}, xhr=False)[0], 403)
 
+    def test_ticking_the_label_box_is_saved_on_its_own(self):
+        r = self.rig
+        r.login()
+        st, page = r.api.call("GET", "/")
+        self.assertIn(b"addEventListener('change',saveLabel)", page)
+        self.assertIn(b"await saveIfDirty();var body={step:id}", page)
+        st, s = r.api.call("POST", "/api/settings", {"label_ok": True})
+        self.assertEqual(st, 200)
+        self.assertTrue(s["settings"]["label_ok"])
+        st, s = r.api.call("POST", "/api/settings", {"label_ok": False})
+        self.assertFalse(s["settings"]["label_ok"])
+
     def test_only_this_pc_can_talk_to_it(self):
         api = Api(self.rig.api.port)
         self.assertEqual(api.call("GET", "/api/ping", headers={"Host": "192.168.1.9:5555"})[0], 400)

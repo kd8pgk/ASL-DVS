@@ -1,6 +1,11 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_2_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_3_20261212.py`. Newest entries first.
+
+## 0.2.3 (2026-12-12)
+
+- **Ticking "I read the label…" counts at once.** The box was saved only by the Save button, and the page's refresh every few seconds put it back to the saved value, so a tick followed by Run this step on Find the router still failed "Model is confirmed". Ticking or unticking now saves it straight away.
+- **Run this step saves first.** A typed router address or password, a chosen port or the tick that has not been saved yet is saved before the step runs. Enter in the router password box saves it too.
 
 ## 0.2.2 (2026-12-12)
 

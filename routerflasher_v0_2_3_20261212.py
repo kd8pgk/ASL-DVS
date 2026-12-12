@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 import argparse
 import atexit
@@ -3075,13 +3075,16 @@ if(document.activeElement!==$('s-ip'))$('s-ip').value=s.router_ip;
 $('s-label').checked=!!s.label_ok;$('pw-note').textContent=s.password_set?'password is held in memory only':'not set'}
 async function loadNics(){var j=await api('GET','/api/nics');NICS=j.nics}
 function saveBody(){var b={nic:$('s-nic').value,router_ip:$('s-ip').value.trim(),label_ok:$('s-label').checked};var pw=$('s-pw').value;if(pw){b.password=pw}return b}
+function settingsDirty(){var s=S.settings;return !!$('s-pw').value||$('s-ip').value.trim()!==(s.router_ip||'')||($('s-nic').value||'')!==(s.nic||'')||$('s-label').checked!==!!s.label_ok}
+async function saveIfDirty(){if(settingsDirty()){S=await api('POST','/api/settings',saveBody());$('s-pw').value=''}}
+async function saveLabel(){await act(async function(){S=await api('POST','/api/settings',{label_ok:$('s-label').checked})})}
 async function saveSettings(){await act(async function(){S=await api('POST','/api/settings',saveBody());$('s-pw').value=''})}
 async function where(){await act(async function(){say('Looking for the router...');var j=await api('POST','/api/whereami',{nic:$('s-nic').value,ip:$('s-ip').value.trim()});NICS=j.nics;var box=$('where');box.textContent='';
 var t=h('table',{},h('tr',{},h('th',{text:'Address'}),h('th',{text:'Answers ping'}),h('th',{text:'Ports 22 / 80 / 443'}),h('th',{text:'It looks like'})));
 j.probes.forEach(function(p){t.appendChild(h('tr',{},h('td',{text:p.ip}),h('td',{text:p.ping?'yes':'no'}),h('td',{text:['22','80','443'].map(function(x){return p.ports[x]?'open':'closed'}).join(' / ')}),h('td',{text:p.label+(p.title?' ('+p.title+')':'')})))});
 box.appendChild(t);box.appendChild(h('div',{cls:'hint',text:j.found?('Found: '+j.found.ip+' is '+j.found.label+'.'):'Nothing answered. Check that the cable is in the router LAN port and that the router has power.'}));say('')})}
 function testList(tests){if(!tests||!tests.length)return null;var ul=h('ul',{cls:'tests'});tests.forEach(function(t){ul.appendChild(h('li',{},h('span',{cls:'lv '+t.level,text:t.level}),h('span',{},h('span',{text:t.name}),t.detail?h('span',{cls:'dt',text:' - '+t.detail}):null)))});return ul}
-function runBtn(id,label,extra){var o=S.order.filter(function(x){return x.id===id})[0],st=S.steps[id].state;var b=h('button',{cls:'go',type:'button',text:label||(st==='pass'?'Run again':'Run this step'),onclick:function(){act(async function(){var body={step:id};if(extra)for(var k in extra)body[k]=extra[k]();await api('POST','/api/step/run',body)})}});
+function runBtn(id,label,extra){var o=S.order.filter(function(x){return x.id===id})[0],st=S.steps[id].state;var b=h('button',{cls:'go',type:'button',text:label||(st==='pass'?'Run again':'Run this step'),onclick:function(){act(async function(){await saveIfDirty();var body={step:id};if(extra)for(var k in extra)body[k]=extra[k]();await api('POST','/api/step/run',body)})}});
 if(o.blocked||(J&&J.state==='running'))b.disabled=true;return b}
 function controls(id,o){var st=S.steps[id].state,box=h('div',{cls:'row'});
 if(id==='preflight'&&!S.windows&&S.missing&&S.missing.length){var ib=h('button',{type:'button',text:'Install missing packages ('+S.missing.join(', ')+')',onclick:function(){act(function(){return api('POST','/api/deps/install',{})})}});if(J&&J.state==='running')ib.disabled=true;box.appendChild(ib)}
@@ -3127,7 +3130,7 @@ var sig=JSON.stringify([S,J,LIB,LOOK]);showApp();fillSettings();if(sig!==last||f
 if(!$('app').hidden){timer=setTimeout(function(){refresh(false)},(J&&J.state==='running')?1000:4000)}}
 async function boot(){try{await loadNics()}catch(e){}await refresh(true)}
 $('login-form').addEventListener('submit',doLogin);$('logout').addEventListener('click',doLogout);
-$('b-save').addEventListener('click',saveSettings);$('b-where').addEventListener('click',where);
+$('b-save').addEventListener('click',saveSettings);$('s-label').addEventListener('change',saveLabel);$('s-pw').addEventListener('keydown',function(e){if(e.key==='Enter')saveSettings()});$('b-where').addEventListener('click',where);
 $('b-nics').addEventListener('click',function(){act(loadNics)});
 $('b-cancel').addEventListener('click',function(){act(function(){return api('POST','/api/job/cancel',{})})});
 $('b-restore').addEventListener('click',function(){act(async function(){var j=await api('POST','/api/net/restore',{});say(j.ok?'Network restored.':'Network could not be fully restored: '+j.tests.filter(function(t){return t.level==='fail'}).map(function(t){return t.name}).join('; '),!j.ok)})});
