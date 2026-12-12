@@ -1,6 +1,15 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_1_20261208.py`. Newest entries first.
+Current file: `routerflasher_v0_2_2_20261212.py`. Newest entries first.
+
+## 0.2.2 (2026-12-12)
+
+- **Firmware lookup without internet says why.** When both lookups fail because this PC cannot look up names or reach the internet, the Firmware card explains it: if the PC's default route goes to the router (192.168.8.1 or 192.168.1.1), the cable to the router has taken the internet route and the router has none, so unplug the cable for a moment, look up and download, then plug it back in; or plug the router's WAN port into the home network; or use a file from this PC. Seen on a Linux laptop, where the wired port is preferred over Wi-Fi.
+- **No offline-only rows.** The known GL.iNet build that the vendor site did not list (3.216, no published hash) is left out of a lookup that failed for want of internet, since it could not be downloaded either.
+- **A failed lookup is not kept.** Only a lookup with no errors is reused for 10 minutes.
+- **Find the router looks further when nothing answers.** Two new rows on the card:
+  - **Other devices seen on *port*** reads the PC's neighbour table for that port (`ip neigh`, or `Get-NetNeighbor` on Windows) and tries up to four addresses that are not the usual ones. A router someone gave another address (for example 192.168.10.1) is found and used from then on. Otherwise it lists what it saw, to type into Router address, or says nothing has talked on the port (router still starting, or the cable in WAN).
+  - **The port asks the router for an address**, shown when the port has no address. Linux: what NetworkManager says about the port (unmanaged, no active connection, still asking, or a fixed "manual" address), with the command or setting that fixes it. Windows: whether the port uses DHCP. Only the port's number reaches PowerShell.
 
 ## 0.2.1 (2026-12-08)
 

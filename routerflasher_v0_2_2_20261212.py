@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 import argparse
 import atexit
@@ -133,7 +133,7 @@ SECRET = {"password": ""}
 JOB_LOCK = threading.Lock()
 JOB = {"id": 0, "step": "", "kind": "", "state": "idle", "log": [], "progress": None, "started": 0.0, "ended": 0.0}
 CANCEL = threading.Event()
-LOOKUP_CACHE = {"t": 0.0, "items": [], "errors": {}}
+LOOKUP_CACHE = {"t": 0.0, "items": [], "errors": {}, "offline": ""}
 NET_TIMER = {"timer": None}
 
 
@@ -484,6 +484,66 @@ def neigh_mac(ip, nic=""):
         if e.get("lladdr"):
             return e["lladdr"].lower()
     return ""
+
+
+def neighbour_ok(ip, mac):
+    if not valid_ip(ip) or ip.endswith(".255") or ip.endswith(".0"):
+        return False
+    mac = (mac or "").lower().replace("-", ":")
+    return bool(re.match(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$", mac)) and mac not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff")
+
+
+def nic_neighbours(n):
+    out = []
+    if WINDOWS:
+        idx = n.get("index")
+        if not isinstance(idx, int):
+            return out
+        rows = ps_json("Get-NetNeighbor -InterfaceIndex %d -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+                       "Select-Object IPAddress,LinkLayerAddress,@{n='State';e={[string]$_.State}}" % idx, 15)
+        for r in (rows if isinstance(rows, list) else [rows] if isinstance(rows, dict) else []):
+            ip, mac, state = str(r.get("IPAddress") or ""), str(r.get("LinkLayerAddress") or ""), str(r.get("State") or "")
+            if state not in ("Unreachable", "Incomplete", "Permanent") and neighbour_ok(ip, mac):
+                out.append({"ip": ip, "mac": mac.replace("-", ":").lower(), "state": state})
+        return out
+    for e in ip_json("neigh", "show", "dev", n["name"]):
+        ip, mac = str(e.get("dst") or ""), str(e.get("lladdr") or "")
+        state = " ".join(e.get("state") or [])
+        if not re.search(r"FAILED|INCOMPLETE|NOARP|PERMANENT", state) and neighbour_ok(ip, mac):
+            out.append({"ip": ip, "mac": mac.lower(), "state": state})
+    return out
+
+
+def nm_port_state(n):
+    if WINDOWS:
+        if n.get("dhcp"):
+            return True, "Windows asks for an address automatically (DHCP is on) on %s" % n["name"]
+        return None, ("%s has a fixed address set; in Settings > Network > Ethernet > IP assignment choose Automatic (DHCP)" % n["name"])
+    if not have("nmcli"):
+        return None, ""
+    rc, out = run(["nmcli", "-t", "-f", "DEVICE,STATE,CONNECTION", "device", "status"], 8)
+    row = None
+    for line in out.splitlines():
+        parts = re.split(r"(?<!\\):", line)
+        if len(parts) >= 3 and parts[0] == n["name"]:
+            row = (parts[1], parts[2].replace("\\:", ":"))
+    if rc != 0 or not row:
+        return None, "NetworkManager does not list %s" % n["name"]
+    state, conn = row
+    if state == "unmanaged":
+        return None, ("NetworkManager ignores %s (unmanaged), so nothing asks the router for an address; "
+                      "run: sudo nmcli device set %s managed yes" % (n["name"], n["name"]))
+    if state.startswith("connecting"):
+        return None, "NetworkManager is still asking for an address on %s (%s)" % (n["name"], state)
+    if state != "connected" or not conn or conn == "--":
+        return None, ("no connection is active on %s (%s); run: sudo nmcli device connect %s"
+                      % (n["name"], state or "unknown", n["name"]))
+    rc, method = run(["nmcli", "-g", "ipv4.method", "connection", "show", conn], 8)
+    method = method.strip()
+    if rc == 0 and method == "manual":
+        return None, ("connection '%s' on %s uses a fixed address (manual) and does not ask the router; "
+                      "set it to Automatic (DHCP) in the network settings" % (conn, n["name"]))
+    return True, "connection '%s' on %s, IPv4 method %s" % (conn, n["name"], method or "unknown")
 
 
 def probe_nic(nic=None):
@@ -1295,10 +1355,34 @@ def lookup_glinet():
     return items, errors
 
 
+OFFLINE_RE = re.compile(r"name resolution|Name or service not known|getaddrinfo|Errno -[235]\b|11001|11004|"
+                        r"Network is unreachable|No route to host|nodename nor servname", re.I)
+
+
+def offline_hint(errors):
+    if not errors or not all(OFFLINE_RE.search(e) for e in errors.values()):
+        return ""
+    prof = profile()
+    routers = (prof["stock_ip"], prof["openwrt_ip"])
+    try:
+        nics = nic_list()
+    except Exception:
+        nics = []
+    via = [n["name"] for n in nics if any(g in routers for g in n.get("gateways") or [])]
+    if via:
+        return ("This PC cannot reach the internet: its internet traffic goes to the router on %s (%s), and the router "
+                "has no internet of its own. Unplug the cable from this PC for a moment so it goes back to its other "
+                "connection (Wi-Fi), press Look up firmware online again and Download, then plug the cable back in and "
+                "run this step. Or plug the router's WAN port into your home network, or use a file from this PC below."
+                % (", ".join(via), ", ".join(sorted({g for n in nics if n["name"] in via for g in n["gateways"] if g in routers}))))
+    return ("This PC cannot reach the internet (no name lookups). Connect it to your home network (Wi-Fi is fine) and "
+            "press Look up firmware online again, or use a file from this PC below.")
+
+
 def lookup_all(force=False):
     with STATE_LOCK:
-        if not force and LOOKUP_CACHE["items"] and now() - LOOKUP_CACHE["t"] < 600:
-            return {"items": LOOKUP_CACHE["items"], "errors": LOOKUP_CACHE["errors"], "cached": True}
+        if not force and LOOKUP_CACHE["items"] and not LOOKUP_CACHE["errors"] and now() - LOOKUP_CACHE["t"] < 600:
+            return {"items": LOOKUP_CACHE["items"], "errors": LOOKUP_CACHE["errors"], "offline": "", "cached": True}
     items, errors = [], {}
     try:
         ow, ow_err = lookup_openwrt()
@@ -1314,9 +1398,12 @@ def lookup_all(force=False):
             errors["GL.iNet"] = "; ".join(gl_err)[:300]
     except (ValueError, OSError) as exc:
         errors["GL.iNet"] = str(exc)[:200]
+    offline = offline_hint(errors)
+    if offline:
+        items = [i for i in items if i["verified"] or i["source"] != "GL.iNet" or "known build" not in i.get("note", "")]
     with STATE_LOCK:
-        LOOKUP_CACHE.update(t=now(), items=items, errors=errors)
-    return {"items": items, "errors": errors, "cached": False}
+        LOOKUP_CACHE.update(t=now(), items=items, errors=errors, offline=offline)
+    return {"items": items, "errors": errors, "offline": offline, "cached": False}
 
 
 def lib_store(tmp, name, source, url, sha, expected, confirmed):
@@ -1852,6 +1939,30 @@ def step_locate():
     for p in probes:
         jlog("probe %s: ping=%s ports=%s -> %s" % (p["ip"], p["ping"], p["ports"], p["state"]))
     found = next((p for p in probes if p["state"] != "silent"), None)
+    if not nic["addrs"]:
+        ok, why = nm_port_state(nic)
+        if why:
+            tadd(tests, "The port asks the router for an address", ok, why)
+    if not found:
+        tried = {p["ip"] for p in probes}
+        own = {a.split("/")[0] for a in nic["addrs"]}
+        seen = [x for x in nic_neighbours(nic) if x["ip"] not in tried and x["ip"] not in own]
+        for x in seen[:4]:
+            if CANCEL.is_set():
+                break
+            q = probe_host(x["ip"], nic["name"])
+            jlog("neighbour %s (%s): ping=%s ports=%s -> %s" % (x["ip"], x["mac"], q["ping"], q["ports"], q["state"]))
+            probes.append(q)
+            if q["state"] != "silent" and not found:
+                found = q
+        listed = ", ".join("%s (%s)" % (x["ip"], x["mac"]) for x in seen[:8])
+        if found:
+            tadd(tests, "Other devices seen on %s" % nic["name"], True,
+                 "%s answered at an address someone set before; it is used from now on" % found["ip"])
+        else:
+            tadd(tests, "Other devices seen on %s" % nic["name"], None,
+                 ("seen: %s, but none answers like a router; if one is the router, type it into Router address and run this step again" % listed)
+                 if seen else "no other device has talked on %s; the router may still be starting, or the cable is in its WAN port" % nic["name"])
     if not tadd(tests, "Something answers", found is not None,
                 "no answer on %s; check the LAN port (not WAN), power, and try recovery mode" % ", ".join(p["ip"] for p in probes) if not found else "%s is %s" % (found["ip"], LABELS.get(found["state"], found["state"]))):
         with STATE_LOCK:
@@ -2578,7 +2689,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_lookup(self, q):
         with STATE_LOCK:
-            self.send_json(200, {"items": list(LOOKUP_CACHE["items"]), "errors": dict(LOOKUP_CACHE["errors"]), "cached": True})
+            self.send_json(200, {"items": list(LOOKUP_CACHE["items"]), "errors": dict(LOOKUP_CACHE["errors"]),
+                                 "offline": LOOKUP_CACHE["offline"], "cached": True})
 
     def post_lookup(self, body):
         self.send_json(200, lookup_all(force=True))
@@ -2997,7 +3109,7 @@ async function setMethod(m){await act(async function(){S=await api('POST','/api/
 function firmwareView(){var d=h('div',{});var r=h('div',{cls:'row'});
 r.appendChild(h('button',{type:'button',text:'Look up firmware online',onclick:function(){act(async function(){say('Asking the vendor sites...');LOOK=await api('POST','/api/firmware/lookup',{});say('')})}}));
 r.appendChild(h('span',{cls:'hint',text:'GL.iNet and OpenWrt; the PC downloads, not the router.'}));d.appendChild(r);
-if(LOOK){var errs=Object.keys(LOOK.errors||{});errs.forEach(function(k){d.appendChild(h('div',{cls:'err',text:k+' lookup failed: '+LOOK.errors[k]+'. You can still use a file from this PC below.'}))});
+if(LOOK){var errs=Object.keys(LOOK.errors||{});if(LOOK.offline)d.appendChild(h('div',{cls:'err',text:LOOK.offline}));errs.forEach(function(k){d.appendChild(h('div',{cls:'err',text:k+' lookup failed: '+LOOK.errors[k]+'. You can still use a file from this PC below.'}))});
 if(LOOK.items.length){var t=h('table',{},h('tr',{},h('th',{text:'Source'}),h('th',{text:'Version'}),h('th',{text:'File'}),h('th',{text:'Hash'}),h('th',{text:''})));
 LOOK.items.forEach(function(i){t.appendChild(h('tr',{},h('td',{text:i.source}),h('td',{text:i.version}),h('td',{text:i.name,title:i.note}),h('td',{text:i.verified?'vendor value':'none published'}),h('td',{},h('button',{type:'button',text:'Download',disabled:(J&&J.state==='running')?'disabled':false,onclick:function(){act(function(){return api('POST','/api/firmware/download',{id:i.id})})}}))))});d.appendChild(t)}}
 d.appendChild(h('div',{cls:'hint',text:'Firmware library on this PC:'}));

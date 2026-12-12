@@ -552,6 +552,47 @@ class Refusals(unittest.TestCase):
         finally:
             r.stop()
 
+    def test_router_found_among_neighbours(self):
+        router = FakeRouter("stock")
+        router.ip = lambda: "192.168.50.1" if router.mode == "stock" else ""
+        router.host_addrs = ["192.168.50.20/24"]
+        r = Rig(router)
+        try:
+            r.mod.nic_neighbours = lambda n: [{"ip": "192.168.50.20", "mac": "aa:aa:aa:aa:aa:09", "state": "REACHABLE"},
+                                              {"ip": "192.168.50.7", "mac": "11:22:33:44:55:66", "state": "STALE"},
+                                              {"ip": "192.168.50.1", "mac": router.mac, "state": "REACHABLE"}]
+            r.login()
+            r.api.call("POST", "/api/settings", {"nic": "eth9"})
+            self.assertEqual(r.step("preflight")["state"], "pass")
+            s = r.step("locate")
+            names = r.names(s)
+            self.assertEqual(names["Other devices seen on eth9"], "pass")
+            self.assertEqual(names["Something answers"], "pass")
+            self.assertNotIn("The port asks the router for an address", names)
+            self.assertEqual(r.state()["settings"]["router_ip"], "192.168.50.1")
+            self.assertEqual(r.state()["locate"]["state"], "stock_gl")
+        finally:
+            r.stop()
+
+    def test_nothing_answers_lists_neighbours_and_the_address_manager(self):
+        router = FakeRouter("off")
+        router.host_addrs = []
+        r = Rig(router)
+        try:
+            r.mod.nic_neighbours = lambda n: [{"ip": "192.168.50.7", "mac": "11:22:33:44:55:66", "state": "STALE"}]
+            r.mod.nm_port_state = lambda n: (None, "NetworkManager ignores eth9 (unmanaged)")
+            r.login()
+            r.api.call("POST", "/api/settings", {"nic": "eth9"})
+            r.step("preflight")
+            s = r.step("locate")
+            t = {x["name"]: x for x in s["tests"]}
+            self.assertIn("192.168.50.7 (11:22:33:44:55:66)", t["Other devices seen on eth9"]["detail"])
+            self.assertEqual(t["Other devices seen on eth9"]["level"], "warn")
+            self.assertIn("unmanaged", t["The port asks the router for an address"]["detail"])
+            self.assertEqual(t["Something answers"]["level"], "fail")
+        finally:
+            r.stop()
+
     def test_nothing_answers(self):
         r = Rig(FakeRouter("off"))
         try:
@@ -977,6 +1018,81 @@ class LinuxParts(unittest.TestCase):
             self.assertEqual(m.missing_packages(), ["openssh-client"])
             m.WINDOWS = True
             self.assertEqual(m.missing_packages(), [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_offline_lookup_explains_the_router_cable(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            dns = "<urlopen error [Errno -3] Temporary failure in name resolution>"
+            m.nic_list = lambda: [{"name": "enx1", "gateways": ["192.168.8.1"]}, {"name": "wlp2s0", "gateways": ["10.0.0.1"]}]
+            hint = m.offline_hint({"OpenWrt": dns, "GL.iNet": "https://dl.gl-inet.com/router/ar300m16: " + dns})
+            self.assertIn("goes to the router on enx1 (192.168.8.1)", hint)
+            self.assertIn("Unplug the cable", hint)
+            self.assertEqual(m.offline_hint({"OpenWrt": dns, "GL.iNet": "HTTP Error 500"}), "")
+            self.assertEqual(m.offline_hint({}), "")
+            m.nic_list = lambda: [{"name": "wlp2s0", "gateways": []}]
+            self.assertIn("no name lookups", m.offline_hint({"OpenWrt": "[Errno 101] Network is unreachable"}))
+            m.lookup_openwrt = lambda: ([], [dns])
+            m.lookup_glinet = lambda: ([{"id": "glinet:old.bin", "source": "GL.iNet", "version": "3.216", "name": "old.bin",
+                                         "sha256": "", "verified": False, "note": "known build; the vendor site did not list it"}], [dns])
+            r = m.lookup_all(force=True)
+            self.assertEqual(r["items"], [], "a known build cannot be downloaded without internet")
+            self.assertTrue(r["offline"])
+            m.lookup_openwrt = lambda: ([{"id": "o", "source": "OpenWrt", "version": "24.10.0", "name": "o.bin",
+                                          "sha256": "a" * 64, "verified": True, "note": ""}], [])
+            r = m.lookup_all()
+            self.assertFalse(r["cached"], "a failed lookup is not kept")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_neighbours_and_networkmanager(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            m.WINDOWS = False
+            m.ip_json = lambda *a: [
+                {"dst": "192.168.10.1", "dev": "eno2", "lladdr": "94:83:C4:AA:BB:CC", "state": ["STALE"]},
+                {"dst": "192.168.10.9", "dev": "eno2", "state": ["FAILED"]},
+                {"dst": "192.168.10.255", "dev": "eno2", "lladdr": "ff:ff:ff:ff:ff:ff", "state": ["NOARP"]},
+                {"dst": "8.8.8.8", "dev": "eno2", "lladdr": "94:83:c4:aa:bb:cc", "state": ["REACHABLE"]}]
+            self.assertEqual(m.nic_neighbours({"name": "eno2"}), [{"ip": "192.168.10.1", "mac": "94:83:c4:aa:bb:cc", "state": "STALE"}])
+            m.have = lambda c: c == "nmcli"
+            answers = {}
+
+            def fake_run(argv, timeout=20, env=None, inp=None):
+                if argv[:3] == ["nmcli", "-t", "-f"]:
+                    return 0, answers["dev"]
+                return 0, answers.get("method", "auto")
+            m.run = fake_run
+            n = {"name": "eno2"}
+            answers["dev"] = "eno1:connected:Wired connection 1\neno2:unmanaged:\nwlp3s0:connected:Home\\:5G\n"
+            ok, why = m.nm_port_state(n)
+            self.assertIsNone(ok)
+            self.assertIn("sudo nmcli device set eno2 managed yes", why)
+            answers["dev"] = "eno2:disconnected:--\n"
+            self.assertIn("sudo nmcli device connect eno2", m.nm_port_state(n)[1])
+            answers["dev"] = "eno2:connecting (getting IP configuration):Wired connection 2\n"
+            self.assertIn("still asking", m.nm_port_state(n)[1])
+            answers["dev"] = "eno2:connected:Wired connection 2\n"
+            answers["method"] = "manual\n"
+            ok, why = m.nm_port_state(n)
+            self.assertIsNone(ok)
+            self.assertIn("fixed address (manual)", why)
+            answers["method"] = "auto\n"
+            self.assertTrue(m.nm_port_state(n)[0])
+            m.have = lambda c: False
+            self.assertEqual(m.nm_port_state(n), (None, ""))
+            m.WINDOWS = True
+            self.assertTrue(m.nm_port_state({"name": "Ethernet", "dhcp": True})[0])
+            self.assertIn("Automatic (DHCP)", m.nm_port_state({"name": "Ethernet", "dhcp": False})[1])
+            m.ps_json = lambda script, timeout=25: [
+                {"IPAddress": "192.168.10.1", "LinkLayerAddress": "94-83-C4-AA-BB-CC", "State": "Stale"},
+                {"IPAddress": "192.168.10.255", "LinkLayerAddress": "FF-FF-FF-FF-FF-FF", "State": "Permanent"},
+                {"IPAddress": "192.168.10.5", "LinkLayerAddress": "00-00-00-00-00-00", "State": "Unreachable"}]
+            self.assertEqual(m.nic_neighbours({"name": "Ethernet", "index": 7}), [{"ip": "192.168.10.1", "mac": "94:83:c4:aa:bb:cc", "state": "Stale"}])
+            self.assertEqual(m.nic_neighbours({"name": "Ethernet", "index": "7; rm"}), [])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
