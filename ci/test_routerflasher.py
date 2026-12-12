@@ -980,6 +980,32 @@ class LinuxParts(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_offline_lookup_explains_the_router_cable(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            dns = "<urlopen error [Errno -3] Temporary failure in name resolution>"
+            m.nic_list = lambda: [{"name": "enx1", "gateways": ["192.168.8.1"]}, {"name": "wlp2s0", "gateways": ["10.0.0.1"]}]
+            hint = m.offline_hint({"OpenWrt": dns, "GL.iNet": "https://dl.gl-inet.com/router/ar300m16: " + dns})
+            self.assertIn("goes to the router on enx1 (192.168.8.1)", hint)
+            self.assertIn("Unplug the cable", hint)
+            self.assertEqual(m.offline_hint({"OpenWrt": dns, "GL.iNet": "HTTP Error 500"}), "")
+            self.assertEqual(m.offline_hint({}), "")
+            m.nic_list = lambda: [{"name": "wlp2s0", "gateways": []}]
+            self.assertIn("no name lookups", m.offline_hint({"OpenWrt": "[Errno 101] Network is unreachable"}))
+            m.lookup_openwrt = lambda: ([], [dns])
+            m.lookup_glinet = lambda: ([{"id": "glinet:old.bin", "source": "GL.iNet", "version": "3.216", "name": "old.bin",
+                                         "sha256": "", "verified": False, "note": "known build; the vendor site did not list it"}], [dns])
+            r = m.lookup_all(force=True)
+            self.assertEqual(r["items"], [], "a known build cannot be downloaded without internet")
+            self.assertTrue(r["offline"])
+            m.lookup_openwrt = lambda: ([{"id": "o", "source": "OpenWrt", "version": "24.10.0", "name": "o.bin",
+                                          "sha256": "a" * 64, "verified": True, "note": ""}], [])
+            r = m.lookup_all()
+            self.assertFalse(r["cached"], "a failed lookup is not kept")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_old_package_lists_are_updated_once(self):
         tmp = tempfile.mkdtemp(prefix="rflin-")
         try:

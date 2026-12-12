@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 import argparse
 import atexit
@@ -133,7 +133,7 @@ SECRET = {"password": ""}
 JOB_LOCK = threading.Lock()
 JOB = {"id": 0, "step": "", "kind": "", "state": "idle", "log": [], "progress": None, "started": 0.0, "ended": 0.0}
 CANCEL = threading.Event()
-LOOKUP_CACHE = {"t": 0.0, "items": [], "errors": {}}
+LOOKUP_CACHE = {"t": 0.0, "items": [], "errors": {}, "offline": ""}
 NET_TIMER = {"timer": None}
 
 
@@ -1295,10 +1295,34 @@ def lookup_glinet():
     return items, errors
 
 
+OFFLINE_RE = re.compile(r"name resolution|Name or service not known|getaddrinfo|Errno -[235]\b|11001|11004|"
+                        r"Network is unreachable|No route to host|nodename nor servname", re.I)
+
+
+def offline_hint(errors):
+    if not errors or not all(OFFLINE_RE.search(e) for e in errors.values()):
+        return ""
+    prof = profile()
+    routers = (prof["stock_ip"], prof["openwrt_ip"])
+    try:
+        nics = nic_list()
+    except Exception:
+        nics = []
+    via = [n["name"] for n in nics if any(g in routers for g in n.get("gateways") or [])]
+    if via:
+        return ("This PC cannot reach the internet: its internet traffic goes to the router on %s (%s), and the router "
+                "has no internet of its own. Unplug the cable from this PC for a moment so it goes back to its other "
+                "connection (Wi-Fi), press Look up firmware online again and Download, then plug the cable back in and "
+                "run this step. Or plug the router's WAN port into your home network, or use a file from this PC below."
+                % (", ".join(via), ", ".join(sorted({g for n in nics if n["name"] in via for g in n["gateways"] if g in routers}))))
+    return ("This PC cannot reach the internet (no name lookups). Connect it to your home network (Wi-Fi is fine) and "
+            "press Look up firmware online again, or use a file from this PC below.")
+
+
 def lookup_all(force=False):
     with STATE_LOCK:
-        if not force and LOOKUP_CACHE["items"] and now() - LOOKUP_CACHE["t"] < 600:
-            return {"items": LOOKUP_CACHE["items"], "errors": LOOKUP_CACHE["errors"], "cached": True}
+        if not force and LOOKUP_CACHE["items"] and not LOOKUP_CACHE["errors"] and now() - LOOKUP_CACHE["t"] < 600:
+            return {"items": LOOKUP_CACHE["items"], "errors": LOOKUP_CACHE["errors"], "offline": "", "cached": True}
     items, errors = [], {}
     try:
         ow, ow_err = lookup_openwrt()
@@ -1314,9 +1338,12 @@ def lookup_all(force=False):
             errors["GL.iNet"] = "; ".join(gl_err)[:300]
     except (ValueError, OSError) as exc:
         errors["GL.iNet"] = str(exc)[:200]
+    offline = offline_hint(errors)
+    if offline:
+        items = [i for i in items if i["verified"] or i["source"] != "GL.iNet" or "known build" not in i.get("note", "")]
     with STATE_LOCK:
-        LOOKUP_CACHE.update(t=now(), items=items, errors=errors)
-    return {"items": items, "errors": errors, "cached": False}
+        LOOKUP_CACHE.update(t=now(), items=items, errors=errors, offline=offline)
+    return {"items": items, "errors": errors, "offline": offline, "cached": False}
 
 
 def lib_store(tmp, name, source, url, sha, expected, confirmed):
@@ -2578,7 +2605,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_lookup(self, q):
         with STATE_LOCK:
-            self.send_json(200, {"items": list(LOOKUP_CACHE["items"]), "errors": dict(LOOKUP_CACHE["errors"]), "cached": True})
+            self.send_json(200, {"items": list(LOOKUP_CACHE["items"]), "errors": dict(LOOKUP_CACHE["errors"]),
+                                 "offline": LOOKUP_CACHE["offline"], "cached": True})
 
     def post_lookup(self, body):
         self.send_json(200, lookup_all(force=True))
@@ -2997,7 +3025,7 @@ async function setMethod(m){await act(async function(){S=await api('POST','/api/
 function firmwareView(){var d=h('div',{});var r=h('div',{cls:'row'});
 r.appendChild(h('button',{type:'button',text:'Look up firmware online',onclick:function(){act(async function(){say('Asking the vendor sites...');LOOK=await api('POST','/api/firmware/lookup',{});say('')})}}));
 r.appendChild(h('span',{cls:'hint',text:'GL.iNet and OpenWrt; the PC downloads, not the router.'}));d.appendChild(r);
-if(LOOK){var errs=Object.keys(LOOK.errors||{});errs.forEach(function(k){d.appendChild(h('div',{cls:'err',text:k+' lookup failed: '+LOOK.errors[k]+'. You can still use a file from this PC below.'}))});
+if(LOOK){var errs=Object.keys(LOOK.errors||{});if(LOOK.offline)d.appendChild(h('div',{cls:'err',text:LOOK.offline}));errs.forEach(function(k){d.appendChild(h('div',{cls:'err',text:k+' lookup failed: '+LOOK.errors[k]+'. You can still use a file from this PC below.'}))});
 if(LOOK.items.length){var t=h('table',{},h('tr',{},h('th',{text:'Source'}),h('th',{text:'Version'}),h('th',{text:'File'}),h('th',{text:'Hash'}),h('th',{text:''})));
 LOOK.items.forEach(function(i){t.appendChild(h('tr',{},h('td',{text:i.source}),h('td',{text:i.version}),h('td',{text:i.name,title:i.note}),h('td',{text:i.verified?'vendor value':'none published'}),h('td',{},h('button',{type:'button',text:'Download',disabled:(J&&J.state==='running')?'disabled':false,onclick:function(){act(function(){return api('POST','/api/firmware/download',{id:i.id})})}}))))});d.appendChild(t)}}
 d.appendChild(h('div',{cls:'hint',text:'Firmware library on this PC:'}));
