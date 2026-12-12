@@ -1,6 +1,17 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_123_20261211.py`. Newest entries first.
+Current file: `sysmon_v6_13_124_20261212.py`. Newest entries first.
+
+## 6.13.124 (2026-12-12)
+
+SVX tab: smaller checks, a private node check and the callsign suffix. This is a release: new checks, fixes and page logic.
+
+- **Grouped checks.** The SVX tab's checks are in four groups: SvxLink, Reflector login step by step, Private node (the bridge in Asterisk), and Control, ports and log. The copied report shows the groups too.
+- **Reflector login, step by step.** The one "logged in" row is now a row per step: callsign, password set, host and port set, host name found, reachable, SvxLink uses the saved host (an old misspelled host still in the log means a restart is needed), encrypted link, the certificate files for the callsign, logged in, and a signature still pending. "Access denied" right after the certificate request says the reflector has no account for that callsign with that password, and with a suffix that CALL-M is a login of its own apart from CALL.
+- **Private node check, modeled on node 652703.** The bridge node (found by its USRP channel matching SvxLink's ports, then nodemon's bridge list, then 1900) is checked one setting at a time against 652703's working private node: the rpt.conf section and its template, text after the header, rxchannel, duplex, hangtime, althangtime, holdofftelem, telemdefault, telemdynamic, linktolink, nounkeyct and tx_timeout (a value from the template is shown as such), the `[nodes]` line on iax.conf's bindport, the dialplan line in the context iax.conf's `[radio]` uses, chan_usrp in modules.conf and running, the node running in Asterisk, and linked to the main node.
+- **A fix button per row.** Each failed row has its own fix (Set, Set all, Add node, Add, Tidy, Load, Restart Asterisk, Link now), asked first. Files are backed up to `.sysmon-bak` and written whole; comments after a changed value are kept. A fix that needs Asterisk restarted offers the restart.
+- **The header text is no longer a fail.** `[1900](node-main) SVXLink` (text after the header) used to fail the USRP check; Asterisk ignores the text, so it is now an info row with **Tidy**, which turns it into a comment.
+- **Callsign suffix.** The SVX Callsign card takes a suffix (KD8PGK-M) or none; the suffix goes to the SvxLink logics and the EchoLink module keeps its own callsign form with the base callsign. A suffix is 1 to 4 letters or digits; a bare trailing dash counts as none. The shared identity helpers (`_cfgr_id_parse`, `_cfgr_id_render`) know a `svx` form that keeps a suffix already in the file when the callsign is set everywhere.
 
 ## 6.13.123 (2026-12-11)
 

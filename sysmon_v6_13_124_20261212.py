@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.123"
+VERSION      = "6.13.124"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -4068,13 +4068,15 @@ body.tab-edit #zone-content{
         <div style="font-family:var(--sans);font-size:var(--fs-xs);color:#fff;margin-bottom:.6rem">
           Writes the callsign the same way as 44helper's Identity card, Set everywhere: CALLSIGN in
           [SimplexLogic], [RepeaterLogic] and [ReflectorLogic], CALL in [UsrpLogic], and the EchoLink
-          callsign (its -L or -R is kept). Only lines already there change; quotes are kept. It shows the
-          changes first and asks. The service is not restarted.
+          callsign (its -L or -R is kept). A suffix such as -M (KD8PGK-M) gives this node its own login on a
+          reflector, apart from your other nodes: it goes to the SvxLink callsigns only, and EchoLink gets the
+          callsign without it. Only lines already there change; quotes are kept. It shows the changes first
+          and asks. The service is not restarted.
         </div>
         <table class="dvsm-fields">
           <tr><td class="dvsm-lbl">New callsign</td>
             <td class="dvsm-val-cell"><input class="find-inp" id="svx-call" type="text" spellcheck="false"
-              autocomplete="off" maxlength="7" placeholder="3 to 7 letters and digits"
+              autocomplete="off" maxlength="12" placeholder="KD8PGK or KD8PGK-M"
               onkeydown="if(event.key==='Enter')callsignSet('svx');"></td></tr>
         </table>
         <div id="svx-call-note" class="dvsm-note src" style="display:none;margin-top:.5rem;white-space:pre-wrap"></div>
@@ -11172,7 +11174,18 @@ function _svxRenderChecks(d) {
   if (body) {
     const rows = d.checks || [];
     let html = `<table class="dvsm-compat-tbl">`;
-    rows.forEach(c => { html += _compatRowHtml(c.key, c.enables, c.status, c.fix); });
+    let grp = null;
+    rows.forEach((c, i) => {
+      if (c.group && c.group !== grp) {
+        grp = c.group;
+        html += `<tr><td colspan="3" class="dvsm-ct-key" style="padding-top:.7rem;color:var(--teal);font-weight:700">${_esc(grp)}</td></tr>`;
+      }
+      html += _compatRowHtml(c.key, c.enables, c.status, c.fix);
+      if (c.act && c.act.id) {
+        html += `<tr class="dvsm-ct-fix-row"><td colspan="3" class="dvsm-ct-fix">` +
+          `<button class="btn btn-blue btn-sm" onclick="svxPnFix(${i})">${_esc(c.act.label || "Fix")}</button></td></tr>`;
+      }
+    });
     body.innerHTML = html + `</table>`;
   }
   const n = d.count || {};
@@ -11184,6 +11197,19 @@ function _svxRenderChecks(d) {
   if (sub) sub.textContent = parts.join(", ") || "svxlink.conf · rpt.conf · extensions.conf · log";
   const status = !d.installed ? "fail" : n.fail ? "fail" : n.warn ? "warn" : "pass";
   _dvsmSetBadge("svx-badge-checks", status, !d.installed ? "MISSING" : n.fail ? n.fail + " FAIL" : n.warn ? "WARN" : "PASS");
+}
+
+async function svxPnFix(i) {
+  const c = ((_svxData || {}).checks || [])[i];
+  if (!c || !c.act) return;
+  if (!await confirm(c.act.ask + "\n\nA copy of the file is kept as .sysmon-bak.")) return;
+  const d = await api("/api/svx", "POST", {action: "pn_fix", item: c.act.id});
+  toast((d && d.message) || "No answer from SysMon.", d && d.ok ? "ok" : "err");
+  if (d && d.ok && d.restart && await confirm("Restart Asterisk now so the change takes effect?\n\nEvery link of this node drops for a moment.")) {
+    const r = await api("/api/svx", "POST", {action: "pn_fix", item: "restart"});
+    toast((r && r.message) || "No answer from SysMon.", r && r.ok ? "ok" : "err");
+  }
+  setTimeout(loadSvx, 1500);
 }
 
 function _svxRenderConn(d) {
@@ -11352,9 +11378,12 @@ function svxText() {
   const out = _dtStamp("SVX - SvxLink Reflector Bridge");
   const counts = ["pass", "fail", "warn"].filter(k => n[k]).map(k => n[k] + " " + k).join(", ");
   out.push(`[Checks]${counts ? " " + counts : ""}${d.installed ? "" : " - SvxLink not installed"}`);
+  let grp = null;
   (d.checks || []).forEach(c => {
+    if (c.group && c.group !== grp) { grp = c.group; out.push("  -- " + grp); }
     out.push(`  ${(c.status || "-").toUpperCase().padEnd(5)} ${c.key || "-"}${c.enables ? ": " + c.enables : ""}`);
     if (c.fix) out.push("        -> " + c.fix);
+    if (c.act && c.act.label) out.push("        [" + c.act.label + "] " + c.act.ask);
   });
   out.push("");
   out.push("[Callsign]");
@@ -24731,6 +24760,7 @@ _CFGR_HDR_RE = re.compile(r"^\s*\[([^\]]+)\]")
 _CFGR_MANAGED_BEGIN_RE = re.compile(r"^\s*;\s*>>>.*managed by .*>>>\s*$")
 _CFGR_MANAGED_END_RE = re.compile(r"^\s*;\s*<<<.*<<<\s*$")
 _CFGR_CALL_SUFFIX_RE = re.compile(r"(?:[-/][LR])$")
+_CFGR_SVX_SUFFIX_RE = re.compile(r"-[A-Za-z0-9]{1,4}$")
 _CFGR_SETCALL_RE = re.compile(r"^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{3,7}$")
 _CFGR_SETCALL_AST_RE = re.compile(r"^(\s*[^=;\s][^=]*?\s*=>?\s*)(.*?)(\s*(?:;.*)?)$")
 _CFGR_SETCALL_INI_RE = re.compile(r"^(\s*[^=;#\s][^=]*?\s*=\s*)(.*?)(\s+;.*|\s*)$")
@@ -24761,6 +24791,8 @@ def _cfgr_id_parse(form: str, raw: str) -> str:
         return rest.split()[0] if rest else ""
     if form == "echolink":
         return re.sub(r"-[LRlr]$", "", v)
+    if form == "svx":
+        return _CFGR_SVX_SUFFIX_RE.sub("", v)
     return v
 
 
@@ -24776,6 +24808,9 @@ def _cfgr_id_render(form: str, value: str, old: str) -> str:
     if form == "echolink":
         m = re.search(r"-[LRlr]$", old.strip())
         return value + (m.group(0) if m else "")
+    if form == "svx":
+        m = _CFGR_SVX_SUFFIX_RE.search(old.strip())
+        return value + (m.group(0).upper() if m and not _CFGR_SVX_SUFFIX_RE.search(value) else "")
     return value
 
 
@@ -24861,7 +24896,6 @@ _SVX_BAK_EXT = ".sysmon-bak"
 _SVX_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$")
 _SVX_MAX_BYTES = 262144
 _SVX_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
-_SVX_RPT_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:\([^)]*\))?\s*$")
 _SVX_KV_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
 _SVX_NUMERIC_KEYS = frozenset(("HOST_PORT", "USRP_TX_PORT", "USRP_RX_PORT"))
 _SVX_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
@@ -25049,9 +25083,25 @@ def _m17_call_fields() -> "list[dict]":
              "section": "m17 network", "key": "Callsign", "form": "first"}]
 
 
+def _svx_call_split(raw: object) -> "tuple[str | None, str, str]":
+    text = str(raw or "").strip().upper()
+    base, dash, suffix = text.partition("-")
+    value, why = _cfgr_set_callsign_value({"callsign": base})
+    if value is None:
+        return None, "", why
+    if suffix and not re.fullmatch(r"[A-Z0-9]{1,4}", suffix):
+        return None, "", "A suffix is optional: a - and 1 to 4 letters or digits, as in KD8PGK-M, or none."
+    return value, ("-" + suffix) if suffix else "", ""
+
+
 def _callsign_set(fields: "list[dict]", payload: dict, apply: bool, service: str,
-                  keep_previous: bool, notes: "list[str]") -> dict:
-    value, why = _cfgr_set_callsign_value(payload)
+                  keep_previous: bool, notes: "list[str]", suffix_ok: bool = False) -> dict:
+    if suffix_ok:
+        base, suffix, why = _svx_call_split(payload.get("callsign", payload.get("value", "")))
+        value = None if base is None else base + suffix
+    else:
+        value, why = _cfgr_set_callsign_value(payload)
+        base = value
     if value is None:
         return {"ok": False, "message": why}
     plan: "dict[str, dict | None]" = {}
@@ -25073,7 +25123,7 @@ def _callsign_set(fields: "list[dict]", payload: dict, apply: bool, service: str
         p = plan[path]
         if p is None:
             continue
-        found = _cfgr_setcall_file(fd, path, p["lines"], value)
+        found = _cfgr_setcall_file(fd, path, p["lines"], base if fd["form"] == "echolink" else value)
         if not found:
             report.append(f"  {fd['label']}: {path}: no {fd['key']} line, left alone")
         for e in found:
@@ -25251,34 +25301,6 @@ def _svx_talkgroup(lines: "list[str]") -> "tuple[str, str]":
     return tg, link
 
 
-def _svx_rpt_nodes() -> "tuple[dict, str, str]":
-    text, err = read_path_file(_RPT_CONF)
-    if err:
-        return {}, "", err
-    secs: "dict[str, dict]" = {}
-    cur = None
-    nodes_lines: "dict[str, str]" = {}
-    for line in text.splitlines():
-        s = line.split(";", 1)[0].strip()
-        if not s:
-            continue
-        m = _SVX_RPT_SECTION_RE.match(s)
-        if m:
-            cur = m.group(1).strip()
-            secs.setdefault(cur, {})
-            continue
-        if cur is None or "=" not in s:
-            continue
-        k, _, v = s.partition("=")
-        k = k.strip()
-        v = v.strip().lstrip(">").strip()
-        if cur == "nodes":
-            nodes_lines[k] = v
-        else:
-            secs[cur].setdefault(k.lower(), v)
-    return secs, json.dumps(nodes_lines), ""
-
-
 def _svx_iax_bindport() -> str:
     text, err = read_path_file(Path("/etc/asterisk/iax.conf"))
     if err:
@@ -25292,11 +25314,474 @@ def _svx_listeners() -> "list[str]":
     return [ln.split()[3] for ln in out.splitlines() if len(ln.split()) >= 4]
 
 
+_SVX_DNS_BAD_RE = re.compile(r'Could not look up host "([^"]+)"')
+_SVX_TRY_RE = re.compile(r"ReflectorLogic: Connecting to ")
+_SVX_TLS_OK_RE = re.compile(r"ReflectorLogic.*Encrypted connection established")
+_SVX_CSR_SENT_RE = re.compile(r"ReflectorLogic.*Certificate Signing Request")
+_SVX_DENIED_RE = re.compile(r"ReflectorLogic.*Access denied")
+_PN_MODEL = (("duplex", "0"), ("hangtime", "0"), ("althangtime", "0"), ("holdofftelem", "1"),
+             ("telemdefault", "0"), ("telemdynamic", "0"), ("linktolink", "no"), ("nounkeyct", "1"),
+             ("tx_timeout", "170000"))
+_PN_MODEL_NODE = "652703"
+_PN_HDR_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(\([^)]*\))?(.*)$")
+_PN_EXT = Path("/etc/asterisk/extensions.conf")
+_PN_IAX = Path("/etc/asterisk/iax.conf")
+_PN_MODULES = Path("/etc/asterisk/modules.conf")
+_PN_NODEMON = Path("/etc/asl_dvs/nodemon.conf")
+_PN_ITEMS = ("rxchannel", "all", "header", "section", "nodes", "exten", "module", "modload", "restart", "link") + tuple(
+    k for k, _v in _PN_MODEL)
+
+
+def _svx_attempt(lines: "list[str]") -> dict:
+    start = None
+    for i, ln in enumerate(lines):
+        if _SVX_TRY_RE.search(ln):
+            start = i
+    if start is None:
+        for i, ln in enumerate(lines):
+            if _SVX_CONNECTED_RE.search(ln):
+                start = i
+    seg = lines[start:] if start is not None else lines
+    dns = ""
+    for ln in lines[-40:]:
+        m = _SVX_DNS_BAD_RE.search(ln)
+        if m:
+            dns = m.group(1)
+    state = _svx_login_state(seg)
+    bad = state[4:] if state.startswith("bad:") else ""
+    denied = next((ln.strip()[:200] for ln in seg if _SVX_DENIED_RE.search(ln)), "")
+    ok = state == "ok"
+    return {"seen": start is not None, "connected": any(_SVX_CONNECTED_RE.search(ln) for ln in seg),
+            "tls": any(_SVX_TLS_OK_RE.search(ln) for ln in seg), "csr": any(_SVX_CSR_SENT_RE.search(ln) for ln in seg),
+            "denied": denied, "ok": ok and not denied, "bad": bad, "dns_bad": dns}
+
+
+def _svx_pki_dir(refl: dict) -> str:
+    if refl.get("CERT_PKI_DIR"):
+        return refl["CERT_PKI_DIR"].rstrip("/")
+    ca = _svx_cafile(refl)
+    return os.path.dirname(ca) if ca else ""
+
+
+def _svx_reflector_rows(row, refl: dict, lines: "list[str]") -> None:
+    call = str(refl.get("CALLSIGN", "")).strip().strip('"').upper()
+    base, suffix, why = _svx_call_split(call)
+    ident = str(_cfg.get("identity", "callsign", fallback="")).strip().upper()
+    if base is None:
+        row(call or "(empty)", "Reflector callsign", "fail", why + " Set it with the Callsign card below.")
+    elif ident and base != ident:
+        row(call, "Reflector callsign", "warn",
+            f"The callsign before any suffix ({base}) differs from this node's ({ident}).")
+    else:
+        row(call + (f" (suffix {suffix}: a login of its own)" if suffix else ""), "Reflector callsign", "pass")
+    key_set = bool(str(refl.get("AUTH_KEY", "")).strip().strip('"'))
+    row("AUTH_KEY", "Reflector password set", "pass" if key_set else "fail",
+        None if key_set else "No password: enter the one the reflector's sysop gave you in the Connect card below.")
+    host = str(refl.get("HOSTS", "")).split(",")[0].strip()
+    port_s = str(refl.get("HOST_PORT", "")).strip()
+    if not host or not port_s.isdigit():
+        row("[ReflectorLogic]", "Reflector host and port set", "fail",
+            "HOSTS and HOST_PORT are needed: use the Connect card below.")
+        return
+    port = int(port_s)
+    try:
+        info = _socket.getaddrinfo(host, port, type=_socket.SOCK_STREAM)
+        addr = info[0][4][0] if info else ""
+        row(f"{host} = {addr}", "Reflector host name found", "pass")
+    except (OSError, UnicodeError):
+        row(host, "Reflector host name found", "fail",
+            f"No address for {host}. Check the spelling: a reflector's name ends in its domain, "
+            "for example north.america.svxlink.net. Fix it in the Connect card below.")
+        return
+    try:
+        with _socket.create_connection((host, port), timeout=3):
+            row(f"{host}:{port}", "Reflector reachable", "pass")
+    except OSError as exc:
+        row(f"{host}:{port}", "Reflector reachable", "fail",
+            f"No connection ({exc.__class__.__name__}). Check the port and any firewall or router.")
+    att = _svx_attempt(lines)
+    ca_old, cert_bad = _svx_cert_state(lines)
+    if att["dns_bad"] and att["dns_bad"].lower() != host.lower() and not att["connected"]:
+        row(att["dns_bad"], "SvxLink uses the saved host", "warn",
+            f"The log still tries {att['dns_bad']}: restart {_SVX_UNIT} to use {host}.")
+    if ca_old or cert_bad:
+        row("Certificate verification failed" if cert_bad else "CA bundle out of date",
+            "Encrypted link to the reflector", "fail",
+            "This node's CA bundle is older than the reflector's"
+            + (" (SvxLink says: update your CA bundle)" if ca_old else "")
+            + ". SvxLink fetches the reflector's bundle only when it has none: use the Reflector CA bundle "
+            "card below, or move it aside (mv " + (_svx_cafile(refl) or "ca-bundle.crt") + " "
+            + (_svx_cafile(refl) or "ca-bundle.crt") + ".old) and restart " + _SVX_UNIT + ".")
+    elif att["tls"]:
+        row("Encrypted connection established", "Encrypted link to the reflector", "pass")
+    elif att["connected"]:
+        row("connected, no encrypted link", "Encrypted link to the reflector", "warn",
+            "SvxLink connected but the log shows no encrypted link. Read the log below.")
+    else:
+        row("(no connect in the log yet)", "Encrypted link to the reflector", "info")
+    pki = _svx_pki_dir(refl)
+    if base is not None and pki:
+        files = {ext: os.path.isfile(os.path.join(pki, call + ext)) for ext in (".crt", ".csr", ".key")}
+        if files[".crt"]:
+            row(f"{pki}/{call}.crt", f"Certificate for {call}", "pass")
+        elif files[".csr"]:
+            row(f"{pki}/{call}.csr", f"Certificate for {call}", "info",
+                "Request made, no signed certificate here yet. The reflector signs it once it accepts the login.")
+        else:
+            row(f"{pki}/{call}.*", f"Certificate for {call}", "info",
+                "None yet: SvxLink makes the key and the request at the first connect.")
+    who = call or "this callsign"
+    if att["ok"]:
+        row("Authentication OK", "Logged in to the reflector", "pass")
+    elif att["denied"] and att["csr"]:
+        alone = f" A suffix makes {call} a login of its own, apart from {base}." if suffix and base else ""
+        row(att["denied"], "Logged in to the reflector", "fail",
+            f"The reflector asked for the certificate request for {who} (it has no signed certificate for it) "
+            f"and then refused: {who} has no account there with this password.{alone} Ask the reflector's sysop "
+            f"to add {who}, or check the password (AUTH_KEY) in the Connect card below.")
+    elif att["denied"]:
+        row(att["denied"], "Logged in to the reflector", "fail",
+            f"The reflector refused {who}: the password (AUTH_KEY) is not the one it has for {who}. Check it with "
+            "the sysop and set it in the Connect card below.")
+    elif ca_old or cert_bad:
+        row(att["bad"] or "certificate", "Logged in to the reflector", "fail",
+            "Not reached: the encrypted link failed first (see above).")
+    elif "Protocol error" in att["bad"]:
+        row(att["bad"], "Logged in to the reflector", "fail",
+            "The reflector sent something this SvxLink does not understand: usually the two run different "
+            "protocol versions. Ask the reflector's sysop which SvxLink version it needs, then compare it with "
+            "the version at the top of " + str(_SVX_LOG) + ".")
+    elif att["bad"]:
+        row(att["bad"], "Logged in to the reflector", "fail",
+            "The connection dropped before the login finished. The rows above show which step went wrong.")
+    else:
+        row("(nothing in the log)", "Logged in to the reflector", "warn",
+            f"No login line in the last {len(lines)} log lines. Restart {_SVX_UNIT} and read the log.")
+    if any(_SVX_CERT_RE.search(ln) for ln in lines):
+        row("certificate", "Reflector has signed this node", "warn",
+            "The log mentions a certificate that is still pending: the reflector's sysop signs it.")
+
+
+def _pn_parse(text: str) -> "dict[str, dict]":
+    secs: "dict[str, dict]" = {}
+    cur = None
+    lines = text.split("\n")
+    for i, raw in enumerate(lines):
+        s = raw.split(";", 1)[0].strip()
+        if not s:
+            continue
+        if s.startswith("["):
+            m = _PN_HDR_RE.match(s)
+            if m:
+                cur = m.group(1).strip()
+                if cur in secs:
+                    cur = None
+                    continue
+                secs[cur] = {"line": i, "tmpl": (m.group(2) or "")[1:-1].strip(), "extra": m.group(3).strip(),
+                             "kv": {}, "last": i}
+                continue
+        if cur is None or "=" not in s:
+            continue
+        k, _, v = s.partition("=")
+        secs[cur]["kv"].setdefault(k.strip().lower(), (v.strip().lstrip(">").strip(), i))
+        secs[cur]["last"] = i
+    return secs
+
+
+def _pn_value(secs: dict, name: str, key: str) -> "tuple[str, str]":
+    sec = secs.get(name) or {}
+    if key in sec.get("kv", {}):
+        return sec["kv"][key][0], ""
+    tmpl = sec.get("tmpl", "")
+    if tmpl and key in secs.get(tmpl, {}).get("kv", {}):
+        return secs[tmpl]["kv"][key][0], tmpl
+    return "", ""
+
+
+def _pn_main(secs: dict, bridge: str) -> str:
+    ident = str(_cfg.get("identity", "node", fallback="")).strip()
+    if ident.isdigit() and ident in secs and ident != bridge:
+        return ident
+    for name in secs:
+        if name.isdigit() and name != bridge and int(name) >= 2000:
+            return name
+    return ""
+
+
+def _pn_ini_sections(text: str) -> "dict[str, dict]":
+    out: "dict[str, dict]" = {}
+    cur = None
+    for i, raw in enumerate(text.split("\n")):
+        s = raw.split(";", 1)[0].strip()
+        m = re.match(r"^\[([^\]]+)\]", s)
+        if m:
+            cur = m.group(1).strip()
+            out.setdefault(cur, {"line": i, "last": i, "kv": {}})
+            continue
+        if cur and s:
+            out[cur]["last"] = i
+            if "=" in s:
+                k, _, v = s.partition("=")
+                out[cur]["kv"].setdefault(k.strip().lstrip(">").strip().lower(), v.strip().lstrip(">").strip())
+    return out
+
+
+def _pn_state(rx: str, tx: str) -> dict:
+    st: dict = {"rx": rx, "tx": tx, "want": f"USRP/127.0.0.1:{rx}:{tx}", "bridge": "", "secs": {}, "err": ""}
+    text, err = read_path_file(_RPT_CONF)
+    if err:
+        st["err"] = err
+        return st
+    st["rpt"] = text
+    secs = _pn_parse(text)
+    st["secs"] = secs
+    for name, sec in secs.items():
+        if name.isdigit() and _pn_value(secs, name, "rxchannel")[0].replace(" ", "") == st["want"]:
+            st["bridge"] = name
+            break
+    if not st["bridge"]:
+        nm, _e = read_path_file(_PN_NODEMON)
+        m = re.search(r"(?m)^\s*bridge_nodes\s*=\s*(.*)$", nm or "")
+        for part in (m.group(1).split(",") if m else []):
+            node, _, port = part.strip().partition(":")
+            if node.isdigit() and port.strip() == rx:
+                st["bridge"] = node
+        if not st["bridge"] and "1900" in secs:
+            st["bridge"] = "1900"
+        if not st["bridge"]:
+            st["bridge"] = "1900"
+    st["bind"] = _svx_iax_bindport()
+    iax, _e = read_path_file(_PN_IAX)
+    st["ctx"] = _pn_ini_sections(iax or "").get("radio", {}).get("kv", {}).get("context", "") or "radio-secure"
+    st["main"] = _pn_main(secs, st["bridge"])
+    return st
+
+
+def _pn_rows(row, rx: str, tx: str) -> str:
+    st = _pn_state(rx, tx)
+    if st["err"]:
+        row("rpt.conf", "Private node readable", "info", st["err"])
+        return ""
+    n, secs = st["bridge"], st["secs"]
+
+    def act(item, label, ask):
+        return {"id": item, "label": label, "ask": ask}
+    sec = secs.get(n)
+    if not sec:
+        row(f"[{n}]", f"Private node {n} in rpt.conf", "fail",
+            f"No [{n}] section. Add it with the settings of {_PN_MODEL_NODE}.",
+            act("section", "Add node", f"Add [{n}](node-main) to rpt.conf with the USRP channel and the settings of "
+                f"{_PN_MODEL_NODE}? Asterisk then needs a restart."))
+    else:
+        row(f"[{n}]" + (f"({sec['tmpl']})" if sec["tmpl"] else ""), f"Private node {n} in rpt.conf", "pass")
+        if sec["extra"]:
+            row(f"[{n}]({sec['tmpl']}) {sec['extra']}", "Node header has nothing after it", "info",
+                f"Asterisk ignores \"{sec['extra']}\", but other tools may not. Tidy turns it into a comment.",
+                act("header", "Tidy", f"Turn \"{sec['extra']}\" after the [{n}] header into a comment?"))
+        cur = _pn_value(secs, n, "rxchannel")[0]
+        if cur.replace(" ", "") == st["want"]:
+            row(f"rxchannel = {cur}", "USRP channel mirrors SvxLink", "pass")
+        else:
+            row(f"rxchannel = {cur or '(not set)'}", "USRP channel mirrors SvxLink", "fail",
+                f"SvxLink sends on {tx} and listens on {rx}: rxchannel = {st['want']}.",
+                act("rxchannel", "Set", f"Set rxchannel = {st['want']} in [{n}]? Asterisk then needs a restart."))
+        off = 0
+        for k, want in _PN_MODEL:
+            val, via = _pn_value(secs, n, k)
+            shown = f"{k} = {val}" + (f" (from {via})" if via else "") if val else f"{k} not set"
+            if val.lower() == want:
+                row(shown, f"{k} like {_PN_MODEL_NODE} ({want})", "pass")
+            else:
+                off += 1
+                row(shown, f"{k} like {_PN_MODEL_NODE} ({want})", "warn", None,
+                    act(k, "Set", f"Set {k} = {want} in [{n}]? Asterisk then needs a restart."))
+        if off:
+            row(f"{off} setting(s) differ", f"Node settings like {_PN_MODEL_NODE}", "warn",
+                f"{_PN_MODEL_NODE}'s private node works with these values.",
+                act("all", "Set all", f"Set every setting of [{n}] like {_PN_MODEL_NODE}, and the USRP channel? "
+                    "Asterisk then needs a restart."))
+    line = secs.get("nodes", {}).get("kv", {}).get(n, ("", 0))[0]
+    m = re.match(r"^radio@([^:/\s,]+)(?::(\d+))?/", line)
+    good = f"radio@127.0.0.1:{st['bind']}/{n},NONE"
+    if m and (m.group(2) or "4569") == st["bind"]:
+        row(f"{n} = {line}", "Node line in [nodes]", "pass")
+    else:
+        row(f"{n} = {line}" if line else f"[nodes] {n}", "Node line in [nodes]", "fail",
+            f"Asterisk listens on {st['bind']} (iax.conf bindport): {n} = {good}",
+            act("nodes", "Set", f"Set {n} = {good} in [nodes]? Asterisk then needs a restart."))
+    ext, eerr = read_path_file(_PN_EXT)
+    if eerr:
+        row("extensions.conf", "Dialplan line for the private node", "info", eerr)
+    else:
+        esec = _pn_ini_sections(ext).get(st["ctx"])
+        good_re = rf"(?m)^\s*exten\s*=>\s*{n}\s*,\s*1\s*,\s*Rpt\(\s*{n}\s*\)"
+        block = ""
+        if esec:
+            block = "\n".join(ext.split("\n")[esec["line"]:esec["last"] + 1])
+        if esec and re.search(good_re, block):
+            row(f"[{st['ctx']}] exten => {n},1,Rpt({n})", "Dialplan line for the private node", "pass")
+        else:
+            row(f"[{st['ctx']}] exten => {n}", "Dialplan line for the private node", "fail",
+                f"iax.conf [radio] sends calls to [{st['ctx']}], which needs exten => {n},1,Rpt({n})."
+                + ("" if esec else f" extensions.conf has no [{st['ctx']}]."),
+                act("exten", "Add", f"Add exten => {n},1,Rpt({n}) to [{st['ctx']}] in extensions.conf and reload "
+                    "the dialplan?") if esec else None)
+    mods, merr = read_path_file(_PN_MODULES)
+    if not merr:
+        loads = [ln.split(";", 1)[0].strip() for ln in mods.split("\n")]
+        noload = any(re.fullmatch(r"noload\s*=>?\s*chan_usrp\.so", s) for s in loads)
+        load = any(re.fullmatch(r"load\s*=>?\s*chan_usrp\.so", s) for s in loads)
+        if load and not noload:
+            row("load = chan_usrp.so", "USRP channel module in modules.conf", "pass")
+        else:
+            row("noload = chan_usrp.so" if noload else "chan_usrp.so not listed",
+                "USRP channel module in modules.conf", "fail", "Asterisk needs chan_usrp.so for the USRP channel.",
+                act("module", "Set", "Set load = chan_usrp.so in modules.conf and load it now?"))
+    if shutil.which("asterisk"):
+        live = _run(["asterisk", "-rx", "module show like chan_usrp"], timeout=6)
+        if "chan_usrp" in live:
+            row("chan_usrp.so", "USRP channel module running", "pass")
+        else:
+            row("chan_usrp.so", "USRP channel module running", "fail", "Asterisk has not loaded it.",
+                act("modload", "Load", "Load chan_usrp.so in Asterisk now?"))
+        local = _run(["asterisk", "-rx", "rpt localnodes"], timeout=6)
+        loaded = n in re.findall(r"\b\d+\b", local)
+        if loaded:
+            row(f"node {n}", "Private node running in Asterisk", "pass")
+        else:
+            row(f"node {n}", "Private node running in Asterisk", "fail",
+                "rpt.conf changes take effect when Asterisk restarts.",
+                act("restart", "Restart Asterisk", "Restart Asterisk? Every link of this node drops for a moment."))
+        main = st["main"]
+        if loaded and main:
+            stats = _run(["asterisk", "-rx", f"rpt lstats {main}"], timeout=6)
+            linked = any(ln.split()[:1] == [n] for ln in stats.splitlines())
+            row(f"{main} <-> {n}", f"Private node linked to node {main}", "pass" if linked else "info",
+                None if linked else f"Not linked now. Link it to hear the reflector on {main}.",
+                None if linked else act("link", "Link now", f"Link node {n} to node {main} now (transceive)?"))
+    return n
+
+
+def _pn_set_key(lines: "list[str]", sec: dict, key: str, value: str) -> None:
+    if key in sec["kv"]:
+        i = sec["kv"][key][1]
+        raw = lines[i]
+        comment = raw[raw.index(";"):] if ";" in raw else ""
+        lines[i] = f"{key} = {value}" + (" " + comment if comment else "")
+    else:
+        at = sec["last"] + 1
+        lines.insert(at, f"{key} = {value}")
+        sec["last"] = at
+
+
+def _pn_write(path: Path, text: str) -> None:
+    shutil.copy2(str(path), str(path) + _SVX_BAK_EXT)
+    atomic_write(str(path), text)
+
+
+def _pn_fix(item: str, rx: str, tx: str) -> "tuple[bool, str, bool]":
+    if item not in _PN_ITEMS:
+        return False, "Unknown fix.", False
+    st = _pn_state(rx, tx)
+    if st["err"]:
+        return False, st["err"], False
+    n, secs = st["bridge"], st["secs"]
+    if item == "restart":
+        _run(["systemctl", "restart", "asterisk"], timeout=60)
+        return True, "Asterisk restarted.", False
+    if item == "modload":
+        out = _run(["asterisk", "-rx", "module load chan_usrp.so"], timeout=10)
+        return True, out or "Asked Asterisk to load chan_usrp.so.", False
+    if item == "link":
+        if not st["main"]:
+            return False, "No main node found in rpt.conf.", False
+        _run(["asterisk", "-rx", f"rpt cmd {st['main']} ilink 3 {n}"], timeout=10)
+        return True, f"Asked node {st['main']} to link to {n}.", False
+    if item == "module":
+        text, err = read_path_file(_PN_MODULES)
+        if err:
+            return False, err, False
+        lines = text.split("\n")
+        done = False
+        for i, raw in enumerate(lines):
+            s = raw.split(";", 1)[0].strip()
+            if re.fullmatch(r"noload\s*=>?\s*chan_usrp\.so", s):
+                lines[i] = "load = chan_usrp.so ; SysMon (was: " + raw.strip() + ")"
+                done = True
+        if not done and not any(re.fullmatch(r"load\s*=>?\s*chan_usrp\.so", ln.split(";", 1)[0].strip())
+                                for ln in lines):
+            sec = _pn_ini_sections(text).get("modules")
+            if not sec:
+                return False, "modules.conf has no [modules] section.", False
+            lines.insert(sec["last"] + 1, "load = chan_usrp.so")
+        _pn_write(_PN_MODULES, "\n".join(lines))
+        out = _run(["asterisk", "-rx", "module load chan_usrp.so"], timeout=10)
+        return True, "modules.conf: load = chan_usrp.so. " + (out or ""), False
+    if item == "exten":
+        text, err = read_path_file(_PN_EXT)
+        if err:
+            return False, err, False
+        sec = _pn_ini_sections(text).get(st["ctx"])
+        if not sec:
+            return False, f"extensions.conf has no [{st['ctx']}] section.", False
+        lines = text.split("\n")
+        good = f"exten => {n},1,Rpt({n})"
+        for i in range(sec["line"] + 1, sec["last"] + 1):
+            if re.match(rf"^\s*exten\s*=>\s*{n}\s*,\s*1\s*,", lines[i]):
+                lines[i] = good
+                break
+        else:
+            lines.insert(sec["last"] + 1, good)
+        _pn_write(_PN_EXT, "\n".join(lines))
+        _run(["asterisk", "-rx", "dialplan reload"], timeout=10)
+        return True, f"[{st['ctx']}] {good} written and the dialplan reloaded.", False
+    lines = st["rpt"].split("\n")
+    if item == "section":
+        if n in secs:
+            return False, f"[{n}] is already there.", False
+        if "node-main" not in secs:
+            return False, "rpt.conf has no [node-main] template to build the node on.", False
+        block = ["", f"[{n}](node-main)", f"rxchannel = {st['want']}"] + [f"{k} = {v}" for k, v in _PN_MODEL]
+        at = len(lines)
+        while at > 0 and (not lines[at - 1].strip() or lines[at - 1].lstrip().startswith("#")):
+            at -= 1
+        lines[at:at] = block
+        _pn_write(_RPT_CONF, "\n".join(lines))
+        return True, f"[{n}](node-main) added to rpt.conf.", True
+    if item == "nodes":
+        good = f"radio@127.0.0.1:{st['bind']}/{n},NONE"
+        nodes = secs.get("nodes")
+        if not nodes:
+            return False, "rpt.conf has no [nodes] section.", False
+        _pn_set_key(lines, nodes, n, good)
+        _pn_write(_RPT_CONF, "\n".join(lines))
+        return True, f"[nodes] {n} = {good}", True
+    sec = secs.get(n)
+    if not sec:
+        return False, f"rpt.conf has no [{n}] section: add it first.", False
+    if item == "header":
+        i = sec["line"]
+        raw = lines[i]
+        comment = raw[raw.index(";") + 1:].strip() if ";" in raw else ""
+        tmpl = f"({sec['tmpl']})" if sec["tmpl"] else ""
+        lines[i] = f"[{n}]{tmpl} ; " + " ".join(x for x in (sec["extra"], comment) if x)
+        _pn_write(_RPT_CONF, "\n".join(lines))
+        return True, f"[{n}]{tmpl} header tidied.", False
+    pairs = [("rxchannel", st["want"])] if item in ("rxchannel", "all") else []
+    pairs += [(k, v) for k, v in _PN_MODEL if item in (k, "all")]
+    for k, v in pairs:
+        sec = _pn_parse("\n".join(lines))[n]
+        _pn_set_key(lines, sec, k, v)
+    _pn_write(_RPT_CONF, "\n".join(lines))
+    return True, f"[{n}]: " + ", ".join(f"{k} = {v}" for k, v in pairs), True
+
+
 def _svx_checks() -> dict:
     rows: list = []
+    grp = ["SvxLink"]
 
-    def row(key, enables, status, fix=None):
-        rows.append({"key": key, "enables": enables, "status": status, "fix": fix})
+    def row(key, enables, status, fix=None, act=None):
+        rows.append({"key": key, "enables": enables, "status": status, "fix": fix, "group": grp[0], "act": act})
 
     installed = _SVX_BIN.exists()
     unit_state = get_service_state(_SVX_UNIT + ".service")
@@ -25322,59 +25807,14 @@ def _svx_checks() -> dict:
         else:
             row("svxlink.conf", "Config reads cleanly", "pass")
         refl = cfg.get("ReflectorLogic", {})
-        need = [k for k in ("HOSTS", "HOST_PORT", "CALLSIGN", "AUTH_KEY") if not refl.get(k)]
         if "ReflectorLogic" not in cfg:
             row("[ReflectorLogic]", "Reflector settings", "info",
                 "No reflector set up yet: use the Connect to a reflector card below.")
-        elif need:
-            row("[ReflectorLogic]", "Reflector settings", "fail", "Missing: " + ", ".join(need))
-        else:
-            ident = str(_cfg.get("identity", "callsign", fallback="")).strip().upper()
-            call = refl["CALLSIGN"].upper()
-            if ident and call != ident:
-                row(f"{refl['HOSTS']}:{refl['HOST_PORT']} as {call}", "Reflector settings", "warn",
-                    f"The reflector callsign differs from this node's ({ident}).")
-            else:
-                row(f"{refl['HOSTS']}:{refl['HOST_PORT']} as {call}", "Reflector settings", "pass")
 
     lines = _svx_log_lines()
-    if refl.get("HOSTS") and refl.get("HOST_PORT", "").isdigit():
-        host, port = refl["HOSTS"].split(",")[0].strip(), int(refl["HOST_PORT"])
-        try:
-            with _socket.create_connection((host, port), timeout=3):
-                row(f"{host}:{port}", "Reflector reachable", "pass")
-        except OSError as exc:
-            row(f"{host}:{port}", "Reflector reachable", "fail",
-                f"No connection ({exc.__class__.__name__}). Check the host, the port and any firewall or router.")
-        state = _svx_login_state(lines)
-        ca_old, cert_bad = _svx_cert_state(lines)
-        if state == "ok":
-            row("Authentication OK", "Logged in to the reflector", "pass")
-        elif state.startswith("bad:") and (ca_old or cert_bad):
-            row(state[4:], "Logged in to the reflector", "fail",
-                "The reflector's certificate did not verify, so the encrypted link was dropped: see the next check.")
-        elif state.startswith("bad:") and "Protocol error" in state:
-            row(state[4:], "Logged in to the reflector", "fail",
-                "The reflector sent something this SvxLink does not understand: usually the two run different "
-                "protocol versions. Ask the reflector's sysop which SvxLink version it needs, then compare it with "
-                "the version at the top of " + str(_SVX_LOG) + ".")
-        elif state.startswith("bad:"):
-            row(state[4:], "Logged in to the reflector", "fail",
-                "A wrong password, a blocked port or an unsigned certificate all show here.")
-        else:
-            row("(nothing in the log)", "Logged in to the reflector", "warn",
-                f"No login line in the last {len(lines)} log lines. Restart {_SVX_UNIT} and read the log.")
-        if ca_old or cert_bad:
-            row("Certificate verification failed" if cert_bad else "CA bundle out of date",
-                "Reflector's certificate trusted", "fail",
-                "This node's CA bundle is older than the reflector's"
-                + (" (SvxLink says: update your CA bundle)" if ca_old else "")
-                + ". SvxLink fetches the reflector's bundle only when it has none: use the Reflector CA bundle "
-                "card below, or move it aside (mv " + (_svx_cafile(refl) or "ca-bundle.crt") + " "
-                + (_svx_cafile(refl) or "ca-bundle.crt") + ".old) and restart " + _SVX_UNIT + ".")
-        if any(_SVX_CERT_RE.search(ln) for ln in lines):
-            row("certificate", "Reflector has signed this node", "warn",
-                "The log mentions a certificate that is still pending: the reflector's sysop signs it.")
+    if refl:
+        grp[0] = "Reflector login, step by step"
+        _svx_reflector_rows(row, refl, lines)
 
     usrp = dict(cfg.get("UsrpLogic", {}))
     ulc, uerr = _svx_read(_SVX_ETC / "svxlink.d" / "UsrpLogic.conf")
@@ -25382,61 +25822,13 @@ def _svx_checks() -> dict:
         for k, v in _svx_parse(ulc).get("UsrpLogic", {}).items():
             usrp.setdefault(k, v)
     rx, tx = usrp.get("USRP_RX_PORT", ""), usrp.get("USRP_TX_PORT", "")
-    secs, nodes_json, rerr = _svx_rpt_nodes()
-    bridge = ""
+    grp[0] = "Private node (the bridge in Asterisk)"
     if not (rx.isdigit() and tx.isdigit()):
         row("UsrpLogic", "SvxLink USRP ports set", "fail",
             "USRP_RX_PORT and USRP_TX_PORT are not both set. Use 44helper, SvxLink tab, step 8.")
-    elif rerr:
-        row(f"RX {rx}, TX {tx}", "USRP ports mirror rpt.conf", "info", rerr)
     else:
-        want = f"USRP/127.0.0.1:{rx}:{tx}"
-        for name, sec in secs.items():
-            if name.isdigit() and sec.get("rxchannel", "").replace(" ", "") == want:
-                bridge = name
-                break
-        if bridge:
-            row(f"RX {rx}, TX {tx} = node {bridge}", "USRP ports mirror rpt.conf", "pass")
-        else:
-            row(f"RX {rx}, TX {tx}", "USRP ports mirror rpt.conf", "fail",
-                f"No node in rpt.conf has rxchannel = {want}. Use 44helper, Config tab, Add SvxLink bridge node.")
-
-    if bridge:
-        asl = shutil.which("asterisk")
-        if asl:
-            local = _run(["asterisk", "-rx", "rpt localnodes"], timeout=6)
-            ok = bridge in re.findall(r"\b\d+\b", local)
-            row(f"node {bridge}", "Bridge node loaded in Asterisk", "pass" if ok else "fail",
-                None if ok else "Restart Asterisk: the node is in rpt.conf but not loaded.")
-        ext, eerr = read_path_file(Path("/etc/asterisk/extensions.conf"))
-        if eerr:
-            row("extensions.conf", "Dialplan line for the bridge", "info", eerr)
-        else:
-            good = re.search(rf"(?m)^\s*exten\s*=>\s*{bridge}\s*,\s*1\s*,\s*Rpt\(\s*{bridge}\s*\)", ext)
-            old = re.search(rf"(?m)^\s*exten\s*=>\s*{bridge}\s*,\s*1\s*,\s*rpt\s*,", ext, re.I)
-            if good:
-                row(f"exten => {bridge},1,Rpt({bridge})", "Dialplan line for the bridge", "pass")
-            elif old:
-                row(f"exten => {bridge},1,rpt,{bridge}", "Dialplan line for the bridge", "fail",
-                    f"Asterisk rejects this form. Change it to Rpt({bridge}) (44helper, Config tab, fix extensions).")
-            else:
-                row(f"exten => {bridge}", "Dialplan line for the bridge", "fail",
-                    f"Add: exten => {bridge},1,Rpt({bridge})")
-        try:
-            nodes = json.loads(nodes_json)
-        except ValueError:
-            nodes = {}
-        line = nodes.get(bridge, "")
-        m = re.match(r"^radio@([^:/\s,]+)(?::(\d+))?/", line)
-        bind = _svx_iax_bindport()
-        if not m:
-            row(f"[nodes] {bridge}", "Node line has a host and port", "fail",
-                f"Add: {bridge} = radio@127.0.0.1/{bridge},NONE")
-        elif (m.group(2) or "4569") != bind:
-            row(line, "Node line has a host and port", "fail",
-                f"Asterisk listens on {bind}. Use radio@{m.group(1)}:{bind}/{bridge},NONE")
-        else:
-            row(line, "Node line has a host and port", "pass")
+        _pn_rows(row, rx, tx)
+    grp[0] = "Control, ports and log"
 
     if "SvxCtrlLogic" in cfg:
         ok = _SVX_PTY.exists()
@@ -25656,6 +26048,27 @@ def _route_svx_post(h: Handler, data: dict) -> None:
                      "reflector": only, "lines": lines})
         return
 
+    if action == "pn_fix":
+        item = str(data.get("item", ""))
+        text, err = _svx_read(_SVX_CONF)
+        usrp = dict(_svx_parse(text).get("UsrpLogic", {})) if not err else {}
+        ulc, uerr = _svx_read(_SVX_ETC / "svxlink.d" / "UsrpLogic.conf")
+        if not uerr:
+            for k, v in _svx_parse(ulc).get("UsrpLogic", {}).items():
+                usrp.setdefault(k, v)
+        rx, tx = usrp.get("USRP_RX_PORT", ""), usrp.get("USRP_TX_PORT", "")
+        if not (rx.isdigit() and tx.isdigit()):
+            h.send_json({"ok": False, "message": "SvxLink's USRP ports are not set: 44helper, SvxLink tab, step 8."})
+            return
+        try:
+            ok, msg, restart = _pn_fix(item, rx, tx)
+        except OSError as exc:
+            ok, msg, restart = False, f"Not written: {exc}", False
+        if ok:
+            _log(f"SVX private node fix {item}: {msg}")
+        h.send_json({"ok": ok, "message": msg, "restart": restart})
+        return
+
     if action in ("ca_fix", "ca_undo"):
         try:
             ok, msg = _svx_ca_move(action)
@@ -25707,7 +26120,7 @@ def _route_svx_post(h: Handler, data: dict) -> None:
         return
 
     if action == "callsign":
-        r = _callsign_set(_SVX_CALL_FIELDS, data, bool(data.get("apply")), _SVX_UNIT, True, [])
+        r = _callsign_set(_SVX_CALL_FIELDS, data, bool(data.get("apply")), _SVX_UNIT, True, [], suffix_ok=True)
         h.send_json(r, 200 if r["ok"] else 400)
         return
 
