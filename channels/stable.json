@@ -164,13 +164,13 @@
    "version": "3.1"
   },
   "wifimon": {
-   "blob": "9ffa3c0f16ade8d9c7151b54d48ffb607073a2a6",
-   "commit": "6d2a73dc02e150b9259cfbb84cb5620a9d3a615f",
-   "file": "wifimon_v5_62_0_20261201.py",
-   "landed": "2026-12-01T23:15:32Z",
-   "promoted": "2026-12-11T05:03:20Z",
+   "blob": "374666aea1c153c9fd318224dbd8820689110abe",
+   "commit": "351ce34897411c8a36590671121c3e84f1cfdd95",
+   "file": "wifimon_v5_63_0_20261202.py",
+   "landed": "2026-12-02T01:05:37Z",
+   "promoted": "2026-12-12T13:48:10Z",
    "reason": "count",
-   "version": "5.62.0"
+   "version": "5.63.0"
   }
  }
 }
