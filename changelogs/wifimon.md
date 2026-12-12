@@ -1,6 +1,19 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_66_0_20261211.py`. Newest entries first.
+Current file: `wifimon_v5_67_0_20261212.py`. Newest entries first.
+
+## 5.67.0 (2026-12-12)
+
+Network tidy-up. This is a release: how wifimon changes saved networks changed, and a new card.
+
+- **No more piles of saved WiFi copies.** At start (and after the reconnect list changes) wifimon sets each saved network's join order to match its list, and with **Keep WiFi power save off** it turns power save off in each profile. On a node whose network comes from netplan (Armbian, for example), netplan writes the profile fresh under `/run/NetworkManager/system-connections/` at every boot, and each change made NetworkManager save a whole new copy in `/etc/NetworkManager/system-connections/` (`netplan-wlan0-NAME-UUID-1.nmconnection`, `-2`, and so on, one per boot). These automatic changes are now made with `nmcli connection modify --temporary` when the profile lives in `/run`, so nothing is written; wifimon sets them again at the next start. Profiles saved in `/etc`, and every change made on the page, are saved as before.
+- **Network tidy-up card** (Devices tab). **Check** lists, without changing anything:
+  - extra saved copies of the same profile (same profile ID) in `/etc/NetworkManager/system-connections/`; it keeps the copy NetworkManager uses (or, when that one is netplan's in `/run`, the newest copy),
+  - empty profile files,
+  - leftover temporary files (`NAME.nmconnection.XXXXXX`) that a reset or power cut left behind while NetworkManager wrote a file.
+  **Remove these files** asks first, removes only files on that list (regular files only, older than 10 minutes, never a link), and reloads NetworkManager.
+- **Idle systemd-networkd.** The same card says when systemd-networkd runs next to NetworkManager but manages no link. apt's `wait-online` (run by `apt-daily-upgrade.service` and `apt-daily.service`) then waits for it and fails. **Turn systemd-networkd off** (asks first) disables and stops its enabled units and sockets and records them in `/var/lib/asl_dvs/wifimon/networkd_off.json`; **Turn systemd-networkd back on** enables and starts the same units again. When systemd-networkd does manage a link, the card only describes it.
+- New routes: `POST /api/tidy` (read only), and `/api/tidy/clean`, `/api/netwait/fix`, `/api/netwait/undo` (logged in, confirmation, local network only like the other system changes).
 
 ## 5.66.0 (2026-12-11)
 
