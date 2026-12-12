@@ -551,7 +551,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `termon_v0_2_10_20261211.py` | common (stands alone for now) |
 | `nodemon_v0_11_4_20261211.py` | common |
 | `piper_dashboard_v0_9_5_20261211.py` | common |
-| `routerflasher_v0_2_3_20261212.py` | PC only (not installed on a node) |
+| `routerflasher_v0_2_4_20261212.py` | PC only (not installed on a node) |
 | `install_all_v7_10_0_20261211.sh` | common |
 | `uninstall_all_v1_12_0_20261211.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |

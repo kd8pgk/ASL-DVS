@@ -478,6 +478,53 @@ class FlowB(unittest.TestCase):
         finally:
             r.stop()
 
+    def method_b_ready(self, router):
+        r = Rig(router)
+        r.login()
+        r.step("preflight")
+        r.api.call("POST", "/api/settings", {"nic": "eth9", "password": "goodpass", "label_ok": True, "unverified_ok": True})
+        r.step("locate")
+        r.download("OpenWrt")
+        r.api.call("POST", "/api/settings", {"fw": OW_NAME, "method": "B"})
+        r.step("firmware")
+        s = r.step("network")
+        self.assertEqual(s["state"], "pass", failed(s))
+        return r
+
+    def test_address_removed_while_waiting_is_put_back(self):
+        router = FakeRouter("stock")
+        r = self.method_b_ready(router)
+        try:
+            self.assertIn("192.168.1.2/24", router.host_addrs)
+            router.host_addrs.remove("192.168.1.2/24")
+            router.await_recovery = True
+            s = r.step("stage")
+            self.assertEqual(s["state"], "pass", failed(s))
+            self.assertIn("192.168.1.2/24", router.host_addrs)
+            st, log = r.api.call("GET", "/api/log")
+            text = "\n".join(log["lines"])
+            self.assertIn("is no longer on eth9", text)
+            self.assertIn("=== start step stage", text)
+            self.assertNotIn("goodpass", text, "the router password is never logged")
+            st, more = r.api.call("GET", "/api/log?since=%d" % log["seq"])
+            self.assertEqual(more["lines"], [])
+        finally:
+            r.stop()
+
+    def test_recovery_wait_that_fails_says_what_it_saw(self):
+        router = FakeRouter("stock")
+        r = self.method_b_ready(router)
+        try:
+            router.mode = "openwrt"
+            s = r.step("stage")
+            self.assertEqual(s["state"], "fail")
+            names = r.names(s)
+            self.assertEqual(names["Recovery page answers at 192.168.1.1"], "fail")
+            self.assertEqual(names["The router started normally instead"], "fail")
+            self.assertEqual(names["Link on eth9 went down while the power was out"], "warn")
+        finally:
+            r.stop()
+
     def test_recovery_page_found_first_suggests_b(self):
         r = Rig(FakeRouter("uboot"))
         try:
@@ -803,6 +850,18 @@ class Web(unittest.TestCase):
         self.assertTrue(s["settings"]["label_ok"])
         st, s = r.api.call("POST", "/api/settings", {"label_ok": False})
         self.assertFalse(s["settings"]["label_ok"])
+
+    def test_full_log_needs_a_login_and_downloads_as_text(self):
+        api = Api(self.rig.api.port)
+        self.assertEqual(api.call("GET", "/api/log")[0], 401)
+        r = self.rig
+        r.login()
+        r.mod.flog("hello from the test")
+        st, body = r.api.call("GET", "/api/log")
+        self.assertEqual(st, 200)
+        self.assertTrue(any("hello from the test" in l for l in body["lines"]))
+        st, page = r.api.call("GET", "/")
+        self.assertIn(b"Copy the full log", page)
 
     def test_only_this_pc_can_talk_to_it(self):
         api = Api(self.rig.api.port)

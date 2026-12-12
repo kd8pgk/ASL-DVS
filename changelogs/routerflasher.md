@@ -1,6 +1,12 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_3_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_4_20261212.py`. Newest entries first.
+
+## 0.2.4 (2026-12-12)
+
+- **Recovery mode keeps its address.** Found on a real run: Put the router in recovery mode waited 240 s and failed with the temporary address set. Unplugging the router's power drops the link, and NetworkManager then removes every address from the port, including 192.168.1.2, so the recovery page at 192.168.1.1 could not be reached. While it waits the step now checks the port every 2 s and puts 192.168.1.2 back when it is gone, and pings and probes go out that port only.
+- **A failed wait says what it saw:** the router started normally instead (reset let go too early), something else answers, the link never went down (power not unplugged, or another cable) or never came back, and how many times the address had to be put back.
+- **Full log.** A new card under the live log keeps everything since the tool started (the last 5000 lines): every step's start and end, each test, and each command run during a job with its exit code, time and last lines (and any failed command at other times). **Copy the full log** puts it on the clipboard; **Download the log** saves it as text (`/api/log?format=txt`, login needed). The router password is replaced by `***`. It is also written to `routerflasher.log` in the data folder (owner only, kept to 2 MB plus one old file).
 
 ## 0.2.3 (2026-12-12)
 
