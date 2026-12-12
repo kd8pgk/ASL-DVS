@@ -1,6 +1,11 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_4_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_5_20261212.py`. Newest entries first.
+
+## 0.2.5 (2026-12-12)
+
+- **Method A's memory check is fair.** Found on a real run: "Router has room in RAM for the image" failed on a 128 MB router. The router's `/tmp` is in RAM, and an earlier try leaves its copy at `/tmp/fw.bin`, so a second try counted that copy against itself. The check now removes an old `/tmp/fw.bin` first, lets the router drop its file cache, and reads `MemAvailable` (or free + buffers + cache that can be freed, leaving out `/tmp` files) instead of free + all cache. It needs the image size plus 30 % or 8 MB, whichever is more.
+- **Short of RAM stops before copying.** The copy used to go ahead after a failed check. Now it stops and names the big files in the router's `/tmp` (they use RAM), and says to restart the router and run Find the router again, or to use Method B, which needs no free RAM on the router. If the router's memory cannot be read, it says so and copies anyway.
 
 ## 0.2.4 (2026-12-12)
 

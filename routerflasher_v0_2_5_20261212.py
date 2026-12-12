@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.4"
+VERSION = "0.2.5"
 
 import argparse
 import atexit
@@ -2207,6 +2207,32 @@ def step_stage():
     return stage_copy(st)
 
 
+RAM_CMD = ("if [ -f /tmp/fw.bin ]; then rm -f /tmp/fw.bin; echo removed-old; fi; sync; "
+           "(echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; "
+           "grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem):' /proc/meminfo; echo ---; "
+           "find /tmp -xdev -type f -size +1024k -exec ls -l {} \\; 2>/dev/null | head -n 8")
+
+
+def parse_router_ram(out):
+    head, _sep, tail = out.partition("---")
+    vals = {k: int(v) * 1024 for k, v in re.findall(r"^(\w+):\s+(\d+)\s*kB", head, re.M)}
+    if "MemAvailable" in vals:
+        avail = vals["MemAvailable"]
+    else:
+        avail = vals.get("MemFree", 0) + vals.get("Buffers", 0) + max(0, vals.get("Cached", 0) - vals.get("Shmem", 0))
+    big = []
+    for line in tail.splitlines():
+        parts = line.split()
+        if len(parts) >= 9 and parts[4].isdigit():
+            big.append((" ".join(parts[8:])[:80], int(parts[4]) // 1024))
+    big.sort(key=lambda x: -x[1])
+    return {"avail": avail, "total": vals.get("MemTotal", 0), "big": big, "removed_old": "removed-old" in head}
+
+
+def ram_needed(size):
+    return size + max(8 * 1024 * 1024, int(size * 0.3))
+
+
 def stage_copy(st):
     tests = []
     ip = st["router_ip"]
@@ -2216,9 +2242,22 @@ def stage_copy(st):
         return tests
     local = sha256_file(path)
     size = os.path.getsize(path)
-    rc, out = ssh_run(ip, SECRET["password"], "grep -E 'MemFree|^Cached' /proc/meminfo", 15)
-    kb = sum(int(x) for x in re.findall(r"(\d+)\s*kB", out))
-    tadd(tests, "Router has room in RAM for the image", kb * 1024 > size * 1.3, "%d MB free, image %d MB" % (kb >> 10, size >> 20))
+    rc, out = ssh_run(ip, SECRET["password"], RAM_CMD, 30)
+    mem = parse_router_ram(out)
+    need = ram_needed(size)
+    enough = mem["avail"] >= need
+    big = ", ".join("%s (%d MB)" % (f, kb >> 10) for f, kb in mem["big"][:5])
+    detail = "%d MB available of %d MB, image %d MB, needs %d MB" % (mem["avail"] >> 20, mem["total"] >> 20, size >> 20, need >> 20)
+    if mem["removed_old"]:
+        detail += "; an old copy from an earlier try was removed first"
+    if not enough:
+        detail += (". Big files in the router's /tmp (they use RAM): %s. " % big if big else ". ") + (
+            "Restart the router (unplug its power for 10 s), run Find the router again, then this step; "
+            "or use Method B (recovery mode), which needs no free RAM on the router")
+    if not mem["total"]:
+        tadd(tests, "Router has room in RAM for the image", None, "could not read the router's memory (%s); copying anyway" % out.strip()[:120])
+    elif not tadd(tests, "Router has room in RAM for the image", enough, detail):
+        return tests
     jlog("copying %s to the router" % name)
     ok, how, tried = push_file(ip, SECRET["password"], path, "/tmp/fw.bin")
     if not tadd(tests, "Image copied to /tmp/fw.bin", ok, how + (" (after: %s)" % "; ".join(tried) if tried and ok else "; ".join(tried))):
