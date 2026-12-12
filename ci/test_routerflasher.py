@@ -103,6 +103,8 @@ class FakeRouter:
         self.scp_fallback = False
         self.fw = None
         self.mac = "94:83:c4:aa:bb:cc"
+        self.meminfo = "MemTotal: 124000 kB\nMemFree:  60000 kB\nMemAvailable:  90000 kB\nCached:  20000 kB\nShmem: 1000 kB\n"
+        self.tmp_files = ""
         self.host_addrs = ["192.168.8.2/24"]
         self.mtd = [(0, "u-boot", 0x10000), (1, "u-boot-env", 0x10000), (2, "firmware", 0x20000),
                     (3, "kernel", 0x8000), (4, "rootfs", 0x18000), (5, "art", 0x10000)]
@@ -166,8 +168,10 @@ class FakeRouter:
             return 0, "%s  /dev/mtd%s\n" % ("f" * 64 if self.bad_hash else digest, m.group(1))
         if command.startswith("sysupgrade -b"):
             return 0, ""
-        if command.startswith("grep -E 'MemFree"):
-            return 0, "MemFree:  90000 kB\nCached:  20000 kB\n"
+        if command.startswith("if [ -f /tmp/fw.bin ]"):
+            old = "removed-old\n" if self.fw is not None else ""
+            self.fw = None
+            return 0, old + self.meminfo + "---\n" + self.tmp_files
         if command == "sha256sum /tmp/fw.bin":
             return 0, "%s  /tmp/fw.bin\n" % hashlib.sha256(self.fw or b"").hexdigest()
         if command.startswith("sysupgrade -T"):
@@ -438,6 +442,40 @@ class FlowA(unittest.TestCase):
         self.assertIn("already flashed", s["message"])
 
 
+class LowRam(unittest.TestCase):
+    def test_short_of_ram_stops_before_copying_and_names_big_files(self):
+        router = FakeRouter("stock")
+        r = Rig(router)
+        try:
+            r.login()
+            r.step("preflight")
+            r.api.call("POST", "/api/settings", {"nic": "eth9", "password": "goodpass", "label_ok": True})
+            r.step("locate")
+            r.download("GL.iNet")
+            r.api.call("POST", "/api/settings", {"fw": GL_NAME})
+            r.step("firmware")
+            r.step("network")
+            r.step("backup")
+            router.fw = b"left from an earlier try"
+            router.meminfo = "MemTotal: 124000 kB\nMemFree: 3000 kB\nMemAvailable: 6000 kB\nCached: 30000 kB\n"
+            router.tmp_files = "-rw-r--r--    1 root     root      15466496 Dec 12 10:01 /tmp/firmware.img\n"
+            s = r.step("stage")
+            t = {x["name"]: x for x in s["tests"]}
+            row = t["Router has room in RAM for the image"]
+            self.assertEqual(row["level"], "fail")
+            self.assertIn("/tmp/firmware.img (14 MB)", row["detail"])
+            self.assertIn("old copy from an earlier try was removed", row["detail"])
+            self.assertIn("Method B", row["detail"])
+            self.assertNotIn("Image copied to /tmp/fw.bin", t, "nothing is copied when it cannot fit")
+            self.assertIsNone(router.fw)
+            router.meminfo = "MemTotal: 124000 kB\nMemAvailable: 90000 kB\n"
+            router.tmp_files = ""
+            s = r.step("stage")
+            self.assertEqual(s["state"], "pass", failed(s))
+        finally:
+            r.stop()
+
+
 class FlowB(unittest.TestCase):
     def test_full_method_b_and_network_is_put_back(self):
         router = FakeRouter("stock")
@@ -475,6 +513,53 @@ class FlowB(unittest.TestCase):
             self.assertEqual(r.state()["wait"]["state"], "openwrt")
             s = r.step("verify")
             self.assertEqual(s["state"], "pass", failed(s))
+        finally:
+            r.stop()
+
+    def method_b_ready(self, router):
+        r = Rig(router)
+        r.login()
+        r.step("preflight")
+        r.api.call("POST", "/api/settings", {"nic": "eth9", "password": "goodpass", "label_ok": True, "unverified_ok": True})
+        r.step("locate")
+        r.download("OpenWrt")
+        r.api.call("POST", "/api/settings", {"fw": OW_NAME, "method": "B"})
+        r.step("firmware")
+        s = r.step("network")
+        self.assertEqual(s["state"], "pass", failed(s))
+        return r
+
+    def test_address_removed_while_waiting_is_put_back(self):
+        router = FakeRouter("stock")
+        r = self.method_b_ready(router)
+        try:
+            self.assertIn("192.168.1.2/24", router.host_addrs)
+            router.host_addrs.remove("192.168.1.2/24")
+            router.await_recovery = True
+            s = r.step("stage")
+            self.assertEqual(s["state"], "pass", failed(s))
+            self.assertIn("192.168.1.2/24", router.host_addrs)
+            st, log = r.api.call("GET", "/api/log")
+            text = "\n".join(log["lines"])
+            self.assertIn("is no longer on eth9", text)
+            self.assertIn("=== start step stage", text)
+            self.assertNotIn("goodpass", text, "the router password is never logged")
+            st, more = r.api.call("GET", "/api/log?since=%d" % log["seq"])
+            self.assertEqual(more["lines"], [])
+        finally:
+            r.stop()
+
+    def test_recovery_wait_that_fails_says_what_it_saw(self):
+        router = FakeRouter("stock")
+        r = self.method_b_ready(router)
+        try:
+            router.mode = "openwrt"
+            s = r.step("stage")
+            self.assertEqual(s["state"], "fail")
+            names = r.names(s)
+            self.assertEqual(names["Recovery page answers at 192.168.1.1"], "fail")
+            self.assertEqual(names["The router started normally instead"], "fail")
+            self.assertEqual(names["Link on eth9 went down while the power was out"], "warn")
         finally:
             r.stop()
 
@@ -804,6 +889,18 @@ class Web(unittest.TestCase):
         st, s = r.api.call("POST", "/api/settings", {"label_ok": False})
         self.assertFalse(s["settings"]["label_ok"])
 
+    def test_full_log_needs_a_login_and_downloads_as_text(self):
+        api = Api(self.rig.api.port)
+        self.assertEqual(api.call("GET", "/api/log")[0], 401)
+        r = self.rig
+        r.login()
+        r.mod.flog("hello from the test")
+        st, body = r.api.call("GET", "/api/log")
+        self.assertEqual(st, 200)
+        self.assertTrue(any("hello from the test" in l for l in body["lines"]))
+        st, page = r.api.call("GET", "/")
+        self.assertIn(b"Copy the full log", page)
+
     def test_only_this_pc_can_talk_to_it(self):
         api = Api(self.rig.api.port)
         self.assertEqual(api.call("GET", "/api/ping", headers={"Host": "192.168.1.9:5555"})[0], 400)
@@ -1105,6 +1202,26 @@ class LinuxParts(unittest.TestCase):
                 {"IPAddress": "192.168.10.5", "LinkLayerAddress": "00-00-00-00-00-00", "State": "Unreachable"}]
             self.assertEqual(m.nic_neighbours({"name": "Ethernet", "index": 7}), [{"ip": "192.168.10.1", "mac": "94:83:c4:aa:bb:cc", "state": "Stale"}])
             self.assertEqual(m.nic_neighbours({"name": "Ethernet", "index": "7; rm"}), [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_router_ram_is_read_the_way_linux_counts_it(self):
+        tmp = tempfile.mkdtemp(prefix="rflin-")
+        try:
+            m = load({"ROUTERFLASHER_DIR": tmp})
+            out = ("removed-old\nMemTotal: 124000 kB\nMemFree: 9000 kB\nMemAvailable: 41000 kB\nCached: 30000 kB\nShmem: 16000 kB\n---\n"
+                   "-rw-r--r--    1 root     root      15466496 Dec 12 10:01 /tmp/firmware.img\n"
+                   "-rw-r--r--    1 root     root       2097152 Dec 12 10:01 /tmp/luci-indexcache\n")
+            r = m.parse_router_ram(out)
+            self.assertEqual(r["avail"], 41000 * 1024)
+            self.assertEqual(r["total"], 124000 * 1024)
+            self.assertTrue(r["removed_old"])
+            self.assertEqual(r["big"][0], ("/tmp/firmware.img", 15104))
+            r = m.parse_router_ram("MemTotal: 124000 kB\nMemFree: 9000 kB\nBuffers: 1000 kB\nCached: 30000 kB\nShmem: 16000 kB\n---\n")
+            self.assertEqual(r["avail"], (9000 + 1000 + 14000) * 1024, "tmpfs files in Cached cannot be freed")
+            self.assertEqual(m.ram_needed(7 * 1024 * 1024), 15 * 1024 * 1024)
+            self.assertEqual(m.ram_needed(40 * 1024 * 1024), 52 * 1024 * 1024)
+            self.assertIn("\\;", m.RAM_CMD)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

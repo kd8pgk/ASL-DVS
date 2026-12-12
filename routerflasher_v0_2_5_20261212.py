@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.3"
+VERSION = "0.2.5"
 
 import argparse
 import atexit
@@ -170,16 +170,60 @@ def popen_kw():
     return {"creationflags": 0x08000000} if WINDOWS else {}
 
 
+LOG_LOCK = threading.Lock()
+LOG = {"seq": 0, "lines": [], "max": 5000, "file_max": 2 * 1024 * 1024}
+
+
+def log_redact(text):
+    text = str(text)
+    pw = SECRET.get("password") if "SECRET" in globals() else ""
+    if pw and len(pw) >= 3:
+        text = text.replace(pw, "***")
+    return text.replace("\r", "")
+
+
+def flog(text):
+    line = "%s  %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), log_redact(text))
+    with LOG_LOCK:
+        LOG["seq"] += 1
+        LOG["lines"].append((LOG["seq"], line))
+        if len(LOG["lines"]) > LOG["max"]:
+            del LOG["lines"][: len(LOG["lines"]) - LOG["max"]]
+        try:
+            path = os.path.join(DATA_DIR, "routerflasher.log")
+            if os.path.isfile(path) and os.path.getsize(path) > LOG["file_max"]:
+                os.replace(path, path + ".1")
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except (OSError, NameError):
+            pass
+
+
+def log_wanted():
+    try:
+        return JOB.get("state") == "running"
+    except NameError:
+        return False
+
+
 def run(argv, timeout=20, env=None, inp=None):
+    t0 = time.time()
     try:
         p = subprocess.run(argv, input=inp, capture_output=True, timeout=timeout, env=env, **popen_kw())
     except FileNotFoundError:
-        return 127, "not found: " + str(argv[0])
+        rc, out = 127, "not found: " + str(argv[0])
     except subprocess.TimeoutExpired:
-        return 124, "timed out after %d s" % timeout
+        rc, out = 124, "timed out after %d s" % timeout
     except OSError as exc:
-        return 126, str(exc)
-    return p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
+        rc, out = 126, str(exc)
+    else:
+        rc, out = p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
+    if log_wanted() or rc != 0:
+        tail = " | ".join(x.strip() for x in out.strip().splitlines()[-4:] if x.strip())
+        flog("$ %s  -> rc %d in %.1f s%s" % (" ".join(str(a) for a in argv)[:400], rc, time.time() - t0,
+                                              (": " + tail[:400]) if tail else ""))
+    return rc, out
 
 
 def have(cmd):
@@ -219,6 +263,7 @@ def save_file(path, data):
 
 
 def jlog(text):
+    flog("[%s] %s" % (JOB.get("step") or JOB.get("kind") or "-", text))
     with STATE_LOCK:
         JOB["log"].append("%s  %s" % (time.strftime("%H:%M:%S"), text))
         if len(JOB["log"]) > 600:
@@ -2162,6 +2207,32 @@ def step_stage():
     return stage_copy(st)
 
 
+RAM_CMD = ("if [ -f /tmp/fw.bin ]; then rm -f /tmp/fw.bin; echo removed-old; fi; sync; "
+           "(echo 3 > /proc/sys/vm/drop_caches) 2>/dev/null; "
+           "grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem):' /proc/meminfo; echo ---; "
+           "find /tmp -xdev -type f -size +1024k -exec ls -l {} \\; 2>/dev/null | head -n 8")
+
+
+def parse_router_ram(out):
+    head, _sep, tail = out.partition("---")
+    vals = {k: int(v) * 1024 for k, v in re.findall(r"^(\w+):\s+(\d+)\s*kB", head, re.M)}
+    if "MemAvailable" in vals:
+        avail = vals["MemAvailable"]
+    else:
+        avail = vals.get("MemFree", 0) + vals.get("Buffers", 0) + max(0, vals.get("Cached", 0) - vals.get("Shmem", 0))
+    big = []
+    for line in tail.splitlines():
+        parts = line.split()
+        if len(parts) >= 9 and parts[4].isdigit():
+            big.append((" ".join(parts[8:])[:80], int(parts[4]) // 1024))
+    big.sort(key=lambda x: -x[1])
+    return {"avail": avail, "total": vals.get("MemTotal", 0), "big": big, "removed_old": "removed-old" in head}
+
+
+def ram_needed(size):
+    return size + max(8 * 1024 * 1024, int(size * 0.3))
+
+
 def stage_copy(st):
     tests = []
     ip = st["router_ip"]
@@ -2171,9 +2242,22 @@ def stage_copy(st):
         return tests
     local = sha256_file(path)
     size = os.path.getsize(path)
-    rc, out = ssh_run(ip, SECRET["password"], "grep -E 'MemFree|^Cached' /proc/meminfo", 15)
-    kb = sum(int(x) for x in re.findall(r"(\d+)\s*kB", out))
-    tadd(tests, "Router has room in RAM for the image", kb * 1024 > size * 1.3, "%d MB free, image %d MB" % (kb >> 10, size >> 20))
+    rc, out = ssh_run(ip, SECRET["password"], RAM_CMD, 30)
+    mem = parse_router_ram(out)
+    need = ram_needed(size)
+    enough = mem["avail"] >= need
+    big = ", ".join("%s (%d MB)" % (f, kb >> 10) for f, kb in mem["big"][:5])
+    detail = "%d MB available of %d MB, image %d MB, needs %d MB" % (mem["avail"] >> 20, mem["total"] >> 20, size >> 20, need >> 20)
+    if mem["removed_old"]:
+        detail += "; an old copy from an earlier try was removed first"
+    if not enough:
+        detail += (". Big files in the router's /tmp (they use RAM): %s. " % big if big else ". ") + (
+            "Restart the router (unplug its power for 10 s), run Find the router again, then this step; "
+            "or use Method B (recovery mode), which needs no free RAM on the router")
+    if not mem["total"]:
+        tadd(tests, "Router has room in RAM for the image", None, "could not read the router's memory (%s); copying anyway" % out.strip()[:120])
+    elif not tadd(tests, "Router has room in RAM for the image", enough, detail):
+        return tests
     jlog("copying %s to the router" % name)
     ok, how, tried = push_file(ip, SECRET["password"], path, "/tmp/fw.bin")
     if not tadd(tests, "Image copied to /tmp/fw.bin", ok, how + (" (after: %s)" % "; ".join(tried) if tried and ok else "; ".join(tried))):
@@ -2196,22 +2280,57 @@ def stage_recovery(st):
     tadd(tests, "Temporary address is set", bool(STATE["net"].get("added")), prof["pc_ip"])
     if not tests_ok(tests):
         return tests
+    nic = STATE["net"].get("nic", "")
+    added = STATE["net"].get("added", "")
     jlog("Unplug the router's power. Hold the reset button. Plug the power in while still holding reset.")
     jlog("Watch the LEDs flash about five times, then stay lit (8 to 10 seconds); release reset.")
     deadline = now() + RECOVERY_SEC
     found = None
+    seen = {"down": 0, "up": 0, "readd": 0, "readd_fail": 0, "other": ""}
+    last = None
     while now() < deadline:
         if CANCEL.is_set():
             tadd(tests, "Waiting for recovery mode", False, "cancelled")
             return tests
-        if ping(ip):
-            p = probe_host(ip)
+        n = nic_info(nic) if nic else None
+        if n is not None:
+            if last is not None and n["carrier"] != last:
+                seen["up" if n["carrier"] else "down"] += 1
+                jlog("link on %s went %s" % (nic, "up" if n["carrier"] else "down"))
+            last = n["carrier"]
+            if added and n["carrier"] and added not in n["addrs"]:
+                jlog("%s is no longer on %s (this PC's network manager removed it when the link changed); putting it back" % (added, nic))
+                ok, out, _rec = addr_add(nic, added)
+                seen["readd" if ok else "readd_fail"] += 1
+                if not ok:
+                    jlog("could not put it back: %s" % out.strip()[:200])
+        if ping(ip, nic=nic or None):
+            p = probe_host(ip, nic or None)
             if p["state"] == "uboot":
                 found = p
                 break
-            jlog("%s answers but looks like %s" % (ip, p["state"]))
+            seen["other"] = p["state"]
+            jlog("%s answers but looks like %s" % (ip, LABELS.get(p["state"], p["state"])))
         time.sleep(2)
     if not tadd(tests, "Recovery page answers at %s" % ip, found is not None, "waited %d s" % RECOVERY_SEC if not found else "U-Boot page found"):
+        if seen["other"] in ("openwrt", "stock_gl"):
+            tadd(tests, "The router started normally instead", False,
+                 "%s answered as %s, so reset was let go too early; hold it until the LED pattern changes (about 10 s), then try again"
+                 % (ip, LABELS.get(seen["other"], seen["other"])))
+        elif seen["other"]:
+            tadd(tests, "Something else answers at %s" % ip, False, LABELS.get(seen["other"], seen["other"]))
+        if nic:
+            if not seen["down"]:
+                tadd(tests, "Link on %s went down while the power was out" % nic, None,
+                     "the link never went down: was the router's power unplugged, and is this cable the one to the router?")
+            elif not seen["up"] and last is False:
+                tadd(tests, "Link on %s came back" % nic, False,
+                     "the link stayed down: check the router has power, and try its other network port")
+            else:
+                tadd(tests, "Link on %s went down and came back" % nic, True, "down %d, up %d" % (seen["down"], seen["up"]))
+        if seen["readd"] or seen["readd_fail"]:
+            tadd(tests, "%s stayed on %s" % (added, nic), None if not seen["readd_fail"] else False,
+                 "removed by this PC's network manager and put back %d time(s)%s" % (seen["readd"], ", %d failed" % seen["readd_fail"] if seen["readd_fail"] else ""))
         return tests
     form = uboot_form(ip)
     tadd(tests, "Upload form found", True if form else None, "%s field '%s'" % form if form else "no form read; the usual paths will be tried")
@@ -2439,6 +2558,7 @@ def start_job(kind, step, fn):
 def job_main(kind, step, fn):
     t0 = now()
     tests = []
+    flog("=== start %s %s (RouterFlasher %s)" % (kind, step, VERSION))
     try:
         with STATE_LOCK:
             if kind == "step":
@@ -2448,6 +2568,7 @@ def job_main(kind, step, fn):
         tests = [{"name": "Unexpected error", "level": "fail", "detail": "%s: %s" % (type(exc).__name__, str(exc)[:300])}]
         jlog("ERROR: %s: %s" % (type(exc).__name__, exc))
     ok = tests_ok(tests)
+    flog("=== end %s %s: %s in %.1f s" % (kind, step, "passed" if ok else "FAILED", now() - t0))
     with STATE_LOCK:
         if kind == "step":
             STATE["steps"][step].update(state="pass" if ok else "fail", tests=tests, at=now(), secs=round(now() - t0, 1))
@@ -2512,6 +2633,7 @@ GET_ROUTES = {
     "/api/firmware/lookup": "get_lookup",
     "/api/firmware/library": "get_library",
     "/api/job": "get_job",
+    "/api/log": "get_log",
     "/api/report": "get_report",
 }
 POST_ROUTES = {
@@ -2697,6 +2819,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_library(self, q):
         self.send_json(200, {"files": lib_list()})
+
+    def get_log(self, q):
+        try:
+            since = int((q.get("since") or ["0"])[0])
+        except ValueError:
+            since = 0
+        with LOG_LOCK:
+            lines = [l for l in LOG["lines"] if l[0] > since]
+            seq = LOG["seq"]
+        if (q.get("format") or [""])[0] == "txt":
+            head = "RouterFlasher %s log, %s\n" % (VERSION, time.strftime("%Y-%m-%d %H:%M:%S"))
+            return self.send_data(200, head + "\n".join(t for _s, t in lines) + "\n", "text/plain; charset=utf-8",
+                                  {"Content-Disposition": 'attachment; filename="routerflasher-log.txt"'})
+        self.send_json(200, {"seq": seq, "lines": [t for _s, t in lines]})
 
     def get_job(self, q):
         with STATE_LOCK:
@@ -2885,6 +3021,8 @@ def main():
         net_restore()
     if not is_admin():
         print("warning: not %s; network changes will fail. %s" % (("administrator", "Open Terminal with Run as administrator.") if WINDOWS else ("root", "Start it with sudo.")), file=sys.stderr)
+    flog("RouterFlasher %s started on %s (Python %s), data in %s" % (VERSION, "Windows" if WINDOWS else "Linux",
+                                                                      sys.version.split()[0], DATA_DIR))
     atexit.register(net_restore_quiet)
     signal.signal(signal.SIGTERM, shutdown_net)
     signal.signal(signal.SIGINT, shutdown_net)
@@ -2979,7 +3117,7 @@ table{border-collapse:collapse;width:100%;font-size:var(--fs-sm)}
 th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid var(--border)}
 th{color:var(--amber);font-weight:400;letter-spacing:.06em;text-transform:uppercase;font-size:var(--fs-xs)}
 tr.sel td{background:rgba(255,208,64,.1)}
-pre#log{background:#0a1020;border:1px solid var(--border);border-radius:4px;padding:.6rem;max-height:18rem;overflow:auto;font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word}
+pre#log,pre#fulllog{background:#0a1020;border:1px solid var(--border);border-radius:4px;padding:.6rem;max-height:18rem;overflow:auto;font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word}pre#fulllog{max-height:26rem;font-size:.78rem}
 .bar{height:.5rem;background:#0a1020;border:1px solid var(--border);border-radius:4px;overflow:hidden;margin:.4rem 0}
 .bar>div{height:100%;background:var(--blue);width:0}
 .locked{font-size:var(--fs-sm);color:var(--orange)}
@@ -3036,6 +3174,12 @@ html[data-theme="light"] *{text-shadow:none!important}
     <div class="bar" id="bar" hidden><div id="barfill"></div></div>
     <pre id="log"></pre>
     <div class="row"><button id="b-cancel" type="button" disabled>Cancel the running job</button><button id="b-restore" type="button">Restore this PC's network now</button><button id="b-reset" class="warn" type="button">Start over</button></div>
+  </div>
+  <div class="card" id="fullbox">
+    <h3>Full log</h3>
+    <div class="hint">Everything this tool did since it started (the last 5000 lines): steps, tests, and each command with its result. The router password is never shown. Copy it into a message when asking for help.</div>
+    <pre id="fulllog"></pre>
+    <div class="row"><button id="b-copylog" type="button">Copy the full log</button><a id="b-dllog" href="/api/log?format=txt" style="color:var(--blue)">Download the log</a><span class="hint" id="copynote"></span></div>
   </div>
   <div class="theme-row"><span class="theme-lbl">Theme</span><span class="theme-sw" role="group" aria-label="Page theme"><button type="button" class="theme-opt" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" class="theme-opt" data-theme-set="light" aria-pressed="false">Light</button></span></div>
 </div>
@@ -3122,6 +3266,11 @@ LIB.forEach(function(f){var sel=S.settings.fw===f.name;lt.appendChild(h('tr',{cl
 var ir=h('div',{cls:'row'});ir.appendChild(h('input',{type:'text',placeholder:'/home/you/glinet_fw/openwrt-ar300m16-....bin',value:UI.imp,oninput:function(e){UI.imp=e.target.value},style:'min-width:24rem'}));
 ir.appendChild(h('button',{type:'button',text:'Use a file from this PC',onclick:function(){act(function(){return api('POST','/api/firmware/import',{path:UI.imp})})}}));d.appendChild(ir);
 d.appendChild(h('div',{cls:'row'},h('label',{style:'min-width:0'},h('input',{type:'checkbox',checked:S.settings.unverified_ok?'checked':false,onchange:function(e){act(async function(){S=await api('POST','/api/settings',{unverified_ok:e.target.checked})})}})," Accept an image even when the vendor published no hash for it")));return d}
+var FULL={seq:0,lines:[]};
+async function fullLog(){try{var j=await api('GET','/api/log?since='+FULL.seq);if(j.seq<FULL.seq){FULL={seq:0,lines:[]};return}
+if(j.lines.length){FULL.lines=FULL.lines.concat(j.lines);if(FULL.lines.length>5000)FULL.lines=FULL.lines.slice(-5000);var pre=$('fulllog');var atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-30;pre.textContent=FULL.lines.join('\n');if(atEnd)pre.scrollTop=pre.scrollHeight}FULL.seq=j.seq}catch(e){}}
+async function copyLog(){var text='RouterFlasher '+(S&&S.version||'')+' log\n'+FULL.lines.join('\n');var note=$('copynote');
+try{await navigator.clipboard.writeText(text);note.textContent='Copied '+FULL.lines.length+' lines.'}catch(e){var t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();var ok=false;try{ok=document.execCommand('copy')}catch(e2){}t.remove();note.textContent=ok?'Copied '+FULL.lines.length+' lines.':'Copy was blocked; use Download the log.'}}
 function logView(){var lines=(J&&J.log)||[];var pre=$('log');var atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-30;pre.textContent=lines.join('\n');if(atEnd)pre.scrollTop=pre.scrollHeight;
 var run=J&&J.state==='running';$('b-cancel').disabled=!run;var p=J&&J.progress;$('bar').hidden=!(run&&p&&p.total);if(p&&p.total)$('barfill').style.width=Math.min(100,Math.round(100*p.done/p.total))+'%';
 if(run)say('Running: '+(J.step||J.kind)+'...');else if(J&&J.state==='failed')say('The last job failed. Read the tests above.',true);else if(J&&J.state==='done')say('Last job finished.')}
@@ -3130,7 +3279,7 @@ var sig=JSON.stringify([S,J,LIB,LOOK]);showApp();fillSettings();if(sig!==last||f
 if(!$('app').hidden){timer=setTimeout(function(){refresh(false)},(J&&J.state==='running')?1000:4000)}}
 async function boot(){try{await loadNics()}catch(e){}await refresh(true)}
 $('login-form').addEventListener('submit',doLogin);$('logout').addEventListener('click',doLogout);
-$('b-save').addEventListener('click',saveSettings);$('s-label').addEventListener('change',saveLabel);$('s-pw').addEventListener('keydown',function(e){if(e.key==='Enter')saveSettings()});$('b-where').addEventListener('click',where);
+$('b-save').addEventListener('click',saveSettings);$('b-copylog').addEventListener('click',copyLog);setInterval(fullLog,2000);$('s-label').addEventListener('change',saveLabel);$('s-pw').addEventListener('keydown',function(e){if(e.key==='Enter')saveSettings()});$('b-where').addEventListener('click',where);
 $('b-nics').addEventListener('click',function(){act(loadNics)});
 $('b-cancel').addEventListener('click',function(){act(function(){return api('POST','/api/job/cancel',{})})});
 $('b-restore').addEventListener('click',function(){act(async function(){var j=await api('POST','/api/net/restore',{});say(j.ok?'Network restored.':'Network could not be fully restored: '+j.tests.filter(function(t){return t.level==='fail'}).map(function(t){return t.name}).join('; '),!j.ok)})});
