@@ -119,13 +119,13 @@
    "version": "0.9.1"
   },
   "routerflasher": {
-   "blob": "2abdef223d6c739da2dc6aec8e3c9b30f02fc2a3",
-   "commit": "9dd8121fa266ffa942954de566e97592afa9b3f2",
-   "file": "routerflasher_v0_2_0_20261207.py",
-   "landed": "2026-12-07T11:35:38Z",
-   "promoted": "2026-12-12T18:34:20Z",
+   "blob": "5bc4d442dbd5981b9997d726ec3c800e7eab0935",
+   "commit": "ff701c0096af3b66715ad8969a7a8b745e26d39c",
+   "file": "routerflasher_v0_2_1_20261208.py",
+   "landed": "2026-12-08T11:21:38Z",
+   "promoted": "2026-12-12T19:46:16Z",
    "reason": "count",
-   "version": "0.2.0"
+   "version": "0.2.1"
   },
   "sysmon": {
    "blob": "d7fa0d9e511363d439b5e9f9bae68e03774f548b",
