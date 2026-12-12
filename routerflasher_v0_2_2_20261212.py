@@ -486,6 +486,66 @@ def neigh_mac(ip, nic=""):
     return ""
 
 
+def neighbour_ok(ip, mac):
+    if not valid_ip(ip) or ip.endswith(".255") or ip.endswith(".0"):
+        return False
+    mac = (mac or "").lower().replace("-", ":")
+    return bool(re.match(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$", mac)) and mac not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff")
+
+
+def nic_neighbours(n):
+    out = []
+    if WINDOWS:
+        idx = n.get("index")
+        if not isinstance(idx, int):
+            return out
+        rows = ps_json("Get-NetNeighbor -InterfaceIndex %d -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+                       "Select-Object IPAddress,LinkLayerAddress,@{n='State';e={[string]$_.State}}" % idx, 15)
+        for r in (rows if isinstance(rows, list) else [rows] if isinstance(rows, dict) else []):
+            ip, mac, state = str(r.get("IPAddress") or ""), str(r.get("LinkLayerAddress") or ""), str(r.get("State") or "")
+            if state not in ("Unreachable", "Incomplete", "Permanent") and neighbour_ok(ip, mac):
+                out.append({"ip": ip, "mac": mac.replace("-", ":").lower(), "state": state})
+        return out
+    for e in ip_json("neigh", "show", "dev", n["name"]):
+        ip, mac = str(e.get("dst") or ""), str(e.get("lladdr") or "")
+        state = " ".join(e.get("state") or [])
+        if not re.search(r"FAILED|INCOMPLETE|NOARP|PERMANENT", state) and neighbour_ok(ip, mac):
+            out.append({"ip": ip, "mac": mac.lower(), "state": state})
+    return out
+
+
+def nm_port_state(n):
+    if WINDOWS:
+        if n.get("dhcp"):
+            return True, "Windows asks for an address automatically (DHCP is on) on %s" % n["name"]
+        return None, ("%s has a fixed address set; in Settings > Network > Ethernet > IP assignment choose Automatic (DHCP)" % n["name"])
+    if not have("nmcli"):
+        return None, ""
+    rc, out = run(["nmcli", "-t", "-f", "DEVICE,STATE,CONNECTION", "device", "status"], 8)
+    row = None
+    for line in out.splitlines():
+        parts = re.split(r"(?<!\\):", line)
+        if len(parts) >= 3 and parts[0] == n["name"]:
+            row = (parts[1], parts[2].replace("\\:", ":"))
+    if rc != 0 or not row:
+        return None, "NetworkManager does not list %s" % n["name"]
+    state, conn = row
+    if state == "unmanaged":
+        return None, ("NetworkManager ignores %s (unmanaged), so nothing asks the router for an address; "
+                      "run: sudo nmcli device set %s managed yes" % (n["name"], n["name"]))
+    if state.startswith("connecting"):
+        return None, "NetworkManager is still asking for an address on %s (%s)" % (n["name"], state)
+    if state != "connected" or not conn or conn == "--":
+        return None, ("no connection is active on %s (%s); run: sudo nmcli device connect %s"
+                      % (n["name"], state or "unknown", n["name"]))
+    rc, method = run(["nmcli", "-g", "ipv4.method", "connection", "show", conn], 8)
+    method = method.strip()
+    if rc == 0 and method == "manual":
+        return None, ("connection '%s' on %s uses a fixed address (manual) and does not ask the router; "
+                      "set it to Automatic (DHCP) in the network settings" % (conn, n["name"]))
+    return True, "connection '%s' on %s, IPv4 method %s" % (conn, n["name"], method or "unknown")
+
+
 def probe_nic(nic=None):
     if nic is None:
         with STATE_LOCK:
@@ -1879,6 +1939,30 @@ def step_locate():
     for p in probes:
         jlog("probe %s: ping=%s ports=%s -> %s" % (p["ip"], p["ping"], p["ports"], p["state"]))
     found = next((p for p in probes if p["state"] != "silent"), None)
+    if not nic["addrs"]:
+        ok, why = nm_port_state(nic)
+        if why:
+            tadd(tests, "The port asks the router for an address", ok, why)
+    if not found:
+        tried = {p["ip"] for p in probes}
+        own = {a.split("/")[0] for a in nic["addrs"]}
+        seen = [x for x in nic_neighbours(nic) if x["ip"] not in tried and x["ip"] not in own]
+        for x in seen[:4]:
+            if CANCEL.is_set():
+                break
+            q = probe_host(x["ip"], nic["name"])
+            jlog("neighbour %s (%s): ping=%s ports=%s -> %s" % (x["ip"], x["mac"], q["ping"], q["ports"], q["state"]))
+            probes.append(q)
+            if q["state"] != "silent" and not found:
+                found = q
+        listed = ", ".join("%s (%s)" % (x["ip"], x["mac"]) for x in seen[:8])
+        if found:
+            tadd(tests, "Other devices seen on %s" % nic["name"], True,
+                 "%s answered at an address someone set before; it is used from now on" % found["ip"])
+        else:
+            tadd(tests, "Other devices seen on %s" % nic["name"], None,
+                 ("seen: %s, but none answers like a router; if one is the router, type it into Router address and run this step again" % listed)
+                 if seen else "no other device has talked on %s; the router may still be starting, or the cable is in its WAN port" % nic["name"])
     if not tadd(tests, "Something answers", found is not None,
                 "no answer on %s; check the LAN port (not WAN), power, and try recovery mode" % ", ".join(p["ip"] for p in probes) if not found else "%s is %s" % (found["ip"], LABELS.get(found["state"], found["state"]))):
         with STATE_LOCK:
