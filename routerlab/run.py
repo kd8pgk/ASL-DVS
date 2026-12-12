@@ -246,7 +246,7 @@ def common_front(t, fw_id, pw=lab.ROUTER_PW):
 
 
 def tail(t, flash_during=None):
-    for sid in ("restore", "wait", "verify", "report"):
+    for sid in ("wait", "verify", "restore", "report"):
         j = t.step(sid)
         if not ok(j):
             return False

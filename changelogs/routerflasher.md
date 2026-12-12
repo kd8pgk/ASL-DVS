@@ -1,6 +1,13 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_5_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_6_20261212.py`. Newest entries first.
+
+## 0.2.6 (2026-12-12)
+
+- **Method B keeps 192.168.1.2 until the router is back.** Found on a real run: the recovery upload was accepted, then Restore this PC's network took 192.168.1.2 off the port before the router had restarted. A freshly flashed OpenWrt router is at 192.168.1.1, so the PC could no longer reach it, and Wait for the router gave up after 480 s. Restore now comes after Verify (the order is Flash, Wait for the router, Verify, Restore this PC's network, Report). While Wait runs, the temporary address is put back if the PC's network manager removes it, and a DHCP renew is asked for only when the port has no address of its own. **Restore this PC's network now** still works at any time.
+- **Restore passes when the address is already gone.** "Address not found" from `ip addr del` used to fail "Temporary address removed"; gone is what that test wants, so it passes with "it was already gone".
+- **The recovery page's answer is in the log.** Flash now records what the page said after the upload (tags removed, first 160 characters).
+- **Quieter full log.** Successful `ip -j` and `ssh -V` calls, made every few seconds by the page's refresh, are no longer written to the log while a job runs. They are still logged when they fail.
 
 ## 0.2.5 (2026-12-12)
 
