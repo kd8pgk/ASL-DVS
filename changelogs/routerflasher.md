@@ -1,6 +1,11 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_7_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_8_20261212.py`. Newest entries first.
+
+## 0.2.8 (2026-12-12)
+
+- **Wait for the router says what answers.** Found on a real run with a second router: after the recovery upload, 192.168.1.1 answered again within a minute, but as the U-Boot upload page, not as the new firmware, and Wait only logged "not back yet" for 480 s. Each time an address answers as something other than the new firmware, the log now names it ("192.168.1.1 answers as U-Boot recovery page").
+- **Stuck in recovery mode fails early, with the reason.** If the router stays on the recovery page for 2 minutes, Wait stops and says the new firmware did not start, that reset must not be held or stuck, and that Flash can run again, since the recovery page is still waiting for an image.
 
 ## 0.2.7 (2026-12-12)
 

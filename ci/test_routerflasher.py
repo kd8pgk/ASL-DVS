@@ -534,6 +534,28 @@ class FlowB(unittest.TestCase):
         self.assertEqual(s["state"], "pass", failed(s))
         return r
 
+    def test_router_stuck_in_recovery_mode_is_named_and_flash_can_run_again(self):
+        router = FakeRouter("stock")
+        r = self.method_b_ready(router)
+        try:
+            router.await_recovery = True
+            self.assertEqual(r.step("stage")["state"], "pass")
+            router.after_mode = "uboot"
+            self.assertEqual(r.step("flash", confirm="FLASH")["state"], "pass")
+            r.mod.WAIT_UBOOT_SEC = 0
+            s = r.step("wait")
+            self.assertEqual(s["state"], "fail")
+            self.assertIn("came back in recovery mode", " ".join(t["detail"] for t in s["tests"]))
+            text = "\n".join(r.api.call("GET", "/api/log")[1]["lines"])
+            self.assertIn("answers as U-Boot recovery page", text)
+            router.after_mode = "openwrt"
+            self.assertEqual(r.step("flash", confirm="FLASH")["state"], "pass")
+            s = r.step("wait")
+            self.assertEqual(s["state"], "pass", failed(s))
+            self.assertEqual(r.state()["wait"]["state"], "openwrt")
+        finally:
+            r.stop()
+
     def test_address_removed_while_waiting_is_put_back(self):
         router = FakeRouter("stock")
         r = self.method_b_ready(router)
