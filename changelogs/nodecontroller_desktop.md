@@ -1,6 +1,20 @@
 # Node Controller Desktop changelog
 
-Current version: `0.15.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.16.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.16.0 (2026-12-13)
+
+**A Power button, and a clean close when the computer shuts down.** Starting the app after a PC shutdown said the last run did not exit cleanly, and there was no way to shut down from the app. This is a release: new behaviour (`src/power.js`, `cleanExit` in `src/main.js`).
+
+- **Clean close.** One `cleanExit()` saves the layout and removes `running.json`. It runs on SIGTERM, SIGHUP and SIGINT, on Electron's `powerMonitor` `shutdown` (the system announces a shutdown or restart before it stops programs, so this runs before the display goes away), on the window's `session-end` (Windows log off and shutdown) and on `before-quit` as before. Electron already turned a plain SIGTERM into a normal quit; the likely cause of the warning was the display closing before the app got the signal, which `shutdown` now gets ahead of. A log out from the desktop's own menu can still close the display first; the app's own **Log out** (below) does not.
+- **⏻ Power** at the foot of the sidebar, beside the version. Its menu offers **Close Node Controller**, **Log out**, **Restart computer** and **Shut down computer**, each behind an "Are you sure?" box. The app saves and removes `running.json` first, then asks the system. If the system says no (for example, it wants a password because someone else is logged in), the box says why, `running.json` is written back and the app stays open.
+- **How it asks (Linux).** `src/power.js` is a small D-Bus client, no library: it connects only to the local system bus socket `/run/dbus/system_bus_socket` and sends one of three fixed logind calls: `Session.Terminate` on `/org/freedesktop/login1/session/auto` (log out), `Manager.Reboot(true)` and `Manager.PowerOff(true)` (`true` lets the system ask for a password in its own window). The app still runs no other program and has no `child_process`. Log out ends the session at once, so other open programs get no chance to ask about saving; the box says so.
+- **Windows: Close Node Controller only.** Restart, shut down and log out would need `shutdown.exe`, a second program, which the lockdown does not allow. The `session-end` clean close covers the warning on Windows.
+- **The page asks with one of four words** (`quit`, `logout`, `reboot`, `poweroff`) through `power:act`, only from the app's own window and only a word this system offers; anything else is refused. A test build can point the calls at a fake bus (`NODECONTROLLER_TEST_BUS`, ignored when packaged).
+- **Popups stay on screen.** The right-click menu used to guess its size (220 px wide, 30 px a line). It and the Power menu now measure themselves, stay 8 px inside the window, open up or to the left near an edge, and scroll if still too tall.
+- **Lockdown tests.** Only `route.js` and `power.js` may open sockets; `power.js` connects to one fixed path, opens no server, and only `ipc.js` calls it.
+- **Tests.** Unit tests of the message format and of accepted, refused and silent calls against a fake bus (`test/fakebus.js`); the calls were also checked against a real dbus-daemon, whose monitor read them as `PowerOff(boolean true)`, `Reboot(boolean true)` and `Terminate`. The smoke test opens the right-click menu at three corners, the Power menu and box at 900 by 560 and checks they fit, refuses a shutdown, sends SIGTERM, restarts and logs out against the fake bus, and closes from the menu, checking `running.json` each time.
+- **Not yet checked on a real machine:** whether logind on Debian accepts the calls from the AppImage (it should for the user of the active session, as the desktop's own menu does) and whether a real shutdown no longer leaves the warning. For the owner to check.
 
 ## 0.15.0 (2026-12-05)
 

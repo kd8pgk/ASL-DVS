@@ -107,7 +107,7 @@ input:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 1px v
 #side-mid { flex: 1; min-height: 100px; overflow: auto; border-top: 1px solid var(--border2); }
 #side-foot { flex: none; border-top: 2px solid var(--border2); padding: .4rem .5rem .5rem; background: linear-gradient(90deg, #0f1a2e, #161e2e 50%, #0f1a2e); }
 #side-foot .entries { margin: 0; }
-.ver { flex: none; padding: .15rem .8rem .3rem; font-size: var(--fs-xs); letter-spacing: .18em; text-transform: uppercase; color: var(--muted); background: linear-gradient(90deg, #0f1a2e, #161e2e 50%, #0f1a2e); }
+.ver { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .4rem; padding: .15rem .5rem .3rem .8rem; font-size: var(--fs-xs); letter-spacing: .18em; text-transform: uppercase; color: var(--muted); background: linear-gradient(90deg, #0f1a2e, #161e2e 50%, #0f1a2e); }
 .sec { padding: .1rem .5rem .4rem; }
 .sec-head { font-size: var(--fs-xs); letter-spacing: .28em; text-transform: uppercase; color: var(--text); padding: .3rem .25rem .15rem; }
 .entries { list-style: none; margin: 0; padding: 0; }
@@ -166,8 +166,9 @@ input:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 1px v
 .zone { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; background: rgba(255,208,64,.08); border: 2px dashed rgba(255,208,64,.55); }
 .zone.over { background: rgba(255,208,64,.26); border-style: solid; }
 .zone-label { pointer-events: none; padding: .3rem .9rem; border-radius: 4px; background: var(--surface); color: var(--amber); font-size: var(--fs-sm); font-weight: bold; letter-spacing: .12em; text-transform: uppercase; border: 1px solid var(--amber-dim); }
-.menu { position: fixed; z-index: 10; min-width: 190px; padding: 4px; background: var(--surface); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.6); }
+.menu { position: fixed; z-index: 10; min-width: 190px; padding: 4px; background: var(--surface); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.6); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; }
 .menu[hidden] { display: none; }
+.ver .power { flex: none; padding: .15rem .5rem; font-size: var(--fs-xs); letter-spacing: .08em; }
 .menu-item { display: block; width: 100%; text-align: left; border: none; color: var(--text); text-transform: none; font-weight: normal; letter-spacing: 0; font-size: var(--fs-base); padding: .35rem .6rem; box-shadow: none !important; filter: none !important; }
 .menu-item:hover { background: rgba(255,208,64,.16); color: var(--amber); }
 .mono { font-family: var(--mono); font-size: var(--fs-sm); word-break: break-all; }

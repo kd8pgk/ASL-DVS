@@ -100,10 +100,29 @@ test('no source file turns off a Chromium or Electron protection or reaches the 
   }
 });
 
-test('only the route probe opens sockets', () => {
+test('only the route probe and the power calls open sockets', () => {
   const dir = path.join(__dirname, '..', 'src');
   const users = fs.readdirSync(dir).filter((f) => /require\(['"]node:net['"]\)|require\(['"]net['"]\)/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
-  assert.deepEqual(users, ['route.js']);
+  assert.deepEqual(users.sort(), ['power.js', 'route.js']);
+});
+
+test('the power calls reach only the local system bus, and only logind', () => {
+  const dir = path.join(__dirname, '..', 'src');
+  const power = fs.readFileSync(path.join(dir, 'power.js'), 'utf8');
+  assert.equal((power.match(/net\.createConnection\(/g) || []).length, 1);
+  assert.match(power, /net\.createConnection\(socketPath\)/);
+  assert.match(power, /opts\.socketPath \|\| SYSTEM_BUS/);
+  assert.match(power, /const SYSTEM_BUS = '\/run\/dbus\/system_bus_socket';/);
+  assert.doesNotMatch(power, /createServer|\.listen\(|DBUS_SYSTEM_BUS_ADDRESS|DBUS_SESSION/);
+  const users = fs.readdirSync(dir).filter((f) => /callLogin1|busCall/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
+  assert.deepEqual(users.sort(), ['ipc.js', 'power.js']);
+  const main = fs.readFileSync(path.join(dir, 'main.js'), 'utf8');
+  const uses = main.match(/NODECONTROLLER_TEST_BUS/g) || [];
+  assert.equal(uses.length, 2);
+  assert.match(main, /const powerBus = !app\.isPackaged && process\.env\.NODECONTROLLER_TEST_BUS \? process\.env\.NODECONTROLLER_TEST_BUS : PW\.SYSTEM_BUS;/);
+  const ipc = fs.readFileSync(path.join(dir, 'ipc.js'), 'utf8');
+  assert.match(ipc, /PW\.callLogin1\(action, \{ socketPath: powerBus \}\)/);
+  assert.match(ipc, /!PW\.choices\(process\.platform\)\.includes\(action\)/);
 });
 
 test('debugging and security-weakening switches are found, in any spelling', () => {

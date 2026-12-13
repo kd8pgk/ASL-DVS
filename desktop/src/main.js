@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, WebContentsView, Menu, session, shell, screen } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, session, shell, screen, powerMonitor } = require('electron');
 const { PAGES, flipDecision, otherScheme, originOf, sameOrigin, homeTarget, lanTarget, awayTarget, matchPage } = require('./node');
 const { createRouter } = require('./route');
 const { createMonitor } = require('./status');
@@ -17,6 +17,7 @@ const PR = require('./presets');
 const { buildPayload } = require('./payload');
 const { createSessions } = require('./sessions');
 const { registerIpc } = require('./ipc');
+const PW = require('./power');
 
 const S = { ls: null, nodes: [], splits: [], win: null, overlay: false };
 
@@ -535,6 +536,25 @@ function persist() {
   store.save(S.nodes);
 }
 
+let cleanedUp = false;
+
+function cleanExit(why) {
+  if (cleanedUp) return;
+  cleanedUp = true;
+  logLine(`closing cleanly: ${why}`);
+  if (saveTimer) saveNow();
+  if (primary) marker.end();
+}
+
+function resumeRun(why) {
+  if (!cleanedUp) return;
+  cleanedUp = false;
+  logLine(`still running: ${why}`);
+  if (primary) marker.begin();
+}
+
+const powerBus = !app.isPackaged && process.env.NODECONTROLLER_TEST_BUS ? process.env.NODECONTROLLER_TEST_BUS : PW.SYSTEM_BUS;
+
 const { runningAppImage, launcherPaths } = LN.launcherEnv({ packaged: app.isPackaged, env: process.env, home: os.homedir() });
 const winLauncher = process.platform === 'win32' ? WL.winLauncher({ app, shell, env: process.env }) : null;
 
@@ -572,6 +592,7 @@ function createWindow() {
     if (alive()) S.win.webContents.reload();
   });
   S.win.on('close', () => logLine('window closed by the user or the system'));
+  S.win.on('session-end', () => cleanExit('the Windows session is ending'));
   S.win.on('closed', () => {
     S.win = null;
     rt.clear();
@@ -591,6 +612,7 @@ app.on('second-instance', () => {
 
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => {
+    cleanExit(`signal ${sig}`);
     app.quit();
     setTimeout(() => process.exit(0), 3000).unref();
   });
@@ -607,6 +629,11 @@ app.whenReady().then(() => {
     S, SES, INTERNAL, refused, router, monitor, presetStore, startupNotice,
     fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
     snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
+    cleanExit, resumeRun, powerBus,
+  });
+  powerMonitor.on('shutdown', () => {
+    cleanExit('the system is shutting down');
+    app.quit();
   });
   createWindow();
   monitor.start();
@@ -626,9 +653,8 @@ process.on('unhandledRejection', (err) => {
 
 app.on('before-quit', () => {
   logLine('quitting');
-  marker.end();
+  cleanExit('quit');
   monitor.stop();
-  if (saveTimer) saveNow();
 });
 
 app.on('window-all-closed', () => app.quit());
