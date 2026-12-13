@@ -48,12 +48,28 @@ test('an unknown action is refused without touching the bus', async () => {
   assert.deepEqual(await PW.callLogin1('__proto__', { socketPath: path.join(dir, 'none') }), { error: 'Not allowed.' });
 });
 
+test('only Linux asks the system', async () => {
+  for (const platform of ['win32', 'darwin']) {
+    assert.deepEqual(await PW.callLogin1('poweroff', { platform, socketPath: path.join(dir, 'none') }), { error: 'Not on this system.' });
+  }
+});
+
+const linux = process.platform === 'linux';
+
 test('no bus gives a plain error', async () => {
+  if (!linux) {
+    assert.deepEqual(await PW.callLogin1('poweroff', { socketPath: path.join(dir, 'none') }), { error: 'Not on this system.' });
+    return;
+  }
   const r = await PW.callLogin1('poweroff', { socketPath: path.join(dir, 'none') });
   assert.match(r.error, /could not be reached \(ENOENT\)/);
 });
 
 test('accepted, refused and silent calls', async () => {
+  if (!linux) {
+    assert.deepEqual(await PW.callLogin1('reboot', {}), { error: 'Not on this system.' });
+    return;
+  }
   const sock = path.join(dir, 'bus.sock');
   const bus = fakeBus(sock);
   await bus.listen();

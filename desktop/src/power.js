@@ -256,6 +256,7 @@ function busCall(socketPath, call, opts = {}) {
 function callLogin1(action, opts = {}) {
   const a = Object.prototype.hasOwnProperty.call(ACTIONS, action) ? ACTIONS[action] : null;
   if (!a) return Promise.resolve({ error: 'Not allowed.' });
+  if ((opts.platform || process.platform) !== 'linux' || typeof process.getuid !== 'function') return Promise.resolve({ error: 'Not on this system.' });
   return busCall(opts.socketPath || SYSTEM_BUS, { ...a, dest: LOGIN1 }, opts);
 }
 
