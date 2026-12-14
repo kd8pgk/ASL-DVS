@@ -1,0 +1,452 @@
+import glob
+import importlib.util
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+import zlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK = tempfile.mkdtemp(prefix="nr_trans_")
+os.environ["NODERECORDER_CONFIG_DIR"] = os.path.join(WORK, "conf")
+os.environ["NODERECORDER_WHISPER_DIR"] = os.path.join(WORK, "whisper")
+os.makedirs(os.environ["NODERECORDER_CONFIG_DIR"], exist_ok=True)
+
+
+def newest(pattern):
+    def key(f):
+        return [int(x) for x in re.findall(r"\d+", os.path.basename(f))[:3]]
+    return sorted(glob.glob(os.path.join(ROOT, pattern)), key=key)[-1]
+
+
+spec = importlib.util.spec_from_file_location("nr_trans_under_test", newest("noderecorder_v[0-9]*.py"))
+nr = importlib.util.module_from_spec(spec)
+sys.modules["nr_trans_under_test"] = nr
+spec.loader.exec_module(nr)
+
+SAMPLE = ("Victor. Les, well, so good to hear from you. Your temperature sounds good, but that Claude watch "
+          "doesn't sound like any good at all. Some parts of Florida have had a lot of rain.")
+SAMPLE_CLEAN = ("Victor. Les, well, so good to hear from you. Your temperature sounds good, but that flood watch [?] "
+                "doesn't sound good at all. Some parts of Florida have had a lot of rain.")
+
+
+class Mock:
+    replies = []
+    seen = []
+
+
+class MockHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _reply(self):
+        n = int(self.headers.get("Content-Length", "0") or 0)
+        body = self.rfile.read(n) if n else b""
+        Mock.seen.append({"path": self.path, "method": self.command, "headers": dict(self.headers),
+                          "body": json.loads(body) if body else None})
+        code, obj = Mock.replies.pop(0) if Mock.replies else (500, {"error": {"message": "no reply queued"}})
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = _reply
+    do_GET = _reply
+
+
+def answer(res, stop="end_turn"):
+    return 200, {"type": "message", "stop_reason": stop, "content": [
+        {"type": "thinking", "thinking": ""}, {"type": "text", "text": json.dumps(res)}]}
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = HTTPServer(("127.0.0.1", 0), MockHandler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.srv.server_address[1]}/v1/messages"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def setUp(self):
+        Mock.replies, Mock.seen = [], []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = dict(nr.DEFAULT_CONFIG, node="652703")
+        self.patches = [mock.patch.object(nr, "CLAUDE_URL", self.url),
+                        mock.patch.object(nr, "CLAUDE_RETRY_SEC", (0, 0)),
+                        mock.patch.object(nr, "_cfg_get", side_effect=lambda k: self.cfg[k])]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+
+class CallsignTests(unittest.TestCase):
+    def test_phonetics(self):
+        self.assertEqual(nr.calls_spoken("This is kilo delta eight papa golf kilo, over."), ["KD8PGK"])
+        self.assertEqual(nr.calls_spoken("W 1 A W for the net"), ["W1AW"])
+        self.assertEqual(nr.calls_spoken("kilo delta 8 papa golf kilo and november nine x-ray yankee zulu"),
+                         ["KD8PGK", "N9XYZ"])
+
+    def test_no_false_calls(self):
+        self.assertEqual(nr.calls_spoken(SAMPLE), [])
+        self.assertEqual(nr.calls_spoken("I have a radio and I am on one two three"), [])
+
+    def test_written(self):
+        self.assertEqual(nr.calls_in_text("KD8PGK checks in, W1AW too, MP3 and B12 are not calls; VE3ABC"),
+                         ["KD8PGK", "W1AW", "VE3ABC"])
+
+
+class SegmentTests(unittest.TestCase):
+    def test_turns(self):
+        doc = {"transcription": [
+            {"offsets": {"from": 0, "to": 2000}, "text": " Victor."},
+            {"offsets": {"from": 2500, "to": 6000}, "text": " Les, well, so good to hear from you."},
+            {"offsets": {"from": 6000, "to": 6500}, "text": " Les, well, so good to hear from you."},
+            {"offsets": {"from": 7000, "to": 9000}, "text": " [BLANK_AUDIO]"},
+            {"offsets": {"from": 20000, "to": 23000}, "text": " This is net control."},
+            {"offsets": "bad", "text": "x"}]}
+        segs = nr.whisper_segments(doc)
+        self.assertEqual(len(segs), 3)
+        turns = nr.segments_to_turns(segs)
+        self.assertEqual([t["ms"] for t in turns], [0, 20000])
+        self.assertEqual(turns[0]["text"], "Victor. Les, well, so good to hear from you.")
+
+
+def pdf_check(test, data):
+    test.assertTrue(data.startswith(b"%PDF-1.4"))
+    test.assertTrue(data.rstrip().endswith(b"%%EOF"))
+    start = int(re.search(rb"startxref\n(\d+)", data).group(1))
+    test.assertEqual(data[start:start + 4], b"xref")
+    rows = re.findall(rb"(\d{10}) 00000 n ", data[start:])
+    for i, off in enumerate(rows, 1):
+        test.assertTrue(data[int(off):].startswith(b"%d 0 obj" % i))
+    text = b""
+    for m in re.finditer(rb"stream\n(.*?)\nendstream", data, re.S):
+        text += zlib.decompress(m.group(1))
+    return text
+
+
+class PdfTests(unittest.TestCase):
+    def test_structure_and_pages(self):
+        turns = [{"ms": i * 15000, "speaker": "KD8PGK" if i % 3 == 0 else "", "text": SAMPLE + " (paren) back\\slash ’"}
+                 for i in range(120)]
+        data = nr.transcript_pdf("Transcript: Net - 2026-12-14 19:00", ["Recording: x.mp3", "Node 652703"],
+                                 "The net talked about rain in Florida.", ["KD8PGK", "W1AW"], turns, "A machine transcript.")
+        text = pdf_check(self, data)
+        count = int(re.search(rb"/Count (\d+)", data).group(1))
+        self.assertGreater(count, 3)
+        self.assertEqual(count, len(re.findall(rb"/Type /Page /Parent", data)))
+        self.assertIn(b"\\(paren\\)", text)
+        self.assertIn(b"back\\\\slash", text)
+        self.assertIn(b"Stations heard", text)
+        self.assertIn(b"page 1 of %d" % count, text)
+        try:
+            import pypdf
+        except ImportError:
+            return
+        import io
+        r = pypdf.PdfReader(io.BytesIO(data))
+        self.assertEqual(len(r.pages), count)
+        self.assertIn("KD8PGK", r.pages[0].extract_text())
+
+    def test_empty(self):
+        text = pdf_check(self, nr.transcript_pdf("T", [], "", [], [], "note"))
+        self.assertIn(b"No speech was recognised.", text)
+        self.assertIn(b"None recognised.", text)
+
+
+class ClaudeTests(Base):
+    def test_sample_cleanup(self):
+        turns = [{"ms": 0, "text": SAMPLE}, {"ms": 30000, "text": "This is kilo delta eight papa golf kilo, over."}]
+        Mock.replies = [answer({"turns": [{"id": 0, "speaker": "", "text": SAMPLE_CLEAN},
+                                          {"id": 1, "speaker": "KD8PGK", "text": "This is KD8PGK, over."}],
+                                "callsigns": ["kd8pgk", "W9ZZZ", "not a call"], "summary": "Weather on the net."})]
+        cleaned, calls, summary, errors = nr.claude_clean(turns, "Net", "sk-ant-test-key-0123456789", "claude-opus-5-5", True)
+        self.assertEqual(errors, [])
+        self.assertEqual(cleaned[0]["text"], SAMPLE_CLEAN)
+        self.assertIn("flood watch [?]", cleaned[0]["text"])
+        self.assertEqual(cleaned[1]["speaker"], "KD8PGK")
+        self.assertEqual(calls, ["KD8PGK"])
+        self.assertEqual(summary, "Weather on the net.")
+        req = Mock.seen[0]
+        h = {k.lower(): v for k, v in req["headers"].items()}
+        self.assertEqual(h["x-api-key"], "sk-ant-test-key-0123456789")
+        self.assertEqual(h["anthropic-version"], "2026-10-21")
+        self.assertEqual(h["anthropic-beta"], "server-side-fallback-2026-07-01")
+        body = req["body"]
+        self.assertEqual(body["model"], "claude-opus-5-5")
+        self.assertEqual(body["fallbacks"], "default")
+        self.assertEqual(body["output_config"]["effort"], "low")
+        self.assertEqual(body["output_config"]["format"]["type"], "json_schema")
+        self.assertNotIn("thinking", body)
+        self.assertNotIn("temperature", body)
+        self.assertIn("[0] [00:00:00] Victor.", body["messages"][0]["content"])
+        self.assertIn("[?]", body["system"])
+        self.assertIn("two to four", body["system"])
+
+    def test_haiku_has_no_fallback(self):
+        Mock.replies = [answer({"turns": [], "callsigns": [], "summary": ""})]
+        nr.claude_clean([{"ms": 0, "text": "hello"}], "Net", "sk-ant-test-key-0123456789", "claude-haiku-5-5", False)
+        h = {k.lower(): v for k, v in Mock.seen[0]["headers"].items()}
+        self.assertNotIn("anthropic-beta", h)
+        self.assertNotIn("fallbacks", Mock.seen[0]["body"])
+        self.assertIn("return an empty string", Mock.seen[0]["body"]["system"])
+
+    def test_bad_lines_keep_raw(self):
+        turns = [{"ms": 0, "text": "short"}, {"ms": 5000, "text": "second"}]
+        Mock.replies = [answer({"turns": [{"id": 0, "speaker": "", "text": "x" * 500}, {"id": 7, "speaker": "", "text": "y"}],
+                                "callsigns": [], "summary": ""})]
+        cleaned, _c, _s, _e = nr.claude_clean(turns, "Net", "sk-ant-test-key-0123456789", "claude-opus-5-5", True)
+        self.assertEqual([c["text"] for c in cleaned], ["short", "second"])
+        self.assertFalse(any(c["fixed"] for c in cleaned))
+
+    def test_refusal_and_errors(self):
+        Mock.replies = [answer({}, stop="refusal")]
+        cleaned, _c, _s, errors = nr.claude_clean([{"ms": 0, "text": "a b"}], "Net", "sk-ant-test-key-0123456789",
+                                                  "claude-opus-5-5", True)
+        self.assertEqual(cleaned[0]["text"], "a b")
+        self.assertIn("declined", errors[0])
+        Mock.replies = [(401, {"error": {"message": "invalid x-api-key"}})]
+        _cl, _c, _s, errors = nr.claude_clean([{"ms": 0, "text": "a b"}], "Net", "sk-ant-test-key-0123456789",
+                                              "claude-opus-5-5", True)
+        self.assertIn("did not accept the API key", errors[0])
+        self.assertEqual(Mock.replies, [])
+
+    def test_retry_then_ok(self):
+        Mock.replies = [(529, {"error": {"message": "overloaded"}}),
+                        answer({"turns": [{"id": 0, "speaker": "", "text": "Hello."}], "callsigns": [], "summary": ""})]
+        cleaned, _c, _s, errors = nr.claude_clean([{"ms": 0, "text": "hello"}], "Net", "sk-ant-test-key-0123456789",
+                                                  "claude-opus-5-5", True)
+        self.assertEqual(errors, [])
+        self.assertEqual(cleaned[0]["text"], "Hello.")
+
+    def test_chunks(self):
+        turns = [{"ms": i * 1000, "text": "w" * 900} for i in range(40)]
+        chunks = nr._clean_chunks(turns)
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual(sum(len(c) for c in chunks), 40)
+        self.assertTrue(all(sum(len(x) + 1 for x in c) <= nr.CLAUDE_CHUNK_CHARS + 1000 for c in chunks))
+
+    def test_key_store(self):
+        path = os.path.join(self.tmp.name, "anthropic.key")
+        with mock.patch.object(nr, "CLAUDE_KEY_PATH", path):
+            self.assertFalse(nr.claude_key_set({"key": "hello"})["ok"])
+            self.assertFalse(nr.claude_key_set({"key": "sk-ant-bad key with spaces 12345"})["ok"])
+            res = nr.claude_key_set({"key": "sk-ant-api03-abcdefghijklmnop_QRST-uv"})
+            self.assertTrue(res["ok"])
+            self.assertNotIn("abcdefghijklmnop", json.dumps(res))
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertEqual(nr.claude_key_get(), "sk-ant-api03-abcdefghijklmnop_QRST-uv")
+            Mock.replies = [(200, {"id": "claude-opus-5-5", "type": "model"})]
+            self.assertTrue(nr.claude_test()["ok"])
+            self.assertEqual(Mock.seen[-1]["method"], "GET")
+            self.assertTrue(Mock.seen[-1]["path"].endswith("/v1/models/claude-opus-5-5"))
+            self.assertTrue(nr.claude_key_set({"key": ""})["ok"])
+            self.assertFalse(os.path.exists(path))
+            self.assertEqual(nr.claude_key_get(), "")
+
+    def test_key_not_in_config(self):
+        self.assertFalse(any("api" in k or "anthropic" in k or k.endswith("_key") for k in nr.DEFAULT_CONFIG))
+
+
+FAKE_WHISPER = r'''#!/usr/bin/env python3
+import json, sys
+a = sys.argv
+out = a[a.index("-of") + 1]
+src = a[a.index("-f") + 1]
+assert open(src, "rb").read(4) == b"RIFF"
+sys.stderr.write("whisper_print_progress_callback: progress =  50%\n")
+segs = [(0, 9000, " Victor. Les, well, so good to hear from you. Your temperature sounds good, but that Claude watch doesn't sound like any good at all."),
+        (9200, 12000, " Some parts of Florida have had a lot of rain."),
+        (30000, 34000, " This is kilo delta eight papa golf kilo, over."),
+        (40000, 41000, " [BLANK_AUDIO]")]
+doc = {"transcription": [{"offsets": {"from": f, "to": t}, "text": x} for f, t, x in segs]}
+open(out + ".json", "w").write(json.dumps(doc))
+'''
+
+
+class PipelineTests(Base):
+    def setUp(self):
+        super().setUp()
+        t = self.tmp.name
+        self.lib = os.path.join(t, "media")
+        self.rec = os.path.join(self.lib, nr.RECORD_SUBDIR)
+        os.makedirs(self.rec)
+        self.stem = "20261214-190000_Wednesday_Net"
+        with open(os.path.join(self.rec, self.stem + ".wav"), "wb") as fh:
+            fh.write(nr.wav_header("pcm", 1600, 800) + b"\0" * 1600)
+        os.makedirs(os.path.join(nr.WHISPER_DIR, "models"), exist_ok=True)
+        with open(nr.WHISPER_BIN, "w") as fh:
+            fh.write(FAKE_WHISPER)
+        os.chmod(nr.WHISPER_BIN, 0o755)
+        with open(nr.whisper_model_path("base.en"), "wb") as fh:
+            fh.write(b"model")
+        pick = {"path": self.rec, "pibrary_root": self.lib, "recorder_path": "", "ok": True}
+        self.patches += [mock.patch.object(nr, "storage_pick", return_value=pick),
+                         mock.patch.object(nr, "TRANSCRIBE_WORK", os.path.join(t, "work")),
+                         mock.patch.object(nr, "TRANSCRIPT_INDEX", os.path.join(t, "transcripts.json")),
+                         mock.patch.object(nr, "CALLSIGN_LOG", os.path.join(t, "callsigns.json")),
+                         mock.patch.object(nr, "CLAUDE_KEY_PATH", os.path.join(t, "anthropic.key")),
+                         mock.patch.object(nr, "TRANSCRIPTS", nr.TranscriptLog()),
+                         mock.patch.object(nr, "CALLSIGNS", nr.CallsignLog())]
+        for p in self.patches[3:]:
+            p.start()
+
+    def run_one(self):
+        ok, msg = nr.transcribe_one(self.stem)
+        self.assertTrue(ok, msg)
+        path = os.path.join(self.lib, "pdf", "Transcripts", self.stem + ".pdf")
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644)
+        return path
+
+    def test_raw_only(self):
+        path = self.run_one()
+        text = pdf_check(self, open(path, "rb").read())
+        self.assertIn(b"Claude watch", text)
+        self.assertIn(b"Speech-to-text only", text)
+        self.assertIn(b"KD8PGK", text)
+        e = nr.TRANSCRIPTS.get(self.stem)
+        self.assertEqual(e["status"], "done")
+        self.assertFalse(e["cleaned"])
+        self.assertEqual(e["calls"], ["KD8PGK"])
+        self.assertEqual(Mock.seen, [])
+        self.assertEqual(nr.transcript_pdf_file(self.stem)[:5], b"%PDF-")
+        self.assertIsNone(nr.transcript_pdf_file("../etc/passwd"))
+
+    def test_with_claude(self):
+        nr.claude_key_set({"key": "sk-ant-api03-abcdefghijklmnop_QRST-uv"})
+        Mock.replies = [answer({"turns": [
+            {"id": 0, "speaker": "", "text": SAMPLE_CLEAN},
+            {"id": 1, "speaker": "KD8PGK", "text": "This is KD8PGK, over."}],
+            "callsigns": ["KD8PGK"], "summary": "Stations talked about rain and a flood watch in Florida."})]
+        path = self.run_one()
+        text = pdf_check(self, open(path, "rb").read())
+        self.assertIn(b"flood watch [?]", text)
+        self.assertIn(b"KD8PGK: This is KD8PGK, over.", text)
+        self.assertIn(b"Cleaned up by Claude Opus 5.5", text)
+        self.assertIn(b"Summary", text)
+        self.assertIn(b"Node 652703", text)
+        e = nr.TRANSCRIPTS.get(self.stem)
+        self.assertTrue(e["cleaned"])
+        calls = nr.CALLSIGNS.view()
+        self.assertEqual([c["call"] for c in calls], ["KD8PGK"])
+        self.assertEqual(calls[0]["last"], "2026-12-14 19:00")
+        self.run_one()
+        self.assertEqual(nr.CALLSIGNS.view()[0]["count"], 1)
+        self.assertIn(b"KD8PGK,2026-12-14 19:00,2026-12-14 19:00,1", nr.CALLSIGNS.csv())
+        v = nr.transcripts_view()
+        self.assertEqual(v["items"][0]["status"], "done")
+        self.assertTrue(v["items"][0]["pdf"])
+        self.assertTrue(v["claude"]["key"])
+        self.assertNotIn("abcdefghijklmnop", json.dumps(v))
+
+    def test_missing_engine(self):
+        os.remove(nr.whisper_model_path("base.en"))
+        ok, msg = nr.transcribe_one(self.stem)
+        self.assertFalse(ok)
+        self.assertIn("not downloaded", msg)
+        self.assertFalse(nr.transcribe_start({"stem": self.stem})["ok"])
+        self.assertFalse(nr.transcribe_start({"stem": "../x"})["ok"])
+
+    def test_queue(self):
+        done = threading.Event()
+        real = nr.transcribe_one
+
+        def one(stem):
+            try:
+                return real(stem)
+            finally:
+                done.set()
+
+        with mock.patch.object(nr, "transcribe_one", side_effect=one):
+            self.assertTrue(nr.transcribe_start({"stem": self.stem})["ok"])
+            self.assertTrue(done.wait(30))
+        for _ in range(100):
+            if nr.TRANSCRIPTS.get(self.stem).get("status") == "done":
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual(nr.TRANSCRIPTS.get(self.stem)["status"], "done")
+
+    def test_pdf_dir_custom_folder(self):
+        pick = {"path": "/mnt/usb/recs", "pibrary_root": "", "recorder_path": "/mnt/usb/recs"}
+        with mock.patch.object(nr, "storage_pick", return_value=pick):
+            self.assertEqual(nr.transcript_pdf_dir(), "/mnt/usb/recs/transcripts")
+        pick = {"path": "/srv/x/audio/recordings", "pibrary_root": "/srv/x", "recorder_path": ""}
+        with mock.patch.object(nr, "storage_pick", return_value=pick):
+            self.assertEqual(nr.transcript_pdf_dir(), "/srv/x/pdf/Transcripts")
+
+
+class PibraryConfTests(unittest.TestCase):
+    def test_new_then_old_path(self):
+        with tempfile.TemporaryDirectory() as t:
+            new, old = os.path.join(t, "new.conf"), os.path.join(t, "old.conf")
+            with open(old, "w") as fh:
+                fh.write("[pibrary]\nlibrary_root = /old\n")
+            with mock.patch.object(nr, "PIBRARY_CONF", new), mock.patch.object(nr, "PIBRARY_CONF_OLD", old):
+                self.assertEqual(nr.pibrary_storage()["root"], "/old")
+                with open(new, "w") as fh:
+                    fh.write("[pibrary]\nlibrary_root = /new\n")
+                self.assertEqual(nr.pibrary_storage()["root"], "/new")
+
+
+class PageTests(unittest.TestCase):
+    def test_page_has_parts(self):
+        page = nr.render_page(False, False)
+        page = page.decode() if isinstance(page, bytes) else page
+        for part in ('id="tab-trans"', 'id="nav-trans"', 'id="cd-trs"', 'id="cs-find"', "/api/transcripts/pdf"):
+            self.assertIn(part, page)
+        self.assertNotIn("__ICON_TRANS__", page)
+
+    def test_popups_fit_smallest_window(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed")
+        page_html = nr.render_page(False, False)
+        page_html = page_html.decode() if isinstance(page_html, bytes) else page_html
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, "p.html")
+            with open(f, "w") as fh:
+                fh.write(page_html)
+            with sync_playwright() as p:
+                b = p.chromium.launch()
+                for w, h in ((320, 480), (360, 400)):
+                    pg = b.new_page(viewport={"width": w, "height": h})
+                    pg.route("**/api/**", lambda r: r.fulfill(status=200, content_type="application/json",
+                                                              body='{"ok":false}'))
+                    pg.goto("file://" + f)
+                    box = pg.evaluate("""() => {
+                      const steps = document.getElementById('setup-steps');
+                      for (let i = 0; i < 30; i++) { const li = document.createElement('li'); li.textContent = 'step ' + i + ' of a long setup list'; steps.appendChild(li); }
+                      const d = document.getElementById('setup-dlg'); d.showModal();
+                      const r = d.getBoundingClientRect();
+                      return {l: r.left, t: r.top, r: r.right, b: r.bottom, sh: d.scrollHeight, ch: d.clientHeight,
+                              ov: getComputedStyle(d).overflowY};
+                    }""")
+                    self.assertGreaterEqual(box["l"], 8 - 0.5)
+                    self.assertGreaterEqual(box["t"], 8 - 0.5)
+                    self.assertLessEqual(box["r"], w - 8 + 0.5)
+                    self.assertLessEqual(box["b"], h - 8 + 0.5)
+                    self.assertEqual(box["ov"], "auto")
+                    self.assertGreater(box["sh"], box["ch"])
+                    pg.close()
+                b.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
