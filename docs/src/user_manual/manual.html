@@ -3519,8 +3519,10 @@ free -m; zramctl</pre>
     <tr><td class="mono">/etc/asl_dvs/local_api.key</td><td>key Node Talker uses to call the Dashboard</td><td>Dashboard, Node Talker</td></tr>
     <tr><td class="mono">/etc/asl_dvs/launch_no_*</td><td>memory-saver off switches</td><td>you</td></tr>
     <tr><td class="mono">/etc/asl_dvs/instmon_library/</td><td>tool versions, scripts, configs; <code>config/wg0.conf</code>; <code>config_restore/</code></td><td>instmon, 44helper</td></tr>
-    <tr><td class="mono">/etc/sysmon/sysmon.conf</td><td>SysMon settings, pinned list, radio presets</td><td>SysMon</td></tr>
-    <tr><td class="mono">/etc/sysmon/ai.json</td><td>AI tab: links, provider, model, API keys (root only, 0600)</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/sysmon/sysmon.conf</td><td>SysMon settings, pinned list, radio presets. The Pi Zero 2 W build keeps its settings here from 6.13.103-pi02w; it moves them from <code>/etc/sysmon/</code> at start and leaves <code>/etc/sysmon</code> as a link, so older versions and the full build (which still uses <code>/etc/sysmon/</code>) find the same files</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/sysmon/ai.json</td><td>AI tab: links, provider, model, API keys (root only, 0600); <code>/etc/sysmon/ai.json</code> on the full build, the same file through the link</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/sysmon/boot_restore.json</td><td>boot options that were on when SysMon was uninstalled (mode 600); the next install puts them back if the record is under 30 minutes old, then deletes it. Written atomically from 6.13.102-pi02w</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/tls/node/</td><td>the node's one HTTPS certificate, served by SysMon (6.13.104-pi02w), the Pi Zero 2 W Dashboard, Node Talker, Node Recorder and Node Monitor. The first of them to start makes it, from Node Talker's certificate if there is one. SysMon's own <code>/etc/asl_dvs/sysmon_tls/</code> is kept for older versions and the full build</td><td>those tools</td></tr>
     <tr><td class="mono">/etc/44helper/44helper.conf</td><td>44helper settings, tunnels, router, peers; <code>[svxlink] use=</code> (bridge or radio) and <code>radio_reflector=</code></td><td>44helper</td></tr>
     <tr><td class="mono">/usr/local/etc/svxlink/svxlink.conf · svxlink.d/</td><td>SvxLink config; copies <code>.44helper-bak</code> (first), <code>.44helper-prev</code> (before the last change) and <code>.sysmon-bak</code> (SysMon's editor)</td><td>44helper, SysMon (SVX tab), you</td></tr>
     <tr><td class="mono">/etc/asl_dvs/nodemon.conf</td><td>Node Monitor settings</td><td>Node Monitor</td></tr>
@@ -3529,7 +3531,9 @@ free -m; zramctl</pre>
     <tr><td class="mono">/var/log/wifimon/</td><td>shutdown reports</td><td>wifimon</td></tr>
     <tr><td class="mono">/etc/NetworkManager/conf.d/90-wifimon-keepoff.conf</td><td>WiFi adapters set to Keep off (5.38.0)</td><td>wifimon</td></tr>
     <tr><td class="mono">/var/lib/44helper/boot.log · boots/</td><td>one line per boot; saved boot reports, newest 5 (0.0.209)</td><td>44helper</td></tr>
-    <tr><td class="mono">/run/asl_dvs/auth_session.json</td><td>shared Dashboard and SysMon logins</td><td>Dashboard, SysMon</td></tr>
+    <tr><td class="mono">/run/asl_dvs/auth_session.json</td><td>shared logins (RAM). From SysMon 6.13.107-pi02w one login covers the pages on http and https: a tool on https sets both <code>asl_dvs_session</code> and <code>__Host-asl_dvs_session</code>, and logout clears both</td><td>Dashboard, SysMon, Node Talker, Node Monitor</td></tr>
+    <tr><td class="mono">/run/asl_dvs/tools/</td><td>ports registry (RAM): one <code>&lt;tool&gt;.json</code> per running tool with its port, scheme, version and process number, so quick links follow a changed port (SysMon from 6.13.105-pi02w)</td><td>each tool at start</td></tr>
+    <tr><td class="mono">/var/lib/asl_dvs/owned_files.json</td><td>system drop-in files each tool may write, for the uninstaller (1.12.0 and later) to remove (SysMon from 6.13.105-pi02w)</td><td>SysMon, wifimon, 44helper</td></tr>
     <tr><td class="mono">/run/44helper/sessions.json</td><td>44helper logins</td><td>44helper</td></tr>
     <tr><td class="mono">/etc/wireguard/wg0.conf</td><td>44Net tunnel (mode 600)</td><td>44helper</td></tr>
     <tr><td class="mono">/etc/firewalld/zones/44NetConnect.xml</td><td>44Net firewall zone</td><td>44helper</td></tr>

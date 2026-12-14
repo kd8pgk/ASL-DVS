@@ -4024,7 +4024,7 @@ body.tab-edit #zone-content{
         <span class="s3-card-meta" id="ai-api-meta">not set up</span>
       </div>
       <div class="ai-body">
-        <div class="ai-note">With an API key the node sends a tab's report to the AI itself and shows the answer here. The key stays on the node (in <code>/etc/sysmon/ai.json</code>, readable by root only) and is never sent back to this page. Each answer is billed by the provider to your account.</div>
+        <div class="ai-note">With an API key the node sends a tab's report to the AI itself and shows the answer here. The key stays on the node (in <code>/etc/asl_dvs/sysmon/ai.json</code>, readable by root only) and is never sent back to this page. Each answer is billed by the provider to your account.</div>
         <div class="ai-row">
           <select class="ed-inp" id="ai-prov-sel" onchange="aiProviderPicked()" aria-label="Provider"></select>
         </div>
