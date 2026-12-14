@@ -224,6 +224,21 @@ class Status(Case):
         self.assertTrue(fc["appauth"])
         self.assertTrue(fc["where"].endswith("public.conf"))
 
+    def test_not_an_asl3_node_is_not_needed(self):
+        self.ast.installed = ""
+        s = H.action_appauth_status()
+        self.assertEqual(s["verdict"], "none")
+        self.assertIn("not an ASL3 node", s["reason"])
+        os.unlink(self.ext)
+        self.assertEqual(H.action_appauth_status()["verdict"], "none")
+
+    def test_no_public_context_is_not_needed(self):
+        with open(self.ext, "w") as f:
+            f.write(BEFORE + AFTER)
+        s = H.action_appauth_status()
+        self.assertEqual(s["verdict"], "none")
+        self.assertFalse(s["offer_fix"])
+
     def test_reach_is_skipped_on_request(self):
         H.action_appauth_status(reach=False)
         H._appauth_reach.assert_not_called()
@@ -265,6 +280,14 @@ class Actions(Case):
         self.assertNotIn("asl3-old", cmd)
         self.assertTrue(H._appauth_state_read().get("pkg_update_at"))
 
+    def test_update_in_quiet_mode(self):
+        with mock.patch.object(H, "_masked_gate", return_value=None), \
+                mock.patch.object(H, "_pkg_health_gate", return_value=None), \
+                mock.patch.object(H, "_start_unit_job", return_value={"job_key": "appauth_update", "status": "running"}) as job:
+            H._dispatch_appauth_action({"action": "update", "quiet": True})
+        self.assertTrue(job.call_args.kwargs.get("quiet"))
+        self.assertTrue(job.call_args.kwargs.get("low_priority"))
+
     def test_update_respects_the_package_gates(self):
         gate = {"success": False, "status": "done", "output": "dpkg is busy", "message": "dpkg is busy"}
         with mock.patch.object(H, "_masked_gate", return_value=None), \
@@ -304,6 +327,59 @@ class Actions(Case):
         self.assertEqual(self.text(), OLD_FILE)
         self.assertFalse(os.path.exists(self.ext + ".44helper-bak"))
         self.assertFalse(self.act("undo")["success"])
+
+    def test_fix_keeps_bytes_that_are_not_utf8(self):
+        self.mark_step_a()
+        raw = OLD_FILE.encode().replace(b"[globals]", b"[globals]\n; caf\xe9 \xff")
+        with open(self.ext, "wb") as f:
+            f.write(raw)
+        self.assertTrue(self.act("fix")["success"])
+        with open(self.ext + ".44helper-bak", "rb") as f:
+            self.assertEqual(f.read(), raw)
+        with open(self.ext, "rb") as f:
+            self.assertIn(b"; caf\xe9 \xff", f.read())
+        self.assertTrue(self.act("undo")["success"])
+        with open(self.ext, "rb") as f:
+            self.assertEqual(f.read(), raw)
+
+    def test_undo_warns_about_later_changes(self):
+        self.mark_step_a()
+        self.assertTrue(self.act("fix")["success"])
+        self.assertFalse(H.action_appauth_status()["changed_since_fix"])
+        with open(self.ext, "a") as f:
+            f.write("\n[later]\nexten => s,1,Hangup\n")
+        self.assertTrue(H.action_appauth_status()["changed_since_fix"])
+        self.assertTrue(self.act("undo")["success"])
+        s = H.action_appauth_status()
+        self.assertFalse(s["backup"] or s["changed_since_fix"])
+
+    def test_fix_in_an_include_lets_the_asl3_tool_keep_its_copy(self):
+        self.mark_step_a()
+        inc = os.path.join(self.dir, "public.conf")
+        with open(inc, "w") as f:
+            f.write(OLD_SECTION)
+        with open(self.ext, "w") as f:
+            f.write(BEFORE + "#include public.conf\n" + AFTER)
+        script = os.path.join(self.dir, "asl3-appauth-update")
+        with open(script, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(script, 0o755)
+
+        def run(argv):
+            with open(inc) as f:
+                t = f.read()
+            with open(inc + ".pre-appauth", "w") as f:
+                f.write(t)
+            with open(inc, "w") as f:
+                f.write(H._APPAUTH_CONTEXT)
+            return 0, "updated"
+        self.ast.script = script
+        self.ast.script_run = run
+        with mock.patch.object(H, "_APPAUTH_SCRIPT", script):
+            r = self.act("fix")
+        self.assertTrue(r["success"], r)
+        self.assertIn([script, self.ext], self.ast.calls)
+        self.assertIn(".pre-appauth", r["output"])
 
     def test_fix_uses_the_package_copy_when_it_has_appauth(self):
         self.mark_step_a()
@@ -413,7 +489,7 @@ try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }
 const out = { sizes: {}, errors: [] };
 for (const [w, h] of input.sizes) {
   const r = {};
-  for (const name of ["update", "offer", "ready"]) {
+  for (const name of ["update", "offer", "ready", "none", "unreached"]) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h } });
     const page = await ctx.newPage();
     page.on("pageerror", (e) => out.errors.push(name + ": " + String(e.message || e)));
@@ -441,9 +517,10 @@ for (const [w, h] of input.sizes) {
         pill: document.getElementById("aa-pill").textContent,
         rows: document.querySelectorAll("#aa-checks .ov-finding").length,
         dates: document.getElementById("aa-dates").textContent,
-        update: shown("aa-update-btn"), reload: shown("aa-reload-btn"), fix: shown("aa-fix-btn"),
+        update: shown("aa-update-btn"), quiet: shown("aa-quiet-lbl"), reload: shown("aa-reload-btn"), fix: shown("aa-fix-btn"),
         preview: shown("aa-preview-btn"), undo: shown("aa-undo-btn"),
         overflow: Math.round(b.right - window.innerWidth),
+        inner: card.scrollWidth - card.clientWidth,
         docWide: document.documentElement.scrollWidth - window.innerWidth,
       };
     });
@@ -483,7 +560,8 @@ class PageInBrowser(unittest.TestCase):
             f.write(PAGE_JS)
         arg = {"mod": os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or "", "html": H.render_page(H._cfg),
                "status": {"update": fake_status("update"), "offer": fake_status("update", offer=True, backup=True),
-                          "ready": fake_status("ready")},
+                          "ready": fake_status("ready"), "none": fake_status("none"),
+                          "unreached": dict(fake_status("ready"), reach={"ok": False, "note": "Name lookup failed"})},
                "sizes": [[320, 480], [900, 560], [1280, 800]]}
         arg_file = os.path.join(d, "page.json")
         with open(arg_file, "w") as f:
@@ -498,15 +576,20 @@ class PageInBrowser(unittest.TestCase):
         for size, r in res["sizes"].items():
             u, o, ready = r["update"], r["offer"], r["ready"]
             self.assertEqual((u["slot"], u["pill"]), ("aa-top", "Needs update"), size)
-            self.assertTrue(u["update"] and not u["fix"] and not u["preview"] and not u["undo"], (size, u))
+            self.assertTrue(u["update"] and u["quiet"] and not u["fix"] and not u["preview"] and not u["undo"], (size, u))
+            self.assertEqual((r["unreached"]["slot"], r["unreached"]["pill"]), ("aa-bottom", "Ready, server not reached"), size)
+            n = r["none"]
+            self.assertEqual((n["slot"], n["pill"]), ("aa-bottom", "Not needed"), size)
+            self.assertFalse(n["update"] or n["quiet"] or n["fix"], size)
             self.assertTrue(o["fix"] and o["preview"] and o["undo"], (size, o))
             self.assertEqual((ready["slot"], ready["pill"]), ("aa-bottom", "Ready"), size)
             self.assertFalse(ready["update"] or ready["fix"] or ready["reload"], size)
             self.assertIn("2027-06-03", u["dates"])
             self.assertIn("2027-12-06", u["dates"])
             self.assertGreaterEqual(u["rows"], 5, size)
-            for x in (u, o, ready):
+            for x in (u, o, ready, n):
                 self.assertLessEqual(x["overflow"], 0, size)
+                self.assertLessEqual(x["inner"], 0, size)
             for edge in ("l", "t", "r", "b"):
                 self.assertGreaterEqual(round(r["term"][edge]), 8, f"{size} term {edge}: {r['term']}")
 
