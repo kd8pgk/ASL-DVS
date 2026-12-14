@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_94_20261212.py`. Newest entries first.
+Current file: `44helper_v0_1_95_20261214.py`. Newest entries first.
+
+## 0.1.95 (2026-12-14)
+
+AllStarLink App Authentication. This is a release: a new card and two new routes on the Update tab.
+
+- **App Authentication card (Update tab).** From 2026-12-05 the AllStarLink web and phone apps sign in to a node through AppAuth; old web-phone apps stop on 2027-06-03, and nodes without AppAuth stop accepting apps on 2027-12-06 (the card shows the days left). The card checks, reading only: that `[allstar-public]` in `/etc/asterisk/extensions.conf` (or a file it includes) asks `api.allstarlink.org/v1/appauth/validate`, ignoring comments; that the running dialplan has it too; that `func_curl` is loaded; that api.allstarlink.org answers on port 443 (name, connection and TLS, nothing sent); and the `asl3-asterisk-config` version (3.10.9 is the first with AppAuth). It sits at the top of the tab while the node is not ready and at the bottom once it is.
+- **Fixes, each asked first.** **A. Update ASL3 packages** runs `apt-get update`, then upgrades only the installed `asl3*` packages, keeping changed config files (confdef/confold), as a package job with the usual package checks; the new `asl3-asterisk-config` rewrites the old `authwebphone.pl` lines itself, and the job reloads the dialplan. **B. Reload dialplan** when the file has AppAuth but Asterisk has not loaded it. **C. Fix [allstar-public]** is offered only after step A has run and AppAuth is still missing: it keeps a copy as `extensions.conf.44helper-bak`, runs the package's own `asl3-appauth-update` when it is there, and otherwise replaces only the `[allstar-public]` context with the package's new copy (`extensions.conf.dpkg-dist`) or the ASL3 3.10.9 one, then reloads the dialplan and checks again. **Preview the fix** shows the change and writes nothing; **Undo the fix** puts the copy back. It never adds a context that is not there, and never uses the HamVOIP-only hotfix script from the AllStarLink notice.
+- **New routes.** `GET /api/appauth/status` and `POST /api/appauth/action` (login required; the actions need root).
+- **Popups stay on screen.** The terminal box keeps at least 8 px from the window's edges at any size.
+- **Pi Zero 2 W config bundle 1.1.0.** `configs/pi02w/` now carries the AppAuth `[allstar-public]` context, so a full config replacement no longer puts the old one back.
 
 ## 0.1.94 (2026-12-12)
 
