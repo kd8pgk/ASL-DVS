@@ -747,6 +747,7 @@ class ListenService : Service() {
                     if (act == Adapt.PAD) track.write(silence, 0, FRAME)
                 }
                 val f = chain?.process(raw) ?: raw
+                LiveFeed.sink?.invoke(f)
                 val statsSink = Listen.statsSink
                 if (statsSink != null && Listen.statsOn && !concealed && !(Listen.muted || focusLost)) {
                     val r = fstats.of(raw)
