@@ -24,7 +24,8 @@ sys.modules["h44_chan_svx_under_test"] = h
 spec.loader.exec_module(h)
 
 STUBS = {
-    "dpkg-query": "#!/bin/bash\n[ -n \"$FAKE_ASL3\" ] && printf 'install ok installed' || exit 1\n",
+    "dpkg-query": "#!/bin/bash\n[ -n \"$FAKE_ASL3\" ] || exit 1\n"
+                  "case \"$*\" in *Version*) printf '%s' \"$FAKE_ASL3_VERSION\";; *) printf 'install ok installed';; esac\n",
     "wget": "#!/bin/bash\nout=; while [ $# -gt 0 ]; do [ \"$1\" = -O ] && out=$2; url=$1; shift; done\n"
             "echo \"$url\" >> \"$FAKE_LOG\"; [ -n \"$FAKE_WGET_FAIL\" ] && exit 4; cp \"$FAKE_SRC\" \"$out\"\n",
     "sudo": "#!/bin/bash\necho \"$*\" >> \"$FAKE_LOG\"; exit \"${FAKE_APT_RC:-0}\"\n",
@@ -159,6 +160,16 @@ class ChanSvxInstallCommand(unittest.TestCase):
         self.assertFalse(os.path.exists(folder))
         self.assertIn("not loaded yet", out)
 
+    def test_an_old_asl3_warns_and_still_installs(self):
+        data = b"pretend package"
+        with open(self.src, "wb") as f:
+            f.write(data)
+        rc, out, logged = self.run_cmd("bookworm", "arm64", pin=hashlib.sha256(data).hexdigest(),
+                                       FAKE_ASL3_VERSION="2:20.11.0+asl3-3.2.0-2.deb12")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("WARNING: this node runs AllStarLink 3.2.0 on Asterisk 20", out)
+        self.assertIn("apt install -y", logged)
+
     def test_an_apt_failure_is_passed_on(self):
         data = b"pretend package"
         with open(self.src, "wb") as f:
@@ -166,6 +177,44 @@ class ChanSvxInstallCommand(unittest.TestCase):
         rc, out, _ = self.run_cmd("trixie", "amd64", pin=hashlib.sha256(data).hexdigest(), FAKE_APT_RC="100")
         self.assertEqual(rc, 100)
         self.assertNotIn("not loaded yet", out)
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash not installed")
+class ChanSvxOldAsl(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bin = os.path.join(self.tmp.name, "bin")
+        os.makedirs(self.bin)
+        with open(os.path.join(self.bin, "dpkg-query"), "w") as f:
+            f.write(STUBS["dpkg-query"])
+        os.chmod(os.path.join(self.bin, "dpkg-query"), 0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def warn(self, version):
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_ASL3="1",
+                   FAKE_ASL3_VERSION=version)
+        r = subprocess.run(["bash", "-c", h._SVX_CHAN_OLD_ASL + "true"], capture_output=True, text=True,
+                           env=env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_asterisk_20_releases_get_the_warning(self):
+        for version, rel in (("2:20.11.0+asl3-3.2.0-2.deb12", "3.2.0"), ("2:20.8.1+asl3-3.0.0-1.deb12", "3.0.0")):
+            out = self.warn(version)
+            self.assertIn("WARNING", out, version)
+            self.assertIn("AllStarLink " + rel + " on Asterisk 20", out)
+            self.assertIn("3.3", out)
+
+    def test_asterisk_22_releases_and_odd_versions_get_none(self):
+        for version in ("2:22.2.0+asl3-3.3.0-2.deb12", "2:22.10.1+asl3-3.10.9-1.deb13", "", "weird"):
+            self.assertEqual(self.warn(version), "", version)
+
+    def test_both_steps_carry_the_warning_and_install_still_goes_on(self):
+        self.assertIn(h._SVX_CHAN_OLD_ASL, h._SVX_CHAN_CHECK_CMD)
+        self.assertIn(h._SVX_CHAN_OLD_ASL, h._SVX_CHAN_INSTALL_CMD)
+        self.assertNotIn("exit", h._SVX_CHAN_OLD_ASL)
 
 
 class ChanSvxCheckCommand(unittest.TestCase):

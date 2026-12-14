@@ -1,6 +1,12 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_96_20261214.py`. Newest entries first.
+Current file: `44helper_v0_1_97_20261214.py`. Newest entries first.
+
+## 0.1.97 (2026-12-14)
+
+chan_svx: a warning for AllStarLink before 3.3. This is a release: the ASL3 tab's chan_svx check and install steps print a new warning.
+
+- **Older AllStarLink warned.** **chan_svx: check this node** and **chan_svx: install** read the installed `asl3-asterisk` version. On Asterisk 20 (AllStarLink 3.0 to 3.2) they warn that chan_svx 0.3.2 was released for AllStarLink 3.3 and later (Asterisk 22) and has not been tried there, and suggest updating ASL3 first or keeping the SvxLink USRP bridge. chan_svx's build options and the Asterisk functions it uses do match those releases (checked against the published packages), so the install step only warns and still installs.
 
 ## 0.1.96 (2026-12-14)
 

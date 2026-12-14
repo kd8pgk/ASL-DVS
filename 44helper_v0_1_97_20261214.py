@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.96"
+APP_VERSION = "0.1.97"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -3132,6 +3132,16 @@ _SVX_CHAN_WHO = (
     "64-bit Raspberry Pi OS (arm64), for example on a Pi Zero 2 W, 3, 4 or 5.'; fi; "
 )
 _SVX_CHAN_SYS = "cn=$(. /etc/os-release; echo \"$VERSION_CODENAME\"); ar=$(dpkg --print-architecture); "
+_SVX_CHAN_MIN_ASTERISK = 22
+_SVX_CHAN_OLD_ASL = (
+    "av=$(dpkg-query -W -f='${Version}' asl3-asterisk 2>/dev/null); am=${av#*:}; am=${am%%.*}; "
+    "ar3=${av#*+asl3-}; ar3=${ar3%%-*}; "
+    "case \"$am\" in ''|*[!0-9]*) ;; *) if [ \"$am\" -lt " + str(_SVX_CHAN_MIN_ASTERISK) + " ]; then "
+    "echo \"WARNING: this node runs AllStarLink $ar3 on Asterisk $am. chan_svx " + _SVX_CHAN_VERSION + " was released "
+    "for AllStarLink 3.3 and later (Asterisk " + str(_SVX_CHAN_MIN_ASTERISK) + ") and has not been tried on Asterisk $am. "
+    "Its build options and the Asterisk functions it uses match, but it may still fail to load or misbehave. "
+    "Update ASL3 first, or keep using the SvxLink USRP bridge on this node.\"; fi;; esac; "
+)
 
 _SVX_CHAN_CHECK_CMD = (
     _SVX_CHAN_SYS +
@@ -3142,7 +3152,7 @@ _SVX_CHAN_CHECK_CMD = (
     "echo \"modules.conf: $(grep -i 'chan_svx' /etc/asterisk/modules.conf 2>/dev/null | head -1 || true)\"; "
     "if [ -f /etc/asterisk/svx.conf ]; then echo '/etc/asterisk/svx.conf: present'; "
     "else echo '/etc/asterisk/svx.conf: not created yet'; fi; "
-    + _SVX_CHAN_WHO +
+    + _SVX_CHAN_WHO + _SVX_CHAN_OLD_ASL +
     "case \"$cn-$ar\" in bookworm-arm64|bookworm-amd64|trixie-arm64|trixie-amd64) "
     "echo \"Verdict: a chan_svx package exists for this node (version " + _SVX_CHAN_VERSION + ").\";; "
     "*) echo 'Verdict: no chan_svx package for this node (Debian 12 or 13 on arm64 or amd64 only).';; esac; true"
@@ -3156,6 +3166,7 @@ _SVX_CHAN_INSTALL_CMD = (
     "Nothing was changed.\"; " + _SVX_CHAN_WHO + "exit 1;; esac; "
     "dpkg-query -W -f='${Status}' asl3-asterisk 2>/dev/null | grep -q 'install ok installed' || "
     "{ echo 'asl3-asterisk is not installed. Run Install ASL3 core first. Nothing was changed.'; exit 1; }; "
+    + _SVX_CHAN_OLD_ASL +
     "d=$(mktemp -d) && chmod 755 \"$d\" && f=\"$d/asl3-chan-svx_" + _SVX_CHAN_VERSION + "~${cn}_${ar}.deb\" && "
     "u=\"" + _SVX_CHAN_BASE + "/asl3-chan-svx_" + _SVX_CHAN_VERSION + "%7E${cn}_${ar}.deb\" && "
     "echo \"Downloading $u\" && "
@@ -3653,7 +3664,9 @@ def _asl3_install_steps(distro_deb_suffix: str) -> list[dict]:
          "note": _SVX_CHAN_EXP + "Read-only. chan_svx is a channel driver that connects an ASL3 node straight to an SVXReflector, "
                  "with no USRP bridge or SvxLink process between. It is a third-party package, not part of "
                  "AllStarLink. This shows the Debian release, the processor type (it needs 64-bit: arm64 or amd64), "
-                 "whether asl3-asterisk is installed and whether chan_svx is already there."},
+                 "whether asl3-asterisk is installed and whether chan_svx is already there. It warns when "
+                 "AllStarLink is older than 3.3 (Asterisk 20), which chan_svx has not been tried on; the install "
+                 "step shows the same warning and still installs."},
         {"id": "svx_chan_install", "num": 11, "title": "(Optional, experimental) chan_svx: install the SVXReflector channel driver",
          "cmd": _SVX_CHAN_INSTALL_CMD, "timeout": 300,
          "confirm_text": ("Install chan_svx?\n\nExperimental. This is a third-party package (asl3-chan-svx " + _SVX_CHAN_VERSION +

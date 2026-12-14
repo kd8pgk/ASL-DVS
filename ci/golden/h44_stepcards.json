@@ -40,12 +40,12 @@
   "length": 11269
  },
  "asl3:install:bookworm": {
-  "sha256": "70f5386a5c461c754e862f6a58ffbc51a3398cfadb625822dd4cbac6e77d94b2",
-  "length": 42239
+  "sha256": "d97c9c3f06e22340c1fb5530d3d6b18b3b99030ae423b5b9eb2e276242e8977f",
+  "length": 43558
  },
  "asl3:install:bookworm (fresh)": {
-  "sha256": "7408f11fdc947055ef80da4ddfc330ecd5f65da0c29641a63ca60bef86239234",
-  "length": 42160
+  "sha256": "dc18b797d01a19533a5b9d48c3bb717c91ab1944c0238afb0dcb9439ab593905",
+  "length": 43479
  },
  "asl3:install:empty": {
   "sha256": "8c179179e97f9f18cc3b1097fa28b585a25e37c34e5c9e6016305f4e1808c09c",
@@ -56,12 +56,12 @@
   "length": 7284
  },
  "asl3:install:trixie": {
-  "sha256": "eaa0e49b1cf4ca8863bfc3114ca8942d5755e91dc3f65eb6c573dac35b1783a9",
-  "length": 41957
+  "sha256": "44b3cc8cb5872c8f9e6ea0b9f69b041fe95e35057113dfb1816ff4e5ef58d952",
+  "length": 43276
  },
  "asl3:install:trixie (fresh)": {
-  "sha256": "e6f4dc5d270e49083964ea8cf7166df22976ac6e4270faf445e1e374ab22e923",
-  "length": 41878
+  "sha256": "2dc5df9b06f3a58b66ff59eaa524515529ebc7315e00877371ed168517385392",
+  "length": 43197
  },
  "asl3:purge:bookworm": {
   "sha256": "abe78dade0f5fc1b65f131d37557568f90df2d2dd66c4c8cd616c3a441a9f6ad",
