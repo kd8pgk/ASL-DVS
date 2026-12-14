@@ -387,6 +387,23 @@ class PipelineTests(Base):
         self.assertNotIn("abcdefghijklmnop", json.dumps(v))
         self.assertEqual(v["items"][0]["heard"][0], {"call": "KD8PGK", "at": "00:00:30", "n": 1})
 
+    def test_text_and_ai(self):
+        self.assertIsNone(nr.transcript_text_file(self.stem))
+        self.run_one()
+        data = nr.transcript_text_file(self.stem).decode()
+        self.assertTrue(data.startswith("Wednesday Net"))
+        self.assertIn("Callsigns: KD8PGK", data)
+        self.assertIn("[00:00:00] Victor. Les", data)
+        self.assertIsNone(nr.transcript_text_file("../" + self.stem))
+        v = nr.transcripts_view()
+        self.assertTrue(v["items"][0]["text"])
+        self.assertEqual(v["ai_url"], "https://claude.ai/new")
+        for good in ("https://chatgpt.com/", "https://gemini.google.com/app", "http://192.168.1.5:3000/chat"):
+            self.assertEqual(nr._norm_ai_url(good), good)
+        for bad in ("javascript:alert(1)", "https://x\"><script>", "file:///etc/passwd", "https://a b.com", "", "https://localhost/"):
+            with self.assertRaises(ValueError):
+                nr._norm_ai_url(bad)
+
     def test_apt(self):
         self.assertFalse(nr.tr_apt_install({"pkg": "nano"})["ok"])
         self.assertEqual([a["id"] for a in nr.transcripts_view()["apt"]], ["build", "opus"])
@@ -464,7 +481,7 @@ class PageTests(unittest.TestCase):
     def test_page_has_parts(self):
         page = nr.render_page(False, False)
         page = page.decode() if isinstance(page, bytes) else page
-        for part in ('id="cd-trans"', 'id="cd-calls"', 'id="cd-trs"', 'id="cs-find"', "/api/transcripts/pdf"):
+        for part in ('id="tr-ai"', 'id="trs-ai"', "/api/transcripts/text", 'id="cd-trans"', 'id="cd-calls"', 'id="cd-trs"', 'id="cs-find"', "/api/transcripts/pdf"):
             self.assertIn(part, page)
         self.assertNotIn("nav-trans", page)
 

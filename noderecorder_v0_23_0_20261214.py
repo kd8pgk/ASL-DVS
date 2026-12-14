@@ -436,6 +436,7 @@ DEFAULT_CONFIG = {
     "transcribe_claude": True,
     "transcribe_full": False,
     "claude_model": "claude-opus-5-5",
+    "ai_url": "https://claude.ai/new",
 }
 
 
@@ -464,6 +465,14 @@ def _norm_choice(choices, error):
             raise ValueError(error)
         return v
     return norm
+
+
+def _norm_ai_url(value):
+    v = str(value).strip()
+    m = re.fullmatch(r"https?://([A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[^\s\"'<>\\]*)?", v)
+    if not m or len(v) > 300 or "." not in m.group(1):
+        raise ValueError("ai_url must be a web address starting with https://")
+    return v
 
 
 def _norm_node(value):
@@ -614,6 +623,7 @@ _NORMALIZERS = {
     "transcribe_full": _parse_bool,
     "claude_model": _norm_choice(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
                                  "claude_model must be claude-opus-5-5, claude-sonnet-5-5 or claude-haiku-5-5"),
+    "ai_url": _norm_ai_url,
 }
 
 _config = dict(DEFAULT_CONFIG)
@@ -7267,6 +7277,12 @@ def transcribe_one(stem):
         if c not in calls:
             calls.append(c)
     heard = calls_heard(final, [t["text"] for t in turns], calls)
+    text_out = [label, "Callsigns: " + (", ".join(h["call"] for h in heard) or "none recognised"), ""]
+    text_out += [f"[{_hms(t['ms'])}] " + (f"{t['speaker']}: " if t["speaker"] else "") + t["text"] for t in final]
+    try:
+        _atomic_write(base + ".txt", ("\n".join(text_out) + "\n").encode("utf-8"), 0o600)
+    except OSError:
+        pass
     did_clean = any(c["fixed"] for c in cleaned)
     secs = segs[-1][1] // 1000 if segs else 0
     node = _cfg_get("node")
@@ -7521,6 +7537,7 @@ def transcripts_view():
         rows.append({"stem": stem, "name": name, "label": label, "size": size, "status": status,
                      "error": e.get("error", "") if status != "working" else "",
                      "pdf": bool(e.get("pdf")) and os.path.isfile(e.get("pdf", "")) and status == "done",
+                     "text": status == "done" and os.path.isfile(os.path.join(TRANSCRIBE_WORK, stem + ".txt")),
                      "cleaned": bool(e.get("cleaned")), "calls": list(e.get("calls", []))[:60],
                      "heard": [{"call": str(h.get("call", "")), "at": _hms(h["first"]) if isinstance(h.get("first"), int) else "",
                                 "n": int(h.get("n") or 0)} for h in (e.get("heard") or []) if isinstance(h, dict)][:60],
@@ -7536,9 +7553,22 @@ def transcripts_view():
             "claude": {"key": bool(claude_key_get()), "on": _cfg_get("transcribe_claude"),
                        "model": _cfg_get("claude_model"), "full": _cfg_get("transcribe_full"),
                        "models": [{"id": k, "label": v} for k, v in CLAUDE_MODELS.items()]},
-            "pdf_dir": transcript_pdf_dir(), "calls": len(CALLSIGNS.view()),
+            "pdf_dir": transcript_pdf_dir(), "calls": len(CALLSIGNS.view()), "ai_url": _cfg_get("ai_url"),
             "apt": [{"id": k, "label": v["label"], "pkgs": v["pkgs"], "note": v["note"], "installed": tr_apt_ready(k)}
                     for k, v in TR_APT.items()]}
+
+
+def transcript_text_file(stem):
+    if not _STEM_RE.match(stem or "") or (TRANSCRIPTS.get(stem) or {}).get("status") != "done":
+        return None
+    path = os.path.join(TRANSCRIBE_WORK, stem + ".txt")
+    if os.path.islink(path):
+        return None
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(8 * 1048576)
+    except OSError:
+        return None
 
 
 def transcript_pdf_file(stem):
@@ -9840,6 +9870,7 @@ function trRow(it, engine) {
   const btns = document.createElement('div');
   btns.className = 'row';
   if (it.pdf) btns.appendChild(trBtn('PDF', 'btn primary', () => trPdf(it.stem)));
+  if (it.text) btns.appendChild(trBtn('Text', 'btn', () => trFetch('/api/transcripts/text?stem=' + encodeURIComponent(it.stem), it.stem + '.txt', 'tr-msg')));
   if (it.status !== 'queued' && it.status !== 'working') {
     const b = trBtn(it.status === 'done' ? 'Redo' : 'Transcribe', 'btn', () => trStart(it.stem));
     b.disabled = !engine;
@@ -9853,6 +9884,8 @@ async function loadTrans() {
   const d = await api('/api/transcripts');
   if (!d.ok) return;
   put('tr-dir', d.pdf_dir);
+  aiUrl = d.ai_url;
+  put('tr-ai-host', aiHost(aiUrl));
   const q = d.queue;
   const waiting = q.pending.filter((s) => s !== q.current).length;
   let st = d.engine ? '' : 'The speech engine is not installed yet: open Transcript settings below.';
@@ -9892,6 +9925,29 @@ async function trFetch(url, fallback, msgId) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+let aiUrl = '', aiWin = null;
+function aiHost(u) {
+  try { return new URL(u).host; } catch (e) { return '-'; }
+}
+function aiOpen() {
+  if (!aiUrl) return;
+  if (aiWin && !aiWin.closed) { aiWin.location.href = aiUrl; aiWin.focus(); }
+  else aiWin = window.open(aiUrl, 'nr_ai');
+}
+const AI_SITES = [['https://claude.ai/new', 'Claude'], ['https://chatgpt.com/', 'ChatGPT'],
+  ['https://gemini.google.com/app', 'Gemini'], ['https://copilot.microsoft.com/', 'Copilot'], ['', 'Other (type the address)']];
+function aiPicked() {
+  const v = $('trs-ai').value;
+  return v || $('trs-ai-url').value.trim();
+}
+function aiShow(u) {
+  const sel = $('trs-ai');
+  if (!sel.options.length) AI_SITES.forEach((s) => addOption(sel, s[0], s[1]));
+  const known = AI_SITES.some((s) => s[0] && s[0] === u);
+  sel.value = known ? u : '';
+  $('trs-ai-url').value = known ? '' : u;
+  $('trs-ai-url').classList.toggle('hidden', known);
 }
 function trPdf(stem) { trFetch('/api/transcripts/pdf?stem=' + encodeURIComponent(stem), stem + '.pdf', 'tr-msg'); }
 async function loadCalls() {
@@ -9999,6 +10055,7 @@ async function loadTrs() {
     $('cfg-transcribe_claude').checked = !!d.claude.on;
     $('cfg-transcribe_full').checked = !!d.claude.full;
     $('cfg-claude_model').value = d.claude.model;
+    aiShow(d.ai_url);
   }
   d.models.forEach((m) => put('trs-st-' + m.id.replace('.', '-'), m.installed ? 'downloaded' : 'not downloaded'));
   put('trs-engine', d.engine ? 'whisper.cpp is installed.' : 'whisper.cpp is not installed.');
@@ -10026,7 +10083,7 @@ async function saveTrs() {
   note('trs-msg', '', 'Saving...');
   setMsg('trs-msg', await post('/api/config', {transcribe_auto: $('cfg-transcribe_auto').checked,
     transcribe_claude: $('cfg-transcribe_claude').checked, transcribe_full: $('cfg-transcribe_full').checked,
-    claude_model: $('cfg-claude_model').value, transcribe_model: trsPicked()}));
+    claude_model: $('cfg-claude_model').value, transcribe_model: trsPicked(), ai_url: aiPicked()}));
   loadTrs();
 }
 async function trsInstall() {
@@ -10441,6 +10498,8 @@ function initPage() {
   sizeInit('sett');
   $('conv-save').addEventListener('click', saveConv);
   $('tr-cancel').addEventListener('click', trCancel);
+  $('tr-ai').addEventListener('click', aiOpen);
+  $('trs-ai').addEventListener('change', () => { $('trs-ai-url').classList.toggle('hidden', !!$('trs-ai').value); });
   $('cs-find').addEventListener('input', csDraw);
   $('cs-csv').addEventListener('click', () => trFetch('/api/callsigns?format=csv', 'callsigns_heard.csv', 'cs-msg'));
   $('cs-reset').addEventListener('click', csReset);
@@ -10827,6 +10886,7 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div class="card fold" id="cd-trans">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-trans"><span class="fold-t">Transcripts</span><span class="fold-sum" id="sum-trans"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-trans">
+<div class="row tr-ai"><button id="tr-ai" class="btn-last" type="button" aria-label="Open the AI website">AI</button><span class="small muted">Opens <span id="tr-ai-host" class="mono">-</span> in a browser window. Download a recording's <b>Text</b> and give it to the AI there.</span></div>
 <p id="tr-state" class="muted small"></p>
 <div class="row"><button id="tr-cancel" class="btn hidden" type="button">Cancel transcripts</button></div>
 <div id="tr-rows"></div>
@@ -10865,7 +10925,11 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div class="row"><button id="trs-key-save" class="btn" type="button">Save key</button><button id="trs-key-test" class="btn" type="button">Test key</button><button id="trs-key-del" class="btn danger" type="button">Remove key</button></div>
 <p id="trs-key-st" class="muted small"></p>
 <p class="muted small">Create the key at console.anthropic.com (a Console account is separate from a claude.ai subscription and is billed by use). The key is kept on this Pi only, readable by root, and is never shown again. An hour of net talk costs about 30 cents on Opus 5.5 and under a cent on Haiku 5.5. Claude fixes misheard words from context and writes spoken callsigns properly, so fewer are missed.</p>
-<h3 style="margin:14px 0 4px">3. When</h3>
+<h3 style="margin:14px 0 4px">3. AI website</h3>
+<div class="row"><label>The AI button opens <select id="trs-ai"></select></label>
+<input id="trs-ai-url" class="hidden" type="url" maxlength="300" placeholder="https://..." autocomplete="off" spellcheck="false" style="width:240px" aria-label="AI website address"></div>
+<p class="muted small">Any AI you use, signed in with your own account in your browser. Node Recorder sends nothing to it: you give it a recording's Text yourself.</p>
+<h3 style="margin:14px 0 4px">4. When</h3>
 <div class="row"><label><input type="checkbox" id="cfg-transcribe_auto"> Transcribe every new recording</label></div>
 <div class="row"><button id="trs-save" class="btn primary" type="button">Save</button></div>
 <div id="trs-msg" class="msg"></div>
@@ -11269,6 +11333,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self._send(200, data, "application/pdf", {"Content-Disposition": f'attachment; filename="{stem}.pdf"',
                                                               "Cache-Control": "no-store"})
+            elif path == "/api/transcripts/text":
+                stem = query.get("stem", [""])[0]
+                data = transcript_text_file(stem)
+                if data is None:
+                    self._json(404, {"ok": False, "error": "That transcript text is not there."})
+                else:
+                    self._send(200, data, "text/plain; charset=utf-8",
+                               {"Content-Disposition": f'attachment; filename="{stem}.txt"', "Cache-Control": "no-store"})
             elif path == "/api/callsigns":
                 if query.get("format", [""])[0] == "csv":
                     self._send(200, CALLSIGNS.csv(), "text/csv; charset=utf-8",
