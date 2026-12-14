@@ -137,13 +137,13 @@
    "version": "6.13.121"
   },
   "sysmon_pi02w": {
-   "blob": "7b8561edcd74a9d7f04919c3e666be1ab612fdaf",
-   "commit": "bcf82743dd8893d94d57aa9c3f5795e79b99fa17",
-   "file": "sysmon_pi02w_v6_13_103_20261211.py",
-   "landed": "2026-12-11T00:44:04Z",
-   "promoted": "2026-12-14T00:44:04Z",
+   "blob": "11bb8d0a71b5b562dcac509e4a2e41a8f4c2a70e",
+   "commit": "c46d787b4141524bcbbf2459a26d417e59d2641d",
+   "file": "sysmon_pi02w_v6_13_104_20261211.py",
+   "landed": "2026-12-11T01:14:16Z",
+   "promoted": "2026-12-14T14:01:22Z",
    "reason": "count",
-   "version": "6.13.103-pi02w"
+   "version": "6.13.104-pi02w"
   },
   "termon": {
    "blob": "cd5c3ddbb03c0b73064d33bccd2d2d12eeda7b29",
