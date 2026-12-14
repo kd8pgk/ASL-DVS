@@ -28,8 +28,8 @@
     <div class="kicker" style="margin-top:1.2em">Files covered by this edition</div>
     <table>
       <tr><th>Tool</th><th>File</th><th>Version</th></tr>
-      <tr><td>Dashboard</td><td class="mono">nodecontrol_pi02w_v9_3_108_20261108.py</td><td>9.3.108-pi02w</td></tr>
-      <tr><td>SysMon</td><td class="mono">sysmon_pi02w_v6_13_108_20261214.py</td><td>6.13.108-pi02w</td></tr>
+      <tr><td>Dashboard</td><td class="mono">nodecontrol_pi02w_v9_3_131_20261214.py</td><td>9.3.131-pi02w</td></tr>
+      <tr><td>SysMon</td><td class="mono">sysmon_pi02w_v6_13_109_20261214.py</td><td>6.13.109-pi02w</td></tr>
       <tr><td>44helper</td><td class="mono">44helper_v0_1_19_20261108.py</td><td>0.1.19</td></tr>
       <tr><td>instmon</td><td class="mono">instmon_v2_99_0_20261110.py</td><td>2.99.0</td></tr>
       <tr><td>wifimon</td><td class="mono">wifimon_v5_49_0_20261107.py</td><td>5.49.0</td></tr>
@@ -203,7 +203,7 @@ sudo systemctl status sysmon</pre>
 
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--cyan)">NODE CONTROLLER</span><span class="meta">N0CALL · &lt;NODE&gt; · v9.3.108-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--cyan)">NODE CONTROLLER</span><span class="meta">N0CALL · &lt;NODE&gt; · v9.3.131-pi02w</span></div>
       <div class="tabs">
         <span class="tab on" style="background:var(--cyan)">ASL</span><span class="tab">Echo</span><span class="tab">DMR</span><span class="tab">STFU</span>
         <span class="tab">YSF</span><span class="tab">FCS</span><span class="tab">P-25</span><span class="tab">NXDN</span><span class="tab">D-STAR</span>
@@ -216,7 +216,7 @@ sudo systemctl status sysmon</pre>
 
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--yel)">SYSMON</span><span class="meta">v6.13.108-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--yel)">SYSMON</span><span class="meta">v6.13.109-pi02w</span></div>
       <div class="tabs">
         <span class="tab on" style="background:rgb(0,255,229)">Overview</span>
         <span class="tab" style="border-color:rgb(0,255,229)">Services</span>
@@ -577,7 +577,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
     editor's header stays pinned above the file text (6.13.82-pi02w, full build 6.13.94).</p>
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--yel)">N0CALL · Node &lt;NODE&gt;</span><span class="meta">UP 3:12:44 · Log Out · v6.13.108-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--yel)">N0CALL · Node &lt;NODE&gt;</span><span class="meta">UP 3:12:44 · Log Out · v6.13.109-pi02w</span></div>
       <div class="row" style="padding-top:.5em"><span class="btn">Node Mon</span><span class="btn">DVSwitch</span><span class="btn">Cockpit</span><span class="btn">USRP2M17</span><span class="btn">WifiMon</span><span class="btn c">Node Control</span></div>
       <div class="cards">
         <div class="card"><b>Host</b><span class="v" style="color:var(--cyan)">node-pi</span></div>
@@ -681,6 +681,34 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
   <div class="call care"><span class="t">CAREFUL</span><b>Stop All</b> and <b>Restart All</b> act at once, with no
     confirmation. Stop All takes the node off the air: it stops Asterisk, the bridges and the Dashboard. To get it
     back, press <b>Restart All</b> or reboot. SysMon keeps running, so the page stays usable.</div>
+  <h3>App Authentication card (from 6.13.109-pi02w)</h3>
+  <p>When the node still needs the AllStarLink <b>App Authentication</b> update (section 10.1), an amber card
+    sits at the top of the Overview, above the groups. A node that is ready, or that takes no web-app calls, never
+    sees it.</p>
+  <figure>
+    <div class="mock">
+      <div class="card" style="border-color:var(--yel);padding:.6em .8em">
+        <b style="color:var(--yel)">AllStarLink App Authentication</b><br>
+        <span class="warn">●</span> This node's <span class="mono">[allstar-public]</span> dialplan still uses the old web-phone check, not AppAuth. AllStarLink web and phone apps will stop connecting to it.<br>
+        <span style="color:var(--muted)">Old web-phone apps stop working: 2027-06-03 (171 days left)</span><br>
+        <span style="color:var(--muted)">Nodes without AppAuth stop accepting apps: 2027-12-06 (357 days left)</span><br>
+        Fix it in <span style="color:var(--cyan)">44helper</span>: open its <span style="font-weight:700">Update</span> tab and use the App Authentication card.
+      </div>
+    </div>
+    <figcaption><b>Figure 3.3 · Illustration.</b> The App Authentication card as it reads on 2026-12-14. The
+      days left count down each day.</figcaption>
+  </figure>
+  <ul>
+    <li><b>When it shows:</b> <code>extensions.conf</code> has an <code>[allstar-public]</code> context (from the
+      <code>asl3-asterisk-config</code> package) that does not call <code>api.allstarlink.org/v1/appauth/validate</code>.
+      Commented-out lines don't count.</li>
+    <li><b>The link</b> opens 44helper's page on the port it runs on; open its <b>Update</b> tab and use the App
+      Authentication card there, which makes the change. SysMon itself changes nothing.</li>
+    <li><b>After the fix</b> the card is gone at the next Overview refresh.</li>
+  </ul>
+  <div class="call note"><span class="t">NOTE</span>SysMon reads only <code>extensions.conf</code> itself. If your
+    <code>[allstar-public]</code> context lives in a file that <code>extensions.conf</code> includes, SysMon shows no
+    card; 44helper's card does read included files, so check there.</div>
 
   <h2><span class="n">3.4</span>Services tab</h2>
   <p>The Services tab lists <b>every</b> service on the Pi, not just the pinned ones.</p>
@@ -988,6 +1016,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <table>
       <tr><th>Tab</th><th>Files and commands</th><th>Endpoint</th></tr>
       <tr><td>ASL-DVS</td><td>every <code>*.conf</code> in <code>/etc/asterisk</code>; <code>/etc/allmon3/*</code>; the DVSwitch files under <code>/opt</code>, <code>/etc</code> and <code>/var/lib/dvswitch/dvs/var.txt</code>; <code>/etc/ircddbgateway</code>, plus <code>ss -Hlunp</code> and <code>ip -o -4 addr</code></td><td><code>/api/asterisk/files</code>, <code>/api/allmon3/files</code>, <code>/api/dvswitch/files</code>, <code>/api/dstar-gw</code></td></tr>
+      <tr><td>Overview (App Authentication card)</td><td><code>/etc/asterisk/extensions.conf</code> (read only, includes not followed), <code>/var/lib/dpkg/info/asl3-asterisk-config.list</code>; no command, no network</td><td><code>/api/overview</code> (<code>appauth</code>)</td></tr>
       <tr><td>STFU</td><td><code>DVSwitch.ini [STFU]</code>, <code>/opt/STFU</code>, <code>stfu.service</code></td><td><code>/api/stfu</code></td></tr>
       <tr><td>M17</td><td><code>/opt/USRP2M17/USRP2M17.ini</code>, <code>rpt.conf [1917]</code>, <code>usrp2m17.service</code>, <code>M17Hosts.json</code></td><td><code>/api/m17</code></td></tr>
       <tr><td>Phone</td><td>Asterisk's files and the CLI (<code>asterisk -rx</code>), <code>/var/log/asterisk/full</code> or <code>messages</code> (last 2 MB), or the journal</td><td><code>/api/phone</code>, <code>/api/phone/routertest</code>, <code>/api/phone/modules</code></td></tr>
@@ -1194,7 +1223,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     Pi 3, 4 or 5, adds: Net, Zello and SVX. The Pi Zero 2 W build leaves those three out to save memory. Everything in
     Chapters 3 to 5 also applies to the full build, which has the same tabs.</p>
   <div class="call full"><span class="t">FULL BUILD</span>This chapter covers <code>sysmon_v6_14_0_20261214.py</code>
-    (version <code>6.14.0</code>) and <code>sysmon_pi02w_v6_13_108_20261214.py</code> (<code>6.13.108-pi02w</code>). On a Pi Zero 2 W you can install the full build with instmon's <b>Full build
+    (version <code>6.14.0</code>) and <code>sysmon_pi02w_v6_13_109_20261214.py</code> (<code>6.13.109-pi02w</code>). On a Pi Zero 2 W you can install the full build with instmon's <b>Full build
     (override)</b> choice, but it uses about twice the memory.</div>
 
   <figure>
@@ -2135,6 +2164,9 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
       the ASL3 tool keeps its own copy of that file (<code>.pre-appauth</code>); Undo puts back extensions.conf
       only.</li>
   </ol>
+  <p><b>Reminders elsewhere.</b> Until the fix is in, SysMon shows an App Authentication card on its Overview
+    (from 6.13.109-pi02w, section 3.3) and the Dashboard an amber bar at the top of the page (from 9.3.131-pi02w,
+    section 12.1), each with the days left and a link to this card.</p>
   <div class="call care"><span class="t">CAREFUL</span>The AllStarLink notice also gives a
     <code>curl … | bash</code> hotfix and a dialplan with <code>|</code> separators. Both are for HamVOIP only:
     never use them on an ASL3 node. 44helper never does. It also never adds an <code>[allstar-public]</code>
@@ -2454,7 +2486,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <h2><span class="n">12.1</span>The page</h2>
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--cyan)">NODE CONTROLLER</span><span class="meta">N0CALL · Node &lt;NODE&gt; · UP 3:12:44 · Log Out · v9.3.108-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--cyan)">NODE CONTROLLER</span><span class="meta">N0CALL · Node &lt;NODE&gt; · UP 3:12:44 · Log Out · v9.3.131-pi02w</span></div>
       <div class="row" style="padding-top:.5em;justify-content:space-between"><span><span class="btn">Node Mon</span> <span class="btn">DVSwitch</span> <span class="btn">Cockpit</span></span>
         <span style="font-family:var(--mono);color:var(--grn);font-size:8pt">● TG 3100 ●</span>
         <span><span class="btn">InstMon</span> <span class="btn">WiFiMon</span> <span class="btn">SysMon</span></span></div>
@@ -2486,6 +2518,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <table>
     <tr><th>Part</th><th>What it does</th></tr>
     <tr><td>Header</td><td>Callsign, node number, uptime, Log Out, version.</td></tr>
+    <tr><td>App Authentication bar</td><td>From 9.3.131-pi02w. An amber line at the very top, only when the node still needs the AllStarLink App Authentication update (section 10.1): <b>⚠ AllStarLink apps</b>, the days left until the next date, and a link to 44helper (its <b>Update</b> tab, App Authentication card). <b>Hide</b> puts it away for 24 hours in this browser. The Dashboard checks again at start and every 30 minutes, the same check as SysMon's card (section 3.3).</td></tr>
     <tr><td>Quick links</td><td>Node Mon (Node Monitor, port 7777; it replaced Allmon3 in 9.3.113), the DVSwitch page, Cockpit, instmon, wifimon and SysMon. SysMon is greyed out while it isn't running. The Node Mon button does not check that Node Monitor is installed.</td></tr>
     <tr><td>Indicator</td><td>What you are connected to now (talkgroup, node or reflector). The dots light while traffic passes.</td></tr>
     <tr><td>Search row</td><td>Every mode tab except DMR and Phone. Search the full list (AllStar nodes, EchoLink stations, reflectors, talkgroups) and pick one, then <b>Connect</b>, <b>LH</b> or <b>Save</b>. On most tabs you can also type what you want straight into the search box and press <b>Connect</b> or Enter, even when it isn't in the list (section 12.2). FCS and M17 have menus only.</td></tr>
@@ -2500,6 +2533,9 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     needed, and brings up the bridge node it uses. Leaving the Phone tab hangs up any call. Leaving M17 does
     exactly what M17's Disconnect does, before anything else (9.3.85-pi02w, full build 9.3.84). So the tab you are on
     is the mode you are on. Opening <b>EDIT</b> doesn't change the mode: whatever you are connected to stays up.</div>
+  <div class="call tip"><span class="t">TIP</span>From 9.3.131-pi02w every popup (confirm, error, working, the
+    Wi-Fi shutdown box, the Phone dialogs, the keypad and the report box) stays at least 8 px inside the window,
+    shrinks on a narrow phone and scrolls when it is taller than the screen.</div>
 
   <h2><span class="n">12.2</span>The tabs</h2>
   <p>From Dashboard 9.3.78-pi02w to 9.3.85-pi02w (full build 9.3.84) the mode tabs lost the extra row they had
@@ -2766,6 +2802,10 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
         tunes disconnect, and <code>dmr-server-add</code> adds a DMR network to <code>[DMR_SERVERS]</code>. DMR
         passwords are never logged. Node Talker keeps its favorites in
         <code>/etc/asl_dvs/nodetalker_favorites.conf</code>, in this same <code>asl_dvs.conf</code> format.</li>
+      <li><b>App Authentication:</b> <code>GET /api/appauth</code> (login needed) answers
+        <code>{"state": "old"|"ready"|"none", "deadlines": [...]}</code> from a read of
+        <code>/etc/asterisk/extensions.conf</code>; no command and no network. The page shows its bar only for
+        <code>old</code> and keeps <b>Hide</b> in the browser (<code>ndc_appauth_hidden_until</code>).</li>
       <li>The login is shared with SysMon (Chapter 3).</li>
     </ul>
   </div>
