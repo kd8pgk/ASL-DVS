@@ -1,6 +1,20 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_13_124_20261212.py`. Newest entries first.
+Current file: `sysmon_v6_14_0_20261214.py`. Newest entries first.
+
+## 6.14.0 (2026-12-14)
+
+A new AI tab. This is a release: new routes, a new tab and page logic.
+
+- **AI tab** (full build only), between SD Card and Edit, with a checkbox on the Edit page like the other tabs. A node that saved its visible tabs before this release shows it once (`ui.ai_tab` marks that the list has been saved since).
+- **AI card.** A drop-down of AI sites with **Open AI ↗**, and up to 6 links you can name and edit (Claude, ChatGPT and Gemini to start; `https://` only). Below it, one **send** button per tab (Overview, Services, Ports, Firewall, Journal, ASL-DVS, Reg, Phone, Tune, Hardware, Net, STFU, M17, Zello, SVX, SD Card); a hidden tab's button is hidden too, and Zello's only shows while the bridge is installed.
+- **What a send button does.** The node builds a plain-text report of that tab from the same routes the tab reads (`GET /api/ai/snapshot?tab=`), at most 48 KB (the Journal report is the last 24 hours of warnings and errors, newest kept). Passwords, keys, tokens, sign-ins in links, register secrets, private keys and API keys are always taken out, by field name (a `masked` value too) and inside text; SysMon's own `key` and `pass` labels are kept. Public IP addresses are hidden too while **Hide public IP addresses** is ticked (the default); private, CGNAT and link-local addresses stay. A box shows exactly that text and an optional question before anything leaves the node: **Copy and open AI** copies it and opens the chosen site (Claude and ChatGPT get it filled in when it is short), **Send by API** sends it from the node.
+- **Connect the node by API**, step by step with a checklist, for Anthropic (Claude), OpenAI, Google Gemini, Mistral, xAI, and a custom server that speaks the OpenAI chat API (Ollama, LM Studio, OpenRouter). Steps: choose a provider; make an account and add credit; set a spending limit; create a key (the last three you tick, with links to the provider's pages); the node can reach the provider (name lookup, connection and TLS from the node, `POST /api/ai/reach`); save the key; choose a model (listed from the provider, `GET /api/ai/models`); a test call (`POST /api/ai/test`); ready. Each provider keeps its own key, model and ticks.
+- **The key stays on the node**, in `/etc/sysmon/ai.json` (0600), saved by `POST /api/ai/key` and removed by `POST /api/ai/key/forget`. `GET /api/ai/config` returns only its last four characters. A new key or model clears the test, so **Send by API** waits for a new test call.
+- **Calls from the node** use only Python's standard library: one at a time, at most 10 a minute, 60 s each, redirects not followed. **Send by API** (`POST /api/ai/ask`) takes only the tab name and the question; the node builds the report itself, asks first, and shows the answer as plain text without saving it. Claude's default model is **Sonnet** (`claude-sonnet-5-5`), with the server-side fallback on and effort medium for Claude's current models. A refusal, a refused key or no credit is said in plain words.
+- **Popups stay on screen** (the owner's rule of 2026-12-13): the AI box, the confirm box, the radio preset box, the wifimon shutdown notice, the journal and all-configs viewers and the service detail panel are kept 8 px inside the window and scroll when too tall, measured again when the window changes size. The file editor stays a full-window page by design. A browser test checks each of them at 320×480, 900×560 and 1280×800.
+- `--help` names the tool "SysMon".
+- Tests: `ci/test_sysmon_ai.py` (hiding rules, the reports, the settings file, key handling, each provider's request against fake replies and a local fake server, the rate limit, and the page in headless Chromium).
 
 ## 6.13.124 (2026-12-12)
 

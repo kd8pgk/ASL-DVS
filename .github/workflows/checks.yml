@@ -208,6 +208,8 @@ jobs:
         run: python3 ci/test_sysmon_privnode.py
       - name: SysMon Zello tab tests
         run: python3 ci/test_sysmon_zello.py
+      - name: SysMon AI tab tests
+        run: python3 ci/test_sysmon_ai.py
       - name: Repo checks
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
