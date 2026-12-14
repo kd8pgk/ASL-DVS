@@ -2071,8 +2071,8 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
 <section class="chapter" id="ch10">
   <div class="kicker">Chapter 10 · 44helper</div>
   <h1 class="ch">Keeping the system healthy</h1>
-  <p class="ch-lede">Two tabs look after Linux itself. The <b>Update</b> tab updates packages safely, with quiet mode
-    and a set of package-recovery steps for when an update goes wrong. <b>System Optimization</b> cuts down
+  <p class="ch-lede">Two tabs look after Linux itself. The <b>Update</b> tab updates packages safely, with quiet mode,
+    a set of package-recovery steps for when an update goes wrong, and the AllStarLink App Authentication check. <b>System Optimization</b> cuts down
     SD-card wear on a small Pi.</p>
 
   <h2><span class="n">10.1</span>Update tab</h2>
@@ -2092,6 +2092,49 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     it stays on until you turn it off. Unlike instmon's Quiet System, it has no 30-minute auto-restore. You can't
     turn it on while a package job is running. If something fails to come back, the card shows the likely cause
     and offers <b>Reboot node</b>.</div>
+
+  <h3>AllStarLink App Authentication (from 0.1.95)</h3>
+  <p>From 2026-12-05 the AllStarLink web and phone apps sign in to a node through a new service, <b>AppAuth</b>.
+    The node's <code>[allstar-public]</code> dialplan in <code>/etc/asterisk/extensions.conf</code> must ask
+    <code>api.allstarlink.org/v1/appauth/validate</code> instead of the old <code>authwebphone.pl</code>. ASL3
+    3.10.9 and later do this. Two dates matter, and the card shows the days left to each:</p>
+  <table>
+    <tr><th>Date</th><th>What happens</th></tr>
+    <tr><td>2027-06-03</td><td>Old web-phone apps stop working.</td></tr>
+    <tr><td>2027-12-06</td><td>Nodes without AppAuth stop accepting apps.</td></tr>
+  </table>
+  <p>The card sits at the <b>top</b> of the Update tab while the node is not ready, and moves to the <b>bottom</b>
+    once it is. Its checks only read; <b>Re-check</b> runs them again.</p>
+  <table>
+    <tr><th>Check</th><th>Good result</th></tr>
+    <tr><td>extensions.conf</td><td><code>[allstar-public]</code> (in the file, or a file it includes) calls the AppAuth address. Commented-out lines don't count.</td></tr>
+    <tr><td>Running dialplan</td><td>Asterisk has loaded it too. If the file is right but Asterisk is not, the card says <b>Reload needed</b>.</td></tr>
+    <tr><td>CURL function</td><td><code>func_curl</code> is loaded; AppAuth uses it to ask the server.</td></tr>
+    <tr><td>api.allstarlink.org</td><td>Answers on port 443 (name lookup, connection and TLS). Nothing is sent.</td></tr>
+    <tr><td>asl3-asterisk-config</td><td>Version 3.10.9 or later.</td></tr>
+  </table>
+  <p>The header reads <b>Ready</b>, <b>Needs update</b>, <b>Reload needed</b> or <b>Problem</b>. The fixes are
+    buttons on the card; each asks first, and only the ones that apply are shown:</p>
+  <ol class="steps">
+    <li><b>A. Update ASL3 packages.</b> Refreshes the package lists, then upgrades only the installed
+      <code>asl3</code> packages, keeping any config file you changed. The new <code>asl3-asterisk-config</code>
+      rewrites the old lines in extensions.conf by itself, and the job reloads the dialplan. Asterisk may restart,
+      which drops connections for a moment. It runs as a package job, with the usual package checks.</li>
+    <li><b>B. Reload dialplan.</b> When the file has AppAuth but Asterisk has not loaded it yet.</li>
+    <li><b>C. Fix [allstar-public].</b> Offered only after step A has run and AppAuth is still missing.
+      <b>Preview the fix</b> shows the change and writes nothing. The fix keeps a copy as
+      <code>extensions.conf.44helper-bak</code>, runs ASL3's own <code>asl3-appauth-update</code> when it is
+      installed, and otherwise replaces only the <code>[allstar-public]</code> context with the package's new
+      copy (<code>extensions.conf.dpkg-dist</code>) or the ASL3 3.10.9 one. Then it reloads the dialplan and checks
+      again. <b>Undo the fix</b> puts the copy back.</li>
+  </ol>
+  <div class="call care"><span class="t">CAREFUL</span>The AllStarLink notice also gives a
+    <code>curl … | bash</code> hotfix and a dialplan with <code>|</code> separators. Both are for HamVOIP only:
+    never use them on an ASL3 node. 44helper never does. It also never adds an <code>[allstar-public]</code>
+    context to a node that has none (that node takes no web-app calls).</div>
+  <div class="call tip"><span class="t">TIP</span>Restoring an old config (a restore point, or a config file put
+    back from a backup) can bring the old context back. The card will show <b>Needs update</b> again; run the
+    fixes again. The Pi Zero 2 W full config replacement already carries the AppAuth context (bundle 1.1.0).</div>
 
   <h3>Package lookups and status</h3>
   <ul>
