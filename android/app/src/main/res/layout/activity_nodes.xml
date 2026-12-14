@@ -94,6 +94,14 @@
             android:text="@string/keep_screen_on"
             android:textColor="@color/text" />
 
+        <CheckBox
+            android:id="@+id/live_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/live_setting"
+            android:textColor="@color/text" />
+
         <TextView
             android:id="@+id/version"
             android:layout_width="match_parent"

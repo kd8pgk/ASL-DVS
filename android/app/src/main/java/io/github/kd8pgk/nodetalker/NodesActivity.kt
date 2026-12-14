@@ -44,6 +44,9 @@ class NodesActivity : Activity() {
         val keep = findViewById<CheckBox>(R.id.keep_on)
         keep.isChecked = NodeStore.keepScreenOn(this)
         keep.setOnCheckedChangeListener { _, on -> NodeStore.setKeepScreenOn(this, on) }
+        val live = findViewById<CheckBox>(R.id.live_text)
+        live.isChecked = NodeStore.liveText(this)
+        live.setOnCheckedChangeListener { _, on -> NodeStore.setLiveText(this, on) }
         findViewById<TextView>(R.id.version).text = getString(R.string.app_version, BuildConfig.VERSION_NAME)
         findViewById<TextView>(R.id.license).apply {
             paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG

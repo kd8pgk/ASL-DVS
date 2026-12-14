@@ -1,6 +1,18 @@
 # Node Talker Mobile changelog
 
-Current version: `0.14.4`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.10`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.10 (2026-12-14)
+
+Live text: what the node plays is turned into text on the phone. App-only change; it takes Node Talker's next number (Node Talker is 0.17.9).
+
+- **Turn it on** on the Nodes screen: **Show live text under the node page**. It is off by default; with it off nothing changes.
+- **A panel under the node page** shows each line with the phone's time ([19:05:12] ...), the words still being heard in grey, and **Start**/**Stop**, **Copy**, **Save** (a .txt through the file picker) and **Clear**. It keeps the newest 500 lines, in memory only; nothing is written unless you press Save.
+- **Callsigns heard.** Each finished line is searched for callsigns, written (`KD8PGK`) or spoken in phonetics or letters (`kilo delta eight papa golf kilo`, `W 1 A W`), with the same rules as Node Recorder 0.23.0 (`Calls.kt`, a Kotlin port). A **Heard:** row above the text lists them in the order first heard, with how often (`W1AW ×2  KD8PGK`). **Copy** and **Save** put a table first (callsign, first and last heard, times), then the lines; **Clear** empties both. At most 200 callsigns, in memory only.
+- **On the phone only.** The app hands the audio it already plays (8 kHz, raised to 16 kHz) to Android's on-device speech recognizer through a pipe (`EXTRA_AUDIO_SOURCE`, a segmented session that restarts itself). The microphone is not used and no audio or text leaves the phone. It works while the sound is muted.
+- **Needs Android 13 or newer** and a phone with on-device recognition; otherwise the panel says so. When the phone has no speech model for its language yet, the app asks Android to download it once and tries again in 30 s. After 5 failures in a row it stops and says why.
+- The manifest now declares the speech recognition service it looks for (`<queries>`), which Android 11 and later need. No new permission and no library.
+- Not yet tried on a real phone: the build was checked by CI only.
 
 ## 0.14.4 (2026-11-23)
 
