@@ -40,7 +40,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.23.0"
+VERSION = "0.23.1"
 DATE_STR = "2026-12-14"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -6495,7 +6495,9 @@ class RecordingEngine:
 ENGINE = RecordingEngine()
 
 
-WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", os.path.join(INSTALL_DIR, "whisper"))
+WHISPER_OLD_DIR = os.path.join(INSTALL_DIR, "whisper")
+WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", os.path.join(DATA_DIR, "whisper"))
+WHISPER_LOCK = os.path.join(DATA_DIR, "whisper-install.lock")
 WHISPER_BIN = os.path.join(WHISPER_DIR, "whisper-cli")
 WHISPER_SRC = "/var/tmp/noderecorder-whisper-src"
 WHISPER_REPO = "https://github.com/ggml-org/whisper.cpp"
@@ -6643,6 +6645,9 @@ def _claude_error(exc):
         msg = ""
     if exc.code == 401:
         return "Anthropic did not accept the API key (401)."
+    if exc.code == 400 and "credit balance" in msg.lower():
+        return ("The Anthropic account has no credit yet (400). Add credit in the Claude Console (Billing); "
+                "until then transcripts are speech-to-text only.")
     if exc.code == 403:
         return "The API key may not use this model (403)." + (f" {msg}" if msg else "")
     if exc.code == 404:
@@ -6683,7 +6688,9 @@ def claude_test(body=None):
     d, err = claude_request(key, None, model, url=url, method="GET", timeout=30)
     if d is None:
         return {"ok": False, "error": err}
-    return {"ok": True, "message": f"The key works, and it may use {CLAUDE_MODELS.get(model, model)}."}
+    return {"ok": True, "message": f"The key works, and it may use {CLAUDE_MODELS.get(model, model)}. "
+                                   "This check is free and does not show the account's credit: with no credit, "
+                                   "a transcript says so and keeps the speech-to-text text."}
 
 
 _CLEAN_SCHEMA = {
@@ -7344,13 +7351,38 @@ def transcribe_cancel(body=None):
     return {"ok": True, "message": "Cancelled." if waiting or proc is not None else "Nothing was running."}
 
 
-_wh_job = {"running": False, "lines": deque(maxlen=400), "rc": None, "model": ""}
+_wh_job = {"running": False, "lines": deque(maxlen=400), "rc": None, "model": "", "echo": False}
 _wh_job_lock = threading.Lock()
 
 
 def _wh_line(text):
     with _wh_job_lock:
         _wh_job["lines"].append(str(text)[:300])
+        echo = _wh_job["echo"]
+    if echo:
+        print(f"  {text}", flush=True)
+
+
+def _wh_lock_take():
+    import fcntl
+    try:
+        os.makedirs(os.path.dirname(WHISPER_LOCK), mode=0o700, exist_ok=True)
+        fh = open(WHISPER_LOCK, "a")
+    except OSError:
+        return None, ""
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None, "Another speech engine install is running (from the page or the command line)."
+    return fh, ""
+
+
+def whisper_move_old():
+    if "NODERECORDER_WHISPER_DIR" in os.environ or WHISPER_DIR == WHISPER_OLD_DIR:
+        return
+    if os.path.isdir(WHISPER_OLD_DIR) and not os.path.islink(WHISPER_OLD_DIR):
+        move_dir(WHISPER_OLD_DIR, WHISPER_DIR, 0o755)
 
 
 def _mem_total_mb():
@@ -7428,19 +7460,25 @@ def _wh_fetch_model(model):
     return True
 
 
-def _wh_install_run(model):
-    rc = 0
-    if not whisper_path():
-        rc = _wh_build()
-    ok = bool(whisper_path())
-    if ok and not os.path.isfile(whisper_model_path(model)):
-        ok = _wh_fetch_model(model)
+def _wh_install_run(model, lock=None):
+    rc, ok = 0, False
+    try:
+        if not whisper_path():
+            rc = _wh_build()
+        ok = bool(whisper_path())
+        if ok and not os.path.isfile(whisper_model_path(model)):
+            ok = _wh_fetch_model(model)
+    finally:
+        if lock is not None:
+            lock.close()
     with _wh_job_lock:
         _wh_job["lines"].append("")
         _wh_job["lines"].append("The speech engine is ready." if ok else f"The install did not finish (exit {rc}).")
         _wh_job["rc"] = 0 if ok else (rc or 1)
         _wh_job["running"] = False
-    log_event("Speech engine installed from the Setup tab" if ok else "Speech engine install failed", "ok" if ok else "err")
+        where = "the command line" if _wh_job["echo"] else "the Setup tab"
+    log_event(f"Speech engine installed from {where}" if ok else f"Speech engine install from {where} failed",
+              "ok" if ok else "err")
 
 
 def whisper_install(body):
@@ -7454,9 +7492,12 @@ def whisper_install(body):
     with _wh_job_lock:
         if _wh_job["running"]:
             return {"ok": False, "error": "An install is already running."}
+        lock, busy = _wh_lock_take()
+        if busy:
+            return {"ok": False, "error": busy}
         _wh_job.update(running=True, rc=None, model=model)
         _wh_job["lines"].clear()
-    threading.Thread(target=_wh_install_run, args=(model,), name="whisper-install", daemon=True).start()
+    threading.Thread(target=_wh_install_run, args=(model, lock), name="whisper-install", daemon=True).start()
     return {"ok": True, "message": "Installing. Building the speech engine takes a long time on a Pi; the page shows its progress."}
 
 
@@ -11810,6 +11851,9 @@ def install_service():
         if old != dest and name.endswith(".py") and os.path.isfile(old) and not os.path.islink(old):
             os.remove(old)
             print(f"  [-] Removed the previous version {old}")
+    if not (whisper_path() and any(os.path.isfile(whisper_model_path(m)) for m in WHISPER_MODELS)):
+        print(f"  [i] Transcripts need the speech engine: Setup, Transcript settings, Install speech engine, "
+              f"or sudo {INSTALL_BIN_PATH} --install-whisper")
     print(f"Open https://<pi-address>:{PORT} , log in, and pick the node on the Node card.")
 
 
@@ -11843,6 +11887,9 @@ def uninstall_service():
     except OSError as exc:
         print(f"  [!] Could not check {RPT_CONF}: {exc}")
     _systemctl("disable", "--now", SERVICE_NAME)
+    if os.path.isdir(WHISPER_DIR):
+        print(f"  [i] The speech engine is kept in {WHISPER_DIR}, so an update does not build it again; "
+              f"remove that folder to free its space.")
     for p in (SYSTEMD_SERVICE_PATH, INSTALL_BIN_PATH):
         if os.path.lexists(p):
             os.remove(p)
@@ -11874,18 +11921,58 @@ def _move_files():
     move_dir(os.path.join(CONFIG_DIR, "keyups"), KEYUP_DIR, 0o700)
     for path in (RESTORE_PATH, KEYUP_CURRENT_PATH, TUNED_PATH, SCHEDULE_STATE_PATH, SETUP_PATH):
         move_file(os.path.join(CONFIG_DIR, os.path.basename(path)), path, link=True)
+    whisper_move_old()
+
+
+def install_whisper_cli(model):
+    if os.geteuid() != 0:
+        print("Error: installing the speech engine needs root. Run with sudo.")
+        return 1
+    load_config()
+    model = (model or _cfg_get("transcribe_model") or "base.en").strip()
+    if model not in WHISPER_MODELS:
+        print(f"Error: the model must be one of {', '.join(WHISPER_MODELS)}.")
+        return 2
+    print(f"Installing the speech engine for {APP_NAME} v{VERSION}: whisper.cpp {WHISPER_TAG} and the {model} model")
+    print(f"  into {WHISPER_DIR}")
+    if whisper_path() and os.path.isfile(whisper_model_path(model)):
+        print("  [+] The speech engine and that model are already installed.")
+        return 0
+    lock, busy = _wh_lock_take()
+    if busy:
+        print(f"  [!] {busy}")
+        return 1
+    if not whisper_path():
+        print("  [i] Building whisper.cpp takes an hour or more on a Pi Zero 2 W.")
+    with _wh_job_lock:
+        _wh_job.update(running=True, rc=None, model=model, echo=True)
+        _wh_job["lines"].clear()
+    _wh_install_run(model, lock)
+    rc = _wh_job["rc"] or 0
+    print("  [+] The speech engine is ready." if rc == 0 else f"  [!] The install did not finish (exit {rc}).")
+    if rc == 0 and model != _cfg_get("transcribe_model"):
+        _config["transcribe_model"] = model
+        save_config(dict(_config))
+        print(f"  [+] Transcripts now use {model}.")
+    return rc
 
 
 def main():
     parser = argparse.ArgumentParser(description=f"{APP_NAME} v{VERSION}: scheduled recording of an ASL node's audio")
     parser.add_argument("--install", action="store_true", help="Install as a systemd service & start")
     parser.add_argument("--uninstall", action="store_true", help="Stop & remove the systemd service")
+    parser.add_argument("--install-whisper", nargs="?", const="", default=None, metavar="MODEL",
+                        help="Build the speech engine (whisper.cpp) and download a model (tiny.en or base.en; "
+                             "default: the one in Transcript settings). Can follow --install.")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION} ({DATE_STR})")
     args = parser.parse_args()
     _move_files()
     if args.install:
         install_service()
-        return 0
+        if args.install_whisper is None:
+            return 0
+    if args.install_whisper is not None:
+        return install_whisper_cli(args.install_whisper)
     if args.uninstall:
         uninstall_service()
         return 0

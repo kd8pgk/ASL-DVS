@@ -1,6 +1,15 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_23_0_20261214.py`. Newest entries first.
+Current file: `noderecorder_v0_23_1_20261214.py`. Newest entries first.
+
+## 0.23.1 (2026-12-14)
+
+whisper.cpp from the command line, kept across updates, and a clear answer when the Anthropic account has no credit. This is a release: a new command-line option, a new place for the speech engine and new error handling.
+
+- **`--install-whisper [MODEL]`** builds whisper.cpp v1.9.6 and downloads the model (tiny.en or base.en; without a name, the one in Transcript settings), the same steps as **Install speech engine** on the Setup tab, with the progress printed. It can follow `--install` (`sudo python3 noderecorder_v0_23_1_20261214.py --install --install-whisper`). A model named here becomes the one Transcript settings use. A lock file keeps the page and the command line from building at the same time. `--install` says how to install the speech engine when it is missing.
+- **The speech engine is kept across updates.** It lived in `/usr/local/lib/asl_dvs/noderecorder/whisper/`, which `--uninstall` (also run by updates) removes, so every update threw away an hour-long build. It now lives in `/var/lib/asl_dvs/noderecorder/whisper/`; at start an engine in the old place is moved there and a link is left behind for 0.23.0. `--uninstall` keeps it and says where it is.
+- **No credit on the Anthropic account.** A cleanup refused with "credit balance is too low" now says the account has no credit yet and that transcripts stay speech-to-text only until credit is added; it is not retried. **Test key** says that its check is free and does not show the account's credit.
+- Tests: `ci/test_noderecorder_transcripts.py` checks the no-credit answer, the move, the lock and `--install-whisper`. New `ci/test_ai_keys_live.py` checks real keys (Node Recorder's Claude key and SysMon's AI keys, both builds) from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` and `XAI_API_KEY`, using only the free model lists; with `ASL_TEST_AI_SEND=1` it also sends one tiny request, which costs nothing on an account with no credit and passes when the only problem is the missing credit. Not run in CI.
 
 ## 0.23.0 (2026-12-14)
 
