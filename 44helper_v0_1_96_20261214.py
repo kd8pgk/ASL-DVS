@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.95"
+APP_VERSION = "0.1.96"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -9021,10 +9021,20 @@ def _appauth_section_state(text: str) -> dict:
 
 def _appauth_read(path: str) -> str | None:
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        with open(path, "r", encoding="utf-8", errors="surrogateescape") as fh:
             return fh.read()
     except OSError:
         return None
+
+def _appauth_bytes(text: str) -> bytes:
+    return text.encode("utf-8", "surrogateescape")
+
+def _appauth_sha(path: str) -> str:
+    try:
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        return ""
 
 def _appauth_file_check(path: str | None = None) -> dict:
     import glob
@@ -9136,7 +9146,15 @@ def action_appauth_status(reach: bool = True) -> dict:
     st = _appauth_state_read()
     dist = _appauth_read(_APPAUTH_EXT + ".dpkg-dist")
     dist_ok = bool(dist and _appauth_section_state(dist).get("appauth"))
-    if not fc["readable"]:
+    reason = ""
+    if not fc["appauth"] and not pkg["installed"]:
+        verdict = "none"
+        reason = ("This is not an ASL3 node (asl3-asterisk-config is not installed), so this card does not apply. "
+                  "Other AllStarLink systems have their own update.")
+    elif fc["readable"] and not fc["found"]:
+        verdict = "none"
+        reason = "There is no [allstar-public] context, so this node takes no web-app calls and needs no change."
+    elif not fc["readable"]:
         verdict = "problem"
     elif fc["appauth"] and live.get("appauth") is False:
         verdict = "reload"
@@ -9147,8 +9165,10 @@ def action_appauth_status(reach: bool = True) -> dict:
     else:
         verdict = "update"
     tried = bool(st.get("pkg_update_at"))
+    backup = os.path.isfile(_APPAUTH_EXT + _APPAUTH_BAK)
     return {
         "verdict": verdict,
+        "reason": reason,
         "file": fc,
         "live": live,
         "curl": curl,
@@ -9158,7 +9178,8 @@ def action_appauth_status(reach: bool = True) -> dict:
         "pkg_update_at": st.get("pkg_update_at", ""),
         "offer_fix": verdict == "update" and tried and fc["readable"],
         "script": os.path.isfile(_APPAUTH_SCRIPT),
-        "backup": os.path.isfile(_APPAUTH_EXT + _APPAUTH_BAK),
+        "backup": backup,
+        "changed_since_fix": bool(backup and st.get("fix_sha") and st.get("fix_sha") != _appauth_sha(_APPAUTH_EXT)),
         "deadlines": _appauth_deadlines(),
         "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -9244,11 +9265,16 @@ def _appauth_fix() -> dict:
         return {"success": False, "output": f"Cannot read {_APPAUTH_EXT}."}
     st = os.stat(_APPAUTH_EXT)
     bak = _APPAUTH_EXT + _APPAUTH_BAK
-    atomic_write(bak, text, mode=st.st_mode & 0o777)
+    atomic_write(bak, _appauth_bytes(text), mode=st.st_mode & 0o777)
     notes = [f"Saved a copy as {bak}."]
     if os.path.isfile(_APPAUTH_SCRIPT) and os.access(_APPAUTH_SCRIPT, os.X_OK):
-        rc, out = _half_q([_APPAUTH_SCRIPT, "--no-backup", _APPAUTH_EXT], timeout=30)
+        in_include = bool(fc["where"] and fc["where"] != _APPAUTH_EXT)
+        argv = [_APPAUTH_SCRIPT, _APPAUTH_EXT] if in_include else [_APPAUTH_SCRIPT, "--no-backup", _APPAUTH_EXT]
+        rc, out = _half_q(argv, timeout=30)
         notes.append(f"asl3-appauth-update (exit {rc}):\n{out}".rstrip())
+        if in_include:
+            notes.append(f"{fc['where']} is changed by the ASL3 tool, which keeps its own copy as "
+                         f"{fc['where']}.pre-appauth. Undo puts back extensions.conf only.")
     if not _appauth_file_check()["appauth"]:
         cur = _appauth_read(_APPAUTH_EXT) or text
         section, source = _appauth_section_text()
@@ -9256,11 +9282,14 @@ def _appauth_fix() -> dict:
         if new is None:
             return {"success": False, "output": "\n".join(notes + [
                 "No [allstar-public] context in extensions.conf to replace. Nothing more changed."])}
-        atomic_write(_APPAUTH_EXT, new, mode=st.st_mode & 0o777)
+        atomic_write(_APPAUTH_EXT, _appauth_bytes(new), mode=st.st_mode & 0o777)
         notes.append(f"Replaced the [allstar-public] context with {source}.")
     r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
     notes.append("Dialplan reload: " + (r.get("output") or ("done" if r.get("success") else "failed")))
     ok = _appauth_file_check()["appauth"]
+    state = _appauth_state_read()
+    state["fix_sha"] = _appauth_sha(_APPAUTH_EXT)
+    _appauth_state_write(state)
     notes.append("AppAuth is now in extensions.conf." if ok else "AppAuth is still missing: check the file by hand.")
     return {"success": ok, "output": "\n".join(notes)}
 
@@ -9273,8 +9302,11 @@ def _appauth_undo() -> dict:
         mode = os.stat(_APPAUTH_EXT).st_mode & 0o777
     except OSError:
         mode = 0o644
-    atomic_write(_APPAUTH_EXT, text, mode=mode)
+    atomic_write(_APPAUTH_EXT, _appauth_bytes(text), mode=mode)
     os.unlink(bak)
+    state = _appauth_state_read()
+    state.pop("fix_sha", None)
+    _appauth_state_write(state)
     r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
     return {"success": True, "output": "Put extensions.conf back as it was before the fix.\nDialplan reload: "
             + (r.get("output") or ("done" if r.get("success") else "failed"))}
@@ -9302,6 +9334,8 @@ def _dispatch_appauth_action(payload: dict) -> dict:
         st = _appauth_state_read()
         st["pkg_update_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         _appauth_state_write(st)
+        if payload.get("quiet") is True:
+            return _start_quiet_apt_job("appauth_update", cmd)
         return _start_unit_job("appauth_update", cmd)
     with _APPAUTH_LOCK:
         if action == "reload":
@@ -29972,18 +30006,19 @@ function aaRender(d) {
   var pill = document.getElementById('aa-pill');
   var v = d.verdict;
   var labels = {ready: ['done', 'Ready'], reload: ['attempted_unconfirmed', 'Reload needed'],
-                update: ['danger', 'Needs update'], problem: ['danger', 'Problem']};
+                update: ['danger', 'Needs update'], problem: ['danger', 'Problem'], none: ['not_started', 'Not needed']};
   var lp = labels[v] || ['not_started', v];
+  if (v === 'ready' && d.reach && d.reach.ok === false) lp = ['attempted_unconfirmed', 'Ready, server not reached'];
   if (pill) { pill.className = 'step-pill ' + lp[0]; pill.textContent = lp[1]; }
-  aaPlace(v === 'ready');
+  aaPlace(v === 'ready' || v === 'none');
   var dates = document.getElementById('aa-dates');
   if (dates) {
     var parts = (d.deadlines || []).map(function(x) {
       var left = x.days_left > 0 ? x.days_left + ' days left' : (x.days_left === 0 ? 'today' : 'passed');
       return x.label + ': ' + x.date + ' (' + left + ')';
     });
-    dates.className = 'ov-banner ' + (v === 'ready' ? 'lvl-ok' : 'lvl-warn');
-    dates.textContent = (v === 'ready' ? 'Ready for AppAuth. ' : '') + parts.join(' · ');
+    dates.className = 'ov-banner ' + (v === 'ready' ? 'lvl-ok' : v === 'none' ? 'lvl-info' : 'lvl-warn');
+    dates.textContent = (v === 'ready' ? 'Ready for AppAuth. ' : v === 'none' ? (d.reason || '') + ' ' : '') + parts.join(' · ');
   }
   var f = d.file || {}, live = d.live || {}, curl = d.curl || {}, net = d.reach || {}, pkg = d.pkg || {};
   var rows = [];
@@ -29997,18 +30032,21 @@ function aaRender(d) {
   if (curl.known === false) rows.push(aaRow('info', 'CURL function: unknown (Asterisk is not answering).'));
   else rows.push(aaRow(curl.loaded ? 'ok' : 'danger', curl.loaded ? 'CURL function (func_curl) is loaded.' : 'CURL function (func_curl) is not loaded: AppAuth cannot ask the server.'));
   if (net.ok === true) rows.push(aaRow('ok', 'api.allstarlink.org answers on port 443 (name, connection and TLS; nothing sent).'));
-  else if (net.ok === false) rows.push(aaRow('danger', 'api.allstarlink.org: ' + (net.note || 'not reachable') + ' Apps will be refused until it is reachable.'));
+  else if (net.ok === false) rows.push(aaRow('danger', 'api.allstarlink.org: ' + (net.note || 'not reachable') + '. Apps will be refused until it is reachable.'));
   if (!pkg.installed) rows.push(aaRow('info', 'asl3-asterisk-config is not installed (not an ASL3 node?).'));
   else if (pkg.installed_ok) rows.push(aaRow('ok', 'asl3-asterisk-config ' + pkg.installed + ' (3.10.9 or later).'));
   else rows.push(aaRow(pkg.candidate_ok ? 'warn' : 'danger', 'asl3-asterisk-config ' + pkg.installed + ' is older than 3.10.9' +
     (pkg.candidate_ok ? '; ' + pkg.candidate + ' is available.' : (pkg.candidate && pkg.candidate !== pkg.installed ? '; the newest the node knows is ' + pkg.candidate + '. Step A refreshes the lists first.' : '. Step A refreshes the package lists first.'))));
   if (d.pkg_update_at && v !== 'ready') rows.push(aaRow('info', 'Step A ran at ' + d.pkg_update_at + '.'));
-  if (d.backup) rows.push(aaRow('info', 'A copy from before the 44helper fix is kept as extensions.conf.44helper-bak.'));
+  if (d.backup) rows.push(aaRow(d.changed_since_fix ? 'warn' : 'info', 'A copy from before the 44helper fix is kept as extensions.conf.44helper-bak.' +
+    (d.changed_since_fix ? ' extensions.conf has changed since the fix: Undo would lose those changes too.' : '')));
   rows.push('<div style="font-size:var(--fs-sm);color:var(--muted);margin-top:.3rem">checked ' + aaEsc(d.checked_at) + '</div>');
   var box = document.getElementById('aa-checks');
-  if (box) box.innerHTML = rows.join('');
+  if (box) { box.style.overflowWrap = 'anywhere'; box.innerHTML = rows.join(''); }
   var busy = _aaPolling;
-  aaShow('aa-update-btn', v === 'update' || (v === 'problem' && !!pkg.installed && !pkg.installed_ok));
+  var showUpd = v === 'update' || (v === 'problem' && !!pkg.installed && !pkg.installed_ok);
+  aaShow('aa-update-btn', showUpd);
+  aaShow('aa-quiet-lbl', showUpd);
   aaShow('aa-reload-btn', v === 'reload');
   aaShow('aa-preview-btn', !!d.offer_fix);
   aaShow('aa-fix-btn', !!d.offer_fix);
@@ -30035,7 +30073,7 @@ function aaPost(action) {
   return fetch('/api/appauth/action', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
-    body: JSON.stringify({action: action})
+    body: JSON.stringify({action: action, quiet: action === 'update' && !!(document.getElementById('aa-quiet') || {}).checked})
   }).then(function(r) { return r.json(); });
 }
 function aaSimple(action) {
@@ -30057,7 +30095,8 @@ function aaFix() {
   }).catch(function(e) { aaOut('Request failed: ' + e, false); });
 }
 function aaUndo() {
-  if (!confirm('Put extensions.conf back as it was before the 44helper fix, and reload the dialplan?')) return;
+  var lose = _aaLast && _aaLast.changed_since_fix ? '\\n\\nextensions.conf has changed since the fix: those later changes are lost too.' : '';
+  if (!confirm('Put extensions.conf back as it was before the 44helper fix, and reload the dialplan?' + lose)) return;
   aaOut('Working…');
   return aaPost('undo').then(function(res) {
     aaOut(res.output || res.message, res.success);
@@ -32991,7 +33030,7 @@ def _render_update_panel() -> str:
   <div class="step-card" id="aa-card">
     <div class="step-head"><div class="step-title">AllStarLink App Authentication (AppAuth)</div>
       <span class="step-pill not_started" id="aa-pill">Checking…</span></div>
-    <div class="step-body">From 2026-12-05 the AllStarLink web and phone apps sign in to a node through the new
+    <div class="step-body" style="overflow-wrap:anywhere">From 2026-12-05 the AllStarLink web and phone apps sign in to a node through the new
       AppAuth service. The node's <code>[allstar-public]</code> dialplan must ask
       <code>api.allstarlink.org/v1/appauth/validate</code>; ASL3 3.10.9 and later do this. This card checks it
       and fixes it if it is missing. The checks only read; every fix asks first.</div>
@@ -33000,6 +33039,7 @@ def _render_update_panel() -> str:
     <div class="step-actions">
       <button class="btn-recheck" id="aa-recheck-btn" onclick="aaRefresh()">Re-check</button>
       <button class="btn-run" id="aa-update-btn" style="display:none" onclick="aaUpdate()">A. Update ASL3 packages</button>
+      <label class="term-label" id="aa-quiet-lbl" style="display:none"><input type="checkbox" id="aa-quiet" checked> Run in quiet mode</label>
       <button class="btn-run" id="aa-reload-btn" style="display:none" onclick="aaSimple('reload')">B. Reload dialplan</button>
       <button class="btn-run" id="aa-preview-btn" style="display:none" onclick="aaSimple('preview')">C. Preview the fix</button>
       <button class="btn-run" id="aa-fix-btn" style="display:none" onclick="aaFix()">C. Fix [allstar-public]</button>

@@ -1,6 +1,18 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_95_20261214.py`. Newest entries first.
+Current file: `44helper_v0_1_96_20261214.py`. Newest entries first.
+
+## 0.1.96 (2026-12-14)
+
+App Authentication card: gaps closed. This is a release: what the card shows and how its fixes work changed.
+
+- **Not needed.** A node without ASL3 (`asl3-asterisk-config` not installed), or with no `[allstar-public]` context at all (it takes no web-app calls), now reads **Not needed**: the card says why, sits at the bottom of the tab and offers no fix. Before, it stayed red at the top.
+- **Quiet mode for step A.** **A. Update ASL3 packages** has a **Run in quiet mode** box (ticked), like the tab's other package steps: node services are paused, the job runs at low priority and keeps going if 44helper restarts.
+- **Server not reached.** When the file and dialplan are ready but api.allstarlink.org can't be reached, the header reads **Ready, server not reached** (amber) instead of a green Ready.
+- **Files kept byte for byte.** The fix and Undo read and write extensions.conf without changing bytes that are not UTF-8, so the backup and the restored file are exact copies.
+- **Undo warns about later changes.** If extensions.conf changed after the fix, the card says so and Undo asks with a warning that those changes are lost too.
+- **Context in an included file.** When `[allstar-public]` is in a file extensions.conf includes, the ASL3 tool now keeps its own copy of that file (`.pre-appauth`), and the result says so; Undo puts back extensions.conf only.
+- **Small screens.** The long AppAuth address and the check lines wrap instead of running off a narrow window.
 
 ## 0.1.95 (2026-12-14)
 

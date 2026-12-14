@@ -1136,20 +1136,27 @@ PostDown = ip -4 route del &lt;server&gt;/32 || true</pre>
     <tr><td>api.allstarlink.org</td><td>Answers on port 443 (name lookup, connection and TLS). Nothing is sent.</td></tr>
     <tr><td>asl3-asterisk-config</td><td>Version 3.10.9 or later.</td></tr>
   </table>
-  <p>The header reads <b>Ready</b>, <b>Needs update</b>, <b>Reload needed</b> or <b>Problem</b>. The fixes are
-    buttons on the card; each asks first, and only the ones that apply are shown:</p>
+  <p>The header reads <b>Ready</b>, <b>Needs update</b>, <b>Reload needed</b> or <b>Problem</b>. From 0.1.96 it
+    also reads <b>Ready, server not reached</b> (amber) when the node is ready but api.allstarlink.org can't be
+    reached, and <b>Not needed</b> on a node without ASL3 or without an <code>[allstar-public]</code> context; the
+    card then says why, sits at the bottom and offers no fix. The fixes are buttons on the card; each asks first,
+    and only the ones that apply are shown:</p>
   <ol class="steps">
     <li><b>A. Update ASL3 packages.</b> Refreshes the package lists, then upgrades only the installed
       <code>asl3</code> packages, keeping any config file you changed. The new <code>asl3-asterisk-config</code>
       rewrites the old lines in extensions.conf by itself, and the job reloads the dialplan. Asterisk may restart,
-      which drops connections for a moment. It runs as a package job, with the usual package checks.</li>
+      which drops connections for a moment. It runs as a package job, with the usual package checks. From 0.1.96
+      it has a <b>Run in quiet mode</b> box, ticked; leave it ticked on a Pi Zero 2 W.</li>
     <li><b>B. Reload dialplan.</b> When the file has AppAuth but Asterisk has not loaded it yet.</li>
     <li><b>C. Fix [allstar-public].</b> Offered only after step A has run and AppAuth is still missing.
       <b>Preview the fix</b> shows the change and writes nothing. The fix keeps a copy as
       <code>extensions.conf.44helper-bak</code>, runs ASL3's own <code>asl3-appauth-update</code> when it is
       installed, and otherwise replaces only the <code>[allstar-public]</code> context with the package's new
       copy (<code>extensions.conf.dpkg-dist</code>) or the ASL3 3.10.9 one. Then it reloads the dialplan and checks
-      again. <b>Undo the fix</b> puts the copy back.</li>
+      again. <b>Undo the fix</b> puts the copy back. If extensions.conf has changed since the fix, the card says so
+      and Undo warns that those later changes are lost too. When the context is in a file extensions.conf includes,
+      the ASL3 tool keeps its own copy of that file (<code>.pre-appauth</code>); Undo puts back extensions.conf
+      only.</li>
   </ol>
   <div class="call care"><span class="t">CAREFUL</span>The AllStarLink notice also gives a
     <code>curl … | bash</code> hotfix and a dialplan with <code>|</code> separators. Both are for HamVOIP only:
