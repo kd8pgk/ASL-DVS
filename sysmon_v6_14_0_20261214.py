@@ -13405,14 +13405,14 @@ function _aiProv() {
   return _ai && _ai.providers ? _ai.providers[_ai.provider] : null;
 }
 
-async function loadTab_ai() {
+window.loadTab_ai = async function() {
   const d = await api("/api/ai/config");
   if (!d || !d.ok) {
     document.getElementById("ai-meta").textContent = (d && d.message) || "could not load";
     return;
   }
   _aiApply(d);
-}
+};
 
 function _aiApply(d) {
   _ai = d;
