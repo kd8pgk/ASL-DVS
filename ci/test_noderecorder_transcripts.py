@@ -408,9 +408,9 @@ class PageTests(unittest.TestCase):
     def test_page_has_parts(self):
         page = nr.render_page(False, False)
         page = page.decode() if isinstance(page, bytes) else page
-        for part in ('id="tab-trans"', 'id="nav-trans"', 'id="cd-trs"', 'id="cs-find"', "/api/transcripts/pdf"):
+        for part in ('id="cd-trans"', 'id="cd-calls"', 'id="cd-trs"', 'id="cs-find"', "/api/transcripts/pdf"):
             self.assertIn(part, page)
-        self.assertNotIn("__ICON_TRANS__", page)
+        self.assertNotIn("nav-trans", page)
 
     def test_popups_fit_smallest_window(self):
         try:

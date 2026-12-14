@@ -8535,7 +8535,7 @@ dialog.setup-dlg{box-sizing:border-box;max-width:calc(100vw - 16px);max-height:c
 @media (max-width:560px){#t-mode,#t-net,#t-mod{flex:1 1 40%;width:auto}#t-find{flex:1 1 100%;max-width:none}#t-pick{flex:1 1 100%}.tn-bar .btn.primary{flex:1 1 auto}}
 #login-screen{display:none}
 #login-screen.open{display:flex}
-nav.tabs{flex:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);padding:4px 6px calc(8px + env(safe-area-inset-bottom));z-index:5}
+nav.tabs{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);padding:4px 6px calc(8px + env(safe-area-inset-bottom));z-index:5}
 nav.tabs button{background:transparent;border:1px solid var(--line2);border-bottom:0;border-radius:5px 5px 0 0;min-height:52px;text-transform:uppercase;letter-spacing:.08em;font-weight:700;color:var(--muted);font-size:13px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 nav.tabs button[aria-current=page]{color:#22d4ff;border-color:#22d4ff;background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
 nav.tabs svg{width:22px;height:22px}
@@ -9232,8 +9232,8 @@ async function pollLog() {
   if (d.lines.length) box.scrollTop = box.scrollHeight;
 }
 let sysmonPort = null;
-const TABS = ['connect', 'record', 'trans', 'setup'];
-const FOLDS = ['ku', 'setup', 'sched', 'dig', 'node', 'store', 'conv', 'trs', 'rx', 'log'];
+const TABS = ['connect', 'record', 'setup'];
+const FOLDS = ['ku', 'setup', 'sched', 'dig', 'node', 'store', 'conv', 'trans', 'calls', 'trs', 'rx', 'log'];
 const CFG_BOOL = ['https'];
 const SVC_TXT = {active: 'running', inactive: 'stopped', failed: 'failed', missing: 'not installed', unknown: '?'};
 function showTab(name) {
@@ -9246,8 +9246,7 @@ function showTab(name) {
   });
   if (name === 'connect') { loadTuneInfo(); connectTabEnter(); loadSchedSources(); loadSchedule(); }
   if (name === 'record') { loadSchedule(); loadKeyups(); }
-  if (name === 'trans') { loadTrans(); loadCalls(); }
-  if (name === 'setup') { loadStorage(); loadRecNode(); loadConfig(); loadDigital(); loadConv(); loadTrs(); }
+  if (name === 'setup') { loadStorage(); loadRecNode(); loadConfig(); loadDigital(); loadConv(); loadTrans(); loadCalls(); loadTrs(); }
   document.querySelector('main').classList.toggle('fit', name === 'record' || name === 'connect');
 }
 function render() {
@@ -9745,7 +9744,7 @@ async function loadTrans() {
   put('tr-dir', d.pdf_dir);
   const q = d.queue;
   const waiting = q.pending.filter((s) => s !== q.current).length;
-  let st = d.engine ? '' : 'The speech engine is not installed yet: open Setup, Transcripts.';
+  let st = d.engine ? '' : 'The speech engine is not installed yet: open Transcript settings below.';
   if (q.current) st = 'Transcribing ' + q.label + ': ' + q.phase + (q.phase === 'listening' ? ' ' + q.progress + '%' : '') + '.';
   if (waiting) st += ' ' + waiting + ' waiting.';
   if (!st && d.engine && !d.claude.key && d.claude.on) st = 'No Anthropic API key is saved, so transcripts are speech-to-text only.';
@@ -9756,7 +9755,8 @@ async function loadTrans() {
   d.items.forEach((it) => box.appendChild(trRow(it, d.engine)));
   $('tr-none').classList.toggle('hidden', d.items.length > 0);
   const poll = q.pending.length > 0;
-  if (poll && !trTimer) trTimer = setInterval(() => { if (tab === 'trans' && !NET.gate('trans', 3000)) { loadTrans(); loadCalls(); } }, 3000);
+  sum('trans', q.current ? 'transcribing' + (waiting ? ', ' + waiting + ' waiting' : '') : waiting ? waiting + ' waiting' : !d.engine ? 'not set up' : '');
+  if (poll && !trTimer) trTimer = setInterval(() => { if (tab === 'setup' && !NET.gate('trans', 3000)) { loadTrans(); loadCalls(); } }, 3000);
   if (!poll && trTimer) { clearInterval(trTimer); trTimer = null; loadCalls(); }
 }
 async function trStart(stem) {
@@ -9808,6 +9808,7 @@ function csDraw() {
   $('cs-none').classList.toggle('hidden', rows.length > 0);
   $('cs-none').textContent = csRows.length ? 'No callsign matches the filter.' : 'No callsigns yet. They are collected from each transcript.';
   put('cs-count', csRows.length ? (f ? rows.length + ' of ' + csRows.length : String(csRows.length)) : '');
+  sum('calls', csRows.length ? csRows.length + ' heard' : '');
 }
 async function csReset() {
   if (!confirm('Clear the list of callsigns heard? Transcripts and PDFs are kept.')) return;
@@ -10346,7 +10347,6 @@ document.addEventListener('DOMContentLoaded', initPage);
 
 _ICON_CONNECT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"></path><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"></path></svg>'
 _ICON_RECORD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3.5" fill="currentColor"></circle></svg>'
-_ICON_TRANS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"></path><path d="M9 10h6M9 14h6M9 18h4"></path></svg>'
 _ICON_SETUP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>'
 
 _HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -10563,26 +10563,6 @@ html[data-theme="light"] *{text-shadow:none!important}
 </div>
 </section>
 
-<section id="tab-trans" class="hidden">
-<div class="card" id="cd-trans">
-<h2>Transcripts</h2>
-<p id="tr-state" class="muted small"></p>
-<div class="row"><button id="tr-cancel" class="btn hidden" type="button">Cancel transcripts</button></div>
-<div id="tr-rows"></div>
-<div id="tr-none" class="muted small hidden">No recordings yet.</div>
-<div id="tr-msg" class="msg"></div>
-<p class="muted small">Each transcript is saved as a PDF in <span id="tr-dir" class="mono">-</span>, so Pibrary lists it under PDF, Transcripts. It is a machine transcript: words may be wrong, and [?] marks a word Claude changed on a guess.</p>
-</div>
-<div class="card" id="cd-calls">
-<h2>Callsigns heard <span id="cs-count" class="muted small"></span></h2>
-<div class="row"><input type="search" id="cs-find" maxlength="12" placeholder="Filter, for example KD8" aria-label="Filter callsigns" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:220px"></div>
-<table class="links"><thead><tr><th>Callsign</th><th>Last heard</th><th>First heard</th><th>Recordings</th></tr></thead><tbody id="cs-rows"></tbody></table>
-<div id="cs-none" class="muted small" style="margin-top:8px">No callsigns yet. They are collected from each transcript.</div>
-<div class="row"><button id="cs-csv" class="btn primary" type="button">Download CSV</button><button id="cs-reset" class="btn danger" type="button">Clear list</button></div>
-<div id="cs-msg" class="msg"></div>
-</div>
-</section>
-
 <section id="tab-setup" class="hidden">
 <div class="card" id="cd-sys">
 <h2>System</h2>
@@ -10703,8 +10683,29 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <p id="conv-stat" class="muted small"></p>
 </div>
 </div>
+<div class="card fold" id="cd-trans">
+<h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-trans"><span class="fold-t">Transcripts</span><span class="fold-sum" id="sum-trans"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
+<div class="fold-body hidden" id="cb-trans">
+<p id="tr-state" class="muted small"></p>
+<div class="row"><button id="tr-cancel" class="btn hidden" type="button">Cancel transcripts</button></div>
+<div id="tr-rows"></div>
+<div id="tr-none" class="muted small hidden">No recordings yet.</div>
+<div id="tr-msg" class="msg"></div>
+<p class="muted small">Each transcript is saved as a PDF in <span id="tr-dir" class="mono">-</span>, so Pibrary lists it under PDF, Transcripts. It is a machine transcript: words may be wrong, and [?] marks a word Claude changed on a guess.</p>
+</div>
+</div>
+<div class="card fold" id="cd-calls">
+<h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-calls"><span class="fold-t">Callsigns heard</span><span class="fold-sum" id="sum-calls"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
+<div class="fold-body hidden" id="cb-calls">
+<div class="row"><input type="search" id="cs-find" maxlength="12" placeholder="Filter, for example KD8" aria-label="Filter callsigns" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:220px"> <span id="cs-count" class="muted small"></span></div>
+<table class="links"><thead><tr><th>Callsign</th><th>Last heard</th><th>First heard</th><th>Recordings</th></tr></thead><tbody id="cs-rows"></tbody></table>
+<div id="cs-none" class="muted small" style="margin-top:8px">No callsigns yet. They are collected from each transcript.</div>
+<div class="row"><button id="cs-csv" class="btn primary" type="button">Download CSV</button><button id="cs-reset" class="btn danger" type="button">Clear list</button></div>
+<div id="cs-msg" class="msg"></div>
+</div>
+</div>
 <div class="card fold" id="cd-trs">
-<h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-trs"><span class="fold-t">Transcripts</span><span class="fold-sum" id="sum-trs"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
+<h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-trs"><span class="fold-t">Transcript settings</span><span class="fold-sum" id="sum-trs"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-trs">
 <p class="muted small">Node Recorder can turn recordings into text on this Pi with whisper.cpp, have Claude clean the text up, and save it as a PDF in Pibrary. The audio never leaves the Pi. With Claude cleanup on, only the text is sent to Anthropic.</p>
 <h3 style="margin:14px 0 4px">1. Speech engine</h3>
@@ -10755,7 +10756,6 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <nav class="tabs hidden" id="nav" aria-label="Main">
 <button id="nav-connect" type="button">__ICON_CONNECT__Schedule</button>
 <button id="nav-record" type="button">__ICON_RECORD__Record</button>
-<button id="nav-trans" type="button" aria-label="Transcripts">__ICON_TRANS__Text</button>
 <button id="nav-setup" type="button">__ICON_SETUP__Setup</button>
 </nav>
 <script>__JS__</script>
@@ -10864,7 +10864,7 @@ def render_page(lite=False, packed=False):
     if _page is None:
         html = _HTML_TEMPLATE
         for key, val in (("__CSS__", _CSS), ("__JS__", _JS), ("__ICON_CONNECT__", _ICON_CONNECT), ("__ICON_RECORD__", _ICON_RECORD),
-                         ("__ICON_SETUP__", _ICON_SETUP), ("__ICON_TRANS__", _ICON_TRANS), ("__VERSION__", VERSION), ("__TLS_NOTE__", _TLS_NOTE)):
+                         ("__ICON_SETUP__", _ICON_SETUP), ("__VERSION__", VERSION), ("__TLS_NOTE__", _TLS_NOTE)):
             html = html.replace(key, val)
         html = login_ui_inject(html, "pw")
         _page = html.encode("utf-8")
