@@ -1,7 +1,7 @@
 {
  "profile": "pi02w",
  "name": "Pi Zero 2 W standard config",
- "version": "1.0.0",
+ "version": "1.1.0",
  "note": "For a Pi Zero 2 W. Secrets are not in this bundle: each one keeps the value the node has now.",
  "fields": [
   {
@@ -56,8 +56,8 @@
    "path": "/etc/asterisk/extensions.conf",
    "group": "asl3",
    "file": "files/etc/asterisk/extensions.conf",
-   "sha256": "ffc0cc10ad09ced67cc4bdb71ff2bb5f9877efd3aa6e6084dc92ef86ddffece8",
-   "size": 9076
+   "sha256": "eb68f6b7c83a9af3d110c6c78331756a307f000a4853686f52a4f6f221f349fc",
+   "size": 9305
   },
   {
    "path": "/etc/asterisk/modules.conf",

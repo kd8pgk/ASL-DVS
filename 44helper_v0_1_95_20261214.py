@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.94"
+APP_VERSION = "0.1.95"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -8927,6 +8927,398 @@ def action_update_lookup_policy(pkg: str) -> dict:
     q = shlex.quote(pkg)
     return _run_shell_line(f"apt-cache policy {q}", timeout=20)
 
+_APPAUTH_URL = "api.allstarlink.org/v1/appauth/validate"
+_APPAUTH_HOST = "api.allstarlink.org"
+_APPAUTH_EXT = "/etc/asterisk/extensions.conf"
+_APPAUTH_PKG = "asl3-asterisk-config"
+_APPAUTH_MIN = (3, 10, 9)
+_APPAUTH_SCRIPT = "/usr/libexec/asl3-asterisk-config/asl3-appauth-update"
+_APPAUTH_BAK = ".44helper-bak"
+_APPAUTH_STATE = STATE_DIR + "/appauth.json"
+_APPAUTH_DATES = (("2027-06-03", "Old web-phone apps stop working"),
+                  ("2027-12-06", "Nodes without AppAuth stop accepting apps"))
+_APPAUTH_CONTEXT = """[allstar-public]
+exten => s,1,Ringing
+\tsame => n,Set(TOKEN=${CUT(CALLERID(name),/,1)})
+\tsame => n,Set(CALLSIGN=${CUT(CALLERID(name),/,2)})
+\tsame => n,Set(RESP=${CURL(https://api.allstarlink.org/v1/appauth/validate?t=${TOKEN}&u=${CALLSIGN})})
+\tsame => n,GotoIf($["${RESP:0:1}" = "?"]?hangit)
+\tsame => n,GotoIf($["${RESP:0:1}" = ""]?hangit)
+\tsame => n,GotoIf($["${RESP:0:5}" != "OHYES"]?hangit)
+\tsame => n,Set(RCALLSIGN=${RESP:5})
+\tsame => n,ExecIf($["${CALLSIGN}" = ""]?Set(CALLSIGN=${RCALLSIGN}))
+\tsame => n,GotoIf($["${RCALLSIGN}" != "${CALLSIGN}"]?hangit)
+\tsame => n,Set(NODENUM=${CALLERID(num)})
+
+\t; if allowlist/extension doesn't exist, check the denylist
+\tsame => n,GotoIf($[${DB_KEYCOUNT(allowlist/${NODENUM})} = 0]?denylist)              ; no allowlist, check denylist
+\t; if allowlist/extension/callsign exists, connect
+\tsame => n,GotoIf(${DB_EXISTS(allowlist/${NODENUM}/${CALLSIGN})}?connect)            ; in allowlist, connect
+\tsame => n,NoOp(${CALLSIGN} not in allowlist, Hangup)
+\tsame => n,Hangup
+
+\t; if denylist/extension/callsign doesn't exist, connect
+\tsame => n(denylist),GotoIf(${DB_EXISTS(denylist/${NODENUM}/${CALLSIGN})}?:connect) ; not in denylist, connect
+\tsame => n,NoOp(${CALLSIGN} is in denylist, Hangup)
+\tsame => n,Hangup
+
+\t; connect!
+\tsame => n(connect),Set(CALLERID(name)=${CALLSIGN})
+\tsame => n,Set(CALLERID(num)=0)
+\tsame => n,Wait(3)
+\tsame => n,Playback(rpt/connected-to&rpt/node,noanswer)
+\tsame => n,SayDigits(${NODENUM})
+\tsame => n,Rpt(${NODENUM},X)
+\tsame => n,Hangup
+
+\t; hangup!
+\tsame => n(hangit),Answer
+\tsame => n,Wait(1)
+\tsame => n,Hangup
+"""
+_APPAUTH_HEAD_RE = re.compile(r"^\s*\[([^\]]+)\]")
+_APPAUTH_INC_RE = re.compile(r"^\s*#(?:try)?include\s+\"?([^\"\s]+)\"?")
+_APPAUTH_LOCK = threading.Lock()
+
+def _appauth_strip(line: str) -> str:
+    out, esc = [], False
+    for ch in line:
+        if esc:
+            out.append(ch)
+            esc = False
+        elif ch == "\\":
+            out.append(ch)
+            esc = True
+        elif ch == ";":
+            break
+        else:
+            out.append(ch)
+    return "".join(out).strip()
+
+def _appauth_span(lines: list[str]) -> tuple[int, int] | None:
+    start = None
+    for i, line in enumerate(lines):
+        m = _APPAUTH_HEAD_RE.match(line)
+        if not m:
+            continue
+        if start is not None:
+            return start, i
+        if m.group(1).strip() == "allstar-public":
+            start = i
+    if start is None:
+        return None
+    return start, len(lines)
+
+def _appauth_section_state(text: str) -> dict:
+    lines = text.splitlines()
+    span = _appauth_span(lines)
+    if span is None:
+        return {"found": False, "appauth": False, "legacy": False}
+    body = [_appauth_strip(x) for x in lines[span[0] + 1:span[1]]]
+    return {"found": True,
+            "appauth": any(_APPAUTH_URL in x for x in body),
+            "legacy": any("authwebphone" in x for x in body)}
+
+def _appauth_read(path: str) -> str | None:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+def _appauth_file_check(path: str | None = None) -> dict:
+    import glob
+    path = path or _APPAUTH_EXT
+    text = _appauth_read(path)
+    if text is None:
+        return {"path": path, "readable": False, "found": False, "appauth": False, "legacy": False, "where": ""}
+    st = _appauth_section_state(text)
+    if st["found"]:
+        return {"path": path, "readable": True, "where": path, **st}
+    folder = os.path.dirname(path)
+    for line in text.splitlines():
+        m = _APPAUTH_INC_RE.match(line)
+        if not m:
+            continue
+        name = m.group(1)
+        inc = name if name.startswith("/") else os.path.join(folder, name)
+        for p in sorted(glob.glob(inc))[:20]:
+            sub = _appauth_read(p)
+            if sub is None:
+                continue
+            st = _appauth_section_state(sub)
+            if st["found"]:
+                return {"path": path, "readable": True, "where": p, **st}
+    return {"path": path, "readable": True, "found": False, "appauth": False, "legacy": False, "where": ""}
+
+def _appauth_live() -> dict:
+    rc, out = _half_q(["asterisk", "-rx", "dialplan show allstar-public"], timeout=10)
+    if rc != 0 or "Unable to connect" in out or "No such file" in out:
+        return {"known": False, "appauth": None, "note": "Asterisk is not answering."}
+    if "There is no existence of" in out or "doesn't exist" in out:
+        return {"known": True, "appauth": False, "loaded": False, "note": "Asterisk has no [allstar-public] context loaded."}
+    return {"known": True, "appauth": _APPAUTH_URL in out, "loaded": True, "note": ""}
+
+def _appauth_curl() -> dict:
+    rc, out = _half_q(["asterisk", "-rx", "module show like func_curl"], timeout=10)
+    if rc != 0:
+        return {"known": False, "loaded": None}
+    m = re.search(r"(\d+)\s+modules?\s+loaded", out)
+    if m:
+        return {"known": True, "loaded": int(m.group(1)) > 0}
+    return {"known": True, "loaded": "func_curl.so" in out}
+
+def _appauth_reach() -> dict:
+    import ssl
+    try:
+        infos = socket.getaddrinfo(_APPAUTH_HOST, 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        return {"ok": False, "stage": "dns", "note": f"Name lookup failed: {exc}"}
+    addr = infos[0][4][0] if infos else ""
+    try:
+        with socket.create_connection((_APPAUTH_HOST, 443), timeout=6) as sock:
+            ctx = ssl.create_default_context()
+            with ctx.wrap_socket(sock, server_hostname=_APPAUTH_HOST):
+                pass
+    except ssl.SSLError as exc:
+        return {"ok": False, "stage": "tls", "addr": addr, "note": f"TLS failed: {exc}"}
+    except OSError as exc:
+        return {"ok": False, "stage": "tcp", "addr": addr, "note": f"Could not connect on port 443: {exc}"}
+    return {"ok": True, "stage": "tls", "addr": addr, "note": ""}
+
+def _appauth_asl3_ver(version: str) -> tuple[int, ...] | None:
+    m = re.search(r"asl3-(\d+)\.(\d+)\.(\d+)", version or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+def _appauth_pkg() -> dict:
+    rc, inst = _half_q(["dpkg-query", "-W", "-f=${Version}", _APPAUTH_PKG], timeout=10)
+    inst = inst.strip() if rc == 0 else ""
+    rc, pol = _half_q(["apt-cache", "policy", _APPAUTH_PKG], timeout=20)
+    cand = ""
+    if rc == 0:
+        m = re.search(r"Candidate:\s*(\S+)", pol)
+        cand = m.group(1) if m and m.group(1) != "(none)" else ""
+    iv, cv = _appauth_asl3_ver(inst), _appauth_asl3_ver(cand)
+    return {"installed": inst, "candidate": cand,
+            "installed_ok": bool(iv and iv >= _APPAUTH_MIN),
+            "candidate_ok": bool(cv and cv >= _APPAUTH_MIN),
+            "upgrade": bool(inst and cand and cand != inst)}
+
+def _appauth_state_read() -> dict:
+    try:
+        with open(_APPAUTH_STATE, "r") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def _appauth_state_write(data: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(_APPAUTH_STATE), mode=0o700, exist_ok=True)
+        atomic_write(_APPAUTH_STATE, json.dumps(data, indent=2) + "\n", new_mode=0o600)
+    except OSError as exc:
+        log(f"appauth: could not save state: {exc}")
+
+def _appauth_deadlines(today=None) -> list[dict]:
+    today = today or datetime.now().date()
+    out = []
+    for day, label in _APPAUTH_DATES:
+        d = datetime.strptime(day, "%Y-%m-%d").date()
+        out.append({"date": day, "label": label, "days_left": (d - today).days})
+    return out
+
+def action_appauth_status(reach: bool = True) -> dict:
+    fc = _appauth_file_check()
+    live = _appauth_live()
+    curl = _appauth_curl()
+    net = _appauth_reach() if reach else {"ok": None, "stage": "", "note": "not checked"}
+    pkg = _appauth_pkg()
+    st = _appauth_state_read()
+    dist = _appauth_read(_APPAUTH_EXT + ".dpkg-dist")
+    dist_ok = bool(dist and _appauth_section_state(dist).get("appauth"))
+    if not fc["readable"]:
+        verdict = "problem"
+    elif fc["appauth"] and live.get("appauth") is False:
+        verdict = "reload"
+    elif fc["appauth"] and curl.get("loaded") is False:
+        verdict = "problem"
+    elif fc["appauth"]:
+        verdict = "ready"
+    else:
+        verdict = "update"
+    tried = bool(st.get("pkg_update_at"))
+    return {
+        "verdict": verdict,
+        "file": fc,
+        "live": live,
+        "curl": curl,
+        "reach": net,
+        "pkg": pkg,
+        "dist_appauth": dist_ok,
+        "pkg_update_at": st.get("pkg_update_at", ""),
+        "offer_fix": verdict == "update" and tried and fc["readable"],
+        "script": os.path.isfile(_APPAUTH_SCRIPT),
+        "backup": os.path.isfile(_APPAUTH_EXT + _APPAUTH_BAK),
+        "deadlines": _appauth_deadlines(),
+        "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+def _appauth_asl3_pkgs() -> list[str]:
+    rc, out = _half_q(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\n", "asl3*"], timeout=15)
+    if rc != 0:
+        return []
+    pkgs = []
+    for line in out.splitlines():
+        name, _, status = line.partition("\t")
+        if status.startswith("ii") and re.fullmatch(r"[a-z0-9][a-z0-9.+-]*", name or ""):
+            pkgs.append(name)
+    return pkgs
+
+def _appauth_update_cmd(pkgs: list[str]) -> str:
+    return ("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "
+            "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
+            + " ".join(shlex.quote(p) for p in pkgs)
+            + " && { asterisk -rx 'dialplan reload' || true; }")
+
+def _appauth_replaced(text: str, section: str) -> str | None:
+    lines = text.splitlines()
+    span = _appauth_span(lines)
+    if span is None:
+        return None
+    start, end = span
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    new = section.rstrip("\n").splitlines()
+    out = lines[:start] + new + lines[end:]
+    return "\n".join(out) + ("\n" if text.endswith("\n") or not text else "")
+
+def _appauth_section_text() -> tuple[str, str]:
+    dist = _appauth_read(_APPAUTH_EXT + ".dpkg-dist")
+    if dist:
+        lines = dist.splitlines()
+        span = _appauth_span(lines)
+        if span and _appauth_section_state(dist).get("appauth"):
+            body = lines[span[0]:span[1]]
+            while body and not body[-1].strip():
+                body.pop()
+            return "\n".join(body) + "\n", "the package's new copy (extensions.conf.dpkg-dist)"
+    return _APPAUTH_CONTEXT, "the ASL3 3.10.9 [allstar-public] context"
+
+def _appauth_preview() -> dict:
+    fc = _appauth_file_check()
+    if not fc["readable"]:
+        return {"success": False, "output": f"Cannot read {_APPAUTH_EXT}."}
+    if fc["appauth"]:
+        return {"success": True, "method": "none", "output": "AppAuth is already in place. Nothing to change."}
+    if os.path.isfile(_APPAUTH_SCRIPT) and os.access(_APPAUTH_SCRIPT, os.X_OK):
+        rc, out = _half_q([_APPAUTH_SCRIPT, "--dry-run", _APPAUTH_EXT], timeout=30)
+        if rc == 0 and _APPAUTH_URL in out:
+            return {"success": True, "method": "script",
+                    "output": "The ASL3 update tool (asl3-appauth-update) would make these changes:\n\n" + out}
+    if fc["where"] and fc["where"] != _APPAUTH_EXT:
+        return {"success": False, "method": "none",
+                "output": f"[allstar-public] is in {fc['where']}, not in extensions.conf. Edit that file by hand "
+                          "(AllStarLink standard ASL002) or update the ASL3 packages."}
+    text = _appauth_read(_APPAUTH_EXT) or ""
+    section, source = _appauth_section_text()
+    new = _appauth_replaced(text, section)
+    if new is None:
+        return {"success": False, "method": "none",
+                "output": "extensions.conf has no [allstar-public] context. 44helper will not add one: "
+                          "this node is not set up for web apps."}
+    diff = "".join(difflib.unified_diff(text.splitlines(True), new.splitlines(True),
+                                        fromfile=_APPAUTH_EXT, tofile=_APPAUTH_EXT + " (new)"))
+    return {"success": True, "method": "replace",
+            "output": f"The [allstar-public] context would be replaced with {source}:\n\n" + diff}
+
+def _appauth_fix() -> dict:
+    fc = _appauth_file_check()
+    if not fc["readable"]:
+        return {"success": False, "output": f"Cannot read {_APPAUTH_EXT}."}
+    if fc["appauth"]:
+        return {"success": True, "output": "AppAuth is already in place. Nothing changed."}
+    if fc["where"] and fc["where"] != _APPAUTH_EXT and not os.path.isfile(_APPAUTH_SCRIPT):
+        return {"success": False, "output": f"[allstar-public] is in {fc['where']}; edit it by hand."}
+    text = _appauth_read(_APPAUTH_EXT)
+    if text is None:
+        return {"success": False, "output": f"Cannot read {_APPAUTH_EXT}."}
+    st = os.stat(_APPAUTH_EXT)
+    bak = _APPAUTH_EXT + _APPAUTH_BAK
+    atomic_write(bak, text, mode=st.st_mode & 0o777)
+    notes = [f"Saved a copy as {bak}."]
+    if os.path.isfile(_APPAUTH_SCRIPT) and os.access(_APPAUTH_SCRIPT, os.X_OK):
+        rc, out = _half_q([_APPAUTH_SCRIPT, "--no-backup", _APPAUTH_EXT], timeout=30)
+        notes.append(f"asl3-appauth-update (exit {rc}):\n{out}".rstrip())
+    if not _appauth_file_check()["appauth"]:
+        cur = _appauth_read(_APPAUTH_EXT) or text
+        section, source = _appauth_section_text()
+        new = _appauth_replaced(cur, section)
+        if new is None:
+            return {"success": False, "output": "\n".join(notes + [
+                "No [allstar-public] context in extensions.conf to replace. Nothing more changed."])}
+        atomic_write(_APPAUTH_EXT, new, mode=st.st_mode & 0o777)
+        notes.append(f"Replaced the [allstar-public] context with {source}.")
+    r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
+    notes.append("Dialplan reload: " + (r.get("output") or ("done" if r.get("success") else "failed")))
+    ok = _appauth_file_check()["appauth"]
+    notes.append("AppAuth is now in extensions.conf." if ok else "AppAuth is still missing: check the file by hand.")
+    return {"success": ok, "output": "\n".join(notes)}
+
+def _appauth_undo() -> dict:
+    bak = _APPAUTH_EXT + _APPAUTH_BAK
+    text = _appauth_read(bak)
+    if text is None:
+        return {"success": False, "output": "There is no 44helper copy to put back."}
+    try:
+        mode = os.stat(_APPAUTH_EXT).st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    atomic_write(_APPAUTH_EXT, text, mode=mode)
+    os.unlink(bak)
+    r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
+    return {"success": True, "output": "Put extensions.conf back as it was before the fix.\nDialplan reload: "
+            + (r.get("output") or ("done" if r.get("success") else "failed"))}
+
+def _dispatch_appauth_action(payload: dict) -> dict:
+    action = str(payload.get("action", "")).strip()
+    if action not in ("update", "reload", "preview", "fix", "undo"):
+        return {"success": False, "message": f"Unknown action: {action}", "output": f"Unknown action: {action}"}
+    err = _require_root()
+    if err:
+        err["message"] = err["output"]
+        return err
+    if action == "update":
+        mgate = _masked_gate("update")
+        if mgate:
+            return mgate
+        pkgs = _appauth_asl3_pkgs()
+        if not pkgs:
+            msg = "No ASL3 packages are installed. This check is for ASL3 nodes."
+            return {"success": False, "message": msg, "output": msg}
+        cmd = _appauth_update_cmd(pkgs)
+        gate = _pkg_health_gate(cmd)
+        if gate:
+            return gate
+        st = _appauth_state_read()
+        st["pkg_update_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        _appauth_state_write(st)
+        return _start_unit_job("appauth_update", cmd)
+    with _APPAUTH_LOCK:
+        if action == "reload":
+            r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
+            return {"success": bool(r.get("success")), "output": r.get("output") or "Dialplan reloaded."}
+        if action == "undo":
+            return _appauth_undo()
+        if not _appauth_state_read().get("pkg_update_at"):
+            msg = "Update the ASL3 packages first (step A). The context is replaced only if they do not add AppAuth."
+            return {"success": False, "message": msg, "output": msg}
+        if action == "preview":
+            return _appauth_preview()
+        try:
+            return _appauth_fix()
+        except OSError as exc:
+            return {"success": False, "message": str(exc), "output": f"Could not write: {exc}"}
+
 def _sysopt_dpkg_installed(pkg: str) -> bool:
     try:
         r = subprocess.run(
@@ -16864,9 +17256,9 @@ _CSS_COMPONENTS = """
 .term-slot { display: inline-flex; gap: .4rem; align-items: center; margin-left: .4rem; }
 .term-label { font-family: var(--sans); font-size:var(--fs-sm); color: var(--muted); }
 .term-hint { display: block; margin: .35rem 0 0; font-family: var(--sans); font-size:var(--fs-sm); color: var(--muted); }
-.term-box { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 1000; padding: 2vh 2vw; }
+.term-box { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 1000; padding: max(8px, 2vh) max(8px, 2vw); box-sizing: border-box; }
 .term-box.open { display: flex; }
-.term-panel { flex: 1; display: flex; flex-direction: column; background: #000; border: 1px solid var(--border2); border-radius: 6px; overflow: hidden; }
+.term-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #000; border: 1px solid var(--border2); border-radius: 6px; overflow: hidden; }
 .term-bar { display: flex; align-items: center; gap: .6rem; padding: .4rem .7rem; background: var(--surface2); font-family: var(--sans); font-size:var(--fs-base); color: var(--text-bright); }
 .term-state { flex: 1; color: var(--muted); font-size:var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-auth { padding: 1rem; font-family: var(--sans); font-size:var(--fs-base); color: var(--text-bright); display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
@@ -29553,7 +29945,155 @@ function updLookupPolicy() {
 function refreshUpdate() {
   refreshUpdateScript();
   refreshUpdateStatus();
+  if (typeof aaRefresh === 'function') { aaRefresh(); aaReconnect(); }
   if (typeof refreshQuiet === 'function') refreshQuiet();
+}
+"""
+
+_JS_APPAUTH = """
+var _aaLast = null;
+var _aaPolling = false;
+function aaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function aaRow(lvl, text) { return '<div class="ov-finding"><span class="ov-dot ' + lvl + '"></span>' + aaEsc(text) + '</div>'; }
+function aaPlace(ready) {
+  var card = document.getElementById('aa-card');
+  var slot = document.getElementById(ready ? 'aa-bottom' : 'aa-top');
+  if (card && slot && card.parentNode !== slot) slot.appendChild(card);
+}
+function aaShow(id, on) { var el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; }
+function aaOut(text, ok) {
+  var out = document.getElementById('aa-out');
+  if (!out) return;
+  out.className = 'asl3-console shown' + (ok === true ? ' ok' : ok === false ? ' fail' : '');
+  out.textContent = text || '(no output)';
+}
+function aaRender(d) {
+  _aaLast = d;
+  var pill = document.getElementById('aa-pill');
+  var v = d.verdict;
+  var labels = {ready: ['done', 'Ready'], reload: ['attempted_unconfirmed', 'Reload needed'],
+                update: ['danger', 'Needs update'], problem: ['danger', 'Problem']};
+  var lp = labels[v] || ['not_started', v];
+  if (pill) { pill.className = 'step-pill ' + lp[0]; pill.textContent = lp[1]; }
+  aaPlace(v === 'ready');
+  var dates = document.getElementById('aa-dates');
+  if (dates) {
+    var parts = (d.deadlines || []).map(function(x) {
+      var left = x.days_left > 0 ? x.days_left + ' days left' : (x.days_left === 0 ? 'today' : 'passed');
+      return x.label + ': ' + x.date + ' (' + left + ')';
+    });
+    dates.className = 'ov-banner ' + (v === 'ready' ? 'lvl-ok' : 'lvl-warn');
+    dates.textContent = (v === 'ready' ? 'Ready for AppAuth. ' : '') + parts.join(' · ');
+  }
+  var f = d.file || {}, live = d.live || {}, curl = d.curl || {}, net = d.reach || {}, pkg = d.pkg || {};
+  var rows = [];
+  if (!f.readable) rows.push(aaRow('danger', 'Cannot read ' + (f.path || 'extensions.conf') + '.'));
+  else if (!f.found) rows.push(aaRow('warn', 'No [allstar-public] context in extensions.conf: this node takes no web-app calls.'));
+  else if (f.appauth) rows.push(aaRow('ok', 'extensions.conf: [allstar-public] uses AppAuth' + (f.where && f.where !== f.path ? ' (in ' + f.where + ')' : '') + '.'));
+  else rows.push(aaRow('danger', 'extensions.conf: [allstar-public] ' + (f.legacy ? 'still uses the old authwebphone.pl check.' : 'has no AppAuth check.')));
+  if (live.known === false) rows.push(aaRow('info', 'Running dialplan: ' + (live.note || 'unknown')));
+  else if (live.appauth) rows.push(aaRow('ok', 'Running dialplan: AppAuth is loaded.'));
+  else rows.push(aaRow(f.appauth ? 'warn' : 'danger', 'Running dialplan: AppAuth is not loaded.' + (f.appauth ? ' Reload the dialplan.' : '')));
+  if (curl.known === false) rows.push(aaRow('info', 'CURL function: unknown (Asterisk is not answering).'));
+  else rows.push(aaRow(curl.loaded ? 'ok' : 'danger', curl.loaded ? 'CURL function (func_curl) is loaded.' : 'CURL function (func_curl) is not loaded: AppAuth cannot ask the server.'));
+  if (net.ok === true) rows.push(aaRow('ok', 'api.allstarlink.org answers on port 443 (name, connection and TLS; nothing sent).'));
+  else if (net.ok === false) rows.push(aaRow('danger', 'api.allstarlink.org: ' + (net.note || 'not reachable') + ' Apps will be refused until it is reachable.'));
+  if (!pkg.installed) rows.push(aaRow('info', 'asl3-asterisk-config is not installed (not an ASL3 node?).'));
+  else if (pkg.installed_ok) rows.push(aaRow('ok', 'asl3-asterisk-config ' + pkg.installed + ' (3.10.9 or later).'));
+  else rows.push(aaRow(pkg.candidate_ok ? 'warn' : 'danger', 'asl3-asterisk-config ' + pkg.installed + ' is older than 3.10.9' +
+    (pkg.candidate_ok ? '; ' + pkg.candidate + ' is available.' : (pkg.candidate && pkg.candidate !== pkg.installed ? '; the newest the node knows is ' + pkg.candidate + '. Step A refreshes the lists first.' : '. Step A refreshes the package lists first.'))));
+  if (d.pkg_update_at && v !== 'ready') rows.push(aaRow('info', 'Step A ran at ' + d.pkg_update_at + '.'));
+  if (d.backup) rows.push(aaRow('info', 'A copy from before the 44helper fix is kept as extensions.conf.44helper-bak.'));
+  rows.push('<div style="font-size:var(--fs-sm);color:var(--muted);margin-top:.3rem">checked ' + aaEsc(d.checked_at) + '</div>');
+  var box = document.getElementById('aa-checks');
+  if (box) box.innerHTML = rows.join('');
+  var busy = _aaPolling;
+  aaShow('aa-update-btn', v === 'update' || (v === 'problem' && !!pkg.installed && !pkg.installed_ok));
+  aaShow('aa-reload-btn', v === 'reload');
+  aaShow('aa-preview-btn', !!d.offer_fix);
+  aaShow('aa-fix-btn', !!d.offer_fix);
+  aaShow('aa-undo-btn', !!d.backup);
+  ['aa-update-btn', 'aa-reload-btn', 'aa-preview-btn', 'aa-fix-btn', 'aa-undo-btn'].forEach(function(id) {
+    var b = document.getElementById(id); if (b) b.disabled = busy;
+  });
+}
+function aaRefresh() {
+  var pill = document.getElementById('aa-pill');
+  if (pill) { pill.className = 'step-pill not_started'; pill.textContent = 'Checking…'; }
+  var btn = document.getElementById('aa-recheck-btn');
+  if (btn) btn.disabled = true;
+  return fetch('/api/appauth/status').then(function(r) { return r.json(); }).then(function(d) {
+    if (btn) btn.disabled = false;
+    aaRender(d);
+    return d;
+  }).catch(function(e) {
+    if (btn) btn.disabled = false;
+    if (pill) { pill.className = 'step-pill danger'; pill.textContent = 'Check failed'; }
+  });
+}
+function aaPost(action) {
+  return fetch('/api/appauth/action', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({action: action})
+  }).then(function(r) { return r.json(); });
+}
+function aaSimple(action) {
+  if (action === 'reload' && !confirm('Reload the Asterisk dialplan now? Calls in progress are not dropped.')) return;
+  aaOut(action === 'preview' ? 'Working out the change…' : 'Working…');
+  return aaPost(action).then(function(res) {
+    aaOut(res.output || res.message, res.success);
+    if (action !== 'preview') aaRefresh();
+    return res;
+  }).catch(function(e) { aaOut('Request failed: ' + e, false); });
+}
+function aaFix() {
+  if (!confirm('Change the [allstar-public] context in /etc/asterisk/extensions.conf to AppAuth and reload the dialplan?\\n\\nA copy is kept as extensions.conf.44helper-bak, and Undo puts it back. Use "Preview the fix" first to see the change.')) return;
+  aaOut('Working…');
+  return aaPost('fix').then(function(res) {
+    aaOut(res.output || res.message, res.success);
+    aaRefresh();
+    return res;
+  }).catch(function(e) { aaOut('Request failed: ' + e, false); });
+}
+function aaUndo() {
+  if (!confirm('Put extensions.conf back as it was before the 44helper fix, and reload the dialplan?')) return;
+  aaOut('Working…');
+  return aaPost('undo').then(function(res) {
+    aaOut(res.output || res.message, res.success);
+    aaRefresh();
+    return res;
+  }).catch(function(e) { aaOut('Request failed: ' + e, false); });
+}
+function aaPoll() {
+  if (_aaPolling) return;
+  _aaPolling = true;
+  if (_aaLast) aaRender(_aaLast);
+  var timer = setInterval(function() {
+    fetch('/api/action_status?job_key=appauth_update').then(function(r) { return r.json(); }).then(function(s) {
+      if (s.status !== 'unknown') aaOut(s.output || 'Running…', s.status === 'done' ? !!s.success : undefined);
+      if (s.status === 'done' || s.status === 'unknown') {
+        clearInterval(timer);
+        _aaPolling = false;
+        aaRefresh();
+        if (typeof refreshUpdateStatus === 'function') refreshUpdateStatus();
+      }
+    }).catch(function() {});
+  }, jobPollMs(1000));
+}
+function aaUpdate() {
+  if (!confirm('Update the ASL3 packages now (apt-get update, then only the installed asl3 packages are upgraded; your changed config files are kept)?\\n\\nAsterisk may restart, which drops connections for a moment. The new asl3-asterisk-config adds AppAuth to extensions.conf by itself.')) return;
+  aaOut('Starting…');
+  return aaPost('update').then(function(res) {
+    if (res.job_key) { aaPoll(); return res; }
+    aaOut(res.output || res.message, res.success);
+    return res;
+  }).catch(function(e) { aaOut('Request failed: ' + e, false); });
+}
+function aaReconnect() {
+  fetch('/api/action_status?job_key=appauth_update').then(function(r) { return r.json(); }).then(function(s) {
+    if (s.status === 'running') { aaOut(s.output || 'Running…'); aaPoll(); }
+  }).catch(function() {});
 }
 """
 
@@ -32066,6 +32606,7 @@ _JS = (
     + _JS_ZELLO
     + _JS_ZELLO_STEPS
     + _JS_UPDATE
+    + _JS_APPAUTH
     + _JS_SYSTEM_OPT
     + _JS_CONFIG
     + _JS_QUIET
@@ -32446,6 +32987,26 @@ def _render_zello_panel() -> str:
 def _render_update_panel() -> str:
     return """
 <div class="tab-panel hidden" id="panel-update">
+  <div id="aa-top"></div>
+  <div class="step-card" id="aa-card">
+    <div class="step-head"><div class="step-title">AllStarLink App Authentication (AppAuth)</div>
+      <span class="step-pill not_started" id="aa-pill">Checking…</span></div>
+    <div class="step-body">From 2026-12-05 the AllStarLink web and phone apps sign in to a node through the new
+      AppAuth service. The node's <code>[allstar-public]</code> dialplan must ask
+      <code>api.allstarlink.org/v1/appauth/validate</code>; ASL3 3.10.9 and later do this. This card checks it
+      and fixes it if it is missing. The checks only read; every fix asks first.</div>
+    <div class="ov-banner lvl-info" id="aa-dates">…</div>
+    <div class="ov-card-body" id="aa-checks">…</div>
+    <div class="step-actions">
+      <button class="btn-recheck" id="aa-recheck-btn" onclick="aaRefresh()">Re-check</button>
+      <button class="btn-run" id="aa-update-btn" style="display:none" onclick="aaUpdate()">A. Update ASL3 packages</button>
+      <button class="btn-run" id="aa-reload-btn" style="display:none" onclick="aaSimple('reload')">B. Reload dialplan</button>
+      <button class="btn-run" id="aa-preview-btn" style="display:none" onclick="aaSimple('preview')">C. Preview the fix</button>
+      <button class="btn-run" id="aa-fix-btn" style="display:none" onclick="aaFix()">C. Fix [allstar-public]</button>
+      <button class="btn-purge" id="aa-undo-btn" style="display:none" onclick="aaUndo()">Undo the fix</button>
+    </div>
+    <div class="asl3-console shown placeholder" id="aa-out">(no AppAuth action yet)</div>
+  </div>
   <div class="step-card" id="qm-card">
     <div class="step-head"><div class="step-title">Quiet mode (pause node services)</div>
       <span class="step-pill not_started" id="qm-state">…</span></div>
@@ -32493,6 +33054,7 @@ def _render_update_panel() -> str:
   <span style="font-family:var(--sans);font-size:var(--fs-sm);color:var(--muted);margin-left:.6rem" id="upd-checked-at"></span>
 
   <div id="upd-steps" style="margin-top:.9rem"></div>
+  <div id="aa-bottom" style="margin-top:.9rem"></div>
 </div>
 """
 
@@ -33927,6 +34489,10 @@ def _route_update_script(query: dict) -> tuple[int, str, bytes]:
 
 def _route_update_status(query: dict) -> tuple[int, str, bytes]:
     return 200, "application/json", json.dumps(action_update_status()).encode("utf-8")
+
+def _route_appauth_status(query: dict) -> tuple[int, str, bytes]:
+    reach = query.get("reach", ["1"])[0] != "0"
+    return 200, "application/json", json.dumps(action_appauth_status(reach=reach)).encode("utf-8")
 
 def _route_system_opt_status(query: dict) -> tuple[int, str, bytes]:
     return 200, "application/json", json.dumps(build_system_opt_status()).encode("utf-8")
@@ -36340,6 +36906,7 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/cr/script": _route_cr_script,
     "/api/update/script": _route_update_script,
     "/api/update/status": _route_update_status,
+    "/api/appauth/status": _route_appauth_status,
     "/api/quiet/status": _route_quiet_status,
     "/api/system_opt/status": _route_system_opt_status,
     "/api/config/status": _route_config_status,
@@ -36908,6 +37475,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/zello/action": lambda p, h: _dispatch_zello_action(p),
     "/api/zello/node": lambda p, h: _dispatch_zello_node(p),
     "/api/update/action": lambda p, h: _dispatch_update_action(p),
+    "/api/appauth/action": _post_dict_only(lambda p: _dispatch_appauth_action(p)),
     "/api/repair/action": _post_dict_only(lambda p: _dispatch_repair_action(p)),
     "/api/guard/action": _post_dict_only(lambda p: _dispatch_guard_action(p)),
     "/api/quiet/action": lambda p, h: _dispatch_quiet_action(p),

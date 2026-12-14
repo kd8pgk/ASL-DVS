@@ -242,6 +242,8 @@ jobs:
         run: sudo env PATH="$PATH" ASL_TEST_ROOT_PASSWORD="$ASL_TEST_ROOT_PASSWORD" python3 ci/test_security.py
       - name: Page tests (headless Chromium)
         run: sudo env PATH="$PATH" ASL_TEST_PLAYWRIGHT_MODULE="$ASL_TEST_PLAYWRIGHT_MODULE" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" ASL_TEST_ROOT_PASSWORD="$ASL_TEST_ROOT_PASSWORD" python3 ci/test_pages.py
+      - name: App Authentication card (44helper, with the page in headless Chromium)
+        run: python3 ci/test_44helper_appauth.py
       - name: Authenticated tests (login, every route, badge truth)
         run: sudo env PATH="$PATH" ASL_TEST_PLAYWRIGHT_MODULE="$ASL_TEST_PLAYWRIGHT_MODULE" PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" ASL_TEST_ROOT_PASSWORD="$ASL_TEST_ROOT_PASSWORD" python3 ci/test_authed.py
       - name: Live Zello tests (44helper, SysMon, Node Controller, Node Talker, Node Recorder on a fake Zello node)
