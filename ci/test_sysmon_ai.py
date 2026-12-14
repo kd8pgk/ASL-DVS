@@ -32,7 +32,9 @@ def load(name, pattern):
     return mod
 
 
-SM = load("ai_sm", "sysmon_v[0-9]*.py")
+BUILD = os.environ.get("ASL_TEST_SYSMON_BUILD", "full")
+PATTERN = "sysmon_pi02w_v[0-9]*.py" if BUILD == "pi02w" else "sysmon_v[0-9]*.py"
+SM = load("ai_sm", PATTERN)
 
 WG_KEY = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 API_KEY = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -162,7 +164,7 @@ class Snapshot(unittest.TestCase):
         def big(h):
             h.send_json({"ok": True, "rows": ["row %05d " % i + "x" * 80 for i in range(2000)]})
         self.routes = {"/api/overview": overview, "/api/status": status, "/api/services": broken,
-                       "/api/svx": big}
+                       "/api/sdcard": big, "/api/sdcard/test": status}
         mock.patch.object(SM, "_GET_ROUTES", self.routes).start()
         mock.patch.object(SM, "get_hostname", return_value="node1").start()
 
@@ -191,7 +193,7 @@ class Snapshot(unittest.TestCase):
         self.assertIn("could not read: boom", d["text"])
 
     def test_cut_to_limit(self):
-        d = SM.ai_snapshot("svx")
+        d = SM.ai_snapshot("sdcard")
         self.assertTrue(d["cut"])
         self.assertLessEqual(d["bytes"], SM._AI_SNAPSHOT_MAX)
         self.assertIn("row 00000", d["text"])
@@ -584,6 +586,30 @@ class RealHttp(AiFileCase):
         r = SM.ai_reach(cfg, "custom")
         self.assertFalse(r["ok"])
         self.assertIn("Firewall tab", r["steps"][-1]["detail"])
+
+
+class BuildTabs(unittest.TestCase):
+    def test_send_buttons_match_the_build(self):
+        dropped = {"net", "zello", "svx"}
+        if BUILD == "pi02w":
+            self.assertFalse(dropped & set(SM._AI_TABS))
+            self.assertFalse(dropped & set(SM._ALL_TABS))
+            self.assertTrue(SM.VERSION.endswith("-pi02w"))
+        else:
+            self.assertEqual(dropped & set(SM._AI_TABS), dropped)
+
+    def test_pi02w_loads_urllib_only_when_used(self):
+        if BUILD != "pi02w":
+            self.skipTest("full build")
+        code = ("import importlib.util, sys\n"
+                "s = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+                "m = importlib.util.module_from_spec(s)\n"
+                "s.loader.exec_module(m)\n"
+                "print('urllib.request' in sys.modules)\n")
+        p = subprocess.run([sys.executable, "-c", code, newest(PATTERN)], capture_output=True, text=True,
+                           timeout=120, cwd=WORK)
+        self.assertEqual(p.stdout.strip().splitlines()[-1:], ["False"], p.stdout + p.stderr)
+        self.assertIsNotNone(SM._ai_opener())
 
 
 class PageStatic(unittest.TestCase):
