@@ -104,6 +104,7 @@ class CallsignTests(unittest.TestCase):
     def test_no_false_calls(self):
         self.assertEqual(nr.calls_spoken(SAMPLE), [])
         self.assertEqual(nr.calls_spoken("I have a radio and I am on one two three"), [])
+        self.assertEqual(nr.calls_spoken("kilo delta eight papa golf kilo, W 1 A W. Over"), ["KD8PGK", "W1AW"])
 
     def test_written(self):
         self.assertEqual(nr.calls_in_text("KD8PGK checks in, W1AW too, MP3 and B12 are not calls; VE3ABC"),

@@ -6556,7 +6556,7 @@ def calls_in_text(text):
 
 
 def calls_spoken(text):
-    words = re.findall(r"[A-Za-z]+(?:-[A-Za-z]+)?|[0-9]+", str(text or ""))
+    words = re.findall(r"[A-Za-z]+(?:-[A-Za-z]+)?|[0-9]+|[,.;:!?]", str(text or ""))
     out = []
     run = []
 
