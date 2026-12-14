@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('nc', {
   overlay: (on) => ipcRenderer.invoke('ui:overlay', on),
   trustCert: (nodeId, fingerprint) => ipcRenderer.invoke('cert:trust', nodeId, fingerprint),
   restartApp: () => ipcRenderer.invoke('app:restart'),
+  powerChoices: () => ipcRenderer.invoke('power:choices'),
+  power: (action) => ipcRenderer.invoke('power:act', action),
   launcherStatus: () => ipcRenderer.invoke('launcher:status'),
   addLauncher: () => ipcRenderer.invoke('launcher:install'),
   removeLauncher: () => ipcRenderer.invoke('launcher:remove'),

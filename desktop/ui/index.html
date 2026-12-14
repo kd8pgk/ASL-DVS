@@ -34,7 +34,7 @@
     <ul id="splits"></ul>
   </div>
   <div id="side-foot"></div>
-  <div class="ver" id="ver"></div>
+  <div class="ver"><span id="ver"></span><button id="power" type="button" class="power" title="Close Node Controller, log out, restart or shut down" aria-haspopup="menu">&#x23FB; Power</button></div>
 </aside>
 <main id="main">
   <header id="head">
@@ -85,6 +85,18 @@
       <div class="spacer"></div>
       <button id="n-cancel" type="button">Cancel</button>
       <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="dlg-power">
+  <form id="form-power" method="dialog">
+    <h2 id="p-title">Shut down</h2>
+    <p id="p-text"></p>
+    <p id="p-error" class="error" hidden></p>
+    <div class="row end">
+      <div class="spacer"></div>
+      <button id="p-cancel" type="button">Cancel</button>
+      <button id="p-go" type="submit" class="danger">Shut down</button>
     </div>
   </form>
 </dialog>

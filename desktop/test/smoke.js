@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
 const { _electron } = require('playwright');
 const L = require('../src/layout');
+const { fakeBus } = require('./fakebus');
 
 const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ncd-smoke-'));
@@ -68,6 +69,13 @@ async function inPage(app, part, code) {
     const v = BrowserWindow.getAllWindows()[0].contentView.children.find((c) => c.webContents.getURL().includes(arg.part));
     return v.webContents.executeJavaScript(arg.code, true);
   }, { part, code });
+}
+
+async function fits(win, sel) {
+  return win.locator(sel).evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+  });
 }
 
 async function contentSize(app) {
@@ -466,6 +474,15 @@ async function main() {
 
   await page(4).click({ button: 'right' });
   assert.deepEqual(await win.locator('#menu .menu-item').allTextContents(), ['Show alone', 'Put in Left slot', 'Put in Right slot', 'Put in Lower slot']);
+  assert.ok(await fits(win, '#menu'), 'the menu is inside the window');
+  await win.keyboard.press('Escape');
+  for (const corner of [[1, 1], [0, 1], [1, 0]]) {
+    await page(4).evaluate((li, c) => li.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: c[0] ? window.innerWidth - 1 : 0, clientY: c[1] ? window.innerHeight - 1 : 0 })), corner);
+    assert.equal(await win.locator('#menu .menu-item').count(), 4);
+    assert.ok(await fits(win, '#menu'), `a menu opened at a corner (${corner}) stays inside the window`);
+    await win.keyboard.press('Escape');
+  }
+  await page(4).click({ button: 'right' });
   await win.locator('#menu .menu-item', { hasText: 'Put in Right slot' }).click();
   await showing(U('sysmon'), U('recorder'), U('nodemon'));
   assert.deepEqual(await slotEntries('right'), [Lb('Node Talker'), Lb('Node Recorder')]);
@@ -752,6 +769,95 @@ async function main() {
   for (const f of [menuFile, deskFile, copied]) assert.equal(fs.existsSync(f), false, f);
   assert.equal(await win.textContent('#launcher'), 'Add to menu');
   await app.close();
+
+  const busSock = path.join(tmp, 'bus.sock');
+  const bus = fakeBus(busSock);
+  await bus.listen();
+  const running = path.join(data, 'running.json');
+  const diagFile = path.join(data, 'diagnostics.log');
+  const launchBus = () => _electron.launch({
+    executablePath: require('electron'),
+    args: [root, '--no-sandbox'],
+    env: { ...process.env, NODECONTROLLER_DATA: data, NODECONTROLLER_TEST_BUS: busSock },
+  });
+  const gone = async (a) => {
+    const proc = a.process();
+    if (proc.exitCode === null && proc.signalCode === null) await new Promise((res) => proc.once('exit', res));
+  };
+  const powerPick = async (label) => {
+    await win.click('#power');
+    await win.locator('#menu .menu-item', { hasText: label }).click();
+    await win.waitForSelector('#dlg-power[open]');
+  };
+  app = await launchBus();
+  win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await win.waitForFunction(() => /Version/.test(document.getElementById('ver').textContent));
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w.unmaximize();
+    w.setContentSize(900, 560);
+  });
+  await waitFor(async () => (await contentSize(app))[1] === 560, 'the window is at its smallest');
+  assert.ok(await fits(win, '#power'), 'the power button is on screen');
+  await win.click('#power');
+  const choices = process.platform === 'linux' ? ['Close Node Controller', 'Log out', 'Restart computer', 'Shut down computer'] : ['Close Node Controller'];
+  assert.deepEqual(await win.locator('#menu .menu-item').allTextContents(), choices);
+  assert.ok(await fits(win, '#menu'), 'the power menu stays inside the window');
+  await win.click('#power');
+  assert.equal(await win.locator('#menu').isHidden(), true, 'a second click closes the power menu');
+  assert.deepEqual(await win.evaluate(() => window.nc.power('halt')), { error: 'Not allowed.' });
+  assert.deepEqual(await win.evaluate(() => window.nc.power(['quit'])), { error: 'Not allowed.' });
+  if (process.platform === 'linux') {
+    await powerPick('Shut down computer');
+    assert.ok(await fits(win, '#dlg-power'), 'the confirm box stays inside the window');
+    assert.equal(await win.textContent('#p-go'), 'Shut down');
+    await win.click('#p-cancel');
+    assert.equal(await win.locator('#dlg-power[open]').count(), 0);
+    assert.equal(bus.calls.length, 0, 'Cancel asks nothing');
+    bus.answers.push({ error: 'org.freedesktop.DBus.Error.InteractiveAuthorizationRequired', text: 'Interactive authentication required.' });
+    await powerPick('Shut down computer');
+    await win.click('#p-go');
+    await win.waitForSelector('#p-error:not([hidden])');
+    assert.equal(await win.textContent('#p-error'), 'The computer said no: Interactive authentication required.');
+    assert.deepEqual(bus.calls.shift(), { path: '/org/freedesktop/login1', iface: 'org.freedesktop.login1.Manager', member: 'PowerOff', sig: 'b', arg: 1 });
+    assert.ok(fs.existsSync(running), 'a refused shutdown keeps the app marked as running');
+    assert.match(fs.readFileSync(diagFile, 'utf8'), /poweroff refused: .*InteractiveAuthorizationRequired/);
+    await win.click('#p-cancel');
+  }
+
+  const sigPid = app.process().pid;
+  process.kill(sigPid, 'SIGTERM');
+  await gone(app);
+  assert.equal(fs.existsSync(running), false, 'SIGTERM (a system shutdown) removes the marker');
+  assert.match(fs.readFileSync(diagFile, 'utf8').split('poweroff refused').pop(), /closing cleanly: (signal SIGTERM|quit)/);
+
+  app = await launchBus();
+  win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await win.waitForFunction(() => /Version/.test(document.getElementById('ver').textContent));
+  assert.doesNotMatch(await win.textContent('#notice'), /closed unexpectedly/, 'no warning after a SIGTERM');
+  if (process.platform === 'linux') {
+    for (const [label, member] of [['Restart computer', 'Reboot'], ['Log out', 'Terminate']]) {
+      bus.answers.push({});
+      await powerPick(label);
+      await win.click('#p-go');
+      await gone(app);
+      assert.equal(bus.calls.shift().member, member);
+      assert.equal(fs.existsSync(running), false, `${label} closes cleanly first`);
+      app = await launchBus();
+      win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      await win.waitForFunction(() => /Version/.test(document.getElementById('ver').textContent));
+      assert.doesNotMatch(await win.textContent('#notice'), /closed unexpectedly/);
+    }
+  }
+  await powerPick('Close Node Controller');
+  await win.click('#p-go');
+  await gone(app);
+  assert.equal(fs.existsSync(running), false, 'Close Node Controller is a clean exit');
+  assert.equal(bus.calls.length, 0, 'Close asks the system nothing');
+  await bus.close();
 
   for (const sv of [...servers, tlsSrv, tlsSrv2, extSrv]) sv.close();
   console.log('smoke ok');

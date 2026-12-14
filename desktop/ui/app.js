@@ -45,7 +45,7 @@
   }
 
   function wantsOverlay() {
-    return Boolean(drag) || menuOpen || $('dlg').open || $('dlg-name').open;
+    return Boolean(drag) || menuOpen || $('dlg').open || $('dlg-name').open || $('dlg-power').open;
   }
 
   function setOverlay() {
@@ -93,6 +93,27 @@
     setOverlay();
   }
 
+  const EDGE = 8;
+
+  function placeMenu(menu, x, y, up) {
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    menu.hidden = false;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const w = menu.offsetWidth;
+    const h = menu.offsetHeight;
+    let left = x;
+    if (left + w > W - EDGE) left = x - w;
+    left = Math.max(EDGE, Math.min(left, W - EDGE - w));
+    let top = up ? y - h : y;
+    if (top + h > H - EDGE) top = y - h;
+    if (top < EDGE && !up) top = y;
+    top = Math.max(EDGE, Math.min(top, H - EDGE - h));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
   function tabFor(src) {
     if (!lay) return null;
     if (src.key) return lay.tabs.find((t) => t.key === src.key) || null;
@@ -121,9 +142,7 @@
         window.nc.openTab(src.nodeId, src.pageId);
       });
       menu.append(b);
-      menu.hidden = false;
-      menu.style.left = `${Math.min(ev.clientX, window.innerWidth - 220)}px`;
-      menu.style.top = `${Math.min(ev.clientY, window.innerHeight - 70)}px`;
+      placeMenu(menu, ev.clientX, ev.clientY, false);
       menuOpen = true;
       setOverlay();
       return;
@@ -146,9 +165,7 @@
     }
     if (tab && tab.slot) add('Take out of its slot', () => window.nc.unslot({ key: tab.key }));
     if (tab) add('Close tab', () => window.nc.closeTab(tab.key));
-    menu.hidden = false;
-    menu.style.left = `${Math.min(ev.clientX, window.innerWidth - 220)}px`;
-    menu.style.top = `${Math.min(ev.clientY, window.innerHeight - 40 - menu.children.length * 30)}px`;
+    placeMenu(menu, ev.clientX, ev.clientY, false);
     menuOpen = true;
     setOverlay();
   }
@@ -746,6 +763,73 @@
     notice('Nodes exported.');
   }
 
+  const POWER = {
+    quit: { label: 'Close Node Controller', title: 'Close', go: 'Close', text: 'Close Node Controller Desktop? Your open pages come back the next time it starts.' },
+    logout: { label: 'Log out', title: 'Log out', go: 'Log out', text: 'Log out of this computer? Node Controller closes first. Other programs that are open are closed without asking to save.' },
+    reboot: { label: 'Restart computer', title: 'Restart', go: 'Restart', text: 'Restart this computer? Node Controller closes first.' },
+    poweroff: { label: 'Shut down computer', title: 'Shut down', go: 'Shut down', text: 'Shut down this computer? Node Controller closes first.' },
+  };
+  let powerChoices = ['quit'];
+  let powerAction = '';
+
+  function showPowerMenu() {
+    if (menuOpen) {
+      closeMenu();
+      return;
+    }
+    const menu = $('menu');
+    menu.textContent = '';
+    for (const a of powerChoices) {
+      const b = el('button', 'menu-item', POWER[a].label);
+      b.type = 'button';
+      b.dataset.power = a;
+      b.addEventListener('click', () => {
+        closeMenu();
+        openPowerDialog(a);
+      });
+      menu.append(b);
+    }
+    const r = $('power').getBoundingClientRect();
+    placeMenu(menu, r.left, r.top - 4, true);
+    menuOpen = true;
+    setOverlay();
+  }
+
+  function openPowerDialog(action) {
+    powerAction = action;
+    const p = POWER[action];
+    $('p-title').textContent = p.title;
+    $('p-text').textContent = p.text;
+    $('p-go').textContent = p.go;
+    $('p-go').disabled = false;
+    $('p-error').hidden = true;
+    $('dlg-power').showModal();
+    setOverlay();
+    $('p-cancel').focus();
+  }
+
+  function closePowerDialog() {
+    $('dlg-power').close();
+    setOverlay();
+  }
+
+  async function goPower(ev) {
+    ev.preventDefault();
+    if (!powerAction) return;
+    $('p-go').disabled = true;
+    $('p-error').hidden = true;
+    if (powerAction !== 'quit') {
+      $('p-text').textContent = 'Asking the computer. It may ask for a password in its own window.';
+    }
+    const r = await window.nc.power(powerAction);
+    if (r && r.error) {
+      $('p-text').textContent = POWER[powerAction].text;
+      $('p-error').textContent = `The computer said no: ${r.error}`;
+      $('p-error').hidden = false;
+      $('p-go').disabled = false;
+    }
+  }
+
   function openNameDialog() {
     $('n-name').value = '';
     $('n-error').hidden = true;
@@ -837,8 +921,14 @@
     $('n-cancel').addEventListener('click', closeNameDialog);
     $('dlg-name').addEventListener('close', setOverlay);
     $('form-name').addEventListener('submit', saveName);
+    powerChoices = (await window.nc.powerChoices()).filter((a) => POWER[a]);
+    if (!powerChoices.length) powerChoices = ['quit'];
+    $('power').addEventListener('click', showPowerMenu);
+    $('p-cancel').addEventListener('click', closePowerDialog);
+    $('dlg-power').addEventListener('close', setOverlay);
+    $('form-power').addEventListener('submit', goPower);
     document.addEventListener('mousedown', (ev) => {
-      if (menuOpen && !$('menu').contains(ev.target)) closeMenu();
+      if (menuOpen && !$('menu').contains(ev.target) && ev.target !== $('power')) closeMenu();
     });
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {

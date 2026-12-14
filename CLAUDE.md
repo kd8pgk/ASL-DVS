@@ -88,6 +88,11 @@
   while nodes can run mixed versions.
 - **The shared launcher** (`/usr/local/bin/asl_dvs_launch.py`) is written by
   several files. Its text must stay identical in all of them.
+- **Popups stay on screen** (the owner's rule, 2026-12-13). A menu, popup or
+  box is measured and kept inside the window (8 px from the edges), opens up or
+  to the left near an edge, and scrolls when still too tall; each app's smoke
+  or page test checks it at its smallest window. Node Controller Desktop has it
+  since 0.16.0; every other app and tool gets it in its next release.
 - **Manuals** (the user manual, the dialplan guide and the install manuals in
   `docs/`) are updated only when the request says so. A code change alone does
   not update them.
@@ -153,6 +158,16 @@
   removes it on a normal quit; if it is there at the next start the last run
   did not exit cleanly and the layout is not restored (nodes, saved splits,
   certificates and learned schemes are kept). One copy runs at a time.
+- **Power (0.16.0, `src/power.js`).** A **⏻ Power** button at the foot of the
+  sidebar: Close Node Controller, Log out, Restart computer, Shut down
+  computer, each confirmed. The app closes cleanly first (`cleanExit`: layout
+  saved, `running.json` removed; also on signals, `powerMonitor` `shutdown`
+  and Windows `session-end`) and writes the marker back if the system says no.
+  Linux asks logind over the system bus with its own small D-Bus client (no
+  library, no `child_process`): only `/run/dbus/system_bus_socket`, only
+  `Session.Terminate` (session `auto`), `Reboot(true)` and `PowerOff(true)`;
+  `route.js` and `power.js` are the only files that open sockets. Windows has
+  Close Node Controller only (the owner's choice, 2026-12-13).
 - **Schemes.** The tools on one node do not all use the same scheme (Node
   Controller is plain http; Node Talker, SysMon, Node Monitor and others are
   https with a self-signed certificate each), so each page has its own scheme,

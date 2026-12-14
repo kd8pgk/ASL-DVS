@@ -7,6 +7,7 @@ const L = require('./layout');
 const PR = require('./presets');
 const LN = require('./launcher');
 const P = require('./policy');
+const PW = require('./power');
 
 const CONNECTION_FIELDS = ['host', 'https', 'schemes', 'ports', 'pins', 'lanIp', 'awayHost', 'awayPort', 'awayHttps'];
 
@@ -15,7 +16,9 @@ function registerIpc(ctx) {
     S, SES, INTERNAL, refused, router, monitor, presetStore,
     fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
     snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
+    cleanExit, resumeRun, powerBus,
   } = ctx;
+  let powerBusy = false;
   let shellReady = false;
   let startupNotice = ctx.startupNotice || '';
   const str = (v) => typeof v === 'string';
@@ -246,6 +249,30 @@ function registerIpc(ctx) {
     else app.relaunch();
     app.quit();
     return { ok: true };
+  });
+  ipcMain.handle('power:choices', (e) => (fromShell(e) ? PW.choices(process.platform) : []));
+  ipcMain.handle('power:act', async (e, action) => {
+    if (!fromShell(e)) return { error: 'Not allowed.' };
+    if (!str(action) || !PW.choices(process.platform).includes(action)) return { error: 'Not allowed.' };
+    if (powerBusy) return { error: 'Already waiting for the computer to answer.' };
+    if (action === 'quit') {
+      logLine('closing at the user\'s request');
+      app.quit();
+      return { ok: true };
+    }
+    powerBusy = true;
+    logLine(`${action} asked by the user`);
+    cleanExit(`${action} asked by the user`);
+    const r = await PW.callLogin1(action, { socketPath: powerBus });
+    powerBusy = false;
+    if (r.ok) {
+      logLine(`${action} accepted by the system`);
+      app.quit();
+      return { ok: true };
+    }
+    logLine(`${action} refused: ${r.name || ''} ${r.error}`);
+    resumeRun(`${action} was refused`);
+    return { error: r.error };
   });
   ipcMain.handle('launcher:status', (e) => {
     if (!fromShell(e)) return null;
