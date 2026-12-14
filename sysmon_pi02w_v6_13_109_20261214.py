@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.108-pi02w"
+VERSION      = "6.13.109-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -211,6 +211,38 @@ def owned_record(tool, patterns, list_path="/var/lib/asl_dvs/owned_files.json"):
     finally:
         os.close(fd)
 
+
+def appauth_state(conf="/etc/asterisk/extensions.conf", pkg_list="/var/lib/dpkg/info/asl3-asterisk-config.list", today=None):
+    import datetime
+    import os
+    import re
+    try:
+        with open(conf, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = None
+    inside = found = ready = False
+    for line in lines or ():
+        head = re.match(r"\s*\[([^\]]+)\]", line)
+        if head:
+            inside = head.group(1).strip() == "allstar-public"
+            found = found or inside
+            continue
+        if inside and "api.allstarlink.org/v1/appauth/validate" in re.split(r"(?<!\\);", line, 1)[0]:
+            ready = True
+    if ready:
+        state = "ready"
+    elif lines is None or not found or not os.path.exists(pkg_list):
+        state = "none"
+    else:
+        state = "old"
+    today = today or datetime.date.today()
+    deadlines = []
+    for day, label in (("2027-06-03", "Old web-phone apps stop working"),
+                       ("2027-12-06", "Nodes without AppAuth stop accepting apps")):
+        d = datetime.date(*(int(x) for x in day.split("-")))
+        deadlines.append({"date": day, "label": label, "days_left": (d - today).days})
+    return {"state": state, "deadlines": deadlines}
 
 def tool_ports(run_dir="/run/asl_dvs/tools"):
     import json
@@ -4900,6 +4932,38 @@ async function loadOverview() {
   if (!d) return;
   renderOverview(d.groups);
   renderTunnelCard(d.tunnel);
+  renderAppAuthCard(d.appauth);
+}
+
+function renderAppAuthCard(a) {
+  const container = document.getElementById("ov-content");
+  if (!container || !a || a.state !== "old") return;
+  const card = document.createElement("div");
+  card.className = "ov-card";
+  card.id = "ov-appauth";
+  const hdr = document.createElement("div");
+  hdr.className = "ov-card-hdr";
+  hdr.innerHTML = `<span class="ov-card-title" style="color:var(--amber)">AllStarLink App Authentication</span>`;
+  card.appendChild(hdr);
+  const days = (a.deadlines || []).map(x => `${x.label}: ${x.date} (${x.days_left > 0 ? x.days_left + " days left" : x.days_left === 0 ? "today" : "passed"})`);
+  const body = document.createElement("div");
+  body.style.cssText = "padding:8px 14px;font-size:var(--fs-sm);line-height:1.6;overflow-wrap:anywhere";
+  body.innerHTML =
+    `<div style="display:flex;align-items:flex-start;gap:8px"><span class="dot dot-warn" style="margin-top:.45em;flex:none"></span>` +
+    `<span>This node's <code>[allstar-public]</code> dialplan still uses the old web-phone check, not AppAuth. ` +
+    `AllStarLink web and phone apps will stop connecting to it.</span></div>` +
+    days.map(x => `<div style="padding-left:16px;color:var(--muted)">${esc(x)}</div>`).join("") +
+    `<div style="padding-left:16px;margin-top:4px">Fix it in <a id="ov-appauth-link" href="#" target="_blank" rel="noopener">44helper</a>: ` +
+    `open its <b>Update</b> tab and use the App Authentication card.</div>`;
+  card.appendChild(body);
+  container.insertBefore(card, container.querySelector(".ov-card") || document.getElementById("ov-global-bar"));
+  const link = document.getElementById("ov-appauth-link");
+  const host = window.location.hostname;
+  link.href = `http://${host}:9997/`;
+  api("/api/tools").then(d => {
+    const t = d && d.tools && d.tools["44helper"];
+    if (t && Number.isInteger(t.port)) link.href = `${t.scheme === "https" ? "https" : "http"}://${host}:${t.port}/`;
+  }).catch(() => {});
 }
 
 function renderTunnelCard(t) {
@@ -14499,7 +14563,7 @@ def _route_overview(h: Handler) -> None:
             "perm_reasons":  perm_reasons,
         })
 
-    h.send_json({"ok": True, "groups": groups, "tunnel": _tunnel_card_info()})
+    h.send_json({"ok": True, "groups": groups, "tunnel": _tunnel_card_info(), "appauth": appauth_state()})
 
 def get_service_pid(unit: str) -> int:
     if not _validate_unit(unit):

@@ -1,6 +1,14 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_130_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_131_20261214.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.131-pi02w (2026-12-14)
+
+The AllStarLink App Authentication warning, and popups kept on screen. This is a release: a new route and page logic.
+
+- **App Authentication notice** at the top of every page, shown only when the node still needs the AppAuth update (the same check as SysMon pi02w 6.13.109, shared `appauth_state`: it only reads `extensions.conf`, with no command and no network). It gives the days left until the next date (2027-06-03, old web-phone apps stop working; 2027-12-06, nodes without AppAuth stop accepting apps) and links to 44helper's **Update** tab, App Authentication card. **Hide** puts it away for 24 hours in this browser. It is checked at start and every 30 minutes.
+- **New route** `GET /api/appauth` (login required): `{"state": "old"|"ready"|"none", "deadlines": [...]}`.
+- **Popups stay on screen** (the owner's rule): the confirm, error, working, Wi-Fi shutdown, phone dialog, keypad and report boxes are kept 8 px inside the window, shrink to fit a narrow window and scroll when too tall. The toast stack keeps the same 8 px margin.
 
 ## 9.3.130-pi02w (2026-12-11)
 

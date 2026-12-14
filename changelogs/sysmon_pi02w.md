@@ -1,6 +1,14 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_108_20261214.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_109_20261214.py`. Newest entries first.
+
+## 6.13.109-pi02w (2026-12-14)
+
+The AllStarLink App Authentication warning. This is a release: a new field in the overview and page logic.
+
+- **App Authentication card on the Overview**, shown only when the node still needs the AppAuth update: `extensions.conf` has an `[allstar-public]` context (from `asl3-asterisk-config`) that does not validate against `api.allstarlink.org/v1/appauth/validate`. It names the two dates (2027-06-03, old web-phone apps stop working; 2027-12-06, nodes without AppAuth stop accepting apps) with the days left, and links to 44helper, whose **Update** tab has the App Authentication card that makes the change. A node that is ready, or has no AllStarLink app context, shows nothing.
+- The check is the shared `appauth_state` (`shared/confio.py`, also in Node Controller pi02w): it only reads the file, with no command and no network. A context kept in an included file is not followed (44helper's card covers that case).
+- `/api/overview` carries the result as `appauth`.
 
 ## 6.13.108-pi02w (2026-12-14)
 

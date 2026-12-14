@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.130-pi02w"
+VERSION      = "9.3.131-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -242,6 +242,38 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
         pass
     return True
 
+
+def appauth_state(conf="/etc/asterisk/extensions.conf", pkg_list="/var/lib/dpkg/info/asl3-asterisk-config.list", today=None):
+    import datetime
+    import os
+    import re
+    try:
+        with open(conf, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = None
+    inside = found = ready = False
+    for line in lines or ():
+        head = re.match(r"\s*\[([^\]]+)\]", line)
+        if head:
+            inside = head.group(1).strip() == "allstar-public"
+            found = found or inside
+            continue
+        if inside and "api.allstarlink.org/v1/appauth/validate" in re.split(r"(?<!\\);", line, 1)[0]:
+            ready = True
+    if ready:
+        state = "ready"
+    elif lines is None or not found or not os.path.exists(pkg_list):
+        state = "none"
+    else:
+        state = "old"
+    today = today or datetime.date.today()
+    deadlines = []
+    for day, label in (("2027-06-03", "Old web-phone apps stop working"),
+                       ("2027-12-06", "Nodes without AppAuth stop accepting apps")):
+        d = datetime.date(*(int(x) for x in day.split("-")))
+        deadlines.append({"date": day, "label": label, "days_left": (d - today).days})
+    return {"state": state, "deadlines": deadlines}
 
 def tool_ports(run_dir="/run/asl_dvs/tools"):
     import json
@@ -8717,6 +8749,28 @@ body.offline.perm-linked #perm-link-bar {
   top: 1.65rem;   /* slide below the offline bar when both are visible */
 }
 
+#appauth-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .7rem;
+  margin: 0 0 .6rem;
+  padding: .45rem .7rem;
+  border: 1px solid rgba(255,170,34,.45);
+  border-radius: 6px;
+  background: rgba(255,170,34,.10);
+  color: var(--amber);
+  font-family: var(--sans);
+  font-size: .8rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#appauth-bar.hidden { display: none; }
+#appauth-bar .aa-t { font-weight: 700; letter-spacing: .06em; }
+#appauth-bar .aa-msg { flex: 1 1 16rem; color: var(--text); }
+#appauth-bar a { color: var(--amber); }
+#appauth-bar .aa-hide { background: transparent; border: 1px solid rgba(255,170,34,.45); color: var(--amber); border-radius: 5px; padding: .15rem .55rem; font-size: .72rem; cursor: pointer; }
+
 /* ── Layout ── */
 .wrap {
   max-width: 860px;
@@ -9159,7 +9213,7 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
   gap: .45rem;
   z-index: 1200;
   pointer-events: none;
-  max-width: 92vw;
+  max-width: calc(100vw - 1.2rem - 8px);
 }
 .toast-item {
   background: #1a2438;
@@ -9919,6 +9973,11 @@ body.rec-locked [id$="-grid"] { opacity: .55; }
 </header>
 <div class="wrap">
   <div>
+    <div id="appauth-bar" class="hidden" role="status">
+      <span class="aa-t">⚠ AllStarLink apps</span>
+      <span class="aa-msg">This node still uses the old web-phone check, not App Authentication: AllStarLink web and phone apps will stop connecting to it<span id="appauth-days"></span>. Fix it in <a id="appauth-link" href="#" target="_blank" rel="noopener">44helper</a> (Update tab, App Authentication card).</span>
+      <button type="button" class="aa-hide" onclick="appAuthHide()" title="Hide for a day">Hide</button>
+    </div>
     <div class="sec-lbl-row">
       <div class="ql-group ql-left">
         <a class="ql" data-ql-port="7777" data-ql-tool="nodemon" href="#" target="_blank" rel="noopener">Node Mon</a>
@@ -14350,6 +14409,88 @@ function _startApp(){
   _initQuickLinks();
   _probeSysMon();
   _probeNodeListen();
+  appAuthCheck();
+  setInterval(appAuthCheck, 30 * 60 * 1000);
+}
+
+const POPUP_EDGE = 8;
+const POPUP_BOXES = ['#modal-box', '#err-modal-box', '#working-box', '#wfm-shutdown-box', '#ph-dlg-box', '#pt-kp-box', '#pt-rep-box'];
+
+function keepOnScreen(el) {
+  if (!el || !el.getClientRects().length) return;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  el.style.maxWidth = (vw - 2 * POPUP_EDGE) + 'px';
+  el.style.minWidth = 'min(' + (parseFloat(getComputedStyle(el).minWidth) || 0) + 'px, ' + (vw - 2 * POPUP_EDGE) + 'px)';
+  el.style.maxHeight = (vh - 2 * POPUP_EDGE) + 'px';
+  el.style.boxSizing = 'border-box';
+  if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY === 'visible') {
+    el.style.overflowY = 'auto';
+  }
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  if (cs.position === 'fixed' || cs.position === 'absolute') {
+    if (r.right > vw - POPUP_EDGE) el.style.left = Math.max(POPUP_EDGE, vw - POPUP_EDGE - r.width) + 'px';
+    if (r.left < POPUP_EDGE) el.style.left = POPUP_EDGE + 'px';
+    if (r.bottom > vh - POPUP_EDGE) el.style.top = Math.max(POPUP_EDGE, vh - POPUP_EDGE - r.height) + 'px';
+    if (r.top < POPUP_EDGE) el.style.top = POPUP_EDGE + 'px';
+  }
+}
+
+function keepPopupsOnScreen() {
+  for (const sel of POPUP_BOXES) {
+    const el = document.querySelector(sel);
+    if (el) keepOnScreen(el);
+  }
+}
+
+(function watchPopups() {
+  let pending = false;
+  const later = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; keepPopupsOnScreen(); });
+  };
+  window.addEventListener('resize', later);
+  const obs = new MutationObserver(later);
+  const hook = () => {
+    for (const id of ['modal-overlay', 'err-modal-overlay', 'working-overlay', 'wfm-shutdown-overlay',
+                      'ph-dlg-overlay', 'pt-kp-overlay', 'pt-rep-overlay']) {
+      const el = document.getElementById(id);
+      if (el) obs.observe(el, {attributes: true, attributeFilter: ['class', 'style'], childList: true, subtree: true});
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook);
+  else hook();
+})();
+
+const _AA_HIDE_KEY = 'ndc_appauth_hidden_until';
+function appAuthHide(){
+  try{localStorage.setItem(_AA_HIDE_KEY,String(Date.now()+24*3600*1000));}catch(_){}
+  const bar=byId('appauth-bar');
+  if(bar)bar.classList.add('hidden');
+}
+function appAuthCheck(){
+  const bar=byId('appauth-bar');
+  if(!bar)return;
+  fetch('/api/appauth').then(r=>r.ok?r.json():null).then(d=>{
+    let hidden=0;
+    try{hidden=Number(localStorage.getItem(_AA_HIDE_KEY)||0);}catch(_){}
+    const show=!!(d&&d.state==='old')&&Date.now()>=hidden;
+    bar.classList.toggle('hidden',!show);
+    if(!show)return;
+    const next=(d.deadlines||[]).find(x=>x.days_left>=0);
+    const days=byId('appauth-days');
+    if(days)days.textContent=next?` (${next.label.toLowerCase()} on ${next.date}, ${next.days_left} days)`:'';
+    const host=window.location.hostname;
+    const link=byId('appauth-link');
+    if(link){
+      link.href=`http://${host}:9997/`;
+      fetch('/api/tools').then(r=>r.ok?r.json():null).then(t=>{
+        const h=t&&t.tools&&t.tools['44helper'];
+        if(h&&Number.isInteger(h.port))link.href=`${h.scheme==='https'?'https':'http'}://${host}:${h.port}/`;
+      }).catch(()=>{});
+    }
+  }).catch(()=>{});
 }
 
 /* ── Root-password auth (v8.0.9) ──────────────────────────────────────────
@@ -16367,6 +16508,7 @@ _GET_ROUTES: dict = {
     "/api/whoami":     lambda h: h.send_json({"ok": True}),
     "/api/sysmon-status": lambda h: h.send_json(action_sysmon_status()),
     "/api/tools": lambda h: h.send_json(action_tools()),
+    "/api/appauth": lambda h: h.send_json(dict(appauth_state(), ok=True)),
     "/api/nodelisten-status": lambda h: h.send_json(action_nodelisten_status()),
     "/api/status":     lambda h: h.send_status(),
     "/api/recording":  lambda h: h.send_json_tagged(recording_view()),

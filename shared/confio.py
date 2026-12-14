@@ -99,6 +99,7 @@ USED_BY = {
     "sd_notify": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "termon", "piper_dashboard"),
     "launcher_write": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "piper_dashboard"),
     "launcher_remove": ("nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "pibrary", "wifimon", "44helper", "piper_dashboard"),
+    "appauth_state": ("sysmon_pi02w", "nodecontrol_pi02w"),
 }
 
 
@@ -2388,3 +2389,36 @@ def zello_bridge_state(health_port="", lines=200):
         except (OSError, ValueError) as e:
             st["health"] = {"ok": False, "error": str(e)[:200]}
     return st
+
+
+def appauth_state(conf="/etc/asterisk/extensions.conf", pkg_list="/var/lib/dpkg/info/asl3-asterisk-config.list", today=None):
+    import datetime
+    import os
+    import re
+    try:
+        with open(conf, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = None
+    inside = found = ready = False
+    for line in lines or ():
+        head = re.match(r"\s*\[([^\]]+)\]", line)
+        if head:
+            inside = head.group(1).strip() == "allstar-public"
+            found = found or inside
+            continue
+        if inside and "api.allstarlink.org/v1/appauth/validate" in re.split(r"(?<!\\);", line, 1)[0]:
+            ready = True
+    if ready:
+        state = "ready"
+    elif lines is None or not found or not os.path.exists(pkg_list):
+        state = "none"
+    else:
+        state = "old"
+    today = today or datetime.date.today()
+    deadlines = []
+    for day, label in (("2027-06-03", "Old web-phone apps stop working"),
+                       ("2027-12-06", "Nodes without AppAuth stop accepting apps")):
+        d = datetime.date(*(int(x) for x in day.split("-")))
+        deadlines.append({"date": day, "label": label, "days_left": (d - today).days})
+    return {"state": state, "deadlines": deadlines}
