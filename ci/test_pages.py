@@ -12,7 +12,7 @@ CHECK = os.path.join(HERE, "pages_check.mjs")
 CHROME = os.environ.get("ASL_TEST_CHROME") or None
 PLAYWRIGHT_MODULE = os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or None
 
-SYSMON_FULL_TABS = {"asldvs", "edit", "firewall", "hardware", "journal", "m17",
+SYSMON_FULL_TABS = {"ai", "asldvs", "edit", "firewall", "hardware", "journal", "m17",
                     "net", "overview", "phone", "ports", "reg", "sdcard", "services",
                     "stfu", "svx", "tune", "zello"}
 SYSMON_PI02W_TABS = {"asldvs", "edit", "firewall", "hardware", "journal", "m17", "overview", "phone",

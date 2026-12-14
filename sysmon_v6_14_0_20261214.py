@@ -29,7 +29,9 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote as _url_quote
+import urllib.error
+import urllib.request
 
 logging.basicConfig(
     stream=sys.stderr,
@@ -39,7 +41,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.124"
+VERSION      = "6.14.0"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -113,7 +115,7 @@ _DEFAULT_CONFIG = {
     },
     "ui": {
 
-        "enabled_tabs": "overview,services,ports,firewall,journal,asldvs,reg,phone,tune,hardware,net,stfu,m17,zello,svx,sdcard,edit",
+        "enabled_tabs": "overview,services,ports,firewall,journal,asldvs,reg,phone,tune,hardware,net,stfu,m17,zello,svx,sdcard,ai,edit",
     },
 }
 
@@ -2223,6 +2225,51 @@ body.tab-edit #zone-content{
   .ed-grid{grid-template-columns:1fr}
 }
 
+.ai-body{padding:.6rem .9rem;display:flex;flex-direction:column;gap:.55rem}
+.ai-row{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem}
+.ai-row .ed-inp{width:auto;flex:1 1 160px;min-width:0}
+.ai-sub{font-family:var(--sans);font-size:var(--fs-xs);letter-spacing:.18em;
+  text-transform:uppercase;color:#fff;margin-top:.35rem}
+.ai-link-row{display:grid;grid-template-columns:minmax(80px,1fr) minmax(140px,3fr) auto;gap:.4rem;align-items:center}
+@media(max-width:520px){.ai-link-row{grid-template-columns:1fr auto}.ai-link-row .ai-link-url{grid-column:1/-1;grid-row:2}}
+.ai-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:.4rem}
+.ai-grid .btn{white-space:normal}
+.ai-note{font-family:var(--sans);font-size:var(--fs-sm);color:#fff;line-height:1.5}
+.ai-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.35rem}
+.ai-step{display:grid;grid-template-columns:1.6rem 1fr;gap:.45rem;align-items:start;
+  padding:.45rem .55rem;border:1px solid var(--border);border-radius:4px;background:#0d1520}
+.ai-step.done{border-color:var(--green-dim)}
+.ai-step.bad{border-color:var(--red-dim)}
+.ai-tick{font-size:1rem;line-height:1.2;text-align:center}
+.ai-step.done .ai-tick{color:var(--green)}
+.ai-step.bad .ai-tick{color:var(--red)}
+.ai-step-title{font-family:var(--sans);font-size:var(--fs-md);color:var(--text-bright);font-weight:bold}
+.ai-step-body{font-family:var(--sans);font-size:var(--fs-sm);color:#fff;line-height:1.5;
+  margin-top:.25rem;display:flex;flex-direction:column;gap:.35rem}
+.ai-step-body a{color:var(--teal)}
+.ai-step-body label{display:flex;align-items:center;gap:.4rem;cursor:pointer}
+.ai-out{font-family:var(--mono,monospace);font-size:var(--fs-sm);white-space:pre-wrap;word-break:break-word;
+  background:#0b1622;border:1px solid var(--border);border-radius:4px;padding:.45rem .55rem;
+  max-height:40vh;overflow:auto;color:var(--text-bright)}
+
+#ai-overlay{display:none;position:fixed;inset:0;
+  background:rgba(0,0,0,.8);backdrop-filter:blur(4px);
+  z-index:950;align-items:center;justify-content:center;padding:8px;box-sizing:border-box}
+#ai-overlay.open{display:flex}
+#ai-box{background:var(--surface);border:1px solid var(--border2);border-radius:5px;
+  width:100%;max-width:860px;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);
+  display:flex;flex-direction:column;box-shadow:0 20px 80px rgba(0,0,0,.9);box-sizing:border-box;overflow:hidden}
+#ai-box-hdr{background:linear-gradient(90deg,#0f1a2e,#161e2e 50%,#0f1a2e);
+  border-bottom:2px solid var(--teal);padding:.5rem .9rem;display:flex;align-items:center;
+  justify-content:space-between;gap:.5rem;flex-shrink:0}
+#ai-box-title{font-family:var(--sans);font-size:var(--fs-base);color:var(--teal);letter-spacing:.08em}
+#ai-box-main{padding:.6rem .9rem;overflow:auto;display:flex;flex-direction:column;gap:.5rem;min-height:0}
+#ai-question{min-height:3.2rem;resize:vertical}
+#ai-preview{min-height:8rem;height:45vh;max-height:none;flex:1 1 auto}
+#ai-box-btns{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.45rem;padding:.55rem .9rem;
+  border-top:1px solid var(--border);flex-shrink:0}
+
+
 #modal-overlay{display:none;position:fixed;inset:0;
   background:rgba(0,0,0,.72);backdrop-filter:blur(3px);
   z-index:900;align-items:center;justify-content:center}
@@ -2743,6 +2790,18 @@ body.tab-edit #zone-content{
 .con-res-full{font-size:.8em;cursor:pointer;opacity:.75;text-decoration:underline;margin-top:.3rem;display:inline-block}
 .con-screen{height:60vh;min-height:280px;background:#000;border-radius:4px;padding:4px;overflow:hidden}
 .hdr-logout{font-family:var(--sans);font-size:var(--fs-sm);color:var(--muted);background:transparent;border:1px solid var(--border2);border-radius:5px;padding:.2rem .5rem;cursor:pointer}
+#modal-box{min-width:min(320px,calc(100vw - 16px));max-width:min(440px,calc(100vw - 16px));
+  max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box}
+#wfm-shutdown-box{min-width:min(320px,calc(100vw - 16px));max-width:calc(100vw - 16px);
+  max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box}
+#radio-dialog-box{max-width:min(420px,calc(100vw - 16px))!important;
+  max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box}
+#jp-overlay,#allconf-overlay{padding:8px}
+#jp-box,#allconf-box{max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}
+#dpanel{top:8px;bottom:8px;right:8px;max-width:calc(100vw - 16px);border:1px solid var(--border2);border-radius:5px}
+@media(max-width:480px){
+  #dpanel{width:calc(100vw - 16px)}
+}
 </style>
 </head>
 <body>
@@ -2837,6 +2896,8 @@ body.tab-edit #zone-content{
     onclick="switchTab('svx','163,230,53')">SVX</button>
   <button class="tab-btn"        id="tbtn-sdcard"
     onclick="switchTab('sdcard','180,140,255')">SD Card</button>
+  <button class="tab-btn"        id="tbtn-ai"
+    onclick="switchTab('ai','94,234,212')">AI</button>
   <button class="tab-btn"        id="tbtn-edit"
     onclick="switchTab('edit','255,208,64')">Edit</button>
   <div class="cmdbar-spacer"></div>
@@ -4371,6 +4432,51 @@ body.tab-edit #zone-content{
 
   </div>
 
+  <div id="panel-ai" class="tab-panel">
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">AI</span>
+        <span class="s3-card-meta" id="ai-meta">—</span>
+      </div>
+      <div class="ai-body">
+        <div class="ai-row">
+          <select class="ed-inp" id="ai-link-sel" onchange="aiLinkPicked()" aria-label="AI site"></select>
+          <button class="btn btn-teal" id="ai-open-btn" onclick="aiOpen()">Open AI ↗</button>
+        </div>
+
+        <div class="ai-sub">Send a tab to the AI</div>
+        <div class="ai-grid" id="ai-send-grid"></div>
+        <div class="ai-note">Each button builds a text report of that tab on the node. Passwords, keys and tokens are always taken out. You see exactly what would be sent first, then choose <b>Copy and open AI</b> or, once the node is connected below, <b>Send by API</b>.</div>
+        <label class="ai-note" style="display:flex;align-items:center;gap:.4rem;cursor:pointer">
+          <input type="checkbox" id="ai-hide-ips" onchange="aiHideIpsChanged()" checked> Hide public IP addresses in the report</label>
+
+        <div class="ai-sub">AI links</div>
+        <div id="ai-links" style="display:flex;flex-direction:column;gap:.4rem"></div>
+        <div class="ai-row">
+          <button class="btn btn-muted btn-sm" id="ai-link-add" onclick="aiLinkAdd()">+ Add link</button>
+          <button class="btn btn-green btn-sm" id="ai-link-save" onclick="aiLinksSave()">Save links</button>
+          <span class="ai-note" id="ai-links-status"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="s3-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Connect the node by API</span>
+        <span class="s3-card-meta" id="ai-api-meta">not set up</span>
+      </div>
+      <div class="ai-body">
+        <div class="ai-note">With an API key the node sends a tab's report to the AI itself and shows the answer here. The key stays on the node (in <code>/etc/sysmon/ai.json</code>, readable by root only) and is never sent back to this page. Each answer is billed by the provider to your account.</div>
+        <div class="ai-row">
+          <select class="ed-inp" id="ai-prov-sel" onchange="aiProviderPicked()" aria-label="Provider"></select>
+        </div>
+        <ol class="ai-steps" id="ai-steps"></ol>
+      </div>
+    </div>
+
+  </div>
+
   <div id="panel-edit" class="tab-panel">
 
     <div class="ed-section">
@@ -4408,6 +4514,8 @@ body.tab-edit #zone-content{
           <input type="checkbox" id="tabchk-svx" value="svx" onchange="edTabVisChanged()">SVX</label>
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-sdcard" value="sdcard" onchange="edTabVisChanged()">SD Card</label>
+        <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-ai" value="ai" onchange="edTabVisChanged()">AI</label>
         <label class="tab-vis-lbl locked" title="Always on — cannot be hidden">
           <input type="checkbox" id="tabchk-edit" value="edit" checked disabled>Edit</label>
       </div>
@@ -4615,6 +4723,28 @@ body.tab-edit #zone-content{
   </div>
 </div>
 
+<div id="ai-overlay" onclick="if(event.target===this) aiClose()">
+  <div id="ai-box" role="dialog" aria-modal="true" aria-labelledby="ai-box-title">
+    <div id="ai-box-hdr">
+      <span id="ai-box-title">Send to AI</span>
+      <button class="btn btn-muted btn-sm" onclick="aiClose()">✕ Close</button>
+    </div>
+    <div id="ai-box-main">
+      <div class="ai-note" id="ai-box-info"></div>
+      <textarea class="ed-inp" id="ai-question" maxlength="2000" placeholder="Optional: your question, for example: Why does this service keep failing?"></textarea>
+      <div class="ai-sub">What would be sent</div>
+      <textarea class="ed-inp ai-out" id="ai-preview" readonly spellcheck="false"></textarea>
+      <div class="ai-sub" id="ai-answer-hdr" style="display:none">Answer</div>
+      <div class="ai-out" id="ai-answer" style="display:none"></div>
+    </div>
+    <div id="ai-box-btns">
+      <button class="btn btn-muted" onclick="aiClose()">Cancel</button>
+      <button class="btn btn-teal" id="ai-copy-btn" onclick="aiCopyOpen()">Copy and open AI</button>
+      <button class="btn btn-green" id="ai-send-btn" onclick="aiSendApi()">Send by API</button>
+    </div>
+  </div>
+</div>
+
 <div id="modal-overlay">
   <div id="modal-box">
     <div id="modal-msg">Are you sure?</div>
@@ -4626,7 +4756,7 @@ body.tab-edit #zone-content{
 </div>
 
 <div id="radio-dialog-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2000;justify-content:center;align-items:center">
-  <div style="background:var(--surface);border:1px solid var(--border2);border-radius:0.5rem;padding:1.2rem;max-width:420px;width:90%;box-shadow:0 4px 12px rgba(0,0,0,0.3)">
+  <div id="radio-dialog-box" style="background:var(--surface);border:1px solid var(--border2);border-radius:0.5rem;padding:1.2rem;max-width:420px;width:90%;box-shadow:0 4px 12px rgba(0,0,0,0.3)">
 
     <div id="radio-dialog-form-view">
       <div style="font-weight:600;font-size:var(--fs-lg);margin-bottom:0.8rem" id="radio-dialog-hdr">Save to Radio Preset</div>
@@ -4900,7 +5030,7 @@ function doLogout() {
 }
 
 
-const TABS = ["overview","services","ports","firewall","journal","asldvs","reg","phone","tune","hardware","net","stfu","m17","zello","svx","sdcard","edit"];
+const TABS = ["overview","services","ports","firewall","journal","asldvs","reg","phone","tune","hardware","net","stfu","m17","zello","svx","sdcard","ai","edit"];
 
 let _enabledTabSet = new Set(TABS);
 
@@ -12376,6 +12506,7 @@ async function edSave() {
   const visTabs = edGetTabVis();
   payload["ui.enabled_tabs"] = visTabs.join(",");
   payload["ui.svx_tab"] = "1";
+  payload["ui.ai_tab"] = "1";
 
   const d = await api("/api/config", "POST", payload);
   if (btn) btn.disabled = false;
@@ -13193,6 +13324,545 @@ function _toggleReveal(eyeBtn, fid, revealed, secrets) {
   }
 }
 
+
+const POPUP_EDGE = 8;
+const POPUP_BOXES = ["#ai-box", "#modal-box", "#wfm-shutdown-box", "#radio-dialog-box", "#jp-box", "#allconf-box", "#dpanel"];
+
+function keepOnScreen(el) {
+  if (!el || !el.getClientRects().length) return;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  el.style.maxWidth = (vw - 2 * POPUP_EDGE) + "px";
+  el.style.maxHeight = (vh - 2 * POPUP_EDGE) + "px";
+  if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY === "visible") {
+    el.style.overflowY = "auto";
+  }
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  if (cs.position === "fixed" || cs.position === "absolute") {
+    if (r.right > vw - POPUP_EDGE) el.style.left = Math.max(POPUP_EDGE, vw - POPUP_EDGE - r.width) + "px";
+    if (r.left < POPUP_EDGE) el.style.left = POPUP_EDGE + "px";
+    if (r.bottom > vh - POPUP_EDGE) el.style.top = Math.max(POPUP_EDGE, vh - POPUP_EDGE - r.height) + "px";
+    if (r.top < POPUP_EDGE) el.style.top = POPUP_EDGE + "px";
+  }
+}
+
+function keepPopupsOnScreen() {
+  for (const sel of POPUP_BOXES) {
+    const el = document.querySelector(sel);
+    if (el) keepOnScreen(el);
+  }
+}
+
+(function watchPopups() {
+  let pending = false;
+  const later = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; keepPopupsOnScreen(); });
+  };
+  window.addEventListener("resize", later);
+  const obs = new MutationObserver(later);
+  const hook = () => {
+    for (const id of ["ai-overlay", "modal-overlay", "wfm-shutdown-overlay", "radio-dialog-overlay",
+                      "jp-overlay", "allconf-overlay", "dpanel"]) {
+      const el = document.getElementById(id);
+      if (el) obs.observe(el, {attributes: true, attributeFilter: ["class", "style"]});
+    }
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", hook);
+  else hook();
+})();
+
+let _ai = null;
+let _aiSnap = null;
+let _aiBusy = false;
+let _aiEditLinks = null;
+let _aiModels = {};
+
+function _aiEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+
+function _aiBtn(label, cls, fn) {
+  const b = _aiEl("button", "btn btn-sm " + (cls || "btn-muted"), label);
+  b.type = "button";
+  b.addEventListener("click", fn);
+  return b;
+}
+
+function _aiLink(url, label) {
+  const a = _aiEl("a", "", label);
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
+}
+
+function _aiProv() {
+  return _ai && _ai.providers ? _ai.providers[_ai.provider] : null;
+}
+
+window.loadTab_ai = async function() {
+  const d = await api("/api/ai/config");
+  if (!d || !d.ok) {
+    document.getElementById("ai-meta").textContent = (d && d.message) || "could not load";
+    return;
+  }
+  _aiApply(d);
+};
+
+function _aiApply(d) {
+  _ai = d;
+  _aiEditLinks = (d.links || []).map(x => ({name: x.name, url: x.url}));
+  document.getElementById("ai-hide-ips").checked = d.hide_ips !== false;
+  aiRenderLinks();
+  aiRenderLinkSel();
+  aiRenderSendGrid();
+  aiRenderProviders();
+  aiRenderSteps();
+}
+
+function aiRenderLinkSel() {
+  const sel = document.getElementById("ai-link-sel");
+  sel.textContent = "";
+  (_ai.links || []).forEach((l, i) => {
+    const o = _aiEl("option", "", l.name);
+    o.value = String(i);
+    sel.appendChild(o);
+  });
+  sel.value = String(_ai.link || 0);
+  document.getElementById("ai-open-btn").disabled = !(_ai.links || []).length;
+  const p = _aiProv();
+  const ready = p && p.state && p.state.ready;
+  document.getElementById("ai-meta").textContent =
+    (_ai.links || []).length + " link" + ((_ai.links || []).length === 1 ? "" : "s") +
+    (ready ? " · API ready (" + p.label + ")" : " · API not set up");
+}
+
+async function aiLinkPicked() {
+  const i = parseInt(document.getElementById("ai-link-sel").value, 10) || 0;
+  const d = await api("/api/ai/config", "POST", {link: i});
+  if (d && d.ok) _ai.link = d.link;
+}
+
+function _aiCurrentLink() {
+  const links = (_ai && _ai.links) || [];
+  const i = parseInt(document.getElementById("ai-link-sel").value, 10) || 0;
+  return links[i] || links[0] || null;
+}
+
+function aiOpen() {
+  const l = _aiCurrentLink();
+  if (!l) { toast("Add an AI link first", "err"); return; }
+  window.open(l.url, "_blank", "noopener,noreferrer");
+}
+
+function aiRenderLinks() {
+  const box = document.getElementById("ai-links");
+  box.textContent = "";
+  _aiEditLinks.forEach((l, i) => {
+    const row = _aiEl("div", "ai-link-row");
+    const n = _aiEl("input", "ed-inp");
+    n.type = "text"; n.maxLength = 40; n.value = l.name; n.placeholder = "Name";
+    n.setAttribute("aria-label", "Link " + (i + 1) + " name");
+    n.addEventListener("input", () => { l.name = n.value; aiLinksDirty(); });
+    const u = _aiEl("input", "ed-inp ai-link-url");
+    u.type = "url"; u.maxLength = 400; u.value = l.url; u.placeholder = "https://…";
+    u.setAttribute("aria-label", "Link " + (i + 1) + " address");
+    u.addEventListener("input", () => { l.url = u.value; aiLinksDirty(); });
+    const del = _aiBtn("✕", "btn-red", () => { _aiEditLinks.splice(i, 1); aiRenderLinks(); aiLinksDirty(); });
+    del.title = "Remove this link";
+    row.append(n, u, del);
+    box.appendChild(row);
+  });
+  document.getElementById("ai-link-add").disabled = _aiEditLinks.length >= ((_ai && _ai.max_links) || 6);
+}
+
+function aiLinksDirty() {
+  document.getElementById("ai-links-status").textContent = "not saved";
+}
+
+function aiLinkAdd() {
+  if (_aiEditLinks.length >= ((_ai && _ai.max_links) || 6)) return;
+  _aiEditLinks.push({name: "", url: "https://"});
+  aiRenderLinks();
+  aiLinksDirty();
+}
+
+async function aiLinksSave() {
+  const links = _aiEditLinks.map(l => ({name: (l.name || "").trim(), url: (l.url || "").trim()}));
+  const st = document.getElementById("ai-links-status");
+  st.textContent = "Saving…";
+  const d = await api("/api/ai/config", "POST", {links: links});
+  if (!d || !d.ok) {
+    st.textContent = (d && d.message) || "Server unreachable";
+    toast(st.textContent, "err");
+    return;
+  }
+  _aiApply(d);
+  st.textContent = "Saved";
+  toast("AI links saved", "ok");
+}
+
+async function aiHideIpsChanged() {
+  const on = document.getElementById("ai-hide-ips").checked;
+  const d = await api("/api/ai/config", "POST", {hide_ips: on});
+  if (!d || !d.ok) {
+    toast((d && d.message) || "Server unreachable", "err");
+    document.getElementById("ai-hide-ips").checked = !on;
+    return;
+  }
+  _ai.hide_ips = d.hide_ips;
+}
+
+function aiRenderSendGrid() {
+  const grid = document.getElementById("ai-send-grid");
+  grid.textContent = "";
+  for (const t of (_ai.tabs || [])) {
+    if (!_enabledTabSet.has(t.id)) continue;
+    if (t.id === "zello" && !_zelloInstalled) continue;
+    const b = _aiBtn(t.label + " →", "btn-teal", () => aiPreview(t.id, t.label));
+    b.id = "ai-send-" + t.id;
+    b.title = "Show what the " + t.label + " tab would send";
+    grid.appendChild(b);
+  }
+}
+
+async function aiPreview(tab, label) {
+  if (_aiBusy) return;
+  _aiBusy = true;
+  const btn = document.getElementById("ai-send-" + tab);
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api("/api/ai/snapshot?tab=" + encodeURIComponent(tab));
+    if (!d || !d.ok) { toast((d && d.message) || "Server unreachable", "err"); return; }
+    _aiSnap = d;
+    document.getElementById("ai-box-title").textContent = "Send the " + label + " tab to AI";
+    const kb = (d.bytes / 1024).toFixed(1);
+    document.getElementById("ai-box-info").textContent =
+      kb + " KB" + (d.cut ? " (cut to fit)" : "") + ". Read it over: nothing leaves the node until you press a button below.";
+    document.getElementById("ai-preview").value = d.text;
+    document.getElementById("ai-question").value = "";
+    const ans = document.getElementById("ai-answer");
+    ans.style.display = "none"; ans.textContent = "";
+    document.getElementById("ai-answer-hdr").style.display = "none";
+    const l = _aiCurrentLink();
+    const cb = document.getElementById("ai-copy-btn");
+    cb.disabled = !l;
+    cb.textContent = l ? "Copy and open " + l.name : "Copy and open AI";
+    const p = _aiProv();
+    const sb = document.getElementById("ai-send-btn");
+    const ready = !!(p && p.state && p.state.ready);
+    sb.style.display = ready ? "" : "none";
+    sb.disabled = false;
+    if (ready) sb.textContent = "Send by API (" + p.label.replace(/\s*\(.*\)$/, "") + ")";
+    document.getElementById("ai-overlay").classList.add("open");
+    keepOnScreen(document.getElementById("ai-box"));
+    document.getElementById("ai-question").focus();
+  } finally {
+    _aiBusy = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+function aiClose() {
+  document.getElementById("ai-overlay").classList.remove("open");
+  _aiSnap = null;
+}
+
+function _aiFullText() {
+  const q = document.getElementById("ai-question").value.trim();
+  const body = document.getElementById("ai-preview").value;
+  return (q ? "My question: " + q + "\n\n" : "Look over this report from my AllStarLink node and tell me what needs attention.\n\n") + body;
+}
+
+async function _aiCopy(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) {}
+  ta.remove();
+  return ok;
+}
+
+function _aiPrefillUrl(url, text) {
+  let u;
+  try { u = new URL(url); } catch (e) { return url; }
+  const q = encodeURIComponent(text);
+  if (q.length > 6000) return url;
+  if (u.hostname === "claude.ai" || u.hostname === "chatgpt.com") {
+    if (!u.search) return url + (url.includes("?") ? "&" : "?") + "q=" + q;
+  }
+  return url;
+}
+
+function aiCopyOpen() {
+  const l = _aiCurrentLink();
+  if (!l || !_aiSnap) return;
+  const text = _aiFullText();
+  const target = _aiPrefillUrl(l.url, text);
+  window.open(target, "_blank", "noopener,noreferrer");
+  _aiCopy(text).then(ok => {
+    if (ok) toast("Report copied. Paste it into " + l.name + " (Ctrl+V)", "ok", 6000);
+    else toast("Could not copy: select the text in the box and copy it by hand", "err", 6000);
+  });
+}
+
+async function aiSendApi() {
+  if (!_aiSnap || _aiBusy) return;
+  const p = _aiProv();
+  if (!p || !p.state || !p.state.ready) return;
+  const ok = await confirm("Send the " + _aiSnap.label + " report to " + p.label + "? The provider bills your account for the answer.");
+  if (!ok) return;
+  _aiBusy = true;
+  const sb = document.getElementById("ai-send-btn");
+  sb.disabled = true;
+  const ans = document.getElementById("ai-answer");
+  document.getElementById("ai-answer-hdr").style.display = "";
+  ans.style.display = "";
+  ans.textContent = "Waiting for " + p.label + "…";
+  keepOnScreen(document.getElementById("ai-box"));
+  try {
+    const d = await api("/api/ai/ask", "POST", {tab: _aiSnap.tab, question: document.getElementById("ai-question").value.trim()});
+    if (!d || !d.ok) {
+      ans.textContent = "Failed: " + ((d && d.message) || "server unreachable");
+      return;
+    }
+    ans.textContent = d.answer + "\n\n— " + d.model + ", " + d.seconds + " s" + (d.cut ? " (answer cut at the length limit)" : "");
+    ans.scrollIntoView({block: "nearest"});
+  } finally {
+    _aiBusy = false;
+    sb.disabled = false;
+  }
+}
+
+function aiRenderProviders() {
+  const sel = document.getElementById("ai-prov-sel");
+  sel.textContent = "";
+  for (const [id, p] of Object.entries(_ai.providers || {})) {
+    const o = _aiEl("option", "", p.label + (p.state && p.state.ready ? "  ✓" : ""));
+    o.value = id;
+    sel.appendChild(o);
+  }
+  sel.value = _ai.provider;
+  const p = _aiProv();
+  document.getElementById("ai-api-meta").textContent =
+    p && p.state && p.state.ready ? "ready · " + p.model : "not set up";
+}
+
+async function aiProviderPicked() {
+  const v = document.getElementById("ai-prov-sel").value;
+  const d = await api("/api/ai/config", "POST", {provider: v});
+  if (!d || !d.ok) { toast((d && d.message) || "Server unreachable", "err"); return; }
+  _aiApply(d);
+}
+
+async function _aiSaveCfg(body, okMsg) {
+  const d = await api("/api/ai/config", "POST", body);
+  if (!d || !d.ok) { toast((d && d.message) || "Server unreachable", "err"); return false; }
+  _aiApply(d);
+  if (okMsg) toast(okMsg, "ok");
+  return true;
+}
+
+function _aiStep(n, title, done, bad, fill) {
+  const li = _aiEl("li", "ai-step" + (done ? " done" : bad ? " bad" : ""));
+  li.id = "ai-step-" + n;
+  li.appendChild(_aiEl("div", "ai-tick", done ? "✓" : bad ? "✗" : String(n)));
+  const main = _aiEl("div");
+  main.appendChild(_aiEl("div", "ai-step-title", title));
+  const body = _aiEl("div", "ai-step-body");
+  fill(body);
+  main.appendChild(body);
+  li.appendChild(main);
+  return li;
+}
+
+function _aiManualTick(body, step, label) {
+  const p = _aiProv();
+  const lab = _aiEl("label");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = !!(p.checks && p.checks[step]);
+  cb.addEventListener("change", () => _aiSaveCfg({checks: {[step]: cb.checked}}));
+  lab.append(cb, document.createTextNode(label));
+  body.appendChild(lab);
+}
+
+function aiRenderSteps() {
+  const ol = document.getElementById("ai-steps");
+  ol.textContent = "";
+  const pid = _ai.provider;
+  const p = _aiProv();
+  if (!p) return;
+  const st = p.state || {};
+  const custom = pid === "custom";
+  let n = 1;
+
+  ol.appendChild(_aiStep(n++, "Choose a provider", true, false, body => {
+    body.appendChild(_aiEl("div", "", custom
+      ? "A server you run (Ollama, LM Studio) or a service that speaks the OpenAI chat API (OpenRouter). Give its address in step 5."
+      : p.label + " is selected. Pick another above at any time; each keeps its own key and model."));
+  }));
+
+  if (!custom) {
+    ol.appendChild(_aiStep(n++, "Make an account and add credit", !!p.checks.account, false, body => {
+      const d = _aiEl("div");
+      d.append("Sign in at ", _aiLink(p.console, new URL(p.console).hostname), ", then add a payment method or prepaid credit on the ", _aiLink(p.billing, "billing page"), ". API use is billed apart from any chat subscription.");
+      body.appendChild(d);
+      _aiManualTick(body, "account", "Done: I have an account with credit");
+    }));
+    ol.appendChild(_aiStep(n++, "Set a monthly spending limit", !!p.checks.limit, false, body => {
+      const d = _aiEl("div");
+      d.append("Strongly advised: set a small limit on the ", _aiLink(p.limits, "limits page"), " so a mistake can never cost much. One tab report is a few cents or less.");
+      body.appendChild(d);
+      _aiManualTick(body, "limit", "Done: a spending limit is set");
+    }));
+    ol.appendChild(_aiStep(n++, "Create an API key", !!p.checks.key_made, false, body => {
+      const d = _aiEl("div");
+      d.append("Open the ", _aiLink(p.keys, "API keys page"), ", create a key named for this node, and copy it. Most sites show it only once.");
+      body.appendChild(d);
+      _aiManualTick(body, "key_made", "Done: I have copied a new key");
+    }));
+  }
+
+  if (custom) {
+    ol.appendChild(_aiStep(n++, "Server address", !!st.base, false, body => {
+      body.appendChild(_aiEl("div", "", "The address that ends where /chat/completions and /models follow, for example http://192.168.1.20:11434/v1 for Ollama or https://openrouter.ai/api/v1."));
+      const row = _aiEl("div", "ai-row");
+      const inp = _aiEl("input", "ed-inp");
+      inp.type = "url"; inp.id = "ai-custom-url"; inp.maxLength = 300; inp.value = _ai.custom_url || "";
+      inp.placeholder = "http://192.168.1.20:11434/v1";
+      row.append(inp, _aiBtn("Save", "btn-green", () => _aiSaveCfg({custom_url: inp.value.trim()}, "Address saved")));
+      body.appendChild(row);
+    }));
+  }
+
+  ol.appendChild(_aiStep(n++, "The node can reach " + (p.host || "the provider"), st.reach, false, body => {
+    body.appendChild(_aiEl("div", "", "Checks the name lookup, a connection and the secure handshake from the node itself."));
+    const out = _aiEl("div", "ai-out");
+    out.id = "ai-reach-out";
+    out.style.display = "none";
+    const b = _aiBtn("Check now", "btn-teal", () => aiReach(b, out));
+    b.disabled = !p.host;
+    body.append(b, out);
+  }));
+
+  ol.appendChild(_aiStep(n++, custom ? "API key (if the server needs one)" : "Save the key on the node", !!p.key_hint, false, body => {
+    if (p.key_hint) body.appendChild(_aiEl("div", "", "A key is saved (ends " + p.key_hint + "). It is never shown again here."));
+    const row = _aiEl("div", "ai-row");
+    const inp = _aiEl("input", "ed-inp");
+    inp.type = "password"; inp.id = "ai-key"; inp.autocomplete = "off"; inp.maxLength = 400;
+    inp.placeholder = p.key_hint ? "Paste a new key to replace it" : "Paste the key";
+    inp.setAttribute("aria-label", "API key");
+    const save = _aiBtn("Save key", "btn-green", async () => {
+      const key = inp.value.trim();
+      if (!key) { toast("Paste the key first", "err"); return; }
+      save.disabled = true;
+      const d = await api("/api/ai/key", "POST", {provider: pid, key: key});
+      save.disabled = false;
+      inp.value = "";
+      if (!d || !d.ok) { toast((d && d.message) || "Server unreachable", "err"); return; }
+      _aiApply(d);
+      toast("Key saved on the node", "ok");
+    });
+    row.append(inp, save);
+    if (p.key_hint) {
+      row.appendChild(_aiBtn("Forget key", "btn-red", async () => {
+        if (!(await confirm("Remove the saved " + p.label + " key from this node?"))) return;
+        const d = await api("/api/ai/key/forget", "POST", {provider: pid});
+        if (!d || !d.ok) { toast((d && d.message) || "Server unreachable", "err"); return; }
+        _aiApply(d);
+        toast("Key removed", "ok");
+      }));
+    }
+    body.appendChild(row);
+  }));
+
+  ol.appendChild(_aiStep(n++, "Choose a model", st.model, false, body => {
+    body.appendChild(_aiEl("div", "", p.model ? "Using " + p.model + (p.model === p.default_model ? " (default)" : "") + "." : "No model chosen yet: list the provider's models and pick one."));
+    const row = _aiEl("div", "ai-row");
+    const sel = _aiEl("select", "ed-inp");
+    sel.id = "ai-model-sel";
+    sel.setAttribute("aria-label", "Model");
+    const list = _aiModels[pid] || [];
+    const names = list.slice();
+    if (p.model && !names.includes(p.model)) names.unshift(p.model);
+    if (!names.length) { const o = _aiEl("option", "", "(list the models first)"); o.value = ""; sel.appendChild(o); }
+    for (const m of names) { const o = _aiEl("option", "", m); o.value = m; sel.appendChild(o); }
+    if (p.model) sel.value = p.model;
+    const listBtn = _aiBtn("List models", "btn-teal", () => aiListModels(listBtn));
+    listBtn.disabled = !st.key || !st.base;
+    const use = _aiBtn("Use", "btn-green", () => { if (sel.value) _aiSaveCfg({model: sel.value}, "Model set"); });
+    row.append(sel, listBtn, use);
+    body.appendChild(row);
+  }));
+
+  ol.appendChild(_aiStep(n++, "Test call", st.test, false, body => {
+    body.appendChild(_aiEl("div", "", "Sends a one-word question and shows the answer and the time it took."));
+    const out = _aiEl("div", "ai-out");
+    out.id = "ai-test-out";
+    out.style.display = "none";
+    const b = _aiBtn("Run test", "btn-teal", () => aiTest(b, out));
+    b.disabled = !st.key || !st.base || !st.model;
+    body.append(b, out);
+  }));
+
+  ol.appendChild(_aiStep(n++, "Ready", st.ready, false, body => {
+    body.appendChild(_aiEl("div", "", st.ready
+      ? "Send by API is on in the AI card above."
+      : "Finish the steps above; the test call must pass."));
+  }));
+}
+
+async function aiReach(btn, out) {
+  btn.disabled = true;
+  out.style.display = "";
+  out.textContent = "Checking…";
+  const d = await api("/api/ai/reach", "POST", {provider: _ai.provider});
+  btn.disabled = false;
+  if (!d || !d.ok) { out.textContent = (d && d.message) || "Server unreachable"; return; }
+  const lines = (d.steps || []).map(s => (s.ok ? "✓ " : "✗ ") + s.name + (s.detail ? ": " + s.detail : ""));
+  if (d.config) _aiApply(d.config);
+  const o2 = document.getElementById("ai-reach-out");
+  if (o2) { o2.style.display = ""; o2.textContent = lines.join("\n"); }
+}
+
+async function aiListModels(btn) {
+  btn.disabled = true;
+  const d = await api("/api/ai/models?provider=" + encodeURIComponent(_ai.provider));
+  btn.disabled = false;
+  if (!d || !d.ok) { toast((d && d.message) || "Server unreachable", "err", 6000); return; }
+  _aiModels[d.provider] = d.models || [];
+  aiRenderSteps();
+  toast((d.models || []).length + " models listed", "ok");
+}
+
+async function aiTest(btn, out) {
+  btn.disabled = true;
+  out.style.display = "";
+  out.textContent = "Calling…";
+  const d = await api("/api/ai/test", "POST", {provider: _ai.provider});
+  btn.disabled = false;
+  if (!d || !d.ok) { out.textContent = "✗ " + ((d && d.message) || "Server unreachable"); return; }
+  if (d.config) _aiApply(d.config);
+  const o2 = document.getElementById("ai-test-out");
+  if (o2) { o2.style.display = ""; o2.textContent = "✓ " + d.model + " answered in " + d.seconds + " s: " + d.answer; }
+}
 </script>
 
 </body>
@@ -26644,7 +27314,7 @@ def unpin_service(unit: str) -> bool:
 
 _ALL_TABS = ("overview", "services", "ports", "firewall", "journal",
              "asldvs", "reg", "phone", "tune", "hardware", "net", "stfu", "m17", "zello", "svx", "sdcard",
-             "edit")
+             "ai", "edit")
 
 _LOCKED_TABS = ("overview", "edit")
 
@@ -26665,6 +27335,8 @@ def _get_enabled_tabs() -> list:
     tabs = _sanitize_enabled_tabs(raw)
     if _cfg.get("ui", "svx_tab", fallback="") != "1" and "svx" not in tabs:
         tabs = [t for t in _ALL_TABS if t in set(tabs) | {"svx"}]
+    if _cfg.get("ui", "ai_tab", fallback="") != "1" and "ai" not in tabs:
+        tabs = [t for t in _ALL_TABS if t in set(tabs) | {"ai"}]
     return tabs
 
 def validate_config(updates: dict) -> list:
@@ -28163,6 +28835,878 @@ def _firewalld_parse_list_all(raw: str) -> dict:
             info["rich_rules"].append(line)
     return info
 
+_AI_FILE           = CONFIG_FILE.parent / "ai.json"
+_AI_SNAPSHOT_MAX   = 48 * 1024
+_AI_QUESTION_MAX   = 2000
+_AI_TIMEOUT        = 60
+_AI_MAX_TOKENS     = 4096
+_AI_RATE_WINDOW    = 60.0
+_AI_RATE_MAX       = 10
+_AI_MAX_LINKS      = 6
+_AI_ANTHROPIC_VERSION = "2026-10-21"
+_AI_ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+_AI_ANTHROPIC_TUNED = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5",
+                       "claude-fable-5-1", "claude-fable-5-2")
+
+_AI_DEFAULT_LINKS = (
+    {"name": "Claude",  "url": "https://claude.ai/new"},
+    {"name": "ChatGPT", "url": "https://chatgpt.com/"},
+    {"name": "Gemini",  "url": "https://gemini.google.com/app"},
+)
+
+_AI_PROVIDERS = {
+    "anthropic": {
+        "label": "Anthropic (Claude)", "kind": "anthropic", "base": "https://api.anthropic.com",
+        "default_model": "claude-sonnet-5-5", "needs_key": True,
+        "console": "https://platform.claude.com/",
+        "billing": "https://platform.claude.com/settings/billing",
+        "limits":  "https://platform.claude.com/settings/limits",
+        "keys":    "https://platform.claude.com/settings/keys",
+    },
+    "openai": {
+        "label": "OpenAI (ChatGPT)", "kind": "openai", "base": "https://api.openai.com/v1",
+        "default_model": "", "needs_key": True,
+        "console": "https://platform.openai.com/",
+        "billing": "https://platform.openai.com/settings/organization/billing/overview",
+        "limits":  "https://platform.openai.com/settings/organization/limits",
+        "keys":    "https://platform.openai.com/api-keys",
+    },
+    "gemini": {
+        "label": "Google (Gemini)", "kind": "gemini", "base": "https://generativelanguage.googleapis.com/v1beta",
+        "default_model": "", "needs_key": True,
+        "console": "https://aistudio.google.com/",
+        "billing": "https://console.cloud.google.com/billing",
+        "limits":  "https://console.cloud.google.com/billing",
+        "keys":    "https://aistudio.google.com/apikey",
+    },
+    "mistral": {
+        "label": "Mistral", "kind": "openai", "base": "https://api.mistral.ai/v1",
+        "default_model": "", "needs_key": True,
+        "console": "https://console.mistral.ai/",
+        "billing": "https://console.mistral.ai/billing",
+        "limits":  "https://console.mistral.ai/billing",
+        "keys":    "https://console.mistral.ai/api-keys",
+    },
+    "xai": {
+        "label": "xAI (Grok)", "kind": "openai", "base": "https://api.x.ai/v1",
+        "default_model": "", "needs_key": True,
+        "console": "https://console.x.ai/",
+        "billing": "https://console.x.ai/",
+        "limits":  "https://console.x.ai/",
+        "keys":    "https://console.x.ai/",
+    },
+    "custom": {
+        "label": "Custom (OpenAI-style: Ollama, LM Studio, OpenRouter)", "kind": "openai", "base": "",
+        "default_model": "", "needs_key": False,
+        "console": "", "billing": "", "limits": "", "keys": "",
+    },
+}
+
+_AI_MANUAL_STEPS = ("account", "limit", "key_made")
+
+_AI_TABS = {
+    "overview": ("Overview", ("/api/overview", "/api/status")),
+    "services": ("Services", ("/api/services",)),
+    "ports":    ("Ports",    ("/api/ports?proto=both",)),
+    "firewall": ("Firewall", ("/api/firewall",)),
+    "journal":  ("Journal",  ()),
+    "asldvs":   ("ASL-DVS",  ("/api/asterisk/files", "/api/dvswitch/files", "/api/dstar-gw", "/api/nodelisten")),
+    "reg":      ("Reg",      ("/api/reg/http", "/api/reg/iax")),
+    "phone":    ("Phone",    ("/api/phone",)),
+    "tune":     ("Tune",     ("/api/radio/driver", "/api/radio/stack_status", "/api/simpleusb/tune",
+                              "/api/rpt/nodesettings")),
+    "hardware": ("Hardware", ("/api/hardware",)),
+    "net":      ("Net",      ("/api/net", "/api/net/job")),
+    "stfu":     ("STFU",     ("/api/stfu",)),
+    "m17":      ("M17",      ("/api/m17",)),
+    "zello":    ("Zello",    ("/api/zello",)),
+    "svx":      ("SVX",      ("/api/svx",)),
+    "sdcard":   ("SD Card",  ("/api/sdcard", "/api/sdcard/test")),
+}
+
+_AI_SYSTEM_PROMPT = (
+    "You help a ham radio operator look after an AllStarLink node: a Raspberry Pi or small PC on Debian "
+    "running Asterisk app_rpt, often with DVSwitch, and a set of web tools called Node Controller. "
+    "The text is a report from one tab of the node's SysMon page. Passwords, keys and tokens were removed "
+    "on purpose, and public IP addresses may be too; do not ask for them. Say what looks wrong and why, "
+    "then give short, safe steps to fix it, with the exact commands where they help. If everything looks "
+    "fine, say so briefly. Answer in plain text."
+)
+
+_ai_lock      = threading.Lock()
+_ai_call_lock = threading.Lock()
+_ai_calls: deque = deque(maxlen=64)
+
+_AI_SECRET_NAME = (r"[A-Za-z0-9_.\-]*?(?:key|pass|passwd|password|passphrase|secret|token|apikey|cookie|psk|"
+                   r"credential|credentials|authorization)s?(?:_[A-Za-z0-9_]*)?")
+_AI_SECRET_KEY_RE = re.compile(r"^" + _AI_SECRET_NAME + r"$", re.I)
+_AI_TEXT_RULES = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.S),
+     "[private key hidden]"),
+    (re.compile(r"(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=\-]{8,}", re.I), r"\1[hidden]"),
+    (re.compile(r"(\b" + _AI_SECRET_NAME + r"\s*(?:=>|[=:])\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;]+)", re.I),
+     r"\1[hidden]"),
+    (re.compile(r"(\bregister\s*=>?\s*[^:@\s/]+):[^@\s]+@", re.I), r"\1:[hidden]@"),
+    (re.compile(r"(\b[a-z][a-z0-9+.\-]*://[^/\s:@]+):[^@\s/]+@", re.I), r"\1:[hidden]@"),
+    (re.compile(r"\b(?:sk|xai|pk|rk)-[A-Za-z0-9_\-]{16,}"), "[hidden]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "[hidden]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "[hidden]"),
+    (re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![A-Za-z0-9+/=])"), "[hidden]"),
+)
+_AI_IPV4_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
+_AI_IPV6_RE = re.compile(r"(?<![0-9A-Za-z:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![0-9A-Za-z:])")
+
+def _ai_hide_ip(m: "re.Match") -> str:
+    s = m.group(1)
+    try:
+        ip = ipaddress.ip_address(s)
+    except ValueError:
+        return m.group(0)
+    return m.group(0).replace(s, "[public IP]") if ip.is_global else m.group(0)
+
+def ai_hide_ips(text: str) -> str:
+    out = _AI_IPV4_RE.sub(_ai_hide_ip, str(text))
+    return _AI_IPV6_RE.sub(_ai_hide_ip, out)
+
+def ai_redact_text(text: str, hide_ips: bool = True) -> str:
+    out = str(text)
+    for rx, rep in _AI_TEXT_RULES:
+        out = rx.sub(rep, out)
+    return ai_hide_ips(out) if hide_ips else out
+
+_AI_LABEL_KEYS = ("key", "pass")
+
+def ai_redact_obj(obj, depth: int = 0):
+    if depth > 12:
+        return "…"
+    if isinstance(obj, dict):
+        masked = obj.get("masked") is True
+        out = {}
+        for k, v in obj.items():
+            ks = str(k)
+            secret = ((ks.lower() not in _AI_LABEL_KEYS and _AI_SECRET_KEY_RE.match(ks))
+                      or (masked and ks == "value"))
+            if secret and not isinstance(v, bool) and v is not None and v != "" and v != {} and v != []:
+                out[k] = "[hidden]"
+            else:
+                out[k] = ai_redact_obj(v, depth + 1)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [ai_redact_obj(v, depth + 1) for v in obj]
+    if isinstance(obj, str):
+        return ai_redact_text(obj, hide_ips=False)
+    return obj
+
+def _ai_scalar(v) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, float):
+        return ("%.3f" % v).rstrip("0").rstrip(".")
+    return str(v)
+
+def ai_render(obj, indent: int = 0, out: "list | None" = None) -> list:
+    if out is None:
+        out = []
+    pad = "  " * indent
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "ok" and v is True:
+                continue
+            if isinstance(v, (dict, list, tuple)):
+                if not v:
+                    out.append(f"{pad}{k}: (none)")
+                    continue
+                if isinstance(v, (list, tuple)) and all(not isinstance(x, (dict, list, tuple)) for x in v):
+                    line = ", ".join(_ai_scalar(x) for x in v)
+                    if len(line) <= 160 and "\n" not in line:
+                        out.append(f"{pad}{k}: {line}")
+                        continue
+                out.append(f"{pad}{k}:")
+                ai_render(v, indent + 1, out)
+            elif isinstance(v, str) and "\n" in v:
+                out.append(f"{pad}{k}: |")
+                for ln in v.rstrip("\n").split("\n"):
+                    out.append(f"{pad}  {ln}")
+            else:
+                out.append(f"{pad}{k}: {_ai_scalar(v)}")
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            if isinstance(item, dict):
+                sub = ai_render(item, indent + 1, [])
+                if sub:
+                    out.append(f"{pad}- " + sub[0].lstrip())
+                    out.extend(sub[1:])
+                else:
+                    out.append(f"{pad}- (empty)")
+            elif isinstance(item, (list, tuple)):
+                out.append(f"{pad}-")
+                ai_render(item, indent + 1, out)
+            else:
+                for i, ln in enumerate(_ai_scalar(item).split("\n")):
+                    out.append(f"{pad}{'- ' if i == 0 else '  '}{ln}")
+    else:
+        out.append(pad + _ai_scalar(obj))
+    return out
+
+class _AiCapture:
+    def __init__(self, path: str):
+        self.path = path
+        self.headers: dict = {}
+        self.client_address = ("127.0.0.1", 0)
+        self.data = None
+        self.status = 0
+
+    def send_json(self, data, status: int = 200, extra_headers: dict = None) -> None:
+        self.data, self.status = data, status
+
+    def _accepts_gzip(self) -> bool:
+        return False
+
+    def _client_ip(self) -> str:
+        return "127.0.0.1"
+
+def _ai_capture_route(path: str):
+    handler = _GET_ROUTES.get(urlparse(path).path)
+    if handler is None:
+        return None, "no such page"
+    cap = _AiCapture(path)
+    try:
+        handler(cap)
+    except Exception as exc:
+        return None, f"could not read: {exc}"
+    if cap.data is None:
+        return None, "no answer"
+    return cap.data, ""
+
+def _ai_journal_text() -> str:
+    out = _run(["journalctl", "-p", "warning", "--since", "-24h", "-n", "400",
+                "--no-pager", "-o", "short-iso"], timeout=15)
+    return out.strip() if out else "(no warnings or errors in the last 24 hours, or journalctl gave no answer)"
+
+def ai_snapshot(tab: str, hide_ips: bool = True) -> dict:
+    if tab not in _AI_TABS:
+        return {"ok": False, "message": f"Unknown tab: {tab!r}"}
+    label, paths = _AI_TABS[tab]
+    parts = []
+    if tab == "journal":
+        parts.append("== System journal: warnings and errors, last 24 hours (newest last) ==")
+        parts.append(ai_redact_text(_ai_journal_text(), hide_ips=False))
+    for p in paths:
+        data, err = _ai_capture_route(p)
+        parts.append(f"== {p} ==")
+        if err:
+            parts.append(f"({err})")
+            continue
+        parts.extend(ai_render(ai_redact_obj(data)))
+    body = "\n".join(parts)
+    if hide_ips:
+        body = ai_hide_ips(body)
+    head = [
+        f"SysMon {VERSION}: {label} tab",
+        f"Host: {ai_redact_text(get_hostname(), hide_ips)}",
+        "Taken: " + time.strftime("%Y-%m-%d %H:%M:%S %Z"),
+        "Passwords, keys and tokens are hidden." + (" Public IP addresses are hidden." if hide_ips else ""),
+        "",
+    ]
+    text = "\n".join(head) + body + "\n"
+    raw = text.encode("utf-8")
+    cut = len(raw) > _AI_SNAPSHOT_MAX
+    if cut:
+        note = f"\n[cut to {_AI_SNAPSHOT_MAX // 1024} KB"
+        if tab == "journal":
+            keep = raw[-(_AI_SNAPSHOT_MAX - 200):].decode("utf-8", "ignore")
+            keep = keep.split("\n", 1)[-1]
+            text = "\n".join(head) + "[older lines cut]\n" + keep + note + ", newest kept]\n"
+        else:
+            keep = raw[:_AI_SNAPSHOT_MAX - 200].decode("utf-8", "ignore")
+            keep = keep.rsplit("\n", 1)[0]
+            text = keep + note + "]\n"
+    return {"ok": True, "tab": tab, "label": label, "text": text,
+            "bytes": len(text.encode("utf-8")), "cut": cut}
+
+def _ai_default_cfg() -> dict:
+    return {"links": [dict(x) for x in _AI_DEFAULT_LINKS], "link": 0, "hide_ips": True,
+            "provider": "anthropic", "models": {}, "custom_url": "", "keys": {}, "checks": {}}
+
+def _ai_clean_link(item) -> "dict | None":
+    if not isinstance(item, dict):
+        return None
+    name = re.sub(r"[\x00-\x1f\x7f]", "", str(item.get("name", ""))).strip()[:40]
+    url = str(item.get("url", "")).strip()
+    if not name or len(url) > 400:
+        return None
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return None
+    if u.scheme != "https" or not u.hostname or u.username or u.password or re.search(r"[\s\"'<>\\]", url):
+        return None
+    return {"name": name, "url": url}
+
+def _ai_clean_custom_url(url: str) -> str:
+    url = str(url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if len(url) > 300 or re.search(r"[\s\"'<>\\?#]", url):
+        return ""
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return ""
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+        return ""
+    return url
+
+_AI_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\-]{0,159}$")
+
+def _ai_clean_model(m) -> str:
+    m = str(m or "").strip()
+    if m.startswith("models/"):
+        m = m[len("models/"):]
+    return m if _AI_MODEL_RE.match(m) and ".." not in m else ""
+
+def _ai_load() -> dict:
+    cfg = _ai_default_cfg()
+    try:
+        raw = json.loads(Path(_AI_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return cfg
+    if not isinstance(raw, dict):
+        return cfg
+    if isinstance(raw.get("links"), list):
+        links = [x for x in (_ai_clean_link(i) for i in raw["links"][:_AI_MAX_LINKS]) if x]
+        cfg["links"] = links
+    try:
+        cfg["link"] = max(0, min(int(raw.get("link", 0)), max(0, len(cfg["links"]) - 1)))
+    except (TypeError, ValueError):
+        pass
+    cfg["hide_ips"] = raw.get("hide_ips", True) is not False
+    if raw.get("provider") in _AI_PROVIDERS:
+        cfg["provider"] = raw["provider"]
+    if isinstance(raw.get("models"), dict):
+        cfg["models"] = {p: _ai_clean_model(m) for p, m in raw["models"].items()
+                         if p in _AI_PROVIDERS and _ai_clean_model(m)}
+    cfg["custom_url"] = _ai_clean_custom_url(raw.get("custom_url", ""))
+    if isinstance(raw.get("keys"), dict):
+        cfg["keys"] = {p: k for p, k in raw["keys"].items()
+                       if p in _AI_PROVIDERS and isinstance(k, str) and _ai_key_ok(k)}
+    if isinstance(raw.get("checks"), dict):
+        for p, c in raw["checks"].items():
+            if p in _AI_PROVIDERS and isinstance(c, dict):
+                cfg["checks"][p] = {
+                    **{s: c.get(s) is True for s in _AI_MANUAL_STEPS},
+                    "reach": c.get("reach") if isinstance(c.get("reach"), (int, float)) else 0,
+                    "test": c.get("test") if isinstance(c.get("test"), (int, float)) else 0,
+                }
+    return cfg
+
+def _ai_save(cfg: dict) -> "str | None":
+    try:
+        Path(_AI_FILE).parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(_AI_FILE, json.dumps(cfg, indent=1, sort_keys=True) + "\n", mode=0o600)
+    except OSError as exc:
+        return f"Could not save {_AI_FILE}: {exc.strerror or exc}"
+    return None
+
+def _ai_key_ok(key: str) -> bool:
+    return 8 <= len(key) <= 400 and re.fullmatch(r"[\x21-\x7e]+", key) is not None
+
+def _ai_checks(cfg: dict, prov: str) -> dict:
+    c = cfg["checks"].get(prov)
+    if c is None:
+        c = cfg["checks"][prov] = {**{s: False for s in _AI_MANUAL_STEPS}, "reach": 0, "test": 0}
+    return c
+
+def _ai_model(cfg: dict, prov: str) -> str:
+    return cfg["models"].get(prov) or _AI_PROVIDERS[prov]["default_model"]
+
+def _ai_base(cfg: dict, prov: str) -> str:
+    return cfg["custom_url"] if prov == "custom" else _AI_PROVIDERS[prov]["base"]
+
+def _ai_ready(cfg: dict, prov: str) -> dict:
+    spec = _AI_PROVIDERS[prov]
+    c = _ai_checks(cfg, prov)
+    key = bool(cfg["keys"].get(prov)) or not spec["needs_key"]
+    base = bool(_ai_base(cfg, prov))
+    model = bool(_ai_model(cfg, prov))
+    return {"key": key, "base": base, "model": model, "reach": bool(c["reach"]), "test": bool(c["test"]),
+            "ready": key and base and model and bool(c["test"])}
+
+def _ai_public_cfg(cfg: dict) -> dict:
+    provs = {}
+    for pid, spec in _AI_PROVIDERS.items():
+        key = cfg["keys"].get(pid, "")
+        provs[pid] = {
+            "label": spec["label"], "kind": spec["kind"], "needs_key": spec["needs_key"],
+            "host": urlparse(_ai_base(cfg, pid)).hostname or "",
+            "default_model": spec["default_model"], "model": _ai_model(cfg, pid),
+            "console": spec["console"], "billing": spec["billing"], "limits": spec["limits"],
+            "keys": spec["keys"],
+            "key_hint": ("…" + key[-4:]) if len(key) >= 12 else ("set" if key else ""),
+            "checks": {s: _ai_checks(cfg, pid)[s] for s in _AI_MANUAL_STEPS},
+            "state": _ai_ready(cfg, pid),
+        }
+    return {"ok": True, "links": cfg["links"], "link": cfg["link"], "hide_ips": cfg["hide_ips"],
+            "provider": cfg["provider"], "custom_url": cfg["custom_url"], "providers": provs,
+            "tabs": [{"id": t, "label": v[0]} for t, v in _AI_TABS.items()],
+            "max_links": _AI_MAX_LINKS, "snapshot_max": _AI_SNAPSHOT_MAX}
+
+class _AiNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+_ai_opener = urllib.request.build_opener(_AiNoRedirect)
+
+class AiError(Exception):
+    pass
+
+def _ai_http(method: str, url: str, headers: dict, body=None, timeout: float = _AI_TIMEOUT):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    hdrs = {"Accept": "application/json", "User-Agent": f"sysmon/{VERSION}", **headers}
+    if data is not None:
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+    try:
+        with _ai_opener.open(req, timeout=timeout) as r:
+            raw = r.read(8_000_000)
+            status = r.status
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read(200_000)
+        except Exception:
+            raw = b""
+        status = e.code
+    except urllib.error.URLError as e:
+        raise AiError(f"Could not reach {urlparse(url).hostname}: {getattr(e, 'reason', e)}")
+    except (TimeoutError, _socket.timeout):
+        raise AiError(f"{urlparse(url).hostname} did not answer within {int(timeout)} s")
+    except OSError as e:
+        raise AiError(f"Could not reach {urlparse(url).hostname}: {e}")
+    try:
+        doc = json.loads(raw) if raw else {}
+    except ValueError:
+        doc = {"_text": raw.decode("utf-8", "replace")[:300]}
+    return status, doc
+
+def _ai_err_text(status: int, doc) -> str:
+    msg = ""
+    if isinstance(doc, dict):
+        e = doc.get("error")
+        if isinstance(e, dict):
+            msg = str(e.get("message") or e.get("type") or "")
+        elif isinstance(e, str):
+            msg = e
+        elif doc.get("message"):
+            msg = str(doc["message"])
+        elif doc.get("detail"):
+            msg = str(doc["detail"])
+        elif doc.get("_text"):
+            msg = doc["_text"]
+    elif isinstance(doc, list) and doc and isinstance(doc[0], dict):
+        return _ai_err_text(status, doc[0])
+    hint = {401: "the key was refused", 403: "the key may not use this", 404: "not found (check the model)",
+            429: "rate limit or no credit left"}.get(status, "")
+    if 300 <= status < 400:
+        hint = "the server sent a redirect, which is not followed"
+    text = f"HTTP {status}"
+    if hint:
+        text += f": {hint}"
+    if msg:
+        text += f" ({msg[:300]})"
+    return text
+
+def _ai_headers(prov: str, key: str) -> dict:
+    kind = _AI_PROVIDERS[prov]["kind"]
+    if kind == "anthropic":
+        return {"x-api-key": key, "anthropic-version": _AI_ANTHROPIC_VERSION}
+    if kind == "gemini":
+        return {"x-goog-api-key": key}
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+def ai_list_models(cfg: dict, prov: str) -> list:
+    kind = _AI_PROVIDERS[prov]["kind"]
+    base = _ai_base(cfg, prov)
+    if not base:
+        raise AiError("Set the server address first")
+    hdrs = _ai_headers(prov, cfg["keys"].get(prov, ""))
+    if kind == "anthropic":
+        status, doc = _ai_http("GET", base + "/v1/models?limit=100", hdrs, timeout=20)
+    elif kind == "gemini":
+        status, doc = _ai_http("GET", base + "/models?pageSize=200", hdrs, timeout=20)
+    else:
+        status, doc = _ai_http("GET", base + "/models", hdrs, timeout=20)
+    if status != 200 or not isinstance(doc, dict):
+        raise AiError(_ai_err_text(status, doc))
+    ids = []
+    if kind == "gemini":
+        for m in doc.get("models") or []:
+            if isinstance(m, dict) and "generateContent" in (m.get("supportedGenerationMethods") or []):
+                ids.append(_ai_clean_model(m.get("name", "")))
+    else:
+        for m in doc.get("data") or doc.get("models") or []:
+            ids.append(_ai_clean_model(m.get("id", "") if isinstance(m, dict) else m))
+    return sorted({i for i in ids if i})[:300]
+
+def ai_complete(cfg: dict, prov: str, prompt: str, system: str = _AI_SYSTEM_PROMPT,
+                max_tokens: int = _AI_MAX_TOKENS) -> dict:
+    kind = _AI_PROVIDERS[prov]["kind"]
+    base = _ai_base(cfg, prov)
+    model = _ai_model(cfg, prov)
+    key = cfg["keys"].get(prov, "")
+    if not base:
+        raise AiError("Set the server address first")
+    if not model:
+        raise AiError("Choose a model first")
+    if _AI_PROVIDERS[prov]["needs_key"] and not key:
+        raise AiError("Save an API key first")
+    hdrs = _ai_headers(prov, key)
+    if kind == "anthropic":
+        body = {"model": model, "max_tokens": max_tokens, "system": system,
+                "messages": [{"role": "user", "content": prompt}]}
+        if model in _AI_ANTHROPIC_TUNED:
+            body["fallbacks"] = "default"
+            body["output_config"] = {"effort": "medium"}
+            hdrs["anthropic-beta"] = _AI_ANTHROPIC_FALLBACK_BETA
+        status, doc = _ai_http("POST", base + "/v1/messages", hdrs, body)
+        if status != 200 or not isinstance(doc, dict):
+            raise AiError(_ai_err_text(status, doc))
+        text = "\n".join(b.get("text", "") for b in doc.get("content") or []
+                         if isinstance(b, dict) and b.get("type") == "text").strip()
+        if doc.get("stop_reason") == "refusal":
+            det = doc.get("stop_details") or {}
+            raise AiError("The model declined this request" +
+                          (f" ({det.get('category')})" if isinstance(det, dict) and det.get("category") else ""))
+        cut = doc.get("stop_reason") == "max_tokens"
+        used = str(doc.get("model") or model)
+    elif kind == "gemini":
+        body = {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens}}
+        url = base + "/models/" + _url_quote(model, safe="._-") + ":generateContent"
+        status, doc = _ai_http("POST", url, hdrs, body)
+        if status != 200 or not isinstance(doc, dict):
+            raise AiError(_ai_err_text(status, doc))
+        cands = doc.get("candidates") or []
+        if not cands:
+            fb = (doc.get("promptFeedback") or {}).get("blockReason")
+            raise AiError("No answer" + (f" (blocked: {fb})" if fb else ""))
+        c0 = cands[0] if isinstance(cands[0], dict) else {}
+        text = "\n".join(p.get("text", "") for p in (c0.get("content") or {}).get("parts") or []
+                         if isinstance(p, dict)).strip()
+        cut = c0.get("finishReason") == "MAX_TOKENS"
+        used = model
+    else:
+        body = {"model": model,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+        status, doc = _ai_http("POST", base + "/chat/completions", hdrs, body)
+        if status != 200 or not isinstance(doc, dict):
+            raise AiError(_ai_err_text(status, doc))
+        ch = doc.get("choices") or []
+        c0 = ch[0] if ch and isinstance(ch[0], dict) else {}
+        msg = c0.get("message") or {}
+        text = msg.get("content") if isinstance(msg, dict) else ""
+        if isinstance(text, list):
+            text = "\n".join(p.get("text", "") for p in text if isinstance(p, dict))
+        text = str(text or "").strip()
+        cut = c0.get("finish_reason") == "length"
+        used = str(doc.get("model") or model)
+    if not text:
+        raise AiError("The answer was empty")
+    return {"answer": text[:200_000], "model": used[:160], "cut": bool(cut)}
+
+def _ai_rate_take() -> "str | None":
+    now = time.monotonic()
+    with _ai_lock:
+        while _ai_calls and now - _ai_calls[0] > _AI_RATE_WINDOW:
+            _ai_calls.popleft()
+        if len(_ai_calls) >= _AI_RATE_MAX:
+            wait = int(_AI_RATE_WINDOW - (now - _ai_calls[0])) + 1
+            return f"Too many AI calls; wait {wait} s"
+        _ai_calls.append(now)
+    return None
+
+def _ai_run_call(h: Handler, fn) -> None:
+    msg = _ai_rate_take()
+    if msg:
+        h.send_json({"ok": False, "message": msg}, 429)
+        return
+    if not _ai_call_lock.acquire(blocking=False):
+        h.send_json({"ok": False, "message": "Another AI call is running; wait for it to finish"}, 409)
+        return
+    try:
+        fn()
+    except AiError as exc:
+        h.send_json({"ok": False, "message": str(exc)})
+    finally:
+        _ai_call_lock.release()
+
+def ai_reach(cfg: dict, prov: str) -> dict:
+    import ssl
+    base = _ai_base(cfg, prov)
+    u = urlparse(base) if base else None
+    steps = []
+    if not u or not u.hostname:
+        return {"ok": False, "steps": [{"name": "Address", "ok": False, "detail": "no server address set"}]}
+    host = u.hostname
+    port = u.port or (443 if u.scheme == "https" else 80)
+    try:
+        infos = _socket.getaddrinfo(host, port, type=_socket.SOCK_STREAM)
+        addrs = sorted({i[4][0] for i in infos})
+        steps.append({"name": f"Name lookup ({host})", "ok": True, "detail": ", ".join(addrs[:3])})
+    except OSError as exc:
+        steps.append({"name": f"Name lookup ({host})", "ok": False,
+                      "detail": f"{exc}. Check the node's DNS (Net tab)."})
+        return {"ok": False, "steps": steps}
+    t0 = time.monotonic()
+    try:
+        sock = _socket.create_connection((host, port), timeout=8)
+    except OSError as exc:
+        steps.append({"name": f"Connect to port {port}", "ok": False,
+                      "detail": f"{exc}. Check outbound rules on the Firewall tab and the router."})
+        return {"ok": False, "steps": steps}
+    steps.append({"name": f"Connect to port {port}", "ok": True,
+                  "detail": f"{int((time.monotonic() - t0) * 1000)} ms"})
+    try:
+        if u.scheme == "https":
+            ctx = ssl.create_default_context()
+            with ctx.wrap_socket(sock, server_hostname=host) as tls:
+                steps.append({"name": "Secure connection (TLS)", "ok": True,
+                              "detail": f"{tls.version()}, certificate valid"})
+        else:
+            steps.append({"name": "Secure connection (TLS)", "ok": True,
+                          "detail": "plain http (only for a server on your own network)"})
+    except (ssl.SSLError, OSError) as exc:
+        steps.append({"name": "Secure connection (TLS)", "ok": False,
+                      "detail": f"{exc}. Check the node's clock (Overview) and any proxy."})
+        return {"ok": False, "steps": steps}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    return {"ok": True, "steps": steps}
+
+def _ai_root_check(h: Handler) -> bool:
+    if os.geteuid() != 0:
+        h.send_json({"ok": False, "message": "root required"})
+        return False
+    return True
+
+def _ai_provider_arg(data: dict, cfg: dict) -> str:
+    p = str(data.get("provider") or cfg["provider"])
+    return p if p in _AI_PROVIDERS else ""
+
+def _route_ai_config_get(h: Handler) -> None:
+    with _ai_lock:
+        cfg = _ai_load()
+    h.send_json(_ai_public_cfg(cfg))
+
+def _route_ai_config_post(h: Handler, data: dict) -> None:
+    if not _ai_root_check(h):
+        return
+    with _ai_lock:
+        cfg = _ai_load()
+        if "links" in data:
+            if not isinstance(data["links"], list) or len(data["links"]) > _AI_MAX_LINKS:
+                h.send_json({"ok": False, "message": f"Up to {_AI_MAX_LINKS} links"}, 400)
+                return
+            links = []
+            for i, item in enumerate(data["links"]):
+                c = _ai_clean_link(item)
+                if c is None:
+                    h.send_json({"ok": False, "message": f"Link {i + 1}: give a name and an https:// address"}, 400)
+                    return
+                links.append(c)
+            cfg["links"] = links
+        if "link" in data:
+            try:
+                cfg["link"] = max(0, min(int(data["link"]), max(0, len(cfg["links"]) - 1)))
+            except (TypeError, ValueError):
+                h.send_json({"ok": False, "message": "link must be a number"}, 400)
+                return
+        if "hide_ips" in data:
+            cfg["hide_ips"] = data["hide_ips"] is not False
+        if "provider" in data:
+            if data["provider"] not in _AI_PROVIDERS:
+                h.send_json({"ok": False, "message": "Unknown provider"}, 400)
+                return
+            cfg["provider"] = data["provider"]
+        prov = cfg["provider"]
+        if "custom_url" in data:
+            url = _ai_clean_custom_url(data["custom_url"])
+            if data["custom_url"] and not url:
+                h.send_json({"ok": False, "message": "Server address: http:// or https:// and a host, "
+                                                     "for example http://192.168.1.20:11434/v1"}, 400)
+                return
+            if url != cfg["custom_url"]:
+                cfg["custom_url"] = url
+                c = _ai_checks(cfg, "custom")
+                c["reach"] = c["test"] = 0
+        if "model" in data:
+            m = _ai_clean_model(data["model"])
+            if data["model"] and not m:
+                h.send_json({"ok": False, "message": "That model name is not valid"}, 400)
+                return
+            if m != _ai_model(cfg, prov):
+                _ai_checks(cfg, prov)["test"] = 0
+            if m:
+                cfg["models"][prov] = m
+            else:
+                cfg["models"].pop(prov, None)
+        if isinstance(data.get("checks"), dict):
+            c = _ai_checks(cfg, prov)
+            for s in _AI_MANUAL_STEPS:
+                if s in data["checks"]:
+                    c[s] = data["checks"][s] is True
+        err = _ai_save(cfg)
+    if err:
+        h.send_json({"ok": False, "message": err})
+        return
+    h.send_json({**_ai_public_cfg(cfg), "message": "Saved"})
+
+def _route_ai_key_post(h: Handler, data: dict) -> None:
+    if not _ai_root_check(h):
+        return
+    with _ai_lock:
+        cfg = _ai_load()
+        prov = _ai_provider_arg(data, cfg)
+        key = str(data.get("key", "")).strip()
+        if not prov:
+            h.send_json({"ok": False, "message": "Unknown provider"}, 400)
+            return
+        if not _ai_key_ok(key):
+            h.send_json({"ok": False, "message": "That does not look like an API key (8 to 400 characters, "
+                                                 "no spaces)"}, 400)
+            return
+        cfg["keys"][prov] = key
+        c = _ai_checks(cfg, prov)
+        c["test"] = 0
+        c["key_made"] = True
+        err = _ai_save(cfg)
+    if err:
+        h.send_json({"ok": False, "message": err})
+        return
+    _log(f"ai: API key saved for {prov}")
+    h.send_json({**_ai_public_cfg(cfg), "message": "Key saved"})
+
+def _route_ai_key_forget_post(h: Handler, data: dict) -> None:
+    if not _ai_root_check(h):
+        return
+    with _ai_lock:
+        cfg = _ai_load()
+        prov = _ai_provider_arg(data, cfg)
+        if not prov:
+            h.send_json({"ok": False, "message": "Unknown provider"}, 400)
+            return
+        cfg["keys"].pop(prov, None)
+        _ai_checks(cfg, prov)["test"] = 0
+        err = _ai_save(cfg)
+    if err:
+        h.send_json({"ok": False, "message": err})
+        return
+    _log(f"ai: API key removed for {prov}")
+    h.send_json({**_ai_public_cfg(cfg), "message": "Key removed"})
+
+def _route_ai_snapshot_get(h: Handler) -> None:
+    qs = parse_qs(urlparse(h.path).query)
+    tab = qs.get("tab", [""])[0].strip().lower()
+    with _ai_lock:
+        hide = _ai_load()["hide_ips"]
+    d = ai_snapshot(tab, hide)
+    h.send_json(d, 200 if d.get("ok") else 400)
+
+def _route_ai_reach_post(h: Handler, data: dict) -> None:
+    if not _ai_root_check(h):
+        return
+    with _ai_lock:
+        cfg = _ai_load()
+    prov = _ai_provider_arg(data, cfg)
+    if not prov:
+        h.send_json({"ok": False, "message": "Unknown provider"}, 400)
+        return
+    res = ai_reach(cfg, prov)
+    with _ai_lock:
+        cfg = _ai_load()
+        _ai_checks(cfg, prov)["reach"] = int(time.time()) if res["ok"] else 0
+        _ai_save(cfg)
+    h.send_json({"ok": True, "reached": res["ok"], "steps": res["steps"], "config": _ai_public_cfg(cfg)})
+
+def _route_ai_models_get(h: Handler) -> None:
+    qs = parse_qs(urlparse(h.path).query)
+    with _ai_lock:
+        cfg = _ai_load()
+    prov = _ai_provider_arg({"provider": qs.get("provider", [""])[0]}, cfg)
+    if not prov:
+        h.send_json({"ok": False, "message": "Unknown provider"}, 400)
+        return
+    if _AI_PROVIDERS[prov]["needs_key"] and not cfg["keys"].get(prov):
+        h.send_json({"ok": False, "message": "Save an API key first"})
+        return
+
+    def go():
+        models = ai_list_models(cfg, prov)
+        h.send_json({"ok": True, "provider": prov, "models": models, "model": _ai_model(cfg, prov)})
+    _ai_run_call(h, go)
+
+def _route_ai_test_post(h: Handler, data: dict) -> None:
+    if not _ai_root_check(h):
+        return
+    with _ai_lock:
+        cfg = _ai_load()
+    prov = _ai_provider_arg(data, cfg)
+    if not prov:
+        h.send_json({"ok": False, "message": "Unknown provider"}, 400)
+        return
+
+    def go():
+        t0 = time.monotonic()
+        res = ai_complete(cfg, prov, "This is a connection test from a node. Reply with the single word OK.",
+                          system="Reply with the single word OK.", max_tokens=200)
+        secs = round(time.monotonic() - t0, 1)
+        with _ai_lock:
+            cfg2 = _ai_load()
+            _ai_checks(cfg2, prov)["test"] = int(time.time())
+            _ai_save(cfg2)
+        _log(f"ai: test call to {prov} ({res['model']}) answered in {secs} s")
+        h.send_json({"ok": True, "answer": res["answer"][:500], "model": res["model"], "seconds": secs,
+                     "config": _ai_public_cfg(cfg2)})
+    _ai_run_call(h, go)
+
+def _route_ai_ask_post(h: Handler, data: dict) -> None:
+    if not _ai_root_check(h):
+        return
+    tab = str(data.get("tab", "")).strip().lower()
+    question = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(data.get("question", ""))).strip()
+    if tab not in _AI_TABS:
+        h.send_json({"ok": False, "message": "Unknown tab"}, 400)
+        return
+    if len(question) > _AI_QUESTION_MAX:
+        h.send_json({"ok": False, "message": f"The question is longer than {_AI_QUESTION_MAX} characters"}, 400)
+        return
+    with _ai_lock:
+        cfg = _ai_load()
+    prov = cfg["provider"]
+    state = _ai_ready(cfg, prov)
+    if not state["ready"]:
+        h.send_json({"ok": False, "message": "Finish the Connect by API steps first (the test call must pass)"})
+        return
+
+    def go():
+        snap = ai_snapshot(tab, cfg["hide_ips"])
+        prompt = ((f"My question: {question}\n\n" if question else
+                   "Look over this report and tell me what needs attention.\n\n") + snap["text"])
+        t0 = time.monotonic()
+        res = ai_complete(cfg, prov, prompt)
+        secs = round(time.monotonic() - t0, 1)
+        _log(f"ai: sent the {snap['label']} tab ({snap['bytes']} bytes) to {prov} ({res['model']}), "
+             f"answer in {secs} s")
+        h.send_json({"ok": True, "tab": tab, "label": snap["label"], "answer": res["answer"],
+                     "model": res["model"], "cut": res["cut"], "seconds": secs,
+                     "sent_bytes": len(prompt.encode("utf-8")), "provider": _AI_PROVIDERS[prov]["label"]})
+    _ai_run_call(h, go)
+
 _GET_ROUTES = {
     "/":                       _route_html,
     "/api/ping":               lambda h: h.send_ping(),
@@ -28215,6 +29759,9 @@ _GET_ROUTES = {
     "/api/sdcard/test":        _route_sdcard_test_get,
     "/api/net":                _route_net_get,
     "/api/net/job":            _route_net_job_get,
+    "/api/ai/config":          _route_ai_config_get,
+    "/api/ai/snapshot":        _route_ai_snapshot_get,
+    "/api/ai/models":          _route_ai_models_get,
 }
 
 _POST_ROUTES = {
@@ -28245,6 +29792,12 @@ _POST_ROUTES = {
     "/api/net/cancel":      _route_net_cancel_post,
     "/api/phone/modules":   _route_phone_modules_post,
     "/api/phone/routertest": _route_phone_routertest_post,
+    "/api/ai/config":       _route_ai_config_post,
+    "/api/ai/key":          _route_ai_key_post,
+    "/api/ai/key/forget":   _route_ai_key_forget_post,
+    "/api/ai/reach":        _route_ai_reach_post,
+    "/api/ai/test":         _route_ai_test_post,
+    "/api/ai/ask":          _route_ai_ask_post,
 }
 
 def _lan_ip() -> str:
@@ -28625,7 +30178,7 @@ def uninstall_service() -> None:
     print(f"\nUninstall complete. {CONFIG_FILE} was not touched.")
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ASL-DVS SYSMON")
+    parser = argparse.ArgumentParser(description="SysMon")
     parser.add_argument("--install", action="store_true", help="Install sysmon as a systemd service")
     parser.add_argument("--uninstall", action="store_true", help="Remove sysmon systemd service")
     parser.add_argument("--usrp-pairs", action="store_true",
