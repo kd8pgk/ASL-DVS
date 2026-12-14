@@ -145,14 +145,16 @@ class PdfTests(unittest.TestCase):
         turns = [{"ms": i * 15000, "speaker": "KD8PGK" if i % 3 == 0 else "", "text": SAMPLE + " (paren) back\\slash ’"}
                  for i in range(120)]
         data = nr.transcript_pdf("Transcript: Net - 2026-12-14 19:00", ["Recording: x.mp3", "Node 652703"],
-                                 "The net talked about rain in Florida.", ["KD8PGK", "W1AW"], turns, "A machine transcript.")
+                                 [{"call": "KD8PGK", "first": 0, "n": 2, "at": [0, 45000]}],
+                                 "The net talked about rain in Florida.", turns, "A machine transcript.")
         text = pdf_check(self, data)
         count = int(re.search(rb"/Count (\d+)", data).group(1))
         self.assertGreater(count, 3)
         self.assertEqual(count, len(re.findall(rb"/Type /Page /Parent", data)))
         self.assertIn(b"\\(paren\\)", text)
         self.assertIn(b"back\\\\slash", text)
-        self.assertIn(b"Stations heard", text)
+        self.assertIn(b"Callsigns heard \\(1\\)", text)
+        self.assertIn(b"KD8PGK     00:00:00    2x  00:00:00, 00:00:45", text)
         self.assertIn(b"page 1 of %d" % count, text)
         try:
             import pypdf
@@ -164,9 +166,27 @@ class PdfTests(unittest.TestCase):
         self.assertIn("KD8PGK", r.pages[0].extract_text())
 
     def test_empty(self):
-        text = pdf_check(self, nr.transcript_pdf("T", [], "", [], [], "note"))
+        text = pdf_check(self, nr.transcript_pdf("T", [], [], "", [], "note"))
         self.assertIn(b"No speech was recognised.", text)
         self.assertIn(b"None recognised.", text)
+
+    def test_callsigns_only(self):
+        text = pdf_check(self, nr.transcript_pdf("Callsigns: Net", ["Node 1"], [{"call": "W1AW", "first": 61000, "n": 1, "at": [61000]}],
+                                                 "", None, "note"))
+        self.assertIn(b"W1AW", text)
+        self.assertIn(b"00:01:01", text)
+        self.assertNotIn(b"Transcript", text)
+        self.assertNotIn(b"Summary", text)
+
+    def test_calls_heard(self):
+        turns = [{"ms": 0, "text": "W1AW here, KD8PGK go ahead"}, {"ms": 5000, "text": "nothing"},
+                 {"ms": 9000, "text": "kd8pgk back to you, XKD8PGKX is not it"}]
+        spoken = ["", "this is whiskey one alpha whiskey", ""]
+        h = nr.calls_heard(turns, spoken, ["KD8PGK", "W1AW", "N8ABC"])
+        self.assertEqual([(x["call"], x["first"], x["n"]) for x in h],
+                         [("KD8PGK", 0, 2), ("W1AW", 0, 2), ("N8ABC", None, 0)])
+        self.assertEqual(h[0]["at"], [0, 9000])
+        self.assertEqual(h[1]["at"], [0, 5000])
 
 
 class ClaudeTests(Base):
@@ -317,6 +337,16 @@ class PipelineTests(Base):
     def test_raw_only(self):
         path = self.run_one()
         text = pdf_check(self, open(path, "rb").read())
+        self.assertIn(b"Callsigns: Wednesday Net", text)
+        self.assertIn(b"KD8PGK     00:00:30    1x", text)
+        self.assertNotIn(b"Claude watch", text)
+        self.assertNotIn(b"Transcript", text)
+        e = nr.TRANSCRIPTS.get(self.stem)
+        self.assertEqual(e["heard"], [{"call": "KD8PGK", "first": 30000, "n": 1}])
+        self.assertEqual(nr.transcripts_view()["items"][0]["heard"], [{"call": "KD8PGK", "at": "00:00:30", "n": 1}])
+        self.cfg["transcribe_full"] = True
+        path = self.run_one()
+        text = pdf_check(self, open(path, "rb").read())
         self.assertIn(b"Claude watch", text)
         self.assertIn(b"Speech-to-text only", text)
         self.assertIn(b"KD8PGK", text)
@@ -329,6 +359,7 @@ class PipelineTests(Base):
         self.assertIsNone(nr.transcript_pdf_file("../etc/passwd"))
 
     def test_with_claude(self):
+        self.cfg["transcribe_full"] = True
         nr.claude_key_set({"key": "sk-ant-api03-abcdefghijklmnop_QRST-uv"})
         Mock.replies = [answer({"turns": [
             {"id": 0, "speaker": "", "text": SAMPLE_CLEAN},
@@ -354,6 +385,31 @@ class PipelineTests(Base):
         self.assertTrue(v["items"][0]["pdf"])
         self.assertTrue(v["claude"]["key"])
         self.assertNotIn("abcdefghijklmnop", json.dumps(v))
+        self.assertEqual(v["items"][0]["heard"][0], {"call": "KD8PGK", "at": "00:00:30", "n": 1})
+
+    def test_apt(self):
+        self.assertFalse(nr.tr_apt_install({"pkg": "nano"})["ok"])
+        self.assertEqual([a["id"] for a in nr.transcripts_view()["apt"]], ["build", "opus"])
+        ran = []
+
+        class P:
+            stdout = iter(["Setting up opus-tools\n"])
+
+            def wait(self):
+                return 0
+
+        def popen(cmd, **kw):
+            ran.append(cmd)
+            return P()
+        with mock.patch.object(nr.os, "geteuid", return_value=0), \
+                mock.patch.object(nr, "tr_apt_ready", side_effect=[False, True]), \
+                mock.patch.object(nr.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(nr.threading, "Thread", side_effect=lambda target, args, **k: mock.Mock(start=lambda: target(*args))):
+            self.assertTrue(nr.tr_apt_install({"pkg": "opus"})["ok"])
+        self.assertIn("apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 opus-tools", ran[0][2])
+        self.assertFalse(nr._wh_job["running"])
+        self.assertEqual(nr._wh_job["rc"], 0)
+        self.assertIn("opusdec installed.", list(nr._wh_job["lines"]))
 
     def test_missing_engine(self):
         os.remove(nr.whisper_model_path("base.en"))

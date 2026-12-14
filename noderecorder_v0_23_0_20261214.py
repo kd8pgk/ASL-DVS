@@ -434,7 +434,7 @@ DEFAULT_CONFIG = {
     "transcribe_auto": False,
     "transcribe_model": "base.en",
     "transcribe_claude": True,
-    "transcribe_summary": True,
+    "transcribe_full": False,
     "claude_model": "claude-opus-5-5",
 }
 
@@ -611,7 +611,7 @@ _NORMALIZERS = {
     "transcribe_auto": _parse_bool,
     "transcribe_model": _norm_choice(("tiny.en", "base.en"), "transcribe_model must be tiny.en or base.en"),
     "transcribe_claude": _parse_bool,
-    "transcribe_summary": _parse_bool,
+    "transcribe_full": _parse_bool,
     "claude_model": _norm_choice(("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
                                  "claude_model must be claude-opus-5-5, claude-sonnet-5-5 or claude-haiku-5-5"),
 }
@@ -6846,26 +6846,57 @@ def _pdf_wrap(text, cols, indent=0):
     return lines
 
 
-def transcript_pdf(title, meta, summary, calls, turns, note):
+def calls_heard(turns, spoken, calls):
+    seen = {}
+    for t, raw in zip(turns, spoken):
+        up = t["text"].upper()
+        said = calls_spoken(raw)
+        for c in calls:
+            if c in said or re.search(r"(?<![A-Z0-9])" + re.escape(c) + r"(?![A-Z0-9])", up):
+                seen.setdefault(c, []).append(t["ms"])
+    out = []
+    for c in calls:
+        at = seen.get(c, [])
+        out.append({"call": c, "first": at[0] if at else None, "n": len(at), "at": at[:40]})
+    out.sort(key=lambda h: (h["first"] is None, h["first"] or 0))
+    return out
+
+
+def _heard_line(h):
+    first = _hms(h["first"]) if h["first"] is not None else "-"
+    times = ", ".join(_hms(m) for m in h["at"])
+    more = f" (+{h['n'] - len(h['at'])})" if h["n"] > len(h["at"]) else ""
+    return f"{h['call']:<10} {first:>8}  {h['n']:>3}x  {times}{more}"
+
+
+def transcript_pdf(title, meta, heard, summary, turns, note):
     rows = [("F2", 15, title[:58], 0)]
     for m in meta:
         rows.append(("F1", 9, m, 4))
+    rows.append(("F3", 10, f"Callsigns heard ({len(heard)})", 14))
+    if heard:
+        rows.append(("F3", 9, f"{'Callsign':<10} {'First':>8}  {'Times':>4}  Heard at", 4))
+        for h in heard:
+            first = True
+            for ln in _pdf_wrap(_heard_line(h), PDF_COLS, 26):
+                rows.append(("F1", 10, ln, 3 if first else 1))
+                first = False
+    else:
+        rows.append(("F1", 10, "None recognised.", 2))
     if summary:
         rows.append(("F3", 10, "Summary", 14))
         for ln in _pdf_wrap(summary, PDF_COLS):
             rows.append(("F1", 10, ln, 2))
-    rows.append(("F3", 10, "Stations heard", 14))
-    for ln in _pdf_wrap(", ".join(calls) if calls else "None recognised.", PDF_COLS):
-        rows.append(("F1", 10, ln, 2))
-    rows.append(("F3", 10, "Transcript", 14))
-    if not turns:
-        rows.append(("F1", 10, "No speech was recognised.", 2))
-    for t in turns:
-        head = f"[{_hms(t['ms'])}] " + (f"{t['speaker']}: " if t.get("speaker") else "")
-        first = True
-        for ln in _pdf_wrap(head + t["text"], PDF_COLS, 11):
-            rows.append(("F1", 10, ln, 6 if first else 1))
-            first = False
+    if turns is not None:
+        rows.append(("F3", 10, "Transcript", 14))
+        if not turns:
+            rows.append(("F1", 10, "No speech was recognised.", 2))
+        for t in turns:
+            head = f"[{_hms(t['ms'])}] " + (f"{t['speaker']}: " if t.get("speaker") else "")
+            first = True
+            for ln in _pdf_wrap(head + t["text"], PDF_COLS, 11):
+                rows.append(("F1", 10, ln, 6 if first else 1))
+                first = False
     for i, ln in enumerate(_pdf_wrap(note, PDF_COLS + 10)):
         rows.append(("F1", 8, ln, 0 if i else 14))
     pages, cur, y = [], [], PDF_H - PDF_M
@@ -6889,7 +6920,7 @@ def transcript_pdf(title, meta, summary, calls, turns, note):
         parts = []
         for font, size, text, y in page:
             parts.append(b"BT /%s %g Tf %d %.2f Td (%s) Tj ET" % (font.encode(), size, PDF_M, y, _pdf_bytes(text)))
-        foot = f"Node Recorder transcript - page {pi} of {n}"
+        foot = f"Node Recorder - page {pi} of {n}"
         parts.append(b"BT /F1 8 Tf %d %d Td (%s) Tj ET" % (PDF_M, PDF_M - 20, _pdf_bytes(foot)))
         stream = zlib.compress(b"\n".join(parts), 6)
         objs.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(stream) + stream + b"\nendstream")
@@ -7224,9 +7255,10 @@ def transcribe_one(stem):
     model_c = _cfg_get("claude_model")
     cleaned = [{"speaker": "", "text": t["text"], "fixed": False} for t in turns]
     calls, summary, errors = [], "", []
+    full = bool(_cfg_get("transcribe_full"))
     if key and turns and not _tr_cancelled():
         _tr_set(phase="cleaning up with Claude", progress=100)
-        cleaned, calls, summary, errors = claude_clean(turns, label, key, model_c, _cfg_get("transcribe_summary"))
+        cleaned, calls, summary, errors = claude_clean(turns, label, key, model_c, full)
     if _tr_cancelled():
         return False, "cancelled"
     final = [{"ms": t["ms"], "speaker": c["speaker"], "text": c["text"]} for t, c in zip(turns, cleaned)]
@@ -7234,6 +7266,7 @@ def transcribe_one(stem):
     for c in calls_in_text(text_all) + calls_spoken(" ".join(t["text"] for t in turns)):
         if c not in calls:
             calls.append(c)
+    heard = calls_heard(final, [t["text"] for t in turns], calls)
     did_clean = any(c["fixed"] for c in cleaned)
     secs = segs[-1][1] // 1000 if segs else 0
     node = _cfg_get("node")
@@ -7242,11 +7275,14 @@ def transcribe_one(stem):
             + (f" - {secs // 60} min {secs % 60} s of speech" if secs else ""),
             (f"Cleaned up by {CLAUDE_MODELS.get(model_c, model_c)}" if did_clean else "Speech-to-text only (not cleaned up)")
             + f"; speech engine whisper.cpp {_cfg_get('transcribe_model')}"]
-    note = ("A machine transcript: words may be wrong, and nothing here was checked by a person. "
-            "[?] marks a word Claude changed on a guess. Times are from the start of the recording.")
+    note = ("Made by machine from the recording: a callsign may be missed or wrong, and nothing here was checked "
+            "by a person. Times are from the start of the recording.")
+    if full:
+        note += " [?] marks a word Claude changed on a guess."
     if errors:
         note += " Cleanup note: " + errors[0]
-    pdf = transcript_pdf("Transcript: " + label, meta, summary, calls, final, note)
+    pdf = transcript_pdf(("Transcript: " if full else "Callsigns: ") + label, meta, heard,
+                         summary if full else "", final if full else None, note)
     pdir = transcript_pdf_dir()
     path = os.path.join(pdir, stem + ".pdf")
     try:
@@ -7257,8 +7293,9 @@ def transcribe_one(stem):
         return False, f"could not save the PDF in {pdir}: {exc}"
     CALLSIGNS.add(stem, when, calls)
     TRANSCRIPTS.put(stem, status="done", error=errors[0] if errors else "", pdf=path, cleaned=did_clean,
-                    claude_model=model_c if did_clean else "", calls=calls[:60], secs=secs, turns=len(final),
-                    summary=summary[:600], at=datetime.now().isoformat(timespec="seconds"))
+                    claude_model=model_c if did_clean else "", calls=calls[:60], secs=secs, full=full,
+                    heard=[{"call": h["call"], "first": h["first"], "n": h["n"]} for h in heard[:60]], turns=len(final),
+                    summary=summary[:600] if full else "", at=datetime.now().isoformat(timespec="seconds"))
     return True, f"{len(final)} lines, {len(calls)} callsigns, saved {path}"
 
 
@@ -7407,6 +7444,59 @@ def whisper_install(body):
     return {"ok": True, "message": "Installing. Building the speech engine takes a long time on a Pi; the page shows its progress."}
 
 
+TR_APT = {
+    "build": {"label": "Build tools", "pkgs": "build-essential cmake git ca-certificates", "bins": ("cc", "make", "cmake", "git"),
+              "note": "Compiler, cmake and git: needed to build the speech engine."},
+    "opus": {"label": "opusdec", "pkgs": "opus-tools", "bins": ("opusdec",),
+             "note": "Reads .opus recordings so they can be transcribed (MP3, WAV and FLAC need nothing)."},
+}
+
+
+def tr_apt_ready(key):
+    return all(shutil.which(b) for b in TR_APT[key]["bins"])
+
+
+def _tr_apt_run(key):
+    pkgs = TR_APT[key]["pkgs"]
+    script = ("export DEBIAN_FRONTEND=noninteractive; "
+              "echo '$ apt-get update'; apt-get update -q -o DPkg::Lock::Timeout=120 || exit 1; echo; "
+              f"echo '$ apt-get install -y --no-install-recommends {pkgs}'; "
+              f"apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 {pkgs} || exit 1")
+    rc = 1
+    try:
+        proc = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, text=True, errors="replace")
+        for line in proc.stdout:
+            _wh_line(line.rstrip("\n"))
+        rc = proc.wait()
+    except OSError as exc:
+        _wh_line(f"could not run apt-get: {exc}")
+    ok = rc == 0 and tr_apt_ready(key)
+    with _wh_job_lock:
+        _wh_job["lines"].append("")
+        _wh_job["lines"].append(f"{TR_APT[key]['label']} installed." if ok else f"apt-get did not finish (exit {rc}).")
+        _wh_job["rc"] = 0 if ok else (rc or 1)
+        _wh_job["running"] = False
+    log_event(f"{pkgs} installed from the Setup tab" if ok else f"{pkgs} install failed (exit {rc})", "ok" if ok else "err")
+
+
+def tr_apt_install(body):
+    key = str((body or {}).get("pkg", "")).strip()
+    if key not in TR_APT:
+        return {"ok": False, "error": "Unknown package."}
+    if os.geteuid() != 0:
+        return {"ok": False, "error": "Installing needs root: run Node Recorder as root."}
+    if tr_apt_ready(key):
+        return {"ok": True, "message": f"{TR_APT[key]['label']} is already installed."}
+    with _wh_job_lock:
+        if _wh_job["running"]:
+            return {"ok": False, "error": "An install is already running."}
+        _wh_job.update(running=True, rc=None, model="")
+        _wh_job["lines"].clear()
+    threading.Thread(target=_tr_apt_run, args=(key,), name="transcribe-apt", daemon=True).start()
+    return {"ok": True, "message": f"Installing {TR_APT[key]['pkgs']}..."}
+
+
 def transcripts_view():
     d = storage_pick()["path"]
     items = TRANSCRIPTS.all()
@@ -7431,7 +7521,9 @@ def transcripts_view():
         rows.append({"stem": stem, "name": name, "label": label, "size": size, "status": status,
                      "error": e.get("error", "") if status != "working" else "",
                      "pdf": bool(e.get("pdf")) and os.path.isfile(e.get("pdf", "")) and status == "done",
-                     "cleaned": bool(e.get("cleaned")), "calls": list(e.get("calls", []))[:12],
+                     "cleaned": bool(e.get("cleaned")), "calls": list(e.get("calls", []))[:60],
+                     "heard": [{"call": str(h.get("call", "")), "at": _hms(h["first"]) if isinstance(h.get("first"), int) else "",
+                                "n": int(h.get("n") or 0)} for h in (e.get("heard") or []) if isinstance(h, dict)][:60],
                      "summary": e.get("summary", "")})
         if len(rows) >= TRANSCRIPT_LIST:
             break
@@ -7442,9 +7534,11 @@ def transcripts_view():
     return {"ok": True, "items": rows, "queue": q, "job": job, "engine": bool(whisper_path()), "models": models,
             "model": _cfg_get("transcribe_model"), "auto": _cfg_get("transcribe_auto"),
             "claude": {"key": bool(claude_key_get()), "on": _cfg_get("transcribe_claude"),
-                       "model": _cfg_get("claude_model"), "summary": _cfg_get("transcribe_summary"),
+                       "model": _cfg_get("claude_model"), "full": _cfg_get("transcribe_full"),
                        "models": [{"id": k, "label": v} for k, v in CLAUDE_MODELS.items()]},
-            "pdf_dir": transcript_pdf_dir(), "calls": len(CALLSIGNS.view())}
+            "pdf_dir": transcript_pdf_dir(), "calls": len(CALLSIGNS.view()),
+            "apt": [{"id": k, "label": v["label"], "pkgs": v["pkgs"], "note": v["note"], "installed": tr_apt_ready(k)}
+                    for k, v in TR_APT.items()]}
 
 
 def transcript_pdf_file(stem):
@@ -8472,7 +8566,7 @@ code{background:var(--card2);border:1px solid var(--line);border-radius:4px;padd
 .enc-opt{border-top:1px solid var(--line);padding:4px 0}.enc-opt p{margin:2px 0 4px}
 .tr-row{border-top:1px solid var(--line);padding:8px 0}.tr-row .row{margin:6px 0 0}
 .tr-top{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}.tr-name{font-weight:700;overflow-wrap:anywhere}
-.tr-row p{margin:3px 0}.tr-calls{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.tr-row p{margin:3px 0}.tr-calls{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}.tr-heard{margin:4px 0;width:auto}.tr-heard td{padding:1px 12px 1px 0}
 dialog.setup-dlg{box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto}
 #conv-term,#trs-term{max-height:260px;overflow:auto;margin:6px 0;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#05080f;color:#c8f7c5;border:1px solid var(--line);border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-all}
 #log .err{color:var(--red)}#log .warn{color:var(--amber)}#log .ok{color:var(--accent)}
@@ -9697,7 +9791,7 @@ function trStatus(it) {
   if (it.status === 'queued') return 'waiting';
   if (it.status === 'working') return 'transcribing';
   if (it.status === 'failed') return 'failed';
-  if (it.status === 'done') return it.cleaned ? 'done, cleaned up' : 'done (speech-to-text only)';
+  if (it.status === 'done') return (it.heard.length || it.calls.length) + ' callsigns' + (it.cleaned ? ', checked by Claude' : '');
   return '';
 }
 function trLine(cls, text) {
@@ -9712,6 +9806,21 @@ function trBtn(text, cls, fn) {
   b.addEventListener('click', fn);
   return b;
 }
+function trHeard(heard) {
+  const t = document.createElement('table');
+  t.className = 'small tr-heard';
+  heard.forEach((h) => {
+    const tr = document.createElement('tr');
+    [h.call, h.at, h.n + '×'].forEach((v, i) => {
+      const td = document.createElement('td');
+      td.textContent = v;
+      if (i === 0) td.className = 'mono';
+      tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+  return t;
+}
 function trRow(it, engine) {
   const row = document.createElement('div');
   row.className = 'tr-row';
@@ -9723,7 +9832,9 @@ function trRow(it, engine) {
   st.className = 'muted small'; st.textContent = [trStatus(it), (it.size / 1048576).toFixed(1) + ' MB'].filter((x) => x).join(' · ');
   top.appendChild(name); top.appendChild(st);
   row.appendChild(top);
-  if (it.calls.length) row.appendChild(trLine('small tr-calls', it.calls.join(' ')));
+  if (it.heard.length) row.appendChild(trHeard(it.heard));
+  else if (it.calls.length) row.appendChild(trLine('small tr-calls', it.calls.join(' ')));
+  else if (it.status === 'done') row.appendChild(trLine('small muted', 'No callsigns recognised.'));
   if (it.summary) row.appendChild(trLine('small', it.summary));
   if (it.error) row.appendChild(trLine('small ' + (it.status === 'failed' ? 'err' : 'muted'), it.error));
   const btns = document.createElement('div');
@@ -9841,6 +9952,35 @@ function trsBuild(d) {
   d.claude.models.forEach((m) => addOption(sel, m.id, m.label));
   trsBuilt = true;
 }
+function trsApt(list, run) {
+  const box = $('trs-apt');
+  box.textContent = '';
+  list.forEach((a) => {
+    const row = document.createElement('div');
+    row.className = 'enc-opt';
+    const head = document.createElement('div');
+    head.className = 'row';
+    const name = document.createElement('b');
+    name.textContent = a.label;
+    const st = document.createElement('span');
+    st.className = 'small ' + (a.installed ? 'ok' : 'muted');
+    st.textContent = a.installed ? 'installed' : 'not installed';
+    head.appendChild(name); head.appendChild(st);
+    if (!a.installed) {
+      const b = trBtn('Install (apt)', 'btn', () => trsAptGo(a.id));
+      b.disabled = run;
+      head.appendChild(b);
+    }
+    row.appendChild(head);
+    row.appendChild(trLine('muted small', a.note + ' apt package: ' + a.pkgs + '.'));
+    box.appendChild(row);
+  });
+}
+async function trsAptGo(id) {
+  note('trs-msg', '', 'Starting...');
+  setMsg('trs-msg', await post('/api/transcripts/apt', {pkg: id}));
+  loadTrs();
+}
 function trsPicked() {
   const r = document.querySelector('input[name="cfg-transcribe_model"]:checked');
   return r ? r.value : 'base.en';
@@ -9857,11 +9997,12 @@ async function loadTrs() {
     if (r) r.checked = true;
     $('cfg-transcribe_auto').checked = !!d.auto;
     $('cfg-transcribe_claude').checked = !!d.claude.on;
-    $('cfg-transcribe_summary').checked = !!d.claude.summary;
+    $('cfg-transcribe_full').checked = !!d.claude.full;
     $('cfg-claude_model').value = d.claude.model;
   }
   d.models.forEach((m) => put('trs-st-' + m.id.replace('.', '-'), m.installed ? 'downloaded' : 'not downloaded'));
   put('trs-engine', d.engine ? 'whisper.cpp is installed.' : 'whisper.cpp is not installed.');
+  trsApt(d.apt, run);
   const picked = d.models.find((m) => m.id === trsPicked());
   const ready = d.engine && picked && picked.installed;
   $('trs-install').textContent = d.engine ? 'Download model' : 'Install speech engine';
@@ -9884,7 +10025,7 @@ async function loadTrs() {
 async function saveTrs() {
   note('trs-msg', '', 'Saving...');
   setMsg('trs-msg', await post('/api/config', {transcribe_auto: $('cfg-transcribe_auto').checked,
-    transcribe_claude: $('cfg-transcribe_claude').checked, transcribe_summary: $('cfg-transcribe_summary').checked,
+    transcribe_claude: $('cfg-transcribe_claude').checked, transcribe_full: $('cfg-transcribe_full').checked,
     claude_model: $('cfg-claude_model').value, transcribe_model: trsPicked()}));
   loadTrs();
 }
@@ -10691,7 +10832,7 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div id="tr-rows"></div>
 <div id="tr-none" class="muted small hidden">No recordings yet.</div>
 <div id="tr-msg" class="msg"></div>
-<p class="muted small">Each transcript is saved as a PDF in <span id="tr-dir" class="mono">-</span>, so Pibrary lists it under PDF, Transcripts. It is a machine transcript: words may be wrong, and [?] marks a word Claude changed on a guess.</p>
+<p class="muted small">Each recording's callsigns, with the time each was first heard and how often, are saved as a PDF in <span id="tr-dir" class="mono">-</span>, so Pibrary lists it under PDF, Transcripts. They are found by machine: a callsign may be missed or wrong.</p>
 </div>
 </div>
 <div class="card fold" id="cd-calls">
@@ -10707,21 +10848,23 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div class="card fold" id="cd-trs">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-trs"><span class="fold-t">Transcript settings</span><span class="fold-sum" id="sum-trs"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-trs">
-<p class="muted small">Node Recorder can turn recordings into text on this Pi with whisper.cpp, have Claude clean the text up, and save it as a PDF in Pibrary. The audio never leaves the Pi. With Claude cleanup on, only the text is sent to Anthropic.</p>
+<p class="muted small">Node Recorder can listen to recordings on this Pi with whisper.cpp, have Claude check the text, and save each recording's list of callsigns, with the times they were heard, as a PDF in Pibrary. The audio never leaves the Pi. With Claude cleanup on, only the text is sent to Anthropic.</p>
 <h3 style="margin:14px 0 4px">1. Speech engine</h3>
 <p id="trs-engine" class="small">-</p>
 <div id="trs-models"></div>
+<div id="trs-apt"></div>
 <div class="row"><button id="trs-install" class="btn primary hidden" type="button">Install speech engine</button></div>
 <pre id="trs-term" class="hidden" aria-live="polite"></pre>
 <p class="muted small">The speech engine is built on this Pi, once. That can take an hour or more on a Pi Zero 2 W and needs about 500 MB free on the SD card; recordings keep working meanwhile. Transcripts run at the lowest priority, one at a time, and never while a recording is running.</p>
 <h3 style="margin:14px 0 4px">2. Claude cleanup</h3>
 <div class="row"><label><input type="checkbox" id="cfg-transcribe_claude"> Clean up with Claude</label>
-<label><input type="checkbox" id="cfg-transcribe_summary"> Add a summary</label></div>
+</div>
+<div class="row"><label><input type="checkbox" id="cfg-transcribe_full"> Also put the full text and a summary in the PDF</label></div>
 <div class="row"><label>Model <select id="cfg-claude_model"></select></label></div>
 <div class="row"><label>Anthropic API key <input type="password" id="trs-key" autocomplete="off" maxlength="300" placeholder="sk-ant-..." style="width:220px"></label></div>
 <div class="row"><button id="trs-key-save" class="btn" type="button">Save key</button><button id="trs-key-test" class="btn" type="button">Test key</button><button id="trs-key-del" class="btn danger" type="button">Remove key</button></div>
 <p id="trs-key-st" class="muted small"></p>
-<p class="muted small">Create the key at console.anthropic.com (a Console account is separate from a claude.ai subscription and is billed by use). The key is kept on this Pi only, readable by root, and is never shown again. An hour of net talk costs about 30 cents on Opus 5.5 and under a cent on Haiku 5.5. Claude fixes misheard words from context, writes callsigns properly and marks guesses with [?].</p>
+<p class="muted small">Create the key at console.anthropic.com (a Console account is separate from a claude.ai subscription and is billed by use). The key is kept on this Pi only, readable by root, and is never shown again. An hour of net talk costs about 30 cents on Opus 5.5 and under a cent on Haiku 5.5. Claude fixes misheard words from context and writes spoken callsigns properly, so fewer are missed.</p>
 <h3 style="margin:14px 0 4px">3. When</h3>
 <div class="row"><label><input type="checkbox" id="cfg-transcribe_auto"> Transcribe every new recording</label></div>
 <div class="row"><button id="trs-save" class="btn primary" type="button">Save</button></div>
@@ -10885,6 +11028,7 @@ _POST_ACTIONS = {
     "/api/convert/install": (encoder_install, ()),
     "/api/transcripts/start": (transcribe_start, ()),
     "/api/transcripts/cancel": (transcribe_cancel, ()),
+    "/api/transcripts/apt": (tr_apt_install, ()),
     "/api/transcripts/install": (whisper_install, ()),
     "/api/claude/key": (claude_key_set, ()),
     "/api/claude/test": (claude_test, ()),
