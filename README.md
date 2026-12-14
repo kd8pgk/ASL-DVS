@@ -50,7 +50,7 @@ SysMon and the Dashboard come in two builds:
 
 - **Full build:** for a Pi 3, 4 or 5.
 - **Pi Zero 2 W fork:** a lighter build for the 512 MB Pi Zero 2 W.
-  - **SysMon:** drops the Net, Zello, SVX and AI tabs.
+  - **SysMon:** drops the Net, Zello and SVX tabs.
   - **Dashboard:** keeps every tab, including Phone and all digital modes. It searches the AllStar and EchoLink lists from disk instead of memory, and polls less often.
 
 All the other tools are **common**, with one build for every node.
@@ -59,7 +59,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_0_20261214.py` | `sysmon_pi02w_v6_13_107_20261211.py` | `instmon_v2_125_0_20261211.py` |
+| File name | `sysmon_v6_14_0_20261214.py` | `sysmon_pi02w_v6_13_108_20261214.py` | `instmon_v2_125_0_20261211.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -89,7 +89,7 @@ Phone dialplan guide (PDF, 31 pages): dialplan nuts and bolts, stock ASL3 next t
 Idealized node configuration (PDF, 14 pages): the target ASL3 + DVSwitch + USRP2M17 bridge-node files, port map, services and firewall for a clean build, with no identity data (placeholders only):
 [`docs/ASL-DVS_Idealized_Node_Configuration.pdf`](docs/ASL-DVS_Idealized_Node_Configuration.pdf)
 
-User manual (PDF, 110 pages): every tool, tab and button, with SysMon and 44helper in depth, troubleshooting, and port, file and service tables. Pi Zero 2 W edition with full-build notes. The source is in `docs/src/user_manual/`:
+User manual (PDF, 124 pages): every tool, tab and button, with SysMon and 44helper in depth, troubleshooting, and port, file and service tables. Pi Zero 2 W edition with full-build notes. The source is in `docs/src/user_manual/`:
 [`docs/ASL-DVS_User_Manual.pdf`](docs/ASL-DVS_User_Manual.pdf)
 
 44helper manual (PDF, 51 pages): every 44helper tab and card in detail: the tunnel modes (split, half, full with exceptions, full) side by side, the half-tunnel and exceptions cards with all their checks, every installer step, Update, System Optimization, Config, troubleshooting and a file and routing reference. The source is in `docs/src/44helper_manual/`:
@@ -540,7 +540,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `nodecontrol_v9_3_128_20261211.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_130_20261211.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_0_20261214.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_107_20261211.py` | SysMon, Pi Zero 2 W (current) |
+| `sysmon_pi02w_v6_13_108_20261214.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_125_0_20261211.py` | common |
 | `wifimon_v5_67_0_20261212.py` | common |
 | `44helper_v0_1_94_20261212.py` | common |

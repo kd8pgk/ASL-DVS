@@ -13,7 +13,7 @@
       <div class="brand">NODE CONTROLLER</div>
       <div class="brand-sub">ALLSTARLINK · DVSWITCH · RASPBERRY PI</div>
     </div>
-    <div class="ed"><b>Pi Zero 2 W edition</b><br>Edition 2026-11-10</div>
+    <div class="ed"><b>Pi Zero 2 W edition</b><br>Edition 2026-12-14</div>
   </div>
   <div class="body">
     <h1>User Manual<br><span>The Node Controller Suite</span></h1>
@@ -29,7 +29,7 @@
     <table>
       <tr><th>Tool</th><th>File</th><th>Version</th></tr>
       <tr><td>Dashboard</td><td class="mono">nodecontrol_pi02w_v9_3_108_20261108.py</td><td>9.3.108-pi02w</td></tr>
-      <tr><td>SysMon</td><td class="mono">sysmon_pi02w_v6_13_101_20261207.py</td><td>6.13.101-pi02w</td></tr>
+      <tr><td>SysMon</td><td class="mono">sysmon_pi02w_v6_13_108_20261214.py</td><td>6.13.108-pi02w</td></tr>
       <tr><td>44helper</td><td class="mono">44helper_v0_1_19_20261108.py</td><td>0.1.19</td></tr>
       <tr><td>instmon</td><td class="mono">instmon_v2_99_0_20261110.py</td><td>2.99.0</td></tr>
       <tr><td>wifimon</td><td class="mono">wifimon_v5_49_0_20261107.py</td><td>5.49.0</td></tr>
@@ -39,7 +39,7 @@
       <tr><td>Pibrary</td><td class="mono">pibrary_v0_16_1_20261104.py</td><td>0.16.1</td></tr>
       <tr><td>Terminal Monitor</td><td class="mono">termon_v0_2_4_20261109.py</td><td>0.2.4</td></tr>
       <tr><td>Uninstaller</td><td class="mono">uninstall_all_v1_10_0_20261110.sh</td><td>1.10.0</td></tr>
-      <tr><td>SysMon <span class="badge full">FULL</span></td><td class="mono">sysmon_v6_13_113_20261207.py</td><td>6.13.113</td></tr>
+      <tr><td>SysMon <span class="badge full">FULL</span></td><td class="mono">sysmon_v6_14_0_20261214.py</td><td>6.14.0</td></tr>
       <tr><td>Dashboard <span class="badge full">FULL</span></td><td class="mono">nodecontrol_v9_3_104_20261108.py</td><td>9.3.104</td></tr>
     </table>
   </div>
@@ -57,7 +57,7 @@
     <li><span class="no">3</span>SysMon basics and live status: Overview, Services, Ports, Journal</li>
     <li><span class="no">4</span>Node and DVSwitch health: ASL-DVS, STFU, M17, Phone</li>
     <li><span class="no">5</span>System care: Tune, Hardware, SD Card, Edit</li>
-    <li><span class="no">6</span>Firewall, Reg and the full-build tabs: Net, Zello, SVX</li>
+    <li><span class="no">6</span>Firewall, Reg, AI and the full-build tabs: Net, Zello, SVX</li>
     <li class="pt">Part III · 44helper</li>
     <li><span class="no">7</span>44helper basics: Overview, Services, Ports, firewall cards, Actions Log</li>
     <li><span class="no">8</span>44Net and remote access: Router Install, Tunnels, Nodes, Cloudflare</li>
@@ -216,7 +216,7 @@ sudo systemctl status sysmon</pre>
 
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--yel)">SYSMON</span><span class="meta">v6.13.101-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--yel)">SYSMON</span><span class="meta">v6.13.108-pi02w</span></div>
       <div class="tabs">
         <span class="tab on" style="background:rgb(0,255,229)">Overview</span>
         <span class="tab" style="border-color:rgb(0,255,229)">Services</span>
@@ -234,10 +234,11 @@ sudo systemctl status sysmon</pre>
         <span class="tab off">Zello</span>
         <span class="tab off">SVX</span>
         <span class="tab" style="border-color:rgb(180,140,255)">SD Card</span>
+        <span class="tab" style="border-color:rgb(94,234,212)">AI</span>
         <span class="tab" style="border-color:rgb(255,208,64)">Edit</span>
       </div>
     </div>
-    <figcaption><b>Figure 1.3 · Illustration.</b> SysMon (port 9999). The 14 solid tabs are in the Pi Zero 2 W build.
+    <figcaption><b>Figure 1.3 · Illustration.</b> SysMon (port 9999). The 15 solid tabs are in the Pi Zero 2 W build.
       The 3 faded tabs (Net, Zello, SVX) are <span class="badge full">FULL</span> build only. The Firewall tab is back in
       the Pi Zero 2 W build from 6.13.100-pi02w. Zello shows only when its bridge is installed.</figcaption>
   </figure>
@@ -289,7 +290,7 @@ sudo systemctl status sysmon</pre>
     <div class="box"><h4 style="color:var(--org)">Full build <span class="badge full">FULL</span></h4>
       <p>For a Pi 3, 4 or 5.</p>
       <ul><li>Dashboard: the same tabs, and it keeps the lists in memory.</li>
-        <li>SysMon: all 17 tabs. Chapter 6 covers the three extra ones, with the Firewall and Reg tabs.</li></ul></div>
+        <li>SysMon: all 18 tabs. Chapter 6 covers the three extra ones, with the Firewall, Reg and AI tabs.</li></ul></div>
   </div>
   <p><b>Which build am I running?</b> Look at the version in the page header. A Pi Zero 2 W build version ends
     in <code>-pi02w</code>, for example <code>6.13.67.11-pi02w</code>. A full build version doesn't, for example
@@ -547,7 +548,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
     <li>SysMon basics and live status</li>
     <li>Node and DVSwitch health</li>
     <li>System care</li>
-    <li>Firewall, Reg and the full-build tabs</li>
+    <li>Firewall, Reg, AI and the full-build tabs</li>
   </ol>
 </section>
 
@@ -576,7 +577,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
     editor's header stays pinned above the file text (6.13.82-pi02w, full build 6.13.94).</p>
   <figure>
     <div class="mock">
-      <div class="bar"><span class="ttl" style="color:var(--yel)">N0CALL · Node &lt;NODE&gt;</span><span class="meta">UP 3:12:44 · Log Out · v6.13.101-pi02w</span></div>
+      <div class="bar"><span class="ttl" style="color:var(--yel)">N0CALL · Node &lt;NODE&gt;</span><span class="meta">UP 3:12:44 · Log Out · v6.13.108-pi02w</span></div>
       <div class="row" style="padding-top:.5em"><span class="btn">Node Mon</span><span class="btn">DVSwitch</span><span class="btn">Cockpit</span><span class="btn">USRP2M17</span><span class="btn">WifiMon</span><span class="btn c">Node Control</span></div>
       <div class="cards">
         <div class="card"><b>Host</b><span class="v" style="color:var(--cyan)">node-pi</span></div>
@@ -587,7 +588,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
       <div class="tabs" style="padding-top:0">
         <span class="tab on" style="background:rgb(0,255,229)">Overview</span><span class="tab">Services</span><span class="tab">Ports</span><span class="tab">Firewall</span><span class="tab">Journal</span>
         <span class="tab">ASL-DVS</span><span class="tab">Reg</span><span class="tab">Phone</span><span class="tab">Tune</span><span class="tab">Hardware</span>
-        <span class="tab">STFU</span><span class="tab">M17</span><span class="tab">SD Card</span><span class="tab">Edit</span>
+        <span class="tab">STFU</span><span class="tab">M17</span><span class="tab">SD Card</span><span class="tab">AI</span><span class="tab">Edit</span>
       </div>
       <div class="row"><span class="txt" style="color:var(--bright)">Radio:</span><span class="btn">Radio 1</span><span class="btn">Radio 2</span><span class="btn">Radio 3</span><span class="btn">Radio 4</span><span class="btn">Radio 5</span>
         <span style="flex:1"></span><span class="btn">↻ Refresh</span><span class="btn" style="color:var(--org);border-color:var(--org)">⟳ Reboot</span><span class="btn" style="color:var(--red);border-color:var(--red)">⏻ Shutdown</span><span class="btn">⎋ Logout</span></div>
@@ -1124,7 +1125,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <b>Reload from file</b> discards your changes.</p>
   <table>
     <tr><th>Section</th><th>What it holds</th></tr>
-    <tr><td>Visible Tabs</td><td>Tick the tabs to show. Overview and Edit are always on. A hidden tab stops polling, though an SD card test already running carries on.</td></tr>
+    <tr><td>Visible Tabs</td><td>Tick the tabs to show. Overview and Edit are always on. A hidden tab stops polling, though an SD card test already running carries on. Hiding a tab also hides its send button on the AI tab (section 6.6).</td></tr>
     <tr><td>Identity</td><td>Callsign, node and label for SysMon's own use.</td></tr>
     <tr><td>Server</td><td>SysMon's port (9999) and bind address (0.0.0.0, meaning every interface). A change needs a SysMon restart, and a banner says so.</td></tr>
     <tr><td>Thresholds</td><td><b>NRestart warn</b> (3) and <b>NRestart crit</b> (10) colour the restart badge in the service panel. <b>CPU warn %</b> (50) and <b>RSS warn MiB</b> (200) turn the CPU and memory badges amber, with a ⚠, when a service is at or over them. All four load when the page opens.</td></tr>
@@ -1170,6 +1171,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
       <tr><td>Video / GPU memory</td><td><code>/boot/firmware/config.txt</code>: tags the vc4 overlay line with <code>#ASL-DVS-VIDEO-OFF#</code>; adds <code>[all] gpu_mem=16</code> between <code>#ASL-DVS-GPUMEM-BEGIN</code> and <code>-END</code></td><td><code>config.txt.asl_dvs.bak</code> on every write</td></tr>
       <tr><td>AMBE udev name</td><td><code>/etc/udev/rules.d/99-ambe-sysmon.rules</code> (USB IDs: 4 hex digits; name: letters, digits, <code>_</code> and <code>-</code>, up to 32)</td><td>—</td></tr>
       <tr><td>Edit Save</td><td><code>/etc/sysmon/sysmon.conf</code> (identity, server, thresholds, pinned list, visible tabs, hidden files)</td><td>—</td></tr>
+      <tr><td>AI tab</td><td><code>/etc/sysmon/ai.json</code>, 0600 (links, provider, model, checklist ticks, API keys); see section 6.6</td><td>—</td></tr>
     </table>
     <h3>Reads</h3>
     <ul>
@@ -1187,12 +1189,12 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
 
 <section class="chapter" id="ch6">
   <div class="kicker">Chapter 6 · SysMon</div>
-  <h1 class="ch">Firewall, Reg and the full-build tabs</h1>
-  <p class="ch-lede">Two tabs that both builds have, Firewall and Reg, and the three tabs the full SysMon build, for a
+  <h1 class="ch">Firewall, Reg, AI and the full-build tabs</h1>
+  <p class="ch-lede">Three tabs that both builds have, Firewall, Reg and AI, and the three tabs the full SysMon build, for a
     Pi 3, 4 or 5, adds: Net, Zello and SVX. The Pi Zero 2 W build leaves those three out to save memory. Everything in
     Chapters 3 to 5 also applies to the full build, which has the same tabs.</p>
-  <div class="call full"><span class="t">FULL BUILD</span>This chapter covers <code>sysmon_v6_13_113_20261207.py</code>
-    (version <code>6.13.113</code>) and <code>sysmon_pi02w_v6_13_101_20261207.py</code> (<code>6.13.101-pi02w</code>). On a Pi Zero 2 W you can install the full build with instmon's <b>Full build
+  <div class="call full"><span class="t">FULL BUILD</span>This chapter covers <code>sysmon_v6_14_0_20261214.py</code>
+    (version <code>6.14.0</code>) and <code>sysmon_pi02w_v6_13_108_20261214.py</code> (<code>6.13.108-pi02w</code>). On a Pi Zero 2 W you can install the full build with instmon's <b>Full build
     (override)</b> choice, but it uses about twice the memory.</div>
 
   <figure>
@@ -1202,9 +1204,9 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
       <span class="tab on" style="background:var(--org)">Reg</span><span class="tab">Phone</span><span class="tab">Tune</span><span class="tab">Hardware</span>
       <span class="tab on" style="background:var(--org)">Net</span><span class="tab">STFU</span><span class="tab">M17</span>
       <span class="tab on" style="background:var(--org)">Zello</span><span class="tab on" style="background:var(--org)">SVX</span><span class="tab">SD Card</span>
-      <span class="tab">Edit</span>
+      <span class="tab on" style="background:var(--org)">AI</span><span class="tab">Edit</span>
     </div></div>
-    <figcaption><b>Figure 6.1 · Illustration.</b> The full build's 17 tabs. The five highlighted are covered here; Net,
+    <figcaption><b>Figure 6.1 · Illustration.</b> The full build's 18 tabs. The six highlighted are covered here; Net,
       Zello and SVX are full build only.</figcaption>
   </figure>
 
@@ -1309,6 +1311,103 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <div class="call care"><span class="t">CAREFUL</span>Changing anything here needs the root login. The editor shows the file as it is, including the reflector
     password; the checks and the Connect card never show it.</div>
 
+  <h2 style="break-before:page"><span class="n">6.6</span>AI tab</h2>
+  <p>From 6.14.0 on the full build and 6.13.108-pi02w on the Pi Zero 2 W build. The AI tab turns any other tab into a plain-text report you can hand to an AI chat (Claude,
+    ChatGPT, Gemini or another) and ask what is wrong. It sits between SD Card and Edit, and you can hide it on the
+    Edit tab like the others. A node that saved its tab list before then gets the tab once; after the next save on
+    the Edit tab, the tick box is yours.</p>
+  <p>There are two ways to use it. <b>Copy and open</b> needs nothing set up: the report goes on the clipboard and
+    your AI site opens in a new browser tab, where you paste it. <b>Send by API</b> lets the node ask the AI itself and
+    show the answer on the page; it needs an API key, set up once with the checklist in the second card.</p>
+
+  <figure>
+    <div class="mock">
+      <div class="sect" style="color:rgb(94,234,212)">AI</div>
+      <div class="row"><span class="btn">Claude ▾</span><span class="btn c">Open AI ↗</span></div>
+      <div class="sect">Send a tab to the AI</div>
+      <div class="row"><span class="btn c">Overview →</span><span class="btn c">Services →</span><span class="btn c">Ports →</span><span class="btn c">Firewall →</span><span class="btn c">Journal →</span><span class="btn c">ASL-DVS →</span><span class="btn c">Reg →</span><span class="btn c">Phone →</span>
+        <span class="btn c">Tune →</span><span class="btn c">Hardware →</span><span class="btn c">Net →</span><span class="btn c">STFU →</span><span class="btn c">M17 →</span><span class="btn c">SVX →</span><span class="btn c">SD Card →</span></div>
+      <div class="row"><span class="txt">☑ Hide public IP addresses in the report</span></div>
+      <div class="sect">AI links</div>
+      <div class="row"><span class="txt">Claude · https://claude.ai/new</span><span class="txt">ChatGPT · https://chatgpt.com/</span><span class="txt">Gemini · https://gemini.google.com/app</span></div>
+      <div class="row"><span class="btn">+ Add link</span><span class="btn" style="color:var(--grn);border-color:var(--grn)">Save links</span></div>
+      <div class="sect" style="color:rgb(94,234,212)">Connect the node by API <span style="float:right;letter-spacing:0;text-transform:none">ready · claude-sonnet-5-5</span></div>
+      <div class="row"><span class="btn">Anthropic (Claude) ✓ ▾</span></div>
+      <div class="row" style="padding-bottom:.7em"><span class="txt">✓ 1 Choose a provider · ✓ 2 Account and credit · ✓ 3 Spending limit · ✓ 4 Create a key · ✓ 5 Reach · ✓ 6 Save the key · ✓ 7 Model · ✓ 8 Test call · ✓ 9 Ready</span></div>
+    </div>
+    <figcaption><b>Figure 6.2 · Illustration.</b> The AI tab on the full build: the AI card on top, the API
+      checklist below. Zello's button is missing here because the bridge is not installed.</figcaption>
+  </figure>
+  <div class="call note"><span class="t">PI ZERO 2 W</span>The Pi Zero 2 W build has the same tab, with no Net,
+    Zello or SVX buttons, since it has no such tabs. To save memory, the part of Python that makes web requests is
+    loaded only the first time the node sends by API, so until then the tab adds only about 0.5 MB to SysMon.</div>
+
+  <h3>The AI card</h3>
+  <table>
+    <tr><th>Part</th><th>What it does</th></tr>
+    <tr><td>AI site and <b>Open AI ↗</b></td><td>Pick one of your AI links from the drop-down; <b>Open AI ↗</b> opens it in a new browser tab. The choice is remembered on the node.</td></tr>
+    <tr><td>Send a tab to the AI</td><td>One button per tab: Overview, Services, Ports, Firewall, Journal, ASL-DVS, Reg, Phone, Tune, Hardware, Net, STFU, M17, Zello, SVX and SD Card (on the Pi Zero 2 W build, all but Net, Zello and SVX). A tab you hid on the Edit tab has no button, and Zello's shows only while its bridge is installed. A button shows the report first; nothing leaves the node yet.</td></tr>
+    <tr><td>Hide public IP addresses</td><td>On by default. Public addresses in the report become <code>[public IP]</code>. Private (192.168.x, 10.x), CGNAT, link-local and loopback addresses stay, since they help find the problem and mean nothing outside your network. The choice is remembered on the node.</td></tr>
+    <tr><td>AI links</td><td>Up to 6 links, each a name and an <code>https://</code> address. It starts with Claude, ChatGPT and Gemini. Edit them, add one with <b>+ Add link</b>, remove one with its ✕, then <b>Save links</b>. A link with a password in it, or one that is not https, is refused.</td></tr>
+  </table>
+
+  <h3>What a report holds</h3>
+  <p>The node builds the report itself from the same data the tab shows, as plain text: a header (SysMon version,
+    tab, host name, time) and then every field the tab reads. The Journal report is the system journal's warnings and
+    errors for the last 24 hours. A report is at most 48 KB; a longer one is cut (the Journal keeps its newest
+    lines) and the box says so.</p>
+  <p>Passwords, keys and tokens are <b>always</b> taken out and shown as <code>[hidden]</code>: any field whose name
+    says password, secret, key, token, cookie or credential, values the tab itself masks, and inside text, passwords
+    in <code>name = value</code> lines, <code>register =&gt;</code> lines, links with a sign-in, Bearer tokens,
+    private keys, WireGuard keys and API keys. SysMon's own check labels <i>key</i> and <i>pass</i> are kept, since
+    they are labels, not secrets.</p>
+  <div class="call care"><span class="t">CAREFUL</span>Read the report before you send it. The hiding catches the
+    usual places, but a secret written somewhere unusual (a comment, an odd setting name) could slip through. Your
+    callsign, node numbers and host name stay in the report; they are what the AI needs to help.</div>
+
+  <h3>The send box</h3>
+  <p>A send button opens a box with the report, its size, and a field for your own question (up to 2000
+    characters). With no question, the report goes with "tell me what needs attention". Then:</p>
+  <ul>
+    <li><b>Copy and open <i>site</i></b> copies the question and report to the clipboard and opens the AI site you
+      picked. Paste it in with Ctrl+V. For Claude and ChatGPT, a short report is also put straight into the chat box
+      for you.</li>
+    <li><b>Send by API (<i>provider</i>)</b> shows only once the node is connected (below). It asks first, because
+      the provider bills your account, then sends and shows the answer in the box, with the model and how long it
+      took. The answer is not saved.</li>
+  </ul>
+  <p>The box stays inside the window and scrolls on a small screen. From the same versions, SysMon's other popups do the same; the file editor stays a full-window page.</p>
+
+  <h3>Connect the node by API</h3>
+  <p>Pick a provider: <b>Anthropic (Claude)</b>, <b>OpenAI (ChatGPT)</b>, <b>Google (Gemini)</b>, <b>Mistral</b>,
+    <b>xAI (Grok)</b>, or <b>Custom</b> for a server that speaks the OpenAI chat API (Ollama or LM Studio on your
+    network, or OpenRouter). Each provider keeps its own key, model and ticks, so you can set up more than one and
+    switch. The checklist ticks itself as each step is done; a ✓ after a provider's name in the drop-down means
+    it is ready.</p>
+  <table>
+    <tr><th>Step</th><th>What to do</th></tr>
+    <tr><td>1 Choose a provider</td><td>Pick it in the drop-down above the steps.</td></tr>
+    <tr><td>2 Make an account and add credit</td><td>Follow the link to the provider's console and billing page and add a payment method or prepaid credit. API use is billed apart from any chat subscription (Claude Pro, ChatGPT Plus). Tick <b>Done</b>.</td></tr>
+    <tr><td>3 Set a monthly spending limit</td><td>Strongly advised: a small limit on the provider's limits page. One report costs a few cents or less. Tick <b>Done</b>.</td></tr>
+    <tr><td>4 Create an API key</td><td>On the provider's API keys page, make a key named for this node and copy it; most sites show it only once. Tick <b>Done</b>.</td></tr>
+    <tr><td>5 The node can reach the provider</td><td><b>Check now</b> tests from the node itself: the name lookup, a connection to the port and the secure (TLS) handshake. A failure says where to look: DNS (the Net tab on the full build, <code>/etc/resolv.conf</code> on the Pi Zero 2 W build), the firewall's outbound rules (Firewall tab) or the node's clock.</td></tr>
+    <tr><td>6 Save the key on the node</td><td>Paste the key and press <b>Save key</b>. From then on the page shows only its last four characters. <b>Forget key</b> removes it, after asking.</td></tr>
+    <tr><td>7 Choose a model</td><td><b>List models</b> asks the provider which models your key can use; pick one and press <b>Use</b>. Claude starts on Sonnet (<code>claude-sonnet-5-5</code>); the other providers have you pick one.</td></tr>
+    <tr><td>8 Test call</td><td><b>Run test</b> sends a one-word question and shows the answer and the time. A refused key, no credit or a wrong model is said in plain words.</td></tr>
+    <tr><td>9 Ready</td><td>The card's header says <b>ready</b> and the model, and <b>Send by API</b> appears in the send box.</td></tr>
+  </table>
+  <p>For <b>Custom</b>, steps 2 to 4 are left out and a <b>Server address</b> step asks for the address that
+    <code>/chat/completions</code> follows, for example <code>http://192.168.1.20:11434/v1</code> for Ollama or
+    <code>https://openrouter.ai/api/v1</code>. Its key is optional. Use plain http only for a server on your own
+    network.</p>
+  <div class="call note"><span class="t">NOTE</span>The key stays on the node, in <code>/etc/sysmon/ai.json</code>,
+    which only root can read. It is never sent back to the page, not even to you. Saving a new key or choosing a new
+    model clears the test, so <b>Send by API</b> waits until the test call passes again. Changing anything in this
+    card needs the root login.</div>
+  <div class="call care"><span class="t">CAREFUL</span><b>Send by API</b> spends your money. The node asks before
+    every send and allows at most 10 calls a minute, but only the provider's spending limit (step 3) protects you
+    from a large bill. Anyone with the root login to SysMon can send with your key.</div>
+
   <div class="uth">
     <span class="lbl">UNDER THE HOOD</span>
     <h2>How these tabs work</h2>
@@ -1337,6 +1436,27 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
       <li>The editor lists the <code>.conf</code> and <code>.json</code> files in <code>/usr/local/etc/svxlink</code> and its <code>svxlink.d</code> folder, and refuses any other name. A save writes <code>NAME.sysmon-bak</code> first and replaces the file in one step.</li>
       <li>A save is refused for an empty file, Windows line endings, JSON that does not parse, a line that is not <code>NAME=value</code>, a comment after a value (SvxLink reads it as part of the value), a port that is not a number, or a <code>LOGICS</code> or <code>LINKS</code> name with no section.</li>
       <li>Connect checks each field (host, port, password of at most 128 characters with no quote or backslash, talkgroup numbers) before it writes <code>svxlink.conf</code> and restarts <code>svxlink-usrp</code>.</li>
+    </ul>
+    <h3>AI</h3>
+    <ul>
+      <li>Routes: <code>GET /api/ai/config</code> (settings; a key appears only as its last four characters),
+        <code>GET /api/ai/snapshot?tab=</code> (the report), <code>GET /api/ai/models</code>, and the changes
+        <code>POST /api/ai/config</code>, <code>/api/ai/key</code>, <code>/api/ai/key/forget</code>,
+        <code>/api/ai/reach</code>, <code>/api/ai/test</code> and <code>/api/ai/ask</code>. Every route needs the login.</li>
+      <li>A report is built by calling the tab's own GET routes inside SysMon (no network) and writing their answers out
+        as indented text, secrets hidden by field name first and by text patterns after. The Journal report is
+        <code>journalctl -p warning --since -24h -n 400</code>. Cap 48 KB.</li>
+      <li><code>/api/ai/ask</code> takes only the tab name and your question; the node builds the report again itself,
+        so the page cannot send anything else with your key. A short instruction tells the AI the report is from an
+        AllStarLink node, that secrets were removed on purpose, and to answer in plain text.</li>
+      <li>Calls go out with Python's standard library: one at a time (a second gets "busy"), at most 10 a minute, 60 s
+        each, answers up to 4096 tokens, redirects never followed. Claude calls use the Messages API
+        (<code>anthropic-version: 2026-10-21</code>) with the server-side model fallback on and effort medium for
+        Claude's current models; OpenAI, Mistral, xAI and Custom use <code>/chat/completions</code>; Gemini uses
+        <code>generateContent</code>.</li>
+      <li><code>/etc/sysmon/ai.json</code> (0600, written whole and then renamed) holds the links, the chosen link and
+        provider, the hide-IP setting, and for each provider its model, the step ticks, the custom address, the key
+        and the last good test. It is read back through the same checks as new input.</li>
     </ul>
   </div>
 </section>
@@ -3399,7 +3519,10 @@ free -m; zramctl</pre>
     <tr><td class="mono">/etc/asl_dvs/local_api.key</td><td>key Node Talker uses to call the Dashboard</td><td>Dashboard, Node Talker</td></tr>
     <tr><td class="mono">/etc/asl_dvs/launch_no_*</td><td>memory-saver off switches</td><td>you</td></tr>
     <tr><td class="mono">/etc/asl_dvs/instmon_library/</td><td>tool versions, scripts, configs; <code>config/wg0.conf</code>; <code>config_restore/</code></td><td>instmon, 44helper</td></tr>
-    <tr><td class="mono">/etc/sysmon/sysmon.conf</td><td>SysMon settings, pinned list, radio presets</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/sysmon/sysmon.conf</td><td>SysMon settings, pinned list, radio presets. The Pi Zero 2 W build keeps its settings here from 6.13.103-pi02w; it moves them from <code>/etc/sysmon/</code> at start and leaves <code>/etc/sysmon</code> as a link, so older versions and the full build (which still uses <code>/etc/sysmon/</code>) find the same files</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/sysmon/ai.json</td><td>AI tab: links, provider, model, API keys (root only, 0600); <code>/etc/sysmon/ai.json</code> on the full build, the same file through the link</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/sysmon/boot_restore.json</td><td>boot options that were on when SysMon was uninstalled (mode 600); the next install puts them back if the record is under 30 minutes old, then deletes it. Written atomically from 6.13.102-pi02w</td><td>SysMon</td></tr>
+    <tr><td class="mono">/etc/asl_dvs/tls/node/</td><td>the node's one HTTPS certificate, served by SysMon (6.13.104-pi02w), the Pi Zero 2 W Dashboard, Node Talker, Node Recorder and Node Monitor. The first of them to start makes it, from Node Talker's certificate if there is one. SysMon's own <code>/etc/asl_dvs/sysmon_tls/</code> is kept for older versions and the full build</td><td>those tools</td></tr>
     <tr><td class="mono">/etc/44helper/44helper.conf</td><td>44helper settings, tunnels, router, peers; <code>[svxlink] use=</code> (bridge or radio) and <code>radio_reflector=</code></td><td>44helper</td></tr>
     <tr><td class="mono">/usr/local/etc/svxlink/svxlink.conf · svxlink.d/</td><td>SvxLink config; copies <code>.44helper-bak</code> (first), <code>.44helper-prev</code> (before the last change) and <code>.sysmon-bak</code> (SysMon's editor)</td><td>44helper, SysMon (SVX tab), you</td></tr>
     <tr><td class="mono">/etc/asl_dvs/nodemon.conf</td><td>Node Monitor settings</td><td>Node Monitor</td></tr>
@@ -3408,7 +3531,9 @@ free -m; zramctl</pre>
     <tr><td class="mono">/var/log/wifimon/</td><td>shutdown reports</td><td>wifimon</td></tr>
     <tr><td class="mono">/etc/NetworkManager/conf.d/90-wifimon-keepoff.conf</td><td>WiFi adapters set to Keep off (5.38.0)</td><td>wifimon</td></tr>
     <tr><td class="mono">/var/lib/44helper/boot.log · boots/</td><td>one line per boot; saved boot reports, newest 5 (0.0.209)</td><td>44helper</td></tr>
-    <tr><td class="mono">/run/asl_dvs/auth_session.json</td><td>shared Dashboard and SysMon logins</td><td>Dashboard, SysMon</td></tr>
+    <tr><td class="mono">/run/asl_dvs/auth_session.json</td><td>shared logins (RAM). From SysMon 6.13.107-pi02w one login covers the pages on http and https: a tool on https sets both <code>asl_dvs_session</code> and <code>__Host-asl_dvs_session</code>, and logout clears both</td><td>Dashboard, SysMon, Node Talker, Node Monitor</td></tr>
+    <tr><td class="mono">/run/asl_dvs/tools/</td><td>ports registry (RAM): one <code>&lt;tool&gt;.json</code> per running tool with its port, scheme, version and process number, so quick links follow a changed port (SysMon from 6.13.105-pi02w)</td><td>each tool at start</td></tr>
+    <tr><td class="mono">/var/lib/asl_dvs/owned_files.json</td><td>system drop-in files each tool may write, for the uninstaller (1.12.0 and later) to remove (SysMon from 6.13.105-pi02w)</td><td>SysMon, wifimon, 44helper</td></tr>
     <tr><td class="mono">/run/44helper/sessions.json</td><td>44helper logins</td><td>44helper</td></tr>
     <tr><td class="mono">/etc/wireguard/wg0.conf</td><td>44Net tunnel (mode 600)</td><td>44helper</td></tr>
     <tr><td class="mono">/etc/firewalld/zones/44NetConnect.xml</td><td>44Net firewall zone</td><td>44helper</td></tr>

@@ -1,6 +1,18 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_107_20261211.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_108_20261214.py`. Newest entries first.
+
+## 6.13.108-pi02w (2026-12-14)
+
+The AI tab, from the full build's 6.14.0. This is a release: new routes, a new tab and page logic.
+
+- **AI tab**, between SD Card and Edit, with a checkbox on the Edit page. A node that saved its visible tabs before this release shows it once (`ui.ai_tab` marks that the list has been saved since).
+- **AI card:** a drop-down of AI sites with **Open AI ↗**, up to 6 links you can name and edit (Claude, ChatGPT and Gemini to start; `https://` only), and a **send** button per tab (Overview, Services, Ports, Firewall, Journal, ASL-DVS, Reg, Phone, Tune, Hardware, STFU, M17, SD Card); a hidden tab's button is hidden too. A button shows the tab's plain-text report first (`GET /api/ai/snapshot?tab=`, at most 48 KB; the Journal report is the last 24 hours of warnings and errors). Passwords, keys and tokens are always taken out; public IP addresses too while **Hide public IP addresses** is ticked (the default). **Copy and open AI** copies it and opens the site; **Send by API** sends it from the node.
+- **Connect the node by API**, the same step-by-step checklist as the full build: Anthropic (Claude, default model Sonnet, `claude-sonnet-5-5`), OpenAI, Google Gemini, Mistral, xAI, and a custom OpenAI-style server. The key stays on the node in `/etc/asl_dvs/sysmon/ai.json` (0600; the full build's `/etc/sysmon/ai.json`, the same file through the link) and only its last four characters reach the page. Calls: one at a time, at most 10 a minute, 60 s each, redirects not followed.
+- **Kept small for the Pi Zero 2 W:** the code is the full build's, with the Net, Zello and SVX send buttons left out, and `urllib.request` is loaded only on the first API call (it costs about 3.5 MB once loaded). Measured through the launcher after its memory trim, the running service is about 0.5 MB larger than 6.13.107-pi02w (0.8 MB on the first start, before the compiled copy is cached). The reachability check's DNS hint names `/etc/resolv.conf`, since this build has no Net tab.
+- **Popups stay on screen** (the owner's rule of 2026-12-13): the AI box, the confirm box, the radio preset box, the wifimon shutdown notice, the journal and all-configs viewers and the service detail panel are kept 8 px inside the window and scroll when too tall. The file editor stays a full-window page.
+- `--help` names the tool "SysMon".
+- Tests: `ci/test_sysmon_ai.py` runs on this build too (`ASL_TEST_SYSMON_BUILD=pi02w`), with checks that the dropped tabs have no send button and that `urllib.request` is not loaded at start.
 
 ## 6.13.107-pi02w (2026-12-11)
 
