@@ -1,6 +1,19 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_1_20261215.py`. Newest entries first.
+Current file: `sysmon_v6_14_2_20261215.py`. Newest entries first.
+
+## 6.14.2 (2026-12-15)
+
+A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+
+- **Logs, as in 6.13.111-pi02w, plus the full build's two log cards:**
+  - **Journal tab, DV Gateway Logs:** each log gets **⤓ Download** (the whole file with its rotated and `.gz` copies, or the whole journal); its copy button reads **⎘ Copy last 200**.
+  - **Journal pop-up** (services and file logs): **⤓ Download** saves the whole journal or file; **⎘ Copy last 200** copies the last 200 lines that pass the grep filter, under a header line.
+  - **SD Card, Kernel storage log:** **⤓ Download kernel log** (`journalctl -k`); **⎘ Copy last 200**.
+  - **SvxLink log** and **Zello log** cards: **⤓ Download** (the whole `/var/log/svxlink` with its rotations, the whole `asl-zello-bridge` journal) with passwords and keys hidden as on screen; **⎘ Copy last 200**.
+  - New route `GET /api/logs/download?id=…|unit=…|kernel=1|which=svx|zello` (login required), gzip when the browser takes it.
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
 
 ## 6.14.1 (2026-12-15)
 

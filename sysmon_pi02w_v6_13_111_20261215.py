@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.110-pi02w"
+VERSION      = "6.13.111-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -4281,8 +4281,10 @@ body.tab-edit #zone-content{
           onclick="jpSvcAction('restart')">↺ Restart</button>
         <button class="btn btn-green btn-sm" id="jp-start-btn"
           onclick="jpSvcAction('start')">▶ Start</button>
+        <button class="btn btn-muted btn-sm" id="jp-down-btn"
+          onclick="jpDownload()">⤓ Download</button>
         <button class="btn btn-muted btn-sm" id="jp-copy-btn"
-          onclick="jpCopy()">⎘ Copy</button>
+          onclick="jpCopy()">⎘ Copy last 200</button>
         <span id="jp-close" onclick="closeJournalPopup()">✕</span>
       </div>
     </div>
@@ -5648,7 +5650,8 @@ function renderDvlList(err) {
       `<div class="dvl-name" title="${esc(e.path || e.unit || "")}">${esc(e.label)}` +
       `<div class="dvl-sub">${esc(sub)}</div></div>` +
       `<button class="jl-btn" onclick="dvlOpen(${i})">▤ Open</button>` +
-      `<button class="jl-btn" onclick="dvlCopy(${i})">⎘ Copy</button>`;
+      `<button class="jl-btn" onclick="dvlDownload(${i})">⤓ Download</button>` +
+      `<button class="jl-btn" onclick="dvlCopy(${i})">⎘ Copy last 200</button>`;
     body.appendChild(row);
   });
 }
@@ -5667,6 +5670,25 @@ async function _dvlReadText(e) {
   const where = e.kind === "journal" ? `journal: ${e.unit} (local time)` : `${d.path || e.label} (UTC)`;
   const of = d.total >= 0 ? ` of ${d.total.toLocaleString()}` : "";
   return `== ${where} · last ${shown}${of} lines ==\n${d.text || ""}\n`;
+}
+
+function logDownload(url) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1000);
+}
+
+function dvlDownload(i) {
+  const e = _dvlSources[i];
+  if (e) logDownload(`/api/logs/download?id=${encodeURIComponent(e.id)}`);
+}
+
+function jpDownload() {
+  if (_jpFile) logDownload(`/api/logs/download?id=${encodeURIComponent(_jpFile.id)}`);
+  else if (_jpUnit) logDownload(`/api/logs/download?unit=${encodeURIComponent(_jpUnit)}`);
 }
 
 function dvlCopy(i) {
@@ -5797,7 +5819,10 @@ function jpOverlayClick(e) {
 
 async function jpCopy() {
   if (!_jpFilteredText) { toast("Nothing to copy", "err"); return; }
-  await _copyWithVerify(_jpFilteredText);
+  const lines = _jpFilteredText.replace(/\n+$/, "").split("\n").slice(-200);
+  const what = _jpFile ? _jpFile.label : _jpUnit;
+  const head = `== SysMon v__VERSION__ · ${what} · ${location.hostname} · last ${lines.length} lines · copied ${new Date().toLocaleString()} ==`;
+  await _copyWithVerify(head + "\n" + lines.join("\n") + "\n");
 }
 
 async function jpRefresh() {
@@ -10760,7 +10785,8 @@ function renderSdHealth(d) {
       padding:.55rem .9rem .15rem">
       <span class="hw-pwr-lbl" style="padding:0;color:#fff;letter-spacing:.12em">
         Kernel storage log (last ${err.kernel_lines.length})</span>
-      <button class="btn btn-muted btn-sm" onclick="sdKernelLogCopy()">⎘ Copy</button>
+      <span><button class="btn btn-muted btn-sm" onclick="logDownload('/api/logs/download?kernel=1')">⤓ Download kernel log</button>
+      <button class="btn btn-muted btn-sm" onclick="sdKernelLogCopy()">⎘ Copy last 200</button></span>
     </div>`;
     html += `<pre class="hw-diag-pre" id="sd-kernel-log-pre" style="max-height:220px;overflow:auto">` +
       err.kernel_lines.map(l => _esc(l)).join("\n") + `</pre>`;
@@ -10780,7 +10806,7 @@ async function dpStatusCopy() {
 async function sdKernelLogCopy() {
   const pre = document.getElementById("sd-kernel-log-pre");
   if (!pre || !pre.textContent) { toast("Nothing to copy", "err"); return; }
-  await _copyWithVerify(pre.textContent);
+  await _copyWithVerify(pre.textContent.split("\n").slice(-200).join("\n"));
 }
 
 async function loadSdTests() {
@@ -13592,6 +13618,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_download(self, name: str, data: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type",           "text/plain; charset=utf-8")
+        self.send_header("Content-Disposition",    f'attachment; filename="{name}"')
+        self.send_header("Cache-Control",          "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        renew = self.__dict__.pop("_renew_cookie", None)
+        if renew:
+            for cookie in _session_cookie_header(renew[0], renew[1], self._secure()):
+                self.send_header("Set-Cookie", cookie)
+        if self._accepts_gzip():
+            data = gzip.compress(data, compresslevel=1)
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def send_ping(self) -> None:
         raw = b'{"ok":true}'
         self.send_response(200)
@@ -15479,6 +15522,148 @@ def dvlog_agent_bundle(lines: int = _DVLOG_AGENT_LINES) -> dict:
     out = "\n".join(parts) + "\n"
     return {"ok": True, "text": out, "bytes": len(out.encode("utf-8")), "blocks": blocks,
             "lines": lines}
+
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
+def _route_logs_download(h: Handler) -> None:
+    qs = parse_qs(urlparse(h.path).query)
+    unit = qs.get("unit", [""])[0].strip()
+    src_id = qs.get("id", [""])[0].strip()
+    if qs.get("kernel", [""])[0] == "1":
+        label, sources = "kernel", [("journal", ("-k",), "kernel")]
+    elif unit:
+        if not _validate_unit(unit):
+            h.send_json({"ok": False, "message": f"Invalid unit: {unit!r}"}, 400)
+            return
+        label, sources = unit, [("journal", unit, "service")]
+    else:
+        e = _dvlog_find(src_id)
+        if e is None or e["kind"] == "none":
+            h.send_json({"ok": False, "message": "Unknown log"}, 404)
+            return
+        label = e["label"]
+        if e["kind"] == "journal":
+            sources = [("journal", e["unit"], e["label"])]
+        else:
+            sources = [("file", e["path"], e["label"])]
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", label).strip("-.")[:48] or "log"
+    name, data = log_collect("sysmon-" + slug, f"SysMon {VERSION} · {label}", sources)
+    h.send_download(name, data)
 
 def _route_logs_list(h: Handler) -> None:
     h.send_json({"ok": True, "sources": dvlog_sources()})
@@ -25645,6 +25830,7 @@ _GET_ROUTES = {
     "/api/logs/list":          _route_logs_list,
     "/api/logs/read":          _route_logs_read,
     "/api/logs/agent":         _route_logs_agent,
+    "/api/logs/download":      _route_logs_download,
     "/api/unit_file":          _route_unit_file_get,
     "/api/asterisk/files":     _route_asterisk_list,
     "/api/asterisk/file":      _route_asterisk_get,

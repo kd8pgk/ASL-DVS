@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.67.0"
+APP_VERSION = "5.68.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -580,6 +580,124 @@ class _ActivityHandler(logging.Handler):
             _activity.append({"seq": _activity_seq, "at": record.created,
                               "level": record.levelname.lower(), "msg": msg})
             del _activity[:-_ACTIVITY_MAX]
+
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
 
 def _activity_since(after: int) -> Dict[str, object]:
     with _activity_lock:
@@ -7370,6 +7488,23 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(401, {"error": "Log in first."})
                 return
             self._json(200, {"recording": _recording_public(full=True)})
+        elif path == "/api/log/download":
+            if not self._authed():
+                self._json(401, {"error": "Log in first."})
+                return
+            query = dict(p.split("=", 1) for p in urlsplit(self.path).query.split("&") if "=" in p)
+            which = query.get("which", "activity")
+            if which == "drivers":
+                tool, title, sources = "wifimon-drivers", "driver check", [("file", _DRVJ_LOG, "driver check")]
+            elif which == "install":
+                tool, title, sources = "wifimon-install", "install output", [("file", _INSTALL_LOG, "install output")]
+            else:
+                with _activity_lock:
+                    mem = "\n".join(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["at"])) + "  " + str(e["level"]).upper() + "  " + str(e["msg"]) for e in _activity)
+                tool, title = "wifimon", "activity log"
+                sources = [("journal", "wifimon.service", "service"), ("fallback", mem, "in memory (last 100 events)")]
+            name, data = log_collect(tool, "WifiMon " + APP_VERSION + " · " + title, sources)
+            self._send(200, data, "text/plain; charset=utf-8", [("Content-Disposition", f'attachment; filename="{name}"')])
         elif path == "/api/log":
             if not self._authed():
                 self._json(401, {"error": "Log in first."})
@@ -9056,6 +9191,7 @@ a.btnlink:hover{border-color:var(--blue)}
       <div id="dr-out"></div>
       <p class="note" id="dr-job" hidden></p>
       <pre class="pre" id="dr-log" role="log" aria-live="polite" hidden style="max-height:240px;overflow:auto"></pre>
+      <div class="actions" id="dr-log-act" hidden><button type="button" id="dr-log-down">Download log</button><button type="button" id="dr-log-copy">Copy last 200</button></div>
     </section>
     <section class="card" id="card-tidy" aria-labelledby="td-h">
       <h2 id="td-h">Network tidy-up</h2>
@@ -9222,12 +9358,14 @@ a.btnlink:hover{border-color:var(--blue)}
       <h3>Install output</h3>
       <p class="muted" id="in-state"></p>
       <pre class="pre" id="in-out" role="log" aria-live="polite"></pre>
+      <div class="actions"><button type="button" id="in-out-down">Download log</button><button type="button" id="in-out-copy">Copy last 200</button></div>
     </section>
     <section class="card wide" id="card-log" aria-labelledby="lg-h">
       <div class="card-head">
         <h2 id="lg-h">Activity log</h2>
         <label class="check"><input type="checkbox" id="lg-warn"> Warnings and errors only</label>
-        <button type="button" id="btn-copy-log">Copy</button>
+        <button type="button" id="btn-down-log">Download log</button>
+        <button type="button" id="btn-copy-log">Copy last 200</button>
       </div>
       <ul class="log" id="lg-list" aria-live="off"></ul>
       <p class="rules">The last 100 events since wifimon started, newest first. Kept in memory only; the full history is in the system journal (journalctl -u wifimon).</p>
@@ -10651,10 +10789,31 @@ a.btnlink:hover{border-color:var(--blue)}
     ta.remove();
     return ok;
   }
+  function logHead(what, n) {
+    return "== WifiMon __APP_VERSION__ · " + what + " · " + location.hostname + " · last " + n + (n === 1 ? " line" : " lines") + " · copied " + new Date().toLocaleString() + " ==\n";
+  }
+  function logDownload(which) {
+    const a = document.createElement("a");
+    a.href = "/api/log/download?which=" + which;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1000);
+  }
+  async function copyLast(what, text) {
+    const lines = String(text || "").replace(/\n+$/, "").split("\n").filter((l, i, a) => a.length > 1 || l).slice(-200);
+    if (!lines.length) { showPopup("Nothing to copy.", true); return; }
+    showPopup(await copyText(logHead(what, lines.length) + lines.join("\n") + "\n") ? "Copied " + lines.length + " log lines." : "Couldn't copy. Select the lines and copy them by hand.", false);
+  }
+  $("btn-down-log").addEventListener("click", () => logDownload("activity"));
+  $("dr-log-down").addEventListener("click", () => logDownload("drivers"));
+  $("in-out-down").addEventListener("click", () => logDownload("install"));
+  $("dr-log-copy").addEventListener("click", () => copyLast("driver check", $("dr-log").textContent));
+  $("in-out-copy").addEventListener("click", () => copyLast("install output", $("in-out").textContent));
   $("btn-copy-log").addEventListener("click", async () => {
-    const rows = visibleLog();
+    const rows = visibleLog().slice(0, 200).reverse();
     if (!rows.length) { showPopup("Nothing to copy.", true); return; }
-    const text = rows.map((e) => new Date(e.at * 1000).toISOString() + "  " + e.level.toUpperCase() + "  " + e.msg).join("\n");
+    const text = logHead("activity log", rows.length) + rows.map((e) => new Date(e.at * 1000).toISOString() + "  " + e.level.toUpperCase() + "  " + e.msg).join("\n") + "\n";
     showPopup(await copyText(text) ? "Copied " + rows.length + " log lines." : "Couldn't copy. Select the lines and copy them by hand.", false);
   });
 
@@ -10905,6 +11064,7 @@ a.btnlink:hover{border-color:var(--blue)}
       note.hidden = false;
       note.textContent = job.message || "";
       log.hidden = false;
+      $("dr-log-act").hidden = false;
       log.textContent = r.output || "";
       log.scrollTop = log.scrollHeight;
     }

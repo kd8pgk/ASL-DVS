@@ -41,7 +41,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.125.0"
+VERSION ="2.126.0"
 DATE_STR ="2026-11-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -6776,6 +6776,124 @@ def set_boot(service, enable):
 JOURNAL_LINES_MAX = 200
 _JOURNAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
+
 def service_journal(service, lines=120):
     comp = _comp_by_service(service)
     if comp is None:
@@ -10756,7 +10874,7 @@ function renderQuietFullUpdate(quiet, fu) {
   // While Full Update runs every other button waits (the server refuses
   // them anyway); only buttons disabled here are re-enabled afterwards.
   document.querySelectorAll('button[data-action], #diskimg-refresh-btn, #backup-btn').forEach(b => {
-    if (['fu_dismiss', 'fu_stop', 'full_update', 'quiet', 'restore', 'toggle_lib', 'toggle_diskimg_card', 'toggle_diskimg_help', 'copy_diskimg_console', 'go', 'router',
+    if (['fu_dismiss', 'fu_stop', 'full_update', 'quiet', 'restore', 'toggle_lib', 'toggle_diskimg_card', 'toggle_diskimg_help', 'copy_diskimg_console', 'download_diskimg_console', 'go', 'router',
          'download', 'diskimg_backup_download'].includes(b.dataset.action)) return;
     if (running && !b.disabled) { b.disabled = true; b.dataset.fuDisabled = '1'; }
     else if (!running && b.dataset.fuDisabled) { b.disabled = false; delete b.dataset.fuDisabled; }
@@ -12228,10 +12346,27 @@ function collectLogText(el) {
   return Array.from(el.childNodes).map(n => n.textContent).join('\\n');
 }
 
+function logCopyHead(what, n) {
+  const dock = document.getElementById('logdock');
+  const ver = dock ? (dock.getAttribute('data-ver') || '') : '';
+  return '== instmon ' + ver + ' · ' + what + ' · ' + location.hostname + ' · last ' + n + (n === 1 ? ' line' : ' lines') + ' · copied ' + new Date().toLocaleString() + ' ==\\n';
+}
+async function copyLast200(what, text) {
+  const lines = String(text || '').replace(/\\n+$/, '').split('\\n').slice(-200);
+  if (!lines.join('').trim()) { await copyTextWithVerify('', 'Log copied'); return; }
+  await copyTextWithVerify(logCopyHead(what, lines.length) + lines.join('\\n') + '\\n', 'Copied the last ' + lines.length + ' lines');
+}
+function logDownload(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1000);
+}
 async function copyExecutionLog() {
   const el = document.getElementById('log');
-  const text = el ? collectLogText(el) : '';
-  await copyTextWithVerify(text, 'Log copied');
+  await copyLast200('log', el ? collectLogText(el) : '');
 }
 
 async function ufSave() {
@@ -12367,7 +12502,11 @@ function wireButtons() {
         // v2.67.0: copies that card's console, one line per entry.
         const el = document.getElementById(btn.dataset.target);
         const text = el && !el.classList.contains('placeholder') ? collectLogText(el) : '';
-        await copyTextWithVerify(text, 'Log copied');
+        await copyLast200('disk-image console', text);
+        return;
+      }
+      if (action === 'download_diskimg_console') {
+        logDownload('/api/log/download?which=diskimg');
         return;
       }
       if (action === 'diskimg_stop') {
@@ -13502,7 +13641,7 @@ async function svcLogLoad() {
   const t = document.getElementById('svclog-text');
   t.textContent = 'Loading...';
   try {
-    const r = await fetch('/api/journal?service=' + encodeURIComponent(_svcLog.service) + '&lines=120');
+    const r = await fetch('/api/journal?service=' + encodeURIComponent(_svcLog.service) + '&lines=200');
     let d = {};
     try { d = await r.json(); } catch (e) {}
     t.textContent = r.ok ? (d.text && d.text.trim() ? d.text : 'The log is empty.') : (d.message || d.error || ('Request failed (' + r.status + ')'));
@@ -13511,7 +13650,7 @@ async function svcLogLoad() {
 }
 function svcLogOpen(service, name) {
   _svcLog = {service: service, name: name};
-  document.getElementById('svclog-title').textContent = name + ' log (last 120 lines)';
+  document.getElementById('svclog-title').textContent = name + ' log (last 200 lines)';
   document.getElementById('svclog-overlay').hidden = false;
   svcLogLoad();
 }
@@ -13555,7 +13694,10 @@ function toolsInit() {
   document.getElementById('svclog-refresh').addEventListener('click', svcLogLoad);
   document.getElementById('svclog-close').addEventListener('click', svcLogClose);
   document.getElementById('svclog-copy').addEventListener('click', function () {
-    copyTextWithVerify(document.getElementById('svclog-text').textContent, 'Log copied');
+    copyLast200(_svcLog ? _svcLog.name : 'service log', document.getElementById('svclog-text').textContent);
+  });
+  document.getElementById('svclog-down').addEventListener('click', function () {
+    if (_svcLog) logDownload('/api/log/download?service=' + encodeURIComponent(_svcLog.service));
   });
   document.getElementById('svclog-overlay').addEventListener('click', function (ev) {
     if (ev.target.id === 'svclog-overlay') svcLogClose();
@@ -14025,7 +14167,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
     <div id="diskimg-job-format" style="margin-top:.5rem"></div>
     <div id="diskimg-console-format" class="diskimg-console placeholder">(no job running)</div>
     <div class="row diskimg-copy-row">
-      <button data-action="copy_diskimg_console" data-target="diskimg-console-format">&#9111; Copy Log</button>
+      <button data-action="download_diskimg_console" data-target="diskimg-console-format">&#10515; Download Log</button>
+      <button data-action="copy_diskimg_console" data-target="diskimg-console-format">&#9111; Copy last 200</button>
     </div>
   </div>
   </div>
@@ -14095,7 +14238,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
     <div id="diskimg-job-backup" style="margin-top:.5rem"></div>
     <div id="diskimg-console-backup" class="diskimg-console placeholder">(no job running)</div>
     <div class="row diskimg-copy-row">
-      <button data-action="copy_diskimg_console" data-target="diskimg-console-backup">&#9111; Copy Log</button>
+      <button data-action="download_diskimg_console" data-target="diskimg-console-backup">&#10515; Download Log</button>
+      <button data-action="copy_diskimg_console" data-target="diskimg-console-backup">&#9111; Copy last 200</button>
     </div>
   </div>
   <div class="diskimg-sub">Existing Backups</div>
@@ -14195,7 +14339,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
     <div id="diskimg-job-clone" style="margin-top:.5rem"></div>
     <div id="diskimg-console-clone" class="diskimg-console placeholder">(no job running)</div>
     <div class="row diskimg-copy-row">
-      <button data-action="copy_diskimg_console" data-target="diskimg-console-clone">&#9111; Copy Log</button>
+      <button data-action="download_diskimg_console" data-target="diskimg-console-clone">&#10515; Download Log</button>
+      <button data-action="copy_diskimg_console" data-target="diskimg-console-clone">&#9111; Copy last 200</button>
     </div>
   </div>
   </div>
@@ -14256,7 +14401,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
     <div id="diskimg-job-restore" style="margin-top:.5rem"></div>
     <div id="diskimg-console-restore" class="diskimg-console placeholder">(no job running)</div>
     <div class="row diskimg-copy-row">
-      <button data-action="copy_diskimg_console" data-target="diskimg-console-restore">&#9111; Copy Log</button>
+      <button data-action="download_diskimg_console" data-target="diskimg-console-restore">&#10515; Download Log</button>
+      <button data-action="copy_diskimg_console" data-target="diskimg-console-restore">&#9111; Copy last 200</button>
     </div>
   </div>
   </div>
@@ -14308,11 +14454,12 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
 {theme_row}
 </div>
 
-<div id="logdock" class="closed">
+<div id="logdock" class="closed" data-ver="{version}">
   <div id="logdock-bar">
     <button id="logdock-toggle" aria-expanded="false" aria-controls="log">Log</button>
     <span id="logdock-last"></span>
-    <button id="log-copy-btn" onclick="copyExecutionLog()">&#9111; Copy Log</button>
+    <button id="log-down-btn" onclick="logDownload('/api/log/download')">&#10515; Download</button>
+    <button id="log-copy-btn" onclick="copyExecutionLog()">&#9111; Copy last 200</button>
   </div>
   <div id="log">{log_html}</div>
 </div>
@@ -14322,7 +14469,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
     <div id="svclog-hdr">
       <b id="svclog-title">Log</b>
       <button id="svclog-refresh">Refresh</button>
-      <button id="svclog-copy">&#9111; Copy</button>
+      <button id="svclog-down">&#10515; Download</button>
+      <button id="svclog-copy">&#9111; Copy last 200</button>
       <button id="svclog-close" aria-label="Close">&times;</button>
     </div>
     <pre id="svclog-text"></pre>
@@ -14409,6 +14557,7 @@ _GET_ROUTES ={
 "/api/status":lambda self :self ._route_status (),
 "/api/gateway":lambda self :self ._route_gateway (),
 "/api/log":lambda self :self ._route_log (),
+"/api/log/download":lambda self :self ._route_log_download (),
 "/api/file":lambda self :self ._route_file (),
 "/api/download":lambda self :self .handle_download (),
 "/api/backup":lambda self :self .handle_backup (),
@@ -14657,6 +14806,33 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
         with _log_lock :
             entries =[e for e in _log if e ["id"]>since ]
         self ._send_json (200 ,{"entries":entries })
+
+    def _route_log_download(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        which = (q.get("which") or [""])[0]
+        service = (q.get("service") or [""])[0]
+        if service:
+            comp = _comp_by_service(service)
+            if comp is None:
+                self._send_json(*_fail(400, f"Unknown service '{service}'"))
+                return
+            tool, label = "instmon-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", service).strip("-.")[:40], comp["name"]
+            sources = [("journal", unit_of(comp) + ".service", comp["name"])]
+        elif which == "diskimg":
+            with _diskimg_job_lock:
+                job = dict(_diskimg_job or {})
+            tool, label = "instmon-diskimg", "disk-image " + str(job.get("kind") or "job")
+            sources = [("text", "\n".join(job.get("console") or []), "console")]
+            if job.get("unit_name"):
+                sources.append(("journal", str(job["unit_name"]) + ".service", "job unit"))
+        else:
+            with _log_lock:
+                mem = "\n".join(f"{e.get('ts', '')}  [{e.get('level', '')}] {e.get('msg', '')}" for e in _log)
+            tool, label = "instmon", "log"
+            sources = [("journal", "instmon.service", "service"), ("fallback", mem, "in memory (last 500 lines)")]
+        name, data = log_collect(tool, f"instmon {VERSION} · {label}", sources)
+        self._send_body(200, data, "text/plain; charset=utf-8",
+                        [("Content-Disposition", f'attachment; filename="{name}"'), ("Cache-Control", "no-store")])
 
     def _route_diskimg_drives(self):
         boot_disk = _get_boot_disk()

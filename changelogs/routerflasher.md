@@ -1,6 +1,16 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_8_20261212.py`. Newest entries first.
+Current file: `routerflasher_v0_2_9_20261215.py`. Newest entries first.
+
+## 0.2.9 (2026-12-15)
+
+A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+
+- **Logs:**
+  - **Download the log** now saves the whole log file with its older copy (`routerflasher.log`, `.1`), not only the last 5000 lines in memory. New route `GET /api/log/download` (login required); `/api/log?format=txt` stays.
+  - **Copy last 200** (was Copy the full log) on the Full log, and new **Download the log** and **Copy last 200** under the Live log. Copies start with a header line.
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
 
 ## 0.2.8 (2026-12-12)
 

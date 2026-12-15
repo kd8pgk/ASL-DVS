@@ -1,6 +1,17 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_67_0_20261212.py`. Newest entries first.
+Current file: `wifimon_v5_68_0_20261215.py`. Newest entries first.
+
+## 5.68.0 (2026-12-15)
+
+A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+
+- **Logs:**
+  - **Activity log:** **Download log** saves the whole `wifimon.service` journal (the in-memory events when there is none); **Copy last 200** (was Copy) copies oldest first, under a header line.
+  - **Driver check** and **Install output:** new **Download log** (the whole `drivers.log` / `install.log`) and **Copy last 200** buttons.
+  - New route `GET /api/log/download?which=activity|drivers|install` (login required).
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
 
 ## 5.67.0 (2026-12-12)
 

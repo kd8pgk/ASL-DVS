@@ -1,6 +1,16 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_5_20261211.py`.
+Current file: `piper_dashboard_v0_9_6_20261215.py`.
+
+## 0.9.6 (2026-12-15)
+
+A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+
+- **Job log (Setup):**
+  - **Download log** saves the last job's whole log and the `piper_dashboard.service` journal. New route `GET /api/log/download` (login required).
+  - **Copy last 200** copies the job log under a header line. The bar shows with the job log.
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
 
 ## 0.9.5 (2026-12-11)
 
