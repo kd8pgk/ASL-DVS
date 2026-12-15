@@ -1,6 +1,17 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_1_20261215.py`. Newest entries first.
+Current file: `sysmon_v6_14_2_20261215.py`. Newest entries first.
+
+## 6.14.2 (2026-12-15)
+
+Download buttons on the log views, so a long log no longer has to go through the clipboard. This is a release: new page logic and a new option on the SVX log action.
+
+- **SVX tab, SvxLink log:** **⤓ Download .txt** saves the lines shown (the 100, 200 or 500 picked, reflector lines only when ticked) with SysMon's header at the top, the same text Copy gives. **⤓ Full file** saves the whole `/var/log/svxlink` (the last 2 MB at most, said in the header when cut), read by the existing `POST /api/svx` `log` action with `full: true`; no new route, the same login and root check. Passwords and keys are shown as `<hidden>` in both, as on screen.
+- **Zello tab, bridge log:** **⤓ Download .txt** for the lines shown.
+- **Journal and log viewer:** **⤓ Download .txt** saves the lines shown after the filter, with the viewer's time zone and line count line.
+- **Journal tab, DV Gateway Logs:** each log row has **⤓ .txt** (the last 200 lines, the same text as its Copy button).
+- Files are made in the browser and named after the log, the node's host name and the local time, for example `svxlink_mynode_20261215-1359.txt`, so downloads do not overwrite each other. The bundle's own **Download .txt** is unchanged.
+- Tests: `ci/test_sysmon_svx.py` checks the whole-file read (cut at 2 MB, a missing log, root only).
 
 ## 6.14.1 (2026-12-15)
 

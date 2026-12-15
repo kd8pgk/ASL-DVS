@@ -1,6 +1,14 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_110_20261215.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_111_20261215.py`. Newest entries first.
+
+## 6.13.111-pi02w (2026-12-15)
+
+Download buttons on the log views, as in the full build's 6.14.2 (this build has no SVX or Zello tab, so their buttons are not here). This is a release: new page logic.
+
+- **Journal and log viewer:** **⤓ Download .txt** saves the lines shown after the filter, with SysMon's header, the viewer's time zone line and the line count.
+- **Journal tab, DV Gateway Logs:** each log row has **⤓ .txt** (the last 200 lines, the same text as its Copy button).
+- Files are made in the browser and named after the log, the node's host name and the local time, for example `analog_bridge_mynode_20261215-1359.txt`, so downloads do not overwrite each other. No new route; the bundle's own **Download .txt** is unchanged.
 
 ## 6.13.110-pi02w (2026-12-15)
 
