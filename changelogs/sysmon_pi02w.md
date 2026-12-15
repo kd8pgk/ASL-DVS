@@ -1,6 +1,14 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_109_20261214.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_110_20261215.py`. Newest entries first.
+
+## 6.13.110-pi02w (2026-12-15)
+
+A clear answer when the AI account has no credit. This is a release: how API errors are read changed.
+
+- **AI tab, Connect the node by API:** a call refused because the account has no credit (Anthropic's "credit balance is too low", OpenAI's `insufficient_quota`, a 402, or a 400/403/429 that talks about credit, quota or billing) now says the account has no credit yet, that the key was accepted, and to add credit on the provider's billing page (step 2 of the checklist). Before, it read "HTTP 400" or "rate limit or no credit left". A plain rate limit still says so.
+- Like Node Recorder 0.23.1. The full build is unchanged.
+- Tests: `ci/test_sysmon_ai.py` checks the message on this build.
 
 ## 6.13.109-pi02w (2026-12-14)
 

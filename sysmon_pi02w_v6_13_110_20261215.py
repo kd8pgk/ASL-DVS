@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.109-pi02w"
+VERSION      = "6.13.110-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -25198,12 +25198,17 @@ def _ai_http(method: str, url: str, headers: dict, body=None, timeout: float = _
         doc = {"_text": raw.decode("utf-8", "replace")[:300]}
     return status, doc
 
+_AI_NO_CREDIT_RE = re.compile(r"credit balance|insufficient_quota|exceeded your current quota|"
+                              r"insufficient (?:credit|balance|funds)|no credits?\b|billing", re.I)
+
 def _ai_err_text(status: int, doc) -> str:
     msg = ""
+    code = ""
     if isinstance(doc, dict):
         e = doc.get("error")
         if isinstance(e, dict):
             msg = str(e.get("message") or e.get("type") or "")
+            code = str(e.get("code") or e.get("type") or "")
         elif isinstance(e, str):
             msg = e
         elif doc.get("message"):
@@ -25218,6 +25223,9 @@ def _ai_err_text(status: int, doc) -> str:
             429: "rate limit or no credit left"}.get(status, "")
     if 300 <= status < 400:
         hint = "the server sent a redirect, which is not followed"
+    if status in (400, 402, 403, 429) and _AI_NO_CREDIT_RE.search(f"{code} {msg}"):
+        hint = ("the account has no credit yet. The key was accepted; add credit on the provider's billing page "
+                "(step 2 of the checklist), then try again")
     text = f"HTTP {status}"
     if hint:
         text += f": {hint}"
