@@ -6025,7 +6025,7 @@ async function dvlDownload(i) {
   let text = "";
   try { text = await _dvlReadText(e); } catch (err) { toast(err.message || "Could not read the log", "err"); return; }
   const head = _dtStamp("DV gateway log - " + e.label).join("\n");
-  _dlText(e.kind === "journal" ? e.unit.replace(/\.service$/, "") : e.label, head + "\n" + text);
+  _dlText(e.kind === "journal" ? e.unit.replace(/\.service$/, "") : e.label.replace(/\.log$/, ""), head + "\n" + text);
 }
 
 async function dvlAgentFetch() {
@@ -6155,13 +6155,13 @@ async function jpCopy() {
 
 function jpDownload() {
   if (!_jpFilteredText) { toast("Nothing to save", "err"); return; }
-  const name = _jpFile ? _jpFile.label : String(_jpUnit || "journal").replace(/\.service$/, "");
+  const name = _jpFile ? String(_jpFile.label).replace(/\.log$/, "") : String(_jpUnit || "journal").replace(/\.service$/, "");
   const shown = _jpFilteredText.split("\n").length;
   const term = (document.getElementById("jp-grep")?.value || "").trim();
   const out = _dtStamp((_jpFile ? "Log - " : "Journal - ") + name);
   const info = (document.getElementById("jp-info")?.textContent || "").trim();
   if (info) out.push(info);
-  out.push(`${shown} lines${term ? ` matching "${term}"` : ""}`, "");
+  out.push(`${shown} line${shown === 1 ? "" : "s"}${term ? ` matching "${term}"` : ""}`, "");
   _dlText(name, out.join("\n") + _jpFilteredText + "\n");
 }
 

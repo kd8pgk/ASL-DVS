@@ -238,6 +238,29 @@ class Routes(Base):
         self.assertEqual(h.code, 400)
         self.assertEqual(self.conf(), BASE)
 
+    def test_log_full_file(self):
+        (self.dir / "log").write_text("".join(f"line {i} AUTH_KEY=x\n" for i in range(800)))
+        h = self.post({"action": "log", "full": True})
+        self.assertTrue(h.sent["ok"])
+        self.assertTrue(h.sent["full"])
+        self.assertFalse(h.sent["truncated"])
+        self.assertEqual(len(h.sent["lines"]), 800)
+        self.assertEqual(h.sent["lines"][0], "line 0 AUTH_KEY=x")
+        self.assertEqual(len(self.post({"action": "log", "lines": 500}).sent["lines"]), 500)
+        self.assertFalse(self.post({"action": "log", "full": True}, root=False).sent["ok"])
+
+    def test_log_full_file_cut_and_missing(self):
+        (self.dir / "log").write_text("x" * 99 + "\n" + ("y" * 99 + "\n") * 30000)
+        h = self.post({"action": "log", "full": True})
+        self.assertTrue(h.sent["truncated"])
+        self.assertLessEqual(sum(len(x) + 1 for x in h.sent["lines"]), SM._DVLOG_READ_MAX)
+        self.assertNotIn("x" * 99, h.sent["lines"])
+        (self.dir / "log").unlink()
+        h = self.post({"action": "log", "full": True})
+        self.assertTrue(h.sent["ok"])
+        self.assertFalse(h.sent["exists"])
+        self.assertEqual(h.sent["lines"], [])
+
     def test_unknown_file_and_action(self):
         self.assertEqual(self.post({"action": "read", "label": "../x"}).code, 400)
         self.assertEqual(self.post({"action": "nope"}).code, 400)

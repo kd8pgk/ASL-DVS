@@ -11,6 +11,7 @@ Download buttons on the log views, so a long log no longer has to go through the
 - **Journal and log viewer:** **⤓ Download .txt** saves the lines shown after the filter, with the viewer's time zone and line count line.
 - **Journal tab, DV Gateway Logs:** each log row has **⤓ .txt** (the last 200 lines, the same text as its Copy button).
 - Files are made in the browser and named after the log, the node's host name and the local time, for example `svxlink_mynode_20261215-1359.txt`, so downloads do not overwrite each other. The bundle's own **Download .txt** is unchanged.
+- Tests: `ci/test_sysmon_svx.py` checks the whole-file read (cut at 2 MB, a missing log, root only).
 
 ## 6.14.1 (2026-12-15)
 
