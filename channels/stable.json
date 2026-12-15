@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "c4e6fa154267a34e254f42545ae1f502d5936afc",
-   "commit": "d34283d452114696cff0be4aa2b323cac93b5f6e",
-   "file": "44helper_v0_1_93_20261211.py",
-   "landed": "2026-12-11T08:31:21Z",
-   "promoted": "2026-12-14T20:56:24Z",
+   "blob": "1d666f963dc8649d67c3c4f9aa2d67278c5199cd",
+   "commit": "2c937428f7b6359574f4e85003bb3c42bdc24d0f",
+   "file": "44helper_v0_1_94_20261212.py",
+   "landed": "2026-12-12T14:16:16Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.1.93"
+   "version": "0.1.94"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -47,13 +47,13 @@
    "version": "7.9.0"
   },
   "instmon": {
-   "blob": "dff91885cdcf7061be67f3ae29694831b1e1a2ee",
-   "commit": "6d2a73dc02e150b9259cfbb84cb5620a9d3a615f",
-   "file": "instmon_v2_121_0_20261201.py",
-   "landed": "2026-12-01T23:15:32Z",
-   "promoted": "2026-12-11T08:31:21Z",
+   "blob": "80077943e2cb885561162cccf3ead55efca82dfe",
+   "commit": "173892a946473d9f63b1f58905532552fe73e130",
+   "file": "instmon_v2_122_0_20261210.py",
+   "landed": "2026-12-11T00:14:01Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "2.121.0"
+   "version": "2.122.0"
   },
   "nodecontrol": {
    "blob": "97a6ae19589794733e09fed366d5b3e4c0935491",
@@ -74,76 +74,76 @@
    "version": "9.3.127-pi02w"
   },
   "nodemon": {
-   "blob": "eb5fe12e43885d437139596435a53e841038e912",
-   "commit": "9d19874fba6062aa54e7c586d1c179a44f088b23",
-   "file": "nodemon_v0_11_0_20261206.py",
-   "landed": "2026-12-06T14:00:58Z",
-   "promoted": "2026-12-11T18:59:37Z",
+   "blob": "a9c1e44ce7646b5d30061e4d94fea558298c194e",
+   "commit": "173892a946473d9f63b1f58905532552fe73e130",
+   "file": "nodemon_v0_11_1_20261210.py",
+   "landed": "2026-12-11T00:14:01Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.11.0"
+   "version": "0.11.1"
   },
   "noderecorder": {
-   "blob": "5e6adb1033ea009c67cf86dc965e3d8792eb555d",
-   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
-   "file": "noderecorder_v0_22_7_20261211.py",
-   "landed": "2026-12-11T05:03:20Z",
-   "promoted": "2026-12-15T00:30:15Z",
+   "blob": "4446b048ab78183e711342092bac2c3ff8687c35",
+   "commit": "bf478568e70df578aa5c02777dcbb9df2a860591",
+   "file": "noderecorder_v0_22_8_20261211.py",
+   "landed": "2026-12-11T05:33:59Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.22.7"
+   "version": "0.22.8"
   },
   "nodetalker": {
-   "blob": "37522e8949ee99696135a55b5ade5754e767bbb0",
-   "commit": "bcf82743dd8893d94d57aa9c3f5795e79b99fa17",
-   "file": "nodetalker_v0_17_5_20261211.py",
-   "landed": "2026-12-11T00:44:04Z",
-   "promoted": "2026-12-14T00:44:04Z",
+   "blob": "20c59ba43752784d961a118ca580c42acb2074ab",
+   "commit": "c46d787b4141524bcbbf2459a26d417e59d2641d",
+   "file": "nodetalker_v0_17_6_20261211.py",
+   "landed": "2026-12-11T01:14:16Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.17.5"
+   "version": "0.17.6"
   },
   "pibrary": {
-   "blob": "55dff45ceaf78c0dc08e539f91dfe2d843be7475",
-   "commit": "5d5a69d4a81ce74e2183b59ec19996d9b8cb8343",
-   "file": "pibrary_v0_18_1_20261201.py",
-   "landed": "2026-12-01T19:56:56Z",
-   "promoted": "2026-12-11T05:03:20Z",
+   "blob": "974cb52b417b3b48dbdbefd26a07c72a01e30ee5",
+   "commit": "6d2a73dc02e150b9259cfbb84cb5620a9d3a615f",
+   "file": "pibrary_v0_18_2_20261201.py",
+   "landed": "2026-12-01T23:15:32Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.18.1"
+   "version": "0.18.2"
   },
   "piper_dashboard": {
-   "blob": "41a8c571c6ac703635eec7ccc1c7bc0df528b46a",
-   "commit": "5d5a69d4a81ce74e2183b59ec19996d9b8cb8343",
-   "file": "piper_dashboard_v0_9_1_20261201.py",
-   "landed": "2026-12-01T19:56:56Z",
-   "promoted": "2026-12-11T05:03:20Z",
+   "blob": "6ed0fcb7f0344b05c2e82c116cad94d7f4ead30f",
+   "commit": "6d2a73dc02e150b9259cfbb84cb5620a9d3a615f",
+   "file": "piper_dashboard_v0_9_2_20261201.py",
+   "landed": "2026-12-01T23:15:32Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.9.1"
+   "version": "0.9.2"
   },
   "routerflasher": {
-   "blob": "5bc4d442dbd5981b9997d726ec3c800e7eab0935",
-   "commit": "ff701c0096af3b66715ad8969a7a8b745e26d39c",
-   "file": "routerflasher_v0_2_1_20261208.py",
-   "landed": "2026-12-08T11:21:38Z",
-   "promoted": "2026-12-12T19:46:16Z",
+   "blob": "8a645d3b009c7c2b26083e7fb9ce698c1939cdc1",
+   "commit": "ba2a2709b50b7a5389606da1da2dfeaed5175d26",
+   "file": "routerflasher_v0_2_5_20261212.py",
+   "landed": "2026-12-12T18:34:20Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "0.2.1"
+   "version": "0.2.5"
   },
   "sysmon": {
-   "blob": "4316efa594d30f14a01d6cfc554dae56391114f1",
-   "commit": "7ce0497dd78b523d6a37a9394a81db67689e3438",
-   "file": "sysmon_v6_13_122_20261210.py",
-   "landed": "2026-12-10T13:31:59Z",
-   "promoted": "2026-12-15T08:35:53Z",
+   "blob": "0aa40883eeb1569fb7e77eaf8684e748e43f424c",
+   "commit": "2c937428f7b6359574f4e85003bb3c42bdc24d0f",
+   "file": "sysmon_v6_13_124_20261212.py",
+   "landed": "2026-12-12T14:16:16Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "6.13.122"
+   "version": "6.13.124"
   },
   "sysmon_pi02w": {
-   "blob": "16d7993dc162ed454deb5d1dc258ed40a9ba0e0c",
-   "commit": "bf478568e70df578aa5c02777dcbb9df2a860591",
-   "file": "sysmon_pi02w_v6_13_106_20261211.py",
-   "landed": "2026-12-11T05:33:59Z",
-   "promoted": "2026-12-15T03:39:48Z",
+   "blob": "3fbf40d16949c9bca9e7cd956f18acbb619cd2e6",
+   "commit": "075173b7cc2c485f9cfea56415ff212e4eaf4d77",
+   "file": "sysmon_pi02w_v6_13_107_20261211.py",
+   "landed": "2026-12-11T18:59:37Z",
+   "promoted": "2026-12-15T20:01:47Z",
    "reason": "count",
-   "version": "6.13.106-pi02w"
+   "version": "6.13.107-pi02w"
   },
   "termon": {
    "blob": "cd5c3ddbb03c0b73064d33bccd2d2d12eeda7b29",
@@ -173,13 +173,13 @@
    "version": "3.1"
   },
   "wifimon": {
-   "blob": "374666aea1c153c9fd318224dbd8820689110abe",
-   "commit": "351ce34897411c8a36590671121c3e84f1cfdd95",
-   "file": "wifimon_v5_63_0_20261202.py",
-   "landed": "2026-12-02T01:05:37Z",
-   "promoted": "2026-12-12T13:48:10Z",
+   "blob": "d3a249142628f4aeec2a17780ae2755d6b101ac7",
+   "commit": "173892a946473d9f63b1f58905532552fe73e130",
+   "file": "wifimon_v5_64_0_20261210.py",
+   "landed": "2026-12-11T00:14:01Z",
+   "promoted": "2026-12-15T22:05:02Z",
    "reason": "count",
-   "version": "5.63.0"
+   "version": "5.64.0"
   }
  }
 }
