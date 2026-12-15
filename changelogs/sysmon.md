@@ -1,19 +1,31 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_2_20261215.py`. Newest entries first.
+Current file: `sysmon_v6_14_3_20261215.py`. Newest entries first.
 
-## 6.14.2 (2026-12-15)
+## 6.14.3 (2026-12-15)
 
-A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+A whole-log download and a copy button for the last 200 lines on every log, next to 6.14.2's **⤓ Download .txt** of the lines shown. This is a release: new route and page logic.
 
-- **Logs, as in 6.13.111-pi02w, plus the full build's two log cards:**
-  - **Journal tab, DV Gateway Logs:** each log gets **⤓ Download** (the whole file with its rotated and `.gz` copies, or the whole journal); its copy button reads **⎘ Copy last 200**.
-  - **Journal pop-up** (services and file logs): **⤓ Download** saves the whole journal or file; **⎘ Copy last 200** copies the last 200 lines that pass the grep filter, under a header line.
+- **Logs:**
+  - **Journal tab, DV Gateway Logs:** each log row gets **⤓ Whole log** (the whole file with its rotated and `.gz` copies, or the whole journal); its copy button reads **⎘ Copy last 200**; 6.14.2's **⤓ .txt** stays. The row grid has a column for the new button.
+  - **Journal pop-up** (services and file logs): **⤓ Whole log** saves the whole journal or file from the node; **⎘ Copy last 200** copies the last 200 lines that pass the filter, under a header line; **⤓ Download .txt** still saves every line shown.
   - **SD Card, Kernel storage log:** **⤓ Download kernel log** (`journalctl -k`); **⎘ Copy last 200**.
-  - **SvxLink log** and **Zello log** cards: **⤓ Download** (the whole `/var/log/svxlink` with its rotations, the whole `asl-zello-bridge` journal) with passwords and keys hidden as on screen; **⎘ Copy last 200**.
+  - **SvxLink log card:** 6.14.2's **⤓ Full file** becomes **⤓ Whole log**: the whole `/var/log/svxlink` with its rotated copies (newest 20 MB, not 2 MB), from the new route, passwords and keys shown as `<hidden>`. The `full` option of `POST /api/svx` stays for older pages. **⎘ Copy last 200**; **⤓ Download .txt** still saves every line shown.
+  - **Zello log card:** **⤓ Whole log** (the whole `asl-zello-bridge` journal, passwords and keys hidden); **⎘ Copy last 200**; **⤓ Download .txt** as in 6.14.2.
   - New route `GET /api/logs/download?id=…|unit=…|kernel=1|which=svx|zello` (login required), gzip when the browser takes it.
 - The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
 - Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
+
+## 6.14.2 (2026-12-15)
+
+Download buttons on the log views, so a long log no longer has to go through the clipboard. This is a release: new page logic and a new option on the SVX log action.
+
+- **SVX tab, SvxLink log:** **⤓ Download .txt** saves the lines shown (the 100, 200 or 500 picked, reflector lines only when ticked) with SysMon's header at the top, the same text Copy gives. **⤓ Full file** saves the whole `/var/log/svxlink` (the last 2 MB at most, said in the header when cut), read by the existing `POST /api/svx` `log` action with `full: true`; no new route, the same login and root check. Passwords and keys are shown as `<hidden>` in both, as on screen.
+- **Zello tab, bridge log:** **⤓ Download .txt** for the lines shown.
+- **Journal and log viewer:** **⤓ Download .txt** saves the lines shown after the filter, with the viewer's time zone and line count line.
+- **Journal tab, DV Gateway Logs:** each log row has **⤓ .txt** (the last 200 lines, the same text as its Copy button).
+- Files are made in the browser and named after the log, the node's host name and the local time, for example `svxlink_mynode_20261215-1359.txt`, so downloads do not overwrite each other. The bundle's own **Download .txt** is unchanged.
+- Tests: `ci/test_sysmon_svx.py` checks the whole-file read (cut at 2 MB, a missing log, root only).
 
 ## 6.14.1 (2026-12-15)
 

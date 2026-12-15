@@ -1,18 +1,26 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_111_20261215.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_112_20261215.py`. Newest entries first.
 
-## 6.13.111-pi02w (2026-12-15)
+## 6.13.112-pi02w (2026-12-15)
 
-A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+A whole-log download and a copy button for the last 200 lines on every log, next to 6.13.111's **⤓ Download .txt** of the lines shown, as in the full build's 6.14.3. This is a release: new route and page logic.
 
 - **Logs:**
-  - **Journal tab, DV Gateway Logs:** each log gets **⤓ Download** (the whole file with its rotated and `.gz` copies, or the whole journal); its copy button reads **⎘ Copy last 200**.
-  - **Journal pop-up** (services and file logs): **⤓ Download** saves the whole journal or file; **⎘ Copy last 200** copies the last 200 lines that pass the grep filter, under a header line.
+  - **Journal tab, DV Gateway Logs:** each log row gets **⤓ Whole log** (the whole file with its rotated and `.gz` copies, or the whole journal); its copy button reads **⎘ Copy last 200**; 6.13.111's **⤓ .txt** stays. The row grid has a column for the new button.
+  - **Journal pop-up** (services and file logs): **⤓ Whole log** saves the whole journal or file from the node; **⎘ Copy last 200** copies the last 200 lines that pass the filter, under a header line; **⤓ Download .txt** still saves every line shown.
   - **SD Card, Kernel storage log:** **⤓ Download kernel log** (`journalctl -k`); **⎘ Copy last 200**.
   - New route `GET /api/logs/download?id=…|unit=…|kernel=1` (login required), gzip when the browser takes it.
 - The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
 - Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
+
+## 6.13.111-pi02w (2026-12-15)
+
+Download buttons on the log views, as in the full build's 6.14.2 (this build has no SVX or Zello tab, so their buttons are not here). This is a release: new page logic.
+
+- **Journal and log viewer:** **⤓ Download .txt** saves the lines shown after the filter, with SysMon's header, the viewer's time zone line and the line count.
+- **Journal tab, DV Gateway Logs:** each log row has **⤓ .txt** (the last 200 lines, the same text as its Copy button).
+- Files are made in the browser and named after the log, the node's host name and the local time, for example `analog_bridge_mynode_20261215-1359.txt`, so downloads do not overwrite each other. No new route; the bundle's own **Download .txt** is unchanged.
 
 ## 6.13.110-pi02w (2026-12-15)
 

@@ -41,7 +41,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.14.2"
+VERSION      = "6.14.3"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -2044,7 +2044,7 @@ body.offline #offline-bar{display:block}
 .dvl-group{padding:.35rem .9rem;background:#131c2d;border-top:1px solid var(--border);
   font-family:var(--sans);font-size:var(--fs-xs);letter-spacing:.2em;
   text-transform:uppercase;color:var(--purple)}
-.dvl-row{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:.45rem;
+.dvl-row{display:grid;grid-template-columns:1fr auto auto auto auto;align-items:center;gap:.45rem;
   padding:.4rem .9rem;border-top:1px solid var(--border)}
 .dvl-name{min-width:0;font-family:var(--sans);font-size:var(--fs-md);font-weight:bold;
   color:var(--text-bright);overflow-wrap:anywhere}
@@ -2071,7 +2071,8 @@ body.offline #offline-bar{display:block}
   box-shadow:0 2px 0 rgba(212,102,255,.2)}
 #jp-title{font-family:var(--sans);font-size:var(--fs-base);color:var(--purple);
   letter-spacing:.08em;text-shadow:0 0 8px rgba(212,102,255,.4)}
-#jp-ctrl{display:flex;align-items:center;gap:.4rem}
+#jp-hdr{flex-wrap:wrap;gap:.4rem}
+#jp-ctrl{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
 #jp-close{font-family:var(--sans);font-size:var(--fs-base);color:#fff;
   cursor:pointer;padding:.15rem .55rem;border:1px solid var(--border2);
   border-radius:3px;transition:all .14s}
@@ -4108,10 +4109,12 @@ body.tab-edit #zone-content{
           title="Only the reflector's lines and the SvxLink version line">
           <input type="checkbox" id="svx-log-refl" onchange="svxLoadLog()"> Reflector lines only</label>
         <span style="flex:1"></span>
-        <button class="btn btn-muted btn-sm" onclick="logDownload('/api/logs/download?which=svx')"
-          title="The whole SvxLink log with its rotated copies, passwords and keys hidden">⤓ Download</button>
-        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, svxLogText)"
+        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, () => svxLogText(200))"
           title="Copy the last 200 lines shown, as loaded">⎘ Copy last 200</button>
+        <button class="btn btn-muted btn-sm" onclick="dtDownload('svxlink', svxLogText)"
+          title="Save the lines shown as a .txt file">⤓ Download .txt</button>
+        <button class="btn btn-muted btn-sm" id="svx-log-full-btn" onclick="logDownload('/api/logs/download?which=svx')"
+          title="Save the whole SvxLink log with its rotated copies (the newest 20 MB at most). Passwords and keys are shown as &lt;hidden&gt;">⤓ Whole log</button>
         <button class="btn btn-blue btn-sm" onclick="svxLoadLog()">↻ Refresh</button>
       </div>
       <pre class="net-console svx-log-box" id="svx-log-box">Loading…</pre>
@@ -4296,10 +4299,12 @@ body.tab-edit #zone-content{
           <option value="500">Last 500 lines</option>
         </select>
         <span style="flex:1"></span>
-        <button class="btn btn-muted btn-sm" onclick="logDownload('/api/logs/download?which=zello')"
-          title="The bridge's whole journal, passwords and keys hidden">⤓ Download</button>
-        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, zelloLogText)"
+        <button class="btn btn-muted btn-sm" onclick="dtCopy(this, () => zelloLogText(200))"
           title="Copy the last 200 lines shown, as loaded">⎘ Copy last 200</button>
+        <button class="btn btn-muted btn-sm" onclick="dtDownload('asl-zello-bridge', zelloLogText)"
+          title="Save the lines shown as a .txt file">⤓ Download .txt</button>
+        <button class="btn btn-muted btn-sm" onclick="logDownload('/api/logs/download?which=zello')"
+          title="Save the bridge's whole journal (the newest 20 MB at most). Passwords and keys are shown as &lt;hidden&gt;">⤓ Whole log</button>
         <button class="btn btn-blue btn-sm" onclick="zelloLoadLog()">↻ Refresh</button>
       </div>
       <pre class="net-console svx-log-box" id="zello-log-box">Loading…</pre>
@@ -4702,10 +4707,12 @@ body.tab-edit #zone-content{
           onclick="jpSvcAction('restart')">↺ Restart</button>
         <button class="btn btn-green btn-sm" id="jp-start-btn"
           onclick="jpSvcAction('start')">▶ Start</button>
-        <button class="btn btn-muted btn-sm" id="jp-down-btn"
-          onclick="jpDownload()">⤓ Download</button>
         <button class="btn btn-muted btn-sm" id="jp-copy-btn"
-          onclick="jpCopy()">⎘ Copy last 200</button>
+          onclick="jpCopy()" title="Copy the last 200 lines shown, with a header">⎘ Copy last 200</button>
+        <button class="btn btn-muted btn-sm" id="jp-dl-btn"
+          onclick="jpDownload()" title="Save the lines shown (after the filter) as a .txt file">⤓ Download .txt</button>
+        <button class="btn btn-muted btn-sm" id="jp-down-btn"
+          onclick="jpDownloadWhole()" title="Save the whole log from the node, with its rotated copies (the newest 20 MB at most)">⤓ Whole log</button>
         <span id="jp-close" onclick="closeJournalPopup()">✕</span>
       </div>
     </div>
@@ -5988,8 +5995,9 @@ function renderDvlList(err) {
       `<div class="dvl-name" title="${esc(e.path || e.unit || "")}">${esc(e.label)}` +
       `<div class="dvl-sub">${esc(sub)}</div></div>` +
       `<button class="jl-btn" onclick="dvlOpen(${i})">▤ Open</button>` +
-      `<button class="jl-btn" onclick="dvlDownload(${i})">⤓ Download</button>` +
-      `<button class="jl-btn" onclick="dvlCopy(${i})">⎘ Copy last 200</button>`;
+      `<button class="jl-btn" onclick="dvlCopy(${i})">⎘ Copy last 200</button>` +
+      `<button class="jl-btn" onclick="dvlDownload(${i})" title="Save the last 200 lines as a .txt file">⤓ .txt</button>` +
+      `<button class="jl-btn" onclick="dvlDownloadWhole(${i})" title="Save the whole log from the node, with its rotated copies (the newest 20 MB at most)">⤓ Whole log</button>`;
     body.appendChild(row);
   });
 }
@@ -6019,12 +6027,12 @@ function logDownload(url) {
   setTimeout(() => a.remove(), 1000);
 }
 
-function dvlDownload(i) {
+function dvlDownloadWhole(i) {
   const e = _dvlSources[i];
   if (e) logDownload(`/api/logs/download?id=${encodeURIComponent(e.id)}`);
 }
 
-function jpDownload() {
+function jpDownloadWhole() {
   if (_jpFile) logDownload(`/api/logs/download?id=${encodeURIComponent(_jpFile.id)}`);
   else if (_jpUnit) logDownload(`/api/logs/download?unit=${encodeURIComponent(_jpUnit)}`);
 }
@@ -6033,6 +6041,15 @@ function dvlCopy(i) {
   const e = _dvlSources[i];
   if (!e) return;
   _copyFetched(_dvlReadText(e));
+}
+
+async function dvlDownload(i) {
+  const e = _dvlSources[i];
+  if (!e) return;
+  let text = "";
+  try { text = await _dvlReadText(e); } catch (err) { toast(err.message || "Could not read the log", "err"); return; }
+  const head = _dtStamp("DV gateway log - " + e.label).join("\n");
+  _dlText(e.kind === "journal" ? e.unit.replace(/\.service$/, "") : e.label.replace(/\.log$/, ""), head + "\n" + text);
 }
 
 async function dvlAgentFetch() {
@@ -6161,6 +6178,18 @@ async function jpCopy() {
   const what = _jpFile ? _jpFile.label : _jpUnit;
   const head = `== SysMon v__VERSION__ · ${what} · ${location.hostname} · last ${lines.length} ${lines.length === 1 ? "line" : "lines"} · copied ${new Date().toLocaleString()} ==`;
   await _copyWithVerify(head + "\n" + lines.join("\n") + "\n");
+}
+
+function jpDownload() {
+  if (!_jpFilteredText) { toast("Nothing to save", "err"); return; }
+  const name = _jpFile ? String(_jpFile.label).replace(/\.log$/, "") : String(_jpUnit || "journal").replace(/\.service$/, "");
+  const shown = _jpFilteredText.split("\n").length;
+  const term = (document.getElementById("jp-grep")?.value || "").trim();
+  const out = _dtStamp((_jpFile ? "Log - " : "Journal - ") + name);
+  const info = (document.getElementById("jp-info")?.textContent || "").trim();
+  if (info) out.push(info);
+  out.push(`${shown} line${shown === 1 ? "" : "s"}${term ? ` matching "${term}"` : ""}`, "");
+  _dlText(name, out.join("\n") + _jpFilteredText + "\n");
 }
 
 async function jpRefresh() {
@@ -11512,13 +11541,14 @@ function _svxLogLines(n) {
   return d.lines.slice(n ? -n : 0).map(l => "  " + _svxHideLog(l));
 }
 
-function svxLogText() {
-  const body = _svxLogLines(200);
+function svxLogText(n) {
+  const body = _svxLogLines(n || 0);
   if (!body.length) return "";
   const out = _dtStamp("SVX - SvxLink log");
   out.push(`[${_svxLog.path}] last ${body.length} lines${_svxLog.reflector ? ", reflector lines only" : ""}`);
   return out.concat(body).join("\n");
 }
+
 
 function _svxHideSecrets(text) {
   return String(text || "").split("\n").map(line =>
@@ -11867,8 +11897,8 @@ function _zelloLogLines(n) {
   return d.lines.slice(n ? -n : 0).map(l => "  " + _svxHideLog(l));
 }
 
-function zelloLogText() {
-  const body = _zelloLogLines(200);
+function zelloLogText(n) {
+  const body = _zelloLogLines(n || 0);
   if (!body.length) return "";
   const out = _dtStamp("Zello - asl-zello-bridge log");
   out.push(`[${_zelloLog.path}] last ${body.length} lines`);
@@ -13017,6 +13047,29 @@ function _dtTable(head, rows) {
   const all = [head].concat(rows.map(r => r.map(c => c == null || c === "" ? "-" : String(c))));
   const w = head.map((_, i) => Math.max(...all.map(r => String(r[i]).length)));
   return all.map(r => r.map((c, i) => i === r.length - 1 ? c : String(c).padEnd(w[i])).join("  ").trimEnd());
+}
+function _dlStamp() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function _dlText(base, text) {
+  const host = (document.getElementById("s-host")?.textContent || "").trim();
+  const safe = s => String(s || "").replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 60);
+  const parts = [safe(base) || "log"];
+  if (safe(host) && host !== "…") parts.push(safe(host));
+  parts.push(_dlStamp());
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type: "text/plain;charset=utf-8"}));
+  a.download = parts.join("_") + ".txt";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function dtDownload(base, fn) {
+  let text = "";
+  try { text = fn(); } catch (e) { text = ""; }
+  if (!String(text).trim()) { toast("Nothing to save yet", "err"); return; }
+  _dlText(base, String(text).replace(/\n?$/, "\n"));
 }
 function dtCopy(btn, fn) {
   let text = "";
@@ -26908,6 +26961,12 @@ def _route_svx_post(h: Handler, data: dict) -> None:
             count = 200
         if count not in _SVX_LOG_COUNTS:
             count = 200
+        if data.get("full") is True:
+            text, cut = _dvlog_tail(_SVX_LOG, 0)
+            exists = _SVX_LOG.exists()
+            h.send_json({"ok": True, "path": str(_SVX_LOG), "exists": exists, "full": True,
+                         "truncated": cut, "lines": text.splitlines() if exists else []})
+            return
         only = data.get("reflector") is True
         lines = _svx_log_lines(2000 if only else count)
         if only:
