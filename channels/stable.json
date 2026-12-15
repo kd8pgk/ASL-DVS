@@ -128,13 +128,13 @@
    "version": "0.2.1"
   },
   "sysmon": {
-   "blob": "6d543b0021d99df30e601580bcf7ad70f44167f9",
-   "commit": "7dc910dd4733adbc6459a1014bd3c36661956509",
-   "file": "sysmon_v6_13_121_20261210.py",
-   "landed": "2026-12-10T08:22:36Z",
-   "promoted": "2026-12-14T12:35:26Z",
+   "blob": "4316efa594d30f14a01d6cfc554dae56391114f1",
+   "commit": "7ce0497dd78b523d6a37a9394a81db67689e3438",
+   "file": "sysmon_v6_13_122_20261210.py",
+   "landed": "2026-12-10T13:31:59Z",
+   "promoted": "2026-12-15T08:35:53Z",
    "reason": "count",
-   "version": "6.13.121"
+   "version": "6.13.122"
   },
   "sysmon_pi02w": {
    "blob": "16d7993dc162ed454deb5d1dc258ed40a9ba0e0c",
