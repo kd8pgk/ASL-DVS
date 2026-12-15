@@ -494,7 +494,6 @@ class Routes(AiFileCase):
         SM._route_ai_key_post(h, {"key": API_KEY + "X"})
         self.assertFalse(h.last[1]["providers"]["anthropic"]["state"]["ready"])
 
-    @unittest.skipUnless(BUILD == "pi02w", "the no-credit message is in the pi02w build")
     def test_no_credit_message(self):
         cases = [
             (400, {"type": "error", "error": {"type": "invalid_request_error",
