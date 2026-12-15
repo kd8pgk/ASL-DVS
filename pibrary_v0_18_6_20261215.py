@@ -30,7 +30,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.18.5"
+VERSION = "0.18.6"
 DATE_STR = "2026-11-13"
 APP_NAME = "Pibrary"
 
@@ -5083,6 +5083,124 @@ def _log_file_loop():
             pass
 
 
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
+
 def log_file_text(max_bytes=2 * 1024 * 1024):
     d = os.path.join(_cfg_get("library_root"), ".pibrary", "logs")
     parts = []
@@ -6861,9 +6979,10 @@ async function bkApply() {
 }
 
 function copyLog() {
-  const lines = _logAll.filter(logPass).map(function(e) { return '[' + e.ts + '] ' + e.level + ' ' + e.msg; });
+  const lines = _logAll.filter(logPass).map(function(e) { return '[' + e.ts + '] ' + e.level + ' ' + e.msg; }).slice(-200);
   if (!lines.length) { toast('No log lines to copy.', 'info'); return; }
-  copyText(lines.join('\n') + '\n', 'Copied ' + lines.length + ' log line(s)', 'log');
+  const head = '== Pibrary %%VERSION%% · ' + location.hostname + ' · last ' + lines.length + (lines.length === 1 ? ' line' : ' lines') + ' · copied ' + new Date().toLocaleString() + ' ==\n';
+  copyText(head + lines.join('\n') + '\n', 'Copied ' + lines.length + ' log line(s)', 'log');
 }
 
 let _pollStreamsBusy = false;
@@ -8850,7 +8969,7 @@ $('bk-confirm').addEventListener('input', function() { $('bk-apply').disabled = 
 $('lg-file').addEventListener('click', function(ev) {
   ev.stopPropagation();
   const a = document.createElement('a');
-  a.href = '/api/log/file';
+  a.href = '/api/log/download';
   a.download = '';
   document.body.appendChild(a);
   a.click();
@@ -9242,15 +9361,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </section>
 
-      <div class="hdr" id="log-hdr">Log <button id="lg-copy" class="foldextra" title="Copy the log lines that pass the filter">Copy</button>
-        <button id="lg-file" class="foldextra" title="Download the log file kept on the library drive">File</button></div>
+      <div class="hdr" id="log-hdr">Log <button id="lg-copy" class="foldextra" title="Copy the last 200 log lines that pass the filter">Copy last 200</button>
+        <button id="lg-file" class="foldextra" title="Download the whole log: the log file on the library drive with its older copies, or else the service journal">Download log</button></div>
       <div class="row small" id="logbar">
         <label class="fld chk"><input type="checkbox" id="lg-info" checked><span>info</span></label>
         <label class="fld chk"><input type="checkbox" id="lg-ok" checked><span>ok</span></label>
         <label class="fld chk"><input type="checkbox" id="lg-warn" checked><span>warn</span></label>
         <label class="fld chk"><input type="checkbox" id="lg-err" checked><span>err</span></label>
         <input type="text" id="lg-filter" placeholder="Filter log" style="max-width:12rem">
-        <button id="lg-dl">Download</button><button id="lg-clear">Clear view</button>
+        <button id="lg-dl" title="Download the lines in this view">Download view</button><button id="lg-clear">Clear view</button>
       </div>
       <div id="log"></div>
     </div>
@@ -10249,6 +10368,32 @@ class PibraryHandler(http.server.BaseHTTPRequestHandler):
             _storage_op_lock.release()
         self._respond(result)
 
+    def _route_log_download(self):
+        d = os.path.join(_cfg_get("library_root"), ".pibrary", "logs", "pibrary.log")
+        if os.path.isfile(d) or os.path.isfile(d + ".1"):
+            label, sources = "log file", [("file", d, "log file")]
+        else:
+            with _log_lock:
+                mem = "\n".join(f"[{e['ts']}] {e['level']} {e['msg']}" for e in _log)
+            label = "service log"
+            sources = [("journal", SERVICE_NAME, "service"), ("fallback", mem, "in memory (last 500 lines)")]
+        name, data = log_collect("pibrary", f"Pibrary {VERSION} · {label}", sources)
+        if len(data) >= 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            data = gzip.compress(data, 5, mtime=0)
+            enc = True
+        else:
+            enc = False
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        if enc:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.end_headers()
+        self.wfile.write(data)
+
     def _route_log_file(self):
         blob = log_file_text()
         if blob is None:
@@ -10537,6 +10682,7 @@ _GET_ROUTES = {
     "/api/keep": PibraryHandler._route_keep,
     "/api/config/backup": PibraryHandler._route_config_backup,
     "/api/log/file": PibraryHandler._route_log_file,
+    "/api/log/download": PibraryHandler._route_log_download,
     "/api/lib/file": PibraryHandler._route_lib_file,
     "/api/self/list": PibraryHandler._route_self_list,
     "/api/streams": PibraryHandler._route_streams,

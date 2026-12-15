@@ -1,6 +1,16 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_18_5_20261211.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_18_6_20261215.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.18.6 (2026-12-15)
+
+A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+
+- **Log card:**
+  - **Download log** (was File) saves the whole log: the log file on the library drive with all its older copies, or the `pibrary.service` journal when there is no log file, so it works without a USB library too. New route `GET /api/log/download` (login required); `/api/log/file` stays.
+  - **Copy last 200** (was Copy) copies the last 200 lines that pass the filter, under a header line. The bar's Download is now **Download view** (the lines in this view, as before).
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 0.18.5 (2026-12-11)
 

@@ -21,6 +21,7 @@ SYSMON_BADGES = [("/api/stfu", "stfu"), ("/api/m17", "usrp2m17"), ("/api/zello",
 SVC_POLL_SEC = 20.0
 DVS_PATH = "/opt/MMDVM_Bridge/dvswitch.sh"
 READ_CAP = 262144
+LOG_DOWNLOADS = ("/api/log/download", "/api/logs/download?kernel=1")
 
 
 def skip_reason():
@@ -174,6 +175,22 @@ def make_case(key):
                 type(self).cookie = login(self.server)
             else:
                 self.assertEqual(st, 200, "logging out one session must not end the others")
+
+        def test_log_download_is_a_whole_log_file(self):
+            gets = self.routes("GET")
+            path = next((p for p in LOG_DOWNLOADS if p.split("?")[0] in gets), None)
+            if path is None:
+                self.skipTest("this tool has no log download")
+            st, h, body = self.server.request("GET", path, headers={"Cookie": self.cookie}, timeout=90)
+            self.assertEqual(st, 200, body[:200])
+            disp = h.get("Content-Disposition", "")
+            self.assertTrue(disp.startswith("attachment;"), disp)
+            self.assertRegex(disp, r'filename="[A-Za-z0-9_.-]+-\d{8}-\d{4}\.log"')
+            self.assertTrue(h.get("Content-Type", "").startswith("text/plain"))
+            self.assertTrue(body.startswith(b"== "), body[:80])
+            self.assertIn(b"whole log", body.split(b"\n", 1)[0])
+            st, _, _ = self.server.request("GET", path, timeout=15)
+            self.assertTrue(400 <= st < 500, f"the log download needs a login, got {st}")
 
     AuthedCase.__name__ = f"Authed_{key}"
     AuthedCase.__qualname__ = f"Authed_{key}"

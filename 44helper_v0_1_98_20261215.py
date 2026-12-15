@@ -45,7 +45,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.97"
+APP_VERSION = "0.1.98"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -1220,6 +1220,124 @@ def log(msg: str) -> None:
     with _log_lock:
         _log_buf.append(line)
     print(line, flush=True)
+
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
 
 def get_log_lines() -> list[str]:
     with _log_lock:
@@ -25414,7 +25532,9 @@ function _piNetcheckCardHtml(kind) {
   html += '<details><summary style="cursor:pointer;font-family:var(--sans);color:var(--amber)">Troubleshooting: bridge startup (netcheck)</summary>';
   html += '<div class="step-body" style="margin-top:.4rem">' + intro + '</div>';
   html += '<div class="step-actions"><button class="btn-run" onclick="piNetcheckScan()">Scan bridge startup chain</button>';
-  html += '<button class="btn-copy" onclick="piNetcheckJournal()">Show netcheck boot log</button></div>';
+  html += '<button class="btn-copy" onclick="piNetcheckJournal()">Show netcheck boot log</button>';
+  html += '<a class="btn-copy" href="/api/log/download?which=netcheck" download style="text-decoration:none;display:inline-block">Download netcheck log</a>';
+  html += '<button class="btn-copy" onclick="piNetcheckCopy(this)">Copy last 200</button></div>';
   html += '<div id="pi-netcheck-out-' + kind + '"></div>';
   html += '<div class="asl3-console" id="pi-netcheck-action-' + kind + '" style="display:none"></div>';
   html += '<div class="cmd-preview" id="pi-netcheck-journal-' + kind + '" style="display:none;white-space:pre-wrap;max-height:220px;overflow-y:auto"></div>';
@@ -25503,6 +25623,14 @@ function piNetcheckJournal() {
       var el = document.getElementById('pi-netcheck-journal-' + k);
       if (el) { el.style.display = ''; el.textContent = data.output || '(no output)'; }
     });
+  });
+}
+
+function piNetcheckCopy(btn) {
+  fetch('/api/pi_install/netcheck_journal?lines=200').then(function(r){ return r.json(); }).then(function(data) {
+    var lines = String(data.output || '').split('\\n').slice(-200);
+    if (!data.available || !lines.join('').trim()) { alert(data.output || 'The log is empty.'); return; }
+    copyTextToClipboard(_logCopyHead('netcheck boot log', lines.length) + lines.join('\\n') + '\\n', btn);
   });
 }
 
@@ -27200,6 +27328,17 @@ function refreshActionsLog() {
       : '(none saved yet — Router Install\\'s Verify step offers to save one on success)';
     document.getElementById('notes-list').innerHTML = html;
   });
+}
+function _logCopyHead(what, n) {
+  var el = document.getElementById('log-lines');
+  var ver = el ? (el.getAttribute('data-ver') || '') : '';
+  return '== 44helper ' + ver + ' · ' + what + ' · ' + location.hostname + ' · last ' + n + (n === 1 ? ' line' : ' lines') + ' · copied ' + new Date().toLocaleString() + ' ==\\n';
+}
+function copyActionsLog(btn) {
+  var box = document.getElementById('log-lines');
+  var lines = box ? Array.prototype.map.call(box.querySelectorAll('.log-line'), function(d) { return d.textContent; }).reverse().slice(-200) : [];
+  if (!lines.length) { alert('The log is empty.'); return; }
+  copyTextToClipboard(_logCopyHead('session log', lines.length) + lines.join('\\n') + '\\n', btn);
 }
 function viewNote(filename) {
   fetch('/api/actions_log/notes/' + encodeURIComponent(filename)).then(function(r){ return r.text(); }).then(function(text) {
@@ -32810,11 +32949,16 @@ def _render_fw_tools_block() -> str:
 
 
 def _render_actions_log_panel() -> str:
-    return """
+    return _ACTIONS_LOG_PANEL.replace("__H44_VER__", APP_VERSION)
+
+
+_ACTIONS_LOG_PANEL = """
 <div class="tab-panel hidden" id="panel-actions_log">
   <div class="step-card"><div class="step-head"><div class="step-title">Session log</div></div>
-    <div id="log-lines" style="font-family:var(--sans);font-size:var(--fs-base);max-height:360px;overflow-y:auto;line-height:1.6"></div>
+    <div id="log-lines" data-ver="__H44_VER__" style="font-family:var(--sans);font-size:var(--fs-base);max-height:360px;overflow-y:auto;line-height:1.6"></div>
     <button class="btn-recheck" onclick="refreshActionsLog()">Refresh</button>
+    <a class="btn-recheck" href="/api/log/download" download style="text-decoration:none;display:inline-block">Download log</a>
+    <button class="btn-recheck" onclick="copyActionsLog(this)">Copy last 200</button>
   </div>
   <div class="step-card"><div class="step-head"><div class="step-title">Known-good router notes</div></div>
     <div id="notes-list" class="step-body">...</div>
@@ -37426,6 +37570,19 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             status, headers, body = _index_response(self.headers.get("Accept-Encoding", ""), self.headers.get("If-None-Match", ""))
             self._send(status, "text/html; charset=utf-8", body, extra_headers=headers)
+            return
+
+        if path == "/api/log/download":
+            which = (query.get("which") or [""])[0]
+            if which == "netcheck":
+                tool, label, sources = "44helper-netcheck", "netcheck", [("journal", _NETCHECK_UNIT, "netcheck")]
+            else:
+                tool, label = "44helper", "session log"
+                sources = [("journal", "44helper.service", "service"),
+                           ("fallback", "\n".join(get_log_lines()), "in memory (last 500 lines)")]
+            name, data = log_collect(tool, f"44helper {APP_VERSION} · {label}", sources)
+            self._send(200, "text/plain; charset=utf-8", data,
+                       extra_headers={"Content-Disposition": f'attachment; filename="{name}"'})
             return
 
         route_fn = _GET_ROUTES.get(path)

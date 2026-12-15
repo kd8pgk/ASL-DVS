@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 
 import argparse
 import atexit
@@ -181,6 +181,124 @@ def log_redact(text):
     if pw and len(pw) >= 3:
         text = text.replace(pw, "***")
     return text.replace("\r", "")
+
+
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
 
 
 def flog(text):
@@ -2675,6 +2793,7 @@ GET_ROUTES = {
     "/api/firmware/library": "get_library",
     "/api/job": "get_job",
     "/api/log": "get_log",
+    "/api/log/download": "get_log_download",
     "/api/report": "get_report",
 }
 POST_ROUTES = {
@@ -2874,6 +2993,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(200, head + "\n".join(t for _s, t in lines) + "\n", "text/plain; charset=utf-8",
                                   {"Content-Disposition": 'attachment; filename="routerflasher-log.txt"'})
         self.send_json(200, {"seq": seq, "lines": [t for _s, t in lines]})
+
+    def get_log_download(self, q):
+        with LOG_LOCK:
+            mem = "\n".join(t for _s, t in LOG["lines"])
+        sources = [("file", os.path.join(DATA_DIR, "routerflasher.log"), "log file"),
+                   ("fallback", mem, "in memory (last 5000 lines)")]
+        name, data = log_collect("routerflasher", "RouterFlasher %s" % VERSION, sources)
+        return self.send_data(200, data, "text/plain; charset=utf-8",
+                              {"Content-Disposition": 'attachment; filename="%s"' % name})
 
     def get_job(self, q):
         with STATE_LOCK:
@@ -3214,13 +3342,14 @@ html[data-theme="light"] *{text-shadow:none!important}
     <div id="jobline" class="hint"></div>
     <div class="bar" id="bar" hidden><div id="barfill"></div></div>
     <pre id="log"></pre>
+    <div class="row"><a href="/api/log/download" download style="color:var(--blue)">Download the log</a><button id="b-copylive" type="button">Copy last 200</button><span class="hint" id="copylivenote"></span></div>
     <div class="row"><button id="b-cancel" type="button" disabled>Cancel the running job</button><button id="b-restore" type="button">Restore this PC's network now</button><button id="b-reset" class="warn" type="button">Start over</button></div>
   </div>
   <div class="card" id="fullbox">
     <h3>Full log</h3>
     <div class="hint">Everything this tool did since it started (the last 5000 lines): steps, tests, and each command with its result. The router password is never shown. Copy it into a message when asking for help.</div>
     <pre id="fulllog"></pre>
-    <div class="row"><button id="b-copylog" type="button">Copy the full log</button><a id="b-dllog" href="/api/log?format=txt" style="color:var(--blue)">Download the log</a><span class="hint" id="copynote"></span></div>
+    <div class="row"><button id="b-copylog" type="button">Copy last 200</button><a id="b-dllog" href="/api/log/download" download style="color:var(--blue)">Download the log</a><span class="hint" id="copynote"></span></div>
   </div>
   <div class="theme-row"><span class="theme-lbl">Theme</span><span class="theme-sw" role="group" aria-label="Page theme"><button type="button" class="theme-opt" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" class="theme-opt" data-theme-set="light" aria-pressed="false">Light</button></span></div>
 </div>
@@ -3310,8 +3439,11 @@ d.appendChild(h('div',{cls:'row'},h('label',{style:'min-width:0'},h('input',{typ
 var FULL={seq:0,lines:[]};
 async function fullLog(){try{var j=await api('GET','/api/log?since='+FULL.seq);if(j.seq<FULL.seq){FULL={seq:0,lines:[]};return}
 if(j.lines.length){FULL.lines=FULL.lines.concat(j.lines);if(FULL.lines.length>5000)FULL.lines=FULL.lines.slice(-5000);var pre=$('fulllog');var atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-30;pre.textContent=FULL.lines.join('\n');if(atEnd)pre.scrollTop=pre.scrollHeight}FULL.seq=j.seq}catch(e){}}
-async function copyLog(){var text='RouterFlasher '+(S&&S.version||'')+' log\n'+FULL.lines.join('\n');var note=$('copynote');
-try{await navigator.clipboard.writeText(text);note.textContent='Copied '+FULL.lines.length+' lines.'}catch(e){var t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();var ok=false;try{ok=document.execCommand('copy')}catch(e2){}t.remove();note.textContent=ok?'Copied '+FULL.lines.length+' lines.':'Copy was blocked; use Download the log.'}}
+async function copyLast(all,what,noteId){var lines=all.slice(-200);var note=$(noteId);if(!lines.length){note.textContent='The log is empty.';return}
+var text='== RouterFlasher __VERSION__ · '+what+' · '+location.hostname+' · last '+lines.length+(lines.length===1?' line':' lines')+' · copied '+new Date().toLocaleString()+' ==\n'+lines.join('\n')+'\n';
+try{await navigator.clipboard.writeText(text);note.textContent='Copied '+lines.length+' lines.'}catch(e){var t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();var ok=false;try{ok=document.execCommand('copy')}catch(e2){}t.remove();note.textContent=ok?'Copied '+lines.length+' lines.':'Copy was blocked; use Download the log.'}}
+function copyLog(){return copyLast(FULL.lines,'full log','copynote')}
+function copyLive(){return copyLast((J&&J.log)||[],'live log','copylivenote')}
 function logView(){var lines=(J&&J.log)||[];var pre=$('log');var atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-30;pre.textContent=lines.join('\n');if(atEnd)pre.scrollTop=pre.scrollHeight;
 var run=J&&J.state==='running';$('b-cancel').disabled=!run;var p=J&&J.progress;$('bar').hidden=!(run&&p&&p.total);if(p&&p.total)$('barfill').style.width=Math.min(100,Math.round(100*p.done/p.total))+'%';
 if(run)say('Running: '+(J.step||J.kind)+'...');else if(J&&J.state==='failed')say('The last job failed. Read the tests above.',true);else if(J&&J.state==='done')say('Last job finished.')}
@@ -3320,7 +3452,7 @@ var sig=JSON.stringify([S,J,LIB,LOOK]);showApp();fillSettings();if(sig!==last||f
 if(!$('app').hidden){timer=setTimeout(function(){refresh(false)},(J&&J.state==='running')?1000:4000)}}
 async function boot(){try{await loadNics()}catch(e){}await refresh(true)}
 $('login-form').addEventListener('submit',doLogin);$('logout').addEventListener('click',doLogout);
-$('b-save').addEventListener('click',saveSettings);$('b-copylog').addEventListener('click',copyLog);setInterval(fullLog,2000);$('s-label').addEventListener('change',saveLabel);$('s-pw').addEventListener('keydown',function(e){if(e.key==='Enter')saveSettings()});$('b-where').addEventListener('click',where);
+$('b-save').addEventListener('click',saveSettings);$('b-copylog').addEventListener('click',copyLog);$('b-copylive').addEventListener('click',copyLive);setInterval(fullLog,2000);$('s-label').addEventListener('change',saveLabel);$('s-pw').addEventListener('keydown',function(e){if(e.key==='Enter')saveSettings()});$('b-where').addEventListener('click',where);
 $('b-nics').addEventListener('click',function(){act(loadNics)});
 $('b-cancel').addEventListener('click',function(){act(function(){return api('POST','/api/job/cancel',{})})});
 $('b-restore').addEventListener('click',function(){act(async function(){var j=await api('POST','/api/net/restore',{});say(j.ok?'Network restored.':'Network could not be fully restored: '+j.tests.filter(function(t){return t.level==='fail'}).map(function(t){return t.name}).join('; '),!j.ok)})});

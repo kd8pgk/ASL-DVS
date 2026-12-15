@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.4"
+VERSION = "0.11.5"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -140,6 +140,124 @@ _log_lock = threading.Lock()
 _log_seq = 0
 
 _LOG_CTRL_RE = re.compile(r"[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
 
 def log_event(message, level="info"):
     global _log_seq
@@ -2648,7 +2766,7 @@ __CSS__</style>
 <section id="pg-main" class="hidden"></section>
 <section id="pg-linked" class="hidden"></section>
 <section id="pg-priv" class="hidden"></section>
-<section id="pg-log" class="hidden"><div class="card"><h2>Node Monitor log</h2><div class="logbox" id="logbox"></div></div></section>
+<section id="pg-log" class="hidden"><div class="card"><h2>Node Monitor log</h2><div class="row"><a class="btn btn-muted" id="log-down" href="/api/log/download" download style="text-decoration:none;display:inline-block">&#10515; Download log</a><button class="btn btn-muted" id="log-copy" type="button">&#9112; Copy last 200</button><span id="log-copy-msg" style="color:var(--muted);font-size:var(--fs-sm)"></span></div><div class="logbox" id="logbox"></div></div></section>
 <div id="sysbar">
 <div class="sec-lbl">System</div>
 <div class="act-bar">
@@ -3100,6 +3218,28 @@ async function fetchNow() {
   const d = await api('/api/status?since=-1');
   if (d && d.ok !== false && d.ami) takeStatus(d);
 }
+async function logCopy() {
+  const msg = $('log-copy-msg');
+  const lines = Array.from($('logbox').children).map((n) => n.textContent).slice(-200);
+  if (!lines.length) { msg.textContent = 'The log is empty.'; return; }
+  const count = lines.length + (lines.length === 1 ? ' line' : ' lines');
+  const text = '== Node Monitor __VERSION__ · ' + location.hostname + ' · last ' + count + ' · copied ' + new Date().toLocaleString() + ' ==\n' + lines.join('\n') + '\n';
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; }
+  } catch (e) { ok = false; }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+  }
+  msg.textContent = ok ? 'Copied ' + count + '.' : 'Could not copy: the browser blocked the clipboard.';
+}
 async function pollLog() {
   const d = await api('/api/log?since=' + logSince);
   if (!d || !d.lines) return;
@@ -3115,6 +3255,7 @@ async function pollLog() {
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 $('login-form').addEventListener('submit', login);
 $('logout').addEventListener('click', logout);
+$('log-copy').addEventListener('click', logCopy);
 $('sys-disc').addEventListener('click', () => sysAction('disc'));
 $('sys-reboot').addEventListener('click', () => sysAction('reboot'));
 $('sys-shutdown').addEventListener('click', () => sysAction('shutdown'));
@@ -3426,6 +3567,16 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, self._long_status(since))
                 else:
                     self._json(200, _status_view(authed))
+            elif path == "/api/log/download":
+                with _log_lock:
+                    mem = "\n".join(x["ts"] + "  [" + x["level"] + "] " + x["msg"] for x in _log)
+                name, data = log_collect("nodemon", "Node Monitor " + VERSION,
+                                         [("journal", SERVICE_NAME, "service"), ("fallback", mem, "in memory (last 400 lines)")])
+                hdrs = {"Content-Disposition": 'attachment; filename="%s"' % name, "Cache-Control": "no-store"}
+                if self._accepts_gzip():
+                    data = gzip.compress(data, 5, mtime=0)
+                    hdrs["Content-Encoding"] = "gzip"
+                self._send(200, data, "text/plain; charset=utf-8", hdrs)
             elif path == "/api/log":
                 try:
                     since = int(query.get("since", ["0"])[0])

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.5"
+VERSION = "0.9.6"
 
 import argparse
 import configparser
@@ -597,6 +597,124 @@ CAT_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 UA = {"User-Agent": "piper_dashboard/" + VERSION}
 
 
+def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
+    import collections
+    import glob
+    import gzip
+    import os
+    import re
+    import socket
+    import subprocess
+    import time
+
+    def tail_of(chunks):
+        buf = collections.deque()
+        size = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            buf.append(chunk)
+            size += len(chunk)
+            while buf and size - len(buf[0]) >= cap:
+                size -= len(buf.popleft())
+        data = b"".join(buf)
+        return data[-cap:] if len(data) > cap else data
+
+    def file_chunks(path):
+        if path.endswith(".gz"):
+            with gzip.open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        return
+                    yield chunk
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - cap))
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    return
+                yield chunk
+
+    def rotations(path):
+        found = []
+        for name in glob.glob(glob.escape(path) + ".*"):
+            m = re.fullmatch(re.escape(path) + r"\.(\d+)(\.gz)?", name)
+            if m:
+                found.append((int(m.group(1)), name))
+        out = [name for _n, name in sorted(found, reverse=True)]
+        if os.path.isfile(path):
+            out.append(path)
+        return out
+
+    def journal_chunks(unit):
+        pick = list(unit) if isinstance(unit, (list, tuple)) else ["-u", unit]
+        cmd = ["journalctl"] + pick + ["-o", "short-iso", "--no-pager", "-q"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+        end = time.monotonic() + limit_sec
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+                if time.monotonic() > end:
+                    yield b"\n[journal read stopped after %d s]\n" % int(limit_sec)
+                    break
+        finally:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.stdout.close()
+            proc.wait()
+
+    parts = []
+    for kind, value, label in sources:
+        if kind == "file":
+            for name in rotations(value):
+                try:
+                    data = tail_of(file_chunks(name))
+                except (OSError, EOFError):
+                    continue
+                if data.strip():
+                    parts.append(("%s: %s" % (label, name), data))
+        elif kind == "journal":
+            data = tail_of(journal_chunks(value))
+            if data.strip() and data.strip() != b"-- No entries --":
+                what = " ".join(value) if isinstance(value, (list, tuple)) else value
+                parts.append(("%s: journal %s (local time)" % (label, what), data))
+        elif kind == "text" or (kind == "fallback" and not parts):
+            data = (value or "").encode("utf-8", "replace")
+            if data.strip():
+                parts.append((label, data))
+    body = []
+    for label, data in parts:
+        body.append(("== %s ==\n" % label).encode("utf-8", "replace"))
+        body.append(data if data.endswith(b"\n") else data + b"\n")
+        body.append(b"\n")
+    joined = b"".join(body)
+    cut = len(joined) > cap
+    if cut:
+        joined = joined[-cap:]
+        nl = joined.find(b"\n")
+        if 0 <= nl < 4096:
+            joined = joined[nl + 1:]
+    if not parts:
+        joined = b"(the log is empty)\n"
+    host = re.sub(r"[^A-Za-z0-9.-]", "", socket.gethostname()) or "node"
+    now = time.localtime()
+    head = "== %s · %s · whole log · saved %s ==\n" % (title, host, time.strftime("%Y-%m-%d %H:%M:%S %Z", now))
+    if cut:
+        head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
+    name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
+    return name, head.encode("utf-8") + b"\n" + joined
+
+
 def job_set(**kw):
     with JOB_LOCK:
         JOB.update(kw)
@@ -1058,6 +1176,7 @@ textarea { resize: vertical; min-height: 7rem; margin-top: .6rem; }
 #txtcount { font-size: .7rem; color: var(--muted); text-align: right; margin-top: .2rem; }
 input[type=file] { padding: .25rem .4rem; }
 .row { display: flex; gap: .5rem; }
+#joblogbar[hidden] { display: none; }
 .row > div { flex: 1; min-width: 0; }
 /* ── Buttons ── */
 button {
@@ -1153,6 +1272,7 @@ a { color: var(--blue); }
 <div id="jobtxt"></div>
 <progress id="jp" max="100" hidden></progress>
 <pre id="joblog" hidden></pre>
+<div id="joblogbar" class="row" hidden><a href="/api/log/download" download style="color:var(--blue);align-self:center">Download log</a><button id="joblogcopy" class="sec" type="button">Copy last 200</button><span id="joblognote" style="align-self:center"></span></div>
 </details>
 
 <fieldset><legend>1. Voice</legend>
@@ -1460,6 +1580,7 @@ async function tickJob() {
   if (j.total > 0) { p.max = j.total; p.value = j.done; } else { p.removeAttribute('value'); }
   const lg = $('joblog');
   lg.hidden = !j.log.length;
+  $('joblogbar').hidden = !j.log.length;
   lg.textContent = j.log.join('\n');
   lg.scrollTop = lg.scrollHeight;
   if (!run && polling) {
@@ -1471,6 +1592,23 @@ async function tickJob() {
   }
   return run;
 }
+async function copyJobLog() {
+  const lines = $('joblog').textContent.split('\n').filter(Boolean).slice(-200);
+  const note = $('joblognote');
+  if (!lines.length) { note.textContent = 'The log is empty.'; return; }
+  const text = '== Pi-Piper __VERSION__ · job log · ' + location.hostname + ' · last ' + lines.length + (lines.length === 1 ? ' line' : ' lines') + ' · copied ' + new Date().toLocaleString() + ' ==\n' + lines.join('\n') + '\n';
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+  }
+  note.textContent = ok ? 'Copied ' + lines.length + ' lines.' : 'Could not copy: use Download log.';
+}
+$('joblogcopy').onclick = copyJobLog;
 function pollJob() {
   if (!polling) polling = setInterval(tickJob, 1000);
   tickJob();
@@ -2075,6 +2213,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, prog_snapshot())
         elif path == "/api/job":
             self._json(200, job_snapshot())
+        elif path == "/api/log/download":
+            j = job_snapshot()
+            what = " ".join(str(x) for x in (j.get("kind"), j.get("name")) if x)
+            sources = [("text", "\n".join(j["log"]), "last job" + (": " + what if what else "")),
+                       ("journal", SERVICE_NAME, "service")]
+            name, data = log_collect("piper_dashboard", "Pi-Piper " + VERSION, sources)
+            self._send(200, data, "text/plain; charset=utf-8",
+                       {"Content-Disposition": 'attachment; filename="%s"' % name})
         elif path == "/api/catalog":
             self.handle_catalog()
         elif path == "/api/license":

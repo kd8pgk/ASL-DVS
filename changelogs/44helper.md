@@ -1,6 +1,17 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_97_20261214.py`. Newest entries first.
+Current file: `44helper_v0_1_98_20261215.py`. Newest entries first.
+
+## 0.1.98 (2026-12-15)
+
+A download button for the whole log and a copy button for the last 200 lines on every log. This is a release: new route and page logic.
+
+- **Logs:**
+  - **Actions Log tab, Session log:** **Download log** saves the whole `44helper.service` journal (the in-memory lines when there is none); **Copy last 200** copies oldest first, under a header line.
+  - **Troubleshooting: bridge startup (netcheck):** **Download netcheck log** saves the whole `netcheck.service` journal; **Copy last 200** copies the last 200 lines of this boot.
+  - New route `GET /api/log/download[?which=netcheck]` (login required).
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 0.1.97 (2026-12-14)
 

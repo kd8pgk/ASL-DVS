@@ -1,6 +1,20 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_2_20261215.py`. Newest entries first.
+Current file: `sysmon_v6_14_3_20261215.py`. Newest entries first.
+
+## 6.14.3 (2026-12-15)
+
+A whole-log download and a copy button for the last 200 lines on every log, next to 6.14.2's **⤓ Download .txt** of the lines shown. This is a release: new route and page logic.
+
+- **Logs:**
+  - **Journal tab, DV Gateway Logs:** each log row gets **⤓ Whole log** (the whole file with its rotated and `.gz` copies, or the whole journal); its copy button reads **⎘ Copy last 200**; 6.14.2's **⤓ .txt** stays. The row grid has a column for the new button.
+  - **Journal pop-up** (services and file logs): **⤓ Whole log** saves the whole journal or file from the node; **⎘ Copy last 200** copies the last 200 lines that pass the filter, under a header line; **⤓ Download .txt** still saves every line shown.
+  - **SD Card, Kernel storage log:** **⤓ Download kernel log** (`journalctl -k`); **⎘ Copy last 200**.
+  - **SvxLink log card:** 6.14.2's **⤓ Full file** becomes **⤓ Whole log**: the whole `/var/log/svxlink` with its rotated copies (newest 20 MB, not 2 MB), from the new route, passwords and keys shown as `<hidden>`. The `full` option of `POST /api/svx` stays for older pages. **⎘ Copy last 200**; **⤓ Download .txt** still saves every line shown.
+  - **Zello log card:** **⤓ Whole log** (the whole `asl-zello-bridge` journal, passwords and keys hidden); **⎘ Copy last 200**; **⤓ Download .txt** as in 6.14.2.
+  - New route `GET /api/logs/download?id=…|unit=…|kernel=1|which=svx|zello` (login required), gzip when the browser takes it.
+- The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 6.14.2 (2026-12-15)
 
