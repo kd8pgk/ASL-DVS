@@ -11,7 +11,7 @@ A download button for the whole log and a copy button for the last 200 lines on 
   - **Driver check** and **Install output:** new **Download log** (the whole `drivers.log` / `install.log`) and **Copy last 200** buttons.
   - New route `GET /api/log/download?which=activity|drivers|install` (login required).
 - The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
-- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 5.67.0 (2026-12-12)
 

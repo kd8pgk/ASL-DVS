@@ -11135,7 +11135,7 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div class="card fold" id="cd-log">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-log"><span class="fold-t">Log</span><span class="fold-sum" id="sum-log"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-log">
-<div class="row"><a id="log-down" class="btn" href="/api/log/download" download style="display:inline-flex;align-items:center;text-decoration:none">&#10515; Download log</a><button id="log-copy" class="btn" type="button">&#9112; Copy last 200</button></div>
+<div class="row"><a id="log-down" class="btn" href="/api/log/download" download style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">&#10515; Download log</a><button id="log-copy" class="btn" type="button">&#9112; Copy last 200</button></div>
 <div id="log-copy-msg" class="msg"></div>
 <div id="log"></div>
 </div>

@@ -10,7 +10,7 @@ A download button for the whole log and a copy button for the last 200 lines on 
   - **Download log** saves the whole log: the service journal (`journalctl -u nodetalker.service`), or the in-memory lines when there is no journal. New route `GET /api/log/download` (login required), gzip when the browser takes it.
   - **Copy last 200** (was Copy log) copies the last 200 lines under a header line with the tool, version, node and time. It still copies through Node Talker Mobile.
 - The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
-- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 0.17.9 (2026-12-11)
 

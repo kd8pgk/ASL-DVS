@@ -10,7 +10,7 @@ A download button for the whole log and a copy button for the last 200 lines on 
   - **Download the log** now saves the whole log file with its older copy (`routerflasher.log`, `.1`), not only the last 5000 lines in memory. New route `GET /api/log/download` (login required); `/api/log?format=txt` stays.
   - **Copy last 200** (was Copy the full log) on the Full log, and new **Download the log** and **Copy last 200** under the Live log. Copies start with a header line.
 - The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
-- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 0.2.8 (2026-12-12)
 

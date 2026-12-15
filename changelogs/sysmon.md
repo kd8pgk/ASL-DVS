@@ -13,7 +13,7 @@ A download button for the whole log and a copy button for the last 200 lines on 
   - **SvxLink log** and **Zello log** cards: **⤓ Download** (the whole `/var/log/svxlink` with its rotations, the whole `asl-zello-bridge` journal) with passwords and keys hidden as on screen; **⎘ Copy last 200**.
   - New route `GET /api/logs/download?id=…|unit=…|kernel=1|which=svx|zello` (login required), gzip when the browser takes it.
 - The whole log is built by `log_collect` from `shared/confio.py` (new): newest 20 MB at most, a header line naming the tool, version, node and time, and a file name `tool-node-YYYYMMDD-HHMM.log`.
-- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut).
+- Tests: `ci/test_log_collect.py` covers the shared `log_collect` (rotations oldest first, gzip copies, the journal, the in-memory fallback, the 20 MB cut); `ci/test_authed.py` downloads each tool's whole log after a login and checks it is refused without one.
 
 ## 6.14.1 (2026-12-15)
 

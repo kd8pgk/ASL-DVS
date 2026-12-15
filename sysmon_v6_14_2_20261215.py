@@ -6159,7 +6159,7 @@ async function jpCopy() {
   if (!_jpFilteredText) { toast("Nothing to copy", "err"); return; }
   const lines = _jpFilteredText.replace(/\n+$/, "").split("\n").slice(-200);
   const what = _jpFile ? _jpFile.label : _jpUnit;
-  const head = `== SysMon v__VERSION__ · ${what} · ${location.hostname} · last ${lines.length} lines · copied ${new Date().toLocaleString()} ==`;
+  const head = `== SysMon v__VERSION__ · ${what} · ${location.hostname} · last ${lines.length} ${lines.length === 1 ? "line" : "lines"} · copied ${new Date().toLocaleString()} ==`;
   await _copyWithVerify(head + "\n" + lines.join("\n") + "\n");
 }
 

@@ -2766,7 +2766,7 @@ __CSS__</style>
 <section id="pg-main" class="hidden"></section>
 <section id="pg-linked" class="hidden"></section>
 <section id="pg-priv" class="hidden"></section>
-<section id="pg-log" class="hidden"><div class="card"><h2>Node Monitor log</h2><div class="row"><a class="btn btn-muted" id="log-down" href="/api/log/download" download style="text-decoration:none">&#10515; Download log</a><button class="btn btn-muted" id="log-copy" type="button">&#9112; Copy last 200</button><span id="log-copy-msg" style="color:var(--muted);font-size:var(--fs-sm)"></span></div><div class="logbox" id="logbox"></div></div></section>
+<section id="pg-log" class="hidden"><div class="card"><h2>Node Monitor log</h2><div class="row"><a class="btn btn-muted" id="log-down" href="/api/log/download" download style="text-decoration:none;display:inline-block">&#10515; Download log</a><button class="btn btn-muted" id="log-copy" type="button">&#9112; Copy last 200</button><span id="log-copy-msg" style="color:var(--muted);font-size:var(--fs-sm)"></span></div><div class="logbox" id="logbox"></div></div></section>
 <div id="sysbar">
 <div class="sec-lbl">System</div>
 <div class="act-bar">
