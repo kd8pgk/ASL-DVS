@@ -494,6 +494,32 @@ class Routes(AiFileCase):
         SM._route_ai_key_post(h, {"key": API_KEY + "X"})
         self.assertFalse(h.last[1]["providers"]["anthropic"]["state"]["ready"])
 
+    @unittest.skipUnless(BUILD == "pi02w", "the no-credit message is in the pi02w build")
+    def test_no_credit_message(self):
+        cases = [
+            (400, {"type": "error", "error": {"type": "invalid_request_error",
+                   "message": "Your credit balance is too low to access the Anthropic API. "
+                              "Please go to Plans & Billing to upgrade or purchase credits."}}),
+            (429, {"error": {"message": "You exceeded your current quota, please check your plan and billing details.",
+                   "type": "insufficient_quota", "code": "insufficient_quota"}}),
+            (402, {"error": {"message": "Insufficient credits", "code": 402}}),
+        ]
+        for status, doc in cases:
+            text = SM._ai_err_text(status, doc)
+            self.assertIn("no credit yet", text)
+            self.assertIn("key was accepted", text)
+        self.assertNotIn("no credit yet", SM._ai_err_text(429, {"error": {"message": "Rate limited, slow down"}}))
+        self.assertNotIn("no credit yet", SM._ai_err_text(400, {"error": {"message": "max_tokens too large"}}))
+        self.assertIn("refused", SM._ai_err_text(401, {"error": {"message": "invalid x-api-key"}}))
+        cfg = SM._ai_load()
+        cfg["keys"]["anthropic"] = API_KEY
+        SM._ai_save(cfg)
+        with mock.patch.object(SM, "_ai_http", return_value=cases[0]):
+            h = FakeHandler()
+            SM._route_ai_test_post(h, {})
+        self.assertFalse(h.last[1]["ok"])
+        self.assertIn("no credit yet", h.last[1]["message"])
+
     def test_models_route_needs_key(self):
         h = FakeHandler("/api/ai/models?provider=anthropic")
         SM._route_ai_models_get(h)
