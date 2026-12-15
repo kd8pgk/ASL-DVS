@@ -1,6 +1,13 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_0_20261214.py`. Newest entries first.
+Current file: `sysmon_v6_14_1_20261215.py`. Newest entries first.
+
+## 6.14.1 (2026-12-15)
+
+A clear answer when the AI account has no credit, as in 6.13.110-pi02w. This is a release: how API errors are read changed.
+
+- **AI tab, Connect the node by API:** a call refused because the account has no credit now says the account has no credit yet, that the key was accepted, and to add credit on the provider's billing page (step 2 of the checklist). This covers Anthropic's "credit balance is too low", OpenAI's `insufficient_quota`, a 402, and a 400/403/429 that mentions credit, quota or billing. Before, it read "HTTP 400" or "rate limit or no credit left". A plain rate limit still says so.
+- Tests: the no-credit check in `ci/test_sysmon_ai.py` now runs on both builds.
 
 ## 6.14.0 (2026-12-14)
 
