@@ -280,6 +280,31 @@ class ClaudeTests(Base):
             self.assertFalse(os.path.exists(path))
             self.assertEqual(nr.claude_key_get(), "")
 
+    def test_no_credit(self):
+        Mock.replies = [(400, {"type": "error", "error": {"type": "invalid_request_error",
+                         "message": "Your credit balance is too low to access the Anthropic API. "
+                                    "Please go to Plans & Billing to upgrade or purchase credits."}})]
+        cleaned, _c, _s, errors = nr.claude_clean([{"ms": 0, "text": "a b"}], "Net", "sk-ant-test-key-0123456789",
+                                                  "claude-opus-5-5", True)
+        self.assertEqual(cleaned[0]["text"], "a b")
+        self.assertIn("no credit yet", errors[0])
+        self.assertEqual(Mock.replies, [])
+        self.assertEqual(len(Mock.seen), 1)
+
+    def test_key_test_says_credit_not_checked(self):
+        path = os.path.join(self.tmp.name, "anthropic.key")
+        with mock.patch.object(nr, "CLAUDE_KEY_PATH", path):
+            nr.claude_key_set({"key": "sk-ant-api03-abcdefghijklmnop_QRST-uv"})
+            Mock.replies = [(200, {"id": "claude-opus-5-5", "type": "model"})]
+            res = nr.claude_test()
+            self.assertTrue(res["ok"])
+            self.assertIn("free", res["message"])
+            Mock.replies = [(401, {"error": {"message": "invalid x-api-key"}})]
+            res = nr.claude_test()
+            self.assertFalse(res["ok"])
+            self.assertIn("did not accept", res["error"])
+            self.assertIsNone(Mock.seen[-1]["body"])
+
     def test_key_not_in_config(self):
         self.assertFalse(any("api" in k or "anthropic" in k or k.endswith("_key") for k in nr.DEFAULT_CONFIG))
 
@@ -520,6 +545,116 @@ class PageTests(unittest.TestCase):
                     self.assertGreater(box["sh"], box["ch"])
                     pg.close()
                 b.close()
+
+
+class WhisperInstall(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.wd = os.path.join(self.tmp.name, "data", "whisper")
+        self.old = os.path.join(self.tmp.name, "lib", "whisper")
+        for name, val in (("WHISPER_DIR", self.wd), ("WHISPER_OLD_DIR", self.old),
+                          ("WHISPER_BIN", os.path.join(self.wd, "whisper-cli")),
+                          ("WHISPER_LOCK", os.path.join(self.tmp.name, "data", "whisper-install.lock"))):
+            p = mock.patch.object(nr, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_kept_out_of_the_install_folder(self):
+        src = open(newest("noderecorder_v[0-9]*.py"), encoding="utf-8").read()
+        self.assertIn('os.path.join(DATA_DIR, "whisper")', src)
+        self.assertTrue(nr.WHISPER_OLD_DIR.endswith("whisper"))
+
+    def test_move_old(self):
+        os.makedirs(os.path.join(self.old, "models"))
+        open(os.path.join(self.old, "whisper-cli"), "w").close()
+        env = {k: v for k, v in os.environ.items() if k != "NODERECORDER_WHISPER_DIR"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            nr.whisper_move_old()
+        self.assertTrue(os.path.isfile(os.path.join(self.wd, "whisper-cli")))
+        self.assertTrue(os.path.islink(self.old))
+        with mock.patch.dict(os.environ, env, clear=True):
+            nr.whisper_move_old()
+        self.assertTrue(os.path.isfile(os.path.join(self.wd, "whisper-cli")))
+
+    def test_move_skipped_with_env(self):
+        os.makedirs(self.old)
+        nr.whisper_move_old()
+        self.assertFalse(os.path.islink(self.old))
+        self.assertFalse(os.path.exists(self.wd))
+
+    def test_lock(self):
+        a, busy = nr._wh_lock_take()
+        self.assertIsNotNone(a)
+        self.assertEqual(busy, "")
+        b, busy = nr._wh_lock_take()
+        self.assertIsNone(b)
+        self.assertIn("Another", busy)
+        a.close()
+        c, busy = nr._wh_lock_take()
+        self.assertIsNotNone(c)
+        c.close()
+
+    def _fake_build(self):
+        os.makedirs(self.wd, exist_ok=True)
+        with open(nr.WHISPER_BIN, "w") as fh:
+            fh.write("#!/bin/sh\n")
+        os.chmod(nr.WHISPER_BIN, 0o755)
+        nr._wh_line("whisper-cli is built.")
+        return 0
+
+    def _fake_fetch(self, model):
+        os.makedirs(os.path.dirname(nr.whisper_model_path(model)), exist_ok=True)
+        open(nr.whisper_model_path(model), "wb").close()
+        return True
+
+    def test_cli(self):
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with mock.patch.object(nr.os, "geteuid", return_value=0), \
+                mock.patch.object(nr, "_wh_build", side_effect=self._fake_build) as build, \
+                mock.patch.object(nr, "_wh_fetch_model", side_effect=self._fake_fetch) as fetch, \
+                mock.patch.object(nr.shutil, "which", return_value=None), redirect_stdout(out):
+            self.assertEqual(nr.install_whisper_cli("medium"), 2)
+            self.assertEqual(nr.install_whisper_cli("tiny.en"), 0)
+            self.assertEqual(build.call_count, 1)
+            fetch.assert_called_once_with("tiny.en")
+            self.assertEqual(nr._cfg_get("transcribe_model"), "tiny.en")
+            self.assertEqual(nr.install_whisper_cli("tiny.en"), 0)
+            self.assertEqual(build.call_count, 1)
+            lock, _b = nr._wh_lock_take()
+            self.assertEqual(nr.install_whisper_cli("base.en"), 1)
+            lock.close()
+        text = out.getvalue()
+        self.assertIn("whisper-cli is built.", text)
+        self.assertIn("The speech engine is ready.", text)
+        self.assertIn("already installed", text)
+        self.assertIn("Another speech engine install", text)
+        self.assertFalse(nr._wh_job["running"])
+        nr._wh_job["echo"] = False
+        nr._config["transcribe_model"] = "base.en"
+        with mock.patch.object(nr.os, "geteuid", return_value=1000), redirect_stdout(io.StringIO()):
+            self.assertEqual(nr.install_whisper_cli(""), 1)
+
+    def test_page_install_refused_while_cli_runs(self):
+        lock, _b = nr._wh_lock_take()
+        try:
+            with mock.patch.object(nr.os, "geteuid", return_value=0), mock.patch.object(nr.shutil, "which", return_value=None):
+                res = nr.whisper_install({"model": "tiny.en"})
+        finally:
+            lock.close()
+        self.assertFalse(res["ok"])
+        self.assertIn("Another", res["error"])
+        self.assertFalse(nr._wh_job["running"])
+
+    def test_argument(self):
+        src = open(newest("noderecorder_v[0-9]*.py"), encoding="utf-8").read()
+        self.assertIn('"--install-whisper"', src)
+        import subprocess
+        r = subprocess.run([sys.executable, newest("noderecorder_v[0-9]*.py"), "--help"], capture_output=True, text=True,
+                           env=dict(os.environ), timeout=60)
+        self.assertIn("--install-whisper", r.stdout)
 
 
 if __name__ == "__main__":
