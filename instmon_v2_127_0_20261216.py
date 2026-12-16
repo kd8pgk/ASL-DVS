@@ -41,8 +41,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.126.0"
-DATE_STR ="2026-11-16"
+VERSION ="2.127.0"
+DATE_STR ="2026-12-16"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -491,7 +491,7 @@ def _check_session(token):
 
 
 _PURGE_COOKIES = ("asl_dvs_session", "helper44_session", "pibrary_session", "wifimon_session",
-                  "nodetalker_session", "noderecorder_session", "amp_nodetalker_session", "termon_session", "nodemon_session", "piper_session")
+                  "nodetalker_session", "noderecorder_session", "amp_nodetalker_session", "termon_session", "nodemon_session", "piper_session", "lastheard_session")
 _PURGE_KEEP_SEC = 6 * 3600
 _purge_keys = {}
 _purge_lock = threading.Lock()
@@ -3074,6 +3074,7 @@ LIB_SUBDIRS ={
 "termon":os .path .join (LIBRARY_DIR ,"termon"),
 "nodemon":os .path .join (LIBRARY_DIR ,"nodemon"),
 "piper_dashboard":os .path .join (LIBRARY_DIR ,"piper_dashboard"),
+"lastheard":os .path .join (LIBRARY_DIR ,"lastheard"),
 "instmon":os .path .join (LIBRARY_DIR ,"instmon"),
 "scripts":os .path .join (LIBRARY_DIR ,"scripts"),
 "config":os .path .join (LIBRARY_DIR ,"config"),
@@ -3092,6 +3093,7 @@ ALLOWED_EXT ={
 "termon":(".py",),
 "nodemon":(".py",),
 "piper_dashboard":(".py",),
+"lastheard":(".py",),
 "instmon":(".py",),
 "scripts":(".sh",),
 "config":(".conf",),
@@ -3195,6 +3197,15 @@ COMPONENTS =[
 "category":"piper_dashboard",
 },
 {
+"name":"Last Heard",
+"service":"lastheard",
+"port":8992 ,
+"scheme":"https",
+"install_link":"/usr/local/bin/lastheard.py",
+"unit_paths":{"lastheard":("/usr/local/bin/lastheard.py","/usr/local/lib/asl_dvs/lastheard")},
+"category":"lastheard",
+},
+{
 "name":"instmon",
 "service":"instmon",
 "port":PORT ,
@@ -3218,6 +3229,7 @@ HOME_SCAN_PATTERN_MAP =[
 ("termon",["termon*.py"]),
 ("nodemon",["nodemon*.py"]),
 ("piper_dashboard",["piper_dashboard*.py"]),
+("lastheard",["lastheard*.py"]),
 ("instmon",["instmon*.py"]),
 ("config",["asl_dvs*.conf","sysmon*.conf","wifimon*.conf","nodetalker*.conf","nodelisten*.conf"]),
 ("scripts",["install_all*.sh","uninstall_all*.sh","install_asl_dvs*.sh","uninstall_asl_dvs*.sh","wifi_menu*.sh","wifi-menu*.sh","asl_dvs*.sh"]),
@@ -7064,7 +7076,7 @@ def _build_wanted_variant():
         return None
     return BUILD_PI02W_SUFFIX if build_pref_get() == "fork" else ""
 
-FU_ORDER = ("44helper", "wifimon", "nodelisten", "noderecorder", "pibrary", "termon", "nodemon", "piper_dashboard", "dashboard", "sysmon", "instmon")
+FU_ORDER = ("44helper", "wifimon", "nodelisten", "noderecorder", "pibrary", "termon", "nodemon", "piper_dashboard", "lastheard", "dashboard", "sysmon", "instmon")
 FU_START_TIMEOUT_SEC = int(os.environ.get("INSTMON_FU_START_TIMEOUT_SEC", "60"))
 FU_SELF_GUARD_SEC = 90
 _FU_STATE_PATH = os.path.join(CONFIG_DIR, "instmon_full_update.json")
@@ -7080,6 +7092,7 @@ _FU_DEFAULT_STEM = {
     "termon": "termon",
     "nodemon": "nodemon",
     "piper_dashboard": "piper_dashboard",
+    "lastheard": "lastheard",
     "instmon": "instmon",
 }
 _FU_STEM_RE = re.compile(r"^(?P<stem>.+?)_v\d+(?:[._]\d+)*(?:_\d{8})?(?:[._-].*)?\.(?:py|sh)$", re.IGNORECASE)
@@ -7107,7 +7120,7 @@ SUITELOG_PATH = os.environ.get("INSTMON_SUITELOG", "/run/asl_dvs/suitelog.jsonl"
 SUITELOG_FLAG = os.environ.get("INSTMON_SUITELOG_FLAG", "/run/asl_dvs/suitelog.on")
 SUITELOG_SEG = 10000000
 SL_UNITS = ("nodetalker", "nodelisten", "amp_nodetalker", "amp-server", "amp-hub", "wifimon", "instmon", "nodecontrol",
-            "asl_dvs_dashboard", "sysmon", "44helper", "44helper-netready", "noderecorder", "pibrary", "termon", "termon-helper", "nodemon", "piper_dashboard", "usrp2m17",
+            "asl_dvs_dashboard", "sysmon", "44helper", "44helper-netready", "noderecorder", "pibrary", "termon", "termon-helper", "nodemon", "piper_dashboard", "lastheard", "usrp2m17",
             "stfu", "svxlink-usrp", "asl-zello-bridge", "mmdvm_bridge", "analog_bridge", "asterisk", "allmon3",
             "asl_dvs_*", "wg-quick@*")
 SL_FILES = ("/var/log/asterisk/full", "/var/log/asterisk/messages", "/var/log/asterisk/messages.log",
@@ -10039,6 +10052,7 @@ _LIBRARY_GROUPS: list [tuple [str ,str ,str ]]=[
     ("Terminal Monitor","termon","install"),
     ("Node Monitor","nodemon","install"),
     ("Pi-Piper TTS","piper_dashboard","install"),
+    ("Last Heard","lastheard","install"),
     ("instmon","instmon","install"),
     ("Scripts (.sh)","scripts","run_script"),
     ("Configuration","config","install_config"),
@@ -14036,6 +14050,7 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
       <option value="termon">Terminal Monitor (.py)</option>
       <option value="nodemon">Node Monitor (.py)</option>
       <option value="piper_dashboard">Pi-Piper TTS (.py)</option>
+      <option value="lastheard">Last Heard (.py)</option>
       <option value="instmon">InstMon (.py)</option>
       <option value="confgetter">Config getter (.sh)</option>
       <option value="confputter">Config putter (.py)</option>
