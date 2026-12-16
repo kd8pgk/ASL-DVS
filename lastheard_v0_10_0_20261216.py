@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -43,6 +43,7 @@ TLS_SOURCES = ("/etc/asl_dvs/nodetalker_tls",)
 TLS_DIR = os.path.join(CONFIG_DIR, "lastheard_tls")
 RPT_CONF = os.environ.get("LASTHEARD_RPT_CONF", "/etc/asterisk/rpt.conf")
 MANAGER_CONF = os.environ.get("LASTHEARD_AMI_CONF", "/etc/asterisk/manager.conf")
+NC_CONF = os.environ.get("LASTHEARD_NC_CONF", "/etc/asl_dvs/asl_dvs.conf")
 ABINFO_DIR = os.environ.get("LASTHEARD_ABINFO_DIR", "/tmp")
 ASTDB_PATHS = ("/var/lib/asterisk/astdb.txt", "/var/log/asterisk/astdb.txt",
                "/var/lib/allmon3/astdb.txt", "/usr/local/etc/allmon3/astdb.txt")
@@ -998,7 +999,7 @@ DEFAULT_NETWORKS = OrderedDict([
         "url": "https://api.brandmeister.network", "path": "/lh",
         "join": "everything", "history": 200,
         "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["STFU"],
         "webview": False, "page_url": "https://brandmeister.network/?page=lh",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
@@ -1007,7 +1008,7 @@ DEFAULT_NETWORKS = OrderedDict([
         "url": "https://prime.tgif.network", "poll": 15, "utc": True,
         "path": "/socket.io", "join": "", "event": "", "history": 200,
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["TGIF", "DMR"],
         "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
@@ -1078,6 +1079,8 @@ def load_settings():
             if not isinstance(nd, dict) or not _good_id(nid):
                 continue
             merged = dict(s["networks"].get(nid, {}))
+            if "nc_lists" not in nd and str(nd.get("tgs") or "").strip():
+                merged["nc_lists"] = []
             merged.update(nd)
             if nid == "asl3" and "server" not in disk and merged.get("ami_port") == 5038:
                 merged["ami_port"] = 0
@@ -2503,6 +2506,117 @@ def start_feeds():
             f.start()
 
 
+NC_SKIP_TGS = {"4000"}
+NC_SYNC_SEC = 60
+
+
+def nc_key(name):
+    return str(name).upper().replace(" ", "_").replace("+", "PLUS")
+
+
+def read_nc_favorites(path=None):
+    try:
+        with open(path or NC_CONF, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(1024 * 1024)
+    except OSError:
+        return None
+    lists, servers, section = OrderedDict(), [], None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if not section or "|" not in line:
+            continue
+        parts = [x.strip() for x in line.split("|")]
+        if section == "DMR_SERVERS":
+            if len(parts) >= 3 and parts[0]:
+                servers.append({"name": parts[0][:40], "address": parts[2][:120]})
+            continue
+        if section not in ("STFU", "DMR") and not section.startswith("DMR_"):
+            continue
+        tg = parts[1] if len(parts) > 1 else ""
+        if not tg.isdigit() or not int(tg):
+            continue
+        tg = str(int(tg))
+        if tg in NC_SKIP_TGS:
+            continue
+        got = lists.setdefault(section, [])
+        if tg not in got:
+            got.append(tg)
+    return {"lists": lists, "servers": servers}
+
+
+def nc_choices(fav):
+    out = [{"id": "STFU", "label": "STFU (BrandMeister)"}, {"id": "DMR", "label": "DMR (general list)"},
+           {"id": "TGIF", "label": "Every TGIF server"}]
+    for srv in (fav or {}).get("servers", []):
+        out.append({"id": "DMR_" + nc_key(srv["name"]), "label": "DMR server " + srv["name"]})
+    for c in out:
+        c["tgs"] = nc_numbers(fav, [c["id"]]) if fav else []
+    return out
+
+
+def nc_numbers(fav, picks):
+    if not fav:
+        return []
+    want = []
+    for pk in picks or []:
+        if pk == "TGIF":
+            for srv in fav["servers"]:
+                if "tgif" in (srv["name"] + " " + srv["address"]).lower():
+                    want.append("DMR_" + nc_key(srv["name"]))
+        else:
+            want.append(pk)
+    out = []
+    for key in want:
+        for tg in fav["lists"].get(key, []):
+            if tg not in out:
+                out.append(tg)
+    return out
+
+
+def nc_fill(settings, fav=None):
+    fav = fav if fav is not None else read_nc_favorites()
+    if fav is None:
+        return False
+    changed = False
+    for nd in settings["networks"].values():
+        picks = nd.get("nc_lists") or []
+        if not picks or nd.get("type") == "asl3":
+            continue
+        tgs = ", ".join(nc_numbers(fav, picks))
+        if nd.get("tgs") != tgs:
+            nd["tgs"] = tgs
+            changed = True
+    return changed
+
+
+def nc_sync_loop():
+    seen = None
+    while True:
+        time.sleep(NC_SYNC_SEC)
+        try:
+            st = os.stat(NC_CONF)
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue
+        if stamp == seen:
+            continue
+        seen = stamp
+        try:
+            with HUB.lock:
+                s = _deepcopy(HUB.settings)
+            if nc_fill(s):
+                write_settings(s)
+                apply_settings(s)
+                log_event("Settings: talkgroups updated from Node Controller's favorites")
+        except Exception as e:
+            log("nc sync: %s", e)
+
+
 def shows_page(nd):
     return bool(nd.get("webview") and nd.get("page_url") and nd.get("type") != "asl3")
 
@@ -2545,7 +2659,7 @@ FIELD_SPEC = {
     "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (20, 1000)),
     "tgs": ("list", 400), "calls": ("list", 400), "node": ("list", 60),
     "ami_host": ("host", 64), "ami_port": ("int", (0, 65535)), "ami_user": ("text", 64),
-    "ami_secret": ("secret", 128), "webview": ("bool", None), "page_url": ("url", 300),
+    "ami_secret": ("secret", 128), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20),
     "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
 }
 
@@ -2614,6 +2728,16 @@ def check_network(nid, nd, old):
             if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
                 raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
             out[k] = ", ".join(split_list(s))
+        elif kind == "picks":
+            if not isinstance(v, list) or len(v) > lim:
+                raise SettingsError("%s: bad Node Controller list choice" % label)
+            out[k] = []
+            for x in v:
+                x = str(x).strip().upper()
+                if not x or len(x) > 44 or any(not (ch.isalnum() or ch == "_") for ch in x):
+                    raise SettingsError("%s: bad Node Controller list choice" % label)
+                if x not in out[k]:
+                    out[k].append(x)
         elif kind == "tz":
             s = _clean_text(v, lim)
             if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
@@ -2699,8 +2823,10 @@ def apply_settings(new):
 
 def settings_info():
     user, _, port = ami_login_from_conf()
+    fav = read_nc_favorites()
     return {"ok": True, "types": sorted(FEED_CLASSES), "local_nodes": local_nodes(), "ami_user_found": user,
-            "ami_port_found": port, "defaults": list(DEFAULT_NETWORKS)}
+            "ami_port_found": port, "defaults": list(DEFAULT_NETWORKS),
+            "nc": {"found": fav is not None, "lists": nc_choices(fav)}}
 
 
 class Server(ThreadingHTTPServer):
@@ -2976,6 +3102,7 @@ class Handler(BaseHTTPRequestHandler):
                     new = reset_settings(cur)
                 else:
                     new = check_settings(body, cur)
+                nc_fill(new)
                 wrote = write_settings(new)
                 apply_settings(new)
                 self._json(200, {"ok": True, "saved": wrote})
@@ -3143,6 +3270,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
 .row{display:flex;gap:10px}
+.nclists{display:flex;flex-direction:column;gap:2px}.nclists .chk{min-height:32px}.grid2 input[readonly]{opacity:.7}
 .btn.small{min-height:30px;padding:.2rem .6rem;font-size:var(--fs-xs)}.btn.primary{color:var(--green);border-color:var(--green-dim);background:rgba(0,255,176,.07);text-shadow:0 0 8px rgba(0,255,176,.4)}
 .bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg)}
 input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -3240,6 +3368,15 @@ function fieldHtml(id,nd,f){
   if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
   if(f==='ami_port')ph=String(info.ami_port_found||5038);
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
+  if(f==='tgs'&&nd.type!=='asl3'){
+    const nc=(S.info&&S.info.nc)||{found:false,lists:[]},picks=nd.nc_lists||[],on=picks.length>0;
+    let h='<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" type="text" data-n="'+esc(id)+'" data-f="tgs" placeholder="'+esc(ph)+'" value="'+esc(v)+'"'+(on?' readonly aria-describedby="ncn-'+esc(id)+'"':'')+'>';
+    h+='<span>From Node Controller</span><span class="nclists">';
+    if(!nc.found)h+='<span class="note">Node Controller\'s favorites were not found on this node</span>';
+    else h+=nc.lists.map(c=>'<label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-nc="'+esc(c.id)+'"'+(picks.includes(c.id)?' checked':'')+'> '+esc(c.label)+' <span class="note">'+(c.tgs.length?esc(c.tgs.join(', ')):'none')+'</span></label>').join('');
+    h+='<span class="note" id="ncn-'+esc(id)+'">'+(on?'Kept in step with Node Controller\'s favorites (talkgroup 4000 is left out). Untick all to type your own.':'Tick a list to keep this field in step with it.')+'</span></span>';
+    return h;
+  }
   if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>'+['page_w','crop_x','crop_y','crop_w'].map(g=>fieldHtml(id,nd,g)).join('');}
   if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
   if(f==='ami_secret')return '<label for="'+fid+'">'+esc(label)+'</label><span><input type="password" id="'+fid+'" data-n="'+esc(id)+'" data-f="ami_secret" autocomplete="new-password" placeholder="'+(nd.ami_secret_set?'saved - leave blank to keep':'not set (uses manager.conf)')+'" value="'+esc(v)+'">'+(nd.ami_secret_set?' <label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="ami_secret_clear"'+(nd.ami_secret_clear?' checked':'')+'> clear</label>':'')+'</span>';
@@ -3280,6 +3417,9 @@ function onSetInput(e){
   const el=e.target,d=draft();
   if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
+  if(el.dataset.nc){const nd=d.networks[el.dataset.n];if(!nd)return;const l=(nd.nc_lists||[]).filter(x=>x!==el.dataset.nc);if(el.checked)l.push(el.dataset.nc);nd.nc_lists=l;
+    const nc=(S.info&&S.info.nc)||{lists:[]};if(l.length){const t=[];nc.lists.filter(c=>l.includes(c.id)).forEach(c=>c.tgs.forEach(x=>{if(!t.includes(x))t.push(x);}));nd.tgs=t.join(', ');}
+    S.dirty=true;buildSettings();setMsg('Not saved yet');return;}
   if(el.dataset.slot!=null){d.slots[+el.dataset.slot]=el.value;S.dirty=true;setMsg('Not saved yet');return;}
   const n=el.dataset.n,f=el.dataset.f;if(!n||!f)return;
   const nd=d.networks[n];
@@ -3583,8 +3723,18 @@ def run_server(port):
         log_event(note, "warn")
     scheme = "https" if httpd.ssl_ctx is not None else "http"
     tool_announce("lastheard", port, scheme, VERSION)
+    try:
+        with HUB.lock:
+            s = _deepcopy(HUB.settings)
+        if nc_fill(s):
+            write_settings(s)
+            with HUB.lock:
+                HUB.settings = s
+    except Exception as e:
+        log("nc sync: %s", e)
     start_feeds()
     threading.Thread(target=tgnames_loop, daemon=True, name="tgnames").start()
+    threading.Thread(target=nc_sync_loop, daemon=True, name="ncsync").start()
     threading.Thread(target=housekeeping_loop, daemon=True, name="housekeeping").start()
     log_event("%s v%s on %s port %d" % (APP_NAME, VERSION, scheme, port), "ok")
     sd_notify("READY=1")
