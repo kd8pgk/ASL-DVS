@@ -608,6 +608,54 @@ class OldDefaults(unittest.TestCase):
                 lh.check_network("hamsunited", {"tz": bad}, old)
 
 
+class WebView(unittest.TestCase):
+    def test_page_origin(self):
+        self.assertEqual(lh.page_origin("https://Prime.TGIF.network/lastheard-v3.php?x=1"), "https://prime.tgif.network")
+        self.assertEqual(lh.page_origin("http://192.168.1.5:8080/a"), "http://192.168.1.5:8080")
+        for bad in ("javascript:alert(1)", "ftp://x.org/", "https://u:p@x.org/", "https://x.org;y/", "", None):
+            self.assertEqual(lh.page_origin(bad), "", bad)
+
+    def test_frame_sources_follow_the_settings(self):
+        s = lh.default_settings()
+        self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://prime.tgif.network",
+                                               "https://hamunited.com"])
+        s["networks"]["asl3"]["page_url"] = "https://asl.example.org/"
+        s["networks"]["tgif"]["page_url"] = ""
+        self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://hamunited.com"])
+        csp = lh._csp("n", lh.frame_origins(s))
+        self.assertIn("frame-src https://brandmeister.network https://hamunited.com;", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("frame-src 'none';", lh._csp("n"))
+
+    def test_web_view_runs_no_feed(self):
+        self.assertTrue(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "tgif"}))
+        self.assertFalse(lh.shows_page({"webview": True, "page_url": "", "type": "tgif"}))
+        self.assertFalse(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "asl3"}))
+        old = lh.HUB.settings
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.settings["slots"] = ["tgif", "tgif", "tgif", "tgif"]
+        lh.HUB.settings["networks"]["tgif"]["webview"] = True
+        try:
+            with unittest.mock.patch.object(lh.TgifFeed, "start") as start:
+                lh.start_feeds()
+            start.assert_not_called()
+            self.assertNotIn("tgif", lh.FEEDS)
+            self.assertEqual(lh.HUB.status["tgif"]["msg"], "Showing the web page")
+        finally:
+            lh.HUB.settings = old
+
+    def test_page_fields_are_checked(self):
+        old = lh.DEFAULT_NETWORKS["hamsunited"]
+        out = lh.check_network("hamsunited", {"webview": True, "page_url": "https://hamunited.com/",
+                                              "page_w": 1300, "crop_x": 56, "crop_y": 1162, "crop_w": 1188}, old)
+        self.assertEqual((out["webview"], out["page_w"], out["crop_y"]), (True, 1300, 1162))
+        for bad in ({"page_url": "javascript:alert(1)"}, {"page_url": "https://x.org/\"a"}, {"page_w": 9000},
+                    {"crop_x": -1}, {"crop_y": 50000}):
+            with self.assertRaises(lh.SettingsError):
+                lh.check_network("hamsunited", bad, old)
+        self.assertIs(lh.check_network("hamsunited", {"webview": "yes"}, old)["webview"], False)
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

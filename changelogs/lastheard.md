@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_8_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_9_0_20261216.py`. Newest entries first.
+
+## 0.9.0 (2026-12-16)
+
+- **Web page view.** Each network (not ASL3) has a new **View** box on its Settings card: **Show the network's web page instead of the feed**. When it is on, that slot's Overview column and its tab show the network's own page (the **Web page address**) in a frame and no feed runs for it. Defaults: BrandMeister `https://brandmeister.network/?page=lh`, TGIF `https://prime.tgif.network/lastheard-v3.php` (TGIF Live Watch), Ham United `https://hamunited.com/`. The view starts off.
+- **Part of the page.** **Pick…** opens the page in a box (kept inside the window); scroll to the part you want and drag a box around it. Last Heard lays the page out at the **Page width** you choose, cuts out that part and scales it to fit the column or tab. The four numbers (page width, crop left, top and width) can also be typed; **Whole page** clears them. Ham United starts picked on its Last Heard table (page 1300 px wide, x 56, y 1162, 1188 wide).
+- **Kept safe.** The frame is sandboxed (scripts, forms and pop-ups for that site, no way to steer this page), sends no referrer, and the page's security policy lets frames come only from the web page addresses in Settings (`frame-src`; `'none'` when there are none). A changed address reloads the page so the new policy applies. A site that refuses to be framed shows its own refusal in the frame.
+- A web-view slot shows "web page" instead of a row count.
+- This is a release: new page behaviour and settings.
 
 ## 0.8.0 (2026-12-16)
 
