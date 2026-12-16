@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_7_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_7_1_20261216.py`. Newest entries first.
+
+## 0.7.1 (2026-12-16)
+
+- **Hide / Show on the network cards.** Each network card on the Settings tab has a Hide button in its header that folds the card down to its name and status; Show opens it again. Only the fields are hidden: they are still saved, and Save, Undo and Remove work as before. The browser remembers which cards are folded (its own storage, nothing on the node). This is a release: new page behaviour.
 
 ## 0.7.0 (2026-12-16)
 

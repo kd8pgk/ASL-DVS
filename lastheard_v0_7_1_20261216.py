@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2867,7 +2867,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 .kv{display:grid;grid-template-columns:10em minmax(0,1fr);gap:4px 12px;font-size:var(--fs-md)}
 .kv span:nth-child(odd){color:var(--soft)}
 .note{color:var(--soft);font-size:var(--fs-sm)}
-.cardh{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}.cardh h3{margin:0}.cardh .note{flex:1}
+.grid2[hidden]{display:none}.cardh:has(+.grid2[hidden]){margin-bottom:0}.cardh{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}.cardh h3{margin:0}.cardh .note{flex:1}
 .grid2{display:grid;grid-template-columns:minmax(9em,14em) minmax(0,1fr);gap:8px 12px;align-items:center}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
@@ -2959,7 +2959,7 @@ function buildSettings(){
   h+='</div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const inSlot=d.slots.includes(id),custom=!defs.includes(id);
-    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc(inSlot?(st.msg||st.state):'not in a slot')+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'</div><div class="grid2">';
+    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc(inSlot?(st.msg||st.state):'not in a slot')+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
@@ -2973,6 +2973,9 @@ function buildSettings(){
   $('set').innerHTML=h;
   const lm=S.lastMsg;if(lm&&(S.dirty||Date.now()<lm.until)){$('savemsg').textContent=lm.t;$('savemsg').style.color=lm.bad?'var(--red)':'';}
 }
+function foldSet(){if(!S.fold){let a=[];try{a=JSON.parse(localStorage.getItem('lh-fold')||'[]');}catch(e){a=[];}S.fold=new Set(Array.isArray(a)?a.filter(x=>typeof x==='string'):[]);}return S.fold;}
+function folded(id){return foldSet().has(id);}
+function setFold(id,hide){const f=foldSet();if(hide)f.add(id);else f.delete(id);try{localStorage.setItem('lh-fold',JSON.stringify([...f]));}catch(e){}}
 function setMsg(t,bad,keep){S.lastMsg={t,bad,until:keep?0:Date.now()+8000};const m=$('savemsg');if(m){m.textContent=t;m.style.color=bad?'var(--red)':'';}}
 function onSetInput(e){
   const el=e.target,d=draft();
@@ -2990,6 +2993,7 @@ function slug(t){let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replac
 function onSetClick(e){
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='login2'){doLogin($('pw2').value,$('lerr2'));return;}
+  if(b.dataset.fold){const id=b.dataset.fold,g=$('g-'+id),hide=!folded(id);setFold(id,hide);if(g)g.hidden=hide;b.textContent=hide?'Show':'Hide';b.setAttribute('aria-expanded',hide?'false':'true');return;}
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
     if(Object.keys(d.networks).length>=12){setMsg('At most 12 networks',true);return;}
