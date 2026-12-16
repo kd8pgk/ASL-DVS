@@ -217,9 +217,10 @@
   (since 0.11.8/0.11.10; it was 3 of 15 units), the pages take the rest, and
   the header is a thin fixed bar (44 px, since 0.11.7). The window opens inside
   the screen's work area (at most 1280 by 800, maximized on a smaller screen)
-  and can shrink to 900 by 560. The pages are Node Controller, Node Talker, SysMon, Node Monitor, Node
-  Recorder, WifiMon, 44helper, Install Monitor and Terminal Monitor, and Last
-  Heard; Pi-Piper and Pibrary have a sidebar entry but open in the system web
+  and can shrink to 900 by 560. The pages are Node Controller, Node Talker, SysMon, Node Monitor, Last Heard
+  (the node's `lastheard_v*.py`, port 8992, since 0.17.0), Node
+  Recorder, WifiMon, 44helper, Install Monitor and Terminal Monitor, and the
+  Last Heard tiles (public last-heard pages); Pi-Piper and Pibrary have a sidebar entry but open in the system web
   browser, never in the app. There are no title bar tabs: the sidebar lists
   every page of every node as a single page by default, hides a page whose
   tool is stopped (unless it is open), and keeps Install Monitor at the bottom,

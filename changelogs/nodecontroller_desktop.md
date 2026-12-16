@@ -1,6 +1,16 @@
 # Node Controller Desktop changelog
 
-Current version: `0.16.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.17.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.17.0 (2026-12-16)
+
+**Last Heard is a node page.** Last Heard (`lastheard_v*.py`, port 8992, Last Heard 0.7.0 and later) joins the node's pages in the sidebar, after Node Monitor. This is a release: a new page.
+
+- It is listed, hidden while its tool is stopped, and can go in the Left, Right or Lower slot like the other pages; its port is set on the node form (8992 by default). A node saved before this version gets the default port.
+- It is a node page like Node Monitor: it may reach only its own node, its certificate is trusted per node, and its scheme is learned (Last Heard serves https). Callsign and node links open in your web browser.
+- It is not the **Last Heard** tiles that Node Controller and Node Talker open (public last-heard web pages); those stay as they are.
+- The Windows exe gets the same page (the page list is shared).
+- Tests: the page table, default ports and the smoke test (the page is listed, opens and closes).
 
 ## 0.16.0 (2026-12-13)
 
