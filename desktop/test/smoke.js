@@ -123,7 +123,7 @@ async function main() {
   const ext = pageServer('outside');
   const extSrv = http.createServer(ext.handler);
   const extPort = await listen(extSrv);
-  const names = ['controller', 'talker', 'sysmon', 'nodemon', 'recorder', 'wifimon', 'h44', 'instmon', 'termon', 'piper', 'pibrary'];
+  const names = ['controller', 'talker', 'sysmon', 'nodemon', 'recorder', 'wifimon', 'h44', 'instmon', 'termon', 'piper', 'pibrary', 'lastheard'];
   const stubs = Object.fromEntries(names.map((n) => [n, pageServer(`stub ${n}`, n === 'controller' ? probeScript(extPort) : '')]));
   const lh = pageServer('stub last heard', `<script>(async () => { let r; try { await fetch('http://localhost:${extPort}/lh', { mode: 'no-cors' }); r = 'reached'; } catch (e) { r = 'blocked'; } document.title = r; })();</script>`);
   const servers = [...names.map((n) => http.createServer(stubs[n].handler)), http.createServer(lh.handler)];
@@ -176,7 +176,7 @@ async function main() {
   const LHN = `${LHU}#nc-name=Test%20Net`;
   const visible = async () => (await views(app)).filter((v) => v.visible);
   const view = () => win.locator('#views button.on').getAttribute('data-view');
-  const PG = ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Node Recorder', 'WifiMon', '44helper', 'Install Monitor', 'Terminal Monitor', 'Pi-Piper ↗', 'Pibrary ↗'];
+  const PG = ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Node Recorder', 'WifiMon', '44helper', 'Install Monitor', 'Terminal Monitor', 'Pi-Piper ↗', 'Pibrary ↗', 'Last Heard'];
   const pgEntry = (name) => (name === 'Install Monitor'
     ? win.locator('#side-foot .entry')
     : win.locator('#pages .entry').filter({ has: win.locator('.entry-main', { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }));
@@ -243,8 +243,8 @@ async function main() {
   const savedNodes = JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes;
   assert.deepEqual(savedNodes[0].ports, P);
   assert.equal(await win.locator('#tabs, .tab').count(), 0);
-  await waitFor(async () => (await pageNames()).length === 10, 'every running page is listed');
-  assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Node Recorder', 'WifiMon', '44helper', 'Terminal Monitor', 'Pi-Piper ↗', 'Pibrary ↗']);
+  await waitFor(async () => (await pageNames()).length === 11, 'every running page is listed');
+  assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Last Heard', 'Node Recorder', 'WifiMon', '44helper', 'Terminal Monitor', 'Pi-Piper ↗', 'Pibrary ↗']);
   assert.deepEqual(await win.locator('#side-foot .entry-main').allTextContents(), ['Install Monitor']);
 
   const exportFile = path.join(tmp, 'exported.json');
@@ -284,7 +284,7 @@ async function main() {
   await stop('sysmon');
   await stop('recorder');
   await waitFor(async () => !(await pageNames()).includes('SysMon') && !(await pageNames()).includes('Node Recorder'), 'stopped pages are hidden');
-  assert.equal((await pageNames()).length, 8);
+  assert.equal((await pageNames()).length, 9);
   await start('sysmon');
   await start('recorder');
   await waitFor(async () => (await pageNames()).includes('SysMon') && (await pageNames()).includes('Node Recorder'), 'started pages come back');
@@ -305,6 +305,11 @@ async function main() {
   await waitFor(async () => !(await classes(page(2))).includes('down'), 'and unmarked when it runs again');
   await page(2).locator('.x').click();
   await waitFor(async () => (await views(app)).length === 0, 'SysMon closed');
+
+  await page(11).locator('.entry-main').click();
+  await showing(U('lastheard'));
+  await page(11).locator('.x').click();
+  await waitFor(async () => (await views(app)).length === 0, 'Last Heard closed');
 
   await page(9).locator('.entry-main').click();
   await waitFor(() => fs.existsSync(extLog) && fs.readFileSync(extLog, 'utf8').includes(`http://127.0.0.1:${P.piper}/`), 'Pi-Piper opened in the browser');

@@ -35,7 +35,7 @@ test('normalizeNode fills defaults and ports', () => {
   const r = N.normalizeNode({ name: ' Home ', host: 'pi.local' });
   assert.equal(r.node.name, 'Home');
   assert.equal(r.node.https, false);
-  assert.deepEqual(r.node.ports, { controller: 8989, talker: 8993, sysmon: 9999, nodemon: 7777, recorder: 8995, wifimon: 8991, h44: 9997, instmon: 8990, termon: 7878, piper: 8765, pibrary: 9000 });
+  assert.deepEqual(r.node.ports, { controller: 8989, talker: 8993, sysmon: 9999, nodemon: 7777, lastheard: 8992, recorder: 8995, wifimon: 8991, h44: 9997, instmon: 8990, termon: 7878, piper: 8765, pibrary: 9000 });
   assert.ok(r.node.id);
 });
 
@@ -134,6 +134,7 @@ test('the hardwired pages and their default ports; which are single-only and whi
     ['talker', 'Node Talker', 8993, true, false, false],
     ['sysmon', 'SysMon', 9999, false, false, false],
     ['nodemon', 'Node Monitor', 7777, false, false, false],
+    ['lastheard', 'Last Heard', 8992, false, false, false],
     ['recorder', 'Node Recorder', 8995, false, false, false],
     ['wifimon', 'WifiMon', 8991, false, false, false],
     ['h44', '44helper', 9997, false, true, false],
