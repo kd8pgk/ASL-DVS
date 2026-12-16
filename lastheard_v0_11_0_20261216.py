@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -995,7 +995,7 @@ def _is_lan(text):
 
 DEFAULT_NETWORKS = OrderedDict([
     ("brandmeister", {
-        "name": "BrandMeister", "type": "bm", "enabled": True,
+        "name": "STFU", "type": "bm", "enabled": True,
         "url": "https://api.brandmeister.network", "path": "/lh",
         "join": "everything", "history": 200,
         "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
@@ -1008,7 +1008,7 @@ DEFAULT_NETWORKS = OrderedDict([
         "url": "https://prime.tgif.network", "poll": 15, "utc": True,
         "path": "/socket.io", "join": "", "event": "", "history": 200,
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
-        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["TGIF", "DMR"],
+        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["NET_TGIF", "DMR"],
         "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
@@ -1043,6 +1043,13 @@ def move_old_default(nid, nd):
     if nid == "hamsunited" and nd.get("name") == "Hams United":
         nd["name"] = DEFAULT_NETWORKS[nid]["name"]
     return True
+
+
+def rename_old_default(nid, nd):
+    if nid == "brandmeister" and nd.get("name") == "BrandMeister":
+        nd["name"] = "STFU"
+        return True
+    return False
 DEFAULT_SERVER = {"https": True, "allow_wan": False}
 SECRET_KEYS = {"ami_secret"}
 
@@ -1052,7 +1059,7 @@ def _deepcopy(o):
 
 
 def default_settings():
-    return {"slots": list(DEFAULT_SLOTS), "networks": _deepcopy(DEFAULT_NETWORKS), "view_open": False,
+    return {"slots": list(DEFAULT_SLOTS), "networks": _deepcopy(DEFAULT_NETWORKS), "view_open": False, "nc_skip": [],
             "server": dict(DEFAULT_SERVER)}
 
 
@@ -1086,12 +1093,19 @@ def load_settings():
                 merged["ami_port"] = 0
             if move_old_default(nid, merged):
                 log_event("Settings: %s moved from the old default feed to the %s feed" % (nid, merged["type"]))
+            if rename_old_default(nid, merged):
+                log_event("Settings: the BrandMeister tab fed by STFU is now named STFU")
             s["networks"][nid] = merged
     slots = disk.get("slots")
     if isinstance(slots, list) and len(slots) == 4:
-        s["slots"] = [x if x in s["networks"] else DEFAULT_SLOTS[i] for i, x in enumerate(slots)]
+        s["slots"] = [x if (x in s["networks"] or x == "") else DEFAULT_SLOTS[i] for i, x in enumerate(slots)]
+        if not any(s["slots"]):
+            s["slots"] = list(DEFAULT_SLOTS)
     if isinstance(disk.get("view_open"), bool):
         s["view_open"] = disk["view_open"]
+    skip = disk.get("nc_skip")
+    if isinstance(skip, list):
+        s["nc_skip"] = [x for x in skip if isinstance(x, str) and _good_id(x)][:40]
     srv = disk.get("server")
     if isinstance(srv, dict):
         for k in DEFAULT_SERVER:
@@ -2479,10 +2493,11 @@ def start_feeds():
     with FEEDS_LOCK:
         with HUB.lock:
             s = HUB.settings
-            wanted = []
-            for nid in s["slots"]:
+            wanted = [x for x in s["slots"] if x]
+            for nid in s["networks"]:
                 if nid not in wanted:
                     wanted.append(nid)
+            wanted = list(OrderedDict.fromkeys(wanted))
             nets = {nid: dict(s["networks"].get(nid, {})) for nid in wanted}
         for nid in list(FEEDS):
             if nid not in wanted or FEEDS[nid].nd != nets.get(nid):
@@ -2533,7 +2548,8 @@ def read_nc_favorites(path=None):
         parts = [x.strip() for x in line.split("|")]
         if section == "DMR_SERVERS":
             if len(parts) >= 3 and parts[0]:
-                servers.append({"name": parts[0][:40], "address": parts[2][:120]})
+                servers.append({"name": parts[0][:40], "address": parts[2][:120],
+                                "url": parts[3][:300] if len(parts) > 3 else ""})
             continue
         if section not in ("STFU", "DMR") and not section.startswith("DMR_"):
             continue
@@ -2549,10 +2565,78 @@ def read_nc_favorites(path=None):
     return {"lists": lists, "servers": servers}
 
 
-def nc_choices(fav):
-    out = [{"id": "STFU", "label": "STFU (BrandMeister)"}, {"id": "DMR", "label": "DMR (general list)"},
-           {"id": "TGIF", "label": "Every TGIF server"}]
+KNOWN_NETS = (
+    ("brandmeister", "BrandMeister", ("brandmeister",), "https://brandmeister.network/?page=lh"),
+    ("tgif", "TGIF", ("tgif",), "https://prime.tgif.network/lastheard-v3.php"),
+    ("freedmr", "FreeDMR", ("freedmr",), "https://freedmr.uk/global-last-heard/"),
+    ("dmrplus", "DMR+", ("dmr+", "dmrplus", "dmr-plus", "dmr_plus"), ""),
+    ("amcomm", "AmComm", ("amcomm",), "https://amcomm.network/dashboards"),
+    ("qrm", "QRM", ("qrm",), "https://kc3ol.net/last_heard"),
+    ("freestar", "FreeSTAR", ("freestar", "system x", "systemx"), "https://dmr.freestar.network/dashboard"),
+    ("quadnet", "QuadNet", ("quadnet", "openquad"), "https://openquad.net/last.php"),
+)
+PLACEHOLDER_HOSTS = ("example.com", "example.org", "example.net", "example", "invalid", "localhost")
+
+
+def _srv_host(address):
+    a = str(address or "").strip().lower()
+    if a.startswith("["):
+        return a[1:].split("]", 1)[0]
+    return a.rsplit(":", 1)[0] if a.count(":") == 1 else a
+
+
+def is_placeholder(srv):
+    h = _srv_host(srv.get("address"))
+    return not h or any(h == x or h.endswith("." + x) for x in PLACEHOLDER_HOSTS)
+
+
+def net_group(srv):
+    text = (srv.get("name", "") + " " + srv.get("address", "")).lower()
+    for gid, label, words, _url in KNOWN_NETS:
+        if any(w in text for w in words):
+            return gid, label
+    h = _srv_host(srv.get("address"))
+    try:
+        ipaddress.ip_address(h)
+        h = ""
+    except ValueError:
+        pass
+    if h and "." in h:
+        base = ".".join(h.split(".")[-2:])
+        gid = "".join(ch for ch in base.split(".")[0] if ch.isalnum())[:16]
+        if gid:
+            return gid, srv.get("name") or base
+    gid = "".join(ch for ch in srv.get("name", "").lower() if ch.isalnum())[:16]
+    return (gid or "dmr"), srv.get("name") or "DMR"
+
+
+def nc_groups(fav):
+    out = OrderedDict()
     for srv in (fav or {}).get("servers", []):
+        if is_placeholder(srv):
+            continue
+        gid, label = net_group(srv)
+        g = out.setdefault(gid, {"id": gid, "label": label, "servers": [], "url": ""})
+        g["servers"].append(srv)
+        if not g["url"] and srv.get("url", "").startswith(("https://", "http://")):
+            g["url"] = srv["url"]
+    for gid, label, _w, url in KNOWN_NETS:
+        if gid in out and not out[gid]["url"]:
+            out[gid]["url"] = url
+    return out
+
+
+def group_net_id(gid):
+    return "tgif" if gid == "tgif" else ("dmr-" + gid)[:24]
+
+
+def nc_choices(fav):
+    out = [{"id": "STFU", "label": "STFU (BrandMeister)"}, {"id": "DMR", "label": "DMR (general list)"}]
+    for gid, g in nc_groups(fav).items():
+        out.append({"id": "NET_" + gid.upper(), "label": "Every %s server" % g["label"]})
+    for srv in (fav or {}).get("servers", []):
+        if is_placeholder(srv):
+            continue
         out.append({"id": "DMR_" + nc_key(srv["name"]), "label": "DMR server " + srv["name"]})
     for c in out:
         c["tgs"] = nc_numbers(fav, [c["id"]]) if fav else []
@@ -2563,11 +2647,13 @@ def nc_numbers(fav, picks):
     if not fav:
         return []
     want = []
+    groups = None
     for pk in picks or []:
-        if pk == "TGIF":
-            for srv in fav["servers"]:
-                if "tgif" in (srv["name"] + " " + srv["address"]).lower():
-                    want.append("DMR_" + nc_key(srv["name"]))
+        if pk == "TGIF" or pk.startswith("NET_"):
+            groups = groups if groups is not None else nc_groups(fav)
+            g = groups.get("tgif" if pk == "TGIF" else pk[4:].lower())
+            for srv in (g or {}).get("servers", []):
+                want.append("DMR_" + nc_key(srv["name"]))
         else:
             want.append(pk)
     out = []
@@ -2578,11 +2664,42 @@ def nc_numbers(fav, picks):
     return out
 
 
+def nc_network(g, base):
+    nd = _deepcopy(base)
+    nd.update({"name": g["label"][:24], "enabled": True, "auto": True, "nc_group": g["id"],
+               "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
+    if g["id"] != "brandmeister":
+        nd.update({"type": "json", "url": "", "webview": bool(g["url"]), "page_url": g["url"],
+                   "tg_names_url": "", "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0})
+    return nd
+
+
+def nc_networks(settings, fav):
+    groups = nc_groups(fav)
+    nets = settings["networks"]
+    skip = settings.get("nc_skip") or []
+    changed = False
+    for gid, g in groups.items():
+        nid = group_net_id(gid)
+        if nid in nets or gid in skip or len(nets) >= MAX_NETWORKS:
+            continue
+        base = DEFAULT_NETWORKS["brandmeister"] if gid == "brandmeister" else DEFAULT_NETWORKS["hamsunited"]
+        nets[nid] = nc_network(g, base)
+        changed = True
+    for nid in [n for n, nd in nets.items() if nd.get("auto") and nd.get("nc_group") not in groups]:
+        del nets[nid]
+        settings["slots"] = [x if x != nid else "" for x in settings["slots"]]
+        if not any(settings["slots"]):
+            settings["slots"] = list(DEFAULT_SLOTS)
+        changed = True
+    return changed
+
+
 def nc_fill(settings, fav=None):
     fav = fav if fav is not None else read_nc_favorites()
     if fav is None:
         return False
-    changed = False
+    changed = nc_networks(settings, fav)
     for nd in settings["networks"].values():
         picks = nd.get("nc_lists") or []
         if not picks or nd.get("type") == "asl3":
@@ -2651,7 +2768,7 @@ def housekeeping_loop():
             log("sweep: %s", e)
 
 
-MAX_NETWORKS = 12
+MAX_NETWORKS = 24
 FIELD_SPEC = {
     "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
     "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
@@ -2736,6 +2853,7 @@ def check_network(nid, nd, old):
                 x = str(x).strip().upper()
                 if not x or len(x) > 44 or any(not (ch.isalnum() or ch == "_") for ch in x):
                     raise SettingsError("%s: bad Node Controller list choice" % label)
+                x = "NET_TGIF" if x == "TGIF" else x
                 if x not in out[k]:
                     out[k].append(x)
         elif kind == "tz":
@@ -2775,16 +2893,36 @@ def check_settings(new, cur):
         if nid not in nets:
             raise SettingsError("the built-in networks cannot be removed (turn them off instead)")
     slots = new.get("slots")
-    if not (isinstance(slots, list) and len(slots) == 4 and all(isinstance(s, str) and s in nets for s in slots)):
-        raise SettingsError("each of the 4 slots needs a network")
+    if not (isinstance(slots, list) and len(slots) == 4 and all(isinstance(x, str) and (x in nets or x == "")
+                                                                 for x in slots)):
+        raise SettingsError("the 4 Overview slots must each name a network or be empty")
+    if not any(slots):
+        raise SettingsError("pick at least one network for the Overview")
     view_open = new.get("view_open", cur.get("view_open", False))
-    return {"slots": list(slots), "networks": nets, "view_open": view_open is True,
+    skip = [x for x in (cur.get("nc_skip") or []) if _good_id(x)]
+    if new.get("nc_skip") == []:
+        skip = []
+    removed = new.get("removed") if isinstance(new.get("removed"), list) else []
+    for nid, od in cur["networks"].items():
+        if nid in nets or not od.get("nc_group"):
+            continue
+        if nid in removed:
+            if od["nc_group"] not in skip:
+                skip.append(od["nc_group"])
+        elif len(nets) < MAX_NETWORKS:
+            nets[nid] = _deepcopy(od)
+    for nid, nd in nets.items():
+        od = cur["networks"].get(nid) or {}
+        if od.get("auto") and any(od.get(k) != nd.get(k) for k in nd if k not in ("tgs", "auto", "nc_group")):
+            nd["auto"] = False
+    return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
             "server": dict(cur.get("server") or DEFAULT_SERVER)}
 
 
 def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
+    nc_fill(s)
     return s
 
 
@@ -3234,7 +3372,7 @@ section.on{display:flex}
 .webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 .r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
-@media (max-width:760px){#ov{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 88vw;scroll-snap-align:start}}
+@media (max-width:760px){#ov{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 50%;scroll-snap-align:start}.col:only-child{flex:1 1 100%}}
 </style>
 <section id="ov" role="tabpanel"></section>
 
@@ -3295,7 +3433,7 @@ const pad=n=>String(n).padStart(2,'0');
 const tfmt=t=>{const d=new Date(t*1000);return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());};
 const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
 const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
-function slots(){return S.settings?S.settings.slots:[];}
+function slots(){return S.settings?S.settings.slots.filter(Boolean):[];}
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
 function keep(n){return Math.max(20,Math.min(1000,+(net(n).keep)||200));}
 function link(n,r){
@@ -3308,7 +3446,8 @@ function tgText(n,r){return net(n).type==='asl3'?r.tg:('TG '+r.tg);}
 
 function buildTabs(){
   const t=$('tabs');
-  const items=[['overview','Overview']].concat(slots().map(n=>['net-'+n,net(n).name||n])).concat([['settings','Settings']]);
+  const nets=Object.keys((S.settings&&S.settings.networks)||{});
+  const items=[['overview','Overview']].concat(nets.map(n=>['net-'+n,net(n).name||n])).concat([['settings','Settings']]);
   t.innerHTML=items.map(([id,label])=>'<button role="tab" data-tab="'+esc(id)+'" aria-selected="false">'+esc(label)+'</button>').join('');
 }
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&nd.type!=='asl3'&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
@@ -3390,12 +3529,12 @@ function buildSettings(){
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
   const d=draft(),nets=d.networks,ids=Object.keys(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','asl3','hamsunited'];
   let h='<h2>Settings</h2>';
-  h+='<div class="card"><h3>Slots</h3><p class="note">Each slot is a column on Overview and a tab of its own.</p><div class="grid2">';
-  d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
+  h+='<div class="card"><h3>Slots</h3><p class="note">Pick up to 4 networks shown as columns on Overview (one fills the screen). Every network has a tab of its own.</p><div class="grid2">';
+  d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+'<option value=""'+(n?'':' selected')+'>(none)</option>'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
   h+='</div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
-    const inSlot=d.slots.includes(id),custom=!defs.includes(id);
-    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc(inSlot?(st.msg||st.state):'not in a slot')+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
+    const inSlot=d.slots.includes(id),custom=!defs.includes(id),auto=!!nd.auto;
+    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(inSlot?'':' - not on Overview')+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
@@ -3403,6 +3542,7 @@ function buildSettings(){
     h+='</div></div>';
   }
   h+='<div class="card"><h3>Access</h3><label class="chk"><input type="checkbox" id="viewopen"'+(d.view_open?' checked':'')+'> View without login (Overview and network tabs only - Settings always need the password)</label></div>';
+  if((d.nc_skip||[]).length)h+='<div class="card"><h3>Hidden DMR networks</h3><div class="row"><span class="note">Removed here, still in Node Controller: '+esc(d.nc_skip.join(', '))+'</span><button class="btn small" id="ncshow">Show again</button></div></div>';
   h+='<div class="card"><h3>Add a network</h3><div class="row"><input id="newname" type="text" placeholder="Name, e.g. FreeDMR" maxlength="24"><button class="btn" id="addnet">Add</button></div></div>';
   h+='<details class="card"><summary>How to find a feed address</summary><ol class="note"><li>On a computer, open the network\'s live Last Heard page in Chrome.</li><li>Press F12, open the Network tab, and pick Fetch/XHR (or WS).</li><li>Wait for a key-up, then click the request whose Preview lists callsigns.</li><li>Copy its address (right-click, Copy, Copy URL) into Feed address.</li><li>Choose "JSON address" for Fetch/XHR, or "socket.io feed" for WS, then Save.</li></ol></details>';
   h+='<div class="bar"><button class="btn primary" id="save">Save</button><button class="btn" id="revert">Undo changes</button><button class="btn" id="reset">Reset to defaults</button><span id="savemsg" class="note" role="status"></span></div>';
@@ -3466,11 +3606,12 @@ function onSetClick(e){
     d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:200,tg_names_url:''};
     S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
   if(b.dataset.pick){openPick(b.dataset.pick);return;}
-  if(b.dataset.del){delete d.networks[b.dataset.del];S.dirty=true;buildSettings();setMsg('Removed - Save to keep this');return;}
+  if(b.dataset.del){if(d.networks[b.dataset.del]&&d.networks[b.dataset.del].nc_group){d.removed=(d.removed||[]).concat([b.dataset.del]);}delete d.networks[b.dataset.del];S.dirty=true;buildSettings();setMsg('Removed - Save to keep this');return;}
   if(b.id==='revert'){S.dirty=false;S.draft=null;buildSettings();setMsg('Changes undone');return;}
   if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
     post('api/settings/reset',{});return;}
-  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open});}
+  if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,nc_skip:[]});return;}
+  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,removed:d.removed||[]});}
 }
 function post(url,body){
   setMsg('Saving...');
@@ -3485,11 +3626,11 @@ function paintStatus(n){
   const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
   const cnt=webOf(n)?'':(S.nets[n]?S.nets[n].rows.length:0);
   const msg=st.state==='live'?'':(st.msg||STATE[st.state]||'');
-  slots().forEach((m,i)=>{if(m!==n)return;$('d-'+i).className='dot '+st.state;$('d-'+i).title=STATE[st.state]||st.state;$('c-'+i).textContent=cnt;$('m-'+i).textContent=msg;});
+  slots().forEach((m,i)=>{if(m!==n||!$('d-'+i))return;$('d-'+i).className='dot '+st.state;$('d-'+i).title=STATE[st.state]||st.state;$('c-'+i).textContent=cnt;$('m-'+i).textContent=msg;});
   if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt===''?'web page':cnt+' rows';$('solomsg').textContent=msg;}
 }
 function show(tab){
-  if(!['overview','settings'].includes(tab)&&!(tab.startsWith('net-')&&slots().includes(tab.slice(4))))tab='overview';
+  if(!['overview','settings'].includes(tab)&&!(tab.startsWith('net-')&&S.settings&&S.settings.networks[tab.slice(4)]))tab='overview';
   S.tab=tab;
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
   $('ov').classList.toggle('on',tab==='overview');
@@ -3559,7 +3700,7 @@ function boot(){
 }
 function load(keepStream){
   fetch('api/snapshot',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(d=>{
-    const wk=JSON.stringify(Object.values((d.settings||{}).networks||{}).map(x=>x.type!=='asl3'?(x.page_url||''):''));
+    const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{if(x.type==='asl3')return '';try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
     S.settings=d.settings;S.nets=d.nets;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
