@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_7_1_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_8_0_20261216.py`. Newest entries first.
+
+## 0.8.0 (2026-12-16)
+
+- **TGIF works again.** TGIF's old `lastheard.php` page no longer has a table to read (its Live Watch page builds the table in the browser), so the TGIF slot showed nothing. A new feed type, **TGIF Live Watch** (`tgif`), reads TGIF's own live feed at `prime.tgif.network`: socket.io on the older Engine.IO 3 protocol (Last Heard sends the pings itself), the same empty-token handshake the site's page sends, then each key-up. A key-up shows live while on air and gets its duration when it ends; TGIF reuses a stream number for later key-ups, so each start after an end is a new row, and a new speaker on the same stream ends the last one. Callsign, name, talkgroup and talkgroup name come from the feed and the repeater's callsign goes in Via. **Past key-ups loaded on connect** asks TGIF for its backlog (TGIF may send none).
+- **Ham United has a feed.** Ham United (`hamunited.com`, its own DMR network, HU-DMR) gets a feed type of its own, **Ham United dashboard** (`hu`): the dashboard's live-data address is checked every 10 s and its last 25 key-ups are read by column. The site gives local times with no zone, so the new **Site time zone** setting (default `America/Chicago`, daylight saving included) turns them into real times; if the node has no time zone data, the node's own time is used and the status says so. The site gives no durations. The default name is now "Ham United", as the site spells it.
+- **Old settings move only if untouched.** A saved TGIF entry still on the old default (`html` with `lastheard.php`) moves to the new feed, and a Hams United entry still on the old empty JSON default moves to the Ham United feed (and its name, if it was still "Hams United"). Anything you changed is kept as it is. ASL3 is unchanged.
+- This is a release: new feed types and settings.
 
 ## 0.7.1 (2026-12-16)
 

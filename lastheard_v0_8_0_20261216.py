@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1001,9 +1001,9 @@ DEFAULT_NETWORKS = OrderedDict([
         "tgs": "", "calls": "", "keep": 200,
     }),
     ("tgif", {
-        "name": "TGIF", "type": "html", "enabled": True,
-        "url": "https://prime.tgif.network/lastheard.php", "poll": 15, "utc": True,
-        "path": "/socket.io", "join": "", "event": "",
+        "name": "TGIF", "type": "tgif", "enabled": True,
+        "url": "https://prime.tgif.network", "poll": 15, "utc": True,
+        "path": "/socket.io", "join": "", "event": "", "history": 200,
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
         "tgs": "", "calls": "", "keep": 200,
     }),
@@ -1014,13 +1014,28 @@ DEFAULT_NETWORKS = OrderedDict([
         "tgs": "", "calls": "", "keep": 200,
     }),
     ("hamsunited", {
-        "name": "Hams United", "type": "json", "enabled": True,
-        "url": "", "poll": 10, "utc": True,
+        "name": "Ham United", "type": "hu", "enabled": True,
+        "url": "https://hamunited.com/pages/home_live_data.php", "poll": 10, "utc": True, "tz": "America/Chicago",
         "path": "/socket.io", "join": "", "event": "", "tg_names_url": "",
         "tgs": "", "calls": "", "keep": 200,
     }),
 ])
 DEFAULT_SLOTS = ["brandmeister", "tgif", "asl3", "hamsunited"]
+OLD_DEFAULTS = {
+    "tgif": ({"type": "html", "url": "https://prime.tgif.network/lastheard.php"}, ("type", "url")),
+    "hamsunited": ({"type": "json", "url": ""}, ("type", "url", "tz")),
+}
+
+
+def move_old_default(nid, nd):
+    old = OLD_DEFAULTS.get(nid)
+    if not old or any(nd.get(k) != v for k, v in old[0].items()):
+        return False
+    for k in old[1]:
+        nd[k] = DEFAULT_NETWORKS[nid][k]
+    if nid == "hamsunited" and nd.get("name") == "Hams United":
+        nd["name"] = DEFAULT_NETWORKS[nid]["name"]
+    return True
 DEFAULT_SERVER = {"https": True, "allow_wan": False}
 SECRET_KEYS = {"ami_secret"}
 
@@ -1060,6 +1075,8 @@ def load_settings():
             merged.update(nd)
             if nid == "asl3" and "server" not in disk and merged.get("ami_port") == 5038:
                 merged["ami_port"] = 0
+            if move_old_default(nid, merged):
+                log_event("Settings: %s moved from the old default feed to the %s feed" % (nid, merged["type"]))
             s["networks"][nid] = merged
     slots = disk.get("slots")
     if isinstance(slots, list) and len(slots) == 4:
@@ -1458,12 +1475,14 @@ def decode_payload(msg):
 
 
 class SocketIOFeed(Feed):
+    EIO = 4
+
     def ws_url(self):
         base = self.nd.get("url", "").rstrip("/")
         u = urllib.parse.urlsplit(base)
         scheme = "wss" if u.scheme in ("https", "wss") else "ws"
         path = (self.nd.get("path") or "/socket.io").rstrip("/") + "/"
-        return "%s://%s%s?EIO=4&transport=websocket" % (scheme, u.netloc, path)
+        return "%s://%s%s?EIO=%d&transport=websocket" % (scheme, u.netloc, path, self.EIO)
 
     def rooms(self):
         if self.nd.get("type") != "bm":
@@ -1495,7 +1514,7 @@ class SocketIOFeed(Feed):
                 info = json.loads(opened[1:] or "{}")
                 ping_every = (_int(info.get("pingInterval"), 25000) + _int(info.get("pingTimeout"), 20000)) / 1000.0
                 ws.sock.settimeout(ping_every + 10)
-                ws.send_text("40")
+                self.opened(ws, info)
                 self.session(ws)
             except Exception as e:
                 if self.stopping.is_set():
@@ -1508,6 +1527,9 @@ class SocketIOFeed(Feed):
                     ws.close()
             if not self.stopping.is_set():
                 self.retry_wait()
+
+    def opened(self, ws, info):
+        ws.send_text("40")
 
     def session(self, ws):
         history = []
@@ -1560,6 +1582,130 @@ class SocketIOFeed(Feed):
             row = self.to_row(p)
             if row:
                 self.emit(row)
+
+
+def tgif_row(p, now=None):
+    if not isinstance(p, dict):
+        return None
+    tg = _int(p.get("talkgroup"))
+    sid = _int(p.get("streamid"), -1)
+    if tg <= 0 or sid < 0:
+        return None
+    rid = _int(p.get("radio_id")) or None
+    call = " ".join(str(p.get("callsign") or "").split()).upper()[:16] or str(rid or "?")
+    t = parse_time(p.get("timestamp"), True) or int(now or time.time())
+    return {
+        "k": "tgif:%d:%s:%d" % (sid, rid or call, t),
+        "t": t,
+        "call": call,
+        "name": " ".join(str(p.get("shortname") or p.get("name") or "").split())[:40],
+        "id": rid,
+        "tg": str(tg),
+        "tgname": " ".join(str(p.get("talkgroup_name") or "").split())[:60],
+        "dur": None,
+        "via": " ".join(str(p.get("rptcallsign") or "").split()).upper()[:24],
+        "live": True,
+    }
+
+
+class TgifFeed(SocketIOFeed):
+    EIO = 3
+    MAX_STREAMS = 200
+
+    def opened(self, ws, info):
+        every = max(5.0, _int(info.get("pingInterval"), 25000) / 1000.0)
+        threading.Thread(target=self.pinger, args=(ws, every), daemon=True, name="ping-" + self.nid).start()
+
+    def pinger(self, ws, every):
+        while not self.stopping.wait(every):
+            if self.conn is not ws:
+                return
+            try:
+                ws.send_text("2")
+            except Exception:
+                ws.abort()
+                return
+
+    def end_stream(self, sid, t):
+        row = self.streams.pop(sid, None)
+        if row is None:
+            return
+        row = dict(row)
+        row["live"] = False
+        row["dur"] = max(0, min(86400, t - row["t"]))
+        self.emit(row)
+
+    def on_record(self, p):
+        if not isinstance(p, dict):
+            return
+        sid = _int(p.get("streamid"), -1)
+        if sid < 0:
+            return
+        if _int(p.get("repeater_id")) == 0:
+            self.end_stream(sid, parse_time(p.get("timestamp"), True) or int(time.time()))
+            return
+        row = tgif_row(p)
+        if row is None:
+            return
+        cur = self.streams.get(sid)
+        if cur is not None and (cur["id"], cur["call"]) != (row["id"], row["call"]):
+            self.end_stream(sid, row["t"])
+            cur = None
+        if cur is None:
+            if abs(row["t"] - time.time()) > 600:
+                row["t"] = int(time.time())
+                row["k"] = row["k"].rsplit(":", 1)[0] + ":%d" % row["t"]
+            self.streams[sid] = row
+            while len(self.streams) > self.MAX_STREAMS:
+                self.streams.pop(next(iter(self.streams)))
+        else:
+            row["t"], row["k"] = cur["t"], cur["k"]
+        self.emit(dict(row))
+
+    def session(self, ws):
+        self.streams = OrderedDict()
+        while not self.stopping.is_set():
+            msg = ws.recv_text()
+            if msg == "2":
+                ws.send_text("3")
+                continue
+            if msg.startswith("40"):
+                self.status("connecting", "Signing in")
+                ws.send_text("42" + json.dumps(["handshake", ""]))
+                continue
+            if msg.startswith("41"):
+                raise WSClosed("server disconnected")
+            if msg.startswith("44"):
+                raise WSClosed("server refused: " + msg[2:120])
+            if not msg.startswith("42"):
+                continue
+            try:
+                ev = json.loads(msg[2:])
+            except ValueError:
+                continue
+            if not isinstance(ev, list) or not ev:
+                continue
+            name, data = ev[0], (ev[1] if len(ev) > 1 else None)
+            if name == "status":
+                if data != 200:
+                    raise WSClosed("TGIF did not let us in (status %s)" % str(data)[:20])
+                self.fails = 0
+                self.status("live", "Live")
+                if _int(self.nd.get("history"), 200) > 0:
+                    ws.send_text("42" + json.dumps(["cli-state", {"scope": "*", "page": "lastheard",
+                                                                  "action": "lh-backlog"}]))
+            elif name == "lastheard_backlog" and isinstance(data, list):
+                amount = max(0, min(500, _int(self.nd.get("history"), 200)))
+                rows = []
+                for p in data[-amount:] if amount else []:
+                    if isinstance(p, dict) and _int(p.get("repeater_id")) != 0:
+                        r = tgif_row(p)
+                        if r:
+                            r["live"] = False
+                            rows.append(r)
+                self.emit_many(rows)
+            elif name == "lastheard":
+                self.on_record(data)
 
 
 CALL_KEYS = ("sourcecall", "callsign", "call", "src_call", "source_call", "csign", "src_callsign", "user")
@@ -2161,8 +2307,87 @@ class AslFeed(Feed):
             self.unkey(node)
 
 
+def zone_of(name):
+    try:
+        import zoneinfo
+        return zoneinfo.ZoneInfo(str(name or "UTC"))
+    except Exception:
+        return None
+
+
+def hu_records(text, tz, now=None):
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("the reply is not a Ham United dashboard")
+    rows_html = data.get("lastheard")
+    if not isinstance(rows_html, str):
+        raise ValueError("the reply has no lastheard rows")
+    p = _Tables()
+    try:
+        p.feed("<table>" + rows_html[:2 * 1024 * 1024] + "</table>")
+        p.close()
+    except Exception:
+        pass
+    out = []
+    now = now or time.time()
+    for cells in (p.tables[0] if p.tables else []):
+        if len(cells) < 6:
+            continue
+        date, tm, call, name, tg, tgname = cells[:6]
+        tg = _first_digits(tg)
+        call = (call.split() or [""])[0].upper()[:16]
+        if not tg or not call:
+            continue
+        try:
+            d = _dt.datetime.strptime(date.strip() + " " + tm.strip(), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if tz is not None:
+            t = int(d.replace(tzinfo=tz).timestamp())
+        else:
+            t = int(time.mktime(d.timetuple()))
+        if t > now + 600:
+            continue
+        out.append({
+            "k": "hu:%s:%s:%d" % (call, tg, t),
+            "t": t,
+            "call": call,
+            "name": "" if name.strip().lower() == "unknown" else name.strip()[:40],
+            "id": None,
+            "tg": tg[:12],
+            "tgname": tgname.strip()[:60],
+            "dur": None,
+            "via": "",
+            "live": False,
+        })
+    return out
+
+
+class HamUnitedFeed(Feed):
+    def run(self):
+        url = self.nd.get("url") or ""
+        if not url:
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        every = max(5, _int(self.nd.get("poll"), 10))
+        tz = zone_of(self.nd.get("tz") or "America/Chicago")
+        note = "" if tz is not None else " - time zone not found, using this node's"
+        while not self.stopping.is_set():
+            try:
+                rows = hu_records(http_get_text(url, "application/json", 15), tz)
+                self.status("live", "Live (every %ds)%s" % (every, note))
+                self.emit_many(rows)
+                self.fails = 0
+            except Exception as e:
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+                continue
+            self.stopping.wait(every)
+
+
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
-                "html": HtmlTableFeed, "asl3": AslFeed}
+                "html": HtmlTableFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed}
 
 
 def parse_tgnames(data):
@@ -2283,7 +2508,7 @@ FIELD_SPEC = {
     "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
     "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
     "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
-    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "keep": ("int", (20, 1000)),
+    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (20, 1000)),
     "tgs": ("list", 400), "calls": ("list", 400), "node": ("list", 60),
     "ami_host": ("host", 64), "ami_port": ("int", (0, 65535)), "ami_user": ("text", 64),
     "ami_secret": ("secret", 128),
@@ -2354,6 +2579,11 @@ def check_network(nid, nd, old):
             if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
                 raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
             out[k] = ", ".join(split_list(s))
+        elif kind == "tz":
+            s = _clean_text(v, lim)
+            if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
+                raise SettingsError("%s: time zone must look like America/Chicago" % label)
+            out[k] = s
         elif kind == "secret":
             s = _clean_text(v, lim)
             out[k] = s if s else old.get(k, "")
@@ -2924,14 +3154,16 @@ function buildSolo(){
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
 const FIELDS={
  bm:['url','path','join','history','tgs','calls','keep','tg_names_url'],
+ tgif:['url','history','tgs','calls','keep','tg_names_url'],
+ hu:['url','poll','tz','tgs','calls','keep'],
  socketio:['url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['url','poll','utc','tgs','calls','keep','tg_names_url'],
  asl3:['node','ami_host','ami_port','ami_user','ami_secret','poll','tgs','calls','keep']};
-const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
+const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],tz:['Site time zone','America/Chicago'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
 const NUM={history:1,poll:1,keep:1,ami_port:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
