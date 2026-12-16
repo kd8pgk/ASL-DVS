@@ -573,6 +573,76 @@ class HamUnitedCase(unittest.TestCase):
         self.assertEqual(lh.HUB.status["hamsunited"]["state"], "live")
 
 
+SVX_HIST = {"entries": [
+    {"duration_seconds": 4, "node_name": "bluelight", "started_at": "23:32 16/12/2026", "tg": 911},
+    {"duration_seconds": 85, "node_name": "DVSPH", "started_at": "23:38 16/12/2026", "tg": 23556},
+    {"duration_seconds": 5, "node_name": "", "started_at": "23:21 16/12/2026", "tg": 31482},
+    {"duration_seconds": 5, "node_name": "X", "started_at": "bad", "tg": 1},
+    {"duration_seconds": 5, "node_name": "X", "started_at": "23:21 16/12/2026", "tg": 0},
+    "junk"]}
+SVX_NOW = 1797464400 + 23 * 3600 + 40 * 60
+
+
+def svx_status(talkers):
+    nodes = {"QUIET": {"isTalker": False, "tg": 0}}
+    for name, (tg, el) in talkers.items():
+        nodes[name] = {"isTalker": True, "tg": tg, "talkingElapsedSeconds": el}
+    return {"nodes": nodes, "timestamp": "x"}
+
+
+class SvxLinkCase(unittest.TestCase):
+    def test_history_rows(self):
+        rows = lh.svx_history(SVX_HIST, now=SVX_NOW)
+        self.assertEqual([(r["call"], r["tg"], r["dur"]) for r in rows], [("BLUELIGHT", "911", 4), ("DVSPH", "23556", 85)])
+        self.assertEqual(rows[0]["t"], int(lh._dt.datetime(2026, 12, 16, 23, 32, tzinfo=lh._dt.timezone.utc).timestamp()))
+        self.assertFalse(rows[0]["live"])
+        for bad in ([], {"nodes": {}}, {"entries": "x"}):
+            with self.assertRaises(ValueError):
+                lh.svx_history(bad)
+
+    def test_talkers(self):
+        t = lh.svx_talkers(svx_status({"dvsph": (23556, 20), "BAD": (0, 3)}), now=1000)
+        self.assertEqual(t, {"DVSPH": {"tg": "23556", "start": 980, "dur": 20}})
+        with self.assertRaises(ValueError):
+            lh.svx_talkers({"entries": []})
+
+    def test_feed_live_then_done_without_a_double(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        start = int(lh._dt.datetime(2026, 12, 16, 23, 38, 13, tzinfo=lh._dt.timezone.utc).timestamp())
+        clock = [start + 20]
+        replies = {"status": svx_status({"DVSPH": (23556, 20)}), "hist": {"entries": []}}
+
+        def get(url, timeout=20):
+            return replies["status"] if url.endswith("/api/status") else replies["hist"]
+        nd = dict(lh.DEFAULT_NETWORKS["svxlink"], url="https://svx.invalid/", poll=3)
+        feed = lh.SvxFeed("svxlink", nd)
+        feed.stopping.wait = lambda s=None: (clock.__setitem__(0, clock[0] + 3), time.sleep(0.05))[1]
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get), \
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
+            feed.start()
+            try:
+                self.assertTrue(wait_for(lambda: any(r["live"] for r in lh.HUB.rows.get("svxlink", {}).values())))
+                replies["status"] = svx_status({})
+                replies["hist"] = SVX_HIST
+                self.assertTrue(wait_for(lambda: len(lh.HUB.rows.get("svxlink", {})) == 2))
+                time.sleep(0.3)
+            finally:
+                feed.stop()
+                feed.join(5)
+        rows = list(lh.HUB.rows["svxlink"].values())
+        self.assertEqual(len(rows), 2, rows)
+        dv = [r for r in rows if r["call"] == "DVSPH"][0]
+        self.assertFalse(dv["live"])
+        self.assertEqual(dv["t"], start)
+        self.assertGreaterEqual(dv["dur"], 20)
+        self.assertEqual(lh.HUB.status["svxlink"]["state"], "live")
+
+    def test_type_is_known(self):
+        self.assertIs(lh.FEED_CLASSES["svx"], lh.SvxFeed)
+        self.assertIn("svxlink", lh.default_settings()["networks"])
+
+
 class OldDefaults(unittest.TestCase):
     def load(self, nets):
         with open(lh.CONF_PATH, "w") as fh:
@@ -619,9 +689,10 @@ class WebView(unittest.TestCase):
     def test_frame_sources_follow_the_settings(self):
         s = lh.default_settings()
         self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://prime.tgif.network",
-                                               "https://hamunited.com"])
+                                               "https://hamunited.com", "https://north.america.svxlink.net"])
         s["networks"]["asl3"]["page_url"] = "https://asl.example.org/"
         s["networks"]["tgif"]["page_url"] = ""
+        s["networks"]["svxlink"]["page_url"] = ""
         self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://hamunited.com"])
         csp = lh._csp("n", lh.frame_origins(s))
         self.assertIn("frame-src https://brandmeister.network https://hamunited.com;", csp)

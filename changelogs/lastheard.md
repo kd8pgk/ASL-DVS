@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_11_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_12_0_20261216.py`. Newest entries first.
+
+## 0.12.0 (2026-12-16)
+
+- **Active now.** A line across the top of the Overview lists every running network: green with the newest live key-up (callsign, talkgroup and its name, seconds on air, and how many more are on air) when someone is talking, otherwise "quiet" with how long ago the last key-up was. Live networks come first. It counts only what each tab's own filters let in, so a tab kept to your favorites shows activity on your talkgroups only. Click a network to open its tab. On a phone the line scrolls sideways. A network shown as a web page is left out (it runs no feed here).
+- **SvxLink.** A new feed type, **SvxLink reflector dashboard**, reads a reflector dashboard's `/api/status` (who is talking now) and `/lastheard_data` (past key-ups, times in UTC) every 5 seconds. A built-in **SvxLink NA** network reads `north.america.svxlink.net`; a key-up seen live is closed with its length when it ends, and the dashboard's own row for it is not added again. It is a tab of its own, not on the Overview until you pick it in **Slots**.
+- RadioID's Last Heard was looked at and is not added: it answers only a real browser (a bot check), and its page cannot be shown in a frame.
 
 ## 0.11.0 (2026-12-16)
 
