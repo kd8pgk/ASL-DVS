@@ -767,7 +767,9 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
     <tr><td>grep filter</td><td>Shows only lines containing your text, for example <code>error</code> or a talkgroup number.</td></tr>
     <tr><td>Refresh</td><td>Reads the log again.</td></tr>
     <tr><td>Restart / Start</td><td>Restart or start the service from the log window, so you can watch what happens.</td></tr>
-    <tr><td>Copy</td><td>Copies the lines you see (after the filter).</td></tr>
+    <tr><td>Copy last 200</td><td>Copies the last 200 lines you see (after the filter), under a header line naming SysMon's version, the log, the node and the time.</td></tr>
+    <tr><td>Download .txt</td><td>Saves every line you see (after the filter) as a text file, with the time zone and the line count at the top.</td></tr>
+    <tr><td>Whole log</td><td>Saves the whole log from the node, not only the lines loaded: the service's whole journal, or a log file with its older rotated copies (<code>.1</code>, <code>.2.gz</code> …), oldest first. The newest 20 MB at most; the first line names the log, the node and the time (SysMon 6.14.3 and 6.13.112-pi02w).</td></tr>
   </table>
   <h3>DV Gateway Logs <span class="badge pi">PI02W</span></h3>
   <p>From SysMon 6.13.68-pi02w, a card at the top of the Journal tab lists the digital-voice programs' own log files,
@@ -780,7 +782,7 @@ sudo bash uninstall_all_v1_11_0_20261116.sh</pre>
   </table>
   <ul>
     <li><b>Open</b> shows the log in the same pop-up as a journal, with Lines 50 / 200 / All (for a file, All is the last 2 MB), the filter and Copy. A line under the toolbar gives the time zone (gateway files are in UTC), the path, and how many lines are shown out of the total.</li>
-    <li><b>Copy</b> on a row copies that log's last 200 lines, with a header naming the file, its time zone and its line count.</li>
+    <li><b>Copy last 200</b> on a row copies that log's last 200 lines, with a header naming the file, its time zone and its line count. <b>.txt</b> saves the same lines as a file, and <b>Whole log</b> saves the whole file with its rotated copies, or the whole journal.</li>
     <li><b>Copy for agent</b> copies the last 50 lines of every log (the newest file per program) plus this boot's journal warnings, each with a header line, ready to paste to someone helping you. The button shows the size first. <b>Download .txt</b> saves the same text.</li>
     <li>The service panel's Status box also has <b>Copy</b>. If a copy comes out shorter than expected, a warning points you to Download.</li>
   </ul>
@@ -1140,7 +1142,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <tr><td>Capacity</td><td>Card size, and filesystem used and free. Amber from 75 %, red from 90 %. Also inodes used.</td></tr>
     <tr><td>Filesystem (ext4)</td><td>State (should be <code>clean</code>), mount count, last check, lifetime writes, what happens on errors.</td></tr>
     <tr><td>I/O counters</td><td>Bytes read and written since boot. This is a guide to wear, not a lifetime total.</td></tr>
-    <tr><td>Errors</td><td>Whether the root filesystem has dropped to <b>READ-ONLY</b> (usually corruption), and how many storage errors the kernel has logged, with the last lines.</td></tr>
+    <tr><td>Errors</td><td>Whether the root filesystem has dropped to <b>READ-ONLY</b> (usually corruption), and how many storage errors the kernel has logged, with the last lines. <b>Download kernel log</b> saves this boot's whole kernel log (<code>journalctl -k</code>); <b>Copy last 200</b> copies the storage lines shown.</td></tr>
   </table>
   <h3>Integrity Tests</h3>
   <p><b>Run fsck -n (advisory)</b> checks the filesystem without changing anything, with a progress bar and a
@@ -1304,6 +1306,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <tr><td>Configuration</td><td>The settings in the service's systemd override (Free mode): Zello account and channel, USRP addresses, ports and gain.</td></tr>
     <tr><td>Compatibility Checks</td><td>USRP ports 34012 / 32012, a <code>[1918]</code> node in <code>rpt.conf</code> that matches them, and credentials present.</td></tr>
     <tr><td>Sample Override / Edit Override</td><td>A reference copy with placeholders, and the real file with <b>Start</b>, <b>Stop</b>, <b>Restart</b>, <b>Save</b> and <b>Copy</b>.</td></tr>
+    <tr><td>Log</td><td>The bridge's last 100, 200 or 500 journal lines. <b>Copy last 200</b>, <b>Download .txt</b> (the lines shown) and <b>Whole log</b> (the bridge's whole journal, from 6.14.3). Passwords and keys show as <code>&lt;hidden&gt;</code> in all three.</td></tr>
   </table>
   <div class="call care"><span class="t">CAREFUL</span>The override holds your Zello password in plain text, and
     the editor shows it. Save writes it at once; Restart applies it.</div>
@@ -1317,6 +1320,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <tr><td>Checks</td><td>One row per check, each <b>PASS</b>, <b>FAIL</b>, <b>WARN</b> or <b>INFO</b>, with a line on what to do. The count is in the card's header. It runs when the tab opens and on <b>Refresh</b>, not in the background. <b>Restart svxlink-usrp</b> is at the bottom.</td></tr>
     <tr><td>Callsign</td><td>From 6.13.111. Sets the callsign the same way as 44helper's Identity card, <b>Set everywhere</b>: <code>CALLSIGN</code> in <code>[SimplexLogic]</code>, <code>[RepeaterLogic]</code> and <code>[ReflectorLogic]</code>, <code>CALL</code> in <code>[UsrpLogic]</code>, and the EchoLink callsign in <code>svxlink.d/ModuleEchoLink.conf</code> (its <code>-L</code> or <code>-R</code> kept). Only lines already there change. It lists the changes and asks first; each file keeps its previous version, so the Config editor's <b>Restore previous</b> undoes it. <code>svxlink-usrp</code> is not restarted.</td></tr>
     <tr><td>Connect to a reflector</td><td>The same change as 44helper's SVXLink step 11: host, port, password, default talkgroup and monitored talkgroups. It sets <code>[ReflectorLogic]</code> (your callsign comes from the file), adds the control logic and <code>[ReflectorLink]</code>, and restarts <code>svxlink-usrp</code>. A blank password keeps the one already set. Safe to run again; a copy of the first version is kept as <code>svxlink.conf.44helper-bak</code>.</td></tr>
+    <tr><td>SvxLink log</td><td>The last 100, 200 or 500 lines of <code>/var/log/svxlink</code>, or the reflector's lines only. <b>Copy last 200</b>, <b>Download .txt</b> (the lines shown) and <b>Whole log</b> (the whole file with its rotated copies, newest 20 MB, from 6.14.3; it replaces 6.14.2's Full file). Passwords and keys show as <code>&lt;hidden&gt;</code> in all three.</td></tr>
     <tr><td>Config editor</td><td>A plain text editor for the SvxLink files: <code>svxlink.conf</code>, <code>svxlink.d/*.conf</code> and the other <code>.conf</code> and <code>.json</code> files beside them. <b>Save</b> checks the file first and keeps the previous version; <b>Restore previous</b> swaps it back (press it again to undo that). It never restarts the service by itself.</td></tr>
   </table>
   <h3>The checks</h3>
@@ -1694,7 +1698,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
 
   <h2><span class="n">7.8</span>Actions Log tab</h2>
   <ul>
-    <li><b>Session log</b>: every command 44helper ran, with OK or FAIL, since it last started. <b>Refresh</b> reads it again.</li>
+    <li><b>Session log</b>: every command 44helper ran, with OK or FAIL, since it last started. <b>Refresh</b> reads it again. <b>Download log</b> saves 44helper's whole service journal (from 0.1.98); <b>Copy last 200</b> copies the last 200 lines shown, under a header line.</li>
     <li><b>Known-good router notes</b>: saved notes about router setups that worked. Click one to read it.</li>
   </ul>
 
@@ -1833,7 +1837,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
       Step 6 sets it; the card shows what is in place, with <b>Set the boot order</b> and <b>Remove</b>. It takes effect at the next boot; nothing running is restarted. <code>journalctl -b -u 44helper-netready</code> shows whether the network, the tunnel or DNS was late.</li>
     <li><b>Tunnel-server route at boot</b> (0.0.206–0.0.210, older split tunnels only): the route line that keeps a 44Net tunnel server off wg0 waits up to 30 seconds for the normal route at boot, and otherwise fails the start so it is retried. From 0.0.210 a NetworkManager hook moves that route when the network changes; from 0.0.212 it is needed only while a pin is left.</li>
     <li><b>Health and fixes</b>, at the top of both tabs (from 0.0.199): the Overview's tunnel checks, each with a fix button: start the DVSwitch services that didn't start, apply the netcheck fixes, change the Address to /32, add a keepalive, fix the tunnel-server route, restart systemd-resolved or set DNS to Off, and (from 0.0.205) set the boot order. From 0.0.211 it also warns when Asterisk is bound to the tunnel address, and fixes a DNS undo line without <code>|| true</code> (which could stop the tunnel's shutdown and leave wg0 up). <b>Restart tunnel</b> is a separate button; use it from the LAN. Every fix asks first. From 0.0.200 the install prevents these problems, so the card is a safety net for later changes.</li>
-    <li><b>Troubleshooting: bridge startup (netcheck)</b>, below step 6: a read-only scan for when Analog_Bridge, MMDVM_Bridge or STFU won't start after the tunnel comes up. It is most likely on a Full Tunnel. From 0.0.200 step 6 applies its fixes by itself, except the probe target. From 0.0.201 a bridge is freed from netcheck by a copy of its unit under <code>/etc/systemd/system</code> (a systemd drop-in can't remove a dependency, so the earlier fix didn't work); Revert deletes the copies. From 0.0.211 the boot order uses the netcheck non-fatal drop-in instead.</li>
+    <li><b>Troubleshooting: bridge startup (netcheck)</b>, below step 6: a read-only scan for when Analog_Bridge, MMDVM_Bridge or STFU won't start after the tunnel comes up. It is most likely on a Full Tunnel. From 0.0.200 step 6 applies its fixes by itself, except the probe target. From 0.0.201 a bridge is freed from netcheck by a copy of its unit under <code>/etc/systemd/system</code> (a systemd drop-in can't remove a dependency, so the earlier fix didn't work); Revert deletes the copies. From 0.0.211 the boot order uses the netcheck non-fatal drop-in instead. From 0.1.98 the card has <b>Download netcheck log</b> (netcheck's whole journal) and <b>Copy last 200</b>.</li>
     <li><b>Convert to Split / Full Tunnel</b>: switches an installed tunnel to the other kind, with a preview first.</li>
     <li><b>Purge</b>: undoes the tunnel and the zone.</li>
     <li><b>Full tunnel with exceptions</b> <span class="badge test">TESTING</span> (Full Tunnel tab, under the steps, from 0.0.194): keeps the full tunnel but sends two things around it. <b>Step 2</b> keeps replies from the LAN address on the LAN link, so a dashboard or SSH connection through your router still answers. <b>Step 3</b> is an optional bypass list of host names, addresses or UDP ports. It has the same Check first, 15-minute auto-undo, 12 checks, Make permanent (as marked PostUp lines in wg0.conf, with <code>remove_full_exceptions.sh</code>) and Remove permanent as the half tunnel. Only one of the two can be in use.</li>
@@ -2840,6 +2844,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <tr><td>Version and badge</td><td>The installed version, and <b>RUNNING</b>, <b>STOPPED</b>, <b>FAILED</b> or <b>UNKNOWN</b>.</td></tr>
     <tr><td>Port</td><td>Its web port, and "(not listening)" if the page isn't answering.</td></tr>
     <tr><td>Start · Stop · Uninstall · Go</td><td>Control the service; <b>Go</b> opens its page. instmon can't stop or uninstall itself from here.</td></tr>
+    <tr><td>Log</td><td>Opens the service's last 200 journal lines in a pop-up, with <b>Download</b> (the whole journal, from 2.126.0) and <b>Copy last 200</b>.</td></tr>
     <tr><td>Library (nested)</td><td>Press <b>Show</b> for every stored version of that tool (below).</td></tr>
   </table>
   <div class="call care"><span class="t">CAREFUL</span>As the red banner says: <b>NO CONFIRMATIONS</b>. Stop and
@@ -2910,7 +2915,8 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <h2><span class="n">13.6</span>Disk Image &amp; Clone</h2>
   <p>Whole-drive jobs for the Pi's SD card, or a drive in a USB adapter. The top card checks the tools these jobs need
     and lists the attached drives, refreshing every 5 seconds. Each job card (folded until you press Show) previews
-    the exact command, has its own console, and has <b>Stop</b> and <b>Reset</b>.</p>
+    the exact command, has its own console, and has <b>Stop</b> and <b>Reset</b>. Under each console, <b>Download Log</b> saves the
+    latest job's whole console and its unit's journal (from 2.126.0), and <b>Copy last 200</b> copies the end of the console.</p>
   <table>
     <tr><th>Card</th><th>What it does</th><th>Main options</th></tr>
     <tr><td>Full Format</td><td>Wipes a <i>spare</i> drive and makes one partition (ext4, FAT32 or exFAT). Never offered for the boot disk.</td><td>Quick format: clears only the start, so it is fast but not a secure erase.</td></tr>
@@ -2936,7 +2942,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <ul>
     <li><b>Comms SERV Restart</b>: stops Asterisk, Analog_Bridge, MMDVM_Bridge, STFU and Allmon3, waits 3 seconds, then starts them all. It asks first, and every link and call drops.</li>
     <li><b>Reboot Pi</b> / <b>Shutdown Pi</b>: each asks twice. After Shutdown, someone has to power-cycle the Pi.</li>
-    <li><b>Execution Log</b>: everything instmon has done this session, with <b>Copy Log</b>.</li>
+    <li><b>Execution Log</b> (the Log bar at the foot of the page): everything instmon has done this session. <b>Download</b> saves instmon's whole service journal (from 2.126.0); <b>Copy last 200</b> copies the last 200 lines, under a header line.</li>
   </ul>
 
   <h2><span class="n">13.8</span>Config getter, Config putter and the Suite Log</h2>
@@ -3115,7 +3121,8 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <h2><span class="n">14.7</span>Service and Activity log</h2>
   <ul>
     <li><b>Service</b>: wifimon's version and state, <b>Restart service</b>, <b>Log out</b>.</li>
-    <li><b>Activity log</b>: the last 100 events, newest first, with a "warnings and errors only" filter and Copy. The full history is in <code>journalctl -u wifimon</code>.</li>
+    <li><b>Activity log</b>: the last 100 events, newest first, with a "warnings and errors only" filter. <b>Download log</b> saves the full history (wifimon's whole journal, from 5.68.0); <b>Copy last 200</b> copies the last 200 lines shown, under a header line.</li>
+    <li>The <b>Driver check</b> card's job log and the <b>System tools</b> card's Install output have the same two buttons.</li>
     <li><b>Shutdown reports</b>: one is saved every time wifimon shuts the node down, and after any stop that wasn't clean (power lost or a crash). View or Download them; <b>Save a test report</b> makes one now. They are the first place to look after an unexpected power-off.</li>
   </ul>
 
@@ -3202,7 +3209,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     <tr><th>Tab</th><th>What it holds</th></tr>
     <tr><td>Listen</td><td>Listen/Stop and the volume; the status line (node, <b>feed</b>, <b>RX</b>, <b>TX</b>, listeners); the waterfall (tap for bars) with the level bar under it, which shows your own level while you talk; the oblong push-to-talk button, which reads <i>Busy: …</i> while someone else transmits. Audio starts by itself when the browser allows it. The tab fits the screen without scrolling.</td></tr>
     <tr><td>Connect</td><td>The node's links, the favorites to connect, and Disconnect. Connect and Disconnect are two buttons side by side; Disconnect drops every link the node lists (not node 1921). Links are always made from the main node.</td></tr>
-    <tr><td>Setup</td><td>Cards that open and close: Setup, Favorites, Digital, RX (receive settings), TX (transmit settings and the microphone), Tests (every test and the balancer, with their results), Data (one download with every number), Phone, Kerchunks, Log. There are no Copy buttons: the Data card downloads everything in one file.</td></tr>
+    <tr><td>Setup</td><td>Cards that open and close: Setup, Favorites, Digital, RX (receive settings), TX (transmit settings and the microphone), Tests (every test and the balancer, with their results), Data (one download with every number), Phone, Kerchunks, Log. The Log card has <b>Download log</b> (the service's whole journal, from 0.17.10) and <b>Copy last 200</b>; there are no other Copy buttons: the Data card downloads everything in one file.</td></tr>
   </table>
 
   <h2><span class="n">15.3</span>Audio in brief</h2>
@@ -3320,7 +3327,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
     install); the WAV is deleted after a good conversion, and a WAV that holds no audio is deleted instead of converted. Files go to a USB drive in preference to
     the SD card, up to a size limit (4096 MB by default).</p>
   <p><b>Setup tab.</b> The Recorder node card for node 1921, the digital bridge settings, Storage, Convert, RX cleanup (gain, 300 Hz cut, auto level, gate and
-    a CTCSS notch), the time zone, the quick links to the other tools and the Log. <b>Slow link</b> (Auto, On or Off, beside the theme switch) makes the page
+    a CTCSS notch), the time zone, the quick links to the other tools and the Log, with <b>Download log</b> (the whole journal, from 0.23.2) and <b>Copy last 200</b>. <b>Slow link</b> (Auto, On or Off, beside the theme switch) makes the page
     poll less often on a weak Wi-Fi link.</p>
   <h3>Key-ups, 24 h (Node Recorder 0.21.0)</h3>
   <p>The <b>Key-ups, 24 h</b> card on the Record tab counts the real conversations on the node over one day. It is <b>off by default</b>: tick
@@ -3346,7 +3353,8 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <h3>Pibrary (port 9000)</h3>
   <p>A media library for a Pi Zero 2 W: browse and play movies and audio and read PDFs from a USB or SD library in the browser, with resume
     positions, a trash you can restore from, a duplicate finder and drive health. It has its own password login, on by default. Its settings are in
-    <code>/etc/pibrary/pibrary.conf</code>.</p>
+    <code>/etc/pibrary/pibrary.conf</code>. The Log section has <b>Download log</b> (the whole log file on the library drive with its older copies, or
+    else the service journal, from 0.18.6), <b>Copy last 200</b> (the last 200 lines that pass the filter) and <b>Download view</b> (the lines in the view).</p>
   <h3>Terminal Monitor (port 7878)</h3>
   <p>A web terminal and process monitor for the local network only: <b>top</b>, <b>htop</b> or <b>btop</b> (btop starts at a 100 ms refresh; change
     <code>btop_update_ms</code> in <code>/etc/asl_dvs/termon.conf</code> if the page feels slow on a Pi Zero 2 W) and a shell in the browser. Anyone on your LAN who
@@ -3359,7 +3367,7 @@ asterisk.service | ASL3 Asterisk/app_rpt | /etc/asterisk/rpt.conf | 4569 | udp
   <h2><span class="n">15.8</span>Node Monitor</h2>
   <p>Node Monitor (port 7777, service <code>nodemon</code>) shows every node on the Pi, what each is linked to, and whether each is registered with ASL3. It has its own
     login with the root password, and its settings are in <code>/etc/asl_dvs/nodemon.conf</code>. It replaced Allmon3 (the <b>Node Mon</b> button in the Dashboard and SysMon opens it).
-    Tabs: <b>Overview</b> (one row per node, with Disconnect and Disconnect All), <b>Main node</b>, <b>Private nodes</b> and <b>Log</b>.</p>
+    Tabs: <b>Overview</b> (one row per node, with Disconnect and Disconnect All), <b>Main node</b>, <b>Private nodes</b> and <b>Log</b> (with <b>Download log</b>, the whole journal, from 0.11.5, and <b>Copy last 200</b>).</p>
   <table>
     <tr><th>Part</th><th>Meaning</th></tr>
     <tr><td>Linked to</td><td>Only the node's <b>direct</b> links: the nodes Asterisk reports with a <code>Conn:</code> line, plus one still connecting. A node linked to a hub, such as the East Coast Reflector, shows the hub, not the hub's whole roster.</td></tr>
@@ -3492,7 +3500,15 @@ ss -tlnp | grep 9999</pre></li>
   </ul>
 
   <h2><span class="n">16.12</span>Asking for help</h2>
-  <p>Gather plain-text copies. Every tool has Copy buttons:</p>
+  <p>Gather plain-text copies. Every tool has Copy buttons, and every log has the same two:</p>
+  <ul>
+    <li><b>Copy last 200</b> copies the last 200 lines, ready to paste into a message. The first line names the tool, its version, the
+      log and the node, and when it was copied.</li>
+    <li><b>Download log</b> (or <b>Whole log</b>) saves the whole log as a file named after the tool, the node and the time, for example
+      <code>wifimon-mynode-20261215-1359.log</code>. It reads the node's own file or journal, not only what the page shows, so it reaches
+      back before the page was opened. It holds the newest 20 MB at most and says so at the top when it was cut. Send it as an attachment.</li>
+  </ul>
+  <p>These need the tool's login. A tool on an older version may not have them yet.</p>
   <table>
     <tr><th>Copy</th><th>From</th></tr>
     <tr><td>Overview / Services / Ports lists</td><td>SysMon (Chapter 3)</td></tr>
@@ -3504,6 +3520,7 @@ ss -tlnp | grep 9999</pre></li>
     <tr><td>Phone report</td><td>Dashboard Phone tab</td></tr>
     <tr><td>Execution log</td><td>instmon</td></tr>
     <tr><td>Activity log, shutdown report</td><td>wifimon</td></tr>
+    <tr><td>Any tool's log</td><td>its Log card or tab: Copy last 200, or Download log for the whole log</td></tr>
   </table>
   <div class="call care"><span class="t">CAREFUL</span>Never post your <code>wg0.conf</code> private key, AMI
     secret, node password, BrandMeister hotspot password or phone account passwords. The SysMon and 44helper
