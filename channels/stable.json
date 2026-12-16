@@ -47,13 +47,13 @@
    "version": "7.9.0"
   },
   "instmon": {
-   "blob": "80077943e2cb885561162cccf3ead55efca82dfe",
-   "commit": "173892a946473d9f63b1f58905532552fe73e130",
-   "file": "instmon_v2_122_0_20261210.py",
-   "landed": "2026-12-11T00:14:01Z",
-   "promoted": "2026-12-15T22:05:02Z",
+   "blob": "dfc576eac390482309f3a0489fdb149716089849",
+   "commit": "bcf82743dd8893d94d57aa9c3f5795e79b99fa17",
+   "file": "instmon_v2_123_0_20261211.py",
+   "landed": "2026-12-11T00:44:04Z",
+   "promoted": "2026-12-16T17:51:55Z",
    "reason": "count",
-   "version": "2.122.0"
+   "version": "2.123.0"
   },
   "nodecontrol": {
    "blob": "97a6ae19589794733e09fed366d5b3e4c0935491",
