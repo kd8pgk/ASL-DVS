@@ -263,8 +263,11 @@ class AslFeedCase(unittest.TestCase):
             fh.write("[1999](node-main)\n[654321](node-main)\n")
         lh.ASTDB.map = {"45192": ("W8ABC", "Club", "Ohio")}
         lh.ASTDB.loaded = time.time()
+        self._no_fetch = unittest.mock.patch.object(lh.ASTDB, "refresh", lambda: None)
+        self._no_fetch.start()
 
     def tearDown(self):
+        self._no_fetch.stop()
         self.ami.shutdown()
         self.ami.server_close()
 
