@@ -32,7 +32,7 @@ SERVERS = {
     "piper_dashboard": {"file": "piper_dashboard_v0_9_6_20261215.py", "port": 8765, "scheme": "http", "health": "/api/status", "health_expect": b"engine_ok"},
     "pibrary": {"file": "pibrary_v0_18_6_20261215.py", "port": 9000, "scheme": "http", "health": "/api/health",
                 "dirs_env": {"PIBRARY_CONFIG_DIR": "config", "PIBRARY_STAGE_DIR": "staged"}, "login_password": True},
-    "instmon": {"file": "instmon_v2_126_0_20261215.py", "port": 8990, "scheme": "http", "health": "/",
+    "instmon": {"file": "instmon_v2_127_0_20261216.py", "port": 8990, "scheme": "http", "health": "/",
                 "health_expect": b"<html", "error_keys": ("message",),
                 "dirs_env": {"INSTMON_CONFIG_DIR": "config", "INSTMON_LIBRARY_DIR": "library"},
                 "files_env": {"INSTMON_SUITELOG": "run/suitelog.jsonl", "INSTMON_SUITELOG_FLAG": "run/suitelog.on",
@@ -52,6 +52,10 @@ SERVERS = {
                 "files_env": {"NODEMON_RPT_CONF": "run/rpt.conf", "NODEMON_AMI_CONF": "run/manager.conf",
                               "NODEMON_M17_INI": "run/m17.ini", "NODEMON_SVX_CONF": "run/svxlink.conf",
                               "NODEMON_SVX_LOG": "run/svxlink.log", "NODEMON_ABINFO_GLOB": "run/ABInfo_none.json"}},
+    "lastheard": {"file": "lastheard_v0_7_0_20261216.py", "port": 8992, "scheme": "https", "health": "/api/health",
+                  "plain_loopback": True, "error_keys": ("message",),
+                  "dirs_env": {"LASTHEARD_CONFIG_DIR": "config", "LASTHEARD_RUN_DIR": "run", "LASTHEARD_ABINFO_DIR": "ab"},
+                  "files_env": {"LASTHEARD_RPT_CONF": "run/rpt.conf", "LASTHEARD_AMI_CONF": "run/manager.conf"}},
 }
 for _spec in SERVERS.values():
     _spec.setdefault("health", "/healthz")
@@ -77,6 +81,7 @@ PUBLIC_BY_DESIGN = {
     "termon": {"/api/health", "/api/whoami"},
     "piper_dashboard": {"/api/status"},
     "nodemon": {"/api/health", "/api/whoami"},
+    "lastheard": {"/api/health", "/api/whoami"},
 }
 
 

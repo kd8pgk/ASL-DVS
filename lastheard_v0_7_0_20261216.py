@@ -1,0 +1,3292 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+import argparse
+import hashlib
+import ipaddress
+import json
+import os
+import queue
+import secrets
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import base64
+import datetime as _dt
+from collections import OrderedDict, deque
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "0.7.0"
+DATE_STR = "2026-12-16"
+APP_NAME = "Last Heard"
+PORT = 8992
+
+INSTALL_BIN_PATH = "/usr/local/bin/lastheard.py"
+INSTALL_DIR = "/usr/local/lib/asl_dvs/lastheard"
+SERVICE_NAME = "lastheard.service"
+SYSTEMD_SERVICE_PATH = "/etc/systemd/system/lastheard.service"
+_SYSTEMD_UNIT_DIR = "/etc/systemd/system"
+
+CONFIG_DIR = os.environ.get("LASTHEARD_CONFIG_DIR", "/etc/asl_dvs")
+CONF_PATH = os.path.join(CONFIG_DIR, "lastheard.json")
+OLD_CONF_PATH = "/etc/lastheard/lastheard.json"
+RUN_DIR = os.environ.get("LASTHEARD_RUN_DIR", "/run/asl_dvs/lastheard")
+NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", "/etc/asl_dvs/tls/node")
+TLS_SOURCES = ("/etc/asl_dvs/nodetalker_tls",)
+TLS_DIR = os.path.join(CONFIG_DIR, "lastheard_tls")
+RPT_CONF = os.environ.get("LASTHEARD_RPT_CONF", "/etc/asterisk/rpt.conf")
+MANAGER_CONF = os.environ.get("LASTHEARD_AMI_CONF", "/etc/asterisk/manager.conf")
+ABINFO_DIR = os.environ.get("LASTHEARD_ABINFO_DIR", "/tmp")
+ASTDB_PATHS = ("/var/lib/asterisk/astdb.txt", "/var/log/asterisk/astdb.txt",
+               "/var/lib/allmon3/astdb.txt", "/usr/local/etc/allmon3/astdb.txt")
+ASTDB_URL = "https://allmondb.allstarlink.org/allmondb.php"
+MAX_CONN_GLOBAL = 48
+MAX_CONN_PER_IP = 16
+SSE_QUEUE_MAX = 600
+SSE_KEEPALIVE_SEC = 15
+MAX_JSON_BYTES = 65536
+LIVE_SWEEP_SEC = 300
+USER_AGENT = "lastheard/" + VERSION + " (KD8PGK Node Management Suite)"
+_OPEN_GET_PATHS = ("/", "/index.html", "/api/health", "/api/ping", "/api/whoami")
+
+
+_LAUNCHER_PATH = "/usr/local/bin/asl_dvs_launch.py"
+
+_LAUNCHER_CODE = '''#!/usr/bin/env python3
+import os
+import runpy
+import sys
+
+_OFF = "/etc/asl_dvs/launch_no_"
+_AGAIN = "ASL_DVS_LAUNCH"
+
+if _AGAIN in os.environ:
+    if os.environ.pop(_AGAIN) == "arena":
+        os.environ.pop("MALLOC_ARENA_MAX", None)
+else:
+    flags = []
+    env = dict(os.environ)
+    env[_AGAIN] = ""
+    if sys.flags.optimize < 2 and not os.path.exists(_OFF + "optimize"):
+        flags.append("-OO")
+    if "MALLOC_ARENA_MAX" not in env and not os.path.exists(_OFF + "arena_cap"):
+        env["MALLOC_ARENA_MAX"] = "2"
+        env[_AGAIN] = "arena"
+    if (flags or env[_AGAIN]) and sys.executable:
+        try:
+            os.execve(sys.executable, [sys.executable] + flags + sys.argv, env)
+        except OSError:
+            pass
+
+def _trim_loop():
+    import time
+    time.sleep(60)
+    try:
+        import ctypes
+        trim = ctypes.CDLL("libc.so.6").malloc_trim
+    except (ImportError, OSError, AttributeError):
+        return
+    trim.argtypes = [ctypes.c_size_t]
+    while True:
+        trim(0)
+        time.sleep(300)
+
+if not os.path.exists(_OFF + "trim"):
+    import threading
+    threading.Thread(target=_trim_loop, name="mem-trim", daemon=True).start()
+
+target = os.path.realpath(sys.argv[1])
+name = os.path.splitext(os.path.basename(target))[0]
+sys.argv = [target] + sys.argv[2:]
+sys.path.insert(0, os.path.dirname(target))
+if name.isidentifier():
+    runpy.run_module(name, run_name="__main__", alter_sys=True)
+else:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("__main__", target)
+    main = importlib.util.module_from_spec(spec)
+    sys.modules["__main__"] = main
+    spec.loader.exec_module(main)
+'''
+
+
+_log = deque(maxlen=400)
+_log_lock = threading.Lock()
+
+
+def log_event(message, level="info"):
+    msg = "".join(ch if ch >= " " or ch == "\t" else " " for ch in str(message))
+    with _log_lock:
+        _log.append((time.strftime("%Y-%m-%d %H:%M:%S"), level, msg))
+    try:
+        print("[%s] %s" % (level, msg), flush=True)
+    except Exception:
+        pass
+
+
+def log(msg, *args):
+    log_event(msg % args if args else msg)
+
+
+def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
+    import os
+    import secrets
+    import stat
+    path = os.fspath(path)
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    folder = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        st = None
+    if skip_same and st is not None:
+        try:
+            with open(path, "rb") as fh:
+                if fh.read() == data:
+                    return False
+        except OSError:
+            pass
+    tmp = os.path.join(folder, ".%s.%s.tmp" % (os.path.basename(path), secrets.token_hex(6)))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        if st is not None and os.geteuid() == 0:
+            os.fchown(fd, st.st_uid, st.st_gid)
+        if mode is not None:
+            os.fchmod(fd, mode)
+        elif st is not None:
+            os.fchmod(fd, stat.S_IMODE(st.st_mode))
+        else:
+            os.fchmod(fd, new_mode)
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+    return True
+
+
+def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    try:
+        os.makedirs(run_dir, mode=0o755, exist_ok=True)
+        data = json.dumps({"tool": str(name), "port": int(port), "scheme": "https" if scheme == "https" else "http",
+                           "version": str(version)[:40], "pid": os.getpid()}, sort_keys=True) + "\n"
+        atomic_write(os.path.join(run_dir, str(name) + ".json"), data, mode=0o644, new_mode=0o644)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def firewall_backend():
+    import shutil
+    import subprocess
+    try:
+        if shutil.which("firewall-cmd") and subprocess.run(
+                ["firewall-cmd", "--state"], capture_output=True, text=True, timeout=10).stdout.strip() == "running":
+            return "firewalld"
+        if shutil.which("ufw") and "Status: active" in subprocess.run(
+                ["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout:
+            return "ufw"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "none"
+
+
+def open_firewall_port(port, proto="tcp"):
+    import re
+    import subprocess
+    spec = "%d/%s" % (port, proto)
+    backend = firewall_backend()
+    if backend == "firewalld":
+        zone = subprocess.run(["firewall-cmd", "--get-default-zone"],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+        check = ["firewall-cmd", "--zone=" + zone, "--query-port=" + spec]
+        target = subprocess.run(["firewall-cmd", "--zone=" + zone, "--get-target"],
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+        if target == "ACCEPT" or subprocess.run(check, capture_output=True, text=True,
+                                                timeout=10).stdout.strip() == "yes":
+            return "=", "%s is already open in firewalld zone %s" % (spec, zone)
+        subprocess.run(["firewall-cmd", "--zone=" + zone, "--add-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, "--add-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        if subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes":
+            return "+", "opened %s in firewalld zone %s (now and after a reboot)" % (spec, zone)
+        return "!", "could not open %s in firewalld zone %s" % (spec, zone)
+    if backend == "ufw":
+        allow = r"^%d/%s\s+ALLOW" % (port, proto)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if "Default: allow (incoming)" in status or re.search(allow, status, re.M):
+            return "=", "%s is already open in ufw" % spec
+        subprocess.run(["ufw", "allow", spec], capture_output=True, text=True, timeout=10)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if re.search(allow, status, re.M):
+            return "+", "opened %s in ufw" % spec
+        return "!", "could not open %s in ufw" % spec
+    return "=", "no active firewall (ufw or firewalld), so %s is not blocked" % spec
+
+
+def close_firewall_port(port, proto="tcp"):
+    import re
+    import subprocess
+    spec = "%d/%s" % (port, proto)
+    backend = firewall_backend()
+    if backend == "firewalld":
+        zone = subprocess.run(["firewall-cmd", "--get-default-zone"],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+        check = ["firewall-cmd", "--zone=" + zone, "--query-port=" + spec]
+        was_open = subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes"
+        subprocess.run(["firewall-cmd", "--zone=" + zone, "--remove-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, "--remove-port=" + spec],
+                       capture_output=True, text=True, timeout=10)
+        if subprocess.run(check, capture_output=True, text=True, timeout=10).stdout.strip() == "yes":
+            return "!", "could not close %s in firewalld zone %s" % (spec, zone)
+        if was_open:
+            return "-", "closed %s in firewalld zone %s" % (spec, zone)
+        return "=", "%s was not open in firewalld zone %s" % (spec, zone)
+    if backend == "ufw":
+        allow = r"^%d/%s\s+ALLOW" % (port, proto)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if not re.search(allow, status, re.M):
+            return "=", "%s was not open in ufw" % spec
+        subprocess.run(["ufw", "--force", "delete", "allow", spec], capture_output=True, text=True, timeout=10)
+        status = subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True, timeout=10).stdout
+        if re.search(allow, status, re.M):
+            return "!", "could not close %s in ufw" % spec
+        if "Default: allow (incoming)" in status:
+            return "!", "closed %s in ufw, but ufw's default allows incoming traffic, so it stays reachable" % spec
+        return "-", "closed %s in ufw" % spec
+    return "=", "no active firewall (ufw or firewalld), so there is no %s rule to close" % spec
+
+
+def sd_notify(message):
+    import os
+    import socket
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return False
+    if addr[0] == "@":
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2)
+            sock.connect(addr)
+            sock.sendall(message.encode("utf-8"))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def launcher_write(path, code):
+    atomic_write(path, code, 0o755)
+    print(f"  [+] Wrote launcher {path}")
+
+
+def launcher_remove(path, unit_dir):
+    import os
+    if not os.path.exists(path):
+        return False
+    try:
+        names = os.listdir(unit_dir)
+    except OSError:
+        return False
+    for n in names:
+        p = os.path.join(unit_dir, n)
+        try:
+            if os.path.isfile(p):
+                with open(p, errors="replace") as fh:
+                    if path in fh.read():
+                        return False
+        except OSError:
+            continue
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return False
+    print(f"  [-] Removed {path} (no other service uses it)")
+    return True
+
+
+def read_shadow_hash(account, warn=None):
+    try:
+        with open("/etc/shadow", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.rstrip("\n").split(":")
+                if len(parts) >= 2 and parts[0] == account:
+                    return parts[1]
+    except Exception as exc:
+        if warn is not None:
+            warn(f"_read_shadow_hash: {exc}")
+    return None
+
+
+class CryptCheck:
+    def __init__(self, warn=None):
+        import threading
+        self.warn = warn
+        self.lock = threading.Lock()
+        self.fn = None
+        self.name = ""
+        self.warned = set()
+
+    def say(self, text):
+        if self.warn is not None:
+            try:
+                self.warn(text)
+            except Exception:
+                pass
+
+    def load(self):
+        import ctypes
+        import ctypes.util
+        for name in ("libcrypt.so.1", "libcrypt.so.2", "libcrypt.so",
+                     ctypes.util.find_library("crypt"), "libc.so.6"):
+            if not name:
+                continue
+            try:
+                fn = ctypes.CDLL(name).crypt
+                fn.restype = ctypes.c_char_p
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+            except (OSError, AttributeError):
+                continue
+            self.name = name
+            return fn
+        self.say("_crypt_verify: no usable libcrypt found on this system")
+        return False
+
+    def verify(self, password, stored_hash):
+        import hmac
+        if not isinstance(password, str) or not isinstance(stored_hash, str):
+            return False
+        if not stored_hash or stored_hash[0] in "!*":
+            return False
+        try:
+            secret = password.encode("utf-8", "surrogateescape")
+            salt = stored_hash.encode("utf-8", "surrogateescape")
+        except UnicodeError:
+            return False
+        if b"\0" in secret or b"\0" in salt:
+            return False
+        with self.lock:
+            if self.fn is None:
+                self.fn = self.load()
+            if self.fn is False:
+                return False
+            try:
+                out = self.fn(secret, salt)
+            except Exception as exc:
+                self.say(f"_crypt_verify: crypt(3) call failed: {exc}")
+                return False
+        if not out or out.startswith(b"*"):
+            self.unsupported(stored_hash)
+            return False
+        return hmac.compare_digest(out, salt)
+
+    def unsupported(self, stored_hash):
+        parts = stored_hash.split("$")
+        kind = parts[1] if stored_hash.startswith("$") and len(parts) > 2 else "unknown"
+        with self.lock:
+            if kind in self.warned:
+                return
+            self.warned.add(kind)
+        self.say(f"Password hash type ${kind}$ was not accepted by {self.name or 'libcrypt'}; "
+                 "login is refused. Yescrypt ($y$) needs libxcrypt 4.4 or later.")
+
+
+def verify_password(password, account, check, warn=None, fallback=True):
+    def say(text):
+        if warn is not None:
+            try:
+                warn(text)
+            except Exception:
+                pass
+    if not isinstance(password, str) or not password:
+        return False
+    try:
+        import pam
+    except ImportError:
+        pam = None
+    except Exception as exc:
+        say(f"_verify_root_password: the pam module failed to load: {exc}")
+        pam = None
+    if pam is not None:
+        try:
+            return bool(pam.pam().authenticate(account, password, service="login"))
+        except Exception as exc:
+            if not fallback:
+                say(f"_verify_root_password: PAM check errored, login refused: {exc}")
+                return False
+            say(f"_verify_root_password: PAM check errored, trying shadow fallback: {exc}")
+    stored = read_shadow_hash(account, say)
+    if not stored:
+        return False
+    return check.verify(password, stored)
+
+
+def sess_policy(tier):
+    if tier == "standard":
+        return {"idle": 12 * 3600, "absolute": 0, "renew": 3600, "max": 50}
+    if tier == "strict":
+        return {"idle": 2 * 3600, "absolute": 12 * 3600, "renew": 3600, "max": 50}
+    raise ValueError("unknown session tier: %s" % (tier,))
+
+
+def sess_digest(token):
+    import hashlib
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def sess_stamp(password_hash):
+    import hashlib
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:32]
+
+
+def sess_dead(rec, now):
+    return rec["idle"] <= now or bool(rec["abs"] and rec["abs"] <= now)
+
+
+def sess_new(store, policy, now, stamp="", ip=""):
+    import secrets
+    for key in [k for k, r in store.items() if sess_dead(r, now)]:
+        del store[key]
+    while len(store) >= policy["max"]:
+        del store[min(store, key=lambda k: store[k]["born"])]
+    token = secrets.token_hex(32)
+    idle = now + policy["idle"]
+    hard = now + policy["absolute"] if policy["absolute"] else 0
+    store[sess_digest(token)] = {"idle": min(idle, hard) if hard else idle, "abs": hard, "born": now,
+                                 "renew": now, "stamp": stamp, "ip": ip}
+    return token, int(min(idle, hard) - now if hard else idle - now)
+
+
+def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
+    if not token:
+        return False, False, 0
+    key = sess_digest(token)
+    rec = store.get(key)
+    if rec is None:
+        return False, False, 0
+    if (sess_dead(rec, now) or (stamp is not None and rec["stamp"] != stamp)
+            or (ip is not None and rec["ip"] and rec["ip"] != ip)):
+        del store[key]
+        return False, False, 0
+    if touch:
+        rec["idle"] = now + policy["idle"]
+        if rec["abs"]:
+            rec["idle"] = min(rec["idle"], rec["abs"])
+    renew = bool(touch and now - rec["renew"] >= policy["renew"])
+    if renew:
+        rec["renew"] = now
+    return True, renew, int(rec["idle"] - now)
+
+
+def sess_drop_all(store):
+    count = len(store)
+    store.clear()
+    return count
+
+
+def sess_cookie_name(name, secure):
+    return ("__Host-" if secure else "") + name
+
+
+def sess_cookie(name, token, max_age, secure):
+    parts = [sess_cookie_name(name, secure) + "=" + token, "Path=/", "HttpOnly", "SameSite=Strict",
+             "Max-Age=%d" % max(0, int(max_age))]
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def sess_token_from(cookie_header, name):
+    wanted = (name, "__Host-" + name)
+    for part in (cookie_header or "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key in wanted and value:
+            return value
+    return None
+
+
+def lock_wait(state, ip, now, wan=False):
+    recent = state.setdefault("wan", [])
+    while recent and now - recent[0] > 600:
+        recent.pop(0)
+    rec = state.setdefault("ip", {}).get(ip)
+    wait = max(0.0, rec["until"] - now) if rec else 0.0
+    if wan and len(recent) >= 20:
+        wait = max(wait, recent[0] + 600 - now)
+    return wait
+
+
+def lock_fail(state, ip, now, wan=False):
+    table = state.setdefault("ip", {})
+    recent = state.setdefault("wan", [])
+    for key in [k for k, r in table.items() if now - r["last"] > 3600 and r["until"] <= now]:
+        del table[key]
+    while len(table) >= 1000 and ip not in table:
+        del table[min(table, key=lambda k: table[k]["last"])]
+    if wan:
+        recent.append(now)
+        del recent[:-20]
+    rec = table.setdefault(ip, {"n": 0, "until": 0.0, "last": now})
+    rec["n"] += 1
+    rec["last"] = now
+    if rec["n"] >= 5:
+        rec["until"] = now + min(5 * 2 ** min(rec["n"] - 5, 10), 300)
+    return max(0.0, rec["until"] - now)
+
+
+def lock_ok(state, ip):
+    state.setdefault("ip", {}).pop(ip, None)
+
+
+def login_ui_html(input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    css = (
+        ".pw-wrap{position:relative;display:block}"
+        ".pw-wrap>input{box-sizing:border-box;width:100%;padding-right:2.7rem}"
+        ".pw-wrap>.pw-eye{position:absolute!important;top:50%!important;right:.3rem!important;transform:translateY(-50%)!important;"
+        "width:2.1rem!important;height:2.1rem!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;"
+        "border:0!important;border-radius:4px!important;background:transparent!important;color:inherit!important;opacity:.7;"
+        "cursor:pointer;box-shadow:none!important;filter:none!important;text-shadow:none!important;text-transform:none!important;"
+        "letter-spacing:0!important;font-size:1rem!important;line-height:1!important;display:flex!important;align-items:center!important;"
+        "justify-content:center!important}"
+        ".pw-wrap>.pw-eye:hover,.pw-wrap>.pw-eye:focus-visible{opacity:1;background:rgba(127,127,127,.2)!important;box-shadow:none!important;filter:none!important}"
+        ".pw-wrap>.pw-eye:active{transform:translateY(-50%)!important}"
+        ".pw-eye svg{width:1.25rem;height:1.25rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;"
+        "stroke-linejoin:round;pointer-events:none}"
+        ".pw-eye .pw-off{display:none}"
+        '.pw-eye[aria-pressed="true"] .pw-on{display:none}'
+        '.pw-eye[aria-pressed="true"] .pw-off{display:block}'
+    )
+    skin = (
+        ".lg-screen{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;"
+        "gap:14px;box-sizing:border-box;padding:24px 16px 56px;background:#070b13;color:#e6edf6;"
+        "font-family:'Readex Pro',Arial,Helvetica,sans-serif}"
+        ".lg-screen.hidden,.lg-screen[hidden]{display:none}"
+        ".lg-card{box-sizing:border-box;width:100%;max-width:320px;margin:0;padding:25.6px 22.4px 19.2px;background:#121a29;"
+        "border:1px solid #2c3d5a;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;"
+        "gap:12px;text-align:center}"
+        ".lg-form{margin:0;padding:0;display:flex;flex-direction:column;gap:12px}"
+        ".lg-title{margin:0 0 4px;padding:0;font-family:inherit;font-size:18.4px;font-weight:700;line-height:1.2;"
+        "letter-spacing:.02em;color:#ffd040;text-shadow:none}"
+        "input.lg-in{box-sizing:border-box;width:100%;min-height:0;height:auto;margin:0;padding:9.6px 11.2px;font-family:inherit;"
+        "font-size:15.2px;line-height:1.2;background:#0a1020;color:#fff;border:1px solid #2c3d5a;border-radius:6px;outline:none}"
+        "input.lg-in:focus,input.lg-in:focus-visible{border-color:#ffd040;outline:none}"
+        "button.lg-btn{box-sizing:border-box;width:100%;min-height:0;margin:0;padding:10.4px;font-family:inherit;font-size:14.4px;"
+        "font-weight:700;line-height:1.2;letter-spacing:0;text-transform:none;background:#ffd040;color:#1a1300;border:0;"
+        "border-radius:6px;cursor:pointer;box-shadow:none;text-shadow:none;filter:none;transition:none}"
+        "button.lg-btn:hover:not(:disabled){background:#ffd040;color:#1a1300;filter:brightness(1.08);box-shadow:none}"
+        "button.lg-btn:disabled{opacity:.5;cursor:default}"
+        ".lg-msg{min-height:17.6px;margin:0;font-size:12.8px;line-height:1.3;color:#ff5d73;text-align:center}"
+        ".lg-note{margin:0;max-width:300px;font-size:12.5px;color:#ff5d73}.lg-note:empty{display:none}"
+        "button.lg-link{width:auto;min-height:0;margin:0 auto;padding:3.2px 8px;background:none;border:0;box-shadow:none;"
+        "color:#8aa0bf;font-family:inherit;font-size:12.8px;text-decoration:underline;text-transform:none;letter-spacing:0;cursor:pointer}"
+        ".lg-license{position:absolute;left:0;right:0;bottom:14px;text-align:center;font-size:11.5px;letter-spacing:.04em;color:#7d8aa0}"
+        ".lg-license a{color:#6cb6ff}"
+    )
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-pw-eye'))return;"
+        "input.setAttribute('data-pw-eye','1');"
+        "var wrap=document.createElement('span');wrap.className='pw-wrap';"
+        "input.parentNode.insertBefore(wrap,input);wrap.appendChild(input);"
+        "var b=document.createElement('button');b.type='button';b.className='pw-eye';"
+        "b.innerHTML='<svg class=\"pw-on\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z\"/>"
+        "<circle cx=\"12\" cy=\"12\" r=\"3\"/></svg><svg class=\"pw-off\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">"
+        "<path d=\"M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a18.5 18.5 0 0 1 5.1-5.9M9.9 5.1A10.9 10.9 0 0 1 12 5c7 0 11 7 11 7"
+        "a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2\"/><path d=\"M1 1l22 22\"/></svg>';"
+        "function show(on){input.type=on?'text':'password';b.setAttribute('aria-pressed',on?'true':'false');"
+        "var t=on?'Hide password':'Show password';b.setAttribute('aria-label',t);b.title=t;}"
+        "show(false);"
+        "b.addEventListener('mousedown',function(e){e.preventDefault();});"
+        "b.addEventListener('click',function(){show(input.type==='password');input.focus();});"
+        "if(input.form)input.form.addEventListener('submit',function(){show(false);});"
+        "document.addEventListener('visibilitychange',function(){if(document.hidden)show(false);});"
+        "window.addEventListener('pagehide',function(){show(false);});"
+        "wrap.appendChild(b);}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
+
+
+def login_ui_inject(html, input_id, nonce=""):
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + login_ui_html(input_id, nonce) + sep + tail
+
+
+def _parse_ip(text):
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(str(text).strip().strip("[]"))
+    except ValueError:
+        return None
+    return ip.ipv4_mapped or ip if ip.version == 6 else ip
+
+
+def tls_lan_ips():
+    import re
+    import socket
+    import subprocess
+    ips = set()
+    try:
+        r = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3)
+        ips.update(x for x in r.stdout.split() if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", x))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.0.2.1", 9))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    ips.add("127.0.0.1")
+    return sorted(ips)
+
+
+def tls_ensure_cert(tls_dir, fallback_name, log=None):
+    import os
+    import re
+    import shutil
+    import socket
+    import subprocess
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(tls_dir, "cert.pem"), os.path.join(tls_dir, "key.pem")
+    if os.path.exists(cert) and os.path.exists(key):
+        return True
+    openssl = shutil.which("openssl")
+    if not openssl:
+        say("openssl not found: can't create the HTTPS certificate", "err")
+        return False
+    host = socket.gethostname().split(".")[0]
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$", host):
+        host = fallback_name
+    try:
+        os.makedirs(tls_dir, mode=0o700, exist_ok=True)
+        os.chmod(tls_dir, 0o700)
+    except OSError as exc:
+        say("Can't create %s: %s" % (tls_dir, exc), "err")
+        return False
+    san = ",".join(["DNS:%s" % host, "DNS:%s.local" % host] + ["IP:%s" % ip for ip in tls_lan_ips()])
+    key_tmp, cert_tmp = key + ".tmp", cert + ".tmp"
+    cmd = [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+           "-keyout", key_tmp, "-out", cert_tmp, "-days", "3650", "-subj", "/CN=%s" % host,
+           "-addext", "subjectAltName=%s" % san]
+    old_umask = os.umask(0o077)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (subprocess.SubprocessError, OSError) as exc:
+        say("openssl failed: %s" % exc, "err")
+        return False
+    finally:
+        os.umask(old_umask)
+    if r.returncode != 0 or not (os.path.exists(key_tmp) and os.path.exists(cert_tmp)):
+        say("openssl failed: %s" % r.stderr.strip()[:300], "err")
+        for p in (key_tmp, cert_tmp):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        return False
+    os.chmod(key_tmp, 0o600)
+    os.chmod(cert_tmp, 0o644)
+    os.replace(key_tmp, key)
+    os.replace(cert_tmp, cert)
+    say("Created a self-signed HTTPS certificate for %s (%s)" % (host, san), "ok")
+    return True
+
+
+def tls_node_dir(node_dir, sources, fallback_name, log=None):
+    import fcntl
+    import os
+    import ssl
+    say = log or (lambda msg, level="info": None)
+    cert, key = os.path.join(node_dir, "cert.pem"), os.path.join(node_dir, "key.pem")
+    try:
+        os.makedirs(os.path.dirname(node_dir), mode=0o700, exist_ok=True)
+        lock = os.open(node_dir + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.exists(cert) and os.path.exists(key):
+            return node_dir
+        os.makedirs(node_dir, mode=0o700, exist_ok=True)
+        os.chmod(node_dir, 0o700)
+        for src in sources:
+            s_cert, s_key = os.path.join(src, "cert.pem"), os.path.join(src, "key.pem")
+            if not (os.path.isfile(s_cert) and os.path.isfile(s_key)):
+                continue
+            try:
+                ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(s_cert, s_key)
+                with open(s_key, "rb") as fh:
+                    key_data = fh.read()
+                with open(s_cert, "rb") as fh:
+                    cert_data = fh.read()
+            except (ssl.SSLError, OSError):
+                continue
+            for path, data, mode in ((key, key_data, 0o600), (cert, cert_data, 0o644)):
+                tmp = path + ".adopt"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), mode)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.chmod(tmp, mode)
+                os.replace(tmp, path)
+            say("The node's HTTPS certificate is now the one from %s" % src, "ok")
+            return node_dir
+        if tls_ensure_cert(node_dir, fallback_name, log):
+            return node_dir
+        return None
+    except OSError as exc:
+        say("Can't prepare the node certificate in %s: %s" % (node_dir, exc), "err")
+        return None
+    finally:
+        os.close(lock)
+
+
+def tls_set_aside(tls_dir, log=None):
+    import os
+    import time
+    say = log or (lambda msg, level="info": None)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    for name in ("cert.pem", "key.pem"):
+        p = os.path.join(tls_dir, name)
+        if os.path.exists(p):
+            try:
+                os.replace(p, "%s.%s.bad" % (p, stamp))
+            except OSError as exc:
+                say("Can't move %s aside: %s" % (p, exc), "err")
+                return False
+    return True
+
+
+def tls_context(tls_dir):
+    import os
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(os.path.join(tls_dir, "cert.pem"), os.path.join(tls_dir, "key.pem"))
+    return ctx
+
+
+def tls_redirect(sock, port):
+    import re
+    data = b""
+    try:
+        sock.settimeout(5)
+        while b"\r\n\r\n" not in data and len(data) < 8192:
+            chunk = sock.recv(2048)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return
+    lines = data.decode("latin-1", "replace").split("\r\n")
+    parts = lines[0].split(" ") if lines else []
+    path = parts[1] if len(parts) >= 2 and parts[1].startswith("/") else "/"
+    if any(c in path for c in "\r\n ") or path.startswith("//"):
+        path = "/"
+    host = ""
+    for ln in lines[1:]:
+        k, _, v = ln.partition(":")
+        if k.strip().lower() == "host":
+            host = v.strip()
+            break
+    if not re.match(r"^[A-Za-z0-9.\-]{1,253}(?::\d{1,5})?$|^\[[0-9A-Fa-f:.]{2,45}\](?::\d{1,5})?$", host):
+        ips = [ip for ip in tls_lan_ips() if not ip.startswith("127.")] or ["127.0.0.1"]
+        host = "%s:%d" % (ips[0], port)
+    body = b"This page is served over HTTPS.\r\n"
+    resp = ("HTTP/1.1 301 Moved Permanently\r\nLocation: https://%s%s\r\n"
+            "Content-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+            % (host, path, len(body))).encode("latin-1") + body
+    try:
+        sock.sendall(resp)
+    except OSError:
+        pass
+
+
+def tls_finish_request(server, request, client_address, port, plain_loopback=True):
+    import ipaddress
+    import socket
+    import ssl
+    if getattr(server, "ssl_ctx", None) is None:
+        server.RequestHandlerClass(request, client_address, server)
+        return
+    try:
+        request.settimeout(10)
+        first = request.recv(1, socket.MSG_PEEK)
+    except OSError:
+        return
+    if not first:
+        return
+    if first[0] != 0x16:
+        local = False
+        if plain_loopback and client_address:
+            try:
+                ip = ipaddress.ip_address(str(client_address[0]).split("%")[0])
+                local = (ip.ipv4_mapped or ip).is_loopback if ip.version == 6 else ip.is_loopback
+            except ValueError:
+                local = False
+        if not local:
+            tls_redirect(request, port)
+            return
+        request.settimeout(None)
+        server.RequestHandlerClass(request, client_address, server)
+        return
+    try:
+        tls = server.ssl_ctx.wrap_socket(request, server_side=True)
+    except (ssl.SSLError, OSError):
+        return
+    try:
+        tls.settimeout(None)
+        server.RequestHandlerClass(tls, client_address, server)
+    finally:
+        try:
+            tls.close()
+        except OSError:
+            pass
+
+
+def tls_start(server, enabled, tls_dir, fallback_name, log=None):
+    import ssl
+    say = log or (lambda msg, level="info": None)
+    server.ssl_ctx = None
+    if not enabled:
+        return ""
+    if tls_ensure_cert(tls_dir, fallback_name, log):
+        try:
+            server.ssl_ctx = tls_context(tls_dir)
+        except (ssl.SSLError, OSError) as exc:
+            say("HTTPS certificate could not be loaded (%s); making a new one" % exc, "err")
+            if tls_set_aside(tls_dir, log) and tls_ensure_cert(tls_dir, fallback_name, log):
+                try:
+                    server.ssl_ctx = tls_context(tls_dir)
+                except (ssl.SSLError, OSError) as exc2:
+                    say("The new HTTPS certificate could not be loaded either (%s); serving plain HTTP" % exc2, "err")
+            else:
+                say("No new HTTPS certificate; serving plain HTTP", "err")
+    else:
+        say("No HTTPS certificate; serving plain HTTP", "err")
+    if server.ssl_ctx is None:
+        return ("HTTPS is on in Setup but could not start, so this page is not encrypted and the password "
+                "is sent in plain text. See the log.")
+    return ""
+
+
+def tls_secure(connection, headers=None, proxied=False):
+    import ssl
+    if isinstance(connection, ssl.SSLSocket):
+        return True
+    return bool(proxied and headers is not None and headers.get("X-Forwarded-Proto", "").strip().lower() == "https")
+
+
+_AUTH_ACCOUNT = "root"
+_crypt = CryptCheck(lambda text: log_event(text, "warn"))
+_SESSION_COOKIE_NAME = "lastheard_session"
+_SESS_POLICY = sess_policy("standard")
+_sessions = {}
+_sessions_lock = threading.Lock()
+_stamp_cache = [0.0, ""]
+_lock_state = {}
+_lock_lock = threading.Lock()
+_TAILNET = ipaddress.ip_network("100.64.0.0/10")
+_PROXY_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "Tailscale-Funnel-Request")
+
+
+def _verify_root_password(password):
+    return verify_password(password, _AUTH_ACCOUNT, _crypt, lambda text: log_event(text, "warn"), fallback=False)
+
+
+def _pw_stamp():
+    now = time.time()
+    if now - _stamp_cache[0] > 5:
+        try:
+            hashed = read_shadow_hash(_AUTH_ACCOUNT)
+        except Exception:
+            hashed = None
+        if hashed is not None:
+            _stamp_cache[0] = now
+            _stamp_cache[1] = sess_stamp(hashed)
+    return _stamp_cache[1] or None
+
+
+def _issue_session():
+    with _sessions_lock:
+        return sess_new(_sessions, _SESS_POLICY, time.time(), _pw_stamp() or "")
+
+
+def _check_session(token, touch=True):
+    with _sessions_lock:
+        ok, renew, age = sess_check(_sessions, token, _SESS_POLICY, time.time(), _pw_stamp(), touch)
+    return ok, (age if ok and renew else 0)
+
+
+def _revoke_all_sessions():
+    with _sessions_lock:
+        return sess_drop_all(_sessions)
+
+
+def _lockout_remaining(ip, wan=False):
+    with _lock_lock:
+        return lock_wait(_lock_state, ip, time.time(), wan)
+
+
+def _record_failure(ip, wan=False):
+    with _lock_lock:
+        wait = lock_fail(_lock_state, ip, time.time(), wan)
+    if wait > 0:
+        log_event("Auth: %s locked out for %ds after repeated failed attempts" % (ip, int(wait)), "warn")
+
+
+def _record_success(ip):
+    with _lock_lock:
+        lock_ok(_lock_state, ip)
+
+
+def _is_lan(text):
+    ip = _parse_ip(text)
+    if ip is None:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or (ip.version == 4 and ip in _TAILNET)
+
+
+DEFAULT_NETWORKS = OrderedDict([
+    ("brandmeister", {
+        "name": "BrandMeister", "type": "bm", "enabled": True,
+        "url": "https://api.brandmeister.network", "path": "/lh",
+        "join": "everything", "history": 200,
+        "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+        "tgs": "", "calls": "", "keep": 200,
+    }),
+    ("tgif", {
+        "name": "TGIF", "type": "html", "enabled": True,
+        "url": "https://prime.tgif.network/lastheard.php", "poll": 15, "utc": True,
+        "path": "/socket.io", "join": "", "event": "",
+        "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+        "tgs": "", "calls": "", "keep": 200,
+    }),
+    ("asl3", {
+        "name": "ASL3", "type": "asl3", "enabled": True,
+        "node": "", "ami_host": "127.0.0.1", "ami_port": 0,
+        "ami_user": "", "ami_secret": "", "poll": 1,
+        "tgs": "", "calls": "", "keep": 200,
+    }),
+    ("hamsunited", {
+        "name": "Hams United", "type": "json", "enabled": True,
+        "url": "", "poll": 10, "utc": True,
+        "path": "/socket.io", "join": "", "event": "", "tg_names_url": "",
+        "tgs": "", "calls": "", "keep": 200,
+    }),
+])
+DEFAULT_SLOTS = ["brandmeister", "tgif", "asl3", "hamsunited"]
+DEFAULT_SERVER = {"https": True, "allow_wan": False}
+SECRET_KEYS = {"ami_secret"}
+
+
+def _deepcopy(o):
+    return json.loads(json.dumps(o))
+
+
+def default_settings():
+    return {"slots": list(DEFAULT_SLOTS), "networks": _deepcopy(DEFAULT_NETWORKS), "view_open": False,
+            "server": dict(DEFAULT_SERVER)}
+
+
+def load_settings():
+    s = default_settings()
+    disk = None
+    for path in (CONF_PATH, OLD_CONF_PATH):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                disk = json.load(f)
+            if path != CONF_PATH:
+                log_event("Settings: read %s from an older version; Save writes %s" % (path, CONF_PATH), "warn")
+            break
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            log_event("Settings: could not read %s (%s); using defaults" % (path, e), "warn")
+            return s
+    if not isinstance(disk, dict):
+        return s
+    nets = disk.get("networks")
+    if isinstance(nets, dict):
+        for nid, nd in nets.items():
+            if not isinstance(nd, dict) or not _good_id(nid):
+                continue
+            merged = dict(s["networks"].get(nid, {}))
+            merged.update(nd)
+            if nid == "asl3" and "server" not in disk and merged.get("ami_port") == 5038:
+                merged["ami_port"] = 0
+            s["networks"][nid] = merged
+    slots = disk.get("slots")
+    if isinstance(slots, list) and len(slots) == 4:
+        s["slots"] = [x if x in s["networks"] else DEFAULT_SLOTS[i] for i, x in enumerate(slots)]
+    if isinstance(disk.get("view_open"), bool):
+        s["view_open"] = disk["view_open"]
+    srv = disk.get("server")
+    if isinstance(srv, dict):
+        for k in DEFAULT_SERVER:
+            if isinstance(srv.get(k), bool):
+                s["server"][k] = srv[k]
+    return s
+
+
+def public_settings(s):
+    out = _deepcopy(s)
+    out.pop("server", None)
+    for nd in out["networks"].values():
+        for k in SECRET_KEYS:
+            if k in nd:
+                nd[k + "_set"] = bool(nd[k])
+                nd[k] = ""
+    return out
+
+
+def split_list(text):
+    return [x.strip().upper() for x in str(text or "").replace(";", ",").split(",") if x.strip()]
+
+
+def _good_id(nid):
+    return isinstance(nid, str) and 1 <= len(nid) <= 24 and all(ch.isalnum() or ch in "_-" for ch in nid)
+
+
+class Hub:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.rows = {}
+        self.status = {}
+        self.tgnames = {}
+        self.clients = []
+        self.settings = default_settings()
+
+    def _keep(self, nid):
+        try:
+            return max(20, min(1000, int(self.settings["networks"][nid].get("keep", 200))))
+        except Exception:
+            return 200
+
+    def _passes(self, nid, row):
+        nd = self.settings["networks"].get(nid, {})
+        tgs = split_list(nd.get("tgs"))
+        calls = split_list(nd.get("calls"))
+        if tgs and str(row.get("tg", "")).upper() not in tgs:
+            return False
+        if calls:
+            c = str(row.get("call", "")).upper()
+            for pat in calls:
+                if (pat.endswith("*") and c.startswith(pat[:-1])) or c == pat:
+                    break
+            else:
+                return False
+        return True
+
+    def ingest(self, nid, row):
+        if not row.get("tgname"):
+            n = self.tgnames.get(nid, {}).get(str(row.get("tg", "")))
+            if n:
+                row["tgname"] = n
+        with self.lock:
+            store = self.rows.setdefault(nid, OrderedDict())
+            key = row["k"]
+            if key in store:
+                old = store[key]
+                changed = False
+                for f in ("dur", "live", "name", "tgname", "via"):
+                    v = row.get(f)
+                    if v not in (None, "") and old.get(f) != v:
+                        old[f] = v
+                        changed = True
+                if changed:
+                    self.broadcast({"e": "upd", "n": nid, "r": dict(old)})
+                return
+            if not self._passes(nid, row):
+                return
+            store[key] = row
+            keep = self._keep(nid)
+            while len(store) > keep:
+                store.popitem(last=False)
+            out = dict(row)
+        self.broadcast({"e": "add", "n": nid, "r": out})
+
+    def ingest_many(self, nid, rows):
+        for r in sorted(rows, key=lambda r: r.get("t", 0)):
+            self.ingest(nid, r)
+
+    def row(self, nid, key):
+        with self.lock:
+            r = self.rows.get(nid, {}).get(key)
+            return dict(r) if r is not None else None
+
+    def sweep_live(self):
+        now = time.time()
+        stale = []
+        with self.lock:
+            for nid, store in self.rows.items():
+                if self.settings["networks"].get(nid, {}).get("type") == "asl3":
+                    continue
+                for r in store.values():
+                    if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+                        r["live"] = False
+                        stale.append((nid, dict(r)))
+        for nid, r in stale:
+            self.broadcast({"e": "upd", "n": nid, "r": r})
+
+    def set_status(self, nid, state, msg=""):
+        with self.lock:
+            cur = self.status.get(nid)
+            if cur and cur["state"] == state and cur["msg"] == msg:
+                return
+            self.status[nid] = {"state": state, "msg": msg, "since": int(time.time())}
+            st = dict(self.status[nid])
+        self.broadcast({"e": "st", "n": nid, "s": st})
+
+    def snapshot(self):
+        with self.lock:
+            nets = {}
+            for nid in self.settings["networks"]:
+                nets[nid] = {
+                    "rows": [dict(r) for r in list(self.rows.get(nid, {}).values())[::-1]],
+                    "status": dict(self.status.get(nid, {"state": "off", "msg": "", "since": 0})),
+                }
+            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets}
+
+    def add_client(self):
+        q = queue.Queue(maxsize=SSE_QUEUE_MAX)
+        with self.lock:
+            self.clients.append(q)
+        return q
+
+    def drop_client(self, q):
+        with self.lock:
+            if q in self.clients:
+                self.clients.remove(q)
+
+    def close_clients(self):
+        with self.lock:
+            clients = list(self.clients)
+        for q in clients:
+            self.drop_client(q)
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                pass
+
+    def broadcast(self, msg):
+        data = json.dumps(msg, separators=(",", ":"))
+        with self.lock:
+            clients = list(self.clients)
+        for q in clients:
+            try:
+                q.put_nowait(data)
+            except queue.Full:
+                self.drop_client(q)
+                try:
+                    q.get_nowait()
+                    q.put_nowait(None)
+                except (queue.Empty, queue.Full):
+                    pass
+
+
+HUB = Hub()
+
+
+class WSClosed(Exception):
+    pass
+
+
+class WSClient:
+    GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+    def __init__(self, url, timeout=30):
+        self.url = url
+        self.timeout = timeout
+        self.sock = None
+        self.buf = b""
+        self.send_lock = threading.Lock()
+
+    def connect(self):
+        u = urllib.parse.urlsplit(self.url)
+        secure = u.scheme in ("wss", "https")
+        host = u.hostname
+        port = u.port or (443 if secure else 80)
+        path = (u.path or "/") + ("?" + u.query if u.query else "")
+        raw = socket.create_connection((host, port), timeout=self.timeout)
+        if secure:
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        self.sock = raw
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n"
+               "Origin: https://%s\r\nUser-Agent: %s\r\n\r\n") % (path, host, key, host, USER_AGENT)
+        self.sock.sendall(req.encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise WSClosed("closed during handshake")
+            head += chunk
+            if len(head) > 65536:
+                raise WSClosed("handshake too large")
+        head, _, rest = head.partition(b"\r\n\r\n")
+        self.buf = rest
+        lines = head.decode("latin-1").split("\r\n")
+        if " 101 " not in lines[0] + " ":
+            raise WSClosed("handshake refused: " + lines[0][:80])
+        hdrs = {}
+        for ln in lines[1:]:
+            k, _, v = ln.partition(":")
+            hdrs[k.strip().lower()] = v.strip()
+        want = base64.b64encode(hashlib.sha1((key + self.GUID).encode()).digest()).decode()
+        if hdrs.get("sec-websocket-accept") != want:
+            raise WSClosed("bad handshake accept")
+
+    def _exact(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self.buf)))
+            if not chunk:
+                raise WSClosed("connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _frame(self, op, data):
+        hdr = bytearray([0x80 | op])
+        n = len(data)
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr.append(0x80 | 126)
+            hdr += n.to_bytes(2, "big")
+        else:
+            hdr.append(0x80 | 127)
+            hdr += n.to_bytes(8, "big")
+        mask = os.urandom(4)
+        hdr += mask
+        body = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        with self.send_lock:
+            self.sock.sendall(bytes(hdr) + body)
+
+    def send_text(self, text):
+        self._frame(0x1, text.encode("utf-8"))
+
+    def recv_text(self):
+        parts = []
+        size = 0
+        while True:
+            b1, b2 = self._exact(2)
+            fin, op = b1 & 0x80, b1 & 0x0F
+            n = b2 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._exact(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._exact(8), "big")
+            size += n
+            if size > 8 * 1024 * 1024:
+                raise WSClosed("message too large")
+            mask = self._exact(4) if b2 & 0x80 else None
+            data = self._exact(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 0x9:
+                self._frame(0xA, data)
+                size -= n
+                continue
+            if op == 0xA:
+                size -= n
+                continue
+            if op == 0x8:
+                raise WSClosed("server closed")
+            if op in (0x1, 0x2, 0x0):
+                parts.append(data)
+                if fin:
+                    return b"".join(parts).decode("utf-8", "replace")
+
+    def abort(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+
+    def close(self):
+        try:
+            self._frame(0x8, b"")
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class Feed(threading.Thread):
+    def __init__(self, nid, nd):
+        super().__init__(daemon=True, name="feed-" + nid)
+        self.nid = nid
+        self.nd = nd
+        self.stopping = threading.Event()
+        self.fails = 0
+        self.conn = None
+
+    def stop(self):
+        self.stopping.set()
+        conn = self.conn
+        if conn is not None:
+            try:
+                conn.abort() if hasattr(conn, "abort") else conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def status(self, state, msg=""):
+        if not self.stopping.is_set():
+            HUB.set_status(self.nid, state, msg)
+
+    def emit(self, row):
+        if not self.stopping.is_set():
+            HUB.ingest(self.nid, row)
+
+    def emit_many(self, rows):
+        if not self.stopping.is_set():
+            HUB.ingest_many(self.nid, rows)
+
+    def retry_wait(self):
+        self.fails += 1
+        self.stopping.wait(min(120, 10 * 2 ** min(6, max(0, self.fails - 1))))
+
+
+def _int(v, default=0):
+    try:
+        return int(float(v))
+    except Exception:
+        return default
+
+
+def _ct(p):
+    ct = p.get("CallTypes")
+    if isinstance(ct, list):
+        return [str(x).lower() for x in ct]
+    if isinstance(ct, str):
+        return [ct.lower()]
+    return []
+
+
+def bm_row(p):
+    ct = _ct(p)
+    if any(k in t for t in ct for k in ("data", "text", "sms", "message")):
+        return None
+    if ct and "group" not in ct:
+        return None
+    if not ct and _int(p.get("DataCount")) > 0:
+        return None
+    sid = p.get("SourceID")
+    tg = p.get("DestinationID")
+    if tg in (None, "") or not _int(tg):
+        return None
+    start = _int(p.get("Start")) or int(time.time())
+    stop = _int(p.get("Stop"))
+    call = str(p.get("SourceCall") or "").strip()
+    if not call and p.get("TalkerAlias"):
+        call = (str(p["TalkerAlias"]).split() or [""])[0]
+    if not call:
+        call = str(sid or "?")
+    live = not stop and p.get("Event") != "Session-Stop"
+    return {
+        "k": "%s:%s:%s" % (sid, tg, start),
+        "t": start,
+        "call": call.upper()[:16],
+        "name": str(p.get("SourceName") or "").strip()[:40],
+        "id": _int(sid) or None,
+        "tg": str(_int(tg)),
+        "tgname": str(p.get("DestinationName") or "").strip()[:60],
+        "dur": (stop - start) if stop and stop >= start else None,
+        "via": str(p.get("LinkCall") or p.get("LinkName") or "").strip()[:24],
+        "live": bool(live),
+    }
+
+
+def decode_payload(msg):
+    if isinstance(msg, (list, tuple)) and msg:
+        msg = msg[0]
+    payload = msg.get("payload", msg) if isinstance(msg, dict) else msg
+    if isinstance(payload, (bytes, bytearray)):
+        payload = payload.decode("utf-8", "replace")
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    return payload if isinstance(payload, dict) else None
+
+
+class SocketIOFeed(Feed):
+    def ws_url(self):
+        base = self.nd.get("url", "").rstrip("/")
+        u = urllib.parse.urlsplit(base)
+        scheme = "wss" if u.scheme in ("https", "wss") else "ws"
+        path = (self.nd.get("path") or "/socket.io").rstrip("/") + "/"
+        return "%s://%s%s?EIO=4&transport=websocket" % (scheme, u.netloc, path)
+
+    def rooms(self):
+        if self.nd.get("type") != "bm":
+            return [x.strip() for x in str(self.nd.get("join") or "").split(",") if x.strip()]
+        tgs = [t for t in split_list(self.nd.get("tgs")) if t.isdigit()]
+        if tgs and not split_list(self.nd.get("calls")):
+            return ["dst_" + t for t in tgs]
+        return [self.nd.get("join") or "everything"]
+
+    def to_row(self, p):
+        if self.nd.get("type") == "bm" or "DestinationID" in p:
+            return bm_row(p)
+        return generic_row(p, self.nd.get("utc", True))
+
+    def run(self):
+        if not self.nd.get("url"):
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        while not self.stopping.is_set():
+            ws = None
+            try:
+                self.status("connecting", "Connecting")
+                ws = WSClient(self.ws_url(), timeout=20)
+                self.conn = ws
+                ws.connect()
+                opened = ws.recv_text()
+                if not opened.startswith("0"):
+                    raise WSClosed("unexpected open packet")
+                info = json.loads(opened[1:] or "{}")
+                ping_every = (_int(info.get("pingInterval"), 25000) + _int(info.get("pingTimeout"), 20000)) / 1000.0
+                ws.sock.settimeout(ping_every + 10)
+                ws.send_text("40")
+                self.session(ws)
+            except Exception as e:
+                if self.stopping.is_set():
+                    break
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+            finally:
+                self.conn = None
+                if ws:
+                    ws.close()
+            if not self.stopping.is_set():
+                self.retry_wait()
+
+    def session(self, ws):
+        history = []
+        in_history = False
+        while not self.stopping.is_set():
+            msg = ws.recv_text()
+            if msg == "2":
+                ws.send_text("3")
+                continue
+            if msg.startswith("40"):
+                self.fails = 0
+                self.status("live", "Live")
+                for room in self.rooms():
+                    ws.send_text("42" + json.dumps(["join", room]))
+                amount = _int(self.nd.get("history"), 0) if self.nd.get("type") == "bm" else 0
+                if amount > 0:
+                    in_history = True
+                    ws.send_text("42" + json.dumps(["searchHouse", {"query": None, "amount": min(amount, 500)}]))
+                continue
+            if msg.startswith("41"):
+                raise WSClosed("server disconnected")
+            if msg.startswith("44"):
+                raise WSClosed("server refused: " + msg[2:120])
+            if not msg.startswith("42"):
+                continue
+            try:
+                ev = json.loads(msg[2:])
+            except ValueError:
+                continue
+            if not isinstance(ev, list) or not ev:
+                continue
+            name, data = ev[0], (ev[1] if len(ev) > 1 else None)
+            if name == "searchHouseComplete":
+                self.emit_many([r for r in (bm_row(p) for p in history) if r])
+                history = []
+                in_history = False
+                continue
+            if name != (self.nd.get("event") or "mqtt"):
+                continue
+            try:
+                p = decode_payload(data)
+            except Exception:
+                continue
+            if not p:
+                continue
+            if isinstance(data, dict) and data.get("topic") == "LH-Startup":
+                if in_history and len(history) < 600:
+                    history.append(p)
+                continue
+            row = self.to_row(p)
+            if row:
+                self.emit(row)
+
+
+CALL_KEYS = ("sourcecall", "callsign", "call", "src_call", "source_call", "csign", "src_callsign", "user")
+TG_KEYS = ("destinationid", "talkgroup", "tg", "tgid", "tg_id", "dst", "dst_id", "destination", "dest", "group")
+TIME_KEYS = ("start", "timestamp", "time", "ts", "started", "start_time", "date", "datetime", "created_at",
+             "last_heard", "lastheard", "heard")
+NAME_KEYS = ("sourcename", "name", "fname", "first_name", "firstname", "src_name")
+ID_KEYS = ("sourceid", "dmrid", "dmr_id", "src_id", "radio_id", "radioid", "source_id", "subscriber_id", "rid")
+DUR_KEYS = ("duration", "dur", "tx_time", "txtime", "length", "seconds", "tx")
+STOP_KEYS = ("stop", "end", "stop_time", "end_time")
+VIA_KEYS = ("linkcall", "via", "repeater", "hotspot", "source_peer", "peer", "linkname", "rptr", "client")
+TGNAME_KEYS = ("destinationname", "tg_name", "talkgroup_name", "tgname", "tg_label")
+LIST_KEYS = ("data", "rows", "lastheard", "last_heard", "results", "items", "calls", "records",
+             "aadata", "list", "entries", "activity")
+
+
+def _strip_tags(v):
+    out, depth = [], 0
+    for ch in str(v):
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and depth:
+            depth -= 1
+        elif not depth:
+            out.append(ch)
+    return "".join(out).strip()
+
+
+def _first_digits(s):
+    out = ""
+    for ch in str(s):
+        if ch.isdigit():
+            out += ch
+        elif out:
+            break
+    return out
+
+
+def _pick(low, keys):
+    for k in keys:
+        v = low.get(k)
+        if v not in (None, ""):
+            return v
+    return None
+
+
+def parse_time(v, utc=True):
+    if v in (None, "") or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().replace(".", "", 1).isdigit()):
+        x = float(v)
+        if x > 1e12:
+            x /= 1000.0
+        return int(x) if 1e9 <= x <= 4e9 else None
+    s = _strip_tags(v).replace("/", "-").strip()
+    hm = s.split(":")
+    if 2 <= len(hm) <= 3 and all(x.isdigit() and len(x) <= 2 for x in hm):
+        h, m = int(hm[0]), int(hm[1])
+        sec = int(hm[2]) if len(hm) == 3 else 0
+        if h > 23 or m > 59 or sec > 59:
+            return None
+        now = _dt.datetime.now(_dt.timezone.utc if utc else None)
+        d = now.replace(hour=h, minute=m, second=sec, microsecond=0)
+        if d > now + _dt.timedelta(minutes=5):
+            d -= _dt.timedelta(days=1)
+        return int(d.timestamp())
+    for cand in (s, s.replace(" ", "T", 1)):
+        try:
+            d = _dt.datetime.fromisoformat(cand.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if d.tzinfo is None:
+            if not utc:
+                return int(time.mktime(d.timetuple()))
+            d = d.replace(tzinfo=_dt.timezone.utc)
+        return int(d.timestamp())
+    for fmt in ("%m-%d-%Y %H:%M:%S", "%m-%d-%Y %H:%M", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"):
+        try:
+            d = _dt.datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+        if utc:
+            return int(d.replace(tzinfo=_dt.timezone.utc).timestamp())
+        return int(time.mktime(d.timetuple()))
+    return None
+
+
+def generic_row(rec, utc=True):
+    if not isinstance(rec, dict):
+        return None
+    low = {str(k).lower(): v for k, v in rec.items()}
+    call = _pick(low, CALL_KEYS)
+    tg = _pick(low, TG_KEYS)
+    if call is None or tg is None:
+        return None
+    words = _strip_tags(call).split()
+    call = words[0].upper()[:16] if words else ""
+    tg = _strip_tags(tg)
+    run = _first_digits(tg)
+    if run:
+        tg = run
+    if not call or not tg:
+        return None
+    t = parse_time(_pick(low, TIME_KEYS), utc) or int(time.time())
+    dur = _pick(low, DUR_KEYS)
+    dur = _int(dur, None) if dur not in (None, "") else None
+    if dur is not None and not 0 <= dur <= 86400:
+        dur = None
+    stop = parse_time(_pick(low, STOP_KEYS), utc)
+    if dur is None and stop and stop >= t:
+        dur = stop - t
+    rid = _first_digits(_strip_tags(_pick(low, ID_KEYS) or ""))
+    return {
+        "k": "%s:%s:%s" % (rid or call, tg, t),
+        "t": t,
+        "call": call,
+        "name": _strip_tags(_pick(low, NAME_KEYS) or "")[:40],
+        "id": _int(rid) or None,
+        "tg": tg[:12],
+        "tgname": _strip_tags(_pick(low, TGNAME_KEYS) or "")[:60],
+        "dur": dur,
+        "via": _strip_tags(_pick(low, VIA_KEYS) or "")[:24],
+        "live": False,
+    }
+
+
+def find_records(data, depth=0):
+    if depth > 6:
+        return []
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        low = {str(k).lower(): v for k, v in data.items()}
+        for k in LIST_KEYS:
+            v = low.get(k)
+            if isinstance(v, list):
+                return v
+            if isinstance(v, dict):
+                inner = find_records(v, depth + 1)
+                if inner:
+                    return inner
+        for v in data.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                return v
+        for v in data.values():
+            if isinstance(v, dict):
+                inner = find_records(v, depth + 1)
+                if inner:
+                    return inner
+    return []
+
+
+def http_get_text(url, accept, timeout=15, limit=4 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        charset = r.headers.get_content_charset() or "utf-8"
+        try:
+            return r.read(limit).decode(charset, "replace")
+        except LookupError:
+            return r.read(limit).decode("utf-8", "replace")
+
+
+def http_get_json(url, timeout=20):
+    return json.loads(http_get_text(url, "application/json", timeout))
+
+
+class JsonPollFeed(Feed):
+    def run(self):
+        url = self.nd.get("url") or ""
+        if not url:
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        every = max(3, _int(self.nd.get("poll"), 10))
+        utc = self.nd.get("utc", True)
+        while not self.stopping.is_set():
+            try:
+                recs = find_records(http_get_json(url, timeout=15))
+                rows = [r for r in (generic_row(x, utc) for x in recs) if r]
+                if recs and not rows:
+                    self.status("error", "Data found, but no callsign / talkgroup fields in it")
+                else:
+                    self.status("live", "Live (every %ds)" % every)
+                    self.emit_many(rows)
+                    self.fails = 0
+            except Exception as e:
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+                continue
+            self.stopping.wait(every)
+
+
+HEAD_MAP = (
+    (("tg name", "talkgroup name", "tg label"), "tgname"),
+    (("callsign", "call sign", "call", "source call"), "callsign"),
+    (("talkgroup", "talk group", "tg", "destination", "dst"), "talkgroup"),
+    (("dmr id", "dmrid", "radio id", "source id"), "dmrid"),
+    (("name",), "name"),
+    (("duration", "dur", "tx (s)", "tx", "length", "seconds"), "duration"),
+    (("timestamp", "time", "heard", "last heard", "start"), "time"),
+    (("date",), "date"),
+    (("repeater", "hotspot", "source", "via", "peer"), "via"),
+)
+
+
+class _Tables(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.row, self.cell, self.depth = [], None, None, 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.depth += 1
+            if self.depth == 1 and len(self.tables) < 50:
+                self.tables.append([])
+        elif self.depth == 1 and tag == "tr":
+            self._end_row()
+            self.row = []
+        elif self.depth == 1 and tag in ("td", "th") and self.row is not None:
+            self._end_cell()
+            self.cell = []
+        elif tag == "br" and self.cell is not None:
+            self.cell.append(" ")
+
+    def _end_cell(self):
+        if self.cell is not None and self.row is not None:
+            self.row.append(" ".join("".join(self.cell).split()))
+        self.cell = None
+
+    def _end_row(self):
+        self._end_cell()
+        if self.row and self.tables and len(self.tables[-1]) < 2000:
+            self.tables[-1].append(self.row)
+        self.row = None
+
+    def handle_endtag(self, tag):
+        if tag == "table":
+            if self.depth == 1:
+                self._end_row()
+            self.depth = max(0, self.depth - 1)
+        elif self.depth == 1 and tag in ("td", "th"):
+            self._end_cell()
+        elif self.depth == 1 and tag == "tr":
+            self._end_row()
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+
+def head_field(h):
+    h = " ".join(h.lower().replace("#", " ").split())
+    for words, field in HEAD_MAP:
+        for w in words:
+            if h == w or h.startswith(w + " ") or h.startswith(w + "(") or (len(w) > 4 and w in h):
+                return field
+    return None
+
+
+def table_records(html):
+    p = _Tables()
+    try:
+        p.feed(html)
+        p.close()
+    except Exception:
+        pass
+    for tbl in p.tables:
+        if len(tbl) < 2:
+            continue
+        for hi in range(min(3, len(tbl))):
+            fields = [head_field(h) for h in tbl[hi]]
+            if "callsign" in fields and "talkgroup" in fields:
+                recs = []
+                for row in tbl[hi + 1:]:
+                    rec = {}
+                    for f, v in zip(fields, row):
+                        if f and v and f not in rec:
+                            rec[f] = v
+                    tm = rec.get("time", "")
+                    if rec.get("date") and ":" in tm and not any(c in tm for c in "-./"):
+                        rec["time"] = rec["date"] + " " + tm
+                    recs.append(rec)
+                return recs
+    return None
+
+
+class HtmlTableFeed(Feed):
+    def run(self):
+        url = self.nd.get("url") or ""
+        if not url:
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        every = max(5, _int(self.nd.get("poll"), 15))
+        utc = self.nd.get("utc", True)
+        while not self.stopping.is_set():
+            try:
+                recs = table_records(http_get_text(url, "text/html", 15))
+                if recs is None:
+                    self.status("error", "Page read, but it has no Callsign / Talkgroup table "
+                                "(the site may build it in the browser) - try another address")
+                else:
+                    self.status("live", "Live (every %ds)" % every)
+                    self.emit_many([r for r in (generic_row(x, utc) for x in recs) if r])
+                    self.fails = 0
+            except Exception as e:
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+                continue
+            self.stopping.wait(every)
+
+
+def read_ini_sections(path):
+    out, cur = OrderedDict(), None
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.split(";", 1)[0].strip()
+                if not line:
+                    continue
+                if line.startswith("["):
+                    name = line[1:].split("]", 1)[0].strip()
+                    cur = out.setdefault(name, {})
+                    continue
+                if cur is not None and "=" in line:
+                    k, _, v = line.partition("=")
+                    cur.setdefault(k.strip().rstrip(">").strip().lower(), v.strip().lstrip(">").strip())
+    except OSError:
+        pass
+    return out
+
+
+def local_nodes():
+    nodes = [s for s in read_ini_sections(RPT_CONF) if s.isdigit()]
+    return sorted(nodes, key=lambda n: (int(n) < 2000, nodes.index(n)))
+
+
+def ami_login_from_conf():
+    sec = read_ini_sections(MANAGER_CONF)
+    port = _int(sec.get("general", {}).get("port"), 5038) or 5038
+    for name, kv in sec.items():
+        if name.lower() != "general" and kv.get("secret"):
+            return name, kv["secret"], port
+    return "", "", port
+
+
+class AstDB:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = threading.Lock()
+        self.map = {}
+        self.loaded = 0
+
+    @staticmethod
+    def parse(text):
+        m = {}
+        for line in text.splitlines():
+            parts = line.strip().split("|")
+            if len(parts) >= 2 and parts[0].strip().isdigit():
+                m[parts[0].strip()] = (parts[1].strip(), (parts[2].strip() if len(parts) > 2 else ""),
+                                       (parts[3].strip() if len(parts) > 3 else ""))
+        return m
+
+    def stale(self):
+        return time.time() - self.loaded > 6 * 3600
+
+    def refresh(self):
+        if not self.busy.acquire(blocking=False):
+            return
+        try:
+            self._refresh()
+        finally:
+            self.busy.release()
+
+    def _refresh(self):
+        text = ""
+        for p in ASTDB_PATHS:
+            try:
+                if os.path.getsize(p) > 1000:
+                    with open(p, "r", encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                    break
+            except OSError:
+                continue
+        if not text:
+            cache = os.path.join(RUN_DIR, "astdb.txt")
+            try:
+                if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 86400:
+                    with open(cache, "r", encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                else:
+                    text = http_get_text(ASTDB_URL, "text/plain", 30, 20 * 1024 * 1024)
+                    os.makedirs(RUN_DIR, exist_ok=True)
+                    atomic_write(cache, text, new_mode=0o644)
+            except Exception as e:
+                log("astdb: %s", e)
+        m = self.parse(text) if text else {}
+        with self.lock:
+            if m:
+                self.map = m
+            self.loaded = time.time()
+
+    def get(self, node):
+        with self.lock:
+            return self.map.get(str(node))
+
+
+ASTDB = AstDB()
+
+
+def abinfo_caller():
+    best, best_m = None, 0
+    try:
+        names = [n for n in os.listdir(ABINFO_DIR) if n.startswith("ABInfo_") and n.endswith(".json")]
+    except OSError:
+        return None
+    for n in names:
+        p = os.path.join(ABINFO_DIR, n)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if st.st_uid != 0 or (st.st_mode & 0o170000) != 0o100000 or st.st_size > 65536:
+            continue
+        if st.st_mtime > best_m:
+            best, best_m = p, st.st_mtime
+    if not best or time.time() - best_m > 600:
+        return None
+    try:
+        with open(best, "r", encoding="utf-8", errors="replace") as f:
+            d = json.load(f)
+    except Exception:
+        return None
+    dig = d.get("digital") if isinstance(d, dict) else None
+    if not isinstance(dig, dict):
+        return None
+    call = str(dig.get("call") or "").strip().upper()
+    tg = str(dig.get("tg") or "").strip()
+    if not call or not call.replace("/", "").isalnum() or len(call) > 12:
+        return None
+    return call, (tg if tg.isdigit() else "")
+
+
+class AMIError(Exception):
+    pass
+
+
+class AslFeed(Feed):
+    def __init__(self, nid, nd):
+        super().__init__(nid, nd)
+        self.sock = None
+        self.buf = b""
+        self.seq = 0
+        self.keyed = {}
+
+    def _block(self):
+        while b"\r\n\r\n" not in self.buf:
+            chunk = self.sock.recv(8192)
+            if not chunk:
+                raise AMIError("Asterisk closed the connection")
+            self.buf += chunk
+            if len(self.buf) > 1000000:
+                raise AMIError("reply too large")
+        blk, _, self.buf = self.buf.partition(b"\r\n\r\n")
+        return blk.decode("utf-8", "replace").split("\r\n")
+
+    def _action(self, lines):
+        self.seq += 1
+        aid = "lh%d" % self.seq
+        self.sock.sendall(("\r\n".join(lines + ["ActionID: " + aid]) + "\r\n\r\n").encode("utf-8"))
+        for _ in range(200):
+            blk = self._block()
+            if "ActionID: " + aid in blk:
+                return blk
+        raise AMIError("no reply to " + lines[0])
+
+    def connect(self, host, port, user, secret):
+        self.sock = socket.create_connection((host, port), timeout=10)
+        self.conn = self.sock
+        self.buf = b""
+        banner = b""
+        while b"\r\n" not in banner:
+            chunk = self.sock.recv(1024)
+            if not chunk:
+                raise AMIError("no banner from Asterisk")
+            banner += chunk
+            if len(banner) > 4096:
+                raise AMIError("not an Asterisk manager port")
+        _, _, self.buf = banner.partition(b"\r\n")
+        blk = self._action(["Action: Login", "Username: " + user, "Secret: " + secret, "Events: off"])
+        if "Response: Success" not in blk:
+            raise AMIError("Asterisk refused the login - check the AMI user and secret")
+
+    def xstat(self, node):
+        blk = self._action(["Action: RptStatus", "COMMAND: XStat", "NODE: " + node])
+        if "Response: Success" not in blk:
+            raise AMIError("XStat failed for node %s" % node)
+        var = {}
+        for ln in blk:
+            if ln.startswith("Var: ") and "=" in ln:
+                k, _, v = ln[5:].partition("=")
+                var[k.strip()] = v.strip()
+        return var
+
+    def label(self, node):
+        info = ASTDB.get(node)
+        if info and info[0]:
+            return info[0], info[1], info[2]
+        if node.startswith("3") and len(node) == 7:
+            return "EL " + node[1:], "EchoLink", ""
+        return "NODE " + node, ("Private node" if node.isdigit() and int(node) < 2000 else ""), ""
+
+    def key_up(self, me, node, local):
+        now = int(time.time())
+        if local:
+            call, desc, loc = self.label(me)
+            row = {"tg": me, "via": "Local RF"}
+        else:
+            call, desc, loc = self.label(node)
+            row = {"tg": node, "via": "Link"}
+            if node.isdigit() and int(node) < 2000:
+                ab = abinfo_caller()
+                if ab:
+                    call = ab[0]
+                    desc = ("TG " + ab[1] + " via bridge") if ab[1] else "Via bridge"
+        row.update({"k": "%s:%s:%d" % (node, me, now), "t": now, "call": call[:16], "name": desc[:40],
+                    "id": None, "tgname": loc[:60], "dur": None, "live": True})
+        self.keyed[node] = (row["k"], now)
+        self.emit(row)
+
+    def unkey(self, node):
+        k, start = self.keyed.pop(node, (None, 0))
+        if not k:
+            return
+        upd = HUB.row(self.nid, k)
+        if upd is None:
+            return
+        upd["live"] = False
+        upd["dur"] = max(0, int(time.time()) - start)
+        HUB.ingest(self.nid, upd)
+
+    def run(self):
+        threading.Thread(target=ASTDB.refresh, daemon=True, name="astdb").start()
+        while not self.stopping.is_set():
+            try:
+                nodes = [n for n in split_list(self.nd.get("node")) if n.isdigit()] or local_nodes()[:1]
+                if not nodes:
+                    raise AMIError("No node number found in rpt.conf - set it in Settings")
+                user, secret = self.nd.get("ami_user") or "", self.nd.get("ami_secret") or ""
+                cu, cs, cport = ami_login_from_conf()
+                if not user:
+                    user, secret = cu, cs
+                elif not secret and user == cu:
+                    secret = cs
+                if not user:
+                    raise AMIError("No AMI login found in manager.conf - set it in Settings")
+                port = _int(self.nd.get("ami_port"), 0) or cport
+                self.status("connecting", "Connecting to Asterisk")
+                self.connect(self.nd.get("ami_host") or "127.0.0.1", port, user, secret)
+                self.fails = 0
+                self.status("live", "Live - node " + ", ".join(nodes))
+                every = max(0.5, float(self.nd.get("poll") or 1))
+                while not self.stopping.is_set():
+                    now_keyed = {}
+                    for me in nodes:
+                        var = self.xstat(me)
+                        if var.get("RPT_RXKEYED") == "1":
+                            now_keyed["L" + me] = (me, True)
+                        for ent in var.get("RPT_ALINKS", "").split(",")[1:]:
+                            ent = ent.strip()
+                            if len(ent) >= 3 and ent[-1] == "K" and ent[:-2].isdigit():
+                                now_keyed.setdefault(ent[:-2], (me, False))
+                    for node in list(self.keyed):
+                        if node not in now_keyed:
+                            self.unkey(node)
+                    for node, (me, local) in now_keyed.items():
+                        if node not in self.keyed:
+                            self.key_up(me, node, local)
+                    if ASTDB.stale():
+                        threading.Thread(target=ASTDB.refresh, daemon=True, name="astdb").start()
+                    self.stopping.wait(every)
+            except Exception as e:
+                if self.stopping.is_set():
+                    break
+                for node in list(self.keyed):
+                    self.unkey(node)
+                self.status("error", str(e) if isinstance(e, AMIError) else "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+            finally:
+                self.conn = None
+                if self.sock:
+                    try:
+                        self.sock.close()
+                    except OSError:
+                        pass
+                    self.sock = None
+        for node in list(self.keyed):
+            self.unkey(node)
+
+
+FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
+                "html": HtmlTableFeed, "asl3": AslFeed}
+
+
+def parse_tgnames(data):
+    out = {}
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, str):
+                out[str(k)] = v[:60]
+            elif isinstance(v, dict) and v.get("name"):
+                out[str(k)] = str(v["name"])[:60]
+    elif isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                tid = item.get("id", item.get("tg", item.get("talkgroup")))
+                nm = item.get("name") or item.get("Name")
+                if tid is not None and nm:
+                    out[str(tid)] = str(nm)[:60]
+    return out
+
+
+def friendly(e):
+    code = getattr(e, "code", None)
+    if isinstance(code, int):
+        return "The site answered %s%s" % (code, " (address not found)" if code == 404 else
+                                          " (refused)" if code in (401, 403) else
+                                          " (too many requests - slow down)" if code == 429 else "")
+    t = str(e)
+    low = t.lower()
+    if "refused" in low:
+        return "Can't reach the feed address (connection refused)"
+    if "timed out" in low or "timeout" in low:
+        return "No answer from the feed address"
+    if "name or service" in low or "nodename" in low or "getaddrinfo" in low or "name resolution" in low:
+        return "Unknown host name in the feed address"
+    if "certificate" in low:
+        return "The site's certificate is not valid"
+    if "expecting value" in low or "json" in low:
+        return "The reply is not JSON - check the address or feed type"
+    return t[:120]
+
+
+def tgnames_loop():
+    done = {}
+    while True:
+        with HUB.lock:
+            nets = {k: dict(v) for k, v in HUB.settings["networks"].items()}
+        for nid, nd in nets.items():
+            url = nd.get("tg_names_url") or ""
+            if not url or not nd.get("enabled"):
+                continue
+            if done.get(nid) == url:
+                continue
+            tag = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+            cache = os.path.join(RUN_DIR, "tg_%s_%s.json" % (nid, tag))
+            names = {}
+            try:
+                if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 86400:
+                    with open(cache, "r", encoding="utf-8") as f:
+                        names = json.load(f)
+                else:
+                    names = parse_tgnames(http_get_json(url))
+                    if names:
+                        os.makedirs(RUN_DIR, exist_ok=True)
+                        atomic_write(cache, json.dumps(names), new_mode=0o644)
+            except Exception as e:
+                log("%s: talkgroup names: %s", nid, e)
+            if isinstance(names, dict) and names:
+                with HUB.lock:
+                    HUB.tgnames[nid] = names
+                done[nid] = url
+        time.sleep(3600 if all(done.get(n) == (d.get("tg_names_url") or "") for n, d in nets.items()
+                               if d.get("tg_names_url") and d.get("enabled")) else 300)
+
+
+FEEDS = {}
+FEEDS_LOCK = threading.Lock()
+
+
+def start_feeds():
+    with FEEDS_LOCK:
+        with HUB.lock:
+            s = HUB.settings
+            wanted = []
+            for nid in s["slots"]:
+                if nid not in wanted:
+                    wanted.append(nid)
+            nets = {nid: dict(s["networks"].get(nid, {})) for nid in wanted}
+        for nid in list(FEEDS):
+            if nid not in wanted or FEEDS[nid].nd != nets.get(nid):
+                FEEDS.pop(nid).stop()
+        for nid in wanted:
+            nd = nets[nid]
+            if nid in FEEDS:
+                continue
+            if not nd.get("enabled"):
+                HUB.set_status(nid, "off", "Turned off in Settings")
+                continue
+            cls = FEED_CLASSES.get(nd.get("type"))
+            if not cls:
+                HUB.set_status(nid, "setup", "Unknown feed type - pick one in Settings")
+                continue
+            f = cls(nid, dict(nd))
+            FEEDS[nid] = f
+            f.start()
+
+
+def housekeeping_loop():
+    while True:
+        time.sleep(30)
+        try:
+            HUB.sweep_live()
+        except Exception as e:
+            log("sweep: %s", e)
+
+
+MAX_NETWORKS = 12
+FIELD_SPEC = {
+    "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
+    "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
+    "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
+    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "keep": ("int", (20, 1000)),
+    "tgs": ("list", 400), "calls": ("list", 400), "node": ("list", 60),
+    "ami_host": ("host", 64), "ami_port": ("int", (0, 65535)), "ami_user": ("text", 64),
+    "ami_secret": ("secret", 128),
+}
+
+
+class SettingsError(Exception):
+    pass
+
+
+def _clean_text(v, n):
+    s = "".join(ch for ch in str(v if v is not None else "") if ch >= " " and ch != "\x7f")
+    return s.strip()[:n]
+
+
+def check_network(nid, nd, old):
+    if not isinstance(nd, dict):
+        raise SettingsError("%s: not an object" % nid)
+    out = {}
+    label = old.get("name") or nid
+    for k, v in nd.items():
+        spec = FIELD_SPEC.get(k)
+        if not spec:
+            continue
+        kind, lim = spec
+        if kind == "text":
+            out[k] = _clean_text(v, lim)
+        elif kind == "bool":
+            out[k] = v is True
+        elif kind == "type":
+            if v not in FEED_CLASSES:
+                raise SettingsError("%s: unknown feed type" % label)
+            out[k] = v
+        elif kind == "url":
+            s = _clean_text(v, lim)
+            if s and not (s.startswith("https://") or s.startswith("http://")):
+                raise SettingsError("%s: addresses must start with http:// or https://" % label)
+            if any(ch in s for ch in " <>\"'`\\"):
+                raise SettingsError("%s: the address has characters it cannot have" % label)
+            if s and not urllib.parse.urlsplit(s).hostname:
+                raise SettingsError("%s: the address has no host name" % label)
+            out[k] = s
+        elif kind == "path":
+            s = _clean_text(v, lim)
+            if s and (not s.startswith("/") or any(ch in s for ch in " ?#<>\"'")):
+                raise SettingsError("%s: path must start with / and have no spaces" % label)
+            out[k] = s
+        elif kind == "host":
+            s = _clean_text(v, lim)
+            if s and not all(ch.isalnum() or ch in ".-:" for ch in s):
+                raise SettingsError("%s: AMI host must be a name or IP address" % label)
+            out[k] = s
+        elif kind in ("int", "num"):
+            if v in (None, "") or isinstance(v, bool):
+                if k in old:
+                    out[k] = old[k]
+                continue
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                raise SettingsError("%s: %s must be a number" % (label, k))
+            lo, hi = lim
+            if not lo <= x <= hi:
+                raise SettingsError("%s: %s must be %s to %s" % (label, k, lo, hi))
+            out[k] = int(x) if kind == "int" else round(x, 1)
+        elif kind == "list":
+            s = _clean_text(v, lim).upper()
+            if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
+                raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
+            out[k] = ", ".join(split_list(s))
+        elif kind == "secret":
+            s = _clean_text(v, lim)
+            out[k] = s if s else old.get(k, "")
+    if nd.get("ami_secret_clear") is True:
+        out["ami_secret"] = ""
+    if not out.get("name"):
+        out["name"] = old.get("name") or nid
+    if out.get("type") not in FEED_CLASSES:
+        out["type"] = old.get("type") if old.get("type") in FEED_CLASSES else "json"
+    return out
+
+
+def check_settings(new, cur):
+    if not isinstance(new, dict):
+        raise SettingsError("bad request")
+    nets_in = new.get("networks")
+    if not isinstance(nets_in, dict) or not nets_in:
+        raise SettingsError("no networks given")
+    if len(nets_in) > MAX_NETWORKS:
+        raise SettingsError("at most %d networks" % MAX_NETWORKS)
+    nets = OrderedDict()
+    for nid, nd in nets_in.items():
+        if not _good_id(nid):
+            raise SettingsError("bad network id")
+        old = cur["networks"].get(nid) or DEFAULT_NETWORKS.get(nid) or {}
+        merged = dict(old)
+        merged.update(check_network(nid, nd, old))
+        nets[nid] = merged
+    for nid in DEFAULT_NETWORKS:
+        if nid not in nets:
+            raise SettingsError("the built-in networks cannot be removed (turn them off instead)")
+    slots = new.get("slots")
+    if not (isinstance(slots, list) and len(slots) == 4 and all(isinstance(s, str) and s in nets for s in slots)):
+        raise SettingsError("each of the 4 slots needs a network")
+    view_open = new.get("view_open", cur.get("view_open", False))
+    return {"slots": list(slots), "networks": nets, "view_open": view_open is True,
+            "server": dict(cur.get("server") or DEFAULT_SERVER)}
+
+
+def reset_settings(cur):
+    s = default_settings()
+    s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
+    return s
+
+
+def write_settings(s):
+    body = json.dumps(s, indent=2, sort_keys=True) + "\n"
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    return atomic_write(CONF_PATH, body, mode=0o600, skip_same=True)
+
+
+def apply_settings(new):
+    with HUB.lock:
+        old = HUB.settings
+        HUB.settings = new
+        for nid, nd in new["networks"].items():
+            od = old["networks"].get(nid, {})
+            store = HUB.rows.get(nid)
+            if any(od.get(k) != nd.get(k) for k in ("type", "url", "path", "event", "join", "node")):
+                HUB.rows.pop(nid, None)
+            elif store and any(od.get(k) != nd.get(k) for k in ("tgs", "calls", "keep")):
+                for k in [k for k, r in store.items() if not HUB._passes(nid, r)]:
+                    del store[k]
+                keep = HUB._keep(nid)
+                while len(store) > keep:
+                    store.popitem(last=False)
+        for nid in list(HUB.rows):
+            if nid not in new["networks"]:
+                HUB.rows.pop(nid, None)
+        for nid in list(HUB.status):
+            if nid not in new["networks"]:
+                HUB.status.pop(nid, None)
+        for nid in new["networks"]:
+            HUB.status.setdefault(nid, {"state": "off", "msg": "", "since": 0})
+    start_feeds()
+    HUB.broadcast({"e": "cfg"})
+
+
+def settings_info():
+    user, _, port = ami_login_from_conf()
+    return {"ok": True, "types": sorted(FEED_CLASSES), "local_nodes": local_nodes(), "ami_user_found": user,
+            "ami_port_found": port, "defaults": list(DEFAULT_NETWORKS)}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 32
+    ssl_ctx = None
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._lock = threading.Lock()
+        self._total = 0
+        self._per_ip = {}
+
+    def process_request(self, request, client_address):
+        ip = client_address[0]
+        with self._lock:
+            if self._total >= MAX_CONN_GLOBAL or self._per_ip.get(ip, 0) >= MAX_CONN_PER_IP:
+                self.shutdown_request(request)
+                return
+            self._total += 1
+            self._per_ip[ip] = self._per_ip.get(ip, 0) + 1
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._release(ip)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release(client_address[0])
+
+    def finish_request(self, request, client_address):
+        tls_finish_request(self, request, client_address, self.server_address[1])
+
+    def _release(self, ip):
+        with self._lock:
+            self._total = max(0, self._total - 1)
+            n = self._per_ip.get(ip, 0) - 1
+            if n > 0:
+                self._per_ip[ip] = n
+            else:
+                self._per_ip.pop(ip, None)
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, socket.timeout, ssl.SSLError)):
+            return
+        log_event("Request error from %s: %s" % (client_address[0] if client_address else "?", exc), "warn")
+
+
+def _csp(nonce):
+    return ("default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'none'; object-src 'none'; form-action 'self'")
+
+
+_page_cache = {}
+
+
+def render_page(nonce):
+    html = _page_cache.get("html")
+    if html is None:
+        html = PAGE.replace("__FONTS__", _FONTS).replace("__VERSION__", VERSION)
+        html = login_ui_inject(html, "pw", "__NONCE__")
+        _page_cache["html"] = html
+    return html.replace("__NONCE__", nonce).encode("utf-8")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "lastheard/" + VERSION
+    sys_version = ""
+    protocol_version = "HTTP/1.0"
+    timeout = 60
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _peer(self):
+        return self.client_address[0] if self.client_address else "?"
+
+    def _proxied(self):
+        return bool(self.headers is not None and any(h in self.headers for h in _PROXY_HEADERS))
+
+    def _wan(self):
+        return self._proxied() or not _is_lan(self._peer())
+
+    def _ip(self):
+        ip = _parse_ip(self._peer())
+        return str(ip) if ip is not None else self._peer()
+
+    def _secure(self):
+        return tls_secure(self.connection)
+
+    def _wan_refused(self):
+        with HUB.lock:
+            allow = bool(HUB.settings.get("server", {}).get("allow_wan"))
+        if allow or not self._wan():
+            return False
+        self._json(403, {"ok": False, "error": "Last Heard is not open to the internet (allow_wan is off)."})
+        return True
+
+    def _token(self):
+        return sess_token_from(self.headers.get("Cookie", ""), _SESSION_COOKIE_NAME) or ""
+
+    def _authed(self, touch=True):
+        ok, renew = _check_session(self._token(), touch)
+        if ok and renew:
+            self._renew = sess_cookie(_SESSION_COOKIE_NAME, self._token(), renew, self._secure())
+        return ok
+
+    def _head(self, code, ctype, length=None, extra=None):
+        self.send_response(code)
+        extra = dict(extra or {})
+        renew = self.__dict__.pop("_renew", None)
+        if renew and "Set-Cookie" not in extra:
+            extra["Set-Cookie"] = renew
+        self.send_header("Content-Type", ctype)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _json(self, code, obj, extra=None):
+        if isinstance(obj, dict) and obj.get("error") and "message" not in obj:
+            obj = dict(obj, message=obj["error"])
+        body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        self._head(code, "application/json", len(body), extra)
+        self.wfile.write(body)
+
+    def _read_json(self):
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None
+        if n < 0 or n > MAX_JSON_BYTES:
+            return None
+        raw = self.rfile.read(n) if n else b""
+        if not raw:
+            return {}
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    def _fail(self, exc):
+        log_event("Request %s %s failed: %s: %s" % (self.command, self.path, type(exc).__name__, exc), "err")
+        try:
+            self._json(500, {"ok": False, "error": "Last Heard hit an internal error. The log has details."})
+        except OSError:
+            pass
+
+    def do_GET(self):
+        try:
+            self._do_get()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            self._fail(exc)
+
+    def _do_get(self):
+        if self._wan_refused():
+            return
+        path = urllib.parse.urlsplit(self.path).path
+        if path in ("/", "/index.html"):
+            nonce = secrets.token_urlsafe(18)
+            body = render_page(nonce)
+            self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce)})
+            self.wfile.write(body)
+            return
+        if path in ("/api/health", "/api/ping"):
+            self._json(200, {"ok": True})
+            return
+        if path == "/api/whoami":
+            authed = self._authed(touch=False)
+            with HUB.lock:
+                view_open = bool(HUB.settings.get("view_open"))
+            self._json(200, {"ok": True, "auth": authed, "view_open": view_open,
+                             "version": VERSION if authed or view_open else ""})
+            return
+        authed = self._authed()
+        with HUB.lock:
+            view_open = bool(HUB.settings.get("view_open"))
+        if path == "/api/snapshot":
+            if not (authed or view_open):
+                self._json(401, {"ok": False, "error": "Log in first."})
+                return
+            snap = HUB.snapshot()
+            snap["ok"] = True
+            snap["auth"] = authed
+            self._json(200, snap)
+            return
+        if path == "/api/stream":
+            if not (authed or view_open):
+                self._json(401, {"ok": False, "error": "Log in first."})
+                return
+            self.stream()
+            return
+        if not authed:
+            self._json(401, {"ok": False, "error": "Log in first."})
+            return
+        if path == "/api/settings-info":
+            self._json(200, settings_info())
+            return
+        self._json(404, {"ok": False, "error": "Not found."})
+
+    def do_POST(self):
+        try:
+            self._do_post()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            self._fail(exc)
+
+    def _do_post(self):
+        if self._wan_refused():
+            return
+        path = urllib.parse.urlsplit(self.path).path
+        body = self._read_json()
+        if self.headers.get("X-Requested-With") != "XMLHttpRequest":
+            self._json(403, {"ok": False, "error": "Missing X-Requested-With header."})
+            return
+        if body is None:
+            self._json(400, {"ok": False, "error": "Bad JSON body."})
+            return
+        ip = self._ip()
+        if path == "/api/login":
+            wan = self._wan()
+            wait = _lockout_remaining(ip, wan)
+            if wait > 0:
+                self._json(429, {"ok": False, "error": "Too many attempts. Try again in %d s." % (int(wait) + 1)})
+                return
+            pw = body.get("password", "")
+            if not isinstance(pw, str) or not pw or len(pw) > 512:
+                self._json(400, {"ok": False, "error": "Type the root password."})
+                return
+            if _verify_root_password(pw):
+                _record_success(ip)
+                token, age = _issue_session()
+                log_event("Login from %s" % ip, "ok")
+                self._json(200, {"ok": True},
+                           {"Set-Cookie": sess_cookie(_SESSION_COOKIE_NAME, token, age, self._secure())})
+            else:
+                _record_failure(ip, wan)
+                log_event("Failed login from %s" % ip, "warn")
+                self._json(401, {"ok": False, "error": "Wrong password."})
+            return
+        if path == "/api/logout":
+            _revoke_all_sessions()
+            HUB.close_clients()
+            self._json(200, {"ok": True},
+                       {"Set-Cookie": sess_cookie(_SESSION_COOKIE_NAME, "", 0, self._secure())})
+            return
+        if not self._authed():
+            self._json(401, {"ok": False, "error": "Log in first."})
+            return
+        if path in ("/api/settings", "/api/settings/reset"):
+            try:
+                with HUB.lock:
+                    cur = _deepcopy(HUB.settings)
+                if path.endswith("/reset"):
+                    new = reset_settings(cur)
+                else:
+                    new = check_settings(body, cur)
+                wrote = write_settings(new)
+                apply_settings(new)
+                self._json(200, {"ok": True, "saved": wrote})
+            except SettingsError as e:
+                self._json(400, {"ok": False, "error": str(e)})
+            except OSError as e:
+                log_event("Settings: write failed: %s" % e, "err")
+                self._json(500, {"ok": False, "error": "Could not write the settings file."})
+            return
+        self._json(404, {"ok": False, "error": "Not found."})
+
+    def _still_allowed(self, token):
+        with HUB.lock:
+            if HUB.settings.get("view_open"):
+                return True
+        return _check_session(token, False)[0]
+
+    def stream(self):
+        token = self._token()
+        q = HUB.add_client()
+        try:
+            self._head(200, "text/event-stream", None, {"X-Accel-Buffering": "no"})
+            self.wfile.write(b"retry: 3000\n\n")
+            self.wfile.flush()
+            checked = time.monotonic()
+            while True:
+                try:
+                    data = q.get(timeout=SSE_KEEPALIVE_SEC)
+                except queue.Empty:
+                    data = ""
+                if time.monotonic() - checked >= SSE_KEEPALIVE_SEC:
+                    checked = time.monotonic()
+                    if not self._still_allowed(token):
+                        break
+                if data == "":
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+                if data is None:
+                    break
+                self.wfile.write(b"data: " + data.encode("utf-8") + b"\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            HUB.drop_client(q)
+
+
+_FONTS = r"""@font-face{font-family:"Readex Pro";font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}
+@font-face{font-family:"Readex Pro";font-style:normal;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}"""
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Last Heard</title>
+<style nonce="__NONCE__">__FONTS__
+:root{
+  --bg:#0d1117;--surface:#161e2e;--surface2:#1e2a3f;
+  --border:#2e4060;--border2:#3a5278;
+  --amber:#ffd040;--amber-dim:#6b4800;
+  --green:#00ffb0;--green-dim:#005538;
+  --red:#ff3d5a;--red-dim:#6b0e20;
+  --blue:#22d4ff;--blue-dim:#083a58;
+  --text:#ffffff;--text-bright:#f0f8ff;--muted:#ffffff;
+  --sans:"Readex Pro",Arial,Helvetica,sans-serif;
+  --mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;
+  --fs-xs:.66rem;--fs-sm:.72rem;--fs-base:.8rem;--fs-md:.9rem;--fs-lg:1rem;--fs-logo:1.21rem;
+  --panel:var(--surface);--line:var(--border);--ink:var(--text);--soft:#a9bbd0;--cyan:var(--blue);
+}
+button,input,select{font-family:var(--sans)}
+textarea,pre,code{font-family:var(--mono)!important}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:var(--fs-md);line-height:1.5;display:flex;flex-direction:column}
+button,select,input{font-size:inherit;color:inherit}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{background:linear-gradient(90deg,#0f1a2e,#161e2e 50%,#0f1a2e);border-bottom:2px solid var(--amber);padding:.45rem 1rem;display:flex;align-items:center;gap:.6rem;position:relative;z-index:100;box-shadow:0 2px 0 rgba(255,208,64,.25),0 6px 30px rgba(0,0,0,.7)}
+header h1{margin:0;font-family:var(--sans);font-size:var(--fs-logo);font-weight:700;color:var(--amber);letter-spacing:.1em;text-shadow:0 0 10px rgba(255,208,64,.9),0 0 30px rgba(255,208,64,.5),0 0 60px rgba(255,208,64,.2)}
+header .ver{color:var(--amber);font-size:var(--fs-xs);letter-spacing:.04em}
+header .sp{flex:1}
+#pause,#logout,.btn{font-family:var(--sans);font-size:var(--fs-base);font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:transparent;color:var(--blue);border:1px solid var(--blue-dim);border-radius:4px;padding:.32rem .85rem;min-height:36px;cursor:pointer;transition:all .14s}
+#pause:hover,#logout:hover,.btn:hover{filter:brightness(1.5);box-shadow:0 0 10px currentColor}
+#logout{color:var(--red);border-color:var(--red-dim)}
+.loginbox{background:var(--surface);border:1px solid var(--border2);border-radius:6px;padding:22px;width:min(360px,92vw);display:flex;flex-direction:column;gap:12px}
+.loginbox h3{margin:0;color:var(--amber);font:700 18px var(--sans)}
+.loginbox input{min-height:44px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font-size:16px;color:var(--ink)}
+.loginbox button{min-height:44px;border-radius:4px;border:0;background:var(--amber);color:#1b1300;font-weight:700;cursor:pointer}
+.lerr{color:var(--red);font-size:14px;min-height:1.2em}
+#pause[aria-pressed=true]{border-color:var(--amber-dim);color:var(--amber);background:rgba(255,208,64,.08)}
+nav{display:flex;gap:4px;padding:6px 10px 0;overflow-x:auto;border-bottom:1px solid var(--line);background:var(--panel)}
+nav button{flex:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:8px 12px;min-height:40px;cursor:pointer;color:var(--soft);white-space:nowrap;font-size:var(--fs-sm);font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+nav button[aria-selected=true]{color:var(--amber);border-bottom-color:var(--amber);text-shadow:0 0 8px rgba(255,208,64,.5)}
+nav button:focus-visible,#pause:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+main{flex:1;min-height:0;display:flex}
+section{flex:1;min-height:0;display:none}
+section.on{display:flex}
+</style>
+</head>
+<body>
+<header><h1>Last Heard</h1><span class="ver">v__VERSION__</span><span class="sp"></span><span id="newcount" class="ver"></span><button id="pause" aria-pressed="false">Pause</button><button id="logout" hidden>Log out</button></header>
+<nav id="tabs" role="tablist"></nav>
+<div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">Last Heard</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div></div><div class="lg-license">Last Heard · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
+<main>
+
+<style>
+#ov{gap:1px;background:var(--line)}
+.col{flex:1;display:flex;flex-direction:column;background:var(--bg);min-width:0}
+.colh{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.colh b{font-size:var(--fs-md);letter-spacing:.06em}
+.colh .n{margin-left:auto;color:var(--soft);font-size:var(--fs-xs)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--soft);flex:none}
+.dot.live{background:var(--green);box-shadow:0 0 8px var(--green)}.dot.connecting{background:var(--amber)}.dot.error{background:var(--red)}.dot.setup,.dot.off{background:#56677d}
+.msg{padding:10px 12px;color:var(--soft);font-size:var(--fs-sm);border-bottom:1px solid var(--line)}
+.msg:empty{display:none}
+.list{flex:1;overflow-y:auto;overscroll-behavior:contain}
+.r{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:5px 12px;border-bottom:1px solid #18283d}
+.r .t{color:var(--soft);font-family:var(--mono);font-size:var(--fs-sm)}
+.r .c{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r .c a{color:inherit;text-decoration:none}
+.r .c a:hover{text-decoration:underline}
+.r .g{color:var(--cyan);font-family:var(--mono);font-size:var(--fs-sm);text-align:right}
+.r.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
+.r.live .c{animation:p 1s infinite alternate}
+@keyframes p{to{opacity:.55}}
+@media (max-width:760px){#ov{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 88vw;scroll-snap-align:start}}
+</style>
+<section id="ov" role="tabpanel"></section>
+
+<style>
+.solo{flex-direction:column}
+.solo .wrap{flex:1;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:var(--fs-md)}
+th{position:sticky;top:0;background:var(--panel);text-align:left;font-weight:700;font-size:var(--fs-xs);letter-spacing:.12em;text-transform:uppercase;color:var(--soft);padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:6px 10px;border-bottom:1px solid #18283d;white-space:nowrap}
+td.c{font-weight:700}td.c a{color:inherit}
+td.g{color:var(--cyan);font-family:var(--mono)}
+td.t,td.d{font-family:var(--mono);color:var(--soft)}
+tr.live td{background:rgba(0,255,176,.08)}
+@media (max-width:760px){.solo .hide-s{display:none}}
+</style>
+<section id="solo" class="solo" role="tabpanel">
+<div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="n" id="solocount"></span></div>
+<div class="msg" id="solomsg"></div>
+<div class="wrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
+</section>
+
+<style>
+#set{flex-direction:column;overflow:auto;padding:16px;gap:14px;max-width:980px}
+#set h2{margin:0;font-size:var(--fs-sm);font-weight:700;letter-spacing:.24em;text-transform:uppercase;padding-bottom:.25rem;border-bottom:1px solid var(--border)}
+.card{background:var(--surface);border:1px solid var(--border2);border-radius:0 6px 6px 6px;padding:.7rem .9rem;box-shadow:0 4px 20px rgba(0,0,0,.35)}
+.card h3{margin:0 0 8px;font-size:var(--fs-md);color:var(--amber);letter-spacing:.06em}
+.kv{display:grid;grid-template-columns:10em minmax(0,1fr);gap:4px 12px;font-size:var(--fs-md)}
+.kv span:nth-child(odd){color:var(--soft)}
+.note{color:var(--soft);font-size:var(--fs-sm)}
+.cardh{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}.cardh h3{margin:0}.cardh .note{flex:1}
+.grid2{display:grid;grid-template-columns:minmax(9em,14em) minmax(0,1fr);gap:8px 12px;align-items:center}
+.grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
+.chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
+.row{display:flex;gap:10px}
+.btn.small{min-height:30px;padding:.2rem .6rem;font-size:var(--fs-xs)}.btn.primary{color:var(--green);border-color:var(--green-dim);background:rgba(0,255,176,.07);text-shadow:0 0 8px rgba(0,255,176,.4)}
+.bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg)}
+input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+summary{cursor:pointer;font-weight:600}
+@media (max-width:600px){.grid2{grid-template-columns:1fr}}
+</style>
+<section id="set" role="tabpanel"></section>
+
+</main>
+<script nonce="__NONCE__">
+{
+const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const tfmt=t=>{const d=new Date(t*1000);return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());};
+const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
+const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
+function slots(){return S.settings?S.settings.slots:[];}
+function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
+function keep(n){return Math.max(20,Math.min(1000,+(net(n).keep)||200));}
+function link(n,r){
+  const nd=net(n);
+  if(nd.type==='asl3'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
+  return /^[A-Z0-9]{3,8}$/.test(r.call)?'https://radioid.net/database/view?callsign='+encodeURIComponent(r.call):'';
+}
+function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
+function tgText(n,r){return net(n).type==='asl3'?r.tg:('TG '+r.tg);}
+
+function buildTabs(){
+  const t=$('tabs');
+  const items=[['overview','Overview']].concat(slots().map(n=>['net-'+n,net(n).name||n])).concat([['settings','Settings']]);
+  t.innerHTML=items.map(([id,label])=>'<button role="tab" data-tab="'+esc(id)+'" aria-selected="false">'+esc(label)+'</button>').join('');
+}
+function buildOverview(){
+  $('ov').innerHTML=slots().map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><b>'+esc(net(n).name||n)+'</b><span class="n" id="c-'+i+'"></span></div><div class="msg" id="m-'+i+'"></div><div class="list" id="l-'+i+'"></div></div>').join('');
+  slots().forEach((n,i)=>{const l=$('l-'+i);l.innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>rowHtml(n,r)).join('');});
+}
+function rowHtml(n,r){
+  return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+esc(tgText(n,r))+'</span></div>';
+}
+function soloHtml(n,r){
+  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"><td class="t">'+tfmt(r.t)+'</td><td class="c">'+callHtml(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+esc(tgText(n,r))+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
+}
+function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
+function buildSolo(){
+  const n=soloNet();if(!n)return;
+  $('soloname').textContent=net(n).name||n;
+  const asl=net(n).type==='asl3';$('th-tg').textContent=asl?'Node':'Talkgroup';$('th-tgn').textContent=asl?'Location':'TG name';
+  $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
+  paintStatus(n);
+}
+const TYPES={bm:'BrandMeister live feed',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
+const FIELDS={
+ bm:['url','path','join','history','tgs','calls','keep','tg_names_url'],
+ socketio:['url','path','event','join','tgs','calls','keep','tg_names_url'],
+ json:['url','poll','utc','tgs','calls','keep','tg_names_url'],
+ html:['url','poll','utc','tgs','calls','keep','tg_names_url'],
+ asl3:['node','ami_host','ami_port','ami_user','ami_secret','poll','tgs','calls','keep']};
+const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
+const NUM={history:1,poll:1,keep:1,ami_port:1};
+function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
+function fieldHtml(id,nd,f){
+  const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
+  if(nd.type==='asl3'&&f==='tgs')label='Only these nodes';
+  const info=S.info||{};
+  if(f==='node')ph=(info.local_nodes&&info.local_nodes.length)?'found: '+info.local_nodes.join(', '):'e.g. 652701';
+  if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
+  if(f==='ami_port')ph=String(info.ami_port_found||5038);
+  const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
+  if(f==='utc')return '<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="utc"'+(v?' checked':'')+'> '+esc(label)+'</label>';
+  if(f==='ami_secret')return '<label for="'+fid+'">'+esc(label)+'</label><span><input type="password" id="'+fid+'" data-n="'+esc(id)+'" data-f="ami_secret" autocomplete="new-password" placeholder="'+(nd.ami_secret_set?'saved - leave blank to keep':'not set (uses manager.conf)')+'" value="'+esc(v)+'">'+(nd.ami_secret_set?' <label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="ami_secret_clear"'+(nd.ami_secret_clear?' checked':'')+'> clear</label>':'')+'</span>';
+  return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
+}
+function loginBox(where){
+  return '<div class="loginbox"><h3>Log in</h3><p class="note">'+esc(where)+'</p><input type="password" id="pw2" autocomplete="current-password" aria-label="Root password" placeholder="Root password"><button id="login2">Log in</button><div class="lerr" id="lerr2" role="alert"></div></div>';
+}
+function buildSettings(){
+  if(!S.settings)return;
+  if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
+  const d=draft(),nets=d.networks,ids=Object.keys(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','asl3','hamsunited'];
+  let h='<h2>Settings</h2>';
+  h+='<div class="card"><h3>Slots</h3><p class="note">Each slot is a column on Overview and a tab of its own.</p><div class="grid2">';
+  d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
+  h+='</div></div>';
+  for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
+    const inSlot=d.slots.includes(id),custom=!defs.includes(id);
+    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc(inSlot?(st.msg||st.state):'not in a slot')+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'</div><div class="grid2">';
+    h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
+    h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
+    h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
+    (FIELDS[nd.type]||[]).forEach(f=>{h+=fieldHtml(id,nd,f);});
+    h+='</div></div>';
+  }
+  h+='<div class="card"><h3>Access</h3><label class="chk"><input type="checkbox" id="viewopen"'+(d.view_open?' checked':'')+'> View without login (Overview and network tabs only - Settings always need the password)</label></div>';
+  h+='<div class="card"><h3>Add a network</h3><div class="row"><input id="newname" type="text" placeholder="Name, e.g. FreeDMR" maxlength="24"><button class="btn" id="addnet">Add</button></div></div>';
+  h+='<details class="card"><summary>How to find a feed address</summary><ol class="note"><li>On a computer, open the network\'s live Last Heard page in Chrome.</li><li>Press F12, open the Network tab, and pick Fetch/XHR (or WS).</li><li>Wait for a key-up, then click the request whose Preview lists callsigns.</li><li>Copy its address (right-click, Copy, Copy URL) into Feed address.</li><li>Choose "JSON address" for Fetch/XHR, or "socket.io feed" for WS, then Save.</li></ol></details>';
+  h+='<div class="bar"><button class="btn primary" id="save">Save</button><button class="btn" id="revert">Undo changes</button><button class="btn" id="reset">Reset to defaults</button><span id="savemsg" class="note" role="status"></span></div>';
+  $('set').innerHTML=h;
+  const lm=S.lastMsg;if(lm&&(S.dirty||Date.now()<lm.until)){$('savemsg').textContent=lm.t;$('savemsg').style.color=lm.bad?'var(--red)':'';}
+}
+function setMsg(t,bad,keep){S.lastMsg={t,bad,until:keep?0:Date.now()+8000};const m=$('savemsg');if(m){m.textContent=t;m.style.color=bad?'var(--red)':'';}}
+function onSetInput(e){
+  const el=e.target,d=draft();
+  if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='pw2')return;
+  if(el.dataset.slot!=null){d.slots[+el.dataset.slot]=el.value;S.dirty=true;setMsg('Not saved yet');return;}
+  const n=el.dataset.n,f=el.dataset.f;if(!n||!f)return;
+  const nd=d.networks[n];
+  nd[f]=el.type==='checkbox'?el.checked:(NUM[f]&&el.value!==''?Number(el.value):el.value);
+  S.dirty=true;setMsg('Not saved yet');
+  if(f==='type'){buildSettings();setMsg('Not saved yet');}
+  if(f==='name'){const o=document.querySelectorAll('select[data-slot] option[value="'+CSS.escape(n)+'"]');o.forEach(x=>x.textContent=el.value||n);}
+}
+function slug(t){let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'net',x=b,i=2;while(draft().networks[x])x=b+'-'+(i++);return x;}
+function onSetClick(e){
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='login2'){doLogin($('pw2').value,$('lerr2'));return;}
+  const d=draft();
+  if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
+    if(Object.keys(d.networks).length>=12){setMsg('At most 12 networks',true);return;}
+    d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:200,tg_names_url:''};
+    S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
+  if(b.dataset.del){delete d.networks[b.dataset.del];S.dirty=true;buildSettings();setMsg('Removed - Save to keep this');return;}
+  if(b.id==='revert'){S.dirty=false;S.draft=null;buildSettings();setMsg('Changes undone');return;}
+  if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
+    post('api/settings/reset',{});return;}
+  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open});}
+}
+function post(url,body){
+  setMsg('Saving...');
+  fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(body)})
+   .then(r=>{if(r.status===401){expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
+     if(!ok||!j.ok){setMsg(j.error||'Not saved',true);return;}
+     S.dirty=false;S.draft=null;S.pendingMsg=j.saved?'Saved':'No changes to save';setMsg(S.pendingMsg);
+   }).catch(x=>{if(x!==0)setMsg('Not saved - no answer from the server',true);});
+}
+function loadInfo(){if(!S.auth)return;fetch('api/settings-info',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(i=>{S.info=i;if(S.tab==='settings'&&!S.dirty)buildSettings();}).catch(()=>{});}
+function paintStatus(n){
+  const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
+  const cnt=S.nets[n]?S.nets[n].rows.length:0;
+  const msg=st.state==='live'?'':(st.msg||STATE[st.state]||'');
+  slots().forEach((m,i)=>{if(m!==n)return;$('d-'+i).className='dot '+st.state;$('d-'+i).title=STATE[st.state]||st.state;$('c-'+i).textContent=cnt;$('m-'+i).textContent=msg;});
+  if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt+' rows';$('solomsg').textContent=msg;}
+}
+function show(tab){
+  if(!['overview','settings'].includes(tab)&&!(tab.startsWith('net-')&&slots().includes(tab.slice(4))))tab='overview';
+  S.tab=tab;
+  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
+  $('ov').classList.toggle('on',tab==='overview');
+  $('solo').classList.toggle('on',tab.startsWith('net-'));
+  $('set').classList.toggle('on',tab==='settings');
+  if(tab.startsWith('net-'))buildSolo();
+  if(tab==='settings'){buildSettings();loadInfo();if(S.pendingMsg){setMsg(S.pendingMsg);S.pendingMsg='';}}
+  if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
+  try{localStorage.setItem('lh_tab',tab);}catch(e){}
+}
+function apply(m){
+  const n=m.n;
+  if(m.e==='cfg'){load();return;}
+  const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
+  if(m.e==='st'){st.status=m.s;paintStatus(n);return;}
+  const r=m.r;
+  if(m.e==='upd'){
+    const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
+    document.querySelectorAll('[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
+      const solo=el.tagName==='TR';
+      const tmp=document.createElement(solo?'tbody':'div');tmp.innerHTML=solo?soloHtml(n,r):rowHtml(n,r);el.replaceWith(tmp.firstChild);
+    });
+    return;
+  }
+  if(m.e==='add'){
+    st.rows.unshift(r);const k=keep(n);if(st.rows.length>k)st.rows.length=k;
+    slots().forEach((x,i)=>{if(x!==n)return;const l=$('l-'+i);l.insertAdjacentHTML('afterbegin',rowHtml(n,r));while(l.children.length>k)l.lastElementChild.remove();});
+    if(soloNet()===n){const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}
+    paintStatus(n);
+  }
+}
+function onMsg(e){
+  let m;try{m=JSON.parse(e.data);}catch(x){return;}
+  if(S.paused&&(m.e==='add'||m.e==='upd')){S.buf.push(m);$('newcount').textContent=S.buf.length+' waiting';return;}
+  apply(m);
+}
+function stream(){
+  if(S.es)S.es.close();
+  S.es=new EventSource('api/stream');
+  S.es.onmessage=onMsg;
+  S.es.onerror=()=>{fetch('api/whoami',{cache:'no-store'}).then(r=>r.json()).then(w=>{if(!w.auth&&!w.view_open)expired();else if(!w.auth&&S.auth){S.auth=false;$('logout').hidden=true;}}).catch(()=>{});};
+  S.es.onopen=()=>{if(S.opened)load(true);S.opened=true;};
+}
+function expired(){
+  let again=false;try{again=sessionStorage.getItem('lh_reloaded')==='1';}catch(e){}
+  if(!again){try{sessionStorage.setItem('lh_expired','1');sessionStorage.setItem('lh_reloaded','1');}catch(e){}location.reload();return;}
+  showLogin('Session expired - please log in again');
+}
+function showLogin(msg){if(S.es){S.es.close();S.es=null;}$('login').hidden=false;$('lerr').textContent=msg||'';$('pw').focus();}
+function doLogin(pw,errEl){
+  if(!pw){errEl.textContent='Type the root password';return;}
+  errEl.textContent='Checking...';
+  fetch('api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({password:pw})})
+   .then(r=>r.json().then(j=>({ok:r.ok,j}))).then(({ok,j})=>{
+     if(!ok||!j.ok){errEl.textContent=j.error||'Not logged in';return;}
+     try{sessionStorage.removeItem('lh_reloaded');}catch(e){}
+     location.reload();
+   }).catch(()=>{errEl.textContent='No answer from the server';});
+}
+function boot(){
+  let msg='';try{if(sessionStorage.getItem('lh_expired')==='1'){msg='Session expired - please log in again';sessionStorage.removeItem('lh_expired');}}catch(e){}
+  fetch('api/whoami',{cache:'no-store'}).then(r=>r.json()).then(w=>{
+    if(w.auth){try{sessionStorage.removeItem('lh_reloaded');}catch(e){}}
+    if(!w.auth&&!w.view_open){showLogin(msg);return;}
+    load();
+  }).catch(()=>setTimeout(boot,3000));
+}
+function load(keepStream){
+  fetch('api/snapshot',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(d=>{
+    S.settings=d.settings;S.nets=d.nets;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
+    buildTabs();buildOverview();slots().forEach(paintStatus);
+    let want=location.hash.slice(1);
+    if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
+    show(want||'overview');
+    if(!keepStream&&!S.es)stream();
+  }).catch(x=>{if(x!==0)setTimeout(()=>load(keepStream),3000);});
+}
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);});
+$('set').addEventListener('input',onSetInput);
+$('set').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')onSetInput(e);});
+$('set').addEventListener('click',onSetClick);
+window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
+$('pause').addEventListener('click',()=>{
+  S.paused=!S.paused;$('pause').setAttribute('aria-pressed',String(S.paused));$('pause').textContent=S.paused?'Resume':'Pause';
+  if(!S.paused){const b=S.buf;S.buf=[];b.forEach(apply);$('newcount').textContent='';}
+});
+$('loginform').addEventListener('submit',e=>{e.preventDefault();doLogin($('pw').value,$('lerr'));});
+$('set').addEventListener('keydown',e=>{if(e.target.id==='pw2'&&e.key==='Enter')doLogin(e.target.value,$('lerr2'));});
+$('logout').addEventListener('click',()=>{fetch('api/logout',{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'}}).finally(()=>{try{sessionStorage.removeItem('lh_reloaded');}catch(e){}location.reload();});});
+boot();
+}
+</script>
+</body>
+</html>
+"""
+
+
+def _write_launcher():
+    launcher_write(_LAUNCHER_PATH, _LAUNCHER_CODE)
+
+
+def _systemctl(*args, timeout=120):
+    try:
+        return subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["systemctl", *args], 1, "", "systemctl %s timed out" % " ".join(args))
+    except OSError as exc:
+        return subprocess.CompletedProcess(["systemctl", *args], 1, "", "systemctl %s: %s" % (" ".join(args), exc))
+
+
+def _replace_link(path, target):
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    os.symlink(target, tmp)
+    os.replace(tmp, path)
+
+
+def service_content(run_path):
+    return """[Unit]
+Description=Last Heard: live key-ups from BrandMeister, TGIF, this ASL3 node and more
+After=network-online.target asterisk.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 %s %s
+Restart=always
+RestartSec=3s
+TimeoutStartSec=60
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+""" % (_LAUNCHER_PATH, run_path)
+
+
+def install_service():
+    if os.geteuid() != 0:
+        print("Error: installing needs root. Run with sudo.")
+        sys.exit(1)
+    current = os.path.realpath(__file__)
+    print("Installing %s v%s..." % (APP_NAME, VERSION))
+    os.makedirs(INSTALL_DIR, mode=0o755, exist_ok=True)
+    os.chmod(INSTALL_DIR, 0o755)
+    dest = os.path.join(INSTALL_DIR, os.path.basename(current))
+    if current != dest:
+        tmp = "%s.%s.tmp" % (dest, secrets.token_hex(4))
+        shutil.copy2(current, tmp)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, dest)
+        print("  [+] Copied %s -> %s" % (os.path.basename(current), dest))
+    os.chmod(dest, 0o755)
+    _replace_link(INSTALL_BIN_PATH, dest)
+    print("  [+] Symlinked %s -> %s" % (INSTALL_BIN_PATH, dest))
+    _write_launcher()
+    s = load_settings()
+    if not os.path.exists(CONF_PATH):
+        write_settings(s)
+        print("  [+] Wrote %s" % CONF_PATH)
+    atomic_write(SYSTEMD_SERVICE_PATH, service_content(INSTALL_BIN_PATH), mode=0o644)
+    print("  [+] Wrote %s" % SYSTEMD_SERVICE_PATH)
+    try:
+        mark, msg = open_firewall_port(PORT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        mark, msg = "!", "could not open the firewall port: %s" % exc
+    print("  [%s] %s" % (mark, msg))
+    for args in (("daemon-reload",), ("enable", SERVICE_NAME)):
+        r = _systemctl(*args)
+        if r.returncode != 0:
+            print("  [!] systemctl %s failed: %s" % (" ".join(args), (r.stderr or r.stdout).strip()))
+    r = _systemctl("restart", SERVICE_NAME)
+    if r.returncode != 0:
+        print("  [!] systemctl restart failed: %s" % (r.stderr or r.stdout).strip())
+        sys.exit(1)
+    print("  [+] %s enabled and started" % SERVICE_NAME)
+    for name in os.listdir(INSTALL_DIR):
+        old = os.path.join(INSTALL_DIR, name)
+        if old != dest and name.endswith(".py") and os.path.isfile(old) and not os.path.islink(old):
+            os.remove(old)
+            print("  [-] Removed the previous version %s" % old)
+    scheme = "https" if s["server"].get("https", True) else "http"
+    print("Open %s://<node-address>:%d and log in with the root password." % (scheme, PORT))
+
+
+def uninstall_service():
+    if os.geteuid() != 0:
+        print("Error: uninstalling needs root. Run with sudo.")
+        sys.exit(1)
+    print("Removing %s..." % APP_NAME)
+    _systemctl("disable", "--now", SERVICE_NAME)
+    for p in (SYSTEMD_SERVICE_PATH, INSTALL_BIN_PATH):
+        if os.path.lexists(p):
+            os.remove(p)
+            print("  [-] Removed %s" % p)
+    _systemctl("daemon-reload")
+    if os.path.isdir(INSTALL_DIR):
+        shutil.rmtree(INSTALL_DIR, ignore_errors=True)
+        print("  [-] Removed %s" % INSTALL_DIR)
+    if os.path.isdir(RUN_DIR):
+        shutil.rmtree(RUN_DIR, ignore_errors=True)
+    launcher_remove(_LAUNCHER_PATH, _SYSTEMD_UNIT_DIR)
+    print("  Settings kept in %s" % CONF_PATH)
+    try:
+        mark, msg = close_firewall_port(PORT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        mark, msg = "!", "could not close the firewall port: %s" % exc
+    print("  [%s] %s" % (mark, msg))
+
+
+def run_server(port):
+    HUB.settings = load_settings()
+    try:
+        os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
+    except OSError as exc:
+        log_event("Can't create %s: %s" % (RUN_DIR, exc), "warn")
+    for nid in HUB.settings["networks"]:
+        HUB.status.setdefault(nid, {"state": "off", "msg": "", "since": 0})
+    try:
+        httpd = Server(("0.0.0.0", port), Handler)
+    except OSError as exc:
+        log_event("Cannot listen on port %d: %s" % (port, exc), "err")
+        return 1
+    https = bool(HUB.settings["server"].get("https", True))
+    tls_dir = (tls_node_dir(NODE_TLS_DIR, TLS_SOURCES, "lastheard", log_event) if https else None) or TLS_DIR
+    note = tls_start(httpd, https, tls_dir, "lastheard", log_event)
+    if note:
+        log_event(note, "warn")
+    scheme = "https" if httpd.ssl_ctx is not None else "http"
+    tool_announce("lastheard", port, scheme, VERSION)
+    start_feeds()
+    threading.Thread(target=tgnames_loop, daemon=True, name="tgnames").start()
+    threading.Thread(target=housekeeping_loop, daemon=True, name="housekeeping").start()
+    log_event("%s v%s on %s port %d" % (APP_NAME, VERSION, scheme, port), "ok")
+    sd_notify("READY=1")
+
+    def _on_term(signum, frame):
+        threading.Thread(target=httpd.shutdown, name="shutdown", daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _on_term)
+    try:
+        httpd.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sd_notify("STOPPING=1")
+        HUB.close_clients()
+        httpd.server_close()
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="%s v%s: live key-ups from several networks" % (APP_NAME, VERSION))
+    parser.add_argument("--install", action="store_true", help="Install as a systemd service & start")
+    parser.add_argument("--uninstall", action="store_true", help="Stop & remove the systemd service")
+    parser.add_argument("--port", type=int, default=PORT, help="Port to listen on (default %d)" % PORT)
+    parser.add_argument("--version", action="version", version="%s %s (%s)" % (APP_NAME, VERSION, DATE_STR))
+    args = parser.parse_args()
+    if args.install:
+        install_service()
+        return 0
+    if args.uninstall:
+        uninstall_service()
+        return 0
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be 1 to 65535")
+    return run_server(args.port)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

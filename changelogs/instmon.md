@@ -1,6 +1,16 @@
 # instmon changelog
 
-Current file: `instmon_v2_126_0_20261215.py`.
+Current file: `instmon_v2_127_0_20261216.py`.
+
+## 2.127.0 (2026-12-16)
+
+Last Heard is a managed tool. This is a release: new component.
+
+- **Last Heard card:** Install, Uninstall, Start and Stop for `lastheard.service` (https, port 8992).
+- **Library:** its own `lastheard` folder, upload and USB import entries (`.py`), home-folder scan for `lastheard*.py`.
+- **Updates:** GitHub updates and a Full Update step (after Pi-Piper TTS, before Node Controller).
+- **Logs and purge:** its unit in the suite log; its `lastheard_session` cookie in the Full Update purge.
+- `DATE_STR` now matches the release date (it still said 2026-11-16).
 
 ## 2.126.0 (2026-12-15)
 

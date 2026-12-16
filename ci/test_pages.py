@@ -35,6 +35,7 @@ PAGE_CASES = {
     "nodetalker": {"title": "Node Talker", "tabs": None, "click": []},
     "noderecorder": {"title": "Node Recorder", "tabs": None, "click": []},
     "nodemon": {"title": "Node Monitor", "tabs": None, "click": []},
+    "lastheard": {"title": "Last Heard", "tabs": None, "click": []},
     "nodecontrol_login": {"server": "nodecontrol", "title": "Node Controller", "tabs": NC_FULL_TABS, "click": [], "login": True},
     "nodecontrol_pi02w_login": {"server": "nodecontrol_pi02w", "title": "Node Controller", "tabs": NC_PI02W_TABS, "click": [], "login": True},
     "nodetalker_login": {"server": "nodetalker", "title": "Node Talker", "tabs": NT_TABS, "click": [], "login": True},

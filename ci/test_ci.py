@@ -3875,6 +3875,67 @@ class InstmonNodemonTests(unittest.TestCase):
         self.assertIn("nodemon", self.m.SL_UNITS)
 
 
+class InstmonLastheardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp0 = tempfile.mkdtemp()
+        cls.m = load_instmon({"INSTMON_LIBRARY_DIR": os.path.join(cls.tmp0, "lib"),
+                              "INSTMON_CONFIG_DIR": os.path.join(cls.tmp0, "cfg")})
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp0, True)
+
+    def lastheard(self):
+        return next(c for c in self.m.COMPONENTS if c["category"] == "lastheard")
+
+    def lastheard_file(self):
+        import glob
+        return sorted(glob.glob(os.path.join(HERE, "..", "lastheard_v*.py")))[-1]
+
+    def test_registry_entry_is_complete(self):
+        m, c = self.m, self.lastheard()
+        self.assertEqual((c["name"], c["service"], c["port"], c.get("scheme", "http")), ("Last Heard", "lastheard", 8992, "https"))
+        self.assertEqual(c["install_link"], "/usr/local/bin/lastheard.py")
+        self.assertEqual(c["unit_paths"], {"lastheard": ("/usr/local/bin/lastheard.py", "/usr/local/lib/asl_dvs/lastheard")})
+        for table in (m.LIB_SUBDIRS, m.ALLOWED_EXT, m._FU_DEFAULT_STEM):
+            self.assertIn("lastheard", table)
+        self.assertIn("lastheard", m.INSTALLABLE_CATEGORIES)
+        self.assertIn("lastheard", m.GH_CATEGORIES)
+        self.assertIn("lastheard", [g[1] for g in m._LIBRARY_GROUPS])
+        self.assertLess(m.FU_ORDER.index("lastheard"), m.FU_ORDER.index("instmon"))
+        self.assertEqual(m.ALLOWED_EXT["lastheard"], (".py",))
+        self.assertIn("lastheard_session", m._PURGE_COOKIES)
+        with open(self.m.__file__, encoding="utf-8") as fh:
+            self.assertIn('<option value="lastheard">Last Heard (.py)</option>', fh.read())
+
+    def test_port_and_cookie_match_the_tool(self):
+        with open(self.lastheard_file(), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertRegex(src, r"(?m)^PORT = 8992$")
+        self.assertIn('_SESSION_COOKIE_NAME = "lastheard_session"', src)
+
+    def test_lastheard_files_are_recognised_by_name_and_by_content(self):
+        m = self.m
+        path = self.lastheard_file()
+        name = os.path.basename(path)
+        self.assertEqual(m._gh_kind_for_name(name), ("lastheard", "lastheard*.py"))
+        self.assertEqual(m._fu_stem_of_name(name), "lastheard")
+        with open(path, encoding="utf-8") as fh:
+            version, self_install, self_uninstall = m._scan_header_text(fh.read())
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertTrue(self_install)
+        self.assertTrue(self_uninstall)
+
+    def test_nothing_else_claims_lastheard_files(self):
+        for name in ("sysmon_v1_0_0_20261101.py", "nodemon_v0_11_5_20261215.py", "nodetalker_v0_1_0_20261101.py"):
+            self.assertNotEqual(self.m._gh_kind_for_name(name)[0], "lastheard")
+
+    def test_home_scan_and_unit_logs(self):
+        self.assertIn(("lastheard", ["lastheard*.py"]), self.m.HOME_SCAN_PATTERN_MAP)
+        self.assertIn("lastheard", self.m.SL_UNITS)
+
+
 class InstmonTermonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -3920,7 +3981,7 @@ class InstmonTermonTests(unittest.TestCase):
         for other in m.COMPONENTS:
             if other is not c:
                 self.assertEqual(other.get("scheme", "http"),
-                                 "https" if other["name"] in ("SysMon", "Node Talker", "Node Recorder", "Terminal Monitor", "Node Monitor") else "http", other["name"])
+                                 "https" if other["name"] in ("SysMon", "Node Talker", "Node Recorder", "Terminal Monitor", "Node Monitor", "Last Heard") else "http", other["name"])
 
     def test_termon_files_are_recognised_by_name_and_by_content(self):
         m = self.m

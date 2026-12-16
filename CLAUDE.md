@@ -1212,6 +1212,32 @@
   exists first):
   `https://github.com/kd8pgk/ASL-DVS/releases/download/nullreader-reflow-android-vX.Y.Z/NullReaderReflow-X.Y.Z.apk`
 
+## Last Heard Mobile (`lastheard-android/`)
+
+- **Last Heard Mobile** is a small Android client for Last Heard
+  (`lastheard_v*.py`), Kotlin/Gradle in its own top-level folder. Package
+  `io.github.kd8pgk.lastheard` (never changes), its own `app/debug.keystore`
+  (committed, not shared). Not on the stable/testing channels.
+- **It looks and works like Node Talker Mobile:** the same colours, theme,
+  splash, node list (Add node; press and hold for Edit, Delete, Forget its
+  certificate), node dialog and error screen with Retry and Back. A change to
+  that look in Node Talker Mobile is not copied here on its own.
+- A node is a name, an address, a port (8992) and HTTPS (on by default). The
+  node's own certificate is trusted by its SHA-256 fingerprint, only for the
+  node's own origin. Only `http`/`https` links leave the app, to the browser.
+  File and content access are off. Only the `INTERNET` permission.
+- **Version** is `appVersion` (`X.Y.Z`) in
+  `lastheard-android/app/build.gradle.kts`; any change raises it and adds an
+  entry at the top of `changelogs/lastheard_android.md` with its "Current
+  version" line updated (`check_android_app`). No comments in its Kotlin or
+  Gradle files; no libraries beyond the Kotlin standard library (and JUnit for
+  tests).
+- The `lastheard-android` workflow builds, tests and lints every change and,
+  on `main`, publishes a pre-release `lastheard-android-vX.Y.Z`.
+- **After a build is merged, post its APK download link** (check the release
+  exists first):
+  `https://github.com/kd8pgk/ASL-DVS/releases/download/lastheard-android-vX.Y.Z/LastHeardMobile-X.Y.Z.apk`
+
 ## Workflow
 
 - After a build is pushed, open the pull request and merge it, without
