@@ -194,6 +194,8 @@ jobs:
         run: sudo env PATH="$PATH" python3 ci/test_termon.py
       - name: Node Monitor tests (nodemon)
         run: python3 ci/test_nodemon.py
+      - name: Last Heard tests (lastheard)
+        run: python3 ci/test_lastheard.py
       - name: Nodemon quick-link tests (Node Talker, Node Recorder, SysMon, Node Controller)
         run: python3 ci/test_nodemon_links.py
       - name: Quick-link scheme tests (every tool)

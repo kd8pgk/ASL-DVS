@@ -41,6 +41,8 @@ EXPECT = {
                         "after_login": ("/api/output/delete", "xhr")},
     "nodemon": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
                 "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
+    "lastheard": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
+                  "proxy_loopback": True, "after_login": ("/api/settings", "xhr")},
 }
 
 KNOWN_GAPS = {}
