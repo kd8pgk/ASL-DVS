@@ -71,6 +71,7 @@ class ViewerActivity : Activity() {
         if (::web.isInitialized && error.visibility != View.VISIBLE && web.canGoBack()) web.goBack() else finish()
     }
 
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         goBack()
