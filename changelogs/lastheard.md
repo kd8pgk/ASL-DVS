@@ -19,7 +19,7 @@ Current file: `lastheard_v0_7_0_20261216.py`. Newest entries first.
 - **Fixed: talkgroup names** were cached by network, so a changed names address kept the old names for a day; the cache now follows the address.
 - **ASL3 AMI port** left at 0 (the new default) takes the port from `manager.conf`; before, 5038 was always used.
 - Checks of the AMI user: a saved user without a secret takes the secret from `manager.conf` when the names match.
-- The page uses the suite's Readex Pro font and the shared login screen; the header says "Last Heard".
+- **The shared Node Control look**: the suite's colours, Readex Pro, font sizes, amber title bar, upper-case tabs and buttons, cards and the shared login screen (`ci/check_repo.py` now checks it). The header says "Last Heard".
 - Tests: `ci/test_lastheard.py` (parsers, settings, a fake Asterisk, a fake socket.io feed, login, logout and the live stream); Last Heard is in the server, security, install, page and logout tests.
 
 ## 0.6.0 (2026-12-16)

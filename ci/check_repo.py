@@ -37,6 +37,9 @@ NULLREADER_ANDROID_LOG = "changelogs/nullreader_android.md"
 NULLREADER_REFLOW_DIR = "nullreader-reflow-android/"
 NULLREADER_REFLOW_GRADLE = "nullreader-reflow-android/app/build.gradle.kts"
 NULLREADER_REFLOW_LOG = "changelogs/nullreader_reflow_android.md"
+LASTHEARD_ANDROID_DIR = "lastheard-android/"
+LASTHEARD_ANDROID_GRADLE = "lastheard-android/app/build.gradle.kts"
+LASTHEARD_ANDROID_LOG = "changelogs/lastheard_android.md"
 DESKTOP_DIR = "desktop/"
 DESKTOP_PACKAGE = "desktop/package.json"
 DESKTOP_LOG = "changelogs/nodecontroller_desktop.md"
@@ -1007,6 +1010,7 @@ def main():
     check_android_app(base, added + modified + deleted, NULLDOWNLOADER_ANDROID_DIR, NULLDOWNLOADER_ANDROID_GRADLE, NULLDOWNLOADER_ANDROID_LOG)
     check_android_app(base, added + modified + deleted, NULLREADER_ANDROID_DIR, NULLREADER_ANDROID_GRADLE, NULLREADER_ANDROID_LOG)
     check_android_app(base, added + modified + deleted, NULLREADER_REFLOW_DIR, NULLREADER_REFLOW_GRADLE, NULLREADER_REFLOW_LOG)
+    check_android_app(base, added + modified + deleted, LASTHEARD_ANDROID_DIR, LASTHEARD_ANDROID_GRADLE, LASTHEARD_ANDROID_LOG)
     check_desktop(base, [p for p in added + modified + deleted if not p.startswith("desktop/node_modules/")])
     check_nullbrowser(base, [p for p in added + modified + deleted if not p.startswith("nullbrowser/node_modules/")])
     check_downloader(base, [p for p in added + modified + deleted if not p.startswith("nulldownloader/node_modules/")])
