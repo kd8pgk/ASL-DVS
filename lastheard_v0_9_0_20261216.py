@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -999,6 +999,8 @@ DEFAULT_NETWORKS = OrderedDict([
         "join": "everything", "history": 200,
         "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
         "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "https://brandmeister.network/?page=lh",
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
     ("tgif", {
         "name": "TGIF", "type": "tgif", "enabled": True,
@@ -1006,6 +1008,8 @@ DEFAULT_NETWORKS = OrderedDict([
         "path": "/socket.io", "join": "", "event": "", "history": 200,
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
         "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
     ("asl3", {
         "name": "ASL3", "type": "asl3", "enabled": True,
@@ -1018,6 +1022,8 @@ DEFAULT_NETWORKS = OrderedDict([
         "url": "https://hamunited.com/pages/home_live_data.php", "poll": 10, "utc": True, "tz": "America/Chicago",
         "path": "/socket.io", "join": "", "event": "", "tg_names_url": "",
         "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "https://hamunited.com/",
+        "page_w": 1300, "crop_x": 56, "crop_y": 1162, "crop_w": 1188,
     }),
 ])
 DEFAULT_SLOTS = ["brandmeister", "tgif", "asl3", "hamsunited"]
@@ -2485,6 +2491,9 @@ def start_feeds():
             if not nd.get("enabled"):
                 HUB.set_status(nid, "off", "Turned off in Settings")
                 continue
+            if shows_page(nd):
+                HUB.set_status(nid, "live", "Showing the web page")
+                continue
             cls = FEED_CLASSES.get(nd.get("type"))
             if not cls:
                 HUB.set_status(nid, "setup", "Unknown feed type - pick one in Settings")
@@ -2492,6 +2501,31 @@ def start_feeds():
             f = cls(nid, dict(nd))
             FEEDS[nid] = f
             f.start()
+
+
+def shows_page(nd):
+    return bool(nd.get("webview") and nd.get("page_url") and nd.get("type") != "asl3")
+
+
+def page_origin(url):
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return ""
+    if u.scheme not in ("http", "https") or not u.netloc or u.username or u.password:
+        return ""
+    if any(not (ch.isalnum() or ch in ".-:[]") for ch in u.netloc):
+        return ""
+    return "%s://%s" % (u.scheme, u.netloc.lower())
+
+
+def frame_origins(settings):
+    out = []
+    for nd in settings.get("networks", {}).values():
+        o = page_origin(nd.get("page_url")) if nd.get("type") != "asl3" else ""
+        if o and o not in out:
+            out.append(o)
+    return out
 
 
 def housekeeping_loop():
@@ -2511,7 +2545,8 @@ FIELD_SPEC = {
     "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (20, 1000)),
     "tgs": ("list", 400), "calls": ("list", 400), "node": ("list", 60),
     "ami_host": ("host", 64), "ami_port": ("int", (0, 65535)), "ami_user": ("text", 64),
-    "ami_secret": ("secret", 128),
+    "ami_secret": ("secret", 128), "webview": ("bool", None), "page_url": ("url", 300),
+    "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
 }
 
 
@@ -2719,9 +2754,10 @@ class Server(ThreadingHTTPServer):
         log_event("Request error from %s: %s" % (client_address[0] if client_address else "?", exc), "warn")
 
 
-def _csp(nonce):
+def _csp(nonce, frames=()):
     return ("default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+            "frame-src " + (" ".join(frames) if frames else "'none'") + "; "
             "base-uri 'none'; object-src 'none'; form-action 'self'")
 
 
@@ -2841,7 +2877,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             nonce = secrets.token_urlsafe(18)
             body = render_page(nonce)
-            self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce)})
+            with HUB.lock:
+                frames = frame_origins(HUB.settings)
+            self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce, frames)})
             self.wfile.write(body)
             return
         if path in ("/api/health", "/api/ping"):
@@ -3065,6 +3103,8 @@ section.on{display:flex}
 .r .c a:hover{text-decoration:underline}
 .r .g{color:var(--cyan);font-family:var(--mono);font-size:var(--fs-sm);text-align:right}
 .r.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
+.webbox{flex:1;position:relative;overflow:hidden;min-height:0;background:#fff}.webbox[hidden]{display:none}
+.webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 .r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
 @media (max-width:760px){#ov{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 88vw;scroll-snap-align:start}}
@@ -3086,7 +3126,8 @@ tr.live td{background:rgba(0,255,176,.08)}
 <section id="solo" class="solo" role="tabpanel">
 <div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="n" id="solocount"></span></div>
 <div class="msg" id="solomsg"></div>
-<div class="wrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
+<div class="webbox" id="solowebbox" hidden><iframe id="soloweb" title="Web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>
+<div class="wrap" id="solowrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
 </section>
 
 <style>
@@ -3106,6 +3147,12 @@ tr.live td{background:rgba(0,255,176,.08)}
 .bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg)}
 input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 summary{cursor:pointer;font-weight:600}
+#pickbox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex}
+#pickbox .pk{margin:8px;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--surface);border:1px solid var(--border2);border-radius:6px}
+#pickbox .pkh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}#pickbox .pkh input{width:6.5em;min-height:32px;padding:4px 6px;background:var(--bg);border:1px solid var(--border2);border-radius:4px}
+#pickbox .pks{flex:1;min-height:0;overflow:auto;border:1px solid var(--border2);background:#fff}
+#pickbox .pkz{position:relative;overflow:hidden}#pickbox iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
+#pickbox .pko{position:absolute;inset:0;cursor:crosshair;touch-action:none}#pickbox .pkr{position:absolute;border:2px solid var(--amber);background:rgba(255,184,0,.15)}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
 </style>
 <section id="set" role="tabpanel"></section>
@@ -3136,9 +3183,24 @@ function buildTabs(){
   const items=[['overview','Overview']].concat(slots().map(n=>['net-'+n,net(n).name||n])).concat([['settings','Settings']]);
   t.innerHTML=items.map(([id,label])=>'<button role="tab" data-tab="'+esc(id)+'" aria-selected="false">'+esc(label)+'</button>').join('');
 }
+function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&nd.type!=='asl3'&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
+function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
+function cropOf(nd){const W=Math.max(0,+nd.page_w||0);if(!W)return null;const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);let w=Math.max(0,+nd.crop_w||0);if(!w||x+w>W)w=Math.max(40,W-x);return {W,x,y,w};}
+function fitWeb(box){
+  const f=box.querySelector('iframe'),n=box.dataset.web;if(!f||!n)return;
+  const c=cropOf(net(n));
+  if(!c){f.style.width='100%';f.style.height='100%';f.style.transform='';return;}
+  const cw=box.clientWidth,ch=box.clientHeight;if(!cw||!ch)return;
+  const k=Math.min(1,cw/c.w);
+  f.style.width=c.W+'px';f.style.height=Math.ceil(c.y+ch/k)+'px';
+  f.style.transform='translate('+(-c.x*k)+'px,'+(-c.y*k)+'px) scale('+k+')';
+}
+const RO=new ResizeObserver(es=>es.forEach(e=>fitWeb(e.target)));
+function watchWeb(){document.querySelectorAll('.webbox[data-web]').forEach(b=>{RO.observe(b);fitWeb(b);});}
 function buildOverview(){
-  $('ov').innerHTML=slots().map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><b>'+esc(net(n).name||n)+'</b><span class="n" id="c-'+i+'"></span></div><div class="msg" id="m-'+i+'"></div><div class="list" id="l-'+i+'"></div></div>').join('');
+  $('ov').innerHTML=slots().map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><b>'+esc(net(n).name||n)+'</b><span class="n" id="c-'+i+'"></span></div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
   slots().forEach((n,i)=>{const l=$('l-'+i);l.innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>rowHtml(n,r)).join('');});
+  watchWeb();
 }
 function rowHtml(n,r){
   return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+esc(tgText(n,r))+'</span></div>';
@@ -3152,19 +3214,23 @@ function buildSolo(){
   $('soloname').textContent=net(n).name||n;
   const asl=net(n).type==='asl3';$('th-tg').textContent=asl?'Node':'Talkgroup';$('th-tgn').textContent=asl?'Location':'TG name';
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
+  const w=webOf(n),f=$('soloweb');
+  if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
+  const bx=$('solowebbox');bx.hidden=!w;$('solowrap').hidden=!!w;
+  if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
 const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
 const FIELDS={
- bm:['url','path','join','history','tgs','calls','keep','tg_names_url'],
- tgif:['url','history','tgs','calls','keep','tg_names_url'],
- hu:['url','poll','tz','tgs','calls','keep'],
- socketio:['url','path','event','join','tgs','calls','keep','tg_names_url'],
- json:['url','poll','utc','tgs','calls','keep','tg_names_url'],
- html:['url','poll','utc','tgs','calls','keep','tg_names_url'],
+ bm:['webview','page_url','pick','url','path','join','history','tgs','calls','keep','tg_names_url'],
+ tgif:['webview','page_url','pick','url','history','tgs','calls','keep','tg_names_url'],
+ hu:['webview','page_url','pick','url','poll','tz','tgs','calls','keep'],
+ socketio:['webview','page_url','pick','url','path','event','join','tgs','calls','keep','tg_names_url'],
+ json:['webview','page_url','pick','url','poll','utc','tgs','calls','keep','tg_names_url'],
+ html:['webview','page_url','pick','url','poll','utc','tgs','calls','keep','tg_names_url'],
  asl3:['node','ami_host','ami_port','ami_user','ami_secret','poll','tgs','calls','keep']};
-const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],tz:['Site time zone','America/Chicago'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
-const NUM={history:1,poll:1,keep:1,ami_port:1};
+const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
+const NUM={history:1,poll:1,keep:1,ami_port:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
@@ -3174,7 +3240,8 @@ function fieldHtml(id,nd,f){
   if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
   if(f==='ami_port')ph=String(info.ami_port_found||5038);
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
-  if(f==='utc')return '<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="utc"'+(v?' checked':'')+'> '+esc(label)+'</label>';
+  if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>'+['page_w','crop_x','crop_y','crop_w'].map(g=>fieldHtml(id,nd,g)).join('');}
+  if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
   if(f==='ami_secret')return '<label for="'+fid+'">'+esc(label)+'</label><span><input type="password" id="'+fid+'" data-n="'+esc(id)+'" data-f="ami_secret" autocomplete="new-password" placeholder="'+(nd.ami_secret_set?'saved - leave blank to keep':'not set (uses manager.conf)')+'" value="'+esc(v)+'">'+(nd.ami_secret_set?' <label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="ami_secret_clear"'+(nd.ami_secret_clear?' checked':'')+'> clear</label>':'')+'</span>';
   return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
 }
@@ -3221,6 +3288,33 @@ function onSetInput(e){
   if(f==='type'){buildSettings();setMsg('Not saved yet');}
   if(f==='name'){const o=document.querySelectorAll('select[data-slot] option[value="'+CSS.escape(n)+'"]');o.forEach(x=>x.textContent=el.value||n);}
 }
+function closePick(){const m=$('pickbox');if(m)m.remove();document.removeEventListener('keydown',pickKey);if(S.pickLay){window.removeEventListener('resize',S.pickLay);S.pickLay=null;}}
+function pickKey(e){if(e.key==='Escape')closePick();}
+function openPick(id){
+  closePick();
+  const d=draft(),nd=d.networks[id];if(!nd||!/^https?:\/\//.test(nd.page_url||'')){setMsg('Set the web page address first',true);return;}
+  const W=Math.max(320,Math.min(4000,+nd.page_w||1300)),H=6000;
+  const m=document.createElement('div');m.id='pickbox';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-label','Pick part of the page');
+  m.innerHTML='<div class="pk"><div class="pkh"><b>'+esc(nd.name||id)+'</b><span class="note">Scroll to the part you want, then drag a box around it. Page width</span><input id="pkw" type="number" min="320" max="4000" step="10" value="'+W+'"><button class="btn small" id="pkuse">Use box</button><button class="btn small" id="pkall">Whole page</button><button class="btn small" id="pkno">Cancel</button></div><div class="pks" id="pks"><div class="pkz" id="pkz"><iframe id="pkf" title="Page to pick from" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms"></iframe><div class="pko" id="pko"><div class="pkr" id="pkr" hidden></div></div></div></div><div class="note" id="pkmsg" role="status"></div></div>';
+  document.body.appendChild(m);
+  const sc=$('pks'),z=$('pkz'),f=$('pkf'),o=$('pko'),r=$('pkr');let k=1,box=null,st=null;
+  const c0=cropOf(nd);
+  function lay(){const w=Math.max(320,Math.min(4000,+$('pkw').value||1300));k=Math.min(1,(sc.clientWidth-2)/w);f.style.width=w+'px';f.style.height=H+'px';f.style.transform='scale('+k+')';z.style.width=Math.floor(w*k)+'px';z.style.height=Math.floor(H*k)+'px';drawBox();return w;}
+  function drawBox(){if(!box){r.hidden=true;return;}r.hidden=false;r.style.left=box.x*k+'px';r.style.top=box.y*k+'px';r.style.width=box.w*k+'px';r.style.height=box.h*k+'px';$('pkmsg').textContent='x '+box.x+', y '+box.y+', '+box.w+' wide';}
+  f.src=nd.page_url;let W0=lay();
+  if(c0&&c0.W===W0){box={x:c0.x,y:c0.y,w:c0.w,h:Math.round(400/k)};drawBox();setTimeout(()=>{sc.scrollTop=Math.max(0,c0.y*k-20);},50);}
+  $('pkw').addEventListener('change',()=>{box=null;W0=lay();});
+  const pt=e=>{const b=o.getBoundingClientRect();return {x:Math.max(0,Math.round((e.clientX-b.left)/k)),y:Math.max(0,Math.round((e.clientY-b.top)/k))};};
+  o.addEventListener('pointerdown',e=>{st=pt(e);box={x:st.x,y:st.y,w:0,h:0};o.setPointerCapture(e.pointerId);drawBox();e.preventDefault();});
+  o.addEventListener('pointermove',e=>{if(!st)return;const p=pt(e);box={x:Math.min(st.x,p.x),y:Math.min(st.y,p.y),w:Math.abs(p.x-st.x),h:Math.abs(p.y-st.y)};drawBox();});
+  o.addEventListener('pointerup',()=>{st=null;if(box&&(box.w<40||box.h<20)){box=null;drawBox();$('pkmsg').textContent='Drag a bigger box';}});
+  S.pickLay=lay;window.addEventListener('resize',lay);
+  $('pkno').addEventListener('click',closePick);
+  $('pkall').addEventListener('click',()=>{Object.assign(nd,{page_w:0,crop_x:0,crop_y:0,crop_w:0});S.dirty=true;closePick();buildSettings();setMsg('Whole page - Save to keep this');});
+  $('pkuse').addEventListener('click',()=>{if(!box){$('pkmsg').textContent='Drag a box first';return;}Object.assign(nd,{page_w:W0,crop_x:box.x,crop_y:box.y,crop_w:Math.min(box.w,W0-box.x)});S.dirty=true;closePick();buildSettings();setMsg('Part picked - Save to keep this');});
+  document.addEventListener('keydown',pickKey);
+  $('pkno').focus();
+}
 function slug(t){let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'net',x=b,i=2;while(draft().networks[x])x=b+'-'+(i++);return x;}
 function onSetClick(e){
   const b=e.target.closest('button');if(!b)return;
@@ -3231,6 +3325,7 @@ function onSetClick(e){
     if(Object.keys(d.networks).length>=12){setMsg('At most 12 networks',true);return;}
     d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:200,tg_names_url:''};
     S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
+  if(b.dataset.pick){openPick(b.dataset.pick);return;}
   if(b.dataset.del){delete d.networks[b.dataset.del];S.dirty=true;buildSettings();setMsg('Removed - Save to keep this');return;}
   if(b.id==='revert'){S.dirty=false;S.draft=null;buildSettings();setMsg('Changes undone');return;}
   if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
@@ -3248,10 +3343,10 @@ function post(url,body){
 function loadInfo(){if(!S.auth)return;fetch('api/settings-info',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(i=>{S.info=i;if(S.tab==='settings'&&!S.dirty)buildSettings();}).catch(()=>{});}
 function paintStatus(n){
   const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
-  const cnt=S.nets[n]?S.nets[n].rows.length:0;
+  const cnt=webOf(n)?'':(S.nets[n]?S.nets[n].rows.length:0);
   const msg=st.state==='live'?'':(st.msg||STATE[st.state]||'');
   slots().forEach((m,i)=>{if(m!==n)return;$('d-'+i).className='dot '+st.state;$('d-'+i).title=STATE[st.state]||st.state;$('c-'+i).textContent=cnt;$('m-'+i).textContent=msg;});
-  if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt+' rows';$('solomsg').textContent=msg;}
+  if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt===''?'web page':cnt+' rows';$('solomsg').textContent=msg;}
 }
 function show(tab){
   if(!['overview','settings'].includes(tab)&&!(tab.startsWith('net-')&&slots().includes(tab.slice(4))))tab='overview';
@@ -3324,6 +3419,9 @@ function boot(){
 }
 function load(keepStream){
   fetch('api/snapshot',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(d=>{
+    const wk=JSON.stringify(Object.values((d.settings||{}).networks||{}).map(x=>x.type!=='asl3'?(x.page_url||''):''));
+    if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
+    S.webKey=wk;
     S.settings=d.settings;S.nets=d.nets;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
     buildTabs();buildOverview();slots().forEach(paintStatus);
     let want=location.hash.slice(1);
