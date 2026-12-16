@@ -400,6 +400,214 @@ class SocketIOCase(unittest.TestCase):
         self.assertEqual(f.rooms(), ["a", "b"])
 
 
+def tgif_rec(sid, rid, call, ts, tg=31665, rpt=318000001):
+    return {"streamid": sid, "radio_id": rid, "callsign": call, "shortname": "Ann", "name": "Ann ",
+            "talkgroup": tg, "talkgroup_name": "Ohio ", "repeater_id": rpt, "rptcallsign": "n8rpt",
+            "timestamp": ts}
+
+
+class FakeTgif(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, answer=200):
+        self.answer = answer
+        self.got = []
+        super().__init__(("127.0.0.1", 0), TgifHandler)
+
+
+class TgifHandler(SIOHandler):
+    def handle(self):
+        key, path = "", ""
+        while True:
+            line = self.rfile.readline().decode().strip()
+            if not line:
+                break
+            if line.startswith("GET "):
+                path = line.split()[1]
+            if line.lower().startswith("sec-websocket-key:"):
+                key = line.split(":", 1)[1].strip()
+        self.server.got.append(path)
+        acc = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          "Sec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
+        self.wfile.write(ws_frame('0{"sid":"a","upgrades":[],"pingInterval":25000,"pingTimeout":5000}'))
+        self.wfile.write(ws_frame("40"))
+        now = int(time.time())
+        while True:
+            try:
+                op, text = self.read_frame()
+            except (ValueError, OSError):
+                return
+            if op == 8:
+                return
+            self.server.got.append(text)
+            if text == "40":
+                return
+            if not text.startswith("42"):
+                continue
+            ev = json.loads(text[2:])
+            if ev[0] == "handshake":
+                self.wfile.write(ws_frame("42" + json.dumps(["status", self.server.answer])))
+            elif ev[0] == "cli-state":
+                self.wfile.write(ws_frame("42" + json.dumps(["lastheard_backlog", [
+                    tgif_rec(1, 3100001, "k1old", now - 300), dict(tgif_rec(1, 0, "", now - 290), repeater_id=0)]])))
+                for rec in (tgif_rec(5, 3100005, "w8abc", now - 20), tgif_rec(5, 3100005, "w8abc", now - 5),
+                            tgif_rec(5, 0, "", now - 12, rpt=0), tgif_rec(5, 3100005, "w8abc", now - 11),
+                            tgif_rec(5, 3100009, "k8new", now - 8), tgif_rec(77, 3100077, "", now - 2, tg=0)):
+                    self.wfile.write(ws_frame("42" + json.dumps(["lastheard", rec])))
+
+
+class TgifCase(unittest.TestCase):
+    def setUp(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        lh.HUB.status.clear()
+
+    def run_feed(self, srv, until):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        nd = dict(lh.DEFAULT_NETWORKS["tgif"], url="http://127.0.0.1:%d" % srv.server_address[1])
+        feed = lh.TgifFeed("tgif", nd)
+        feed.start()
+        try:
+            return wait_for(until)
+        finally:
+            feed.stop()
+            feed.join(5)
+            srv.shutdown()
+            srv.server_close()
+            self.assertFalse(feed.is_alive())
+
+    def test_live_watch_rows(self):
+        srv = FakeTgif()
+        self.assertTrue(self.run_feed(srv, lambda: len(lh.HUB.rows.get("tgif", {})) == 4))
+        self.assertTrue(srv.got[0].startswith("/socket.io/?EIO=3&transport=websocket"))
+        self.assertNotIn("40", srv.got)
+        self.assertEqual(json.loads(srv.got[1][2:]), ["handshake", ""])
+        rows = list(lh.HUB.rows["tgif"].values())
+        self.assertEqual([r["call"] for r in rows], ["K1OLD", "W8ABC", "W8ABC", "K8NEW"])
+        old, first, second, new = rows
+        self.assertEqual((old["live"], old["dur"], old["tg"], old["tgname"], old["via"], old["name"]),
+                         (False, None, "31665", "Ohio", "N8RPT", "Ann"))
+        self.assertEqual((first["live"], first["dur"]), (False, 8))
+        self.assertEqual((second["live"], second["dur"]), (False, 3))
+        self.assertEqual((new["live"], new["dur"], new["id"]), (True, None, 3100009))
+        self.assertEqual(lh.HUB.status["tgif"]["state"], "live")
+
+    def test_refused_sign_in_says_so(self):
+        srv = FakeTgif(answer=401)
+        self.assertTrue(self.run_feed(srv, lambda: lh.HUB.status.get("tgif", {}).get("state") == "error"))
+        self.assertIn("status 401", lh.HUB.status["tgif"]["msg"])
+        self.assertFalse(any(t.startswith('42["cli-state"') for t in srv.got))
+
+    def test_pinger_sends_engine_io_3_pings(self):
+        class WS:
+            sent = []
+
+            def send_text(self, t):
+                self.sent.append(t)
+                if len(self.sent) >= 3:
+                    feed.stopping.set()
+
+            def abort(self):
+                pass
+        feed = lh.TgifFeed("tgif", {})
+        ws = WS()
+        feed.conn = ws
+        feed.pinger(ws, 0.01)
+        self.assertEqual(ws.sent, ["2", "2", "2"])
+
+    def test_bad_records_are_skipped(self):
+        self.assertIsNone(lh.tgif_row({"streamid": 1, "talkgroup": 0}))
+        self.assertIsNone(lh.tgif_row({"talkgroup": 91}))
+        self.assertIsNone(lh.tgif_row("x"))
+        r = lh.tgif_row({"streamid": 2, "talkgroup": "91", "radio_id": 31, "timestamp": 1797449088})
+        self.assertEqual((r["call"], r["t"], r["k"]), ("31", 1797449088, "tgif:2:31:1797449088"))
+
+
+HU_REPLY = {"qso": 9, "repeaters": 0, "hotspots": 8, "activity": "<div>x</div>", "lastheard": (
+    "\n    <tr>\n        <td>2026-12-16</td>\n        <td>13:31:37</td>\n"
+    "        <td><a href='?page=operator&amp;id=3211718'>KF8COS</a></td>\n        <td>Jason</td>\n"
+    "        <td>31391</td>\n        <td>\n            <a href='?page=tg_profile&amp;id=31391'>Talkgroup 31391</a>"
+    "\n        </td>\n        <td>RX</td>\n    </tr>"
+    "<tr><td>2026-07-04</td><td>09:00:00</td><td>DMR-2348007</td><td>Unknown</td><td>2351</td><td>CQ UK</td>"
+    "<td>RX</td></tr><tr><td colspan=\"7\">No traffic</td></tr>"
+    "<tr><td>2026-12-16</td><td>25:00:00</td><td>W8BAD</td><td></td><td>91</td><td></td><td>RX</td></tr>")}
+
+
+class HamUnitedCase(unittest.TestCase):
+    def test_rows_and_site_time(self):
+        tz = lh.zone_of("America/Chicago")
+        if tz is None:
+            self.skipTest("no time zone data")
+        rows = lh.hu_records(json.dumps(HU_REPLY), tz, now=1797500000)
+        self.assertEqual(len(rows), 2)
+        a, b = rows
+        self.assertEqual((a["call"], a["name"], a["tg"], a["tgname"], a["live"], a["dur"]),
+                         ("KF8COS", "Jason", "31391", "Talkgroup 31391", False, None))
+        self.assertEqual(a["t"], 1797449497)
+        self.assertEqual((b["call"], b["name"], b["t"]), ("DMR-2348007", "", 1783173600))
+
+    def test_future_rows_and_bad_replies(self):
+        tz = lh.zone_of("UTC")
+        self.assertEqual(lh.hu_records(json.dumps(HU_REPLY), tz, now=1700000000), [])
+        for bad in ("[]", '{"qso": 1}', "not json"):
+            with self.assertRaises(ValueError):
+                lh.hu_records(bad, tz)
+        self.assertIsNone(lh.zone_of("Not/AZone"))
+
+    def test_feed_polls_the_dashboard(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        nd = dict(lh.DEFAULT_NETWORKS["hamsunited"], url="https://hamunited.invalid/x", poll=600)
+        feed = lh.HamUnitedFeed("hamsunited", nd)
+        with unittest.mock.patch.object(lh, "http_get_text", return_value=json.dumps(HU_REPLY)) as get:
+            feed.start()
+            try:
+                self.assertTrue(wait_for(lambda: len(lh.HUB.rows.get("hamsunited", {})) == 2))
+            finally:
+                feed.stop()
+                feed.join(5)
+        self.assertEqual(get.call_args[0][0], "https://hamunited.invalid/x")
+        self.assertEqual(lh.HUB.status["hamsunited"]["state"], "live")
+
+
+class OldDefaults(unittest.TestCase):
+    def load(self, nets):
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": nets, "slots": lh.DEFAULT_SLOTS}, fh)
+        try:
+            return lh.load_settings()["networks"]
+        finally:
+            os.remove(lh.CONF_PATH)
+
+    def test_untouched_old_defaults_move(self):
+        n = self.load({"tgif": {"type": "html", "url": "https://prime.tgif.network/lastheard.php", "tgs": "91"},
+                       "hamsunited": {"name": "Hams United", "type": "json", "url": "", "enabled": False}})
+        self.assertEqual((n["tgif"]["type"], n["tgif"]["url"], n["tgif"]["tgs"]),
+                         ("tgif", "https://prime.tgif.network", "91"))
+        self.assertEqual((n["hamsunited"]["type"], n["hamsunited"]["name"], n["hamsunited"]["enabled"]),
+                         ("hu", "Ham United", False))
+        self.assertEqual(n["hamsunited"]["url"], "https://hamunited.com/pages/home_live_data.php")
+
+    def test_changed_settings_stay(self):
+        n = self.load({"tgif": {"type": "html", "url": "https://example.org/lh"},
+                       "hamsunited": {"name": "My Room", "type": "json", "url": ""},
+                       "asl3": {"node": "652701"}})
+        self.assertEqual((n["tgif"]["type"], n["tgif"]["url"]), ("html", "https://example.org/lh"))
+        self.assertEqual((n["hamsunited"]["type"], n["hamsunited"]["name"]), ("hu", "My Room"))
+        self.assertEqual(n["asl3"]["type"], "asl3")
+        n = self.load({"hamsunited": {"type": "json", "url": "https://example.org/x.json"}})
+        self.assertEqual(n["hamsunited"]["type"], "json")
+
+    def test_time_zone_setting_is_checked(self):
+        old = lh.DEFAULT_NETWORKS["hamsunited"]
+        self.assertEqual(lh.check_network("hamsunited", {"tz": "America/New_York"}, old)["tz"], "America/New_York")
+        for bad in ("../etc/passwd", "/etc/x", "a b", "x;y"):
+            with self.assertRaises(lh.SettingsError):
+                lh.check_network("hamsunited", {"tz": bad}, old)
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
