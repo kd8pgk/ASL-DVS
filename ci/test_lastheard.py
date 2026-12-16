@@ -656,6 +656,102 @@ class WebView(unittest.TestCase):
         self.assertIs(lh.check_network("hamsunited", {"webview": "yes"}, old)["webview"], False)
 
 
+NC_SAMPLE = """# asl_dvs.conf
+[CONFIG]
+port=8080
+[STFU]
+network_url=https://hose.brandmeister.network/
+Ohio|3139|
+blank|000000
+Disconnect|4000|
+World|91|
+[DMR]
+blank|000000
+Local|9|
+Ohio again|3139|
+[DMR_SERVERS]
+TGIF|passw0rd|tgif.network:62031|https://tgif.network/activetg.php
+TGIF Two|secret|prime.tgif.network:62031|
+FreeDMR|passw0rd|freedmr.example.com:62031|
+[DMR_TGIF]
+Hams|31665|
+Parrot|9990|
+[DMR_TGIF_TWO]
+Ohio|31665|
+Net|31339|
+[DMR_FREEDMR]
+Free|2350|
+[XLX]
+blank|000000
+"""
+
+
+class NodeControllerFavorites(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(TMP, "asl_dvs.conf")
+        with open(self.path, "w") as fh:
+            fh.write(NC_SAMPLE)
+        self.fav = lh.read_nc_favorites(self.path)
+
+    def test_read_lists_and_skip(self):
+        self.assertEqual(self.fav["lists"]["STFU"], ["3139", "91"])
+        self.assertEqual(self.fav["lists"]["DMR"], ["9", "3139"])
+        self.assertEqual([x["name"] for x in self.fav["servers"]], ["TGIF", "TGIF Two", "FreeDMR"])
+        self.assertNotIn("password", json.dumps(self.fav))
+        self.assertNotIn("passw0rd", json.dumps(self.fav))
+        self.assertIsNone(lh.read_nc_favorites(os.path.join(TMP, "missing.conf")))
+
+    def test_every_tgif_server_and_the_dmr_list(self):
+        self.assertEqual(lh.nc_numbers(self.fav, ["TGIF", "DMR"]), ["31665", "9990", "31339", "9", "3139"])
+        self.assertEqual(lh.nc_numbers(self.fav, ["STFU"]), ["3139", "91"])
+        self.assertEqual(lh.nc_numbers(self.fav, ["DMR_FREEDMR"]), ["2350"])
+        self.assertEqual(lh.nc_numbers(None, ["STFU"]), [])
+        ids = [c["id"] for c in lh.nc_choices(self.fav)]
+        self.assertEqual(ids, ["STFU", "DMR", "TGIF", "DMR_TGIF", "DMR_TGIF_TWO", "DMR_FREEDMR"])
+
+    def test_fill_keeps_typed_lists_and_asl3(self):
+        s = lh.default_settings()
+        s["networks"]["hamsunited"]["tgs"] = "1"
+        s["networks"]["asl3"]["nc_lists"] = ["STFU"]
+        self.assertTrue(lh.nc_fill(s, self.fav))
+        n = s["networks"]
+        self.assertEqual(n["brandmeister"]["tgs"], "3139, 91")
+        self.assertEqual(n["tgif"]["tgs"], "31665, 9990, 31339, 9, 3139")
+        self.assertEqual((n["hamsunited"]["tgs"], n["asl3"]["tgs"]), ("1", ""))
+        self.assertFalse(lh.nc_fill(s, self.fav))
+        s["networks"]["brandmeister"]["tgs"] = "1"
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+            self.assertFalse(lh.nc_fill(s))
+        self.assertEqual(n["brandmeister"]["tgs"], "1")
+
+    def test_old_typed_talkgroups_are_not_taken_over(self):
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": {"brandmeister": {"tgs": "91, 3100"}, "tgif": {"tgs": ""}},
+                       "slots": lh.DEFAULT_SLOTS}, fh)
+        try:
+            n = lh.load_settings()["networks"]
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertEqual((n["brandmeister"]["nc_lists"], n["brandmeister"]["tgs"]), ([], "91, 3100"))
+        self.assertEqual(n["tgif"]["nc_lists"], ["TGIF", "DMR"])
+
+    def test_choices_are_checked(self):
+        old = lh.DEFAULT_NETWORKS["tgif"]
+        self.assertEqual(lh.check_network("tgif", {"nc_lists": ["tgif", "DMR", "DMR"]}, old)["nc_lists"],
+                         ["TGIF", "DMR"])
+        for bad in ("STFU", ["a b"], ["x" * 50], [1, "../x"], ["DMR"] * 21):
+            with self.assertRaises(lh.SettingsError):
+                lh.check_network("tgif", {"nc_lists": bad}, old)
+
+    def test_settings_info_lists_them(self):
+        with unittest.mock.patch.object(lh, "NC_CONF", self.path):
+            info = lh.settings_info()
+        self.assertTrue(info["nc"]["found"])
+        self.assertEqual(info["nc"]["lists"][0], {"id": "STFU", "label": "STFU (BrandMeister)", "tgs": ["3139", "91"]})
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+            self.assertFalse(lh.settings_info()["nc"]["found"])
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

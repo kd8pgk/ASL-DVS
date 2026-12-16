@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_9_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_10_0_20261216.py`. Newest entries first.
+
+## 0.10.0 (2026-12-16)
+
+- **Talkgroups from Node Controller's favorites.** Under **Only these talkgroups**, each network (not ASL3) lists Node Controller's favorite lists from `/etc/asl_dvs/asl_dvs.conf`: **STFU (BrandMeister)**, **DMR (general list)**, **Every TGIF server** (each DMR server whose name or address has "tgif" in it, so more than one is covered) and each DMR server by name, with the numbers in each. Ticking one or more keeps the field in step: Last Heard fills it with their talkgroups (duplicates removed, blank rows and talkgroup 4000 left out), re-reads the file when it changes (checked each minute) and on every Save, and the field is read-only while a list is ticked. Untick them all to type your own again.
+- **Defaults:** BrandMeister follows STFU; TGIF follows every TGIF server and the general DMR list; Ham United follows nothing. A node whose saved settings already have typed talkgroups keeps them (no list ticked). BrandMeister with talkgroups set joins only those talkgroups, as before.
+- Only the talkgroup numbers and server names are read; DMR server passwords are not kept or shown. Without Node Controller the lists say they were not found and nothing changes.
+- This is a release: new settings and behaviour.
 
 ## 0.9.0 (2026-12-16)
 
