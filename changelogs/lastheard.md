@@ -1,6 +1,15 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_12_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_13_0_20261216.py`. Newest entries first.
+
+## 0.13.0 (2026-12-16)
+
+- **AllStar Favorites.** A new built-in tab watches the AllStar nodes in Node Controller's AllStar favorites (`[ASL]`), kept in step like the talkgroup lists (tick **AllStar favorites**, or type node numbers; 20 at most). A new feed type, **AllStar nodes, through AllStarLink stats**, reads each node's record from `stats.allstarlink.org/api/stats/<node>` one at a time, at most one request every 3 seconds (AllStarLink allows 30 a minute), and backs off for 2 minutes when asked to slow down. A node seen keyed is a live row (callsign, node, location, how many nodes it links) closed with its length when it unkeys; key-ups that happened between two checks are one row ("3 key-ups between checks"). It shows which node is keyed, not who is talking. It feeds **Active now**.
+- **AllStar Keyed.** A new built-in tab shows AllStarLink's Keyed Nodes page (every AllStar node keyed right now) as a web page. It is read only by your browser: its robots.txt asks programs not to fetch it, so Last Heard never does.
+- **Reload the page every (seconds).** A web page view can reload itself while it is on screen (0 = never, at least 30). AllStar Keyed starts at 60.
+- **The ASL3 tab is gone.** AllStar Favorites and AllStar Keyed take its place; a saved ASL3 tab is dropped at start, and an Overview slot that held it shows AllStar Favorites. The **This node, through Asterisk** feed type is still there under **Add a network**.
+- **Tab order.** Overview, then the AllStar tabs (AllStar Favorites, AllStar Keyed), SvxLink, the DMR tabs, and Settings. The network cards in Settings follow the same order. A network you add with an AllStar feed type joins the AllStar group.
+- Node numbers read "Node 59436" on AllStar tabs and in Active now, and their callsigns link to the node's AllStarLink stats page.
 
 ## 0.12.0 (2026-12-16)
 
