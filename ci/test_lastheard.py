@@ -34,9 +34,12 @@ sys.modules["lastheard_under_test"] = lh
 spec.loader.exec_module(lh)
 
 
+REAL_TIME = time.time
+
+
 def wait_for(cond, seconds=5.0):
-    end = time.time() + seconds
-    while time.time() < end:
+    end = REAL_TIME() + seconds
+    while REAL_TIME() < end:
         if cond():
             return True
         time.sleep(0.05)
@@ -653,6 +656,186 @@ class SvxLinkCase(unittest.TestCase):
     def test_type_is_known(self):
         self.assertIs(lh.FEED_CLASSES["svx"], lh.SvxFeed)
         self.assertIn("svxlink", lh.default_settings()["networks"])
+
+
+def m17_mrefd(rows, tx=False):
+    head = ('<table class="table"><tr><th colspan="9"><table><tr><td><form><input name="f"> Apply</form></td>'
+            '</tr></table></th></tr><tr><th>#</th><th>Flag</th><th>Source</th><th>Location</th><th>Destination</th>'
+            '<th>Mode</th><th>Via / Peer</th><th>Last heard</th><th>Module</th></tr>')
+    body = ""
+    for i, (call, mod, clock, ago) in enumerate(rows):
+        img = '<img src="./images/tx.gif" height="20"/>' if tx and i == 0 else ""
+        body += ('<tr><td>%s%d</td><td><img src="./images/flags/us.svg"></td><td><a href="#">%s</a></td><td></td>'
+                 '<td>M17-TST %s</td><td>Stream</td><td>%s H</td><td>%s<br />%s ago</td><td>%s</td></tr>'
+                 % (img, i + 1, call, mod, call, clock, ago, mod))
+    return "<html><body><div>" + head + body + "</table></div></body></html>"
+
+
+def m17_xlxd(rows, tx=False):
+    body = ""
+    for i, (call, mod, clock) in enumerate(rows):
+        img = '<img src="./img/tx.gif" style="margin-top:3px;" height="20"/>' if tx and i == 0 else ""
+        body += ('<tr><td>%s%d</td><td><img src="./img/flags/us.png"></td><td><a href="#">%s</a></td><td>M17</td>'
+                 '<td><img src="./img/sat.png"></td><td>%s B</td><td>%s</td><td>%s</td></tr>'
+                 % (img, i + 1, call, call, clock, mod))
+    return ('<html><body><table width="100%"><tr><td><table class="listinguser"><tr><th>#</th><th>Flag</th>'
+            '<th>Callsign</th><th>Suffix</th><th>DPRS</th><th>Via / Peer</th><th>Last heard</th>'
+            '<th><img src="./img/ear.png" alt="Listening on"></th></tr>' + body +
+            '</table></td><td><table><tr><th>A</th></tr><tr><td>W1AW</td></tr></table></td></tr></table></body></html>')
+
+
+def utc(*a):
+    return int(lh._dt.datetime(*a, tzinfo=lh._dt.timezone.utc).timestamp())
+
+
+M17_FAVS = """[M17]
+# name|base|module|ip[|url]
+Test Ref C|M17-TST|C|ref.invalid|http://127.0.0.1:1/
+Test Ref all|M17-TST|@ALL|ref.invalid|http://127.0.0.1:1/
+M17-OLD|10.0.0.1
+blank|blank|@ALL|000000
+[ASL]
+Hub|2560
+"""
+
+
+class M17Case(unittest.TestCase):
+    NOW = utc(2026, 12, 17, 17, 0, 30)
+
+    def test_mrefd_learns_the_offset_from_ago(self):
+        page = lh.m17_table(m17_mrefd([("KB2OIE-9", "C", "2026-12-17 11:58", "2 minutes"),
+                                       ("K0EG", "A", "2026-12-17 09:00", "4 hours")], tx=True))
+        self.assertTrue(page["tx"])
+        mem = {}
+        rows = lh.m17_times(page, mem, self.NOW)
+        self.assertEqual(mem["off"], -5 * 3600)
+        self.assertEqual([(r["call"], r["mod"], r["tzq"], r["live"]) for r in rows],
+                         [("KB2OIE-9", "C", False, True), ("K0EG", "A", False, False)])
+        self.assertEqual(rows[0]["t"], utc(2026, 12, 17, 16, 58))
+        self.assertEqual(rows[1]["t"], utc(2026, 12, 17, 14, 0))
+        self.assertEqual(rows[0]["via"], "KB2OIE-9 H")
+
+    def test_xlxd_clock_until_the_offset_is_learned(self):
+        html = m17_xlxd([("KC2VRJ", "D", "17.12.2026 11:55"), ("SP2AHP", "A", "17.12.2026 08:46")])
+        page = lh.m17_table(html)
+        self.assertFalse(page["tx"])
+        mem = {}
+        rows = lh.m17_times(page, mem, self.NOW)
+        self.assertTrue(rows[0]["tzq"])
+        self.assertEqual(rows[0]["clock"], "17.12.2026 11:55")
+        self.assertEqual([r["mod"] for r in rows], ["D", "A"])
+        self.assertIsNone(mem.get("off"))
+        later = lh.m17_table(m17_xlxd([("W1AW", "D", "17.12.2026 12:01"), ("KC2VRJ", "D", "17.12.2026 11:55")]))
+        rows = lh.m17_times(later, mem, self.NOW + 60)
+        self.assertEqual(mem["off"], -5 * 3600)
+        self.assertEqual([(r["call"], r["tzq"], r["t"]) for r in rows],
+                         [("W1AW", False, utc(2026, 12, 17, 17, 1)), ("KC2VRJ", False, utc(2026, 12, 17, 16, 55))])
+
+    def test_xlxd_on_air_sets_the_offset(self):
+        mem = {}
+        rows = lh.m17_times(lh.m17_table(m17_xlxd([("PY2JD", "E", "17/12/2026, 18:00:10")], tx=True)), mem, self.NOW)
+        self.assertEqual(mem["off"], 3600)
+        self.assertTrue(rows[0]["live"])
+        self.assertEqual(rows[0]["t"], utc(2026, 12, 17, 17, 0, 10))
+
+    def test_no_table(self):
+        self.assertIsNone(lh.m17_table("<html><table><tr><th>Name</th></tr></table></html>"))
+        self.assertIsNone(lh.m17_table("not html at all <<<"))
+
+    def test_lim_json(self):
+        heard = [{"call": "OE5HWN   ", "room": "Z", "lastseen": "2026-12-17T13:50:44Z", "via": "OE5HWN"},
+                 {"call": "PA7LIM", "room": "A", "lastseen": "2026-12-17T14:10:00Z", "via": "PA7LIM"}, "junk"]
+        active = [{"Call": "DL1ABC", "room": "Z", "startPTT2": "2026-12-17T16:59:50Z", "suffix": "H"}]
+        rows = lh.m17_lim(heard, active, self.NOW)
+        self.assertEqual([(r["call"], r["mod"], r["live"]) for r in rows],
+                         [("DL1ABC", "Z", True), ("PA7LIM", "A", False), ("OE5HWN", "Z", False)])
+        self.assertTrue(lh.m17_is_lim('<script src="assets/js/david.js"></script>'))
+        self.assertFalse(lh.m17_is_lim(m17_mrefd([])))
+        z = lh.m17_board_row("M17-LIM", "Z", "LIM Z", rows)
+        self.assertEqual((z["call"], z["live"], z["tgname"]), ("DL1ABC", True, "Module Z"))
+
+    def test_board_row_follows_the_module(self):
+        got = [{"call": "A1A", "mod": "D", "t": 50, "tzq": False, "clock": "", "via": "", "live": True},
+               {"call": "B2B", "mod": "C", "t": 40, "tzq": False, "clock": "", "via": "X", "live": False}]
+        c = lh.m17_board_row("M17-TST", "C", "Test", got)
+        self.assertEqual((c["call"], c["t"], c["live"], c["k"], c["name"]), ("B2B", 40, False, "m17:M17-TST:C", "Test"))
+        a = lh.m17_board_row("M17-TST", "@ALL", "Test", got)
+        self.assertEqual((a["call"], a["live"], a["tgname"]), ("A1A", True, "All modules"))
+        z = lh.m17_board_row("M17-TST", "Z", "Test", got, "Dashboard: down")
+        self.assertEqual((z["call"], z["t"], z["err"]), ("", 0, "Dashboard: down"))
+
+    def test_watch_list_and_hosts(self):
+        path = os.path.join(TMP, "m17favs.conf")
+        with open(path, "w") as fh:
+            fh.write(M17_FAVS)
+        items = lh.fav_items(path)
+        m17 = [i for i in items if i["mode"] == "M17"]
+        self.assertEqual([(i["num"], i["module"], i.get("url", "")) for i in m17],
+                         [("M17-TST", "C", "http://127.0.0.1:1/"), ("M17-TST", "@ALL", "http://127.0.0.1:1/"),
+                          ("M17-OLD", "@ALL", "")])
+        w = lh.m17_watch_list(items, lh.split_list("M17-M17/C, M17-TST/C, BAD/12, M17-020"))
+        self.assertEqual([k for k, _ in w], [("M17-TST", "C"), ("M17-TST", "@ALL"), ("M17-OLD", "@ALL"),
+                                            ("M17-M17", "C"), ("M17-020", "@ALL")])
+        hosts = os.path.join(TMP, "M17Hosts.json")
+        with open(hosts, "w") as fh:
+            json.dump({"reflectors": [{"designator": "M17-OLD", "url": "https://old.invalid"},
+                                      {"designator": "M17-BAD", "url": "javascript:alert(1)"}, "x"]}, fh)
+        self.assertEqual(lh.m17_hosts(hosts), {"M17-OLD": "https://old.invalid"})
+        self.assertEqual(lh.m17_hosts(os.path.join(TMP, "none.json")), {})
+        s = lh.default_settings()
+        self.assertEqual(lh.fav_nets(m17[0], s, None), ["m17"])
+        self.assertIs(lh.FEED_CLASSES["m17"], lh.M17Feed)
+
+    def test_feed_builds_the_board(self):
+        html = {"page": m17_mrefd([("KB2OIE-9", "C", "2026-12-17 11:58", "2 minutes")], tx=True)}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                b = html["page"].encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+        srv = socketserver.TCPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        path = os.path.join(TMP, "m17feed.conf")
+        with open(path, "w") as fh:
+            fh.write(M17_FAVS.replace("http://127.0.0.1:1/", "http://127.0.0.1:%d/" % srv.server_address[1]))
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.boards.clear()
+        clock = [self.NOW]
+        feed = lh.M17Feed("m17", dict(lh.DEFAULT_NETWORKS["m17"], tgs="M17-NONE/A"))
+        feed.stopping.wait = lambda s=None: (clock.__setitem__(0, clock[0] + 30), time.sleep(0.05))[1]
+        with unittest.mock.patch.object(lh, "NT_FAV_CONF", path), \
+                unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
+                unittest.mock.patch.object(lh, "M17_HOSTS", os.path.join(TMP, "no-hosts.json")), \
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
+            feed.start()
+            try:
+                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("m17", [])) == 4))
+                first = lh.HUB.boards["m17"]
+                html["page"] = m17_mrefd([("KB2OIE-9", "C", "2026-12-17 12:01", "1 minute")])
+                self.assertTrue(wait_for(lambda: not lh.HUB.boards["m17"][0]["live"]))
+            finally:
+                feed.stop()
+                feed.join(5)
+        self.assertEqual([(r["tg"], r["mod"], r["call"], r["live"]) for r in first],
+                         [("M17-TST", "C", "KB2OIE-9", True), ("M17-TST", "@ALL", "KB2OIE-9", True),
+                          ("M17-OLD", "@ALL", "", False), ("M17-NONE", "A", "", False)])
+        self.assertTrue(first[2]["err"].startswith("No dashboard address"))
+        done = lh.HUB.boards["m17"][0]
+        self.assertEqual(done["call"], "KB2OIE-9")
+        self.assertLessEqual(done["t"], utc(2026, 12, 17, 17, 1))
+        self.assertGreater(first[0]["t"], 0)
+        self.assertEqual(lh.HUB.status["m17"]["state"], "live")
+        snap = lh.HUB.snapshot()
+        self.assertEqual(len(snap["nets"]["m17"]["rows"]), 4)
 
 
 def fdmr_classic(rows, active=()):

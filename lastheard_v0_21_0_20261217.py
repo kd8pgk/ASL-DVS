@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import queue
+import re
 import secrets
 import shutil
 import signal
@@ -25,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1031,6 +1032,12 @@ DEFAULT_NETWORKS = OrderedDict([
         "webview": False, "page_url": "https://north.america.svxlink.net/",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
+    ("m17", {
+        "name": "M17", "type": "m17", "enabled": True, "poll": 30,
+        "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "", "reload": 0,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
     ("aslfav", {
         "name": "AllStar Favorites", "type": "aslnodes", "enabled": True,
         "url": "https://stats.allstarlink.org", "poll": 15,
@@ -1189,6 +1196,7 @@ class Hub:
         self.rows = {}
         self.air = {}
         self.status = {}
+        self.boards = {}
         self.tgnames = {}
         self.clients = []
         self.settings = default_settings()
@@ -1303,12 +1311,20 @@ class Hub:
             st = dict(self.status[nid])
         self.broadcast({"e": "st", "n": nid, "s": st})
 
+    def set_board(self, nid, rows):
+        with self.lock:
+            if self.boards.get(nid) == rows:
+                return
+            self.boards[nid] = [dict(r) for r in rows]
+        self.broadcast({"e": "bd", "n": nid, "rows": rows})
+
     def snapshot(self):
         with self.lock:
             nets = {}
             for nid in self.settings["networks"]:
                 nets[nid] = {
-                    "rows": [dict(r) for r in list(self.rows.get(nid, {}).values())[::-1]],
+                    "rows": [dict(r) for r in self.boards[nid]] if nid in self.boards else
+                    [dict(r) for r in list(self.rows.get(nid, {}).values())[::-1]],
                     "air": [dict(r) for r in list(self.air.get(nid, {}).values())[::-1]],
                     "status": dict(self.status.get(nid, {"state": "off", "msg": "", "since": 0})),
                 }
@@ -2936,9 +2952,365 @@ class AslStatsFeed(Feed):
                 self.stopping.wait(gap)
 
 
+M17_HOSTS = os.environ.get("LASTHEARD_M17_HOSTS", "/var/lib/mmdvm/M17Hosts.json")
+M17_MAX_WATCH = 24
+M17_GAP = 2.0
+M17_TX = "\u2058tx\u2058"
+M17_UNITS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800, "month": 2592000,
+             "year": 31536000}
+M17_ABS = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?"
+                     r"|(\d{1,2})[./](\d{1,2})[./](\d{4})[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?")
+M17_AGO = re.compile(r"(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago", re.I)
+M17_HEAD = (
+    (("source", "callsign", "call", "indicativo"), "call"),
+    (("last heard", "lastheard", "\u00faltima atividade", "ultima atividade"), "time"),
+    (("module", "mod", "m\u00f3dulo"), "mod"),
+    (("via / peer", "via/peer", "via", "gateway"), "via"),
+    (("destination", "dest"), "dest"),
+)
+
+
+def m17_hosts(path=None):
+    try:
+        with open(path or M17_HOSTS, "r", encoding="utf-8", errors="replace") as f:
+            doc = json.loads(f.read(4 * 1024 * 1024))
+    except (OSError, ValueError):
+        return {}
+    refs = doc.get("reflectors") if isinstance(doc, dict) else None
+    out = {}
+    for e in refs if isinstance(refs, list) else []:
+        if not isinstance(e, dict):
+            continue
+        rid = str(e.get("designator") or "").strip().upper()
+        url = str(e.get("url") or "").strip()
+        if rid and rid not in out and m17_good_url(url):
+            out[rid] = url[:300]
+    return out
+
+
+def m17_good_url(url):
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")) or len(url) > 300:
+        return False
+    if any(ch in url for ch in " <>\"'`\\"):
+        return False
+    try:
+        return bool(urllib.parse.urlsplit(url).hostname)
+    except ValueError:
+        return False
+
+
+def m17_call(v):
+    words = _strip_tags(v).replace(M17_TX, " ").split()
+    c = words[0].upper() if words else ""
+    return c[:16] if c and all(ch.isalnum() or ch in "-/" for ch in c) else ""
+
+
+def m17_mod(v):
+    v = " ".join(str(v or "").replace(M17_TX, " ").split()).upper()
+    return v if len(v) == 1 and "A" <= v <= "Z" else ""
+
+
+def m17_clock(text):
+    m = M17_ABS.search(text or "")
+    if not m:
+        return None, ""
+    g = m.groups()
+    y, mo, d, h, mi, sec = g[0:6] if g[0] else (g[8], g[7], g[6], g[9], g[10], g[11])
+    try:
+        naive = _dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec or 0), tzinfo=_dt.timezone.utc)
+    except ValueError:
+        return None, ""
+    return int(naive.timestamp()), m.group(0)
+
+
+def m17_ago(text):
+    m = M17_AGO.search(text or "")
+    if not m:
+        return None, None
+    unit = M17_UNITS[m.group(2).lower()]
+    return int(m.group(1)) * unit, unit
+
+
+def m17_head(h):
+    h = " ".join(str(h).replace(M17_TX, " ").lower().split())
+    for words, field in M17_HEAD:
+        if h in words:
+            return field
+    return None
+
+
+class _M17Tables(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.stack = [], []
+
+    def _top(self):
+        return self.stack[-1] if self.stack else None
+
+    def handle_starttag(self, tag, attrs):
+        top = self._top()
+        if tag == "table":
+            if len(self.stack) < 12 and len(self.tables) < 80:
+                t = {"rows": [], "row": None, "cell": None}
+                self.tables.append(t["rows"])
+                self.stack.append(t)
+            return
+        if top is None:
+            return
+        if tag == "tr":
+            self._end_row(top)
+            top["row"] = []
+        elif tag in ("td", "th") and top["row"] is not None:
+            self._end_cell(top)
+            top["cell"] = []
+        elif tag == "br" and top["cell"] is not None:
+            top["cell"].append(" ")
+        elif tag == "img" and top["cell"] is not None:
+            src = str(dict(attrs).get("src") or "").lower().split("?")[0]
+            if src.endswith("tx.gif"):
+                top["cell"].append(" " + M17_TX + " ")
+
+    def _end_cell(self, t):
+        if t["cell"] is not None and t["row"] is not None:
+            t["row"].append(" ".join("".join(t["cell"]).split()))
+        t["cell"] = None
+
+    def _end_row(self, t):
+        self._end_cell(t)
+        if t["row"] and len(t["rows"]) < 400:
+            t["rows"].append(t["row"])
+        t["row"] = None
+
+    def handle_endtag(self, tag):
+        top = self._top()
+        if top is None:
+            return
+        if tag == "table":
+            self._end_row(top)
+            self.stack.pop()
+        elif tag in ("td", "th"):
+            self._end_cell(top)
+        elif tag == "tr":
+            self._end_row(top)
+
+    def handle_data(self, data):
+        top = self._top()
+        if top is not None and top["cell"] is not None:
+            top["cell"].append(data)
+
+
+def m17_table(html):
+    p = _M17Tables()
+    try:
+        p.feed(html)
+        p.close()
+    except Exception:
+        pass
+    for tbl in p.tables:
+        for hi in range(min(4, len(tbl))):
+            fields = [m17_head(h) for h in tbl[hi]]
+            if "call" not in fields or "time" not in fields:
+                continue
+            body = [r for r in tbl[hi + 1:] if len(r) >= len(fields) - 1]
+            last = len(fields) - 1
+            if "mod" not in fields and body and all(m17_mod(r[last]) for r in body if len(r) > last):
+                fields[last] = "mod"
+            rows, tx = [], False
+            for i, r in enumerate(body[:60]):
+                rec = {}
+                for f, v in zip(fields, r):
+                    if f and f not in rec:
+                        rec[f] = v
+                call = m17_call(rec.get("call"))
+                if not call:
+                    continue
+                if i == 0 and any(M17_TX in c for c in r):
+                    tx = True
+                naive, clock = m17_clock(rec.get("time"))
+                ago, unit = m17_ago(rec.get("time"))
+                mod = m17_mod(rec.get("mod"))
+                if not mod:
+                    dest = str(rec.get("dest") or "").split()
+                    mod = m17_mod(dest[-1]) if len(dest) >= 2 else ""
+                rows.append({"call": call, "mod": mod, "via": " ".join(_strip_tags(rec.get("via") or "").split())[:24],
+                             "naive": naive, "clock": clock, "ago": ago, "unit": unit, "first": i == 0})
+            return {"tx": tx, "rows": rows}
+    return None
+
+
+def m17_is_lim(html):
+    return "lastHeardDiv" in html or "assets/js/david.js" in html
+
+
+def m17_lim(heard, active, now):
+    rows = []
+    for e in (heard if isinstance(heard, list) else [])[-200:]:
+        if not isinstance(e, dict):
+            continue
+        call = m17_call(e.get("call"))
+        t = parse_time(e.get("lastseen"))
+        if call and t and t <= now + 600:
+            rows.append({"call": call, "mod": m17_mod(e.get("room")), "t": t, "tzq": False, "clock": "",
+                         "via": " ".join(str(e.get("via") or "").split())[:24], "live": False})
+    for e in (active if isinstance(active, list) else [])[:50]:
+        if not isinstance(e, dict):
+            continue
+        call = m17_call(e.get("Call") or e.get("call"))
+        if call:
+            t = parse_time(e.get("startPTT2") or e.get("startPTT")) or int(now)
+            rows.append({"call": call, "mod": m17_mod(e.get("room")), "t": min(t, int(now)), "tzq": False,
+                         "clock": "", "via": " ".join(str(e.get("suffix") or "").split())[:24], "live": True})
+    rows.sort(key=lambda r: (r["live"], r["t"]), reverse=True)
+    return rows
+
+
+def m17_round(x):
+    return int(round(x / 900.0)) * 900
+
+
+def m17_times(page, mem, now):
+    rows, off = page["rows"], mem.get("off")
+    if off is None:
+        for r in rows:
+            if r["naive"] is not None and r["ago"] is not None and r["unit"] <= 60:
+                off = m17_round(r["naive"] - (now - r["ago"]))
+                break
+    if off is None and rows and rows[0]["naive"] is not None:
+        sig = (rows[0]["call"], rows[0]["naive"])
+        if page["tx"] or (mem.get("sig") is not None and mem["sig"] != sig):
+            off = m17_round(rows[0]["naive"] - now)
+        mem["sig"] = sig
+    if off is not None and abs(off) <= 14 * 3600:
+        mem["off"] = off
+    else:
+        off = None
+    out = []
+    for r in rows:
+        if r["naive"] is not None and off is not None:
+            t, tzq = min(int(now), r["naive"] - off), False
+        elif r["ago"] is not None:
+            t, tzq = int(now - r["ago"]), False
+        elif r["naive"] is not None:
+            t, tzq = r["naive"], True
+        else:
+            continue
+        out.append({"call": r["call"], "mod": r["mod"], "t": t, "tzq": tzq, "clock": r["clock"] if tzq else "",
+                    "via": r["via"], "live": bool(page["tx"] and r["first"])})
+    return out
+
+
+def m17_watch_list(items, extra):
+    out = OrderedDict()
+    for it in items or []:
+        if it.get("mode") != "M17":
+            continue
+        key = (it["num"].upper(), it.get("module") or "@ALL")
+        if key not in out:
+            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or ""}
+    for x in extra:
+        ref, _, mod = x.replace(" ", "/").partition("/")
+        ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
+        if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)) and (ref, mod) not in out:
+            out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": ""}
+    return list(out.items())[:M17_MAX_WATCH]
+
+
+def m17_board_row(ref, mod, label, got, err=""):
+    want = "" if mod == "@ALL" else mod
+    r = next((x for x in got if not want or x["mod"] == want), None) if got else None
+    return {"k": "m17:%s:%s" % (ref, mod), "t": r["t"] if r else 0, "call": r["call"] if r else "",
+            "name": label, "id": None, "tg": ref, "mod": mod,
+            "tgname": "All modules" if mod == "@ALL" else "Module " + mod,
+            "dur": None, "via": r["via"] if r else "", "live": bool(r and r["live"]),
+            "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "", "err": err}
+
+
+class M17Feed(Feed):
+    def watched(self):
+        return m17_watch_list(fav_items(), split_list(self.nd.get("tgs")))
+
+    def read(self, url, mem, now):
+        html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
+        if m17_is_lim(html):
+            p = urllib.parse.urlsplit(url)
+            base = "%s://%s" % (p.scheme, p.netloc)
+            heard = http_get_json(base + "/api/lastheard.json", timeout=15)
+            try:
+                active = http_get_json(base + "/api/active.json", timeout=15)
+            except Exception:
+                active = []
+            return m17_lim(heard, active, now)
+        page = m17_table(html)
+        if page is None:
+            raise ValueError("no last heard table on the dashboard")
+        return m17_times(page, mem, now)
+
+    def run(self):
+        every = max(10, _int(self.nd.get("poll"), 30))
+        mem, got, errs, since = {}, {}, {}, {}
+        hosts, stamp = {}, None
+        while not self.stopping.is_set():
+            watch = self.watched()
+            if not watch:
+                self.status("setup", "No M17 favorites to watch - add some, or type reflectors in Settings")
+                HUB.set_board(self.nid, [])
+                self.stopping.wait(60)
+                continue
+            try:
+                st = os.stat(M17_HOSTS)
+                if (st.st_mtime_ns, st.st_size) != stamp:
+                    stamp, hosts = (st.st_mtime_ns, st.st_size), m17_hosts()
+            except OSError:
+                hosts = {}
+            urls = OrderedDict()
+            for (ref, _mod), w in watch:
+                if ref not in urls:
+                    urls[ref] = w["url"] if m17_good_url(w["url"]) else hosts.get(ref, "")
+            for (ref, _mod), w in watch:
+                if not urls[ref] and m17_good_url(w["url"]):
+                    urls[ref] = w["url"]
+            good = 0
+            for ref, url in urls.items():
+                if self.stopping.is_set():
+                    return
+                if not url:
+                    errs[ref] = "No dashboard address (not in the favorite or %s)" % os.path.basename(M17_HOSTS)
+                    continue
+                now = time.time()
+                try:
+                    got[ref] = self.read(url, mem.setdefault(ref, {}), now)
+                    errs[ref] = ""
+                    good += 1
+                except Exception as e:
+                    errs[ref] = "Dashboard: " + friendly(e)
+                    log("%s: %s: %s", self.nid, ref, e)
+                self.stopping.wait(M17_GAP)
+            now = int(time.time())
+            board = []
+            for (ref, mod), w in watch:
+                row = m17_board_row(ref, mod, w["label"], got.get(ref), errs.get(ref, ""))
+                key = row["k"]
+                if row["live"]:
+                    start = since.get(key)
+                    if not start or start[0] != row["call"]:
+                        since[key] = start = (row["call"], min(row["t"], now))
+                    row["t"] = start[1]
+                    row["dur"] = max(0, now - start[1])
+                else:
+                    since.pop(key, None)
+                board.append(row)
+            HUB.set_board(self.nid, board)
+            n = len(urls)
+            if good:
+                self.status("live", "Watching %d reflector%s (every %ds)" % (n, "" if n == 1 else "s", every))
+            else:
+                self.status("error", "Retrying: no M17 dashboard answered")
+            self.stopping.wait(every)
+
+
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
                 "html": HtmlTableFeed, "fdmr": FdmrFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
-                "svx": SvxFeed, "aslnodes": AslStatsFeed}
+                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed}
 
 
 def parse_tgnames(data):
@@ -3166,9 +3538,12 @@ def fav_items(path=None):
             mode = FAV_SECTIONS.get(section)
         if not mode or not name or name.lower() == "blank" or val in ("", "000000"):
             continue
+        url = ""
         if mode == "M17":
             if len(parts) >= 4:
                 module = parts[2].upper()[:4] or "@ALL"
+                if len(parts) >= 5 and parts[4].startswith(("http://", "https://")):
+                    url = parts[4][:300]
             else:
                 val, module = name, "@ALL"
         num = _fav_num(mode, val)
@@ -3178,8 +3553,10 @@ def fav_items(path=None):
         if key in seen:
             continue
         seen.add(key)
-        out.append({"mode": mode, "num": num, "label": _clean_text(name, 40) or num, "net": net,
-                    "module": module})
+        item = {"mode": mode, "num": num, "label": _clean_text(name, 40) or num, "net": net, "module": module}
+        if url:
+            item["url"] = url
+        out.append(item)
         if len(out) >= FAV_MAX:
             break
     return out
@@ -3197,6 +3574,8 @@ def fav_nets(item, settings, fav):
         elif mode == "ASL" and t == "aslnodes":
             out.append(nid)
         elif mode == "SVX" and t == "svx":
+            out.append(nid)
+        elif mode == "M17" and t == "m17":
             out.append(nid)
         elif mode == "DMR" and item["net"] and nid != "brandmeister" and t != "asl3" and \
                 any(s.get("name", "").strip().lower() == item["net"].lower() for s in tune_servers(nid, nd, fav)):
@@ -4631,7 +5010,11 @@ function link(n,r){
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
-function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function isM17(n){return net(n).type==='m17';}
+function tgText(n,r){return isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function tCell(n,r){return !isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
+function cCell(n,r){return isM17(n)&&!r.call?'<span class="note">'+(r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
+function rTitle(r){return (r.name||'')+(r.tgname?' \u00b7 '+r.tgname:'')+(r.tzq&&r.clock?' \u00b7 reflector clock':'')+(r.err?' \u00b7 '+r.err:'');}
 function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
@@ -4640,7 +5023,7 @@ const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxL
 function favNum(it){return it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
   return best;
 }
 function favHtml(it,i,now){
@@ -4648,7 +5031,7 @@ function favHtml(it,i,now){
   const where=(FAVMODE[it.mode]||it.mode)+(it.net?' \u00b7 '+it.net:'');
   let w='';
   if(live)w=(h.r.call||'on air')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-h.r.t)));
-  else if(h)w='last '+(h.r.call?h.r.call+' ':'')+ago(Math.max(0,Math.round(now-(h.r.t||0))));
+  else if(h)w='last '+(h.r.call?h.r.call+' ':'')+(h.r.tzq&&h.r.clock?h.r.clock:ago(Math.max(0,Math.round(now-(h.r.t||0)))));
   const num=esc(favNum(it)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+where+', '+favNum(it)+')';
   const btn=S.auth&&!(it.mode==='ZELLO'&&S.favs.source!=='nt')?'<button type="button" class="tgb fn'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+num+(here?' \u2713':'')+'</button>':'<span class="fn">'+num+'</span>';
   return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fm">'+esc(where)+'</span>'+(w?'<span class="fw">'+esc(w)+'</span>':'')+'</div>';
@@ -4759,7 +5142,7 @@ function colMenu(btn,i){
   },'Show in this column');
 }
 function addMenu(btn){const cols=slots();openMenu(btn,netItems(null,cols),v=>setCols(cols.concat([v.slice(2)])),'Add a column');}
-function grpOf(nd){const t=(nd||{}).type;return t==='asl3'||t==='aslnodes'?0:t==='svx'?1:2;}
+function grpOf(nd){const t=(nd||{}).type;return t==='asl3'||t==='aslnodes'?0:t==='svx'||t==='m17'?1:2;}
 function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&nd.type!=='asl3'&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
 function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
@@ -4790,7 +5173,7 @@ function paintActive(){
   const now=Date.now()/1000,act=S.settings.active||{off:[],all:false},off=act.off||[];
   const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)&&!off.includes(n)).map(n=>{
     const st=S.nets[n]||{},rows=act.all&&(st.air||[]).length?(st.rows||[]).concat(st.air).sort((x,y)=>(y.t||0)-(x.t||0)):(st.rows||[]);
-    const on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>Math.max(m,r.t||0),0);
+    const on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>r.tzq?m:Math.max(m,r.t||0),0);
     return {n,rows,on,last};
   });
   if(!items.length){a.innerHTML='';return;}
@@ -4798,7 +5181,7 @@ function paintActive(){
   a.innerHTML='<div class="lab">Active now</div>'+items.map(({n,rows,on,last})=>{
     const name=esc(net(n).name||n);let main,chip='',more='';
     if(on.length){
-      const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' \u00b7 '+tgText(n,r)+(r.tgname?' '+r.tgname:'')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-r.t))),cnt=on.length>1?'+'+(on.length-1):'';
+      const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' \u00b7 '+tgText(n,r)+(r.tgname&&!isM17(n)?' '+r.tgname:'')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-r.t))),cnt=on.length>1?'+'+(on.length-1):'';
       if(canTune(n,r))chip=tgCell(n,r);
       const lt=liveTgs(n,on);
       if(cnt&&lt.length&&(lt.length>1||!chip))more='<button type="button" class="tgb anmore" data-more="'+esc(n)+'" aria-haspopup="menu" aria-expanded="false" title="'+esc(cnt+' more on air - pick one to tune')+'">'+esc(cnt)+' \u25BE</button>';
@@ -4828,16 +5211,16 @@ function pollTune(){
   }).catch(()=>{});
 }
 function rowHtml(n,r){
-  return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';
+  return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc(rTitle(r))+'"><span class="t">'+tCell(n,r)+'</span><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';
 }
 function soloHtml(n,r){
-  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"><td class="t">'+tfmt(r.t)+'</td><td class="c">'+callHtml(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
+  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+'</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
 }
 function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
   const n=soloNet();if(!n)return;
   $('soloname').textContent=net(n).name||n;
-  const asl=isNodes(n);$('th-tg').textContent=asl?'Node':'Talkgroup';$('th-tgn').textContent=asl?'Location':'TG name';
+  const asl=isNodes(n),m17=isM17(n);$('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';$('th-tgn').textContent=m17?'Module':asl?'Location':'TG name';
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
   const w=webOf(n),f=$('soloweb');
   if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
@@ -4845,13 +5228,14 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live',asl3:'This node, through Asterisk'};
 const FIELDS={
  bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
  hu:['webview','page_url','pick','reload','url','poll','tz','tgs','calls','keep'],
  svx:['webview','page_url','pick','reload','url','poll','tgs','calls','keep'],
  aslnodes:['webview','page_url','pick','reload','tgs','url','poll','keep'],
+ m17:['webview','page_url','pick','reload','tgs','poll'],
  socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
@@ -4865,12 +5249,14 @@ function fieldHtml(id,nd,f){
   if(nd.type==='asl3'&&f==='tgs')label='Only these nodes';
   if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
   if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
+  if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already)';}
+  if(nd.type==='m17'&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
   const info=S.info||{};
   if(f==='node')ph=(info.local_nodes&&info.local_nodes.length)?'found: '+info.local_nodes.join(', '):'e.g. 652701';
   if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
   if(f==='ami_port')ph=String(info.ami_port_found||5038);
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
-  if(f==='tgs'&&nd.type!=='asl3'){
+  if(f==='tgs'&&nd.type!=='asl3'&&nd.type!=='m17'){
     const nc=(S.info&&S.info.nc)||{found:false,lists:[]},picks=nd.nc_lists||[],on=picks.length>0;
     let h='<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" type="text" data-n="'+esc(id)+'" data-f="tgs" placeholder="'+esc(ph)+'" value="'+esc(v)+'"'+(on?' readonly aria-describedby="ncn-'+esc(id)+'"':'')+'>';
     h+='<span>From Node Controller</span><span class="nclists">';
@@ -5025,6 +5411,7 @@ function apply(m){
   if(m.e==='cfg'){load();return;}
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
+  if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
   const r=m.r;
   if(m.e==='air'){
     const a=st.air||(st.air=[]),i=a.findIndex(x=>x.k===r.k);if(i>=0)a[i]=r;else{a.unshift(r);if(a.length>30)a.length=30;}
