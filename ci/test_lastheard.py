@@ -3,6 +3,7 @@ import base64
 import glob
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import json
 import os
@@ -1032,6 +1033,161 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual((n["brandmeister"]["name"], n["tgif"]["name"]), ("STFU", "My TGIF"))
 
 
+class FakeNC(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, key):
+        super().__init__(("127.0.0.1", 0), FakeNCHandler)
+        self.key = key
+        self.got = []
+        self.status = {"page": "DMR", "fav": "31665", "server": "TGIF Two", "address": "prime.tgif.network:62031"}
+        self.code = 200
+
+
+class FakeNCHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path != "/api/local/action" or self.server.code == 404:
+            self.send_response(404)
+            self.end_headers()
+            return
+        if self.headers.get("X-ASL-DVS-Local-Key") != self.server.key:
+            out, code = {"ok": False, "message": "Forbidden"}, 403
+        else:
+            d = json.loads(raw)
+            self.server.got.append(d)
+            if d.get("action") == "dvs-status":
+                out, code = {"ok": True, "message": json.dumps(self.server.status)}, 200
+            elif d.get("tg") == "666":
+                out, code = {"ok": False, "message": "Recording in progress"}, 400
+            else:
+                out, code = {"ok": True, "message": "Tuned %s" % (d.get("tg") or d.get("node"))}, 200
+        body = json.dumps(out).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class TuneCase(unittest.TestCase):
+    def setUp(self):
+        self.conf = os.path.join(TMP, "tune_asl_dvs.conf")
+        with open(self.conf, "w") as fh:
+            fh.write(NC_SAMPLE + "[DMR_SERVERS]\nHam United|pw|dmr.hamunited.com:62031|\n")
+        self.keyp = os.path.join(TMP, "local_api.key")
+        if os.path.exists(self.keyp):
+            os.remove(self.keyp)
+        self.fav = lh.read_nc_favorites(self.conf)
+        self.p = [unittest.mock.patch.object(lh, "NC_CONF", self.conf),
+                  unittest.mock.patch.object(lh, "NC_KEY_PATH", self.keyp)]
+        for p in self.p:
+            p.start()
+        lh._TUNE_LAST[0] = -1e9
+        lh.HUB.settings = lh.default_settings()
+        lh.nc_fill(lh.HUB.settings, self.fav)
+
+    def tearDown(self):
+        for p in self.p:
+            p.stop()
+        os.environ.pop("LASTHEARD_NC_PORT", None)
+
+    def fake(self):
+        key = lh.nc_local_key()
+        self.assertEqual(len(key), 64)
+        self.assertEqual(stat.S_IMODE(os.stat(self.keyp).st_mode), 0o600)
+        self.assertEqual(lh.nc_local_key(), key)
+        nc = FakeNC(key)
+        threading.Thread(target=nc.serve_forever, daemon=True).start()
+        self.addCleanup(nc.server_close)
+        self.addCleanup(nc.shutdown)
+        os.environ["LASTHEARD_NC_PORT"] = str(nc.server_address[1])
+        return nc
+
+    def test_port_from_config(self):
+        self.assertEqual(lh.nc_port(self.conf), 8080)
+        self.assertEqual(lh.nc_port(os.path.join(TMP, "missing.conf")), 8989)
+        os.environ["LASTHEARD_NC_PORT"] = "9123"
+        self.assertEqual(lh.nc_port(self.conf), 9123)
+
+    def test_plans(self):
+        nets = lh.HUB.settings["networks"]
+        info = lh.tune_info(lh.HUB.settings, self.fav)
+        self.assertEqual(info["brandmeister"], {"kind": "stfu", "label": "STFU"})
+        self.assertEqual(info["tgif"], {"kind": "dmr", "label": "TGIF"})
+        self.assertEqual(info["aslfav"], {"kind": "asl", "label": "AllStar"})
+        self.assertEqual(info["hamsunited"]["kind"], "dmr")
+        self.assertNotIn("svxlink", info)
+        self.assertNotIn("aslkeyed", info)
+        self.assertEqual([s["name"] for s in lh.tune_plan("tgif", nets["tgif"], self.fav)["servers"]],
+                         ["TGIF", "TGIF Two"])
+        self.assertEqual([s["name"] for s in lh.tune_plan("hamsunited", nets["hamsunited"], self.fav)["servers"]],
+                         ["Ham United"])
+        self.assertNotIn("password", json.dumps(info))
+        self.assertIsNone(lh.tune_plan("tgif", nets["tgif"], None))
+        self.assertEqual(lh.tune_plan("aslfav", nets["aslfav"], None)["kind"], "asl")
+        off = dict(nets["tgif"], enabled=False)
+        self.assertIsNone(lh.tune_plan("tgif", off, self.fav))
+        page = dict(nets["tgif"], webview=True)
+        self.assertIsNone(lh.tune_plan("tgif", page, self.fav))
+        self.assertIsNone(lh.tune_plan("me", dict(lh.NODE_NETWORK), self.fav))
+
+    def test_stays_on_current_server(self):
+        servers = lh.tune_plan("tgif", lh.HUB.settings["networks"]["tgif"], self.fav)["servers"]
+        self.assertEqual(lh.pick_server(servers, {"server": "TGIF Two"})["name"], "TGIF Two")
+        self.assertEqual(lh.pick_server(servers, {"server": "x", "address": "prime.tgif.network:62031"})["name"],
+                         "TGIF Two")
+        self.assertEqual(lh.pick_server(servers, {"server": "FreeDMR"})["name"], "TGIF")
+        self.assertEqual(lh.pick_server(servers, {})["name"], "TGIF")
+
+    def test_tune_through_node_controller(self):
+        nc = self.fake()
+        code, r = lh.do_tune("tgif", "31665", "Hams")
+        self.assertEqual(code, 200, r)
+        self.assertEqual(nc.got[0], {"action": "dvs-status"})
+        self.assertEqual(nc.got[1], {"action": "dvs-tune", "mode": "DMR", "tg": "31665", "name": "Hams",
+                                     "net": {"name": "TGIF Two", "address": "prime.tgif.network:62031",
+                                             "password": "", "url": ""}})
+        code, r = lh.do_tune("tgif", "9", "")
+        self.assertEqual(code, 429)
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("brandmeister", "91", "")
+        self.assertEqual(code, 200)
+        self.assertEqual(nc.got[-1], {"action": "dvs-tune", "mode": "STFU", "tg": "91", "name": "TG 91"})
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("aslfav", "2560", "")
+        self.assertEqual(code, 200)
+        self.assertEqual(nc.got[-1], {"action": "connect", "mode": "ASL", "node": "2560", "name": "Node 2560"})
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("brandmeister", "666", "")
+        self.assertEqual(code, 409)
+        self.assertEqual(r["error"], "Recording in progress")
+        lh._TUNE_LAST[0] = -1e9
+        self.assertEqual(lh.do_tune("svxlink", "91", "")[0], 400)
+        self.assertEqual(lh.do_tune("nope", "91", "")[0], 404)
+        nc.code = 404
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("brandmeister", "91", "")
+        self.assertEqual(code, 409)
+        self.assertIn("too old", r["error"])
+
+    def test_wrong_key_and_no_answer(self):
+        nc = self.fake()
+        nc.key = "x" * 64
+        code, r = lh.do_tune("brandmeister", "91", "")
+        self.assertEqual(code, 409)
+        self.assertEqual(r["error"], "Forbidden")
+        nc.shutdown()
+        nc.server_close()
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("brandmeister", "91", "")
+        self.assertEqual(code, 503)
+        self.assertFalse(lh._TUNE_LOCK.locked())
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1105,6 +1261,25 @@ class HttpCase(unittest.TestCase):
         st, _, _ = self.req("GET", "/api/settings-info", headers={"Cookie": cookie})
         self.assertEqual(st, 401)
         os.remove(lh.CONF_PATH)
+
+    def test_tune_route_guards(self):
+        st, _, _ = self.req("POST", "/api/tune", {"n": "brandmeister", "num": "91"})
+        self.assertEqual(st, 401)
+        cookie = self.login()
+        st, _, _ = self.req("POST", "/api/tune", {"n": "brandmeister", "num": "91"},
+                            {"Cookie": cookie, "X-Requested-With": "no"})
+        self.assertEqual(st, 403)
+        for bad in ({"n": "../x", "num": "91"}, {"n": "brandmeister", "num": "9a"},
+                    {"n": "brandmeister", "num": "0"}, {"n": "brandmeister", "num": "1234567890"},
+                    {"n": "brandmeister", "num": True}):
+            st, _, body = self.req("POST", "/api/tune", bad, {"Cookie": cookie})
+            self.assertEqual(st, 400, bad)
+            self.assertIn("message", json.loads(body))
+        st, _, body = self.req("GET", "/api/snapshot", headers={"Cookie": cookie})
+        self.assertIn("tune", json.loads(body))
+        lh.HUB.settings["view_open"] = True
+        st, _, body = self.req("GET", "/api/snapshot")
+        self.assertNotIn("tune", json.loads(body))
 
     def test_whoami_does_not_renew(self):
         cookie = self.login()
