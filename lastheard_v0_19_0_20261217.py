@@ -25,7 +25,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1083,7 +1083,18 @@ def _deepcopy(o):
 
 def default_settings():
     return {"slots": list(DEFAULT_SLOTS), "networks": _deepcopy(DEFAULT_NETWORKS), "view_open": False, "nc_skip": [],
-            "server": dict(DEFAULT_SERVER)}
+            "active": {"off": [], "all": False}, "server": dict(DEFAULT_SERVER)}
+
+
+AIR_KEEP = 30
+
+
+def check_active(v, nets):
+    if not isinstance(v, dict):
+        return {"off": [], "all": False}
+    off = v.get("off")
+    off = [x for x in off if isinstance(x, str) and x in nets] if isinstance(off, list) else []
+    return {"off": list(OrderedDict.fromkeys(off))[:MAX_NETWORKS], "all": v.get("all") is True}
 
 
 def load_settings():
@@ -1130,6 +1141,8 @@ def load_settings():
     skip = disk.get("nc_skip")
     if isinstance(skip, list):
         s["nc_skip"] = [x for x in skip if isinstance(x, str) and _good_id(x)][:40]
+    if "active" in disk:
+        s["active"] = check_active(disk.get("active"), s["networks"])
     srv = disk.get("server")
     if isinstance(srv, dict):
         for k in DEFAULT_SERVER:
@@ -1161,6 +1174,7 @@ class Hub:
     def __init__(self):
         self.lock = threading.RLock()
         self.rows = {}
+        self.air = {}
         self.status = {}
         self.tgnames = {}
         self.clients = []
@@ -1187,6 +1201,24 @@ class Hub:
                 return False
         return True
 
+    def wants_air(self, nid):
+        act = self.settings.get("active") or {}
+        return act.get("all") is True and nid not in (act.get("off") or [])
+
+    def ingest_air(self, nid, row):
+        air = self.air.setdefault(nid, OrderedDict())
+        old = air.get(row["k"])
+        if old is not None:
+            if all(old.get(f) == row.get(f) for f in ("dur", "live", "name", "tgname")):
+                return None
+            old.update({f: row[f] for f in ("dur", "live", "name", "tgname", "via") if row.get(f) not in (None, "")})
+            old["live"] = bool(row.get("live"))
+            return dict(old)
+        air[row["k"]] = dict(row)
+        while len(air) > AIR_KEEP:
+            air.popitem(last=False)
+        return dict(row)
+
     def ingest(self, nid, row):
         if not row.get("tgname"):
             n = self.tgnames.get(nid, {}).get(str(row.get("tg", "")))
@@ -1195,6 +1227,12 @@ class Hub:
         with self.lock:
             store = self.rows.setdefault(nid, OrderedDict())
             key = row["k"]
+            if key not in store and (key in self.air.get(nid, {}) or not self._passes(nid, row)):
+                out = self.ingest_air(nid, row) if self.wants_air(nid) else None
+                if out is None:
+                    return
+                self.broadcast({"e": "air", "n": nid, "r": out})
+                return
             if key in store:
                 old = store[key]
                 changed = False
@@ -1234,9 +1272,14 @@ class Hub:
                 for r in store.values():
                     if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
                         r["live"] = False
-                        stale.append((nid, dict(r)))
-        for nid, r in stale:
-            self.broadcast({"e": "upd", "n": nid, "r": r})
+                        stale.append(("upd", nid, dict(r)))
+            for nid, air in self.air.items():
+                for r in air.values():
+                    if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+                        r["live"] = False
+                        stale.append(("air", nid, dict(r)))
+        for ev, nid, r in stale:
+            self.broadcast({"e": ev, "n": nid, "r": r})
 
     def set_status(self, nid, state, msg=""):
         with self.lock:
@@ -1253,6 +1296,7 @@ class Hub:
             for nid in self.settings["networks"]:
                 nets[nid] = {
                     "rows": [dict(r) for r in list(self.rows.get(nid, {}).values())[::-1]],
+                    "air": [dict(r) for r in list(self.air.get(nid, {}).values())[::-1]],
                     "status": dict(self.status.get(nid, {"state": "off", "msg": "", "since": 0})),
                 }
             return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets}
@@ -2065,6 +2109,250 @@ class HtmlTableFeed(Feed):
             self.stopping.wait(every)
 
 
+class _Rows(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows, self.text, self.stack = [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.stack.append([None, []])
+        elif tag in ("td", "th") and self.stack:
+            self._end_cell()
+            self.stack[-1][0] = []
+        else:
+            self.handle_data(" ")
+
+    def _end_cell(self):
+        top = self.stack[-1]
+        if top[0] is not None:
+            top[1].append(" ".join("".join(top[0]).split()))
+            top[0] = None
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.stack:
+            self._end_cell()
+        elif tag == "tr" and self.stack:
+            self._end_cell()
+            cells = self.stack.pop()[1]
+            if cells and len(self.rows) < 2000:
+                self.rows.append(cells)
+        else:
+            self.handle_data(" ")
+
+    def handle_data(self, data):
+        self.text.append(data)
+        for top in self.stack:
+            if top[0] is not None:
+                top[0].append(data)
+
+
+def fdmr_parse(html):
+    p = _Rows()
+    try:
+        p.feed(html[:4 * 1024 * 1024])
+        p.close()
+    except Exception:
+        pass
+    return p.rows, " ".join(" ".join(p.text).split())
+
+
+def _is_date(s):
+    return len(s) == 10 and s[4] == "-" and s[7] == "-" and s.replace("-", "").isdigit()
+
+
+def _is_clock(s):
+    hm = s.split(":")
+    return len(hm) == 3 and all(len(x) == 2 and x.isdigit() for x in hm)
+
+
+def fdmr_rows(cells_list):
+    out = []
+    for c in cells_list:
+        if len(c) < 6 or not _is_date(c[0]) or not _is_clock(c[1]):
+            continue
+        words = c[2].replace("(", " ").replace(")", " ").split()
+        if not words:
+            continue
+        call = words[0].upper()[:16]
+        rid = next((w for w in words[1:] if w.isdigit()), "") or (call if call.isdigit() else "")
+        tg = _first_digits(c[4])
+        if not tg:
+            continue
+        tx = c[6] if len(c) > 6 else ""
+        if tx.upper().startswith("DATA"):
+            continue
+        try:
+            naive = _dt.datetime.strptime(c[0] + " " + c[1], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        out.append({"naive": naive, "call": call, "id": _int(rid) or None, "name": c[3][:40],
+                    "tg": tg[:12], "tgname": c[5][:60], "dur": _int(tx, None) if tx.isdigit() else None})
+    return out
+
+
+def fdmr_active(text):
+    out = {}
+    words = text.split()
+    for i, w in enumerate(words):
+        call = tg = None
+        if w == "RX" and i + 4 < len(words) and words[i + 1] == "|" and words[i + 3] == "TG":
+            call, tg = words[i + 2], words[i + 4]
+        elif w == ">>" and i >= 3 and i + 2 < len(words) and words[i - 2] == ":" and words[i + 1] == "TG":
+            call, tg = words[i - 1], words[i + 2]
+        tg = _first_digits(tg or "")
+        if call and tg and len(out) < 100:
+            out[call.upper()[:16]] = tg[:12]
+    return out
+
+
+def fdmr_ws_urls(nd):
+    page = nd.get("url") or nd.get("page_url") or ""
+    u = urllib.parse.urlsplit(page)
+    if not u.hostname:
+        return []
+    secure = u.scheme in ("https", "wss")
+    ws = "wss" if secure else "ws"
+    host = u.hostname if ":" not in u.hostname else "[%s]" % u.hostname
+    if u.port and u.port not in (80, 443):
+        return ["%s://%s:%d/" % (ws, host, u.port)]
+    proxied = "%s://%s/wss/" % (ws, host)
+    direct = "%s://%s:9000/" % (ws, host)
+    return [proxied, direct] if secure else [direct, proxied]
+
+
+class FdmrFeed(Feed):
+    SAME_SEC = 90
+    QUIET_SEC = 180
+
+    def offset_of(self, naive):
+        tz = zone_of(self.nd.get("tz")) if self.nd.get("tz") else None
+        if tz is not None:
+            return int(naive.replace(tzinfo=tz).utcoffset().total_seconds())
+        return self.offset
+
+    def learn(self, naive, now):
+        off = round((naive.replace(tzinfo=_dt.timezone.utc).timestamp() - now) / 900.0) * 900
+        if abs(off) <= 14 * 3600:
+            self.offset = int(off)
+
+    def stamp(self, r):
+        return int(r["naive"].replace(tzinfo=_dt.timezone.utc).timestamp()) - self.offset_of(r["naive"])
+
+    def take_rows(self, rows, now):
+        fresh = [r for r in rows if (r["call"], r["tg"], r["naive"]) not in self.seen]
+        if not fresh:
+            return
+        newest = max(fresh, key=lambda r: r["naive"])
+        if not self.nd.get("tz") and (self.offset is None or not self.first):
+            self.learn(newest["naive"], now)
+        self.first = False
+        if self.offset is None:
+            self.offset = 0
+        out = []
+        for r in fresh:
+            self.seen.add((r["call"], r["tg"], r["naive"]))
+            t = self.stamp(r)
+            if t > now + 600:
+                continue
+            row = {"k": "fdmr:%s:%s:%s" % (r["id"] or r["call"], r["tg"], r["naive"].strftime("%Y%m%d%H%M%S")),
+                   "t": t, "call": r["call"], "name": r["name"], "id": r["id"], "tg": r["tg"],
+                   "tgname": r["tgname"], "dur": r["dur"], "via": "", "live": False}
+            for d in self.done:
+                if d["call"] == r["call"] and d["tg"] == r["tg"] and \
+                        d["t"] - self.SAME_SEC <= t <= d["t"] + (d.get("dur") or 0) + self.SAME_SEC:
+                    row.update(k=d["k"], t=d["t"])
+                    break
+            out.append(row)
+        if len(self.seen) > 4000:
+            self.seen = set(list(self.seen)[-2000:])
+        self.emit_many(out)
+
+    def take_active(self, talk, now):
+        for call, row in list(self.live.items()):
+            if talk.get(call) == row["tg"]:
+                continue
+            row = dict(row, live=False, dur=max(1, int(now - row["t"])))
+            self.emit(row)
+            self.done.append(row)
+            del self.live[call]
+        for call, tg in talk.items():
+            if call in self.live:
+                continue
+            row = {"k": "fdmr:live:%s:%s:%d" % (call, tg, int(now)), "t": int(now), "call": call,
+                   "name": "", "id": _int(call) if call.isdigit() else None, "tg": tg,
+                   "tgname": "", "dur": None, "via": "", "live": True}
+            self.live[call] = row
+            self.emit(row)
+        del self.done[:-200]
+
+    def end_live(self, now):
+        for call, row in list(self.live.items()):
+            self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
+        self.live = {}
+
+    def handle(self, msg, now):
+        op, body = msg[:1], msg[1:]
+        if op not in ("i", "3", "4", "h") or "<" not in body:
+            return False
+        if op == "3":
+            text = " ".join(" ".join(x.split(">", 1)[-1] for x in body[:1024 * 1024].split("<")).split())
+            if text != self.last_active:
+                self.last_active = text
+                self.take_active(fdmr_active(text), now)
+            return True
+        cells, text = fdmr_parse(body)
+        if op == "i":
+            self.last_active = None
+            self.take_active(fdmr_active(text), now)
+        if op in ("i", "4", "h"):
+            rows = fdmr_rows(cells)
+            if rows:
+                self.take_rows(rows, now)
+        return True
+
+    def run(self):
+        urls = fdmr_ws_urls(self.nd)
+        if not urls:
+            self.status("setup", "Dashboard address needed - set it in Settings")
+            return
+        self.offset, self.seen, self.live, self.done, self.first = None, set(), {}, [], True
+        self.last_active = None
+        pick = 0
+        while not self.stopping.is_set():
+            ws = None
+            worked = False
+            url = urls[pick % len(urls)]
+            try:
+                self.status("connecting", "Connecting")
+                ws = WSClient(url, timeout=20)
+                self.conn = ws
+                ws.connect()
+                ws.sock.settimeout(self.QUIET_SEC)
+                ws.send_text("conf,main")
+                got = False
+                while not self.stopping.is_set():
+                    msg = ws.recv_text()
+                    if self.handle(msg, time.time()) and not got:
+                        got = worked = True
+                        self.fails = 0
+                        self.status("live", "Live")
+            except Exception as e:
+                if self.stopping.is_set():
+                    break
+                if not worked:
+                    pick += 1
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s: %s", self.nid, url, e)
+            finally:
+                self.conn = None
+                if ws:
+                    ws.close()
+                self.end_live(time.time())
+            if not self.stopping.is_set():
+                self.retry_wait()
+
+
 def read_ini_sections(path):
     out, cur = OrderedDict(), None
     try:
@@ -2636,7 +2924,7 @@ class AslStatsFeed(Feed):
 
 
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
-                "html": HtmlTableFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
+                "html": HtmlTableFeed, "fdmr": FdmrFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
                 "svx": SvxFeed, "aslnodes": AslStatsFeed}
 
 
@@ -3392,8 +3680,9 @@ def check_settings(new, cur):
         od = cur["networks"].get(nid) or {}
         if od.get("auto") and any(od.get(k) != nd.get(k) for k in nd if k not in ("tgs", "auto", "nc_group")):
             nd["auto"] = False
+    active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
     return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-            "server": dict(cur.get("server") or DEFAULT_SERVER)}
+            "active": active, "server": dict(cur.get("server") or DEFAULT_SERVER)}
 
 
 def reset_settings(cur):
@@ -3427,6 +3716,10 @@ def apply_settings(new):
         for nid in list(HUB.rows):
             if nid not in new["networks"]:
                 HUB.rows.pop(nid, None)
+        for nid in list(HUB.air):
+            nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
+            if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
+                HUB.air.pop(nid, None)
         for nid in list(HUB.status):
             if nid not in new["networks"]:
                 HUB.status.pop(nid, None)
@@ -3932,7 +4225,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
 .row{display:flex;gap:10px}
-.nclists{display:flex;flex-direction:column;gap:2px}.nclists .chk{min-height:32px}.grid2 input[readonly]{opacity:.7}
+.acts{display:flex;flex-wrap:wrap;gap:0 18px}.nclists{display:flex;flex-direction:column;gap:2px}.nclists .chk{min-height:32px}.grid2 input[readonly]{opacity:.7}
 .btn.small{min-height:30px;padding:.2rem .6rem;font-size:var(--fs-xs)}.btn.primary{color:var(--green);border-color:var(--green-dim);background:rgba(0,255,176,.07);text-shadow:0 0 8px rgba(0,255,176,.4)}
 .bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg)}
 input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -4090,9 +4383,10 @@ function actBusy(){const a=$('act');return !!(a&&S.menuBtn&&a.contains(S.menuBtn
 function liveTgs(n,on){const m=new Map();on.slice().sort((x,y)=>y.t-x.t).forEach(r=>{if(canTune(n,r)&&!m.has(String(+r.tg)))m.set(String(+r.tg),r);});return [...m.values()];}
 function paintActive(){
   const a=$('act');if(!a||!S.settings||actBusy())return;
-  const now=Date.now()/1000;
-  const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)).map(n=>{
-    const rows=(S.nets[n]&&S.nets[n].rows)||[],on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>Math.max(m,r.t||0),0);
+  const now=Date.now()/1000,act=S.settings.active||{off:[],all:false},off=act.off||[];
+  const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)&&!off.includes(n)).map(n=>{
+    const st=S.nets[n]||{},rows=act.all&&(st.air||[]).length?(st.rows||[]).concat(st.air).sort((x,y)=>(y.t||0)-(x.t||0)):(st.rows||[]);
+    const on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>Math.max(m,r.t||0),0);
     return {n,rows,on,last};
   });
   if(!items.length){a.innerHTML='';return;}
@@ -4147,7 +4441,7 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live',asl3:'This node, through Asterisk'};
 const FIELDS={
  bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
@@ -4157,6 +4451,7 @@ const FIELDS={
  socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
+ fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url'],
  asl3:['node','ami_host','ami_port','ami_user','ami_secret','poll','tgs','calls','keep']};
 const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
 const NUM={history:1,poll:1,keep:1,ami_port:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
@@ -4196,6 +4491,10 @@ function buildSettings(){
   h+='<div class="card"><h3>Slots</h3><p class="note">The node\'s starting columns on Overview, up to 4 (one fills the screen). Each browser can change its own columns from the column titles; Networks opens any network on its own.</p><div class="grid2">';
   d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+'<option value=""'+(n?'':' selected')+'>(none)</option>'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
   h+='</div></div>';
+  const act=d.active||(d.active={off:[],all:false});
+  h+='<div class="card"><h3>Active now</h3><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
+  ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url&&nd.type!=='asl3');h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
+  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (its "Only these" lists, such as your favorites)</label></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const inSlot=d.slots.includes(id),custom=!defs.includes(id),auto=!!nd.auto;
     h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(inSlot?'':' - not on Overview')+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
@@ -4221,6 +4520,9 @@ function onSetInput(e){
   const el=e.target,d=draft();
   if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
+  if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});
+    if(el.id==='actall')a.all=el.checked;else{a.off=a.off.filter(x=>x!==el.dataset.act);if(!el.checked)a.off.push(el.dataset.act);}
+    S.dirty=true;setMsg('Not saved yet');return;}
   if(el.dataset.nc){const nd=d.networks[el.dataset.n];if(!nd)return;const l=(nd.nc_lists||[]).filter(x=>x!==el.dataset.nc);if(el.checked)l.push(el.dataset.nc);nd.nc_lists=l;
     const nc=(S.info&&S.info.nc)||{lists:[]};if(l.length){const t=[];nc.lists.filter(c=>l.includes(c.id)).forEach(c=>c.tgs.forEach(x=>{if(!t.includes(x))t.push(x);}));nd.tgs=t.join(', ');}
     S.dirty=true;buildSettings();setMsg('Not saved yet');return;}
@@ -4274,8 +4576,8 @@ function onSetClick(e){
   if(b.id==='revert'){S.dirty=false;S.draft=null;buildSettings();setMsg('Changes undone');return;}
   if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
     post('api/settings/reset',{});return;}
-  if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,nc_skip:[]});return;}
-  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,removed:d.removed||[]});}
+  if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,nc_skip:[]});return;}
+  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,removed:d.removed||[]});}
 }
 function post(url,body){
   setMsg('Saving...');
@@ -4313,6 +4615,10 @@ function apply(m){
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
   const r=m.r;
+  if(m.e==='air'){
+    const a=st.air||(st.air=[]),i=a.findIndex(x=>x.k===r.k);if(i>=0)a[i]=r;else{a.unshift(r);if(a.length>30)a.length=30;}
+    paintActive();return;
+  }
   if(m.e==='upd'){
     const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
     paintActive();

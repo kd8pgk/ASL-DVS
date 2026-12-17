@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_18_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_19_0_20261217.py`. Newest entries first.
+
+## 0.19.0 (2026-12-17)
+
+- **New feed type: FDMR-Monitor dashboard, live.** Reads the dashboard many FreeDMR-type servers run (OA4DOA / CS8ABG FDMR-Monitor), as AmComm's region dashboards, System-X FreeSTAR and CQ-UK do. Give it the dashboard's address (or leave the feed address blank to use the web page address). It opens the dashboard's own websocket (`wss://host/wss/` or `host:9000` on https; `host:9000` first on http; an address with its own port uses that port), asks for the main page (`conf,main`) and reads the Last Heard table and the RX chips from every update. It reads the three layouts seen: the published one, CQ-UK's (Active QSO's line, System column) and FreeSTAR 1.6.6's (rows and activity sent apart; its ~30 activity updates a second are read with a plain tag strip and repeats skipped).
+- Calls on air show at once in Active now (and in the column), close when they end, and pick up the caller's name and talkgroup name when the dashboard's table lists the call, with no second row. Data calls are left out.
+- The dashboard shows its own local time. **Site time zone** sets it; left blank, the feed learns the offset from the newest call (to 15 minutes) and corrects it as new calls arrive.
+- A network of this type that comes from Node Controller tunes like the other DMR tabs (untick "Show the network's web page" to use the feed).
+- **Active now card in Settings.** A tick box per network for the Active now column (web-page networks and stopped ones are greyed out), and **All traffic on these networks**: Active now then also shows calls the network's own "Only these" lists leave out (your favorites), kept apart in a small store (30 per network, never in the columns), cleared when All is turned off or that network's feed or lists change. Saved in `lastheard.json` as `active`.
 
 ## 0.18.0 (2026-12-17)
 

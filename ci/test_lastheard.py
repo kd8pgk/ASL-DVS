@@ -653,6 +653,274 @@ class SvxLinkCase(unittest.TestCase):
         self.assertIn("svxlink", lh.default_settings()["networks"])
 
 
+def fdmr_classic(rows, active=()):
+    chips = "".join('<span class="badge"><table><tr><td rowspan="2">%s |</td><td>%s</td></tr>'
+                    '<tr><td class="text-xs">TG %s</td></tr></table></span>' % a for a in active)
+    body = "".join('<tr><td>%s</td><td>%s</td><td><img src="/flags/x.png">&nbsp;<b><a href=x>%s</a></b>&nbsp;'
+                   '<span class="badge">%s</span></td><td><b>%s</b></td><td><a href=""><b>%s</b></a></td>'
+                   '<td>%s</td><td>%s</td></tr>' % r for r in rows)
+    return ('i<div class="row"><h3>2</h3></div><div class="card">%s</div><table><thead><tr><th id="lh_date"></th>'
+            '<th>TX</th></tr></thead><tbody>%s</tbody></table>' % (chips, body))
+
+
+def fdmr_cquk(rows, active=()):
+    qso = " ".join("[ O : %s >> TG %s ]" % a for a in active)
+    body = "".join("<tr><td>%s</td><td>%s</td><td>%s (%s)</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+                   "<td>OBP-X</td></tr>" % r for r in rows)
+    return ('i<fieldset><table><tr><th>Active QSO\'s</th></tr><tr><td>%s</td></tr></table><table><tr><th>Date</th>'
+            '<th>Time</th><th>Callsign (DMR-Id)</th><th>Name</th><th>TG#</th><th>TG Name</th><th>TX (s)</th>'
+            '<th>System</th></tr>%s</table></fieldset>' % (qso, body))
+
+
+def fdmr_new_rows(rows):
+    return "4" + "".join('<tr class="lh-row"><td class="lh-date-cell">%s</td><td>%s</td><td><div><img src="f.png">'
+                         '<a class="lh-callsign">%s</a><span class="badge">%s</span></div></td><td><strong>%s</strong>'
+                         '</td><td><a href=""><strong>%s</strong></a></td><td><div><img src="f.png"><strong>%s'
+                         '</strong></div></td><td>%s</td><td><img alt="DMR"></td><td>31051</td></tr>' % r for r in rows)
+
+
+def fdmr_new_active(active):
+    return "3" + "".join('<div><table><tbody><tr><td rowspan="2">%s |</td><td>%s</td></tr><tr>'
+                         '<td>TG %s</td></tr></tbody></table></div>' % a for a in active)
+
+
+class FakeFdmr(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self):
+        self.asked = []
+        self.out = __import__("queue").Queue()
+        super().__init__(("127.0.0.1", 0), FdmrHandler)
+
+
+class FdmrHandler(SIOHandler):
+    def handle(self):
+        key = ""
+        first = self.rfile.readline().decode()
+        while True:
+            line = self.rfile.readline().decode().strip()
+            if not line:
+                break
+            if line.lower().startswith("sec-websocket-key:"):
+                key = line.split(":", 1)[1].strip()
+        acc = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          "Sec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
+        op, text = self.read_frame()
+        self.server.asked.append((first.split()[1], text))
+        self.wfile.write(ws_frame("vVer 1.6.6"))
+        while True:
+            msg = self.server.out.get()
+            if msg is None:
+                return
+            self.wfile.write(ws_frame(msg))
+
+
+def site_clock(off_h, ago=0):
+    d = lh._dt.datetime.now(lh._dt.timezone.utc) + lh._dt.timedelta(hours=off_h, seconds=-ago)
+    return d.strftime("%Y-%m-%d"), d.strftime("%H:%M:%S")
+
+
+class FdmrCase(unittest.TestCase):
+    def test_rows_in_all_three_layouts(self):
+        d, t = "2026-12-17", "10:52:22"
+        for html in (fdmr_classic([(d, t, "K2HZE", "3136665", "Tom", "31777", "DX-LINK", "3")])[1:],
+                     fdmr_cquk([(d, t, "K2HZE", "3136665", "Tom", "31777", "DX-LINK", "3")])[1:],
+                     fdmr_new_rows([(d, t, "K2HZE", "3136665", "Tom", "31777", "DX-LINK", "3")])[1:]):
+            rows = lh.fdmr_rows(lh.fdmr_parse(html)[0])
+            self.assertEqual(len(rows), 1, html)
+            r = rows[0]
+            self.assertEqual((r["call"], r["id"], r["name"], r["tg"], r["tgname"], r["dur"]),
+                             ("K2HZE", 3136665, "Tom", "31777", "DX-LINK", 3))
+            self.assertEqual(r["naive"], lh._dt.datetime(2026, 12, 17, 10, 52, 22))
+
+    def test_id_only_data_and_junk_rows(self):
+        cells = [["2026-12-17", "05:32:39", "9998", "", "3189", "SKYWARN USA", "38"],
+                 ["2026-12-17", "05:32:39", "N0CALL 1", "x", "91", "WW", "DATA"],
+                 ["Date", "Time", "Callsign", "Name", "TG#", "TG Name", "TX"],
+                 ["2026-12-17", "5:32", "N0CALL", "x", "91", "WW", "3"],
+                 ["2026-12-17", "05:32:39", "N0CALL", "x", "none", "WW", "3"]]
+        rows = lh.fdmr_rows(cells)
+        self.assertEqual([(r["call"], r["id"], r["tg"]) for r in rows], [("9998", 9998, "3189")])
+
+    def test_active_chips(self):
+        text = lh.fdmr_parse(fdmr_classic([], [("RX", "KN4UVP", "31959"), ("TX", "W1AW", "91")]))[1]
+        self.assertEqual(lh.fdmr_active(text), {"KN4UVP": "31959"})
+        text = lh.fdmr_parse(fdmr_cquk([], [("JQ3AAL", "23426"), ("KE4KMD", "47502")]))[1]
+        self.assertEqual(lh.fdmr_active(text), {"JQ3AAL": "23426", "KE4KMD": "47502"})
+        text = lh.fdmr_parse(fdmr_new_active([("RX", "9998", "47502")]))[1]
+        self.assertEqual(lh.fdmr_active(text), {"9998": "47502"})
+
+    def test_websocket_addresses(self):
+        u = lambda **k: lh.fdmr_ws_urls(k)
+        self.assertEqual(u(url="http://3103.amcomm.network/"),
+                         ["ws://3103.amcomm.network:9000/", "ws://3103.amcomm.network/wss/"])
+        self.assertEqual(u(url="https://dmr.freestar.network/dashboard"),
+                         ["wss://dmr.freestar.network/wss/", "wss://dmr.freestar.network:9000/"])
+        self.assertEqual(u(url="http://example.org:9100/x"), ["ws://example.org:9100/"])
+        self.assertEqual(u(url="", page_url="https://dmr.cq-uk.uk/"),
+                         ["wss://dmr.cq-uk.uk/wss/", "wss://dmr.cq-uk.uk:9000/"])
+        self.assertEqual(u(url=""), [])
+
+    def test_type_and_settings(self):
+        self.assertIs(lh.FEED_CLASSES["fdmr"], lh.FdmrFeed)
+        out = lh.check_network("amcomm", {"type": "fdmr", "url": "http://3103.amcomm.network/", "tz": ""}, {})
+        self.assertEqual(out["type"], "fdmr")
+        self.assertIn("fdmr:'FDMR-Monitor dashboard, live'", lh.PAGE)
+        self.assertIn(" fdmr:['webview'", lh.PAGE)
+
+    def run_feed(self, srv, nd, cond):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.settings["networks"]["amcomm"] = dict(nd, name="AmComm", enabled=True, keep=200)
+        lh.HUB.rows.clear()
+        lh.HUB.status.clear()
+        feed = lh.FdmrFeed("amcomm", lh.HUB.settings["networks"]["amcomm"])
+        feed.start()
+        try:
+            return feed, wait_for(cond)
+        except Exception:
+            feed.stop()
+            raise
+
+    def stop(self, feed, srv):
+        feed.stop()
+        srv.out.put(None)
+        feed.join(5)
+        srv.shutdown()
+        srv.server_close()
+
+    def test_feed_learns_the_site_clock_and_merges_live_calls(self):
+        srv = FakeFdmr()
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        d1, t1 = site_clock(-6, 120)
+        d0, t0 = site_clock(-6, 900)
+        srv.out.put(fdmr_classic([(d1, t1, "N8BM", "3211558", "Marvin", "31483", "Texas Chat", "5"),
+                                  (d0, t0, "N3BBF", "3230503", "Abe", "9517", "M17", "6")],
+                                 [("RX", "KN4UVP", "31959")]))
+        feed, ok = self.run_feed(srv, {"type": "fdmr", "url": "http://127.0.0.1:%d/" % port},
+                                 lambda: len(lh.HUB.rows.get("amcomm", {})) == 3)
+        try:
+            self.assertTrue(ok, lh.HUB.rows.get("amcomm"))
+            self.assertEqual(srv.asked, [("/", "conf,main")])
+            self.assertEqual(lh.HUB.status["amcomm"]["state"], "live")
+            rows = {r["call"]: r for r in lh.HUB.rows["amcomm"].values()}
+            self.assertLess(abs(rows["N8BM"]["t"] - (time.time() - 120)), 30)
+            self.assertLess(abs(rows["N3BBF"]["t"] - (time.time() - 900)), 30)
+            self.assertTrue(rows["KN4UVP"]["live"])
+            self.assertEqual(rows["KN4UVP"]["tg"], "31959")
+            d2, t2 = site_clock(-6, 1)
+            srv.out.put(fdmr_classic([(d2, t2, "KN4UVP", "3143388", "Ronald", "31959", "Waffle", "4"),
+                                      (d1, t1, "N8BM", "3211558", "Marvin", "31483", "Texas Chat", "5")]))
+            self.assertTrue(wait_for(lambda: not any(r["live"] for r in lh.HUB.rows["amcomm"].values())
+                                     and any(r.get("name") == "Ronald" for r in lh.HUB.rows["amcomm"].values())))
+            rows = list(lh.HUB.rows["amcomm"].values())
+            self.assertEqual(len(rows), 3, rows)
+            kn = [r for r in rows if r["call"] == "KN4UVP"][0]
+            self.assertEqual((kn["tgname"], kn["live"]), ("Waffle", False))
+            self.assertTrue(kn["k"].startswith("fdmr:live:"))
+        finally:
+            self.stop(feed, srv)
+
+    def test_newer_layout_and_a_set_time_zone(self):
+        srv = FakeFdmr()
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        d1, t1 = site_clock(0, 300)
+        srv.out.put("i<div id=\"main-stats\"></div><table><tbody id=\"main-lastheard-rows\"></tbody></table>")
+        srv.out.put(fdmr_new_rows([(d1, t1, "M0YSF", "2357127", "Cumbria Cq", "23534", "Cumbria CQ", "6")]))
+        srv.out.put(fdmr_new_active([("RX", "MB6ER", "2351"), ("TX", "GB7XX", "2351")]))
+        feed, ok = self.run_feed(srv, {"type": "fdmr", "url": "http://127.0.0.1:%d/" % port, "tz": "UTC"},
+                                 lambda: len(lh.HUB.rows.get("amcomm", {})) == 2)
+        try:
+            self.assertTrue(ok, lh.HUB.rows.get("amcomm"))
+            rows = {r["call"]: r for r in lh.HUB.rows["amcomm"].values()}
+            self.assertLess(abs(rows["M0YSF"]["t"] - (time.time() - 300)), 5)
+            self.assertTrue(rows["MB6ER"]["live"])
+            self.assertNotIn("GB7XX", rows)
+            srv.out.put(None)
+            self.assertTrue(wait_for(lambda: not any(r["live"] for r in lh.HUB.rows["amcomm"].values())))
+        finally:
+            self.stop(feed, srv)
+
+    def test_no_address_asks_for_one(self):
+        lh.HUB.status.clear()
+        lh.FdmrFeed("amcomm", {"type": "fdmr", "url": ""}).run()
+        self.assertEqual(lh.HUB.status["amcomm"]["state"], "setup")
+
+
+class ActiveNow(unittest.TestCase):
+    def setUp(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        lh.HUB.air.clear()
+
+    def test_settings_are_checked_and_kept(self):
+        cur = lh.default_settings()
+        self.assertEqual(cur["active"], {"off": [], "all": False})
+        new = {"slots": cur["slots"], "networks": cur["networks"],
+               "active": {"off": ["tgif", "nope", "tgif", 5], "all": "yes"}}
+        out = lh.check_settings(new, cur)
+        self.assertEqual(out["active"], {"off": ["tgif"], "all": False})
+        out = lh.check_settings(dict(new, active={"off": [], "all": True}), cur)
+        self.assertTrue(out["active"]["all"])
+        kept = lh.check_settings({"slots": cur["slots"], "networks": cur["networks"]}, out)
+        self.assertEqual(kept["active"], out["active"])
+        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "all": False})
+
+    def test_saved_and_read_back(self):
+        s = lh.default_settings()
+        s["active"] = {"off": ["tgif"], "all": True}
+        lh.write_settings(s)
+        self.assertEqual(lh.load_settings()["active"], {"off": ["tgif"], "all": True})
+
+    def test_all_keeps_filtered_traffic_apart(self):
+        lh.HUB.settings["networks"]["tgif"]["tgs"] = "91"
+        q = lh.HUB.add_client()
+        try:
+            lh.HUB.ingest("tgif", {"k": "a", "t": 1, "call": "W8A", "tg": "3100", "live": True})
+            self.assertEqual(lh.HUB.air.get("tgif", {}), {})
+            lh.HUB.settings["active"] = {"off": [], "all": True}
+            lh.HUB.ingest("tgif", {"k": "b", "t": 2, "call": "W8B", "tg": "3100", "live": True})
+            lh.HUB.ingest("tgif", {"k": "c", "t": 3, "call": "W8C", "tg": "91", "live": True})
+            lh.HUB.ingest("tgif", {"k": "b", "t": 2, "call": "W8B", "tg": "3100", "live": False, "dur": 4})
+            self.assertEqual(list(lh.HUB.rows["tgif"]), ["c"])
+            self.assertEqual(lh.HUB.air["tgif"]["b"]["live"], False)
+            self.assertEqual(lh.HUB.air["tgif"]["b"]["dur"], 4)
+            evs = []
+            while not q.empty():
+                evs.append(q.get_nowait())
+            kinds = [json.loads(e)["e"] if isinstance(e, str) else e.get("e") for e in evs]
+            self.assertEqual(kinds.count("air"), 2, kinds)
+            snap = lh.HUB.snapshot()
+            self.assertEqual([r["k"] for r in snap["nets"]["tgif"]["air"]], ["b"])
+            lh.HUB.settings["active"] = {"off": ["tgif"], "all": True}
+            lh.HUB.ingest("tgif", {"k": "d", "t": 5, "call": "W8D", "tg": "3100", "live": True})
+            self.assertNotIn("d", lh.HUB.air["tgif"])
+        finally:
+            lh.HUB.drop_client(q)
+
+    def test_air_is_capped_swept_and_cleared(self):
+        lh.HUB.settings["networks"]["tgif"]["tgs"] = "91"
+        lh.HUB.settings["active"] = {"off": [], "all": True}
+        old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
+        for i in range(lh.AIR_KEEP + 5):
+            lh.HUB.ingest("tgif", {"k": str(i), "t": old, "call": "W8A", "tg": "3100", "live": True})
+        self.assertEqual(len(lh.HUB.air["tgif"]), lh.AIR_KEEP)
+        lh.HUB.sweep_live()
+        self.assertFalse(any(r["live"] for r in lh.HUB.air["tgif"].values()))
+        new = lh._deepcopy(lh.HUB.settings)
+        new["active"] = {"off": [], "all": False}
+        with unittest.mock.patch.object(lh, "start_feeds"):
+            lh.apply_settings(new)
+        self.assertNotIn("tgif", lh.HUB.air)
+
+    def test_page_has_the_card(self):
+        for bit in ('<h3>Active now</h3>', 'data-act="', 'id="actall"', "m.e==='air'", "active:d.active"):
+            self.assertIn(bit, lh.PAGE)
+
+
 def asl_rec(keyed, keyups, call="WB7TJD", links=3):
     return {"stats": {"node": 53656, "user_node": {"callsign": call, "server": {"Location": "Mesa, Arizona "}},
                       "data": {"keyed": keyed, "totalkeyups": str(keyups), "links": ["1"] * links}},
