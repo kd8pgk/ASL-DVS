@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1101,7 +1101,8 @@ def default_settings():
         nd["keep10"] = True
         nd["hist10"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
-            "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER)}
+            "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER),
+            "lh_from": {}}
 
 
 AIR_KEEP = 30
@@ -1179,6 +1180,11 @@ def load_settings():
         s["active"] = check_active(disk.get("active"), s["networks"])
     if "favs" in disk:
         s["favs"] = check_favs(disk.get("favs"))
+    if "lh_from" in disk:
+        try:
+            s["lh_from"] = check_lh_from(disk.get("lh_from"))
+        except SettingsError as e:
+            log_event("Settings: Last heard from not read (%s)" % e, "warn")
     srv = disk.get("server")
     if isinstance(srv, dict):
         for k in DEFAULT_SERVER:
@@ -3040,7 +3046,7 @@ class M17Feed(BoardFeed):
         self._hosts, self._stamp = {}, None
 
     def watched(self):
-        return m17_watch_list(fav_items(), split_list(self.nd.get("tgs")))
+        return m17_watch_list(fav_items_lh(), split_list(self.nd.get("tgs")))
 
     def hosts(self):
         try:
@@ -3235,7 +3241,7 @@ class YsfFeed(BoardFeed):
     NO_URL = "No dashboard address in the favorite"
 
     def watched(self):
-        return ysf_watch_list(fav_items())
+        return ysf_watch_list(fav_items_lh())
 
     def base_url(self, ref, info, hosts):
         return info["url"] if m17_good_url(info["url"]) else ysf_guess_url(ref)
@@ -3305,7 +3311,7 @@ class TgBoardFeed(YsfFeed):
     NO_URL = "No dashboard address (not in the favorite or the hosts file)"
 
     def watched(self):
-        return tg_watch_list(self.MODE, fav_items())
+        return tg_watch_list(self.MODE, fav_items_lh())
 
     def hosts(self):
         return tg_hosts(TG_HOSTS[self.MODE])
@@ -3419,7 +3425,7 @@ class DstarFeed(BoardFeed):
     NO_URL = "No dashboard address in the favorite"
 
     def watched(self):
-        return dstar_watch_list(fav_items())
+        return dstar_watch_list(fav_items_lh())
 
     def base_url(self, ref, info, hosts):
         return info["url"] if m17_good_url(info["url"]) else dstar_guess_url(ref)
@@ -3714,9 +3720,110 @@ def fav_items(path=None):
     return out
 
 
+REF_MODES = ("M17", "YSF", "DSTAR", "P25", "NXDN")
+LH_FROM_MAX = 120
+LH_FROM_NETS = 6
+
+
+def fav_key(it):
+    return "%s|%s|%s" % (it["mode"], it["num"].upper(), it.get("module") or "")
+
+
+def check_lh_from(v):
+    if not isinstance(v, dict):
+        return {}
+    out = {}
+    for k, val in v.items():
+        if not isinstance(k, str) or not isinstance(val, str):
+            continue
+        parts = k.split("|")
+        val = val.strip()
+        if len(parts) != 3 or not val or parts[0] not in FAV_SECTIONS.values() or not parts[1] or \
+                len(k) > 100 or any(ord(ch) < 32 for ch in k):
+            continue
+        if parts[0] in REF_MODES:
+            url = fav_dash_url(val)
+            if not url or not m17_good_url(url):
+                raise SettingsError("Last heard from: %s is not a dashboard address" % val[:60])
+            out[k] = url
+        else:
+            names = [_clean_text(x, 24) for x in val.split(",")]
+            names = [x for x in names if x][:LH_FROM_NETS]
+            if names:
+                out[k] = ", ".join(names)
+        if len(out) > LH_FROM_MAX:
+            raise SettingsError("Last heard from: at most %d entries" % LH_FROM_MAX)
+    return out
+
+
+def lh_from_get(settings=None):
+    if settings is None:
+        with HUB.lock:
+            return dict(HUB.settings.get("lh_from") or {})
+    return dict(settings.get("lh_from") or {})
+
+
+def fav_items_lh(path=None, settings=None):
+    items = fav_items(path)
+    if not items:
+        return items
+    over = lh_from_get(settings)
+    for it in items:
+        v = over.get(fav_key(it))
+        if not v:
+            continue
+        if it["mode"] in REF_MODES:
+            it["url"] = v
+        else:
+            it["from"] = [x.strip() for x in v.split(",") if x.strip()]
+    return items
+
+
+def fav_auto_from(it):
+    mode, num = it["mode"], it["num"]
+    if it.get("url"):
+        return it["url"]
+    if mode == "M17":
+        return m17_hosts().get(num.upper(), "")
+    if mode == "YSF":
+        return ysf_guess_url(num)
+    if mode == "DSTAR":
+        return dstar_guess_url(dstar_split(num)[0])
+    if mode in ("P25", "NXDN"):
+        return tg_guess_url(tg_hosts(TG_HOSTS[mode]).get(num))
+    return ""
+
+
+def fav_lists(settings):
+    fav = read_nc_favorites(fav_path(settings))
+    over = lh_from_get(settings)
+    names = {nid: nd.get("name") or nid for nid, nd in settings["networks"].items()}
+    out = {}
+    for src, path in (("nc", NC_CONF), ("nt", NT_FAV_CONF)):
+        rows = []
+        for it in fav_items(path) or []:
+            key = fav_key(it)
+            if it["mode"] in REF_MODES:
+                auto = fav_auto_from(it)
+            else:
+                plain = dict(it)
+                auto = ", ".join(names.get(n, n) for n in fav_nets(plain, settings, fav))
+            rows.append({"key": key, "mode": it["mode"], "num": it["num"], "module": it.get("module") or "",
+                         "label": it["label"], "net": it.get("net") or "", "auto": auto,
+                         "from": over.get(key, "")})
+        out[src] = rows if os.path.exists(path) else None
+    return out
+
+
 def fav_nets(item, settings, fav):
     mode = item["mode"]
     out = []
+    if item.get("from"):
+        want = [x.lower() for x in item["from"]]
+        for nid, nd in settings["networks"].items():
+            if nd.get("enabled") and (nid.lower() in want or str(nd.get("name") or "").strip().lower() in want):
+                out.append(nid)
+        return out
     for nid, nd in settings["networks"].items():
         if not nd.get("enabled"):
             continue
@@ -3744,10 +3851,11 @@ def fav_nets(item, settings, fav):
 def fav_snapshot(settings):
     src = fav_source(settings)
     favs = settings.get("favs") or DEFAULT_FAVS
-    items = fav_items(fav_path(settings)) or []
+    items = fav_items_lh(fav_path(settings), settings) or []
     fav = read_nc_favorites(fav_path(settings))
     for it in items:
         it["nets"] = fav_nets(it, settings, fav)
+        it.pop("from", None)
     return {"source": src, "chosen": favs.get("source", "auto"), "column": favs.get("column", True) is not False,
             "tuner": tuner_name(src), "found": os.path.exists(fav_path(settings)), "items": items}
 
@@ -4580,14 +4688,17 @@ def check_settings(new, cur):
             nd["auto"] = False
     active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
+    lh_from = check_lh_from(new["lh_from"] if "lh_from" in new else cur.get("lh_from"))
     return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-            "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER)}
+            "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER),
+            "lh_from": lh_from}
 
 
 def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
     s["favs"] = check_favs(cur.get("favs"))
+    s["lh_from"] = dict(cur.get("lh_from") or {})
     nc_fill(s)
     return s
 
@@ -4632,9 +4743,11 @@ def apply_settings(new):
 def settings_info():
     fav = read_nc_favorites()
     with HUB.lock:
-        nets = _deepcopy(HUB.settings.get("networks", {}))
+        cur = _deepcopy(HUB.settings)
+    nets = cur.get("networks", {})
     ftg = {nid: fav_tgs(nid, dict(nd, all_tgs=False), fav) for nid, nd in nets.items()} if fav else {}
     return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "fav_tgs": ftg,
+            "lists": fav_lists(cur),
             "nc": {"found": fav is not None, "lists": nc_choices(fav)},
             "fav_files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF), "source": fav_source()}}
 
@@ -5147,6 +5260,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 .note{color:var(--soft);font-size:var(--fs-sm)}
 .grid2[hidden]{display:none}.cardh:has(+.grid2[hidden]){margin-bottom:0}.cardh{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}.cardh h3{margin:0}.cardh .note{flex:1}
 .grid2{display:grid;grid-template-columns:minmax(9em,14em) minmax(0,1fr);gap:8px 12px;align-items:center}
+.lhh{grid-column:1/-1;margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--amber);letter-spacing:.06em}.lhh .note{font-weight:400;letter-spacing:0}.lhn{min-width:0;overflow-wrap:anywhere}.lhn small{display:block;color:var(--soft);font-size:var(--fs-xs)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
 .row{display:flex;gap:10px}
@@ -5451,6 +5565,16 @@ function fieldHtml(id,nd,f){
 function loginBox(where){
   return '<div class="loginbox"><h3>Log in</h3><p class="note">'+esc(where)+'</p><input type="password" id="pw2" autocomplete="current-password" aria-label="Root password" placeholder="Root password"><button id="login2">Log in</button><div class="lerr" id="lerr2" role="alert"></div></div>';
 }
+const FROMMAX={nc:10,nt:15},FROMWHO={nc:'Node Controller',nt:'Node Talker'};
+function fromRows(rows,src,head){
+  const d=draft(),lf=d.lh_from||(d.lh_from={});
+  let h='<h4 class="lhh">'+esc(head)+' <span class="note">('+rows.length+' of '+FROMMAX[src]+') - Last heard from</span></h4>';
+  if(!rows.length)return h+'<span class="note" style="grid-column:1/-1">None in '+esc(FROMWHO[src])+'\'s favorites.</span>';
+  rows.forEach((r,i)=>{const ref=isM17T(r.mode.toLowerCase()),id='lf-'+src+'-'+i,num=(FAVMODE[r.mode]||r.mode)+' \u00b7 '+favNum(r)+(r.net?' \u00b7 '+r.net:'');
+    const ph=r.auto?(ref?r.auto:r.auto+' tab'):(ref?'No dashboard found - type its address':'No tab - type a tab name');
+    h+='<label class="lhn" for="'+id+'">'+esc(r.label)+'<small>'+esc(num)+'</small></label><input id="'+id+'" type="text" maxlength="'+(ref?300:160)+'" data-from="'+esc(r.key)+'" value="'+esc(lf[r.key]||'')+'" placeholder="'+esc(ph)+'" title="'+esc(ref?'Dashboard the last heard is read from. Empty: '+(r.auto||'none found'):'Network tabs (names, comma between) the last heard is read from. Empty: '+(r.auto||'none'))+'">';});
+  return h;
+}
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
@@ -5465,7 +5589,10 @@ function buildSettings(){
   h+='<div class="card"><h3>Favorites</h3><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
   h+='<label for="favsrc">Favorites from</label><select id="favsrc">'+[['auto','Auto (Node Controller, else Node Talker)'],['nc','Node Controller'],['nt','Node Talker']].map(o=>'<option value="'+o[0]+'"'+(fv.source===o[0]?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
   h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column!==false?' checked':'')+'> Show the Favorites column on Overview</label>';
-  h+='</div><p class="note">'+esc(srcNote)+' The DMR networks and talkgroup lists below follow the same favorites.</p></div>';
+  h+='</div><p class="note">'+esc(srcNote)+' The DMR networks and talkgroup lists below follow the same favorites. Last heard from: leave a field empty to use the dashboard or tab Last Heard finds by itself (shown greyed), or type another one; Save to use it.</p>';
+  const ls=info.lists||{};
+  if(ls.nt)h+='<div class="grid2">'+fromRows(ls.nt,'nt','Node Talker\'s favorites')+'</div>';
+  h+='</div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id),auto=!!nd.auto;
     h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
@@ -5473,6 +5600,8 @@ function buildSettings(){
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
     (FIELDS[nd.type]||[]).forEach(f=>{h+=fieldHtml(id,nd,f);});
+    if(isM17T(nd.type)){const L=info.lists||{},src=L.nc?'nc':L.nt?'nt':'',md=nd.type.toUpperCase();
+      if(src)h+=fromRows(L[src].filter(r=>r.mode===md),src,FROMWHO[src]+'\'s '+(FAVMODE[md]||md)+' favorites');}
     h+='</div></div>';
   }
   h+='<div class="card"><h3>Access</h3><label class="chk"><input type="checkbox" id="viewopen"'+(d.view_open?' checked':'')+'> View without login (Overview and network tabs only - Settings always need the password)</label></div>';
@@ -5492,6 +5621,7 @@ function onSetInput(e){
   if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='favsrc'||el.id==='favcol'){const f=d.favs||(d.favs={source:'auto',column:true});if(el.id==='favsrc')f.source=el.value;else f.column=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
+  if(el.dataset.from){const lf=d.lh_from||(d.lh_from={}),v=el.value.trim();if(v)lf[el.dataset.from]=v;else delete lf[el.dataset.from];S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});
     if(el.id==='actall')a.all=el.checked;else{a.off=a.off.filter(x=>x!==el.dataset.act);if(!el.checked)a.off.push(el.dataset.act);}
     S.dirty=true;setMsg('Not saved yet');return;}
@@ -5544,7 +5674,7 @@ function onSetClick(e){
   if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
     post('api/settings/reset',{});return;}
   if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});return;}
-  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,removed:d.removed||[]});}
+  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,lh_from:d.lh_from||{},removed:d.removed||[]});}
 }
 function post(url,body){
   setMsg('Saving...');
