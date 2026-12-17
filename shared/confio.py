@@ -7,7 +7,7 @@ USED_BY = {
     "move_file": ("sysmon_pi02w", "wifimon", "44helper", "pibrary", "instmon", "nodetalker", "noderecorder"),
     "ini_update": ("nodetalker", "noderecorder", "nodemon", "pibrary", "termon", "piper_dashboard", "instmon", "wifimon"),
     "tool_announce": ("nodecontrol_pi02w", "sysmon_pi02w", "nodetalker", "noderecorder", "nodemon", "instmon", "wifimon", "44helper", "pibrary", "piper_dashboard", "lastheard"),
-    "tool_ports": ("nodecontrol_pi02w", "sysmon_pi02w", "instmon", "nodemon"),
+    "tool_ports": ("nodecontrol_pi02w", "sysmon_pi02w", "instmon", "nodemon", "nodetalker"),
     "owned_record": ("wifimon", "44helper", "sysmon_pi02w"),
     "http_get": ("44helper",),
     "fill_secrets": ("44helper", "confputter"),

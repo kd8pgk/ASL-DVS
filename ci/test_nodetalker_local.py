@@ -14,6 +14,7 @@ os.environ["NODETALKER_SUITELOG"] = os.path.join(WORK, "suitelog.jsonl")
 os.environ["NODETALKER_SUITELOG_FLAG"] = os.path.join(WORK, "suitelog.on")
 os.environ.setdefault("NODETALKER_CONFIG_DIR", os.path.join(WORK, "nt"))
 os.environ["NODETALKER_LOCAL_KEY"] = os.path.join(WORK, "local_api.key")
+os.environ["NODETALKER_TOOLS_DIR"] = os.path.join(WORK, "tools")
 
 
 def newest(pattern):
@@ -145,6 +146,47 @@ class LocalRoute(Patched):
         self.assertEqual(code, 400)
         self.assertIn("Unknown local action", obj["message"])
         self.assertEqual(obj["error"], obj["message"])
+
+
+class LastHeardPeer(unittest.TestCase):
+    def setUp(self):
+        self.dir = nt.TOOLS_RUN_DIR
+        os.makedirs(self.dir, exist_ok=True)
+        for f in os.listdir(self.dir):
+            os.remove(os.path.join(self.dir, f))
+        nt._LH_PEER["at"] = -1e9
+
+    def write(self, d, name="lastheard.json"):
+        with open(os.path.join(self.dir, name), "w") as fh:
+            json.dump(d, fh)
+        nt._LH_PEER["at"] = -1e9
+
+    def test_running_last_heard_is_reported(self):
+        self.assertIsNone(nt.lastheard_peer())
+        self.write({"tool": "lastheard", "port": 8992, "scheme": "https", "version": "0.20.0", "pid": os.getpid()})
+        self.assertEqual(nt.lastheard_peer(), {"port": 8992, "scheme": "https"})
+
+    def test_stale_or_bad_files_are_ignored(self):
+        self.write({"tool": "lastheard", "port": 8992, "scheme": "https", "pid": 2 ** 22 + 12345})
+        self.assertIsNone(nt.lastheard_peer())
+        for bad in ({"tool": "lastheard", "port": 0, "scheme": "https", "pid": os.getpid()},
+                    {"tool": "lastheard", "port": "8992", "scheme": "https", "pid": os.getpid()},
+                    {"tool": "other", "port": 8992, "scheme": "https", "pid": os.getpid()},
+                    {"tool": "lastheard", "port": 8992, "scheme": "ftp", "pid": os.getpid()}):
+            self.write(bad)
+            self.assertIsNone(nt.lastheard_peer(), bad)
+        with open(os.path.join(self.dir, "lastheard.json"), "w") as fh:
+            fh.write("{not json")
+        nt._LH_PEER["at"] = -1e9
+        self.assertIsNone(nt.lastheard_peer())
+
+    def test_answer_is_cached_briefly(self):
+        self.write({"tool": "lastheard", "port": 8992, "scheme": "http", "pid": os.getpid()})
+        self.assertEqual(nt.lastheard_peer()["scheme"], "http")
+        os.remove(os.path.join(self.dir, "lastheard.json"))
+        self.assertEqual(nt.lastheard_peer()["port"], 8992)
+        nt._LH_PEER["at"] = -1e9
+        self.assertIsNone(nt.lastheard_peer())
 
 
 if __name__ == "__main__":

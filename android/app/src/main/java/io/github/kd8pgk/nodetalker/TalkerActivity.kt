@@ -32,6 +32,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -41,6 +42,8 @@ class TalkerActivity : Activity() {
     private lateinit var node: Node
     private lateinit var web: WebView
     private lateinit var error: View
+    private lateinit var lh: LastHeardPane
+    private var backCallback: Any? = null
     private var renderGone = false
     private var micRequest: PermissionRequest? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -88,6 +91,7 @@ class TalkerActivity : Activity() {
         findViewById<Button>(R.id.retry).setOnClickListener { if (renderGone) reopen() else load() }
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         setup()
+        lh = LastHeardPane(this, findViewById<FrameLayout>(R.id.lh_box), { node }, ::lhShown)
         liveSetup()
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) load()
     }
@@ -97,6 +101,7 @@ class TalkerActivity : Activity() {
         val n = NodeStore.get(this, intent.getStringExtra(EXTRA_NODE)) ?: return
         if (n.id == node.id) return
         setIntent(intent)
+        if (::lh.isInitialized) lh.reset()
         node = n
         title = node.title
         load()
@@ -109,10 +114,12 @@ class TalkerActivity : Activity() {
         specBusy.set(false)
         Listen.specSink = pushSpec
         Listen.statsSink = pushStats
+        if (::lh.isInitialized) lh.resume()
         sendState()
     }
 
     override fun onPause() {
+        if (::lh.isInitialized) lh.pause()
         Listen.listeners.remove(pushState)
         Talk.listeners.remove(pushTalk)
         Listen.specSink = null
@@ -294,6 +301,21 @@ class TalkerActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun lastHeardOk(): Boolean = LastHeardLink.usable(node)
+
+        @JavascriptInterface
+        fun lastHeardShow(port: Int, scheme: String, navCssPx: Double): Boolean {
+            if (LastHeardLink.target(node, port, scheme == "https") == null) return false
+            runOnUiThread { if (!isDestroyed) lh.show(port, scheme == "https", navCssPx) }
+            return true
+        }
+
+        @JavascriptInterface
+        fun lastHeardHide() {
+            runOnUiThread { if (::lh.isInitialized) lh.hide() }
+        }
+
+        @JavascriptInterface
         fun copyText(text: String): Boolean {
             if (text.isEmpty() || text.length > MAX_COPY) return false
             return try {
@@ -442,6 +464,7 @@ class TalkerActivity : Activity() {
         if (liveText?.on == true) liveText?.stop()
         certDialog?.dismiss()
         dropPopup()
+        if (::lh.isInitialized) lh.destroy()
         if (isFinishing && ::node.isInitialized && Talk.nodeId == node.id) Talk.close(this)
         if (::web.isInitialized) {
             web.stopLoading()
@@ -450,7 +473,31 @@ class TalkerActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun lhShown(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val d = onBackInvokedDispatcher
+            val old = backCallback as? android.window.OnBackInvokedCallback
+            if (old != null) d.unregisterOnBackInvokedCallback(old)
+            backCallback = null
+            if (on) {
+                val cb = android.window.OnBackInvokedCallback { lh.hide() }
+                d.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+                backCallback = cb
+            }
+        }
+        if (::web.isInitialized) web.evaluateJavascript("window.ntAppLh && window.ntAppLh($on)", null)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 33 && keyCode == android.view.KeyEvent.KEYCODE_BACK && ::lh.isInitialized && lh.shown) {
+            lh.hide()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     private fun load() {
+        if (::lh.isInitialized) lh.reset()
         error.visibility = View.GONE
         val base = NodeStore.get(this, node.id) ?: node
         Thread({

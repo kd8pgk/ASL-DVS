@@ -120,4 +120,10 @@
     <string name="welcome">Welcome to the KD8PGK Node\u00A0Talker\u00A0Mobile</string>
     <string name="license">Licensed under CC BY-NC 4.0</string>
     <string name="license_url" translatable="false">https://creativecommons.org/licenses/by-nc/4.0/</string>
+    <string name="lh_name">Last Heard</string>
+    <string name="lh_back">Back to Connect</string>
+    <string name="lh_failed">Could not open Last Heard at %1$s\n\n%2$s</string>
+    <string name="lh_cert_first_title">Trust Last Heard?</string>
+    <string name="lh_cert_first_body">Last Heard on %1$s uses its own certificate, not the one this app already trusts for Node\u00A0Talker.\n\nSHA-256 fingerprint:\n%2$s\n\nTo check it on the Pi:\nopenssl x509 -noout -fingerprint -sha256 -in /etc/asl_dvs/lastheard_tls/cert.pem\n\nTrust it only if it matches. The app remembers it and warns you if it ever changes.</string>
+    <string name="lh_cert_changed_body">Last Heard on %1$s now shows a different certificate than the one you trusted.\n\nIt changes if Last Heard made a new one (for example after a reinstall). If you did not expect that, someone may be in the way: cancel.\n\nNew SHA-256 fingerprint:\n%2$s</string>
 </resources>

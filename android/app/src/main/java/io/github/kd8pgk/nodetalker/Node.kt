@@ -24,6 +24,7 @@ data class Node(
     val lanIp: String = "",
     val viaLan: Boolean = false,
     val lanPin: String = "",
+    val lhPin: String = "",
 ) {
     val hasLan: Boolean
         get() = !viaAway && !viaLan && lanIp.isNotEmpty() && !lanIp.equals(host, true) &&
@@ -68,7 +69,7 @@ data class Node(
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("host", host)
         .put("port", port).put("https", https).put("pin", pin)
-        .put("away_host", awayHost).put("away_port", awayPort).put("away_https", awayHttps).put("away_auto", awayAuto).put("lan_ip", lanIp).put("lan_pin", lanPin)
+        .put("away_host", awayHost).put("away_port", awayPort).put("away_https", awayHttps).put("away_auto", awayAuto).put("lan_ip", lanIp).put("lan_pin", lanPin).put("lh_pin", lhPin)
 
     companion object {
         const val DEFAULT_PORT = 8993
@@ -89,6 +90,7 @@ data class Node(
             o.optString("lan_ip"),
             false,
             o.optString("lan_pin"),
+            o.optString("lh_pin"),
         )
 
         fun validHost(h: String) = HOST_RE.matches(h)

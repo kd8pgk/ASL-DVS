@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.11"
+VERSION = "0.17.12"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -180,6 +180,36 @@ def atomic_write(path, data, mode=None, new_mode=0o600, skip_same=False):
     except OSError:
         pass
     return True
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
 
 
 def tool_announce(name, port, scheme, version, run_dir="/run/asl_dvs/tools"):
@@ -4797,6 +4827,21 @@ def recording_text(rec):
 STATUS_VOLATILE = ("uptime", "last_rx_age", "listener_list")
 
 
+TOOLS_RUN_DIR = os.environ.get("NODETALKER_TOOLS_DIR", "/run/asl_dvs/tools")
+LH_PEER_SEC = 10
+_LH_PEER = {"at": -1e9, "v": None}
+
+
+def lastheard_peer():
+    now = time.monotonic()
+    if now - _LH_PEER["at"] < LH_PEER_SEC:
+        return _LH_PEER["v"]
+    p = tool_ports(TOOLS_RUN_DIR).get("lastheard")
+    v = {"port": p["port"], "scheme": p["scheme"]} if p else None
+    _LH_PEER.update(at=now, v=v)
+    return v
+
+
 def build_status(full):
     st = HUB.snapshot()
     st.update({"version": VERSION, "node": _cfg_get("node"), "uptime": int(time.time() - _START_TIME),
@@ -4806,6 +4851,7 @@ def build_status(full):
     if full:
         st["recording"] = recorder_busy()
         st["recorder"] = recorder_view()
+        st["lastheard"] = lastheard_peer()
         st["pi"] = pi_snapshot()
         st["rxh"] = rxh_status()
         st["feeder_pids"] = feeder_pids()
@@ -9713,7 +9759,51 @@ function playSummary() {
   sum('play', on.join(' · ') || 'All off');
 }
 
+let lhPeer = null, lhOpen = false;
+window.ntAppLh = (on) => { lhOpen = !!on; };
+function lhOk() {
+  try {
+    return !!(authed && lhPeer && window.NodeTalkerApp && typeof NodeTalkerApp.lastHeardShow === 'function' &&
+      typeof NodeTalkerApp.lastHeardOk === 'function' && NodeTalkerApp.lastHeardOk());
+  } catch (e) { return false; }
+}
+function lhPaint() {
+  const b = $('lh-open');
+  if (b) b.classList.toggle('hidden', !lhOk());
+  if (lhOpen && !lhPeer) lhHide();
+}
+function lhShow() {
+  if (!lhOk() || tab !== 'connect') return false;
+  const nav = $('nav');
+  const h = nav && !nav.classList.contains('hidden') ? nav.getBoundingClientRect().height : 0;
+  try { return !!NodeTalkerApp.lastHeardShow(lhPeer.port, lhPeer.scheme, h); } catch (e) { return false; }
+}
+function lhHide() {
+  if (!lhOpen) return;
+  lhOpen = false;
+  try { NodeTalkerApp.lastHeardHide(); } catch (e) {}
+}
+function lhSwipeSetup() {
+  const sec = $('tab-connect');
+  let x0 = 0, y0 = 0, t0 = 0, ok = false;
+  sec.addEventListener('touchstart', (e) => {
+    const el = e.target;
+    ok = e.touches.length === 1 && lhOk() && !(el && el.closest && el.closest('input,select,textarea,#ptt-card'));
+    if (!ok) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
+  }, {passive: true});
+  sec.addEventListener('touchcancel', () => { ok = false; }, {passive: true});
+  sec.addEventListener('touchend', (e) => {
+    if (!ok) return;
+    ok = false;
+    const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+    if (dx > 60 && Math.abs(dx) > 2 * Math.abs(dy) && Date.now() - t0 < 800) lhShow();
+  }, {passive: true});
+  $('lh-open').addEventListener('click', lhShow);
+}
+
 function showTab(name) {
+  lhHide();
   if ((!authed && name !== 'listen') || TABS.indexOf(name) < 0) name = 'listen';
   tab = name;
   TABS.forEach((t) => {
@@ -9896,6 +9986,8 @@ async function pollStatus() {
   if (document.visibilityState !== 'hidden') NET.sample(Math.max(0, performance.now() - t0 - lastSrvMs));
   recBusy = d.recording || null;
   recInfo = d.recorder || null;
+  lhPeer = d.lastheard && Number(d.lastheard.port) > 0 ? {port: Number(d.lastheard.port), scheme: d.lastheard.scheme === 'https' ? 'https' : 'http'} : null;
+  lhPaint();
   recApplyLocks();
   recApplyNote();
   put('st-node', d.node || '(not set)');
@@ -13311,6 +13403,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('login-open').addEventListener('click', openLogin);
   $('login-cancel').addEventListener('click', cancelLogin);
   TABS.forEach((t) => $('nav-' + t).addEventListener('click', () => showTab(t)));
+  lhSwipeSetup();
   $('listen-btn').addEventListener('click', toggleListen);
   $('vol').addEventListener('input', () => { if (gainNode) gainNode.gain.value = listenVolume(); appCall('setVolume', listenVolume()); });
   if ('wakeLock' in navigator) {
@@ -13557,7 +13650,7 @@ html[data-theme="light"] *{text-shadow:none!important}
 
 <section id="tab-connect" class="hidden">
 <div class="card">
-<h2>Connect</h2>
+<div style="display:flex;align-items:center;gap:8px;justify-content:space-between"><h2>Connect</h2><button id="lh-open" class="btn hidden" type="button" title="Or swipe right on Connect" style="min-height:36px;padding:4px 12px;font-size:13px">Last Heard</button></div>
 <div id="c-empty" class="muted">No favorites yet. Add up to 15 on the Setup tab.</div>
 <div id="c-pick">
 <select id="c-fav" aria-label="Favorite" style="width:100%;min-height:40px;margin-top:4px;font-size:14px"></select>
