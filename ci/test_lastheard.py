@@ -22,8 +22,6 @@ TMP = tempfile.mkdtemp(prefix="lastheard-test-")
 for sub in ("cfg", "run", "ab"):
     os.makedirs(os.path.join(TMP, sub), exist_ok=True)
 os.environ.update({"LASTHEARD_CONFIG_DIR": os.path.join(TMP, "cfg"), "LASTHEARD_RUN_DIR": os.path.join(TMP, "run"),
-                   "LASTHEARD_RPT_CONF": os.path.join(TMP, "rpt.conf"),
-                   "LASTHEARD_AMI_CONF": os.path.join(TMP, "manager.conf"),
                    "LASTHEARD_NC_CONF": os.path.join(TMP, "no-node-controller.conf"),
                    "LASTHEARD_NT_FAV": os.path.join(TMP, "no-node-talker-favorites.conf"),
                    "LASTHEARD_NT_CONF": os.path.join(TMP, "no-node-talker.conf"),
@@ -106,9 +104,7 @@ class Parsers(unittest.TestCase):
 
 class SettingsCheck(unittest.TestCase):
     def cur(self):
-        s = lh.default_settings()
-        s["networks"]["asl3"] = dict(lh.NODE_NETWORK)
-        return s
+        return lh.default_settings()
 
     def test_blank_number_keeps_the_old_value(self):
         cur = self.cur()
@@ -119,23 +115,15 @@ class SettingsCheck(unittest.TestCase):
         self.assertEqual(out["networks"]["tgif"]["poll"], 15)
         self.assertEqual(out["networks"]["brandmeister"]["history"], 200)
 
-    def test_secret_kept_cleared_and_hidden(self):
-        cur = self.cur()
-        cur["networks"]["asl3"]["ami_secret"] = "s3cret"
-        new = lh.public_settings(cur)
-        self.assertEqual(new["networks"]["asl3"]["ami_secret"], "")
-        self.assertTrue(new["networks"]["asl3"]["ami_secret_set"])
+    def test_public_settings_hide_the_server(self):
+        new = lh.public_settings(self.cur())
         self.assertNotIn("server", new)
-        self.assertEqual(lh.check_settings(new, cur)["networks"]["asl3"]["ami_secret"], "s3cret")
-        new["networks"]["asl3"]["ami_secret_clear"] = True
-        self.assertEqual(lh.check_settings(new, cur)["networks"]["asl3"]["ami_secret"], "")
-        del new["networks"]["asl3"]["ami_secret"]
-        self.assertEqual(lh.check_settings(new, cur)["networks"]["asl3"]["ami_secret"], "")
+        self.assertNotIn("ami_secret", json.dumps(new))
 
     def test_bad_values_are_refused(self):
         cur = self.cur()
         for net, key, val in (("tgif", "url", "ftp://x"), ("tgif", "url", "https://"), ("tgif", "keep", 5),
-                              ("asl3", "ami_host", "a b"), ("tgif", "tgs", "91<"), ("tgif", "type", "zz")):
+                              ("tgif", "tgs", "91<"), ("tgif", "type", "zz")):
             new = lh._deepcopy(cur)
             new["networks"][net][key] = val
             with self.assertRaises(lh.SettingsError, msg=(key, val)):
@@ -145,7 +133,7 @@ class SettingsCheck(unittest.TestCase):
         with self.assertRaises(lh.SettingsError):
             lh.check_settings(new, cur)
         new = lh._deepcopy(cur)
-        new["slots"] = ["tgif", "tgif", "asl3", "nope"]
+        new["slots"] = ["tgif", "tgif", "ysf", "nope"]
         with self.assertRaises(lh.SettingsError):
             lh.check_settings(new, cur)
 
@@ -173,19 +161,25 @@ class SettingsCheck(unittest.TestCase):
         self.assertTrue(lh.load_settings()["view_open"])
         os.remove(lh.CONF_PATH)
 
-    def test_old_asl3_tab_is_dropped(self):
+    def test_asl3_feeds_keyed_tab_and_saved_slots_are_dropped(self):
         with open(lh.CONF_PATH, "w") as fh:
             json.dump({"networks": {"asl3": {"ami_port": 5038, "node": "652701"},
-                                    "mynode": {"name": "Mine", "type": "asl3", "node": "1999"}},
+                                    "mynode": {"name": "Mine", "type": "asl3", "node": "1999"},
+                                    "aslkeyed": {"name": "AllStar Keyed", "type": "aslnodes", "webview": True},
+                                    "tgif": {"tgs": "91"}},
                        "slots": ["brandmeister", "tgif", "asl3", "hamsunited"]}, fh)
         try:
             s = lh.load_settings()
         finally:
             os.remove(lh.CONF_PATH)
-        self.assertNotIn("asl3", s["networks"])
-        self.assertEqual(s["slots"], ["brandmeister", "tgif", "aslfav", "hamsunited"])
-        self.assertEqual((s["networks"]["mynode"]["type"], s["networks"]["mynode"]["node"]), ("asl3", "1999"))
-        self.assertNotIn("asl3", lh.DEFAULT_NETWORKS)
+        for gone in ("asl3", "mynode", "aslkeyed"):
+            self.assertNotIn(gone, s["networks"])
+        self.assertEqual(s["networks"]["tgif"]["tgs"], "91")
+        self.assertEqual(s["slots"], ["aslfav", "brandmeister", "tgif", "ysf"])
+        self.assertEqual(lh.DEFAULT_SLOTS, ["aslfav", "brandmeister", "tgif", "ysf"])
+        for gone in ("asl3", "aslkeyed"):
+            self.assertNotIn(gone, lh.DEFAULT_NETWORKS)
+            self.assertNotIn(gone, lh.FEED_CLASSES)
 
 
 class HubRows(unittest.TestCase):
@@ -215,113 +209,12 @@ class HubRows(unittest.TestCase):
         finally:
             lh.HUB.drop_client(q)
 
-    def test_sweep_leaves_asl3_rows_to_their_feed(self):
-        lh.HUB.settings["networks"]["asl3"] = dict(lh.NODE_NETWORK)
-        old = time.time() - 1000
-        lh.HUB.ingest("tgif", {"k": "a", "t": old, "call": "W8A", "tg": "91", "live": True})
-        lh.HUB.ingest("asl3", {"k": "b", "t": old, "call": "W8B", "tg": "2000", "live": True})
-        lh.HUB.sweep_live()
-        self.assertFalse(lh.HUB.rows["tgif"]["a"]["live"])
-        self.assertTrue(lh.HUB.rows["asl3"]["b"]["live"])
-
     def test_a_stopped_feed_adds_nothing(self):
         f = lh.Feed("tgif", {})
         f.stop()
         f.emit({"k": "z", "t": 1, "call": "W8Z", "tg": "91"})
         f.status("live", "x")
         self.assertNotIn("z", lh.HUB.rows.get("tgif", {}))
-
-
-class FakeAMI(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-    def __init__(self):
-        self.alinks = "0"
-        self.rx = "0"
-        self.logins = []
-        super().__init__(("127.0.0.1", 0), AMIHandler)
-
-
-class AMIHandler(socketserver.StreamRequestHandler):
-    def handle(self):
-        self.wfile.write(b"Asterisk Call Manager/7.0.3\r\n")
-        while True:
-            block = {}
-            while True:
-                line = self.rfile.readline()
-                if not line:
-                    return
-                line = line.decode().rstrip("\r\n")
-                if not line:
-                    break
-                k, _, v = line.partition(": ")
-                block[k] = v
-            aid = block.get("ActionID", "")
-            if block.get("Action") == "Login":
-                self.server.logins.append((block.get("Username"), block.get("Secret")))
-                ok = block.get("Secret") == "pw"
-                self.wfile.write(("Response: %s\r\nActionID: %s\r\n\r\n" % ("Success" if ok else "Error", aid)).encode())
-                continue
-            self.wfile.write(("Event: Noise\r\nX: y\r\n\r\nResponse: Success\r\nActionID: %s\r\nVar: RPT_RXKEYED=%s\r\n"
-                              "Var: RPT_ALINKS=%s\r\n\r\n" % (aid, self.server.rx, self.server.alinks)).encode())
-
-
-class AslFeedCase(unittest.TestCase):
-    def setUp(self):
-        lh.HUB.settings = lh.default_settings()
-        lh.HUB.rows.clear()
-        self.ami = FakeAMI()
-        threading.Thread(target=self.ami.serve_forever, daemon=True).start()
-        with open(lh.MANAGER_CONF, "w") as fh:
-            fh.write("[general]\nport = 1\n\n[admin]\nsecret = pw\nread = all\n")
-        with open(lh.RPT_CONF, "w") as fh:
-            fh.write("[1999](node-main)\n[654321](node-main)\n")
-        lh.ASTDB.map = {"45192": ("W8ABC", "Club", "Ohio")}
-        lh.ASTDB.loaded = time.time()
-        self._no_fetch = unittest.mock.patch.object(lh.ASTDB, "refresh", lambda: None)
-        self._no_fetch.start()
-
-    def tearDown(self):
-        self._no_fetch.stop()
-        self.ami.shutdown()
-        self.ami.server_close()
-
-    def test_key_up_and_unkey_become_rows(self):
-        nd = dict(lh.NODE_NETWORK, ami_port=self.ami.server_address[1], poll=0.5)
-        feed = lh.AslFeed("asl3", nd)
-        feed.start()
-        try:
-            self.assertTrue(wait_for(lambda: lh.HUB.status.get("asl3", {}).get("state") == "live"))
-            self.assertEqual(self.ami.logins[0], ("admin", "pw"))
-            self.assertIn("654321", lh.HUB.status["asl3"]["msg"])
-            self.ami.alinks = "2,1900TU,45192TK"
-            self.ami.rx = "1"
-            self.assertTrue(wait_for(lambda: len(lh.HUB.rows.get("asl3", {})) == 2))
-            rows = {r["tg"]: r for r in lh.HUB.rows["asl3"].values()}
-            self.assertEqual((rows["45192"]["call"], rows["45192"]["via"], rows["45192"]["live"]), ("W8ABC", "Link", True))
-            self.assertEqual(rows["654321"]["via"], "Local RF")
-            self.ami.alinks = "2,1900TU,45192TU"
-            self.ami.rx = "0"
-            self.assertTrue(wait_for(lambda: not any(r["live"] for r in lh.HUB.rows["asl3"].values())))
-            self.ami.alinks = "1,45192TK"
-            self.assertTrue(wait_for(lambda: len(lh.HUB.rows["asl3"]) == 3))
-        finally:
-            feed.stop()
-            feed.join(5)
-        self.assertFalse(feed.is_alive())
-        self.assertFalse(any(r["live"] for r in lh.HUB.rows["asl3"].values()))
-
-    def test_wrong_secret_says_so(self):
-        nd = dict(lh.NODE_NETWORK, ami_port=self.ami.server_address[1], ami_user="admin", ami_secret="no")
-        feed = lh.AslFeed("asl3", nd)
-        feed.start()
-        try:
-            self.assertTrue(wait_for(lambda: lh.HUB.status.get("asl3", {}).get("state") == "error"))
-            self.assertIn("refused the login", lh.HUB.status["asl3"]["msg"])
-        finally:
-            feed.stop()
-            feed.join(15)
 
 
 class FakeSocketIO(socketserver.ThreadingTCPServer):
@@ -872,6 +765,66 @@ DXLINK|M17-177|A|k2hzem17.invalid|https://k2hzem17.invalid
 """
 
 
+DCS_USER = """<table><thead><tr><th colspan="100">
+2026-12-17 13:00:20</th></tr></thead>
+<tr><th>Nr.</th><th>MyCall</th><th>Short</th><th>MyRef</th><th>S+Modul</th><th>Your</th><th>Message</th>
+<th>System</th><th>Last Heard</th><th>GROUP</th></tr>
+<tr class="trow"><td><div></div></td><td><div></div></td>
+<tr class="trow"><td><div>1</div></td><td><div>DL9OH   </div></td><td><div></div></td><td><div>DCS001 E</div></td>
+<td><div>DL9OH  E</div></td><td><div>CQCQCQ</div></td><td><div></div></td><td><div>DCS</div></td>
+<td><div>2026-12-17 13:00:12</div></td><td><div>(E)</div></td>
+<tr class="trow"><td><div>2</div></td><td><div>W8ABC <img src=flags/x.gif></div></td><td><div></div></td>
+<td><div>DCS001 C</div></td><td><div>W8ABC  C</div></td><td><div>CQCQCQ</div></td><td><div></div></td>
+<td><div>DCS</div></td><td><div>2026-12-17 12:40:00</div></td><td><div>(C)</div></td>
+</table>"""
+DSTAR_FAVS = """[DSTAR]
+REF001 Mod-B|REF001 BL|http://127.0.0.1:1
+DCS001 Mod-C|DCS001 CL|
+XLX020 Mod-A|XLX020AL|
+"""
+
+
+class DstarCase(unittest.TestCase):
+    NOW = utc(2026, 12, 17, 18, 0, 25)
+
+    def test_tune_text_and_guessed_dashboards(self):
+        self.assertEqual(lh.dstar_split("REF001 BL"), ("REF001", "B"))
+        self.assertEqual(lh.dstar_split("XLX020AL"), ("XLX020", "A"))
+        self.assertEqual(lh.dstar_split("DCS001"), ("DCS001", ""))
+        self.assertEqual(lh.dstar_guess_url("REF030"), "http://ref030.dstargateway.org")
+        self.assertEqual(lh.dstar_guess_url("DCS001"), "https://dcs001.xreflector.net")
+        self.assertEqual(lh.dstar_guess_url("XLX020"), "")
+        self.assertEqual(lh.dstar_guess_url("../x"), "")
+
+    def test_dcs_user_list(self):
+        rows = lh.dstar_dcs(DCS_USER, self.NOW)
+        self.assertEqual([(r["call"], r["mod"], r["live"], r["tzq"]) for r in rows],
+                         [("DL9OH", "E", True, False), ("W8ABC", "C", False, False)])
+        self.assertEqual(rows[0]["t"], utc(2026, 12, 17, 18, 0, 12))
+        self.assertEqual(rows[1]["t"], utc(2026, 12, 17, 17, 40))
+        self.assertTrue(lh.dstar_is_dcs('<script>$("#u").load("_user.html")</script> DCS001'))
+        with self.assertRaises(ValueError):
+            lh.dstar_dcs("<table><tr><th>x</th></tr></table>", self.NOW)
+
+    def test_favorites_and_board(self):
+        path = os.path.join(TMP, "dstarfavs.conf")
+        with open(path, "w") as fh:
+            fh.write(DSTAR_FAVS)
+        items = [i for i in lh.fav_items(path) if i["mode"] == "DSTAR"]
+        self.assertEqual([(i["ref"], i["dmod"], i.get("url", "")) for i in items],
+                         [("REF001", "B", "http://127.0.0.1:1"), ("DCS001", "C", ""), ("XLX020", "A", "")])
+        self.assertEqual(lh.fav_nets(items[0], lh.default_settings(), None), ["dstar"])
+        w = lh.dstar_watch_list(items)
+        feed = lh.DstarFeed("dstar", dict(lh.DEFAULT_NETWORKS["dstar"]))
+        self.assertEqual([feed.base_url(k[0], v, {}) for k, v in w],
+                         ["http://127.0.0.1:1", "https://dcs001.xreflector.net", ""])
+        got = lh.dstar_dcs(DCS_USER, self.NOW)
+        r = lh.dstar_board_row(w[1][0], w[1][1], got)
+        self.assertEqual((r["k"], r["tg"], r["ref"], r["mod"], r["call"], r["live"]),
+                         ("dstar:" + items[1]["num"], items[1]["num"], "DCS001", "C", "W8ABC", False))
+        self.assertIs(lh.FEED_CLASSES["dstar"], lh.DstarFeed)
+
+
 class YsfCase(unittest.TestCase):
     NOW = utc(2026, 12, 17, 17, 0, 30)
 
@@ -1281,13 +1234,12 @@ class AllStarStats(unittest.TestCase):
         s = lh.default_settings()
         lh.nc_fill(s, fav)
         self.assertEqual(s["networks"]["aslfav"]["tgs"], "2560, 4000")
-        self.assertEqual(s["networks"]["aslkeyed"]["tgs"], "")
 
     def test_reload_is_at_least_30(self):
-        old = lh.DEFAULT_NETWORKS["aslkeyed"]
-        self.assertEqual(lh.check_network("aslkeyed", {"reload": 5}, old)["reload"], 30)
-        self.assertEqual(lh.check_network("aslkeyed", {"reload": 0}, old)["reload"], 0)
-        self.assertEqual(lh.check_network("aslkeyed", {"reload": 90}, old)["reload"], 90)
+        old = lh.DEFAULT_NETWORKS["aslfav"]
+        self.assertEqual(lh.check_network("aslfav", {"reload": 5}, old)["reload"], 30)
+        self.assertEqual(lh.check_network("aslfav", {"reload": 0}, old)["reload"], 0)
+        self.assertEqual(lh.check_network("aslfav", {"reload": 90}, old)["reload"], 90)
 
     def test_feed_sees_key_ups(self):
         lh.HUB.settings = lh.default_settings()
@@ -1333,8 +1285,6 @@ class AllStarStats(unittest.TestCase):
     def test_types_and_tabs(self):
         self.assertIs(lh.FEED_CLASSES["aslnodes"], lh.AslStatsFeed)
         s = lh.default_settings()["networks"]
-        self.assertTrue(s["aslkeyed"]["webview"])
-        self.assertEqual(s["aslkeyed"]["page_url"], "https://stats.allstarlink.org/stats/keyed")
         self.assertEqual(s["aslfav"]["nc_lists"], ["ASL"])
 
 
@@ -1363,7 +1313,7 @@ class OldDefaults(unittest.TestCase):
         self.assertEqual((n["tgif"]["type"], n["tgif"]["url"]), ("html", "https://example.org/lh"))
         self.assertEqual((n["hamsunited"]["type"], n["hamsunited"]["name"]), ("hu", "My Room"))
         self.assertNotIn("asl3", n)
-        self.assertEqual(n["mynode"]["type"], "asl3")
+        self.assertNotIn("mynode", n)
         n = self.load({"hamsunited": {"type": "json", "url": "https://example.org/x.json"}})
         self.assertEqual(n["hamsunited"]["type"], "json")
 
@@ -1387,11 +1337,9 @@ class WebView(unittest.TestCase):
         self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://prime.tgif.network",
                                                "https://hamunited.com", "https://north.america.svxlink.net",
                                                "https://stats.allstarlink.org"])
-        s["networks"]["asl3"] = dict(lh.NODE_NETWORK, page_url="https://asl.example.org/")
         s["networks"]["tgif"]["page_url"] = ""
         s["networks"]["svxlink"]["page_url"] = ""
         s["networks"]["aslfav"]["page_url"] = ""
-        s["networks"]["aslkeyed"]["page_url"] = ""
         self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://hamunited.com"])
         csp = lh._csp("n", lh.frame_origins(s))
         self.assertIn("frame-src https://brandmeister.network https://hamunited.com;", csp)
@@ -1401,7 +1349,6 @@ class WebView(unittest.TestCase):
     def test_web_view_runs_no_feed(self):
         self.assertTrue(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "tgif"}))
         self.assertFalse(lh.shows_page({"webview": True, "page_url": "", "type": "tgif"}))
-        self.assertFalse(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "asl3"}))
         old = lh.HUB.settings
         lh.HUB.settings = lh.default_settings()
         lh.HUB.settings["slots"] = ["tgif", "tgif", "tgif", "tgif"]
@@ -1482,31 +1429,44 @@ class NodeControllerFavorites(unittest.TestCase):
         ids = [c["id"] for c in lh.nc_choices(self.fav)]
         self.assertEqual(ids, ["STFU", "DMR", "ASL", "NET_TGIF", "DMR_TGIF", "DMR_TGIF_TWO"])
 
-    def test_fill_keeps_typed_lists_and_asl3(self):
+    def test_favorites_or_all(self):
         s = lh.default_settings()
         s["networks"]["hamsunited"]["tgs"] = "1"
-        s["networks"]["asl3"] = dict(lh.NODE_NETWORK, nc_lists=["STFU"])
         self.assertTrue(lh.nc_fill(s, self.fav))
         n = s["networks"]
         self.assertEqual(n["brandmeister"]["tgs"], "3139, 91")
         self.assertEqual(n["tgif"]["tgs"], "31665, 9990, 31339, 9, 3139")
-        self.assertEqual((n["hamsunited"]["tgs"], n["asl3"]["tgs"]), ("1", ""))
+        self.assertEqual(n["hamsunited"]["tgs"], "")
+        n["tgif"]["all_tgs"] = True
+        self.assertTrue(lh.nc_fill(s, self.fav))
+        self.assertEqual(n["tgif"]["tgs"], "")
+        n["tgif"]["all_tgs"] = False
+        self.assertTrue(lh.nc_fill(s, self.fav))
         self.assertFalse(lh.nc_fill(s, self.fav))
         s["networks"]["brandmeister"]["tgs"] = "1"
         with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
             self.assertFalse(lh.nc_fill(s))
         self.assertEqual(n["brandmeister"]["tgs"], "1")
 
-    def test_old_typed_talkgroups_are_not_taken_over(self):
+    def test_old_talkgroup_fields_become_favorites_or_all(self):
         with open(lh.CONF_PATH, "w") as fh:
-            json.dump({"networks": {"brandmeister": {"tgs": "91, 3100"}, "tgif": {"tgs": ""}},
+            json.dump({"networks": {"brandmeister": {"tgs": "91, 3100", "nc_lists": []},
+                                    "tgif": {"tgs": "", "nc_lists": []},
+                                    "svxlink": {"tgs": ""}},
                        "slots": lh.DEFAULT_SLOTS}, fh)
         try:
             n = lh.load_settings()["networks"]
         finally:
             os.remove(lh.CONF_PATH)
-        self.assertEqual((n["brandmeister"]["nc_lists"], n["brandmeister"]["tgs"]), ([], "91, 3100"))
-        self.assertEqual(n["tgif"]["nc_lists"], ["NET_TGIF", "DMR"])
+        self.assertEqual((n["brandmeister"]["nc_lists"], n["brandmeister"]["all_tgs"]), (["STFU"], False))
+        self.assertEqual((n["tgif"]["nc_lists"], n["tgif"]["all_tgs"]), (["NET_TGIF", "DMR"], True))
+        self.assertFalse(n["svxlink"]["all_tgs"])
+        self.assertEqual(lh.fav_tgs("svxlink", n["svxlink"], {"lists": {"SVX": ["240"]}, "servers": []}), ["240"])
+        self.assertIsNone(lh.fav_tgs("m17", n["m17"], self.fav))
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+            s = {"networks": {"x": {"type": "json", "all_tgs": True, "tgs": "9"}}}
+            self.assertTrue(lh.nc_fill(s))
+            self.assertEqual(s["networks"]["x"]["tgs"], "")
 
     def test_choices_are_checked(self):
         old = lh.DEFAULT_NETWORKS["tgif"]
@@ -1818,7 +1778,7 @@ class FavoritesCase(unittest.TestCase):
         self.assertEqual(by[("DMR", "31665", "TGIF Two")], ["tgif"])
         self.assertEqual(by[("DMR", "31665", "Ham United")], ["hamsunited"])
         self.assertEqual(by[("STFU", "91", "")], ["brandmeister"])
-        self.assertEqual(by[("ASL", "2560", "")], ["aslfav", "aslkeyed"])
+        self.assertEqual(by[("ASL", "2560", "")], ["aslfav"])
         self.assertEqual(by[("SVX", "240", "")], ["svxlink"])
         self.assertEqual(by[("YSF", "US-AMERICA", "")], ["ysf"])
         self.assertNotIn("secret", json.dumps(snap))
@@ -1961,7 +1921,6 @@ class TuneCase(unittest.TestCase):
         self.assertIsNone(lh.tune_plan("tgif", off, self.fav))
         page = dict(nets["tgif"], webview=True)
         self.assertIsNone(lh.tune_plan("tgif", page, self.fav))
-        self.assertIsNone(lh.tune_plan("me", dict(lh.NODE_NETWORK), self.fav))
 
     def test_stays_on_current_server(self):
         servers = lh.tune_plan("tgif", lh.HUB.settings["networks"]["tgif"], self.fav)["servers"]

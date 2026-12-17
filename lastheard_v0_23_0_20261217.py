@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.22.0"
+VERSION = "0.23.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -44,15 +44,9 @@ RUN_DIR = os.environ.get("LASTHEARD_RUN_DIR", "/run/asl_dvs/lastheard")
 NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", "/etc/asl_dvs/tls/node")
 TLS_SOURCES = ("/etc/asl_dvs/nodetalker_tls",)
 TLS_DIR = os.path.join(CONFIG_DIR, "lastheard_tls")
-RPT_CONF = os.environ.get("LASTHEARD_RPT_CONF", "/etc/asterisk/rpt.conf")
-MANAGER_CONF = os.environ.get("LASTHEARD_AMI_CONF", "/etc/asterisk/manager.conf")
 NC_CONF = os.environ.get("LASTHEARD_NC_CONF", "/etc/asl_dvs/asl_dvs.conf")
 NT_FAV_CONF = os.environ.get("LASTHEARD_NT_FAV", "/etc/asl_dvs/nodetalker_favorites.conf")
 NT_CONF = os.environ.get("LASTHEARD_NT_CONF", "/etc/asl_dvs/nodetalker.conf")
-ABINFO_DIR = os.environ.get("LASTHEARD_ABINFO_DIR", "/tmp")
-ASTDB_PATHS = ("/var/lib/asterisk/astdb.txt", "/var/log/asterisk/astdb.txt",
-               "/var/lib/allmon3/astdb.txt", "/usr/local/etc/allmon3/astdb.txt")
-ASTDB_URL = "https://allmondb.allstarlink.org/allmondb.php"
 MAX_CONN_GLOBAL = 48
 MAX_CONN_PER_IP = 16
 SSE_QUEUE_MAX = 600
@@ -1044,6 +1038,12 @@ DEFAULT_NETWORKS = OrderedDict([
         "webview": False, "page_url": "", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
+    ("dstar", {
+        "name": "D-STAR", "type": "dstar", "enabled": True, "poll": 30,
+        "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "", "reload": 0,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
     ("aslfav", {
         "name": "AllStar Favorites", "type": "aslnodes", "enabled": True,
         "url": "https://stats.allstarlink.org", "poll": 15,
@@ -1051,21 +1051,8 @@ DEFAULT_NETWORKS = OrderedDict([
         "webview": False, "page_url": "https://stats.allstarlink.org/", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
-    ("aslkeyed", {
-        "name": "AllStar Keyed", "type": "aslnodes", "enabled": True,
-        "url": "https://stats.allstarlink.org", "poll": 15,
-        "tgs": "", "calls": "", "keep": 200, "nc_lists": [],
-        "webview": True, "page_url": "https://stats.allstarlink.org/stats/keyed", "reload": 60,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
-    }),
 ])
-DEFAULT_SLOTS = ["brandmeister", "tgif", "aslfav", "hamsunited"]
-NODE_NETWORK = {
-    "name": "ASL3", "type": "asl3", "enabled": True,
-    "node": "", "ami_host": "127.0.0.1", "ami_port": 0,
-    "ami_user": "", "ami_secret": "", "poll": 1,
-    "tgs": "", "calls": "", "keep": 200,
-}
+DEFAULT_SLOTS = ["aslfav", "brandmeister", "tgif", "ysf"]
 OLD_DEFAULTS = {
     "tgif": ({"type": "html", "url": "https://prime.tgif.network/lastheard.php"}, ("type", "url")),
     "hamsunited": ({"type": "json", "url": ""}, ("type", "url", "tz")),
@@ -1089,7 +1076,6 @@ def rename_old_default(nid, nd):
         return True
     return False
 DEFAULT_SERVER = {"https": True, "allow_wan": False}
-SECRET_KEYS = {"ami_secret"}
 
 
 def _deepcopy(o):
@@ -1097,7 +1083,10 @@ def _deepcopy(o):
 
 
 def default_settings():
-    return {"slots": list(DEFAULT_SLOTS), "networks": _deepcopy(DEFAULT_NETWORKS), "view_open": False, "nc_skip": [],
+    nets = _deepcopy(DEFAULT_NETWORKS)
+    for nd in nets.values():
+        nd["all_tgs"] = False
+    return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
             "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER)}
 
 
@@ -1143,23 +1132,24 @@ def load_settings():
         for nid, nd in nets.items():
             if not isinstance(nd, dict) or not _good_id(nid):
                 continue
-            if nid == "asl3" and nd.get("type", "asl3") == "asl3":
-                log_event("Settings: the ASL3 tab is gone; AllStar Favorites and AllStar Keyed take its place")
+            if nd.get("type", "asl3" if nid == "asl3" else "") == "asl3":
+                log_event("Settings: the ASL3 feed is gone; %s was dropped" % (nd.get("name") or nid))
+                continue
+            if nid == "aslkeyed" and nd.get("type", "aslnodes") == "aslnodes":
+                log_event("Settings: the AllStar Keyed tab is gone")
                 continue
             merged = dict(s["networks"].get(nid, {}))
-            if "nc_lists" not in nd and str(nd.get("tgs") or "").strip():
-                merged["nc_lists"] = []
+            base_picks = merged.get("nc_lists")
             merged.update(nd)
+            if "all_tgs" not in nd:
+                merged["all_tgs"] = nd.get("nc_lists") == [] and not str(nd.get("tgs") or "").strip()
+                if nd.get("nc_lists") == []:
+                    merged["nc_lists"] = list(base_picks or [])
             if move_old_default(nid, merged):
                 log_event("Settings: %s moved from the old default feed to the %s feed" % (nid, merged["type"]))
             if rename_old_default(nid, merged):
                 log_event("Settings: the BrandMeister tab fed by STFU is now named STFU")
             s["networks"][nid] = merged
-    slots = disk.get("slots")
-    if isinstance(slots, list) and len(slots) == 4:
-        s["slots"] = [x if (x in s["networks"] or x == "") else DEFAULT_SLOTS[i] for i, x in enumerate(slots)]
-        if not any(s["slots"]):
-            s["slots"] = list(DEFAULT_SLOTS)
     if isinstance(disk.get("view_open"), bool):
         s["view_open"] = disk["view_open"]
     skip = disk.get("nc_skip")
@@ -1180,11 +1170,6 @@ def load_settings():
 def public_settings(s):
     out = _deepcopy(s)
     out.pop("server", None)
-    for nd in out["networks"].values():
-        for k in SECRET_KEYS:
-            if k in nd:
-                nd[k + "_set"] = bool(nd[k])
-                nd[k] = ""
     return out
 
 
@@ -1294,8 +1279,6 @@ class Hub:
         stale = []
         with self.lock:
             for nid, store in self.rows.items():
-                if self.settings["networks"].get(nid, {}).get("type") == "asl3":
-                    continue
                 for r in store.values():
                     if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
                         r["live"] = False
@@ -2388,295 +2371,6 @@ class FdmrFeed(Feed):
                 self.retry_wait()
 
 
-def read_ini_sections(path):
-    out, cur = OrderedDict(), None
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            for raw in f:
-                line = raw.split(";", 1)[0].strip()
-                if not line:
-                    continue
-                if line.startswith("["):
-                    name = line[1:].split("]", 1)[0].strip()
-                    cur = out.setdefault(name, {})
-                    continue
-                if cur is not None and "=" in line:
-                    k, _, v = line.partition("=")
-                    cur.setdefault(k.strip().rstrip(">").strip().lower(), v.strip().lstrip(">").strip())
-    except OSError:
-        pass
-    return out
-
-
-def local_nodes():
-    nodes = [s for s in read_ini_sections(RPT_CONF) if s.isdigit()]
-    return sorted(nodes, key=lambda n: (int(n) < 2000, nodes.index(n)))
-
-
-def ami_login_from_conf():
-    sec = read_ini_sections(MANAGER_CONF)
-    port = _int(sec.get("general", {}).get("port"), 5038) or 5038
-    for name, kv in sec.items():
-        if name.lower() != "general" and kv.get("secret"):
-            return name, kv["secret"], port
-    return "", "", port
-
-
-class AstDB:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.busy = threading.Lock()
-        self.map = {}
-        self.loaded = 0
-
-    @staticmethod
-    def parse(text):
-        m = {}
-        for line in text.splitlines():
-            parts = line.strip().split("|")
-            if len(parts) >= 2 and parts[0].strip().isdigit():
-                m[parts[0].strip()] = (parts[1].strip(), (parts[2].strip() if len(parts) > 2 else ""),
-                                       (parts[3].strip() if len(parts) > 3 else ""))
-        return m
-
-    def stale(self):
-        return time.time() - self.loaded > 6 * 3600
-
-    def refresh(self):
-        if not self.busy.acquire(blocking=False):
-            return
-        try:
-            self._refresh()
-        finally:
-            self.busy.release()
-
-    def _refresh(self):
-        text = ""
-        for p in ASTDB_PATHS:
-            try:
-                if os.path.getsize(p) > 1000:
-                    with open(p, "r", encoding="utf-8", errors="replace") as f:
-                        text = f.read()
-                    break
-            except OSError:
-                continue
-        if not text:
-            cache = os.path.join(RUN_DIR, "astdb.txt")
-            try:
-                if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 86400:
-                    with open(cache, "r", encoding="utf-8", errors="replace") as f:
-                        text = f.read()
-                else:
-                    text = http_get_text(ASTDB_URL, "text/plain", 30, 20 * 1024 * 1024)
-                    os.makedirs(RUN_DIR, exist_ok=True)
-                    atomic_write(cache, text, new_mode=0o644)
-            except Exception as e:
-                log("astdb: %s", e)
-        m = self.parse(text) if text else {}
-        with self.lock:
-            if m:
-                self.map = m
-            self.loaded = time.time()
-
-    def get(self, node):
-        with self.lock:
-            return self.map.get(str(node))
-
-
-ASTDB = AstDB()
-
-
-def abinfo_caller():
-    best, best_m = None, 0
-    try:
-        names = [n for n in os.listdir(ABINFO_DIR) if n.startswith("ABInfo_") and n.endswith(".json")]
-    except OSError:
-        return None
-    for n in names:
-        p = os.path.join(ABINFO_DIR, n)
-        try:
-            st = os.lstat(p)
-        except OSError:
-            continue
-        if st.st_uid != 0 or (st.st_mode & 0o170000) != 0o100000 or st.st_size > 65536:
-            continue
-        if st.st_mtime > best_m:
-            best, best_m = p, st.st_mtime
-    if not best or time.time() - best_m > 600:
-        return None
-    try:
-        with open(best, "r", encoding="utf-8", errors="replace") as f:
-            d = json.load(f)
-    except Exception:
-        return None
-    dig = d.get("digital") if isinstance(d, dict) else None
-    if not isinstance(dig, dict):
-        return None
-    call = str(dig.get("call") or "").strip().upper()
-    tg = str(dig.get("tg") or "").strip()
-    if not call or not call.replace("/", "").isalnum() or len(call) > 12:
-        return None
-    return call, (tg if tg.isdigit() else "")
-
-
-class AMIError(Exception):
-    pass
-
-
-class AslFeed(Feed):
-    def __init__(self, nid, nd):
-        super().__init__(nid, nd)
-        self.sock = None
-        self.buf = b""
-        self.seq = 0
-        self.keyed = {}
-
-    def _block(self):
-        while b"\r\n\r\n" not in self.buf:
-            chunk = self.sock.recv(8192)
-            if not chunk:
-                raise AMIError("Asterisk closed the connection")
-            self.buf += chunk
-            if len(self.buf) > 1000000:
-                raise AMIError("reply too large")
-        blk, _, self.buf = self.buf.partition(b"\r\n\r\n")
-        return blk.decode("utf-8", "replace").split("\r\n")
-
-    def _action(self, lines):
-        self.seq += 1
-        aid = "lh%d" % self.seq
-        self.sock.sendall(("\r\n".join(lines + ["ActionID: " + aid]) + "\r\n\r\n").encode("utf-8"))
-        for _ in range(200):
-            blk = self._block()
-            if "ActionID: " + aid in blk:
-                return blk
-        raise AMIError("no reply to " + lines[0])
-
-    def connect(self, host, port, user, secret):
-        self.sock = socket.create_connection((host, port), timeout=10)
-        self.conn = self.sock
-        self.buf = b""
-        banner = b""
-        while b"\r\n" not in banner:
-            chunk = self.sock.recv(1024)
-            if not chunk:
-                raise AMIError("no banner from Asterisk")
-            banner += chunk
-            if len(banner) > 4096:
-                raise AMIError("not an Asterisk manager port")
-        _, _, self.buf = banner.partition(b"\r\n")
-        blk = self._action(["Action: Login", "Username: " + user, "Secret: " + secret, "Events: off"])
-        if "Response: Success" not in blk:
-            raise AMIError("Asterisk refused the login - check the AMI user and secret")
-
-    def xstat(self, node):
-        blk = self._action(["Action: RptStatus", "COMMAND: XStat", "NODE: " + node])
-        if "Response: Success" not in blk:
-            raise AMIError("XStat failed for node %s" % node)
-        var = {}
-        for ln in blk:
-            if ln.startswith("Var: ") and "=" in ln:
-                k, _, v = ln[5:].partition("=")
-                var[k.strip()] = v.strip()
-        return var
-
-    def label(self, node):
-        info = ASTDB.get(node)
-        if info and info[0]:
-            return info[0], info[1], info[2]
-        if node.startswith("3") and len(node) == 7:
-            return "EL " + node[1:], "EchoLink", ""
-        return "NODE " + node, ("Private node" if node.isdigit() and int(node) < 2000 else ""), ""
-
-    def key_up(self, me, node, local):
-        now = int(time.time())
-        if local:
-            call, desc, loc = self.label(me)
-            row = {"tg": me, "via": "Local RF"}
-        else:
-            call, desc, loc = self.label(node)
-            row = {"tg": node, "via": "Link"}
-            if node.isdigit() and int(node) < 2000:
-                ab = abinfo_caller()
-                if ab:
-                    call = ab[0]
-                    desc = ("TG " + ab[1] + " via bridge") if ab[1] else "Via bridge"
-        row.update({"k": "%s:%s:%d" % (node, me, now), "t": now, "call": call[:16], "name": desc[:40],
-                    "id": None, "tgname": loc[:60], "dur": None, "live": True})
-        self.keyed[node] = (row["k"], now)
-        self.emit(row)
-
-    def unkey(self, node):
-        k, start = self.keyed.pop(node, (None, 0))
-        if not k:
-            return
-        upd = HUB.row(self.nid, k)
-        if upd is None:
-            return
-        upd["live"] = False
-        upd["dur"] = max(0, int(time.time()) - start)
-        HUB.ingest(self.nid, upd)
-
-    def run(self):
-        threading.Thread(target=ASTDB.refresh, daemon=True, name="astdb").start()
-        while not self.stopping.is_set():
-            try:
-                nodes = [n for n in split_list(self.nd.get("node")) if n.isdigit()] or local_nodes()[:1]
-                if not nodes:
-                    raise AMIError("No node number found in rpt.conf - set it in Settings")
-                user, secret = self.nd.get("ami_user") or "", self.nd.get("ami_secret") or ""
-                cu, cs, cport = ami_login_from_conf()
-                if not user:
-                    user, secret = cu, cs
-                elif not secret and user == cu:
-                    secret = cs
-                if not user:
-                    raise AMIError("No AMI login found in manager.conf - set it in Settings")
-                port = _int(self.nd.get("ami_port"), 0) or cport
-                self.status("connecting", "Connecting to Asterisk")
-                self.connect(self.nd.get("ami_host") or "127.0.0.1", port, user, secret)
-                self.fails = 0
-                self.status("live", "Live - node " + ", ".join(nodes))
-                every = max(0.5, float(self.nd.get("poll") or 1))
-                while not self.stopping.is_set():
-                    now_keyed = {}
-                    for me in nodes:
-                        var = self.xstat(me)
-                        if var.get("RPT_RXKEYED") == "1":
-                            now_keyed["L" + me] = (me, True)
-                        for ent in var.get("RPT_ALINKS", "").split(",")[1:]:
-                            ent = ent.strip()
-                            if len(ent) >= 3 and ent[-1] == "K" and ent[:-2].isdigit():
-                                now_keyed.setdefault(ent[:-2], (me, False))
-                    for node in list(self.keyed):
-                        if node not in now_keyed:
-                            self.unkey(node)
-                    for node, (me, local) in now_keyed.items():
-                        if node not in self.keyed:
-                            self.key_up(me, node, local)
-                    if ASTDB.stale():
-                        threading.Thread(target=ASTDB.refresh, daemon=True, name="astdb").start()
-                    self.stopping.wait(every)
-            except Exception as e:
-                if self.stopping.is_set():
-                    break
-                for node in list(self.keyed):
-                    self.unkey(node)
-                self.status("error", str(e) if isinstance(e, AMIError) else "Retrying: " + friendly(e))
-                log("%s: %s", self.nid, e)
-                self.retry_wait()
-            finally:
-                self.conn = None
-                if self.sock:
-                    try:
-                        self.sock.close()
-                    except OSError:
-                        pass
-                    self.sock = None
-        for node in list(self.keyed):
-            self.unkey(node)
-
-
 def zone_of(name):
     try:
         import zoneinfo
@@ -3523,9 +3217,120 @@ class YsfFeed(BoardFeed):
         return ysf_board_row(key[0], info, got, err)
 
 
+DSTAR_REF = re.compile(r"^(REF|XRF|DCS|XLX)[0-9A-Z]{3}$")
+
+
+def dstar_split(tune):
+    s = "".join(str(tune or "").upper().split())
+    if len(s) >= 4 and s.endswith("L") and "A" <= s[-2] <= "Z":
+        return s[:-2], s[-2]
+    return s, ""
+
+
+def dstar_guess_url(base):
+    if not DSTAR_REF.match(base or ""):
+        return ""
+    if base.startswith("REF"):
+        return "http://%s.dstargateway.org" % base.lower()
+    if base.startswith("DCS"):
+        return "https://%s.xreflector.net" % base.lower()
+    return ""
+
+
+def dstar_is_dcs(html):
+    return "_user.html" in html and "DCS" in html
+
+
+def dstar_dcs(html, now):
+    p = _M17Tables()
+    try:
+        p.feed(html)
+        p.close()
+    except Exception:
+        pass
+    clock = None
+    for tbl in p.tables:
+        for row in tbl[:1]:
+            if row:
+                clock, _ = m17_clock(row[0])
+        if clock is not None:
+            break
+    for tbl in p.tables:
+        for hi in range(min(4, len(tbl))):
+            heads = [" ".join(h.lower().split()) for h in tbl[hi]]
+            if "mycall" not in heads or "last heard" not in heads:
+                continue
+            ci, ti = heads.index("mycall"), heads.index("last heard")
+            ri = heads.index("myref") if "myref" in heads else None
+            off = m17_round(clock - now) if clock is not None else None
+            if off is not None and abs(off) > 14 * 3600:
+                off = None
+            out = []
+            for r in tbl[hi + 1:][:60]:
+                if len(r) <= max(ci, ti):
+                    continue
+                call = m17_call(r[ci])
+                naive, text = m17_clock(r[ti])
+                if not call or naive is None:
+                    continue
+                ref = r[ri].split() if ri is not None and len(r) > ri else []
+                mod = m17_mod(ref[-1]) if len(ref) >= 2 else ""
+                live = bool(not out and clock is not None and 0 <= clock - naive <= 15)
+                if off is None:
+                    out.append({"call": call, "mod": mod, "t": naive, "tzq": True, "clock": text, "via": "",
+                                "live": live})
+                else:
+                    out.append({"call": call, "mod": mod, "t": min(int(now), naive - off), "tzq": False,
+                                "clock": "", "via": "", "live": live})
+            return out
+    raise ValueError("no user list on the DCS dashboard")
+
+
+def dstar_watch_list(items):
+    out = OrderedDict()
+    for it in items or []:
+        if it.get("mode") != "DSTAR":
+            continue
+        base, mod = dstar_split(it["num"])
+        key = (base, mod or "@ALL", it["num"])
+        if base and key not in out:
+            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or ""}
+    return list(out.items())[:M17_MAX_WATCH]
+
+
+def dstar_board_row(key, info, got, err=""):
+    base, mod, num = key
+    row = m17_board_row(base, mod, info["label"], got, err)
+    row.update({"k": "dstar:%s" % num, "tg": num, "ref": base})
+    return row
+
+
+class DstarFeed(BoardFeed):
+    EMPTY = "No D-STAR favorites to watch - add some in Node Controller or Node Talker"
+    NO_URL = "No dashboard address in the favorite"
+
+    def watched(self):
+        return dstar_watch_list(fav_items())
+
+    def base_url(self, ref, info, hosts):
+        return info["url"] if m17_good_url(info["url"]) else dstar_guess_url(ref)
+
+    def read(self, url, mem, now):
+        html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
+        if dstar_is_dcs(html):
+            return dstar_dcs(http_get_text(url.rstrip("/") + "/_user.html", "text/html", 15, 2 * 1024 * 1024), now)
+        page = m17_table(html)
+        if page is None:
+            raise ValueError("no last heard table on the dashboard")
+        return m17_times(page, mem, now)
+
+    def board_row(self, key, info, got, err):
+        return dstar_board_row(key, info, got, err)
+
+
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
-                "html": HtmlTableFeed, "fdmr": FdmrFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
-                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed}
+                "html": HtmlTableFeed, "fdmr": FdmrFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
+                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed, "dstar": DstarFeed}
 
 
 def parse_tgnames(data):
@@ -3760,6 +3565,8 @@ def fav_items(path=None):
             ref = ysf_ref(name)
             if len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
                 url = parts[2][:300]
+        if mode == "DSTAR" and len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
+            url = parts[2][:300]
         if mode == "M17":
             if len(parts) >= 4:
                 module = parts[2].upper()[:4] or "@ALL"
@@ -3779,6 +3586,8 @@ def fav_items(path=None):
             item["url"] = url
         if ref:
             item["ref"] = ref
+        if mode == "DSTAR":
+            item["ref"], item["dmod"] = dstar_split(num)
         out.append(item)
         if len(out) >= FAV_MAX:
             break
@@ -3802,7 +3611,9 @@ def fav_nets(item, settings, fav):
             out.append(nid)
         elif mode == "YSF" and t == "ysf":
             out.append(nid)
-        elif mode == "DMR" and item["net"] and nid != "brandmeister" and t != "asl3" and \
+        elif mode == "DSTAR" and t == "dstar":
+            out.append(nid)
+        elif mode == "DMR" and item["net"] and nid != "brandmeister" and \
                 any(s.get("name", "").strip().lower() == item["net"].lower() for s in tune_servers(nid, nd, fav)):
             out.append(nid)
     return out
@@ -3961,17 +3772,43 @@ def nc_networks(settings, fav):
 def nc_fill(settings, fav=None):
     fav = fav if fav is not None else read_nc_favorites(fav_path(settings))
     if fav is None:
-        return False
+        changed = False
+        for nd in settings["networks"].values():
+            if nd.get("all_tgs") and nd.get("type") not in BOARD_TYPES + ("aslnodes",) and nd.get("tgs"):
+                nd["tgs"] = ""
+                changed = True
+        return changed
     changed = nc_networks(settings, fav)
-    for nd in settings["networks"].values():
-        picks = nd.get("nc_lists") or []
-        if not picks or nd.get("type") == "asl3":
+    for nid, nd in settings["networks"].items():
+        tgs = fav_tgs(nid, nd, fav)
+        if tgs is None:
             continue
-        tgs = ", ".join(nc_numbers(fav, picks))
+        tgs = ", ".join(tgs)
         if nd.get("tgs") != tgs:
             nd["tgs"] = tgs
             changed = True
     return changed
+
+
+BOARD_TYPES = ("m17", "ysf", "dstar")
+
+
+def net_picks(nid, nd, fav):
+    picks = list(nd.get("nc_lists") or [])
+    if picks:
+        return picks
+    if nd.get("type") == "svx":
+        return ["SVX"]
+    return ["NET_" + gid.upper() for gid in nc_groups(fav) if group_net_id(gid) == nid]
+
+
+def fav_tgs(nid, nd, fav):
+    t = nd.get("type")
+    if t in BOARD_TYPES:
+        return None
+    if t != "aslnodes" and nd.get("all_tgs"):
+        return []
+    return nc_numbers(fav, net_picks(nid, nd, fav))
 
 
 def nc_sync_loop():
@@ -4002,7 +3839,7 @@ def nc_sync_loop():
 
 
 def shows_page(nd):
-    return bool(nd.get("webview") and nd.get("page_url") and nd.get("type") != "asl3")
+    return bool(nd.get("webview") and nd.get("page_url"))
 
 
 NC_KEY_PATH = os.environ.get("LASTHEARD_NC_KEY", "/etc/asl_dvs/local_api.key")
@@ -4194,7 +4031,7 @@ def tune_plan(nid, nd, fav):
     if not isinstance(nd, dict) or not nd.get("enabled") or shows_page(nd):
         return None
     t = nd.get("type")
-    if t == "asl3" or fav is None:
+    if fav is None:
         return None
     if t == "aslnodes":
         nodes = list(fav["lists"].get("ASL", []))
@@ -4460,7 +4297,7 @@ def page_origin(url):
 def frame_origins(settings):
     out = []
     for nd in settings.get("networks", {}).values():
-        o = page_origin(nd.get("page_url")) if nd.get("type") != "asl3" else ""
+        o = page_origin(nd.get("page_url"))
         if o and o not in out:
             out.append(o)
     return out
@@ -4481,9 +4318,7 @@ FIELD_SPEC = {
     "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
     "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
     "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (20, 1000)),
-    "tgs": ("list", 400), "calls": ("list", 400), "node": ("list", 60),
-    "ami_host": ("host", 64), "ami_port": ("int", (0, 65535)), "ami_user": ("text", 64),
-    "ami_secret": ("secret", 128), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20),
+    "tgs": ("list", 400), "calls": ("list", 400), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20), "all_tgs": ("bool", None),
     "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
 }
 
@@ -4568,13 +4403,8 @@ def check_network(nid, nd, old):
             if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
                 raise SettingsError("%s: time zone must look like America/Chicago" % label)
             out[k] = s
-        elif kind == "secret":
-            s = _clean_text(v, lim)
-            out[k] = s if s else old.get(k, "")
     if 0 < out.get("reload", 0) < 30:
         out["reload"] = 30
-    if nd.get("ami_secret_clear") is True:
-        out["ami_secret"] = ""
     if not out.get("name"):
         out["name"] = old.get("name") or nid
     if out.get("type") not in FEED_CLASSES:
@@ -4676,10 +4506,11 @@ def apply_settings(new):
 
 
 def settings_info():
-    user, _, port = ami_login_from_conf()
     fav = read_nc_favorites()
-    return {"ok": True, "types": sorted(FEED_CLASSES), "local_nodes": local_nodes(), "ami_user_found": user,
-            "ami_port_found": port, "defaults": list(DEFAULT_NETWORKS),
+    with HUB.lock:
+        nets = _deepcopy(HUB.settings.get("networks", {}))
+    ftg = {nid: fav_tgs(nid, dict(nd, all_tgs=False), fav) for nid, nd in nets.items()} if fav else {}
+    return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "fav_tgs": ftg,
             "nc": {"found": fav is not None, "lists": nc_choices(fav)},
             "fav_files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF), "source": fav_source()}}
 
@@ -5230,13 +5061,13 @@ function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
 function keep(n){return Math.max(20,Math.min(1000,+(net(n).keep)||200));}
 function link(n,r){
   const nd=net(n);
-  if(nd.type==='asl3'||nd.type==='aslnodes'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
+  if(nd.type==='aslnodes'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
   return /^[A-Z0-9]{3,8}$/.test(r.call)?'https://radioid.net/database/view?callsign='+encodeURIComponent(r.call):'';
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
-function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
-function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf';}
-function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function isNodes(n){return net(n).type==='aslnodes';}
+function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf'||t==='dstar';}
+function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function tCell(n,r){return !isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
 function cCell(n,r){return isM17(n)&&!r.call?'<span class="note">'+(r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
 function rTitle(r){return (r.name||'')+(r.tgname?' \u00b7 '+r.tgname:'')+(r.tzq&&r.clock?' \u00b7 reflector clock':'')+(r.err?' \u00b7 '+r.err:'');}
@@ -5245,10 +5076,10 @@ function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
 function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
-function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
+function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
   return best;
 }
 function favHtml(it,i,now){
@@ -5367,9 +5198,9 @@ function colMenu(btn,i){
   },'Show in this column');
 }
 function addMenu(btn){const cols=slots();openMenu(btn,netItems(null,cols),v=>setCols(cols.concat([v.slice(2)])),'Add a column');}
-function grpOf(nd){const t=(nd||{}).type;return t==='asl3'||t==='aslnodes'?0:t==='svx'||t==='m17'||t==='ysf'?1:2;}
+function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'||t==='m17'||t==='ysf'||t==='dstar'?1:2;}
 function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
-function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&nd.type!=='asl3'&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
+function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
 function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
 function cropOf(nd){const W=Math.max(0,+nd.page_w||0);if(!W)return null;const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);let w=Math.max(0,+nd.crop_w||0);if(!w||x+w>W)w=Math.max(40,W-x);return {W,x,y,w};}
 function fitWeb(box){
@@ -5396,7 +5227,7 @@ function paintActive(){
   paintFavs();
   const a=$('act');if(!a||!S.settings||actBusy())return;
   const now=Date.now()/1000,act=S.settings.active||{off:[],all:false},off=act.off||[];
-  const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)&&!off.includes(n)).map(n=>{
+  const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)&&!off.includes(n)&&!(isM17(n)&&!((S.nets[n]||{}).rows||[]).length)).map(n=>{
     const st=S.nets[n]||{},rows=act.all&&(st.air||[]).length?(st.rows||[]).concat(st.air).sort((x,y)=>(y.t||0)-(x.t||0)):(st.rows||[]);
     const on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>r.tzq?m:Math.max(m,r.t||0),0);
     return {n,rows,on,last};
@@ -5453,7 +5284,7 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',ysf:'YSF reflector dashboards, for your YSF favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',ysf:'YSF reflector dashboards, for your YSF favorites',dstar:'D-STAR reflector dashboards, for your D-STAR favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live'};
 const FIELDS={
  bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
@@ -5462,38 +5293,29 @@ const FIELDS={
  aslnodes:['webview','page_url','pick','reload','tgs','url','poll','keep'],
  m17:['webview','page_url','pick','reload','tgs','poll'],
  ysf:['webview','page_url','pick','reload','poll'],
+ dstar:['webview','page_url','pick','reload','poll'],
  socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
- fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url'],
- asl3:['node','ami_host','ami_port','ami_user','ami_secret','poll','tgs','calls','keep']};
-const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
-const NUM={history:1,poll:1,keep:1,ami_port:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
+ fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url']};
+const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional']};
+const NUM={history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
-  if(nd.type==='asl3'&&f==='tgs')label='Only these nodes';
   if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
   if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
   if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already)';}
-  if((nd.type==='m17'||nd.type==='ysf')&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
+  if((nd.type==='m17'||nd.type==='ysf'||nd.type==='dstar')&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
   const info=S.info||{};
-  if(f==='node')ph=(info.local_nodes&&info.local_nodes.length)?'found: '+info.local_nodes.join(', '):'e.g. 652701';
-  if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
-  if(f==='ami_port')ph=String(info.ami_port_found||5038);
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
-  if(f==='tgs'&&nd.type!=='asl3'&&nd.type!=='m17'){
-    const nc=(S.info&&S.info.nc)||{found:false,lists:[]},picks=nd.nc_lists||[],on=picks.length>0;
-    let h='<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" type="text" data-n="'+esc(id)+'" data-f="tgs" placeholder="'+esc(ph)+'" value="'+esc(v)+'"'+(on?' readonly aria-describedby="ncn-'+esc(id)+'"':'')+'>';
-    h+='<span>From Node Controller</span><span class="nclists">';
-    if(!nc.found)h+='<span class="note">Node Controller\'s favorites were not found on this node</span>';
-    else h+=nc.lists.filter(c=>(nd.type==='aslnodes')===(c.id==='ASL')).map(c=>'<label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-nc="'+esc(c.id)+'"'+(picks.includes(c.id)?' checked':'')+'> '+esc(c.label)+' <span class="note">'+(c.tgs.length?esc(c.tgs.join(', ')):'none')+'</span></label>').join('');
-    h+='<span class="note" id="ncn-'+esc(id)+'">'+(on?'Kept in step with Node Controller\'s favorites (talkgroup 4000 is left out). Untick all to type your own.':'Tick a list to keep this field in step with it.')+'</span></span>';
-    return h;
+  if(f==='tgs'&&nd.type!=='m17'){
+    const ft=((S.info||{}).fav_tgs||{})[id],has=ft&&ft.length,asl=nd.type==='aslnodes';
+    if(asl)return '<span>'+esc(label)+'</span><span class="note">'+(has?'From your AllStar favorites: '+esc(ft.join(', ')):'No AllStar favorites found')+'</span>';
+    return '<span>Talkgroups</span><span class="nclists"><label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="all_tgs"'+(nd.all_tgs?' checked':'')+'> All</label><span class="note">'+(nd.all_tgs?'Every talkgroup on this network':has?'Your favorites: '+esc(ft.join(', ')):'No favorites for this network found, so every talkgroup is shown')+'</span></span>';
   }
   if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>'+['page_w','crop_x','crop_y','crop_w'].map(g=>fieldHtml(id,nd,g)).join('');}
   if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
-  if(f==='ami_secret')return '<label for="'+fid+'">'+esc(label)+'</label><span><input type="password" id="'+fid+'" data-n="'+esc(id)+'" data-f="ami_secret" autocomplete="new-password" placeholder="'+(nd.ami_secret_set?'saved - leave blank to keep':'not set (uses manager.conf)')+'" value="'+esc(v)+'">'+(nd.ami_secret_set?' <label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="ami_secret_clear"'+(nd.ami_secret_clear?' checked':'')+'> clear</label>':'')+'</span>';
   return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
 }
 function loginBox(where){
@@ -5502,14 +5324,11 @@ function loginBox(where){
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
-  const d=draft(),nets=d.networks,ids=netOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','aslfav','aslkeyed'];
+  const d=draft(),nets=d.networks,ids=netOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
   let h='<h2>Settings</h2>';
-  h+='<div class="card"><h3>Slots</h3><p class="note">The node\'s starting columns on Overview, up to 4 (one fills the screen). Each browser can change its own columns from the column titles; Networks opens any network on its own.</p><div class="grid2">';
-  d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+'<option value=""'+(n?'':' selected')+'>(none)</option>'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
-  h+='</div></div>';
   const act=d.active||(d.active={off:[],all:false});
   h+='<div class="card"><h3>Active now</h3><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
-  ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url&&nd.type!=='asl3');h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
+  ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url);h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
   h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (its "Only these" lists, such as your favorites)</label></div>';
   const fv=d.favs||(d.favs={source:'auto',column:true}),ff=info.fav_files||{},sf=S.favs||{};
   const srcNote=(ff.nc?'Node Controller\'s favorites found. ':'Node Controller\'s favorites not found. ')+(ff.nt?'Node Talker\'s favorites found.':'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
@@ -5518,8 +5337,8 @@ function buildSettings(){
   h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column!==false?' checked':'')+'> Show the Favorites column on Overview</label>';
   h+='</div><p class="note">'+esc(srcNote)+' The DMR networks and talkgroup lists below follow the same favorites.</p></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
-    const inSlot=d.slots.includes(id),custom=!defs.includes(id),auto=!!nd.auto;
-    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(inSlot?'':' - not on Overview')+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
+    const custom=!defs.includes(id),auto=!!nd.auto;
+    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
@@ -5546,16 +5365,11 @@ function onSetInput(e){
   if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});
     if(el.id==='actall')a.all=el.checked;else{a.off=a.off.filter(x=>x!==el.dataset.act);if(!el.checked)a.off.push(el.dataset.act);}
     S.dirty=true;setMsg('Not saved yet');return;}
-  if(el.dataset.nc){const nd=d.networks[el.dataset.n];if(!nd)return;const l=(nd.nc_lists||[]).filter(x=>x!==el.dataset.nc);if(el.checked)l.push(el.dataset.nc);nd.nc_lists=l;
-    const nc=(S.info&&S.info.nc)||{lists:[]};if(l.length){const t=[];nc.lists.filter(c=>l.includes(c.id)).forEach(c=>c.tgs.forEach(x=>{if(!t.includes(x))t.push(x);}));nd.tgs=t.join(', ');}
-    S.dirty=true;buildSettings();setMsg('Not saved yet');return;}
-  if(el.dataset.slot!=null){d.slots[+el.dataset.slot]=el.value;S.dirty=true;setMsg('Not saved yet');return;}
   const n=el.dataset.n,f=el.dataset.f;if(!n||!f)return;
   const nd=d.networks[n];
   nd[f]=el.type==='checkbox'?el.checked:(NUM[f]&&el.value!==''?Number(el.value):el.value);
   S.dirty=true;setMsg('Not saved yet');
-  if(f==='type'){buildSettings();setMsg('Not saved yet');}
-  if(f==='name'){const o=document.querySelectorAll('select[data-slot] option[value="'+CSS.escape(n)+'"]');o.forEach(x=>x.textContent=el.value||n);}
+  if(f==='type'||f==='all_tgs'){buildSettings();setMsg('Not saved yet');}
 }
 function closePick(){const m=$('pickbox');if(m)m.remove();document.removeEventListener('keydown',pickKey);if(S.pickLay){window.removeEventListener('resize',S.pickLay);S.pickLay=null;}}
 function pickKey(e){if(e.key==='Escape')closePick();}
@@ -5697,7 +5511,7 @@ function boot(){
 }
 function load(keepStream){
   fetch('api/snapshot',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(d=>{
-    const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{if(x.type==='asl3')return '';try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
+    const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
     S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;

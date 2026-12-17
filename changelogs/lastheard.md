@@ -1,6 +1,17 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_22_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_23_0_20261217.py`. Newest entries first.
+
+## 0.23.0 (2026-12-17)
+
+- **D-STAR reflectors.** A new **D-STAR** tab works like the M17 and YSF ones: each D-STAR favorite once (reflector and module, from Node Controller's tune text such as `REF001 BL`), with the last callsign heard on that module, its time, and **on air** while the reflector shows a key-up. The dashboard address is the favorite's third field (`name|tune|url`); with none, a REF reflector is tried at `http://refNNN.dstargateway.org` and a DCS one at `https://dcsNNN.xreflector.net`.
+- Two dashboard kinds are read: the xlxd/URFD style (as the M17 tab reads it) and the DCS dashboard's user list (`_user.html`: `MyCall`, `MyRef` for the module, `Last Heard`). The DCS page's own clock gives the offset; its newest key-up counts as on air within 15 s of that clock.
+- **Talkgroups follow your favorites.** The **Only these talkgroups** field and the Node Controller list check boxes are gone from each network in Settings. A network now shows only its favorites' talkgroups (from Node Controller's lists for it: STFU, the network's DMR servers, SvxLink, AllStar), and an **All** check box shows every talkgroup, as a blank field did. A network with no favorites shows everything. Saved settings move over: a network whose field was blank with no list ticked gets **All**; one with typed talkgroups follows its favorites.
+- **Settings: the Slots card is gone.** The Overview columns default to AllStar Favorites, STFU, TGIF and YSF, and are changed on Overview (kept per browser, as before); saved slots are no longer read.
+- **AllStar Keyed is gone** (the web-page tab of AllStarLink's keyed list). A saved AllStar Keyed tab is dropped at start, with a line in the log.
+- **The ASL3 feed type is gone** ("This node, through Asterisk", with its AMI settings). It was no longer a default tab; a network of that type is dropped at start, with a line in the log. AllStar Favorites covers AllStar.
+- Active now leaves out a reflector tab with nothing to show.
+- Tests: `ci/test_lastheard.py` adds `DstarCase` (tune text, guessed dashboards, the DCS user list, the favorites and their board rows) and covers the dropped tabs, slots and talkgroup move; the ASL3 feed tests are removed with the feed.
 
 ## 0.22.0 (2026-12-17)
 
