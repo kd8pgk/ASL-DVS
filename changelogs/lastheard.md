@@ -5,6 +5,7 @@ Current file: `lastheard_v0_18_0_20261217.py`. Newest entries first.
 ## 0.18.0 (2026-12-17)
 
 - **No tune confirmation.** A tap on a talkgroup or node button (columns, Active now chips, the +N list) now tunes at once; the confirm box is gone (the owner's choice: tuning works and the guard is not needed). The button dims while Node Controller works, and a small note at the foot of the window says "Tuning DMR to TG 9990 on TGIF...", then Node Controller's answer (5 s, or 9 s for a failure). It takes no clicks and stays 8 px inside the window.
+- **One address, one tab.** Node Controller DMR servers at the same address are one network even when the address is a plain IP and the names differ (Ham United and Ham United 2 at 104.251.223.142 made two extra tabs). Ham United servers now belong to the built-in Ham United tab, which tunes on both, instead of a second "Ham United" tab; the old extra tabs are removed on the next sync and their columns cleared.
 - Tapping what Node Controller is already on only says so. A second tap while a tune runs is refused with a note. The server's own guards stay (login, one tune at a time, 2 s apart, favorites only).
 
 ## 0.17.0 (2026-12-17)

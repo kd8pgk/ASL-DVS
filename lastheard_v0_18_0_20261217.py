@@ -2839,10 +2839,13 @@ def net_group(srv):
 
 def nc_groups(fav):
     out = OrderedDict()
+    hosts = {}
     for srv in (fav or {}).get("servers", []):
         if is_placeholder(srv):
             continue
-        gid, label = net_group(srv)
+        h = _srv_host(srv.get("address"))
+        gid, label = hosts.get(h) or net_group(srv)
+        hosts.setdefault(h, (gid, label))
         g = out.setdefault(gid, {"id": gid, "label": label, "servers": [], "url": ""})
         g["servers"].append(srv)
         if not g["url"] and srv.get("url", "").startswith(("https://", "http://")):
@@ -2854,7 +2857,11 @@ def nc_groups(fav):
 
 
 def group_net_id(gid):
-    return "tgif" if gid == "tgif" else ("dmr-" + gid)[:24]
+    if gid == "tgif":
+        return "tgif"
+    if any(w.replace(" ", "") == gid for w in HU_WORDS):
+        return "hamsunited"
+    return ("dmr-" + gid)[:24]
 
 
 def nc_choices(fav):
@@ -2914,7 +2921,8 @@ def nc_networks(settings, fav):
         base = DEFAULT_NETWORKS["brandmeister"] if gid == "brandmeister" else DEFAULT_NETWORKS["hamsunited"]
         nets[nid] = nc_network(g, base)
         changed = True
-    for nid in [n for n, nd in nets.items() if nd.get("auto") and nd.get("nc_group") not in groups]:
+    for nid in [n for n, nd in nets.items() if nd.get("auto") and (nd.get("nc_group") not in groups
+                                                                     or group_net_id(nd.get("nc_group")) != n)]:
         del nets[nid]
         settings["slots"] = [x if x != nid else "" for x in settings["slots"]]
         if not any(settings["slots"]):
