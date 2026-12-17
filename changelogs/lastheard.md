@@ -1,6 +1,17 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_21_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_22_0_20261217.py`. Newest entries first.
+
+## 0.22.0 (2026-12-17)
+
+- **YSF reflectors.** A new **YSF** tab works like the M17 one: each YSF favorite once, in the order of the favorites file, with the last callsign heard on that reflector, its time, and **on air** (green) while its dashboard shows a key-up in progress. It is read from the dashboard address in the favorite's third field (`name|address:port|url`, as Node Controller writes it), else `http://` and the favorite's address. The dashboards are read every 30 s, 2 s apart, 24 at most.
+- Two dashboards are read, from their published source:
+  - **DG9VH's YSFReflector-Dashboard:** the Last Heard table (`Time (zone)`, `Callsign`, `Gateway`, `Dur (s)`); on air when `Dur` says "transmitting". The empty "Currently TXing" table and the gateways table are skipped, and the `Ø` the dashboard shows for a zero is read as `0`.
+  - **pYSF3:** its QSO table (`Status`, `Call`, `Gateway`, `UTC_Time(QSO)`); on air when the status is `TX`.
+- **Times:** the zone comes from the time column's header (`Time (America/New_York)`, `UTC_Time`). With no zone named, the offset is learned like an xlxd dashboard's, and the reflector's clock text is shown until then.
+- **Fix: YSF favorites were dropped.** A favorite whose number is an `address:port` (as Node Controller saves YSF favorites) was left out of the Favorites column. It is now listed, with the reflector's number from the start of its name (`40557 US-Ohio-Link` shows 40557), and lit from the YSF tab. Tunes still send the address, as before.
+- The M17 and YSF tabs share one board loop (`BoardFeed`); M17 behaves as in 0.21.0.
+- Tests: `ci/test_lastheard.py` adds `YsfCase` (both dashboards, zones and offset learning, the favorites and their addresses, a feed run against a local dashboard); the favorites test now expects YSF favorites to light from the YSF tab.
 
 ## 0.21.0 (2026-12-17)
 

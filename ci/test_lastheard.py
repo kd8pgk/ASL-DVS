@@ -838,6 +838,156 @@ class M17Case(unittest.TestCase):
         self.assertEqual(len(snap["nets"]["m17"]["rows"]), 4)
 
 
+def ysf_dg9vh(rows, tz="America/New_York"):
+    def tr(cells):
+        return "<tr>" + "".join("<td nowrap>%s</td>" % c for c in cells) + "</tr>\n"
+    return ('<html><body><div class="card"><div class="card-header">Currently TXing</div>'
+            '<table id="currtx"><thead><tr><th>Time (%s)</th><th>Callsign</th><th>Target</th><th>Gateway</th>'
+            '<th>TX-Time</th></tr></thead><tbody id="txline"></tbody></table></div>'
+            '<table><thead><tr><th>Reporting Time (%s)</th><th>Callsign</th></tr></thead>'
+            '<tr><td>2026-12-17 11:00:00</td><td>GW1</td></tr></table>'
+            '<table><thead><tr><th>Time (%s)</th><th>Callsign</th><th>Target</th><th>Gateway</th><th>Dur (s)</th>'
+            '</tr></thead><tbody>%s</tbody></table></body></html>'
+            % (tz, tz, tz, "".join(tr(r) for r in rows)))
+
+
+def ysf_pysf(rows):
+    body = "".join("<tr><th scope='row'>%d</th><td>%s</td><td>%s</td><td>%s</td><td>desc</td><td>FT-70</td>"
+                   "<td>x</td><td>ALL</td><td>0</td><td>1234567</td><td>VD</td><td>R</td><td>V</td><td>W</td>"
+                   "<td>%s</td><td></td></tr>\n" % (i + 1, st, call, gw, tm) for i, (st, call, gw, tm) in enumerate(rows))
+    heads = "".join("<th scope=\"col\">%s</th>" % h for h in (
+        "#", "Status", "Call", "Gateway", "Description", "Radio", "Serial", "Target", "GID", "Stream", "Data_type",
+        "Call_mode", "Frame", "Deviation", "UTC_Time(QSO)", "Map"))
+    return '<html><body><table class="table"><thead class="thead-dark"><tr>%s</tr></thead><tbody>%s</tbody></table>' \
+           '</body></html>' % (heads, body)
+
+
+YSF_FAVS = """[YSF]
+40557 US-Ohio-Link|98.30.116.247:42002|http://127.0.0.1:1
+00112 US-AMERICA|217.160.209.125:42012|
+America Link|US-AMERICA|
+blank|000000
+[M17]
+DXLINK|M17-177|A|k2hzem17.invalid|https://k2hzem17.invalid
+"""
+
+
+class YsfCase(unittest.TestCase):
+    NOW = utc(2026, 12, 17, 17, 0, 30)
+
+    def test_dg9vh_zone_from_the_header(self):
+        page = lh.ysf_table(ysf_dg9vh([("2026-12-17 11:59:10", "W8&Oslash;AB", "ALL", "W8&Oslash;AB-HS", "transmitting"),
+                                       ("2026-12-17 11:40:00", "KD8***", "ALL", "KD8***", "12")]), self.NOW)
+        rows = lh.ysf_times(page, {}, self.NOW)
+        self.assertEqual([(r["call"], r["live"], r["tzq"], r["via"]) for r in rows],
+                         [("W80AB", True, False, "W80AB-HS"), ("KD8***", False, False, "KD8***")])
+        self.assertEqual(rows[0]["t"], utc(2026, 12, 17, 16, 59, 10))
+        self.assertEqual(rows[1]["t"], utc(2026, 12, 17, 16, 40))
+        utcpage = lh.ysf_table(ysf_dg9vh([("2026-12-17 16:50:00", "N0CALL", "ALL", "GW", "3")], "UTC"), self.NOW)
+        self.assertEqual(lh.ysf_times(utcpage, {}, self.NOW)[0]["t"], utc(2026, 12, 17, 16, 50))
+
+    def test_pysf3_status_and_utc(self):
+        page = lh.ysf_table(ysf_pysf([("TX/00", "IU5JAE", "IU5JAE-RPT", "2026-12-17 16:59:58.123"),
+                                      ("TC/00", "IZ5IZW", "IZ5IZW", "2026-12-17 16:30:00.500")]), self.NOW)
+        rows = lh.ysf_times(page, {}, self.NOW)
+        self.assertEqual([(r["call"], r["live"], r["t"]) for r in rows],
+                         [("IU5JAE", True, utc(2026, 12, 17, 16, 59, 58)), ("IZ5IZW", False, utc(2026, 12, 17, 16, 30))])
+
+    def test_unknown_zone_learns_the_offset(self):
+        page = lh.ysf_table(ysf_dg9vh([("2026-12-17 12:00:10", "K8AA", "ALL", "GW", "transmitting")], "Local"),
+                            self.NOW)
+        self.assertIsNone(page["zone"])
+        mem = {}
+        rows = lh.ysf_times(page, mem, self.NOW)
+        self.assertEqual(mem["off"], -5 * 3600)
+        self.assertEqual((rows[0]["tzq"], rows[0]["live"]), (False, True))
+        page = lh.ysf_table(ysf_dg9vh([("2026-12-17 12:00:10", "K8AA", "ALL", "GW", "5")], "Local"), self.NOW)
+        rows = lh.ysf_times(page, {}, self.NOW)
+        self.assertEqual((rows[0]["tzq"], rows[0]["clock"]), (True, "2026-12-17 12:00:10"))
+
+    def test_no_table_and_only_the_empty_tx_table(self):
+        self.assertIsNone(lh.ysf_table("<html><table><tr><th>Reporting Time (UTC)</th><th>Callsign</th></tr></table>"))
+        page = lh.ysf_table(ysf_dg9vh([]))
+        self.assertEqual(page["rows"], [])
+
+    def test_favorites_keep_the_address(self):
+        path = os.path.join(TMP, "ysffavs.conf")
+        with open(path, "w") as fh:
+            fh.write(YSF_FAVS)
+        items = [i for i in lh.fav_items(path) if i["mode"] == "YSF"]
+        self.assertEqual([(i["num"], i.get("ref", ""), i.get("url", ""), i["label"]) for i in items],
+                         [("98.30.116.247:42002", "40557", "http://127.0.0.1:1", "40557 US-Ohio-Link"),
+                          ("217.160.209.125:42012", "00112", "", "00112 US-AMERICA"),
+                          ("US-AMERICA", "", "", "America Link")])
+        w = lh.ysf_watch_list(lh.fav_items(path))
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        self.assertEqual([feed.base_url(k[0], v, {}) for k, v in w],
+                         ["http://127.0.0.1:1", "http://217.160.209.125", ""])
+        self.assertEqual(lh.ysf_guess_url("[2001:db8::1]:42000"), "http://[2001:db8::1]")
+        self.assertEqual(lh.ysf_guess_url("bad host:42000"), "")
+        self.assertEqual(lh.fav_nets(items[0], lh.default_settings(), None), ["ysf"])
+        body, err = lh.fav_body("nc", items[0], None, {})
+        self.assertEqual((body["action"], body["tg"], err), ("dvs-tune", "98.30.116.247:42002", ""))
+        self.assertIs(lh.FEED_CLASSES["ysf"], lh.YsfFeed)
+
+    def test_board_row(self):
+        got = [{"call": "W80AB", "mod": "", "t": 50, "tzq": False, "clock": "", "via": "GW", "live": True}]
+        r = lh.ysf_board_row("98.30.116.247:42002", {"label": "40557 US-Ohio-Link", "ref": "40557"}, got)
+        self.assertEqual((r["k"], r["tg"], r["ref"], r["tgname"], r["call"], r["live"]),
+                         ("ysf:98.30.116.247:42002", "98.30.116.247:42002", "40557", "98.30.116.247:42002", "W80AB", True))
+        e = lh.ysf_board_row("US-AMERICA", {"label": "America Link"}, None, "No dashboard address in the favorite")
+        self.assertEqual((e["call"], e["t"], e["tgname"], e["err"]), ("", 0, "", "No dashboard address in the favorite"))
+
+    def test_feed_builds_the_board(self):
+        html = {"page": ysf_dg9vh([("2026-12-17 11:59:10", "W8&Oslash;AB", "ALL", "GW", "transmitting")])}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                b = html["page"].encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+        srv = socketserver.TCPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        path = os.path.join(TMP, "ysffeed.conf")
+        with open(path, "w") as fh:
+            fh.write(YSF_FAVS.replace("http://127.0.0.1:1", "http://127.0.0.1:%d" % srv.server_address[1])
+                     .replace("217.160.209.125:42012|", "x.invalid:42012|"))
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.boards.clear()
+        clock = [self.NOW]
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        feed.stopping.wait = lambda s=None: (clock.__setitem__(0, clock[0] + (30 if s and s >= 10 else 0)),
+                                             time.sleep(0.05))[1]
+        with unittest.mock.patch.object(lh, "NT_FAV_CONF", path), \
+                unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
+                unittest.mock.patch.object(lh, "http_get_text", side_effect=lambda url, *a, **k: (
+                    html["page"] if "127.0.0.1" in url else (_ for _ in ()).throw(OSError("unreachable")))), \
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
+            feed.start()
+            try:
+                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("ysf", [])) == 3))
+                first = lh.HUB.boards["ysf"]
+                html["page"] = ysf_dg9vh([("2026-12-17 12:00:40", "W8&Oslash;AB", "ALL", "GW", "31")])
+                self.assertTrue(wait_for(lambda: not lh.HUB.boards["ysf"][0]["live"]))
+            finally:
+                feed.stop()
+                feed.join(5)
+        self.assertEqual([(r["ref"], r["call"], r["live"]) for r in first],
+                         [("40557", "W80AB", True), ("00112", "", False), ("", "", False)])
+        self.assertTrue(first[1]["err"].startswith("Dashboard:"))
+        self.assertEqual(first[2]["err"], "No dashboard address in the favorite")
+        self.assertEqual(lh.HUB.boards["ysf"][0]["call"], "W80AB")
+        self.assertEqual(lh.HUB.status["ysf"]["state"], "live")
+
+
 def fdmr_classic(rows, active=()):
     chips = "".join('<span class="badge"><table><tr><td rowspan="2">%s |</td><td>%s</td></tr>'
                     '<tr><td class="text-xs">TG %s</td></tr></table></span>' % a for a in active)
@@ -1670,7 +1820,7 @@ class FavoritesCase(unittest.TestCase):
         self.assertEqual(by[("STFU", "91", "")], ["brandmeister"])
         self.assertEqual(by[("ASL", "2560", "")], ["aslfav", "aslkeyed"])
         self.assertEqual(by[("SVX", "240", "")], ["svxlink"])
-        self.assertEqual(by[("YSF", "US-AMERICA", "")], [])
+        self.assertEqual(by[("YSF", "US-AMERICA", "")], ["ysf"])
         self.assertNotIn("secret", json.dumps(snap))
 
     def test_tune_through_node_talker(self):

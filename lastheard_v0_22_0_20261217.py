@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.21.0"
+VERSION = "0.22.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1034,6 +1034,12 @@ DEFAULT_NETWORKS = OrderedDict([
     }),
     ("m17", {
         "name": "M17", "type": "m17", "enabled": True, "poll": 30,
+        "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "", "reload": 0,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
+    ("ysf", {
+        "name": "YSF", "type": "ysf", "enabled": True, "poll": 30,
         "tgs": "", "calls": "", "keep": 200,
         "webview": False, "page_url": "", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
@@ -3225,9 +3231,102 @@ def m17_board_row(ref, mod, label, got, err=""):
             "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "", "err": err}
 
 
-class M17Feed(Feed):
+class BoardFeed(Feed):
+    EMPTY = "Nothing to watch"
+    NO_URL = "No dashboard address"
+
+    def watched(self):
+        return []
+
+    def hosts(self):
+        return {}
+
+    def base_url(self, ref, info, hosts):
+        return info["url"] if m17_good_url(info["url"]) else ""
+
+    def read(self, url, mem, now):
+        raise NotImplementedError
+
+    def board_row(self, key, info, got, err):
+        raise NotImplementedError
+
+    def run(self):
+        every = max(10, _int(self.nd.get("poll"), 30))
+        mem, got, errs, since = {}, {}, {}, {}
+        while not self.stopping.is_set():
+            watch = self.watched()
+            if not watch:
+                self.status("setup", self.EMPTY)
+                HUB.set_board(self.nid, [])
+                self.stopping.wait(60)
+                continue
+            hosts = self.hosts()
+            urls = OrderedDict()
+            for key, w in watch:
+                if not urls.get(key[0]):
+                    urls[key[0]] = self.base_url(key[0], w, hosts)
+            good = 0
+            for ref, url in urls.items():
+                if self.stopping.is_set():
+                    return
+                if not url:
+                    errs[ref] = self.NO_URL
+                    continue
+                now = time.time()
+                try:
+                    got[ref] = self.read(url, mem.setdefault(ref, {}), now)
+                    errs[ref] = ""
+                    good += 1
+                except Exception as e:
+                    errs[ref] = "Dashboard: " + friendly(e)
+                    log("%s: %s: %s", self.nid, ref, e)
+                self.stopping.wait(M17_GAP)
+            now = int(time.time())
+            board = []
+            for key, w in watch:
+                row = self.board_row(key, w, got.get(key[0]), errs.get(key[0], ""))
+                k = row["k"]
+                if row["live"]:
+                    start = since.get(k)
+                    if not start or start[0] != row["call"]:
+                        since[k] = start = (row["call"], min(row["t"], now))
+                    row["t"] = start[1]
+                    row["dur"] = max(0, now - start[1])
+                else:
+                    since.pop(k, None)
+                board.append(row)
+            HUB.set_board(self.nid, board)
+            n = len(urls)
+            if good:
+                self.status("live", "Watching %d reflector%s (every %ds)" % (n, "" if n == 1 else "s", every))
+            else:
+                self.status("error", "Retrying: no dashboard answered")
+            self.stopping.wait(every)
+
+
+class M17Feed(BoardFeed):
+    EMPTY = "No M17 favorites to watch - add some, or type reflectors in Settings"
+    NO_URL = "No dashboard address (not in the favorite or %s)" % os.path.basename(M17_HOSTS)
+
+    def __init__(self, nid, nd):
+        super().__init__(nid, nd)
+        self._hosts, self._stamp = {}, None
+
     def watched(self):
         return m17_watch_list(fav_items(), split_list(self.nd.get("tgs")))
+
+    def hosts(self):
+        try:
+            st = os.stat(M17_HOSTS)
+        except OSError:
+            self._hosts, self._stamp = {}, None
+            return {}
+        if (st.st_mtime_ns, st.st_size) != self._stamp:
+            self._stamp, self._hosts = (st.st_mtime_ns, st.st_size), m17_hosts()
+        return self._hosts
+
+    def base_url(self, ref, info, hosts):
+        return info["url"] if m17_good_url(info["url"]) else hosts.get(ref, "")
 
     def read(self, url, mem, now):
         html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
@@ -3245,72 +3344,188 @@ class M17Feed(Feed):
             raise ValueError("no last heard table on the dashboard")
         return m17_times(page, mem, now)
 
-    def run(self):
-        every = max(10, _int(self.nd.get("poll"), 30))
-        mem, got, errs, since = {}, {}, {}, {}
-        hosts, stamp = {}, None
-        while not self.stopping.is_set():
-            watch = self.watched()
-            if not watch:
-                self.status("setup", "No M17 favorites to watch - add some, or type reflectors in Settings")
-                HUB.set_board(self.nid, [])
-                self.stopping.wait(60)
+    def board_row(self, key, info, got, err):
+        return m17_board_row(key[0], key[1], info["label"], got, err)
+
+
+YSF_HEAD = (
+    (("callsign", "call", "source"), "call"),
+    (("gateway", "via", "via / peer"), "via"),
+    (("status", "dur (s)", "dur", "duration", "tx-time"), "state"),
+    (("target",), "target"),
+)
+YSF_CLOCK = re.compile(r"(\d{4})[-:](\d{1,2})[-:](\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?")
+
+
+def ysf_head(h):
+    h = " ".join(str(h).lower().split())
+    if h.startswith(("time", "utc_time", "utc time")) or h in ("last heard", "date"):
+        return "time"
+    for words, field in YSF_HEAD:
+        if h in words:
+            return field
+    return None
+
+
+def ysf_zone(h):
+    h = " ".join(str(h).split())
+    m = re.search(r"\(([^)]*)\)", h)
+    name = m.group(1).strip() if m else ""
+    if h.lower().startswith("utc") or name.upper() in ("UTC", "GMT", "Z"):
+        return _dt.timezone.utc
+    if name and all(ch.isalnum() or ch in "/_+-" for ch in name) and "/" in name:
+        return zone_of(name)
+    return None
+
+
+def ysf_call(v):
+    words = _strip_tags(v).replace("\u00d8", "0").replace("\u00f8", "0").split()
+    c = words[0].upper() if words else ""
+    return c[:16] if c and all(ch.isalnum() or ch in "-/*" for ch in c) else ""
+
+
+def ysf_clock(text, zone, now):
+    m = YSF_CLOCK.search(text or "")
+    if m:
+        y, mo, d, h, mi, sec = m.groups()
+        try:
+            naive = _dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec or 0))
+        except ValueError:
+            return None, ""
+        return naive, m.group(0)
+    if zone is _dt.timezone.utc:
+        t = parse_time(_strip_tags(text or "").split(".")[0], True)
+        if t:
+            return _dt.datetime.fromtimestamp(t, _dt.timezone.utc).replace(tzinfo=None), _strip_tags(text)[:20]
+    return None, ""
+
+
+def ysf_live(state):
+    s = " ".join(str(state or "").lower().split())
+    return s.startswith("tx") or s == "transmitting"
+
+
+def ysf_table(html, now=None):
+    now = now or time.time()
+    p = _M17Tables()
+    try:
+        p.feed(html)
+        p.close()
+    except Exception:
+        pass
+    empty = None
+    for tbl in p.tables:
+        for hi in range(min(4, len(tbl))):
+            heads = tbl[hi]
+            fields = [ysf_head(h) for h in heads]
+            if "call" not in fields or "time" not in fields:
+                continue
+            zone = ysf_zone(heads[fields.index("time")])
+            rows = []
+            for r in tbl[hi + 1:][:60]:
+                rec = {}
+                for f, v in zip(fields, r):
+                    if f and f not in rec:
+                        rec[f] = v
+                call = ysf_call(rec.get("call"))
+                if not call:
+                    continue
+                naive, clock = ysf_clock(rec.get("time"), zone, now)
+                rows.append({"call": call, "mod": "", "naive": naive, "clock": clock,
+                             "via": " ".join(_strip_tags(rec.get("via") or "").replace("\u00d8", "0").split())[:24],
+                             "live": ysf_live(rec.get("state"))})
+            if rows:
+                return {"zone": zone, "rows": rows}
+            empty = empty or {"zone": zone, "rows": []}
+            break
+    return empty
+
+
+def ysf_times(page, mem, now):
+    zone, out = page["zone"], []
+    rows = page["rows"]
+    if zone is not None:
+        for r in rows:
+            if r["naive"] is None:
                 continue
             try:
-                st = os.stat(M17_HOSTS)
-                if (st.st_mtime_ns, st.st_size) != stamp:
-                    stamp, hosts = (st.st_mtime_ns, st.st_size), m17_hosts()
-            except OSError:
-                hosts = {}
-            urls = OrderedDict()
-            for (ref, _mod), w in watch:
-                if ref not in urls:
-                    urls[ref] = w["url"] if m17_good_url(w["url"]) else hosts.get(ref, "")
-            for (ref, _mod), w in watch:
-                if not urls[ref] and m17_good_url(w["url"]):
-                    urls[ref] = w["url"]
-            good = 0
-            for ref, url in urls.items():
-                if self.stopping.is_set():
-                    return
-                if not url:
-                    errs[ref] = "No dashboard address (not in the favorite or %s)" % os.path.basename(M17_HOSTS)
-                    continue
-                now = time.time()
-                try:
-                    got[ref] = self.read(url, mem.setdefault(ref, {}), now)
-                    errs[ref] = ""
-                    good += 1
-                except Exception as e:
-                    errs[ref] = "Dashboard: " + friendly(e)
-                    log("%s: %s: %s", self.nid, ref, e)
-                self.stopping.wait(M17_GAP)
-            now = int(time.time())
-            board = []
-            for (ref, mod), w in watch:
-                row = m17_board_row(ref, mod, w["label"], got.get(ref), errs.get(ref, ""))
-                key = row["k"]
-                if row["live"]:
-                    start = since.get(key)
-                    if not start or start[0] != row["call"]:
-                        since[key] = start = (row["call"], min(row["t"], now))
-                    row["t"] = start[1]
-                    row["dur"] = max(0, now - start[1])
-                else:
-                    since.pop(key, None)
-                board.append(row)
-            HUB.set_board(self.nid, board)
-            n = len(urls)
-            if good:
-                self.status("live", "Watching %d reflector%s (every %ds)" % (n, "" if n == 1 else "s", every))
-            else:
-                self.status("error", "Retrying: no M17 dashboard answered")
-            self.stopping.wait(every)
+                t = int(r["naive"].replace(tzinfo=zone).timestamp())
+            except (OverflowError, ValueError):
+                continue
+            out.append({"call": r["call"], "mod": "", "t": min(int(now), t), "tzq": False, "clock": "",
+                        "via": r["via"], "live": r["live"]})
+        return out
+    flat = [{"call": r["call"], "mod": "", "via": r["via"], "clock": r["clock"], "ago": None, "unit": None,
+             "first": i == 0,
+             "naive": int(r["naive"].replace(tzinfo=_dt.timezone.utc).timestamp()) if r["naive"] else None}
+            for i, r in enumerate(rows)]
+    return m17_times({"tx": bool(rows and rows[0]["live"]), "rows": flat}, mem, now)
+
+
+def ysf_ref(label):
+    m = re.match(r"\s*(\d{5})\b", str(label or ""))
+    return m.group(1) if m else ""
+
+
+def ysf_guess_url(addr):
+    a = str(addr or "").strip()
+    if ":" not in a or a.count(":") > 1 and not a.startswith("["):
+        return ""
+    try:
+        host = urllib.parse.urlsplit("http://" + a).hostname
+    except ValueError:
+        return ""
+    if not host or not all(ch.isalnum() or ch in ".-:" for ch in host):
+        return ""
+    url = "http://" + ("[%s]" % host if ":" in host else host)
+    return url if m17_good_url(url) else ""
+
+
+def ysf_watch_list(items):
+    out = OrderedDict()
+    for it in items or []:
+        if it.get("mode") != "YSF":
+            continue
+        key = (it["num"],)
+        if key not in out:
+            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or "",
+                        "ref": it.get("ref") or ""}
+    return list(out.items())[:M17_MAX_WATCH]
+
+
+def ysf_board_row(num, info, got, err=""):
+    r = got[0] if got else None
+    ref = info.get("ref") or ""
+    return {"k": "ysf:%s" % num, "t": r["t"] if r else 0, "call": r["call"] if r else "",
+            "name": info["label"], "id": None, "tg": num, "ref": ref, "mod": "@ALL",
+            "tgname": num if ref else "", "dur": None, "via": r["via"] if r else "",
+            "live": bool(r and r["live"]), "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "",
+            "err": err}
+
+
+class YsfFeed(BoardFeed):
+    EMPTY = "No YSF favorites to watch - add some in Node Controller or Node Talker"
+    NO_URL = "No dashboard address in the favorite"
+
+    def watched(self):
+        return ysf_watch_list(fav_items())
+
+    def base_url(self, ref, info, hosts):
+        return info["url"] if m17_good_url(info["url"]) else ysf_guess_url(ref)
+
+    def read(self, url, mem, now):
+        page = ysf_table(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), now)
+        if page is None:
+            raise ValueError("no last heard table on the dashboard")
+        return ysf_times(page, mem, now)
+
+    def board_row(self, key, info, got, err):
+        return ysf_board_row(key[0], info, got, err)
 
 
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
                 "html": HtmlTableFeed, "fdmr": FdmrFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
-                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed}
+                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed}
 
 
 def parse_tgnames(data):
@@ -3497,6 +3712,8 @@ def _fav_num(mode, val):
         return str(int(v)) if v.isdigit() and len(v) <= 9 and int(v) else ""
     if mode == "ZELLO":
         return v[:60]
+    if mode == "YSF" and ":" in v:
+        return v[:64] if all(ch.isalnum() or ch in "-_.:[]" for ch in v) else ""
     v = v.upper()
     return v[:24] if v and all(ch.isalnum() or ch in " -_#." for ch in v) else ""
 
@@ -3538,7 +3755,11 @@ def fav_items(path=None):
             mode = FAV_SECTIONS.get(section)
         if not mode or not name or name.lower() == "blank" or val in ("", "000000"):
             continue
-        url = ""
+        url, ref = "", ""
+        if mode == "YSF":
+            ref = ysf_ref(name)
+            if len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
+                url = parts[2][:300]
         if mode == "M17":
             if len(parts) >= 4:
                 module = parts[2].upper()[:4] or "@ALL"
@@ -3556,6 +3777,8 @@ def fav_items(path=None):
         item = {"mode": mode, "num": num, "label": _clean_text(name, 40) or num, "net": net, "module": module}
         if url:
             item["url"] = url
+        if ref:
+            item["ref"] = ref
         out.append(item)
         if len(out) >= FAV_MAX:
             break
@@ -3576,6 +3799,8 @@ def fav_nets(item, settings, fav):
         elif mode == "SVX" and t == "svx":
             out.append(nid)
         elif mode == "M17" and t == "m17":
+            out.append(nid)
+        elif mode == "YSF" and t == "ysf":
             out.append(nid)
         elif mode == "DMR" and item["net"] and nid != "brandmeister" and t != "asl3" and \
                 any(s.get("name", "").strip().lower() == item["net"].lower() for s in tune_servers(nid, nd, fav)):
@@ -5010,8 +5235,8 @@ function link(n,r){
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
-function isM17(n){return net(n).type==='m17';}
-function tgText(n,r){return isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf';}
+function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function tCell(n,r){return !isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
 function cCell(n,r){return isM17(n)&&!r.call?'<span class="note">'+(r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
 function rTitle(r){return (r.name||'')+(r.tgname?' \u00b7 '+r.tgname:'')+(r.tzq&&r.clock?' \u00b7 reflector clock':'')+(r.err?' \u00b7 '+r.err:'');}
@@ -5020,10 +5245,10 @@ function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
 function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
-function favNum(it){return it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
+function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
   return best;
 }
 function favHtml(it,i,now){
@@ -5142,7 +5367,7 @@ function colMenu(btn,i){
   },'Show in this column');
 }
 function addMenu(btn){const cols=slots();openMenu(btn,netItems(null,cols),v=>setCols(cols.concat([v.slice(2)])),'Add a column');}
-function grpOf(nd){const t=(nd||{}).type;return t==='asl3'||t==='aslnodes'?0:t==='svx'||t==='m17'?1:2;}
+function grpOf(nd){const t=(nd||{}).type;return t==='asl3'||t==='aslnodes'?0:t==='svx'||t==='m17'||t==='ysf'?1:2;}
 function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&nd.type!=='asl3'&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
 function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
@@ -5220,7 +5445,7 @@ function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
   const n=soloNet();if(!n)return;
   $('soloname').textContent=net(n).name||n;
-  const asl=isNodes(n),m17=isM17(n);$('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';$('th-tgn').textContent=m17?'Module':asl?'Location':'TG name';
+  const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';$('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';$('th-tgn').textContent=ysf?'Address':m17?'Module':asl?'Location':'TG name';
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
   const w=webOf(n),f=$('soloweb');
   if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
@@ -5228,7 +5453,7 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',ysf:'YSF reflector dashboards, for your YSF favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live',asl3:'This node, through Asterisk'};
 const FIELDS={
  bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
@@ -5236,6 +5461,7 @@ const FIELDS={
  svx:['webview','page_url','pick','reload','url','poll','tgs','calls','keep'],
  aslnodes:['webview','page_url','pick','reload','tgs','url','poll','keep'],
  m17:['webview','page_url','pick','reload','tgs','poll'],
+ ysf:['webview','page_url','pick','reload','poll'],
  socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
@@ -5250,7 +5476,7 @@ function fieldHtml(id,nd,f){
   if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
   if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
   if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already)';}
-  if(nd.type==='m17'&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
+  if((nd.type==='m17'||nd.type==='ysf')&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
   const info=S.info||{};
   if(f==='node')ph=(info.local_nodes&&info.local_nodes.length)?'found: '+info.local_nodes.join(', '):'e.g. 652701';
   if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
