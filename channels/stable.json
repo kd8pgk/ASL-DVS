@@ -92,13 +92,13 @@
    "version": "0.22.8"
   },
   "nodetalker": {
-   "blob": "3f66e352d0826ee04b67a9a6ad8bb37d96939589",
-   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
-   "file": "nodetalker_v0_17_7_20261211.py",
-   "landed": "2026-12-11T05:03:20Z",
-   "promoted": "2026-12-17T15:47:25Z",
+   "blob": "be499de7cd50e69a0dee9a0e3e4a6e6ec0a9bf66",
+   "commit": "bf478568e70df578aa5c02777dcbb9df2a860591",
+   "file": "nodetalker_v0_17_8_20261211.py",
+   "landed": "2026-12-11T05:33:59Z",
+   "promoted": "2026-12-17T16:26:01Z",
    "reason": "count",
-   "version": "0.17.7"
+   "version": "0.17.8"
   },
   "pibrary": {
    "blob": "974cb52b417b3b48dbdbefd26a07c72a01e30ee5",
