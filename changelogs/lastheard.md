@@ -1,6 +1,16 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_20_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_21_0_20261217.py`. Newest entries first.
+
+## 0.21.0 (2026-12-17)
+
+- **M17 reflectors.** A new **M17** tab (feed type "M17 reflector dashboards") lists each M17 favorite once, in the order of the favorites file: the last callsign heard on that reflector and module, its time, and **on air** (green) while the reflector's dashboard shows a key-up in progress. It is not a list of every connected link. A module of `@ALL` takes the newest key-up on any module; a favorite never heard on its module says "not heard", one whose dashboard did not answer says "no answer" (the reason is in the row's tooltip).
+- Each reflector's dashboard is read every 30 s (Settings: **Check the dashboards every**, 10 s at least), 2 s apart, 24 favorites at most. The address comes from the favorite's fifth field (`name|base|module|ip|url`, as Node Controller writes it), else from `/var/lib/mmdvm/M17Hosts.json` by designator. **More reflectors to watch** adds reflectors that are not favorites (`M17-M17/C, M17-020`).
+- Three dashboard kinds are read: mrefd's (`Source`, `Last heard` with "N minutes ago"), the xlxd/URFD style (`Callsign`, `Last heard` as `d.m.Y H:i`, module in the last column, tables inside tables) and PA7LIM's (`/api/lastheard.json` and `/api/active.json`, in UTC). On air is the dashboard's own `tx.gif` on its newest row (shown for 60 s after the last packet), or PA7LIM's active list.
+- Dashboard clocks are local. mrefd's "ago" text gives the offset (to 15 minutes); an xlxd/URFD dashboard's is learned the first time it shows a key-up on air or a new key-up between two checks. Until then the row shows the reflector's own clock text, marked "reflector clock" in its tooltip, and the Favorites column shows that text instead of a guessed "ago".
+- The Favorites column lights an M17 favorite (reflector and module) from this tab, and Active now shows it on air.
+- The page gets the whole list as one `bd` event when it changes; the snapshot carries it as the tab's rows.
+- Tests: `ci/test_lastheard.py` adds `M17Case` (the three dashboard kinds, offset learning, modules, the watch list and M17Hosts.json, a feed run against a local dashboard). `wait_for` in the tests now uses the real clock, so a test that fakes `time.time` cannot cut it short.
 
 ## 0.20.0 (2026-12-17)
 
