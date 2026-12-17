@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_25_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_26_0_20261217.py`. Newest entries first.
+
+## 0.26.0 (2026-12-17)
+
+- **Tune from the reflector tabs.** On the M17, YSF, D-STAR, P25 and NXDN tabs, and their columns on Overview, a favorite reflector's number is now a button, as a talkgroup is on the network tabs: tap it to tune the node there (its tooltip says "Tune NAME (MODE, NUMBER)"; a tick shows what the node is on now). It sends that favorite's own tune, the same as tapping it in the Favorites column, to Node Controller or Node Talker. Active now's reflector lines get the same button, for the station on the air or the last one heard. A reflector typed in **More reflectors to watch** (not a favorite) stays plain text.
+- **Every favorite shows at once on the reflector tabs.** The M17, YSF, D-STAR, P25 and NXDN tabs list each favorite reflector as soon as the feed starts, like the Favorites column, marked "checking" until its dashboard answers, and the light turns amber ("Checking N reflectors"). Before, nothing showed and the light stayed gray until every dashboard had been tried, which with ten YSF favorites at up to 15 seconds each could take minutes. While the first pass runs, each row fills in as its dashboard answers.
+- **A dashboard written without `http://`** in an M17, YSF, D-STAR, P25 or NXDN favorite (each favorite's own dashboard field) (for example `YSF Parrot|nlparrot204z.ddns.net:42002|ysf.kr1p.org`) is now read as `http://ysf.kr1p.org`. Before, only a full `http://` or `https://` address was used and the reflector's own address was guessed instead.
+- Tests: `BoardEarlyCase` (the rows before any dashboard answers, the bare dashboard host); the M17 and YSF board tests wait for the finished pass.
 
 ## 0.25.0 (2026-12-17)
 
