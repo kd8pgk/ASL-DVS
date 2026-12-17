@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.128"
+VERSION      = "9.3.129"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -16408,6 +16408,14 @@ def action_local(data: dict) -> Tuple[bool, str]:
         return _local_dvs_tune(data)
     if act == "dvs-disconnect":
         return _local_dvs_disconnect()
+    if act == "svx-tune":
+        tg = str(data.get("tg", "")).strip()
+        name = _clip_label(str(data.get("name", "")).strip() or f"TG {tg}")
+        rec = recorder_busy()
+        if rec and not _rec_override_active(rec):
+            return False, recording_text(rec)
+        log.info("local API: a local tool asks to pick SVX talkgroup %s", tg[:12])
+        return action_svx_connect(tg, name)
     if act == "dvs-status":
         st = get_state()
         srv = next((s for s in st.dmr_servers if s.get("name") == st.active_dmr_server), None)
@@ -16417,7 +16425,8 @@ def action_local(data: dict) -> Tuple[bool, str]:
                                  "server": st.active_dmr_server or "",
                                  "address": str(srv.get("address", "")) if srv else "",
                                  "state": view if on else "",
-                                 "m17_state": view if st.page == "M17" else ""})
+                                 "m17_state": view if st.page == "M17" else "",
+                                 "svx_tg": str(st.svx_tg or "") if st.page == "SVX" else ""})
     if act == "phone-status":
         doc = _phone_doc()
         net = _phone_active_net(doc)

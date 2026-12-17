@@ -25,7 +25,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.15.0"
+VERSION = "0.17.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2778,13 +2778,13 @@ def read_nc_favorites(path=None):
                 servers.append({"name": parts[0][:40], "address": parts[2][:120],
                                 "url": parts[3][:300] if len(parts) > 3 else ""})
             continue
-        if section not in ("STFU", "DMR", "ASL") and not section.startswith("DMR_"):
+        if section not in ("STFU", "DMR", "ASL", "SVX") and not section.startswith("DMR_"):
             continue
         tg = parts[1] if len(parts) > 1 else ""
         if not tg.isdigit() or not int(tg):
             continue
         tg = str(int(tg))
-        if tg in NC_SKIP_TGS and section != "ASL":
+        if tg in NC_SKIP_TGS and section not in ("ASL", "SVX"):
             continue
         got = lists.setdefault(section, [])
         if tg not in got:
@@ -2972,6 +2972,9 @@ NC_TUNE_GAP = 2.0
 HU_WORDS = ("hamunited", "hams united", "ham united", "hamsunited")
 _TUNE_LOCK = threading.Lock()
 _TUNE_LAST = [-1e9]
+TUNE_STATUS_SEC = 10
+_TUNE_STATUS = {"at": -1e9, "v": {}}
+_TUNE_STATUS_LOCK = threading.Lock()
 
 
 def nc_port(path=None):
@@ -3063,10 +3066,14 @@ def tune_plan(nid, nd, fav):
     if not isinstance(nd, dict) or not nd.get("enabled") or shows_page(nd):
         return None
     t = nd.get("type")
-    if t == "aslnodes":
-        return {"kind": "asl", "label": "AllStar"}
     if t == "asl3" or fav is None:
         return None
+    if t == "aslnodes":
+        nodes = list(fav["lists"].get("ASL", []))
+        return {"kind": "asl", "label": "AllStar", "only": nodes} if nodes else None
+    if t == "svx":
+        tgs = list(fav["lists"].get("SVX", []))
+        return {"kind": "svx", "label": "SvxLink", "only": tgs} if tgs else None
     if nid == "brandmeister":
         return {"kind": "stfu", "label": "STFU"}
     servers = tune_servers(nid, nd, fav)
@@ -3082,7 +3089,49 @@ def tune_info(settings, fav=None):
         p = tune_plan(nid, nd, fav)
         if p:
             out[nid] = {"kind": p["kind"], "label": p["label"]}
+            if "only" in p:
+                out[nid]["only"] = p["only"]
     return out
+
+
+def cached_status():
+    with _TUNE_STATUS_LOCK:
+        if time.monotonic() - _TUNE_STATUS["at"] < TUNE_STATUS_SEC:
+            return _TUNE_STATUS["v"]
+        v = dvs_status()
+        _TUNE_STATUS.update(at=time.monotonic(), v=v)
+        return v
+
+
+def tune_now(settings, fav, status):
+    page = str((status or {}).get("page") or "").upper()
+    tg = str((status or {}).get("fav") or "").strip()
+    svx = str((status or {}).get("svx_tg") or "").strip()
+    out = {}
+    tg = str(int(tg)) if tg.isdigit() and page in ("STFU", "DMR") else ""
+    svx = str(int(svx)) if svx.isdigit() and page == "SVX" else ""
+    if not tg and not svx:
+        return out
+    cur = str(status.get("server") or "").strip().lower()
+    for nid, nd in settings["networks"].items():
+        p = tune_plan(nid, nd, fav)
+        if not p:
+            continue
+        if p["kind"] == "svx" and svx:
+            out[nid] = svx
+        elif not tg:
+            continue
+        elif p["kind"] == "stfu" and page == "STFU":
+            out[nid] = tg
+        elif p["kind"] == "dmr" and page == "DMR" and cur and \
+                any(x.get("name", "").strip().lower() == cur for x in p["servers"]):
+            out[nid] = tg
+    return out
+
+
+def tune_status(settings):
+    fav = read_nc_favorites()
+    return {"ok": True, "tune": tune_info(settings, fav), "on": tune_now(settings, fav, cached_status())}
 
 
 def pick_server(servers, status):
@@ -3116,6 +3165,8 @@ def do_tune(nid, num, name=""):
     plan = tune_plan(nid, nd, read_nc_favorites())
     if not plan:
         return 400, {"ok": False, "error": "%s cannot tune from here." % (nd.get("name") or nid)}
+    if "only" in plan and num not in plan["only"]:
+        return 400, {"ok": False, "error": "Node %s is not in your AllStar favorites." % num}
     if not _TUNE_LOCK.acquire(blocking=False):
         return 429, {"ok": False, "error": "A tune is already running - wait for it."}
     if time.monotonic() - _TUNE_LAST[0] < NC_TUNE_GAP:
@@ -3126,6 +3177,9 @@ def do_tune(nid, num, name=""):
         if kind == "asl":
             body = {"action": "connect", "mode": "ASL", "node": num, "name": name or ("Node " + num)}
             what = "AllStar node %s" % num
+        elif kind == "svx":
+            body = {"action": "svx-tune", "tg": num, "name": name or ("TG " + num)}
+            what = "SvxLink TG %s" % num
         elif kind == "stfu":
             body = {"action": "dvs-tune", "mode": "STFU", "tg": num, "name": name or ("TG " + num)}
             what = "STFU TG %s" % num
@@ -3138,6 +3192,8 @@ def do_tune(nid, num, name=""):
         if r is None:
             log_event("Tune %s: Node Controller did not answer" % what, "warn")
             return 503, {"ok": False, "error": "Node Controller did not answer - is it running?"}
+        if not r["ok"] and kind == "svx" and r["message"].startswith("Unknown local action"):
+            r["message"] = "This Node Controller is too old for SvxLink tunes (it needs 9.3.129 or later)."
         if not r["ok"]:
             log_event("Tune %s: %s" % (what, r["message"]), "warn")
             return 409, {"ok": False, "error": r["message"]}
@@ -3145,6 +3201,7 @@ def do_tune(nid, num, name=""):
         return 200, {"ok": True, "message": r["message"] or ("Tuned " + what)}
     finally:
         _TUNE_LAST[0] = time.monotonic()
+        _TUNE_STATUS["at"] = -1e9
         _TUNE_LOCK.release()
 
 
@@ -3596,6 +3653,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings-info":
             self._json(200, settings_info())
             return
+        if path == "/api/tune-status":
+            with HUB.lock:
+                cur = _deepcopy(HUB.settings)
+            self._json(200, tune_status(cur))
+            return
         self._json(404, {"ok": False, "error": "Not found."})
 
     def do_POST(self):
@@ -3783,13 +3845,17 @@ section.on{display:flex}
 #act{flex:0 0 15%;min-width:180px;max-width:280px;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
 #act:empty{display:none}
 #act .lab{position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
-.an{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:3px 7px;width:100%;padding:7px 9px;border:1px solid var(--border2);border-radius:4px;background:var(--bg);color:var(--soft);font:inherit;font-size:var(--fs-sm);text-align:left;cursor:pointer}
+.an{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--border2);border-radius:4px;background:var(--bg);color:var(--soft);font-size:var(--fs-sm)}
+.ango{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:3px 7px;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ant{display:flex;flex-wrap:wrap;gap:6px}
+.ant .tgb{min-height:28px;font-family:var(--mono);font-size:var(--fs-xs);color:var(--cyan);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgb.here{border-color:var(--green);color:var(--green)}
 .an b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);letter-spacing:.04em}
 .an .k{grid-column:3;grid-row:1;color:var(--green);font-family:var(--mono);font-size:var(--fs-xs);white-space:nowrap}
 .an .w{grid-column:1/-1;grid-row:2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .an.on{border-color:var(--green-dim);background:rgba(0,255,176,.08);color:var(--green)}
 .an.on .w{color:var(--text)}
-.an:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.ango:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .colt{min-width:0;display:inline-flex;align-items:center;gap:6px;padding:2px 4px;margin:-2px -4px;background:none;border:0;border-radius:4px;color:var(--text);font:inherit;font-size:var(--fs-md);font-weight:700;letter-spacing:.06em;cursor:pointer;text-align:left}
 .colt span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .colt:hover,.colt[aria-expanded=true]{background:rgba(255,255,255,.07)}
@@ -3901,15 +3967,23 @@ function link(n,r){
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
 function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
-function canTune(n,r){return !!(S.auth&&S.tune&&S.tune[n]&&/^[0-9]{1,9}$/.test(String(r.tg))&&+r.tg>0);}
-function tgCell(n,r){const t=esc(tgText(n,r));if(!canTune(n,r))return t;const q=tuneQ(n,String(+r.tg));return '<button type="button" class="tgb" data-tune="'+esc(n)+'" data-num="'+esc(String(+r.tg))+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+'</button>';}
-function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num+'?':p.kind==='stfu'?'Tune STFU to TG '+num+'?':'Tune DMR to TG '+num+' on '+p.label+'?';}
-function closeTune(){const b=$('tunebox');if(!b)return;b.remove();document.removeEventListener('keydown',tuneKey,true);const f=S.tuneFrom;S.tuneFrom=null;if(f&&document.body.contains(f))f.focus();}
+function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
+function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
+function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?'Node Controller is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
+function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num+'?':p.kind==='stfu'?'Tune STFU to TG '+num+'?':p.kind==='svx'?'Tune SvxLink to TG '+num+'?':'Tune DMR to TG '+num+' on '+p.label+'?';}
+function closeTune(){const b=$('tunebox');if(!b)return;b.remove();document.removeEventListener('keydown',tuneKey,true);const f=S.tuneFrom;S.tuneFrom=null;if(f&&document.body.contains(f))f.focus();pollTune();}
 function tuneKey(e){const b=$('tunebox');if(!b)return;if(e.key==='Escape'){e.preventDefault();closeTune();return;}if(e.key==='Tab'){const f=[...b.querySelectorAll('button:not([disabled])')];if(!f.length)return;const i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}}}
-function openTune(btn){
+function openTune(btn,n,num,nm){
   closeMenu();closeTune();
-  const n=btn.dataset.tune,num=btn.dataset.num,nm=btn.dataset.nm||'',p=S.tune&&S.tune[n];if(!p)return;
-  const note=(nm?nm+'. ':'')+(p.kind==='dmr'?'Node Controller stays on its '+p.label+' server if it is on one.':p.kind==='asl'?'Node Controller links your node to it.':'Node Controller tunes STFU.');
+  const p=S.tune&&S.tune[n];if(!p)return;
+  if(isOn(n,num)){
+    const b=document.createElement('div');b.id='tunebox';
+    b.innerHTML='<div class="tb" role="dialog" aria-modal="true" aria-labelledby="tq"><div class="tq" id="tq">'+esc('Node Controller is already on TG '+num+'.')+'</div><div class="tn">'+esc(nm)+'</div><div class="tbb"><button type="button" class="btn" id="tno">Close</button></div></div>';
+    document.body.appendChild(b);S.tuneFrom=btn;
+    b.addEventListener('click',e=>{if(e.target===b||e.target.id==='tno')closeTune();});
+    document.addEventListener('keydown',tuneKey,true);$('tno').focus();return;
+  }
+  const note=(nm?nm+'. ':'')+(p.kind==='dmr'?'Node Controller stays on its '+p.label+' server if it is on one.':p.kind==='asl'?'Node Controller links your node to it.':p.kind==='svx'?'Node Controller picks it on the node\'s SvxReflector.':'Node Controller tunes STFU.');
   const b=document.createElement('div');b.id='tunebox';
   b.innerHTML='<div class="tb" role="dialog" aria-modal="true" aria-labelledby="tq"><div class="tq" id="tq">'+esc(tuneQ(n,num))+'</div><div class="tn">'+esc(note)+'</div><div class="tr" id="tres" role="status"></div><div class="tbb"><button type="button" class="btn" id="tno">Cancel</button><button type="button" class="btn primary" id="tyes">'+(p.kind==='asl'?'Connect':'Tune')+'</button></div></div>';
   document.body.appendChild(b);S.tuneFrom=btn;
@@ -3924,7 +3998,7 @@ function sendTune(n,num,nm){
    .then(r=>{if(r.status===401){closeTune();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      if(!document.body.contains(res))return;
      const good=ok&&j.ok;res.className='tr '+(good?'good':'bad');res.textContent=(good?(j.message||'Done'):(j.error||j.message||'Not tuned'));
-     y.remove();no.textContent='Close';no.focus();
+     y.remove();no.textContent='Close';no.focus();if(good)S.tuneKey='';
    }).catch(x=>{if(x===0||!document.body.contains(res))return;res.className='tr bad';res.textContent='No answer from Last Heard';y.disabled=false;});
 }
 
@@ -4018,21 +4092,48 @@ function buildOverview(){
   watchWeb();paintActive();
 }
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
+function actBusy(){const a=$('act');return !!(a&&((S.menuBtn&&a.contains(S.menuBtn))||(S.tuneFrom&&a.contains(S.tuneFrom)&&$('tunebox'))));}
+function liveTgs(n,on){const m=new Map();on.slice().sort((x,y)=>y.t-x.t).forEach(r=>{if(canTune(n,r)&&!m.has(String(+r.tg)))m.set(String(+r.tg),r);});return [...m.values()];}
 function paintActive(){
-  const a=$('act');if(!a||!S.settings)return;
+  const a=$('act');if(!a||!S.settings||actBusy())return;
   const now=Date.now()/1000;
   const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)).map(n=>{
     const rows=(S.nets[n]&&S.nets[n].rows)||[],on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>Math.max(m,r.t||0),0);
-    return {n,on,last};
+    return {n,rows,on,last};
   });
   if(!items.length){a.innerHTML='';return;}
   items.sort((x,y)=>(y.on.length>0)-(x.on.length>0)||(y.on.length?(y.on[0].t-x.on[0].t):(y.last-x.last)));
-  a.innerHTML='<div class="lab">Active now</div>'+items.map(({n,on,last})=>{
-    const name=esc(net(n).name||n);
-    if(on.length){const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' · '+tgText(n,r)+(r.tgname?' '+r.tgname:'')+' · '+dfmt(Math.max(0,Math.round(now-r.t))),more=on.length>1?'+'+(on.length-1):'';
-      return '<button class="an on" data-go="'+esc(n)+'" title="'+esc(w+(more?' · '+more+' more on air':''))+'"><span class="dot live"></span><b>'+name+'</b><span class="w">'+esc(w)+'</span>'+(more?'<span class="k">'+esc(more)+'</span>':'')+'</button>';}
-    return '<button class="an" data-go="'+esc(n)+'"><span class="dot"></span><b>'+name+'</b><span class="w">'+(last?'quiet, last '+ago(Math.max(0,Math.round(now-last))):'quiet')+'</span></button>';
+  a.innerHTML='<div class="lab">Active now</div>'+items.map(({n,rows,on,last})=>{
+    const name=esc(net(n).name||n);let main,chip='',more='';
+    if(on.length){
+      const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' \u00b7 '+tgText(n,r)+(r.tgname?' '+r.tgname:'')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-r.t))),cnt=on.length>1?'+'+(on.length-1):'';
+      if(canTune(n,r))chip=tgCell(n,r);
+      const lt=liveTgs(n,on);
+      if(cnt&&lt.length&&(lt.length>1||!chip))more='<button type="button" class="tgb anmore" data-more="'+esc(n)+'" aria-haspopup="menu" aria-expanded="false" title="'+esc(cnt+' more on air - pick one to tune')+'">'+esc(cnt)+' \u25BE</button>';
+      main='<button type="button" class="ango" data-go="'+esc(n)+'" title="'+esc(w+(cnt?' \u00b7 '+cnt+' more on air':''))+'"><span class="dot live"></span><b>'+name+'</b><span class="w">'+esc(w)+'</span>'+(cnt&&!more?'<span class="k">'+esc(cnt)+'</span>':'')+'</button>';
+    }else{
+      const lr=rows.find(x=>canTune(n,x));if(lr)chip=tgCell(n,lr,'last ');
+      main='<button type="button" class="ango" data-go="'+esc(n)+'"><span class="dot"></span><b>'+name+'</b><span class="w">'+(last?'quiet, last '+ago(Math.max(0,Math.round(now-last))):'quiet')+'</span></button>';
+    }
+    return '<div class="an'+(on.length?' on':'')+'" data-n="'+esc(n)+'">'+main+(chip||more?'<div class="ant">'+chip+more+'</div>':'')+'</div>';
   }).join('');
+}
+function moreMenu(btn){
+  const n=btn.dataset.more,on=((S.nets[n]&&S.nets[n].rows)||[]).filter(r=>r.live),lt=liveTgs(n,on);
+  if(!lt.length)return;
+  openMenu(btn,lt.map(r=>({v:'t:'+String(+r.tg),label:tgText(n,r)+(r.tgname?' '+r.tgname:'')+' \u00b7 '+r.call+(isOn(n,String(+r.tg))?' \u2713':''),st:'live'})),v=>{const num=v.slice(2),r=lt.find(x=>String(+x.tg)===num);openTune(btn,n,num,(r&&r.tgname)||'');},'On air on '+(net(n).name||n));
+}
+function repaintTune(){
+  slots().forEach((n,i)=>{const l=$('l-'+i);if(l&&!l.hidden)l.innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>rowHtml(n,r)).join('');});
+  const sn=soloNet();if(sn&&$('solobody'))$('solobody').innerHTML=(S.nets[sn]?S.nets[sn].rows:[]).map(r=>soloHtml(sn,r)).join('');
+  paintActive();
+}
+function pollTune(){
+  if(!S.auth||document.hidden)return;
+  fetch('api/tune-status',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(j=>{
+    if(!j||!j.ok)return;const k=JSON.stringify([j.tune,j.on]);if(k===S.tuneKey||$('tunebox'))return;
+    S.tuneKey=k;S.tune=j.tune||null;S.on=j.on||{};repaintTune();
+  }).catch(()=>{});
 }
 function rowHtml(n,r){
   return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';
@@ -4275,12 +4376,13 @@ function load(keepStream){
     const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{if(x.type==='asl3')return '';try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
-    S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
+    S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
     buildTabs();buildOverview();slots().forEach(paintStatus);
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
     show(want||'overview');
     if(!keepStream&&!S.es)stream();
+    pollTune();
   }).catch(x=>{if(x!==0)setTimeout(()=>load(keepStream),3000);});
 }
 $('tabs').addEventListener('click',e=>{
@@ -4291,9 +4393,11 @@ $('cols').addEventListener('click',e=>{
   const t=e.target.closest('.colt');if(t){colMenu(t,+t.dataset.col);return;}
   const a=e.target.closest('.coladd');if(a)addMenu(a);
 });
-document.addEventListener('click',e=>{const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b);}});
-$('act').addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
+$('act').addEventListener('click',e=>{const m=e.target.closest('button[data-more]');if(m){moreMenu(m);return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
+setInterval(pollTune,20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});
 setInterval(()=>{
   if(document.hidden)return;const now=Date.now();S.reloaded=S.reloaded||{};
   document.querySelectorAll('.webbox[data-web]').forEach(b=>{
