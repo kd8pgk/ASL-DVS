@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1025,6 +1025,13 @@ DEFAULT_NETWORKS = OrderedDict([
         "tgs": "", "calls": "", "keep": 200,
         "webview": False, "page_url": "https://hamunited.com/",
         "page_w": 1300, "crop_x": 56, "crop_y": 1162, "crop_w": 1188,
+    }),
+    ("svxlink", {
+        "name": "SvxLink NA", "type": "svx", "enabled": True,
+        "url": "https://north.america.svxlink.net", "poll": 5,
+        "tgs": "", "calls": "", "keep": 200,
+        "webview": False, "page_url": "https://north.america.svxlink.net/",
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
 ])
 DEFAULT_SLOTS = ["brandmeister", "tgif", "asl3", "hamsunited"]
@@ -2409,8 +2416,118 @@ class HamUnitedFeed(Feed):
             self.stopping.wait(every)
 
 
+def svx_name(v):
+    return " ".join(str(v or "").split()).upper()[:24]
+
+
+def svx_history(data, now=None):
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ValueError("the reply is not an SvxLink last heard list")
+    now = now or time.time()
+    out = []
+    for e in data["entries"][:500]:
+        if not isinstance(e, dict):
+            continue
+        call = svx_name(e.get("node_name"))
+        tg = _int(e.get("tg"))
+        if not call or tg <= 0:
+            continue
+        try:
+            d = _dt.datetime.strptime(str(e.get("started_at") or "").strip(), "%H:%M %d/%m/%Y")
+        except ValueError:
+            continue
+        t = int(d.replace(tzinfo=_dt.timezone.utc).timestamp())
+        if t > now + 600:
+            continue
+        dur = e.get("duration_seconds")
+        out.append({
+            "k": "svx:%s:%d:%d" % (call, tg, t),
+            "t": t,
+            "call": call,
+            "name": "",
+            "id": None,
+            "tg": str(tg),
+            "tgname": "",
+            "dur": max(0, _int(dur)) if dur is not None else None,
+            "via": "",
+            "live": False,
+        })
+    return out
+
+
+def svx_talkers(data, now=None):
+    if not isinstance(data, dict) or not isinstance(data.get("nodes"), dict):
+        raise ValueError("the reply is not an SvxLink status")
+    now = now or time.time()
+    out = {}
+    for name, nd in list(data["nodes"].items())[:2000]:
+        if not isinstance(nd, dict) or nd.get("isTalker") is not True:
+            continue
+        call = svx_name(name)
+        tg = _int(nd.get("tg"))
+        if not call or tg <= 0:
+            continue
+        el = max(0, _int(nd.get("talkingElapsedSeconds")))
+        out[call] = {"tg": str(tg), "start": int(now - el), "dur": el}
+    return out
+
+
+class SvxFeed(Feed):
+    SAME_SEC = 90
+
+    def run(self):
+        base = (self.nd.get("url") or "").rstrip("/")
+        if not base:
+            self.status("setup", "Dashboard address needed - set it in Settings")
+            return
+        every = max(3, _int(self.nd.get("poll"), 5))
+        live = {}
+        done = []
+        while not self.stopping.is_set():
+            try:
+                now = time.time()
+                talk = svx_talkers(http_get_json(base + "/api/status", timeout=15), now)
+                for call, row in list(live.items()):
+                    cur = talk.get(call)
+                    if cur and cur["tg"] == row["tg"] and abs(cur["start"] - row["t"]) <= 5:
+                        continue
+                    row = dict(row, live=False, dur=max(row.get("dur") or 0, int(now - row["t"])))
+                    self.emit(row)
+                    done.append((call, row["tg"], row["t"]))
+                    del live[call]
+                for call, cur in talk.items():
+                    if call in live:
+                        if live[call]["dur"] != cur["dur"]:
+                            live[call] = dict(live[call], dur=cur["dur"])
+                        continue
+                    row = {"k": "svx:%s:%s:%d" % (call, cur["tg"], cur["start"]), "t": cur["start"],
+                           "call": call, "name": "", "id": None, "tg": cur["tg"], "tgname": "",
+                           "dur": None, "via": "", "live": True}
+                    live[call] = dict(row, dur=cur["dur"])
+                    self.emit(row)
+                del done[:-200]
+                hist = svx_history(http_get_json(base + "/lastheard_data", timeout=15), now)
+                keep = []
+                for r in hist:
+                    if any(c == r["call"] and g == r["tg"] and abs(t - r["t"]) <= self.SAME_SEC for c, g, t in done):
+                        continue
+                    if r["call"] in live and live[r["call"]]["tg"] == r["tg"] and abs(live[r["call"]]["t"] - r["t"]) <= self.SAME_SEC:
+                        continue
+                    keep.append(r)
+                self.emit_many(keep)
+                self.status("live", "Live (every %ds)" % every)
+                self.fails = 0
+            except Exception as e:
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+                continue
+            self.stopping.wait(every)
+
+
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
-                "html": HtmlTableFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed}
+                "html": HtmlTableFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
+                "svx": SvxFeed}
 
 
 def parse_tgnames(data):
@@ -3351,7 +3468,19 @@ section.on{display:flex}
 <main>
 
 <style>
-#ov{gap:1px;background:var(--line)}
+#ov{flex-direction:column}
+#act{display:flex;gap:6px;padding:6px 8px;overflow-x:auto;background:var(--panel);border-bottom:1px solid var(--line);flex:none;scrollbar-width:thin}
+#act:empty{display:none}
+#act .lab{align-self:center;flex:none;font-size:var(--fs-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);padding-right:4px}
+.an{flex:none;display:flex;align-items:center;gap:7px;max-width:24em;min-height:34px;padding:4px 10px;border:1px solid var(--border2);border-radius:4px;background:var(--bg);color:var(--soft);font:inherit;font-size:var(--fs-sm);cursor:pointer;white-space:nowrap}
+.an b{flex:none;color:var(--text);letter-spacing:.04em;margin-right:2px}
+.an .k{flex:none;color:var(--green);font-family:var(--mono);font-size:var(--fs-xs)}
+.an .w{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.an.on{border-color:var(--green-dim);background:rgba(0,255,176,.08);color:var(--green)}
+.an.on .w{color:var(--text)}
+.an:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+#cols{flex:1;min-height:0;display:flex;gap:1px;background:var(--line)}
+@media (max-width:760px){.an{max-width:72vw}}
 .col{flex:1;display:flex;flex-direction:column;background:var(--bg);min-width:0}
 .colh{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
 .colh b{font-size:var(--fs-md);letter-spacing:.06em}
@@ -3372,9 +3501,9 @@ section.on{display:flex}
 .webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 .r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
-@media (max-width:760px){#ov{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 50%;scroll-snap-align:start}.col:only-child{flex:1 1 100%}}
+@media (max-width:760px){#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 50%;scroll-snap-align:start}.col:only-child{flex:1 1 100%}}
 </style>
-<section id="ov" role="tabpanel"></section>
+<section id="ov" role="tabpanel"><div id="act" role="status" aria-live="off" aria-label="Active now"></div><div id="cols"></div></section>
 
 <style>
 .solo{flex-direction:column}
@@ -3465,9 +3594,26 @@ function fitWeb(box){
 const RO=new ResizeObserver(es=>es.forEach(e=>fitWeb(e.target)));
 function watchWeb(){document.querySelectorAll('.webbox[data-web]').forEach(b=>{RO.observe(b);fitWeb(b);});}
 function buildOverview(){
-  $('ov').innerHTML=slots().map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><b>'+esc(net(n).name||n)+'</b><span class="n" id="c-'+i+'"></span></div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
+  $('cols').innerHTML=slots().map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><b>'+esc(net(n).name||n)+'</b><span class="n" id="c-'+i+'"></span></div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
   slots().forEach((n,i)=>{const l=$('l-'+i);l.innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>rowHtml(n,r)).join('');});
-  watchWeb();
+  watchWeb();paintActive();
+}
+function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
+function paintActive(){
+  const a=$('act');if(!a||!S.settings)return;
+  const now=Date.now()/1000;
+  const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)).map(n=>{
+    const rows=(S.nets[n]&&S.nets[n].rows)||[],on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>Math.max(m,r.t||0),0);
+    return {n,on,last};
+  });
+  if(!items.length){a.innerHTML='';return;}
+  items.sort((x,y)=>(y.on.length>0)-(x.on.length>0)||(y.on.length?(y.on[0].t-x.on[0].t):(y.last-x.last)));
+  a.innerHTML='<span class="lab">Active now</span>'+items.map(({n,on,last})=>{
+    const name=esc(net(n).name||n);
+    if(on.length){const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' · '+tgText(n,r)+(r.tgname?' '+r.tgname:'')+' · '+dfmt(Math.max(0,Math.round(now-r.t))),more=on.length>1?'+'+(on.length-1)+' more':'';
+      return '<button class="an on" data-go="'+esc(n)+'" title="'+esc(w+(more?' · '+more:''))+'"><span class="dot live"></span><b>'+name+'</b><span class="w">'+esc(w)+'</span>'+(more?'<span class="k">'+esc(more)+'</span>':'')+'</button>';}
+    return '<button class="an" data-go="'+esc(n)+'"><span class="dot"></span><b>'+name+'</b><span class="w">'+(last?'quiet, last '+ago(Math.max(0,Math.round(now-last))):'quiet')+'</span></button>';
+  }).join('');
 }
 function rowHtml(n,r){
   return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+esc(tgText(n,r))+'</span></div>';
@@ -3487,11 +3633,12 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
 const FIELDS={
  bm:['webview','page_url','pick','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','url','history','tgs','calls','keep','tg_names_url'],
  hu:['webview','page_url','pick','url','poll','tz','tgs','calls','keep'],
+ svx:['webview','page_url','pick','url','poll','tgs','calls','keep'],
  socketio:['webview','page_url','pick','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','url','poll','utc','tgs','calls','keep','tg_names_url'],
@@ -3527,7 +3674,7 @@ function loginBox(where){
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
-  const d=draft(),nets=d.networks,ids=Object.keys(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','asl3','hamsunited'];
+  const d=draft(),nets=d.networks,ids=Object.keys(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','asl3','hamsunited','svxlink'];
   let h='<h2>Settings</h2>';
   h+='<div class="card"><h3>Slots</h3><p class="note">Pick up to 4 networks shown as columns on Overview (one fills the screen). Every network has a tab of its own.</p><div class="grid2">';
   d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+'<option value=""'+(n?'':' selected')+'>(none)</option>'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
@@ -3645,10 +3792,11 @@ function apply(m){
   const n=m.n;
   if(m.e==='cfg'){load();return;}
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
-  if(m.e==='st'){st.status=m.s;paintStatus(n);return;}
+  if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
   const r=m.r;
   if(m.e==='upd'){
     const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
+    paintActive();
     document.querySelectorAll('[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
       const solo=el.tagName==='TR';
       const tmp=document.createElement(solo?'tbody':'div');tmp.innerHTML=solo?soloHtml(n,r):rowHtml(n,r);el.replaceWith(tmp.firstChild);
@@ -3659,7 +3807,7 @@ function apply(m){
     st.rows.unshift(r);const k=keep(n);if(st.rows.length>k)st.rows.length=k;
     slots().forEach((x,i)=>{if(x!==n)return;const l=$('l-'+i);l.insertAdjacentHTML('afterbegin',rowHtml(n,r));while(l.children.length>k)l.lastElementChild.remove();});
     if(soloNet()===n){const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}
-    paintStatus(n);
+    paintStatus(n);paintActive();
   }
 }
 function onMsg(e){
@@ -3712,6 +3860,8 @@ function load(keepStream){
   }).catch(x=>{if(x!==0)setTimeout(()=>load(keepStream),3000);});
 }
 $('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);});
+$('act').addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
+setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 $('set').addEventListener('input',onSetInput);
 $('set').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')onSetInput(e);});
 $('set').addEventListener('click',onSetClick);
