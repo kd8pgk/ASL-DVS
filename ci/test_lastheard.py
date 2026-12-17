@@ -122,7 +122,7 @@ class SettingsCheck(unittest.TestCase):
 
     def test_bad_values_are_refused(self):
         cur = self.cur()
-        for net, key, val in (("tgif", "url", "ftp://x"), ("tgif", "url", "https://"), ("tgif", "keep", 5),
+        for net, key, val in (("tgif", "url", "ftp://x"), ("tgif", "url", "https://"), ("tgif", "keep", 4),
                               ("tgif", "tgs", "91<"), ("tgif", "type", "zz")):
             new = lh._deepcopy(cur)
             new["networks"][net][key] = val
@@ -782,6 +782,66 @@ REF001 Mod-B|REF001 BL|http://127.0.0.1:1
 DCS001 Mod-C|DCS001 CL|
 XLX020 Mod-A|XLX020AL|
 """
+
+
+TG_FAVS = """[P25]
+Ohio P25|10200|http://127.0.0.1:1
+World|10100|
+Nowhere|31999|
+[NXDN]
+Ohio NXDN|65000|
+"""
+
+
+class TgBoardCase(unittest.TestCase):
+    NOW = utc(2026, 12, 17, 17, 0, 30)
+
+    def test_hosts_file_and_favorites(self):
+        hosts = os.path.join(TMP, "P25Hosts.txt")
+        with open(hosts, "w") as fh:
+            fh.write("# P25 hosts\n10100\tp25.world.example\t41000\n10200 dup.example 41000\nbad line\n"
+                     "31998\t-x\t41000\n")
+        self.assertEqual(lh.tg_hosts([hosts, os.path.join(TMP, "missing")]),
+                         {"10100": "p25.world.example", "10200": "dup.example", "31998": "-x"})
+        path = os.path.join(TMP, "tgfavs.conf")
+        with open(path, "w") as fh:
+            fh.write(TG_FAVS)
+        items = lh.fav_items(path)
+        w = lh.tg_watch_list("P25", items)
+        self.assertEqual([k[0] for k, _ in w], ["10200", "10100", "31999"])
+        feed = lh.P25Feed("p25", dict(lh.DEFAULT_NETWORKS["p25"]))
+        h = lh.tg_hosts([hosts])
+        self.assertEqual([feed.base_url(k[0], v, h) for k, v in w],
+                         ["http://127.0.0.1:1", "http://p25.world.example", ""])
+        self.assertEqual(lh.tg_guess_url("-x"), "")
+        self.assertEqual([k[0] for k, _ in lh.tg_watch_list("NXDN", items)], ["65000"])
+        p25 = [i for i in items if i["mode"] == "P25"][0]
+        self.assertEqual(lh.fav_nets(p25, lh.default_settings(), None), ["p25"])
+        self.assertIs(lh.FEED_CLASSES["nxdn"], lh.NxdnFeed)
+
+    def test_dashboard_rows(self):
+        page = lh.ysf_table(ysf_dg9vh([("2026-12-17 11:59:10", "W8&Oslash;AB", "10200", "W8&Oslash;AB-HS",
+                                        "transmitting")]), self.NOW)
+        got = lh.ysf_times(page, {}, self.NOW)
+        r = lh.tg_board_row("P25", "10200", {"label": "Ohio P25"}, got)
+        self.assertEqual((r["k"], r["tg"], r["call"], r["live"], r["via"]),
+                         ("p25:10200", "10200", "W80AB", True, "W80AB-HS"))
+        e = lh.tg_board_row("NXDN", "65000", {"label": "Ohio NXDN"}, None, "Dashboard: timed out")
+        self.assertEqual((e["k"], e["call"], e["err"]), ("nxdn:65000", "", "Dashboard: timed out"))
+
+
+class RowsKeptCase(unittest.TestCase):
+    def test_default_and_old_default_move_to_10(self):
+        self.assertEqual({nd["keep"] for nd in lh.default_settings()["networks"].values()}, {10})
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": {"tgif": {"keep": 200}, "brandmeister": {"keep": 50},
+                                    "hamsunited": {"keep": 200, "keep10": True}}}, fh)
+        try:
+            n = lh.load_settings()["networks"]
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertEqual((n["tgif"]["keep"], n["brandmeister"]["keep"], n["hamsunited"]["keep"]), (10, 50, 200))
+        self.assertTrue(lh.check_network("tgif", {"keep": 200}, n["tgif"])["keep10"])
 
 
 class DstarCase(unittest.TestCase):
