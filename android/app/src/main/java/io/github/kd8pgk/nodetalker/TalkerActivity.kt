@@ -488,14 +488,12 @@ class TalkerActivity : Activity() {
         if (::web.isInitialized) web.evaluateJavascript("window.ntAppLh && window.ntAppLh($on)", null)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (::lh.isInitialized && lh.shown) {
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 33 && keyCode == android.view.KeyEvent.KEYCODE_BACK && ::lh.isInitialized && lh.shown) {
             lh.hide()
-            return
+            return true
         }
-        @Suppress("DEPRECATION")
-        super.onBackPressed()
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun load() {
