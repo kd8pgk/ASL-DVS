@@ -39,7 +39,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.129"
+VERSION      = "9.3.130"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -16502,9 +16502,27 @@ def _local_dvs_tune(data: dict) -> Tuple[bool, str]:
             ok, msg = _dmr_tune_once(net)
         if not ok:
             return False, msg
+        if "|same_net" not in msg and not msg.startswith("Already on"):
+            _local_dmr_wait_ready()
         return action_tune("DMR", tg, name)
     log.info("local API: Node Talker asks to tune %s %s", mode, tg)
     return action_tune(mode, tg, name)
+
+_LOCAL_DMR_READY_SEC = 20.0
+_LOCAL_DMR_READY_POLL = 1.0
+
+def _local_dmr_wait_ready() -> bool:
+    deadline = time.monotonic() + _LOCAL_DMR_READY_SEC
+    while True:
+        try:
+            if action_dmr_server_ready().get("ready"):
+                return True
+        except Exception as e:
+            log.warning("local API: DMR ready check failed: %s", e)
+        if time.monotonic() >= deadline:
+            log.info("local API: DMR network not confirmed after %.0fs - tuning anyway", _LOCAL_DMR_READY_SEC)
+            return False
+        time.sleep(_LOCAL_DMR_READY_POLL)
 
 @_link_locked
 def _dmr_tune_once(net: dict) -> Tuple[bool, str]:
