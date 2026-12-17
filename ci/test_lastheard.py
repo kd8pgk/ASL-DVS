@@ -23,6 +23,7 @@ for sub in ("cfg", "run", "ab"):
 os.environ.update({"LASTHEARD_CONFIG_DIR": os.path.join(TMP, "cfg"), "LASTHEARD_RUN_DIR": os.path.join(TMP, "run"),
                    "LASTHEARD_RPT_CONF": os.path.join(TMP, "rpt.conf"),
                    "LASTHEARD_AMI_CONF": os.path.join(TMP, "manager.conf"),
+                   "LASTHEARD_NC_CONF": os.path.join(TMP, "no-node-controller.conf"),
                    "LASTHEARD_ABINFO_DIR": os.path.join(TMP, "ab")})
 spec = importlib.util.spec_from_file_location("lastheard_under_test", PATH)
 lh = importlib.util.module_from_spec(spec)
@@ -702,12 +703,14 @@ class NodeControllerFavorites(unittest.TestCase):
         self.assertIsNone(lh.read_nc_favorites(os.path.join(TMP, "missing.conf")))
 
     def test_every_tgif_server_and_the_dmr_list(self):
-        self.assertEqual(lh.nc_numbers(self.fav, ["TGIF", "DMR"]), ["31665", "9990", "31339", "9", "3139"])
+        self.assertEqual(lh.nc_numbers(self.fav, ["NET_TGIF", "DMR"]), ["31665", "9990", "31339", "9", "3139"])
+        self.assertEqual(lh.nc_numbers(self.fav, ["TGIF"]), ["31665", "9990", "31339"])
         self.assertEqual(lh.nc_numbers(self.fav, ["STFU"]), ["3139", "91"])
         self.assertEqual(lh.nc_numbers(self.fav, ["DMR_FREEDMR"]), ["2350"])
+        self.assertEqual(lh.nc_numbers(self.fav, ["NET_FREEDMR"]), [])
         self.assertEqual(lh.nc_numbers(None, ["STFU"]), [])
         ids = [c["id"] for c in lh.nc_choices(self.fav)]
-        self.assertEqual(ids, ["STFU", "DMR", "TGIF", "DMR_TGIF", "DMR_TGIF_TWO", "DMR_FREEDMR"])
+        self.assertEqual(ids, ["STFU", "DMR", "NET_TGIF", "DMR_TGIF", "DMR_TGIF_TWO"])
 
     def test_fill_keeps_typed_lists_and_asl3(self):
         s = lh.default_settings()
@@ -733,12 +736,12 @@ class NodeControllerFavorites(unittest.TestCase):
         finally:
             os.remove(lh.CONF_PATH)
         self.assertEqual((n["brandmeister"]["nc_lists"], n["brandmeister"]["tgs"]), ([], "91, 3100"))
-        self.assertEqual(n["tgif"]["nc_lists"], ["TGIF", "DMR"])
+        self.assertEqual(n["tgif"]["nc_lists"], ["NET_TGIF", "DMR"])
 
     def test_choices_are_checked(self):
         old = lh.DEFAULT_NETWORKS["tgif"]
-        self.assertEqual(lh.check_network("tgif", {"nc_lists": ["tgif", "DMR", "DMR"]}, old)["nc_lists"],
-                         ["TGIF", "DMR"])
+        self.assertEqual(lh.check_network("tgif", {"nc_lists": ["tgif", "DMR", "DMR", "NET_TGIF"]}, old)["nc_lists"],
+                         ["NET_TGIF", "DMR"])
         for bad in ("STFU", ["a b"], ["x" * 50], [1, "../x"], ["DMR"] * 21):
             with self.assertRaises(lh.SettingsError):
                 lh.check_network("tgif", {"nc_lists": bad}, old)
@@ -750,6 +753,117 @@ class NodeControllerFavorites(unittest.TestCase):
         self.assertEqual(info["nc"]["lists"][0], {"id": "STFU", "label": "STFU (BrandMeister)", "tgs": ["3139", "91"]})
         with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
             self.assertFalse(lh.settings_info()["nc"]["found"])
+
+
+NC_SERVERS = """[STFU]
+World|91|
+[DMR_SERVERS]
+TGIF|x|tgif.network:62031|https://tgif.network/activetg.php
+TGIF Backup|x|prime.tgif.network:62031|
+DMR+|passw0rd|87.98.234.22:62030|
+BrandMeister US|x|3103.master.brandmeister.network:62031|
+AmComm|passw0rd|amcomm.example.com:62031|
+ORM|passw0rd|orm.example.com:62031|
+Club|x|dmr.myclub.org:62031|https://myclub.org/lh
+Club 2|x|dmr2.myclub.org:62031|
+[DMR_BRANDMEISTER_US]
+Ohio|3139|
+[DMR_DMRPLUS]
+Plus|262|
+[DMR_CLUB_2]
+Club|1234|
+"""
+
+
+class DmrTabs(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(TMP, "asl_dvs_tabs.conf")
+        with open(self.path, "w") as fh:
+            fh.write(NC_SERVERS)
+        self.fav = lh.read_nc_favorites(self.path)
+
+    def test_groups_merge_doubles_and_skip_placeholders(self):
+        g = lh.nc_groups(self.fav)
+        self.assertEqual(list(g), ["tgif", "dmrplus", "brandmeister", "myclub"])
+        self.assertEqual([x["name"] for x in g["tgif"]["servers"]], ["TGIF", "TGIF Backup"])
+        self.assertEqual([x["name"] for x in g["myclub"]["servers"]], ["Club", "Club 2"])
+        self.assertEqual((g["dmrplus"]["label"], g["myclub"]["url"]), ("DMR+", "https://myclub.org/lh"))
+        self.assertEqual(g["brandmeister"]["url"], "https://brandmeister.network/?page=lh")
+
+    def test_a_tab_for_each_network(self):
+        s = lh.default_settings()
+        self.assertTrue(lh.nc_fill(s, self.fav))
+        n = s["networks"]
+        self.assertEqual(n["brandmeister"]["name"], "STFU")
+        self.assertEqual(n["brandmeister"]["tgs"], "91")
+        self.assertEqual([k for k in n if k.startswith("dmr-")], ["dmr-dmrplus", "dmr-brandmeister", "dmr-myclub"])
+        self.assertNotIn("dmr-tgif", n)
+        bm = n["dmr-brandmeister"]
+        self.assertEqual((bm["name"], bm["type"], bm["tgs"], bm["webview"]), ("BrandMeister", "bm", "3139", False))
+        plus = n["dmr-dmrplus"]
+        self.assertEqual((plus["name"], plus["tgs"], plus["webview"], plus["auto"]), ("DMR+", "262", False, True))
+        club = n["dmr-myclub"]
+        self.assertEqual((club["webview"], club["page_url"], club["tgs"]), (True, "https://myclub.org/lh", "1234"))
+        self.assertEqual(s["slots"], lh.DEFAULT_SLOTS)
+        self.assertFalse(lh.nc_fill(s, self.fav))
+
+    def test_removed_tabs_stay_away_and_a_gone_server_goes(self):
+        cur = lh.default_settings()
+        lh.nc_fill(cur, self.fav)
+        cur["slots"] = ["brandmeister", "dmr-myclub", "asl3", "hamsunited"]
+        body = lh.public_settings(cur)
+        del body["networks"]["dmr-dmrplus"]
+        del body["networks"]["dmr-myclub"]
+        body["slots"] = ["brandmeister", "tgif", "asl3", "hamsunited"]
+        body["removed"] = ["dmr-dmrplus"]
+        new = lh.check_settings(body, cur)
+        self.assertNotIn("dmr-dmrplus", new["networks"])
+        self.assertIn("dmr-myclub", new["networks"])
+        self.assertEqual(new["nc_skip"], ["dmrplus"])
+        self.assertFalse(lh.nc_fill(new, self.fav))
+        self.assertNotIn("dmr-dmrplus", new["networks"])
+        new["slots"] = ["brandmeister", "dmr-myclub", "asl3", "hamsunited"]
+        gone = dict(self.fav, servers=[x for x in self.fav["servers"] if "club" not in x["name"].lower()])
+        self.assertTrue(lh.nc_fill(new, gone))
+        self.assertNotIn("dmr-myclub", new["networks"])
+        self.assertEqual(new["slots"], ["brandmeister", "", "asl3", "hamsunited"])
+        again = lh.check_settings(dict(lh.public_settings(new), nc_skip=[]), new)
+        self.assertEqual(again["nc_skip"], [])
+
+    def test_an_edited_tab_is_kept(self):
+        cur = lh.default_settings()
+        lh.nc_fill(cur, self.fav)
+        body = lh.public_settings(cur)
+        body["networks"]["dmr-myclub"]["name"] = "My club"
+        new = lh.check_settings(body, cur)
+        self.assertFalse(new["networks"]["dmr-myclub"]["auto"])
+        gone = dict(self.fav, servers=[])
+        lh.nc_fill(new, gone)
+        self.assertIn("dmr-myclub", new["networks"])
+
+    def test_overview_can_show_fewer_than_four(self):
+        cur = lh.default_settings()
+        body = lh.public_settings(cur)
+        body["slots"] = ["", "tgif", "", ""]
+        self.assertEqual(lh.check_settings(body, cur)["slots"], ["", "tgif", "", ""])
+        for bad in (["", "", "", ""], ["tgif", "nope", "", ""], ["tgif", "", ""], ["tgif", None, "", ""]):
+            body["slots"] = bad
+            with self.assertRaises(lh.SettingsError):
+                lh.check_settings(body, cur)
+        cur["slots"] = ["", "dmr-x", "", ""]
+        cur["networks"]["dmr-x"] = {"auto": True, "nc_group": "x", "type": "json"}
+        lh.nc_networks(cur, {"lists": {}, "servers": []})
+        self.assertEqual(cur["slots"], lh.DEFAULT_SLOTS)
+
+    def test_old_brandmeister_name_becomes_stfu(self):
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": {"brandmeister": {"name": "BrandMeister"}, "tgif": {"name": "My TGIF"}},
+                       "slots": lh.DEFAULT_SLOTS}, fh)
+        try:
+            n = lh.load_settings()["networks"]
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertEqual((n["brandmeister"]["name"], n["tgif"]["name"]), ("STFU", "My TGIF"))
 
 
 class HttpCase(unittest.TestCase):

@@ -1,6 +1,17 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_10_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_11_0_20261216.py`. Newest entries first.
+
+## 0.11.0 (2026-12-16)
+
+- **A tab for each DMR network.** Last Heard reads the DMR servers in Node Controller's `[DMR_SERVERS]` and gives each DMR network its own tab. Servers on the same network share one tab: a known network in the name or address (TGIF, BrandMeister, FreeDMR, DMR+, AmComm, QRM, FreeSTAR/System X, QuadNet), otherwise the same domain. Node Controller's stand-in servers (addresses on `example.com` and the like) are skipped until they get a real address. DMR+ (an IP address) is a tab of its own. TGIF servers fill the existing TGIF tab.
+- **STFU and BrandMeister.** The tab fed by STFU's favorites is now named **STFU** (a saved name still "BrandMeister" is renamed; one you changed is kept). A BrandMeister DMR server in Node Controller gets its own **BrandMeister** tab: the same live BrandMeister feed, with talkgroups following that server's favorites.
+- **What a new tab shows.** Each tab's **Only these talkgroups** follows its servers' favorites (**Every <network> server**). A network without a live feed here opens in web page view at the dashboard Node Controller holds for it (or a known one), ready for **Pick…**.
+- **Every network has a tab; the Overview shows 4.** The tab bar lists every network, and the **Slots** card picks the 4 Overview columns. Every network's feed runs, so its tab is ready to open.
+- **Kept in step.** A server added in Node Controller adds a tab; one removed takes its tab away (its Overview slot is left empty), unless you changed that tab's settings. **Remove** hides a DMR tab for good; **Hidden DMR networks → Show again** brings them back. A Save from a page opened before a tab appeared never removes it.
+- **Fewer than 4 on the Overview.** Each slot can be **(none)** (at least one is needed). One network fills the whole Overview; two share it. On a phone two columns show side by side and the others are a swipe away (was one at a time); a single column fills the screen.
+- Up to 24 networks (was 12).
+- This is a release: new tabs and behaviour.
 
 ## 0.10.0 (2026-12-16)
 
