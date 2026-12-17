@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_15_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_16_0_20261217.py`. Newest entries first.
+
+## 0.16.0 (2026-12-17)
+
+- **Tune from Active now.** A card for a network Node Controller can tune gets a talkgroup chip under its name: the one on air now (**TG 31665**), or on a quiet card the last one heard (**last TG 91**). A tap opens the same confirm box as the columns; a tap on the rest of the card still opens the network. A network Node Controller has no server for keeps a plain card, as before.
+- **+N on air.** When more than one talkgroup is live on a network, **+2 ▾** opens a list of them (talkgroup, name, callsign), each one tunable. The list stays 8 px inside the window.
+- **Tuned here.** While you are logged in, Last Heard asks Node Controller every 20 s (and right after a tune) what it is tuned to: the matching chip and column button turn green with a ✓, and tapping it says **Node Controller is already on TG 31665.** with only Close. STFU and DMR only; Node Controller's local API does not report AllStar links. The same check refreshes which networks can tune, so a server added in Node Controller shows its chips without a reload. The answer is shared by every browser for 10 s.
+- **AllStar favorites only.** AllStar nodes can be connected only when they are in Node Controller's AllStar favorites, in the columns and on the cards; the server refuses any other node.
+- New route `GET /api/tune-status` (login only).
 
 ## 0.15.0 (2026-12-17)
 

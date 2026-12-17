@@ -1077,7 +1077,7 @@ class TuneCase(unittest.TestCase):
     def setUp(self):
         self.conf = os.path.join(TMP, "tune_asl_dvs.conf")
         with open(self.conf, "w") as fh:
-            fh.write(NC_SAMPLE + "[DMR_SERVERS]\nHam United|pw|dmr.hamunited.com:62031|\n")
+            fh.write(NC_SAMPLE + "[DMR_SERVERS]\nHam United|pw|dmr.hamunited.com:62031|\n[ASL]\nThai|59436|\nHub|2560|\n")
         self.keyp = os.path.join(TMP, "local_api.key")
         if os.path.exists(self.keyp):
             os.remove(self.keyp)
@@ -1118,7 +1118,7 @@ class TuneCase(unittest.TestCase):
         info = lh.tune_info(lh.HUB.settings, self.fav)
         self.assertEqual(info["brandmeister"], {"kind": "stfu", "label": "STFU"})
         self.assertEqual(info["tgif"], {"kind": "dmr", "label": "TGIF"})
-        self.assertEqual(info["aslfav"], {"kind": "asl", "label": "AllStar"})
+        self.assertEqual(info["aslfav"], {"kind": "asl", "label": "AllStar", "only": ["59436", "2560"]})
         self.assertEqual(info["hamsunited"]["kind"], "dmr")
         self.assertNotIn("svxlink", info)
         self.assertNotIn("aslkeyed", info)
@@ -1128,7 +1128,8 @@ class TuneCase(unittest.TestCase):
                          ["Ham United"])
         self.assertNotIn("password", json.dumps(info))
         self.assertIsNone(lh.tune_plan("tgif", nets["tgif"], None))
-        self.assertEqual(lh.tune_plan("aslfav", nets["aslfav"], None)["kind"], "asl")
+        self.assertIsNone(lh.tune_plan("aslfav", nets["aslfav"], None))
+        self.assertIsNone(lh.tune_plan("aslfav", nets["aslfav"], {"lists": {}, "servers": []}))
         off = dict(nets["tgif"], enabled=False)
         self.assertIsNone(lh.tune_plan("tgif", off, self.fav))
         page = dict(nets["tgif"], webview=True)
@@ -1162,6 +1163,11 @@ class TuneCase(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(nc.got[-1], {"action": "connect", "mode": "ASL", "node": "2560", "name": "Node 2560"})
         lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("aslfav", "1999", "")
+        self.assertEqual(code, 400)
+        self.assertIn("not in your AllStar favorites", r["error"])
+        self.assertEqual(nc.got[-1]["node"], "2560")
+        lh._TUNE_LAST[0] = -1e9
         code, r = lh.do_tune("brandmeister", "666", "")
         self.assertEqual(code, 409)
         self.assertEqual(r["error"], "Recording in progress")
@@ -1173,6 +1179,29 @@ class TuneCase(unittest.TestCase):
         code, r = lh.do_tune("brandmeister", "91", "")
         self.assertEqual(code, 409)
         self.assertIn("too old", r["error"])
+
+    def test_what_node_controller_is_on(self):
+        s = lh.HUB.settings
+        on = lh.tune_now(s, self.fav, {"page": "DMR", "fav": "31665", "server": "TGIF Two"})
+        self.assertEqual(on, {"tgif": "31665"})
+        self.assertEqual(lh.tune_now(s, self.fav, {"page": "DMR", "fav": "31665", "server": "Ham United"}),
+                         {"hamsunited": "31665", "dmr-hamunited": "31665"})
+        self.assertEqual(lh.tune_now(s, self.fav, {"page": "STFU", "fav": "91"}), {"brandmeister": "91"})
+        self.assertEqual(lh.tune_now(s, self.fav, {"page": "DMR", "fav": "", "server": "TGIF"}), {})
+        self.assertEqual(lh.tune_now(s, self.fav, {"page": "YSF", "fav": "91"}), {})
+        self.assertEqual(lh.tune_now(s, self.fav, {}), {})
+        nc = self.fake()
+        lh._TUNE_STATUS["at"] = -1e9
+        st = lh.tune_status(s)
+        self.assertEqual(st["on"], {"tgif": "31665"})
+        self.assertIn("aslfav", st["tune"])
+        n = len(nc.got)
+        lh.tune_status(s)
+        self.assertEqual(len(nc.got), n)
+        nc.status = {"page": "STFU", "fav": "91"}
+        lh._TUNE_LAST[0] = -1e9
+        lh.do_tune("brandmeister", "91", "")
+        self.assertEqual(lh.tune_status(s)["on"], {"brandmeister": "91"})
 
     def test_wrong_key_and_no_answer(self):
         nc = self.fake()
@@ -1277,9 +1306,14 @@ class HttpCase(unittest.TestCase):
             self.assertIn("message", json.loads(body))
         st, _, body = self.req("GET", "/api/snapshot", headers={"Cookie": cookie})
         self.assertIn("tune", json.loads(body))
+        st, _, body = self.req("GET", "/api/tune-status", headers={"Cookie": cookie})
+        self.assertEqual(st, 200)
+        self.assertEqual(set(json.loads(body)), {"ok", "tune", "on"})
         lh.HUB.settings["view_open"] = True
         st, _, body = self.req("GET", "/api/snapshot")
         self.assertNotIn("tune", json.loads(body))
+        st, _, _ = self.req("GET", "/api/tune-status")
+        self.assertEqual(st, 401)
 
     def test_whoami_does_not_renew(self):
         cookie = self.login()
