@@ -25,7 +25,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3931,11 +3931,9 @@ input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visibl
 summary{cursor:pointer;font-weight:600}
 .tgb{font:inherit;color:inherit;background:transparent;border:1px solid var(--blue-dim);border-radius:4px;padding:0 5px;min-height:24px;cursor:pointer}
 .tgb:hover{border-color:var(--cyan);box-shadow:0 0 8px rgba(0,190,255,.35)}.tgb:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-#tunebox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:8px;box-sizing:border-box}
-#tunebox .tb{box-sizing:border-box;width:min(380px,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--border2);border-radius:6px}
-#tunebox .tq{font-weight:700;font-size:var(--fs-base)}#tunebox .tn{color:var(--soft);font-size:var(--fs-sm)}#tunebox .tn:empty{display:none}
-#tunebox .tr{font-size:var(--fs-sm)}#tunebox .tr:empty{display:none}#tunebox .tr.bad{color:var(--red)}#tunebox .tr.good{color:var(--green)}
-#tunebox .tbb{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+#tunemsg{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:2147483000;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:9px 14px;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--text);font-size:var(--fs-sm);box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:none}
+#tunemsg.good{border-color:var(--green-dim);color:var(--green)}#tunemsg.bad{border-color:var(--red-dim);color:var(--red)}
+.tgb.busy{opacity:.6;cursor:progress}
 #pickbox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex}
 #pickbox .pk{margin:8px;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--surface);border:1px solid var(--border2);border-radius:6px}
 #pickbox .pkh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}#pickbox .pkh input{width:6.5em;min-height:32px;padding:4px 6px;background:var(--bg);border:1px solid var(--border2);border-radius:4px}
@@ -3970,36 +3968,24 @@ function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?'Node Controller is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
-function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num+'?':p.kind==='stfu'?'Tune STFU to TG '+num+'?':p.kind==='svx'?'Tune SvxLink to TG '+num+'?':'Tune DMR to TG '+num+' on '+p.label+'?';}
-function closeTune(){const b=$('tunebox');if(!b)return;b.remove();document.removeEventListener('keydown',tuneKey,true);const f=S.tuneFrom;S.tuneFrom=null;if(f&&document.body.contains(f))f.focus();pollTune();}
-function tuneKey(e){const b=$('tunebox');if(!b)return;if(e.key==='Escape'){e.preventDefault();closeTune();return;}if(e.key==='Tab'){const f=[...b.querySelectorAll('button:not([disabled])')];if(!f.length)return;const i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}}}
-function openTune(btn,n,num,nm){
-  closeMenu();closeTune();
-  const p=S.tune&&S.tune[n];if(!p)return;
-  if(isOn(n,num)){
-    const b=document.createElement('div');b.id='tunebox';
-    b.innerHTML='<div class="tb" role="dialog" aria-modal="true" aria-labelledby="tq"><div class="tq" id="tq">'+esc('Node Controller is already on TG '+num+'.')+'</div><div class="tn">'+esc(nm)+'</div><div class="tbb"><button type="button" class="btn" id="tno">Close</button></div></div>';
-    document.body.appendChild(b);S.tuneFrom=btn;
-    b.addEventListener('click',e=>{if(e.target===b||e.target.id==='tno')closeTune();});
-    document.addEventListener('keydown',tuneKey,true);$('tno').focus();return;
-  }
-  const note=(nm?nm+'. ':'')+(p.kind==='dmr'?'Node Controller stays on its '+p.label+' server if it is on one.':p.kind==='asl'?'Node Controller links your node to it.':p.kind==='svx'?'Node Controller picks it on the node\'s SvxReflector.':'Node Controller tunes STFU.');
-  const b=document.createElement('div');b.id='tunebox';
-  b.innerHTML='<div class="tb" role="dialog" aria-modal="true" aria-labelledby="tq"><div class="tq" id="tq">'+esc(tuneQ(n,num))+'</div><div class="tn">'+esc(note)+'</div><div class="tr" id="tres" role="status"></div><div class="tbb"><button type="button" class="btn" id="tno">Cancel</button><button type="button" class="btn primary" id="tyes">'+(p.kind==='asl'?'Connect':'Tune')+'</button></div></div>';
-  document.body.appendChild(b);S.tuneFrom=btn;
-  b.addEventListener('click',e=>{if(e.target===b||e.target.id==='tno')closeTune();});
-  $('tyes').addEventListener('click',()=>sendTune(n,num,nm));
-  document.addEventListener('keydown',tuneKey,true);$('tyes').focus();
+function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num:p.kind==='stfu'?'Tune STFU to TG '+num:p.kind==='svx'?'Tune SvxLink to TG '+num:'Tune DMR to TG '+num+' on '+p.label;}
+function tuneMsg(t,cls,ms){
+  let m=$('tunemsg');if(!m){m=document.createElement('div');m.id='tunemsg';m.setAttribute('role','status');m.setAttribute('aria-live','polite');document.body.appendChild(m);}
+  m.className=cls||'';m.textContent=t;clearTimeout(S.tuneMsgT);if(ms)S.tuneMsgT=setTimeout(()=>{const x=$('tunemsg');if(x)x.remove();},ms);
 }
-function sendTune(n,num,nm){
-  const res=$('tres'),y=$('tyes'),no=$('tno');if(!res)return;
-  y.disabled=true;res.className='tr';const k=S.tune[n].kind;res.textContent=k==='asl'?'Connecting...':k==='dmr'?'Tuning... a DMR network change can take a while.':'Tuning...';
+function openTune(btn,n,num,nm){
+  closeMenu();
+  const p=S.tune&&S.tune[n];if(!p)return;
+  if(isOn(n,num)){tuneMsg('Node Controller is already on '+(p.kind==='asl'?'node ':'TG ')+num+'.','good',4000);return;}
+  if(S.tuning){tuneMsg('A tune is already running - wait for it.','bad',4000);return;}
+  S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
+  tuneMsg((p.kind==='asl'?'Connecting to AllStar node '+num:tuneQ(n,num).replace(/^Tune/,'Tuning'))+'...'+(p.kind==='dmr'?' A DMR network change can take a while.':''),'',0);
+  const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
   fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({n:n,num:num,name:nm})})
-   .then(r=>{if(r.status===401){closeTune();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
-     if(!document.body.contains(res))return;
-     const good=ok&&j.ok;res.className='tr '+(good?'good':'bad');res.textContent=(good?(j.message||'Done'):(j.error||j.message||'Not tuned'));
-     y.remove();no.textContent='Close';no.focus();if(good)S.tuneKey='';
-   }).catch(x=>{if(x===0||!document.body.contains(res))return;res.className='tr bad';res.textContent='No answer from Last Heard';y.disabled=false;});
+   .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
+     done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
+     if(good){S.tuneKey='';pollTune();}
+   }).catch(x=>{if(x===0)return;done();tuneMsg('No answer from Last Heard','bad',9000);});
 }
 
 function buildTabs(){
@@ -4092,7 +4078,7 @@ function buildOverview(){
   watchWeb();paintActive();
 }
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
-function actBusy(){const a=$('act');return !!(a&&((S.menuBtn&&a.contains(S.menuBtn))||(S.tuneFrom&&a.contains(S.tuneFrom)&&$('tunebox'))));}
+function actBusy(){const a=$('act');return !!(a&&S.menuBtn&&a.contains(S.menuBtn));}
 function liveTgs(n,on){const m=new Map();on.slice().sort((x,y)=>y.t-x.t).forEach(r=>{if(canTune(n,r)&&!m.has(String(+r.tg)))m.set(String(+r.tg),r);});return [...m.values()];}
 function paintActive(){
   const a=$('act');if(!a||!S.settings||actBusy())return;
@@ -4131,7 +4117,7 @@ function repaintTune(){
 function pollTune(){
   if(!S.auth||document.hidden)return;
   fetch('api/tune-status',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(j=>{
-    if(!j||!j.ok)return;const k=JSON.stringify([j.tune,j.on]);if(k===S.tuneKey||$('tunebox'))return;
+    if(!j||!j.ok)return;const k=JSON.stringify([j.tune,j.on]);if(k===S.tuneKey||S.tuning)return;
     S.tuneKey=k;S.tune=j.tune||null;S.on=j.on||{};repaintTune();
   }).catch(()=>{});
 }
