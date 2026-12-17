@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import base64
@@ -23,7 +24,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 DATE_STR = "2026-12-16"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1012,12 +1013,6 @@ DEFAULT_NETWORKS = OrderedDict([
         "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
-    ("asl3", {
-        "name": "ASL3", "type": "asl3", "enabled": True,
-        "node": "", "ami_host": "127.0.0.1", "ami_port": 0,
-        "ami_user": "", "ami_secret": "", "poll": 1,
-        "tgs": "", "calls": "", "keep": 200,
-    }),
     ("hamsunited", {
         "name": "Ham United", "type": "hu", "enabled": True,
         "url": "https://hamunited.com/pages/home_live_data.php", "poll": 10, "utc": True, "tz": "America/Chicago",
@@ -1033,8 +1028,28 @@ DEFAULT_NETWORKS = OrderedDict([
         "webview": False, "page_url": "https://north.america.svxlink.net/",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
+    ("aslfav", {
+        "name": "AllStar Favorites", "type": "aslnodes", "enabled": True,
+        "url": "https://stats.allstarlink.org", "poll": 15,
+        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["ASL"],
+        "webview": False, "page_url": "https://stats.allstarlink.org/", "reload": 0,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
+    ("aslkeyed", {
+        "name": "AllStar Keyed", "type": "aslnodes", "enabled": True,
+        "url": "https://stats.allstarlink.org", "poll": 15,
+        "tgs": "", "calls": "", "keep": 200, "nc_lists": [],
+        "webview": True, "page_url": "https://stats.allstarlink.org/stats/keyed", "reload": 60,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
 ])
-DEFAULT_SLOTS = ["brandmeister", "tgif", "asl3", "hamsunited"]
+DEFAULT_SLOTS = ["brandmeister", "tgif", "aslfav", "hamsunited"]
+NODE_NETWORK = {
+    "name": "ASL3", "type": "asl3", "enabled": True,
+    "node": "", "ami_host": "127.0.0.1", "ami_port": 0,
+    "ami_user": "", "ami_secret": "", "poll": 1,
+    "tgs": "", "calls": "", "keep": 200,
+}
 OLD_DEFAULTS = {
     "tgif": ({"type": "html", "url": "https://prime.tgif.network/lastheard.php"}, ("type", "url")),
     "hamsunited": ({"type": "json", "url": ""}, ("type", "url", "tz")),
@@ -1092,12 +1107,13 @@ def load_settings():
         for nid, nd in nets.items():
             if not isinstance(nd, dict) or not _good_id(nid):
                 continue
+            if nid == "asl3" and nd.get("type", "asl3") == "asl3":
+                log_event("Settings: the ASL3 tab is gone; AllStar Favorites and AllStar Keyed take its place")
+                continue
             merged = dict(s["networks"].get(nid, {}))
             if "nc_lists" not in nd and str(nd.get("tgs") or "").strip():
                 merged["nc_lists"] = []
             merged.update(nd)
-            if nid == "asl3" and "server" not in disk and merged.get("ami_port") == 5038:
-                merged["ami_port"] = 0
             if move_old_default(nid, merged):
                 log_event("Settings: %s moved from the old default feed to the %s feed" % (nid, merged["type"]))
             if rename_old_default(nid, merged):
@@ -2525,9 +2541,102 @@ class SvxFeed(Feed):
             self.stopping.wait(every)
 
 
+ASL_STATS_MAX_NODES = 20
+ASL_STATS_GAP = 3.0
+
+
+def asl_stats_node(data):
+    if not isinstance(data, dict) or not isinstance(data.get("stats"), dict):
+        raise ValueError("the reply is not an AllStarLink node record")
+    st = data["stats"]
+    d = st.get("data") if isinstance(st.get("data"), dict) else {}
+    un = st.get("user_node") if isinstance(st.get("user_node"), dict) else (
+        data.get("node") if isinstance(data.get("node"), dict) else {})
+    srv = un.get("server") if isinstance(un.get("server"), dict) else {}
+    links = d.get("links") if isinstance(d.get("links"), list) else []
+    return {
+        "keyed": d.get("keyed") is True,
+        "keyups": _int(d.get("totalkeyups"), -1),
+        "call": " ".join(str(un.get("callsign") or un.get("User_ID") or "").split()).upper()[:16],
+        "where": " ".join(str(srv.get("Location") or "").split())[:60],
+        "links": len(links),
+    }
+
+
+class AslStatsFeed(Feed):
+    def nodes(self):
+        out = []
+        for x in split_list(self.nd.get("tgs")):
+            x = x.strip()
+            if x.isdigit() and int(x) and str(int(x)) not in out:
+                out.append(str(int(x)))
+        return out[:ASL_STATS_MAX_NODES]
+
+    def row(self, node, info, t, live, dur=None, note=""):
+        return {"k": "asln:%s:%d" % (node, t), "t": t, "call": info["call"] or node,
+                "name": note, "id": None, "tg": node, "tgname": info["where"], "dur": dur,
+                "via": "%d linked" % info["links"] if info["links"] else "", "live": live}
+
+    def run(self):
+        base = (self.nd.get("url") or "").rstrip("/")
+        nodes = self.nodes()
+        if not base:
+            self.status("setup", "Stats address needed - set it in Settings")
+            return
+        if not nodes:
+            self.status("setup", "No nodes to watch - tick AllStar favorites or type node numbers in Settings")
+            return
+        gap = max(ASL_STATS_GAP, float(_int(self.nd.get("poll"), 15)) / len(nodes))
+        every = int(round(gap * len(nodes)))
+        seen = {}
+        bad = 0
+        while not self.stopping.is_set():
+            for node in nodes:
+                if self.stopping.is_set():
+                    return
+                try:
+                    info = asl_stats_node(http_get_json(base + "/api/stats/" + node, timeout=15))
+                    bad = 0
+                except urllib.error.HTTPError as e:
+                    if e.code == 429:
+                        self.status("error", "AllStarLink asked us to slow down - waiting")
+                        self.stopping.wait(120)
+                        continue
+                    info = None
+                    bad += 1
+                    log("%s: node %s: %s", self.nid, node, e)
+                except Exception as e:
+                    info = None
+                    bad += 1
+                    log("%s: node %s: %s", self.nid, node, e)
+                if info is not None:
+                    now = int(time.time())
+                    old = seen.get(node)
+                    if info["keyed"]:
+                        if not (old and old.get("live")):
+                            self.emit(self.row(node, info, now, True))
+                            info["live"] = now
+                        else:
+                            info["live"] = old["live"]
+                    elif old and old.get("live"):
+                        t0 = old["live"]
+                        self.emit(self.row(node, info, t0, False, max(1, now - t0)))
+                    elif old and old["keyups"] >= 0 and info["keyups"] > old["keyups"]:
+                        n = info["keyups"] - old["keyups"]
+                        self.emit(self.row(node, info, now, False, None,
+                                           "%d key-up%s between checks" % (n, "" if n == 1 else "s")))
+                    seen[node] = info
+                if bad >= len(nodes):
+                    self.status("error", "Retrying: AllStarLink stats did not answer")
+                elif seen:
+                    self.status("live", "Watching %d node%s (each every %ds)" % (
+                        len(nodes), "" if len(nodes) == 1 else "s", every))
+                self.stopping.wait(gap)
+
+
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
                 "html": HtmlTableFeed, "asl3": AslFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
-                "svx": SvxFeed}
+                "svx": SvxFeed, "aslnodes": AslStatsFeed}
 
 
 def parse_tgnames(data):
@@ -2668,13 +2777,13 @@ def read_nc_favorites(path=None):
                 servers.append({"name": parts[0][:40], "address": parts[2][:120],
                                 "url": parts[3][:300] if len(parts) > 3 else ""})
             continue
-        if section not in ("STFU", "DMR") and not section.startswith("DMR_"):
+        if section not in ("STFU", "DMR", "ASL") and not section.startswith("DMR_"):
             continue
         tg = parts[1] if len(parts) > 1 else ""
         if not tg.isdigit() or not int(tg):
             continue
         tg = str(int(tg))
-        if tg in NC_SKIP_TGS:
+        if tg in NC_SKIP_TGS and section != "ASL":
             continue
         got = lists.setdefault(section, [])
         if tg not in got:
@@ -2748,7 +2857,8 @@ def group_net_id(gid):
 
 
 def nc_choices(fav):
-    out = [{"id": "STFU", "label": "STFU (BrandMeister)"}, {"id": "DMR", "label": "DMR (general list)"}]
+    out = [{"id": "STFU", "label": "STFU (BrandMeister)"}, {"id": "DMR", "label": "DMR (general list)"},
+           {"id": "ASL", "label": "AllStar favorites"}]
     for gid, g in nc_groups(fav).items():
         out.append({"id": "NET_" + gid.upper(), "label": "Every %s server" % g["label"]})
     for srv in (fav or {}).get("servers", []):
@@ -2894,7 +3004,7 @@ FIELD_SPEC = {
     "tgs": ("list", 400), "calls": ("list", 400), "node": ("list", 60),
     "ami_host": ("host", 64), "ami_port": ("int", (0, 65535)), "ami_user": ("text", 64),
     "ami_secret": ("secret", 128), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20),
-    "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
+    "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
 }
 
 
@@ -2981,6 +3091,8 @@ def check_network(nid, nd, old):
         elif kind == "secret":
             s = _clean_text(v, lim)
             out[k] = s if s else old.get(k, "")
+    if 0 < out.get("reload", 0) < 30:
+        out["reload"] = 30
     if nd.get("ami_secret_clear") is True:
         out["ami_secret"] = ""
     if not out.get("name"):
@@ -3567,18 +3679,21 @@ function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
 function keep(n){return Math.max(20,Math.min(1000,+(net(n).keep)||200));}
 function link(n,r){
   const nd=net(n);
-  if(nd.type==='asl3'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
+  if(nd.type==='asl3'||nd.type==='aslnodes'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
   return /^[A-Z0-9]{3,8}$/.test(r.call)?'https://radioid.net/database/view?callsign='+encodeURIComponent(r.call):'';
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
-function tgText(n,r){return net(n).type==='asl3'?r.tg:('TG '+r.tg);}
+function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
+function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 
 function buildTabs(){
   const t=$('tabs');
-  const nets=Object.keys((S.settings&&S.settings.networks)||{});
+  const nets=netOrder();
   const items=[['overview','Overview']].concat(nets.map(n=>['net-'+n,net(n).name||n])).concat([['settings','Settings']]);
   t.innerHTML=items.map(([id,label])=>'<button role="tab" data-tab="'+esc(id)+'" aria-selected="false">'+esc(label)+'</button>').join('');
 }
+function grpOf(nd){const t=(nd||{}).type;return t==='asl3'||t==='aslnodes'?0:t==='svx'?1:2;}
+function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&nd.type!=='asl3'&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
 function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
 function cropOf(nd){const W=Math.max(0,+nd.page_w||0);if(!W)return null;const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);let w=Math.max(0,+nd.crop_w||0);if(!w||x+w>W)w=Math.max(40,W-x);return {W,x,y,w};}
@@ -3625,7 +3740,7 @@ function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
   const n=soloNet();if(!n)return;
   $('soloname').textContent=net(n).name||n;
-  const asl=net(n).type==='asl3';$('th-tg').textContent=asl?'Node':'Talkgroup';$('th-tgn').textContent=asl?'Location':'TG name';
+  const asl=isNodes(n);$('th-tg').textContent=asl?'Node':'Talkgroup';$('th-tgn').textContent=asl?'Location':'TG name';
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
   const w=webOf(n),f=$('soloweb');
   if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
@@ -3633,22 +3748,25 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',asl3:'This node, through Asterisk'};
 const FIELDS={
- bm:['webview','page_url','pick','url','path','join','history','tgs','calls','keep','tg_names_url'],
- tgif:['webview','page_url','pick','url','history','tgs','calls','keep','tg_names_url'],
- hu:['webview','page_url','pick','url','poll','tz','tgs','calls','keep'],
- svx:['webview','page_url','pick','url','poll','tgs','calls','keep'],
- socketio:['webview','page_url','pick','url','path','event','join','tgs','calls','keep','tg_names_url'],
- json:['webview','page_url','pick','url','poll','utc','tgs','calls','keep','tg_names_url'],
- html:['webview','page_url','pick','url','poll','utc','tgs','calls','keep','tg_names_url'],
+ bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
+ tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
+ hu:['webview','page_url','pick','reload','url','poll','tz','tgs','calls','keep'],
+ svx:['webview','page_url','pick','reload','url','poll','tgs','calls','keep'],
+ aslnodes:['webview','page_url','pick','reload','tgs','url','poll','keep'],
+ socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
+ json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
+ html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  asl3:['node','ami_host','ami_port','ami_user','ami_secret','poll','tgs','calls','keep']};
-const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
-const NUM={history:1,poll:1,keep:1,ami_port:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
+const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional'],node:['Node number','found: '],ami_host:['AMI host','127.0.0.1'],ami_port:['AMI port',''],ami_user:['AMI user','found: '],ami_secret:['AMI secret','']};
+const NUM={history:1,poll:1,keep:1,ami_port:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
   if(nd.type==='asl3'&&f==='tgs')label='Only these nodes';
+  if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
+  if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
   const info=S.info||{};
   if(f==='node')ph=(info.local_nodes&&info.local_nodes.length)?'found: '+info.local_nodes.join(', '):'e.g. 652701';
   if(f==='ami_user')ph=info.ami_user_found?'found: '+info.ami_user_found:'from manager.conf';
@@ -3659,7 +3777,7 @@ function fieldHtml(id,nd,f){
     let h='<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" type="text" data-n="'+esc(id)+'" data-f="tgs" placeholder="'+esc(ph)+'" value="'+esc(v)+'"'+(on?' readonly aria-describedby="ncn-'+esc(id)+'"':'')+'>';
     h+='<span>From Node Controller</span><span class="nclists">';
     if(!nc.found)h+='<span class="note">Node Controller\'s favorites were not found on this node</span>';
-    else h+=nc.lists.map(c=>'<label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-nc="'+esc(c.id)+'"'+(picks.includes(c.id)?' checked':'')+'> '+esc(c.label)+' <span class="note">'+(c.tgs.length?esc(c.tgs.join(', ')):'none')+'</span></label>').join('');
+    else h+=nc.lists.filter(c=>(nd.type==='aslnodes')===(c.id==='ASL')).map(c=>'<label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-nc="'+esc(c.id)+'"'+(picks.includes(c.id)?' checked':'')+'> '+esc(c.label)+' <span class="note">'+(c.tgs.length?esc(c.tgs.join(', ')):'none')+'</span></label>').join('');
     h+='<span class="note" id="ncn-'+esc(id)+'">'+(on?'Kept in step with Node Controller\'s favorites (talkgroup 4000 is left out). Untick all to type your own.':'Tick a list to keep this field in step with it.')+'</span></span>';
     return h;
   }
@@ -3674,7 +3792,7 @@ function loginBox(where){
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
-  const d=draft(),nets=d.networks,ids=Object.keys(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','asl3','hamsunited','svxlink'];
+  const d=draft(),nets=d.networks,ids=netOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','aslfav','aslkeyed'];
   let h='<h2>Settings</h2>';
   h+='<div class="card"><h3>Slots</h3><p class="note">Pick up to 4 networks shown as columns on Overview (one fills the screen). Every network has a tab of its own.</p><div class="grid2">';
   d.slots.forEach((n,i)=>{h+='<label for="slot-'+i+'">Slot '+(i+1)+'</label><select id="slot-'+i+'" data-slot="'+i+'">'+'<option value=""'+(n?'':' selected')+'>(none)</option>'+ids.map(x=>'<option value="'+esc(x)+'"'+(x===n?' selected':'')+'>'+esc(nets[x].name||x)+'</option>').join('')+'</select>';});
@@ -3862,6 +3980,15 @@ function load(keepStream){
 $('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);});
 $('act').addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
+setInterval(()=>{
+  if(document.hidden)return;const now=Date.now();S.reloaded=S.reloaded||{};
+  document.querySelectorAll('.webbox[data-web]').forEach(b=>{
+    if(!b.offsetParent||b.hidden)return;const n=b.dataset.web,every=Math.max(30,+net(n).reload||0)*1000;
+    if(!(+net(n).reload>0))return;const f=b.querySelector('iframe');if(!f)return;
+    const last=S.reloaded[n+'|'+(f.id||'')]||(S.reloaded[n+'|'+(f.id||'')]=now);
+    if(now-last>=every){S.reloaded[n+'|'+(f.id||'')]=now;const u=webOf(n);if(u){f.removeAttribute('src');f.setAttribute('src',u);}}
+  });
+},5000);
 $('set').addEventListener('input',onSetInput);
 $('set').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')onSetInput(e);});
 $('set').addEventListener('click',onSetClick);

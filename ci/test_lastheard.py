@@ -100,7 +100,9 @@ class Parsers(unittest.TestCase):
 
 class SettingsCheck(unittest.TestCase):
     def cur(self):
-        return lh.default_settings()
+        s = lh.default_settings()
+        s["networks"]["asl3"] = dict(lh.NODE_NETWORK)
+        return s
 
     def test_blank_number_keeps_the_old_value(self):
         cur = self.cur()
@@ -165,13 +167,19 @@ class SettingsCheck(unittest.TestCase):
         self.assertTrue(lh.load_settings()["view_open"])
         os.remove(lh.CONF_PATH)
 
-    def test_old_file_ami_port_means_manager_conf(self):
+    def test_old_asl3_tab_is_dropped(self):
         with open(lh.CONF_PATH, "w") as fh:
-            json.dump({"networks": {"asl3": {"ami_port": 5038}}, "slots": lh.DEFAULT_SLOTS}, fh)
+            json.dump({"networks": {"asl3": {"ami_port": 5038, "node": "652701"},
+                                    "mynode": {"name": "Mine", "type": "asl3", "node": "1999"}},
+                       "slots": ["brandmeister", "tgif", "asl3", "hamsunited"]}, fh)
         try:
-            self.assertEqual(lh.load_settings()["networks"]["asl3"]["ami_port"], 0)
+            s = lh.load_settings()
         finally:
             os.remove(lh.CONF_PATH)
+        self.assertNotIn("asl3", s["networks"])
+        self.assertEqual(s["slots"], ["brandmeister", "tgif", "aslfav", "hamsunited"])
+        self.assertEqual((s["networks"]["mynode"]["type"], s["networks"]["mynode"]["node"]), ("asl3", "1999"))
+        self.assertNotIn("asl3", lh.DEFAULT_NETWORKS)
 
 
 class HubRows(unittest.TestCase):
@@ -202,6 +210,7 @@ class HubRows(unittest.TestCase):
             lh.HUB.drop_client(q)
 
     def test_sweep_leaves_asl3_rows_to_their_feed(self):
+        lh.HUB.settings["networks"]["asl3"] = dict(lh.NODE_NETWORK)
         old = time.time() - 1000
         lh.HUB.ingest("tgif", {"k": "a", "t": old, "call": "W8A", "tg": "91", "live": True})
         lh.HUB.ingest("asl3", {"k": "b", "t": old, "call": "W8B", "tg": "2000", "live": True})
@@ -273,7 +282,7 @@ class AslFeedCase(unittest.TestCase):
         self.ami.server_close()
 
     def test_key_up_and_unkey_become_rows(self):
-        nd = dict(lh.DEFAULT_NETWORKS["asl3"], ami_port=self.ami.server_address[1], poll=0.5)
+        nd = dict(lh.NODE_NETWORK, ami_port=self.ami.server_address[1], poll=0.5)
         feed = lh.AslFeed("asl3", nd)
         feed.start()
         try:
@@ -298,7 +307,7 @@ class AslFeedCase(unittest.TestCase):
         self.assertFalse(any(r["live"] for r in lh.HUB.rows["asl3"].values()))
 
     def test_wrong_secret_says_so(self):
-        nd = dict(lh.DEFAULT_NETWORKS["asl3"], ami_port=self.ami.server_address[1], ami_user="admin", ami_secret="no")
+        nd = dict(lh.NODE_NETWORK, ami_port=self.ami.server_address[1], ami_user="admin", ami_secret="no")
         feed = lh.AslFeed("asl3", nd)
         feed.start()
         try:
@@ -643,6 +652,88 @@ class SvxLinkCase(unittest.TestCase):
         self.assertIn("svxlink", lh.default_settings()["networks"])
 
 
+def asl_rec(keyed, keyups, call="WB7TJD", links=3):
+    return {"stats": {"node": 53656, "user_node": {"callsign": call, "server": {"Location": "Mesa, Arizona "}},
+                      "data": {"keyed": keyed, "totalkeyups": str(keyups), "links": ["1"] * links}},
+            "node": {}, "keyups": []}
+
+
+class AllStarStats(unittest.TestCase):
+    def test_node_record(self):
+        i = lh.asl_stats_node(asl_rec(True, 4345))
+        self.assertEqual(i, {"keyed": True, "keyups": 4345, "call": "WB7TJD", "where": "Mesa, Arizona", "links": 3})
+        for bad in ([], {"stats": "x"}, {"nodes": {}}):
+            with self.assertRaises(ValueError):
+                lh.asl_stats_node(bad)
+
+    def test_asl_favorites_fill_the_watch_list(self):
+        conf = os.path.join(TMP, "nc_asl.conf")
+        with open(conf, "w") as fh:
+            fh.write("[ASL]\nnetwork_url=https://stats.allstarlink.org/\nHub|2560|\nblank|000000\nHome|4000|\n"
+                     "[STFU]\nDisconnect|4000|\nWorld|91|\n")
+        fav = lh.read_nc_favorites(conf)
+        self.assertEqual(fav["lists"]["ASL"], ["2560", "4000"])
+        self.assertEqual(fav["lists"]["STFU"], ["91"])
+        s = lh.default_settings()
+        lh.nc_fill(s, fav)
+        self.assertEqual(s["networks"]["aslfav"]["tgs"], "2560, 4000")
+        self.assertEqual(s["networks"]["aslkeyed"]["tgs"], "")
+
+    def test_reload_is_at_least_30(self):
+        old = lh.DEFAULT_NETWORKS["aslkeyed"]
+        self.assertEqual(lh.check_network("aslkeyed", {"reload": 5}, old)["reload"], 30)
+        self.assertEqual(lh.check_network("aslkeyed", {"reload": 0}, old)["reload"], 0)
+        self.assertEqual(lh.check_network("aslkeyed", {"reload": 90}, old)["reload"], 90)
+
+    def test_feed_sees_key_ups(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        replies = {"53656": asl_rec(False, 10), "2560": asl_rec(False, 5, "HUB")}
+        asked = []
+
+        def get(url, timeout=20):
+            node = url.rsplit("/", 1)[1]
+            asked.append(url)
+            return replies[node]
+        nd = dict(lh.DEFAULT_NETWORKS["aslfav"], tgs="53656, 2560, x, 53656", url="https://asl.invalid/")
+        feed = lh.AslStatsFeed("aslfav", nd)
+        self.assertEqual(feed.nodes(), ["53656", "2560"])
+        feed.stopping.wait = lambda s=None: time.sleep(0.02)
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get):
+            feed.start()
+            try:
+                self.assertTrue(wait_for(lambda: len(asked) >= 4))
+                replies["53656"] = asl_rec(True, 11)
+                rows = lambda: list(lh.HUB.rows.get("aslfav", {}).values())
+                self.assertTrue(wait_for(lambda: any(r["live"] for r in rows())))
+                replies["53656"] = asl_rec(False, 11)
+                self.assertTrue(wait_for(lambda: rows() and not rows()[0]["live"]))
+                replies["2560"] = asl_rec(False, 8, "HUB")
+                self.assertTrue(wait_for(lambda: len(rows()) == 2))
+            finally:
+                feed.stop()
+                feed.join(5)
+        r1, r2 = rows()
+        self.assertEqual((r1["call"], r1["tg"], r1["tgname"], r1["via"]), ("WB7TJD", "53656", "Mesa, Arizona", "3 linked"))
+        self.assertGreaterEqual(r1["dur"], 1)
+        self.assertEqual((r2["call"], r2["tg"], r2["name"], r2["live"]), ("HUB", "2560", "3 key-ups between checks", False))
+        self.assertTrue(all(u.startswith("https://asl.invalid/api/stats/") for u in asked))
+        self.assertEqual(lh.HUB.status["aslfav"]["state"], "live")
+
+    def test_no_nodes_needs_setup(self):
+        lh.HUB.settings = lh.default_settings()
+        feed = lh.AslStatsFeed("aslfav", dict(lh.DEFAULT_NETWORKS["aslfav"], tgs=""))
+        feed.run()
+        self.assertEqual(lh.HUB.status["aslfav"]["state"], "setup")
+
+    def test_types_and_tabs(self):
+        self.assertIs(lh.FEED_CLASSES["aslnodes"], lh.AslStatsFeed)
+        s = lh.default_settings()["networks"]
+        self.assertTrue(s["aslkeyed"]["webview"])
+        self.assertEqual(s["aslkeyed"]["page_url"], "https://stats.allstarlink.org/stats/keyed")
+        self.assertEqual(s["aslfav"]["nc_lists"], ["ASL"])
+
+
 class OldDefaults(unittest.TestCase):
     def load(self, nets):
         with open(lh.CONF_PATH, "w") as fh:
@@ -664,10 +755,11 @@ class OldDefaults(unittest.TestCase):
     def test_changed_settings_stay(self):
         n = self.load({"tgif": {"type": "html", "url": "https://example.org/lh"},
                        "hamsunited": {"name": "My Room", "type": "json", "url": ""},
-                       "asl3": {"node": "652701"}})
+                       "asl3": {"node": "652701"}, "mynode": {"type": "asl3", "node": "652701"}})
         self.assertEqual((n["tgif"]["type"], n["tgif"]["url"]), ("html", "https://example.org/lh"))
         self.assertEqual((n["hamsunited"]["type"], n["hamsunited"]["name"]), ("hu", "My Room"))
-        self.assertEqual(n["asl3"]["type"], "asl3")
+        self.assertNotIn("asl3", n)
+        self.assertEqual(n["mynode"]["type"], "asl3")
         n = self.load({"hamsunited": {"type": "json", "url": "https://example.org/x.json"}})
         self.assertEqual(n["hamsunited"]["type"], "json")
 
@@ -689,10 +781,13 @@ class WebView(unittest.TestCase):
     def test_frame_sources_follow_the_settings(self):
         s = lh.default_settings()
         self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://prime.tgif.network",
-                                               "https://hamunited.com", "https://north.america.svxlink.net"])
-        s["networks"]["asl3"]["page_url"] = "https://asl.example.org/"
+                                               "https://hamunited.com", "https://north.america.svxlink.net",
+                                               "https://stats.allstarlink.org"])
+        s["networks"]["asl3"] = dict(lh.NODE_NETWORK, page_url="https://asl.example.org/")
         s["networks"]["tgif"]["page_url"] = ""
         s["networks"]["svxlink"]["page_url"] = ""
+        s["networks"]["aslfav"]["page_url"] = ""
+        s["networks"]["aslkeyed"]["page_url"] = ""
         self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://hamunited.com"])
         csp = lh._csp("n", lh.frame_origins(s))
         self.assertIn("frame-src https://brandmeister.network https://hamunited.com;", csp)
@@ -781,12 +876,12 @@ class NodeControllerFavorites(unittest.TestCase):
         self.assertEqual(lh.nc_numbers(self.fav, ["NET_FREEDMR"]), [])
         self.assertEqual(lh.nc_numbers(None, ["STFU"]), [])
         ids = [c["id"] for c in lh.nc_choices(self.fav)]
-        self.assertEqual(ids, ["STFU", "DMR", "NET_TGIF", "DMR_TGIF", "DMR_TGIF_TWO"])
+        self.assertEqual(ids, ["STFU", "DMR", "ASL", "NET_TGIF", "DMR_TGIF", "DMR_TGIF_TWO"])
 
     def test_fill_keeps_typed_lists_and_asl3(self):
         s = lh.default_settings()
         s["networks"]["hamsunited"]["tgs"] = "1"
-        s["networks"]["asl3"]["nc_lists"] = ["STFU"]
+        s["networks"]["asl3"] = dict(lh.NODE_NETWORK, nc_lists=["STFU"])
         self.assertTrue(lh.nc_fill(s, self.fav))
         n = s["networks"]
         self.assertEqual(n["brandmeister"]["tgs"], "3139, 91")
@@ -881,11 +976,11 @@ class DmrTabs(unittest.TestCase):
     def test_removed_tabs_stay_away_and_a_gone_server_goes(self):
         cur = lh.default_settings()
         lh.nc_fill(cur, self.fav)
-        cur["slots"] = ["brandmeister", "dmr-myclub", "asl3", "hamsunited"]
+        cur["slots"] = ["brandmeister", "dmr-myclub", "aslfav", "hamsunited"]
         body = lh.public_settings(cur)
         del body["networks"]["dmr-dmrplus"]
         del body["networks"]["dmr-myclub"]
-        body["slots"] = ["brandmeister", "tgif", "asl3", "hamsunited"]
+        body["slots"] = ["brandmeister", "tgif", "aslfav", "hamsunited"]
         body["removed"] = ["dmr-dmrplus"]
         new = lh.check_settings(body, cur)
         self.assertNotIn("dmr-dmrplus", new["networks"])
@@ -893,11 +988,11 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual(new["nc_skip"], ["dmrplus"])
         self.assertFalse(lh.nc_fill(new, self.fav))
         self.assertNotIn("dmr-dmrplus", new["networks"])
-        new["slots"] = ["brandmeister", "dmr-myclub", "asl3", "hamsunited"]
+        new["slots"] = ["brandmeister", "dmr-myclub", "aslfav", "hamsunited"]
         gone = dict(self.fav, servers=[x for x in self.fav["servers"] if "club" not in x["name"].lower()])
         self.assertTrue(lh.nc_fill(new, gone))
         self.assertNotIn("dmr-myclub", new["networks"])
-        self.assertEqual(new["slots"], ["brandmeister", "", "asl3", "hamsunited"])
+        self.assertEqual(new["slots"], ["brandmeister", "", "aslfav", "hamsunited"])
         again = lh.check_settings(dict(lh.public_settings(new), nc_skip=[]), new)
         self.assertEqual(again["nc_skip"], [])
 
