@@ -25,7 +25,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2778,13 +2778,13 @@ def read_nc_favorites(path=None):
                 servers.append({"name": parts[0][:40], "address": parts[2][:120],
                                 "url": parts[3][:300] if len(parts) > 3 else ""})
             continue
-        if section not in ("STFU", "DMR", "ASL") and not section.startswith("DMR_"):
+        if section not in ("STFU", "DMR", "ASL", "SVX") and not section.startswith("DMR_"):
             continue
         tg = parts[1] if len(parts) > 1 else ""
         if not tg.isdigit() or not int(tg):
             continue
         tg = str(int(tg))
-        if tg in NC_SKIP_TGS and section != "ASL":
+        if tg in NC_SKIP_TGS and section not in ("ASL", "SVX"):
             continue
         got = lists.setdefault(section, [])
         if tg not in got:
@@ -3071,6 +3071,9 @@ def tune_plan(nid, nd, fav):
     if t == "aslnodes":
         nodes = list(fav["lists"].get("ASL", []))
         return {"kind": "asl", "label": "AllStar", "only": nodes} if nodes else None
+    if t == "svx":
+        tgs = list(fav["lists"].get("SVX", []))
+        return {"kind": "svx", "label": "SvxLink", "only": tgs} if tgs else None
     if nid == "brandmeister":
         return {"kind": "stfu", "label": "STFU"}
     servers = tune_servers(nid, nd, fav)
@@ -3103,16 +3106,22 @@ def cached_status():
 def tune_now(settings, fav, status):
     page = str((status or {}).get("page") or "").upper()
     tg = str((status or {}).get("fav") or "").strip()
+    svx = str((status or {}).get("svx_tg") or "").strip()
     out = {}
-    if not tg.isdigit() or page not in ("STFU", "DMR"):
+    tg = str(int(tg)) if tg.isdigit() and page in ("STFU", "DMR") else ""
+    svx = str(int(svx)) if svx.isdigit() and page == "SVX" else ""
+    if not tg and not svx:
         return out
-    tg = str(int(tg))
     cur = str(status.get("server") or "").strip().lower()
     for nid, nd in settings["networks"].items():
         p = tune_plan(nid, nd, fav)
         if not p:
             continue
-        if p["kind"] == "stfu" and page == "STFU":
+        if p["kind"] == "svx" and svx:
+            out[nid] = svx
+        elif not tg:
+            continue
+        elif p["kind"] == "stfu" and page == "STFU":
             out[nid] = tg
         elif p["kind"] == "dmr" and page == "DMR" and cur and \
                 any(x.get("name", "").strip().lower() == cur for x in p["servers"]):
@@ -3168,6 +3177,9 @@ def do_tune(nid, num, name=""):
         if kind == "asl":
             body = {"action": "connect", "mode": "ASL", "node": num, "name": name or ("Node " + num)}
             what = "AllStar node %s" % num
+        elif kind == "svx":
+            body = {"action": "svx-tune", "tg": num, "name": name or ("TG " + num)}
+            what = "SvxLink TG %s" % num
         elif kind == "stfu":
             body = {"action": "dvs-tune", "mode": "STFU", "tg": num, "name": name or ("TG " + num)}
             what = "STFU TG %s" % num
@@ -3180,6 +3192,8 @@ def do_tune(nid, num, name=""):
         if r is None:
             log_event("Tune %s: Node Controller did not answer" % what, "warn")
             return 503, {"ok": False, "error": "Node Controller did not answer - is it running?"}
+        if not r["ok"] and kind == "svx" and r["message"].startswith("Unknown local action"):
+            r["message"] = "This Node Controller is too old for SvxLink tunes (it needs 9.3.129 or later)."
         if not r["ok"]:
             log_event("Tune %s: %s" % (what, r["message"]), "warn")
             return 409, {"ok": False, "error": r["message"]}
@@ -3956,7 +3970,7 @@ function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?'Node Controller is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
-function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num+'?':p.kind==='stfu'?'Tune STFU to TG '+num+'?':'Tune DMR to TG '+num+' on '+p.label+'?';}
+function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num+'?':p.kind==='stfu'?'Tune STFU to TG '+num+'?':p.kind==='svx'?'Tune SvxLink to TG '+num+'?':'Tune DMR to TG '+num+' on '+p.label+'?';}
 function closeTune(){const b=$('tunebox');if(!b)return;b.remove();document.removeEventListener('keydown',tuneKey,true);const f=S.tuneFrom;S.tuneFrom=null;if(f&&document.body.contains(f))f.focus();pollTune();}
 function tuneKey(e){const b=$('tunebox');if(!b)return;if(e.key==='Escape'){e.preventDefault();closeTune();return;}if(e.key==='Tab'){const f=[...b.querySelectorAll('button:not([disabled])')];if(!f.length)return;const i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}}}
 function openTune(btn,n,num,nm){
@@ -3969,7 +3983,7 @@ function openTune(btn,n,num,nm){
     b.addEventListener('click',e=>{if(e.target===b||e.target.id==='tno')closeTune();});
     document.addEventListener('keydown',tuneKey,true);$('tno').focus();return;
   }
-  const note=(nm?nm+'. ':'')+(p.kind==='dmr'?'Node Controller stays on its '+p.label+' server if it is on one.':p.kind==='asl'?'Node Controller links your node to it.':'Node Controller tunes STFU.');
+  const note=(nm?nm+'. ':'')+(p.kind==='dmr'?'Node Controller stays on its '+p.label+' server if it is on one.':p.kind==='asl'?'Node Controller links your node to it.':p.kind==='svx'?'Node Controller picks it on the node\'s SvxReflector.':'Node Controller tunes STFU.');
   const b=document.createElement('div');b.id='tunebox';
   b.innerHTML='<div class="tb" role="dialog" aria-modal="true" aria-labelledby="tq"><div class="tq" id="tq">'+esc(tuneQ(n,num))+'</div><div class="tn">'+esc(note)+'</div><div class="tr" id="tres" role="status"></div><div class="tbb"><button type="button" class="btn" id="tno">Cancel</button><button type="button" class="btn primary" id="tyes">'+(p.kind==='asl'?'Connect':'Tune')+'</button></div></div>';
   document.body.appendChild(b);S.tuneFrom=btn;

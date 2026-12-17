@@ -1042,6 +1042,7 @@ class FakeNC(http.server.ThreadingHTTPServer):
         self.got = []
         self.status = {"page": "DMR", "fav": "31665", "server": "TGIF Two", "address": "prime.tgif.network:62031"}
         self.code = 200
+        self.unknown = False
 
 
 class FakeNCHandler(http.server.BaseHTTPRequestHandler):
@@ -1061,6 +1062,8 @@ class FakeNCHandler(http.server.BaseHTTPRequestHandler):
             self.server.got.append(d)
             if d.get("action") == "dvs-status":
                 out, code = {"ok": True, "message": json.dumps(self.server.status)}, 200
+            elif d.get("action") == "svx-tune" and self.server.unknown:
+                out, code = {"ok": False, "message": "Unknown local action 'svx-tune'"}, 400
             elif d.get("tg") == "666":
                 out, code = {"ok": False, "message": "Recording in progress"}, 400
             else:
@@ -1077,7 +1080,7 @@ class TuneCase(unittest.TestCase):
     def setUp(self):
         self.conf = os.path.join(TMP, "tune_asl_dvs.conf")
         with open(self.conf, "w") as fh:
-            fh.write(NC_SAMPLE + "[DMR_SERVERS]\nHam United|pw|dmr.hamunited.com:62031|\n[ASL]\nThai|59436|\nHub|2560|\n")
+            fh.write(NC_SAMPLE + "[DMR_SERVERS]\nHam United|pw|dmr.hamunited.com:62031|\n[ASL]\nThai|59436|\nHub|2560|\n[SVX]\nnetwork_url=https://north.america.svxlink.net/\nChat|240|\nOhio|4000|\n")
         self.keyp = os.path.join(TMP, "local_api.key")
         if os.path.exists(self.keyp):
             os.remove(self.keyp)
@@ -1120,7 +1123,8 @@ class TuneCase(unittest.TestCase):
         self.assertEqual(info["tgif"], {"kind": "dmr", "label": "TGIF"})
         self.assertEqual(info["aslfav"], {"kind": "asl", "label": "AllStar", "only": ["59436", "2560"]})
         self.assertEqual(info["hamsunited"]["kind"], "dmr")
-        self.assertNotIn("svxlink", info)
+        self.assertEqual(info["svxlink"], {"kind": "svx", "label": "SvxLink", "only": ["240", "4000"]})
+        self.assertIsNone(lh.tune_plan("svxlink", nets["svxlink"], {"lists": {}, "servers": []}))
         self.assertNotIn("aslkeyed", info)
         self.assertEqual([s["name"] for s in lh.tune_plan("tgif", nets["tgif"], self.fav)["servers"]],
                          ["TGIF", "TGIF Two"])
@@ -1168,6 +1172,18 @@ class TuneCase(unittest.TestCase):
         self.assertIn("not in your AllStar favorites", r["error"])
         self.assertEqual(nc.got[-1]["node"], "2560")
         lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("svxlink", "240", "Chat")
+        self.assertEqual(code, 200)
+        self.assertEqual(nc.got[-1], {"action": "svx-tune", "tg": "240", "name": "Chat"})
+        lh._TUNE_LAST[0] = -1e9
+        self.assertEqual(lh.do_tune("svxlink", "241", "")[0], 400)
+        nc.unknown = True
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("svxlink", "240", "")
+        self.assertEqual(code, 409)
+        self.assertIn("9.3.129", r["error"])
+        nc.unknown = False
+        lh._TUNE_LAST[0] = -1e9
         code, r = lh.do_tune("brandmeister", "666", "")
         self.assertEqual(code, 409)
         self.assertEqual(r["error"], "Recording in progress")
@@ -1189,6 +1205,8 @@ class TuneCase(unittest.TestCase):
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "STFU", "fav": "91"}), {"brandmeister": "91"})
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "DMR", "fav": "", "server": "TGIF"}), {})
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "YSF", "fav": "91"}), {})
+        self.assertEqual(lh.tune_now(s, self.fav, {"page": "SVX", "fav": "", "svx_tg": "240"}), {"svxlink": "240"})
+        self.assertEqual(lh.tune_now(s, self.fav, {"page": "DMR", "fav": "9", "svx_tg": "240"}), {})
         self.assertEqual(lh.tune_now(s, self.fav, {}), {})
         nc = self.fake()
         lh._TUNE_STATUS["at"] = -1e9
