@@ -1017,6 +1017,77 @@ class YsfCase(unittest.TestCase):
         self.assertEqual(lh.HUB.status["ysf"]["state"], "live")
 
 
+class LhFromCase(unittest.TestCase):
+    NC = ("[YSF]\nYSF US TOADS|55295|ysf.toads.site\nOhio Link|40557\n"
+          "[M17]\nDXLINK|M17-177|A|k2hzem17.duckdns.org|https://k2hzem17.duckdns.org\n"
+          "[STFU]\nOhio|3139\n")
+    NT = "[YSF]\nOhio Link|40557\n[STFU]\nOhio|3139\n[ASL]\nHub|2560\n"
+
+    def setUp(self):
+        self.nc = os.path.join(TMP, "lhfrom-nc.conf")
+        self.nt = os.path.join(TMP, "lhfrom-nt.conf")
+        with open(self.nc, "w") as fh:
+            fh.write(self.NC)
+        with open(self.nt, "w") as fh:
+            fh.write(self.NT)
+        for name, path in (("NC_CONF", self.nc), ("NT_FAV_CONF", self.nt),
+                           ("M17_HOSTS", os.path.join(TMP, "no-hosts.json"))):
+            pt = unittest.mock.patch.object(lh, name, path)
+            pt.start()
+            self.addCleanup(pt.stop)
+        self.s = lh.default_settings()
+
+    def test_check_keeps_dashboards_and_tabs(self):
+        out = lh.check_lh_from({"YSF|40557|": " ysf.ke8o.net ", "M17|M17-177|A": "https://m17.example.org/dash",
+                                "STFU|3139|": "STFU, TGIF ,", "DMR|9|": "  ", "bad key": "x", 5: "y",
+                                "NOPE|1|": "http://a.example"})
+        self.assertEqual(out, {"YSF|40557|": "http://ysf.ke8o.net", "M17|M17-177|A": "https://m17.example.org/dash",
+                               "STFU|3139|": "STFU, TGIF"})
+        self.assertEqual(lh.check_lh_from(None), {})
+        for bad in ("not a host", "javascript:alert(1)", "ftp://x.org"):
+            with self.assertRaises(lh.SettingsError):
+                lh.check_lh_from({"YSF|40557|": bad})
+
+    def test_settings_carry_it(self):
+        new = lh._deepcopy(self.s)
+        new["lh_from"] = {"YSF|40557|": "ysf.ke8o.net"}
+        out = lh.check_settings(new, self.s)
+        self.assertEqual(out["lh_from"], {"YSF|40557|": "http://ysf.ke8o.net"})
+        del new["lh_from"]
+        self.assertEqual(lh.check_settings(new, out)["lh_from"], {"YSF|40557|": "http://ysf.ke8o.net"})
+        self.assertEqual(lh.reset_settings(out)["lh_from"], {"YSF|40557|": "http://ysf.ke8o.net"})
+
+    def test_feeds_and_favorites_use_it(self):
+        self.s["lh_from"] = {"YSF|40557|": "http://ysf.ke8o.net", "M17|M17-177|A": "https://other.example.org",
+                             "STFU|3139|": "TGIF"}
+        items = lh.fav_items_lh(self.nc, self.s)
+        by = {i["num"]: i for i in items}
+        self.assertEqual(by["40557"]["url"], "http://ysf.ke8o.net")
+        self.assertEqual(by["M17-177"]["url"], "https://other.example.org")
+        self.assertEqual(lh.ysf_watch_list(items)[1][1]["url"], "http://ysf.ke8o.net")
+        self.assertEqual(lh.fav_nets(by["3139"], self.s, None), ["tgif"])
+        self.assertNotIn("url", lh.fav_items(self.nc)[1])
+        snap = lh.fav_snapshot(dict(self.s, favs={"source": "nc", "column": True}))
+        stfu = [i for i in snap["items"] if i["mode"] == "STFU"][0]
+        self.assertEqual(stfu["nets"], ["tgif"])
+        self.assertNotIn("from", stfu)
+
+    def test_lists_show_both_files(self):
+        self.s["lh_from"] = {"YSF|40557|": "http://ysf.ke8o.net"}
+        ls = lh.fav_lists(self.s)
+        self.assertEqual([r["key"] for r in ls["nc"]], ["YSF|55295|", "YSF|40557|", "M17|M17-177|A", "STFU|3139|"])
+        self.assertEqual([r["key"] for r in ls["nt"]], ["YSF|40557|", "STFU|3139|", "ASL|2560|"])
+        nc = {r["key"]: r for r in ls["nc"]}
+        self.assertEqual(nc["YSF|55295|"]["auto"], "http://ysf.toads.site")
+        self.assertEqual(nc["YSF|40557|"]["from"], "http://ysf.ke8o.net")
+        self.assertEqual(nc["YSF|40557|"]["auto"], "")
+        self.assertEqual(nc["M17|M17-177|A"]["auto"], "https://k2hzem17.duckdns.org")
+        self.assertEqual(nc["STFU|3139|"]["auto"], "STFU")
+        self.assertEqual({r["key"]: r["auto"] for r in ls["nt"]}["ASL|2560|"], "AllStar Favorites")
+        os.remove(self.nt)
+        self.assertIsNone(lh.fav_lists(self.s)["nt"])
+
+
 class BoardEarlyCase(unittest.TestCase):
     def test_every_favorite_shows_before_the_dashboards_answer(self):
         path = os.path.join(TMP, "ysfearly.conf")

@@ -1,6 +1,15 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_26_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_27_0_20261217.py`. Newest entries first.
+
+## 0.27.0 (2026-12-17)
+
+- **Last heard from, per favorite, in Settings.** The Favorites card lists Node Talker's favorites (up to 15), and each reflector card (M17, YSF, D-STAR, P25, NXDN) lists Node Controller's favorites of that mode (up to 10; Node Talker's when the node has no Node Controller). Each entry has a **Last heard from** field:
+  - a reflector's is the dashboard its last heard is read from. Empty uses the one Last Heard finds by itself (the favorite's own dashboard, the hosts file or a guess from the reflector's address), shown greyed in the field. A typed address is used instead; `http://` may be left off.
+  - a talkgroup's or node's is the network tab (or tabs, comma between) its last heard comes from, by tab name. Empty uses the tabs Last Heard picks by itself, shown greyed.
+- The values are kept in Last Heard's own settings (`lh_from`, keyed by mode, number and module, at most 120), never written to Node Controller's or Node Talker's files, and kept by **Reset to defaults**. They apply to the reflector tabs, the Favorites column and Active now; tuning still sends the favorite's own entry. An address that is not a dashboard is refused on Save with a message.
+- `/api/settings-info` adds `lists` (both favorites files, each entry with its key, the value found by itself and the one typed).
+- Tests: `LhFromCase`.
 
 ## 0.26.0 (2026-12-17)
 
