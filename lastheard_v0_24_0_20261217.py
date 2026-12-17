@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -998,7 +998,7 @@ DEFAULT_NETWORKS = OrderedDict([
         "url": "https://api.brandmeister.network", "path": "/lh",
         "join": "everything", "history": 200,
         "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
-        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["STFU"],
+        "tgs": "", "calls": "", "keep": 10, "nc_lists": ["STFU"],
         "webview": False, "page_url": "https://brandmeister.network/?page=lh",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
@@ -1007,7 +1007,7 @@ DEFAULT_NETWORKS = OrderedDict([
         "url": "https://prime.tgif.network", "poll": 15, "utc": True,
         "path": "/socket.io", "join": "", "event": "", "history": 200,
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
-        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["NET_TGIF", "DMR"],
+        "tgs": "", "calls": "", "keep": 10, "nc_lists": ["NET_TGIF", "DMR"],
         "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
@@ -1015,39 +1015,51 @@ DEFAULT_NETWORKS = OrderedDict([
         "name": "Ham United", "type": "hu", "enabled": True,
         "url": "https://hamunited.com/pages/home_live_data.php", "poll": 10, "utc": True, "tz": "America/Chicago",
         "path": "/socket.io", "join": "", "event": "", "tg_names_url": "",
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 10,
         "webview": False, "page_url": "https://hamunited.com/",
         "page_w": 1300, "crop_x": 56, "crop_y": 1162, "crop_w": 1188,
     }),
     ("svxlink", {
         "name": "SvxLink NA", "type": "svx", "enabled": True,
         "url": "https://north.america.svxlink.net", "poll": 5,
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 10,
         "webview": False, "page_url": "https://north.america.svxlink.net/",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
     ("m17", {
         "name": "M17", "type": "m17", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 10,
         "webview": False, "page_url": "", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
     ("ysf", {
         "name": "YSF", "type": "ysf", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 10,
         "webview": False, "page_url": "", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
     ("dstar", {
         "name": "D-STAR", "type": "dstar", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 200,
+        "tgs": "", "calls": "", "keep": 10,
+        "webview": False, "page_url": "", "reload": 0,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
+    ("p25", {
+        "name": "P25", "type": "p25", "enabled": True, "poll": 30,
+        "tgs": "", "calls": "", "keep": 10,
+        "webview": False, "page_url": "", "reload": 0,
+        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+    }),
+    ("nxdn", {
+        "name": "NXDN", "type": "nxdn", "enabled": True, "poll": 30,
+        "tgs": "", "calls": "", "keep": 10,
         "webview": False, "page_url": "", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
     ("aslfav", {
         "name": "AllStar Favorites", "type": "aslnodes", "enabled": True,
         "url": "https://stats.allstarlink.org", "poll": 15,
-        "tgs": "", "calls": "", "keep": 200, "nc_lists": ["ASL"],
+        "tgs": "", "calls": "", "keep": 10, "nc_lists": ["ASL"],
         "webview": False, "page_url": "https://stats.allstarlink.org/", "reload": 0,
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
     }),
@@ -1086,6 +1098,7 @@ def default_settings():
     nets = _deepcopy(DEFAULT_NETWORKS)
     for nd in nets.values():
         nd["all_tgs"] = False
+        nd["keep10"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
             "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER)}
 
@@ -1141,6 +1154,9 @@ def load_settings():
             merged = dict(s["networks"].get(nid, {}))
             base_picks = merged.get("nc_lists")
             merged.update(nd)
+            if nd.get("keep") == 200 and not nd.get("keep10"):
+                merged["keep"] = 10
+            merged["keep10"] = True
             if "all_tgs" not in nd:
                 merged["all_tgs"] = nd.get("nc_lists") == [] and not str(nd.get("tgs") or "").strip()
                 if nd.get("nc_lists") == []:
@@ -1194,7 +1210,7 @@ class Hub:
 
     def _keep(self, nid):
         try:
-            return max(20, min(1000, int(self.settings["networks"][nid].get("keep", 200))))
+            return max(5, min(1000, int(self.settings["networks"][nid].get("keep", 10))))
         except Exception:
             return 200
 
@@ -3217,6 +3233,82 @@ class YsfFeed(BoardFeed):
         return ysf_board_row(key[0], info, got, err)
 
 
+TG_HOSTS = {
+    "P25": ("/opt/P25Gateway/P25Hosts.txt", "/var/lib/mmdvm/P25Hosts.txt", "/usr/local/etc/P25Hosts.txt"),
+    "NXDN": ("/opt/NXDNGateway/NXDNHosts.txt", "/var/lib/mmdvm/NXDNHosts.txt", "/usr/local/etc/NXDNHosts.txt"),
+}
+
+
+def tg_hosts(paths):
+    out = {}
+    for path in paths:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                for raw in f.read(2 * 1024 * 1024).splitlines():
+                    parts = raw.split("#", 1)[0].split()
+                    if len(parts) >= 2 and parts[0].isdigit() and len(parts[0]) <= 9:
+                        tg = str(int(parts[0]))
+                        if tg not in out:
+                            out[tg] = parts[1][:253]
+        except OSError:
+            continue
+    return out
+
+
+def tg_guess_url(host):
+    h = str(host or "").strip().lower()
+    if not h or not all(ch.isalnum() or ch in ".-" for ch in h) or h.startswith(("-", ".")):
+        return ""
+    url = "http://" + h
+    return url if m17_good_url(url) else ""
+
+
+def tg_watch_list(mode, items):
+    out = OrderedDict()
+    for it in items or []:
+        if it.get("mode") != mode:
+            continue
+        key = (it["num"],)
+        if key not in out:
+            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or ""}
+    return list(out.items())[:M17_MAX_WATCH]
+
+
+def tg_board_row(mode, num, info, got, err=""):
+    r = got[0] if got else None
+    return {"k": "%s:%s" % (mode.lower(), num), "t": r["t"] if r else 0, "call": r["call"] if r else "",
+            "name": info["label"], "id": None, "tg": num, "mod": "@ALL", "tgname": "",
+            "dur": None, "via": r["via"] if r else "", "live": bool(r and r["live"]),
+            "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "", "err": err}
+
+
+class TgBoardFeed(YsfFeed):
+    MODE = "P25"
+    EMPTY = "No P25 favorites to watch - add some in Node Controller or Node Talker"
+    NO_URL = "No dashboard address (not in the favorite or the hosts file)"
+
+    def watched(self):
+        return tg_watch_list(self.MODE, fav_items())
+
+    def hosts(self):
+        return tg_hosts(TG_HOSTS[self.MODE])
+
+    def base_url(self, ref, info, hosts):
+        return info["url"] if m17_good_url(info["url"]) else tg_guess_url(hosts.get(ref))
+
+    def board_row(self, key, info, got, err):
+        return tg_board_row(self.MODE, key[0], info, got, err)
+
+
+class P25Feed(TgBoardFeed):
+    MODE = "P25"
+
+
+class NxdnFeed(TgBoardFeed):
+    MODE = "NXDN"
+    EMPTY = "No NXDN favorites to watch - add some in Node Controller or Node Talker"
+
+
 DSTAR_REF = re.compile(r"^(REF|XRF|DCS|XLX)[0-9A-Z]{3}$")
 
 
@@ -3330,7 +3422,8 @@ class DstarFeed(BoardFeed):
 
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
                 "html": HtmlTableFeed, "fdmr": FdmrFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
-                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed, "dstar": DstarFeed}
+                "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed, "dstar": DstarFeed,
+                "p25": P25Feed, "nxdn": NxdnFeed}
 
 
 def parse_tgnames(data):
@@ -3565,7 +3658,7 @@ def fav_items(path=None):
             ref = ysf_ref(name)
             if len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
                 url = parts[2][:300]
-        if mode == "DSTAR" and len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
+        if mode in ("DSTAR", "P25", "NXDN") and len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
             url = parts[2][:300]
         if mode == "M17":
             if len(parts) >= 4:
@@ -3612,6 +3705,8 @@ def fav_nets(item, settings, fav):
         elif mode == "YSF" and t == "ysf":
             out.append(nid)
         elif mode == "DSTAR" and t == "dstar":
+            out.append(nid)
+        elif mode in ("P25", "NXDN") and t == mode.lower():
             out.append(nid)
         elif mode == "DMR" and item["net"] and nid != "brandmeister" and \
                 any(s.get("name", "").strip().lower() == item["net"].lower() for s in tune_servers(nid, nd, fav)):
@@ -3790,7 +3885,7 @@ def nc_fill(settings, fav=None):
     return changed
 
 
-BOARD_TYPES = ("m17", "ysf", "dstar")
+BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn")
 
 
 def net_picks(nid, nd, fav):
@@ -4317,7 +4412,7 @@ FIELD_SPEC = {
     "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
     "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
     "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
-    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (20, 1000)),
+    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (5, 1000)),
     "tgs": ("list", 400), "calls": ("list", 400), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20), "all_tgs": ("bool", None),
     "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
 }
@@ -4403,6 +4498,7 @@ def check_network(nid, nd, old):
             if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
                 raise SettingsError("%s: time zone must look like America/Chicago" % label)
             out[k] = s
+    out["keep10"] = True
     if 0 < out.get("reload", 0) < 30:
         out["reload"] = 30
     if not out.get("name"):
@@ -5058,7 +5154,7 @@ const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
 const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
 function slots(){if(S.cols===undefined)S.cols=ownCols();return S.cols||(S.settings?S.settings.slots.filter(Boolean):[]);}
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
-function keep(n){return Math.max(20,Math.min(1000,+(net(n).keep)||200));}
+function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||10));}
 function link(n,r){
   const nd=net(n);
   if(nd.type==='aslnodes'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
@@ -5066,8 +5162,9 @@ function link(n,r){
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){return net(n).type==='aslnodes';}
-function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf'||t==='dstar';}
-function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function isM17T(t){return ['m17','ysf','dstar','p25','nxdn'].includes(t);}
+function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf'||t==='dstar'||t==='p25'||t==='nxdn';}
+function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function tCell(n,r){return !isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
 function cCell(n,r){return isM17(n)&&!r.call?'<span class="note">'+(r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
 function rTitle(r){return (r.name||'')+(r.tgname?' \u00b7 '+r.tgname:'')+(r.tzq&&r.clock?' \u00b7 reflector clock':'')+(r.err?' \u00b7 '+r.err:'');}
@@ -5079,7 +5176,7 @@ const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxL
 function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
   return best;
 }
 function favHtml(it,i,now){
@@ -5198,7 +5295,7 @@ function colMenu(btn,i){
   },'Show in this column');
 }
 function addMenu(btn){const cols=slots();openMenu(btn,netItems(null,cols),v=>setCols(cols.concat([v.slice(2)])),'Add a column');}
-function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'||t==='m17'||t==='ysf'||t==='dstar'?1:2;}
+function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'||isM17T(t)?1:2;}
 function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
 function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
@@ -5276,7 +5373,7 @@ function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
   const n=soloNet();if(!n)return;
   $('soloname').textContent=net(n).name||n;
-  const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';$('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';$('th-tgn').textContent=ysf?'Address':m17?'Module':asl?'Location':'TG name';
+  const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';$('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';$('th-tgn').textContent=ysf?'Address':net(n).type==='p25'||net(n).type==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
   const w=webOf(n),f=$('soloweb');
   if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
@@ -5284,7 +5381,7 @@ function buildSolo(){
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',ysf:'YSF reflector dashboards, for your YSF favorites',dstar:'D-STAR reflector dashboards, for your D-STAR favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live'};
+const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',ysf:'YSF reflector dashboards, for your YSF favorites',dstar:'D-STAR reflector dashboards, for your D-STAR favorites',p25:'P25 reflector dashboards, for your P25 favorites',nxdn:'NXDN reflector dashboards, for your NXDN favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live'};
 const FIELDS={
  bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
@@ -5294,11 +5391,13 @@ const FIELDS={
  m17:['webview','page_url','pick','reload','tgs','poll'],
  ysf:['webview','page_url','pick','reload','poll'],
  dstar:['webview','page_url','pick','reload','poll'],
+ p25:['webview','page_url','pick','reload','poll'],
+ nxdn:['webview','page_url','pick','reload','poll'],
  socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url']};
-const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','20 to 1000'],tg_names_url:['Talkgroup names address','optional']};
+const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','5 to 1000'],tg_names_url:['Talkgroup names address','optional']};
 const NUM={history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
@@ -5306,7 +5405,7 @@ function fieldHtml(id,nd,f){
   if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
   if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
   if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already)';}
-  if((nd.type==='m17'||nd.type==='ysf'||nd.type==='dstar')&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
+  if(isM17T(nd.type)&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
   const info=S.info||{};
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
   if(f==='tgs'&&nd.type!=='m17'){
@@ -5329,7 +5428,7 @@ function buildSettings(){
   const act=d.active||(d.active={off:[],all:false});
   h+='<div class="card"><h3>Active now</h3><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
   ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url);h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
-  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (its "Only these" lists, such as your favorites)</label></div>';
+  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label></div>';
   const fv=d.favs||(d.favs={source:'auto',column:true}),ff=info.fav_files||{},sf=S.favs||{};
   const srcNote=(ff.nc?'Node Controller\'s favorites found. ':'Node Controller\'s favorites not found. ')+(ff.nt?'Node Talker\'s favorites found.':'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
   h+='<div class="card"><h3>Favorites</h3><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
@@ -5406,7 +5505,7 @@ function onSetClick(e){
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
     if(Object.keys(d.networks).length>=12){setMsg('At most 12 networks',true);return;}
-    d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:200,tg_names_url:''};
+    d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:10,all_tgs:false,tg_names_url:''};
     S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
   if(b.dataset.pick){openPick(b.dataset.pick);return;}
   if(b.dataset.del){if(d.networks[b.dataset.del]&&d.networks[b.dataset.del].nc_group){d.removed=(d.removed||[]).concat([b.dataset.del]);}delete d.networks[b.dataset.del];S.dirty=true;buildSettings();setMsg('Removed - Save to keep this');return;}

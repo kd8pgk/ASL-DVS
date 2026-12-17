@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_23_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_24_0_20261217.py`. Newest entries first.
+
+## 0.24.0 (2026-12-17)
+
+- **P25 and NXDN reflectors.** New **P25** and **NXDN** tabs work like the YSF one: each P25 or NXDN favorite once, with the last callsign heard on that reflector, its time, its gateway and **on air** while the dashboard shows a key-up in progress. The dashboard address is the favorite's third field (`name|tg|url`, as Node Controller writes it); with none, the reflector's address from the gateway's hosts file (`P25Hosts.txt` / `NXDNHosts.txt` in `/opt/P25Gateway`, `/opt/NXDNGateway` or `/var/lib/mmdvm`) is tried over http. DG9VH's P25Reflector- and NXDNReflector-Dashboard are read with the YSF reader (they share its layout, with a `Target` column).
+- **Rows kept now defaults to 10** on every network (it was 200), and can be set from 5 (it was 20) to 1000. A saved network still on the old default of 200 moves to 10 once; a value you chose is kept.
+- Tests: `ci/test_lastheard.py` adds `TgBoardCase` (the hosts file, favorites, dashboard rows) and `RowsKeptCase`.
 
 ## 0.23.0 (2026-12-17)
 
