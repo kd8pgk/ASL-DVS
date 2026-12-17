@@ -1,0 +1,151 @@
+import email.message
+import glob
+import importlib.util
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK = tempfile.mkdtemp(prefix="nt_local_")
+os.environ["NODETALKER_SUITELOG"] = os.path.join(WORK, "suitelog.jsonl")
+os.environ["NODETALKER_SUITELOG_FLAG"] = os.path.join(WORK, "suitelog.on")
+os.environ.setdefault("NODETALKER_CONFIG_DIR", os.path.join(WORK, "nt"))
+os.environ["NODETALKER_LOCAL_KEY"] = os.path.join(WORK, "local_api.key")
+
+
+def newest(pattern):
+    def key(f):
+        return [int(x) for x in re.findall(r"\d+", os.path.basename(f))[:3]]
+    return sorted(glob.glob(os.path.join(ROOT, pattern)), key=key)[-1]
+
+
+spec = importlib.util.spec_from_file_location("nt_local_under_test", newest("nodetalker_v[0-9]*.py"))
+nt = importlib.util.module_from_spec(spec)
+sys.modules["nt_local_under_test"] = nt
+spec.loader.exec_module(nt)
+KEY = "k" * 64
+with open(os.environ["NODETALKER_LOCAL_KEY"], "w") as fh:
+    fh.write(KEY + "\n")
+
+FAVS = [{"mode": "DMR", "num": "31665", "net": "TGIF", "label": "Hams"},
+        {"mode": "DMR", "num": "91", "net": "AmComm", "label": "World"},
+        {"mode": "ASL", "num": "2560", "net": "", "label": "Hub"},
+        {"mode": "M17", "num": "M17-USA", "module": "A", "net": "", "label": "M17 USA"},
+        {"mode": "YSF", "num": "33034", "net": "", "label": "Ohio"}]
+
+
+class Patched(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.saved = {}
+        self.rec = None
+        self.need = None
+        fakes = {
+            "fav_load": lambda: [dict(f) for f in FAVS],
+            "fav_connect": lambda i, net_action=None: (self.calls.append(("fav", i)), {"ok": True, "message": "Tuned fav"})[1],
+            "tune_connect": lambda b: (self.calls.append(("adhoc", b)), {"ok": True, "message": "Tuned adhoc"})[1],
+            "recorder_busy": lambda: self.rec,
+            "rec_confirm_needed": lambda path, body: self.need,
+            "main_node": lambda: "1000",
+            "rpt_links": lambda node, max_age=2.0: (True, [{"node": "2560", "state": "ESTABLISHED"},
+                                                           {"node": "41522", "state": "CONNECTING"}]),
+            "nc_running": lambda cached=False: False,
+        }
+        for k, v in fakes.items():
+            self.saved[k] = getattr(nt, k)
+            setattr(nt, k, v)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(nt, k, v)
+
+
+class LocalActions(Patched):
+    def test_finds_the_favorite(self):
+        self.assertEqual(nt.local_find_fav({"mode": "DMR", "num": "31665"}), 0)
+        self.assertEqual(nt.local_find_fav({"mode": "DMR", "num": "091", "net": "amcomm"}), 1)
+        self.assertIsNone(nt.local_find_fav({"mode": "DMR", "num": "91", "net": "TGIF"}))
+        self.assertEqual(nt.local_find_fav({"mode": "asl", "num": "2560"}), 2)
+        self.assertEqual(nt.local_find_fav({"mode": "M17", "num": "m17-usa", "module": "A"}), 3)
+        self.assertIsNone(nt.local_find_fav({"mode": "M17", "num": "M17-USA", "module": "B"}))
+        with self.assertRaises(ValueError):
+            nt.local_find_fav({"mode": "FAX", "num": "1"})
+
+    def test_tunes_a_favorite_or_any_station(self):
+        r = nt.local_action({"action": "fav-tune", "mode": "YSF", "num": "33034"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(self.calls, [("fav", 4)])
+        nt.local_action({"action": "fav-tune", "mode": "DMR", "num": "3100", "net": "TGIF", "label": "USA", "x": 1})
+        self.assertEqual(self.calls[-1], ("adhoc", {"mode": "DMR", "num": "3100", "net": "TGIF", "label": "USA", "module": None}))
+        self.assertFalse(nt.local_action({"action": "fav-tune", "mode": "FAX", "num": "1"})["ok"])
+        self.assertFalse(nt.local_action({"action": "nope"})["ok"])
+
+    def test_a_recording_blocks_a_tune(self):
+        self.rec = {"entry": "Net", "elapsed": 61, "end": ""}
+        r = nt.local_action({"action": "fav-tune", "mode": "YSF", "num": "33034"})
+        self.assertFalse(r["ok"])
+        self.assertIn("recording", r["error"])
+        self.rec = None
+        self.need = {"kind": "digital", "message": "A scheduled recording is using the digital bridge."}
+        r = nt.local_action({"action": "fav-tune", "mode": "YSF", "num": "33034"})
+        self.assertFalse(r["ok"])
+        self.assertIn("from Node Talker", r["error"])
+        self.assertEqual(self.calls, [])
+
+    def test_status(self):
+        nt._solo.update(mode="DMR", target="DMR|TGIF|31665", tune="31665", name="DMR TGIF 31665")
+        try:
+            r = nt.local_action({"action": "tune-status"})
+        finally:
+            nt._solo.update(mode="", target="", tune="", name="")
+        d = json.loads(r["message"])
+        self.assertEqual((d["mode"], d["target"], d["tune"], d["nc"], d["links"]), ("DMR", "DMR|TGIF|31665", "31665", False, ["2560"]))
+
+
+class FakeHandler(nt.Handler):
+    def __init__(self, peer, headers, body):
+        self.client_address = (peer, 5555)
+        self.headers = email.message.Message()
+        for k, v in headers.items():
+            self.headers[k] = v
+        self.body = body
+        self.out = None
+
+    def _read_json(self):
+        return self.body
+
+    def _json(self, code, obj, headers=None, etag_skip=()):
+        self.out = (code, obj)
+
+
+class LocalRoute(Patched):
+    def call(self, peer="127.0.0.1", key=KEY, extra=None, body=None):
+        h = {"X-ASL-DVS-Local-Key": key} if key is not None else {}
+        h.update(extra or {})
+        x = FakeHandler(peer, h, body if body is not None else {"action": "fav-tune", "mode": "ASL", "num": "2560"})
+        x._local_action()
+        return x.out
+
+    def test_key_loopback_and_no_proxy(self):
+        code, obj = self.call()
+        self.assertEqual(code, 200, obj)
+        self.assertEqual(self.calls, [("fav", 2)])
+        for kw in ({"key": None}, {"key": "0" * 64}, {"peer": "192.168.1.9"},
+                   {"extra": {"X-Forwarded-For": "203.0.113.9"}}, {"extra": {"CF-Connecting-IP": "203.0.113.9"}}):
+            code, obj = self.call(**kw)
+            self.assertEqual(code, 403, kw)
+            self.assertEqual(obj["message"], "Forbidden")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_errors_carry_a_message(self):
+        code, obj = self.call(body={"action": "nope"})
+        self.assertEqual(code, 400)
+        self.assertIn("Unknown local action", obj["message"])
+        self.assertEqual(obj["error"], obj["message"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -25,6 +25,8 @@ os.environ.update({"LASTHEARD_CONFIG_DIR": os.path.join(TMP, "cfg"), "LASTHEARD_
                    "LASTHEARD_RPT_CONF": os.path.join(TMP, "rpt.conf"),
                    "LASTHEARD_AMI_CONF": os.path.join(TMP, "manager.conf"),
                    "LASTHEARD_NC_CONF": os.path.join(TMP, "no-node-controller.conf"),
+                   "LASTHEARD_NT_FAV": os.path.join(TMP, "no-node-talker-favorites.conf"),
+                   "LASTHEARD_NT_CONF": os.path.join(TMP, "no-node-talker.conf"),
                    "LASTHEARD_ABINFO_DIR": os.path.join(TMP, "ab")})
 spec = importlib.util.spec_from_file_location("lastheard_under_test", PATH)
 lh = importlib.util.module_from_spec(spec)
@@ -1334,6 +1336,8 @@ class FakeNC(http.server.ThreadingHTTPServer):
         self.status = {"page": "DMR", "fav": "31665", "server": "TGIF Two", "address": "prime.tgif.network:62031"}
         self.code = 200
         self.unknown = False
+        self.ntstatus = {"mode": "DMR", "target": "DMR|TGIF Two|31665", "tune": "31665", "name": "Hams",
+                         "nc": False, "node": "1999", "links": ["2560"]}
 
 
 class FakeNCHandler(http.server.BaseHTTPRequestHandler):
@@ -1353,6 +1357,12 @@ class FakeNCHandler(http.server.BaseHTTPRequestHandler):
             self.server.got.append(d)
             if d.get("action") == "dvs-status":
                 out, code = {"ok": True, "message": json.dumps(self.server.status)}, 200
+            elif d.get("action") == "tune-status":
+                out, code = {"ok": True, "message": json.dumps(self.server.ntstatus)}, 200
+            elif d.get("action") == "fav-tune" and d.get("num") == "666":
+                out, code = {"ok": False, "error": "Recording in progress", "message": "Recording in progress"}, 400
+            elif d.get("action") == "fav-tune":
+                out, code = {"ok": True, "message": "Tuned %s" % d.get("label")}, 200
             elif d.get("action") == "svx-tune" and self.server.unknown:
                 out, code = {"ok": False, "message": "Unknown local action 'svx-tune'"}, 400
             elif d.get("tg") == "666":
@@ -1365,6 +1375,195 @@ class FakeNCHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+NT_SAMPLE = """# nodetalker_favorites.conf
+[CONFIG]
+callsign=N0CALL
+[DMR_SERVERS]
+TGIF Two|secret|prime.tgif.network:62031|
+Ham United|pw|dmr.hamunited.com:62031|
+[DMR_TGIF_TWO]
+Hams|31665|
+Parrot|9990|rx=-3
+[DMR_HAM_UNITED]
+Hams|31665|
+[DMR_NOWHERE]
+Lost|1234|
+[STFU]
+World|91|
+Disconnect|4000|
+blank|000000
+[ASL]
+Hub|2560|
+Hub again|2560|
+[ECHO]
+Echo test|9999|
+[SVX]
+Chat|240|
+[YSF]
+America Link|US-AMERICA|
+[DSTAR]
+Ref 1|REF001CL|
+[M17]
+M17 USA|M17-USA|C|1.2.3.4
+[ZELLO]
+Ham Radio|ham radio channel|
+[STRANGE]
+Odd|5|
+"""
+
+
+class FavoritesCase(unittest.TestCase):
+    def setUp(self):
+        self.nt = os.path.join(TMP, "nt_favorites.conf")
+        with open(self.nt, "w") as fh:
+            fh.write(NT_SAMPLE)
+        self.ntconf = os.path.join(TMP, "nodetalker.conf")
+        self.keyp = os.path.join(TMP, "local_api.key")
+        if os.path.exists(self.keyp):
+            os.remove(self.keyp)
+        self.missing = os.path.join(TMP, "no-such-asl_dvs.conf")
+        self.p = [unittest.mock.patch.object(lh, "NT_FAV_CONF", self.nt),
+                  unittest.mock.patch.object(lh, "NT_CONF", self.ntconf),
+                  unittest.mock.patch.object(lh, "NC_CONF", self.missing),
+                  unittest.mock.patch.object(lh, "NC_KEY_PATH", self.keyp)]
+        for p in self.p:
+            p.start()
+        lh._TUNE_LAST[0] = -1e9
+        lh._TUNE_STATUS["at"] = -1e9
+        lh.HUB.settings = lh.default_settings()
+        lh.nc_fill(lh.HUB.settings)
+
+    def tearDown(self):
+        for p in self.p:
+            p.stop()
+
+    def fake(self, https="no"):
+        nt = FakeNC(lh.nc_local_key())
+        threading.Thread(target=nt.serve_forever, daemon=True).start()
+        self.addCleanup(nt.server_close)
+        self.addCleanup(nt.shutdown)
+        with open(self.ntconf, "w") as fh:
+            fh.write("[nodetalker]\nport = %d\nhttps = %s\n" % (nt.server_address[1], https))
+        return nt
+
+    def test_source_choice(self):
+        self.assertEqual(lh.fav_source(), "nt")
+        self.assertEqual(lh.fav_path(), self.nt)
+        self.assertEqual(lh.fav_source({"favs": {"source": "nc"}}), "nc")
+        with open(self.missing, "w") as fh:
+            fh.write(NC_SAMPLE)
+        self.addCleanup(os.remove, self.missing)
+        self.assertEqual(lh.fav_source(), "nc")
+        self.assertEqual(lh.fav_source({"favs": {"source": "nt"}}), "nt")
+        self.assertEqual(lh.check_favs({"source": "x", "column": 0}), {"source": "auto", "column": True})
+        self.assertEqual(lh.check_favs({"source": "nt", "column": False}), {"source": "nt", "column": False})
+        self.assertEqual(lh.check_favs("no"), lh.DEFAULT_FAVS)
+
+    def test_mixed_list(self):
+        items = lh.fav_items(self.nt)
+        got = [(i["mode"], i["num"], i["net"], i["module"], i["label"]) for i in items]
+        self.assertEqual(got, [
+            ("DMR", "31665", "TGIF Two", "", "Hams"), ("DMR", "9990", "TGIF Two", "", "Parrot"),
+            ("DMR", "31665", "Ham United", "", "Hams"), ("STFU", "91", "", "", "World"),
+            ("ASL", "2560", "", "", "Hub"), ("EchoLink", "9999", "", "", "Echo test"),
+            ("SVX", "240", "", "", "Chat"), ("YSF", "US-AMERICA", "", "", "America Link"),
+            ("DSTAR", "REF001CL", "", "", "Ref 1"), ("M17", "M17-USA", "", "C", "M17 USA"),
+            ("ZELLO", "ham radio channel", "", "", "Ham Radio")])
+        self.assertIsNone(lh.fav_items(self.missing))
+        self.assertNotIn("secret", json.dumps(items))
+
+    def test_networks_and_snapshot(self):
+        nets = lh.HUB.settings["networks"]
+        self.assertIn("tgif", nets)
+        self.assertIn("hamsunited", nets)
+        snap = lh.fav_snapshot(lh.HUB.settings)
+        self.assertEqual((snap["source"], snap["tuner"], snap["column"], snap["found"]),
+                         ("nt", "Node Talker", True, True))
+        by = {(i["mode"], i["num"], i["net"]): i["nets"] for i in snap["items"]}
+        self.assertEqual(by[("DMR", "31665", "TGIF Two")], ["tgif"])
+        self.assertEqual(by[("DMR", "31665", "Ham United")], ["hamsunited"])
+        self.assertEqual(by[("STFU", "91", "")], ["brandmeister"])
+        self.assertEqual(by[("ASL", "2560", "")], ["aslfav", "aslkeyed"])
+        self.assertEqual(by[("SVX", "240", "")], ["svxlink"])
+        self.assertEqual(by[("YSF", "US-AMERICA", "")], [])
+        self.assertNotIn("secret", json.dumps(snap))
+
+    def test_tune_through_node_talker(self):
+        nt = self.fake()
+        code, r = lh.do_fav_tune(0)
+        self.assertEqual(code, 200, r)
+        self.assertEqual(nt.got[-1], {"action": "fav-tune", "mode": "DMR", "num": "31665", "label": "Hams",
+                                      "net": "TGIF Two"})
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_fav_tune(9)
+        self.assertEqual(code, 200, r)
+        self.assertEqual(nt.got[-1], {"action": "fav-tune", "mode": "M17", "num": "M17-USA", "label": "M17 USA",
+                                      "module": "C"})
+        lh._TUNE_LAST[0] = -1e9
+        self.assertEqual(lh.do_fav_tune(10)[0], 200)
+        self.assertEqual(nt.got[-1]["mode"], "ZELLO")
+        lh._TUNE_LAST[0] = -1e9
+        self.assertEqual(lh.do_fav_tune(40)[0], 404)
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("hamsunited", "31665", "")
+        self.assertEqual(code, 200, r)
+        self.assertEqual(nt.got[-1], {"action": "fav-tune", "mode": "DMR", "num": "31665", "label": "TG 31665",
+                                      "net": "Ham United"})
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_tune("tgif", "666", "")
+        self.assertEqual(code, 409)
+        self.assertEqual(r["error"], "Recording in progress")
+
+    def test_status_from_node_talker(self):
+        nt = self.fake()
+        st = lh.tune_status(lh.HUB.settings)
+        self.assertEqual(st["tuner"], "Node Talker")
+        self.assertEqual(st["on"], {"tgif": "31665"})
+        self.assertEqual(st["favs_on"], [0, 4])
+        nt.ntstatus = {"mode": "SVX", "target": "SVX|240", "tune": "240", "links": []}
+        lh._TUNE_STATUS["at"] = -1e9
+        st = lh.tune_status(lh.HUB.settings)
+        self.assertEqual(st["on"], {"svxlink": "240"})
+        self.assertEqual(st["favs_on"], [6])
+        nt.ntstatus = {"mode": "M17", "target": "M17|M17-USA", "links": []}
+        lh._TUNE_STATUS["at"] = -1e9
+        self.assertEqual(lh.tune_status(lh.HUB.settings)["favs_on"], [9])
+
+    def test_old_or_missing_node_talker(self):
+        self.assertEqual(lh.nt_port(), (8993, True))
+        nt = self.fake()
+        nt.code = 404
+        code, r = lh.do_fav_tune(3)
+        self.assertEqual(code, 409)
+        self.assertIn("0.17.11", r["error"])
+        nt.code = 200
+        self.fake(https="yes")
+        lh._TUNE_LAST[0] = -1e9
+        code, r = lh.do_fav_tune(3)
+        self.assertEqual(code, 503)
+        self.assertIn("Node Talker did not answer", r["error"])
+
+    def test_node_controller_mapping(self):
+        s = {"favs": {"source": "nc"}}
+        fav = {"lists": {}, "servers": [{"name": "TGIF Two", "address": "prime.tgif.network:62031", "url": ""}]}
+        items = lh.fav_items(self.nt)
+        body, err = lh.fav_body("nc", items[0], fav, {})
+        self.assertEqual(body["net"], {"name": "TGIF Two", "address": "prime.tgif.network:62031",
+                                       "password": "", "url": ""})
+        self.assertIsNone(lh.fav_body("nc", items[2], fav, {})[0])
+        self.assertEqual(lh.fav_body("nc", items[5], fav, {})[0],
+                         {"action": "connect", "mode": "EchoLink", "node": "9999", "name": "Echo test"})
+        self.assertEqual(lh.fav_body("nc", items[7], fav, {})[0],
+                         {"action": "dvs-tune", "mode": "YSF", "tg": "US-AMERICA", "name": "America Link"})
+        self.assertEqual(lh.fav_body("nc", items[9], fav, {})[0],
+                         {"action": "m17-connect", "reflector": "M17-USA", "module": "C", "name": "M17 USA"})
+        self.assertIn("Zello", lh.fav_body("nc", items[10], fav, {})[1])
+        general = dict(items[0], net="")
+        self.assertEqual(lh.fav_body("nc", general, fav, {"server": "TGIF Two"})[0]["net"]["name"], "TGIF Two")
+        self.assertIsNone(lh.fav_body("nc", general, fav, {})[0])
+        self.assertEqual(lh.fav_source(s), "nc")
 
 
 class TuneCase(unittest.TestCase):
@@ -1617,7 +1816,13 @@ class HttpCase(unittest.TestCase):
         self.assertIn("tune", json.loads(body))
         st, _, body = self.req("GET", "/api/tune-status", headers={"Cookie": cookie})
         self.assertEqual(st, 200)
-        self.assertEqual(set(json.loads(body)), {"ok", "tune", "on"})
+        self.assertEqual(set(json.loads(body)), {"ok", "tune", "on", "favs_on", "tuner"})
+        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": 60}, {"fav": 1.5}):
+            st, _, body = self.req("POST", "/api/tune", bad, {"Cookie": cookie})
+            self.assertEqual(st, 400, bad)
+            self.assertIn("message", json.loads(body))
+        st, _, body = self.req("POST", "/api/tune", {"fav": 0}, {"Cookie": cookie})
+        self.assertEqual(st, 404)
         lh.HUB.settings["view_open"] = True
         st, _, body = self.req("GET", "/api/snapshot")
         self.assertNotIn("tune", json.loads(body))

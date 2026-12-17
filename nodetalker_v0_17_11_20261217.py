@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.10"
+VERSION = "0.17.11"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -7150,6 +7150,68 @@ def tune_connect(b):
     except ValueError:
         return r
     return _set_active(f, r)
+
+
+def _local_same(a, b):
+    return " ".join(str(a or "").split()).upper() == " ".join(str(b or "").split()).upper()
+
+
+def local_find_fav(b):
+    mode = _mode_of(b.get("mode"))
+    num = str(b.get("num", "") or "").strip()
+    net = str(b.get("net", "") or "").strip()
+    mod = str(b.get("module", "") or "").strip()
+    for i, f in enumerate(fav_load()):
+        if f["mode"] != mode:
+            continue
+        if f["num"].isdigit() and num.isdigit():
+            if int(f["num"]) != int(num):
+                continue
+        elif not _local_same(f["num"], num):
+            continue
+        if mode == "DMR" and net and not _local_same(f.get("net"), net):
+            continue
+        if mode == "M17" and mod and not _local_same(f.get("module"), mod):
+            continue
+        return i
+    return None
+
+
+def local_tune(b):
+    rec = recorder_busy()
+    if rec:
+        return {"ok": False, "error": recording_text(rec)}
+    need = rec_confirm_needed("/api/tune", {"mode": b.get("mode")})
+    if need:
+        return {"ok": False, "error": need["message"] + " Tune it from Node Talker to go ahead."}
+    try:
+        i = local_find_fav(b)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if i is not None:
+        f = fav_load()[i]
+        log_event(f"Local tool asks to tune favorite {fav_name(f)}", "info")
+        return fav_connect(i)
+    log_event(f"Local tool asks to tune {str(b.get('mode'))[:10]} {str(b.get('num'))[:20]}", "info")
+    return tune_connect({k: b.get(k) for k in ("mode", "num", "net", "label", "module")})
+
+
+def local_tune_status():
+    node = main_node()
+    ok, links = rpt_links(node) if node else (False, [])
+    return {"ok": True, "message": json.dumps({
+        "mode": _solo["mode"], "target": _solo["target"], "tune": _solo["tune"], "name": _solo["name"],
+        "nc": bool(nc_running(cached=True)), "node": node or "",
+        "links": [x["node"] for x in links if not str(x.get("state", "")).upper().startswith("CONNECTING")][:50]})}
+
+
+def local_action(b):
+    act = str(b.get("action", ""))
+    if act == "fav-tune":
+        return local_tune(b)
+    if act == "tune-status":
+        return local_tune_status()
+    return {"ok": False, "error": f"Unknown local action '{act[:40]}'"}
 
 
 def tune_save(b):
@@ -14617,10 +14679,37 @@ class Handler(BaseHTTPRequestHandler):
             ws.send(8, struct.pack(">H", ws.close_code) if ws.close_code else b"")
             ws.closed = True
 
+    def _local_action(self):
+        peer = _parse_ip(self._peer())
+        sent = self.headers.get("X-ASL-DVS-Local-Key", "")
+        key = _read_local_key()
+        if peer is None or not peer.is_loopback or self._proxied() or len(key) < 32 or not sent \
+                or not secrets.compare_digest(sent.encode("utf-8", "replace"), key.encode("ascii", "replace")):
+            self.close_connection = True
+            log_event(f"Local API: refused a request from {self._ip()}", "warn")
+            self._json(403, {"ok": False, "error": "Forbidden", "message": "Forbidden"})
+            return
+        body = self._read_json()
+        if not isinstance(body, dict):
+            self.close_connection = True
+            self._json(400, {"ok": False, "error": "Bad JSON body.", "message": "Bad JSON body."})
+            return
+        try:
+            r = local_action(body)
+        except Exception as exc:
+            log_event(f"Local API error: {exc}", "err")
+            r = {"ok": False, "error": "Node Talker could not do that."}
+        ok = bool(isinstance(r, dict) and r.get("ok"))
+        msg = str((r or {}).get("message") or (r or {}).get("error") or "")
+        self._json(200 if ok else 400, {"ok": ok, "message": msg, **({} if ok else {"error": msg})})
+
     def do_POST(self):
         if self._wan_refused():
             return
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/local/action":
+            self._local_action()
+            return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self.close_connection = True
             self._json(403, {"ok": False, "error": "Missing X-Requested-With header."})

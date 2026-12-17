@@ -21,7 +21,7 @@ EXPECT = {
     "sysmon_pi02w": {"xfo": "", "referrer": "", "csp": False, "login_guard": "json",
                      "after_login": ("/api/config", "json")},
     "nodetalker": {"xfo": "SAMEORIGIN", "referrer": "", "csp": False, "login_guard": "xhr",
-                   "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
+                   "proxy_loopback": True, "local_api": True, "after_login": ("/api/logout", "xhr")},
     "amp_nodetalker": {"xfo": "SAMEORIGIN", "referrer": "", "csp": False, "login_guard": "xhr",
                        "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
     "noderecorder": {"xfo": "SAMEORIGIN", "referrer": "", "csp": False, "login_guard": "xhr",
