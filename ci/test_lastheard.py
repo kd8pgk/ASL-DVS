@@ -1088,6 +1088,72 @@ class LhFromCase(unittest.TestCase):
         self.assertIsNone(lh.fav_lists(self.s)["nt"])
 
 
+class YsfHostsCase(unittest.TestCase):
+    TEXT = ("# Last Update: 2026-12-17\n"
+            "55295;US TOADS;Toads;44.1.2.3;42000;004;http://ysf.toads.site/\n"
+            "40557;US-Ohio-Link;Ohio;98.30.116.247;42002;010;https://ysf.ke8o.net\n"
+            "00001;No link;x;1.2.3.4;42000;001;\n"
+            "00002;Bad link;x;1.2.3.5;42000;001;javascript:alert(1)\n"
+            "junk line\n")
+
+    def setUp(self):
+        self.path = os.path.join(TMP, "YSFHosts.txt")
+        with open(self.path, "w") as fh:
+            fh.write(self.TEXT)
+        pt = unittest.mock.patch.object(lh, "YSF_HOSTS", (os.path.join(TMP, "no-ysf.txt"), self.path))
+        pt.start()
+        self.addCleanup(pt.stop)
+        gi = unittest.mock.patch.dict(lh.GW_INI, {"YSF": (os.path.join(TMP, "no-gw.ini"), TMP),
+                                                  "P25": (os.path.join(TMP, "no-p25.ini"), TMP)})
+        gi.start()
+        self.addCleanup(gi.stop)
+
+    def test_gateway_ini_names_the_files(self):
+        ysf = "[General]\nHosts=/etc/nope.txt\n[YSF Network]\nHosts=MyHosts.txt\n[FCS Network]\nRooms=FCSRooms.txt\n"
+        self.assertEqual(lh.gw_ini_hosts("YSF", ysf), (os.path.join(TMP, "MyHosts.txt"), ""))
+        p25 = "[Network]\nHostsFile1=/var/lib/mmdvm/P25Hosts.txt\nHostsFile2='Private.txt'\n"
+        self.assertEqual(lh.gw_ini_hosts("P25", p25), ("/var/lib/mmdvm/P25Hosts.txt", os.path.join(TMP, "Private.txt")))
+        self.assertEqual(lh.gw_ini_hosts("P25", "[Network]\nHosts=Old.txt\n"), (os.path.join(TMP, "Old.txt"), ""))
+        ini = os.path.join(TMP, "gw-p25.ini")
+        with open(ini, "w") as fh:
+            fh.write("[Network]\nHostsFile1=Main.txt\nHostsFile2=/x/Private.txt\n")
+        with unittest.mock.patch.dict(lh.GW_INI, {"P25": (ini, TMP)}):
+            self.assertEqual(lh.hosts_files("P25", ("/var/lib/mmdvm/P25Hosts.txt",)),
+                             ["/x/Private.txt", os.path.join(TMP, "Main.txt"), "/var/lib/mmdvm/P25Hosts.txt"])
+        self.assertEqual(lh.hosts_files("P25", ("/a/P25Hosts.txt", "/b/P25Hosts.txt")),
+                         [os.path.join(TMP, "P25Hosts.txt"), "/a/P25Hosts.txt", "/b/P25Hosts.txt"])
+
+    def test_ysf_file_named_in_the_ini_is_used(self):
+        other = os.path.join(TMP, "IniHosts.txt")
+        with open(other, "w") as fh:
+            fh.write("55295;US TOADS;x;44.1.2.3;42000;004;https://from.ini.example/\n")
+        ini = os.path.join(TMP, "gw-ysf.ini")
+        with open(ini, "w") as fh:
+            fh.write("[YSF Network]\nHosts=IniHosts.txt\n")
+        with unittest.mock.patch.dict(lh.GW_INI, {"YSF": (ini, TMP)}):
+            self.assertEqual(lh.ysf_dash("55295", "", lh.ysf_hosts()), "https://from.ini.example/")
+
+    def test_parse(self):
+        m = lh.ysf_hosts_parse(self.TEXT)
+        self.assertEqual(m["55295"], "http://ysf.toads.site/")
+        self.assertEqual(m["98.30.116.247:42002"], "https://ysf.ke8o.net")
+        self.assertNotIn("00001", m)
+        self.assertNotIn("00002", m)
+
+    def test_dashboard_found_by_number_address_or_name(self):
+        hosts = lh.ysf_hosts()
+        self.assertEqual(lh.ysf_dash("55295", "", hosts), "http://ysf.toads.site/")
+        self.assertEqual(lh.ysf_dash("98.30.116.247:42002", "", hosts), "https://ysf.ke8o.net")
+        self.assertEqual(lh.ysf_dash("9.9.9.9:42000", "40557", hosts), "https://ysf.ke8o.net")
+        self.assertEqual(lh.ysf_dash("9.9.9.9:42000", "", hosts), "http://9.9.9.9")
+        self.assertEqual(lh.ysf_dash("12345", "", hosts), "")
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        self.assertEqual(feed.base_url("55295", {"url": "", "ref": ""}, feed.hosts()), "http://ysf.toads.site/")
+        self.assertEqual(feed.base_url("55295", {"url": "http://own.example.org", "ref": ""}, feed.hosts()),
+                         "http://own.example.org")
+        self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "55295", "ref": ""}), "http://ysf.toads.site/")
+
+
 class BoardEarlyCase(unittest.TestCase):
     def test_every_favorite_shows_before_the_dashboards_answer(self):
         path = os.path.join(TMP, "ysfearly.conf")

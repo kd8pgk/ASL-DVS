@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3230,6 +3230,107 @@ def ysf_guess_url(addr):
     return url if m17_good_url(url) else ""
 
 
+YSF_HOSTS = ("/var/lib/mmdvm/YSFHosts.txt", "/opt/YSFGateway/YSFHosts.txt", "/usr/local/etc/YSFHosts.txt")
+GW_INI = {"YSF": ("/opt/YSFGateway/YSFGateway.ini", "/opt/YSFGateway"),
+          "P25": ("/opt/P25Gateway/P25Gateway.ini", "/opt/P25Gateway"),
+          "NXDN": ("/opt/NXDNGateway/NXDNGateway.ini", "/opt/NXDNGateway")}
+
+
+def gw_path(val, base):
+    val = "".join(ch for ch in str(val or "") if ord(ch) >= 32).strip().strip('"').strip("'")
+    if not val:
+        return ""
+    return os.path.normpath(val if os.path.isabs(val) else os.path.join(base, val))
+
+
+def gw_ini_hosts(mode, text):
+    base = GW_INI[mode][1]
+    section, main, priv, alt = "", "", "", ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip().lower()
+        if mode == "YSF":
+            if "network" in section and key in ("hosts", "ysfhosts") and not main:
+                main = gw_path(val, base)
+        elif key == "hostsfile1" and not main:
+            main = gw_path(val, base)
+        elif key == "hostsfile2" and not priv:
+            priv = gw_path(val, base)
+        elif key in ("hosts", "hostsfile") and not alt:
+            alt = gw_path(val, base)
+    return main or alt, priv
+
+
+def hosts_files(mode, fallback):
+    ini, base = GW_INI[mode]
+    try:
+        with open(ini, "r", encoding="utf-8", errors="replace") as f:
+            main, priv = gw_ini_hosts(mode, f.read(256 * 1024))
+    except OSError:
+        main, priv = "", ""
+    out = []
+    first = main or fallback[0]
+    for p in (priv, main, os.path.join(base, os.path.basename(first))) + tuple(fallback):
+        if p and p not in out:
+            out.append(p)
+    return out
+_ysf_hosts_cache = {"stamp": None, "map": {}}
+
+
+def ysf_hosts_parse(text):
+    out = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [x.strip() for x in line.split(";")]
+        if len(parts) < 7 or not (parts[0].isdigit() and len(parts[0]) <= 7):
+            continue
+        link = next((x for x in parts[6:] if re.match(r"(?i)^https?://\S+$", x)), "")
+        if not link or not m17_good_url(link[:300]):
+            continue
+        link = link[:300]
+        out.setdefault(parts[0], link)
+        addr, port = parts[3], parts[4]
+        if addr and port.isdigit() and not any(ch.isspace() for ch in addr):
+            out.setdefault(("%s:%s" % (addr, port)).lower(), link)
+    return out
+
+
+def ysf_hosts():
+    for path in hosts_files("YSF", YSF_HOSTS):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        stamp = (path, st.st_mtime_ns, st.st_size)
+        if stamp != _ysf_hosts_cache["stamp"]:
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    found = ysf_hosts_parse(f.read(4 * 1024 * 1024))
+            except OSError:
+                continue
+            _ysf_hosts_cache.update(stamp=stamp, map=found)
+        return _ysf_hosts_cache["map"]
+    _ysf_hosts_cache.update(stamp=None, map={})
+    return {}
+
+
+def ysf_dash(num, ref, hosts):
+    for k in (str(num or "").lower(), ref or ""):
+        if k and hosts.get(k):
+            return hosts[k]
+    return ysf_guess_url(num)
+
+
 def ysf_watch_list(items):
     out = OrderedDict()
     for it in items or []:
@@ -3259,8 +3360,11 @@ class YsfFeed(BoardFeed):
     def watched(self):
         return ysf_watch_list(fav_items_lh())
 
+    def hosts(self):
+        return ysf_hosts()
+
     def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else ysf_guess_url(ref)
+        return info["url"] if m17_good_url(info["url"]) else ysf_dash(ref, info.get("ref"), hosts)
 
     def read(self, url, mem, now):
         page = ysf_table(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), now)
@@ -3330,7 +3434,7 @@ class TgBoardFeed(YsfFeed):
         return tg_watch_list(self.MODE, fav_items_lh())
 
     def hosts(self):
-        return tg_hosts(TG_HOSTS[self.MODE])
+        return tg_hosts(hosts_files(self.MODE, TG_HOSTS[self.MODE]))
 
     def base_url(self, ref, info, hosts):
         return info["url"] if m17_good_url(info["url"]) else tg_guess_url(hosts.get(ref))
@@ -3802,11 +3906,11 @@ def fav_auto_from(it):
     if mode == "M17":
         return m17_hosts().get(num.upper(), "")
     if mode == "YSF":
-        return ysf_guess_url(num)
+        return ysf_dash(num, it.get("ref"), ysf_hosts())
     if mode == "DSTAR":
         return dstar_guess_url(dstar_split(num)[0])
     if mode in ("P25", "NXDN"):
-        return tg_guess_url(tg_hosts(TG_HOSTS[mode]).get(num))
+        return tg_guess_url(tg_hosts(hosts_files(mode, TG_HOSTS[mode])).get(num))
     return ""
 
 

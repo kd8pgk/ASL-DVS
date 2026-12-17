@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_28_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_29_0_20261217.py`. Newest entries first.
+
+## 0.29.0 (2026-12-17)
+
+- **YSF dashboards from the node's YSF hosts file.** A YSF favorite with no dashboard of its own (and no **Last heard from** typed in Settings) now takes the dashboard link from `YSFHosts.txt` (found the way Node Controller finds it: the file named by `Hosts=` in the network section of `/opt/YSFGateway/YSFGateway.ini`, else that name in `/opt/YSFGateway/`, else `/var/lib/mmdvm/YSFHosts.txt`, `/opt/YSFGateway/` or `/usr/local/etc/`; read again when it changes). It is matched by the favorite's number (`US TOADS|55295`), its address and port (`98.30.116.247:42002`), or the five-digit number at the start of its name (`40557 US-Ohio-Link`). Only an `http://` or `https://` link in the file is used. With no match, Last Heard still guesses from the reflector's address as before. The greyed value in Settings shows the link found.
+- **P25 and NXDN hosts files are found the same way.** `HostsFile1` (or `Hosts`) and `HostsFile2` in `/opt/P25Gateway/P25Gateway.ini` and `/opt/NXDNGateway/NXDNGateway.ini` are read first, the private `HostsFile2` ahead of the main list, then the fixed places used before.
+- Tests: `YsfHostsCase` (the hosts file, the gateway .ini files and the order the files are tried).
 
 ## 0.28.0 (2026-12-17)
 
