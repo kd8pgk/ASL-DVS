@@ -1,6 +1,14 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_128_20261211.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_129_20261217.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.129 (2026-12-17)
+
+SvxLink talkgroups from the local API. This is a release: a new local action. Full build only.
+
+- **`svx-tune` local action.** A tool on the node (Last Heard 0.17.0) can pick an SvxLink talkgroup through `/api/local/action` with the node's local key: `{"action":"svx-tune","tg":"240","name":"Chat"}`. It does what the SVX tab's Connect does (opens the SVX tab, links the SvxLink bridge, sends `91<TG>#`), with the same checks: SvxLink installed, a valid talkgroup, a reflector set up. A recording in progress refuses it with the usual message unless the override is on.
+- **`dvs-status` carries `svx_tg`**, the SvxLink talkgroup picked while the SVX tab is open (empty otherwise), so a tool can show what the node is on.
+- **Mixed versions:** an older Node Controller answers `svx-tune` with "Unknown local action", which Last Heard shows as too old.
 
 ## 9.3.128 (2026-12-11)
 

@@ -189,6 +189,43 @@ class TabFlow(Base):
         self.assertTrue(st["svx_ready"])
 
 
+class LocalApi(Base):
+    def setUp(self):
+        super().setUp()
+        self.real_rec = nc.recorder_busy
+        self.rec = None
+        nc.recorder_busy = lambda: self.rec
+
+    def tearDown(self):
+        nc.recorder_busy = self.real_rec
+        super().tearDown()
+
+    def test_local_tool_picks_a_talkgroup_and_sees_it(self):
+        import json
+        ok, msg = nc.action_local({"action": "svx-tune", "tg": "240", "name": "Chat"})
+        self.assertTrue(ok, msg)
+        self.assertEqual(self.sent, ["91240#"])
+        d = json.loads(nc.action_local({"action": "dvs-status"})[1])
+        self.assertEqual((d["page"], d["svx_tg"]), ("SVX", "240"))
+        nc._enter_page("ASL")
+        self.assertEqual(json.loads(nc.action_local({"action": "dvs-status"})[1])["svx_tg"], "")
+
+    def test_local_svx_tune_is_checked(self):
+        self.assertFalse(nc.action_local({"action": "svx-tune", "tg": "x1"})[0])
+        nc.set_state(has_svx=False)
+        ok, msg = nc.action_local({"action": "svx-tune", "tg": "240"})
+        self.assertFalse(ok)
+        self.assertIn("not installed", msg)
+        self.assertEqual(self.sent, [])
+
+    def test_a_recording_blocks_the_local_svx_tune(self):
+        self.rec = {"entry": "Net", "elapsed": 65, "end": ""}
+        ok, msg = nc.action_local({"action": "svx-tune", "tg": "240"})
+        self.assertFalse(ok)
+        self.assertIn("A recording is in progress", msg)
+        self.assertEqual(self.sent, [])
+
+
 class SendToThePty(unittest.TestCase):
     def setUp(self):
         self.saved = nc.SVX_CTRL_PTY
