@@ -113,7 +113,7 @@ class SettingsCheck(unittest.TestCase):
         new["networks"]["brandmeister"]["history"] = ""
         out = lh.check_settings(new, cur)
         self.assertEqual(out["networks"]["tgif"]["poll"], 15)
-        self.assertEqual(out["networks"]["brandmeister"]["history"], 200)
+        self.assertEqual(out["networks"]["brandmeister"]["history"], 10)
 
     def test_public_settings_hide_the_server(self):
         new = lh.public_settings(self.cur())
@@ -842,6 +842,20 @@ class RowsKeptCase(unittest.TestCase):
             os.remove(lh.CONF_PATH)
         self.assertEqual((n["tgif"]["keep"], n["brandmeister"]["keep"], n["hamsunited"]["keep"]), (10, 50, 200))
         self.assertTrue(lh.check_network("tgif", {"keep": 200}, n["tgif"])["keep10"])
+
+    def test_past_key_ups_follow(self):
+        nets = lh.default_settings()["networks"]
+        self.assertEqual((nets["brandmeister"]["history"], nets["tgif"]["history"]), (10, 10))
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": {"tgif": {"history": 200}, "brandmeister": {"history": 50},
+                                    "hamsunited": {"history": 200, "hist10": True}}}, fh)
+        try:
+            n = lh.load_settings()["networks"]
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertEqual((n["tgif"]["history"], n["brandmeister"]["history"], n["hamsunited"]["history"]),
+                         (10, 50, 200))
+        self.assertTrue(lh.check_network("tgif", {"history": 200}, n["tgif"])["hist10"])
 
 
 class DstarCase(unittest.TestCase):
