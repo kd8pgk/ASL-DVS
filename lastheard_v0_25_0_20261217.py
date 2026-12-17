@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -996,7 +996,7 @@ DEFAULT_NETWORKS = OrderedDict([
     ("brandmeister", {
         "name": "STFU", "type": "bm", "enabled": True,
         "url": "https://api.brandmeister.network", "path": "/lh",
-        "join": "everything", "history": 200,
+        "join": "everything", "history": 10,
         "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
         "tgs": "", "calls": "", "keep": 10, "nc_lists": ["STFU"],
         "webview": False, "page_url": "https://brandmeister.network/?page=lh",
@@ -1005,7 +1005,7 @@ DEFAULT_NETWORKS = OrderedDict([
     ("tgif", {
         "name": "TGIF", "type": "tgif", "enabled": True,
         "url": "https://prime.tgif.network", "poll": 15, "utc": True,
-        "path": "/socket.io", "join": "", "event": "", "history": 200,
+        "path": "/socket.io", "join": "", "event": "", "history": 10,
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
         "tgs": "", "calls": "", "keep": 10, "nc_lists": ["NET_TGIF", "DMR"],
         "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
@@ -1099,6 +1099,7 @@ def default_settings():
     for nd in nets.values():
         nd["all_tgs"] = False
         nd["keep10"] = True
+        nd["hist10"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
             "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER)}
 
@@ -1157,6 +1158,9 @@ def load_settings():
             if nd.get("keep") == 200 and not nd.get("keep10"):
                 merged["keep"] = 10
             merged["keep10"] = True
+            if nd.get("history") == 200 and not nd.get("hist10"):
+                merged["history"] = 10
+            merged["hist10"] = True
             if "all_tgs" not in nd:
                 merged["all_tgs"] = nd.get("nc_lists") == [] and not str(nd.get("tgs") or "").strip()
                 if nd.get("nc_lists") == []:
@@ -1816,11 +1820,11 @@ class TgifFeed(SocketIOFeed):
                     raise WSClosed("TGIF did not let us in (status %s)" % str(data)[:20])
                 self.fails = 0
                 self.status("live", "Live")
-                if _int(self.nd.get("history"), 200) > 0:
+                if _int(self.nd.get("history"), 10) > 0:
                     ws.send_text("42" + json.dumps(["cli-state", {"scope": "*", "page": "lastheard",
                                                                   "action": "lh-backlog"}]))
             elif name == "lastheard_backlog" and isinstance(data, list):
-                amount = max(0, min(500, _int(self.nd.get("history"), 200)))
+                amount = max(0, min(500, _int(self.nd.get("history"), 10)))
                 rows = []
                 for p in data[-amount:] if amount else []:
                     if isinstance(p, dict) and _int(p.get("repeater_id")) != 0:
@@ -4499,6 +4503,7 @@ def check_network(nid, nd, old):
                 raise SettingsError("%s: time zone must look like America/Chicago" % label)
             out[k] = s
     out["keep10"] = True
+    out["hist10"] = True
     if 0 < out.get("reload", 0) < 30:
         out["reload"] = 30
     if not out.get("name"):

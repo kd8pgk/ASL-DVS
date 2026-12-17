@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_24_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_25_0_20261217.py`. Newest entries first.
+
+## 0.25.0 (2026-12-17)
+
+- **Past key-ups loaded on connect now defaults to 10** on STFU (BrandMeister) and TGIF (it was 200), to match Rows kept: the extra 190 were fetched and then dropped. A saved network still on the old default of 200 moves to 10 once; a value you chose is kept.
+- Tests: `RowsKeptCase` adds the past key-ups default and its move.
 
 ## 0.24.0 (2026-12-17)
 
