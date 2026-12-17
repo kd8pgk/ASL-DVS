@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_13_0_20261216.py`. Newest entries first.
+Current file: `lastheard_v0_14_0_20261217.py`. Newest entries first.
+
+## 0.14.0 (2026-12-17)
+
+- **Active now is a column.** The strip across the top is now a column on the left of the Overview (15% of the width, 180 to 280 px), one card per running network: its name, how many more are on air (+N), and the newest key-up on up to two lines, or "quiet, last 3m ago". Live networks first; a click opens that network.
+- **Three tabs: Overview, Networks ▾, Settings.** **Networks** opens a menu of every network, grouped AllStar, SvxLink and DMR, each with its status dot; the one picked shows on its own and the button reads **Networks: TGIF**. Links to a network's own view (`#net-tgif`) still work.
+- **Change a column from its title.** Each Overview column title (**TGIF ▾**) opens the same menu: pick a network to show it there (one already shown elsewhere swaps places), **Close this column**, or **Use the node's columns**. A **+** on the last column adds one, up to 4. The choice is kept in this browser only (`localStorage`), needs no login and changes no one else's view; the Settings **Slots** are the node's starting columns.
+- **Phone.** Active now and one network column side by side; swipe for the other columns.
+- **Menus stay on screen.** Every menu is measured and kept 8 px inside the window, opens upward or to the left near an edge, and scrolls when still too tall (checked down to 320 by 480). Esc, Tab or a click outside closes it; arrow keys, Home and End move through it.
 
 ## 0.13.0 (2026-12-16)
 
