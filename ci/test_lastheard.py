@@ -711,7 +711,8 @@ class M17Case(unittest.TestCase):
                 unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
             feed.start()
             try:
-                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("m17", [])) == 4))
+                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("m17", [])) == 4 and
+                                         not any(r.get("wait") for r in lh.HUB.boards["m17"])))
                 first = lh.HUB.boards["m17"]
                 html["page"] = m17_mrefd([("KB2OIE-9", "C", "2026-12-17 12:01", "1 minute")])
                 self.assertTrue(wait_for(lambda: not lh.HUB.boards["m17"][0]["live"]))
@@ -1000,7 +1001,8 @@ class YsfCase(unittest.TestCase):
                 unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
             feed.start()
             try:
-                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("ysf", [])) == 3))
+                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("ysf", [])) == 3 and
+                                         not any(r.get("wait") for r in lh.HUB.boards["ysf"])))
                 first = lh.HUB.boards["ysf"]
                 html["page"] = ysf_dg9vh([("2026-12-17 12:00:40", "W8&Oslash;AB", "ALL", "GW", "31")])
                 self.assertTrue(wait_for(lambda: not lh.HUB.boards["ysf"][0]["live"]))
@@ -1013,6 +1015,49 @@ class YsfCase(unittest.TestCase):
         self.assertEqual(first[2]["err"], "No dashboard address in the favorite")
         self.assertEqual(lh.HUB.boards["ysf"][0]["call"], "W80AB")
         self.assertEqual(lh.HUB.status["ysf"]["state"], "live")
+
+
+class BoardEarlyCase(unittest.TestCase):
+    def test_every_favorite_shows_before_the_dashboards_answer(self):
+        path = os.path.join(TMP, "ysfearly.conf")
+        with open(path, "w") as fh:
+            fh.write("[YSF]\nYSF Parrot|nlparrot204z.ddns.net:42002|ysf.kr1p.org\n"
+                     "YSF US TOADS|55295|ysf.toads.site\nOhio Link|40557\n")
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.boards.clear()
+        lh.HUB.status.pop("ysf", None)
+        gate, seen = threading.Event(), []
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        feed.stopping.wait = lambda s=None: time.sleep(0.02)
+
+        def slow(url, *a, **k):
+            seen.append(url)
+            gate.wait(5)
+            raise OSError("unreachable")
+        with unittest.mock.patch.object(lh, "NT_FAV_CONF", path), \
+                unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
+                unittest.mock.patch.object(lh, "http_get_text", side_effect=slow):
+            feed.start()
+            try:
+                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("ysf", [])) == 3))
+                early = lh.HUB.boards["ysf"]
+                state = lh.HUB.status["ysf"]["state"]
+                self.assertTrue(wait_for(lambda: seen))
+            finally:
+                gate.set()
+                feed.stop()
+                feed.join(5)
+        self.assertEqual([r["name"] for r in early], ["YSF Parrot", "YSF US TOADS", "Ohio Link"])
+        self.assertTrue(all(r.get("wait") and not r["call"] for r in early))
+        self.assertEqual(state, "connecting")
+        self.assertEqual(seen[0], "http://ysf.kr1p.org")
+
+    def test_a_bare_dashboard_host_is_read_as_http(self):
+        self.assertEqual(lh.fav_dash_url("ysf.kr1p.org"), "http://ysf.kr1p.org")
+        self.assertEqual(lh.fav_dash_url("ysf.example.net:8080/"), "http://ysf.example.net:8080")
+        self.assertEqual(lh.fav_dash_url("https://ycs235.com"), "https://ycs235.com")
+        for bad in ("", "nodots", "bad host.org", "-x.org", "x.org:abc", "javascript:alert(1)"):
+            self.assertEqual(lh.fav_dash_url(bad), "", bad)
 
 
 def fdmr_classic(rows, active=()):

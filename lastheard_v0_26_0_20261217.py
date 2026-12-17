@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2964,12 +2964,33 @@ class BoardFeed(Feed):
     def board_row(self, key, info, got, err):
         raise NotImplementedError
 
+    def publish(self, watch, got, errs, since):
+        now = int(time.time())
+        board = []
+        for key, w in watch:
+            row = self.board_row(key, w, got.get(key[0]), errs.get(key[0], ""))
+            if key[0] not in errs:
+                row["wait"] = True
+            k = row["k"]
+            if row["live"]:
+                start = since.get(k)
+                if not start or start[0] != row["call"]:
+                    since[k] = start = (row["call"], min(row["t"], now))
+                row["t"] = start[1]
+                row["dur"] = max(0, now - start[1])
+            else:
+                since.pop(k, None)
+            board.append(row)
+        HUB.set_board(self.nid, board)
+
     def run(self):
         every = max(10, _int(self.nd.get("poll"), 30))
         mem, got, errs, since = {}, {}, {}, {}
+        first = True
         while not self.stopping.is_set():
             watch = self.watched()
             if not watch:
+                first = True
                 self.status("setup", self.EMPTY)
                 HUB.set_board(self.nid, [])
                 self.stopping.wait(60)
@@ -2979,6 +3000,10 @@ class BoardFeed(Feed):
             for key, w in watch:
                 if not urls.get(key[0]):
                     urls[key[0]] = self.base_url(key[0], w, hosts)
+            n = len(urls)
+            self.publish(watch, got, errs, since)
+            if first:
+                self.status("connecting", "Checking %d reflector%s" % (n, "" if n == 1 else "s"))
             good = 0
             for ref, url in urls.items():
                 if self.stopping.is_set():
@@ -2994,23 +3019,11 @@ class BoardFeed(Feed):
                 except Exception as e:
                     errs[ref] = "Dashboard: " + friendly(e)
                     log("%s: %s: %s", self.nid, ref, e)
+                if first:
+                    self.publish(watch, got, errs, since)
                 self.stopping.wait(M17_GAP)
-            now = int(time.time())
-            board = []
-            for key, w in watch:
-                row = self.board_row(key, w, got.get(key[0]), errs.get(key[0], ""))
-                k = row["k"]
-                if row["live"]:
-                    start = since.get(k)
-                    if not start or start[0] != row["call"]:
-                        since[k] = start = (row["call"], min(row["t"], now))
-                    row["t"] = start[1]
-                    row["dur"] = max(0, now - start[1])
-                else:
-                    since.pop(k, None)
-                board.append(row)
-            HUB.set_board(self.nid, board)
-            n = len(urls)
+            first = False
+            self.publish(watch, got, errs, since)
             if good:
                 self.status("live", "Watching %d reflector%s (every %ds)" % (n, "" if n == 1 else "s", every))
             else:
@@ -3620,6 +3633,18 @@ def _fav_num(mode, val):
     return v[:24] if v and all(ch.isalnum() or ch in " -_#." for ch in v) else ""
 
 
+def fav_dash_url(v):
+    v = str(v or "").strip()
+    if v.startswith(("http://", "https://")):
+        return v[:300]
+    host = v.rstrip("/")
+    name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if "." in name and len(host) <= 253 and all(ch.isalnum() or ch in ".-:" for ch in host) and \
+            not name.startswith((".", "-")) and (host == name or host.rsplit(":", 1)[1].isdigit()):
+        return "http://" + host
+    return ""
+
+
 def fav_items(path=None):
     try:
         with open(path or fav_path(), "r", encoding="utf-8", errors="replace") as f:
@@ -3660,15 +3685,13 @@ def fav_items(path=None):
         url, ref = "", ""
         if mode == "YSF":
             ref = ysf_ref(name)
-            if len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
-                url = parts[2][:300]
-        if mode in ("DSTAR", "P25", "NXDN") and len(parts) >= 3 and parts[2].startswith(("http://", "https://")):
-            url = parts[2][:300]
+        if mode in ("YSF", "DSTAR", "P25", "NXDN") and len(parts) >= 3:
+            url = fav_dash_url(parts[2])
         if mode == "M17":
             if len(parts) >= 4:
                 module = parts[2].upper()[:4] or "@ALL"
-                if len(parts) >= 5 and parts[4].startswith(("http://", "https://")):
-                    url = parts[4][:300]
+                if len(parts) >= 5:
+                    url = fav_dash_url(parts[4])
             else:
                 val, module = name, "@ALL"
         num = _fav_num(mode, val)
@@ -5171,7 +5194,7 @@ function isM17T(t){return ['m17','ysf','dstar','p25','nxdn'].includes(t);}
 function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf'||t==='dstar'||t==='p25'||t==='nxdn';}
 function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function tCell(n,r){return !isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
-function cCell(n,r){return isM17(n)&&!r.call?'<span class="note">'+(r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
+function cCell(n,r){return isM17(n)&&!r.call?'<span class="note">'+(r.wait?'checking':r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
 function rTitle(r){return (r.name||'')+(r.tgname?' \u00b7 '+r.tgname:'')+(r.tzq&&r.clock?' \u00b7 reflector clock':'')+(r.err?' \u00b7 '+r.err:'');}
 function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
@@ -5212,7 +5235,10 @@ function favTune(btn,i){
      if(good){S.tuneKey='';pollTune();}
    }).catch(x=>{if(x===0)return;done();tuneMsg('No answer from Last Heard','bad',9000);});
 }
-function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?tunerName()+' is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
+function favMatch(it,n,r){if(!(it.nets||[]).includes(n)||!r||!r.tg)return false;return it.mode==='M17'?String(r.tg)===it.num&&(r.mod||'@ALL')===(it.module||'@ALL'):['YSF','DSTAR','P25','NXDN'].includes(it.mode)?String(r.tg)===it.num:false;}
+function boardFav(n,r){const items=(S.favs&&S.favs.items)||[];for(let i=0;i<items.length;i++)if(favMatch(items[i],n,r))return i;return -1;}
+function boardTune(n,r,t){const i=S.auth?boardFav(n,r):-1;if(i<0)return t;const it=S.favs.items[i],here=!!(S.favOn&&S.favOn.includes(i)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+(FAVMODE[it.mode]||it.mode)+', '+favNum(it)+')';return '<button type="button" class="tgb'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
+function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(isM17(n))return boardTune(n,r,t);if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?tunerName()+' is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
 function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num:p.kind==='stfu'?'Tune STFU to TG '+num:p.kind==='svx'?'Tune SvxLink to TG '+num:'Tune DMR to TG '+num+' on '+p.label;}
 function tuneMsg(t,cls,ms){
   let m=$('tunemsg');if(!m){m=document.createElement('div');m.id='tunemsg';m.setAttribute('role','status');m.setAttribute('aria-live','polite');document.body.appendChild(m);}
@@ -5340,12 +5366,12 @@ function paintActive(){
     const name=esc(net(n).name||n);let main,chip='',more='';
     if(on.length){
       const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' \u00b7 '+tgText(n,r)+(r.tgname&&!isM17(n)?' '+r.tgname:'')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-r.t))),cnt=on.length>1?'+'+(on.length-1):'';
-      if(canTune(n,r))chip=tgCell(n,r);
+      if(canTune(n,r)||isM17(n)&&boardFav(n,r)>=0)chip=tgCell(n,r);
       const lt=liveTgs(n,on);
       if(cnt&&lt.length&&(lt.length>1||!chip))more='<button type="button" class="tgb anmore" data-more="'+esc(n)+'" aria-haspopup="menu" aria-expanded="false" title="'+esc(cnt+' more on air - pick one to tune')+'">'+esc(cnt)+' \u25BE</button>';
       main='<button type="button" class="ango" data-go="'+esc(n)+'" title="'+esc(w+(cnt?' \u00b7 '+cnt+' more on air':''))+'"><span class="dot live"></span><b>'+name+'</b><span class="w">'+esc(w)+'</span>'+(cnt&&!more?'<span class="k">'+esc(cnt)+'</span>':'')+'</button>';
     }else{
-      const lr=rows.find(x=>canTune(n,x));if(lr)chip=tgCell(n,lr,'last ');
+      const lr=isM17(n)?rows.filter(x=>x.call&&boardFav(n,x)>=0).reduce((m,x)=>!m||(x.t||0)>(m.t||0)?x:m,null):rows.find(x=>canTune(n,x));if(lr)chip=tgCell(n,lr,'last ');
       main='<button type="button" class="ango" data-go="'+esc(n)+'"><span class="dot"></span><b>'+name+'</b><span class="w">'+(last?'quiet, last '+ago(Math.max(0,Math.round(now-last))):'quiet')+'</span></button>';
     }
     return '<div class="an'+(on.length?' on':'')+'" data-n="'+esc(n)+'">'+main+(chip||more?'<div class="ant">'+chip+more+'</div>':'')+'</div>';
