@@ -1336,22 +1336,22 @@ class ActiveNow(unittest.TestCase):
 
     def test_settings_are_checked_and_kept(self):
         cur = lh.default_settings()
-        self.assertEqual(cur["active"], {"off": [], "all": False})
+        self.assertEqual(cur["active"], {"off": [], "all": False, "hide": False, "w": 0, "fs": 100})
         new = {"slots": cur["slots"], "networks": cur["networks"],
                "active": {"off": ["tgif", "nope", "tgif", 5], "all": "yes"}}
         out = lh.check_settings(new, cur)
-        self.assertEqual(out["active"], {"off": ["tgif"], "all": False})
+        self.assertEqual(out["active"], {"off": ["tgif"], "all": False, "hide": False, "w": 0, "fs": 100})
         out = lh.check_settings(dict(new, active={"off": [], "all": True}), cur)
         self.assertTrue(out["active"]["all"])
         kept = lh.check_settings({"slots": cur["slots"], "networks": cur["networks"]}, out)
         self.assertEqual(kept["active"], out["active"])
-        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "all": False})
+        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "all": False, "hide": False, "w": 0, "fs": 100})
 
     def test_saved_and_read_back(self):
         s = lh.default_settings()
         s["active"] = {"off": ["tgif"], "all": True}
         lh.write_settings(s)
-        self.assertEqual(lh.load_settings()["active"], {"off": ["tgif"], "all": True})
+        self.assertEqual(lh.load_settings()["active"], {"off": ["tgif"], "all": True, "hide": False, "w": 0, "fs": 100})
 
     def test_all_keeps_filtered_traffic_apart(self):
         lh.HUB.settings["networks"]["tgif"]["tgs"] = "91"
@@ -1940,9 +1940,20 @@ class FavoritesCase(unittest.TestCase):
         self.addCleanup(os.remove, self.missing)
         self.assertEqual(lh.fav_source(), "nc")
         self.assertEqual(lh.fav_source({"favs": {"source": "nt"}}), "nt")
-        self.assertEqual(lh.check_favs({"source": "x", "column": 0}), {"source": "auto", "column": True})
-        self.assertEqual(lh.check_favs({"source": "nt", "column": False}), {"source": "nt", "column": False})
-        self.assertEqual(lh.check_favs("no"), lh.DEFAULT_FAVS)
+        self.assertEqual(lh.check_favs({"source": "x", "column": 0}), {"source": "auto", "column": True, "w": 0, "fs": 100})
+        self.assertEqual(lh.check_favs({"source": "nt", "column": False}), {"source": "nt", "column": False, "w": 0, "fs": 100})
+        self.assertEqual(lh.check_favs("no"), dict(lh.DEFAULT_FAVS, w=0, fs=100))
+
+    def test_column_look(self):
+        self.assertEqual(lh.check_favs({"column": False, "w": 300, "fs": 120}),
+                         {"source": "auto", "column": False, "w": 300, "fs": 120})
+        self.assertEqual(lh.check_look({"w": 50, "fs": 500}), {"w": 140, "fs": 150})
+        self.assertEqual(lh.check_look({"w": 9999, "fs": 1}), {"w": 480, "fs": 70})
+        self.assertEqual(lh.check_look({"w": -5, "fs": "big"}), {"w": 0, "fs": 100})
+        self.assertEqual(lh.check_look({"w": True, "fs": False}), {"w": 0, "fs": 100})
+        a = lh.check_active({"off": [], "hide": True, "w": 260, "fs": 90}, {})
+        self.assertEqual((a["hide"], a["w"], a["fs"]), (True, 260, 90))
+        self.assertFalse(lh.check_active({"hide": "yes"}, {})["hide"])
 
     def test_mixed_list(self):
         items = lh.fav_items(self.nt)

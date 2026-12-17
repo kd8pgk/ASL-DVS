@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.27.0"
+VERSION = "0.28.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1101,7 +1101,7 @@ def default_settings():
         nd["keep10"] = True
         nd["hist10"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
-            "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER),
+            "active": check_active(None, nets), "favs": check_favs(None), "server": dict(DEFAULT_SERVER),
             "lh_from": {}}
 
 
@@ -1110,19 +1110,35 @@ DEFAULT_FAVS = {"source": "auto", "column": True}
 FAV_SOURCES = ("auto", "nc", "nt")
 
 
+COL_W = (140, 480)
+COL_FS = (70, 150)
+
+
+def check_look(v):
+    v = v if isinstance(v, dict) else {}
+    w = v.get("w")
+    w = int(w) if isinstance(w, (int, float)) and not isinstance(w, bool) else 0
+    w = 0 if w <= 0 else max(COL_W[0], min(COL_W[1], w))
+    fs = v.get("fs")
+    fs = int(fs) if isinstance(fs, (int, float)) and not isinstance(fs, bool) else 100
+    return {"w": w, "fs": max(COL_FS[0], min(COL_FS[1], fs))}
+
+
 def check_favs(v):
     if not isinstance(v, dict):
-        return dict(DEFAULT_FAVS)
+        return dict(DEFAULT_FAVS, **check_look(None))
     src = v.get("source")
-    return {"source": src if src in FAV_SOURCES else "auto", "column": v.get("column") is not False}
+    return dict({"source": src if src in FAV_SOURCES else "auto", "column": v.get("column") is not False},
+                **check_look(v))
 
 
 def check_active(v, nets):
     if not isinstance(v, dict):
-        return {"off": [], "all": False}
+        return dict({"off": [], "all": False, "hide": False}, **check_look(None))
     off = v.get("off")
     off = [x for x in off if isinstance(x, str) and x in nets] if isinstance(off, list) else []
-    return {"off": list(OrderedDict.fromkeys(off))[:MAX_NETWORKS], "all": v.get("all") is True}
+    return dict({"off": list(OrderedDict.fromkeys(off))[:MAX_NETWORKS], "all": v.get("all") is True,
+                 "hide": v.get("hide") is True}, **check_look(v))
 
 
 def load_settings():
@@ -5213,6 +5229,7 @@ section.on{display:flex}
 .r .g{color:var(--cyan);font-family:var(--mono);font-size:var(--fs-sm);text-align:right}
 .r.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
 .webbox{flex:1;position:relative;overflow:hidden;min-height:0;background:#fff}.webbox[hidden]{display:none}
+#act[hidden]{display:none}.cardh:has(+[hidden]){margin-bottom:0}
 .webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 .r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
@@ -5227,7 +5244,7 @@ section.on{display:flex}
 .fv.live .fn{color:var(--green);border-color:var(--green-dim)}
 .fv.live .fw{color:var(--green)}
 .fv .fn.here{border-color:var(--green);color:var(--green)}
-@media (max-width:760px){#act{flex:0 0 40%;min-width:0;max-width:none;padding:0 6px 6px}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
+@media (max-width:760px){#act,#act.w{flex:0 0 40%;min-width:0;max-width:none;padding:0 6px 6px}.col.favcol.w{flex:0 0 100%}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
 </style>
 <section id="ov" role="tabpanel"><div id="act" role="status" aria-live="off" aria-label="Active now"></div><div id="cols"></div></section>
 
@@ -5260,6 +5277,8 @@ tr.live td{background:rgba(0,255,176,.08)}
 .note{color:var(--soft);font-size:var(--fs-sm)}
 .grid2[hidden]{display:none}.cardh:has(+.grid2[hidden]){margin-bottom:0}.cardh{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}.cardh h3{margin:0}.cardh .note{flex:1}
 .grid2{display:grid;grid-template-columns:minmax(9em,14em) minmax(0,1fr);gap:8px 12px;align-items:center}
+.sl{display:flex;align-items:center;gap:10px;min-width:0}.sl input[type=range]{flex:1;min-width:0;min-height:32px;accent-color:var(--amber)}.sl output{flex:0 0 9em;color:var(--soft);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
+#act.w{flex:0 0 var(--w);min-width:0;max-width:none}.col.favcol.w{flex:0 0 var(--w);min-width:0;max-width:none}
 .lhh{grid-column:1/-1;margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--amber);letter-spacing:.06em}.lhh .note{font-weight:400;letter-spacing:0}.lhn{min-width:0;overflow-wrap:anywhere}.lhn small{display:block;color:var(--soft);font-size:var(--fs-xs)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
@@ -5460,8 +5479,10 @@ function buildOverview(){
   const cols=slots();
   $('cols').innerHTML=(favCols()?'<div class="col favcol" aria-label="Favorites"><div class="colh"><span class="dot live"></span><span class="colt" style="cursor:default">Favorites</span><span class="n" id="favc"></span></div><div class="msg">'+esc('Tunes go to '+tunerName())+'</div><div class="list" id="favl"></div></div>':'')+cols.map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><button type="button" class="colt" data-col="'+i+'" aria-haspopup="menu" aria-expanded="false" title="Change this column"><span>'+esc(net(n).name||n)+'</span><span class="cv" aria-hidden="true">\u25BE</span></button><span class="n" id="c-'+i+'"></span>'+(i===cols.length-1&&cols.length<4?'<button type="button" class="coladd" aria-haspopup="menu" aria-expanded="false" aria-label="Add a column" title="Add a column">+</button>':'')+'</div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
   slots().forEach((n,i)=>{const l=$('l-'+i);l.innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>rowHtml(n,r)).join('');});
-  watchWeb();paintActive();
+  applyLook();watchWeb();paintActive();
 }
+function lookOn(el,o){if(!el)return;const w=+(o&&o.w)||0,fs=+(o&&o.fs)||100;el.classList.toggle('w',w>0);if(w>0)el.style.setProperty('--w',Math.round(w*100/fs)+'px');else el.style.removeProperty('--w');el.style.zoom=fs===100?'':String(fs/100);}
+function applyLook(){const st=S.settings||{},a=st.active||{},a2=$('act');if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}lookOn(document.querySelector('.col.favcol'),st.favs||{});}
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
 function actBusy(){const a=$('act');return !!(a&&S.menuBtn&&a.contains(S.menuBtn));}
 function liveTgs(n,on){const m=new Map();on.slice().sort((x,y)=>y.t-x.t).forEach(r=>{if(canTune(n,r)&&!m.has(String(+r.tg)))m.set(String(+r.tg),r);});return [...m.values()];}
@@ -5559,6 +5580,7 @@ function fieldHtml(id,nd,f){
     return '<span>Talkgroups</span><span class="nclists"><label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="all_tgs"'+(nd.all_tgs?' checked':'')+'> All</label><span class="note">'+(nd.all_tgs?'Every talkgroup on this network':has?'Your favorites: '+esc(ft.join(', ')):'No favorites for this network found, so every talkgroup is shown')+'</span></span>';
   }
   if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>'+['page_w','crop_x','crop_y','crop_w'].map(g=>fieldHtml(id,nd,g)).join('');}
+  if(SLIDE[f])return slider(fid,f,+v||0,(LABEL[f]||[f])[0].replace(/ \(px\)$/,''),'data-n="'+esc(id)+'" data-f="'+f+'"');
   if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
   return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
 }
@@ -5581,21 +5603,22 @@ function buildSettings(){
   const d=draft(),nets=d.networks,ids=netOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
   let h='<h2>Settings</h2>';
   const act=d.active||(d.active={off:[],all:false});
-  h+='<div class="card"><h3>Active now</h3><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
+  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+'</div><div id="g-_act"'+(folded('_act')?' hidden':'')+'><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
   ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url);h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
-  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label></div>';
+  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label>';
+  h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+lookRows('active',act)+'</div></div></div>';
   const fv=d.favs||(d.favs={source:'auto',column:true}),ff=info.fav_files||{},sf=S.favs||{};
   const srcNote=(ff.nc?'Node Controller\'s favorites found. ':'Node Controller\'s favorites not found. ')+(ff.nt?'Node Talker\'s favorites found.':'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
-  h+='<div class="card"><h3>Favorites</h3><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
+  h+='<div class="card"><div class="cardh"><h3>Favorites</h3><span class="note">'+(fv.column===false?'Column hidden on Overview':'')+'</span>'+foldBtn('_favs')+'</div><div id="g-_favs"'+(folded('_favs')?' hidden':'')+'><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
   h+='<label for="favsrc">Favorites from</label><select id="favsrc">'+[['auto','Auto (Node Controller, else Node Talker)'],['nc','Node Controller'],['nt','Node Talker']].map(o=>'<option value="'+o[0]+'"'+(fv.source===o[0]?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
-  h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column!==false?' checked':'')+'> Show the Favorites column on Overview</label>';
+  h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+'> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+esc(srcNote)+' The DMR networks and talkgroup lists below follow the same favorites. Last heard from: leave a field empty to use the dashboard or tab Last Heard finds by itself (shown greyed), or type another one; Save to use it.</p>';
   const ls=info.lists||{};
   if(ls.nt)h+='<div class="grid2">'+fromRows(ls.nt,'nt','Node Talker\'s favorites')+'</div>';
-  h+='</div>';
+  h+='</div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id),auto=!!nd.auto;
-    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
+    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+foldBtn(id)+'</div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
@@ -5612,14 +5635,22 @@ function buildSettings(){
   $('set').innerHTML=h;
   const lm=S.lastMsg;if(lm&&(S.dirty||Date.now()<lm.until)){$('savemsg').textContent=lm.t;$('savemsg').style.color=lm.bad?'var(--red)':'';}
 }
-function foldSet(){if(!S.fold){let a=[];try{a=JSON.parse(localStorage.getItem('lh-fold')||'[]');}catch(e){a=[];}S.fold=new Set(Array.isArray(a)?a.filter(x=>typeof x==='string'):[]);}return S.fold;}
-function folded(id){return foldSet().has(id);}
-function setFold(id,hide){const f=foldSet();if(hide)f.add(id);else f.delete(id);try{localStorage.setItem('lh-fold',JSON.stringify([...f]));}catch(e){}}
+function openSet(){if(!S.open){let a=[];try{a=JSON.parse(localStorage.getItem('lh-open')||'[]');}catch(e){a=[];}S.open=new Set(Array.isArray(a)?a.filter(x=>typeof x==='string'):[]);}return S.open;}
+function folded(id){return !openSet().has(id);}
+function setFold(id,hide){const f=openSet();if(hide)f.delete(id);else f.add(id);try{localStorage.setItem('lh-open',JSON.stringify([...f]));}catch(e){}}
+function foldBtn(id){return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button>';}
+const SLIDE={page_w:[0,4000,10,'No crop',' px'],crop_x:[0,4000,10,'0',' px'],crop_y:[0,6000,10,'0',' px'],crop_w:[0,4000,10,'To the right edge',' px'],w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
+function slideOut(k,v){const z=SLIDE[k];return (k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
+function slider(id,k,v,label,attrs){const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);return '<label for="'+id+'">'+esc(label)+'</label><span class="sl"><input id="'+id+'" type="range" min="'+z[0]+'" max="'+z[1]+'" step="'+z[2]+'" value="'+x+'" data-sl="'+k+'" '+attrs+'><output for="'+id+'">'+esc(slideOut(k,x))+'</output></span>';}
+function lookRows(key,o){return slider('lk-'+key+'-w','w',o.w,'Column width','data-look="'+key+'" data-k="w"')+slider('lk-'+key+'-fs','fs',o.fs,'Text size','data-look="'+key+'" data-k="fs"');}
 function setMsg(t,bad,keep){S.lastMsg={t,bad,until:keep?0:Date.now()+8000};const m=$('savemsg');if(m){m.textContent=t;m.style.color=bad?'var(--red)':'';}}
 function onSetInput(e){
   const el=e.target,d=draft();
   if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
-  if(el.id==='favsrc'||el.id==='favcol'){const f=d.favs||(d.favs={source:'auto',column:true});if(el.id==='favsrc')f.source=el.value;else f.column=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.dataset.sl){const o=el.nextElementSibling;if(o)o.textContent=slideOut(el.dataset.sl,+el.value);}
+  if(el.dataset.look){const o=el.dataset.look==='active'?(d.active||(d.active={off:[],all:false})):(d.favs||(d.favs={source:'auto',column:true}));let v=+el.value;if(el.dataset.k==='w'&&v<=SLIDE.w[0])v=0;o[el.dataset.k]=v;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='acthide'){(d.active||(d.active={off:[],all:false})).hide=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='favsrc'||el.id==='favcol'){const f=d.favs||(d.favs={source:'auto',column:true});if(el.id==='favsrc')f.source=el.value;else f.column=!el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
   if(el.dataset.from){const lf=d.lh_from||(d.lh_from={}),v=el.value.trim();if(v)lf[el.dataset.from]=v;else delete lf[el.dataset.from];S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});

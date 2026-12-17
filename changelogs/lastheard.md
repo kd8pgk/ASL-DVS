@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_27_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_28_0_20261217.py`. Newest entries first.
+
+## 0.28.0 (2026-12-17)
+
+- **Settings cards start hidden.** Every card's **Show / Hide** button starts on Hide; a card you open stays open on that browser (kept in `lh-open`; the old `lh-fold` list of hidden cards is no longer read).
+- **Active now and Favorites cards** get a Hide button, a **Hide the column on Overview** box (off by default; for Favorites it replaces "Show the Favorites column", same setting), and two sliders: **Column width** (Auto, or 140 to 480 px) and **Text size** (70 to 150 %). Saved in `active` (`hide`, `w`, `fs`) and `favs` (`w`, `fs`). The width holds whatever the text size; on a phone-width screen the columns keep their phone layout.
+- **Web page crop numbers are sliders.** Page width, Crop left, Crop top and Crop width are sliders with their value beside them ("No crop", "To the right edge").
+- Tests: `test_column_look`; the Active now and Favorites setting tests follow the new keys.
 
 ## 0.27.0 (2026-12-17)
 
