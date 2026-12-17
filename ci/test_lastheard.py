@@ -957,6 +957,29 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual((g["dmrplus"]["label"], g["myclub"]["url"]), ("DMR+", "https://myclub.org/lh"))
         self.assertEqual(g["brandmeister"]["url"], "https://brandmeister.network/?page=lh")
 
+    def test_one_address_is_one_network_and_ham_united_uses_its_own_tab(self):
+        fav = {"lists": {"DMR_HAM_UNITED": ["9990"], "DMR_HAM_UNITED_2": ["320"]},
+               "servers": [{"name": "Ham United", "address": "104.251.223.142:62031", "url": "hamunited.com"},
+                           {"name": "Ham United 2", "address": "104.251.223.142:62031", "url": "hamunited.com"},
+                           {"name": "Club A", "address": "10.9.8.7:62031", "url": ""},
+                           {"name": "Club B", "address": "10.9.8.7:62031", "url": ""}]}
+        g = lh.nc_groups(fav)
+        self.assertEqual(list(g), ["hamunited", "cluba"])
+        self.assertEqual([x["name"] for x in g["hamunited"]["servers"]], ["Ham United", "Ham United 2"])
+        self.assertEqual([x["name"] for x in g["cluba"]["servers"]], ["Club A", "Club B"])
+        s = lh.default_settings()
+        s["networks"]["dmr-hamunited"] = lh.nc_network({"id": "hamunited", "label": "Ham United", "url": ""},
+                                                        lh.DEFAULT_NETWORKS["hamsunited"])
+        s["networks"]["dmr-hamunited2"] = lh.nc_network({"id": "hamunited2", "label": "Ham United 2", "url": ""},
+                                                         lh.DEFAULT_NETWORKS["hamsunited"])
+        s["slots"] = ["dmr-hamunited2", "tgif", "", ""]
+        lh.nc_fill(s, fav)
+        n = s["networks"]
+        self.assertEqual([k for k in n if k.startswith("dmr-")], ["dmr-cluba"])
+        self.assertEqual(s["slots"], ["", "tgif", "", ""])
+        self.assertEqual([x["name"] for x in lh.tune_plan("hamsunited", n["hamsunited"], fav)["servers"]],
+                         ["Ham United", "Ham United 2"])
+
     def test_a_tab_for_each_network(self):
         s = lh.default_settings()
         self.assertTrue(lh.nc_fill(s, self.fav))
@@ -1201,7 +1224,7 @@ class TuneCase(unittest.TestCase):
         on = lh.tune_now(s, self.fav, {"page": "DMR", "fav": "31665", "server": "TGIF Two"})
         self.assertEqual(on, {"tgif": "31665"})
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "DMR", "fav": "31665", "server": "Ham United"}),
-                         {"hamsunited": "31665", "dmr-hamunited": "31665"})
+                         {"hamsunited": "31665"})
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "STFU", "fav": "91"}), {"brandmeister": "91"})
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "DMR", "fav": "", "server": "TGIF"}), {})
         self.assertEqual(lh.tune_now(s, self.fav, {"page": "YSF", "fav": "91"}), {})
