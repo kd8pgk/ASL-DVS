@@ -299,10 +299,10 @@ class ManualsOnly(unittest.TestCase):
         got = [c["name"] for c in im._docs_parse_listing(self.listing(names))]
         self.assertEqual(got, names[:6])
 
-    def test_the_real_docs_folder_gives_six(self):
+    def test_the_real_docs_folder_gives_seven(self):
         names = sorted(n for n in os.listdir(os.path.join(ROOT, "docs")) if n.endswith(".pdf"))
         got = [c["name"] for c in im._docs_parse_listing(self.listing(names))]
-        self.assertEqual(len(got), 6, got)
+        self.assertEqual(len(got), 7, got)
         self.assertTrue(all(n.startswith("ASL-DVS_") for n in got))
 
     def test_files_already_on_the_node_stay_listed(self):
