@@ -170,7 +170,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_17_10_20261215.py --install
+  sudo python3 nodetalker_v0_17_11_20261217.py --install
   ```
 
 Then:
@@ -546,13 +546,13 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `instmon_v2_127_0_20261216.py` | common |
 | `wifimon_v5_68_0_20261215.py` | common |
 | `44helper_v0_1_98_20261215.py` | common |
-| `nodetalker_v0_17_10_20261215.py` | common |
+| `nodetalker_v0_17_11_20261217.py` | common |
 | `noderecorder_v0_23_2_20261215.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_18_6_20261215.py` | common |
 | `termon_v0_2_10_20261211.py` | common (stands alone for now) |
 | `nodemon_v0_11_5_20261215.py` | common |
-| `lastheard_v0_19_0_20261217.py` | common |
+| `lastheard_v0_20_0_20261217.py` | common |
 | `piper_dashboard_v0_9_6_20261215.py` | common |
 | `routerflasher_v0_2_9_20261215.py` | PC only (not installed on a node) |
 | `install_all_v7_10_0_20261211.sh` | common |

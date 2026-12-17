@@ -1,6 +1,17 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_19_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_20_0_20261217.py`. Newest entries first.
+
+## 0.20.0 (2026-12-17)
+
+For a node run by Node Talker and Last Heard alone, with no Node Controller.
+
+- **Favorites column.** The first column on Overview: one list of your favorites from every network and reflector, by name, in the order of the favorites file (STFU, DMR on each network, AllStar, EchoLink, SvxLink, YSF, P25, NXDN, D-STAR, M17 and Zello; blanks and talkgroup 4000 left out, 60 at most). Each row shows the name, the mode and network, and the talkgroup, node or reflector number. The number lights up green when someone is on the air on it in a column Last Heard watches (STFU on BrandMeister, a DMR network's tab, AllStar, SvxLink), with the callsign and time; otherwise "last CALL 5m ago" when it was heard. A tick marks what the node is on now. On a phone it is a page of its own to swipe, like the other columns.
+- **Tap a number to tune it.** The request goes to the tool whose favorites are used: Node Talker (its new local entry point, Node Talker 0.17.11 or later) or Node Controller (the same local API as the column tunes; Zello tunes only from Node Controller's own page there, and a DMR favorite from the general list stays on the network Node Controller is on). Same guards as the other tunes: login, one at a time, 2 s apart, favorites only (the server reads the favorite by its place in the file; nothing else is taken from the page).
+- **Favorites card in Settings.** **Favorites from**: Auto (Node Controller when its `asl_dvs.conf` is on the node, else Node Talker's `nodetalker_favorites.conf`), Node Controller or Node Talker; and **Show the Favorites column**. Saved in `lastheard.json` as `favs`. The DMR network tabs and the "Only these" talkgroup lists follow the same favorites file, so a Node Talker-only node gets its DMR tabs from Node Talker's networks.
+- **Tunes go to Node Talker** when it is the source: the column, Active now and network-tab number buttons all send `fav-tune` to Node Talker on 127.0.0.1 (its port and https setting read from `nodetalker.conf`; its self-signed certificate on the loopback address is accepted). What Node Talker is on (`tune-status`) marks the buttons, and the messages name Node Talker. An older Node Talker is reported as too old.
+- The page reloads the list when the favorites file changes (checked each minute).
+- Tests: `ci/test_lastheard.py` adds `FavoritesCase` (source choice, the mixed list, networks per favorite, tunes and status through a fake Node Talker, an old or missing Node Talker, the Node Controller mapping) and the `fav` guards on `/api/tune`.
 
 ## 0.19.0 (2026-12-17)
 

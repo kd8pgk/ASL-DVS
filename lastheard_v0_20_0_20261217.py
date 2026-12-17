@@ -25,7 +25,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -46,6 +46,8 @@ TLS_DIR = os.path.join(CONFIG_DIR, "lastheard_tls")
 RPT_CONF = os.environ.get("LASTHEARD_RPT_CONF", "/etc/asterisk/rpt.conf")
 MANAGER_CONF = os.environ.get("LASTHEARD_AMI_CONF", "/etc/asterisk/manager.conf")
 NC_CONF = os.environ.get("LASTHEARD_NC_CONF", "/etc/asl_dvs/asl_dvs.conf")
+NT_FAV_CONF = os.environ.get("LASTHEARD_NT_FAV", "/etc/asl_dvs/nodetalker_favorites.conf")
+NT_CONF = os.environ.get("LASTHEARD_NT_CONF", "/etc/asl_dvs/nodetalker.conf")
 ABINFO_DIR = os.environ.get("LASTHEARD_ABINFO_DIR", "/tmp")
 ASTDB_PATHS = ("/var/lib/asterisk/astdb.txt", "/var/log/asterisk/astdb.txt",
                "/var/lib/allmon3/astdb.txt", "/usr/local/etc/allmon3/astdb.txt")
@@ -1083,10 +1085,19 @@ def _deepcopy(o):
 
 def default_settings():
     return {"slots": list(DEFAULT_SLOTS), "networks": _deepcopy(DEFAULT_NETWORKS), "view_open": False, "nc_skip": [],
-            "active": {"off": [], "all": False}, "server": dict(DEFAULT_SERVER)}
+            "active": {"off": [], "all": False}, "favs": dict(DEFAULT_FAVS), "server": dict(DEFAULT_SERVER)}
 
 
 AIR_KEEP = 30
+DEFAULT_FAVS = {"source": "auto", "column": True}
+FAV_SOURCES = ("auto", "nc", "nt")
+
+
+def check_favs(v):
+    if not isinstance(v, dict):
+        return dict(DEFAULT_FAVS)
+    src = v.get("source")
+    return {"source": src if src in FAV_SOURCES else "auto", "column": v.get("column") is not False}
 
 
 def check_active(v, nets):
@@ -1143,6 +1154,8 @@ def load_settings():
         s["nc_skip"] = [x for x in skip if isinstance(x, str) and _good_id(x)][:40]
     if "active" in disk:
         s["active"] = check_active(disk.get("active"), s["networks"])
+    if "favs" in disk:
+        s["favs"] = check_favs(disk.get("favs"))
     srv = disk.get("server")
     if isinstance(srv, dict):
         for k in DEFAULT_SERVER:
@@ -3044,9 +3057,29 @@ def nc_key(name):
     return str(name).upper().replace(" ", "_").replace("+", "PLUS")
 
 
+def fav_source(settings=None):
+    if settings is None:
+        with HUB.lock:
+            settings = {"favs": dict(HUB.settings.get("favs") or DEFAULT_FAVS)}
+    src = (settings.get("favs") or {}).get("source", "auto")
+    if src in ("nc", "nt"):
+        return src
+    if os.path.exists(NC_CONF):
+        return "nc"
+    return "nt" if os.path.exists(NT_FAV_CONF) else "nc"
+
+
+def fav_path(settings=None):
+    return NT_FAV_CONF if fav_source(settings) == "nt" else NC_CONF
+
+
+def tuner_name(src):
+    return "Node Talker" if src == "nt" else "Node Controller"
+
+
 def read_nc_favorites(path=None):
     try:
-        with open(path or NC_CONF, "r", encoding="utf-8", errors="replace") as f:
+        with open(path or fav_path(), "r", encoding="utf-8", errors="replace") as f:
             text = f.read(1024 * 1024)
     except OSError:
         return None
@@ -3078,6 +3111,108 @@ def read_nc_favorites(path=None):
         if tg not in got:
             got.append(tg)
     return {"lists": lists, "servers": servers}
+
+
+FAV_MAX = 60
+FAV_SECTIONS = {"STFU": "STFU", "DMR": "DMR", "ASL": "ASL", "ECHO": "EchoLink", "SVX": "SVX", "YSF": "YSF",
+                "P25": "P25", "NXDN": "NXDN", "DSTAR": "DSTAR", "M17": "M17", "ZELLO": "ZELLO"}
+FAV_DVS = ("STFU", "DMR", "YSF", "P25", "NXDN", "DSTAR")
+
+
+def _fav_num(mode, val):
+    v = str(val or "").strip()
+    if mode in ("ASL", "EchoLink", "SVX", "STFU", "DMR", "P25", "NXDN"):
+        return str(int(v)) if v.isdigit() and len(v) <= 9 and int(v) else ""
+    if mode == "ZELLO":
+        return v[:60]
+    v = v.upper()
+    return v[:24] if v and all(ch.isalnum() or ch in " -_#." for ch in v) else ""
+
+
+def fav_items(path=None):
+    try:
+        with open(path or fav_path(), "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(1024 * 1024)
+    except OSError:
+        return None
+    servers, rows, section = {}, [], None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and "]" in line and "|" not in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if not section or "|" not in line:
+            continue
+        parts = [x.strip() for x in line.split("|")]
+        if section == "DMR_SERVERS":
+            if len(parts) >= 3 and parts[0]:
+                servers.setdefault(nc_key(parts[0]), parts[0][:40])
+            continue
+        parts = [x for x in parts if "=" not in x]
+        if len(parts) < 2:
+            continue
+        rows.append((section, parts))
+    out, seen = [], set()
+    for section, parts in rows:
+        name, val, module, net = parts[0], parts[1], "", ""
+        if section.startswith("DMR_") and section != "DMR_SERVERS":
+            net = servers.get(section[4:])
+            if not net:
+                continue
+            mode = "DMR"
+        else:
+            mode = FAV_SECTIONS.get(section)
+        if not mode or not name or name.lower() == "blank" or val in ("", "000000"):
+            continue
+        if mode == "M17":
+            if len(parts) >= 4:
+                module = parts[2].upper()[:4] or "@ALL"
+            else:
+                val, module = name, "@ALL"
+        num = _fav_num(mode, val)
+        if not num or (mode in FAV_DVS and num in NC_SKIP_TGS):
+            continue
+        key = (mode, num.upper(), net.lower(), module)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"mode": mode, "num": num, "label": _clean_text(name, 40) or num, "net": net,
+                    "module": module})
+        if len(out) >= FAV_MAX:
+            break
+    return out
+
+
+def fav_nets(item, settings, fav):
+    mode = item["mode"]
+    out = []
+    for nid, nd in settings["networks"].items():
+        if not nd.get("enabled"):
+            continue
+        t = nd.get("type")
+        if mode == "STFU" and nid == "brandmeister":
+            out.append(nid)
+        elif mode == "ASL" and t == "aslnodes":
+            out.append(nid)
+        elif mode == "SVX" and t == "svx":
+            out.append(nid)
+        elif mode == "DMR" and item["net"] and nid != "brandmeister" and t != "asl3" and \
+                any(s.get("name", "").strip().lower() == item["net"].lower() for s in tune_servers(nid, nd, fav)):
+            out.append(nid)
+    return out
+
+
+def fav_snapshot(settings):
+    src = fav_source(settings)
+    favs = settings.get("favs") or DEFAULT_FAVS
+    items = fav_items(fav_path(settings)) or []
+    fav = read_nc_favorites(fav_path(settings))
+    for it in items:
+        it["nets"] = fav_nets(it, settings, fav)
+    return {"source": src, "chosen": favs.get("source", "auto"), "column": favs.get("column", True) is not False,
+            "tuner": tuner_name(src), "found": os.path.exists(fav_path(settings)), "items": items}
 
 
 KNOWN_NETS = (
@@ -3220,7 +3355,7 @@ def nc_networks(settings, fav):
 
 
 def nc_fill(settings, fav=None):
-    fav = fav if fav is not None else read_nc_favorites()
+    fav = fav if fav is not None else read_nc_favorites(fav_path(settings))
     if fav is None:
         return False
     changed = nc_networks(settings, fav)
@@ -3240,20 +3375,24 @@ def nc_sync_loop():
     while True:
         time.sleep(NC_SYNC_SEC)
         try:
-            st = os.stat(NC_CONF)
-            stamp = (st.st_mtime_ns, st.st_size)
+            path = fav_path()
+            st = os.stat(path)
+            stamp = (path, st.st_mtime_ns, st.st_size)
         except OSError:
             continue
         if stamp == seen:
             continue
+        first = seen is None
         seen = stamp
+        if not first:
+            HUB.broadcast({"e": "cfg"})
         try:
             with HUB.lock:
                 s = _deepcopy(HUB.settings)
             if nc_fill(s):
                 write_settings(s)
                 apply_settings(s)
-                log_event("Settings: talkgroups updated from Node Controller's favorites")
+                log_event("Settings: talkgroups updated from %s's favorites" % tuner_name(fav_source(s)))
         except Exception as e:
             log("nc sync: %s", e)
 
@@ -3347,6 +3486,95 @@ def nc_call(body, timeout=25):
             or "Node Controller answered HTTP %d" % resp.status}
 
 
+def nt_port(path=None):
+    port, https = 8993, True
+    try:
+        with open(path or NT_CONF, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(256 * 1024)
+    except OSError:
+        return port, https
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().lower()
+            continue
+        if section != "nodetalker" or "=" not in line or line.startswith(("#", ";")):
+            continue
+        k, v = [x.strip() for x in line.split("=", 1)]
+        k = k.lower()
+        if k == "port" and v.isdigit() and 0 < int(v) < 65536:
+            port = int(v)
+        elif k == "https":
+            https = v.lower() not in ("0", "no", "false", "off")
+    return port, https
+
+
+def nt_call(body, timeout=25):
+    key = nc_local_key()
+    if not key:
+        return None
+    port, https = nt_port()
+    try:
+        if https:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=timeout, context=ctx)
+        else:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            conn.request("POST", "/api/local/action", json.dumps(body),
+                         {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
+            resp = conn.getresponse()
+            raw = resp.read(65536)
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException, ssl.SSLError):
+        return None
+    if resp.status in (404, 405):
+        return {"ok": False, "old": True,
+                "message": "This Node Talker is too old to take tune requests (it needs 0.17.11 or later)"}
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        d = None
+    if not isinstance(d, dict):
+        return {"ok": False, "message": "Node Talker answered HTTP %d" % resp.status}
+    return {"ok": bool(d.get("ok")), "message": str(d.get("message") or d.get("error") or "")[:400]
+            or "Node Talker answered HTTP %d" % resp.status}
+
+
+def tuner_call(src, body, timeout=25):
+    return nt_call(body, timeout) if src == "nt" else nc_call(body, timeout)
+
+
+def nt_status():
+    r = nt_call({"action": "tune-status"}, timeout=10)
+    if not r or not r.get("ok"):
+        return {}
+    try:
+        d = json.loads(r["message"])
+    except ValueError:
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    mode = str(d.get("mode") or "").upper()
+    target = str(d.get("target") or "")
+    tune = str(d.get("tune") or "").strip()
+    out = {"tuner": "nt", "mode": mode, "page": mode, "target": target, "links": d.get("links") or []}
+    parts = target.split("|")
+    if mode in ("STFU", "DMR", "YSF", "P25", "NXDN", "DSTAR"):
+        out["fav"] = tune or (parts[-1] if len(parts) > 1 else "")
+    if mode == "DMR" and len(parts) >= 3:
+        out["server"] = parts[1]
+    if mode == "SVX":
+        out["svx_tg"] = tune or (parts[-1] if len(parts) > 1 else "")
+    if mode in ("ASL", "ECHOLINK", "M17", "ZELLO"):
+        out["num"] = parts[-1] if len(parts) > 1 else tune
+    return out
+
+
 def tune_servers(nid, nd, fav):
     if nid == "hamsunited":
         return [s for s in (fav or {}).get("servers", []) if not is_placeholder(s)
@@ -3379,7 +3607,7 @@ def tune_plan(nid, nd, fav):
 
 
 def tune_info(settings, fav=None):
-    fav = fav if fav is not None else read_nc_favorites()
+    fav = fav if fav is not None else read_nc_favorites(fav_path(settings))
     out = {}
     for nid, nd in settings["networks"].items():
         p = tune_plan(nid, nd, fav)
@@ -3390,12 +3618,13 @@ def tune_info(settings, fav=None):
     return out
 
 
-def cached_status():
+def cached_status(src=None):
+    src = src or fav_source()
     with _TUNE_STATUS_LOCK:
-        if time.monotonic() - _TUNE_STATUS["at"] < TUNE_STATUS_SEC:
+        if time.monotonic() - _TUNE_STATUS["at"] < TUNE_STATUS_SEC and _TUNE_STATUS.get("src") == src:
             return _TUNE_STATUS["v"]
-        v = dvs_status()
-        _TUNE_STATUS.update(at=time.monotonic(), v=v)
+        v = nt_status() if src == "nt" else dvs_status()
+        _TUNE_STATUS.update(at=time.monotonic(), v=v, src=src)
         return v
 
 
@@ -3425,9 +3654,31 @@ def tune_now(settings, fav, status):
     return out
 
 
+def fav_on(items, status):
+    st = status or {}
+    page = str(st.get("page") or "").upper()
+    fav = str(st.get("fav") or st.get("svx_tg") or st.get("num") or "").strip()
+    links = {str(x) for x in (st.get("links") or []) if str(x).isdigit()}
+    server = str(st.get("server") or "").strip().lower()
+    out = []
+    for i, it in enumerate(items or []):
+        m = it["mode"].upper()
+        if m == "ASL" and it["num"] in links:
+            out.append(i)
+        elif m == page and fav and fav.upper() == it["num"].upper():
+            if m == "DMR" and it["net"] and server and it["net"].lower() != server:
+                continue
+            out.append(i)
+    return out
+
+
 def tune_status(settings):
-    fav = read_nc_favorites()
-    return {"ok": True, "tune": tune_info(settings, fav), "on": tune_now(settings, fav, cached_status())}
+    src = fav_source(settings)
+    fav = read_nc_favorites(fav_path(settings))
+    status = cached_status(src)
+    items = fav_items(fav_path(settings)) or []
+    return {"ok": True, "tune": tune_info(settings, fav), "on": tune_now(settings, fav, status),
+            "favs_on": fav_on(items, status), "tuner": tuner_name(src)}
 
 
 def pick_server(servers, status):
@@ -3453,52 +3704,141 @@ def dvs_status():
     return d if isinstance(d, dict) else {}
 
 
+def _tune_begin():
+    if not _TUNE_LOCK.acquire(blocking=False):
+        return "A tune is already running - wait for it."
+    if time.monotonic() - _TUNE_LAST[0] < NC_TUNE_GAP:
+        _TUNE_LOCK.release()
+        return "Wait a moment between tunes."
+    return ""
+
+
+def _tune_end():
+    _TUNE_LAST[0] = time.monotonic()
+    _TUNE_STATUS["at"] = -1e9
+    _TUNE_LOCK.release()
+
+
+def _tune_send(src, body, what, kind=""):
+    who = tuner_name(src)
+    r = tuner_call(src, body, timeout=NC_TUNE_TIMEOUT)
+    if r is None:
+        log_event("Tune %s: %s did not answer" % (what, who), "warn")
+        return 503, {"ok": False, "error": "%s did not answer - is it running?" % who}
+    if not r["ok"] and src == "nc" and kind == "svx" and r["message"].startswith("Unknown local action"):
+        r["message"] = "This Node Controller is too old for SvxLink tunes (it needs 9.3.129 or later)."
+    if not r["ok"]:
+        log_event("Tune %s: %s" % (what, r["message"]), "warn")
+        return 409, {"ok": False, "error": r["message"]}
+    log_event("Tuned %s through %s" % (what, who), "ok")
+    return 200, {"ok": True, "message": r["message"] or ("Tuned " + what)}
+
+
 def do_tune(nid, num, name=""):
     with HUB.lock:
         nd = _deepcopy(HUB.settings["networks"].get(nid))
+        cur = {"favs": dict(HUB.settings.get("favs") or DEFAULT_FAVS)}
     if not nd:
         return 404, {"ok": False, "error": "No such network."}
-    plan = tune_plan(nid, nd, read_nc_favorites())
+    src = fav_source(cur)
+    plan = tune_plan(nid, nd, read_nc_favorites(fav_path(cur)))
     if not plan:
         return 400, {"ok": False, "error": "%s cannot tune from here." % (nd.get("name") or nid)}
     if "only" in plan and num not in plan["only"]:
         return 400, {"ok": False, "error": "Node %s is not in your AllStar favorites." % num}
-    if not _TUNE_LOCK.acquire(blocking=False):
-        return 429, {"ok": False, "error": "A tune is already running - wait for it."}
-    if time.monotonic() - _TUNE_LAST[0] < NC_TUNE_GAP:
-        _TUNE_LOCK.release()
-        return 429, {"ok": False, "error": "Wait a moment between tunes."}
+    busy = _tune_begin()
+    if busy:
+        return 429, {"ok": False, "error": busy}
     try:
         kind = plan["kind"]
+        label = name or (("Node " if kind == "asl" else "TG ") + num)
         if kind == "asl":
-            body = {"action": "connect", "mode": "ASL", "node": num, "name": name or ("Node " + num)}
+            body = {"action": "connect", "mode": "ASL", "node": num, "name": label}
+            nt = {"mode": "ASL"}
             what = "AllStar node %s" % num
         elif kind == "svx":
-            body = {"action": "svx-tune", "tg": num, "name": name or ("TG " + num)}
+            body = {"action": "svx-tune", "tg": num, "name": label}
+            nt = {"mode": "SVX"}
             what = "SvxLink TG %s" % num
         elif kind == "stfu":
-            body = {"action": "dvs-tune", "mode": "STFU", "tg": num, "name": name or ("TG " + num)}
+            body = {"action": "dvs-tune", "mode": "STFU", "tg": num, "name": label}
+            nt = {"mode": "STFU"}
             what = "STFU TG %s" % num
         else:
-            srv = pick_server(plan["servers"], dvs_status())
-            body = {"action": "dvs-tune", "mode": "DMR", "tg": num, "name": name or ("TG " + num),
+            srv = pick_server(plan["servers"], cached_status(src) if src == "nt" else dvs_status())
+            body = {"action": "dvs-tune", "mode": "DMR", "tg": num, "name": label,
                     "net": {"name": srv["name"], "address": srv["address"], "password": "", "url": ""}}
+            nt = {"mode": "DMR", "net": srv["name"]}
             what = "DMR TG %s on %s" % (num, srv["name"])
-        r = nc_call(body, timeout=NC_TUNE_TIMEOUT)
-        if r is None:
-            log_event("Tune %s: Node Controller did not answer" % what, "warn")
-            return 503, {"ok": False, "error": "Node Controller did not answer - is it running?"}
-        if not r["ok"] and kind == "svx" and r["message"].startswith("Unknown local action"):
-            r["message"] = "This Node Controller is too old for SvxLink tunes (it needs 9.3.129 or later)."
-        if not r["ok"]:
-            log_event("Tune %s: %s" % (what, r["message"]), "warn")
-            return 409, {"ok": False, "error": r["message"]}
-        log_event("Tuned %s through Node Controller" % what, "ok")
-        return 200, {"ok": True, "message": r["message"] or ("Tuned " + what)}
+        if src == "nt":
+            body = dict(nt, action="fav-tune", num=num, label=label)
+        return _tune_send(src, body, what, kind)
     finally:
-        _TUNE_LAST[0] = time.monotonic()
-        _TUNE_STATUS["at"] = -1e9
-        _TUNE_LOCK.release()
+        _tune_end()
+
+
+def fav_body(src, it, fav, status):
+    m, num, label = it["mode"], it["num"], it["label"]
+    if src == "nt":
+        body = {"action": "fav-tune", "mode": m, "num": num, "label": label}
+        if it["net"]:
+            body["net"] = it["net"]
+        if it["module"]:
+            body["module"] = it["module"]
+        return body, ""
+    if m in ("ASL", "EchoLink"):
+        return {"action": "connect", "mode": m, "node": num, "name": label}, ""
+    if m == "SVX":
+        return {"action": "svx-tune", "tg": num, "name": label}, ""
+    if m == "M17":
+        return {"action": "m17-connect", "reflector": num, "module": it["module"] or "@ALL", "name": label}, ""
+    if m == "ZELLO":
+        return None, "Zello channels tune from Node Controller's own page."
+    body = {"action": "dvs-tune", "mode": m, "tg": num, "name": label}
+    if m == "DMR":
+        servers = [x for x in (fav or {}).get("servers", []) if not is_placeholder(x)]
+        want = it["net"].strip().lower()
+        srv = next((x for x in servers if x["name"].strip().lower() == want), None) if want else None
+        if srv is None and not want:
+            cur = str((status or {}).get("server") or "").strip().lower()
+            srv = next((x for x in servers if x["name"].strip().lower() == cur), None)
+        if srv is None:
+            return None, ("No DMR network %s in Node Controller's favorites." % it["net"]) if want \
+                else "Pick a DMR network in Node Controller first."
+        body["net"] = {"name": srv["name"], "address": srv["address"], "password": "", "url": ""}
+    return body, ""
+
+
+def fav_what(it):
+    m = {"STFU": "STFU TG", "DMR": "DMR TG", "ASL": "AllStar node", "EchoLink": "EchoLink node", "SVX": "SvxLink TG",
+         "M17": "M17", "ZELLO": "Zello"}.get(it["mode"], it["mode"])
+    out = "%s %s" % (m, it["num"])
+    if it["module"] and it["module"] != "@ALL":
+        out += " " + it["module"]
+    if it["net"]:
+        out += " on " + it["net"]
+    return out
+
+
+def do_fav_tune(index):
+    with HUB.lock:
+        cur = {"favs": dict(HUB.settings.get("favs") or DEFAULT_FAVS)}
+    src = fav_source(cur)
+    items = fav_items(fav_path(cur)) or []
+    if not 0 <= index < len(items):
+        return 404, {"ok": False, "error": "That favorite is gone - the list changed."}
+    it = items[index]
+    status = dvs_status() if src == "nc" and it["mode"] == "DMR" and not it["net"] else {}
+    body, err = fav_body(src, it, read_nc_favorites(fav_path(cur)), status)
+    if body is None:
+        return 400, {"ok": False, "error": err}
+    busy = _tune_begin()
+    if busy:
+        return 429, {"ok": False, "error": busy}
+    try:
+        return _tune_send(src, body, fav_what(it), "svx" if it["mode"] == "SVX" else "")
+    finally:
+        _tune_end()
 
 
 def page_origin(url):
@@ -3681,13 +4021,15 @@ def check_settings(new, cur):
         if od.get("auto") and any(od.get(k) != nd.get(k) for k in nd if k not in ("tgs", "auto", "nc_group")):
             nd["auto"] = False
     active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
+    favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
     return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-            "active": active, "server": dict(cur.get("server") or DEFAULT_SERVER)}
+            "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER)}
 
 
 def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
+    s["favs"] = check_favs(cur.get("favs"))
     nc_fill(s)
     return s
 
@@ -3734,7 +4076,8 @@ def settings_info():
     fav = read_nc_favorites()
     return {"ok": True, "types": sorted(FEED_CLASSES), "local_nodes": local_nodes(), "ami_user_found": user,
             "ami_port_found": port, "defaults": list(DEFAULT_NETWORKS),
-            "nc": {"found": fav is not None, "lists": nc_choices(fav)}}
+            "nc": {"found": fav is not None, "lists": nc_choices(fav)},
+            "fav_files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF), "source": fav_source()}}
 
 
 class Server(ThreadingHTTPServer):
@@ -3939,7 +4282,11 @@ class Handler(BaseHTTPRequestHandler):
             if authed:
                 with HUB.lock:
                     cur = _deepcopy(HUB.settings)
-                snap["tune"] = tune_info(cur)
+                snap["tune"] = tune_info(cur, read_nc_favorites(fav_path(cur)))
+            else:
+                with HUB.lock:
+                    cur = _deepcopy(HUB.settings)
+            snap["favs"] = fav_snapshot(cur)
             self._json(200, snap)
             return
         if path == "/api/stream":
@@ -4010,6 +4357,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authed():
             self._json(401, {"ok": False, "error": "Log in first."})
+            return
+        if path == "/api/tune" and "fav" in body:
+            i = body.get("fav")
+            if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < FAV_MAX:
+                self._json(400, {"ok": False, "error": "Bad favorite."})
+                return
+            code, reply = do_fav_tune(i)
+            self._json(code, reply)
             return
         if path == "/api/tune":
             nid, num = body.get("n"), body.get("num")
@@ -4189,7 +4544,18 @@ section.on{display:flex}
 .webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 .r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
-@media (max-width:760px){#act{flex:0 0 40%;min-width:0;max-width:none;padding:0 6px 6px}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col{flex:0 0 100%;scroll-snap-align:start}}
+.col.favcol{flex:0 0 15%;min-width:190px;max-width:260px}
+.fv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:6px 12px;border-bottom:1px solid #18283d}
+.fv .fl{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;font-weight:700;line-height:1.25}
+.fv .fm{grid-column:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:var(--fs-xs);letter-spacing:.04em}
+.fv .fw{grid-column:1/-1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:var(--fs-xs)}
+.fv .fn{grid-column:2;grid-row:1/3;justify-self:end;font-family:var(--mono);font-size:var(--fs-sm);color:var(--cyan)}
+.fv .fn.tgb{min-height:30px;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fv.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
+.fv.live .fn{color:var(--green);border-color:var(--green-dim)}
+.fv.live .fw{color:var(--green)}
+.fv .fn.here{border-color:var(--green);color:var(--green)}
+@media (max-width:760px){#act{flex:0 0 40%;min-width:0;max-width:none;padding:0 6px 6px}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
 </style>
 <section id="ov" role="tabpanel"><div id="act" role="status" aria-live="off" aria-label="Active now"></div><div id="cols"></div></section>
 
@@ -4268,7 +4634,44 @@ function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
 function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
 function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
-function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?'Node Controller is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
+function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
+function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
+const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
+function favNum(it){return it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
+function favHeard(it){
+  let best=null;
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  return best;
+}
+function favHtml(it,i,now){
+  const h=favHeard(it),live=!!(h&&h.r.live),here=!!(S.favOn&&S.favOn.includes(i));
+  const where=(FAVMODE[it.mode]||it.mode)+(it.net?' \u00b7 '+it.net:'');
+  let w='';
+  if(live)w=(h.r.call||'on air')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-h.r.t)));
+  else if(h)w='last '+(h.r.call?h.r.call+' ':'')+ago(Math.max(0,Math.round(now-(h.r.t||0))));
+  const num=esc(favNum(it)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+where+', '+favNum(it)+')';
+  const btn=S.auth&&!(it.mode==='ZELLO'&&S.favs.source!=='nt')?'<button type="button" class="tgb fn'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+num+(here?' \u2713':'')+'</button>':'<span class="fn">'+num+'</span>';
+  return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fm">'+esc(where)+'</span>'+(w?'<span class="fw">'+esc(w)+'</span>':'')+'</div>';
+}
+function paintFavs(){
+  const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000;
+  l.innerHTML=S.favs.items.map((it,i)=>favHtml(it,i,now)).join('');
+  const c=$('favc');if(c)c.textContent=S.favs.items.length;
+}
+function favTune(btn,i){
+  const it=S.favs&&S.favs.items[i];if(!it)return;
+  if(S.favOn&&S.favOn.includes(i)){tuneMsg(tunerName()+' is already on '+it.label+'.','good',4000);return;}
+  if(S.tuning){tuneMsg('A tune is already running - wait for it.','bad',4000);return;}
+  S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
+  tuneMsg('Tuning '+it.label+' ('+favNum(it)+')...'+(it.mode==='DMR'?' A DMR network change can take a while.':''),'',0);
+  const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
+  fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({fav:i})})
+   .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
+     done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
+     if(good){S.tuneKey='';pollTune();}
+   }).catch(x=>{if(x===0)return;done();tuneMsg('No answer from Last Heard','bad',9000);});
+}
+function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?tunerName()+' is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
 function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num:p.kind==='stfu'?'Tune STFU to TG '+num:p.kind==='svx'?'Tune SvxLink to TG '+num:'Tune DMR to TG '+num+' on '+p.label;}
 function tuneMsg(t,cls,ms){
   let m=$('tunemsg');if(!m){m=document.createElement('div');m.id='tunemsg';m.setAttribute('role','status');m.setAttribute('aria-live','polite');document.body.appendChild(m);}
@@ -4277,7 +4680,7 @@ function tuneMsg(t,cls,ms){
 function openTune(btn,n,num,nm){
   closeMenu();
   const p=S.tune&&S.tune[n];if(!p)return;
-  if(isOn(n,num)){tuneMsg('Node Controller is already on '+(p.kind==='asl'?'node ':'TG ')+num+'.','good',4000);return;}
+  if(isOn(n,num)){tuneMsg(tunerName()+' is already on '+(p.kind==='asl'?'node ':'TG ')+num+'.','good',4000);return;}
   if(S.tuning){tuneMsg('A tune is already running - wait for it.','bad',4000);return;}
   S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
   tuneMsg((p.kind==='asl'?'Connecting to AllStar node '+num:tuneQ(n,num).replace(/^Tune/,'Tuning'))+'...'+(p.kind==='dmr'?' A DMR network change can take a while.':''),'',0);
@@ -4374,7 +4777,7 @@ const RO=new ResizeObserver(es=>es.forEach(e=>fitWeb(e.target)));
 function watchWeb(){document.querySelectorAll('.webbox[data-web]').forEach(b=>{RO.observe(b);fitWeb(b);});}
 function buildOverview(){
   const cols=slots();
-  $('cols').innerHTML=cols.map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><button type="button" class="colt" data-col="'+i+'" aria-haspopup="menu" aria-expanded="false" title="Change this column"><span>'+esc(net(n).name||n)+'</span><span class="cv" aria-hidden="true">\u25BE</span></button><span class="n" id="c-'+i+'"></span>'+(i===cols.length-1&&cols.length<4?'<button type="button" class="coladd" aria-haspopup="menu" aria-expanded="false" aria-label="Add a column" title="Add a column">+</button>':'')+'</div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
+  $('cols').innerHTML=(favCols()?'<div class="col favcol" aria-label="Favorites"><div class="colh"><span class="dot live"></span><span class="colt" style="cursor:default">Favorites</span><span class="n" id="favc"></span></div><div class="msg">'+esc('Tunes go to '+tunerName())+'</div><div class="list" id="favl"></div></div>':'')+cols.map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><button type="button" class="colt" data-col="'+i+'" aria-haspopup="menu" aria-expanded="false" title="Change this column"><span>'+esc(net(n).name||n)+'</span><span class="cv" aria-hidden="true">\u25BE</span></button><span class="n" id="c-'+i+'"></span>'+(i===cols.length-1&&cols.length<4?'<button type="button" class="coladd" aria-haspopup="menu" aria-expanded="false" aria-label="Add a column" title="Add a column">+</button>':'')+'</div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
   slots().forEach((n,i)=>{const l=$('l-'+i);l.innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>rowHtml(n,r)).join('');});
   watchWeb();paintActive();
 }
@@ -4382,6 +4785,7 @@ function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?M
 function actBusy(){const a=$('act');return !!(a&&S.menuBtn&&a.contains(S.menuBtn));}
 function liveTgs(n,on){const m=new Map();on.slice().sort((x,y)=>y.t-x.t).forEach(r=>{if(canTune(n,r)&&!m.has(String(+r.tg)))m.set(String(+r.tg),r);});return [...m.values()];}
 function paintActive(){
+  paintFavs();
   const a=$('act');if(!a||!S.settings||actBusy())return;
   const now=Date.now()/1000,act=S.settings.active||{off:[],all:false},off=act.off||[];
   const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)&&!off.includes(n)).map(n=>{
@@ -4419,8 +4823,8 @@ function repaintTune(){
 function pollTune(){
   if(!S.auth||document.hidden)return;
   fetch('api/tune-status',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(j=>{
-    if(!j||!j.ok)return;const k=JSON.stringify([j.tune,j.on]);if(k===S.tuneKey||S.tuning)return;
-    S.tuneKey=k;S.tune=j.tune||null;S.on=j.on||{};repaintTune();
+    if(!j||!j.ok)return;const k=JSON.stringify([j.tune,j.on,j.favs_on,j.tuner]);if(k===S.tuneKey||S.tuning)return;
+    S.tuneKey=k;S.tune=j.tune||null;S.on=j.on||{};S.favOn=j.favs_on||[];if(S.favs&&j.tuner)S.favs.tuner=j.tuner;repaintTune();
   }).catch(()=>{});
 }
 function rowHtml(n,r){
@@ -4495,6 +4899,12 @@ function buildSettings(){
   h+='<div class="card"><h3>Active now</h3><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
   ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url&&nd.type!=='asl3');h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
   h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (its "Only these" lists, such as your favorites)</label></div>';
+  const fv=d.favs||(d.favs={source:'auto',column:true}),ff=info.fav_files||{},sf=S.favs||{};
+  const srcNote=(ff.nc?'Node Controller\'s favorites found. ':'Node Controller\'s favorites not found. ')+(ff.nt?'Node Talker\'s favorites found.':'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
+  h+='<div class="card"><h3>Favorites</h3><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
+  h+='<label for="favsrc">Favorites from</label><select id="favsrc">'+[['auto','Auto (Node Controller, else Node Talker)'],['nc','Node Controller'],['nt','Node Talker']].map(o=>'<option value="'+o[0]+'"'+(fv.source===o[0]?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
+  h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column!==false?' checked':'')+'> Show the Favorites column on Overview</label>';
+  h+='</div><p class="note">'+esc(srcNote)+' The DMR networks and talkgroup lists below follow the same favorites.</p></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const inSlot=d.slots.includes(id),custom=!defs.includes(id),auto=!!nd.auto;
     h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(inSlot?'':' - not on Overview')+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom&&!inSlot?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+'<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button></div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
@@ -4519,6 +4929,7 @@ function setMsg(t,bad,keep){S.lastMsg={t,bad,until:keep?0:Date.now()+8000};const
 function onSetInput(e){
   const el=e.target,d=draft();
   if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='favsrc'||el.id==='favcol'){const f=d.favs||(d.favs={source:'auto',column:true});if(el.id==='favsrc')f.source=el.value;else f.column=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
   if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});
     if(el.id==='actall')a.all=el.checked;else{a.off=a.off.filter(x=>x!==el.dataset.act);if(!el.checked)a.off.push(el.dataset.act);}
@@ -4576,8 +4987,8 @@ function onSetClick(e){
   if(b.id==='revert'){S.dirty=false;S.draft=null;buildSettings();setMsg('Changes undone');return;}
   if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
     post('api/settings/reset',{});return;}
-  if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,nc_skip:[]});return;}
-  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,removed:d.removed||[]});}
+  if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});return;}
+  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,removed:d.removed||[]});}
 }
 function post(url,body){
   setMsg('Saving...');
@@ -4676,7 +5087,7 @@ function load(keepStream){
     const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{if(x.type==='asl3')return '';try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
-    S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
+    S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
     buildTabs();buildOverview();slots().forEach(paintStatus);
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
@@ -4693,7 +5104,7 @@ $('cols').addEventListener('click',e=>{
   const t=e.target.closest('.colt');if(t){colMenu(t,+t.dataset.col);return;}
   const a=e.target.closest('.coladd');if(a)addMenu(a);
 });
-document.addEventListener('click',e=>{const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
+document.addEventListener('click',e=>{const f=e.target.closest('button[data-fav]');if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
 $('act').addEventListener('click',e=>{const m=e.target.closest('button[data-more]');if(m){moreMenu(m);return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(pollTune,20000);

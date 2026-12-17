@@ -1,6 +1,15 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_10_20261215.py`. Newest entries first.
+Current file: `nodetalker_v0_17_11_20261217.py`. Newest entries first.
+
+## 0.17.11 (2026-12-17)
+
+A local entry point so Last Heard can tune a node that runs Node Talker without Node Controller. This is a release: a new route.
+
+- **`POST /api/local/action`**, the same shape as Node Controller's local API: only from the node itself (a loopback peer, not through a proxy) and only with the node's shared local key (`/etc/asl_dvs/local_api.key`, 32 characters or more, compared in constant time). Anything else gets 403 and a log line.
+  - `fav-tune` `{mode, num, net, module, label}` tunes a favorite: the saved one when it matches (mode, number, DMR network, M17 module), else the same way the Tune card does. It waits for a recording like the page does, and says to tune from Node Talker when the recording needs a confirmation.
+  - `tune-status` answers with what Node Talker is on (mode, target, name), whether Node Controller is running, the node number and its AllStar links.
+- Tests: `ci/test_nodetalker_local.py` (new, in the checks workflow) covers the key, loopback and proxy refusals, the favorite match and the status reply. `ci/test_security.py` marks the local route in Node Talker's entry.
 
 ## 0.17.10 (2026-12-15)
 
