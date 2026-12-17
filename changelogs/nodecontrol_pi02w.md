@@ -1,6 +1,10 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_131_20261214.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_132_20261217.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.132-pi02w (2026-12-17)
+
+- **DMR tunes from Last Heard and Node Talker now land on a new network.** A local tool's DMR tune (`dvs-tune`, mode DMR) switched the server and sent the talkgroup in the same instant, before the node had logged in to the new network, so the network connected but the talkgroup was lost. After a real server switch (or a network joined for one tune) the local API now waits for the same "server ready" check the DMR tab's own page uses (`action_dmr_server_ready`, up to 20 s, checked each second), then tunes the talkgroup; if the network is not confirmed in 20 s it tunes anyway, as the page lets you. A tune on the network already in use is sent at once, as before. New test `ci/test_nodecontrol_dmrtune.py` covers both builds.
 
 ## 9.3.131-pi02w (2026-12-14)
 
