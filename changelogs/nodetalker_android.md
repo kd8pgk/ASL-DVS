@@ -1,6 +1,20 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.10`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.12`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.12 (2026-12-17)
+
+Last Heard on a swipe. This version takes Node Talker 0.17.12's number (the app skips 0.17.11).
+
+- **Swipe right on the Connect tab** (finger left to right), or tap **Last Heard** at the top of Connect, and Last Heard slides in from the left in its phone columns. Node Talker's tabs stay at the bottom: tapping Connect, Listen or Setup closes Last Heard and goes to that tab. **Back** also returns to Connect.
+- **Swipe left to go back**: on Last Heard's title and tab rows, its Active now column and its Settings page, or in the network columns once they are at the last column (before that a left swipe moves to the next column, as it always did).
+- **Only when Last Heard runs.** Node Talker 0.17.12 tells the page whether Last Heard is running on the node and on which port; with it stopped there is no swipe and no button. An older Node Talker gives no swipe.
+- **Its own WebView**, laid over the Node Talker page above its tab bar (`LastHeardPane.kt`). Node Talker's page is not reloaded, so listening, talking and the link go on underneath. Last Heard is paused while hidden and picked up again when shown.
+- **Locked to Last Heard.** It opens the same host the app reached Node Talker on, at Last Heard's port. Only that origin loads in it; other links open in the phone's browser (http and https only). No file or content access, no new windows, no downloads, every permission refused. Its page gets one function from the app, `NtPane.back()`, and nothing of Node Talker's bridge.
+- **Certificate.** A certificate the app already trusts for the node (the shared node certificate, the pinned one or the address-fallback one) opens it with no question. Otherwise the app asks once, like the first connect, and keeps that fingerprint with the node (`lh_pin`). On the address fallback an unknown certificate is refused. **Forget certificate** forgets this one too.
+- **Not from away.** Through the away address only Node Talker's port reaches the node, so the swipe is off there.
+- **Tunes from Last Heard** go from Last Heard to Node Talker on the node itself (Last Heard 0.20.0), as in a browser.
+- Tests: `LastHeardLinkTest` (the target address, the away and bad-port refusals, the origin match and the certificate decisions). Not yet tried on a real phone: CI builds and lints it.
 
 ## 0.17.10 (2026-12-14)
 

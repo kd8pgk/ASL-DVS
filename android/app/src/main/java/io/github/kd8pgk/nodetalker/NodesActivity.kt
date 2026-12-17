@@ -118,7 +118,7 @@ class NodesActivity : Activity() {
 
     private fun manage(n: Node) {
         val items = mutableListOf(getString(R.string.edit), getString(R.string.delete))
-        if (n.pin.isNotEmpty()) items.add(getString(R.string.forget_cert))
+        if (n.pin.isNotEmpty() || n.lhPin.isNotEmpty()) items.add(getString(R.string.forget_cert))
         AlertDialog.Builder(this)
             .setTitle(n.title)
             .setItems(items.toTypedArray()) { _, which ->
@@ -130,7 +130,7 @@ class NodesActivity : Activity() {
                         .setNegativeButton(R.string.cancel, null)
                         .show()
                     2 -> {
-                        NodeStore.put(this, n.copy(pin = ""))
+                        NodeStore.put(this, n.copy(pin = "", lhPin = ""))
                         Toast.makeText(this, R.string.cert_forgotten, Toast.LENGTH_LONG).show()
                         refresh()
                     }
@@ -198,7 +198,7 @@ class NodesActivity : Activity() {
                     this,
                     Node(n?.id ?: UUID.randomUUID().toString(), name.text.toString().trim(), host, portNum, useHttps,
                         if (same) n!!.pin else "", awayHost, awayPort, awayHttps, awayAuto, false,
-                        if (same) n!!.lanIp else "", false, if (same) n!!.lanPin else ""),
+                        if (same) n!!.lanIp else "", false, if (same) n!!.lanPin else "", if (same) n!!.lhPin else ""),
                 )
                 dlg.dismiss()
                 refresh()

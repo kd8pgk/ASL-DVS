@@ -1,6 +1,14 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_11_20261217.py`. Newest entries first.
+Current file: `nodetalker_v0_17_12_20261217.py`. Newest entries first.
+
+## 0.17.12 (2026-12-17)
+
+Last Heard on a swipe in Node Talker Mobile. This is a release: page logic and a new status field.
+
+- **`/api/status`** (logged in) carries `lastheard`: `{port, scheme}` when Last Heard is running on the node, else `null`. It is read from the tool announcement Last Heard writes (`/run/asl_dvs/tools/lastheard.json`) with `tool_ports` from `shared/confio.py` (now copied into Node Talker), which also checks the process is alive; kept 10 s.
+- **Connect tab, in Node Talker Mobile 0.17.12 or later only:** a swipe right (finger left to right, 60 px or more, mostly sideways, not starting on a field, a list or the talk card) or the new **Last Heard** button at the top of Connect asks the app to show Last Heard above the tab bar. Tapping any tab closes it first. In a browser or an older app nothing changes and the button stays hidden.
+- Tests: `ci/test_nodetalker_local.py` adds `LastHeardPeer` (a running Last Heard, stale and bad announcement files, the 10 s cache).
 
 ## 0.17.11 (2026-12-17)
 
