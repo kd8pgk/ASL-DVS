@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_14_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_15_0_20261217.py`. Newest entries first.
+
+## 0.15.0 (2026-12-17)
+
+- **Tap a talkgroup or node to tune.** When you are logged in, the TG and node numbers in the Overview columns and in a network's own view are buttons. A tap opens a box (**Tune STFU to TG 91?**, **Tune DMR to TG 31665 on TGIF?**, **Connect to AllStar node 2560?**) with Tune and Cancel; it shows "Tuning..." and then Node Controller's answer. Esc, Cancel or a click outside closes it. The box stays 8 px inside the window and scrolls when it has to.
+- **Node Controller does the tuning.** Last Heard does not tune anything itself: it sends the request to Node Controller's local API on the node (`/api/local/action` on 127.0.0.1, the port from `asl_dvs.conf`, the key in `/etc/asl_dvs/local_api.key`, made if missing, the same way Node Talker does). A recording that blocks the tune, an old Node Controller or one that is not running is shown as it is.
+- **What each column tunes.** STFU (BrandMeister) tunes STFU. TGIF and each DMR network tab tune DMR on that network's servers from Node Controller; Ham United does when Node Controller has a Ham United server. AllStar Favorites (and any AllStar nodes network) connects to the node. SvxLink, web page views and networks Node Controller has no server for stay plain text.
+- **Stays on the current server.** For DMR, Last Heard first asks Node Controller which server it is on; if that server belongs to the column's network it stays on it, otherwise it uses that network's first server. Passwords are never read or sent: Node Controller uses its own.
+- **Login only.** Only a logged-in browser gets the buttons and `POST /api/tune` (JSON, the X-Requested-With guard, digits only); one tune at a time, at least 2 s apart. A read-only view (open view) shows plain numbers.
 
 ## 0.14.0 (2026-12-17)
 

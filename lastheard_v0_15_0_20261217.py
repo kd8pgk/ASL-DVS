@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 import argparse
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -24,7 +25,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2965,6 +2966,188 @@ def shows_page(nd):
     return bool(nd.get("webview") and nd.get("page_url") and nd.get("type") != "asl3")
 
 
+NC_KEY_PATH = os.environ.get("LASTHEARD_NC_KEY", "/etc/asl_dvs/local_api.key")
+NC_TUNE_TIMEOUT = 220
+NC_TUNE_GAP = 2.0
+HU_WORDS = ("hamunited", "hams united", "ham united", "hamsunited")
+_TUNE_LOCK = threading.Lock()
+_TUNE_LAST = [-1e9]
+
+
+def nc_port(path=None):
+    env = os.environ.get("LASTHEARD_NC_PORT", "")
+    if env.isdigit() and 0 < int(env) < 65536:
+        return int(env)
+    try:
+        with open(path or NC_CONF, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(1024 * 1024)
+    except OSError:
+        return 8989
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if section == "CONFIG" and "=" in line:
+            k, v = line.split("=", 1)
+            if k.strip().lower() == "port" and v.strip().isdigit() and 0 < int(v.strip()) < 65536:
+                return int(v.strip())
+    return 8989
+
+
+def _read_nc_key():
+    try:
+        with open(NC_KEY_PATH, "r", encoding="ascii", errors="replace") as f:
+            return f.read(256).strip()
+    except OSError:
+        return ""
+
+
+def nc_local_key():
+    key = _read_nc_key()
+    if len(key) >= 32:
+        return key
+    key = secrets.token_hex(32)
+    try:
+        os.makedirs(os.path.dirname(NC_KEY_PATH), exist_ok=True)
+        fd = os.open(NC_KEY_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(key + "\n")
+        return key
+    except FileExistsError:
+        return _read_nc_key()
+    except OSError:
+        return ""
+
+
+def nc_call(body, timeout=25):
+    key = nc_local_key()
+    if not key:
+        return None
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", nc_port(), timeout=timeout)
+        try:
+            conn.request("POST", "/api/local/action", json.dumps(body),
+                         {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
+            resp = conn.getresponse()
+            raw = resp.read(65536)
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException):
+        return None
+    if resp.status in (404, 405):
+        return {"ok": False, "old": True, "message": "This Node Controller is too old to take tune requests"}
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        d = None
+    if not isinstance(d, dict):
+        return {"ok": False, "message": "Node Controller answered HTTP %d" % resp.status}
+    return {"ok": bool(d.get("ok")), "message": str(d.get("message", ""))[:400]
+            or "Node Controller answered HTTP %d" % resp.status}
+
+
+def tune_servers(nid, nd, fav):
+    if nid == "hamsunited":
+        return [s for s in (fav or {}).get("servers", []) if not is_placeholder(s)
+                and any(w in (s.get("name", "") + " " + s.get("address", "")).lower() for w in HU_WORDS)]
+    gid = nd.get("nc_group") or ("tgif" if nid == "tgif" else "")
+    if not gid:
+        return []
+    g = nc_groups(fav).get(gid)
+    return list(g["servers"]) if g else []
+
+
+def tune_plan(nid, nd, fav):
+    if not isinstance(nd, dict) or not nd.get("enabled") or shows_page(nd):
+        return None
+    t = nd.get("type")
+    if t == "aslnodes":
+        return {"kind": "asl", "label": "AllStar"}
+    if t == "asl3" or fav is None:
+        return None
+    if nid == "brandmeister":
+        return {"kind": "stfu", "label": "STFU"}
+    servers = tune_servers(nid, nd, fav)
+    if not servers:
+        return None
+    return {"kind": "dmr", "label": nd.get("name") or nid, "servers": servers}
+
+
+def tune_info(settings, fav=None):
+    fav = fav if fav is not None else read_nc_favorites()
+    out = {}
+    for nid, nd in settings["networks"].items():
+        p = tune_plan(nid, nd, fav)
+        if p:
+            out[nid] = {"kind": p["kind"], "label": p["label"]}
+    return out
+
+
+def pick_server(servers, status):
+    cur = str((status or {}).get("server") or "").strip().lower()
+    addr = str((status or {}).get("address") or "").strip().lower()
+    for s in servers:
+        if cur and s.get("name", "").strip().lower() == cur:
+            return s
+    for s in servers:
+        if addr and s.get("address", "").strip().lower() == addr:
+            return s
+    return servers[0]
+
+
+def dvs_status():
+    r = nc_call({"action": "dvs-status"}, timeout=10)
+    if not r or not r.get("ok"):
+        return {}
+    try:
+        d = json.loads(r["message"])
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def do_tune(nid, num, name=""):
+    with HUB.lock:
+        nd = _deepcopy(HUB.settings["networks"].get(nid))
+    if not nd:
+        return 404, {"ok": False, "error": "No such network."}
+    plan = tune_plan(nid, nd, read_nc_favorites())
+    if not plan:
+        return 400, {"ok": False, "error": "%s cannot tune from here." % (nd.get("name") or nid)}
+    if not _TUNE_LOCK.acquire(blocking=False):
+        return 429, {"ok": False, "error": "A tune is already running - wait for it."}
+    if time.monotonic() - _TUNE_LAST[0] < NC_TUNE_GAP:
+        _TUNE_LOCK.release()
+        return 429, {"ok": False, "error": "Wait a moment between tunes."}
+    try:
+        kind = plan["kind"]
+        if kind == "asl":
+            body = {"action": "connect", "mode": "ASL", "node": num, "name": name or ("Node " + num)}
+            what = "AllStar node %s" % num
+        elif kind == "stfu":
+            body = {"action": "dvs-tune", "mode": "STFU", "tg": num, "name": name or ("TG " + num)}
+            what = "STFU TG %s" % num
+        else:
+            srv = pick_server(plan["servers"], dvs_status())
+            body = {"action": "dvs-tune", "mode": "DMR", "tg": num, "name": name or ("TG " + num),
+                    "net": {"name": srv["name"], "address": srv["address"], "password": "", "url": ""}}
+            what = "DMR TG %s on %s" % (num, srv["name"])
+        r = nc_call(body, timeout=NC_TUNE_TIMEOUT)
+        if r is None:
+            log_event("Tune %s: Node Controller did not answer" % what, "warn")
+            return 503, {"ok": False, "error": "Node Controller did not answer - is it running?"}
+        if not r["ok"]:
+            log_event("Tune %s: %s" % (what, r["message"]), "warn")
+            return 409, {"ok": False, "error": r["message"]}
+        log_event("Tuned %s through Node Controller" % what, "ok")
+        return 200, {"ok": True, "message": r["message"] or ("Tuned " + what)}
+    finally:
+        _TUNE_LAST[0] = time.monotonic()
+        _TUNE_LOCK.release()
+
+
 def page_origin(url):
     try:
         u = urllib.parse.urlsplit(str(url or ""))
@@ -3395,6 +3578,10 @@ class Handler(BaseHTTPRequestHandler):
             snap = HUB.snapshot()
             snap["ok"] = True
             snap["auth"] = authed
+            if authed:
+                with HUB.lock:
+                    cur = _deepcopy(HUB.settings)
+                snap["tune"] = tune_info(cur)
             self._json(200, snap)
             return
         if path == "/api/stream":
@@ -3460,6 +3647,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authed():
             self._json(401, {"ok": False, "error": "Log in first."})
+            return
+        if path == "/api/tune":
+            nid, num = body.get("n"), body.get("num")
+            if not isinstance(nid, str) or not _good_id(nid):
+                self._json(400, {"ok": False, "error": "Bad network."})
+                return
+            num = str(num) if isinstance(num, (str, int)) and not isinstance(num, bool) else ""
+            if not num.isdigit() or len(num) > 9 or not int(num):
+                self._json(400, {"ok": False, "error": "Bad talkgroup or node number."})
+                return
+            code, reply = do_tune(nid, str(int(num)), _clean_text(body.get("name"), 40))
+            self._json(code, reply)
             return
         if path in ("/api/settings", "/api/settings/reset"):
             try:
@@ -3664,6 +3863,13 @@ tr.live td{background:rgba(0,255,176,.08)}
 .bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg)}
 input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 summary{cursor:pointer;font-weight:600}
+.tgb{font:inherit;color:inherit;background:transparent;border:1px solid var(--blue-dim);border-radius:4px;padding:0 5px;min-height:24px;cursor:pointer}
+.tgb:hover{border-color:var(--cyan);box-shadow:0 0 8px rgba(0,190,255,.35)}.tgb:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+#tunebox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:8px;box-sizing:border-box}
+#tunebox .tb{box-sizing:border-box;width:min(380px,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--border2);border-radius:6px}
+#tunebox .tq{font-weight:700;font-size:var(--fs-base)}#tunebox .tn{color:var(--soft);font-size:var(--fs-sm)}#tunebox .tn:empty{display:none}
+#tunebox .tr{font-size:var(--fs-sm)}#tunebox .tr:empty{display:none}#tunebox .tr.bad{color:var(--red)}#tunebox .tr.good{color:var(--green)}
+#tunebox .tbb{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 #pickbox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex}
 #pickbox .pk{margin:8px;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--surface);border:1px solid var(--border2);border-radius:6px}
 #pickbox .pkh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}#pickbox .pkh input{width:6.5em;min-height:32px;padding:4px 6px;background:var(--bg);border:1px solid var(--border2);border-radius:4px}
@@ -3695,6 +3901,32 @@ function link(n,r){
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){const t=net(n).type;return t==='asl3'||t==='aslnodes';}
 function tgText(n,r){return isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function canTune(n,r){return !!(S.auth&&S.tune&&S.tune[n]&&/^[0-9]{1,9}$/.test(String(r.tg))&&+r.tg>0);}
+function tgCell(n,r){const t=esc(tgText(n,r));if(!canTune(n,r))return t;const q=tuneQ(n,String(+r.tg));return '<button type="button" class="tgb" data-tune="'+esc(n)+'" data-num="'+esc(String(+r.tg))+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+'</button>';}
+function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num+'?':p.kind==='stfu'?'Tune STFU to TG '+num+'?':'Tune DMR to TG '+num+' on '+p.label+'?';}
+function closeTune(){const b=$('tunebox');if(!b)return;b.remove();document.removeEventListener('keydown',tuneKey,true);const f=S.tuneFrom;S.tuneFrom=null;if(f&&document.body.contains(f))f.focus();}
+function tuneKey(e){const b=$('tunebox');if(!b)return;if(e.key==='Escape'){e.preventDefault();closeTune();return;}if(e.key==='Tab'){const f=[...b.querySelectorAll('button:not([disabled])')];if(!f.length)return;const i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}}}
+function openTune(btn){
+  closeMenu();closeTune();
+  const n=btn.dataset.tune,num=btn.dataset.num,nm=btn.dataset.nm||'',p=S.tune&&S.tune[n];if(!p)return;
+  const note=(nm?nm+'. ':'')+(p.kind==='dmr'?'Node Controller stays on its '+p.label+' server if it is on one.':p.kind==='asl'?'Node Controller links your node to it.':'Node Controller tunes STFU.');
+  const b=document.createElement('div');b.id='tunebox';
+  b.innerHTML='<div class="tb" role="dialog" aria-modal="true" aria-labelledby="tq"><div class="tq" id="tq">'+esc(tuneQ(n,num))+'</div><div class="tn">'+esc(note)+'</div><div class="tr" id="tres" role="status"></div><div class="tbb"><button type="button" class="btn" id="tno">Cancel</button><button type="button" class="btn primary" id="tyes">'+(p.kind==='asl'?'Connect':'Tune')+'</button></div></div>';
+  document.body.appendChild(b);S.tuneFrom=btn;
+  b.addEventListener('click',e=>{if(e.target===b||e.target.id==='tno')closeTune();});
+  $('tyes').addEventListener('click',()=>sendTune(n,num,nm));
+  document.addEventListener('keydown',tuneKey,true);$('tyes').focus();
+}
+function sendTune(n,num,nm){
+  const res=$('tres'),y=$('tyes'),no=$('tno');if(!res)return;
+  y.disabled=true;res.className='tr';const k=S.tune[n].kind;res.textContent=k==='asl'?'Connecting...':k==='dmr'?'Tuning... a DMR network change can take a while.':'Tuning...';
+  fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({n:n,num:num,name:nm})})
+   .then(r=>{if(r.status===401){closeTune();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
+     if(!document.body.contains(res))return;
+     const good=ok&&j.ok;res.className='tr '+(good?'good':'bad');res.textContent=(good?(j.message||'Done'):(j.error||j.message||'Not tuned'));
+     y.remove();no.textContent='Close';no.focus();
+   }).catch(x=>{if(x===0||!document.body.contains(res))return;res.className='tr bad';res.textContent='No answer from Last Heard';y.disabled=false;});
+}
 
 function buildTabs(){
   $('tabs').innerHTML='<button role="tab" data-tab="overview" aria-selected="false">Overview</button><button role="tab" id="netsbtn" aria-haspopup="menu" aria-expanded="false" aria-selected="false"><span id="netslab">Networks</span> <span class="cv" aria-hidden="true">\u25BE</span></button><button role="tab" data-tab="settings" aria-selected="false">Settings</button>';
@@ -3803,10 +4035,10 @@ function paintActive(){
   }).join('');
 }
 function rowHtml(n,r){
-  return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+esc(tgText(n,r))+'</span></div>';
+  return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc((r.name||'')+(r.tgname?' · '+r.tgname:''))+'"><span class="t">'+tfmt(r.t)+'</span><span class="c">'+callHtml(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';
 }
 function soloHtml(n,r){
-  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"><td class="t">'+tfmt(r.t)+'</td><td class="c">'+callHtml(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+esc(tgText(n,r))+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
+  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"><td class="t">'+tfmt(r.t)+'</td><td class="c">'+callHtml(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
 }
 function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
@@ -4043,7 +4275,7 @@ function load(keepStream){
     const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{if(x.type==='asl3')return '';try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
-    S.settings=d.settings;S.nets=d.nets;S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
+    S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
     buildTabs();buildOverview();slots().forEach(paintStatus);
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
@@ -4059,6 +4291,7 @@ $('cols').addEventListener('click',e=>{
   const t=e.target.closest('.colt');if(t){colMenu(t,+t.dataset.col);return;}
   const a=e.target.closest('.coladd');if(a)addMenu(a);
 });
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b);}});
 $('act').addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(()=>{
