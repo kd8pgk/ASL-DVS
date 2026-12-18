@@ -1234,6 +1234,46 @@ class YsfHostsCase(unittest.TestCase):
         self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "55295", "ref": ""}), "http://ysf.toads.site/")
 
 
+class BoardCycle(unittest.TestCase):
+    def cycle(self, poll):
+        lh.HUB.settings = lh.default_settings()
+        clock = [1000.0]
+        waits = []
+
+        class Stop:
+            def is_set(self):
+                return len(waits) >= 3
+
+            def wait(self, t):
+                waits.append(round(t, 3))
+                clock[0] += t
+                return len(waits) >= 3
+
+        def read(url, mem, now):
+            clock[0] += 5
+            return {}
+
+        feed = lh.M17Feed("m17", {"type": "m17", "poll": str(poll), "tgs": ""})
+        feed.stopping = Stop()
+        feed.watched = lambda: [((r, "@ALL"), {"label": r, "url": "https://%s.invalid/" % r.lower()}) for r in ("A", "B", "C")]
+        feed.read = read
+        feed.publish = lambda *a: None
+        with unittest.mock.patch.object(lh.time, "monotonic", lambda: clock[0]), \
+                unittest.mock.patch.object(lh.HUB, "set_board"):
+            feed.run()
+        return waits, lh.HUB.status["m17"]["msg"]
+
+    def test_gap_only_between_reflectors_and_wait_counts_the_cycle(self):
+        waits, msg = self.cycle(30)
+        self.assertEqual(waits, [lh.M17_GAP, lh.M17_GAP, 30 - (15 + 2 * lh.M17_GAP)])
+        self.assertEqual(msg, "Watching 3 reflectors (every 30s)")
+
+    def test_status_says_the_real_cycle_when_it_runs_long(self):
+        waits, msg = self.cycle(10)
+        self.assertEqual(waits[-1], 1.0)
+        self.assertEqual(msg, "Watching 3 reflectors (every %ds)" % round(15 + 2 * lh.M17_GAP))
+
+
 class BoardEarlyCase(unittest.TestCase):
     def test_every_favorite_shows_before_the_dashboards_answer(self):
         path = os.path.join(TMP, "ysfearly.conf")

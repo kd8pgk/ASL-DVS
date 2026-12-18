@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.46.0"
+VERSION = "0.47.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3587,16 +3587,19 @@ class BoardFeed(Feed):
                 if not urls.get(key[0]):
                     urls[key[0]] = self.base_url(key[0], w, hosts)
             n = len(urls)
+            began = time.monotonic()
             self.publish(watch, got, errs, since)
             if first:
                 self.status("connecting", "Checking %d reflector%s" % (n, "" if n == 1 else "s"))
             good = 0
-            for ref, url in urls.items():
+            for i, (ref, url) in enumerate(urls.items()):
                 if self.stopping.is_set():
                     return
                 if not url:
                     errs[ref] = self.NO_URL
                     continue
+                if i and self.stopping.wait(M17_GAP):
+                    return
                 now = time.time()
                 try:
                     got[ref] = self.read(url, mem.setdefault(ref, {}), now)
@@ -3607,14 +3610,15 @@ class BoardFeed(Feed):
                     log("%s: %s: %s", self.nid, ref, e)
                 if first:
                     self.publish(watch, got, errs, since)
-                self.stopping.wait(M17_GAP)
             first = False
             self.publish(watch, got, errs, since)
+            took = time.monotonic() - began
             if good:
-                self.status("live", "Watching %d reflector%s (every %ds)" % (n, "" if n == 1 else "s", every))
+                self.status("live", "Watching %d reflector%s (every %ds)" % (
+                    n, "" if n == 1 else "s", max(every, int(round(took)))))
             else:
                 self.status("error", "Retrying: no dashboard answered")
-            self.stopping.wait(every)
+            self.stopping.wait(max(1.0, every - took))
 
 
 class M17Feed(BoardFeed):
