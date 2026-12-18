@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.30.0"
+VERSION = "0.31.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5371,7 +5371,14 @@ td.g{color:var(--cyan);font-family:var(--mono)}
 td.t,td.d{font-family:var(--mono);color:var(--soft)}
 tr.live td{background:rgba(0,255,176,.08)}
 @media (max-width:760px){.solo .hide-s{display:none}}
+.pgl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px;padding:10px 0;align-content:start}
+#pg.act .pgl .an{height:100%}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
+<section id="pg" class="solo" role="tabpanel">
+<div class="colh"><span class="dot live"></span><b id="pgname"></b><span class="n" id="pgcount"></span></div>
+<div class="msg" id="pgmsg"></div>
+<div class="wrap"><div class="pgl" id="pgl"></div></div>
+</section>
 <section id="solo" class="solo" role="tabpanel">
 <div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="n" id="solocount"></span></div>
 <div class="msg" id="solomsg"></div>
@@ -5463,6 +5470,7 @@ function favHtml(it,i,now){
   return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fm">'+esc(where)+'</span>'+(w?'<span class="fw">'+esc(w)+'</span>':'')+'</div>';
 }
 function paintFavs(){
+  if(pageOf(S.tab)==='favs')paintPage();
   const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000;
   l.innerHTML=S.favs.items.map((it,i)=>favHtml(it,i,now)).join('');
   const c=$('favc');if(c)c.textContent=S.favs.items.length;
@@ -5509,7 +5517,9 @@ function buildTabs(){
 }
 const GRP=['AllStar','SvxLink','DMR'];
 function stOf(n){return net(n).enabled?(((S.nets[n]&&S.nets[n].status)||{}).state||'off'):'off';}
-function netItems(cur,skip){const out=[];let g=-1;netOrder().forEach(n=>{if(skip&&skip.includes(n))return;const k=grpOf(net(n));if(k!==g){g=k;out.push({head:GRP[k]});}out.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:n===cur});});return out;}
+const PAGES=[['act','Active now'],['favs','Favorites']];
+function pageOf(tab){return tab&&tab.startsWith('page-')?tab.slice(5):null;}
+function netItems(cur,skip,pages){const out=[];let g=-1;if(pages){out.push({head:'Pages'});PAGES.forEach(([k,l])=>out.push({v:'p:'+k,label:l,st:'live',cur:S.tab==='page-'+k}));}netOrder().forEach(n=>{if(skip&&skip.includes(n))return;const k=grpOf(net(n));if(k!==g){g=k;out.push({head:GRP[k]});}out.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:n===cur});});return out;}
 function closeMenu(){
   const m=$('menu');if(m)m.remove();
   document.removeEventListener('keydown',menuKey,true);document.removeEventListener('pointerdown',menuOut,true);window.removeEventListener('resize',closeMenu);
@@ -5607,9 +5617,9 @@ function paintActive(){
     const on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>r.tzq?m:Math.max(m,r.t||0),0);
     return {n,rows,on,last};
   });
-  if(!items.length){a.innerHTML='';return;}
+  if(!items.length){a.innerHTML='';S.actHtml='';paintPage();return;}
   items.sort((x,y)=>(y.on.length>0)-(x.on.length>0)||(y.on.length?(y.on[0].t-x.on[0].t):(y.last-x.last)));
-  a.innerHTML='<div class="lab">Active now</div>'+items.map(({n,rows,on,last})=>{
+  S.actHtml=items.map(({n,rows,on,last})=>{
     const name=esc(net(n).name||n);let main,chip='',more='';
     if(on.length){
       const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' \u00b7 '+tgText(n,r)+(r.tgname&&!isM17(n)?' '+r.tgname:'')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-r.t))),cnt=on.length>1?'+'+(on.length-1):'';
@@ -5623,6 +5633,17 @@ function paintActive(){
     }
     return '<div class="an'+(on.length?' on':'')+'" data-n="'+esc(n)+'">'+main+(chip||more?'<div class="ant">'+chip+more+'</div>':'')+'</div>';
   }).join('');
+  a.innerHTML='<div class="lab">Active now</div>'+S.actHtml;
+  paintPage();
+}
+function paintPage(){
+  const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
+  if(pk==='act'){if(S.menuBtn&&l.contains(S.menuBtn))return;
+    $('pgname').textContent='Active now';const h=S.actHtml||'';l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.an.on').length||'')+'';
+    $('pgmsg').textContent=h?'Networks on the air first. Tap a network to open it, a number to tune it.':'Nothing to show - no network is running, or all are off in Settings, Active now.';return;}
+  $('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
+  l.innerHTML=items.map((it,i)=>favHtml(it,i,now)).join('');$('pgcount').textContent=items.length||'';
+  $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
 }
 function moreMenu(btn){
   const n=btn.dataset.more,on=((S.nets[n]&&S.nets[n].rows)||[]).filter(r=>r.live),lt=liveTgs(n,on);
@@ -5836,11 +5857,12 @@ function paintStatus(n){
   if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt===''?'web page':cnt+' rows';$('solomsg').textContent=msg;}
 }
 function show(tab){
-  if(!['overview','settings'].includes(tab)&&!(tab.startsWith('net-')&&S.settings&&S.settings.networks[tab.slice(4)]))tab='overview';
+  if(!['overview','settings','page-act','page-favs'].includes(tab)&&!(tab.startsWith('net-')&&S.settings&&S.settings.networks[tab.slice(4)]))tab='overview';
   S.tab=tab;
   closeMenu();
   document.querySelectorAll('#tabs button[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
-  const nb=$('netsbtn');if(nb){const solo=tab.startsWith('net-');nb.setAttribute('aria-selected',String(solo));$('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):'Networks';}
+  const nb=$('netsbtn'),pk=pageOf(tab);if(nb){const solo=tab.startsWith('net-');nb.setAttribute('aria-selected',String(solo||!!pk));$('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):pk?'Networks: '+PAGES.find(x=>x[0]===pk)[1]:'Networks';}
+  $('pg').classList.toggle('on',!!pk);if(pk){$('pg').classList.toggle('act',pk==='act');$('pg').classList.toggle('favs',pk==='favs');paintPage();}
   $('ov').classList.toggle('on',tab==='overview');
   $('solo').classList.toggle('on',tab.startsWith('net-'));
   $('set').classList.toggle('on',tab==='settings');
@@ -5927,7 +5949,7 @@ function load(keepStream){
   }).catch(x=>{if(x!==0)setTimeout(()=>load(keepStream),3000);});
 }
 $('tabs').addEventListener('click',e=>{
-  const nb=e.target.closest('#netsbtn');if(nb){openMenu(nb,netItems(soloNet()),v=>show('net-'+v.slice(2)),'Networks');return;}
+  const nb=e.target.closest('#netsbtn');if(nb){openMenu(nb,netItems(soloNet(),null,true),v=>show(v.startsWith('p:')?'page-'+v.slice(2):'net-'+v.slice(2)),'Networks');return;}
   const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);
 });
 $('cols').addEventListener('click',e=>{
@@ -5935,7 +5957,7 @@ $('cols').addEventListener('click',e=>{
   const a=e.target.closest('.coladd');if(a)addMenu(a);
 });
 document.addEventListener('click',e=>{const f=e.target.closest('button[data-fav]');if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
-$('act').addEventListener('click',e=>{const m=e.target.closest('button[data-more]');if(m){moreMenu(m);return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);});
+['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{const m=e.target.closest('button[data-more]');if(m){moreMenu(m);return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});
