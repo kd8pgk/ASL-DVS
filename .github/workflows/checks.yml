@@ -124,6 +124,8 @@ jobs:
         run: python3 ci/test_nodecontrol_dmrtune.py
       - name: M17 callsign survives restarts (Node Controller, both builds)
         run: python3 ci/test_nodecontrol_m17call.py
+      - name: Favorites saved from the connect bar keep the name (Node Controller, both builds)
+        run: python3 ci/test_nodecontrol_favnames.py
       - name: Link, tune and transmit tests (Node Talker)
         run: python3 ci/test_nodetalker_links.py
       - name: Local tune entry point (Node Talker)

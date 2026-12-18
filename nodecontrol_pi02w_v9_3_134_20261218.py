@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.133-pi02w"
+VERSION      = "9.3.134-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -4982,18 +4982,25 @@ def _tgh_paths(mode: str) -> "tuple[str, str]":
 def _parse_tg_hosts(lines, private: bool = False) -> dict:
     rows: "list[list]" = []
     seen: "set[str]" = set()
+    names: "dict[str, str]" = {}
     updated = ""
+    note = ""
     stats = {"reflectors": 0, "duplicates": 0, "malformed": 0}
     for raw in lines:
         line = _strip_ctrl(raw.replace("\t", " ")).strip()
         if not line:
+            note = ""
             continue
         if line.startswith("#"):
-            if not updated:
-                m = _TGH_DATE_RE.match(line)
-                if m:
+            m = _TGH_DATE_RE.match(line)
+            if m:
+                if not updated:
                     updated = m.group(1).strip()
+                note = ""
+            else:
+                note = line.lstrip("#").strip()
             continue
+        name, note = note, ""
         parts = line.split()
         if (len(parts) < 3 or not parts[0].isdigit() or len(parts[0]) > 8
                 or not _ysf_port_ok(parts[2])):
@@ -5005,13 +5012,24 @@ def _parse_tg_hosts(lines, private: bool = False) -> dict:
             continue
         seen.add(tg)
         rows.append([tg, parts[1], parts[2], 1 if private else 0])
+        name = _tgh_note_name(tg, name)
+        if name:
+            names[tg] = name
     stats["reflectors"] = len(rows)
-    return {"rows": rows, "updated": updated, "stats": stats}
+    return {"rows": rows, "updated": updated, "stats": stats, "names": names}
+
+def _tgh_note_name(tg: str, note: str) -> str:
+    words = " ".join(str(note or "").split()).split(" ", 1)
+    if words and words[0].isdigit() and str(int(words[0])) == tg:
+        words = words[1:]
+    name = " ".join(words).strip(" -:")[:48]
+    return "" if not name or name.isdigit() else name
 
 def _build_tg_hosts(mode: str):
     main, priv = _tgh_paths(mode)
     rows: "list[list]" = []
     seen: "set[str]" = set()
+    names: "dict[str, str]" = {}
     stats = {"reflectors": 0, "duplicates": 0, "malformed": 0}
     updated, mtime, found = "", 0, False
     used: "list[str]" = []
@@ -5035,11 +5053,14 @@ def _build_tg_hosts(mode: str):
                 continue
             seen.add(r[0])
             rows.append(r)
+            if part["names"].get(r[0]):
+                names[r[0]] = part["names"][r[0]]
     rows.sort(key=lambda r: int(r[0]))
     stats["reflectors"] = len(rows)
     result = {"ok": True, "found": found, "mode": mode, "path": main,
               "paths": used, "reflectors": rows if found else [],
-              "updated": updated, "mtime": mtime, "stats": stats}
+              "updated": updated, "mtime": mtime, "stats": stats,
+              "names": names if found else {}}
     return result, not found
 
 _tgh_caches: "dict[str, _ListCache]" = {}
@@ -5927,7 +5948,8 @@ def action_save_tg_favorite(mode: str, tg: str) -> Tuple[bool, str]:
         return False, f"{mode} TG {tg} is not in the talkgroup list"
     addr  = row[1]
     host  = f"[{addr}]" if ":" in addr and not addr.startswith("[") else addr
-    label = f"{tg} {addr}"
+    name  = (hosts.get("names") or {}).get(tg, "")
+    label = _clip_label(_sf({"n": f"{tg} {name or addr}"}, "n"))
     san, err = _validate_tg_entries([{"mode": mode, "name": label,
                                        "tg": tg, "url": f"http://{host}"}])
     if err:
@@ -5939,6 +5961,30 @@ def _dmr_is_brandmeister(srv: dict) -> bool:
     name = str(srv.get("name", "")).lower()
     url  = str(srv.get("net_url", "")).lower()
     return "brandmeister" in name or "brandmeister" in url
+
+_TGIF_TG_PATHS = ("/var/lib/mmdvm/TGList_TGIF.txt", "/tmp/TGIF_node_list.txt")
+
+def _dmr_is_tgif(srv: dict) -> bool:
+    return any("tgif" in str(srv.get(k, "")).lower() for k in ("name", "address", "net_url"))
+
+def _tgif_tg_name(tg: str) -> str:
+    for path in _TGIF_TG_PATHS:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                for raw in f:
+                    line = _strip_ctrl(raw).strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = [x.strip().strip('"') for x in re.split(r"\|\|\||[;,\t]", line)]
+                    i = next((j for j, x in enumerate(parts) if x.isdigit() and len(x) <= 8), None)
+                    if i is None or str(int(parts[i])) != tg:
+                        continue
+                    name = next((x for x in parts[i + 1:] if x and not x.isdigit()), "")
+                    if name:
+                        return name[:48]
+        except OSError:
+            continue
+    return ""
 
 def action_save_dmr_favorite(network: str, tg: str) -> Tuple[bool, str]:
     network = str(network or "").strip()
@@ -5957,6 +6003,10 @@ def action_save_dmr_favorite(network: str, tg: str) -> Tuple[bool, str]:
         row = next((r for r in hosts.get("reflectors", []) if r[0] == tg), None)
         if row is not None and str(row[1]).strip():
             label = f"{tg} {str(row[1]).strip()}"
+    elif _dmr_is_tgif(srv):
+        name = _tgif_tg_name(tg)
+        if name:
+            label = f"{tg} {name}"
     label = _clip_label(_sf({"n": label}, "n"))
     key = _server_key(network)
     blank = ("DMR", TG_BLANK_NAME, TG_BLANK_ADDR, "")
