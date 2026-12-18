@@ -1506,8 +1506,45 @@ class ActiveNow(unittest.TestCase):
 class FeedCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
-        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards):
+        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards, lh.HUB.feed_prev):
             d.clear()
+
+    def test_kerchunks_stay_out_and_bring_back_the_last_real_one(self):
+        lh.HUB.ingest("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91", "dur": 12})
+        lh.HUB.ingest("tgif", {"k": "b", "t": 200, "call": "K8B", "tg": "91", "dur": 1})
+        self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["a"])
+        q = lh.HUB.add_client()
+        try:
+            lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": True})
+            self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["c"])
+            lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": False, "dur": 1})
+            self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["a"])
+            lh.HUB.ingest("tgif", {"k": "d", "t": 400, "call": "N8D", "tg": "91", "live": True})
+            lh.HUB.ingest("tgif", {"k": "d", "t": 400, "call": "N8D", "tg": "91", "live": False, "dur": 0})
+            evs = []
+            while not q.empty():
+                evs.append(json.loads(q.get_nowait()))
+        finally:
+            lh.HUB.drop_client(q)
+        fds = [e for e in evs if e["e"] == "fd"]
+        self.assertEqual([e["r"] and e["r"]["k"] for e in fds], ["c", "a", "d", None])
+        self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["a"])
+        lh.HUB.ingest("tgif", {"k": "e", "t": 500, "call": "W8A", "tg": "91", "dur": 2})
+        self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["e"])
+
+    def test_reflector_extras_stay_out_of_active_now(self):
+        watch = lh.m17_watch_list([{"mode": "M17", "num": "M17-USA", "module": "A", "label": "USA"}], ["M17-020/C"])
+        self.assertEqual([(k, bool(w.get("extra"))) for k, w in watch], [(("M17-USA", "A"), False), (("M17-020", "C"), True)])
+        fav = dict(lh.m17_board_row("M17-USA", "A", "USA", [{"call": "W8A", "mod": "A", "t": 100, "via": "", "live": False, "tzq": False, "clock": ""}]))
+        ext = dict(lh.m17_board_row("M17-020", "C", "M17-020 C", [{"call": "K8B", "mod": "C", "t": 200, "via": "", "live": False, "tzq": False, "clock": ""}]), extra=True)
+        lh.HUB.set_board("m17", [fav, ext])
+        self.assertEqual([x["r"]["call"] for x in lh.HUB.snapshot()["feed"]], ["W8A"])
+        self.assertEqual(len(lh.HUB.boards["m17"]), 2)
+
+    def test_page_drops_kerchunks(self):
+        page = lh.page_html() if hasattr(lh, "page_html") else open(lh.__file__).read()
+        for s in ("KERCHUNK=2", "function shortR(r)", "!shortR(x.r)&&!young(x)", "if(shortR(r))return;", "if(!m.r){paintActive();return;}"):
+            self.assertIn(s, page)
 
     def test_newest_first_and_capped(self):
         for i in range(lh.FEED_MAX + 20):
@@ -1564,6 +1601,54 @@ class FeedCase(unittest.TestCase):
         lh.HUB.sweep_live()
         self.assertFalse(list(lh.HUB.feed.values())[0][1]["live"])
 
+    def test_each_network_keeps_its_newest(self):
+        lh.HUB.ingest("brandmeister", {"k": "s1", "t": 10, "call": "W8S", "tg": "91"})
+        lh.HUB.ingest("brandmeister", {"k": "s2", "t": 11, "call": "W8T", "tg": "91"})
+        for i in range(lh.FEED_MAX + 50):
+            lh.HUB.ingest("tgif", {"k": "k%d" % i, "t": 1000 + i, "call": "W8A%d" % i, "tg": "91"})
+        nets = [x["n"] for x in lh.HUB.snapshot()["feed"]]
+        self.assertEqual(len(nets), lh.FEED_MAX)
+        self.assertEqual(nets.count("brandmeister"), 2)
+        self.assertEqual(nets[-2:], ["brandmeister", "brandmeister"])
+
+    def test_page_orders_settings_like_node_controller(self):
+        for bit in ("function ncRank(nd)", "ids=ncOrder(nets)", "function feedEvict(F)", "while(F.length>FEED_MAX)feedEvict(F)"):
+            self.assertIn(bit, lh.PAGE)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        page = lh.PAGE
+        i = page.index("function ncRank(nd)")
+        src = page[i:page.index("\nfunction netOrder(", i)]
+        nets = {k: {"type": v["type"], "nc_lists": v.get("nc_lists", [])} for k, v in lh.DEFAULT_NETWORKS.items()}
+        nets["dmr-g1"] = {"type": "hu", "nc_group": "g1", "auto": True}
+        nets["mine"] = {"type": "json"}
+        js = src + ";console.log(JSON.stringify(ncOrder(" + json.dumps(nets) + ")))"
+        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), ["aslfav", "tgif", "hamsunited", "svxlink", "dmr-g1", "brandmeister",
+                                                  "ysf", "p25", "nxdn", "dstar", "m17", "mine"])
+
+    def test_page_has_pause_and_full_names(self):
+        for bit in ("function actPause(){", "data-actp", "if(e.target.closest('button[data-actp]')){actPause();return;}",
+                    "const F=S.actPaused&&S.actFrozen?S.actFrozen:actRows();", "function fullName(n,r){",
+                    "afHtml(x,true)", 'id="pgtools"', "#pgl .af{grid-template-columns:"):
+            self.assertIn(bit, lh.PAGE)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        page = lh.PAGE
+        i = page.index("function fullName(n,r){")
+        src = page[i:page.index("\n", i)]
+        js = ("const S={favs:{items:[{nets:['tgif'],num:'31665',label:'Hams'}]}};"
+              "const isM17=n=>n==='m17',isNodes=n=>n==='aslfav';" + src +
+              ";console.log(JSON.stringify([fullName('m17',{name:'New England',tgname:'Module B'}),"
+              "fullName('aslfav',{tgname:'Columbus, OH',name:'note'}),fullName('tgif',{tg:'91',tgname:'World'}),"
+              "fullName('tgif',{tg:'31665',tgname:''}),fullName('tgif',{tg:'3100',tgname:''})]))")
+        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), ["New England", "Columbus, OH", "World", "Hams", ""])
+
     def test_page_is_a_feed(self):
         for bit in ("function actRows(", "function afHtml(", "if(m.e==='fd')", "S.feed=Array.isArray(d.feed)",
                     "FEED_MAX=200", 'data-go="\'+esc(n)+\'"'):
@@ -1610,9 +1695,8 @@ class FixedListCase(unittest.TestCase):
             lh.apply_settings(new)
         self.assertNotIn("tgif", lh.HUB.last)
 
-    def test_page_lists_favorites_in_order(self):
-        for bit in ("function fixTgs(", "function colRows(", "not heard", "if(fx){l.innerHTML=colRows(n)",
-                    "function ntList(){return !!(S.favs&&S.favs.source==='nt');}", "if(!ntList()||BOARDS.includes(nd.type)",
+    def test_page_orders_favorites_by_source(self):
+        for bit in ("function ntList(){return !!(S.favs&&S.favs.source==='nt');}",
                     "favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))"):
             self.assertIn(bit, lh.PAGE)
 
@@ -1754,20 +1838,25 @@ class WebView(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", csp)
         self.assertIn("frame-src 'none';", lh._csp("n"))
 
-    def test_web_view_runs_no_feed(self):
+    def test_web_view_still_feeds_active_now(self):
         self.assertTrue(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "tgif"}))
         self.assertFalse(lh.shows_page({"webview": True, "page_url": "", "type": "tgif"}))
         old = lh.HUB.settings
         lh.HUB.settings = lh.default_settings()
-        lh.HUB.settings["slots"] = ["tgif", "tgif", "tgif", "tgif"]
         lh.HUB.settings["networks"]["tgif"]["webview"] = True
+        lh.HUB.settings["networks"]["custom"] = dict(lh.DEFAULT_NETWORKS["tgif"], type="nope", webview=True,
+                                                     page_url="https://x.org/")
         try:
-            with unittest.mock.patch.object(lh.TgifFeed, "start") as start:
+            with unittest.mock.patch.object(lh.Feed, "start") as start, \
+                    unittest.mock.patch.object(lh.TgifFeed, "start") as tstart:
                 lh.start_feeds()
-            start.assert_not_called()
-            self.assertNotIn("tgif", lh.FEEDS)
-            self.assertEqual(lh.HUB.status["tgif"]["msg"], "Showing the web page")
+            self.assertTrue(start.called or tstart.called)
+            self.assertIn("tgif", lh.FEEDS)
+            self.assertNotIn("custom", lh.FEEDS)
+            self.assertEqual(lh.HUB.status["custom"]["msg"], "Showing the web page")
         finally:
+            for nid in list(lh.FEEDS):
+                lh.FEEDS.pop(nid)
             lh.HUB.settings = old
 
     def test_page_fields_are_checked(self):
@@ -2175,14 +2264,15 @@ class FavoritesCase(unittest.TestCase):
 
     def test_fit_from_averages(self):
         page = lh.PAGE
-        for bit in ("function avgLen(", "function netFit(", "function favFit(", "function actFit(",
-                    "grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start",
+        for bit in ("function avgLen(", "function favFit(", "function actFit(",
                     "grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start",
                     "--fit:clamp(13px,calc(100cqi / (var(--need,25) * .58)),18px)",
-                    ".col.favcol{flex:0 0 clamp(170px,min(calc(var(--need,22) * 9.5px),20%),300px)}",
-                    "#act{flex:0 0 clamp(170px,min(calc(var(--need,18) * 10px),22%),280px);container-type:inline-size;"):
+                    ".col.favcol{flex:1 1 0}", "#cols:empty{display:none}",
+                    "#act{flex:1 1 0;min-width:0;container-type:inline-size;"):
             self.assertIn(bit, page)
-        self.assertNotIn(".r{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto", page)
+        for gone in (".r{display:grid;", "function netFit(", "function colMenu(", "function addMenu(", "function slots(",
+                     "data-k=\"crop_x\"", "page_w:[0,4000"):
+            self.assertNotIn(gone, page)
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")

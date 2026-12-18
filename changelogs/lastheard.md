@@ -1,6 +1,31 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_33_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_37_0_20261218.py`. Newest entries first.
+
+## 0.37.0 (2026-12-18)
+
+- **Reflectors send only your favorites to Active now.** The reflector networks (M17, YSF, D-STAR, P25, NXDN) see only the reflectors they are told to watch. The extra M17 reflectors typed into Settings, "More reflectors to watch", still show on the M17 page but no longer go to Active now (`extra` on their board rows; `_feed_put` skips them). The box's hint says so.
+
+## 0.36.0 (2026-12-18)
+
+- **Kerchunks are filtered out of Active now and Favorites.** A key-up that ended in under 2 seconds (`KERCHUNK_SEC`) does not count. It never enters the Active now feed. If it repeats a call and talkgroup already in the list, the earlier real key-up stays (or comes back, when the short one had replaced it while on air: the server keeps the replaced entry in `feed_prev` and sends it back as an `fd` event, or an `fd` with no row to remove the entry). A key-up still on air shows in Active now only once it has lasted 2 seconds. Favorites skip short key-ups when they look for the last one heard. The network pages still list every key-up. Key-ups with no known length are shown as before.
+
+## 0.35.0 (2026-12-18)
+
+- **Pause for Active now.** A **Pause** button sits to the right of the Active now title, on Overview and on the Active now page (Networks menu), and stops the list moving: what is on screen stays put while new key-ups keep arriving behind it. The button turns to **Resume** with the number of new entries waiting ("3 new"); **Resume** shows the list as it is now. Both buttons share one state. It pauses only Active now; the header's **Pause** still pauses everything.
+- **Full names on the Active now page.** The single page adds the full name after the number: a reflector's name (M17, YSF, D-STAR, P25, NXDN, as in your favorites), an AllStar node's location, or the talkgroup's name from the network (else your favorite's label for that talkgroup). Under 560 px wide the name goes on a second line. The Overview column stays without names.
+- Tests: `test_page_has_pause_and_full_names`.
+
+## 0.34.0 (2026-12-18)
+
+- **Overview is Active now and Favorites only.** The network columns are gone from Overview, with their column menus and the + button; each network and reflector still opens as its own page from the **Networks** menu, as before. Active now and Favorites share the screen evenly (half each, on a phone too); Favorites fills its half with as many columns of favorites as fit (two on a 1280 px screen). Hiding one gives the other the whole width; a **Column width** set in Settings still fixes that column's width and the other takes the rest.
+- **Settings: the crop sliders are gone.** The network and reflector cards no longer have the page width and crop x, y and width sliders; the only sliders left are **Column width** and **Text size** on the Active now and Favorites cards. **Pick…** stays, to choose the part of a network's web page its page shows by dragging a box. Saved crop values keep working.
+- **Settings in Node Controller's tab order:** AllStar (ASL), the DMR networks (TGIF, Ham United, SvxLink and the DMR networks from Node Controller), STFU, YSF, P25, NXDN, D-STAR, M17, then any you added. The Active now card's network list follows the same order. The **Networks** menu is unchanged.
+- **Active now shows every network and reflector:**
+  - A network set to show its web page still runs its feed, so its key-ups reach Active now (its page still shows the web page); only a network with no feed type left just shows its page. Its Active now box is no longer greyed out.
+  - Each network keeps at least its newest **5** entries in the 200, so a busy network (for example TGIF with All traffic) can no longer push a quiet one such as STFU out of the list. STFU entries appear once someone keys up on one of its talkgroups (or any talkgroup, with **All traffic** ticked).
+- Removed with the columns: the per-column rows and the fixed Node Talker list of 0.32.0 (the server still keeps the last key-up per favorite), the column look of network rows, and the column menus.
+- Tests: `test_web_view_still_feeds_active_now` (was `test_web_view_runs_no_feed`), `test_each_network_keeps_its_newest`, `test_page_orders_settings_like_node_controller`.
 
 ## 0.33.0 (2026-12-18)
 

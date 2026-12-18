@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.33.0"
+VERSION = "0.37.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1107,6 +1107,8 @@ def default_settings():
 
 AIR_KEEP = 30
 FEED_MAX = 200
+FEED_MIN = 5
+KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"source": "auto", "column": True}
 FAV_SOURCES = ("auto", "nc", "nt")
 
@@ -1231,6 +1233,11 @@ def _good_id(nid):
     return isinstance(nid, str) and 1 <= len(nid) <= 24 and all(ch.isalnum() or ch in "_-" for ch in nid)
 
 
+def kerchunk(row):
+    d = row.get("dur")
+    return not row.get("live") and isinstance(d, (int, float)) and d < KERCHUNK_SEC
+
+
 class Hub:
     def __init__(self):
         self.lock = threading.RLock()
@@ -1238,6 +1245,7 @@ class Hub:
         self.air = {}
         self.last = {}
         self.feed = {}
+        self.feed_prev = {}
         self.status = {}
         self.boards = {}
         self.tgnames = {}
@@ -1267,22 +1275,42 @@ class Hub:
 
     def _feed_put(self, nid, row):
         call = str(row.get("call") or "").strip().upper()
-        if not call or not row.get("t") or row.get("wait"):
+        if not call or not row.get("t") or row.get("wait") or row.get("extra"):
             return None
         fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
         cur = self.feed.get(fk)
+        if kerchunk(row):
+            if cur is None or cur[1].get("k") != row.get("k"):
+                return None
+            prev = self.feed_prev.pop(fk, None)
+            if prev is None:
+                del self.feed[fk]
+                return {"e": "fd", "n": nid, "f": fk, "r": None}
+            self.feed[fk] = prev
+            return {"e": "fd", "n": nid, "f": fk, "r": dict(prev[1])}
         if cur is not None:
             old = cur[1]
             if old.get("k") != row.get("k") and (row.get("t") or 0) < (old.get("t") or 0):
                 return None
             if all(old.get(f) == row.get(f) for f in ("k", "t", "live", "dur", "name", "tgname")):
                 return None
+        if cur is not None and cur[1].get("k") != row.get("k"):
+            self.feed_prev[fk] = cur
         self.feed[fk] = (nid, dict(row))
         while len(self.feed) > FEED_MAX:
-            del self.feed[min(self.feed, key=lambda x: self.feed[x][1].get("t") or 0)]
+            self._feed_evict()
         if fk not in self.feed:
             return None
         return {"e": "fd", "n": nid, "f": fk, "r": dict(row)}
+
+    def _feed_evict(self):
+        count = {}
+        for n, r in self.feed.values():
+            count[n] = count.get(n, 0) + 1
+        pool = [fk for fk, (n, r) in self.feed.items() if count[n] > FEED_MIN] or list(self.feed)
+        fk = min(pool, key=lambda x: self.feed[x][1].get("t") or 0)
+        del self.feed[fk]
+        self.feed_prev.pop(fk, None)
 
     def feed_list(self):
         return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
@@ -3013,7 +3041,7 @@ def m17_watch_list(items, extra):
         ref, _, mod = x.replace(" ", "/").partition("/")
         ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
         if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)) and (ref, mod) not in out:
-            out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": ""}
+            out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": "", "extra": True}
     return list(out.items())[:M17_MAX_WATCH]
 
 
@@ -3053,6 +3081,8 @@ class BoardFeed(Feed):
             row = self.board_row(key, w, got.get(key[0]), errs.get(key[0], ""))
             if key[0] not in errs:
                 row["wait"] = True
+            if w.get("extra"):
+                row["extra"] = True
             k = row["k"]
             if row["live"]:
                 start = since.get(k)
@@ -3725,10 +3755,10 @@ def start_feeds():
             if not nd.get("enabled"):
                 HUB.set_status(nid, "off", "Turned off in Settings")
                 continue
-            if shows_page(nd):
+            cls = FEED_CLASSES.get(nd.get("type"))
+            if not cls and shows_page(nd):
                 HUB.set_status(nid, "live", "Showing the web page")
                 continue
-            cls = FEED_CLASSES.get(nd.get("type"))
             if not cls:
                 HUB.set_status(nid, "setup", "Unknown feed type - pick one in Settings")
                 continue
@@ -4901,6 +4931,7 @@ def apply_settings(new):
                 HUB.last.pop(nid, None)
                 for fk in [fk for fk, (n, r) in HUB.feed.items() if n == nid]:
                     del HUB.feed[fk]
+                    HUB.feed_prev.pop(fk, None)
                 continue
             last = HUB.last.get(nid)
             if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
@@ -4920,6 +4951,7 @@ def apply_settings(new):
                 HUB.last.pop(nid, None)
         for fk in [fk for fk, (n, r) in HUB.feed.items() if n not in new["networks"]]:
             del HUB.feed[fk]
+            HUB.feed_prev.pop(fk, None)
         for nid in list(HUB.air):
             nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
             if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
@@ -5364,23 +5396,26 @@ section.on{display:flex}
 
 <style>
 #ov{flex-direction:row}
-#act{flex:0 0 clamp(170px,min(calc(var(--need,18) * 10px),22%),280px);container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
+#act{flex:1 1 0;min-width:0;container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
 #act:empty{display:none}
-#act .lab{position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
-.af{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px solid #18283d;font-size:var(--fit)}
+#act .lab{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+.af{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);justify-content:start;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px solid #18283d;font-size:var(--fit)}
 .af .t{min-width:0;overflow:hidden;white-space:nowrap;color:var(--soft);font-family:var(--mono);font-size:.82em}
 .af .afn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:var(--soft);font:inherit;font-size:.82em;text-align:left;cursor:pointer}
 .af .afn:hover{color:var(--text);text-decoration:underline}.af .afn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .af .c{min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.af .c a{color:inherit;text-decoration:none}.af .c a:hover{text-decoration:underline}
 .af .g{min-width:0;overflow:hidden;color:var(--cyan);font-family:var(--mono);font-size:.82em;white-space:nowrap}
 .af.live{background:rgba(0,255,176,.08);box-shadow:inset 3px 0 var(--green)}.af.live .c{color:var(--green)}
+.actp{min-height:26px;padding:.1rem .55rem;letter-spacing:.06em}.actp[aria-pressed=true]{color:var(--amber);border-color:var(--amber)}.actn,.actt .actn{color:var(--amber);font-size:var(--fs-xs);letter-spacing:.04em;text-transform:none;white-space:nowrap}.actt{display:inline-flex;align-items:center;gap:8px}
+#pgl .af{grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content) minmax(0,1fr)}
+.af .anm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.85em}
+@container (max-width:560px){#pgl .af{grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);row-gap:0}#pgl .af .anm{grid-column:2/-1}#pgl .af .anm:empty{display:none}}
 @container (max-width:240px){.af{grid-template-columns:auto minmax(0,1fr) auto;row-gap:1px;align-items:center}.af .t{grid-column:1;grid-row:1}.af .afn{grid-column:2;grid-row:1}.af .c{grid-column:1/3;grid-row:2}.af .g{grid-column:3;grid-row:1/3}}
 .colt{min-width:0;display:inline-flex;align-items:center;gap:6px;padding:2px 4px;margin:-2px -4px;background:none;border:0;border-radius:4px;color:var(--text);font:inherit;font-size:var(--fs-md);font-weight:700;letter-spacing:.06em;cursor:pointer;text-align:left}
 .colt span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .colt:hover,.colt[aria-expanded=true]{background:rgba(255,255,255,.07)}
 .colt .cv,#netsbtn .cv{color:var(--amber);font-size:var(--fs-xs)}
-.coladd{flex:none;width:24px;height:24px;margin:-4px 0;line-height:1;padding:0;border:1px solid var(--border2);border-radius:4px;background:var(--bg);color:var(--amber);font:inherit;font-weight:700;cursor:pointer}
-.colt:focus-visible,.coladd:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.colt:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 #menu{position:fixed;box-sizing:border-box;z-index:2147482000;min-width:200px;overflow-y:auto;overscroll-behavior:contain;padding:4px 0;background:var(--surface);border:1px solid var(--border2);border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
 #menu .mh{padding:8px 12px 4px;font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
 #menu .mi{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:6px 14px;background:none;border:0;color:var(--text);font:inherit;font-size:var(--fs-sm);text-align:left;cursor:pointer;white-space:nowrap}
@@ -5397,20 +5432,13 @@ section.on{display:flex}
 .msg{padding:10px 12px;color:var(--soft);font-size:var(--fs-sm);border-bottom:1px solid var(--line)}
 .msg:empty{display:none}
 .list{flex:1;overflow-y:auto;overscroll-behavior:contain}
-.r{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start;gap:8px;align-items:baseline;padding:5px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
-.r .t{color:var(--soft);font-family:var(--mono);font-size:.82em}
-.r .c{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.r .c a{color:inherit;text-decoration:none}
-.r .c a:hover{text-decoration:underline}
-.r .g{min-width:0;overflow:hidden;color:var(--cyan);font-family:var(--mono);font-size:.82em;text-align:left;white-space:nowrap}.r .g .tgb,.af .g .tgb{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
-.r.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
-@container (max-width:220px){.r{grid-template-columns:4.1em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);gap:5px;padding:5px 6px}}
 .webbox{flex:1;position:relative;overflow:hidden;min-height:0;background:#fff}.webbox[hidden]{display:none}
 #act[hidden]{display:none}.cardh:has(+[hidden]){margin-bottom:0}
 .webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
-.r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
-.col.favcol{flex:0 0 clamp(170px,min(calc(var(--need,22) * 9.5px),20%),300px)}
+.col.favcol{flex:1 1 0}
+#cols:empty{display:none}
+#favl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));align-content:start;column-gap:12px}
 .fv{display:grid;grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start;gap:2px 8px;align-items:center;padding:6px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
 .fv .fl{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;font-weight:700;line-height:1.25}
 .fv .fm{grid-column:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.75em;letter-spacing:.04em}
@@ -5421,7 +5449,7 @@ section.on{display:flex}
 .fv.live .fn{color:var(--green);border-color:var(--green-dim)}
 .fv.live .fw{color:var(--green)}
 .fv .fn.here{border-color:var(--green);color:var(--green)}
-@media (max-width:760px){#act,#act.w{flex:0 0 40%;min-width:0;max-width:none;padding:0 6px 6px}.col.favcol.w{flex:0 0 100%}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
+@media (max-width:760px){#act,#act.w{flex:1 1 0;min-width:0;max-width:none;padding:0 6px 6px}#cols{flex:1 1 0}.col.favcol.w{flex:0 0 100%}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
 </style>
 <section id="ov" role="tabpanel"><div id="act" role="status" aria-live="off" aria-label="Active now"></div><div id="cols"></div></section>
 
@@ -5440,7 +5468,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 #pg.act .pgl{display:block;padding:6px 0}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
 <section id="pg" class="solo" role="tabpanel">
-<div class="colh"><span class="dot live"></span><b id="pgname"></b><span class="n" id="pgcount"></span></div>
+<div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgtools" class="actt"></span><span class="n" id="pgcount"></span></div>
 <div class="msg" id="pgmsg"></div>
 <div class="wrap"><div class="pgl" id="pgl"></div></div>
 </section>
@@ -5497,14 +5525,10 @@ const pad=n=>String(n).padStart(2,'0');
 const tfmt=t=>{const d=new Date(t*1000);return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());};
 const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
 const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
-function slots(){if(S.cols===undefined)S.cols=ownCols();return S.cols||(S.settings?S.settings.slots.filter(Boolean):[]);}
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
-const BOARDS=['m17','ysf','dstar','p25','nxdn'],FEED_MAX=200;
+const FEED_MAX=200,FEED_MIN=5,KERCHUNK=2;
 function ntList(){return !!(S.favs&&S.favs.source==='nt');}
 function favOrder(){const it=(S.favs&&S.favs.items)||[],ix=it.map((x,i)=>i);if(ntList())return ix;const sc=i=>{const h=favHeard(it[i]);return h?(h.r.live?2e12:0)+(h.r.t||0):-1;};return ix.sort((a,b)=>sc(b)-sc(a)||a-b);}
-function fixTgs(n){const nd=net(n);if(!ntList()||BOARDS.includes(nd.type)||nd.all_tgs)return null;const t=String(nd.tgs||'').replace(/;/g,',').split(',').map(x=>x.trim().toUpperCase()).filter(Boolean);return t.length?t:null;}
-function lastMap(st){if(!st.lastMap){st.lastMap={};(st.last||[]).forEach(r=>{st.lastMap[String(r.tg).toUpperCase()]=r;});}return st.lastMap;}
-function colRows(n){const st=S.nets[n]||{},t=fixTgs(n);if(!t)return st.rows||[];const m=lastMap(st);return t.map(tg=>m[tg]||{k:'fx:'+tg,tg,call:'',t:0,fx:true});}
 function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||10));}
 function link(n,r){
   const nd=net(n);
@@ -5527,7 +5551,7 @@ const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxL
 function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(shortR(r))return;if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
   return best;
 }
 function favHtml(it,i,now){
@@ -5629,33 +5653,11 @@ function openMenu(btn,items,pick,label){
   document.addEventListener('keydown',menuKey,true);document.addEventListener('pointerdown',menuOut,true);window.addEventListener('resize',closeMenu);
   const first=m.querySelector('.mi.cur')||m.querySelector('.mi');if(first)first.focus({preventScroll:false});
 }
-function ownCols(){
-  let a=null;try{a=JSON.parse(localStorage.getItem('lh-cols')||'null');}catch(e){a=null;}
-  if(!Array.isArray(a)||!S.settings)return null;
-  a=a.filter((x,i)=>typeof x==='string'&&S.settings.networks[x]&&a.indexOf(x)===i).slice(0,4);
-  return a.length?a:null;
-}
-function setCols(c){
-  try{if(c&&c.length)localStorage.setItem('lh-cols',JSON.stringify(c.slice(0,4)));else localStorage.removeItem('lh-cols');}catch(e){}
-  S.cols=undefined;buildOverview();slots().forEach(paintStatus);
-}
-function colMenu(btn,i){
-  const cols=slots(),cur=cols[i],items=netItems(cur);
-  const more=[];if(cols.length>1)more.push({v:'x:none',label:'Close this column'});if(ownCols())more.push({v:'x:reset',label:'Use the node\'s columns'});
-  if(more.length)items.push({head:'Columns'},...more);
-  openMenu(btn,items,v=>{
-    if(v==='x:reset'){setCols(null);return;}
-    const c=slots().slice();
-    if(v==='x:none')c.splice(i,1);
-    else{const n=v.slice(2),j=c.indexOf(n);if(j===i)return;if(j>=0)c[j]=c[i];c[i]=n;}
-    setCols(c);
-  },'Show in this column');
-}
-function addMenu(btn){const cols=slots();openMenu(btn,netItems(null,cols),v=>setCols(cols.concat([v.slice(2)])),'Add a column');}
 function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'||isM17T(t)?1:2;}
+function ncRank(nd){nd=nd||{};const t=nd.type,l=nd.nc_lists||[];return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='p25'?6:t==='nxdn'?7:t==='dstar'?8:t==='m17'?10:nd.nc_group||l.some(x=>x==='DMR'||x.startsWith('NET_'))||['bm','tgif','hu','svx'].includes(t)?2:20;}
+function ncOrder(nets){return Object.keys(nets).map((n,i)=>[n,i,ncRank(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
 function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
-function frameHtml(n,id){return '<div class="webbox" data-web="'+esc(n)+'"><iframe'+(id?' id="'+id+'"':'')+' src="'+esc(webOf(n))+'" title="'+esc(net(n).name||n)+' web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>';}
 function cropOf(nd){const W=Math.max(0,+nd.page_w||0);if(!W)return null;const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);let w=Math.max(0,+nd.crop_w||0);if(!w||x+w>W)w=Math.max(40,W-x);return {W,x,y,w};}
 function fitWeb(box){
   const f=box.querySelector('iframe'),n=box.dataset.web;if(!f||!n)return;
@@ -5667,46 +5669,48 @@ function fitWeb(box){
   f.style.transform='translate('+(-c.x*k)+'px,'+(-c.y*k)+'px) scale('+k+')';
 }
 const RO=new ResizeObserver(es=>es.forEach(e=>fitWeb(e.target)));
-function watchWeb(){document.querySelectorAll('.webbox[data-web]').forEach(b=>{RO.observe(b);fitWeb(b);});}
 function buildOverview(){
-  const cols=slots();
-  $('cols').innerHTML=(favCols()?'<div class="col favcol" aria-label="Favorites"><div class="colh"><span class="dot live"></span><span class="colt" style="cursor:default">Favorites</span><span class="n" id="favc"></span></div><div class="msg">'+esc('Tunes go to '+tunerName())+'</div><div class="list" id="favl"></div></div>':'')+cols.map((n,i)=>'<div class="col" data-n="'+esc(n)+'"><div class="colh"><span class="dot" id="d-'+i+'"></span><button type="button" class="colt" data-col="'+i+'" aria-haspopup="menu" aria-expanded="false" title="Change this column"><span>'+esc(net(n).name||n)+'</span><span class="cv" aria-hidden="true">\u25BE</span></button><span class="n" id="c-'+i+'"></span>'+(i===cols.length-1&&cols.length<4?'<button type="button" class="coladd" aria-haspopup="menu" aria-expanded="false" aria-label="Add a column" title="Add a column">+</button>':'')+'</div><div class="msg" id="m-'+i+'"></div>'+(webOf(n)?frameHtml(n,'w-'+i)+'<div class="list" id="l-'+i+'" hidden></div>':'<div class="list" id="l-'+i+'"></div>')+'</div>').join('');
-  slots().forEach((n,i)=>{const l=$('l-'+i);l.innerHTML=colRows(n).map(r=>rowHtml(n,r)).join('');});
-  applyLook();watchWeb();paintActive();
+  const a=S.settings&&S.settings.active||{};
+  $('cols').innerHTML=favCols()?'<div class="col favcol" aria-label="Favorites"><div class="colh"><span class="dot live"></span><span class="colt" style="cursor:default">Favorites</span><span class="n" id="favc"></span></div><div class="msg">'+esc('Tunes go to '+tunerName())+'</div><div class="list" id="favl"></div></div>':(a.hide?'<div class="col"><div class="msg">Active now and Favorites are both hidden. Turn either one on in Settings, or open a network from the Networks menu.</div></div>':'');
+  applyLook();paintActive();
 }
 function lookOn(el,o){if(!el)return;const w=+(o&&o.w)||0,fs=+(o&&o.fs)||100;el.classList.toggle('w',w>0);if(w>0)el.style.setProperty('--w',Math.round(w*100/fs)+'px');else el.style.removeProperty('--w');el.style.zoom=fs===100?'':String(fs/100);}
 function applyLook(){const st=S.settings||{},a=st.active||{},a2=$('act');if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}lookOn(document.querySelector('.col.favcol'),st.favs||{});}
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
 function avgLen(a,def,lo,hi){const v=a.map(x=>String(x||'').length).filter(x=>x>0);const m=v.length>=3?v.reduce((t,x)=>t+x,0)/v.length:def;return Math.max(lo,Math.min(hi,Math.round(m)));}
 function setFit(el,o){if(!el)return;for(const k in o){const v=String(o[k]);if(el.style.getPropertyValue('--'+k)!==v)el.style.setProperty('--'+k,v);}}
-function tgDef(n){const t=net(n).type;return t==='ysf'?10:t==='dstar'||isM17(n)?9:isNodes(n)?10:8;}
-function netFit(n){const rows=colRows(n),ac=avgLen(rows.map(r=>r.call),6,4,10),ag=avgLen(rows.map(r=>r.call||!isM17(n)?tgText(n,r):''),tgDef(n),4,14)+1;return {ac,ag,need:8+ac+2+ag+3};}
 function favFit(){const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.label),13,6,20),an=avgLen(it.map(x=>favNum(x)),6,3,12)+1;return {al,an,need:al+1+an+3};}
 function actFit(F){const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;return {an,ac,ag,need:8+an+1+ac+2+ag+3};}
-function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)).slice(0,FEED_MAX);}
-function afHtml(x){const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r);return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+'</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';}
-function fitCols(){slots().forEach((n,i)=>{const l=$('l-'+i);if(l)setFit(l.closest('.col'),netFit(n));});setFit(document.querySelector('.col.favcol'),favFit());}
+function shortR(r){return !r.live&&typeof r.dur==='number'&&r.dur<KERCHUNK;}
+function young(x){return x.r.live&&x.seen&&Date.now()-x.seen<KERCHUNK*1000;}
+function feedEvict(F){const c={};F.forEach(x=>{c[x.n]=(c[x.n]||0)+1;});for(let i=F.length-1;i>=0;i--)if(c[F[i].n]>FEED_MIN){F.splice(i,1);return;}F.pop();}
+function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!shortR(x.r)&&!young(x)).slice(0,FEED_MAX);}
+function fullName(n,r){const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;if(String(v||'').trim())return String(v).trim();const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);return it?String(it.label||''):'';}
+function actPauseBtn(){const p=!!S.actPaused,k=p?actRows().filter(x=>(x.r.t||0)>S.actPauseT).length:0,q=p?'Resume Active now'+(k?' ('+k+' new)':''):'Pause Active now: stop new entries moving the list';return '<button type="button" class="btn small actp" data-actp aria-pressed="'+p+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+(p?'Resume':'Pause')+'</button>'+(p?'<span class="actn">'+(k?k+' new':'paused')+'</span>':'');}
+function actPause(){if(S.actPaused){S.actPaused=false;S.actFrozen=null;}else{S.actFrozen=actRows();S.actPaused=true;S.actPauseT=S.actFrozen.reduce((m,x)=>Math.max(m,x.r.t||0),0);}paintActive();}
+function afHtml(x,full){const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=full?fullName(n,r):'';return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+'</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span>'+(full?'<span class="anm" title="'+esc(fn)+'">'+esc(fn)+'</span>':'')+'</div>';}
+function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
 function paintActive(){
   fitCols();
   paintFavs();
   const a=$('act');if(!a||!S.settings)return;
-  const F=actRows();if(S.menuBtn&&a.contains(S.menuBtn)){S.actHtml=F.map(afHtml).join('');paintPage();return;}
+  const F=S.actPaused&&S.actFrozen?S.actFrozen:actRows();
+  S.actHtml=F.map(x=>afHtml(x)).join('');
+  if(S.menuBtn&&a.contains(S.menuBtn)){paintPage();return;}
   S.actFit=actFit(F);setFit(a,S.actFit);
-  S.actHtml=F.map(afHtml).join('');
-  a.innerHTML='<div class="lab">Active now</div>'+(S.actHtml||'<div class="msg">Nothing heard yet.</div>');
+  a.innerHTML='<div class="lab"><span>Active now</span>'+actPauseBtn()+'</div>'+(S.actHtml||'<div class="msg">Nothing heard yet.</div>');
   paintPage();
 }
 function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
   if(pk==='act'){if(S.menuBtn&&l.contains(S.menuBtn))return;
-    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';const h=S.actHtml||'';l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
+    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';$('pgtools').innerHTML=actPauseBtn();const h=(S.actPaused&&S.actFrozen?S.actFrozen:actRows()).map(x=>afHtml(x,true)).join('');l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
     $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':'Nothing heard yet - no network is running, or all are off in Settings, Active now.';return;}
-  setFit(l,favFit());$('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
+  setFit(l,favFit());$('pgname').textContent='Favorites';$('pgtools').innerHTML='';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
   l.innerHTML=favOrder().map(i=>favHtml(items[i],i,now)).join('');$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
 }
 function repaintTune(){
-  slots().forEach((n,i)=>{const l=$('l-'+i);if(l&&!l.hidden)l.innerHTML=colRows(n).map(r=>rowHtml(n,r)).join('');});
   const sn=soloNet();if(sn&&$('solobody'))$('solobody').innerHTML=(S.nets[sn]?S.nets[sn].rows:[]).map(r=>soloHtml(sn,r)).join('');
   paintActive();
 }
@@ -5716,9 +5720,6 @@ function pollTune(){
     if(!j||!j.ok)return;const k=JSON.stringify([j.tune,j.on,j.favs_on,j.tuner]);if(k===S.tuneKey||S.tuning)return;
     S.tuneKey=k;S.tune=j.tune||null;S.on=j.on||{};S.favOn=j.favs_on||[];if(S.favs&&j.tuner)S.favs.tuner=j.tuner;repaintTune();
   }).catch(()=>{});
-}
-function rowHtml(n,r){
-  return '<div class="r'+(r.live?' live':'')+'" data-k="'+esc(r.k)+'" title="'+esc(rTitle(r))+'"><span class="t">'+tCell(n,r)+'</span><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';
 }
 function soloHtml(n,r){
   return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+'</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
@@ -5758,7 +5759,7 @@ function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
   if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
   if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
-  if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already)';}
+  if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)';}
   if(isM17T(nd.type)&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
   const info=S.info||{};
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
@@ -5767,7 +5768,7 @@ function fieldHtml(id,nd,f){
     if(asl)return '<span>'+esc(label)+'</span><span class="note">'+(has?'From your AllStar favorites: '+esc(ft.join(', ')):'No AllStar favorites found')+'</span>';
     return '<span>Talkgroups</span><span class="nclists"><label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="all_tgs"'+(nd.all_tgs?' checked':'')+'> All</label><span class="note">'+(nd.all_tgs?'Every talkgroup on this network':has?'Your favorites: '+esc(ft.join(', ')):'No favorites for this network found, so every talkgroup is shown')+'</span></span>';
   }
-  if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>'+['page_w','crop_x','crop_y','crop_w'].map(g=>fieldHtml(id,nd,g)).join('');}
+  if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>';}
   if(SLIDE[f])return slider(fid,f,+v||0,(LABEL[f]||[f])[0].replace(/ \(px\)$/,''),'data-n="'+esc(id)+'" data-f="'+f+'"');
   if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
   return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
@@ -5788,11 +5789,11 @@ function fromRows(rows,src,head){
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
-  const d=draft(),nets=d.networks,ids=netOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
+  const d=draft(),nets=d.networks,ids=ncOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
   let h='<h2>Settings</h2>';
   const act=d.active||(d.active={off:[],all:false});
-  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+'</div><div id="g-_act"'+(folded('_act')?' hidden':'')+'><p class="note">Active now lists the last heard on these networks, newest first, up to 200. A network that shows its web page has no feed to show here.</p><div class="acts">';
-  ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url);h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
+  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+'</div><div id="g-_act"'+(folded('_act')?' hidden':'')+'><p class="note">Active now lists the last heard on these networks and reflectors, newest first, up to 200 (each keeps at least its newest 5). A network that shows its web page still feeds Active now.</p><div class="acts">';
+  ids.forEach(x=>{const nd=nets[x];h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||!nd.enabled?'':' checked')+(!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(!nd.enabled?' (off)':'')+'</label>';});
   h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label>';
   h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+lookRows('active',act)+'</div></div></div>';
   const fv=d.favs||(d.favs={source:'auto',column:true}),ff=info.fav_files||{},sf=S.favs||{};
@@ -5827,7 +5828,7 @@ function openSet(){if(!S.open){let a=[];try{a=JSON.parse(localStorage.getItem('l
 function folded(id){return !openSet().has(id);}
 function setFold(id,hide){const f=openSet();if(hide)f.delete(id);else f.add(id);try{localStorage.setItem('lh-open',JSON.stringify([...f]));}catch(e){}}
 function foldBtn(id){return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button>';}
-const SLIDE={page_w:[0,4000,10,'No crop',' px'],crop_x:[0,4000,10,'0',' px'],crop_y:[0,6000,10,'0',' px'],crop_w:[0,4000,10,'To the right edge',' px'],w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
+const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
 function slideOut(k,v){const z=SLIDE[k];return (k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
 function slider(id,k,v,label,attrs){const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);return '<label for="'+id+'">'+esc(label)+'</label><span class="sl"><input id="'+id+'" type="range" min="'+z[0]+'" max="'+z[1]+'" step="'+z[2]+'" value="'+x+'" data-sl="'+k+'" '+attrs+'><output for="'+id+'">'+esc(slideOut(k,x))+'</output></span>';}
 function lookRows(key,o){return slider('lk-'+key+'-w','w',o.w,'Column width','data-look="'+key+'" data-k="w"')+slider('lk-'+key+'-fs','fs',o.fs,'Text size','data-look="'+key+'" data-k="fs"');}
@@ -5908,7 +5909,6 @@ function paintStatus(n){
   const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
   const cnt=webOf(n)?'':(S.nets[n]?S.nets[n].rows.length:0);
   const msg=st.state==='live'?'':(st.msg||STATE[st.state]||'');
-  slots().forEach((m,i)=>{if(m!==n||!$('d-'+i))return;$('d-'+i).className='dot '+st.state;$('d-'+i).title=STATE[st.state]||st.state;$('c-'+i).textContent=cnt;$('m-'+i).textContent=msg;});
   if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt===''?'web page':cnt+' rows';$('solomsg').textContent=msg;}
 }
 function show(tab){
@@ -5932,7 +5932,7 @@ function apply(m){
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
-  if(m.e==='fd'){const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f);if(k>=0)F.splice(k,1);const t=(m.r&&m.r.t)||0;let j=F.findIndex(x=>(x.r.t||0)<=t);if(j<0)j=F.length;F.splice(j,0,{n,f:m.f,r:m.r});if(F.length>FEED_MAX)F.length=FEED_MAX;paintActive();return;}
+  if(m.e==='fd'){const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f),old=k>=0?F[k]:null;if(k>=0)F.splice(k,1);if(!m.r){paintActive();return;}const t=m.r.t||0,nw={n,f:m.f,r:m.r};if(old&&old.r.k===m.r.k){if(old.seen)nw.seen=old.seen;}else if(m.r.live){nw.seen=Date.now();setTimeout(paintActive,KERCHUNK*1000+100);}let j=F.findIndex(x=>(x.r.t||0)<=t);if(j<0)j=F.length;F.splice(j,0,nw);while(F.length>FEED_MAX)feedEvict(F);paintActive();return;}
   const r=m.r;
   if(m.e==='air'){
     const a=st.air||(st.air=[]),i=a.findIndex(x=>x.k===r.k);if(i>=0)a[i]=r;else{a.unshift(r);if(a.length>30)a.length=30;}
@@ -5940,18 +5940,15 @@ function apply(m){
   }
   if(m.e==='upd'){
     const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
-    const lm=lastMap(st),tk=String(r.tg||'').toUpperCase();if(lm[tk]&&lm[tk].k===r.k)lm[tk]=r;
     paintActive();
     document.querySelectorAll('[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
-      const solo=el.tagName==='TR';
-      const tmp=document.createElement(solo?'tbody':'div');tmp.innerHTML=solo?soloHtml(n,r):rowHtml(n,r);el.replaceWith(tmp.firstChild);
+      if(el.tagName!=='TR')return;
+      const tmp=document.createElement('tbody');tmp.innerHTML=soloHtml(n,r);el.replaceWith(tmp.firstChild);
     });
     return;
   }
   if(m.e==='add'){
     st.rows.unshift(r);const k=keep(n);if(st.rows.length>k)st.rows.length=k;
-    const tk=String(r.tg||'').toUpperCase();if(tk)lastMap(st)[tk]=r;const fx=!!fixTgs(n);
-    slots().forEach((x,i)=>{if(x!==n)return;const l=$('l-'+i);if(fx){l.innerHTML=colRows(n).map(y=>rowHtml(n,y)).join('');return;}l.insertAdjacentHTML('afterbegin',rowHtml(n,r));while(l.children.length>k)l.lastElementChild.remove();});
     if(soloNet()===n){const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}
     paintStatus(n);paintActive();
   }
@@ -5997,8 +5994,8 @@ function load(keepStream){
     const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
-    S.settings=d.settings;S.nets=d.nets;S.feed=Array.isArray(d.feed)?d.feed:[];S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
-    buildTabs();buildOverview();slots().forEach(paintStatus);
+    S.settings=d.settings;S.nets=d.nets;S.feed=Array.isArray(d.feed)?d.feed:[];S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
+    buildTabs();buildOverview();if(soloNet())paintStatus(soloNet());
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
     show(want||'overview');
@@ -6010,12 +6007,8 @@ $('tabs').addEventListener('click',e=>{
   const nb=e.target.closest('#netsbtn');if(nb){openMenu(nb,netItems(soloNet(),null,true),v=>show(v.startsWith('p:')?'page-'+v.slice(2):'net-'+v.slice(2)),'Networks');return;}
   const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);
 });
-$('cols').addEventListener('click',e=>{
-  const t=e.target.closest('.colt');if(t){colMenu(t,+t.dataset.col);return;}
-  const a=e.target.closest('.coladd');if(a)addMenu(a);
-});
 document.addEventListener('click',e=>{const f=e.target.closest('button[data-fav]');if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
-['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
+['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{if(e.target.closest('button[data-actp]')){actPause();return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});

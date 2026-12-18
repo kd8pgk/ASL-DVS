@@ -22,8 +22,8 @@ ROOT_PW_ENV = "ASL_TEST_ROOT_PASSWORD"
 SHARED_AUTH_STATE = "/run/asl_dvs/auth_session.json"
 
 SERVERS = {
-    "nodecontrol": {"file": "nodecontrol_v9_3_130_20261217.py", "port": 8989, "scheme": "http"},
-    "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_132_20261217.py", "port": 8989, "scheme": "https", "plain_loopback": True},
+    "nodecontrol": {"file": "nodecontrol_v9_3_132_20261218.py", "port": 8989, "scheme": "http"},
+    "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_134_20261218.py", "port": 8989, "scheme": "https", "plain_loopback": True},
     "sysmon": {"file": "sysmon_v6_14_3_20261215.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "sysmon_pi02w": {"file": "sysmon_pi02w_v6_13_112_20261215.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "nodetalker": {"file": "nodetalker_v0_17_12_20261217.py", "port": 8993, "scheme": "https", "health": "/api/health", "plain_loopback": True},
@@ -52,7 +52,7 @@ SERVERS = {
                 "files_env": {"NODEMON_RPT_CONF": "run/rpt.conf", "NODEMON_AMI_CONF": "run/manager.conf",
                               "NODEMON_M17_INI": "run/m17.ini", "NODEMON_SVX_CONF": "run/svxlink.conf",
                               "NODEMON_SVX_LOG": "run/svxlink.log", "NODEMON_ABINFO_GLOB": "run/ABInfo_none.json"}},
-    "lastheard": {"file": "lastheard_v0_33_0_20261218.py", "port": 8992, "scheme": "https", "health": "/api/health",
+    "lastheard": {"file": "lastheard_v0_37_0_20261218.py", "port": 8992, "scheme": "https", "health": "/api/health",
                   "plain_loopback": True, "error_keys": ("message",),
                   "dirs_env": {"LASTHEARD_CONFIG_DIR": "config", "LASTHEARD_RUN_DIR": "run", "LASTHEARD_ABINFO_DIR": "ab"},
                   "files_env": {"LASTHEARD_RPT_CONF": "run/rpt.conf", "LASTHEARD_AMI_CONF": "run/manager.conf"}},

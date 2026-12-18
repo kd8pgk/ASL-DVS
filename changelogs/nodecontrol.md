@@ -1,6 +1,18 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_130_20261217.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_132_20261218.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.132 (2026-12-18)
+
+- **Saving a favorite from the connect bar keeps the talkgroup's name on more tabs.** ASL, EchoLink, YSF, FCS, STFU, M17 and BrandMeister DMR already saved a name with the number. Now:
+  - **P25 and NXDN** take the name from the comment line above each talkgroup in the hosts file (`# 10100 World Wide`), as DVSwitch's own lists do. They used to save the talkgroup and its server address. With no comment, the address is kept.
+  - **DMR on TGIF** takes the name from DVSwitch's `TGList_TGIF.txt` (or `/tmp/TGIF_node_list.txt`). It used to save `TG 31665`.
+  - D-STAR and XLX reflectors keep saving the reflector and module (`REF001 Mod-C`), because the node's reflector lists carry no names. Other DMR networks keep `TG n`.
+  New test `ci/test_nodecontrol_favnames.py` covers both builds.
+
+## 9.3.131 (2026-12-18)
+
+- **The M17 callsign now stays after a restart** (as 9.3.133-pi02w). Node Controller rewrites `/opt/USRP2M17/USRP2M17.ini` at boot and on every M17 connect and disconnect, and it wrote the callsign it found in the DVSwitch/MMDVM files (or an empty one), so a callsign set in SysMon's M17 tab was lost at the next restart. It now keeps the `Callsign=` already in `USRP2M17.ini` when it is a real one (letters, digits, `/ - .` and a space, 3 to 9 characters, not `N0CALL`, `NOCALL` or `MYCALL`); otherwise it uses the callsign saved on the Edit page, then the one found in the DVSwitch/MMDVM files. An empty Edit-page callsign no longer blanks the found one. `ci/test_nodecontrol_m17call.py` covers both builds.
 
 ## 9.3.130 (2026-12-17)
 
