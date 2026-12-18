@@ -7,8 +7,10 @@ import http.server
 import importlib.util
 import json
 import os
+import shutil
 import socketserver
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1500,6 +1502,51 @@ class ActiveNow(unittest.TestCase):
             self.assertIn(bit, lh.PAGE)
 
 
+class FixedListCase(unittest.TestCase):
+    def setUp(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        lh.HUB.air.clear()
+        lh.HUB.last.clear()
+        lh.HUB.settings["networks"]["tgif"].update({"tgs": "91, 3100", "keep": 5})
+
+    def test_last_per_favorite_outlives_keep(self):
+        now = int(time.time())
+        lh.HUB.ingest("tgif", {"k": "a", "t": now - 100, "call": "W8A", "tg": "3100", "live": False})
+        for i in range(8):
+            lh.HUB.ingest("tgif", {"k": "b%d" % i, "t": now - 50 + i, "call": "W8B", "tg": "91", "live": False})
+        lh.HUB.ingest("tgif", {"k": "x", "t": now, "call": "W8X", "tg": "9999", "live": False})
+        self.assertNotIn("a", lh.HUB.rows["tgif"])
+        snap = lh.HUB.snapshot()["nets"]["tgif"]
+        got = {r["tg"]: r["k"] for r in snap["last"]}
+        self.assertEqual(got, {"3100": "a", "91": "b7"})
+        self.assertEqual(lh.HUB.snapshot()["nets"]["m17"]["last"], [])
+
+    def test_sweep_and_settings_change(self):
+        old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
+        lh.HUB.ingest("tgif", {"k": "a", "t": old, "call": "W8A", "tg": "3100", "live": True})
+        lh.HUB.rows["tgif"].clear()
+        lh.HUB.sweep_live()
+        self.assertFalse(lh.HUB.last["tgif"]["3100"]["live"])
+        lh.HUB.ingest("tgif", {"k": "b", "t": old, "call": "W8B", "tg": "91", "live": False})
+        new = lh._deepcopy(lh.HUB.settings)
+        new["networks"]["tgif"]["tgs"] = "91"
+        with unittest.mock.patch.object(lh, "start_feeds"):
+            lh.apply_settings(new)
+        self.assertEqual(list(lh.HUB.last["tgif"]), ["91"])
+        new = lh._deepcopy(lh.HUB.settings)
+        new["networks"]["tgif"]["url"] = "https://other.invalid"
+        with unittest.mock.patch.object(lh, "start_feeds"):
+            lh.apply_settings(new)
+        self.assertNotIn("tgif", lh.HUB.last)
+
+    def test_page_lists_favorites_in_order(self):
+        for bit in ("function fixTgs(", "function colRows(", "not heard", "if(fx){l.innerHTML=colRows(n)",
+                    "function ntList(){return !!(S.favs&&S.favs.source==='nt');}", "if(!ntList()||BOARDS.includes(nd.type)",
+                    "favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))"):
+            self.assertIn(bit, lh.PAGE)
+
+
 def asl_rec(keyed, keyups, call="WB7TJD", links=3):
     return {"stats": {"node": 53656, "user_node": {"callsign": call, "server": {"Location": "Mesa, Arizona "}},
                       "data": {"keyed": keyed, "totalkeyups": str(keyups), "links": ["1"] * links}},
@@ -2055,6 +2102,27 @@ class FavoritesCase(unittest.TestCase):
         a = lh.check_active({"off": [], "hide": True, "w": 260, "fs": 90}, {})
         self.assertEqual((a["hide"], a["w"], a["fs"]), (True, 260, 90))
         self.assertFalse(lh.check_active({"hide": "yes"}, {})["hide"])
+
+    def test_fit_from_averages(self):
+        page = lh.PAGE
+        for bit in ("function avgLen(", "function netFit(", "function favFit(", "function actFit(",
+                    "grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) auto;justify-content:start",
+                    "grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start",
+                    "--fit:clamp(13px,calc(100cqi / (var(--need,25) * .58)),18px)",
+                    ".col.favcol{flex:0 0 clamp(170px,calc(var(--need,22) * 9.5px),300px)}",
+                    "#act{flex:0 0 clamp(170px,calc(var(--need,18) * 10px),280px);container-type:inline-size;"):
+            self.assertIn(bit, page)
+        self.assertNotIn(".r{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto", page)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        i = page.index("function avgLen(")
+        src = page[i:page.index("\n", i)]
+        js = src + ";console.log(JSON.stringify([avgLen(['W8AB','KD8PGK','N8XYZ'],6,4,10),avgLen(['W8AB'],6,4,10),"
+        js += "avgLen(['A','','B'],6,4,10),avgLen(['ABCDEFGHIJKLMNOP','ABCDEFGHIJKLMNOPQ','ABCDEFGHIJKLMNOPQR'],6,4,10)]))"
+        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [5, 6, 6, 10])
 
     def test_mixed_list(self):
         items = lh.fav_items(self.nt)
