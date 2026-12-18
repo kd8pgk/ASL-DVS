@@ -56,22 +56,22 @@
    "version": "2.123.0"
   },
   "nodecontrol": {
-   "blob": "634dd95a5094106bb1ec55400b909f4c71a4d89c",
-   "commit": "c5e48cc8fb6418f8339d9c7a8123006e6dd20b2d",
-   "file": "nodecontrol_v9_3_126_20261210.py",
+   "blob": "8a90b4e4d34c218668cd49f230c049972f91f9ad",
+   "commit": "be11bd06ed138f30a968fda14ec1e2064cf337ad",
+   "file": "nodecontrol_v9_3_127_20261210.py",
    "landed": "2026-12-10T11:52:17Z",
-   "promoted": "2026-12-17T14:33:38Z",
+   "promoted": "2026-12-18T10:42:37Z",
    "reason": "count",
-   "version": "9.3.126"
+   "version": "9.3.127"
   },
   "nodecontrol_pi02w": {
-   "blob": "38495a228b90620bf62c0174b183f464a77cf34c",
-   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
-   "file": "nodecontrol_pi02w_v9_3_128_20261211.py",
-   "landed": "2026-12-11T05:03:20Z",
-   "promoted": "2026-12-17T14:33:38Z",
+   "blob": "9e2fdd5389350cb407c7b911abcdd6e46d47714c",
+   "commit": "bf478568e70df578aa5c02777dcbb9df2a860591",
+   "file": "nodecontrol_pi02w_v9_3_129_20261211.py",
+   "landed": "2026-12-11T05:33:59Z",
+   "promoted": "2026-12-18T10:42:37Z",
    "reason": "count",
-   "version": "9.3.128-pi02w"
+   "version": "9.3.129-pi02w"
   },
   "nodemon": {
    "blob": "a9c1e44ce7646b5d30061e4d94fea558298c194e",
