@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_41_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_42_0_20261218.py`. Newest entries first.
+
+## 0.42.0 (2026-12-18)
+
+- **One favorites path** (refactor step 5, no change in behaviour). Node Controller's and Node Talker's favorites files are read by one line reader (`fav_lines`) for both the talkgroup lists (`read_nc_favorites`) and the favorite items (`fav_items`); `fav_nc(settings)` reads the lists of the chosen source in the nine places that did it by hand. A favorite's dashboard address for **Last heard from** (`fav_auto_from`) now asks the reflector feed classes (`BOARD_FEEDS`: their own `watch_list`, `guess_url` and `hosts`), the same path the boards use, instead of a copy of each guess. Which networks a favorite counts on (`fav_nets`) uses a table of modes and feed types (`FAV_NET_TYPES`). The golden outputs are unchanged.
 
 ## 0.41.0 (2026-12-18)
 
