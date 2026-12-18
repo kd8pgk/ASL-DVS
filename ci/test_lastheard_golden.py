@@ -39,7 +39,7 @@ def write(name, text):
 
 def fresh_hub():
     lh.HUB.settings = lh.default_settings()
-    for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards, lh.HUB.feed_prev, lh.HUB.status):
+    for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev, lh.HUB.status):
         d.clear()
 
 
@@ -135,7 +135,7 @@ def run_board(nid):
     with um.patch.object(lh, "http_get_text", side_effect=fetch), um.patch.object(lh.time, "time", lambda: NOW):
         feed.run()
     return {"asked": asked, "board": lh.HUB.boards.get(nid, []), "status": lh.HUB.status.get(nid),
-            "feed": [x for x in lh.HUB.feed_list() if x["n"] == nid]}
+            "feed": [x for x in lh.HUB.active.list() if x["n"] == nid]}
 
 
 def g_boards():

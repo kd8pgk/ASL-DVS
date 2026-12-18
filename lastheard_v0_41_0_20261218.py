@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.40.0"
+VERSION = "0.41.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1593,9 +1593,7 @@ def apply_settings(new):
             if any(od.get(k) != nd.get(k) for k in ("type", "url", "path", "event", "join", "node")):
                 HUB.rows.pop(nid, None)
                 HUB.last.pop(nid, None)
-                for fk in [fk for fk, (n, r) in HUB.feed.items() if n == nid]:
-                    del HUB.feed[fk]
-                    HUB.feed_prev.pop(fk, None)
+                HUB.active.drop(lambda n: n == nid)
                 continue
             last = HUB.last.get(nid)
             if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
@@ -1613,9 +1611,7 @@ def apply_settings(new):
         for nid in list(HUB.last):
             if nid not in new["networks"]:
                 HUB.last.pop(nid, None)
-        for fk in [fk for fk, (n, r) in HUB.feed.items() if n not in new["networks"]]:
-            del HUB.feed[fk]
-            HUB.feed_prev.pop(fk, None)
+        HUB.active.drop(lambda n: n not in new["networks"])
         for nid in list(HUB.air):
             nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
             if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
@@ -1655,14 +1651,75 @@ def kerchunk(row):
     return not row.get("live") and isinstance(d, (int, float)) and d < KERCHUNK_SEC
 
 
+class ActiveFeed:
+    def __init__(self):
+        self.items = {}
+        self.prev = {}
+
+    def drop(self, gone):
+        for fk in [fk for fk, (n, r) in self.items.items() if gone(n)]:
+            del self.items[fk]
+            self.prev.pop(fk, None)
+
+    def put(self, nid, row):
+        call = str(row.get("call") or "").strip().upper()
+        if not call or not row.get("t") or row.get("wait") or row.get("extra"):
+            return None
+        fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
+        cur = self.items.get(fk)
+        if kerchunk(row):
+            if cur is None or cur[1].get("k") != row.get("k"):
+                return None
+            prev = self.prev.pop(fk, None)
+            if prev is None:
+                del self.items[fk]
+                return {"e": "fd", "n": nid, "f": fk, "r": None}
+            self.items[fk] = prev
+            return {"e": "fd", "n": nid, "f": fk, "r": dict(prev[1])}
+        if cur is not None:
+            old = cur[1]
+            if old.get("k") != row.get("k") and (row.get("t") or 0) < (old.get("t") or 0):
+                return None
+            if all(old.get(f) == row.get(f) for f in ("k", "t", "live", "dur", "name", "tgname")):
+                return None
+        if cur is not None and cur[1].get("k") != row.get("k"):
+            self.prev[fk] = cur
+        self.items[fk] = (nid, dict(row))
+        while len(self.items) > FEED_MAX:
+            self._evict()
+        if fk not in self.items:
+            return None
+        return {"e": "fd", "n": nid, "f": fk, "r": dict(row)}
+
+    def _evict(self):
+        count = {}
+        for n, r in self.items.values():
+            count[n] = count.get(n, 0) + 1
+        pool = [fk for fk, (n, r) in self.items.items() if count[n] > FEED_MIN] or list(self.items)
+        fk = min(pool, key=lambda x: self.items[x][1].get("t") or 0)
+        del self.items[fk]
+        self.prev.pop(fk, None)
+
+    def list(self):
+        return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
+                sorted(self.items.items(), key=lambda x: x[1][1].get("t") or 0, reverse=True)]
+
+    def sweep(self, now):
+        out = []
+        for fk, (nid, r) in list(self.items.items()):
+            if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+                r["live"] = False
+                out.append({"e": "fd", "n": nid, "f": fk, "r": dict(r)})
+        return out
+
+
 class Hub:
     def __init__(self):
         self.lock = threading.RLock()
         self.rows = {}
         self.air = {}
         self.last = {}
-        self.feed = {}
-        self.feed_prev = {}
+        self.active = ActiveFeed()
         self.status = {}
         self.boards = {}
         self.tgnames = {}
@@ -1689,49 +1746,6 @@ class Hub:
             else:
                 return False
         return True
-
-    def _feed_put(self, nid, row):
-        call = str(row.get("call") or "").strip().upper()
-        if not call or not row.get("t") or row.get("wait") or row.get("extra"):
-            return None
-        fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
-        cur = self.feed.get(fk)
-        if kerchunk(row):
-            if cur is None or cur[1].get("k") != row.get("k"):
-                return None
-            prev = self.feed_prev.pop(fk, None)
-            if prev is None:
-                del self.feed[fk]
-                return {"e": "fd", "n": nid, "f": fk, "r": None}
-            self.feed[fk] = prev
-            return {"e": "fd", "n": nid, "f": fk, "r": dict(prev[1])}
-        if cur is not None:
-            old = cur[1]
-            if old.get("k") != row.get("k") and (row.get("t") or 0) < (old.get("t") or 0):
-                return None
-            if all(old.get(f) == row.get(f) for f in ("k", "t", "live", "dur", "name", "tgname")):
-                return None
-        if cur is not None and cur[1].get("k") != row.get("k"):
-            self.feed_prev[fk] = cur
-        self.feed[fk] = (nid, dict(row))
-        while len(self.feed) > FEED_MAX:
-            self._feed_evict()
-        if fk not in self.feed:
-            return None
-        return {"e": "fd", "n": nid, "f": fk, "r": dict(row)}
-
-    def _feed_evict(self):
-        count = {}
-        for n, r in self.feed.values():
-            count[n] = count.get(n, 0) + 1
-        pool = [fk for fk, (n, r) in self.feed.items() if count[n] > FEED_MIN] or list(self.feed)
-        fk = min(pool, key=lambda x: self.feed[x][1].get("t") or 0)
-        del self.feed[fk]
-        self.feed_prev.pop(fk, None)
-
-    def feed_list(self):
-        return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
-                sorted(self.feed.items(), key=lambda x: x[1][1].get("t") or 0, reverse=True)]
 
     def wants_air(self, nid):
         act = self.settings.get("active") or {}
@@ -1763,7 +1777,7 @@ class Hub:
                 out = self.ingest_air(nid, row) if self.wants_air(nid) else None
                 if out is None:
                     return
-                fd = self._feed_put(nid, out)
+                fd = self.active.put(nid, out)
                 self.broadcast({"e": "air", "n": nid, "r": out})
                 if fd:
                     self.broadcast(fd)
@@ -1777,7 +1791,7 @@ class Hub:
                         old[f] = v
                         changed = True
                 if changed:
-                    fd = self._feed_put(nid, old)
+                    fd = self.active.put(nid, old)
                     self.broadcast({"e": "upd", "n": nid, "r": dict(old)})
                     if fd:
                         self.broadcast(fd)
@@ -1792,7 +1806,7 @@ class Hub:
             while len(store) > keep:
                 store.popitem(last=False)
             out = dict(row)
-            fd = self._feed_put(nid, row)
+            fd = self.active.put(nid, row)
         self.broadcast({"e": "add", "n": nid, "r": out})
         if fd:
             self.broadcast(fd)
@@ -1824,11 +1838,8 @@ class Hub:
                     if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
                         r["live"] = False
                         stale.append(("air", nid, dict(r)))
-            fds = [fd for fd in (self._feed_put(nid, r) for _, nid, r in stale) if fd]
-            for fk, (nid, r) in list(self.feed.items()):
-                if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
-                    r["live"] = False
-                    fds.append({"e": "fd", "n": nid, "f": fk, "r": dict(r)})
+            fds = [fd for fd in (self.active.put(nid, r) for _, nid, r in stale) if fd]
+            fds += self.active.sweep(now)
         for ev, nid, r in stale:
             self.broadcast({"e": ev, "n": nid, "r": r})
         for fd in fds:
@@ -1848,7 +1859,7 @@ class Hub:
             if self.boards.get(nid) == rows:
                 return
             self.boards[nid] = [dict(r) for r in rows]
-            fds = [fd for fd in (self._feed_put(nid, r) for r in rows) if fd]
+            fds = [fd for fd in (self.active.put(nid, r) for r in rows) if fd]
         self.broadcast({"e": "bd", "n": nid, "rows": rows})
         for fd in fds:
             self.broadcast(fd)
@@ -1864,7 +1875,7 @@ class Hub:
                     "last": [] if nid in self.boards else [dict(r) for r in self.last.get(nid, {}).values()],
                     "status": dict(self.status.get(nid, {"state": "off", "msg": "", "since": 0})),
                 }
-            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets, "feed": self.feed_list()}
+            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets, "feed": self.active.list()}
 
     def add_client(self):
         q = queue.Queue(maxsize=SSE_QUEUE_MAX)
