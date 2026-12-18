@@ -48,6 +48,14 @@ def wait_for(cond, seconds=5.0):
     return cond()
 
 
+def page_fn(page, head):
+    i = page.index(head)
+    end = page.index("\n", i)
+    if page[i:end].rstrip().endswith("}"):
+        return page[i:end]
+    return page[i:page.index("\n}\n", i) + 2]
+
+
 class Parsers(unittest.TestCase):
     def test_bm_row_group_call(self):
         r = lh.bm_row({"SourceID": 3141592, "DestinationID": 91, "SourceCall": "w8abc", "Start": 1765000000,
@@ -1640,8 +1648,7 @@ class FeedCase(unittest.TestCase):
         if not node:
             self.skipTest("node not installed")
         page = lh.PAGE
-        i = page.index("function fullName(n,r){")
-        src = page[i:page.index("\n", i)]
+        src = page_fn(page, "function fullName(n,r){")
         js = ("const S={favs:{items:[{nets:['tgif'],num:'31665',label:'Hams'}]}};"
               "const isM17=n=>n==='m17',isNodes=n=>n==='aslfav';" + src +
               ";console.log(JSON.stringify([fullName('m17',{name:'New England',tgname:'Module B'}),"
@@ -2278,8 +2285,7 @@ class FavoritesCase(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        i = page.index("function avgLen(")
-        src = page[i:page.index("\n", i)]
+        src = page_fn(page, "function avgLen(")
         js = src + ";console.log(JSON.stringify([avgLen(['W8AB','KD8PGK','N8XYZ'],6,4,10),avgLen(['W8AB'],6,4,10),"
         js += "avgLen(['A','','B'],6,4,10),avgLen(['ABCDEFGHIJKLMNOP','ABCDEFGHIJKLMNOPQ','ABCDEFGHIJKLMNOPQR'],6,4,10)]))"
         out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
