@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_44_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_45_0_20261218.py`. Newest entries first.
+
+## 0.45.0 (2026-12-18)
+
+- **Favorites files are read the way their own tool reads them.** Node Controller's `asl_dvs.conf` skips only `#` lines and takes any `[...]` line as a section; Node Talker's favorites file also skips `;` lines and does not take a `[...]` line holding `|` as a section. Last Heard's two readers each used one of these rules for both files, so a line like `; Ohio|3139` in Node Talker's file still set a network's talkgroups while staying out of Favorites, and the same line in Node Controller's file set the talkgroups but was missing from Favorites (Node Controller lists it). `fav_lines` now picks the rule by the file it reads, for the talkgroup lists and the favorites alike.
+- Tests: `FavFileRules`.
 
 ## 0.44.0 (2026-12-18)
 

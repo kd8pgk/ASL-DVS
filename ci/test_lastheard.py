@@ -1065,6 +1065,38 @@ class NetworkCapCase(unittest.TestCase):
         lh.check_settings(lh._deepcopy(got), got)
 
 
+class FavFileRules(unittest.TestCase):
+    TEXT = ("[DMR]\nOhio|31665\n; Off|3139\n[STFU]|x\nWorld|91\n[DMR_SERVERS]\nTGIF Two|pw|tgif.example\n"
+            "[DMR_TGIF_TWO]\nHams|31339\n")
+
+    def write(self, name):
+        path = os.path.join(TMP, name)
+        with open(path, "w") as f:
+            f.write(self.TEXT)
+        return path
+
+    def nums(self, items):
+        return sorted((it["mode"], it["num"]) for it in items)
+
+    def test_node_controller_file_follows_node_controller(self):
+        nc = self.write("rules_nc.conf")
+        with unittest.mock.patch.object(lh, "NC_CONF", nc):
+            fav = lh.read_nc_favorites(nc)
+            items = lh.fav_items(nc)
+        self.assertEqual(fav["lists"]["DMR"], ["31665", "3139"])
+        self.assertEqual(fav["lists"]["STFU"], ["91"])
+        self.assertEqual(self.nums(items), [("DMR", "31339"), ("DMR", "3139"), ("DMR", "31665"), ("STFU", "91")])
+
+    def test_node_talker_file_follows_node_talker(self):
+        nt = self.write("rules_nt.conf")
+        with unittest.mock.patch.object(lh, "NT_FAV_CONF", nt):
+            fav = lh.read_nc_favorites(nt)
+            items = lh.fav_items(nt)
+        self.assertEqual(fav["lists"]["DMR"], ["31665", "91"])
+        self.assertNotIn("STFU", fav["lists"])
+        self.assertEqual(self.nums(items), [("DMR", "31339"), ("DMR", "31665"), ("DMR", "91")])
+
+
 class LhFromCase(unittest.TestCase):
     NC = ("[YSF]\nYSF US TOADS|55295|ysf.toads.site\nOhio Link|40557\n"
           "[M17]\nDXLINK|M17-177|A|k2hzem17.duckdns.org|https://k2hzem17.duckdns.org\n"
