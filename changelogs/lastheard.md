@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_39_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_40_0_20261218.py`. Newest entries first.
+
+## 0.40.0 (2026-12-18)
+
+- **Reflector boards folded into their feeds** (refactor step 3, no change in behaviour). Each board feed class now holds its own watch list and board row (`watch_list`, `board_row` on `M17Feed`, `YsfFeed`, `P25Feed`, `NxdnFeed`, `DstarFeed`), built from shared `board_watch`, `board_base` and `module_row`; the eight `*_watch_list` and `*_board_row` functions are gone. A feed only says how to guess a dashboard address (`guess_url`); the shared `base_url` keeps a favorite's own address first. The three HTML table readers share one `parse_html`, and `_M17Tables` is `_DashTables`, since YSF and D-STAR use it too. They stay three readers: they differ on nested tables, the transmit icon and FreeDMR's page text, and merging them could change what live dashboards give. The golden outputs are unchanged.
 
 ## 0.39.0 (2026-12-18)
 
