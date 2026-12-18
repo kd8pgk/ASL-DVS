@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.36.0"
+VERSION = "0.37.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1275,7 +1275,7 @@ class Hub:
 
     def _feed_put(self, nid, row):
         call = str(row.get("call") or "").strip().upper()
-        if not call or not row.get("t") or row.get("wait"):
+        if not call or not row.get("t") or row.get("wait") or row.get("extra"):
             return None
         fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
         cur = self.feed.get(fk)
@@ -3041,7 +3041,7 @@ def m17_watch_list(items, extra):
         ref, _, mod = x.replace(" ", "/").partition("/")
         ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
         if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)) and (ref, mod) not in out:
-            out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": ""}
+            out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": "", "extra": True}
     return list(out.items())[:M17_MAX_WATCH]
 
 
@@ -3081,6 +3081,8 @@ class BoardFeed(Feed):
             row = self.board_row(key, w, got.get(key[0]), errs.get(key[0], ""))
             if key[0] not in errs:
                 row["wait"] = True
+            if w.get("extra"):
+                row["extra"] = True
             k = row["k"]
             if row["live"]:
                 start = since.get(k)
@@ -5757,7 +5759,7 @@ function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
   if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
   if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
-  if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already)';}
+  if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)';}
   if(isM17T(nd.type)&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
   const info=S.info||{};
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];

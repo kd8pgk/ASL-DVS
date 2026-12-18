@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_36_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_37_0_20261218.py`. Newest entries first.
+
+## 0.37.0 (2026-12-18)
+
+- **Reflectors send only your favorites to Active now.** The reflector networks (M17, YSF, D-STAR, P25, NXDN) see only the reflectors they are told to watch. The extra M17 reflectors typed into Settings, "More reflectors to watch", still show on the M17 page but no longer go to Active now (`extra` on their board rows; `_feed_put` skips them). The box's hint says so.
 
 ## 0.36.0 (2026-12-18)
 
