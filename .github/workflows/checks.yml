@@ -122,7 +122,7 @@ jobs:
         run: python3 ci/test_nodecontrol_links.py
       - name: DMR tunes from local tools wait for the network (Node Controller, both builds)
         run: python3 ci/test_nodecontrol_dmrtune.py
-      - name: M17 callsign survives restarts (Node Controller pi02w)
+      - name: M17 callsign survives restarts (Node Controller, both builds)
         run: python3 ci/test_nodecontrol_m17call.py
       - name: Link, tune and transmit tests (Node Talker)
         run: python3 ci/test_nodetalker_links.py

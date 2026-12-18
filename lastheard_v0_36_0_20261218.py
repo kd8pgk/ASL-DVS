@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.35.0"
+VERSION = "0.36.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1108,6 +1108,7 @@ def default_settings():
 AIR_KEEP = 30
 FEED_MAX = 200
 FEED_MIN = 5
+KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"source": "auto", "column": True}
 FAV_SOURCES = ("auto", "nc", "nt")
 
@@ -1232,6 +1233,11 @@ def _good_id(nid):
     return isinstance(nid, str) and 1 <= len(nid) <= 24 and all(ch.isalnum() or ch in "_-" for ch in nid)
 
 
+def kerchunk(row):
+    d = row.get("dur")
+    return not row.get("live") and isinstance(d, (int, float)) and d < KERCHUNK_SEC
+
+
 class Hub:
     def __init__(self):
         self.lock = threading.RLock()
@@ -1239,6 +1245,7 @@ class Hub:
         self.air = {}
         self.last = {}
         self.feed = {}
+        self.feed_prev = {}
         self.status = {}
         self.boards = {}
         self.tgnames = {}
@@ -1272,12 +1279,23 @@ class Hub:
             return None
         fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
         cur = self.feed.get(fk)
+        if kerchunk(row):
+            if cur is None or cur[1].get("k") != row.get("k"):
+                return None
+            prev = self.feed_prev.pop(fk, None)
+            if prev is None:
+                del self.feed[fk]
+                return {"e": "fd", "n": nid, "f": fk, "r": None}
+            self.feed[fk] = prev
+            return {"e": "fd", "n": nid, "f": fk, "r": dict(prev[1])}
         if cur is not None:
             old = cur[1]
             if old.get("k") != row.get("k") and (row.get("t") or 0) < (old.get("t") or 0):
                 return None
             if all(old.get(f) == row.get(f) for f in ("k", "t", "live", "dur", "name", "tgname")):
                 return None
+        if cur is not None and cur[1].get("k") != row.get("k"):
+            self.feed_prev[fk] = cur
         self.feed[fk] = (nid, dict(row))
         while len(self.feed) > FEED_MAX:
             self._feed_evict()
@@ -1290,7 +1308,9 @@ class Hub:
         for n, r in self.feed.values():
             count[n] = count.get(n, 0) + 1
         pool = [fk for fk, (n, r) in self.feed.items() if count[n] > FEED_MIN] or list(self.feed)
-        del self.feed[min(pool, key=lambda x: self.feed[x][1].get("t") or 0)]
+        fk = min(pool, key=lambda x: self.feed[x][1].get("t") or 0)
+        del self.feed[fk]
+        self.feed_prev.pop(fk, None)
 
     def feed_list(self):
         return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
@@ -4909,6 +4929,7 @@ def apply_settings(new):
                 HUB.last.pop(nid, None)
                 for fk in [fk for fk, (n, r) in HUB.feed.items() if n == nid]:
                     del HUB.feed[fk]
+                    HUB.feed_prev.pop(fk, None)
                 continue
             last = HUB.last.get(nid)
             if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
@@ -4928,6 +4949,7 @@ def apply_settings(new):
                 HUB.last.pop(nid, None)
         for fk in [fk for fk, (n, r) in HUB.feed.items() if n not in new["networks"]]:
             del HUB.feed[fk]
+            HUB.feed_prev.pop(fk, None)
         for nid in list(HUB.air):
             nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
             if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
@@ -5502,7 +5524,7 @@ const tfmt=t=>{const d=new Date(t*1000);return pad(d.getHours())+':'+pad(d.getMi
 const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
 const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
-const FEED_MAX=200,FEED_MIN=5;
+const FEED_MAX=200,FEED_MIN=5,KERCHUNK=2;
 function ntList(){return !!(S.favs&&S.favs.source==='nt');}
 function favOrder(){const it=(S.favs&&S.favs.items)||[],ix=it.map((x,i)=>i);if(ntList())return ix;const sc=i=>{const h=favHeard(it[i]);return h?(h.r.live?2e12:0)+(h.r.t||0):-1;};return ix.sort((a,b)=>sc(b)-sc(a)||a-b);}
 function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||10));}
@@ -5527,7 +5549,7 @@ const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxL
 function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(shortR(r))return;if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
   return best;
 }
 function favHtml(it,i,now){
@@ -5657,8 +5679,10 @@ function avgLen(a,def,lo,hi){const v=a.map(x=>String(x||'').length).filter(x=>x>
 function setFit(el,o){if(!el)return;for(const k in o){const v=String(o[k]);if(el.style.getPropertyValue('--'+k)!==v)el.style.setProperty('--'+k,v);}}
 function favFit(){const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.label),13,6,20),an=avgLen(it.map(x=>favNum(x)),6,3,12)+1;return {al,an,need:al+1+an+3};}
 function actFit(F){const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;return {an,ac,ag,need:8+an+1+ac+2+ag+3};}
+function shortR(r){return !r.live&&typeof r.dur==='number'&&r.dur<KERCHUNK;}
+function young(x){return x.r.live&&x.seen&&Date.now()-x.seen<KERCHUNK*1000;}
 function feedEvict(F){const c={};F.forEach(x=>{c[x.n]=(c[x.n]||0)+1;});for(let i=F.length-1;i>=0;i--)if(c[F[i].n]>FEED_MIN){F.splice(i,1);return;}F.pop();}
-function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)).slice(0,FEED_MAX);}
+function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!shortR(x.r)&&!young(x)).slice(0,FEED_MAX);}
 function fullName(n,r){const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;if(String(v||'').trim())return String(v).trim();const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);return it?String(it.label||''):'';}
 function actPauseBtn(){const p=!!S.actPaused,k=p?actRows().filter(x=>(x.r.t||0)>S.actPauseT).length:0,q=p?'Resume Active now'+(k?' ('+k+' new)':''):'Pause Active now: stop new entries moving the list';return '<button type="button" class="btn small actp" data-actp aria-pressed="'+p+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+(p?'Resume':'Pause')+'</button>'+(p?'<span class="actn">'+(k?k+' new':'paused')+'</span>':'');}
 function actPause(){if(S.actPaused){S.actPaused=false;S.actFrozen=null;}else{S.actFrozen=actRows();S.actPaused=true;S.actPauseT=S.actFrozen.reduce((m,x)=>Math.max(m,x.r.t||0),0);}paintActive();}
@@ -5906,7 +5930,7 @@ function apply(m){
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
-  if(m.e==='fd'){const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f);if(k>=0)F.splice(k,1);const t=(m.r&&m.r.t)||0;let j=F.findIndex(x=>(x.r.t||0)<=t);if(j<0)j=F.length;F.splice(j,0,{n,f:m.f,r:m.r});while(F.length>FEED_MAX)feedEvict(F);paintActive();return;}
+  if(m.e==='fd'){const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f),old=k>=0?F[k]:null;if(k>=0)F.splice(k,1);if(!m.r){paintActive();return;}const t=m.r.t||0,nw={n,f:m.f,r:m.r};if(old&&old.r.k===m.r.k){if(old.seen)nw.seen=old.seen;}else if(m.r.live){nw.seen=Date.now();setTimeout(paintActive,KERCHUNK*1000+100);}let j=F.findIndex(x=>(x.r.t||0)<=t);if(j<0)j=F.length;F.splice(j,0,nw);while(F.length>FEED_MAX)feedEvict(F);paintActive();return;}
   const r=m.r;
   if(m.e==='air'){
     const a=st.air||(st.air=[]),i=a.findIndex(x=>x.k===r.k);if(i>=0)a[i]=r;else{a.unshift(r);if(a.length>30)a.length=30;}

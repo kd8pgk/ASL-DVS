@@ -1,6 +1,10 @@
 # Dashboard, full build changelog
 
-Current file: `nodecontrol_v9_3_130_20261217.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_v9_3_131_20261218.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.131 (2026-12-18)
+
+- **The M17 callsign now stays after a restart** (as 9.3.133-pi02w). Node Controller rewrites `/opt/USRP2M17/USRP2M17.ini` at boot and on every M17 connect and disconnect, and it wrote the callsign it found in the DVSwitch/MMDVM files (or an empty one), so a callsign set in SysMon's M17 tab was lost at the next restart. It now keeps the `Callsign=` already in `USRP2M17.ini` when it is a real one (letters, digits, `/ - .` and a space, 3 to 9 characters, not `N0CALL`, `NOCALL` or `MYCALL`); otherwise it uses the callsign saved on the Edit page, then the one found in the DVSwitch/MMDVM files. An empty Edit-page callsign no longer blanks the found one. `ci/test_nodecontrol_m17call.py` covers both builds.
 
 ## 9.3.130 (2026-12-17)
 

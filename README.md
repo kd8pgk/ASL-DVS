@@ -542,7 +542,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 
 | File | Build |
 |---|---|
-| `nodecontrol_v9_3_130_20261217.py` | Dashboard, full (current) |
+| `nodecontrol_v9_3_131_20261218.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_133_20261218.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_3_20261215.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_112_20261215.py` | SysMon, Pi Zero 2 W (current) |
@@ -555,7 +555,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `pibrary_v0_18_6_20261215.py` | common |
 | `termon_v0_2_10_20261211.py` | common (stands alone for now) |
 | `nodemon_v0_11_5_20261215.py` | common |
-| `lastheard_v0_35_0_20261218.py` | common |
+| `lastheard_v0_36_0_20261218.py` | common |
 | `piper_dashboard_v0_9_6_20261215.py` | common |
 | `routerflasher_v0_2_9_20261215.py` | PC only (not installed on a node) |
 | `install_all_v7_10_0_20261211.sh` | common |

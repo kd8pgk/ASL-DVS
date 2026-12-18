@@ -4,7 +4,7 @@ Current file: `nodecontrol_pi02w_v9_3_133_20261218.py`. Before 9.3.76 / 9.3.71.1
 
 ## 9.3.133-pi02w (2026-12-18)
 
-- **The M17 callsign now stays after a restart.** Node Controller rewrites `/opt/USRP2M17/USRP2M17.ini` at boot (the boot disconnect-all on the M17 page) and on every M17 connect and disconnect, and it wrote the callsign it found in the DVSwitch/MMDVM files (or an empty one), so a callsign set in SysMon's M17 tab was lost at the next restart. It now keeps the `Callsign=` already in `USRP2M17.ini` when it is a real one (letters, digits, `/ - .` and a space, 3 to 9 characters, not `N0CALL`, `NOCALL` or `MYCALL`), the way Node Talker does; otherwise it uses the callsign saved on the Edit page, then the one found in the DVSwitch/MMDVM files. An empty Edit-page callsign no longer blanks the found one. New test `ci/test_nodecontrol_m17call.py`.
+- **The M17 callsign now stays after a restart.** Node Controller rewrites `/opt/USRP2M17/USRP2M17.ini` at boot (the boot disconnect-all on the M17 page) and on every M17 connect and disconnect, and it wrote the callsign it found in the DVSwitch/MMDVM files (or an empty one), so a callsign set in SysMon's M17 tab was lost at the next restart. It now keeps the `Callsign=` already in `USRP2M17.ini` when it is a real one (letters, digits, `/ - .` and a space, 3 to 9 characters, not `N0CALL`, `NOCALL` or `MYCALL`), the way Node Talker does; otherwise it uses the callsign saved on the Edit page, then the one found in the DVSwitch/MMDVM files. An empty Edit-page callsign no longer blanks the found one. New test `ci/test_nodecontrol_m17call.py` (it covers both builds; the full build has the same fix in 9.3.131).
 
 ## 9.3.132-pi02w (2026-12-17)
 

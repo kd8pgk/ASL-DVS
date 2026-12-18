@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_35_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_36_0_20261218.py`. Newest entries first.
+
+## 0.36.0 (2026-12-18)
+
+- **Kerchunks are filtered out of Active now and Favorites.** A key-up that ended in under 2 seconds (`KERCHUNK_SEC`) does not count. It never enters the Active now feed. If it repeats a call and talkgroup already in the list, the earlier real key-up stays (or comes back, when the short one had replaced it while on air: the server keeps the replaced entry in `feed_prev` and sends it back as an `fd` event, or an `fd` with no row to remove the entry). A key-up still on air shows in Active now only once it has lasted 2 seconds. Favorites skip short key-ups when they look for the last one heard. The network pages still list every key-up. Key-ups with no known length are shown as before.
 
 ## 0.35.0 (2026-12-18)
 

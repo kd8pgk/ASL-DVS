@@ -1506,8 +1506,36 @@ class ActiveNow(unittest.TestCase):
 class FeedCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
-        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards):
+        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards, lh.HUB.feed_prev):
             d.clear()
+
+    def test_kerchunks_stay_out_and_bring_back_the_last_real_one(self):
+        lh.HUB.ingest("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91", "dur": 12})
+        lh.HUB.ingest("tgif", {"k": "b", "t": 200, "call": "K8B", "tg": "91", "dur": 1})
+        self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["a"])
+        q = lh.HUB.add_client()
+        try:
+            lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": True})
+            self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["c"])
+            lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": False, "dur": 1})
+            self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["a"])
+            lh.HUB.ingest("tgif", {"k": "d", "t": 400, "call": "N8D", "tg": "91", "live": True})
+            lh.HUB.ingest("tgif", {"k": "d", "t": 400, "call": "N8D", "tg": "91", "live": False, "dur": 0})
+            evs = []
+            while not q.empty():
+                evs.append(json.loads(q.get_nowait()))
+        finally:
+            lh.HUB.drop_client(q)
+        fds = [e for e in evs if e["e"] == "fd"]
+        self.assertEqual([e["r"] and e["r"]["k"] for e in fds], ["c", "a", "d", None])
+        self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["a"])
+        lh.HUB.ingest("tgif", {"k": "e", "t": 500, "call": "W8A", "tg": "91", "dur": 2})
+        self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["e"])
+
+    def test_page_drops_kerchunks(self):
+        page = lh.page_html() if hasattr(lh, "page_html") else open(lh.__file__).read()
+        for s in ("KERCHUNK=2", "function shortR(r)", "!shortR(x.r)&&!young(x)", "if(shortR(r))return;", "if(!m.r){paintActive();return;}"):
+            self.assertIn(s, page)
 
     def test_newest_first_and_capped(self):
         for i in range(lh.FEED_MAX + 20):
