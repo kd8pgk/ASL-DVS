@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.132-pi02w"
+VERSION      = "9.3.133-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -448,7 +448,7 @@ def _apply_config(cfg: dict) -> None:
                 pass
         if "callsign" in cfg:
             _cfg.callsign = str(cfg["callsign"]).strip().upper()[:16]
-            set_state(callsign=_cfg.callsign)
+            set_state(callsign=_cfg.callsign or _read_callsign())
         if "enabled_tabs" in cfg:
             val   = cfg["enabled_tabs"]
             items = val if isinstance(val, (list, tuple)) else str(val).split(",")
@@ -7802,7 +7802,35 @@ def _m17_ini_placeholder(callsign: str) -> str:
 
 def _effective_callsign(st: "AppState") -> str:
     
-    return st.callsign or _cfg.callsign or ""
+    return _cfg.callsign or st.callsign or ""
+
+_M17_CALLSIGN_RE = re.compile(r"^[A-Z0-9][A-Z0-9/\-. ]{2,8}$")
+_M17_CALLSIGN_DEFAULTS = {"N0CALL", "NOCALL", "MYCALL"}
+
+def _m17_ini_callsign() -> str:
+    try:
+        text = Path(M17_INI_PATH).read_text(errors="replace")
+    except OSError:
+        return ""
+    in_net = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in ("#", ";"):
+            continue
+        if line.startswith("[") and "]" in line:
+            in_net = line[1:line.index("]")].strip().upper() == "M17 NETWORK"
+            continue
+        if in_net and "=" in line:
+            key, _, val = line.partition("=")
+            if key.strip().lower() == "callsign":
+                cs = val.strip().upper()
+                if _M17_CALLSIGN_RE.match(cs) and cs not in _M17_CALLSIGN_DEFAULTS:
+                    return cs
+                return ""
+    return ""
+
+def _m17_callsign(st: "AppState") -> str:
+    return _m17_ini_callsign() or _effective_callsign(st)
 
 def _write_m17_ini(content: str) -> Tuple[bool, str]:
     try:
@@ -7841,7 +7869,7 @@ def action_m17_connect(name: str, base: str, ip: str, module: str) -> Tuple[bool
 
     _dvs("tune", TG_DISCONNECT)
 
-    callsign = _effective_callsign(st)
+    callsign = _m17_callsign(st)
     ok, err = _write_m17_ini(_m17_ini_content(callsign, base, ip, module))
     if not ok:
         return False, f"Could not write {M17_INI_PATH}: {err}"
@@ -7860,7 +7888,7 @@ def action_m17_connect(name: str, base: str, ip: str, module: str) -> Tuple[bool
 @_link_locked
 def _m17_disconnect_core() -> Tuple[bool, str]:
     st = get_state()
-    callsign = _effective_callsign(st)
+    callsign = _m17_callsign(st)
     m17_node = _cfg.bridge_nodes[BRIDGE_SLOT_M17]
     if st.has_asl and m17_node:
         _disconnect(m17_node)
@@ -8253,7 +8281,7 @@ def action_disconnect_all() -> Tuple[bool, str]:
                   status=f"{st.page} | RESETTING")
         _graceful_notify(st)
         if st.page == "M17" and st.has_m17:
-            ok, err = _write_m17_ini(_m17_ini_placeholder(_effective_callsign(st)))
+            ok, err = _write_m17_ini(_m17_ini_placeholder(_m17_callsign(st)))
             if ok:
                 _svc_restart(M17_SERVICE)
             else:
