@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_40_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_41_0_20261218.py`. Newest entries first.
+
+## 0.41.0 (2026-12-18)
+
+- **The Active now list is its own store** (refactor step 4, no change in behaviour). `ActiveFeed` holds the Active now entries and the entries a kerchunk replaced (`items`, `prev`) with `put`, `drop`, `list` and `sweep`; `Hub` keeps the lock, the network rows, the on-air rows, the boards and the broadcasts, and calls it (`HUB.active`). The events the page gets are the same (`add`, `upd`, `air`, `fd`, `bd`, `st`). The network rows and on-air rows stay in `Hub`: they are bound up with its filters, so moving them would only move code. The golden outputs are unchanged.
 
 ## 0.40.0 (2026-12-18)
 

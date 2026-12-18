@@ -1508,7 +1508,7 @@ class ActiveNow(unittest.TestCase):
 class FeedCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
-        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards, lh.HUB.feed_prev):
+        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev):
             d.clear()
 
     def test_kerchunks_stay_out_and_bring_back_the_last_real_one(self):
@@ -1568,12 +1568,12 @@ class FeedCase(unittest.TestCase):
         lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": False, "dur": 9})
         top = [x for x in lh.HUB.snapshot()["feed"] if x["r"]["k"] == "c"][0]["r"]
         self.assertEqual((top["live"], top["dur"]), (False, 9))
-        self.assertIsNone(lh.HUB._feed_put("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91"}))
+        self.assertIsNone(lh.HUB.active.put("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91"}))
 
     def test_no_idle_rows_and_boards_add_on_change(self):
         lh.HUB.set_board("m17", [{"k": "m17:A", "tg": "M17-USA", "mod": "A", "call": "", "t": 0},
                                  {"k": "m17:B", "tg": "M17-DMR", "mod": "B", "call": "W8X", "t": 50, "wait": True}])
-        self.assertEqual(lh.HUB.feed, {})
+        self.assertEqual(lh.HUB.active.items, {})
         q = lh.HUB.add_client()
         try:
             row = {"k": "m17:B", "tg": "M17-DMR", "mod": "B", "call": "W8X", "t": 50, "live": False}
@@ -1586,7 +1586,7 @@ class FeedCase(unittest.TestCase):
         finally:
             lh.HUB.drop_client(q)
         self.assertEqual([(m["e"], m["r"]["call"]) for m in evs if m["e"] == "fd"], [("fd", "W8X"), ("fd", "N8Y")])
-        self.assertEqual(len(lh.HUB.feed), 2)
+        self.assertEqual(len(lh.HUB.active.items), 2)
 
     def test_removed_network_leaves_the_feed(self):
         lh.HUB.ingest("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91"})
@@ -1601,7 +1601,7 @@ class FeedCase(unittest.TestCase):
         old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
         lh.HUB.set_board("m17", [{"k": "m17:A", "tg": "M17-USA", "mod": "A", "call": "W8A", "t": old, "live": True}])
         lh.HUB.sweep_live()
-        self.assertFalse(list(lh.HUB.feed.values())[0][1]["live"])
+        self.assertFalse(list(lh.HUB.active.items.values())[0][1]["live"])
 
     def test_each_network_keeps_its_newest(self):
         lh.HUB.ingest("brandmeister", {"k": "s1", "t": 10, "call": "W8S", "tg": "91"})
