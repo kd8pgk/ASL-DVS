@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.44.0"
+VERSION = "0.45.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -4216,18 +4216,21 @@ def tuner_name(src):
     return "Node Talker" if src == "nt" else "Node Controller"
 
 
-def fav_lines(path, comments, header):
+def fav_lines(path):
+    path = path or fav_path()
     try:
-        with open(path or fav_path(), "r", encoding="utf-8", errors="replace") as f:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
             text = f.read(1024 * 1024)
     except OSError:
         return None
+    nt = os.path.abspath(path) == os.path.abspath(NT_FAV_CONF)
+    comments = ("#", ";") if nt else "#"
     out, section = [], None
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith(comments):
             continue
-        if line.startswith("[") and "]" in line and header(line):
+        if line.startswith("[") and "]" in line and not (nt and "|" in line):
             section = line[1:line.index("]")].strip().upper()
             continue
         if section and "|" in line:
@@ -4236,7 +4239,7 @@ def fav_lines(path, comments, header):
 
 
 def read_nc_favorites(path=None):
-    lines = fav_lines(path, "#", lambda line: True)
+    lines = fav_lines(path)
     if lines is None:
         return None
     lists, servers = OrderedDict(), []
@@ -4295,7 +4298,7 @@ def fav_dash_url(v):
 
 
 def fav_items(path=None):
-    lines = fav_lines(path, ("#", ";"), lambda line: "|" not in line)
+    lines = fav_lines(path)
     if lines is None:
         return None
     servers, rows = {}, []
