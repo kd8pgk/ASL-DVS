@@ -3913,7 +3913,7 @@ class InstmonLastheardTests(unittest.TestCase):
         with open(self.lastheard_file(), encoding="utf-8") as fh:
             src = fh.read()
         self.assertRegex(src, r"(?m)^PORT = 8992$")
-        self.assertIn('_SESSION_COOKIE_NAME = "lastheard_session"', src)
+        self.assertIn('_SESSION_COOKIE_NAME = "asl_dvs_session"', src)
 
     def test_lastheard_files_are_recognised_by_name_and_by_content(self):
         m = self.m

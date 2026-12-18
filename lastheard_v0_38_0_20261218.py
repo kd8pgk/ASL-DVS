@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.37.0"
+VERSION = "0.38.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -515,12 +515,6 @@ def sess_check(store, token, policy, now, stamp=None, touch=True, ip=None):
     return True, renew, int(rec["idle"] - now)
 
 
-def sess_drop_all(store):
-    count = len(store)
-    store.clear()
-    return count
-
-
 def sess_cookie_name(name, secure):
     return ("__Host-" if secure else "") + name
 
@@ -531,15 +525,6 @@ def sess_cookie(name, token, max_age, secure):
     if secure:
         parts.append("Secure")
     return "; ".join(parts)
-
-
-def sess_token_from(cookie_header, name):
-    wanted = (name, "__Host-" + name)
-    for part in (cookie_header or "").split(";"):
-        key, _, value = part.strip().partition("=")
-        if key in wanted and value:
-            return value
-    return None
 
 
 def lock_wait(state, ip, now, wan=False):
@@ -573,6 +558,213 @@ def lock_fail(state, ip, now, wan=False):
 
 def lock_ok(state, ip):
     state.setdefault("ip", {}).pop(ip, None)
+
+
+def sess_tokens_from(cookie_header, name):
+    found = {"__Host-" + name: [], name: []}
+    for part in (cookie_header or "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key in found and value and value not in found[key]:
+            found[key].append(value)
+    out = []
+    for value in found["__Host-" + name] + found[name]:
+        if value not in out:
+            out.append(value)
+    return out[:4]
+
+
+def sess_cookies_set(name, token, max_age, secure, twin=False):
+    out = [sess_cookie(name, token, max_age, secure)]
+    if secure and twin:
+        out.append(sess_cookie(name, token, max_age, False))
+    return out
+
+
+def auth_shared_mutate(mutator, warn=None):
+    import fcntl
+    import json
+    import os
+    folder = str(globals().get("_SHARED_AUTH_DIR", "/run/asl_dvs"))
+    kept = auth_shared_mutate.__dict__
+
+    def clean(data):
+        if not isinstance(data, dict):
+            data = {}
+        for key in ("sessions", "failures", "locked"):
+            if not isinstance(data.get(key), dict):
+                data[key] = {}
+        if "meta" in data and not isinstance(data["meta"], dict):
+            del data["meta"]
+        lock = data.get("lock")
+        if lock is not None and not (isinstance(lock, dict) and isinstance(lock.get("ip", {}), dict)
+                                     and isinstance(lock.get("wan", []), list)
+                                     and all(isinstance(r, dict) for r in lock.get("ip", {}).values())):
+            del data["lock"]
+        return data
+
+    problem = None
+    for _attempt in (0, 1):
+        try:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            try:
+                os.chmod(folder, 0o700)
+            except OSError:
+                pass
+            fd = os.open(os.path.join(folder, "auth_session.json"), os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            problem = exc
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            chunks = []
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            raw = b"".join(chunks)
+            try:
+                data = json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                data = {}
+                if warn:
+                    warn("auth_shared_mutate: auth_session.json was damaged; it starts again empty")
+            data = clean(data)
+            mutator(data)
+            out = memoryview(json.dumps(data).encode())
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            while out:
+                out = out[os.write(fd, out):]
+            os.fsync(fd)
+            if kept.pop("memory", None) is not None and warn:
+                warn("auth_shared_mutate: the shared session file works again")
+            return data
+        except OSError as exc:
+            problem = exc
+        finally:
+            os.close(fd)
+    if "memory" not in kept:
+        kept["memory"] = {"sessions": {}, "failures": {}, "locked": {}}
+        if warn:
+            warn("auth_shared_mutate: %s; sessions are kept in memory for this tool only" % problem)
+    data = clean(kept["memory"])
+    mutator(data)
+    return data
+
+
+def auth_sess_load(d):
+    def num(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
+    d["meta"] = meta
+    store = {}
+    for key, rec in meta.items():
+        idle = d["sessions"].get(key)
+        if (isinstance(rec, dict) and num(idle) and all(num(rec.get(f)) for f in ("abs", "born", "renew"))
+                and isinstance(rec.get("stamp"), str)):
+            store[key] = {"idle": float(idle), "abs": rec["abs"], "born": rec["born"], "renew": rec["renew"],
+                          "stamp": rec["stamp"], "ip": ""}
+    return store
+
+
+def auth_sess_save(d, store, now):
+    def num(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    old_meta = d.get("meta") or {}
+    legacy = {k: v for k, v in d["sessions"].items() if k not in old_meta and num(v) and v > now}
+    d["sessions"] = legacy
+    d["meta"] = {}
+    for key, rec in store.items():
+        d["sessions"][key] = rec["idle"]
+        d["meta"][key] = {"abs": rec["abs"], "born": rec["born"], "renew": rec["renew"], "stamp": rec["stamp"]}
+
+
+def auth_issue(policy, stamp, warn=None):
+    import time
+    box = {}
+    def mut(d):
+        now = time.time()
+        store = auth_sess_load(d)
+        for key in [k for k, r in store.items() if sess_dead(r, now)]:
+            del store[key]
+        while len(store) >= policy["max"]:
+            del store[min(store, key=lambda k: store[k]["idle"])]
+        box["result"] = sess_new(store, policy, now, stamp)
+        auth_sess_save(d, store, now)
+    auth_shared_mutate(mut, warn)
+    return box["result"]
+
+
+def auth_check(token, policy, stamp, touch=True, warn=None):
+    import time
+    if not token:
+        return False, 0
+    box = {"ok": False, "renew": False, "age": 0}
+    def mut(d):
+        now = time.time()
+        store = auth_sess_load(d)
+        ok, renew, age = sess_check(store, token, policy, now, stamp, touch)
+        legacy = d["sessions"].get(token)
+        if (not ok and token not in d["meta"] and isinstance(legacy, (int, float))
+                and not isinstance(legacy, bool) and legacy > now):
+            d["sessions"].pop(token, None)
+            store[sess_digest(token)] = {"idle": now + policy["idle"], "abs": 0, "born": now, "renew": now,
+                                         "stamp": stamp, "ip": ""}
+            ok, renew, age = True, True, int(policy["idle"])
+        box.update(ok=ok, renew=renew, age=age)
+        auth_sess_save(d, store, now)
+    auth_shared_mutate(mut, warn)
+    return box["ok"], (box["age"] if box["ok"] and box["renew"] else 0)
+
+
+def auth_revoke_all(warn=None):
+    box = {"n": 0}
+    def mut(d):
+        box["n"] = len(d["sessions"])
+        d["sessions"] = {}
+        d["meta"] = {}
+    auth_shared_mutate(mut, warn)
+    return box["n"]
+
+
+def auth_lock_wait(ip, wan=False, warn=None):
+    import time
+    box = {"wait": 0.0}
+    def mut(d):
+        now = time.time()
+        d.setdefault("lock", {})
+        wait = lock_wait(d["lock"], ip, now, wan)
+        legacy = d["locked"].get(ip)
+        if isinstance(legacy, (int, float)) and not isinstance(legacy, bool) and legacy > now:
+            wait = max(wait, legacy - now)
+        box["wait"] = wait
+    auth_shared_mutate(mut, warn)
+    return box["wait"]
+
+
+def auth_lock_fail(ip, wan=False, warn=None):
+    import time
+    box = {"wait": 0.0, "wan": 0}
+    def mut(d):
+        now = time.time()
+        d.setdefault("lock", {})
+        wait = lock_fail(d["lock"], ip, now, wan)
+        if wait > 0:
+            d["locked"][ip] = now + wait
+        box["wait"] = wait
+        box["wan"] = len(d["lock"].get("wan", ()))
+    auth_shared_mutate(mut, warn)
+    return box["wait"], box["wan"]
+
+
+def auth_lock_ok(ip, warn=None):
+    def mut(d):
+        d.setdefault("lock", {})
+        lock_ok(d["lock"], ip)
+        d["failures"].pop(ip, None)
+        d["locked"].pop(ip, None)
+    auth_shared_mutate(mut, warn)
 
 
 def login_ui_html(input_id, nonce=""):
@@ -924,13 +1116,11 @@ def tls_secure(connection, headers=None, proxied=False):
 
 _AUTH_ACCOUNT = "root"
 _crypt = CryptCheck(lambda text: log_event(text, "warn"))
-_SESSION_COOKIE_NAME = "lastheard_session"
+_SESSION_COOKIE_NAME = "asl_dvs_session"
 _SESS_POLICY = sess_policy("standard")
-_sessions = {}
-_sessions_lock = threading.Lock()
+_SHARED_AUTH_DIR = "/run/asl_dvs"
+_sess_local = threading.local()
 _stamp_cache = [0.0, ""]
-_lock_state = {}
-_lock_lock = threading.Lock()
 _TAILNET = ipaddress.ip_network("100.64.0.0/10")
 _PROXY_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "Tailscale-Funnel-Request")
 
@@ -952,37 +1142,38 @@ def _pw_stamp():
     return _stamp_cache[1] or None
 
 
+def _auth_warn(message):
+    log_event(message, "warn")
+
+
 def _issue_session():
-    with _sessions_lock:
-        return sess_new(_sessions, _SESS_POLICY, time.time(), _pw_stamp() or "")
+    return auth_issue(_SESS_POLICY, _pw_stamp() or "", _auth_warn)
 
 
 def _check_session(token, touch=True):
-    with _sessions_lock:
-        ok, renew, age = sess_check(_sessions, token, _SESS_POLICY, time.time(), _pw_stamp(), touch)
-    return ok, (age if ok and renew else 0)
+    _sess_local.renew = 0
+    ok, age = auth_check(token, _SESS_POLICY, _pw_stamp(), touch, _auth_warn)
+    if ok and age:
+        _sess_local.renew = age
+    return ok
 
 
 def _revoke_all_sessions():
-    with _sessions_lock:
-        return sess_drop_all(_sessions)
+    return auth_revoke_all(_auth_warn)
 
 
 def _lockout_remaining(ip, wan=False):
-    with _lock_lock:
-        return lock_wait(_lock_state, ip, time.time(), wan)
+    return auth_lock_wait(ip, wan, _auth_warn)
 
 
 def _record_failure(ip, wan=False):
-    with _lock_lock:
-        wait = lock_fail(_lock_state, ip, time.time(), wan)
+    wait, _n = auth_lock_fail(ip, wan, _auth_warn)
     if wait > 0:
         log_event("Auth: %s locked out for %ds after repeated failed attempts" % (ip, int(wait)), "warn")
 
 
 def _record_success(ip):
-    with _lock_lock:
-        lock_ok(_lock_state, ip)
+    auth_lock_ok(ip, _auth_warn)
 
 
 def _is_lan(text):
@@ -5081,14 +5272,34 @@ class Handler(BaseHTTPRequestHandler):
         self._json(403, {"ok": False, "error": "Last Heard is not open to the internet (allow_wan is off)."})
         return True
 
+    def _tokens(self):
+        return sess_tokens_from(self.headers.get("Cookie", ""), _SESSION_COOKIE_NAME)
+
     def _token(self):
-        return sess_token_from(self.headers.get("Cookie", ""), _SESSION_COOKIE_NAME) or ""
+        good = self.__dict__.get("_good_token")
+        if good:
+            return good
+        tokens = self._tokens()
+        return tokens[0] if tokens else ""
+
+    def _cookie(self, token, max_age, clear=False):
+        secure = self._secure()
+        return sess_cookies_set(_SESSION_COOKIE_NAME, token, max_age, secure,
+                                clear or (secure and not self._wan()))
 
     def _authed(self, touch=True):
-        ok, renew = _check_session(self._token(), touch)
-        if ok and renew:
-            self._renew = sess_cookie(_SESSION_COOKIE_NAME, self._token(), renew, self._secure())
-        return ok
+        self._good_token = ""
+        tokens = self._tokens()
+        for token in tokens or [""]:
+            if _check_session(token, touch):
+                self._good_token = token
+                renew = getattr(_sess_local, "renew", 0)
+                if touch and not renew and len(tokens) > 1:
+                    renew = _SESS_POLICY["idle"]
+                if renew:
+                    self._renew = self._cookie(token, renew)
+                return True
+        return False
 
     def _head(self, code, ctype, length=None, extra=None):
         self.send_response(code)
@@ -5104,7 +5315,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in extra.items():
-            self.send_header(k, v)
+            for item in (v if isinstance(v, list) else [v]):
+                self.send_header(k, item)
         self.end_headers()
 
     def _json(self, code, obj, extra=None):
@@ -5241,7 +5453,7 @@ class Handler(BaseHTTPRequestHandler):
                 token, age = _issue_session()
                 log_event("Login from %s" % ip, "ok")
                 self._json(200, {"ok": True},
-                           {"Set-Cookie": sess_cookie(_SESSION_COOKIE_NAME, token, age, self._secure())})
+                           {"Set-Cookie": self._cookie(token, age)})
             else:
                 _record_failure(ip, wan)
                 log_event("Failed login from %s" % ip, "warn")
@@ -5251,7 +5463,7 @@ class Handler(BaseHTTPRequestHandler):
             _revoke_all_sessions()
             HUB.close_clients()
             self._json(200, {"ok": True},
-                       {"Set-Cookie": sess_cookie(_SESSION_COOKIE_NAME, "", 0, self._secure())})
+                       {"Set-Cookie": self._cookie("", 0, True)})
             return
         if not self._authed():
             self._json(401, {"ok": False, "error": "Log in first."})
@@ -5300,7 +5512,7 @@ class Handler(BaseHTTPRequestHandler):
         with HUB.lock:
             if HUB.settings.get("view_open"):
                 return True
-        return _check_session(token, False)[0]
+        return _check_session(token, False)
 
     def stream(self):
         token = self._token()
