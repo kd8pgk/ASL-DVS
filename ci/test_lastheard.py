@@ -1017,6 +1017,41 @@ class YsfCase(unittest.TestCase):
         self.assertEqual(lh.HUB.status["ysf"]["state"], "live")
 
 
+class NetworkCapCase(unittest.TestCase):
+    def auto_nets(self, s, count):
+        for i in range(count):
+            nd = dict(lh.DEFAULT_NETWORKS["hamsunited"], name="DMR %d" % i, auto=True, nc_group="g%d" % i)
+            s["networks"]["dmr-g%d" % i] = nd
+        return s
+
+    def test_built_ins_and_seventeen_dmr_networks_save(self):
+        cur = self.auto_nets(lh.default_settings(), 17)
+        self.assertEqual(len(cur["networks"]), 27)
+        new = lh._deepcopy(cur)
+        out = lh.check_settings(new, cur)
+        self.assertEqual(len(out["networks"]), 27)
+
+    def test_over_the_cap_is_refused_with_the_count(self):
+        cur = lh.default_settings()
+        new = self.auto_nets(lh._deepcopy(cur), lh.MAX_NETWORKS)
+        with self.assertRaises(lh.SettingsError) as e:
+            lh.check_settings(new, cur)
+        self.assertIn("at most %d networks (%d given)" % (lh.MAX_NETWORKS, lh.MAX_NETWORKS + 10), str(e.exception))
+
+    def test_load_trims_the_last_auto_networks(self):
+        s = self.auto_nets(lh.default_settings(), lh.MAX_NETWORKS)
+        s["networks"]["mine"] = dict(lh.DEFAULT_NETWORKS["hamsunited"], name="Mine")
+        lh.write_settings(s)
+        got = lh.load_settings()
+        self.assertEqual(len(got["networks"]), lh.MAX_NETWORKS)
+        self.assertIn("mine", got["networks"])
+        for nid in lh.DEFAULT_NETWORKS:
+            self.assertIn(nid, got["networks"])
+        self.assertIn("dmr-g0", got["networks"])
+        self.assertNotIn("dmr-g%d" % (lh.MAX_NETWORKS - 1), got["networks"])
+        lh.check_settings(lh._deepcopy(got), got)
+
+
 class LhFromCase(unittest.TestCase):
     NC = ("[YSF]\nYSF US TOADS|55295|ysf.toads.site\nOhio Link|40557\n"
           "[M17]\nDXLINK|M17-177|A|k2hzem17.duckdns.org|https://k2hzem17.duckdns.org\n"

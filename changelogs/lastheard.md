@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_29_0_20261217.py`. Newest entries first.
+Current file: `lastheard_v0_30_0_20261218.py`. Newest entries first.
+
+## 0.30.0 (2026-12-18)
+
+- **Fix: Save refused with "at most 24 networks".** Last Heard adds a tab for each DMR network in Node Controller's favorites, up to the network cap (24). A node that had filled up to 24 before 0.23.0 and 0.24.0 added the D-STAR, P25 and NXDN tabs held 27 networks once those were added. Save then failed even though nothing new had been added, while a node that got its DMR tabs later stopped at 24 and saved. The cap is now **40**: the 10 built-in tabs, every DMR network a Node Controller lists (17 on a full list), and room for your own. A node already over 40 when Last Heard starts drops its newest auto-added DMR tabs down to 40 (never a built-in tab or one you added) and says so in the log; Node Controller's favorites add them back while there is room.
+- The error now says how many networks were sent (`at most 40 networks (41 given)`), and **Add a network** uses the same cap (it still said 12). `/api/settings-info` adds `max_networks`.
+- Tests: `NetworkCapCase`.
 
 ## 0.29.0.1 (2026-12-18)
 
