@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_30_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_31_0_20261218.py`. Newest entries first.
+
+## 0.31.0 (2026-12-18)
+
+- **Active now and Favorites as single pages.** The **Networks** menu starts with a **Pages** group: **Active now** and **Favorites**. Each opens full width as its own page, like a network tab: Active now's networks as cards (on the air first), Favorites as the same list as the column, in as many columns as the screen holds. Tap a network to open it, a number to tune it, as in the columns. The page has its own address (`#page-act`, `#page-favs`), is kept on reload, and works even with that column hidden on Overview. The tab reads "Networks: Active now" or "Networks: Favorites" while one is open.
 
 ## 0.30.0 (2026-12-18)
 
