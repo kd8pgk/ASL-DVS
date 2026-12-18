@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.29.0.1"
+VERSION = "0.30.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1187,6 +1187,13 @@ def load_settings():
             if rename_old_default(nid, merged):
                 log_event("Settings: the BrandMeister tab fed by STFU is now named STFU")
             s["networks"][nid] = merged
+    extra = len(s["networks"]) - MAX_NETWORKS
+    if extra > 0:
+        cut = [n for n, nd in reversed(list(s["networks"].items())) if nd.get("auto")][:extra]
+        for nid in cut:
+            del s["networks"][nid]
+        log_event("Settings: %d networks found, at most %d kept; %s dropped (Node Controller adds them again "
+                  "while there is room)" % (MAX_NETWORKS + extra, MAX_NETWORKS, ", ".join(cut) or "none"), "warn")
     if isinstance(disk.get("view_open"), bool):
         s["view_open"] = disk["view_open"]
     skip = disk.get("nc_skip")
@@ -4662,7 +4669,7 @@ def housekeeping_loop():
             log("sweep: %s", e)
 
 
-MAX_NETWORKS = 24
+MAX_NETWORKS = 40
 FIELD_SPEC = {
     "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
     "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
@@ -4771,7 +4778,7 @@ def check_settings(new, cur):
     if not isinstance(nets_in, dict) or not nets_in:
         raise SettingsError("no networks given")
     if len(nets_in) > MAX_NETWORKS:
-        raise SettingsError("at most %d networks" % MAX_NETWORKS)
+        raise SettingsError("at most %d networks (%d given)" % (MAX_NETWORKS, len(nets_in)))
     nets = OrderedDict()
     for nid, nd in nets_in.items():
         if not _good_id(nid):
@@ -4867,6 +4874,7 @@ def settings_info():
     nets = cur.get("networks", {})
     ftg = {nid: fav_tgs(nid, dict(nd, all_tgs=False), fav) for nid, nd in nets.items()} if fav else {}
     return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "fav_tgs": ftg,
+            "max_networks": MAX_NETWORKS,
             "lists": fav_lists(cur),
             "nc": {"found": fav is not None, "lists": nc_choices(fav)},
             "fav_files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF), "source": fav_source()}}
@@ -5800,7 +5808,7 @@ function onSetClick(e){
   if(b.dataset.fold){const id=b.dataset.fold,g=$('g-'+id),hide=!folded(id);setFold(id,hide);if(g)g.hidden=hide;b.textContent=hide?'Show':'Hide';b.setAttribute('aria-expanded',hide?'false':'true');return;}
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
-    if(Object.keys(d.networks).length>=12){setMsg('At most 12 networks',true);return;}
+    const mx=(S.info&&S.info.max_networks)||40;if(Object.keys(d.networks).length>=mx){setMsg('At most '+mx+' networks',true);return;}
     d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:10,all_tgs:false,tg_names_url:''};
     S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
   if(b.dataset.pick){openPick(b.dataset.pick);return;}
