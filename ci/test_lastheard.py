@@ -205,9 +205,10 @@ class HubRows(unittest.TestCase):
         try:
             lh.HUB.ingest("tgif", {"k": "a", "t": 1, "call": "W8A", "tg": "91", "live": True})
             lh.HUB.ingest("tgif", {"k": "a", "t": 1, "call": "W8A", "tg": "91", "live": False, "dur": 3})
-            msgs = [json.loads(q.get_nowait()) for _ in range(2)]
-            self.assertEqual([m["e"] for m in msgs], ["add", "upd"])
-            self.assertEqual(msgs[1]["r"]["dur"], 3)
+            msgs = [json.loads(q.get_nowait()) for _ in range(4)]
+            self.assertEqual([m["e"] for m in msgs], ["add", "fd", "upd", "fd"])
+            self.assertEqual(msgs[2]["r"]["dur"], 3)
+            self.assertEqual((msgs[3]["r"]["dur"], msgs[3]["r"]["live"]), (3, False))
         finally:
             lh.HUB.drop_client(q)
 
@@ -1502,6 +1503,75 @@ class ActiveNow(unittest.TestCase):
             self.assertIn(bit, lh.PAGE)
 
 
+class FeedCase(unittest.TestCase):
+    def setUp(self):
+        lh.HUB.settings = lh.default_settings()
+        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards):
+            d.clear()
+
+    def test_newest_first_and_capped(self):
+        for i in range(lh.FEED_MAX + 20):
+            lh.HUB.ingest("tgif", {"k": "k%d" % i, "t": 1000 + i, "call": "W8A%d" % i, "tg": "91"})
+        feed = lh.HUB.snapshot()["feed"]
+        self.assertEqual(len(feed), lh.FEED_MAX)
+        self.assertEqual(feed[0]["r"]["call"], "W8A%d" % (lh.FEED_MAX + 19))
+        self.assertEqual(feed[-1]["r"]["t"], 1020)
+        self.assertEqual([x["r"]["t"] for x in feed], sorted((x["r"]["t"] for x in feed), reverse=True))
+
+    def test_same_call_and_talkgroup_moves_to_top(self):
+        lh.HUB.ingest("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91"})
+        lh.HUB.ingest("tgif", {"k": "b", "t": 200, "call": "K8B", "tg": "91"})
+        lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": True})
+        lh.HUB.ingest("tgif", {"k": "d", "t": 400, "call": "W8A", "tg": "3100"})
+        feed = lh.HUB.snapshot()["feed"]
+        self.assertEqual([(x["r"]["call"], x["r"]["tg"], x["r"]["k"]) for x in feed],
+                         [("W8A", "3100", "d"), ("W8A", "91", "c"), ("K8B", "91", "b")])
+        lh.HUB.ingest("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": False, "dur": 9})
+        top = [x for x in lh.HUB.snapshot()["feed"] if x["r"]["k"] == "c"][0]["r"]
+        self.assertEqual((top["live"], top["dur"]), (False, 9))
+        self.assertIsNone(lh.HUB._feed_put("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91"}))
+
+    def test_no_idle_rows_and_boards_add_on_change(self):
+        lh.HUB.set_board("m17", [{"k": "m17:A", "tg": "M17-USA", "mod": "A", "call": "", "t": 0},
+                                 {"k": "m17:B", "tg": "M17-DMR", "mod": "B", "call": "W8X", "t": 50, "wait": True}])
+        self.assertEqual(lh.HUB.feed, {})
+        q = lh.HUB.add_client()
+        try:
+            row = {"k": "m17:B", "tg": "M17-DMR", "mod": "B", "call": "W8X", "t": 50, "live": False}
+            lh.HUB.set_board("m17", [row])
+            lh.HUB.set_board("m17", [dict(row, err="Dashboard: timed out")])
+            lh.HUB.set_board("m17", [dict(row, t=90, call="N8Y")])
+            evs = []
+            while not q.empty():
+                evs.append(json.loads(q.get_nowait()))
+        finally:
+            lh.HUB.drop_client(q)
+        self.assertEqual([(m["e"], m["r"]["call"]) for m in evs if m["e"] == "fd"], [("fd", "W8X"), ("fd", "N8Y")])
+        self.assertEqual(len(lh.HUB.feed), 2)
+
+    def test_removed_network_leaves_the_feed(self):
+        lh.HUB.ingest("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91"})
+        lh.HUB.ingest("brandmeister", {"k": "a", "t": 100, "call": "W8A", "tg": "91"})
+        new = lh._deepcopy(lh.HUB.settings)
+        new["networks"]["tgif"]["url"] = "https://other.invalid"
+        with unittest.mock.patch.object(lh, "start_feeds"):
+            lh.apply_settings(new)
+        self.assertEqual([x["n"] for x in lh.HUB.snapshot()["feed"]], ["brandmeister"])
+
+    def test_stale_live_entry_is_swept(self):
+        old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
+        lh.HUB.set_board("m17", [{"k": "m17:A", "tg": "M17-USA", "mod": "A", "call": "W8A", "t": old, "live": True}])
+        lh.HUB.sweep_live()
+        self.assertFalse(list(lh.HUB.feed.values())[0][1]["live"])
+
+    def test_page_is_a_feed(self):
+        for bit in ("function actRows(", "function afHtml(", "if(m.e==='fd')", "S.feed=Array.isArray(d.feed)",
+                    "FEED_MAX=200", 'data-go="\'+esc(n)+\'"'):
+            self.assertIn(bit, lh.PAGE)
+        for gone in ("function moreMenu(", "function liveTgs(", "quiet, last ", "data-more"):
+            self.assertNotIn(gone, lh.PAGE)
+
+
 class FixedListCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
@@ -2106,11 +2176,11 @@ class FavoritesCase(unittest.TestCase):
     def test_fit_from_averages(self):
         page = lh.PAGE
         for bit in ("function avgLen(", "function netFit(", "function favFit(", "function actFit(",
-                    "grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) auto;justify-content:start",
+                    "grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start",
                     "grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start",
                     "--fit:clamp(13px,calc(100cqi / (var(--need,25) * .58)),18px)",
-                    ".col.favcol{flex:0 0 clamp(170px,calc(var(--need,22) * 9.5px),300px)}",
-                    "#act{flex:0 0 clamp(170px,calc(var(--need,18) * 10px),280px);container-type:inline-size;"):
+                    ".col.favcol{flex:0 0 clamp(170px,min(calc(var(--need,22) * 9.5px),20%),300px)}",
+                    "#act{flex:0 0 clamp(170px,min(calc(var(--need,18) * 10px),22%),280px);container-type:inline-size;"):
             self.assertIn(bit, page)
         self.assertNotIn(".r{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto", page)
         node = shutil.which("node")

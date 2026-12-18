@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.32.0"
+VERSION = "0.33.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1106,6 +1106,7 @@ def default_settings():
 
 
 AIR_KEEP = 30
+FEED_MAX = 200
 DEFAULT_FAVS = {"source": "auto", "column": True}
 FAV_SOURCES = ("auto", "nc", "nt")
 
@@ -1236,6 +1237,7 @@ class Hub:
         self.rows = {}
         self.air = {}
         self.last = {}
+        self.feed = {}
         self.status = {}
         self.boards = {}
         self.tgnames = {}
@@ -1262,6 +1264,29 @@ class Hub:
             else:
                 return False
         return True
+
+    def _feed_put(self, nid, row):
+        call = str(row.get("call") or "").strip().upper()
+        if not call or not row.get("t") or row.get("wait"):
+            return None
+        fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
+        cur = self.feed.get(fk)
+        if cur is not None:
+            old = cur[1]
+            if old.get("k") != row.get("k") and (row.get("t") or 0) < (old.get("t") or 0):
+                return None
+            if all(old.get(f) == row.get(f) for f in ("k", "t", "live", "dur", "name", "tgname")):
+                return None
+        self.feed[fk] = (nid, dict(row))
+        while len(self.feed) > FEED_MAX:
+            del self.feed[min(self.feed, key=lambda x: self.feed[x][1].get("t") or 0)]
+        if fk not in self.feed:
+            return None
+        return {"e": "fd", "n": nid, "f": fk, "r": dict(row)}
+
+    def feed_list(self):
+        return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
+                sorted(self.feed.items(), key=lambda x: x[1][1].get("t") or 0, reverse=True)]
 
     def wants_air(self, nid):
         act = self.settings.get("active") or {}
@@ -1293,7 +1318,10 @@ class Hub:
                 out = self.ingest_air(nid, row) if self.wants_air(nid) else None
                 if out is None:
                     return
+                fd = self._feed_put(nid, out)
                 self.broadcast({"e": "air", "n": nid, "r": out})
+                if fd:
+                    self.broadcast(fd)
                 return
             if key in store:
                 old = store[key]
@@ -1304,7 +1332,10 @@ class Hub:
                         old[f] = v
                         changed = True
                 if changed:
+                    fd = self._feed_put(nid, old)
                     self.broadcast({"e": "upd", "n": nid, "r": dict(old)})
+                    if fd:
+                        self.broadcast(fd)
                 return
             if not self._passes(nid, row):
                 return
@@ -1316,7 +1347,10 @@ class Hub:
             while len(store) > keep:
                 store.popitem(last=False)
             out = dict(row)
+            fd = self._feed_put(nid, row)
         self.broadcast({"e": "add", "n": nid, "r": out})
+        if fd:
+            self.broadcast(fd)
 
     def ingest_many(self, nid, rows):
         for r in sorted(rows, key=lambda r: r.get("t", 0)):
@@ -1345,8 +1379,15 @@ class Hub:
                     if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
                         r["live"] = False
                         stale.append(("air", nid, dict(r)))
+            fds = [fd for fd in (self._feed_put(nid, r) for _, nid, r in stale) if fd]
+            for fk, (nid, r) in list(self.feed.items()):
+                if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+                    r["live"] = False
+                    fds.append({"e": "fd", "n": nid, "f": fk, "r": dict(r)})
         for ev, nid, r in stale:
             self.broadcast({"e": ev, "n": nid, "r": r})
+        for fd in fds:
+            self.broadcast(fd)
 
     def set_status(self, nid, state, msg=""):
         with self.lock:
@@ -1362,7 +1403,10 @@ class Hub:
             if self.boards.get(nid) == rows:
                 return
             self.boards[nid] = [dict(r) for r in rows]
+            fds = [fd for fd in (self._feed_put(nid, r) for r in rows) if fd]
         self.broadcast({"e": "bd", "n": nid, "rows": rows})
+        for fd in fds:
+            self.broadcast(fd)
 
     def snapshot(self):
         with self.lock:
@@ -1375,7 +1419,7 @@ class Hub:
                     "last": [] if nid in self.boards else [dict(r) for r in self.last.get(nid, {}).values()],
                     "status": dict(self.status.get(nid, {"state": "off", "msg": "", "since": 0})),
                 }
-            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets}
+            return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets, "feed": self.feed_list()}
 
     def add_client(self):
         q = queue.Queue(maxsize=SSE_QUEUE_MAX)
@@ -4855,6 +4899,8 @@ def apply_settings(new):
             if any(od.get(k) != nd.get(k) for k in ("type", "url", "path", "event", "join", "node")):
                 HUB.rows.pop(nid, None)
                 HUB.last.pop(nid, None)
+                for fk in [fk for fk, (n, r) in HUB.feed.items() if n == nid]:
+                    del HUB.feed[fk]
                 continue
             last = HUB.last.get(nid)
             if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
@@ -4872,6 +4918,8 @@ def apply_settings(new):
         for nid in list(HUB.last):
             if nid not in new["networks"]:
                 HUB.last.pop(nid, None)
+        for fk in [fk for fk, (n, r) in HUB.feed.items() if n not in new["networks"]]:
+            del HUB.feed[fk]
         for nid in list(HUB.air):
             nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
             if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
@@ -5316,20 +5364,17 @@ section.on{display:flex}
 
 <style>
 #ov{flex-direction:row}
-#act{flex:0 0 clamp(170px,calc(var(--need,18) * 10px),280px);container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
+#act{flex:0 0 clamp(170px,min(calc(var(--need,18) * 10px),22%),280px);container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
 #act:empty{display:none}
 #act .lab{position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
-.an{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--border2);border-radius:4px;background:var(--bg);color:var(--soft);font-size:calc(var(--fit) * .85)}
-.ango{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:3px 7px;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.ant{display:flex;flex-wrap:wrap;gap:6px}
-.ant .tgb{min-height:28px;font-family:var(--mono);font-size:.9em;color:var(--cyan);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tgb.here{border-color:var(--green);color:var(--green)}
-.an b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);letter-spacing:.04em}
-.an .k{grid-column:3;grid-row:1;color:var(--green);font-family:var(--mono);font-size:.9em;white-space:nowrap}
-.an .w{grid-column:1/-1;grid-row:2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
-.an.on{border-color:var(--green-dim);background:rgba(0,255,176,.08);color:var(--green)}
-.an.on .w{color:var(--text)}
-.ango:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.af{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px solid #18283d;font-size:var(--fit)}
+.af .t{min-width:0;overflow:hidden;white-space:nowrap;color:var(--soft);font-family:var(--mono);font-size:.82em}
+.af .afn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:var(--soft);font:inherit;font-size:.82em;text-align:left;cursor:pointer}
+.af .afn:hover{color:var(--text);text-decoration:underline}.af .afn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.af .c{min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.af .c a{color:inherit;text-decoration:none}.af .c a:hover{text-decoration:underline}
+.af .g{min-width:0;overflow:hidden;color:var(--cyan);font-family:var(--mono);font-size:.82em;white-space:nowrap}
+.af.live{background:rgba(0,255,176,.08);box-shadow:inset 3px 0 var(--green)}.af.live .c{color:var(--green)}
+@container (max-width:240px){.af{grid-template-columns:auto minmax(0,1fr) auto;row-gap:1px;align-items:center}.af .t{grid-column:1;grid-row:1}.af .afn{grid-column:2;grid-row:1}.af .c{grid-column:1/3;grid-row:2}.af .g{grid-column:3;grid-row:1/3}}
 .colt{min-width:0;display:inline-flex;align-items:center;gap:6px;padding:2px 4px;margin:-2px -4px;background:none;border:0;border-radius:4px;color:var(--text);font:inherit;font-size:var(--fs-md);font-weight:700;letter-spacing:.06em;cursor:pointer;text-align:left}
 .colt span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .colt:hover,.colt[aria-expanded=true]{background:rgba(255,255,255,.07)}
@@ -5352,19 +5397,20 @@ section.on{display:flex}
 .msg{padding:10px 12px;color:var(--soft);font-size:var(--fs-sm);border-bottom:1px solid var(--line)}
 .msg:empty{display:none}
 .list{flex:1;overflow-y:auto;overscroll-behavior:contain}
-.r{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) auto;justify-content:start;gap:8px;align-items:baseline;padding:5px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
+.r{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start;gap:8px;align-items:baseline;padding:5px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
 .r .t{color:var(--soft);font-family:var(--mono);font-size:.82em}
 .r .c{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .r .c a{color:inherit;text-decoration:none}
 .r .c a:hover{text-decoration:underline}
-.r .g{min-width:0;color:var(--cyan);font-family:var(--mono);font-size:.82em;text-align:left}
+.r .g{min-width:0;overflow:hidden;color:var(--cyan);font-family:var(--mono);font-size:.82em;text-align:left;white-space:nowrap}.r .g .tgb,.af .g .tgb{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 .r.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
+@container (max-width:220px){.r{grid-template-columns:4.1em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);gap:5px;padding:5px 6px}}
 .webbox{flex:1;position:relative;overflow:hidden;min-height:0;background:#fff}.webbox[hidden]{display:none}
 #act[hidden]{display:none}.cardh:has(+[hidden]){margin-bottom:0}
 .webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 .r.live .c{animation:p 1s infinite alternate}
 @keyframes p{to{opacity:.55}}
-.col.favcol{flex:0 0 clamp(170px,calc(var(--need,22) * 9.5px),300px)}
+.col.favcol{flex:0 0 clamp(170px,min(calc(var(--need,22) * 9.5px),20%),300px)}
 .fv{display:grid;grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start;gap:2px 8px;align-items:center;padding:6px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
 .fv .fl{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;font-weight:700;line-height:1.25}
 .fv .fm{grid-column:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.75em;letter-spacing:.04em}
@@ -5391,7 +5437,7 @@ td.t,td.d{font-family:var(--mono);color:var(--soft)}
 tr.live td{background:rgba(0,255,176,.08)}
 @media (max-width:760px){.solo .hide-s{display:none}}
 .pgl{container-type:inline-size;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px;padding:10px 0;align-content:start}
-#pg.act .pgl .an{height:100%}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
+#pg.act .pgl{display:block;padding:6px 0}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
 <section id="pg" class="solo" role="tabpanel">
 <div class="colh"><span class="dot live"></span><b id="pgname"></b><span class="n" id="pgcount"></span></div>
@@ -5453,7 +5499,7 @@ const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
 const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
 function slots(){if(S.cols===undefined)S.cols=ownCols();return S.cols||(S.settings?S.settings.slots.filter(Boolean):[]);}
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
-const BOARDS=['m17','ysf','dstar','p25','nxdn'];
+const BOARDS=['m17','ysf','dstar','p25','nxdn'],FEED_MAX=200;
 function ntList(){return !!(S.favs&&S.favs.source==='nt');}
 function favOrder(){const it=(S.favs&&S.favs.items)||[],ix=it.map((x,i)=>i);if(ntList())return ix;const sc=i=>{const h=favHeard(it[i]);return h?(h.r.live?2e12:0)+(h.r.t||0):-1;};return ix.sort((a,b)=>sc(b)-sc(a)||a-b);}
 function fixTgs(n){const nd=net(n);if(!ntList()||BOARDS.includes(nd.type)||nd.all_tgs)return null;const t=String(nd.tgs||'').replace(/;/g,',').split(',').map(x=>x.trim().toUpperCase()).filter(Boolean);return t.length?t:null;}
@@ -5631,58 +5677,33 @@ function buildOverview(){
 function lookOn(el,o){if(!el)return;const w=+(o&&o.w)||0,fs=+(o&&o.fs)||100;el.classList.toggle('w',w>0);if(w>0)el.style.setProperty('--w',Math.round(w*100/fs)+'px');else el.style.removeProperty('--w');el.style.zoom=fs===100?'':String(fs/100);}
 function applyLook(){const st=S.settings||{},a=st.active||{},a2=$('act');if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}lookOn(document.querySelector('.col.favcol'),st.favs||{});}
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
-function actBusy(){const a=$('act');return !!(a&&S.menuBtn&&a.contains(S.menuBtn));}
-function liveTgs(n,on){const m=new Map();on.slice().sort((x,y)=>y.t-x.t).forEach(r=>{if(canTune(n,r)&&!m.has(String(+r.tg)))m.set(String(+r.tg),r);});return [...m.values()];}
 function avgLen(a,def,lo,hi){const v=a.map(x=>String(x||'').length).filter(x=>x>0);const m=v.length>=3?v.reduce((t,x)=>t+x,0)/v.length:def;return Math.max(lo,Math.min(hi,Math.round(m)));}
 function setFit(el,o){if(!el)return;for(const k in o){const v=String(o[k]);if(el.style.getPropertyValue('--'+k)!==v)el.style.setProperty('--'+k,v);}}
 function tgDef(n){const t=net(n).type;return t==='ysf'?10:t==='dstar'||isM17(n)?9:isNodes(n)?10:8;}
 function netFit(n){const rows=colRows(n),ac=avgLen(rows.map(r=>r.call),6,4,10),ag=avgLen(rows.map(r=>r.call||!isM17(n)?tgText(n,r):''),tgDef(n),4,14)+1;return {ac,ag,need:8+ac+2+ag+3};}
 function favFit(){const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.label),13,6,20),an=avgLen(it.map(x=>favNum(x)),6,3,12)+1;return {al,an,need:al+1+an+3};}
-function actFit(items){const nm=avgLen(items.map(x=>net(x.n).name||x.n),8,4,16),dl=avgLen(items.map(x=>x.w),28,10,48);return {need:Math.max(16,nm+5,Math.round(dl/2)+2)};}
+function actFit(F){const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;return {an,ac,ag,need:8+an+1+ac+2+ag+3};}
+function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)).slice(0,FEED_MAX);}
+function afHtml(x){const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r);return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+'</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';}
 function fitCols(){slots().forEach((n,i)=>{const l=$('l-'+i);if(l)setFit(l.closest('.col'),netFit(n));});setFit(document.querySelector('.col.favcol'),favFit());}
 function paintActive(){
   fitCols();
   paintFavs();
-  const a=$('act');if(!a||!S.settings||actBusy())return;
-  const now=Date.now()/1000,act=S.settings.active||{off:[],all:false},off=act.off||[];
-  const items=Object.keys(S.settings.networks).filter(n=>net(n).enabled&&!webOf(n)&&!off.includes(n)&&!(isM17(n)&&!((S.nets[n]||{}).rows||[]).length)).map(n=>{
-    const st=S.nets[n]||{},rows=act.all&&(st.air||[]).length?(st.rows||[]).concat(st.air).sort((x,y)=>(y.t||0)-(x.t||0)):(st.rows||[]);
-    const on=rows.filter(r=>r.live),last=rows.reduce((m,r)=>r.tzq?m:Math.max(m,r.t||0),0);
-    return {n,rows,on,last,w:on.length?(on[0].call||'')+' \u00b7 '+tgText(n,on[0])+' \u00b7 0:00':'quiet, last 5m ago'};
-  });
-  if(!items.length){a.innerHTML='';S.actHtml='';paintPage();return;}
-  items.sort((x,y)=>(y.on.length>0)-(x.on.length>0)||(y.on.length?(y.on[0].t-x.on[0].t):(y.last-x.last)));
-  S.actHtml=items.map(({n,rows,on,last})=>{
-    const name=esc(net(n).name||n);let main,chip='',more='';
-    if(on.length){
-      const r=on.reduce((m,x)=>x.t>m.t?x:m,on[0]);const w=r.call+' \u00b7 '+tgText(n,r)+(r.tgname&&!isM17(n)?' '+r.tgname:'')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-r.t))),cnt=on.length>1?'+'+(on.length-1):'';
-      if(canTune(n,r)||isM17(n)&&boardFav(n,r)>=0)chip=tgCell(n,r);
-      const lt=liveTgs(n,on);
-      if(cnt&&lt.length&&(lt.length>1||!chip))more='<button type="button" class="tgb anmore" data-more="'+esc(n)+'" aria-haspopup="menu" aria-expanded="false" title="'+esc(cnt+' more on air - pick one to tune')+'">'+esc(cnt)+' \u25BE</button>';
-      main='<button type="button" class="ango" data-go="'+esc(n)+'" title="'+esc(w+(cnt?' \u00b7 '+cnt+' more on air':''))+'"><span class="dot live"></span><b>'+name+'</b><span class="w">'+esc(w)+'</span>'+(cnt&&!more?'<span class="k">'+esc(cnt)+'</span>':'')+'</button>';
-    }else{
-      const lr=isM17(n)?rows.filter(x=>x.call&&boardFav(n,x)>=0).reduce((m,x)=>!m||(x.t||0)>(m.t||0)?x:m,null):rows.find(x=>canTune(n,x));if(lr)chip=tgCell(n,lr,'last ');
-      main='<button type="button" class="ango" data-go="'+esc(n)+'"><span class="dot"></span><b>'+name+'</b><span class="w">'+(last?'quiet, last '+ago(Math.max(0,Math.round(now-last))):'quiet')+'</span></button>';
-    }
-    return '<div class="an'+(on.length?' on':'')+'" data-n="'+esc(n)+'">'+main+(chip||more?'<div class="ant">'+chip+more+'</div>':'')+'</div>';
-  }).join('');
-  S.actFit=actFit(items);setFit(a,S.actFit);
-  a.innerHTML='<div class="lab">Active now</div>'+S.actHtml;
+  const a=$('act');if(!a||!S.settings)return;
+  const F=actRows();if(S.menuBtn&&a.contains(S.menuBtn)){S.actHtml=F.map(afHtml).join('');paintPage();return;}
+  S.actFit=actFit(F);setFit(a,S.actFit);
+  S.actHtml=F.map(afHtml).join('');
+  a.innerHTML='<div class="lab">Active now</div>'+(S.actHtml||'<div class="msg">Nothing heard yet.</div>');
   paintPage();
 }
 function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
   if(pk==='act'){if(S.menuBtn&&l.contains(S.menuBtn))return;
-    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';const h=S.actHtml||'';l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.an.on').length||'')+'';
-    $('pgmsg').textContent=h?'Networks on the air first. Tap a network to open it, a number to tune it.':'Nothing to show - no network is running, or all are off in Settings, Active now.';return;}
+    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';const h=S.actHtml||'';l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
+    $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':'Nothing heard yet - no network is running, or all are off in Settings, Active now.';return;}
   setFit(l,favFit());$('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
   l.innerHTML=favOrder().map(i=>favHtml(items[i],i,now)).join('');$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
-}
-function moreMenu(btn){
-  const n=btn.dataset.more,on=((S.nets[n]&&S.nets[n].rows)||[]).filter(r=>r.live),lt=liveTgs(n,on);
-  if(!lt.length)return;
-  openMenu(btn,lt.map(r=>({v:'t:'+String(+r.tg),label:tgText(n,r)+(r.tgname?' '+r.tgname:'')+' \u00b7 '+r.call+(isOn(n,String(+r.tg))?' \u2713':''),st:'live'})),v=>{const num=v.slice(2),r=lt.find(x=>String(+x.tg)===num);openTune(btn,n,num,(r&&r.tgname)||'');},'On air on '+(net(n).name||n));
 }
 function repaintTune(){
   slots().forEach((n,i)=>{const l=$('l-'+i);if(l&&!l.hidden)l.innerHTML=colRows(n).map(r=>rowHtml(n,r)).join('');});
@@ -5770,7 +5791,7 @@ function buildSettings(){
   const d=draft(),nets=d.networks,ids=netOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
   let h='<h2>Settings</h2>';
   const act=d.active||(d.active={off:[],all:false});
-  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+'</div><div id="g-_act"'+(folded('_act')?' hidden':'')+'><p class="note">Networks shown in the Active now column. A network that shows its web page has no feed to show here.</p><div class="acts">';
+  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+'</div><div id="g-_act"'+(folded('_act')?' hidden':'')+'><p class="note">Active now lists the last heard on these networks, newest first, up to 200. A network that shows its web page has no feed to show here.</p><div class="acts">';
   ids.forEach(x=>{const nd=nets[x],web=!!(nd.webview&&nd.page_url);h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||web||!nd.enabled?'':' checked')+(web||!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(web?' (web page)':!nd.enabled?' (off)':'')+'</label>';});
   h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label>';
   h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+lookRows('active',act)+'</div></div></div>';
@@ -5911,6 +5932,7 @@ function apply(m){
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
+  if(m.e==='fd'){const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f);if(k>=0)F.splice(k,1);const t=(m.r&&m.r.t)||0;let j=F.findIndex(x=>(x.r.t||0)<=t);if(j<0)j=F.length;F.splice(j,0,{n,f:m.f,r:m.r});if(F.length>FEED_MAX)F.length=FEED_MAX;paintActive();return;}
   const r=m.r;
   if(m.e==='air'){
     const a=st.air||(st.air=[]),i=a.findIndex(x=>x.k===r.k);if(i>=0)a[i]=r;else{a.unshift(r);if(a.length>30)a.length=30;}
@@ -5975,7 +5997,7 @@ function load(keepStream){
     const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
-    S.settings=d.settings;S.nets=d.nets;S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
+    S.settings=d.settings;S.nets=d.nets;S.feed=Array.isArray(d.feed)?d.feed:[];S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.cols=undefined;S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
     buildTabs();buildOverview();slots().forEach(paintStatus);
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
@@ -5993,7 +6015,7 @@ $('cols').addEventListener('click',e=>{
   const a=e.target.closest('.coladd');if(a)addMenu(a);
 });
 document.addEventListener('click',e=>{const f=e.target.closest('button[data-fav]');if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
-['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{const m=e.target.closest('button[data-more]');if(m){moreMenu(m);return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
+['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});
