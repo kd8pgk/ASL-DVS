@@ -1564,6 +1564,34 @@ class FeedCase(unittest.TestCase):
         lh.HUB.sweep_live()
         self.assertFalse(list(lh.HUB.feed.values())[0][1]["live"])
 
+    def test_each_network_keeps_its_newest(self):
+        lh.HUB.ingest("brandmeister", {"k": "s1", "t": 10, "call": "W8S", "tg": "91"})
+        lh.HUB.ingest("brandmeister", {"k": "s2", "t": 11, "call": "W8T", "tg": "91"})
+        for i in range(lh.FEED_MAX + 50):
+            lh.HUB.ingest("tgif", {"k": "k%d" % i, "t": 1000 + i, "call": "W8A%d" % i, "tg": "91"})
+        nets = [x["n"] for x in lh.HUB.snapshot()["feed"]]
+        self.assertEqual(len(nets), lh.FEED_MAX)
+        self.assertEqual(nets.count("brandmeister"), 2)
+        self.assertEqual(nets[-2:], ["brandmeister", "brandmeister"])
+
+    def test_page_orders_settings_like_node_controller(self):
+        for bit in ("function ncRank(nd)", "ids=ncOrder(nets)", "function feedEvict(F)", "while(F.length>FEED_MAX)feedEvict(F)"):
+            self.assertIn(bit, lh.PAGE)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        page = lh.PAGE
+        i = page.index("function ncRank(nd)")
+        src = page[i:page.index("\nfunction netOrder(", i)]
+        nets = {k: {"type": v["type"], "nc_lists": v.get("nc_lists", [])} for k, v in lh.DEFAULT_NETWORKS.items()}
+        nets["dmr-g1"] = {"type": "hu", "nc_group": "g1", "auto": True}
+        nets["mine"] = {"type": "json"}
+        js = src + ";console.log(JSON.stringify(ncOrder(" + json.dumps(nets) + ")))"
+        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), ["aslfav", "tgif", "hamsunited", "svxlink", "dmr-g1", "brandmeister",
+                                                  "ysf", "p25", "nxdn", "dstar", "m17", "mine"])
+
     def test_page_is_a_feed(self):
         for bit in ("function actRows(", "function afHtml(", "if(m.e==='fd')", "S.feed=Array.isArray(d.feed)",
                     "FEED_MAX=200", 'data-go="\'+esc(n)+\'"'):
@@ -1610,9 +1638,8 @@ class FixedListCase(unittest.TestCase):
             lh.apply_settings(new)
         self.assertNotIn("tgif", lh.HUB.last)
 
-    def test_page_lists_favorites_in_order(self):
-        for bit in ("function fixTgs(", "function colRows(", "not heard", "if(fx){l.innerHTML=colRows(n)",
-                    "function ntList(){return !!(S.favs&&S.favs.source==='nt');}", "if(!ntList()||BOARDS.includes(nd.type)",
+    def test_page_orders_favorites_by_source(self):
+        for bit in ("function ntList(){return !!(S.favs&&S.favs.source==='nt');}",
                     "favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))"):
             self.assertIn(bit, lh.PAGE)
 
@@ -1754,20 +1781,25 @@ class WebView(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", csp)
         self.assertIn("frame-src 'none';", lh._csp("n"))
 
-    def test_web_view_runs_no_feed(self):
+    def test_web_view_still_feeds_active_now(self):
         self.assertTrue(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "tgif"}))
         self.assertFalse(lh.shows_page({"webview": True, "page_url": "", "type": "tgif"}))
         old = lh.HUB.settings
         lh.HUB.settings = lh.default_settings()
-        lh.HUB.settings["slots"] = ["tgif", "tgif", "tgif", "tgif"]
         lh.HUB.settings["networks"]["tgif"]["webview"] = True
+        lh.HUB.settings["networks"]["custom"] = dict(lh.DEFAULT_NETWORKS["tgif"], type="nope", webview=True,
+                                                     page_url="https://x.org/")
         try:
-            with unittest.mock.patch.object(lh.TgifFeed, "start") as start:
+            with unittest.mock.patch.object(lh.Feed, "start") as start, \
+                    unittest.mock.patch.object(lh.TgifFeed, "start") as tstart:
                 lh.start_feeds()
-            start.assert_not_called()
-            self.assertNotIn("tgif", lh.FEEDS)
-            self.assertEqual(lh.HUB.status["tgif"]["msg"], "Showing the web page")
+            self.assertTrue(start.called or tstart.called)
+            self.assertIn("tgif", lh.FEEDS)
+            self.assertNotIn("custom", lh.FEEDS)
+            self.assertEqual(lh.HUB.status["custom"]["msg"], "Showing the web page")
         finally:
+            for nid in list(lh.FEEDS):
+                lh.FEEDS.pop(nid)
             lh.HUB.settings = old
 
     def test_page_fields_are_checked(self):
@@ -2175,14 +2207,15 @@ class FavoritesCase(unittest.TestCase):
 
     def test_fit_from_averages(self):
         page = lh.PAGE
-        for bit in ("function avgLen(", "function netFit(", "function favFit(", "function actFit(",
-                    "grid-template-columns:4.6em minmax(0,calc(var(--ac,6) * 1ch + 2ch)) minmax(0,max-content);justify-content:start",
+        for bit in ("function avgLen(", "function favFit(", "function actFit(",
                     "grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start",
                     "--fit:clamp(13px,calc(100cqi / (var(--need,25) * .58)),18px)",
-                    ".col.favcol{flex:0 0 clamp(170px,min(calc(var(--need,22) * 9.5px),20%),300px)}",
-                    "#act{flex:0 0 clamp(170px,min(calc(var(--need,18) * 10px),22%),280px);container-type:inline-size;"):
+                    ".col.favcol{flex:1 1 0}", "#cols:empty{display:none}",
+                    "#act{flex:1 1 0;min-width:0;container-type:inline-size;"):
             self.assertIn(bit, page)
-        self.assertNotIn(".r{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto", page)
+        for gone in (".r{display:grid;", "function netFit(", "function colMenu(", "function addMenu(", "function slots(",
+                     "data-k=\"crop_x\"", "page_w:[0,4000"):
+            self.assertNotIn(gone, page)
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
