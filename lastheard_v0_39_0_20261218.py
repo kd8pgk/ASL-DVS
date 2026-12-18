@@ -26,8 +26,8 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.38.0"
-DATE_STR = "2026-12-17"
+VERSION = "0.39.0"
+DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
 
@@ -1416,6 +1416,232 @@ def public_settings(s):
     return out
 
 
+MAX_NETWORKS = 40
+FIELD_SPEC = {
+    "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
+    "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
+    "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
+    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (5, 1000)),
+    "tgs": ("list", 400), "calls": ("list", 400), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20), "all_tgs": ("bool", None),
+    "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
+}
+
+
+class SettingsError(Exception):
+    pass
+
+
+def _clean_text(v, n):
+    s = "".join(ch for ch in str(v if v is not None else "") if ch >= " " and ch != "\x7f")
+    return s.strip()[:n]
+
+
+def check_network(nid, nd, old):
+    if not isinstance(nd, dict):
+        raise SettingsError("%s: not an object" % nid)
+    out = {}
+    label = old.get("name") or nid
+    for k, v in nd.items():
+        spec = FIELD_SPEC.get(k)
+        if not spec:
+            continue
+        kind, lim = spec
+        if kind == "text":
+            out[k] = _clean_text(v, lim)
+        elif kind == "bool":
+            out[k] = v is True
+        elif kind == "type":
+            if v not in FEED_CLASSES:
+                raise SettingsError("%s: unknown feed type" % label)
+            out[k] = v
+        elif kind == "url":
+            s = _clean_text(v, lim)
+            if s and not (s.startswith("https://") or s.startswith("http://")):
+                raise SettingsError("%s: addresses must start with http:// or https://" % label)
+            if any(ch in s for ch in " <>\"'`\\"):
+                raise SettingsError("%s: the address has characters it cannot have" % label)
+            if s and not urllib.parse.urlsplit(s).hostname:
+                raise SettingsError("%s: the address has no host name" % label)
+            out[k] = s
+        elif kind == "path":
+            s = _clean_text(v, lim)
+            if s and (not s.startswith("/") or any(ch in s for ch in " ?#<>\"'")):
+                raise SettingsError("%s: path must start with / and have no spaces" % label)
+            out[k] = s
+        elif kind == "host":
+            s = _clean_text(v, lim)
+            if s and not all(ch.isalnum() or ch in ".-:" for ch in s):
+                raise SettingsError("%s: AMI host must be a name or IP address" % label)
+            out[k] = s
+        elif kind in ("int", "num"):
+            if v in (None, "") or isinstance(v, bool):
+                if k in old:
+                    out[k] = old[k]
+                continue
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                raise SettingsError("%s: %s must be a number" % (label, k))
+            lo, hi = lim
+            if not lo <= x <= hi:
+                raise SettingsError("%s: %s must be %s to %s" % (label, k, lo, hi))
+            out[k] = int(x) if kind == "int" else round(x, 1)
+        elif kind == "list":
+            s = _clean_text(v, lim).upper()
+            if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
+                raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
+            out[k] = ", ".join(split_list(s))
+        elif kind == "picks":
+            if not isinstance(v, list) or len(v) > lim:
+                raise SettingsError("%s: bad Node Controller list choice" % label)
+            out[k] = []
+            for x in v:
+                x = str(x).strip().upper()
+                if not x or len(x) > 44 or any(not (ch.isalnum() or ch == "_") for ch in x):
+                    raise SettingsError("%s: bad Node Controller list choice" % label)
+                x = "NET_TGIF" if x == "TGIF" else x
+                if x not in out[k]:
+                    out[k].append(x)
+        elif kind == "tz":
+            s = _clean_text(v, lim)
+            if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
+                raise SettingsError("%s: time zone must look like America/Chicago" % label)
+            out[k] = s
+    out["keep10"] = True
+    out["hist10"] = True
+    if 0 < out.get("reload", 0) < 30:
+        out["reload"] = 30
+    if not out.get("name"):
+        out["name"] = old.get("name") or nid
+    if out.get("type") not in FEED_CLASSES:
+        out["type"] = old.get("type") if old.get("type") in FEED_CLASSES else "json"
+    return out
+
+
+def check_settings(new, cur):
+    if not isinstance(new, dict):
+        raise SettingsError("bad request")
+    nets_in = new.get("networks")
+    if not isinstance(nets_in, dict) or not nets_in:
+        raise SettingsError("no networks given")
+    if len(nets_in) > MAX_NETWORKS:
+        raise SettingsError("at most %d networks (%d given)" % (MAX_NETWORKS, len(nets_in)))
+    nets = OrderedDict()
+    for nid, nd in nets_in.items():
+        if not _good_id(nid):
+            raise SettingsError("bad network id")
+        old = cur["networks"].get(nid) or DEFAULT_NETWORKS.get(nid) or {}
+        merged = dict(old)
+        merged.update(check_network(nid, nd, old))
+        nets[nid] = merged
+    for nid in DEFAULT_NETWORKS:
+        if nid not in nets:
+            raise SettingsError("the built-in networks cannot be removed (turn them off instead)")
+    slots = new.get("slots")
+    if not (isinstance(slots, list) and len(slots) == 4 and all(isinstance(x, str) and (x in nets or x == "")
+                                                                 for x in slots)):
+        raise SettingsError("the 4 Overview slots must each name a network or be empty")
+    if not any(slots):
+        raise SettingsError("pick at least one network for the Overview")
+    view_open = new.get("view_open", cur.get("view_open", False))
+    skip = [x for x in (cur.get("nc_skip") or []) if _good_id(x)]
+    if new.get("nc_skip") == []:
+        skip = []
+    removed = new.get("removed") if isinstance(new.get("removed"), list) else []
+    for nid, od in cur["networks"].items():
+        if nid in nets or not od.get("nc_group"):
+            continue
+        if nid in removed:
+            if od["nc_group"] not in skip:
+                skip.append(od["nc_group"])
+        elif len(nets) < MAX_NETWORKS:
+            nets[nid] = _deepcopy(od)
+    for nid, nd in nets.items():
+        od = cur["networks"].get(nid) or {}
+        if od.get("auto") and any(od.get(k) != nd.get(k) for k in nd if k not in ("tgs", "auto", "nc_group")):
+            nd["auto"] = False
+    active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
+    favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
+    lh_from = check_lh_from(new["lh_from"] if "lh_from" in new else cur.get("lh_from"))
+    return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
+            "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER),
+            "lh_from": lh_from}
+
+
+def reset_settings(cur):
+    s = default_settings()
+    s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
+    s["favs"] = check_favs(cur.get("favs"))
+    s["lh_from"] = dict(cur.get("lh_from") or {})
+    nc_fill(s)
+    return s
+
+
+def write_settings(s):
+    body = json.dumps(s, indent=2, sort_keys=True) + "\n"
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    return atomic_write(CONF_PATH, body, mode=0o600, skip_same=True)
+
+
+def apply_settings(new):
+    with HUB.lock:
+        old = HUB.settings
+        HUB.settings = new
+        for nid, nd in new["networks"].items():
+            od = old["networks"].get(nid, {})
+            store = HUB.rows.get(nid)
+            if any(od.get(k) != nd.get(k) for k in ("type", "url", "path", "event", "join", "node")):
+                HUB.rows.pop(nid, None)
+                HUB.last.pop(nid, None)
+                for fk in [fk for fk, (n, r) in HUB.feed.items() if n == nid]:
+                    del HUB.feed[fk]
+                    HUB.feed_prev.pop(fk, None)
+                continue
+            last = HUB.last.get(nid)
+            if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
+                for k in [k for k, r in last.items() if not HUB._passes(nid, r)]:
+                    del last[k]
+            if store and any(od.get(k) != nd.get(k) for k in ("tgs", "calls", "keep")):
+                for k in [k for k, r in store.items() if not HUB._passes(nid, r)]:
+                    del store[k]
+                keep = HUB._keep(nid)
+                while len(store) > keep:
+                    store.popitem(last=False)
+        for nid in list(HUB.rows):
+            if nid not in new["networks"]:
+                HUB.rows.pop(nid, None)
+        for nid in list(HUB.last):
+            if nid not in new["networks"]:
+                HUB.last.pop(nid, None)
+        for fk in [fk for fk, (n, r) in HUB.feed.items() if n not in new["networks"]]:
+            del HUB.feed[fk]
+            HUB.feed_prev.pop(fk, None)
+        for nid in list(HUB.air):
+            nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
+            if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
+                HUB.air.pop(nid, None)
+        for nid in list(HUB.status):
+            if nid not in new["networks"]:
+                HUB.status.pop(nid, None)
+        for nid in new["networks"]:
+            HUB.status.setdefault(nid, {"state": "off", "msg": "", "since": 0})
+    start_feeds()
+    HUB.broadcast({"e": "cfg"})
+
+
+def settings_info():
+    fav = read_nc_favorites()
+    with HUB.lock:
+        cur = _deepcopy(HUB.settings)
+    nets = cur.get("networks", {})
+    ftg = {nid: fav_tgs(nid, dict(nd, all_tgs=False), fav) for nid, nd in nets.items()} if fav else {}
+    return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "fav_tgs": ftg,
+            "max_networks": MAX_NETWORKS,
+            "lists": fav_lists(cur),
+            "nc": {"found": fav is not None, "lists": nc_choices(fav)},
+            "fav_files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF), "source": fav_source()}}
+
+
 def split_list(text):
     return [x.strip().upper() for x in str(text or "").replace(";", ",").split(",") if x.strip()]
 
@@ -1678,6 +1904,20 @@ class Hub:
 
 
 HUB = Hub()
+
+
+def http_get_text(url, accept, timeout=15, limit=4 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        charset = r.headers.get_content_charset() or "utf-8"
+        try:
+            return r.read(limit).decode(charset, "replace")
+        except LookupError:
+            return r.read(limit).decode("utf-8", "replace")
+
+
+def http_get_json(url, timeout=20):
+    return json.loads(http_get_text(url, "application/json", timeout))
 
 
 class WSClosed(Exception):
@@ -2286,20 +2526,6 @@ def find_records(data, depth=0):
                 if inner:
                     return inner
     return []
-
-
-def http_get_text(url, accept, timeout=15, limit=4 * 1024 * 1024):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        charset = r.headers.get_content_charset() or "utf-8"
-        try:
-            return r.read(limit).decode(charset, "replace")
-        except LookupError:
-            return r.read(limit).decode("utf-8", "replace")
-
-
-def http_get_json(url, timeout=20):
-    return json.loads(http_get_text(url, "application/json", timeout))
 
 
 class JsonPollFeed(Feed):
@@ -3958,6 +4184,15 @@ def start_feeds():
             f.start()
 
 
+def housekeeping_loop():
+    while True:
+        time.sleep(30)
+        try:
+            HUB.sweep_live()
+        except Exception as e:
+            log("sweep: %s", e)
+
+
 NC_SKIP_TGS = {"4000"}
 NC_SYNC_SEC = 60
 
@@ -4932,241 +5167,6 @@ def frame_origins(settings):
         if o and o not in out:
             out.append(o)
     return out
-
-
-def housekeeping_loop():
-    while True:
-        time.sleep(30)
-        try:
-            HUB.sweep_live()
-        except Exception as e:
-            log("sweep: %s", e)
-
-
-MAX_NETWORKS = 40
-FIELD_SPEC = {
-    "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
-    "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
-    "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
-    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (5, 1000)),
-    "tgs": ("list", 400), "calls": ("list", 400), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20), "all_tgs": ("bool", None),
-    "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
-}
-
-
-class SettingsError(Exception):
-    pass
-
-
-def _clean_text(v, n):
-    s = "".join(ch for ch in str(v if v is not None else "") if ch >= " " and ch != "\x7f")
-    return s.strip()[:n]
-
-
-def check_network(nid, nd, old):
-    if not isinstance(nd, dict):
-        raise SettingsError("%s: not an object" % nid)
-    out = {}
-    label = old.get("name") or nid
-    for k, v in nd.items():
-        spec = FIELD_SPEC.get(k)
-        if not spec:
-            continue
-        kind, lim = spec
-        if kind == "text":
-            out[k] = _clean_text(v, lim)
-        elif kind == "bool":
-            out[k] = v is True
-        elif kind == "type":
-            if v not in FEED_CLASSES:
-                raise SettingsError("%s: unknown feed type" % label)
-            out[k] = v
-        elif kind == "url":
-            s = _clean_text(v, lim)
-            if s and not (s.startswith("https://") or s.startswith("http://")):
-                raise SettingsError("%s: addresses must start with http:// or https://" % label)
-            if any(ch in s for ch in " <>\"'`\\"):
-                raise SettingsError("%s: the address has characters it cannot have" % label)
-            if s and not urllib.parse.urlsplit(s).hostname:
-                raise SettingsError("%s: the address has no host name" % label)
-            out[k] = s
-        elif kind == "path":
-            s = _clean_text(v, lim)
-            if s and (not s.startswith("/") or any(ch in s for ch in " ?#<>\"'")):
-                raise SettingsError("%s: path must start with / and have no spaces" % label)
-            out[k] = s
-        elif kind == "host":
-            s = _clean_text(v, lim)
-            if s and not all(ch.isalnum() or ch in ".-:" for ch in s):
-                raise SettingsError("%s: AMI host must be a name or IP address" % label)
-            out[k] = s
-        elif kind in ("int", "num"):
-            if v in (None, "") or isinstance(v, bool):
-                if k in old:
-                    out[k] = old[k]
-                continue
-            try:
-                x = float(v)
-            except (TypeError, ValueError):
-                raise SettingsError("%s: %s must be a number" % (label, k))
-            lo, hi = lim
-            if not lo <= x <= hi:
-                raise SettingsError("%s: %s must be %s to %s" % (label, k, lo, hi))
-            out[k] = int(x) if kind == "int" else round(x, 1)
-        elif kind == "list":
-            s = _clean_text(v, lim).upper()
-            if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
-                raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
-            out[k] = ", ".join(split_list(s))
-        elif kind == "picks":
-            if not isinstance(v, list) or len(v) > lim:
-                raise SettingsError("%s: bad Node Controller list choice" % label)
-            out[k] = []
-            for x in v:
-                x = str(x).strip().upper()
-                if not x or len(x) > 44 or any(not (ch.isalnum() or ch == "_") for ch in x):
-                    raise SettingsError("%s: bad Node Controller list choice" % label)
-                x = "NET_TGIF" if x == "TGIF" else x
-                if x not in out[k]:
-                    out[k].append(x)
-        elif kind == "tz":
-            s = _clean_text(v, lim)
-            if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
-                raise SettingsError("%s: time zone must look like America/Chicago" % label)
-            out[k] = s
-    out["keep10"] = True
-    out["hist10"] = True
-    if 0 < out.get("reload", 0) < 30:
-        out["reload"] = 30
-    if not out.get("name"):
-        out["name"] = old.get("name") or nid
-    if out.get("type") not in FEED_CLASSES:
-        out["type"] = old.get("type") if old.get("type") in FEED_CLASSES else "json"
-    return out
-
-
-def check_settings(new, cur):
-    if not isinstance(new, dict):
-        raise SettingsError("bad request")
-    nets_in = new.get("networks")
-    if not isinstance(nets_in, dict) or not nets_in:
-        raise SettingsError("no networks given")
-    if len(nets_in) > MAX_NETWORKS:
-        raise SettingsError("at most %d networks (%d given)" % (MAX_NETWORKS, len(nets_in)))
-    nets = OrderedDict()
-    for nid, nd in nets_in.items():
-        if not _good_id(nid):
-            raise SettingsError("bad network id")
-        old = cur["networks"].get(nid) or DEFAULT_NETWORKS.get(nid) or {}
-        merged = dict(old)
-        merged.update(check_network(nid, nd, old))
-        nets[nid] = merged
-    for nid in DEFAULT_NETWORKS:
-        if nid not in nets:
-            raise SettingsError("the built-in networks cannot be removed (turn them off instead)")
-    slots = new.get("slots")
-    if not (isinstance(slots, list) and len(slots) == 4 and all(isinstance(x, str) and (x in nets or x == "")
-                                                                 for x in slots)):
-        raise SettingsError("the 4 Overview slots must each name a network or be empty")
-    if not any(slots):
-        raise SettingsError("pick at least one network for the Overview")
-    view_open = new.get("view_open", cur.get("view_open", False))
-    skip = [x for x in (cur.get("nc_skip") or []) if _good_id(x)]
-    if new.get("nc_skip") == []:
-        skip = []
-    removed = new.get("removed") if isinstance(new.get("removed"), list) else []
-    for nid, od in cur["networks"].items():
-        if nid in nets or not od.get("nc_group"):
-            continue
-        if nid in removed:
-            if od["nc_group"] not in skip:
-                skip.append(od["nc_group"])
-        elif len(nets) < MAX_NETWORKS:
-            nets[nid] = _deepcopy(od)
-    for nid, nd in nets.items():
-        od = cur["networks"].get(nid) or {}
-        if od.get("auto") and any(od.get(k) != nd.get(k) for k in nd if k not in ("tgs", "auto", "nc_group")):
-            nd["auto"] = False
-    active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
-    favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
-    lh_from = check_lh_from(new["lh_from"] if "lh_from" in new else cur.get("lh_from"))
-    return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-            "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER),
-            "lh_from": lh_from}
-
-
-def reset_settings(cur):
-    s = default_settings()
-    s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
-    s["favs"] = check_favs(cur.get("favs"))
-    s["lh_from"] = dict(cur.get("lh_from") or {})
-    nc_fill(s)
-    return s
-
-
-def write_settings(s):
-    body = json.dumps(s, indent=2, sort_keys=True) + "\n"
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    return atomic_write(CONF_PATH, body, mode=0o600, skip_same=True)
-
-
-def apply_settings(new):
-    with HUB.lock:
-        old = HUB.settings
-        HUB.settings = new
-        for nid, nd in new["networks"].items():
-            od = old["networks"].get(nid, {})
-            store = HUB.rows.get(nid)
-            if any(od.get(k) != nd.get(k) for k in ("type", "url", "path", "event", "join", "node")):
-                HUB.rows.pop(nid, None)
-                HUB.last.pop(nid, None)
-                for fk in [fk for fk, (n, r) in HUB.feed.items() if n == nid]:
-                    del HUB.feed[fk]
-                    HUB.feed_prev.pop(fk, None)
-                continue
-            last = HUB.last.get(nid)
-            if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
-                for k in [k for k, r in last.items() if not HUB._passes(nid, r)]:
-                    del last[k]
-            if store and any(od.get(k) != nd.get(k) for k in ("tgs", "calls", "keep")):
-                for k in [k for k, r in store.items() if not HUB._passes(nid, r)]:
-                    del store[k]
-                keep = HUB._keep(nid)
-                while len(store) > keep:
-                    store.popitem(last=False)
-        for nid in list(HUB.rows):
-            if nid not in new["networks"]:
-                HUB.rows.pop(nid, None)
-        for nid in list(HUB.last):
-            if nid not in new["networks"]:
-                HUB.last.pop(nid, None)
-        for fk in [fk for fk, (n, r) in HUB.feed.items() if n not in new["networks"]]:
-            del HUB.feed[fk]
-            HUB.feed_prev.pop(fk, None)
-        for nid in list(HUB.air):
-            nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
-            if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
-                HUB.air.pop(nid, None)
-        for nid in list(HUB.status):
-            if nid not in new["networks"]:
-                HUB.status.pop(nid, None)
-        for nid in new["networks"]:
-            HUB.status.setdefault(nid, {"state": "off", "msg": "", "since": 0})
-    start_feeds()
-    HUB.broadcast({"e": "cfg"})
-
-
-def settings_info():
-    fav = read_nc_favorites()
-    with HUB.lock:
-        cur = _deepcopy(HUB.settings)
-    nets = cur.get("networks", {})
-    ftg = {nid: fav_tgs(nid, dict(nd, all_tgs=False), fav) for nid, nd in nets.items()} if fav else {}
-    return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "fav_tgs": ftg,
-            "max_networks": MAX_NETWORKS,
-            "lists": fav_lists(cur),
-            "nc": {"found": fav is not None, "lists": nc_choices(fav)},
-            "fav_files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF), "source": fav_source()}}
 
 
 class Server(ThreadingHTTPServer):

@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_38_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_39_0_20261218.py`. Newest entries first.
+
+## 0.39.0 (2026-12-18)
+
+- **Code moved into sections, nothing else changed** (refactor step 2). The settings checks (`FIELD_SPEC`, `check_network`, `check_settings`, `apply_settings`, `settings_info`) now sit with the settings defaults and loading; `http_get_text` and `http_get_json` open the feeds section; `housekeeping_loop` sits with `start_feeds`; `page_origin` and `frame_origins` sit with the server. The golden outputs (`ci/test_lastheard_golden.py`) are unchanged.
 
 ## 0.38.0 (2026-12-18)
 
