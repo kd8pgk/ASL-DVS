@@ -39,7 +39,7 @@ def write(name, text):
 
 def fresh_hub():
     lh.HUB.settings = lh.default_settings()
-    for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev, lh.HUB.status):
+    for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev, lh.HUB.status, lh.HUB.seen):
         d.clear()
 
 
@@ -164,7 +164,8 @@ def g_hub():
             ("hamsunited", {"k": "f", "t": 420, "call": "W8F", "tg": "31665", "dur": 30}),
         ]
         for nid, row in steps:
-            lh.HUB.ingest(nid, dict(row))
+            with um.patch.object(lh.time, "time", lambda t=row["t"]: t):
+                lh.HUB.ingest(nid, dict(row))
         lh.HUB.set_board("m17", [{"k": "m17:M17-USA:A", "tg": "M17-USA", "mod": "A", "call": "KB2", "t": 430,
                                   "live": False, "dur": None, "name": "USA"},
                                  {"k": "m17:M17-020:C", "tg": "M17-020", "mod": "C", "call": "K8X", "t": 440,

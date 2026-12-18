@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_45_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_46_0_20261218.py`. Newest entries first.
+
+## 0.46.0 (2026-12-18)
+
+- **A long key-up stays live while the network still reports it.** A live entry was marked over `LIVE_SWEEP_SEC` (300 s) after its key-up *started*, so a reflector or Brandmeister transmission longer than five minutes dropped out of live, and a reflector board, which reports it again every check, put it back live on the next check (Active now flapped). The hub now keeps the time of each live entry's last report (`Hub.seen`, from `ingest` and `set_board`) and sweeps 300 s after that. Feeds that send only a start and a stop are unchanged.
+- Tests: `test_long_key_up_stays_live_while_reported`; the sweep tests now sweep after 300 s without a report.
 
 ## 0.45.0 (2026-12-18)
 
