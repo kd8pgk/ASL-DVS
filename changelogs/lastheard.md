@@ -1,6 +1,15 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_32_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_33_0_20261218.py`. Newest entries first.
+
+## 0.33.0 (2026-12-18)
+
+- **Active now is a last-heard list again.** One list across every network, newest on top, up to **200** entries; a new key-up comes in at the top and pushes the rest down, the oldest drops off the bottom. No idle entries: the per-network cards, "quiet, last …", "not heard", "no answer" and "checking" are gone. Each entry is one line: the time, the network (tap it to open that network's tab), the callsign (linked as in the columns) and the talkgroup, reflector or node as the same tune button the network columns use (DMR, STFU and SvxLink talkgroups, AllStar nodes, and favorite M17, YSF, D-STAR, P25 and NXDN reflectors; anything else is plain text). An entry on the air is green.
+- **Back to the top.** There is one entry per network, call and talkgroup (and module): when that call keys up there again, its entry moves back to the top with the new time instead of adding a second line.
+- Last Heard keeps the list itself, in memory only (`FEED_MAX` 200), because each network keeps only its **Rows kept**: every row that passes a network's filter, the networks' other traffic while **All traffic** is ticked, and each reflector favorite whose call or time changes. `/api/snapshot` adds `feed` and the page gets each new or changed entry as an `fd` event. Networks switched off in Settings, Active now are left out; a network that is removed or pointed elsewhere leaves the list. After a restart the list fills again from what each network reads at start.
+- The Active now page (`#page-act`) shows the same list full width. In a narrow column (240 px or less, a phone) each entry takes two lines.
+- **Fit fixes:** talkgroup buttons no longer break onto two lines (in Active now and the network columns); a long one is cut with "…" in a narrow column, which also uses less padding. An old entry shows its time only (the date is in its tooltip). Active now and Favorites take at most 22% and 20% of the window while their **Column width** is at Auto, so the network columns keep their room on a 900 px screen.
+- Tests: `FeedCase`; `test_update_broadcasts_a_copy` now expects the `fd` events.
 
 ## 0.32.0 (2026-12-18)
 
