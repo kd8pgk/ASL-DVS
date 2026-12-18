@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_43_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_44_0_20261218.py`. Newest entries first.
+
+## 0.44.0 (2026-12-18)
+
+- **Page script with short lines** (refactor step 7, no change in behaviour). The page's JavaScript is broken at statement, block, object and operator boundaries, so lines over 160 characters went from 93 to 12 (the rest are long text strings); the script parses to exactly the same program as before (checked with a JavaScript parser while making the change). `isM17` reuses `isM17T`. Functions keep their order: moving them would only make the change harder to check.
+- Tests: `page_fn` takes a whole page function, on one line or many, for the two tests that run page functions in Node.
 
 ## 0.43.0 (2026-12-18)
 

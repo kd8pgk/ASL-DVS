@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.43.0"
+VERSION = "0.44.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5731,7 +5731,12 @@ const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setu
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
 const FEED_MAX=200,FEED_MIN=5,KERCHUNK=2;
 function ntList(){return !!(S.favs&&S.favs.source==='nt');}
-function favOrder(){const it=(S.favs&&S.favs.items)||[],ix=it.map((x,i)=>i);if(ntList())return ix;const sc=i=>{const h=favHeard(it[i]);return h?(h.r.live?2e12:0)+(h.r.t||0):-1;};return ix.sort((a,b)=>sc(b)-sc(a)||a-b);}
+function favOrder(){
+  const it=(S.favs&&S.favs.items)||[],ix=it.map((x,i)=>i);
+  if(ntList())return ix;
+  const sc=i=>{const h=favHeard(it[i]);return h?(h.r.live?2e12:0)+(h.r.t||0):-1;};
+  return ix.sort((a,b)=>sc(b)-sc(a)||a-b);
+}
 function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||10));}
 function link(n,r){
   const nd=net(n);
@@ -5741,20 +5746,42 @@ function link(n,r){
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){return net(n).type==='aslnodes';}
 function isM17T(t){return ['m17','ysf','dstar','p25','nxdn'].includes(t);}
-function isM17(n){const t=net(n).type;return t==='m17'||t==='ysf'||t==='dstar'||t==='p25'||t==='nxdn';}
-function tgText(n,r){return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);}
+function isM17(n){return isM17T(net(n).type);}
+function tgText(n,r){
+  return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?
+      ('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);
+}
 function tCell(n,r){return r.fx&&!r.t?'\u2014':!isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
-function cCell(n,r){return r.fx&&!r.call?'<span class="note">not heard</span>':isM17(n)&&!r.call?'<span class="note">'+(r.wait?'checking':r.err?'no answer':'not heard')+'</span>':callHtml(n,r);}
+function cCell(n,r){
+  return r.fx&&!r.call?'<span class="note">not heard</span>':isM17(n)&&!r.call?'<span class="note">'+(r.wait?'checking':r.err?'no answer':'not heard')+
+      '</span>':callHtml(n,r);
+}
 function rTitle(r){return (r.name||'')+(r.tgname?' \u00b7 '+r.tgname:'')+(r.tzq&&r.clock?' \u00b7 reflector clock':'')+(r.err?' \u00b7 '+r.err:'');}
-function canTune(n,r){const p=S.auth&&S.tune&&S.tune[n];if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;return !p.only||p.only.includes(String(+r.tg));}
+function canTune(n,r){
+  const p=S.auth&&S.tune&&S.tune[n];
+  if(!p||!/^[0-9]{1,9}$/.test(String(r.tg))||!(+r.tg>0))return false;
+  return !p.only||p.only.includes(String(+r.tg));
+}
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
 function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
-function favNum(it){return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;}
+function favNum(it){
+  return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:
+      it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;
+}
 function favHeard(it){
   let best=null;
-  (it.nets||[]).forEach(n=>{const st=S.nets[n];if(!st)return;(st.rows||[]).concat(st.air||[]).forEach(r=>{if(shortR(r))return;if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};});});
+  (it.nets||[]).forEach(n=>{
+    const st=S.nets[n];
+    if(!st)return;
+    (st.rows||[]).concat(st.air||[]).forEach(r=>{
+      if(shortR(r))return;
+      if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode===
+          'NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;
+      if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};
+    });
+  });
   return best;
 }
 function favHtml(it,i,now){
@@ -5764,8 +5791,10 @@ function favHtml(it,i,now){
   if(live)w=(h.r.call||'on air')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-h.r.t)));
   else if(h)w='last '+(h.r.call?h.r.call+' ':'')+(h.r.tzq&&h.r.clock?h.r.clock:ago(Math.max(0,Math.round(now-(h.r.t||0)))));
   const num=esc(favNum(it)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+where+', '+favNum(it)+')';
-  const btn=S.auth&&!(it.mode==='ZELLO'&&S.favs.source!=='nt')?'<button type="button" class="tgb fn'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+num+(here?' \u2713':'')+'</button>':'<span class="fn">'+num+'</span>';
-  return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fm">'+esc(where)+'</span>'+(w?'<span class="fw">'+esc(w)+'</span>':'')+'</div>';
+  const btn=S.auth&&!(it.mode==='ZELLO'&&S.favs.source!=='nt')?'<button type="button" class="tgb fn'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+
+      '" aria-label="'+esc(q)+'">'+num+(here?' \u2713':'')+'</button>':'<span class="fn">'+num+'</span>';
+  return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fm">'+esc(where)+
+      '</span>'+(w?'<span class="fw">'+esc(w)+'</span>':'')+'</div>';
 }
 function paintFavs(){
   if(pageOf(S.tab)==='favs')paintPage();
@@ -5786,14 +5815,40 @@ function favTune(btn,i){
      if(good){S.tuneKey='';pollTune();}
    }).catch(x=>{if(x===0)return;done();tuneMsg('No answer from Last Heard','bad',9000);});
 }
-function favMatch(it,n,r){if(!(it.nets||[]).includes(n)||!r||!r.tg)return false;return it.mode==='M17'?String(r.tg)===it.num&&(r.mod||'@ALL')===(it.module||'@ALL'):['YSF','DSTAR','P25','NXDN'].includes(it.mode)?String(r.tg)===it.num:false;}
+function favMatch(it,n,r){
+  if(!(it.nets||[]).includes(n)||!r||!r.tg)return false;
+  return it.mode==='M17'?String(r.tg)===it.num&&(r.mod||'@ALL')===(it.module||'@ALL'):['YSF','DSTAR','P25','NXDN'].includes(it.mode)?String(r.tg)===it.num:
+      false;
+}
 function boardFav(n,r){const items=(S.favs&&S.favs.items)||[];for(let i=0;i<items.length;i++)if(favMatch(items[i],n,r))return i;return -1;}
-function boardTune(n,r,t){const i=S.auth?boardFav(n,r):-1;if(i<0)return t;const it=S.favs.items[i],here=!!(S.favOn&&S.favOn.includes(i)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+(FAVMODE[it.mode]||it.mode)+', '+favNum(it)+')';return '<button type="button" class="tgb'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
-function tgCell(n,r,pre){const t=esc((pre||'')+tgText(n,r));if(isM17(n))return boardTune(n,r,t);if(!canTune(n,r))return t;const num=String(+r.tg),here=isOn(n,num),q=here?tunerName()+' is on '+tgText(n,r)+' now':tuneQ(n,num);return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';}
-function tuneQ(n,num){const p=S.tune[n];return p.kind==='asl'?'Connect to AllStar node '+num:p.kind==='stfu'?'Tune STFU to TG '+num:p.kind==='svx'?'Tune SvxLink to TG '+num:'Tune DMR to TG '+num+' on '+p.label;}
+function boardTune(n,r,t){
+  const i=S.auth?boardFav(n,r):-1;
+  if(i<0)return t;
+  const it=S.favs.items[i],here=!!(S.favOn&&S.favOn.includes(i)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+(FAVMODE[it.mode]||it.mode)+
+      ', '+favNum(it)+')';
+  return '<button type="button" class="tgb'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+
+      '</button>';
+}
+function tgCell(n,r,pre){
+  const t=esc((pre||'')+tgText(n,r));
+  if(isM17(n))return boardTune(n,r,t);
+  if(!canTune(n,r))return t;
+  const num=String(+r.tg),here=isOn(n,num),q=here?tunerName()+' is on '+tgText(n,r)+' now':tuneQ(n,num);
+  return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+
+      '" aria-label="'+esc(q)+'">'+t+(here?' \u2713':'')+'</button>';
+}
+function tuneQ(n,num){
+  const p=S.tune[n];
+  return p.kind==='asl'?'Connect to AllStar node '+num:p.kind==='stfu'?'Tune STFU to TG '+num:p.kind==='svx'?'Tune SvxLink to TG '+num:'Tune DMR to TG '+num+
+      ' on '+p.label;
+}
 function tuneMsg(t,cls,ms){
-  let m=$('tunemsg');if(!m){m=document.createElement('div');m.id='tunemsg';m.setAttribute('role','status');m.setAttribute('aria-live','polite');document.body.appendChild(m);}
-  m.className=cls||'';m.textContent=t;clearTimeout(S.tuneMsgT);if(ms)S.tuneMsgT=setTimeout(()=>{const x=$('tunemsg');if(x)x.remove();},ms);
+  let m=$('tunemsg');
+  if(!m){m=document.createElement('div');m.id='tunemsg';m.setAttribute('role','status');m.setAttribute('aria-live','polite');document.body.appendChild(m);}
+  m.className=cls||'';
+  m.textContent=t;
+  clearTimeout(S.tuneMsgT);
+  if(ms)S.tuneMsgT=setTimeout(()=>{const x=$('tunemsg');if(x)x.remove();},ms);
 }
 function openTune(btn,n,num,nm){
   closeMenu();
@@ -5801,7 +5856,8 @@ function openTune(btn,n,num,nm){
   if(isOn(n,num)){tuneMsg(tunerName()+' is already on '+(p.kind==='asl'?'node ':'TG ')+num+'.','good',4000);return;}
   if(S.tuning){tuneMsg('A tune is already running - wait for it.','bad',4000);return;}
   S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
-  tuneMsg((p.kind==='asl'?'Connecting to AllStar node '+num:tuneQ(n,num).replace(/^Tune/,'Tuning'))+'...'+(p.kind==='dmr'?' A DMR network change can take a while.':''),'',0);
+  tuneMsg((p.kind==='asl'?'Connecting to AllStar node '+num:tuneQ(n,num).replace(/^Tune/,'Tuning'))+'...'+(p.kind==='dmr'?
+      ' A DMR network change can take a while.':''),'',0);
   const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
   fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({n:n,num:num,name:nm})})
    .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
@@ -5817,7 +5873,18 @@ const GRP=['AllStar','SvxLink','DMR'];
 function stOf(n){return net(n).enabled?(((S.nets[n]&&S.nets[n].status)||{}).state||'off'):'off';}
 const PAGES=[['act','Active now'],['favs','Favorites']];
 function pageOf(tab){return tab&&tab.startsWith('page-')?tab.slice(5):null;}
-function netItems(cur,skip,pages){const out=[];let g=-1;if(pages){out.push({head:'Pages'});PAGES.forEach(([k,l])=>out.push({v:'p:'+k,label:l,st:'live',cur:S.tab==='page-'+k}));}netOrder().forEach(n=>{if(skip&&skip.includes(n))return;const k=grpOf(net(n));if(k!==g){g=k;out.push({head:GRP[k]});}out.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:n===cur});});return out;}
+function netItems(cur,skip,pages){
+  const out=[];
+  let g=-1;
+  if(pages){out.push({head:'Pages'});PAGES.forEach(([k,l])=>out.push({v:'p:'+k,label:l,st:'live',cur:S.tab==='page-'+k}));}
+  netOrder().forEach(n=>{
+    if(skip&&skip.includes(n))return;
+    const k=grpOf(net(n));
+    if(k!==g){g=k;out.push({head:GRP[k]});}
+    out.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:n===cur});
+  });
+  return out;
+}
 function closeMenu(){
   const m=$('menu');if(m)m.remove();
   document.removeEventListener('keydown',menuKey,true);document.removeEventListener('pointerdown',menuOut,true);window.removeEventListener('resize',closeMenu);
@@ -5848,20 +5915,44 @@ function openMenu(btn,items,pick,label){
   if(S.menuBtn===btn){closeMenu();return;}
   closeMenu();
   const m=document.createElement('div');m.id='menu';m.setAttribute('role','menu');m.setAttribute('aria-label',label||'Networks');
-  m.innerHTML=items.map(x=>x.head?'<div class="mh" role="presentation">'+esc(x.head)+'</div>':'<button type="button" role="menuitem" class="mi'+(x.cur?' cur':'')+'" data-v="'+esc(x.v)+'"><span class="dot '+esc(x.st||'none')+'"></span><span>'+esc(x.label)+'</span>'+(x.cur?'<span class="ck" aria-hidden="true">\u2713</span>':'')+'</button>').join('');
+  m.innerHTML=items.map(x=>x.head?'<div class="mh" role="presentation">'+esc(x.head)+'</div>':'<button type="button" role="menuitem" class="mi'+(x.cur?' cur':
+      '')+'" data-v="'+esc(x.v)+'"><span class="dot '+esc(x.st||'none')+'"></span><span>'+esc(x.label)+'</span>'+(x.cur?
+      '<span class="ck" aria-hidden="true">\u2713</span>':'')+'</button>').join('');
   document.body.appendChild(m);
   S.menuBtn=btn;btn.setAttribute('aria-expanded','true');
   placeMenu(m,btn);
-  m.addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(!b)return;const f=S.menuBtn;closeMenu();pick(b.dataset.v);if(f&&document.body.contains(f))f.focus();});
+  m.addEventListener('click',e=>{
+    const b=e.target.closest('button[data-v]');
+    if(!b)return;
+    const f=S.menuBtn;
+    closeMenu();
+    pick(b.dataset.v);
+    if(f&&document.body.contains(f))f.focus();
+  });
   document.addEventListener('keydown',menuKey,true);document.addEventListener('pointerdown',menuOut,true);window.addEventListener('resize',closeMenu);
   const first=m.querySelector('.mi.cur')||m.querySelector('.mi');if(first)first.focus({preventScroll:false});
 }
 function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'||isM17T(t)?1:2;}
-function ncRank(nd){nd=nd||{};const t=nd.type,l=nd.nc_lists||[];return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='p25'?6:t==='nxdn'?7:t==='dstar'?8:t==='m17'?10:nd.nc_group||l.some(x=>x==='DMR'||x.startsWith('NET_'))||['bm','tgif','hu','svx'].includes(t)?2:20;}
+function ncRank(nd){
+  nd=nd||{};
+  const t=nd.type,l=nd.nc_lists||[];
+  return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='p25'?6:t==='nxdn'?7:t==='dstar'?8:t==='m17'?10:nd.nc_group||
+      l.some(x=>x==='DMR'||x.startsWith('NET_'))||['bm','tgif','hu','svx'].includes(t)?2:20;
+}
 function ncOrder(nets){return Object.keys(nets).map((n,i)=>[n,i,ncRank(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
-function netOrder(nets){nets=nets||(S.settings&&S.settings.networks)||{};return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
+function netOrder(nets){
+  nets=nets||(S.settings&&S.settings.networks)||{};
+  return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);
+}
 function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
-function cropOf(nd){const W=Math.max(0,+nd.page_w||0);if(!W)return null;const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);let w=Math.max(0,+nd.crop_w||0);if(!w||x+w>W)w=Math.max(40,W-x);return {W,x,y,w};}
+function cropOf(nd){
+  const W=Math.max(0,+nd.page_w||0);
+  if(!W)return null;
+  const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);
+  let w=Math.max(0,+nd.crop_w||0);
+  if(!w||x+w>W)w=Math.max(40,W-x);
+  return {W,x,y,w};
+}
 function fitWeb(box){
   const f=box.querySelector('iframe'),n=box.dataset.web;if(!f||!n)return;
   const c=cropOf(net(n));
@@ -5874,24 +5965,72 @@ function fitWeb(box){
 const RO=new ResizeObserver(es=>es.forEach(e=>fitWeb(e.target)));
 function buildOverview(){
   const a=S.settings&&S.settings.active||{};
-  $('cols').innerHTML=favCols()?'<div class="col favcol" aria-label="Favorites"><div class="colh"><span class="dot live"></span><span class="colt" style="cursor:default">Favorites</span><span class="n" id="favc"></span></div><div class="msg">'+esc('Tunes go to '+tunerName())+'</div><div class="list" id="favl"></div></div>':(a.hide?'<div class="col"><div class="msg">Active now and Favorites are both hidden. Turn either one on in Settings, or open a network from the Networks menu.</div></div>':'');
+  $('cols').innerHTML=favCols()?
+      '<div class="col favcol" aria-label="Favorites"><div class="colh"><span class="dot live"></span><span class="colt" style="cursor:default">Favorites</span><span class="n" id="favc"></span></div><div class="msg">'+
+      esc('Tunes go to '+tunerName())+'</div><div class="list" id="favl"></div></div>':(a.hide?
+      '<div class="col"><div class="msg">Active now and Favorites are both hidden. Turn either one on in Settings, or open a network from the Networks menu.</div></div>':
+      '');
   applyLook();paintActive();
 }
-function lookOn(el,o){if(!el)return;const w=+(o&&o.w)||0,fs=+(o&&o.fs)||100;el.classList.toggle('w',w>0);if(w>0)el.style.setProperty('--w',Math.round(w*100/fs)+'px');else el.style.removeProperty('--w');el.style.zoom=fs===100?'':String(fs/100);}
-function applyLook(){const st=S.settings||{},a=st.active||{},a2=$('act');if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}lookOn(document.querySelector('.col.favcol'),st.favs||{});}
+function lookOn(el,o){
+  if(!el)return;
+  const w=+(o&&o.w)||0,fs=+(o&&o.fs)||100;
+  el.classList.toggle('w',w>0);
+  if(w>0)el.style.setProperty('--w',Math.round(w*100/fs)+'px');else el.style.removeProperty('--w');
+  el.style.zoom=fs===100?'':String(fs/100);
+}
+function applyLook(){
+  const st=S.settings||{},a=st.active||{},a2=$('act');
+  if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}
+  lookOn(document.querySelector('.col.favcol'),st.favs||{});
+}
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
-function avgLen(a,def,lo,hi){const v=a.map(x=>String(x||'').length).filter(x=>x>0);const m=v.length>=3?v.reduce((t,x)=>t+x,0)/v.length:def;return Math.max(lo,Math.min(hi,Math.round(m)));}
+function avgLen(a,def,lo,hi){
+  const v=a.map(x=>String(x||'').length).filter(x=>x>0);
+  const m=v.length>=3?v.reduce((t,x)=>t+x,0)/v.length:def;
+  return Math.max(lo,Math.min(hi,Math.round(m)));
+}
 function setFit(el,o){if(!el)return;for(const k in o){const v=String(o[k]);if(el.style.getPropertyValue('--'+k)!==v)el.style.setProperty('--'+k,v);}}
-function favFit(){const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.label),13,6,20),an=avgLen(it.map(x=>favNum(x)),6,3,12)+1;return {al,an,need:al+1+an+3};}
-function actFit(F){const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;return {an,ac,ag,need:8+an+1+ac+2+ag+3};}
+function favFit(){
+  const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.label),13,6,20),an=avgLen(it.map(x=>favNum(x)),6,3,12)+1;
+  return {al,an,need:al+1+an+3};
+}
+function actFit(F){
+  const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;
+  return {an,ac,ag,need:8+an+1+ac+2+ag+3};
+}
 function shortR(r){return !r.live&&typeof r.dur==='number'&&r.dur<KERCHUNK;}
 function young(x){return x.r.live&&x.seen&&Date.now()-x.seen<KERCHUNK*1000;}
 function feedEvict(F){const c={};F.forEach(x=>{c[x.n]=(c[x.n]||0)+1;});for(let i=F.length-1;i>=0;i--)if(c[F[i].n]>FEED_MIN){F.splice(i,1);return;}F.pop();}
-function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!shortR(x.r)&&!young(x)).slice(0,FEED_MAX);}
-function fullName(n,r){const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;if(String(v||'').trim())return String(v).trim();const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);return it?String(it.label||''):'';}
-function actPauseBtn(){const p=!!S.actPaused,k=p?actRows().filter(x=>(x.r.t||0)>S.actPauseT).length:0,q=p?'Resume Active now'+(k?' ('+k+' new)':''):'Pause Active now: stop new entries moving the list';return '<button type="button" class="btn small actp" data-actp aria-pressed="'+p+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+(p?'Resume':'Pause')+'</button>'+(p?'<span class="actn">'+(k?k+' new':'paused')+'</span>':'');}
-function actPause(){if(S.actPaused){S.actPaused=false;S.actFrozen=null;}else{S.actFrozen=actRows();S.actPaused=true;S.actPauseT=S.actFrozen.reduce((m,x)=>Math.max(m,x.r.t||0),0);}paintActive();}
-function afHtml(x,full){const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=full?fullName(n,r):'';return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+'</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span>'+(full?'<span class="anm" title="'+esc(fn)+'">'+esc(fn)+'</span>':'')+'</div>';}
+function actRows(){
+  const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];
+  return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!shortR(x.r)&&!young(x)).slice(0,FEED_MAX);
+}
+function fullName(n,r){
+  const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;
+  if(String(v||'').trim())return String(v).trim();
+  const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);
+  return it?String(it.label||''):'';
+}
+function actPauseBtn(){
+  const p=!!S.actPaused,k=p?actRows().filter(x=>(x.r.t||0)>S.actPauseT).length:
+      0,q=p?'Resume Active now'+(k?' ('+k+' new)':''):'Pause Active now: stop new entries moving the list';
+  return '<button type="button" class="btn small actp" data-actp aria-pressed="'+p+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+(p?'Resume':'Pause')+
+      '</button>'+(p?'<span class="actn">'+(k?k+' new':'paused')+'</span>':'');
+}
+function actPause(){
+  if(S.actPaused){
+    S.actPaused=false;
+    S.actFrozen=null;
+  }else{S.actFrozen=actRows();S.actPaused=true;S.actPauseT=S.actFrozen.reduce((m,x)=>Math.max(m,x.r.t||0),0);}
+  paintActive();
+}
+function afHtml(x,full){
+  const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=full?fullName(n,r):'';
+  return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+
+      '</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+
+      '</span><span class="g">'+tgCell(n,r)+'</span>'+(full?'<span class="anm" title="'+esc(fn)+'">'+esc(fn)+'</span>':'')+'</div>';
+}
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
 function paintActive(){
   fitCols();
@@ -5906,9 +6045,18 @@ function paintActive(){
 }
 function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
-  if(pk==='act'){if(S.menuBtn&&l.contains(S.menuBtn))return;
-    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';$('pgtools').innerHTML=actPauseBtn();const h=(S.actPaused&&S.actFrozen?S.actFrozen:actRows()).map(x=>afHtml(x,true)).join('');l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
-    $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':'Nothing heard yet - no network is running, or all are off in Settings, Active now.';return;}
+  if(pk==='act'){
+    if(S.menuBtn&&l.contains(S.menuBtn))return;
+    setFit(l,S.actFit||{need:18});
+    $('pgname').textContent='Active now';
+    $('pgtools').innerHTML=actPauseBtn();
+    const h=(S.actPaused&&S.actFrozen?S.actFrozen:actRows()).map(x=>afHtml(x,true)).join('');
+    l.innerHTML=h;
+    $('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
+    $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':
+        'Nothing heard yet - no network is running, or all are off in Settings, Active now.';
+    return;
+  }
   setFit(l,favFit());$('pgname').textContent='Favorites';$('pgtools').innerHTML='';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
   l.innerHTML=favOrder().map(i=>favHtml(items[i],i,now)).join('');$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
@@ -5925,21 +6073,43 @@ function pollTune(){
   }).catch(()=>{});
 }
 function soloHtml(n,r){
-  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+'</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+'</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
+  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+
+      '</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+
+      '</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
 }
 function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
-  const n=soloNet();if(!n)return;
+  const n=soloNet();
+  if(!n)return;
   $('soloname').textContent=net(n).name||n;
-  const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';$('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';$('th-tgn').textContent=ysf?'Address':net(n).type==='p25'||net(n).type==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
+  const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';
+  $('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';
+  $('th-tgn').textContent=ysf?'Address':net(n).type==='p25'||net(n).type==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
   $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
   const w=webOf(n),f=$('soloweb');
   if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
-  const bx=$('solowebbox');bx.hidden=!w;$('solowrap').hidden=!!w;
+  const bx=$('solowebbox');
+  bx.hidden=!w;
+  $('solowrap').hidden=!!w;
   if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
   paintStatus(n);
 }
-const TYPES={bm:'BrandMeister live feed',tgif:'TGIF Live Watch',hu:'Ham United dashboard, checked on a timer',svx:'SvxLink reflector dashboard, checked on a timer',aslnodes:'AllStar nodes, through AllStarLink stats',m17:'M17 reflector dashboards, for your M17 favorites',ysf:'YSF reflector dashboards, for your YSF favorites',dstar:'D-STAR reflector dashboards, for your D-STAR favorites',p25:'P25 reflector dashboards, for your P25 favorites',nxdn:'NXDN reflector dashboards, for your NXDN favorites',socketio:'socket.io feed',json:'JSON address, checked on a timer',html:'Web page table, checked on a timer',fdmr:'FDMR-Monitor dashboard, live'};
+const TYPES={
+  bm:'BrandMeister live feed',
+  tgif:'TGIF Live Watch',
+  hu:'Ham United dashboard, checked on a timer',
+  svx:'SvxLink reflector dashboard, checked on a timer',
+  aslnodes:'AllStar nodes, through AllStarLink stats',
+  m17:'M17 reflector dashboards, for your M17 favorites',
+  ysf:'YSF reflector dashboards, for your YSF favorites',
+  dstar:'D-STAR reflector dashboards, for your D-STAR favorites',
+  p25:'P25 reflector dashboards, for your P25 favorites',
+  nxdn:'NXDN reflector dashboards, for your NXDN favorites',
+  socketio:'socket.io feed',
+  json:'JSON address, checked on a timer',
+  html:'Web page table, checked on a timer',
+  fdmr:'FDMR-Monitor dashboard, live'
+};
 const FIELDS={
  bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
  tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
@@ -5955,10 +6125,33 @@ const FIELDS={
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url']};
-const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','5 to 1000'],tg_names_url:['Talkgroup names address','optional']};
+const LABEL={
+  url:['Feed address','https://...'],
+  path:['socket.io path','/socket.io'],
+  join:['Rooms to join','comma list'],
+  event:['Event name','mqtt'],
+  history:['Past key-ups loaded on connect','0 to 500'],
+  poll:['Check every (seconds)',''],
+  utc:['Times on the site are UTC',''],
+  webview:['Show the network\'s web page instead of the feed',''],
+  page_url:['Web page address','https://...'],
+  page_w:['Page width (px)','0 = no crop'],
+  crop_x:['Crop left (px)','0'],
+  crop_y:['Crop top (px)','0'],
+  crop_w:['Crop width (px)','0 = to the right edge'],
+  tz:['Site time zone','America/Chicago'],
+  reload:['Reload the page every (seconds)','0 = never, at least 30'],
+  tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],
+  calls:['Only these callsigns','blank = all, W8* = starts with W8'],
+  keep:['Rows kept','5 to 1000'],
+  tg_names_url:['Talkgroup names address','optional']
+};
 const REF_POLL=['Check the dashboards every (seconds)','at least 10'];
 const TYPE_LABEL={aslnodes:{tgs:['Nodes to watch','e.g. 2560, 27339 (20 at most)'],poll:['Check each node every (seconds)','at least 3 per node']},
- m17:{tgs:['More reflectors to watch','e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)'],poll:REF_POLL},
+ m17:{
+   tgs:['More reflectors to watch','e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)'],
+   poll:REF_POLL
+ },
  ysf:{poll:REF_POLL},dstar:{poll:REF_POLL},p25:{poll:REF_POLL},nxdn:{poll:REF_POLL}};
 const NUM={history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
@@ -5969,16 +6162,26 @@ function fieldHtml(id,nd,f){
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
   if(f==='tgs'&&nd.type!=='m17'){
     const ft=((S.info||{}).fav_tgs||{})[id],has=ft&&ft.length,asl=nd.type==='aslnodes';
-    if(asl)return '<span>'+esc(label)+'</span><span class="note">'+(has?'From your AllStar favorites: '+esc(ft.join(', ')):'No AllStar favorites found')+'</span>';
-    return '<span>Talkgroups</span><span class="nclists"><label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="all_tgs"'+(nd.all_tgs?' checked':'')+'> All</label><span class="note">'+(nd.all_tgs?'Every talkgroup on this network':has?'Your favorites: '+esc(ft.join(', ')):'No favorites for this network found, so every talkgroup is shown')+'</span></span>';
+    if(asl)return '<span>'+esc(label)+'</span><span class="note">'+(has?'From your AllStar favorites: '+esc(ft.join(', ')):'No AllStar favorites found')+
+        '</span>';
+    return '<span>Talkgroups</span><span class="nclists"><label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="all_tgs"'+
+        (nd.all_tgs?' checked':'')+'> All</label><span class="note">'+(nd.all_tgs?'Every talkgroup on this network':has?'Your favorites: '+esc(ft.join(', ')):
+        'No favorites for this network found, so every talkgroup is shown')+'</span></span>';
   }
-  if(f==='pick'){const c=cropOf(nd);return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>';}
+  if(f==='pick'){
+    const c=cropOf(nd);
+    return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+
+        c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>';
+  }
   if(SLIDE[f])return slider(fid,f,+v||0,(LABEL[f]||[f])[0].replace(/ \(px\)$/,''),'data-n="'+esc(id)+'" data-f="'+f+'"');
-  if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
-  return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
+  if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+
+      '" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
+  return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+
+      esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
 }
 function loginBox(where){
-  return '<div class="loginbox"><h3>Log in</h3><p class="note">'+esc(where)+'</p><input type="password" id="pw2" autocomplete="current-password" aria-label="Root password" placeholder="Root password"><button id="login2">Log in</button><div class="lerr" id="lerr2" role="alert"></div></div>';
+  return '<div class="loginbox"><h3>Log in</h3><p class="note">'+esc(where)+
+      '</p><input type="password" id="pw2" autocomplete="current-password" aria-label="Root password" placeholder="Root password"><button id="login2">Log in</button><div class="lerr" id="lerr2" role="alert"></div></div>';
 }
 const FROMMAX={nc:10,nt:15},FROMWHO={nc:'Node Controller',nt:'Node Talker'};
 function fromRows(rows,src,head){
@@ -5987,65 +6190,128 @@ function fromRows(rows,src,head){
   if(!rows.length)return h+'<span class="note" style="grid-column:1/-1">None in '+esc(FROMWHO[src])+'\'s favorites.</span>';
   rows.forEach((r,i)=>{const ref=isM17T(r.mode.toLowerCase()),id='lf-'+src+'-'+i,num=(FAVMODE[r.mode]||r.mode)+' \u00b7 '+favNum(r)+(r.net?' \u00b7 '+r.net:'');
     const ph=r.auto?(ref?r.auto:r.auto+' tab'):(ref?'No dashboard found - type its address':'No tab - type a tab name');
-    h+='<label class="lhn" for="'+id+'">'+esc(r.label)+'<small>'+esc(num)+'</small></label><input id="'+id+'" type="text" maxlength="'+(ref?300:160)+'" data-from="'+esc(r.key)+'" value="'+esc(lf[r.key]||'')+'" placeholder="'+esc(ph)+'" title="'+esc(ref?'Dashboard the last heard is read from. Empty: '+(r.auto||'none found'):'Network tabs (names, comma between) the last heard is read from. Empty: '+(r.auto||'none'))+'">';});
+    h+='<label class="lhn" for="'+id+'">'+esc(r.label)+'<small>'+esc(num)+'</small></label><input id="'+id+'" type="text" maxlength="'+(ref?300:160)+
+        '" data-from="'+esc(r.key)+'" value="'+esc(lf[r.key]||'')+'" placeholder="'+esc(ph)+'" title="'+
+        esc(ref?'Dashboard the last heard is read from. Empty: '+(r.auto||'none found'):
+            'Network tabs (names, comma between) the last heard is read from. Empty: '+(r.auto||'none'))+
+        '">';});
   return h;
 }
 function buildSettings(){
   if(!S.settings)return;
   if(!S.auth){$('set').innerHTML='<h2>Settings</h2>'+loginBox('Settings need the node\'s root password.');return;}
-  const d=draft(),nets=d.networks,ids=ncOrder(nets),info=S.info||{},defs=info.defaults||['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
+  const d=draft(),nets=d.networks,ids=ncOrder(nets),info=S.info||{},defs=info.defaults||
+      ['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
   let h='<h2>Settings</h2>';
   const act=d.active||(d.active={off:[],all:false});
-  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+'</div><div id="g-_act"'+(folded('_act')?' hidden':'')+'><p class="note">Active now lists the last heard on these networks and reflectors, newest first, up to 200 (each keeps at least its newest 5). A network that shows its web page still feeds Active now.</p><div class="acts">';
-  ids.forEach(x=>{const nd=nets[x];h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||!nd.enabled?'':' checked')+(!nd.enabled?' disabled':'')+'> '+esc(nd.name||x)+(!nd.enabled?' (off)':'')+'</label>';});
-  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+'> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label>';
-  h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+lookRows('active',act)+'</div></div></div>';
+  h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+
+      '</div><div id="g-_act"'+(folded('_act')?' hidden':'')+
+      '><p class="note">Active now lists the last heard on these networks and reflectors, newest first, up to 200 (each keeps at least its newest 5). A network that shows its web page still feeds Active now.</p><div class="acts">';
+  ids.forEach(x=>{
+    const nd=nets[x];
+    h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||!nd.enabled?'':' checked')+(!nd.enabled?' disabled':'')+'> '+
+        esc(nd.name||x)+(!nd.enabled?' (off)':'')+'</label>';
+  });
+  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+
+      '> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label>';
+  h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+
+      lookRows('active',act)+'</div></div></div>';
   const fv=d.favs||(d.favs={source:'auto',column:true}),ff=info.fav_files||{},sf=S.favs||{};
-  const srcNote=(ff.nc?'Node Controller\'s favorites found. ':'Node Controller\'s favorites not found. ')+(ff.nt?'Node Talker\'s favorites found.':'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
-  h+='<div class="card"><div class="cardh"><h3>Favorites</h3><span class="note">'+(fv.column===false?'Column hidden on Overview':'')+'</span>'+foldBtn('_favs')+'</div><div id="g-_favs"'+(folded('_favs')?' hidden':'')+'><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
-  h+='<label for="favsrc">Favorites from</label><select id="favsrc">'+[['auto','Auto (Node Controller, else Node Talker)'],['nc','Node Controller'],['nt','Node Talker']].map(o=>'<option value="'+o[0]+'"'+(fv.source===o[0]?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
-  h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+'> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
-  h+='</div><p class="note">'+esc(srcNote)+' The DMR networks and talkgroup lists below follow the same favorites. Last heard from: leave a field empty to use the dashboard or tab Last Heard finds by itself (shown greyed), or type another one; Save to use it.</p>';
+  const srcNote=(ff.nc?'Node Controller\'s favorites found. ':'Node Controller\'s favorites not found. ')+(ff.nt?'Node Talker\'s favorites found.':
+      'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
+  h+='<div class="card"><div class="cardh"><h3>Favorites</h3><span class="note">'+(fv.column===false?'Column hidden on Overview':'')+'</span>'+foldBtn('_favs')+
+      '</div><div id="g-_favs"'+(folded('_favs')?' hidden':'')+
+      '><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
+  h+='<label for="favsrc">Favorites from</label><select id="favsrc">'+
+      [['auto','Auto (Node Controller, else Node Talker)'],['nc','Node Controller'],['nt','Node Talker']].map(o=>'<option value="'+o[0]+'"'+(fv.source===o[0]?
+          ' selected':'')+'>'+esc(o[1])+'</option>').join('')+
+      '</select>';
+  h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+
+      '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
+  h+='</div><p class="note">'+esc(srcNote)+
+      ' The DMR networks and talkgroup lists below follow the same favorites. Last heard from: leave a field empty to use the dashboard or tab Last Heard finds by itself (shown greyed), or type another one; Save to use it.</p>';
   const ls=info.lists||{};
   if(ls.nt)h+='<div class="grid2">'+fromRows(ls.nt,'nt','Node Talker\'s favorites')+'</div>';
   h+='</div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id),auto=!!nd.auto;
-    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':'')+foldBtn(id)+'</div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
+    h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+
+        esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':
+        '')+foldBtn(id)+'</div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
-    h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
+    h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+
+        Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
     (FIELDS[nd.type]||[]).forEach(f=>{h+=fieldHtml(id,nd,f);});
     if(isM17T(nd.type)){const L=info.lists||{},src=L.nc?'nc':L.nt?'nt':'',md=nd.type.toUpperCase();
       if(src)h+=fromRows(L[src].filter(r=>r.mode===md),src,FROMWHO[src]+'\'s '+(FAVMODE[md]||md)+' favorites');}
     h+='</div></div>';
   }
-  h+='<div class="card"><h3>Access</h3><label class="chk"><input type="checkbox" id="viewopen"'+(d.view_open?' checked':'')+'> View without login (Overview and network tabs only - Settings always need the password)</label></div>';
-  if((d.nc_skip||[]).length)h+='<div class="card"><h3>Hidden DMR networks</h3><div class="row"><span class="note">Removed here, still in Node Controller: '+esc(d.nc_skip.join(', '))+'</span><button class="btn small" id="ncshow">Show again</button></div></div>';
+  h+='<div class="card"><h3>Access</h3><label class="chk"><input type="checkbox" id="viewopen"'+(d.view_open?' checked':'')+
+      '> View without login (Overview and network tabs only - Settings always need the password)</label></div>';
+  if((d.nc_skip||[]).length)h+='<div class="card"><h3>Hidden DMR networks</h3><div class="row"><span class="note">Removed here, still in Node Controller: '+
+      esc(d.nc_skip.join(', '))+'</span><button class="btn small" id="ncshow">Show again</button></div></div>';
   h+='<div class="card"><h3>Add a network</h3><div class="row"><input id="newname" type="text" placeholder="Name, e.g. FreeDMR" maxlength="24"><button class="btn" id="addnet">Add</button></div></div>';
   h+='<details class="card"><summary>How to find a feed address</summary><ol class="note"><li>On a computer, open the network\'s live Last Heard page in Chrome.</li><li>Press F12, open the Network tab, and pick Fetch/XHR (or WS).</li><li>Wait for a key-up, then click the request whose Preview lists callsigns.</li><li>Copy its address (right-click, Copy, Copy URL) into Feed address.</li><li>Choose "JSON address" for Fetch/XHR, or "socket.io feed" for WS, then Save.</li></ol></details>';
   h+='<div class="bar"><button class="btn primary" id="save">Save</button><button class="btn" id="revert">Undo changes</button><button class="btn" id="reset">Reset to defaults</button><span id="savemsg" class="note" role="status"></span></div>';
   $('set').innerHTML=h;
   const lm=S.lastMsg;if(lm&&(S.dirty||Date.now()<lm.until)){$('savemsg').textContent=lm.t;$('savemsg').style.color=lm.bad?'var(--red)':'';}
 }
-function openSet(){if(!S.open){let a=[];try{a=JSON.parse(localStorage.getItem('lh-open')||'[]');}catch(e){a=[];}S.open=new Set(Array.isArray(a)?a.filter(x=>typeof x==='string'):[]);}return S.open;}
+function openSet(){
+  if(!S.open){
+    let a=[];
+    try{a=JSON.parse(localStorage.getItem('lh-open')||'[]');}catch(e){a=[];}
+    S.open=new Set(Array.isArray(a)?a.filter(x=>typeof x==='string'):[]);
+  }
+  return S.open;
+}
 function folded(id){return !openSet().has(id);}
 function setFold(id,hide){const f=openSet();if(hide)f.delete(id);else f.add(id);try{localStorage.setItem('lh-open',JSON.stringify([...f]));}catch(e){}}
-function foldBtn(id){return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':'Hide')+'</button>';}
+function foldBtn(id){
+  return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':
+      'Hide')+'</button>';
+}
 const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
 function slideOut(k,v){const z=SLIDE[k];return (k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
-function slider(id,k,v,label,attrs){const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);return '<label for="'+id+'">'+esc(label)+'</label><span class="sl"><input id="'+id+'" type="range" min="'+z[0]+'" max="'+z[1]+'" step="'+z[2]+'" value="'+x+'" data-sl="'+k+'" '+attrs+'><output for="'+id+'">'+esc(slideOut(k,x))+'</output></span>';}
-function lookRows(key,o){return slider('lk-'+key+'-w','w',o.w,'Column width','data-look="'+key+'" data-k="w"')+slider('lk-'+key+'-fs','fs',o.fs,'Text size','data-look="'+key+'" data-k="fs"');}
+function slider(id,k,v,label,attrs){
+  const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);
+  return '<label for="'+id+'">'+esc(label)+'</label><span class="sl"><input id="'+id+'" type="range" min="'+z[0]+'" max="'+z[1]+'" step="'+z[2]+'" value="'+x+
+      '" data-sl="'+k+'" '+attrs+'><output for="'+id+'">'+esc(slideOut(k,x))+'</output></span>';
+}
+function lookRows(key,o){
+  return slider('lk-'+key+'-w','w',o.w,'Column width','data-look="'+key+'" data-k="w"')+
+      slider('lk-'+key+'-fs','fs',o.fs,'Text size','data-look="'+key+'" data-k="fs"');
+}
 function setMsg(t,bad,keep){S.lastMsg={t,bad,until:keep?0:Date.now()+8000};const m=$('savemsg');if(m){m.textContent=t;m.style.color=bad?'var(--red)':'';}}
 function onSetInput(e){
   const el=e.target,d=draft();
   if(el.id==='viewopen'){d.view_open=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.dataset.sl){const o=el.nextElementSibling;if(o)o.textContent=slideOut(el.dataset.sl,+el.value);}
-  if(el.dataset.look){const o=el.dataset.look==='active'?(d.active||(d.active={off:[],all:false})):(d.favs||(d.favs={source:'auto',column:true}));let v=+el.value;if(el.dataset.k==='w'&&v<=SLIDE.w[0])v=0;o[el.dataset.k]=v;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.dataset.look){
+    const o=el.dataset.look==='active'?(d.active||(d.active={off:[],all:false})):(d.favs||(d.favs={source:'auto',column:true}));
+    let v=+el.value;
+    if(el.dataset.k==='w'&&v<=SLIDE.w[0])v=0;
+    o[el.dataset.k]=v;
+    S.dirty=true;
+    setMsg('Not saved yet');
+    return;
+  }
   if(el.id==='acthide'){(d.active||(d.active={off:[],all:false})).hide=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
-  if(el.id==='favsrc'||el.id==='favcol'){const f=d.favs||(d.favs={source:'auto',column:true});if(el.id==='favsrc')f.source=el.value;else f.column=!el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='favsrc'||el.id==='favcol'){
+    const f=d.favs||(d.favs={source:'auto',column:true});
+    if(el.id==='favsrc')f.source=el.value;else f.column=!el.checked;
+    S.dirty=true;
+    setMsg('Not saved yet');
+    return;
+  }
   if(el.id==='pw2')return;
-  if(el.dataset.from){const lf=d.lh_from||(d.lh_from={}),v=el.value.trim();if(v)lf[el.dataset.from]=v;else delete lf[el.dataset.from];S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.dataset.from){
+    const lf=d.lh_from||(d.lh_from={}),v=el.value.trim();
+    if(v)lf[el.dataset.from]=v;else delete lf[el.dataset.from];
+    S.dirty=true;
+    setMsg('Not saved yet');
+    return;
+  }
   if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});
     if(el.id==='actall')a.all=el.checked;else{a.off=a.off.filter(x=>x!==el.dataset.act);if(!el.checked)a.off.push(el.dataset.act);}
     S.dirty=true;setMsg('Not saved yet');return;}
@@ -6055,50 +6321,126 @@ function onSetInput(e){
   S.dirty=true;setMsg('Not saved yet');
   if(f==='type'||f==='all_tgs'){buildSettings();setMsg('Not saved yet');}
 }
-function closePick(){const m=$('pickbox');if(m)m.remove();document.removeEventListener('keydown',pickKey);if(S.pickLay){window.removeEventListener('resize',S.pickLay);S.pickLay=null;}}
+function closePick(){
+  const m=$('pickbox');
+  if(m)m.remove();
+  document.removeEventListener('keydown',pickKey);
+  if(S.pickLay){window.removeEventListener('resize',S.pickLay);S.pickLay=null;}
+}
 function pickKey(e){if(e.key==='Escape')closePick();}
 function openPick(id){
   closePick();
-  const d=draft(),nd=d.networks[id];if(!nd||!/^https?:\/\//.test(nd.page_url||'')){setMsg('Set the web page address first',true);return;}
+  const d=draft(),nd=d.networks[id];
+  if(!nd||!/^https?:\/\//.test(nd.page_url||'')){setMsg('Set the web page address first',true);return;}
   const W=Math.max(320,Math.min(4000,+nd.page_w||1300)),H=6000;
-  const m=document.createElement('div');m.id='pickbox';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-label','Pick part of the page');
-  m.innerHTML='<div class="pk"><div class="pkh"><b>'+esc(nd.name||id)+'</b><span class="note">Scroll to the part you want, then drag a box around it. Page width</span><input id="pkw" type="number" min="320" max="4000" step="10" value="'+W+'"><button class="btn small" id="pkuse">Use box</button><button class="btn small" id="pkall">Whole page</button><button class="btn small" id="pkno">Cancel</button></div><div class="pks" id="pks"><div class="pkz" id="pkz"><iframe id="pkf" title="Page to pick from" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms"></iframe><div class="pko" id="pko"><div class="pkr" id="pkr" hidden></div></div></div></div><div class="note" id="pkmsg" role="status"></div></div>';
+  const m=document.createElement('div');
+  m.id='pickbox';
+  m.setAttribute('role','dialog');
+  m.setAttribute('aria-modal','true');
+  m.setAttribute('aria-label','Pick part of the page');
+  m.innerHTML='<div class="pk"><div class="pkh"><b>'+esc(nd.name||id)+
+      '</b><span class="note">Scroll to the part you want, then drag a box around it. Page width</span><input id="pkw" type="number" min="320" max="4000" step="10" value="'+
+      W+'"><button class="btn small" id="pkuse">Use box</button><button class="btn small" id="pkall">Whole page</button><button class="btn small" id="pkno">Cancel</button></div><div class="pks" id="pks"><div class="pkz" id="pkz"><iframe id="pkf" title="Page to pick from" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms"></iframe><div class="pko" id="pko"><div class="pkr" id="pkr" hidden></div></div></div></div><div class="note" id="pkmsg" role="status"></div></div>';
   document.body.appendChild(m);
-  const sc=$('pks'),z=$('pkz'),f=$('pkf'),o=$('pko'),r=$('pkr');let k=1,box=null,st=null;
+  const sc=$('pks'),z=$('pkz'),f=$('pkf'),o=$('pko'),r=$('pkr');
+  let k=1,box=null,st=null;
   const c0=cropOf(nd);
-  function lay(){const w=Math.max(320,Math.min(4000,+$('pkw').value||1300));k=Math.min(1,(sc.clientWidth-2)/w);f.style.width=w+'px';f.style.height=H+'px';f.style.transform='scale('+k+')';z.style.width=Math.floor(w*k)+'px';z.style.height=Math.floor(H*k)+'px';drawBox();return w;}
-  function drawBox(){if(!box){r.hidden=true;return;}r.hidden=false;r.style.left=box.x*k+'px';r.style.top=box.y*k+'px';r.style.width=box.w*k+'px';r.style.height=box.h*k+'px';$('pkmsg').textContent='x '+box.x+', y '+box.y+', '+box.w+' wide';}
-  f.src=nd.page_url;let W0=lay();
+  function lay(){
+    const w=Math.max(320,Math.min(4000,+$('pkw').value||1300));
+    k=Math.min(1,(sc.clientWidth-2)/w);
+    f.style.width=w+'px';
+    f.style.height=H+'px';
+    f.style.transform='scale('+k+')';
+    z.style.width=Math.floor(w*k)+'px';
+    z.style.height=Math.floor(H*k)+'px';
+    drawBox();
+    return w;
+  }
+  function drawBox(){
+    if(!box){r.hidden=true;return;}
+    r.hidden=false;
+    r.style.left=box.x*k+'px';
+    r.style.top=box.y*k+'px';
+    r.style.width=box.w*k+'px';
+    r.style.height=box.h*k+'px';
+    $('pkmsg').textContent='x '+box.x+', y '+box.y+', '+box.w+' wide';
+  }
+  f.src=nd.page_url;
+  let W0=lay();
   if(c0&&c0.W===W0){box={x:c0.x,y:c0.y,w:c0.w,h:Math.round(400/k)};drawBox();setTimeout(()=>{sc.scrollTop=Math.max(0,c0.y*k-20);},50);}
   $('pkw').addEventListener('change',()=>{box=null;W0=lay();});
   const pt=e=>{const b=o.getBoundingClientRect();return {x:Math.max(0,Math.round((e.clientX-b.left)/k)),y:Math.max(0,Math.round((e.clientY-b.top)/k))};};
   o.addEventListener('pointerdown',e=>{st=pt(e);box={x:st.x,y:st.y,w:0,h:0};o.setPointerCapture(e.pointerId);drawBox();e.preventDefault();});
-  o.addEventListener('pointermove',e=>{if(!st)return;const p=pt(e);box={x:Math.min(st.x,p.x),y:Math.min(st.y,p.y),w:Math.abs(p.x-st.x),h:Math.abs(p.y-st.y)};drawBox();});
+  o.addEventListener('pointermove',e=>{
+    if(!st)return;
+    const p=pt(e);
+    box={x:Math.min(st.x,p.x),y:Math.min(st.y,p.y),w:Math.abs(p.x-st.x),h:Math.abs(p.y-st.y)};
+    drawBox();
+  });
   o.addEventListener('pointerup',()=>{st=null;if(box&&(box.w<40||box.h<20)){box=null;drawBox();$('pkmsg').textContent='Drag a bigger box';}});
-  S.pickLay=lay;window.addEventListener('resize',lay);
+  S.pickLay=lay;
+  window.addEventListener('resize',lay);
   $('pkno').addEventListener('click',closePick);
-  $('pkall').addEventListener('click',()=>{Object.assign(nd,{page_w:0,crop_x:0,crop_y:0,crop_w:0});S.dirty=true;closePick();buildSettings();setMsg('Whole page - Save to keep this');});
-  $('pkuse').addEventListener('click',()=>{if(!box){$('pkmsg').textContent='Drag a box first';return;}Object.assign(nd,{page_w:W0,crop_x:box.x,crop_y:box.y,crop_w:Math.min(box.w,W0-box.x)});S.dirty=true;closePick();buildSettings();setMsg('Part picked - Save to keep this');});
+  $('pkall').addEventListener('click',()=>{
+    Object.assign(nd,{page_w:0,crop_x:0,crop_y:0,crop_w:0});
+    S.dirty=true;
+    closePick();
+    buildSettings();
+    setMsg('Whole page - Save to keep this');
+  });
+  $('pkuse').addEventListener('click',()=>{
+    if(!box){$('pkmsg').textContent='Drag a box first';return;}
+    Object.assign(nd,{page_w:W0,crop_x:box.x,crop_y:box.y,crop_w:Math.min(box.w,W0-box.x)});
+    S.dirty=true;
+    closePick();
+    buildSettings();
+    setMsg('Part picked - Save to keep this');
+  });
   document.addEventListener('keydown',pickKey);
   $('pkno').focus();
 }
-function slug(t){let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'net',x=b,i=2;while(draft().networks[x])x=b+'-'+(i++);return x;}
+function slug(t){
+  let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'net',x=b,i=2;
+  while(draft().networks[x])x=b+'-'+(i++);
+  return x;
+}
 function onSetClick(e){
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='login2'){doLogin($('pw2').value,$('lerr2'));return;}
-  if(b.dataset.fold){const id=b.dataset.fold,g=$('g-'+id),hide=!folded(id);setFold(id,hide);if(g)g.hidden=hide;b.textContent=hide?'Show':'Hide';b.setAttribute('aria-expanded',hide?'false':'true');return;}
+  if(b.dataset.fold){
+    const id=b.dataset.fold,g=$('g-'+id),hide=!folded(id);
+    setFold(id,hide);
+    if(g)g.hidden=hide;
+    b.textContent=hide?'Show':'Hide';
+    b.setAttribute('aria-expanded',hide?'false':'true');
+    return;
+  }
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
     const mx=(S.info&&S.info.max_networks)||40;if(Object.keys(d.networks).length>=mx){setMsg('At most '+mx+' networks',true);return;}
     d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:10,all_tgs:false,tg_names_url:''};
     S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
   if(b.dataset.pick){openPick(b.dataset.pick);return;}
-  if(b.dataset.del){if(d.networks[b.dataset.del]&&d.networks[b.dataset.del].nc_group){d.removed=(d.removed||[]).concat([b.dataset.del]);}delete d.networks[b.dataset.del];S.dirty=true;buildSettings();setMsg('Removed - Save to keep this');return;}
+  if(b.dataset.del){
+    if(d.networks[b.dataset.del]&&d.networks[b.dataset.del].nc_group){d.removed=(d.removed||[]).concat([b.dataset.del]);}
+    delete d.networks[b.dataset.del];
+    S.dirty=true;
+    buildSettings();
+    setMsg('Removed - Save to keep this');
+    return;
+  }
   if(b.id==='revert'){S.dirty=false;S.draft=null;buildSettings();setMsg('Changes undone');return;}
   if(b.id==='reset'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to reset';return;}
     post('api/settings/reset',{});return;}
-  if(b.id==='ncshow'){d.nc_skip=[];S.dirty=true;post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});return;}
-  if(b.id==='save'){post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,lh_from:d.lh_from||{},removed:d.removed||[]});}
+  if(b.id==='ncshow'){
+    d.nc_skip=[];
+    S.dirty=true;
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});
+    return;
+  }
+  if(b.id==='save'){
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,lh_from:d.lh_from||{},removed:d.removed||[]});
+  }
 }
 function post(url,body){
   setMsg('Saving...');
@@ -6108,7 +6450,13 @@ function post(url,body){
      S.dirty=false;S.draft=null;S.pendingMsg=j.saved?'Saved':'No changes to save';setMsg(S.pendingMsg);
    }).catch(x=>{if(x!==0)setMsg('Not saved - no answer from the server',true);});
 }
-function loadInfo(){if(!S.auth)return;fetch('api/settings-info',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(i=>{S.info=i;if(S.tab==='settings'&&!S.dirty)buildSettings();}).catch(()=>{});}
+function loadInfo(){
+  if(!S.auth)return;
+  fetch('api/settings-info',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(i=>{
+    S.info=i;
+    if(S.tab==='settings'&&!S.dirty)buildSettings();
+  }).catch(()=>{});
+}
 function paintStatus(n){
   const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
   const cnt=webOf(n)?'':(S.nets[n]?S.nets[n].rows.length:0);
@@ -6120,8 +6468,14 @@ function show(tab){
   S.tab=tab;
   closeMenu();
   document.querySelectorAll('#tabs button[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
-  const nb=$('netsbtn'),pk=pageOf(tab);if(nb){const solo=tab.startsWith('net-');nb.setAttribute('aria-selected',String(solo||!!pk));$('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):pk?'Networks: '+PAGES.find(x=>x[0]===pk)[1]:'Networks';}
-  $('pg').classList.toggle('on',!!pk);if(pk){$('pg').classList.toggle('act',pk==='act');$('pg').classList.toggle('favs',pk==='favs');paintPage();}
+  const nb=$('netsbtn'),pk=pageOf(tab);
+  if(nb){
+    const solo=tab.startsWith('net-');
+    nb.setAttribute('aria-selected',String(solo||!!pk));
+    $('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):pk?'Networks: '+PAGES.find(x=>x[0]===pk)[1]:'Networks';
+  }
+  $('pg').classList.toggle('on',!!pk);
+  if(pk){$('pg').classList.toggle('act',pk==='act');$('pg').classList.toggle('favs',pk==='favs');paintPage();}
   $('ov').classList.toggle('on',tab==='overview');
   $('solo').classList.toggle('on',tab.startsWith('net-'));
   $('set').classList.toggle('on',tab==='settings');
@@ -6136,7 +6490,19 @@ function apply(m){
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
-  if(m.e==='fd'){const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f),old=k>=0?F[k]:null;if(k>=0)F.splice(k,1);if(!m.r){paintActive();return;}const t=m.r.t||0,nw={n,f:m.f,r:m.r};if(old&&old.r.k===m.r.k){if(old.seen)nw.seen=old.seen;}else if(m.r.live){nw.seen=Date.now();setTimeout(paintActive,KERCHUNK*1000+100);}let j=F.findIndex(x=>(x.r.t||0)<=t);if(j<0)j=F.length;F.splice(j,0,nw);while(F.length>FEED_MAX)feedEvict(F);paintActive();return;}
+  if(m.e==='fd'){
+    const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f),old=k>=0?F[k]:null;
+    if(k>=0)F.splice(k,1);
+    if(!m.r){paintActive();return;}
+    const t=m.r.t||0,nw={n,f:m.f,r:m.r};
+    if(old&&old.r.k===m.r.k){if(old.seen)nw.seen=old.seen;}else if(m.r.live){nw.seen=Date.now();setTimeout(paintActive,KERCHUNK*1000+100);}
+    let j=F.findIndex(x=>(x.r.t||0)<=t);
+    if(j<0)j=F.length;
+    F.splice(j,0,nw);
+    while(F.length>FEED_MAX)feedEvict(F);
+    paintActive();
+    return;
+  }
   const r=m.r;
   if(m.e==='air'){
     const a=st.air||(st.air=[]),i=a.findIndex(x=>x.k===r.k);if(i>=0)a[i]=r;else{a.unshift(r);if(a.length>30)a.length=30;}
@@ -6166,7 +6532,11 @@ function stream(){
   if(S.es)S.es.close();
   S.es=new EventSource('api/stream');
   S.es.onmessage=onMsg;
-  S.es.onerror=()=>{fetch('api/whoami',{cache:'no-store'}).then(r=>r.json()).then(w=>{if(!w.auth&&!w.view_open)expired();else if(!w.auth&&S.auth){S.auth=false;$('logout').hidden=true;}}).catch(()=>{});};
+  S.es.onerror=()=>{
+    fetch('api/whoami',{cache:'no-store'}).then(r=>r.json()).then(w=>{
+      if(!w.auth&&!w.view_open)expired();else if(!w.auth&&S.auth){S.auth=false;$('logout').hidden=true;}
+    }).catch(()=>{});
+  };
   S.es.onopen=()=>{if(S.opened)load(true);S.opened=true;};
 }
 function expired(){
@@ -6195,11 +6565,23 @@ function boot(){
 }
 function load(keepStream){
   fetch('api/snapshot',{cache:'no-store'}).then(r=>{if(r.status===401){expired();throw 0;}return r.json();}).then(d=>{
-    const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{try{return new URL(x.page_url).origin;}catch(e){return '';}}).filter(Boolean))].sort());
+    const wk=JSON.stringify([...new Set(Object.values((d.settings||{}).networks||{}).map(x=>{
+      try{return new URL(x.page_url).origin;}catch(e){return '';}
+    }).filter(Boolean))].sort());
     if(S.webKey!=null&&S.webKey!==wk){location.reload();return;}
     S.webKey=wk;
-    S.settings=d.settings;S.nets=d.nets;S.feed=Array.isArray(d.feed)?d.feed:[];S.tune=d.tune||null;S.favs=d.favs||null;S.tuneKey='';S.loadedOnce=true;S.auth=!!d.auth;$('logout').hidden=!S.auth;
-    buildTabs();buildOverview();if(soloNet())paintStatus(soloNet());
+    S.settings=d.settings;
+    S.nets=d.nets;
+    S.feed=Array.isArray(d.feed)?d.feed:[];
+    S.tune=d.tune||null;
+    S.favs=d.favs||null;
+    S.tuneKey='';
+    S.loadedOnce=true;
+    S.auth=!!d.auth;
+    $('logout').hidden=!S.auth;
+    buildTabs();
+    buildOverview();
+    if(soloNet())paintStatus(soloNet());
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
     show(want||'overview');
@@ -6208,11 +6590,22 @@ function load(keepStream){
   }).catch(x=>{if(x!==0)setTimeout(()=>load(keepStream),3000);});
 }
 $('tabs').addEventListener('click',e=>{
-  const nb=e.target.closest('#netsbtn');if(nb){openMenu(nb,netItems(soloNet(),null,true),v=>show(v.startsWith('p:')?'page-'+v.slice(2):'net-'+v.slice(2)),'Networks');return;}
-  const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);
+  const nb=e.target.closest('#netsbtn');
+  if(nb){openMenu(nb,netItems(soloNet(),null,true),v=>show(v.startsWith('p:')?'page-'+v.slice(2):'net-'+v.slice(2)),'Networks');return;}
+  const b=e.target.closest('button[data-tab]');
+  if(b)show(b.dataset.tab);
 });
-document.addEventListener('click',e=>{const f=e.target.closest('button[data-fav]');if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
-['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{if(e.target.closest('button[data-actp]')){actPause();return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
+document.addEventListener('click',e=>{
+  const f=e.target.closest('button[data-fav]');
+  if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}
+  const b=e.target.closest('button[data-tune]');
+  if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}
+});
+['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{
+  if(e.target.closest('button[data-actp]')){actPause();return;}
+  const b=e.target.closest('button[data-go]');
+  if(b)show('net-'+b.dataset.go);
+}));
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});
@@ -6235,7 +6628,12 @@ $('pause').addEventListener('click',()=>{
 });
 $('loginform').addEventListener('submit',e=>{e.preventDefault();doLogin($('pw').value,$('lerr'));});
 $('set').addEventListener('keydown',e=>{if(e.target.id==='pw2'&&e.key==='Enter')doLogin(e.target.value,$('lerr2'));});
-$('logout').addEventListener('click',()=>{fetch('api/logout',{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'}}).finally(()=>{try{sessionStorage.removeItem('lh_reloaded');}catch(e){}location.reload();});});
+$('logout').addEventListener('click',()=>{
+  fetch('api/logout',{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'}}).finally(()=>{
+    try{sessionStorage.removeItem('lh_reloaded');}catch(e){}
+    location.reload();
+  });
+});
 boot();
 }
 </script>
