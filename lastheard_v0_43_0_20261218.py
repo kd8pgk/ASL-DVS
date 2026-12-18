@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.42.0"
+VERSION = "0.43.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1436,6 +1436,87 @@ def _clean_text(v, n):
     return s.strip()[:n]
 
 
+_SKIP = object()
+
+
+def _f_text(k, v, lim, label, old):
+    return _clean_text(v, lim)
+
+
+def _f_bool(k, v, lim, label, old):
+    return v is True
+
+
+def _f_type(k, v, lim, label, old):
+    if v not in FEED_CLASSES:
+        raise SettingsError("%s: unknown feed type" % label)
+    return v
+
+
+def _f_url(k, v, lim, label, old):
+    s = _clean_text(v, lim)
+    if s and not (s.startswith("https://") or s.startswith("http://")):
+        raise SettingsError("%s: addresses must start with http:// or https://" % label)
+    if any(ch in s for ch in " <>\"'`\\"):
+        raise SettingsError("%s: the address has characters it cannot have" % label)
+    if s and not urllib.parse.urlsplit(s).hostname:
+        raise SettingsError("%s: the address has no host name" % label)
+    return s
+
+
+def _f_path(k, v, lim, label, old):
+    s = _clean_text(v, lim)
+    if s and (not s.startswith("/") or any(ch in s for ch in " ?#<>\"'")):
+        raise SettingsError("%s: path must start with / and have no spaces" % label)
+    return s
+
+
+def _f_number(k, v, lim, label, old, whole):
+    if v in (None, "") or isinstance(v, bool):
+        return old[k] if k in old else _SKIP
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise SettingsError("%s: %s must be a number" % (label, k))
+    lo, hi = lim
+    if not lo <= x <= hi:
+        raise SettingsError("%s: %s must be %s to %s" % (label, k, lo, hi))
+    return int(x) if whole else round(x, 1)
+
+
+def _f_list(k, v, lim, label, old):
+    s = _clean_text(v, lim).upper()
+    if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
+        raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
+    return ", ".join(split_list(s))
+
+
+def _f_picks(k, v, lim, label, old):
+    if not isinstance(v, list) or len(v) > lim:
+        raise SettingsError("%s: bad Node Controller list choice" % label)
+    out = []
+    for x in v:
+        x = str(x).strip().upper()
+        if not x or len(x) > 44 or any(not (ch.isalnum() or ch == "_") for ch in x):
+            raise SettingsError("%s: bad Node Controller list choice" % label)
+        x = "NET_TGIF" if x == "TGIF" else x
+        if x not in out:
+            out.append(x)
+    return out
+
+
+def _f_tz(k, v, lim, label, old):
+    s = _clean_text(v, lim)
+    if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
+        raise SettingsError("%s: time zone must look like America/Chicago" % label)
+    return s
+
+
+FIELD_KINDS = {"text": _f_text, "bool": _f_bool, "type": _f_type, "url": _f_url, "path": _f_path,
+               "int": lambda *a: _f_number(*a, whole=True), "num": lambda *a: _f_number(*a, whole=False),
+               "list": _f_list, "picks": _f_picks, "tz": _f_tz}
+
+
 def check_network(nid, nd, old):
     if not isinstance(nd, dict):
         raise SettingsError("%s: not an object" % nid)
@@ -1445,68 +1526,9 @@ def check_network(nid, nd, old):
         spec = FIELD_SPEC.get(k)
         if not spec:
             continue
-        kind, lim = spec
-        if kind == "text":
-            out[k] = _clean_text(v, lim)
-        elif kind == "bool":
-            out[k] = v is True
-        elif kind == "type":
-            if v not in FEED_CLASSES:
-                raise SettingsError("%s: unknown feed type" % label)
-            out[k] = v
-        elif kind == "url":
-            s = _clean_text(v, lim)
-            if s and not (s.startswith("https://") or s.startswith("http://")):
-                raise SettingsError("%s: addresses must start with http:// or https://" % label)
-            if any(ch in s for ch in " <>\"'`\\"):
-                raise SettingsError("%s: the address has characters it cannot have" % label)
-            if s and not urllib.parse.urlsplit(s).hostname:
-                raise SettingsError("%s: the address has no host name" % label)
-            out[k] = s
-        elif kind == "path":
-            s = _clean_text(v, lim)
-            if s and (not s.startswith("/") or any(ch in s for ch in " ?#<>\"'")):
-                raise SettingsError("%s: path must start with / and have no spaces" % label)
-            out[k] = s
-        elif kind == "host":
-            s = _clean_text(v, lim)
-            if s and not all(ch.isalnum() or ch in ".-:" for ch in s):
-                raise SettingsError("%s: AMI host must be a name or IP address" % label)
-            out[k] = s
-        elif kind in ("int", "num"):
-            if v in (None, "") or isinstance(v, bool):
-                if k in old:
-                    out[k] = old[k]
-                continue
-            try:
-                x = float(v)
-            except (TypeError, ValueError):
-                raise SettingsError("%s: %s must be a number" % (label, k))
-            lo, hi = lim
-            if not lo <= x <= hi:
-                raise SettingsError("%s: %s must be %s to %s" % (label, k, lo, hi))
-            out[k] = int(x) if kind == "int" else round(x, 1)
-        elif kind == "list":
-            s = _clean_text(v, lim).upper()
-            if any(not (ch.isalnum() or ch in ",;* /-") for ch in s):
-                raise SettingsError("%s: lists may only hold letters, digits, commas, / - and *" % label)
-            out[k] = ", ".join(split_list(s))
-        elif kind == "picks":
-            if not isinstance(v, list) or len(v) > lim:
-                raise SettingsError("%s: bad Node Controller list choice" % label)
-            out[k] = []
-            for x in v:
-                x = str(x).strip().upper()
-                if not x or len(x) > 44 or any(not (ch.isalnum() or ch == "_") for ch in x):
-                    raise SettingsError("%s: bad Node Controller list choice" % label)
-                x = "NET_TGIF" if x == "TGIF" else x
-                if x not in out[k]:
-                    out[k].append(x)
-        elif kind == "tz":
-            s = _clean_text(v, lim)
-            if s and (any(not (ch.isalnum() or ch in "/_+-") for ch in s) or ".." in s or s.startswith("/")):
-                raise SettingsError("%s: time zone must look like America/Chicago" % label)
-            out[k] = s
+        x = FIELD_KINDS[spec[0]](k, v, spec[1], label, old)
+        if x is not _SKIP:
+            out[k] = x
     out["keep10"] = True
     out["hist10"] = True
     if 0 < out.get("reload", 0) < 30:
@@ -5201,6 +5223,16 @@ def render_page(nonce):
     return html.replace("__NONCE__", nonce).encode("utf-8")
 
 
+GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
+              "/api/health": ("open", "get_health"), "/api/ping": ("open", "get_health"),
+              "/api/whoami": ("open", "get_whoami"), "/api/snapshot": ("view", "get_snapshot"),
+              "/api/stream": ("view", "stream"), "/api/settings-info": ("auth", "get_settings_info"),
+              "/api/tune-status": ("auth", "get_tune_status")}
+POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
+               "/api/tune": ("auth", "post_tune"), "/api/settings": ("auth", "post_settings"),
+               "/api/settings/reset": ("auth", "post_settings_reset")}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "lastheard/" + VERSION
     sys_version = ""
@@ -5319,66 +5351,64 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._fail(exc)
 
+    def _view_open(self):
+        with HUB.lock:
+            return bool(HUB.settings.get("view_open"))
+
+    def _guard(self, need):
+        if need == "open":
+            return True
+        authed = self._authed()
+        if authed or (need == "view" and self._view_open()):
+            self._is_authed = authed
+            return True
+        self._json(401, {"ok": False, "error": "Log in first."})
+        return False
+
     def _do_get(self):
         if self._wan_refused():
             return
         path = urllib.parse.urlsplit(self.path).path
-        if path in ("/", "/index.html"):
-            nonce = secrets.token_urlsafe(18)
-            body = render_page(nonce)
-            with HUB.lock:
-                frames = frame_origins(HUB.settings)
-            self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce, frames)})
-            self.wfile.write(body)
-            return
-        if path in ("/api/health", "/api/ping"):
-            self._json(200, {"ok": True})
-            return
-        if path == "/api/whoami":
-            authed = self._authed(touch=False)
-            with HUB.lock:
-                view_open = bool(HUB.settings.get("view_open"))
-            self._json(200, {"ok": True, "auth": authed, "view_open": view_open,
-                             "version": VERSION if authed or view_open else ""})
-            return
-        authed = self._authed()
+        need, name = GET_ROUTES.get(path, ("auth", ""))
+        if self._guard(need):
+            getattr(self, name)() if name else self._json(404, {"ok": False, "error": "Not found."})
+
+    def get_page(self):
+        nonce = secrets.token_urlsafe(18)
+        body = render_page(nonce)
         with HUB.lock:
-            view_open = bool(HUB.settings.get("view_open"))
-        if path == "/api/snapshot":
-            if not (authed or view_open):
-                self._json(401, {"ok": False, "error": "Log in first."})
-                return
-            snap = HUB.snapshot()
-            snap["ok"] = True
-            snap["auth"] = authed
-            if authed:
-                with HUB.lock:
-                    cur = _deepcopy(HUB.settings)
-                snap["tune"] = tune_info(cur, fav_nc(cur))
-            else:
-                with HUB.lock:
-                    cur = _deepcopy(HUB.settings)
-            snap["favs"] = fav_snapshot(cur)
-            self._json(200, snap)
-            return
-        if path == "/api/stream":
-            if not (authed or view_open):
-                self._json(401, {"ok": False, "error": "Log in first."})
-                return
-            self.stream()
-            return
-        if not authed:
-            self._json(401, {"ok": False, "error": "Log in first."})
-            return
-        if path == "/api/settings-info":
-            self._json(200, settings_info())
-            return
-        if path == "/api/tune-status":
-            with HUB.lock:
-                cur = _deepcopy(HUB.settings)
-            self._json(200, tune_status(cur))
-            return
-        self._json(404, {"ok": False, "error": "Not found."})
+            frames = frame_origins(HUB.settings)
+        self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce, frames)})
+        self.wfile.write(body)
+
+    def get_health(self):
+        self._json(200, {"ok": True})
+
+    def get_whoami(self):
+        authed = self._authed(touch=False)
+        view_open = self._view_open()
+        self._json(200, {"ok": True, "auth": authed, "view_open": view_open,
+                         "version": VERSION if authed or view_open else ""})
+
+    def get_snapshot(self):
+        authed = self._is_authed
+        snap = HUB.snapshot()
+        snap["ok"] = True
+        snap["auth"] = authed
+        with HUB.lock:
+            cur = _deepcopy(HUB.settings)
+        if authed:
+            snap["tune"] = tune_info(cur, fav_nc(cur))
+        snap["favs"] = fav_snapshot(cur)
+        self._json(200, snap)
+
+    def get_settings_info(self):
+        self._json(200, settings_info())
+
+    def get_tune_status(self):
+        with HUB.lock:
+            cur = _deepcopy(HUB.settings)
+        self._json(200, tune_status(cur))
 
     def do_POST(self):
         try:
@@ -5399,38 +5429,40 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             self._json(400, {"ok": False, "error": "Bad JSON body."})
             return
+        need, name = POST_ROUTES.get(path, ("auth", ""))
+        if self._guard(need):
+            getattr(self, name)(body) if name else self._json(404, {"ok": False, "error": "Not found."})
+
+    def post_login(self, body):
         ip = self._ip()
-        if path == "/api/login":
-            wan = self._wan()
-            wait = _lockout_remaining(ip, wan)
-            if wait > 0:
-                self._json(429, {"ok": False, "error": "Too many attempts. Try again in %d s." % (int(wait) + 1)})
-                return
-            pw = body.get("password", "")
-            if not isinstance(pw, str) or not pw or len(pw) > 512:
-                self._json(400, {"ok": False, "error": "Type the root password."})
-                return
-            if _verify_root_password(pw):
-                _record_success(ip)
-                token, age = _issue_session()
-                log_event("Login from %s" % ip, "ok")
-                self._json(200, {"ok": True},
-                           {"Set-Cookie": self._cookie(token, age)})
-            else:
-                _record_failure(ip, wan)
-                log_event("Failed login from %s" % ip, "warn")
-                self._json(401, {"ok": False, "error": "Wrong password."})
+        wan = self._wan()
+        wait = _lockout_remaining(ip, wan)
+        if wait > 0:
+            self._json(429, {"ok": False, "error": "Too many attempts. Try again in %d s." % (int(wait) + 1)})
             return
-        if path == "/api/logout":
-            _revoke_all_sessions()
-            HUB.close_clients()
+        pw = body.get("password", "")
+        if not isinstance(pw, str) or not pw or len(pw) > 512:
+            self._json(400, {"ok": False, "error": "Type the root password."})
+            return
+        if _verify_root_password(pw):
+            _record_success(ip)
+            token, age = _issue_session()
+            log_event("Login from %s" % ip, "ok")
             self._json(200, {"ok": True},
-                       {"Set-Cookie": self._cookie("", 0, True)})
-            return
-        if not self._authed():
-            self._json(401, {"ok": False, "error": "Log in first."})
-            return
-        if path == "/api/tune" and "fav" in body:
+                       {"Set-Cookie": self._cookie(token, age)})
+        else:
+            _record_failure(ip, wan)
+            log_event("Failed login from %s" % ip, "warn")
+            self._json(401, {"ok": False, "error": "Wrong password."})
+
+    def post_logout(self, body):
+        _revoke_all_sessions()
+        HUB.close_clients()
+        self._json(200, {"ok": True},
+                   {"Set-Cookie": self._cookie("", 0, True)})
+
+    def post_tune(self, body):
+        if "fav" in body:
             i = body.get("fav")
             if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < FAV_MAX:
                 self._json(400, {"ok": False, "error": "Bad favorite."})
@@ -5438,37 +5470,34 @@ class Handler(BaseHTTPRequestHandler):
             code, reply = do_fav_tune(i)
             self._json(code, reply)
             return
-        if path == "/api/tune":
-            nid, num = body.get("n"), body.get("num")
-            if not isinstance(nid, str) or not _good_id(nid):
-                self._json(400, {"ok": False, "error": "Bad network."})
-                return
-            num = str(num) if isinstance(num, (str, int)) and not isinstance(num, bool) else ""
-            if not num.isdigit() or len(num) > 9 or not int(num):
-                self._json(400, {"ok": False, "error": "Bad talkgroup or node number."})
-                return
-            code, reply = do_tune(nid, str(int(num)), _clean_text(body.get("name"), 40))
-            self._json(code, reply)
+        nid, num = body.get("n"), body.get("num")
+        if not isinstance(nid, str) or not _good_id(nid):
+            self._json(400, {"ok": False, "error": "Bad network."})
             return
-        if path in ("/api/settings", "/api/settings/reset"):
-            try:
-                with HUB.lock:
-                    cur = _deepcopy(HUB.settings)
-                if path.endswith("/reset"):
-                    new = reset_settings(cur)
-                else:
-                    new = check_settings(body, cur)
-                nc_fill(new)
-                wrote = write_settings(new)
-                apply_settings(new)
-                self._json(200, {"ok": True, "saved": wrote})
-            except SettingsError as e:
-                self._json(400, {"ok": False, "error": str(e)})
-            except OSError as e:
-                log_event("Settings: write failed: %s" % e, "err")
-                self._json(500, {"ok": False, "error": "Could not write the settings file."})
+        num = str(num) if isinstance(num, (str, int)) and not isinstance(num, bool) else ""
+        if not num.isdigit() or len(num) > 9 or not int(num):
+            self._json(400, {"ok": False, "error": "Bad talkgroup or node number."})
             return
-        self._json(404, {"ok": False, "error": "Not found."})
+        code, reply = do_tune(nid, str(int(num)), _clean_text(body.get("name"), 40))
+        self._json(code, reply)
+
+    def post_settings(self, body, reset=False):
+        try:
+            with HUB.lock:
+                cur = _deepcopy(HUB.settings)
+            new = reset_settings(cur) if reset else check_settings(body, cur)
+            nc_fill(new)
+            wrote = write_settings(new)
+            apply_settings(new)
+            self._json(200, {"ok": True, "saved": wrote})
+        except SettingsError as e:
+            self._json(400, {"ok": False, "error": str(e)})
+        except OSError as e:
+            log_event("Settings: write failed: %s" % e, "err")
+            self._json(500, {"ok": False, "error": "Could not write the settings file."})
+
+    def post_settings_reset(self, body):
+        self.post_settings(body, True)
 
     def _still_allowed(self, token):
         with HUB.lock:
@@ -5927,14 +5956,15 @@ const FIELDS={
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url']};
 const LABEL={url:['Feed address','https://...'],path:['socket.io path','/socket.io'],join:['Rooms to join','comma list'],event:['Event name','mqtt'],history:['Past key-ups loaded on connect','0 to 500'],poll:['Check every (seconds)',''],utc:['Times on the site are UTC',''],webview:['Show the network\'s web page instead of the feed',''],page_url:['Web page address','https://...'],page_w:['Page width (px)','0 = no crop'],crop_x:['Crop left (px)','0'],crop_y:['Crop top (px)','0'],crop_w:['Crop width (px)','0 = to the right edge'],tz:['Site time zone','America/Chicago'],reload:['Reload the page every (seconds)','0 = never, at least 30'],tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],calls:['Only these callsigns','blank = all, W8* = starts with W8'],keep:['Rows kept','5 to 1000'],tg_names_url:['Talkgroup names address','optional']};
+const REF_POLL=['Check the dashboards every (seconds)','at least 10'];
+const TYPE_LABEL={aslnodes:{tgs:['Nodes to watch','e.g. 2560, 27339 (20 at most)'],poll:['Check each node every (seconds)','at least 3 per node']},
+ m17:{tgs:['More reflectors to watch','e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)'],poll:REF_POLL},
+ ysf:{poll:REF_POLL},dstar:{poll:REF_POLL},p25:{poll:REF_POLL},nxdn:{poll:REF_POLL}};
 const NUM={history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
-  if(nd.type==='aslnodes'&&f==='tgs'){label='Nodes to watch';ph='e.g. 2560, 27339 (20 at most)';}
-  if(nd.type==='aslnodes'&&f==='poll'){label='Check each node every (seconds)';ph='at least 3 per node';}
-  if(nd.type==='m17'&&f==='tgs'){label='More reflectors to watch';ph='e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)';}
-  if(isM17T(nd.type)&&f==='poll'){label='Check the dashboards every (seconds)';ph='at least 10';}
+  const tl=(TYPE_LABEL[nd.type]||{})[f];if(tl){label=tl[0];ph=tl[1];}
   const info=S.info||{};
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
   if(f==='tgs'&&nd.type!=='m17'){
