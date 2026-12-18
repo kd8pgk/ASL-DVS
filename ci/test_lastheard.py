@@ -1479,6 +1479,7 @@ class ActiveNow(unittest.TestCase):
         lh.HUB.settings = lh.default_settings()
         lh.HUB.rows.clear()
         lh.HUB.air.clear()
+        lh.HUB.seen.clear()
 
     def test_settings_are_checked_and_kept(self):
         cur = lh.default_settings()
@@ -1532,7 +1533,7 @@ class ActiveNow(unittest.TestCase):
         for i in range(lh.AIR_KEEP + 5):
             lh.HUB.ingest("tgif", {"k": str(i), "t": old, "call": "W8A", "tg": "3100", "live": True})
         self.assertEqual(len(lh.HUB.air["tgif"]), lh.AIR_KEEP)
-        lh.HUB.sweep_live()
+        sweep_later()
         self.assertFalse(any(r["live"] for r in lh.HUB.air["tgif"].values()))
         new = lh._deepcopy(lh.HUB.settings)
         new["active"] = {"off": [], "all": False}
@@ -1545,10 +1546,16 @@ class ActiveNow(unittest.TestCase):
             self.assertIn(bit, lh.PAGE)
 
 
+def sweep_later():
+    now = time.time() + lh.LIVE_SWEEP_SEC + 10
+    with unittest.mock.patch.object(lh.time, "time", lambda: now):
+        lh.HUB.sweep_live()
+
+
 class FeedCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
-        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev):
+        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev, lh.HUB.seen):
             d.clear()
 
     def test_kerchunks_stay_out_and_bring_back_the_last_real_one(self):
@@ -1641,7 +1648,25 @@ class FeedCase(unittest.TestCase):
         old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
         lh.HUB.set_board("m17", [{"k": "m17:A", "tg": "M17-USA", "mod": "A", "call": "W8A", "t": old, "live": True}])
         lh.HUB.sweep_live()
+        self.assertTrue(list(lh.HUB.active.items.values())[0][1]["live"])
+        sweep_later()
         self.assertFalse(list(lh.HUB.active.items.values())[0][1]["live"])
+
+    def test_long_key_up_stays_live_while_reported(self):
+        start = int(time.time())
+        board = {"k": "m17:A", "tg": "M17-USA", "mod": "A", "call": "W8A", "t": start, "live": True, "dur": 0}
+        for step in (200, 400, 600, 800):
+            with unittest.mock.patch.object(lh.time, "time", lambda s=step: start + s):
+                lh.HUB.set_board("m17", [dict(board, dur=step)])
+                lh.HUB.ingest("brandmeister", {"k": "bm", "t": start, "call": "W8B", "tg": "91", "live": True})
+                lh.HUB.sweep_live()
+            self.assertTrue(all(r["live"] for _, r in lh.HUB.active.items.values()), step)
+            self.assertTrue(lh.HUB.rows["brandmeister"]["bm"]["live"], step)
+        with unittest.mock.patch.object(lh.time, "time", lambda: start + 800 + lh.LIVE_SWEEP_SEC + 1):
+            lh.HUB.sweep_live()
+        self.assertFalse(any(r["live"] for _, r in lh.HUB.active.items.values()))
+        self.assertFalse(lh.HUB.rows["brandmeister"]["bm"]["live"])
+        self.assertEqual(lh.HUB.seen, {})
 
     def test_each_network_keeps_its_newest(self):
         lh.HUB.ingest("brandmeister", {"k": "s1", "t": 10, "call": "W8S", "tg": "91"})
@@ -1703,6 +1728,7 @@ class FixedListCase(unittest.TestCase):
         lh.HUB.settings = lh.default_settings()
         lh.HUB.rows.clear()
         lh.HUB.air.clear()
+        lh.HUB.seen.clear()
         lh.HUB.last.clear()
         lh.HUB.settings["networks"]["tgif"].update({"tgs": "91, 3100", "keep": 5})
 
@@ -1722,7 +1748,7 @@ class FixedListCase(unittest.TestCase):
         old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
         lh.HUB.ingest("tgif", {"k": "a", "t": old, "call": "W8A", "tg": "3100", "live": True})
         lh.HUB.rows["tgif"].clear()
-        lh.HUB.sweep_live()
+        sweep_later()
         self.assertFalse(lh.HUB.last["tgif"]["3100"]["live"])
         lh.HUB.ingest("tgif", {"k": "b", "t": old, "call": "W8B", "tg": "91", "live": False})
         new = lh._deepcopy(lh.HUB.settings)

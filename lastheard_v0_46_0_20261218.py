@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.45.0"
+VERSION = "0.46.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1726,10 +1726,11 @@ class ActiveFeed:
         return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
                 sorted(self.items.items(), key=lambda x: x[1][1].get("t") or 0, reverse=True)]
 
-    def sweep(self, now):
+    def sweep(self, now, seen=None):
+        seen = seen or {}
         out = []
         for fk, (nid, r) in list(self.items.items()):
-            if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+            if r.get("live") and now - max(r.get("t", now), seen.get((nid, r.get("k")), 0)) > LIVE_SWEEP_SEC:
                 r["live"] = False
                 out.append({"e": "fd", "n": nid, "f": fk, "r": dict(r)})
         return out
@@ -1742,6 +1743,7 @@ class Hub:
         self.air = {}
         self.last = {}
         self.active = ActiveFeed()
+        self.seen = {}
         self.status = {}
         self.boards = {}
         self.tgnames = {}
@@ -1795,6 +1797,7 @@ class Hub:
         with self.lock:
             store = self.rows.setdefault(nid, OrderedDict())
             key = row["k"]
+            self._mark(nid, row)
             if key not in store and (key in self.air.get(nid, {}) or not self._passes(nid, row)):
                 out = self.ingest_air(nid, row) if self.wants_air(nid) else None
                 if out is None:
@@ -1842,6 +1845,15 @@ class Hub:
             r = self.rows.get(nid, {}).get(key)
             return dict(r) if r is not None else None
 
+    def _mark(self, nid, row):
+        if row.get("live"):
+            self.seen[(nid, row.get("k"))] = time.time()
+        else:
+            self.seen.pop((nid, row.get("k")), None)
+
+    def _stale(self, nid, r, now):
+        return now - max(r.get("t", now), self.seen.get((nid, r.get("k")), 0)) > LIVE_SWEEP_SEC
+
     def sweep_live(self):
         now = time.time()
         stale = []
@@ -1852,16 +1864,18 @@ class Hub:
                     if id(r) in seen:
                         continue
                     seen.add(id(r))
-                    if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+                    if r.get("live") and self._stale(nid, r, now):
                         r["live"] = False
                         stale.append(("upd", nid, dict(r)))
             for nid, air in self.air.items():
                 for r in air.values():
-                    if r.get("live") and now - r.get("t", now) > LIVE_SWEEP_SEC:
+                    if r.get("live") and self._stale(nid, r, now):
                         r["live"] = False
                         stale.append(("air", nid, dict(r)))
             fds = [fd for fd in (self.active.put(nid, r) for _, nid, r in stale) if fd]
-            fds += self.active.sweep(now)
+            fds += self.active.sweep(now, self.seen)
+            for sk in [sk for sk, t in self.seen.items() if now - t > LIVE_SWEEP_SEC]:
+                del self.seen[sk]
         for ev, nid, r in stale:
             self.broadcast({"e": ev, "n": nid, "r": r})
         for fd in fds:
@@ -1878,6 +1892,9 @@ class Hub:
 
     def set_board(self, nid, rows):
         with self.lock:
+            for r in rows:
+                if r.get("live"):
+                    self.seen[(nid, r.get("k"))] = time.time()
             if self.boards.get(nid) == rows:
                 return
             self.boards[nid] = [dict(r) for r in rows]
