@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_46_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_47_0_20261218.py`. Newest entries first.
+
+## 0.47.0 (2026-12-18)
+
+- **Reflector boards check at the interval set, and say so.** A check cycle read each dashboard with a 2 s gap after every one, the last included, and then waited the whole interval, so "every 30s" with three reflectors was really about 51 s (and far more with 24). A cycle now starts at most once per interval, counted from the start of the last one, the 2 s gap is only between dashboards, and when reading them takes longer than the interval the status gives the real cycle time.
+- Tests: `BoardCycle`.
 
 ## 0.46.0 (2026-12-18)
 
