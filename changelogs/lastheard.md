@@ -2,6 +2,10 @@
 
 Current file: `lastheard_v0_29_0_20261217.py`. Newest entries first.
 
+## 0.29.0.1 (2026-12-18)
+
+- Cosmetic: the page keeps a margin on the left and right (at least 12 px, more where a phone's notch or rounded corners need it: `viewport-fit=cover` with the safe-area insets), so nothing runs off the side of the screen. The header, the tab bar and every tab get the same margin. Same file name.
+
 ## 0.29.0 (2026-12-17)
 
 - **YSF dashboards from the node's YSF hosts file.** A YSF favorite with no dashboard of its own (and no **Last heard from** typed in Settings) now takes the dashboard link from `YSFHosts.txt` (found the way Node Controller finds it: the file named by `Hosts=` in the network section of `/opt/YSFGateway/YSFGateway.ini`, else that name in `/opt/YSFGateway/`, else `/var/lib/mmdvm/YSFHosts.txt`, `/opt/YSFGateway/` or `/usr/local/etc/`; read again when it changes). It is matched by the favorite's number (`US TOADS|55295`), its address and port (`98.30.116.247:42002`), or the five-digit number at the start of its name (`40557 US-Ohio-Link`). Only an `http://` or `https://` link in the file is used. With no match, Last Heard still guesses from the reflector's address as before. The greyed value in Settings shows the link found.
