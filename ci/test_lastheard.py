@@ -649,17 +649,17 @@ class M17Case(unittest.TestCase):
                          [("DL1ABC", "Z", True), ("PA7LIM", "A", False), ("OE5HWN", "Z", False)])
         self.assertTrue(lh.m17_is_lim('<script src="assets/js/david.js"></script>'))
         self.assertFalse(lh.m17_is_lim(m17_mrefd([])))
-        z = lh.m17_board_row("M17-LIM", "Z", "LIM Z", rows)
+        z = lh.M17Feed.board_row(("M17-LIM", "Z"), {"label": "LIM Z"}, rows)
         self.assertEqual((z["call"], z["live"], z["tgname"]), ("DL1ABC", True, "Module Z"))
 
     def test_board_row_follows_the_module(self):
         got = [{"call": "A1A", "mod": "D", "t": 50, "tzq": False, "clock": "", "via": "", "live": True},
                {"call": "B2B", "mod": "C", "t": 40, "tzq": False, "clock": "", "via": "X", "live": False}]
-        c = lh.m17_board_row("M17-TST", "C", "Test", got)
+        c = lh.M17Feed.board_row(("M17-TST", "C"), {"label": "Test"}, got)
         self.assertEqual((c["call"], c["t"], c["live"], c["k"], c["name"]), ("B2B", 40, False, "m17:M17-TST:C", "Test"))
-        a = lh.m17_board_row("M17-TST", "@ALL", "Test", got)
+        a = lh.M17Feed.board_row(("M17-TST", "@ALL"), {"label": "Test"}, got)
         self.assertEqual((a["call"], a["live"], a["tgname"]), ("A1A", True, "All modules"))
-        z = lh.m17_board_row("M17-TST", "Z", "Test", got, "Dashboard: down")
+        z = lh.M17Feed.board_row(("M17-TST", "Z"), {"label": "Test"}, got, "Dashboard: down")
         self.assertEqual((z["call"], z["t"], z["err"]), ("", 0, "Dashboard: down"))
 
     def test_watch_list_and_hosts(self):
@@ -671,7 +671,7 @@ class M17Case(unittest.TestCase):
         self.assertEqual([(i["num"], i["module"], i.get("url", "")) for i in m17],
                          [("M17-TST", "C", "http://127.0.0.1:1/"), ("M17-TST", "@ALL", "http://127.0.0.1:1/"),
                           ("M17-OLD", "@ALL", "")])
-        w = lh.m17_watch_list(items, lh.split_list("M17-M17/C, M17-TST/C, BAD/12, M17-020"))
+        w = lh.M17Feed.watch_list(items, lh.split_list("M17-M17/C, M17-TST/C, BAD/12, M17-020"))
         self.assertEqual([k for k, _ in w], [("M17-TST", "C"), ("M17-TST", "@ALL"), ("M17-OLD", "@ALL"),
                                             ("M17-M17", "C"), ("M17-020", "@ALL")])
         hosts = os.path.join(TMP, "M17Hosts.json")
@@ -813,14 +813,14 @@ class TgBoardCase(unittest.TestCase):
         with open(path, "w") as fh:
             fh.write(TG_FAVS)
         items = lh.fav_items(path)
-        w = lh.tg_watch_list("P25", items)
+        w = lh.P25Feed.watch_list(items)
         self.assertEqual([k[0] for k, _ in w], ["10200", "10100", "31999"])
         feed = lh.P25Feed("p25", dict(lh.DEFAULT_NETWORKS["p25"]))
         h = lh.tg_hosts([hosts])
         self.assertEqual([feed.base_url(k[0], v, h) for k, v in w],
                          ["http://127.0.0.1:1", "http://p25.world.example", ""])
         self.assertEqual(lh.tg_guess_url("-x"), "")
-        self.assertEqual([k[0] for k, _ in lh.tg_watch_list("NXDN", items)], ["65000"])
+        self.assertEqual([k[0] for k, _ in lh.NxdnFeed.watch_list(items)], ["65000"])
         p25 = [i for i in items if i["mode"] == "P25"][0]
         self.assertEqual(lh.fav_nets(p25, lh.default_settings(), None), ["p25"])
         self.assertIs(lh.FEED_CLASSES["nxdn"], lh.NxdnFeed)
@@ -829,10 +829,10 @@ class TgBoardCase(unittest.TestCase):
         page = lh.ysf_table(ysf_dg9vh([("2026-12-17 11:59:10", "W8&Oslash;AB", "10200", "W8&Oslash;AB-HS",
                                         "transmitting")]), self.NOW)
         got = lh.ysf_times(page, {}, self.NOW)
-        r = lh.tg_board_row("P25", "10200", {"label": "Ohio P25"}, got)
+        r = lh.P25Feed.board_row(("10200",), {"label": "Ohio P25"}, got)
         self.assertEqual((r["k"], r["tg"], r["call"], r["live"], r["via"]),
                          ("p25:10200", "10200", "W80AB", True, "W80AB-HS"))
-        e = lh.tg_board_row("NXDN", "65000", {"label": "Ohio NXDN"}, None, "Dashboard: timed out")
+        e = lh.NxdnFeed.board_row(("65000",), {"label": "Ohio NXDN"}, None, "Dashboard: timed out")
         self.assertEqual((e["k"], e["call"], e["err"]), ("nxdn:65000", "", "Dashboard: timed out"))
 
 
@@ -894,12 +894,12 @@ class DstarCase(unittest.TestCase):
         self.assertEqual([(i["ref"], i["dmod"], i.get("url", "")) for i in items],
                          [("REF001", "B", "http://127.0.0.1:1"), ("DCS001", "C", ""), ("XLX020", "A", "")])
         self.assertEqual(lh.fav_nets(items[0], lh.default_settings(), None), ["dstar"])
-        w = lh.dstar_watch_list(items)
+        w = lh.DstarFeed.watch_list(items)
         feed = lh.DstarFeed("dstar", dict(lh.DEFAULT_NETWORKS["dstar"]))
         self.assertEqual([feed.base_url(k[0], v, {}) for k, v in w],
                          ["http://127.0.0.1:1", "https://dcs001.xreflector.net", ""])
         got = lh.dstar_dcs(DCS_USER, self.NOW)
-        r = lh.dstar_board_row(w[1][0], w[1][1], got)
+        r = lh.DstarFeed.board_row(w[1][0], w[1][1], got)
         self.assertEqual((r["k"], r["tg"], r["ref"], r["mod"], r["call"], r["live"]),
                          ("dstar:" + items[1]["num"], items[1]["num"], "DCS001", "C", "W8ABC", False))
         self.assertIs(lh.FEED_CLASSES["dstar"], lh.DstarFeed)
@@ -952,7 +952,7 @@ class YsfCase(unittest.TestCase):
                          [("98.30.116.247:42002", "40557", "http://127.0.0.1:1", "40557 US-Ohio-Link"),
                           ("217.160.209.125:42012", "00112", "", "00112 US-AMERICA"),
                           ("US-AMERICA", "", "", "America Link")])
-        w = lh.ysf_watch_list(lh.fav_items(path))
+        w = lh.YsfFeed.watch_list(lh.fav_items(path))
         feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
         self.assertEqual([feed.base_url(k[0], v, {}) for k, v in w],
                          ["http://127.0.0.1:1", "http://217.160.209.125", ""])
@@ -965,10 +965,10 @@ class YsfCase(unittest.TestCase):
 
     def test_board_row(self):
         got = [{"call": "W80AB", "mod": "", "t": 50, "tzq": False, "clock": "", "via": "GW", "live": True}]
-        r = lh.ysf_board_row("98.30.116.247:42002", {"label": "40557 US-Ohio-Link", "ref": "40557"}, got)
+        r = lh.YsfFeed.board_row(("98.30.116.247:42002",), {"label": "40557 US-Ohio-Link", "ref": "40557"}, got)
         self.assertEqual((r["k"], r["tg"], r["ref"], r["tgname"], r["call"], r["live"]),
                          ("ysf:98.30.116.247:42002", "98.30.116.247:42002", "40557", "98.30.116.247:42002", "W80AB", True))
-        e = lh.ysf_board_row("US-AMERICA", {"label": "America Link"}, None, "No dashboard address in the favorite")
+        e = lh.YsfFeed.board_row(("US-AMERICA",), {"label": "America Link"}, None, "No dashboard address in the favorite")
         self.assertEqual((e["call"], e["t"], e["tgname"], e["err"]), ("", 0, "", "No dashboard address in the favorite"))
 
     def test_feed_builds_the_board(self):
@@ -1104,7 +1104,7 @@ class LhFromCase(unittest.TestCase):
         by = {i["num"]: i for i in items}
         self.assertEqual(by["40557"]["url"], "http://ysf.ke8o.net")
         self.assertEqual(by["M17-177"]["url"], "https://other.example.org")
-        self.assertEqual(lh.ysf_watch_list(items)[1][1]["url"], "http://ysf.ke8o.net")
+        self.assertEqual(lh.YsfFeed.watch_list(items)[1][1]["url"], "http://ysf.ke8o.net")
         self.assertEqual(lh.fav_nets(by["3139"], self.s, None), ["tgif"])
         self.assertNotIn("url", lh.fav_items(self.nc)[1])
         snap = lh.fav_snapshot(dict(self.s, favs={"source": "nc", "column": True}))
@@ -1535,10 +1535,10 @@ class FeedCase(unittest.TestCase):
         self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["e"])
 
     def test_reflector_extras_stay_out_of_active_now(self):
-        watch = lh.m17_watch_list([{"mode": "M17", "num": "M17-USA", "module": "A", "label": "USA"}], ["M17-020/C"])
+        watch = lh.M17Feed.watch_list([{"mode": "M17", "num": "M17-USA", "module": "A", "label": "USA"}], ["M17-020/C"])
         self.assertEqual([(k, bool(w.get("extra"))) for k, w in watch], [(("M17-USA", "A"), False), (("M17-020", "C"), True)])
-        fav = dict(lh.m17_board_row("M17-USA", "A", "USA", [{"call": "W8A", "mod": "A", "t": 100, "via": "", "live": False, "tzq": False, "clock": ""}]))
-        ext = dict(lh.m17_board_row("M17-020", "C", "M17-020 C", [{"call": "K8B", "mod": "C", "t": 200, "via": "", "live": False, "tzq": False, "clock": ""}]), extra=True)
+        fav = dict(lh.M17Feed.board_row(("M17-USA", "A"), {"label": "USA"}, [{"call": "W8A", "mod": "A", "t": 100, "via": "", "live": False, "tzq": False, "clock": ""}]))
+        ext = dict(lh.M17Feed.board_row(("M17-020", "C"), {"label": "M17-020 C"}, [{"call": "K8B", "mod": "C", "t": 200, "via": "", "live": False, "tzq": False, "clock": ""}]), extra=True)
         lh.HUB.set_board("m17", [fav, ext])
         self.assertEqual([x["r"]["call"] for x in lh.HUB.snapshot()["feed"]], ["W8A"])
         self.assertEqual(len(lh.HUB.boards["m17"]), 2)

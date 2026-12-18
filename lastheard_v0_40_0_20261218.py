@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.39.0"
+VERSION = "0.40.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2621,14 +2621,17 @@ def head_field(h):
     return None
 
 
-def table_records(html):
-    p = _Tables()
+def parse_html(p, html):
     try:
         p.feed(html)
         p.close()
     except Exception:
         pass
-    for tbl in p.tables:
+    return p
+
+
+def table_records(html):
+    for tbl in parse_html(_Tables(), html).tables:
         if len(tbl) < 2:
             continue
         for hi in range(min(3, len(tbl))):
@@ -2713,12 +2716,7 @@ class _Rows(HTMLParser):
 
 
 def fdmr_parse(html):
-    p = _Rows()
-    try:
-        p.feed(html[:4 * 1024 * 1024])
-        p.close()
-    except Exception:
-        pass
+    p = parse_html(_Rows(), html[:4 * 1024 * 1024])
     return p.rows, " ".join(" ".join(p.text).split())
 
 
@@ -3286,7 +3284,7 @@ def m17_head(h):
     return None
 
 
-class _M17Tables(HTMLParser):
+class _DashTables(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.tables, self.stack = [], []
@@ -3347,13 +3345,7 @@ class _M17Tables(HTMLParser):
 
 
 def m17_table(html):
-    p = _M17Tables()
-    try:
-        p.feed(html)
-        p.close()
-    except Exception:
-        pass
-    for tbl in p.tables:
+    for tbl in parse_html(_DashTables(), html).tables:
         for hi in range(min(4, len(tbl))):
             fields = [m17_head(h) for h in tbl[hi]]
             if "call" not in fields or "time" not in fields:
@@ -3446,50 +3438,65 @@ def m17_times(page, mem, now):
     return out
 
 
-def m17_watch_list(items, extra):
+def board_watch(items, mode, keyf=lambda it: (it["num"],), more=lambda it: {}):
     out = OrderedDict()
     for it in items or []:
-        if it.get("mode") != "M17":
+        if it.get("mode") != mode:
             continue
-        key = (it["num"].upper(), it.get("module") or "@ALL")
-        if key not in out:
-            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or ""}
-    for x in extra:
-        ref, _, mod = x.replace(" ", "/").partition("/")
-        ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
-        if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)) and (ref, mod) not in out:
-            out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": "", "extra": True}
+        key = keyf(it)
+        if key and key not in out:
+            out[key] = dict({"label": it.get("label") or it["num"], "url": it.get("url") or ""}, **more(it))
     return list(out.items())[:M17_MAX_WATCH]
 
 
-def m17_board_row(ref, mod, label, got, err=""):
+def board_base(k, tg, name, r, err, mod="@ALL", tgname="", **more):
+    row = {"k": k, "t": r["t"] if r else 0, "call": r["call"] if r else "", "name": name, "id": None, "tg": tg,
+           "mod": mod, "tgname": tgname, "dur": None, "via": r["via"] if r else "", "live": bool(r and r["live"]),
+           "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "", "err": err}
+    row.update(more)
+    return row
+
+
+def module_row(k, tg, mod, name, got, err, **more):
     want = "" if mod == "@ALL" else mod
     r = next((x for x in got if not want or x["mod"] == want), None) if got else None
-    return {"k": "m17:%s:%s" % (ref, mod), "t": r["t"] if r else 0, "call": r["call"] if r else "",
-            "name": label, "id": None, "tg": ref, "mod": mod,
-            "tgname": "All modules" if mod == "@ALL" else "Module " + mod,
-            "dur": None, "via": r["via"] if r else "", "live": bool(r and r["live"]),
-            "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "", "err": err}
+    return board_base(k, tg, name, r, err, mod, "All modules" if mod == "@ALL" else "Module " + mod, **more)
+
+
+def dash_read(html, mem, now):
+    page = m17_table(html)
+    if page is None:
+        raise ValueError("no last heard table on the dashboard")
+    return m17_times(page, mem, now)
 
 
 class BoardFeed(Feed):
+    MODE = ""
     EMPTY = "Nothing to watch"
     NO_URL = "No dashboard address"
 
+    @classmethod
+    def watch_list(cls, items, extra=()):
+        return board_watch(items, cls.MODE)
+
+    @classmethod
+    def board_row(cls, key, info, got, err=""):
+        raise NotImplementedError
+
     def watched(self):
-        return []
+        return self.watch_list(fav_items_lh())
 
     def hosts(self):
         return {}
 
+    def guess_url(self, ref, info, hosts):
+        return ""
+
     def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else ""
+        return info["url"] if m17_good_url(info["url"]) else self.guess_url(ref, info, hosts)
 
     def read(self, url, mem, now):
-        raise NotImplementedError
-
-    def board_row(self, key, info, got, err):
-        raise NotImplementedError
+        return dash_read(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), mem, now)
 
     def publish(self, watch, got, errs, since):
         now = int(time.time())
@@ -3561,6 +3568,7 @@ class BoardFeed(Feed):
 
 
 class M17Feed(BoardFeed):
+    MODE = "M17"
     EMPTY = "No M17 favorites to watch - add some, or type reflectors in Settings"
     NO_URL = "No dashboard address (not in the favorite or %s)" % os.path.basename(M17_HOSTS)
 
@@ -3568,8 +3576,22 @@ class M17Feed(BoardFeed):
         super().__init__(nid, nd)
         self._hosts, self._stamp = {}, None
 
+    @classmethod
+    def watch_list(cls, items, extra=()):
+        out = OrderedDict(board_watch(items, "M17", lambda it: (it["num"].upper(), it.get("module") or "@ALL")))
+        for x in extra:
+            ref, _, mod = x.replace(" ", "/").partition("/")
+            ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
+            if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)) and (ref, mod) not in out:
+                out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": "", "extra": True}
+        return list(out.items())[:M17_MAX_WATCH]
+
+    @classmethod
+    def board_row(cls, key, info, got, err=""):
+        return module_row("m17:%s:%s" % key, key[0], key[1], info["label"], got, err)
+
     def watched(self):
-        return m17_watch_list(fav_items_lh(), split_list(self.nd.get("tgs")))
+        return self.watch_list(fav_items_lh(), split_list(self.nd.get("tgs")))
 
     def hosts(self):
         try:
@@ -3581,8 +3603,8 @@ class M17Feed(BoardFeed):
             self._stamp, self._hosts = (st.st_mtime_ns, st.st_size), m17_hosts()
         return self._hosts
 
-    def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else hosts.get(ref, "")
+    def guess_url(self, ref, info, hosts):
+        return hosts.get(ref, "")
 
     def read(self, url, mem, now):
         html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
@@ -3595,13 +3617,7 @@ class M17Feed(BoardFeed):
             except Exception:
                 active = []
             return m17_lim(heard, active, now)
-        page = m17_table(html)
-        if page is None:
-            raise ValueError("no last heard table on the dashboard")
-        return m17_times(page, mem, now)
-
-    def board_row(self, key, info, got, err):
-        return m17_board_row(key[0], key[1], info["label"], got, err)
+        return dash_read(html, mem, now)
 
 
 YSF_HEAD = (
@@ -3663,14 +3679,8 @@ def ysf_live(state):
 
 def ysf_table(html, now=None):
     now = now or time.time()
-    p = _M17Tables()
-    try:
-        p.feed(html)
-        p.close()
-    except Exception:
-        pass
     empty = None
-    for tbl in p.tables:
+    for tbl in parse_html(_DashTables(), html).tables:
         for hi in range(min(4, len(tbl))):
             heads = tbl[hi]
             fields = [ysf_head(h) for h in heads]
@@ -3838,49 +3848,36 @@ def ysf_dash(num, ref, hosts):
     return ysf_guess_url(num)
 
 
-def ysf_watch_list(items):
-    out = OrderedDict()
-    for it in items or []:
-        if it.get("mode") != "YSF":
-            continue
-        key = (it["num"],)
-        if key not in out:
-            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or "",
-                        "ref": it.get("ref") or ""}
-    return list(out.items())[:M17_MAX_WATCH]
-
-
-def ysf_board_row(num, info, got, err=""):
-    r = got[0] if got else None
-    ref = info.get("ref") or ""
-    return {"k": "ysf:%s" % num, "t": r["t"] if r else 0, "call": r["call"] if r else "",
-            "name": info["label"], "id": None, "tg": num, "ref": ref, "mod": "@ALL",
-            "tgname": num if ref else "", "dur": None, "via": r["via"] if r else "",
-            "live": bool(r and r["live"]), "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "",
-            "err": err}
+def ysf_read(url, mem, now):
+    page = ysf_table(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), now)
+    if page is None:
+        raise ValueError("no last heard table on the dashboard")
+    return ysf_times(page, mem, now)
 
 
 class YsfFeed(BoardFeed):
+    MODE = "YSF"
     EMPTY = "No YSF favorites to watch - add some in Node Controller or Node Talker"
     NO_URL = "No dashboard address in the favorite"
 
-    def watched(self):
-        return ysf_watch_list(fav_items_lh())
+    @classmethod
+    def watch_list(cls, items, extra=()):
+        return board_watch(items, "YSF", more=lambda it: {"ref": it.get("ref") or ""})
+
+    @classmethod
+    def board_row(cls, key, info, got, err=""):
+        ref = info.get("ref") or ""
+        return board_base("ysf:%s" % key[0], key[0], info["label"], got[0] if got else None, err,
+                          tgname=key[0] if ref else "", ref=ref)
 
     def hosts(self):
         return ysf_hosts()
 
-    def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else ysf_dash(ref, info.get("ref"), hosts)
+    def guess_url(self, ref, info, hosts):
+        return ysf_dash(ref, info.get("ref"), hosts)
 
     def read(self, url, mem, now):
-        page = ysf_table(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), now)
-        if page is None:
-            raise ValueError("no last heard table on the dashboard")
-        return ysf_times(page, mem, now)
-
-    def board_row(self, key, info, got, err):
-        return ysf_board_row(key[0], info, got, err)
+        return ysf_read(url, mem, now)
 
 
 TG_HOSTS = {
@@ -3913,41 +3910,23 @@ def tg_guess_url(host):
     return url if m17_good_url(url) else ""
 
 
-def tg_watch_list(mode, items):
-    out = OrderedDict()
-    for it in items or []:
-        if it.get("mode") != mode:
-            continue
-        key = (it["num"],)
-        if key not in out:
-            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or ""}
-    return list(out.items())[:M17_MAX_WATCH]
-
-
-def tg_board_row(mode, num, info, got, err=""):
-    r = got[0] if got else None
-    return {"k": "%s:%s" % (mode.lower(), num), "t": r["t"] if r else 0, "call": r["call"] if r else "",
-            "name": info["label"], "id": None, "tg": num, "mod": "@ALL", "tgname": "",
-            "dur": None, "via": r["via"] if r else "", "live": bool(r and r["live"]),
-            "tzq": bool(r and r["tzq"]), "clock": r["clock"] if r else "", "err": err}
-
-
-class TgBoardFeed(YsfFeed):
+class TgBoardFeed(BoardFeed):
     MODE = "P25"
     EMPTY = "No P25 favorites to watch - add some in Node Controller or Node Talker"
     NO_URL = "No dashboard address (not in the favorite or the hosts file)"
 
-    def watched(self):
-        return tg_watch_list(self.MODE, fav_items_lh())
+    @classmethod
+    def board_row(cls, key, info, got, err=""):
+        return board_base("%s:%s" % (cls.MODE.lower(), key[0]), key[0], info["label"], got[0] if got else None, err)
 
     def hosts(self):
         return tg_hosts(hosts_files(self.MODE, TG_HOSTS[self.MODE]))
 
-    def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else tg_guess_url(hosts.get(ref))
+    def guess_url(self, ref, info, hosts):
+        return tg_guess_url(hosts.get(ref))
 
-    def board_row(self, key, info, got, err):
-        return tg_board_row(self.MODE, key[0], info, got, err)
+    def read(self, url, mem, now):
+        return ysf_read(url, mem, now)
 
 
 class P25Feed(TgBoardFeed):
@@ -3984,12 +3963,7 @@ def dstar_is_dcs(html):
 
 
 def dstar_dcs(html, now):
-    p = _M17Tables()
-    try:
-        p.feed(html)
-        p.close()
-    except Exception:
-        pass
+    p = parse_html(_DashTables(), html)
     clock = None
     for tbl in p.tables:
         for row in tbl[:1]:
@@ -4028,46 +4002,33 @@ def dstar_dcs(html, now):
     raise ValueError("no user list on the DCS dashboard")
 
 
-def dstar_watch_list(items):
-    out = OrderedDict()
-    for it in items or []:
-        if it.get("mode") != "DSTAR":
-            continue
-        base, mod = dstar_split(it["num"])
-        key = (base, mod or "@ALL", it["num"])
-        if base and key not in out:
-            out[key] = {"label": it.get("label") or it["num"], "url": it.get("url") or ""}
-    return list(out.items())[:M17_MAX_WATCH]
-
-
-def dstar_board_row(key, info, got, err=""):
-    base, mod, num = key
-    row = m17_board_row(base, mod, info["label"], got, err)
-    row.update({"k": "dstar:%s" % num, "tg": num, "ref": base})
-    return row
+def dstar_key(it):
+    base, mod = dstar_split(it["num"])
+    return (base, mod or "@ALL", it["num"]) if base else None
 
 
 class DstarFeed(BoardFeed):
+    MODE = "DSTAR"
     EMPTY = "No D-STAR favorites to watch - add some in Node Controller or Node Talker"
     NO_URL = "No dashboard address in the favorite"
 
-    def watched(self):
-        return dstar_watch_list(fav_items_lh())
+    @classmethod
+    def watch_list(cls, items, extra=()):
+        return board_watch(items, "DSTAR", dstar_key)
 
-    def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else dstar_guess_url(ref)
+    @classmethod
+    def board_row(cls, key, info, got, err=""):
+        base, mod, num = key
+        return module_row("dstar:%s" % num, num, mod, info["label"], got, err, ref=base)
+
+    def guess_url(self, ref, info, hosts):
+        return dstar_guess_url(ref)
 
     def read(self, url, mem, now):
         html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
         if dstar_is_dcs(html):
             return dstar_dcs(http_get_text(url.rstrip("/") + "/_user.html", "text/html", 15, 2 * 1024 * 1024), now)
-        page = m17_table(html)
-        if page is None:
-            raise ValueError("no last heard table on the dashboard")
-        return m17_times(page, mem, now)
-
-    def board_row(self, key, info, got, err):
-        return dstar_board_row(key, info, got, err)
+        return dash_read(html, mem, now)
 
 
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
