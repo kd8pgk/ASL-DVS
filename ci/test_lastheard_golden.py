@@ -330,6 +330,12 @@ const pw = require(process.env.PW_MODULE || 'playwright');
     await p.click('#menu [data-v="p:act"]'); await p.waitForTimeout(300);
     r.page = await txt('#pgl .af'); r.pgname = await txt('#pgname');
     r.sw = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    if (w === 1280) {
+      await p.click('[data-tab="settings"]');
+      await p.waitForSelector('#set [data-f]', {state: 'attached', timeout: 15000}); await p.waitForTimeout(600);
+      r.setFields = await p.evaluate(() => [...document.querySelectorAll('#set [data-f]')].map(e => (e.dataset.n || '') + '|' + e.dataset.f + '|' + (e.placeholder || '')));
+      r.setText = await txt('#set label, #set span');
+    }
     out[String(w)] = r;
     await c.close();
   }

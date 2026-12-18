@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_42_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_43_0_20261218.py`. Newest entries first.
+
+## 0.43.0 (2026-12-18)
+
+- **Settings checks and routes as tables** (refactor step 6, no change in behaviour).
+  - Each kind of network setting is checked by its own small function (`FIELD_KINDS`: text, on/off, feed type, address, path, number, list, Node Controller lists, time zone), chosen through `FIELD_SPEC`; `check_network` is a short loop. The unused "host" kind is gone.
+  - The server's routes are two tables, `GET_ROUTES` and `POST_ROUTES`, each naming its handler and its guard: open, view (logged in, or **View without login** on), or logged in. `_guard` applies the guard in one place. Status codes, replies and headers are the same, and an unknown path still answers 401 before login and 404 after.
+  - The page's per-type labels for a setting (nodes to watch, more reflectors, how often to check) are one table (`TYPE_LABEL`).
+- Tests: the golden page check now also records the Settings form (every field and its label and hint), recorded from 0.42.0 before this change.
 
 ## 0.42.0 (2026-12-18)
 
