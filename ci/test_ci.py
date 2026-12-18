@@ -3859,7 +3859,7 @@ class InstmonNodemonTests(unittest.TestCase):
         self.assertEqual(m._fu_stem_of_name(name), "nodemon")
         with open(path, encoding="utf-8") as fh:
             version, self_install, self_uninstall = m._scan_header_text(fh.read())
-        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+(\.\d+)?$")
         self.assertTrue(self_install)
         self.assertTrue(self_uninstall)
 
@@ -3923,7 +3923,7 @@ class InstmonLastheardTests(unittest.TestCase):
         self.assertEqual(m._fu_stem_of_name(name), "lastheard")
         with open(path, encoding="utf-8") as fh:
             version, self_install, self_uninstall = m._scan_header_text(fh.read())
-        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+(\.\d+)?$")
         self.assertTrue(self_install)
         self.assertTrue(self_uninstall)
 
@@ -3991,7 +3991,7 @@ class InstmonTermonTests(unittest.TestCase):
         self.assertEqual(m._fu_stem_of_name(name), "termon")
         with open(path, encoding="utf-8") as fh:
             version, self_install, self_uninstall = m._scan_header_text(fh.read())
-        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+(\.\d+)?$")
         self.assertTrue(self_install)
         self.assertTrue(self_uninstall)
 

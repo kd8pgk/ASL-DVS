@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.29.0"
+VERSION = "0.29.0.1"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5235,7 +5235,7 @@ PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Last Heard</title>
 <style nonce="__NONCE__">__FONTS__
 :root{
@@ -5260,7 +5260,7 @@ button,select,input{font-size:inherit;color:inherit}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-header{background:linear-gradient(90deg,#0f1a2e,#161e2e 50%,#0f1a2e);border-bottom:2px solid var(--amber);padding:.45rem 1rem;display:flex;align-items:center;gap:.6rem;position:relative;z-index:100;box-shadow:0 2px 0 rgba(255,208,64,.25),0 6px 30px rgba(0,0,0,.7)}
+header{background:linear-gradient(90deg,#0f1a2e,#161e2e 50%,#0f1a2e);border-bottom:2px solid var(--amber);padding:.45rem max(1rem,calc(env(safe-area-inset-right) + 12px)) .45rem max(1rem,calc(env(safe-area-inset-left) + 12px));display:flex;align-items:center;gap:.6rem;position:relative;z-index:100;box-shadow:0 2px 0 rgba(255,208,64,.25),0 6px 30px rgba(0,0,0,.7)}
 header h1{margin:0;font-family:var(--sans);font-size:var(--fs-logo);font-weight:700;color:var(--amber);letter-spacing:.1em;text-shadow:0 0 10px rgba(255,208,64,.9),0 0 30px rgba(255,208,64,.5),0 0 60px rgba(255,208,64,.2)}
 header .ver{color:var(--amber);font-size:var(--fs-xs);letter-spacing:.04em}
 header .sp{flex:1}
@@ -5273,11 +5273,11 @@ header .sp{flex:1}
 .loginbox button{min-height:44px;border-radius:4px;border:0;background:var(--amber);color:#1b1300;font-weight:700;cursor:pointer}
 .lerr{color:var(--red);font-size:14px;min-height:1.2em}
 #pause[aria-pressed=true]{border-color:var(--amber-dim);color:var(--amber);background:rgba(255,208,64,.08)}
-nav{display:flex;gap:4px;padding:6px 10px 0;overflow-x:auto;border-bottom:1px solid var(--line);background:var(--panel)}
+nav{display:flex;gap:4px;padding:6px max(12px,calc(env(safe-area-inset-right) + 12px)) 0 max(12px,calc(env(safe-area-inset-left) + 12px));overflow-x:auto;border-bottom:1px solid var(--line);background:var(--panel)}
 nav button{flex:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:8px 12px;min-height:40px;cursor:pointer;color:var(--soft);white-space:nowrap;font-size:var(--fs-sm);font-weight:700;letter-spacing:.12em;text-transform:uppercase}
 nav button[aria-selected=true]{color:var(--amber);border-bottom-color:var(--amber);text-shadow:0 0 8px rgba(255,208,64,.5)}
 nav button:focus-visible,#pause:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-main{flex:1;min-height:0;display:flex}
+main{flex:1;min-height:0;display:flex;padding:0 max(12px,calc(env(safe-area-inset-right) + 12px)) 0 max(12px,calc(env(safe-area-inset-left) + 12px))}
 section{flex:1;min-height:0;display:none}
 section.on{display:flex}
 </style>
