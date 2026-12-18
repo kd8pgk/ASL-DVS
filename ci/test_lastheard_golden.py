@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import unittest
+import unittest.mock as um
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_lastheard as T
+
+lh = T.lh
+GOLDEN = os.path.join(HERE, "fixtures", "lastheard", "golden.json")
+NOW = T.utc(2026, 12, 17, 18, 0, 25)
+VOLATILE = {"version", "since", "now"}
+FAVS = T.YSF_FAVS + T.DSTAR_FAVS + T.TG_FAVS
+
+
+def clean(v):
+    if isinstance(v, dict):
+        return {str(k): clean(x) for k, x in v.items() if k not in VOLATILE}
+    if isinstance(v, (list, tuple)):
+        return [clean(x) for x in v]
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v
+
+
+def write(name, text):
+    path = os.path.join(T.TMP, name)
+    with open(path, "w") as fh:
+        fh.write(text)
+    return path
+
+
+def fresh_hub():
+    lh.HUB.settings = lh.default_settings()
+    for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.feed, lh.HUB.boards, lh.HUB.feed_prev, lh.HUB.status):
+        d.clear()
+
+
+def drain(q):
+    out = []
+    while not q.empty():
+        item = q.get_nowait()
+        if item:
+            out.append(json.loads(item))
+    return out
+
+
+def g_settings():
+    out = {"default": lh.default_settings(), "public": lh.public_settings(lh.default_settings())}
+    cur = lh.default_settings()
+    cases = {
+        "same": lambda n: None,
+        "rename": lambda n: n["networks"]["tgif"].update(name="TGIF Live"),
+        "keep": lambda n: n["networks"]["tgif"].update(keep=7),
+        "bad_type": lambda n: n["networks"]["tgif"].update(type="nope"),
+        "bad_url": lambda n: n["networks"]["hamsunited"].update(url="javascript:x"),
+        "no_networks": lambda n: n.update(networks={}),
+        "look": lambda n: n.update(look={"w": 90, "fs": 15}),
+        "active_off": lambda n: n.update(active={"all": True, "off": ["tgif"]}),
+    }
+    for name, change in cases.items():
+        new = json.loads(json.dumps(lh.public_settings(cur)))
+        change(new)
+        try:
+            out[name] = {"ok": lh.check_settings(new, cur)}
+        except lh.SettingsError as e:
+            out[name] = {"error": str(e)}
+    return out
+
+
+def g_parsers():
+    tz = lh.zone_of("America/Chicago")
+    d, t = "2026-12-17", "10:52:22"
+    fd = (d, t, "K2HZE", "3136665", "Tom", "31777", "DX-LINK", "3")
+    m17 = T.m17_mrefd([("KB2OIE-9", "C", "2026-12-17 11:58", "2 minutes"),
+                       ("K0EG", "A", "2026-12-17 09:00", "4 hours")], tx=True)
+    xlxd = T.m17_xlxd([("KC2VRJ", "D", "17.12.2026 11:55"), ("SP2AHP", "A", "17.12.2026 08:46")])
+    ysf = T.ysf_dg9vh([("2026-12-17 11:59:10", "W8&Oslash;AB", "10200", "W8&Oslash;AB-HS", "transmitting"),
+                       ("2026-12-17 11:40:00", "K8XYZ", "10200", "K8XYZ-HS", "12")])
+    pysf = T.ysf_pysf([("TX", "N8ABC", "N8ABC-ND", "2026-12-17 16:59:58"), ("", "W8DEF", "W8DEF-ND", "2026-12-17 16:30:00")])
+    out = {
+        "table": lh.table_records("<table><tr><th>Date</th><th>Time</th><th>Callsign</th><th>TG #</th><th>Dur</th></tr>"
+                                  "<tr><td>2026-12-16</td><td>20:28:05</td><td>W8ABC</td><td>31665</td><td>4</td></tr>"
+                                  "<tr><td>2026-12-16</td><td>20:29:00</td><td>K8XYZ<td>91</tr></table>"),
+        "fdmr": [lh.fdmr_rows(lh.fdmr_parse(h)[0]) for h in (T.fdmr_classic([fd])[1:], T.fdmr_cquk([fd])[1:],
+                                                             T.fdmr_new_rows([fd])[1:])],
+        "hu": lh.hu_records(json.dumps(T.HU_REPLY), tz, now=1797500000) if tz else None,
+        "dcs": lh.dstar_dcs(T.DCS_USER, NOW),
+    }
+    for name, html, at in (("m17_mrefd", m17, NOW), ("m17_xlxd", xlxd, NOW)):
+        page = lh.m17_table(html)
+        out[name] = {"page": page, "rows": lh.m17_times(page, {}, at)}
+    for name, html in (("ysf_dg9vh", ysf), ("ysf_pysf", pysf)):
+        page = lh.ysf_table(html, NOW)
+        out[name] = {"page": page, "rows": lh.ysf_times(page, {}, NOW)}
+    return out
+
+
+def board_page(nid, url):
+    if nid == "m17":
+        return T.m17_mrefd([("KB2OIE-9", "A", "2026-12-17 12:58", "2 minutes"),
+                            ("K0EG", "C", "2026-12-17 12:00", "1 hour")], tx=False)
+    if nid == "dstar":
+        if "dcs" in url:
+            return T.DCS_USER
+        raise OSError("no dashboard here")
+    return T.ysf_dg9vh([("2026-12-17 12:59:10", "W8ABC", "40557", "W8ABC-HS", "9"),
+                        ("2026-12-17 12:58:00", "N8XYZ", "10200", "N8XYZ-HS", "1"),
+                        ("2026-12-17 12:50:00", "K8QRS", "65000", "K8QRS-HS", "20")])
+
+
+def run_board(nid):
+    feed = lh.FEED_CLASSES[nid](nid, dict(lh.DEFAULT_NETWORKS[nid]))
+    asked = []
+
+    def fetch(url, *a, **k):
+        asked.append(url)
+        return board_page(nid, url)
+
+    orig = feed.status
+
+    def status(state, msg=""):
+        orig(state, msg)
+        if state in ("live", "error"):
+            feed.stopping.set()
+    feed.status = status
+    feed.stopping.wait = lambda s=None: None
+    with um.patch.object(lh, "http_get_text", side_effect=fetch), um.patch.object(lh.time, "time", lambda: NOW):
+        feed.run()
+    return {"asked": asked, "board": lh.HUB.boards.get(nid, []), "status": lh.HUB.status.get(nid),
+            "feed": [x for x in lh.HUB.feed_list() if x["n"] == nid]}
+
+
+def g_boards():
+    fav = write("golden_favs.conf", FAVS)
+    out = {}
+    with um.patch.object(lh, "NT_FAV_CONF", fav), um.patch.object(lh, "NC_CONF", os.path.join(T.TMP, "no-nc.conf")), \
+            um.patch.object(lh, "M17_HOSTS", os.path.join(T.TMP, "no-m17hosts.json")):
+        for nid in ("m17", "ysf", "p25", "nxdn", "dstar"):
+            fresh_hub()
+            out[nid] = run_board(nid)
+    return out
+
+
+def g_hub():
+    fresh_hub()
+    lh.HUB.settings["active"] = {"all": True, "off": []}
+    q = lh.HUB.add_client()
+    try:
+        steps = [
+            ("tgif", {"k": "a", "t": 100, "call": "W8A", "tg": "91", "dur": 12}),
+            ("tgif", {"k": "b", "t": 200, "call": "K8B", "tg": "91", "dur": 1}),
+            ("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": True}),
+            ("tgif", {"k": "c", "t": 300, "call": "W8A", "tg": "91", "live": False, "dur": 1}),
+            ("brandmeister", {"k": "d", "t": 400, "call": "N8D", "tg": "3100", "name": "Dan", "dur": 5}),
+            ("brandmeister", {"k": "e", "t": 410, "call": "N8E", "tg": "9", "live": True}),
+            ("hamsunited", {"k": "f", "t": 420, "call": "W8F", "tg": "31665", "dur": 30}),
+        ]
+        for nid, row in steps:
+            lh.HUB.ingest(nid, dict(row))
+        lh.HUB.set_board("m17", [{"k": "m17:M17-USA:A", "tg": "M17-USA", "mod": "A", "call": "KB2", "t": 430,
+                                  "live": False, "dur": None, "name": "USA"},
+                                 {"k": "m17:M17-020:C", "tg": "M17-020", "mod": "C", "call": "K8X", "t": 440,
+                                  "live": False, "dur": None, "name": "020", "extra": True}])
+        with um.patch.object(lh.time, "time", lambda: 410 + lh.LIVE_SWEEP_SEC + 5):
+            lh.HUB.sweep_live()
+        events = drain(q)
+    finally:
+        lh.HUB.drop_client(q)
+    return {"events": events, "snapshot": lh.HUB.snapshot()}
+
+
+def g_favorites():
+    nc = write("golden_nc.conf", T.NC_SAMPLE)
+    nt = write("golden_nt.conf", T.NT_SAMPLE)
+    out = {}
+    with um.patch.object(lh, "NT_FAV_CONF", nt), um.patch.object(lh, "NC_CONF", nc):
+        for src in ("auto", "nt", "nc"):
+            s = lh.default_settings()
+            s["favs"] = dict(s["favs"], source=src)
+            fav = lh.read_nc_favorites(nc)
+            lh.nc_fill(s, fav)
+            out[src] = {"snapshot": lh.fav_snapshot(s), "tune_info": lh.tune_info(s, fav), "nets": s["networks"]}
+    return out
+
+
+def g_tune():
+    nt_fav = write("golden_tune_nt.conf", T.NT_SAMPLE)
+    ntconf = os.path.join(T.TMP, "golden_nodetalker.conf")
+    keyp = os.path.join(T.TMP, "golden_local_api.key")
+    missing = os.path.join(T.TMP, "golden-no-nc.conf")
+    out = {}
+    with um.patch.object(lh, "NT_FAV_CONF", nt_fav), um.patch.object(lh, "NT_CONF", ntconf), \
+            um.patch.object(lh, "NC_CONF", missing), um.patch.object(lh, "NC_KEY_PATH", keyp):
+        lh.HUB.settings = lh.default_settings()
+        lh.nc_fill(lh.HUB.settings)
+        nt = T.FakeNC(lh.nc_local_key())
+        threading.Thread(target=nt.serve_forever, daemon=True).start()
+        try:
+            with open(ntconf, "w") as fh:
+                fh.write("[nodetalker]\nport = %d\nhttps = no\n" % nt.server_address[1])
+            calls = [("fav", i) for i in range(12)] + [("net", "hamsunited", "31665", ""), ("net", "tgif", "91", "WW"),
+                                                       ("net", "brandmeister", "3100", ""), ("net", "nope", "1", "")]
+            for c in calls:
+                lh._TUNE_LAST[0] = -1e9
+                lh._TUNE_STATUS["at"] = -1e9
+                before = len(nt.got)
+                code, r = lh.do_fav_tune(c[1]) if c[0] == "fav" else lh.do_tune(*c[1:])
+                out["%s:%s" % (c[0], ":".join(str(x) for x in c[1:]))] = {"code": code, "reply": r,
+                                                                         "sent": nt.got[before:]}
+        finally:
+            nt.shutdown()
+            nt.server_close()
+    return out
+
+
+class Http:
+    def __init__(self):
+        self.httpd = lh.Server(("127.0.0.1", 0), lh.Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def req(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = dict(headers or {})
+        if method == "POST":
+            h.setdefault("X-Requested-With", "XMLHttpRequest")
+        conn.request(method, path, body=json.dumps(body) if isinstance(body, dict) else body, headers=h)
+        r = conn.getresponse()
+        data = r.read()
+        hdr = {k: v for k, v in r.getheaders() if k.lower() not in ("date", "server", "set-cookie", "content-length",
+                                                                     "content-security-policy")}
+        conn.close()
+        return r.status, hdr, data
+
+
+def populate():
+    fresh_hub()
+    for nid in lh.HUB.settings["networks"]:
+        lh.HUB.settings["networks"][nid]["enabled"] = nid in ("tgif", "brandmeister", "hamsunited", "m17")
+    rows = [("tgif", "W8ABC", "31665", 300, 12), ("brandmeister", "K8XYZ", "3100", 280, 40),
+            ("hamsunited", "N8QRS", "31665", 260, 7), ("tgif", "KD8PGK", "91", 240, 3)]
+    for i, (nid, call, tg, back, dur) in enumerate(rows):
+        lh.HUB.ingest(nid, {"k": "p%d" % i, "t": int(NOW) - back, "call": call, "tg": tg, "dur": dur, "name": "Op %d" % i})
+    lh.HUB.set_board("m17", [{"k": "m17:M17-USA:A", "tg": "M17-USA", "mod": "A", "call": "KB2OIE", "t": int(NOW) - 200,
+                              "live": False, "dur": None, "name": "M17 USA", "tgname": "Module A"}])
+
+
+def g_http():
+    nc = write("golden_http_nc.conf", T.NC_SAMPLE)
+    nt = write("golden_http_nt.conf", T.NT_SAMPLE)
+    out = {}
+    with um.patch.object(lh, "_verify_root_password", lambda p: p == "right"), \
+            um.patch.object(lh, "_pw_stamp", lambda: "stamp"), \
+            um.patch.object(lh, "NT_FAV_CONF", nt), um.patch.object(lh, "NC_CONF", nc):
+        lh.auth_shared_mutate(lambda d: d.clear())
+        populate()
+        srv = Http()
+        try:
+            def rec(name, *a):
+                st, h, data = srv.req(*a)
+                try:
+                    body = json.loads(data)
+                except ValueError:
+                    body = {"bytes": len(data) > 0}
+                out[name] = {"status": st, "headers": h, "body": body}
+            rec("whoami_out", "GET", "/api/whoami")
+            rec("snapshot_out", "GET", "/api/snapshot")
+            rec("settings_out", "POST", "/api/settings", {"networks": {}})
+            rec("login_wrong", "POST", "/api/login", {"password": "wrong"})
+            lh.auth_shared_mutate(lambda d: d.clear())
+            st, h, _ = srv.req("POST", "/api/login", {"password": "right"})
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+            conn.request("POST", "/api/login", body=json.dumps({"password": "right"}),
+                         headers={"X-Requested-With": "XMLHttpRequest"})
+            r = conn.getresponse()
+            r.read()
+            cookie = r.getheader("Set-Cookie").split(";")[0]
+            conn.close()
+            auth = {"Cookie": cookie}
+            rec("whoami_in", "GET", "/api/whoami", None, auth)
+            rec("snapshot_in", "GET", "/api/snapshot", None, auth)
+            rec("settings_info", "GET", "/api/settings-info", None, auth)
+            rec("tune_status", "GET", "/api/tune-status", None, auth)
+            rec("settings_bad", "POST", "/api/settings", {"networks": {}}, auth)
+            rec("tune_bad", "POST", "/api/tune", {"net": "nope", "num": "x"}, auth)
+            rec("no_xrw", "POST", "/api/settings", "{}", dict(auth, **{"X-Requested-With": "no"}))
+            rec("missing", "GET", "/api/nope", None, auth)
+            rec("page", "GET", "/", None, auth)
+            rec("logout", "POST", "/api/logout", None, auth)
+            rec("after_logout", "GET", "/api/settings-info", None, auth)
+        finally:
+            srv.close()
+    return out
+
+
+PAGE_JS = r"""
+const pw = require(process.env.PW_MODULE || 'playwright');
+(async () => {
+  const b = await pw.chromium.launch(process.env.PW_CHROME ? {executablePath: process.env.PW_CHROME} : {});
+  const out = {errors: []};
+  for (const [w, h] of [[1280, 800], [390, 800]]) {
+    const c = await b.newContext({viewport: {width: w, height: h}, timezoneId: 'UTC', locale: 'en-US'});
+    await c.clock.install({time: Number(process.env.LH_NOW) * 1000});
+    const p = await c.newPage();
+    p.on('pageerror', e => out.errors.push(String(e.message)));
+    await p.goto(process.env.LH_URL);
+    await p.fill('#pw', 'right'); await p.keyboard.press('Enter');
+    await p.waitForSelector('#act .af', {timeout: 15000}); await p.waitForTimeout(400);
+    const txt = sel => p.evaluate(s => [...document.querySelectorAll(s)].map(e => e.textContent.replace(/\s+/g, ' ').trim()), sel);
+    const r = {};
+    r.act = await txt('#act .af');
+    r.actLab = await txt('#act .lab');
+    r.favs = await txt('#favl > *');
+    await p.click('#act [data-actp]'); await p.waitForTimeout(150);
+    r.paused = await txt('#act .lab');
+    await p.click('#act [data-actp]'); await p.waitForTimeout(150);
+    await p.click('#netsbtn'); r.menu = await txt('#menu [data-v]');
+    await p.click('#menu [data-v="p:act"]'); await p.waitForTimeout(300);
+    r.page = await txt('#pgl .af'); r.pgname = await txt('#pgname');
+    r.sw = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    out[String(w)] = r;
+    await c.close();
+  }
+  console.log(JSON.stringify(out));
+  await b.close();
+})().catch(e => { console.log(JSON.stringify({fatal: String(e)})); process.exit(1); });
+"""
+
+
+def playwright_env():
+    mod = os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE")
+    node = shutil.which("node")
+    if not node:
+        return None
+    env = dict(os.environ)
+    if mod:
+        env["PW_MODULE"] = mod
+    else:
+        probe = subprocess.run([node, "-e", "require('playwright')"], capture_output=True)
+        if probe.returncode:
+            return None
+    if os.environ.get("ASL_TEST_CHROME"):
+        env["PW_CHROME"] = os.environ["ASL_TEST_CHROME"]
+    return env
+
+
+def g_page():
+    env = playwright_env()
+    if env is None:
+        return None
+    nc = write("golden_page_nc.conf", T.NC_SAMPLE)
+    nt = write("golden_page_nt.conf", T.NT_SAMPLE)
+    script = os.path.join(T.TMP, "golden_page.js")
+    with open(script, "w") as fh:
+        fh.write(PAGE_JS)
+    with um.patch.object(lh, "_verify_root_password", lambda p: p == "right"), \
+            um.patch.object(lh, "_pw_stamp", lambda: "stamp"), \
+            um.patch.object(lh, "NT_FAV_CONF", nt), um.patch.object(lh, "NC_CONF", nc):
+        lh.auth_shared_mutate(lambda d: d.clear())
+        populate()
+        srv = Http()
+        try:
+            env["LH_URL"] = "http://127.0.0.1:%d/" % srv.port
+            env["LH_NOW"] = str(int(NOW))
+            r = subprocess.run([shutil.which("node"), script], capture_output=True, text=True, env=env, timeout=120,
+                               cwd=os.path.dirname(env.get("PW_MODULE", "")) or None)
+        finally:
+            srv.close()
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"fatal": (r.stdout + r.stderr)[-2000:]}
+
+
+SECTIONS = {"settings": g_settings, "parsers": g_parsers, "boards": g_boards, "hub": g_hub,
+            "favorites": g_favorites, "tune": g_tune, "http": g_http, "page": g_page}
+
+
+def build(names=None):
+    return {k: clean(json.loads(json.dumps(f(), default=str))) for k, f in SECTIONS.items() if not names or k in names}
+
+
+class Golden(unittest.TestCase):
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls):
+        with open(GOLDEN) as fh:
+            cls.want = json.load(fh)
+
+    def check(self, name):
+        got = build([name])[name]
+        if got is None:
+            self.skipTest("no Playwright here")
+        self.assertEqual(got, self.want[name])
+
+
+for _name in SECTIONS:
+    setattr(Golden, "test_" + _name, lambda self, n=_name: self.check(n))
+
+
+if __name__ == "__main__":
+    if "--update" in sys.argv:
+        data = build()
+        if data.get("page") is None:
+            sys.exit("Playwright is needed to record the page section")
+        os.makedirs(os.path.dirname(GOLDEN), exist_ok=True)
+        with open(GOLDEN, "w") as fh:
+            json.dump(data, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+        print("wrote", GOLDEN)
+    else:
+        unittest.main()

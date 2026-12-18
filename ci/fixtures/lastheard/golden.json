@@ -1,0 +1,5534 @@
+{
+ "boards": {
+  "dstar": {
+   "asked": [
+    "http://127.0.0.1:1",
+    "https://dcs001.xreflector.net"
+   ],
+   "board": [
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "Dashboard: no dashboard here",
+     "id": null,
+     "k": "dstar:REF001 BL",
+     "live": false,
+     "mod": "B",
+     "name": "REF001 Mod-B",
+     "ref": "REF001",
+     "t": 0,
+     "tg": "REF001 BL",
+     "tgname": "Module B",
+     "tzq": false,
+     "via": ""
+    },
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "Dashboard: no last heard table on the dashboard",
+     "id": null,
+     "k": "dstar:DCS001 CL",
+     "live": false,
+     "mod": "C",
+     "name": "DCS001 Mod-C",
+     "ref": "DCS001",
+     "t": 0,
+     "tg": "DCS001 CL",
+     "tgname": "Module C",
+     "tzq": false,
+     "via": ""
+    },
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "No dashboard address in the favorite",
+     "id": null,
+     "k": "dstar:XLX020AL",
+     "live": false,
+     "mod": "A",
+     "name": "XLX020 Mod-A",
+     "ref": "XLX020",
+     "t": 0,
+     "tg": "XLX020AL",
+     "tgname": "Module A",
+     "tzq": false,
+     "via": ""
+    }
+   ],
+   "feed": [],
+   "status": {
+    "msg": "Retrying: no dashboard answered",
+    "state": "error"
+   }
+  },
+  "m17": {
+   "asked": [
+    "https://k2hzem17.invalid"
+   ],
+   "board": [
+    {
+     "call": "KB2OIE-9",
+     "clock": "",
+     "dur": null,
+     "err": "",
+     "id": null,
+     "k": "m17:M17-177:A",
+     "live": false,
+     "mod": "A",
+     "name": "DXLINK",
+     "t": 1797530280,
+     "tg": "M17-177",
+     "tgname": "Module A",
+     "tzq": false,
+     "via": "KB2OIE-9 H"
+    }
+   ],
+   "feed": [
+    {
+     "f": "m17|KB2OIE-9|M17-177|A",
+     "n": "m17",
+     "r": {
+      "call": "KB2OIE-9",
+      "clock": "",
+      "dur": null,
+      "err": "",
+      "id": null,
+      "k": "m17:M17-177:A",
+      "live": false,
+      "mod": "A",
+      "name": "DXLINK",
+      "t": 1797530280,
+      "tg": "M17-177",
+      "tgname": "Module A",
+      "tzq": false,
+      "via": "KB2OIE-9 H"
+     }
+    }
+   ],
+   "status": {
+    "msg": "Watching 1 reflector (every 30s)",
+    "state": "live"
+   }
+  },
+  "nxdn": {
+   "asked": [],
+   "board": [
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "No dashboard address (not in the favorite or the hosts file)",
+     "id": null,
+     "k": "nxdn:65000",
+     "live": false,
+     "mod": "@ALL",
+     "name": "Ohio NXDN",
+     "t": 0,
+     "tg": "65000",
+     "tgname": "",
+     "tzq": false,
+     "via": ""
+    }
+   ],
+   "feed": [],
+   "status": {
+    "msg": "Retrying: no dashboard answered",
+    "state": "error"
+   }
+  },
+  "p25": {
+   "asked": [
+    "http://127.0.0.1:1"
+   ],
+   "board": [
+    {
+     "call": "W8ABC",
+     "clock": "",
+     "dur": null,
+     "err": "",
+     "id": null,
+     "k": "p25:10200",
+     "live": false,
+     "mod": "@ALL",
+     "name": "Ohio P25",
+     "t": 1797530350,
+     "tg": "10200",
+     "tgname": "",
+     "tzq": false,
+     "via": "W8ABC-HS"
+    },
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "No dashboard address (not in the favorite or the hosts file)",
+     "id": null,
+     "k": "p25:10100",
+     "live": false,
+     "mod": "@ALL",
+     "name": "World",
+     "t": 0,
+     "tg": "10100",
+     "tgname": "",
+     "tzq": false,
+     "via": ""
+    },
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "No dashboard address (not in the favorite or the hosts file)",
+     "id": null,
+     "k": "p25:31999",
+     "live": false,
+     "mod": "@ALL",
+     "name": "Nowhere",
+     "t": 0,
+     "tg": "31999",
+     "tgname": "",
+     "tzq": false,
+     "via": ""
+    }
+   ],
+   "feed": [
+    {
+     "f": "p25|W8ABC|10200|@ALL",
+     "n": "p25",
+     "r": {
+      "call": "W8ABC",
+      "clock": "",
+      "dur": null,
+      "err": "",
+      "id": null,
+      "k": "p25:10200",
+      "live": false,
+      "mod": "@ALL",
+      "name": "Ohio P25",
+      "t": 1797530350,
+      "tg": "10200",
+      "tgname": "",
+      "tzq": false,
+      "via": "W8ABC-HS"
+     }
+    }
+   ],
+   "status": {
+    "msg": "Watching 3 reflectors (every 30s)",
+    "state": "live"
+   }
+  },
+  "ysf": {
+   "asked": [
+    "http://127.0.0.1:1",
+    "http://217.160.209.125"
+   ],
+   "board": [
+    {
+     "call": "W8ABC",
+     "clock": "",
+     "dur": null,
+     "err": "",
+     "id": null,
+     "k": "ysf:98.30.116.247:42002",
+     "live": false,
+     "mod": "@ALL",
+     "name": "40557 US-Ohio-Link",
+     "ref": "40557",
+     "t": 1797530350,
+     "tg": "98.30.116.247:42002",
+     "tgname": "98.30.116.247:42002",
+     "tzq": false,
+     "via": "W8ABC-HS"
+    },
+    {
+     "call": "W8ABC",
+     "clock": "",
+     "dur": null,
+     "err": "",
+     "id": null,
+     "k": "ysf:217.160.209.125:42012",
+     "live": false,
+     "mod": "@ALL",
+     "name": "00112 US-AMERICA",
+     "ref": "00112",
+     "t": 1797530350,
+     "tg": "217.160.209.125:42012",
+     "tgname": "217.160.209.125:42012",
+     "tzq": false,
+     "via": "W8ABC-HS"
+    },
+    {
+     "call": "",
+     "clock": "",
+     "dur": null,
+     "err": "No dashboard address in the favorite",
+     "id": null,
+     "k": "ysf:US-AMERICA",
+     "live": false,
+     "mod": "@ALL",
+     "name": "America Link",
+     "ref": "",
+     "t": 0,
+     "tg": "US-AMERICA",
+     "tgname": "",
+     "tzq": false,
+     "via": ""
+    }
+   ],
+   "feed": [
+    {
+     "f": "ysf|W8ABC|98.30.116.247:42002|@ALL",
+     "n": "ysf",
+     "r": {
+      "call": "W8ABC",
+      "clock": "",
+      "dur": null,
+      "err": "",
+      "id": null,
+      "k": "ysf:98.30.116.247:42002",
+      "live": false,
+      "mod": "@ALL",
+      "name": "40557 US-Ohio-Link",
+      "ref": "40557",
+      "t": 1797530350,
+      "tg": "98.30.116.247:42002",
+      "tgname": "98.30.116.247:42002",
+      "tzq": false,
+      "via": "W8ABC-HS"
+     }
+    },
+    {
+     "f": "ysf|W8ABC|217.160.209.125:42012|@ALL",
+     "n": "ysf",
+     "r": {
+      "call": "W8ABC",
+      "clock": "",
+      "dur": null,
+      "err": "",
+      "id": null,
+      "k": "ysf:217.160.209.125:42012",
+      "live": false,
+      "mod": "@ALL",
+      "name": "00112 US-AMERICA",
+      "ref": "00112",
+      "t": 1797530350,
+      "tg": "217.160.209.125:42012",
+      "tgname": "217.160.209.125:42012",
+      "tzq": false,
+      "via": "W8ABC-HS"
+     }
+    }
+   ],
+   "status": {
+    "msg": "Watching 3 reflectors (every 30s)",
+    "state": "live"
+   }
+  }
+ },
+ "favorites": {
+  "auto": {
+   "nets": {
+    "aslfav": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "AllStar Favorites",
+     "nc_lists": [
+      "ASL"
+     ],
+     "page_url": "https://stats.allstarlink.org/",
+     "page_w": 0,
+     "poll": 15,
+     "reload": 0,
+     "tgs": "",
+     "type": "aslnodes",
+     "url": "https://stats.allstarlink.org",
+     "webview": false
+    },
+    "brandmeister": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "history": 10,
+     "join": "everything",
+     "keep": 10,
+     "keep10": true,
+     "name": "STFU",
+     "nc_lists": [
+      "STFU"
+     ],
+     "page_url": "https://brandmeister.network/?page=lh",
+     "page_w": 0,
+     "path": "/lh",
+     "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+     "tgs": "3139, 91",
+     "type": "bm",
+     "url": "https://api.brandmeister.network",
+     "webview": false
+    },
+    "dstar": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "D-STAR",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "dstar",
+     "webview": false
+    },
+    "hamsunited": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 1188,
+     "crop_x": 56,
+     "crop_y": 1162,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "Ham United",
+     "page_url": "https://hamunited.com/",
+     "page_w": 1300,
+     "path": "/socket.io",
+     "poll": 10,
+     "tg_names_url": "",
+     "tgs": "",
+     "type": "hu",
+     "tz": "America/Chicago",
+     "url": "https://hamunited.com/pages/home_live_data.php",
+     "utc": true,
+     "webview": false
+    },
+    "m17": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "M17",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "m17",
+     "webview": false
+    },
+    "nxdn": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "NXDN",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "nxdn",
+     "webview": false
+    },
+    "p25": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "P25",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "p25",
+     "webview": false
+    },
+    "svxlink": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "SvxLink NA",
+     "page_url": "https://north.america.svxlink.net/",
+     "page_w": 0,
+     "poll": 5,
+     "tgs": "",
+     "type": "svx",
+     "url": "https://north.america.svxlink.net",
+     "webview": false
+    },
+    "tgif": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "history": 10,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "TGIF",
+     "nc_lists": [
+      "NET_TGIF",
+      "DMR"
+     ],
+     "page_url": "https://prime.tgif.network/lastheard-v3.php",
+     "page_w": 0,
+     "path": "/socket.io",
+     "poll": 15,
+     "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+     "tgs": "31665, 9990, 31339, 9, 3139",
+     "type": "tgif",
+     "url": "https://prime.tgif.network",
+     "utc": true,
+     "webview": false
+    },
+    "ysf": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "YSF",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "ysf",
+     "webview": false
+    }
+   },
+   "snapshot": {
+    "chosen": "auto",
+    "column": true,
+    "found": true,
+    "items": [
+     {
+      "label": "Ohio",
+      "mode": "STFU",
+      "module": "",
+      "net": "",
+      "nets": [
+       "brandmeister"
+      ],
+      "num": "3139"
+     },
+     {
+      "label": "World",
+      "mode": "STFU",
+      "module": "",
+      "net": "",
+      "nets": [
+       "brandmeister"
+      ],
+      "num": "91"
+     },
+     {
+      "label": "Local",
+      "mode": "DMR",
+      "module": "",
+      "net": "",
+      "nets": [],
+      "num": "9"
+     },
+     {
+      "label": "Ohio again",
+      "mode": "DMR",
+      "module": "",
+      "net": "",
+      "nets": [],
+      "num": "3139"
+     },
+     {
+      "label": "Hams",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31665"
+     },
+     {
+      "label": "Parrot",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF",
+      "nets": [
+       "tgif"
+      ],
+      "num": "9990"
+     },
+     {
+      "label": "Ohio",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF Two",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31665"
+     },
+     {
+      "label": "Net",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF Two",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31339"
+     },
+     {
+      "label": "Free",
+      "mode": "DMR",
+      "module": "",
+      "net": "FreeDMR",
+      "nets": [],
+      "num": "2350"
+     }
+    ],
+    "source": "nc",
+    "tuner": "Node Controller"
+   },
+   "tune_info": {
+    "brandmeister": {
+     "kind": "stfu",
+     "label": "STFU"
+    },
+    "tgif": {
+     "kind": "dmr",
+     "label": "TGIF"
+    }
+   }
+  },
+  "nc": {
+   "nets": {
+    "aslfav": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "AllStar Favorites",
+     "nc_lists": [
+      "ASL"
+     ],
+     "page_url": "https://stats.allstarlink.org/",
+     "page_w": 0,
+     "poll": 15,
+     "reload": 0,
+     "tgs": "",
+     "type": "aslnodes",
+     "url": "https://stats.allstarlink.org",
+     "webview": false
+    },
+    "brandmeister": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "history": 10,
+     "join": "everything",
+     "keep": 10,
+     "keep10": true,
+     "name": "STFU",
+     "nc_lists": [
+      "STFU"
+     ],
+     "page_url": "https://brandmeister.network/?page=lh",
+     "page_w": 0,
+     "path": "/lh",
+     "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+     "tgs": "3139, 91",
+     "type": "bm",
+     "url": "https://api.brandmeister.network",
+     "webview": false
+    },
+    "dstar": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "D-STAR",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "dstar",
+     "webview": false
+    },
+    "hamsunited": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 1188,
+     "crop_x": 56,
+     "crop_y": 1162,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "Ham United",
+     "page_url": "https://hamunited.com/",
+     "page_w": 1300,
+     "path": "/socket.io",
+     "poll": 10,
+     "tg_names_url": "",
+     "tgs": "",
+     "type": "hu",
+     "tz": "America/Chicago",
+     "url": "https://hamunited.com/pages/home_live_data.php",
+     "utc": true,
+     "webview": false
+    },
+    "m17": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "M17",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "m17",
+     "webview": false
+    },
+    "nxdn": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "NXDN",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "nxdn",
+     "webview": false
+    },
+    "p25": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "P25",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "p25",
+     "webview": false
+    },
+    "svxlink": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "SvxLink NA",
+     "page_url": "https://north.america.svxlink.net/",
+     "page_w": 0,
+     "poll": 5,
+     "tgs": "",
+     "type": "svx",
+     "url": "https://north.america.svxlink.net",
+     "webview": false
+    },
+    "tgif": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "history": 10,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "TGIF",
+     "nc_lists": [
+      "NET_TGIF",
+      "DMR"
+     ],
+     "page_url": "https://prime.tgif.network/lastheard-v3.php",
+     "page_w": 0,
+     "path": "/socket.io",
+     "poll": 15,
+     "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+     "tgs": "31665, 9990, 31339, 9, 3139",
+     "type": "tgif",
+     "url": "https://prime.tgif.network",
+     "utc": true,
+     "webview": false
+    },
+    "ysf": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "YSF",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "ysf",
+     "webview": false
+    }
+   },
+   "snapshot": {
+    "chosen": "nc",
+    "column": true,
+    "found": true,
+    "items": [
+     {
+      "label": "Ohio",
+      "mode": "STFU",
+      "module": "",
+      "net": "",
+      "nets": [
+       "brandmeister"
+      ],
+      "num": "3139"
+     },
+     {
+      "label": "World",
+      "mode": "STFU",
+      "module": "",
+      "net": "",
+      "nets": [
+       "brandmeister"
+      ],
+      "num": "91"
+     },
+     {
+      "label": "Local",
+      "mode": "DMR",
+      "module": "",
+      "net": "",
+      "nets": [],
+      "num": "9"
+     },
+     {
+      "label": "Ohio again",
+      "mode": "DMR",
+      "module": "",
+      "net": "",
+      "nets": [],
+      "num": "3139"
+     },
+     {
+      "label": "Hams",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31665"
+     },
+     {
+      "label": "Parrot",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF",
+      "nets": [
+       "tgif"
+      ],
+      "num": "9990"
+     },
+     {
+      "label": "Ohio",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF Two",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31665"
+     },
+     {
+      "label": "Net",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF Two",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31339"
+     },
+     {
+      "label": "Free",
+      "mode": "DMR",
+      "module": "",
+      "net": "FreeDMR",
+      "nets": [],
+      "num": "2350"
+     }
+    ],
+    "source": "nc",
+    "tuner": "Node Controller"
+   },
+   "tune_info": {
+    "brandmeister": {
+     "kind": "stfu",
+     "label": "STFU"
+    },
+    "tgif": {
+     "kind": "dmr",
+     "label": "TGIF"
+    }
+   }
+  },
+  "nt": {
+   "nets": {
+    "aslfav": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "AllStar Favorites",
+     "nc_lists": [
+      "ASL"
+     ],
+     "page_url": "https://stats.allstarlink.org/",
+     "page_w": 0,
+     "poll": 15,
+     "reload": 0,
+     "tgs": "",
+     "type": "aslnodes",
+     "url": "https://stats.allstarlink.org",
+     "webview": false
+    },
+    "brandmeister": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "history": 10,
+     "join": "everything",
+     "keep": 10,
+     "keep10": true,
+     "name": "STFU",
+     "nc_lists": [
+      "STFU"
+     ],
+     "page_url": "https://brandmeister.network/?page=lh",
+     "page_w": 0,
+     "path": "/lh",
+     "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+     "tgs": "3139, 91",
+     "type": "bm",
+     "url": "https://api.brandmeister.network",
+     "webview": false
+    },
+    "dstar": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "D-STAR",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "dstar",
+     "webview": false
+    },
+    "hamsunited": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 1188,
+     "crop_x": 56,
+     "crop_y": 1162,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "Ham United",
+     "page_url": "https://hamunited.com/",
+     "page_w": 1300,
+     "path": "/socket.io",
+     "poll": 10,
+     "tg_names_url": "",
+     "tgs": "",
+     "type": "hu",
+     "tz": "America/Chicago",
+     "url": "https://hamunited.com/pages/home_live_data.php",
+     "utc": true,
+     "webview": false
+    },
+    "m17": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "M17",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "m17",
+     "webview": false
+    },
+    "nxdn": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "NXDN",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "nxdn",
+     "webview": false
+    },
+    "p25": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "P25",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "p25",
+     "webview": false
+    },
+    "svxlink": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "SvxLink NA",
+     "page_url": "https://north.america.svxlink.net/",
+     "page_w": 0,
+     "poll": 5,
+     "tgs": "",
+     "type": "svx",
+     "url": "https://north.america.svxlink.net",
+     "webview": false
+    },
+    "tgif": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "history": 10,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "TGIF",
+     "nc_lists": [
+      "NET_TGIF",
+      "DMR"
+     ],
+     "page_url": "https://prime.tgif.network/lastheard-v3.php",
+     "page_w": 0,
+     "path": "/socket.io",
+     "poll": 15,
+     "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+     "tgs": "31665, 9990, 31339, 9, 3139",
+     "type": "tgif",
+     "url": "https://prime.tgif.network",
+     "utc": true,
+     "webview": false
+    },
+    "ysf": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "YSF",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "ysf",
+     "webview": false
+    }
+   },
+   "snapshot": {
+    "chosen": "nt",
+    "column": true,
+    "found": true,
+    "items": [
+     {
+      "label": "Hams",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF Two",
+      "nets": [
+       "tgif"
+      ],
+      "num": "31665"
+     },
+     {
+      "label": "Parrot",
+      "mode": "DMR",
+      "module": "",
+      "net": "TGIF Two",
+      "nets": [
+       "tgif"
+      ],
+      "num": "9990"
+     },
+     {
+      "label": "Hams",
+      "mode": "DMR",
+      "module": "",
+      "net": "Ham United",
+      "nets": [
+       "hamsunited"
+      ],
+      "num": "31665"
+     },
+     {
+      "label": "World",
+      "mode": "STFU",
+      "module": "",
+      "net": "",
+      "nets": [
+       "brandmeister"
+      ],
+      "num": "91"
+     },
+     {
+      "label": "Hub",
+      "mode": "ASL",
+      "module": "",
+      "net": "",
+      "nets": [
+       "aslfav"
+      ],
+      "num": "2560"
+     },
+     {
+      "label": "Echo test",
+      "mode": "EchoLink",
+      "module": "",
+      "net": "",
+      "nets": [],
+      "num": "9999"
+     },
+     {
+      "label": "Chat",
+      "mode": "SVX",
+      "module": "",
+      "net": "",
+      "nets": [
+       "svxlink"
+      ],
+      "num": "240"
+     },
+     {
+      "label": "America Link",
+      "mode": "YSF",
+      "module": "",
+      "net": "",
+      "nets": [
+       "ysf"
+      ],
+      "num": "US-AMERICA"
+     },
+     {
+      "dmod": "C",
+      "label": "Ref 1",
+      "mode": "DSTAR",
+      "module": "",
+      "net": "",
+      "nets": [
+       "dstar"
+      ],
+      "num": "REF001CL",
+      "ref": "REF001"
+     },
+     {
+      "label": "M17 USA",
+      "mode": "M17",
+      "module": "C",
+      "net": "",
+      "nets": [
+       "m17"
+      ],
+      "num": "M17-USA"
+     },
+     {
+      "label": "Ham Radio",
+      "mode": "ZELLO",
+      "module": "",
+      "net": "",
+      "nets": [],
+      "num": "ham radio channel"
+     }
+    ],
+    "source": "nt",
+    "tuner": "Node Talker"
+   },
+   "tune_info": {
+    "brandmeister": {
+     "kind": "stfu",
+     "label": "STFU"
+    },
+    "tgif": {
+     "kind": "dmr",
+     "label": "TGIF"
+    }
+   }
+  }
+ },
+ "http": {
+  "after_logout": {
+   "body": {
+    "error": "Log in first.",
+    "message": "Log in first.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 401
+  },
+  "login_wrong": {
+   "body": {
+    "error": "Wrong password.",
+    "message": "Wrong password.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 401
+  },
+  "logout": {
+   "body": {
+    "ok": true
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  },
+  "missing": {
+   "body": {
+    "error": "Not found.",
+    "message": "Not found.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 404
+  },
+  "no_xrw": {
+   "body": {
+    "error": "Missing X-Requested-With header.",
+    "message": "Missing X-Requested-With header.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 403
+  },
+  "page": {
+   "body": {
+    "bytes": true
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "text/html; charset=utf-8",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  },
+  "settings_bad": {
+   "body": {
+    "error": "no networks given",
+    "message": "no networks given",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 400
+  },
+  "settings_info": {
+   "body": {
+    "defaults": [
+     "brandmeister",
+     "tgif",
+     "hamsunited",
+     "svxlink",
+     "m17",
+     "ysf",
+     "dstar",
+     "p25",
+     "nxdn",
+     "aslfav"
+    ],
+    "fav_files": {
+     "nc": true,
+     "nt": true,
+     "source": "nc"
+    },
+    "fav_tgs": {
+     "aslfav": [],
+     "brandmeister": [
+      "3139",
+      "91"
+     ],
+     "dstar": null,
+     "hamsunited": [],
+     "m17": null,
+     "nxdn": null,
+     "p25": null,
+     "svxlink": [],
+     "tgif": [
+      "31665",
+      "9990",
+      "31339",
+      "9",
+      "3139"
+     ],
+     "ysf": null
+    },
+    "lists": {
+     "nc": [
+      {
+       "auto": "STFU",
+       "from": "",
+       "key": "STFU|3139|",
+       "label": "Ohio",
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "3139"
+      },
+      {
+       "auto": "STFU",
+       "from": "",
+       "key": "STFU|91|",
+       "label": "World",
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "91"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "DMR|9|",
+       "label": "Local",
+       "mode": "DMR",
+       "module": "",
+       "net": "",
+       "num": "9"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "DMR|3139|",
+       "label": "Ohio again",
+       "mode": "DMR",
+       "module": "",
+       "net": "",
+       "num": "3139"
+      },
+      {
+       "auto": "TGIF",
+       "from": "",
+       "key": "DMR|31665|",
+       "label": "Hams",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "31665"
+      },
+      {
+       "auto": "TGIF",
+       "from": "",
+       "key": "DMR|9990|",
+       "label": "Parrot",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "9990"
+      },
+      {
+       "auto": "TGIF",
+       "from": "",
+       "key": "DMR|31665|",
+       "label": "Ohio",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31665"
+      },
+      {
+       "auto": "TGIF",
+       "from": "",
+       "key": "DMR|31339|",
+       "label": "Net",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31339"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "DMR|2350|",
+       "label": "Free",
+       "mode": "DMR",
+       "module": "",
+       "net": "FreeDMR",
+       "num": "2350"
+      }
+     ],
+     "nt": [
+      {
+       "auto": "TGIF",
+       "from": "",
+       "key": "DMR|31665|",
+       "label": "Hams",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31665"
+      },
+      {
+       "auto": "TGIF",
+       "from": "",
+       "key": "DMR|9990|",
+       "label": "Parrot",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "9990"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "DMR|31665|",
+       "label": "Hams",
+       "mode": "DMR",
+       "module": "",
+       "net": "Ham United",
+       "num": "31665"
+      },
+      {
+       "auto": "STFU",
+       "from": "",
+       "key": "STFU|91|",
+       "label": "World",
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "91"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "ASL|2560|",
+       "label": "Hub",
+       "mode": "ASL",
+       "module": "",
+       "net": "",
+       "num": "2560"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "EchoLink|9999|",
+       "label": "Echo test",
+       "mode": "EchoLink",
+       "module": "",
+       "net": "",
+       "num": "9999"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "SVX|240|",
+       "label": "Chat",
+       "mode": "SVX",
+       "module": "",
+       "net": "",
+       "num": "240"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "YSF|US-AMERICA|",
+       "label": "America Link",
+       "mode": "YSF",
+       "module": "",
+       "net": "",
+       "num": "US-AMERICA"
+      },
+      {
+       "auto": "http://ref001.dstargateway.org",
+       "from": "",
+       "key": "DSTAR|REF001CL|",
+       "label": "Ref 1",
+       "mode": "DSTAR",
+       "module": "",
+       "net": "",
+       "num": "REF001CL"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "M17|M17-USA|C",
+       "label": "M17 USA",
+       "mode": "M17",
+       "module": "C",
+       "net": "",
+       "num": "M17-USA"
+      },
+      {
+       "auto": "",
+       "from": "",
+       "key": "ZELLO|HAM RADIO CHANNEL|",
+       "label": "Ham Radio",
+       "mode": "ZELLO",
+       "module": "",
+       "net": "",
+       "num": "ham radio channel"
+      }
+     ]
+    },
+    "max_networks": 40,
+    "nc": {
+     "found": true,
+     "lists": [
+      {
+       "id": "STFU",
+       "label": "STFU (BrandMeister)",
+       "tgs": [
+        "3139",
+        "91"
+       ]
+      },
+      {
+       "id": "DMR",
+       "label": "DMR (general list)",
+       "tgs": [
+        "9",
+        "3139"
+       ]
+      },
+      {
+       "id": "ASL",
+       "label": "AllStar favorites",
+       "tgs": []
+      },
+      {
+       "id": "NET_TGIF",
+       "label": "Every TGIF server",
+       "tgs": [
+        "31665",
+        "9990",
+        "31339"
+       ]
+      },
+      {
+       "id": "DMR_TGIF",
+       "label": "DMR server TGIF",
+       "tgs": [
+        "31665",
+        "9990"
+       ]
+      },
+      {
+       "id": "DMR_TGIF_TWO",
+       "label": "DMR server TGIF Two",
+       "tgs": [
+        "31665",
+        "31339"
+       ]
+      }
+     ]
+    },
+    "ok": true,
+    "types": [
+     "aslnodes",
+     "bm",
+     "dstar",
+     "fdmr",
+     "html",
+     "hu",
+     "json",
+     "m17",
+     "nxdn",
+     "p25",
+     "socketio",
+     "svx",
+     "tgif",
+     "ysf"
+    ]
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  },
+  "settings_out": {
+   "body": {
+    "error": "Log in first.",
+    "message": "Log in first.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 401
+  },
+  "snapshot_in": {
+   "body": {
+    "auth": true,
+    "favs": {
+     "chosen": "auto",
+     "column": true,
+     "found": true,
+     "items": [
+      {
+       "label": "Ohio",
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "nets": [
+        "brandmeister"
+       ],
+       "num": "3139"
+      },
+      {
+       "label": "World",
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "nets": [
+        "brandmeister"
+       ],
+       "num": "91"
+      },
+      {
+       "label": "Local",
+       "mode": "DMR",
+       "module": "",
+       "net": "",
+       "nets": [],
+       "num": "9"
+      },
+      {
+       "label": "Ohio again",
+       "mode": "DMR",
+       "module": "",
+       "net": "",
+       "nets": [],
+       "num": "3139"
+      },
+      {
+       "label": "Hams",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "nets": [
+        "tgif"
+       ],
+       "num": "31665"
+      },
+      {
+       "label": "Parrot",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "nets": [
+        "tgif"
+       ],
+       "num": "9990"
+      },
+      {
+       "label": "Ohio",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "nets": [
+        "tgif"
+       ],
+       "num": "31665"
+      },
+      {
+       "label": "Net",
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "nets": [
+        "tgif"
+       ],
+       "num": "31339"
+      },
+      {
+       "label": "Free",
+       "mode": "DMR",
+       "module": "",
+       "net": "FreeDMR",
+       "nets": [],
+       "num": "2350"
+      }
+     ],
+     "source": "nc",
+     "tuner": "Node Controller"
+    },
+    "feed": [
+     {
+      "f": "m17|KB2OIE|M17-USA|A",
+      "n": "m17",
+      "r": {
+       "call": "KB2OIE",
+       "dur": null,
+       "k": "m17:M17-USA:A",
+       "live": false,
+       "mod": "A",
+       "name": "M17 USA",
+       "t": 1797530225,
+       "tg": "M17-USA",
+       "tgname": "Module A"
+      }
+     },
+     {
+      "f": "tgif|KD8PGK|91|",
+      "n": "tgif",
+      "r": {
+       "call": "KD8PGK",
+       "dur": 3,
+       "k": "p3",
+       "name": "Op 3",
+       "t": 1797530185,
+       "tg": "91"
+      }
+     },
+     {
+      "f": "hamsunited|N8QRS|31665|",
+      "n": "hamsunited",
+      "r": {
+       "call": "N8QRS",
+       "dur": 7,
+       "k": "p2",
+       "name": "Op 2",
+       "t": 1797530165,
+       "tg": "31665"
+      }
+     },
+     {
+      "f": "brandmeister|K8XYZ|3100|",
+      "n": "brandmeister",
+      "r": {
+       "call": "K8XYZ",
+       "dur": 40,
+       "k": "p1",
+       "name": "Op 1",
+       "t": 1797530145,
+       "tg": "3100"
+      }
+     },
+     {
+      "f": "tgif|W8ABC|31665|",
+      "n": "tgif",
+      "r": {
+       "call": "W8ABC",
+       "dur": 12,
+       "k": "p0",
+       "name": "Op 0",
+       "t": 1797530125,
+       "tg": "31665"
+      }
+     }
+    ],
+    "nets": {
+     "aslfav": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "brandmeister": {
+      "air": [],
+      "last": [
+       {
+        "call": "K8XYZ",
+        "dur": 40,
+        "k": "p1",
+        "name": "Op 1",
+        "t": 1797530145,
+        "tg": "3100"
+       }
+      ],
+      "rows": [
+       {
+        "call": "K8XYZ",
+        "dur": 40,
+        "k": "p1",
+        "name": "Op 1",
+        "t": 1797530145,
+        "tg": "3100"
+       }
+      ],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "dstar": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "hamsunited": {
+      "air": [],
+      "last": [
+       {
+        "call": "N8QRS",
+        "dur": 7,
+        "k": "p2",
+        "name": "Op 2",
+        "t": 1797530165,
+        "tg": "31665"
+       }
+      ],
+      "rows": [
+       {
+        "call": "N8QRS",
+        "dur": 7,
+        "k": "p2",
+        "name": "Op 2",
+        "t": 1797530165,
+        "tg": "31665"
+       }
+      ],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "m17": {
+      "air": [],
+      "last": [],
+      "rows": [
+       {
+        "call": "KB2OIE",
+        "dur": null,
+        "k": "m17:M17-USA:A",
+        "live": false,
+        "mod": "A",
+        "name": "M17 USA",
+        "t": 1797530225,
+        "tg": "M17-USA",
+        "tgname": "Module A"
+       }
+      ],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "nxdn": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "p25": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "svxlink": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "tgif": {
+      "air": [],
+      "last": [
+       {
+        "call": "W8ABC",
+        "dur": 12,
+        "k": "p0",
+        "name": "Op 0",
+        "t": 1797530125,
+        "tg": "31665"
+       },
+       {
+        "call": "KD8PGK",
+        "dur": 3,
+        "k": "p3",
+        "name": "Op 3",
+        "t": 1797530185,
+        "tg": "91"
+       }
+      ],
+      "rows": [
+       {
+        "call": "KD8PGK",
+        "dur": 3,
+        "k": "p3",
+        "name": "Op 3",
+        "t": 1797530185,
+        "tg": "91"
+       },
+       {
+        "call": "W8ABC",
+        "dur": 12,
+        "k": "p0",
+        "name": "Op 0",
+        "t": 1797530125,
+        "tg": "31665"
+       }
+      ],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
+     "ysf": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     }
+    },
+    "ok": true,
+    "settings": {
+     "active": {
+      "all": false,
+      "fs": 100,
+      "hide": false,
+      "off": [],
+      "w": 0
+     },
+     "favs": {
+      "column": true,
+      "fs": 100,
+      "source": "auto",
+      "w": 0
+     },
+     "lh_from": {},
+     "nc_skip": [],
+     "networks": {
+      "aslfav": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": false,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "AllStar Favorites",
+       "nc_lists": [
+        "ASL"
+       ],
+       "page_url": "https://stats.allstarlink.org/",
+       "page_w": 0,
+       "poll": 15,
+       "reload": 0,
+       "tgs": "",
+       "type": "aslnodes",
+       "url": "https://stats.allstarlink.org",
+       "webview": false
+      },
+      "brandmeister": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": true,
+       "hist10": true,
+       "history": 10,
+       "join": "everything",
+       "keep": 10,
+       "keep10": true,
+       "name": "STFU",
+       "nc_lists": [
+        "STFU"
+       ],
+       "page_url": "https://brandmeister.network/?page=lh",
+       "page_w": 0,
+       "path": "/lh",
+       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+       "tgs": "",
+       "type": "bm",
+       "url": "https://api.brandmeister.network",
+       "webview": false
+      },
+      "dstar": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": false,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "D-STAR",
+       "page_url": "",
+       "page_w": 0,
+       "poll": 30,
+       "reload": 0,
+       "tgs": "",
+       "type": "dstar",
+       "webview": false
+      },
+      "hamsunited": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 1188,
+       "crop_x": 56,
+       "crop_y": 1162,
+       "enabled": true,
+       "event": "",
+       "hist10": true,
+       "join": "",
+       "keep": 10,
+       "keep10": true,
+       "name": "Ham United",
+       "page_url": "https://hamunited.com/",
+       "page_w": 1300,
+       "path": "/socket.io",
+       "poll": 10,
+       "tg_names_url": "",
+       "tgs": "",
+       "type": "hu",
+       "tz": "America/Chicago",
+       "url": "https://hamunited.com/pages/home_live_data.php",
+       "utc": true,
+       "webview": false
+      },
+      "m17": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": true,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "M17",
+       "page_url": "",
+       "page_w": 0,
+       "poll": 30,
+       "reload": 0,
+       "tgs": "",
+       "type": "m17",
+       "webview": false
+      },
+      "nxdn": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": false,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "NXDN",
+       "page_url": "",
+       "page_w": 0,
+       "poll": 30,
+       "reload": 0,
+       "tgs": "",
+       "type": "nxdn",
+       "webview": false
+      },
+      "p25": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": false,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "P25",
+       "page_url": "",
+       "page_w": 0,
+       "poll": 30,
+       "reload": 0,
+       "tgs": "",
+       "type": "p25",
+       "webview": false
+      },
+      "svxlink": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": false,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "SvxLink NA",
+       "page_url": "https://north.america.svxlink.net/",
+       "page_w": 0,
+       "poll": 5,
+       "tgs": "",
+       "type": "svx",
+       "url": "https://north.america.svxlink.net",
+       "webview": false
+      },
+      "tgif": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": true,
+       "event": "",
+       "hist10": true,
+       "history": 10,
+       "join": "",
+       "keep": 10,
+       "keep10": true,
+       "name": "TGIF",
+       "nc_lists": [
+        "NET_TGIF",
+        "DMR"
+       ],
+       "page_url": "https://prime.tgif.network/lastheard-v3.php",
+       "page_w": 0,
+       "path": "/socket.io",
+       "poll": 15,
+       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+       "tgs": "",
+       "type": "tgif",
+       "url": "https://prime.tgif.network",
+       "utc": true,
+       "webview": false
+      },
+      "ysf": {
+       "all_tgs": false,
+       "calls": "",
+       "crop_w": 0,
+       "crop_x": 0,
+       "crop_y": 0,
+       "enabled": false,
+       "hist10": true,
+       "keep": 10,
+       "keep10": true,
+       "name": "YSF",
+       "page_url": "",
+       "page_w": 0,
+       "poll": 30,
+       "reload": 0,
+       "tgs": "",
+       "type": "ysf",
+       "webview": false
+      }
+     },
+     "slots": [
+      "aslfav",
+      "brandmeister",
+      "tgif",
+      "ysf"
+     ],
+     "view_open": false
+    },
+    "tune": {
+     "brandmeister": {
+      "kind": "stfu",
+      "label": "STFU"
+     },
+     "tgif": {
+      "kind": "dmr",
+      "label": "TGIF"
+     }
+    }
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  },
+  "snapshot_out": {
+   "body": {
+    "error": "Log in first.",
+    "message": "Log in first.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 401
+  },
+  "tune_bad": {
+   "body": {
+    "error": "Bad network.",
+    "message": "Bad network.",
+    "ok": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 400
+  },
+  "tune_status": {
+   "body": {
+    "favs_on": [],
+    "ok": true,
+    "on": {},
+    "tune": {
+     "brandmeister": {
+      "kind": "stfu",
+      "label": "STFU"
+     },
+     "tgif": {
+      "kind": "dmr",
+      "label": "TGIF"
+     }
+    },
+    "tuner": "Node Controller"
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  },
+  "whoami_in": {
+   "body": {
+    "auth": true,
+    "ok": true,
+    "view_open": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  },
+  "whoami_out": {
+   "body": {
+    "auth": false,
+    "ok": true,
+    "view_open": false
+   },
+   "headers": {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY"
+   },
+   "status": 200
+  }
+ },
+ "hub": {
+  "events": [
+   {
+    "e": "add",
+    "n": "tgif",
+    "r": {
+     "call": "W8A",
+     "dur": 12,
+     "k": "a",
+     "t": 100,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "tgif|W8A|91|",
+    "n": "tgif",
+    "r": {
+     "call": "W8A",
+     "dur": 12,
+     "k": "a",
+     "t": 100,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "add",
+    "n": "tgif",
+    "r": {
+     "call": "K8B",
+     "dur": 1,
+     "k": "b",
+     "t": 200,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "add",
+    "n": "tgif",
+    "r": {
+     "call": "W8A",
+     "k": "c",
+     "live": true,
+     "t": 300,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "tgif|W8A|91|",
+    "n": "tgif",
+    "r": {
+     "call": "W8A",
+     "k": "c",
+     "live": true,
+     "t": 300,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "upd",
+    "n": "tgif",
+    "r": {
+     "call": "W8A",
+     "dur": 1,
+     "k": "c",
+     "live": false,
+     "t": 300,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "tgif|W8A|91|",
+    "n": "tgif",
+    "r": {
+     "call": "W8A",
+     "dur": 12,
+     "k": "a",
+     "t": 100,
+     "tg": "91"
+    }
+   },
+   {
+    "e": "add",
+    "n": "brandmeister",
+    "r": {
+     "call": "N8D",
+     "dur": 5,
+     "k": "d",
+     "name": "Dan",
+     "t": 400,
+     "tg": "3100"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "brandmeister|N8D|3100|",
+    "n": "brandmeister",
+    "r": {
+     "call": "N8D",
+     "dur": 5,
+     "k": "d",
+     "name": "Dan",
+     "t": 400,
+     "tg": "3100"
+    }
+   },
+   {
+    "e": "add",
+    "n": "brandmeister",
+    "r": {
+     "call": "N8E",
+     "k": "e",
+     "live": true,
+     "t": 410,
+     "tg": "9"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "brandmeister|N8E|9|",
+    "n": "brandmeister",
+    "r": {
+     "call": "N8E",
+     "k": "e",
+     "live": true,
+     "t": 410,
+     "tg": "9"
+    }
+   },
+   {
+    "e": "add",
+    "n": "hamsunited",
+    "r": {
+     "call": "W8F",
+     "dur": 30,
+     "k": "f",
+     "t": 420,
+     "tg": "31665"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "hamsunited|W8F|31665|",
+    "n": "hamsunited",
+    "r": {
+     "call": "W8F",
+     "dur": 30,
+     "k": "f",
+     "t": 420,
+     "tg": "31665"
+    }
+   },
+   {
+    "e": "bd",
+    "n": "m17",
+    "rows": [
+     {
+      "call": "KB2",
+      "dur": null,
+      "k": "m17:M17-USA:A",
+      "live": false,
+      "mod": "A",
+      "name": "USA",
+      "t": 430,
+      "tg": "M17-USA"
+     },
+     {
+      "call": "K8X",
+      "dur": null,
+      "extra": true,
+      "k": "m17:M17-020:C",
+      "live": false,
+      "mod": "C",
+      "name": "020",
+      "t": 440,
+      "tg": "M17-020"
+     }
+    ]
+   },
+   {
+    "e": "fd",
+    "f": "m17|KB2|M17-USA|A",
+    "n": "m17",
+    "r": {
+     "call": "KB2",
+     "dur": null,
+     "k": "m17:M17-USA:A",
+     "live": false,
+     "mod": "A",
+     "name": "USA",
+     "t": 430,
+     "tg": "M17-USA"
+    }
+   },
+   {
+    "e": "upd",
+    "n": "brandmeister",
+    "r": {
+     "call": "N8E",
+     "k": "e",
+     "live": false,
+     "t": 410,
+     "tg": "9"
+    }
+   },
+   {
+    "e": "fd",
+    "f": "brandmeister|N8E|9|",
+    "n": "brandmeister",
+    "r": {
+     "call": "N8E",
+     "k": "e",
+     "live": false,
+     "t": 410,
+     "tg": "9"
+    }
+   }
+  ],
+  "snapshot": {
+   "feed": [
+    {
+     "f": "m17|KB2|M17-USA|A",
+     "n": "m17",
+     "r": {
+      "call": "KB2",
+      "dur": null,
+      "k": "m17:M17-USA:A",
+      "live": false,
+      "mod": "A",
+      "name": "USA",
+      "t": 430,
+      "tg": "M17-USA"
+     }
+    },
+    {
+     "f": "hamsunited|W8F|31665|",
+     "n": "hamsunited",
+     "r": {
+      "call": "W8F",
+      "dur": 30,
+      "k": "f",
+      "t": 420,
+      "tg": "31665"
+     }
+    },
+    {
+     "f": "brandmeister|N8E|9|",
+     "n": "brandmeister",
+     "r": {
+      "call": "N8E",
+      "k": "e",
+      "live": false,
+      "t": 410,
+      "tg": "9"
+     }
+    },
+    {
+     "f": "brandmeister|N8D|3100|",
+     "n": "brandmeister",
+     "r": {
+      "call": "N8D",
+      "dur": 5,
+      "k": "d",
+      "name": "Dan",
+      "t": 400,
+      "tg": "3100"
+     }
+    },
+    {
+     "f": "tgif|W8A|91|",
+     "n": "tgif",
+     "r": {
+      "call": "W8A",
+      "dur": 12,
+      "k": "a",
+      "t": 100,
+      "tg": "91"
+     }
+    }
+   ],
+   "nets": {
+    "aslfav": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "brandmeister": {
+     "air": [],
+     "last": [
+      {
+       "call": "N8D",
+       "dur": 5,
+       "k": "d",
+       "name": "Dan",
+       "t": 400,
+       "tg": "3100"
+      },
+      {
+       "call": "N8E",
+       "k": "e",
+       "live": false,
+       "t": 410,
+       "tg": "9"
+      }
+     ],
+     "rows": [
+      {
+       "call": "N8E",
+       "k": "e",
+       "live": false,
+       "t": 410,
+       "tg": "9"
+      },
+      {
+       "call": "N8D",
+       "dur": 5,
+       "k": "d",
+       "name": "Dan",
+       "t": 400,
+       "tg": "3100"
+      }
+     ],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "dstar": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "hamsunited": {
+     "air": [],
+     "last": [
+      {
+       "call": "W8F",
+       "dur": 30,
+       "k": "f",
+       "t": 420,
+       "tg": "31665"
+      }
+     ],
+     "rows": [
+      {
+       "call": "W8F",
+       "dur": 30,
+       "k": "f",
+       "t": 420,
+       "tg": "31665"
+      }
+     ],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "m17": {
+     "air": [],
+     "last": [],
+     "rows": [
+      {
+       "call": "KB2",
+       "dur": null,
+       "k": "m17:M17-USA:A",
+       "live": false,
+       "mod": "A",
+       "name": "USA",
+       "t": 430,
+       "tg": "M17-USA"
+      },
+      {
+       "call": "K8X",
+       "dur": null,
+       "extra": true,
+       "k": "m17:M17-020:C",
+       "live": false,
+       "mod": "C",
+       "name": "020",
+       "t": 440,
+       "tg": "M17-020"
+      }
+     ],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "nxdn": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "p25": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "svxlink": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "tgif": {
+     "air": [],
+     "last": [
+      {
+       "call": "W8A",
+       "dur": 1,
+       "k": "c",
+       "live": false,
+       "t": 300,
+       "tg": "91"
+      }
+     ],
+     "rows": [
+      {
+       "call": "W8A",
+       "dur": 1,
+       "k": "c",
+       "live": false,
+       "t": 300,
+       "tg": "91"
+      },
+      {
+       "call": "K8B",
+       "dur": 1,
+       "k": "b",
+       "t": 200,
+       "tg": "91"
+      },
+      {
+       "call": "W8A",
+       "dur": 12,
+       "k": "a",
+       "t": 100,
+       "tg": "91"
+      }
+     ],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
+    "ysf": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    }
+   },
+   "settings": {
+    "active": {
+     "all": true,
+     "off": []
+    },
+    "favs": {
+     "column": true,
+     "fs": 100,
+     "source": "auto",
+     "w": 0
+    },
+    "lh_from": {},
+    "nc_skip": [],
+    "networks": {
+     "aslfav": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "AllStar Favorites",
+      "nc_lists": [
+       "ASL"
+      ],
+      "page_url": "https://stats.allstarlink.org/",
+      "page_w": 0,
+      "poll": 15,
+      "reload": 0,
+      "tgs": "",
+      "type": "aslnodes",
+      "url": "https://stats.allstarlink.org",
+      "webview": false
+     },
+     "brandmeister": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "history": 10,
+      "join": "everything",
+      "keep": 10,
+      "keep10": true,
+      "name": "STFU",
+      "nc_lists": [
+       "STFU"
+      ],
+      "page_url": "https://brandmeister.network/?page=lh",
+      "page_w": 0,
+      "path": "/lh",
+      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+      "tgs": "",
+      "type": "bm",
+      "url": "https://api.brandmeister.network",
+      "webview": false
+     },
+     "dstar": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "D-STAR",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "dstar",
+      "webview": false
+     },
+     "hamsunited": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 1188,
+      "crop_x": 56,
+      "crop_y": 1162,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "Ham United",
+      "page_url": "https://hamunited.com/",
+      "page_w": 1300,
+      "path": "/socket.io",
+      "poll": 10,
+      "tg_names_url": "",
+      "tgs": "",
+      "type": "hu",
+      "tz": "America/Chicago",
+      "url": "https://hamunited.com/pages/home_live_data.php",
+      "utc": true,
+      "webview": false
+     },
+     "m17": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "M17",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "m17",
+      "webview": false
+     },
+     "nxdn": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "NXDN",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "nxdn",
+      "webview": false
+     },
+     "p25": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "P25",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "p25",
+      "webview": false
+     },
+     "svxlink": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "SvxLink NA",
+      "page_url": "https://north.america.svxlink.net/",
+      "page_w": 0,
+      "poll": 5,
+      "tgs": "",
+      "type": "svx",
+      "url": "https://north.america.svxlink.net",
+      "webview": false
+     },
+     "tgif": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "history": 10,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "TGIF",
+      "nc_lists": [
+       "NET_TGIF",
+       "DMR"
+      ],
+      "page_url": "https://prime.tgif.network/lastheard-v3.php",
+      "page_w": 0,
+      "path": "/socket.io",
+      "poll": 15,
+      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+      "tgs": "",
+      "type": "tgif",
+      "url": "https://prime.tgif.network",
+      "utc": true,
+      "webview": false
+     },
+     "ysf": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "YSF",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "ysf",
+      "webview": false
+     }
+    },
+    "slots": [
+     "aslfav",
+     "brandmeister",
+     "tgif",
+     "ysf"
+    ],
+    "view_open": false
+   }
+  }
+ },
+ "page": {
+  "1280": {
+   "act": [
+    "17:57:05M17KB2OIEM17-USA A",
+    "17:56:25TGIFKD8PGKTG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665",
+    "17:55:45STFUK8XYZTG 3100",
+    "17:55:25TGIFW8ABCTG 31665"
+   ],
+   "actLab": [
+    "Active nowPause"
+   ],
+   "favs": [
+    "HamsTG 31665DMR \u00b7 TGIFlast W8ABC 5m ago",
+    "OhioTG 31665DMR \u00b7 TGIF Twolast W8ABC 5m ago",
+    "OhioTG 3139STFU",
+    "WorldTG 91STFU",
+    "LocalTG 9DMR",
+    "Ohio againTG 3139DMR",
+    "ParrotTG 9990DMR \u00b7 TGIF",
+    "NetTG 31339DMR \u00b7 TGIF Two",
+    "FreeTG 2350DMR \u00b7 FreeDMR"
+   ],
+   "menu": [
+    "Active now",
+    "Favorites",
+    "AllStar Favorites",
+    "SvxLink NA",
+    "M17",
+    "YSF",
+    "D-STAR",
+    "P25",
+    "NXDN",
+    "STFU",
+    "TGIF",
+    "Ham United"
+   ],
+   "page": [
+    "17:57:05M17KB2OIEM17-USA AM17 USA",
+    "17:56:25TGIFKD8PGKTG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665",
+    "17:55:45STFUK8XYZTG 3100",
+    "17:55:25TGIFW8ABCTG 31665Hams"
+   ],
+   "paused": [
+    "Active nowResumepaused"
+   ],
+   "pgname": [
+    "Active now"
+   ],
+   "sw": true
+  },
+  "390": {
+   "act": [
+    "17:57:05M17KB2OIEM17-USA A",
+    "17:56:25TGIFKD8PGKTG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665",
+    "17:55:45STFUK8XYZTG 3100",
+    "17:55:25TGIFW8ABCTG 31665"
+   ],
+   "actLab": [
+    "Active nowPause"
+   ],
+   "favs": [
+    "HamsTG 31665DMR \u00b7 TGIFlast W8ABC 5m ago",
+    "OhioTG 31665DMR \u00b7 TGIF Twolast W8ABC 5m ago",
+    "OhioTG 3139STFU",
+    "WorldTG 91STFU",
+    "LocalTG 9DMR",
+    "Ohio againTG 3139DMR",
+    "ParrotTG 9990DMR \u00b7 TGIF",
+    "NetTG 31339DMR \u00b7 TGIF Two",
+    "FreeTG 2350DMR \u00b7 FreeDMR"
+   ],
+   "menu": [
+    "Active now",
+    "Favorites",
+    "AllStar Favorites",
+    "SvxLink NA",
+    "M17",
+    "YSF",
+    "D-STAR",
+    "P25",
+    "NXDN",
+    "STFU",
+    "TGIF",
+    "Ham United"
+   ],
+   "page": [
+    "17:57:05M17KB2OIEM17-USA AM17 USA",
+    "17:56:25TGIFKD8PGKTG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665",
+    "17:55:45STFUK8XYZTG 3100",
+    "17:55:25TGIFW8ABCTG 31665Hams"
+   ],
+   "paused": [
+    "Active nowResumepaused"
+   ],
+   "pgname": [
+    "Active now"
+   ],
+   "sw": true
+  },
+  "errors": []
+ },
+ "parsers": {
+  "dcs": [
+   {
+    "call": "DL9OH",
+    "clock": "",
+    "live": true,
+    "mod": "E",
+    "t": 1797530412,
+    "tzq": false,
+    "via": ""
+   },
+   {
+    "call": "W8ABC",
+    "clock": "",
+    "live": false,
+    "mod": "C",
+    "t": 1797529200,
+    "tzq": false,
+    "via": ""
+   }
+  ],
+  "fdmr": [
+   [
+    {
+     "call": "K2HZE",
+     "dur": 3,
+     "id": 3136665,
+     "naive": "2026-12-17 10:52:22",
+     "name": "Tom",
+     "tg": "31777",
+     "tgname": "DX-LINK"
+    }
+   ],
+   [
+    {
+     "call": "K2HZE",
+     "dur": 3,
+     "id": 3136665,
+     "naive": "2026-12-17 10:52:22",
+     "name": "Tom",
+     "tg": "31777",
+     "tgname": "DX-LINK"
+    }
+   ],
+   [
+    {
+     "call": "K2HZE",
+     "dur": 3,
+     "id": 3136665,
+     "naive": "2026-12-17 10:52:22",
+     "name": "Tom",
+     "tg": "31777",
+     "tgname": "DX-LINK"
+    }
+   ]
+  ],
+  "hu": [
+   {
+    "call": "KF8COS",
+    "dur": null,
+    "id": null,
+    "k": "hu:KF8COS:31391:1797449497",
+    "live": false,
+    "name": "Jason",
+    "t": 1797449497,
+    "tg": "31391",
+    "tgname": "Talkgroup 31391",
+    "via": ""
+   },
+   {
+    "call": "DMR-2348007",
+    "dur": null,
+    "id": null,
+    "k": "hu:DMR-2348007:2351:1783173600",
+    "live": false,
+    "name": "",
+    "t": 1783173600,
+    "tg": "2351",
+    "tgname": "CQ UK",
+    "via": ""
+   }
+  ],
+  "m17_mrefd": {
+   "page": {
+    "rows": [
+     {
+      "ago": 120,
+      "call": "KB2OIE-9",
+      "clock": "2026-12-17 11:58",
+      "first": true,
+      "mod": "C",
+      "naive": 1797508680,
+      "unit": 60,
+      "via": "KB2OIE-9 H"
+     },
+     {
+      "ago": 14400,
+      "call": "K0EG",
+      "clock": "2026-12-17 09:00",
+      "first": false,
+      "mod": "A",
+      "naive": 1797498000,
+      "unit": 3600,
+      "via": "K0EG H"
+     }
+    ],
+    "tx": true
+   },
+   "rows": [
+    {
+     "call": "KB2OIE-9",
+     "clock": "",
+     "live": true,
+     "mod": "C",
+     "t": 1797530280,
+     "tzq": false,
+     "via": "KB2OIE-9 H"
+    },
+    {
+     "call": "K0EG",
+     "clock": "",
+     "live": false,
+     "mod": "A",
+     "t": 1797519600,
+     "tzq": false,
+     "via": "K0EG H"
+    }
+   ]
+  },
+  "m17_xlxd": {
+   "page": {
+    "rows": [
+     {
+      "ago": null,
+      "call": "KC2VRJ",
+      "clock": "17.12.2026 11:55",
+      "first": true,
+      "mod": "D",
+      "naive": 1797508500,
+      "unit": null,
+      "via": "KC2VRJ B"
+     },
+     {
+      "ago": null,
+      "call": "SP2AHP",
+      "clock": "17.12.2026 08:46",
+      "first": false,
+      "mod": "A",
+      "naive": 1797497160,
+      "unit": null,
+      "via": "SP2AHP B"
+     }
+    ],
+    "tx": false
+   },
+   "rows": [
+    {
+     "call": "KC2VRJ",
+     "clock": "17.12.2026 11:55",
+     "live": false,
+     "mod": "D",
+     "t": 1797508500,
+     "tzq": true,
+     "via": "KC2VRJ B"
+    },
+    {
+     "call": "SP2AHP",
+     "clock": "17.12.2026 08:46",
+     "live": false,
+     "mod": "A",
+     "t": 1797497160,
+     "tzq": true,
+     "via": "SP2AHP B"
+    }
+   ]
+  },
+  "table": [
+   {
+    "callsign": "W8ABC",
+    "date": "2026-12-16",
+    "duration": "4",
+    "talkgroup": "31665",
+    "time": "2026-12-16 20:28:05"
+   },
+   {
+    "callsign": "K8XYZ",
+    "date": "2026-12-16",
+    "talkgroup": "91",
+    "time": "2026-12-16 20:29:00"
+   }
+  ],
+  "ysf_dg9vh": {
+   "page": {
+    "rows": [
+     {
+      "call": "W80AB",
+      "clock": "2026-12-17 11:59:10",
+      "live": true,
+      "mod": "",
+      "naive": "2026-12-17 11:59:10",
+      "via": "W80AB-HS"
+     },
+     {
+      "call": "K8XYZ",
+      "clock": "2026-12-17 11:40:00",
+      "live": false,
+      "mod": "",
+      "naive": "2026-12-17 11:40:00",
+      "via": "K8XYZ-HS"
+     }
+    ],
+    "zone": "America/New_York"
+   },
+   "rows": [
+    {
+     "call": "W80AB",
+     "clock": "",
+     "live": true,
+     "mod": "",
+     "t": 1797526750,
+     "tzq": false,
+     "via": "W80AB-HS"
+    },
+    {
+     "call": "K8XYZ",
+     "clock": "",
+     "live": false,
+     "mod": "",
+     "t": 1797525600,
+     "tzq": false,
+     "via": "K8XYZ-HS"
+    }
+   ]
+  },
+  "ysf_pysf": {
+   "page": {
+    "rows": [
+     {
+      "call": "N8ABC",
+      "clock": "2026-12-17 16:59:58",
+      "live": true,
+      "mod": "",
+      "naive": "2026-12-17 16:59:58",
+      "via": "N8ABC-ND"
+     },
+     {
+      "call": "W8DEF",
+      "clock": "2026-12-17 16:30:00",
+      "live": false,
+      "mod": "",
+      "naive": "2026-12-17 16:30:00",
+      "via": "W8DEF-ND"
+     }
+    ],
+    "zone": "UTC"
+   },
+   "rows": [
+    {
+     "call": "N8ABC",
+     "clock": "",
+     "live": true,
+     "mod": "",
+     "t": 1797526798,
+     "tzq": false,
+     "via": "N8ABC-ND"
+    },
+    {
+     "call": "W8DEF",
+     "clock": "",
+     "live": false,
+     "mod": "",
+     "t": 1797525000,
+     "tzq": false,
+     "via": "W8DEF-ND"
+    }
+   ]
+  }
+ },
+ "settings": {
+  "active_off": {
+   "ok": {
+    "active": {
+     "all": true,
+     "fs": 100,
+     "hide": false,
+     "off": [
+      "tgif"
+     ],
+     "w": 0
+    },
+    "favs": {
+     "column": true,
+     "fs": 100,
+     "source": "auto",
+     "w": 0
+    },
+    "lh_from": {},
+    "nc_skip": [],
+    "networks": {
+     "aslfav": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "AllStar Favorites",
+      "nc_lists": [
+       "ASL"
+      ],
+      "page_url": "https://stats.allstarlink.org/",
+      "page_w": 0,
+      "poll": 15,
+      "reload": 0,
+      "tgs": "",
+      "type": "aslnodes",
+      "url": "https://stats.allstarlink.org",
+      "webview": false
+     },
+     "brandmeister": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "history": 10,
+      "join": "everything",
+      "keep": 10,
+      "keep10": true,
+      "name": "STFU",
+      "nc_lists": [
+       "STFU"
+      ],
+      "page_url": "https://brandmeister.network/?page=lh",
+      "page_w": 0,
+      "path": "/lh",
+      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+      "tgs": "",
+      "type": "bm",
+      "url": "https://api.brandmeister.network",
+      "webview": false
+     },
+     "dstar": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "D-STAR",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "dstar",
+      "webview": false
+     },
+     "hamsunited": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 1188,
+      "crop_x": 56,
+      "crop_y": 1162,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "Ham United",
+      "page_url": "https://hamunited.com/",
+      "page_w": 1300,
+      "path": "/socket.io",
+      "poll": 10,
+      "tg_names_url": "",
+      "tgs": "",
+      "type": "hu",
+      "tz": "America/Chicago",
+      "url": "https://hamunited.com/pages/home_live_data.php",
+      "utc": true,
+      "webview": false
+     },
+     "m17": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "M17",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "m17",
+      "webview": false
+     },
+     "nxdn": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "NXDN",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "nxdn",
+      "webview": false
+     },
+     "p25": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "P25",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "p25",
+      "webview": false
+     },
+     "svxlink": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "SvxLink NA",
+      "page_url": "https://north.america.svxlink.net/",
+      "page_w": 0,
+      "poll": 5,
+      "tgs": "",
+      "type": "svx",
+      "url": "https://north.america.svxlink.net",
+      "webview": false
+     },
+     "tgif": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "history": 10,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "TGIF",
+      "nc_lists": [
+       "NET_TGIF",
+       "DMR"
+      ],
+      "page_url": "https://prime.tgif.network/lastheard-v3.php",
+      "page_w": 0,
+      "path": "/socket.io",
+      "poll": 15,
+      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+      "tgs": "",
+      "type": "tgif",
+      "url": "https://prime.tgif.network",
+      "utc": true,
+      "webview": false
+     },
+     "ysf": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "YSF",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "ysf",
+      "webview": false
+     }
+    },
+    "server": {
+     "allow_wan": false,
+     "https": true
+    },
+    "slots": [
+     "aslfav",
+     "brandmeister",
+     "tgif",
+     "ysf"
+    ],
+    "view_open": false
+   }
+  },
+  "bad_type": {
+   "error": "TGIF: unknown feed type"
+  },
+  "bad_url": {
+   "error": "Ham United: addresses must start with http:// or https://"
+  },
+  "default": {
+   "active": {
+    "all": false,
+    "fs": 100,
+    "hide": false,
+    "off": [],
+    "w": 0
+   },
+   "favs": {
+    "column": true,
+    "fs": 100,
+    "source": "auto",
+    "w": 0
+   },
+   "lh_from": {},
+   "nc_skip": [],
+   "networks": {
+    "aslfav": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "AllStar Favorites",
+     "nc_lists": [
+      "ASL"
+     ],
+     "page_url": "https://stats.allstarlink.org/",
+     "page_w": 0,
+     "poll": 15,
+     "reload": 0,
+     "tgs": "",
+     "type": "aslnodes",
+     "url": "https://stats.allstarlink.org",
+     "webview": false
+    },
+    "brandmeister": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "history": 10,
+     "join": "everything",
+     "keep": 10,
+     "keep10": true,
+     "name": "STFU",
+     "nc_lists": [
+      "STFU"
+     ],
+     "page_url": "https://brandmeister.network/?page=lh",
+     "page_w": 0,
+     "path": "/lh",
+     "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+     "tgs": "",
+     "type": "bm",
+     "url": "https://api.brandmeister.network",
+     "webview": false
+    },
+    "dstar": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "D-STAR",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "dstar",
+     "webview": false
+    },
+    "hamsunited": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 1188,
+     "crop_x": 56,
+     "crop_y": 1162,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "Ham United",
+     "page_url": "https://hamunited.com/",
+     "page_w": 1300,
+     "path": "/socket.io",
+     "poll": 10,
+     "tg_names_url": "",
+     "tgs": "",
+     "type": "hu",
+     "tz": "America/Chicago",
+     "url": "https://hamunited.com/pages/home_live_data.php",
+     "utc": true,
+     "webview": false
+    },
+    "m17": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "M17",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "m17",
+     "webview": false
+    },
+    "nxdn": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "NXDN",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "nxdn",
+     "webview": false
+    },
+    "p25": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "P25",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "p25",
+     "webview": false
+    },
+    "svxlink": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "SvxLink NA",
+     "page_url": "https://north.america.svxlink.net/",
+     "page_w": 0,
+     "poll": 5,
+     "tgs": "",
+     "type": "svx",
+     "url": "https://north.america.svxlink.net",
+     "webview": false
+    },
+    "tgif": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "history": 10,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "TGIF",
+     "nc_lists": [
+      "NET_TGIF",
+      "DMR"
+     ],
+     "page_url": "https://prime.tgif.network/lastheard-v3.php",
+     "page_w": 0,
+     "path": "/socket.io",
+     "poll": 15,
+     "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+     "tgs": "",
+     "type": "tgif",
+     "url": "https://prime.tgif.network",
+     "utc": true,
+     "webview": false
+    },
+    "ysf": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "YSF",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "ysf",
+     "webview": false
+    }
+   },
+   "server": {
+    "allow_wan": false,
+    "https": true
+   },
+   "slots": [
+    "aslfav",
+    "brandmeister",
+    "tgif",
+    "ysf"
+   ],
+   "view_open": false
+  },
+  "keep": {
+   "ok": {
+    "active": {
+     "all": false,
+     "fs": 100,
+     "hide": false,
+     "off": [],
+     "w": 0
+    },
+    "favs": {
+     "column": true,
+     "fs": 100,
+     "source": "auto",
+     "w": 0
+    },
+    "lh_from": {},
+    "nc_skip": [],
+    "networks": {
+     "aslfav": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "AllStar Favorites",
+      "nc_lists": [
+       "ASL"
+      ],
+      "page_url": "https://stats.allstarlink.org/",
+      "page_w": 0,
+      "poll": 15,
+      "reload": 0,
+      "tgs": "",
+      "type": "aslnodes",
+      "url": "https://stats.allstarlink.org",
+      "webview": false
+     },
+     "brandmeister": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "history": 10,
+      "join": "everything",
+      "keep": 10,
+      "keep10": true,
+      "name": "STFU",
+      "nc_lists": [
+       "STFU"
+      ],
+      "page_url": "https://brandmeister.network/?page=lh",
+      "page_w": 0,
+      "path": "/lh",
+      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+      "tgs": "",
+      "type": "bm",
+      "url": "https://api.brandmeister.network",
+      "webview": false
+     },
+     "dstar": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "D-STAR",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "dstar",
+      "webview": false
+     },
+     "hamsunited": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 1188,
+      "crop_x": 56,
+      "crop_y": 1162,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "Ham United",
+      "page_url": "https://hamunited.com/",
+      "page_w": 1300,
+      "path": "/socket.io",
+      "poll": 10,
+      "tg_names_url": "",
+      "tgs": "",
+      "type": "hu",
+      "tz": "America/Chicago",
+      "url": "https://hamunited.com/pages/home_live_data.php",
+      "utc": true,
+      "webview": false
+     },
+     "m17": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "M17",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "m17",
+      "webview": false
+     },
+     "nxdn": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "NXDN",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "nxdn",
+      "webview": false
+     },
+     "p25": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "P25",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "p25",
+      "webview": false
+     },
+     "svxlink": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "SvxLink NA",
+      "page_url": "https://north.america.svxlink.net/",
+      "page_w": 0,
+      "poll": 5,
+      "tgs": "",
+      "type": "svx",
+      "url": "https://north.america.svxlink.net",
+      "webview": false
+     },
+     "tgif": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "history": 10,
+      "join": "",
+      "keep": 7,
+      "keep10": true,
+      "name": "TGIF",
+      "nc_lists": [
+       "NET_TGIF",
+       "DMR"
+      ],
+      "page_url": "https://prime.tgif.network/lastheard-v3.php",
+      "page_w": 0,
+      "path": "/socket.io",
+      "poll": 15,
+      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+      "tgs": "",
+      "type": "tgif",
+      "url": "https://prime.tgif.network",
+      "utc": true,
+      "webview": false
+     },
+     "ysf": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "YSF",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "ysf",
+      "webview": false
+     }
+    },
+    "server": {
+     "allow_wan": false,
+     "https": true
+    },
+    "slots": [
+     "aslfav",
+     "brandmeister",
+     "tgif",
+     "ysf"
+    ],
+    "view_open": false
+   }
+  },
+  "look": {
+   "ok": {
+    "active": {
+     "all": false,
+     "fs": 100,
+     "hide": false,
+     "off": [],
+     "w": 0
+    },
+    "favs": {
+     "column": true,
+     "fs": 100,
+     "source": "auto",
+     "w": 0
+    },
+    "lh_from": {},
+    "nc_skip": [],
+    "networks": {
+     "aslfav": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "AllStar Favorites",
+      "nc_lists": [
+       "ASL"
+      ],
+      "page_url": "https://stats.allstarlink.org/",
+      "page_w": 0,
+      "poll": 15,
+      "reload": 0,
+      "tgs": "",
+      "type": "aslnodes",
+      "url": "https://stats.allstarlink.org",
+      "webview": false
+     },
+     "brandmeister": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "history": 10,
+      "join": "everything",
+      "keep": 10,
+      "keep10": true,
+      "name": "STFU",
+      "nc_lists": [
+       "STFU"
+      ],
+      "page_url": "https://brandmeister.network/?page=lh",
+      "page_w": 0,
+      "path": "/lh",
+      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+      "tgs": "",
+      "type": "bm",
+      "url": "https://api.brandmeister.network",
+      "webview": false
+     },
+     "dstar": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "D-STAR",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "dstar",
+      "webview": false
+     },
+     "hamsunited": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 1188,
+      "crop_x": 56,
+      "crop_y": 1162,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "Ham United",
+      "page_url": "https://hamunited.com/",
+      "page_w": 1300,
+      "path": "/socket.io",
+      "poll": 10,
+      "tg_names_url": "",
+      "tgs": "",
+      "type": "hu",
+      "tz": "America/Chicago",
+      "url": "https://hamunited.com/pages/home_live_data.php",
+      "utc": true,
+      "webview": false
+     },
+     "m17": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "M17",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "m17",
+      "webview": false
+     },
+     "nxdn": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "NXDN",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "nxdn",
+      "webview": false
+     },
+     "p25": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "P25",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "p25",
+      "webview": false
+     },
+     "svxlink": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "SvxLink NA",
+      "page_url": "https://north.america.svxlink.net/",
+      "page_w": 0,
+      "poll": 5,
+      "tgs": "",
+      "type": "svx",
+      "url": "https://north.america.svxlink.net",
+      "webview": false
+     },
+     "tgif": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "history": 10,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "TGIF",
+      "nc_lists": [
+       "NET_TGIF",
+       "DMR"
+      ],
+      "page_url": "https://prime.tgif.network/lastheard-v3.php",
+      "page_w": 0,
+      "path": "/socket.io",
+      "poll": 15,
+      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+      "tgs": "",
+      "type": "tgif",
+      "url": "https://prime.tgif.network",
+      "utc": true,
+      "webview": false
+     },
+     "ysf": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "YSF",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "ysf",
+      "webview": false
+     }
+    },
+    "server": {
+     "allow_wan": false,
+     "https": true
+    },
+    "slots": [
+     "aslfav",
+     "brandmeister",
+     "tgif",
+     "ysf"
+    ],
+    "view_open": false
+   }
+  },
+  "no_networks": {
+   "error": "no networks given"
+  },
+  "public": {
+   "active": {
+    "all": false,
+    "fs": 100,
+    "hide": false,
+    "off": [],
+    "w": 0
+   },
+   "favs": {
+    "column": true,
+    "fs": 100,
+    "source": "auto",
+    "w": 0
+   },
+   "lh_from": {},
+   "nc_skip": [],
+   "networks": {
+    "aslfav": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "AllStar Favorites",
+     "nc_lists": [
+      "ASL"
+     ],
+     "page_url": "https://stats.allstarlink.org/",
+     "page_w": 0,
+     "poll": 15,
+     "reload": 0,
+     "tgs": "",
+     "type": "aslnodes",
+     "url": "https://stats.allstarlink.org",
+     "webview": false
+    },
+    "brandmeister": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "history": 10,
+     "join": "everything",
+     "keep": 10,
+     "keep10": true,
+     "name": "STFU",
+     "nc_lists": [
+      "STFU"
+     ],
+     "page_url": "https://brandmeister.network/?page=lh",
+     "page_w": 0,
+     "path": "/lh",
+     "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+     "tgs": "",
+     "type": "bm",
+     "url": "https://api.brandmeister.network",
+     "webview": false
+    },
+    "dstar": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "D-STAR",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "dstar",
+     "webview": false
+    },
+    "hamsunited": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 1188,
+     "crop_x": 56,
+     "crop_y": 1162,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "Ham United",
+     "page_url": "https://hamunited.com/",
+     "page_w": 1300,
+     "path": "/socket.io",
+     "poll": 10,
+     "tg_names_url": "",
+     "tgs": "",
+     "type": "hu",
+     "tz": "America/Chicago",
+     "url": "https://hamunited.com/pages/home_live_data.php",
+     "utc": true,
+     "webview": false
+    },
+    "m17": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "M17",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "m17",
+     "webview": false
+    },
+    "nxdn": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "NXDN",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "nxdn",
+     "webview": false
+    },
+    "p25": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "P25",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "p25",
+     "webview": false
+    },
+    "svxlink": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "SvxLink NA",
+     "page_url": "https://north.america.svxlink.net/",
+     "page_w": 0,
+     "poll": 5,
+     "tgs": "",
+     "type": "svx",
+     "url": "https://north.america.svxlink.net",
+     "webview": false
+    },
+    "tgif": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "event": "",
+     "hist10": true,
+     "history": 10,
+     "join": "",
+     "keep": 10,
+     "keep10": true,
+     "name": "TGIF",
+     "nc_lists": [
+      "NET_TGIF",
+      "DMR"
+     ],
+     "page_url": "https://prime.tgif.network/lastheard-v3.php",
+     "page_w": 0,
+     "path": "/socket.io",
+     "poll": 15,
+     "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+     "tgs": "",
+     "type": "tgif",
+     "url": "https://prime.tgif.network",
+     "utc": true,
+     "webview": false
+    },
+    "ysf": {
+     "all_tgs": false,
+     "calls": "",
+     "crop_w": 0,
+     "crop_x": 0,
+     "crop_y": 0,
+     "enabled": true,
+     "hist10": true,
+     "keep": 10,
+     "keep10": true,
+     "name": "YSF",
+     "page_url": "",
+     "page_w": 0,
+     "poll": 30,
+     "reload": 0,
+     "tgs": "",
+     "type": "ysf",
+     "webview": false
+    }
+   },
+   "slots": [
+    "aslfav",
+    "brandmeister",
+    "tgif",
+    "ysf"
+   ],
+   "view_open": false
+  },
+  "rename": {
+   "ok": {
+    "active": {
+     "all": false,
+     "fs": 100,
+     "hide": false,
+     "off": [],
+     "w": 0
+    },
+    "favs": {
+     "column": true,
+     "fs": 100,
+     "source": "auto",
+     "w": 0
+    },
+    "lh_from": {},
+    "nc_skip": [],
+    "networks": {
+     "aslfav": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "AllStar Favorites",
+      "nc_lists": [
+       "ASL"
+      ],
+      "page_url": "https://stats.allstarlink.org/",
+      "page_w": 0,
+      "poll": 15,
+      "reload": 0,
+      "tgs": "",
+      "type": "aslnodes",
+      "url": "https://stats.allstarlink.org",
+      "webview": false
+     },
+     "brandmeister": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "history": 10,
+      "join": "everything",
+      "keep": 10,
+      "keep10": true,
+      "name": "STFU",
+      "nc_lists": [
+       "STFU"
+      ],
+      "page_url": "https://brandmeister.network/?page=lh",
+      "page_w": 0,
+      "path": "/lh",
+      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+      "tgs": "",
+      "type": "bm",
+      "url": "https://api.brandmeister.network",
+      "webview": false
+     },
+     "dstar": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "D-STAR",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "dstar",
+      "webview": false
+     },
+     "hamsunited": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 1188,
+      "crop_x": 56,
+      "crop_y": 1162,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "Ham United",
+      "page_url": "https://hamunited.com/",
+      "page_w": 1300,
+      "path": "/socket.io",
+      "poll": 10,
+      "tg_names_url": "",
+      "tgs": "",
+      "type": "hu",
+      "tz": "America/Chicago",
+      "url": "https://hamunited.com/pages/home_live_data.php",
+      "utc": true,
+      "webview": false
+     },
+     "m17": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "M17",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "m17",
+      "webview": false
+     },
+     "nxdn": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "NXDN",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "nxdn",
+      "webview": false
+     },
+     "p25": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "P25",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "p25",
+      "webview": false
+     },
+     "svxlink": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "SvxLink NA",
+      "page_url": "https://north.america.svxlink.net/",
+      "page_w": 0,
+      "poll": 5,
+      "tgs": "",
+      "type": "svx",
+      "url": "https://north.america.svxlink.net",
+      "webview": false
+     },
+     "tgif": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "history": 10,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "TGIF Live",
+      "nc_lists": [
+       "NET_TGIF",
+       "DMR"
+      ],
+      "page_url": "https://prime.tgif.network/lastheard-v3.php",
+      "page_w": 0,
+      "path": "/socket.io",
+      "poll": 15,
+      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+      "tgs": "",
+      "type": "tgif",
+      "url": "https://prime.tgif.network",
+      "utc": true,
+      "webview": false
+     },
+     "ysf": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "YSF",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "ysf",
+      "webview": false
+     }
+    },
+    "server": {
+     "allow_wan": false,
+     "https": true
+    },
+    "slots": [
+     "aslfav",
+     "brandmeister",
+     "tgif",
+     "ysf"
+    ],
+    "view_open": false
+   }
+  },
+  "same": {
+   "ok": {
+    "active": {
+     "all": false,
+     "fs": 100,
+     "hide": false,
+     "off": [],
+     "w": 0
+    },
+    "favs": {
+     "column": true,
+     "fs": 100,
+     "source": "auto",
+     "w": 0
+    },
+    "lh_from": {},
+    "nc_skip": [],
+    "networks": {
+     "aslfav": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "AllStar Favorites",
+      "nc_lists": [
+       "ASL"
+      ],
+      "page_url": "https://stats.allstarlink.org/",
+      "page_w": 0,
+      "poll": 15,
+      "reload": 0,
+      "tgs": "",
+      "type": "aslnodes",
+      "url": "https://stats.allstarlink.org",
+      "webview": false
+     },
+     "brandmeister": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "history": 10,
+      "join": "everything",
+      "keep": 10,
+      "keep10": true,
+      "name": "STFU",
+      "nc_lists": [
+       "STFU"
+      ],
+      "page_url": "https://brandmeister.network/?page=lh",
+      "page_w": 0,
+      "path": "/lh",
+      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+      "tgs": "",
+      "type": "bm",
+      "url": "https://api.brandmeister.network",
+      "webview": false
+     },
+     "dstar": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "D-STAR",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "dstar",
+      "webview": false
+     },
+     "hamsunited": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 1188,
+      "crop_x": 56,
+      "crop_y": 1162,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "Ham United",
+      "page_url": "https://hamunited.com/",
+      "page_w": 1300,
+      "path": "/socket.io",
+      "poll": 10,
+      "tg_names_url": "",
+      "tgs": "",
+      "type": "hu",
+      "tz": "America/Chicago",
+      "url": "https://hamunited.com/pages/home_live_data.php",
+      "utc": true,
+      "webview": false
+     },
+     "m17": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "M17",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "m17",
+      "webview": false
+     },
+     "nxdn": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "NXDN",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "nxdn",
+      "webview": false
+     },
+     "p25": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "P25",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "p25",
+      "webview": false
+     },
+     "svxlink": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "SvxLink NA",
+      "page_url": "https://north.america.svxlink.net/",
+      "page_w": 0,
+      "poll": 5,
+      "tgs": "",
+      "type": "svx",
+      "url": "https://north.america.svxlink.net",
+      "webview": false
+     },
+     "tgif": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "event": "",
+      "hist10": true,
+      "history": 10,
+      "join": "",
+      "keep": 10,
+      "keep10": true,
+      "name": "TGIF",
+      "nc_lists": [
+       "NET_TGIF",
+       "DMR"
+      ],
+      "page_url": "https://prime.tgif.network/lastheard-v3.php",
+      "page_w": 0,
+      "path": "/socket.io",
+      "poll": 15,
+      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+      "tgs": "",
+      "type": "tgif",
+      "url": "https://prime.tgif.network",
+      "utc": true,
+      "webview": false
+     },
+     "ysf": {
+      "all_tgs": false,
+      "calls": "",
+      "crop_w": 0,
+      "crop_x": 0,
+      "crop_y": 0,
+      "enabled": true,
+      "hist10": true,
+      "keep": 10,
+      "keep10": true,
+      "name": "YSF",
+      "page_url": "",
+      "page_w": 0,
+      "poll": 30,
+      "reload": 0,
+      "tgs": "",
+      "type": "ysf",
+      "webview": false
+     }
+    },
+    "server": {
+     "allow_wan": false,
+     "https": true
+    },
+    "slots": [
+     "aslfav",
+     "brandmeister",
+     "tgif",
+     "ysf"
+    ],
+    "view_open": false
+   }
+  }
+ },
+ "tune": {
+  "fav:0": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Hams",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Hams",
+     "mode": "DMR",
+     "net": "TGIF Two",
+     "num": "31665"
+    }
+   ]
+  },
+  "fav:1": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Parrot",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Parrot",
+     "mode": "DMR",
+     "net": "TGIF Two",
+     "num": "9990"
+    }
+   ]
+  },
+  "fav:10": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Ham Radio",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Ham Radio",
+     "mode": "ZELLO",
+     "num": "ham radio channel"
+    }
+   ]
+  },
+  "fav:11": {
+   "code": 404,
+   "reply": {
+    "error": "That favorite is gone - the list changed.",
+    "ok": false
+   },
+   "sent": []
+  },
+  "fav:2": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Hams",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Hams",
+     "mode": "DMR",
+     "net": "Ham United",
+     "num": "31665"
+    }
+   ]
+  },
+  "fav:3": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned World",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "World",
+     "mode": "STFU",
+     "num": "91"
+    }
+   ]
+  },
+  "fav:4": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Hub",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Hub",
+     "mode": "ASL",
+     "num": "2560"
+    }
+   ]
+  },
+  "fav:5": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Echo test",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Echo test",
+     "mode": "EchoLink",
+     "num": "9999"
+    }
+   ]
+  },
+  "fav:6": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Chat",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Chat",
+     "mode": "SVX",
+     "num": "240"
+    }
+   ]
+  },
+  "fav:7": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned America Link",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "America Link",
+     "mode": "YSF",
+     "num": "US-AMERICA"
+    }
+   ]
+  },
+  "fav:8": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned Ref 1",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "Ref 1",
+     "mode": "DSTAR",
+     "num": "REF001CL"
+    }
+   ]
+  },
+  "fav:9": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned M17 USA",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "M17 USA",
+     "mode": "M17",
+     "module": "C",
+     "num": "M17-USA"
+    }
+   ]
+  },
+  "net:brandmeister:3100:": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned TG 3100",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "fav-tune",
+     "label": "TG 3100",
+     "mode": "STFU",
+     "num": "3100"
+    }
+   ]
+  },
+  "net:hamsunited:31665:": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned TG 31665",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "tune-status"
+    },
+    {
+     "action": "fav-tune",
+     "label": "TG 31665",
+     "mode": "DMR",
+     "net": "Ham United",
+     "num": "31665"
+    }
+   ]
+  },
+  "net:nope:1:": {
+   "code": 404,
+   "reply": {
+    "error": "No such network.",
+    "ok": false
+   },
+   "sent": []
+  },
+  "net:tgif:91:WW": {
+   "code": 200,
+   "reply": {
+    "message": "Tuned WW",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "tune-status"
+    },
+    {
+     "action": "fav-tune",
+     "label": "WW",
+     "mode": "DMR",
+     "net": "TGIF Two",
+     "num": "91"
+    }
+   ]
+  }
+ }
+}
