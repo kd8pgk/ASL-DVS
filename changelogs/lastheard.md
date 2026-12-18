@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_37_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_38_0_20261218.py`. Newest entries first.
+
+## 0.38.0 (2026-12-18)
+
+- **One login with Node Talker.** Last Heard now keeps its logins in the node's shared login file (`/run/asl_dvs/auth_session.json`) with the shared `asl_dvs_session` cookie, as Node Talker, Node Controller, SysMon and Node Monitor do (the `auth_*` functions, `sess_tokens_from` and `sess_cookies_set` from `shared/confio.py`). Logging in on Node Talker logs you in on Last Heard and the other way round, also in Node Talker Mobile's Last Heard pane, whose WebView shares the app's cookies; this works with every other tool off, since the tool that logs in creates the file. As everywhere, a logout on any of them ends every session. Failed logins count together with the other tools. The old `lastheard_session` cookie is no longer read, so you log in once more after the update.
 
 ## 0.37.0 (2026-12-18)
 

@@ -14,6 +14,8 @@ WORK = tempfile.mkdtemp(prefix="sess_shared_")
 os.environ["NODECONTROL_CONFIG_DIR"] = os.path.join(WORK, "nc")
 os.environ["NODETALKER_CONFIG_DIR"] = os.path.join(WORK, "nt")
 os.environ.setdefault("SYSMON_CONFIG_DIR", os.path.join(WORK, "sm"))
+os.environ["LASTHEARD_CONFIG_DIR"] = os.path.join(WORK, "lh")
+os.environ["LASTHEARD_RUN_DIR"] = os.path.join(WORK, "lhrun")
 SHARED_DIR = Path(WORK) / "run"
 SHARED_FILE = SHARED_DIR / "auth_session.json"
 
@@ -37,6 +39,7 @@ NC_FULL = load("nodecontrol_v[0-9]*.py", "ss_ncf")
 SM_FULL = load("sysmon_v[0-9]*.py", "ss_smf")
 NM = load("nodemon_v[0-9]*.py", "ss_nm")
 NT = load("nodetalker_v[0-9]*.py", "ss_nt")
+LH = load("lastheard_v[0-9]*.py", "ss_lh")
 T0 = 3_000_000.0
 
 
@@ -217,7 +220,7 @@ class SharedFileFull(SharedFile):
 
 
 class FourTools(unittest.TestCase):
-    TOOLS = (("NC", NC_PI), ("SM", SM_PI), ("NCF", NC_FULL), ("SMF", SM_FULL), ("NM", NM), ("NT", NT))
+    TOOLS = (("NC", NC_PI), ("SM", SM_PI), ("NCF", NC_FULL), ("SMF", SM_FULL), ("NM", NM), ("NT", NT), ("LH", LH))
 
     def setUp(self):
         put({"sessions": {}, "failures": {}, "locked": {}})
@@ -235,11 +238,15 @@ class FourTools(unittest.TestCase):
                 p.stop()
 
     def fail(self, mod, ip):
+        if mod is LH:
+            return mod._record_failure(ip)
         if mod in (NM, NT):
             return mod._record_auth_failure(ip)
         return mod._login_record_failure(ip)
 
     def wait(self, mod, ip):
+        if mod is LH:
+            return mod._lockout_remaining(ip)
         if mod in (NM, NT):
             return mod._auth_lockout_remaining(ip)
         until = mod._login_is_locked(ip)
@@ -270,7 +277,7 @@ class FourTools(unittest.TestCase):
                         self.assertFalse(other._check_session(t))
 
     def test_tokens_are_only_kept_as_hashes(self):
-        for name, mod in (("NM", NM), ("NT", NT)):
+        for name, mod in (("NM", NM), ("NT", NT), ("LH", LH)):
             token, _ = mod._issue_session()
             self.assertNotIn(token, SHARED_FILE.read_text())
             self.assertIn(mod.sess_digest(token), raw()["sessions"])
@@ -283,12 +290,13 @@ class FourTools(unittest.TestCase):
                 token, _ = mod._issue_session()
                 self.assertTrue(mod._check_session(token))
             for _, other in self.TOOLS:
-                with mock.patch.object(other, "_read_shadow_hash", return_value="$6$bbb"):
+                shadow = "read_shadow_hash" if other is LH else "_read_shadow_hash"
+                with mock.patch.object(other, shadow, return_value="$6$bbb"):
                     other._stamp_cache[0] = 0.0
                     self.assertFalse(other._check_session(token))
 
     def test_the_session_expires_after_twelve_idle_hours_and_has_no_hard_cap(self):
-        for name, mod in (("NM", NM), ("NT", NT)):
+        for name, mod in (("NM", NM), ("NT", NT), ("LH", LH)):
             token, _ = self.run_at(T0, mod._issue_session)
             self.assertTrue(self.run_at(T0 + 12 * 3600 - 60, lambda: NC_PI._check_session(token)))
             self.assertTrue(self.run_at(T0 + 24 * 3600 - 120, lambda: mod._check_session(token)))
@@ -296,7 +304,7 @@ class FourTools(unittest.TestCase):
             self.assertFalse(self.run_at(T0 + 12 * 3600 + 60, lambda: mod._check_session(dead)))
 
     def test_the_cookie_is_refreshed_about_hourly(self):
-        for name, mod in (("NM", NM), ("NT", NT)):
+        for name, mod in (("NM", NM), ("NT", NT), ("LH", LH)):
             token, _ = self.run_at(T0, mod._issue_session)
 
             def probe(t):
@@ -307,7 +315,7 @@ class FourTools(unittest.TestCase):
             self.assertGreater(age, 0)
 
     def test_failed_logins_on_different_tools_count_together(self):
-        order = [NM, NT, NC_PI, SM_FULL, NM, NT, NC_FULL, SM_PI]
+        order = [NM, NT, NC_PI, SM_FULL, LH, NT, NC_FULL, SM_PI]
         waits = []
         for mod in order:
             self.run_at(T0, lambda: self.fail(mod, "10.1.1.1"))
@@ -358,6 +366,14 @@ class FourTools(unittest.TestCase):
         self.assertTrue(NM._check_session(token, "10.9.9.9"))
         self.assertFalse(NM._check_session(token, "10.8.8.8"))
         self.assertFalse(NM._check_session(token, "10.9.9.9"))
+
+    def test_last_heard_and_node_talker_share_one_login(self):
+        token, _ = LH._issue_session()
+        self.assertTrue(NT._check_session(token))
+        token2, _ = NT._issue_session()
+        self.assertTrue(LH._check_session(token2))
+        self.assertEqual(LH._revoke_all_sessions(), 2)
+        self.assertFalse(NT._check_session(token2))
 
     def test_a_session_from_another_tool_is_not_bound_to_an_address(self):
         token, _ = NT._issue_session()

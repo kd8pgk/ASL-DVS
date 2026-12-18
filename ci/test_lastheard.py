@@ -7,6 +7,7 @@ import http.server
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socketserver
 import stat
@@ -32,6 +33,7 @@ spec = importlib.util.spec_from_file_location("lastheard_under_test", PATH)
 lh = importlib.util.module_from_spec(spec)
 sys.modules["lastheard_under_test"] = lh
 spec.loader.exec_module(lh)
+lh._SHARED_AUTH_DIR = os.path.join(TMP, "auth")
 
 
 REAL_TIME = time.time
@@ -2569,8 +2571,7 @@ class HttpCase(unittest.TestCase):
         cls.httpd.server_close()
 
     def setUp(self):
-        lh._lock_state.clear()
-        lh._revoke_all_sessions()
+        lh.auth_shared_mutate(lambda d: d.clear())
         lh.HUB.settings["view_open"] = False
 
     def req(self, method, path, body=None, headers=None):
@@ -2654,12 +2655,41 @@ class HttpCase(unittest.TestCase):
     def test_whoami_does_not_renew(self):
         cookie = self.login()
         token = cookie.split("=", 1)[1]
-        rec = lh._sessions[lh.sess_digest(token)]
-        rec["idle"] -= 100
-        before = rec["idle"]
+        key = lh.sess_digest(token)
+
+        def older(d):
+            d["sessions"][key] -= 100
+        before = lh.auth_shared_mutate(older)["sessions"][key]
         st, _, body = self.req("GET", "/api/whoami", headers={"Cookie": cookie})
         self.assertTrue(json.loads(body)["auth"])
-        self.assertEqual(rec["idle"], before)
+        self.assertEqual(lh.auth_shared_mutate(lambda d: None)["sessions"][key], before)
+
+    def test_a_node_talker_login_opens_last_heard(self):
+        nt_path = sorted(glob.glob(os.path.join(ROOT, "nodetalker_v[0-9]*.py")),
+                         key=lambda f: [int(x) for x in re.findall(r"\d+", os.path.basename(f))[:3]])[-1]
+        os.environ.setdefault("NODETALKER_CONFIG_DIR", os.path.join(TMP, "nt"))
+        nspec = importlib.util.spec_from_file_location("nt_for_lastheard", nt_path)
+        nt = importlib.util.module_from_spec(nspec)
+        sys.modules["nt_for_lastheard"] = nt
+        nspec.loader.exec_module(nt)
+        nt._SHARED_AUTH_DIR = lh._SHARED_AUTH_DIR
+        with unittest.mock.patch.object(nt, "_pw_stamp", lambda: "stamp"):
+            token, _ = nt._issue_session()
+            set_cookies = nt.sess_cookies_set(nt._SESSION_COOKIE_NAME, token, 3600, True, True)
+        for c in set_cookies:
+            st, _, body = self.req("GET", "/api/whoami", headers={"Cookie": c.split(";")[0]})
+            self.assertTrue(json.loads(body)["auth"], c)
+        self.req("POST", "/api/logout", headers={"Cookie": set_cookies[0].split(";")[0]})
+        with unittest.mock.patch.object(nt, "_pw_stamp", lambda: "stamp"):
+            self.assertFalse(nt._check_session(token))
+
+    def test_login_is_shared_through_the_node_file(self):
+        cookie = self.login()
+        self.assertTrue(cookie.startswith("asl_dvs_session="))
+        token, _ = lh.auth_issue(lh._SESS_POLICY, "stamp")
+        st, _, body = self.req("GET", "/api/whoami", headers={"Cookie": "asl_dvs_session=" + token})
+        self.assertTrue(json.loads(body)["auth"])
+        self.assertNotIn(token, open(os.path.join(lh._SHARED_AUTH_DIR, "auth_session.json")).read())
 
     def test_logout_ends_an_open_stream(self):
         cookie = self.login()
