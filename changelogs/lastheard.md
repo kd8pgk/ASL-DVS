@@ -1,6 +1,17 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_31_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_32_0_20261218.py`. Newest entries first.
+
+## 0.32.0 (2026-12-18)
+
+- **Columns sized from averages, no big gaps.** Network rows were time, a name that took all the spare width, and the talkgroup pushed to the right edge, so a wide column left a wide gap between the call and the talkgroup; Favorites did the same between the name and the number. Now the talkgroup (or number) sits right after the name, and the name column is as wide as the column's **average** callsign plus two characters (Favorites: the average name plus one). Spare width goes to the end of the row. A long call or name is still cut with "…" (the full text is in the row's tooltip); a long favorite name still wraps to two lines.
+- **Font follows the column.** Each column (network columns, Favorites, Active now, and the Active now and Favorites pages) works out its text size from its own width and the average length of its rows: column width ÷ (average row length × 0.58), kept between 13 and 18 px. About 220 px wide gives about 15 px; 280 px or more gives 18 px. Averages come from the rows on screen (at least 3, else a default per network type: callsign 6, talkgroup 8, M17 and D-STAR 9, YSF and AllStar 10; favorite name 13, number 6; Active now about 16 a line), in whole characters, so rows do not jitter.
+- **Favorites and Active now widths from averages** while their **Column width** slider is at Auto: Favorites about (name + number + 3) characters, 170 to 300 px; Active now about 16 characters, 170 to 280 px (it was 15% of the window). A Column width you set still fixes the width, and **Text size** still scales the automatic size. Phones keep full-width columns.
+- **Node Talker's favorites are a fixed list; Node Controller's scroll.** Which one applies follows where the favorites come from (Settings, Favorites, source: Node Talker, Node Controller, or Auto).
+  - **From Node Talker** (its 15 favorites): the Overview **Favorites** column and page stay in Node Talker's order and never move. A network column with its **All** box off shows one row per favorite talkgroup (or node on AllStar Favorites), in order, each with the last call heard on it, its time and the talkgroup button; a favorite not heard yet reads "not heard". A new key-up updates its own row in place instead of pushing the list down. Last Heard keeps the last key-up of each favorite even after it drops out of **Rows kept** (`/api/snapshot` adds `last` per network). The list scrolls only if the window is too short to hold it.
+  - **From Node Controller** (the favorites of every mode on the node): the Favorites column and page scroll like a feed: on the air first, then the most recently heard, then the rest in their own order. Favorites-only network columns stay the scrolling feed, as before.
+  - With **All** on, a network column is the scrolling feed either way. Reflector columns (M17, YSF, D-STAR, P25, NXDN) are always one row per favorite in order. The single network page keeps its feed.
+- Tests: `FixedListCase`, `test_fit_from_averages`.
 
 ## 0.31.0 (2026-12-18)
 
