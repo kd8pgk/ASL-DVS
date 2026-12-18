@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.47.0"
+VERSION = "0.48.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -4438,7 +4438,7 @@ def fav_items_lh(path=None, settings=None):
 
 
 def fav_auto_from(it):
-    if it.get("url"):
+    if m17_good_url(it.get("url")):
         return it["url"]
     cls = BOARD_FEEDS.get(it["mode"])
     watch = cls.watch_list([it]) if cls else []

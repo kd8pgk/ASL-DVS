@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_47_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_48_0_20261218.py`. Newest entries first.
+
+## 0.48.0 (2026-12-18)
+
+- **"Last heard from" shows only an address it can use.** In Settings, a reflector favorite's automatic "Last heard from" took the favorite's own dashboard address as it was, while the boards use it only when it is a plain http or https address (`m17_good_url`) and otherwise look it up. A favorite with a broken address (no scheme, a space, another scheme) showed that address, but the board read the looked-up one. `fav_auto_from` now uses the same check, so it shows what the board reads.
+- Tests: `test_dashboard_found_by_number_address_or_name`.
 
 ## 0.47.0 (2026-12-18)
 
