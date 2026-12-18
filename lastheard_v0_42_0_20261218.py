@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.41.0"
+VERSION = "0.42.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1626,7 +1626,7 @@ def apply_settings(new):
 
 
 def settings_info():
-    fav = read_nc_favorites()
+    fav = fav_nc()
     with HUB.lock:
         cur = _deepcopy(HUB.settings)
     nets = cur.get("networks", {})
@@ -4042,6 +4042,7 @@ class DstarFeed(BoardFeed):
         return dash_read(html, mem, now)
 
 
+BOARD_FEEDS = {"M17": M17Feed, "YSF": YsfFeed, "DSTAR": DstarFeed, "P25": P25Feed, "NXDN": NxdnFeed}
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
                 "html": HtmlTableFeed, "fdmr": FdmrFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
                 "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed, "dstar": DstarFeed,
@@ -4193,23 +4194,31 @@ def tuner_name(src):
     return "Node Talker" if src == "nt" else "Node Controller"
 
 
-def read_nc_favorites(path=None):
+def fav_lines(path, comments, header):
     try:
         with open(path or fav_path(), "r", encoding="utf-8", errors="replace") as f:
             text = f.read(1024 * 1024)
     except OSError:
         return None
-    lists, servers, section = OrderedDict(), [], None
+    out, section = [], None
     for raw in text.splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith(comments):
             continue
-        if line.startswith("[") and "]" in line:
+        if line.startswith("[") and "]" in line and header(line):
             section = line[1:line.index("]")].strip().upper()
             continue
-        if not section or "|" not in line:
-            continue
-        parts = [x.strip() for x in line.split("|")]
+        if section and "|" in line:
+            out.append((section, [x.strip() for x in line.split("|")]))
+    return out
+
+
+def read_nc_favorites(path=None):
+    lines = fav_lines(path, "#", lambda line: True)
+    if lines is None:
+        return None
+    lists, servers = OrderedDict(), []
+    for section, parts in lines:
         if section == "DMR_SERVERS":
             if len(parts) >= 3 and parts[0]:
                 servers.append({"name": parts[0][:40], "address": parts[2][:120],
@@ -4227,6 +4236,10 @@ def read_nc_favorites(path=None):
         if tg not in got:
             got.append(tg)
     return {"lists": lists, "servers": servers}
+
+
+def fav_nc(settings=None):
+    return read_nc_favorites(fav_path(settings))
 
 
 FAV_MAX = 60
@@ -4260,22 +4273,11 @@ def fav_dash_url(v):
 
 
 def fav_items(path=None):
-    try:
-        with open(path or fav_path(), "r", encoding="utf-8", errors="replace") as f:
-            text = f.read(1024 * 1024)
-    except OSError:
+    lines = fav_lines(path, ("#", ";"), lambda line: "|" not in line)
+    if lines is None:
         return None
-    servers, rows, section = {}, [], None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith(("#", ";")):
-            continue
-        if line.startswith("[") and "]" in line and "|" not in line:
-            section = line[1:line.index("]")].strip().upper()
-            continue
-        if not section or "|" not in line:
-            continue
-        parts = [x.strip() for x in line.split("|")]
+    servers, rows = {}, []
+    for section, parts in lines:
         if section == "DMR_SERVERS":
             if len(parts) >= 3 and parts[0]:
                 servers.setdefault(nc_key(parts[0]), parts[0][:40])
@@ -4329,6 +4331,8 @@ def fav_items(path=None):
 
 
 REF_MODES = ("M17", "YSF", "DSTAR", "P25", "NXDN")
+FAV_NET_TYPES = {"ASL": "aslnodes", "SVX": "svx", "M17": "m17", "YSF": "ysf", "DSTAR": "dstar", "P25": "p25",
+                 "NXDN": "nxdn"}
 LH_FROM_MAX = 120
 LH_FROM_NETS = 6
 
@@ -4388,22 +4392,19 @@ def fav_items_lh(path=None, settings=None):
 
 
 def fav_auto_from(it):
-    mode, num = it["mode"], it["num"]
     if it.get("url"):
         return it["url"]
-    if mode == "M17":
-        return m17_hosts().get(num.upper(), "")
-    if mode == "YSF":
-        return ysf_dash(num, it.get("ref"), ysf_hosts())
-    if mode == "DSTAR":
-        return dstar_guess_url(dstar_split(num)[0])
-    if mode in ("P25", "NXDN"):
-        return tg_guess_url(tg_hosts(hosts_files(mode, TG_HOSTS[mode])).get(num))
-    return ""
+    cls = BOARD_FEEDS.get(it["mode"])
+    watch = cls.watch_list([it]) if cls else []
+    if not watch:
+        return ""
+    feed = cls("fav", {})
+    key, info = watch[0]
+    return feed.guess_url(key[0], info, feed.hosts())
 
 
 def fav_lists(settings):
-    fav = read_nc_favorites(fav_path(settings))
+    fav = fav_nc(settings)
     over = lh_from_get(settings)
     names = {nid: nd.get("name") or nid for nid, nd in settings["networks"].items()}
     out = {}
@@ -4435,20 +4436,9 @@ def fav_nets(item, settings, fav):
     for nid, nd in settings["networks"].items():
         if not nd.get("enabled"):
             continue
-        t = nd.get("type")
         if mode == "STFU" and nid == "brandmeister":
             out.append(nid)
-        elif mode == "ASL" and t == "aslnodes":
-            out.append(nid)
-        elif mode == "SVX" and t == "svx":
-            out.append(nid)
-        elif mode == "M17" and t == "m17":
-            out.append(nid)
-        elif mode == "YSF" and t == "ysf":
-            out.append(nid)
-        elif mode == "DSTAR" and t == "dstar":
-            out.append(nid)
-        elif mode in ("P25", "NXDN") and t == mode.lower():
+        elif mode in FAV_NET_TYPES and nd.get("type") == FAV_NET_TYPES[mode]:
             out.append(nid)
         elif mode == "DMR" and item["net"] and nid != "brandmeister" and \
                 any(s.get("name", "").strip().lower() == item["net"].lower() for s in tune_servers(nid, nd, fav)):
@@ -4460,7 +4450,7 @@ def fav_snapshot(settings):
     src = fav_source(settings)
     favs = settings.get("favs") or DEFAULT_FAVS
     items = fav_items_lh(fav_path(settings), settings) or []
-    fav = read_nc_favorites(fav_path(settings))
+    fav = fav_nc(settings)
     for it in items:
         it["nets"] = fav_nets(it, settings, fav)
         it.pop("from", None)
@@ -4608,7 +4598,7 @@ def nc_networks(settings, fav):
 
 
 def nc_fill(settings, fav=None):
-    fav = fav if fav is not None else read_nc_favorites(fav_path(settings))
+    fav = fav if fav is not None else fav_nc(settings)
     if fav is None:
         changed = False
         for nd in settings["networks"].values():
@@ -4886,7 +4876,7 @@ def tune_plan(nid, nd, fav):
 
 
 def tune_info(settings, fav=None):
-    fav = fav if fav is not None else read_nc_favorites(fav_path(settings))
+    fav = fav if fav is not None else fav_nc(settings)
     out = {}
     for nid, nd in settings["networks"].items():
         p = tune_plan(nid, nd, fav)
@@ -4953,7 +4943,7 @@ def fav_on(items, status):
 
 def tune_status(settings):
     src = fav_source(settings)
-    fav = read_nc_favorites(fav_path(settings))
+    fav = fav_nc(settings)
     status = cached_status(src)
     items = fav_items(fav_path(settings)) or []
     return {"ok": True, "tune": tune_info(settings, fav), "on": tune_now(settings, fav, status),
@@ -5020,7 +5010,7 @@ def do_tune(nid, num, name=""):
     if not nd:
         return 404, {"ok": False, "error": "No such network."}
     src = fav_source(cur)
-    plan = tune_plan(nid, nd, read_nc_favorites(fav_path(cur)))
+    plan = tune_plan(nid, nd, fav_nc(cur))
     if not plan:
         return 400, {"ok": False, "error": "%s cannot tune from here." % (nd.get("name") or nid)}
     if "only" in plan and num not in plan["only"]:
@@ -5108,7 +5098,7 @@ def do_fav_tune(index):
         return 404, {"ok": False, "error": "That favorite is gone - the list changed."}
     it = items[index]
     status = dvs_status() if src == "nc" and it["mode"] == "DMR" and not it["net"] else {}
-    body, err = fav_body(src, it, read_nc_favorites(fav_path(cur)), status)
+    body, err = fav_body(src, it, fav_nc(cur), status)
     if body is None:
         return 400, {"ok": False, "error": err}
     busy = _tune_begin()
@@ -5364,7 +5354,7 @@ class Handler(BaseHTTPRequestHandler):
             if authed:
                 with HUB.lock:
                     cur = _deepcopy(HUB.settings)
-                snap["tune"] = tune_info(cur, read_nc_favorites(fav_path(cur)))
+                snap["tune"] = tune_info(cur, fav_nc(cur))
             else:
                 with HUB.lock:
                     cur = _deepcopy(HUB.settings)
