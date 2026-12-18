@@ -1232,6 +1232,12 @@ class YsfHostsCase(unittest.TestCase):
         self.assertEqual(feed.base_url("55295", {"url": "http://own.example.org", "ref": ""}, feed.hosts()),
                          "http://own.example.org")
         self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "55295", "ref": ""}), "http://ysf.toads.site/")
+        self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "55295", "ref": "", "url": "http://own.example.org"}),
+                         "http://own.example.org")
+        for bad in ("javascript:alert(1)", "ftp://x.example", "own.example.org", "http://a b", "http://"):
+            self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "55295", "ref": "", "url": bad}),
+                             "http://ysf.toads.site/", bad)
+            self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "12345", "ref": "", "url": bad}), "", bad)
 
 
 class BoardCycle(unittest.TestCase):
