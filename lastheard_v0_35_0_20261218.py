@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.34.0"
+VERSION = "0.35.0"
 DATE_STR = "2026-12-17"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5374,7 +5374,7 @@ section.on{display:flex}
 #ov{flex-direction:row}
 #act{flex:1 1 0;min-width:0;container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
 #act:empty{display:none}
-#act .lab{position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+#act .lab{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
 .af{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);justify-content:start;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px solid #18283d;font-size:var(--fit)}
 .af .t{min-width:0;overflow:hidden;white-space:nowrap;color:var(--soft);font-family:var(--mono);font-size:.82em}
 .af .afn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:var(--soft);font:inherit;font-size:.82em;text-align:left;cursor:pointer}
@@ -5382,6 +5382,10 @@ section.on{display:flex}
 .af .c{min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.af .c a{color:inherit;text-decoration:none}.af .c a:hover{text-decoration:underline}
 .af .g{min-width:0;overflow:hidden;color:var(--cyan);font-family:var(--mono);font-size:.82em;white-space:nowrap}
 .af.live{background:rgba(0,255,176,.08);box-shadow:inset 3px 0 var(--green)}.af.live .c{color:var(--green)}
+.actp{min-height:26px;padding:.1rem .55rem;letter-spacing:.06em}.actp[aria-pressed=true]{color:var(--amber);border-color:var(--amber)}.actn,.actt .actn{color:var(--amber);font-size:var(--fs-xs);letter-spacing:.04em;text-transform:none;white-space:nowrap}.actt{display:inline-flex;align-items:center;gap:8px}
+#pgl .af{grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content) minmax(0,1fr)}
+.af .anm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.85em}
+@container (max-width:560px){#pgl .af{grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);row-gap:0}#pgl .af .anm{grid-column:2/-1}#pgl .af .anm:empty{display:none}}
 @container (max-width:240px){.af{grid-template-columns:auto minmax(0,1fr) auto;row-gap:1px;align-items:center}.af .t{grid-column:1;grid-row:1}.af .afn{grid-column:2;grid-row:1}.af .c{grid-column:1/3;grid-row:2}.af .g{grid-column:3;grid-row:1/3}}
 .colt{min-width:0;display:inline-flex;align-items:center;gap:6px;padding:2px 4px;margin:-2px -4px;background:none;border:0;border-radius:4px;color:var(--text);font:inherit;font-size:var(--fs-md);font-weight:700;letter-spacing:.06em;cursor:pointer;text-align:left}
 .colt span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -5440,7 +5444,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 #pg.act .pgl{display:block;padding:6px 0}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
 <section id="pg" class="solo" role="tabpanel">
-<div class="colh"><span class="dot live"></span><b id="pgname"></b><span class="n" id="pgcount"></span></div>
+<div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgtools" class="actt"></span><span class="n" id="pgcount"></span></div>
 <div class="msg" id="pgmsg"></div>
 <div class="wrap"><div class="pgl" id="pgl"></div></div>
 </section>
@@ -5655,24 +5659,28 @@ function favFit(){const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.labe
 function actFit(F){const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;return {an,ac,ag,need:8+an+1+ac+2+ag+3};}
 function feedEvict(F){const c={};F.forEach(x=>{c[x.n]=(c[x.n]||0)+1;});for(let i=F.length-1;i>=0;i--)if(c[F[i].n]>FEED_MIN){F.splice(i,1);return;}F.pop();}
 function actRows(){const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)).slice(0,FEED_MAX);}
-function afHtml(x){const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r);return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+'</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span></div>';}
+function fullName(n,r){const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;if(String(v||'').trim())return String(v).trim();const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);return it?String(it.label||''):'';}
+function actPauseBtn(){const p=!!S.actPaused,k=p?actRows().filter(x=>(x.r.t||0)>S.actPauseT).length:0,q=p?'Resume Active now'+(k?' ('+k+' new)':''):'Pause Active now: stop new entries moving the list';return '<button type="button" class="btn small actp" data-actp aria-pressed="'+p+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+(p?'Resume':'Pause')+'</button>'+(p?'<span class="actn">'+(k?k+' new':'paused')+'</span>':'');}
+function actPause(){if(S.actPaused){S.actPaused=false;S.actFrozen=null;}else{S.actFrozen=actRows();S.actPaused=true;S.actPauseT=S.actFrozen.reduce((m,x)=>Math.max(m,x.r.t||0),0);}paintActive();}
+function afHtml(x,full){const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=full?fullName(n,r):'';return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+'</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+'</span><span class="g">'+tgCell(n,r)+'</span>'+(full?'<span class="anm" title="'+esc(fn)+'">'+esc(fn)+'</span>':'')+'</div>';}
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
 function paintActive(){
   fitCols();
   paintFavs();
   const a=$('act');if(!a||!S.settings)return;
-  const F=actRows();if(S.menuBtn&&a.contains(S.menuBtn)){S.actHtml=F.map(afHtml).join('');paintPage();return;}
+  const F=S.actPaused&&S.actFrozen?S.actFrozen:actRows();
+  S.actHtml=F.map(x=>afHtml(x)).join('');
+  if(S.menuBtn&&a.contains(S.menuBtn)){paintPage();return;}
   S.actFit=actFit(F);setFit(a,S.actFit);
-  S.actHtml=F.map(afHtml).join('');
-  a.innerHTML='<div class="lab">Active now</div>'+(S.actHtml||'<div class="msg">Nothing heard yet.</div>');
+  a.innerHTML='<div class="lab"><span>Active now</span>'+actPauseBtn()+'</div>'+(S.actHtml||'<div class="msg">Nothing heard yet.</div>');
   paintPage();
 }
 function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
   if(pk==='act'){if(S.menuBtn&&l.contains(S.menuBtn))return;
-    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';const h=S.actHtml||'';l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
+    setFit(l,S.actFit||{need:18});$('pgname').textContent='Active now';$('pgtools').innerHTML=actPauseBtn();const h=(S.actPaused&&S.actFrozen?S.actFrozen:actRows()).map(x=>afHtml(x,true)).join('');l.innerHTML=h;$('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
     $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':'Nothing heard yet - no network is running, or all are off in Settings, Active now.';return;}
-  setFit(l,favFit());$('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
+  setFit(l,favFit());$('pgname').textContent='Favorites';$('pgtools').innerHTML='';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
   l.innerHTML=favOrder().map(i=>favHtml(items[i],i,now)).join('');$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
 }
@@ -5974,7 +5982,7 @@ $('tabs').addEventListener('click',e=>{
   const b=e.target.closest('button[data-tab]');if(b)show(b.dataset.tab);
 });
 document.addEventListener('click',e=>{const f=e.target.closest('button[data-fav]');if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}const b=e.target.closest('button[data-tune]');if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}});
-['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
+['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{if(e.target.closest('button[data-actp]')){actPause();return;}const b=e.target.closest('button[data-go]');if(b)show('net-'+b.dataset.go);}));
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});

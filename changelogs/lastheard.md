@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_34_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_35_0_20261218.py`. Newest entries first.
+
+## 0.35.0 (2026-12-18)
+
+- **Pause for Active now.** A **Pause** button sits to the right of the Active now title, on Overview and on the Active now page (Networks menu), and stops the list moving: what is on screen stays put while new key-ups keep arriving behind it. The button turns to **Resume** with the number of new entries waiting ("3 new"); **Resume** shows the list as it is now. Both buttons share one state. It pauses only Active now; the header's **Pause** still pauses everything.
+- **Full names on the Active now page.** The single page adds the full name after the number: a reflector's name (M17, YSF, D-STAR, P25, NXDN, as in your favorites), an AllStar node's location, or the talkgroup's name from the network (else your favorite's label for that talkgroup). Under 560 px wide the name goes on a second line. The Overview column stays without names.
+- Tests: `test_page_has_pause_and_full_names`.
 
 ## 0.34.0 (2026-12-18)
 

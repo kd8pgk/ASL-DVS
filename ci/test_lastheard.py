@@ -1592,6 +1592,26 @@ class FeedCase(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), ["aslfav", "tgif", "hamsunited", "svxlink", "dmr-g1", "brandmeister",
                                                   "ysf", "p25", "nxdn", "dstar", "m17", "mine"])
 
+    def test_page_has_pause_and_full_names(self):
+        for bit in ("function actPause(){", "data-actp", "if(e.target.closest('button[data-actp]')){actPause();return;}",
+                    "const F=S.actPaused&&S.actFrozen?S.actFrozen:actRows();", "function fullName(n,r){",
+                    "afHtml(x,true)", 'id="pgtools"', "#pgl .af{grid-template-columns:"):
+            self.assertIn(bit, lh.PAGE)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        page = lh.PAGE
+        i = page.index("function fullName(n,r){")
+        src = page[i:page.index("\n", i)]
+        js = ("const S={favs:{items:[{nets:['tgif'],num:'31665',label:'Hams'}]}};"
+              "const isM17=n=>n==='m17',isNodes=n=>n==='aslfav';" + src +
+              ";console.log(JSON.stringify([fullName('m17',{name:'New England',tgname:'Module B'}),"
+              "fullName('aslfav',{tgname:'Columbus, OH',name:'note'}),fullName('tgif',{tg:'91',tgname:'World'}),"
+              "fullName('tgif',{tg:'31665',tgname:''}),fullName('tgif',{tg:'3100',tgname:''})]))")
+        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), ["New England", "Columbus, OH", "World", "Hams", ""])
+
     def test_page_is_a_feed(self):
         for bit in ("function actRows(", "function afHtml(", "if(m.e==='fd')", "S.feed=Array.isArray(d.feed)",
                     "FEED_MAX=200", 'data-go="\'+esc(n)+\'"'):
