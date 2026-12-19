@@ -559,6 +559,45 @@ class SvxLinkCase(unittest.TestCase):
         self.assertGreaterEqual(dv["dur"], 20)
         self.assertEqual(lh.HUB.status["svxlink"]["state"], "live")
 
+    def test_status_every_poll_history_every_30s(self):
+        lh.HUB.settings = lh.default_settings()
+        clock, asked = [1000.0], []
+
+        class Stop:
+            def is_set(self):
+                return clock[0] >= 1000 + 64
+
+            def wait(self, t=None):
+                clock[0] += t
+                return self.is_set()
+
+        def get(url, timeout=20):
+            asked.append((clock[0], url.rsplit("/", 1)[-1]))
+            if url.endswith("/api/status"):
+                return svx_status({"DVSPH": (23556, int(clock[0] - 1007))} if 1010 <= clock[0] < 1020 else {})
+            return {"entries": []}
+        feed = lh.SvxFeed("svxlink", dict(lh.DEFAULT_NETWORKS["svxlink"], url="https://svx.invalid/"))
+        feed.stopping = Stop()
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get), \
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]), \
+                unittest.mock.patch.object(lh.HUB, "ingest"), unittest.mock.patch.object(lh.HUB, "ingest_many"):
+            feed.run()
+        self.assertEqual(lh.DEFAULT_NETWORKS["svxlink"]["poll"], 2)
+        self.assertEqual(sum(1 for _, u in asked if u == "status"), 32)
+        self.assertEqual([t for t, u in asked if u == "lastheard_data"], [1000.0, 1026.0, 1056.0])
+        self.assertEqual(lh.HUB.status["svxlink"]["msg"], "Live (every 2s)")
+
+    def test_old_default_poll_moves_to_2_once(self):
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": {"svxlink": {"poll": 5}, "hamsunited": {"poll": 5},
+                                    "svx2": {"type": "svx", "name": "Svx Two", "url": "https://s.invalid", "poll": 5, "poll2": True}}}, fh)
+        try:
+            n = lh.load_settings()["networks"]
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertEqual((n["svxlink"]["poll"], n["hamsunited"]["poll"], n["svx2"]["poll"]), (2, 5, 5))
+        self.assertTrue(lh.check_network("svxlink", {"poll": 5}, n["svxlink"])["poll2"])
+
     def test_type_is_known(self):
         self.assertIs(lh.FEED_CLASSES["svx"], lh.SvxFeed)
         self.assertIn("svxlink", lh.default_settings()["networks"])
@@ -1631,6 +1670,30 @@ def sweep_later():
     now = time.time() + lh.LIVE_SWEEP_SEC + 10
     with unittest.mock.patch.object(lh.time, "time", lambda: now):
         lh.HUB.sweep_live()
+
+
+class RowsKeptFull(unittest.TestCase):
+    def test_an_older_row_than_the_full_list_is_not_added_again(self):
+        lh.HUB.settings = lh.default_settings()
+        for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.active.prev, lh.HUB.seen):
+            d.clear()
+        lh.HUB.settings["networks"]["svxlink"]["keep"] = 5
+        q = lh.HUB.add_client()
+        try:
+            hist = [{"k": "h%d" % i, "t": 1000 + i * 60, "call": "W8A%d" % i, "tg": "91", "dur": 9} for i in range(8)]
+            lh.HUB.ingest_many("svxlink", [dict(r) for r in hist])
+            while not q.empty():
+                q.get_nowait()
+            lh.HUB.ingest_many("svxlink", [dict(r) for r in hist])
+            again = []
+            while not q.empty():
+                again.append(q.get_nowait())
+            self.assertEqual(again, [])
+            self.assertEqual(list(lh.HUB.rows["svxlink"]), ["h3", "h4", "h5", "h6", "h7"])
+            lh.HUB.ingest("svxlink", {"k": "new", "t": 2000, "call": "W8N", "tg": "91", "dur": 9})
+            self.assertEqual(list(lh.HUB.rows["svxlink"]), ["h4", "h5", "h6", "h7", "new"])
+        finally:
+            lh.HUB.drop_client(q)
 
 
 class FeedCase(unittest.TestCase):
