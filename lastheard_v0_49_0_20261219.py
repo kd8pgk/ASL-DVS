@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.48.0"
+VERSION = "0.49.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3499,6 +3499,15 @@ def board_watch(items, mode, keyf=lambda it: (it["num"],), more=lambda it: {}):
     return list(out.items())[:M17_MAX_WATCH]
 
 
+def board_more(out, extra, parse):
+    out = OrderedDict(out)
+    for x in extra:
+        got = parse(x)
+        if got and got[0] not in out:
+            out[got[0]] = dict({"url": "", "extra": True}, **got[1])
+    return list(out.items())[:M17_MAX_WATCH]
+
+
 def board_base(k, tg, name, r, err, mod="@ALL", tgname="", **more):
     row = {"k": k, "t": r["t"] if r else 0, "call": r["call"] if r else "", "name": name, "id": None, "tg": tg,
            "mod": mod, "tgname": tgname, "dur": None, "via": r["via"] if r else "", "live": bool(r and r["live"]),
@@ -3534,7 +3543,7 @@ class BoardFeed(Feed):
         raise NotImplementedError
 
     def watched(self):
-        return self.watch_list(fav_items_lh())
+        return self.watch_list(fav_items_lh(), split_list(self.nd.get("tgs")))
 
     def hosts(self):
         return {}
@@ -3621,6 +3630,14 @@ class BoardFeed(Feed):
             self.stopping.wait(max(1.0, every - took))
 
 
+def m17_extra(x):
+    ref, _, mod = x.replace(" ", "/").partition("/")
+    ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
+    if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)):
+        return (ref, mod), {"label": ref + ("" if mod == "@ALL" else " " + mod)}
+    return None
+
+
 class M17Feed(BoardFeed):
     MODE = "M17"
     EMPTY = "No M17 favorites to watch - add some, or type reflectors in Settings"
@@ -3632,20 +3649,12 @@ class M17Feed(BoardFeed):
 
     @classmethod
     def watch_list(cls, items, extra=()):
-        out = OrderedDict(board_watch(items, "M17", lambda it: (it["num"].upper(), it.get("module") or "@ALL")))
-        for x in extra:
-            ref, _, mod = x.replace(" ", "/").partition("/")
-            ref, mod = ref.strip().upper(), mod.strip().upper() or "@ALL"
-            if ref and len(ref) <= 24 and (mod == "@ALL" or m17_mod(mod)) and (ref, mod) not in out:
-                out[(ref, mod)] = {"label": ref + ("" if mod == "@ALL" else " " + mod), "url": "", "extra": True}
-        return list(out.items())[:M17_MAX_WATCH]
+        return board_more(board_watch(items, "M17", lambda it: (it["num"].upper(), it.get("module") or "@ALL")),
+                          extra, m17_extra)
 
     @classmethod
     def board_row(cls, key, info, got, err=""):
         return module_row("m17:%s:%s" % key, key[0], key[1], info["label"], got, err)
-
-    def watched(self):
-        return self.watch_list(fav_items_lh(), split_list(self.nd.get("tgs")))
 
     def hosts(self):
         try:
@@ -3909,14 +3918,21 @@ def ysf_read(url, mem, now):
     return ysf_times(page, mem, now)
 
 
+def ysf_extra(x):
+    x = x.strip()
+    if x and len(x) <= 40 and all(ch.isalnum() or ch in ".:-_" for ch in x):
+        return (x,), {"label": x, "ref": ""}
+    return None
+
+
 class YsfFeed(BoardFeed):
     MODE = "YSF"
-    EMPTY = "No YSF favorites to watch - add some in Node Controller or Node Talker"
+    EMPTY = "No YSF favorites to watch - add some, or type reflectors in Settings"
     NO_URL = "No dashboard address in the favorite"
 
     @classmethod
     def watch_list(cls, items, extra=()):
-        return board_watch(items, "YSF", more=lambda it: {"ref": it.get("ref") or ""})
+        return board_more(board_watch(items, "YSF", more=lambda it: {"ref": it.get("ref") or ""}), extra, ysf_extra)
 
     @classmethod
     def board_row(cls, key, info, got, err=""):
@@ -3964,10 +3980,21 @@ def tg_guess_url(host):
     return url if m17_good_url(url) else ""
 
 
+def tg_extra(x):
+    x = x.strip()
+    if x.isdigit() and len(x) <= 8 and int(x):
+        return (str(int(x)),), {"label": str(int(x))}
+    return None
+
+
 class TgBoardFeed(BoardFeed):
     MODE = "P25"
-    EMPTY = "No P25 favorites to watch - add some in Node Controller or Node Talker"
+    EMPTY = "No P25 favorites to watch - add some, or type reflectors in Settings"
     NO_URL = "No dashboard address (not in the favorite or the hosts file)"
+
+    @classmethod
+    def watch_list(cls, items, extra=()):
+        return board_more(board_watch(items, cls.MODE), extra, tg_extra)
 
     @classmethod
     def board_row(cls, key, info, got, err=""):
@@ -3989,7 +4016,7 @@ class P25Feed(TgBoardFeed):
 
 class NxdnFeed(TgBoardFeed):
     MODE = "NXDN"
-    EMPTY = "No NXDN favorites to watch - add some in Node Controller or Node Talker"
+    EMPTY = "No NXDN favorites to watch - add some, or type reflectors in Settings"
 
 
 DSTAR_REF = re.compile(r"^(REF|XRF|DCS|XLX)[0-9A-Z]{3}$")
@@ -4061,14 +4088,24 @@ def dstar_key(it):
     return (base, mod or "@ALL", it["num"]) if base else None
 
 
+def dstar_extra(x):
+    ref, _, mod = x.replace(" ", "/").partition("/")
+    ref, mod = ref.strip().upper(), mod.strip().upper()
+    if not mod and len(ref) == 7 and DSTAR_REF.match(ref[:6]) and "A" <= ref[6] <= "Z":
+        ref, mod = ref[:6], ref[6]
+    if not DSTAR_REF.match(ref) or (mod and not (len(mod) == 1 and "A" <= mod <= "Z")):
+        return None
+    return (ref, mod or "@ALL", ref + mod + ("L" if mod else "")), {"label": ref + (" " + mod if mod else "")}
+
+
 class DstarFeed(BoardFeed):
     MODE = "DSTAR"
-    EMPTY = "No D-STAR favorites to watch - add some in Node Controller or Node Talker"
+    EMPTY = "No D-STAR favorites to watch - add some, or type reflectors in Settings"
     NO_URL = "No dashboard address in the favorite"
 
     @classmethod
     def watch_list(cls, items, extra=()):
-        return board_watch(items, "DSTAR", dstar_key)
+        return board_more(board_watch(items, "DSTAR", dstar_key), extra, dstar_extra)
 
     @classmethod
     def board_row(cls, key, info, got, err=""):
@@ -6141,10 +6178,10 @@ const FIELDS={
  svx:['webview','page_url','pick','reload','url','poll','tgs','calls','keep'],
  aslnodes:['webview','page_url','pick','reload','tgs','url','poll','keep'],
  m17:['webview','page_url','pick','reload','tgs','poll'],
- ysf:['webview','page_url','pick','reload','poll'],
- dstar:['webview','page_url','pick','reload','poll'],
- p25:['webview','page_url','pick','reload','poll'],
- nxdn:['webview','page_url','pick','reload','poll'],
+ ysf:['webview','page_url','pick','reload','tgs','poll'],
+ dstar:['webview','page_url','pick','reload','tgs','poll'],
+ p25:['webview','page_url','pick','reload','tgs','poll'],
+ nxdn:['webview','page_url','pick','reload','tgs','poll'],
  socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
  json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
  html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
@@ -6171,12 +6208,13 @@ const LABEL={
   tg_names_url:['Talkgroup names address','optional']
 };
 const REF_POLL=['Check the dashboards every (seconds)','at least 10'];
+function refMore(md,eg){return ['More reflectors to watch','e.g. '+eg+' ('+md+' favorites are watched already; these show on the '+md+' page, not in Active now)'];}
 const TYPE_LABEL={aslnodes:{tgs:['Nodes to watch','e.g. 2560, 27339 (20 at most)'],poll:['Check each node every (seconds)','at least 3 per node']},
- m17:{
-   tgs:['More reflectors to watch','e.g. M17-M17/C, M17-020 (M17 favorites are watched already; these show on the M17 page, not in Active now)'],
-   poll:REF_POLL
- },
- ysf:{poll:REF_POLL},dstar:{poll:REF_POLL},p25:{poll:REF_POLL},nxdn:{poll:REF_POLL}};
+ m17:{tgs:refMore('M17','M17-M17/C, M17-020'),poll:REF_POLL},
+ ysf:{tgs:refMore('YSF','55295, 40557'),poll:REF_POLL},
+ dstar:{tgs:refMore('D-STAR','REF001/C, DCS001/A'),poll:REF_POLL},
+ p25:{tgs:refMore('P25','10200, 31665'),poll:REF_POLL},
+ nxdn:{tgs:refMore('NXDN','65000, 31665'),poll:REF_POLL}};
 const NUM={history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
@@ -6184,7 +6222,7 @@ function fieldHtml(id,nd,f){
   const tl=(TYPE_LABEL[nd.type]||{})[f];if(tl){label=tl[0];ph=tl[1];}
   const info=S.info||{};
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
-  if(f==='tgs'&&nd.type!=='m17'){
+  if(f==='tgs'&&!isM17T(nd.type)){
     const ft=((S.info||{}).fav_tgs||{})[id],has=ft&&ft.length,asl=nd.type==='aslnodes';
     if(asl)return '<span>'+esc(label)+'</span><span class="note">'+(has?'From your AllStar favorites: '+esc(ft.join(', ')):'No AllStar favorites found')+
         '</span>';

@@ -1240,6 +1240,41 @@ class YsfHostsCase(unittest.TestCase):
             self.assertEqual(lh.fav_auto_from({"mode": "YSF", "num": "12345", "ref": "", "url": bad}), "", bad)
 
 
+class MoreReflectors(unittest.TestCase):
+    def test_every_board_takes_more_reflectors(self):
+        sl = lh.split_list
+        ysf = lh.YsfFeed.watch_list([{"mode": "YSF", "num": "55295", "label": "Toads"}],
+                                    sl("55295, 40557, bad/x, 98.30.116.247:42002"))
+        self.assertEqual([(k, bool(w.get("extra"))) for k, w in ysf],
+                         [(("55295",), False), (("40557",), True), (("98.30.116.247:42002",), True)])
+        ds = lh.DstarFeed.watch_list([{"mode": "DSTAR", "num": "REF001CL", "label": "R1"}],
+                                     sl("REF001/C, ref001 b, DCS001A, XLX020, foo, REF001/12"))
+        self.assertEqual([k for k, _ in ds], [("REF001", "C", "REF001CL"), ("REF001", "B", "REF001BL"),
+                                             ("DCS001", "A", "DCS001AL"), ("XLX020", "@ALL", "XLX020")])
+        self.assertEqual([w["label"] for _, w in ds[1:]], ["REF001 B", "DCS001 A", "XLX020"])
+        for cls in (lh.P25Feed, lh.NxdnFeed):
+            w = cls.watch_list([{"mode": cls.MODE, "num": "10200", "label": "N"}], sl("10200, 031665, 0, abc, 123456789"))
+            self.assertEqual([(k, bool(i.get("extra"))) for k, i in w], [(("10200",), False), (("31665",), True)])
+        self.assertEqual(len(lh.YsfFeed.watch_list([], [str(n) for n in range(1, 40)])), lh.M17_MAX_WATCH)
+
+    def test_feed_reads_its_own_list(self):
+        for cls, nid, typed in ((lh.YsfFeed, "ysf", "40557"), (lh.DstarFeed, "dstar", "REF001/C"), (lh.P25Feed, "p25", "31665"),
+                                (lh.NxdnFeed, "nxdn", "65000"), (lh.M17Feed, "m17", "M17-020")):
+            feed = cls(nid, dict(lh.DEFAULT_NETWORKS[nid], tgs=typed))
+            with unittest.mock.patch.object(lh, "fav_items_lh", lambda: []):
+                w = feed.watched()
+            self.assertEqual(len(w), 1, nid)
+            self.assertTrue(w[0][1]["extra"], nid)
+            self.assertIn("or type reflectors in Settings", cls.EMPTY)
+
+    def test_settings_card_matches_m17(self):
+        page = lh.PAGE
+        for t in ("m17", "ysf", "dstar", "p25", "nxdn"):
+            self.assertIn(" %s:['webview','page_url','pick','reload','tgs','poll']," % t, page)
+            self.assertRegex(page, r"\n %s:\{tgs:refMore\('[^']+','[^']+'\),poll:REF_POLL\}" % t)
+        self.assertIn("if(f==='tgs'&&!isM17T(nd.type)){", page)
+
+
 class BoardCycle(unittest.TestCase):
     def cycle(self, poll):
         lh.HUB.settings = lh.default_settings()
