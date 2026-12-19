@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_48_0_20261218.py`. Newest entries first.
+Current file: `lastheard_v0_49_0_20261219.py`. Newest entries first.
+
+## 0.49.0 (2026-12-19)
+
+- **The YSF, D-STAR, P25 and NXDN settings cards match the M17 card.** Each now has **More reflectors to watch** under the page settings, like M17: reflectors typed there are watched besides the favorites, show on that network's page and in Active now (on the Overview and the Active now page). YSF takes a number, a name or an address and port (`55295, 40557`); D-STAR a reflector with or without a module (`REF001/C`, `REF001 C`, `DCS001A`, `XLX020`); P25 and NXDN a talkgroup number. A typed reflector already in the favorites is not added twice, and the list stops at 24 reflectors as before. Each card's empty message now also says reflectors can be typed in Settings. Nothing else on the cards differed apart from what each network needs (its own dashboard lookup).
+- **Typed reflectors reach Active now.** Up to 0.48.0 a key-up on a reflector typed into M17's list showed only on the M17 page (`ActiveFeed.put` dropped rows marked `extra`). It now goes into Active now like a favorite's key-up, with the same 2 s kerchunk filter and on-air delay. The Favorites list still shows only favorites.
+- One parser per network (`m17_extra`, `ysf_extra`, `dstar_extra`, `tg_extra`) feeds the shared `board_more`; `BoardFeed.watched` passes the typed list for every board.
+- Tests: `MoreReflectors`; the golden page record has the four new fields.
 
 ## 0.48.0 (2026-12-18)
 
