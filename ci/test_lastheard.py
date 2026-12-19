@@ -1662,13 +1662,13 @@ class FeedCase(unittest.TestCase):
         lh.HUB.ingest("tgif", {"k": "e", "t": 500, "call": "W8A", "tg": "91", "dur": 2})
         self.assertEqual([x["r"]["k"] for x in lh.HUB.snapshot()["feed"]], ["e"])
 
-    def test_reflector_extras_stay_out_of_active_now(self):
+    def test_reflector_extras_go_to_active_now(self):
         watch = lh.M17Feed.watch_list([{"mode": "M17", "num": "M17-USA", "module": "A", "label": "USA"}], ["M17-020/C"])
         self.assertEqual([(k, bool(w.get("extra"))) for k, w in watch], [(("M17-USA", "A"), False), (("M17-020", "C"), True)])
         fav = dict(lh.M17Feed.board_row(("M17-USA", "A"), {"label": "USA"}, [{"call": "W8A", "mod": "A", "t": 100, "via": "", "live": False, "tzq": False, "clock": ""}]))
         ext = dict(lh.M17Feed.board_row(("M17-020", "C"), {"label": "M17-020 C"}, [{"call": "K8B", "mod": "C", "t": 200, "via": "", "live": False, "tzq": False, "clock": ""}]), extra=True)
         lh.HUB.set_board("m17", [fav, ext])
-        self.assertEqual([x["r"]["call"] for x in lh.HUB.snapshot()["feed"]], ["W8A"])
+        self.assertEqual([x["r"]["call"] for x in lh.HUB.snapshot()["feed"]], ["K8B", "W8A"])
         self.assertEqual(len(lh.HUB.boards["m17"]), 2)
 
     def test_page_drops_kerchunks(self):

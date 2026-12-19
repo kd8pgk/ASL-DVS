@@ -1685,7 +1685,7 @@ class ActiveFeed:
 
     def put(self, nid, row):
         call = str(row.get("call") or "").strip().upper()
-        if not call or not row.get("t") or row.get("wait") or row.get("extra"):
+        if not call or not row.get("t") or row.get("wait"):
             return None
         fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
         cur = self.items.get(fk)
@@ -6208,7 +6208,7 @@ const LABEL={
   tg_names_url:['Talkgroup names address','optional']
 };
 const REF_POLL=['Check the dashboards every (seconds)','at least 10'];
-function refMore(md,eg){return ['More reflectors to watch','e.g. '+eg+' ('+md+' favorites are watched already; these show on the '+md+' page, not in Active now)'];}
+function refMore(md,eg){return ['More reflectors to watch','e.g. '+eg+' ('+md+' favorites are watched already; these also show on the '+md+' page and in Active now)'];}
 const TYPE_LABEL={aslnodes:{tgs:['Nodes to watch','e.g. 2560, 27339 (20 at most)'],poll:['Check each node every (seconds)','at least 3 per node']},
  m17:{tgs:refMore('M17','M17-M17/C, M17-020'),poll:REF_POLL},
  ysf:{tgs:refMore('YSF','55295, 40557'),poll:REF_POLL},
