@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_49_0_20261219.py`. Newest entries first.
+Current file: `lastheard_v0_50_0_20261219.py`. Newest entries first.
+
+## 0.50.0 (2026-12-19)
+
+- **SvxLink is quicker to show a key-up.** The SvxLink feed checked the dashboard's live status every 5 s (the dashboard's own page checks every half second), so a key-up could take up to 7 s to reach Active now with the 2 s on-air delay. It now checks every 2 s by default (1 to 600 can be set); a saved setting still on the old default of 5 moves to 2 once (`poll2`), and a value chosen later is kept. A new key-up now shows in Active now about 2 to 4 s after it starts.
+- **The dashboard's history is read every 30 s**, and about 5 s after a key-up ends, instead of on every check (`SvxFeed.HIST_SEC`). Live key-ups come from the status, which is read every time.
+- **Old key-ups are no longer added again and again.** The SvxLink history lists 20 key-ups and a network keeps 10, so every check added back the 10 just dropped, sending about 10 updates to the page every 5 s. A row older than every row kept is now skipped when the list is full. This holds for every network.
+- Tests: `test_status_every_poll_history_every_30s`, `test_old_default_poll_moves_to_2_once`, `RowsKeptFull`; the golden settings record has SvxLink's new default.
 
 ## 0.49.0 (2026-12-19)
 

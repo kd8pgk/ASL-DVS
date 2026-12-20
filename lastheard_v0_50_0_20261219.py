@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.49.0"
+VERSION = "0.50.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1212,7 +1212,7 @@ DEFAULT_NETWORKS = OrderedDict([
     }),
     ("svxlink", {
         "name": "SvxLink NA", "type": "svx", "enabled": True,
-        "url": "https://north.america.svxlink.net", "poll": 5,
+        "url": "https://north.america.svxlink.net", "poll": 2,
         "tgs": "", "calls": "", "keep": 10,
         "webview": False, "page_url": "https://north.america.svxlink.net/",
         "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
@@ -1291,6 +1291,7 @@ def default_settings():
         nd["all_tgs"] = False
         nd["keep10"] = True
         nd["hist10"] = True
+        nd["poll2"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
             "active": check_active(None, nets), "favs": check_favs(None), "server": dict(DEFAULT_SERVER),
             "lh_from": {}}
@@ -1372,6 +1373,9 @@ def load_settings():
             if nd.get("history") == 200 and not nd.get("hist10"):
                 merged["history"] = 10
             merged["hist10"] = True
+            if merged.get("type") == "svx" and nd.get("poll") == 5 and not nd.get("poll2"):
+                merged["poll"] = 2
+            merged["poll2"] = True
             if "all_tgs" not in nd:
                 merged["all_tgs"] = nd.get("nc_lists") == [] and not str(nd.get("tgs") or "").strip()
                 if nd.get("nc_lists") == []:
@@ -1531,6 +1535,7 @@ def check_network(nid, nd, old):
             out[k] = x
     out["keep10"] = True
     out["hist10"] = True
+    out["poll2"] = True
     if 0 < out.get("reload", 0) < 30:
         out["reload"] = 30
     if not out.get("name"):
@@ -1823,11 +1828,13 @@ class Hub:
                 return
             if not self._passes(nid, row):
                 return
+            keep = self._keep(nid)
+            if len(store) >= keep and (row.get("t") or 0) < min((r.get("t") or 0) for r in store.values()):
+                return
             store[key] = row
             tg = str(row.get("tg", "")).upper()
             if tg:
                 self.last.setdefault(nid, {})[tg] = row
-            keep = self._keep(nid)
             while len(store) > keep:
                 store.popitem(last=False)
             out = dict(row)
@@ -3103,15 +3110,20 @@ def svx_talkers(data, now=None):
 
 class SvxFeed(Feed):
     SAME_SEC = 90
+    HIST_SEC = 30
 
     def run(self):
         base = (self.nd.get("url") or "").rstrip("/")
         if not base:
             self.status("setup", "Dashboard address needed - set it in Settings")
             return
-        every = max(3, _int(self.nd.get("poll"), 5))
+        try:
+            every = max(1.0, min(600.0, float(self.nd.get("poll") or 2)))
+        except (TypeError, ValueError):
+            every = 2.0
         live = {}
         done = []
+        hist_at = 0.0
         while not self.stopping.is_set():
             try:
                 now = time.time()
@@ -3124,6 +3136,7 @@ class SvxFeed(Feed):
                     self.emit(row)
                     done.append((call, row["tg"], row["t"]))
                     del live[call]
+                    hist_at = min(hist_at, now - self.HIST_SEC + 5)
                 for call, cur in talk.items():
                     if call in live:
                         if live[call]["dur"] != cur["dur"]:
@@ -3135,16 +3148,18 @@ class SvxFeed(Feed):
                     live[call] = dict(row, dur=cur["dur"])
                     self.emit(row)
                 del done[:-200]
-                hist = svx_history(http_get_json(base + "/lastheard_data", timeout=15), now)
-                keep = []
-                for r in hist:
-                    if any(c == r["call"] and g == r["tg"] and abs(t - r["t"]) <= self.SAME_SEC for c, g, t in done):
-                        continue
-                    if r["call"] in live and live[r["call"]]["tg"] == r["tg"] and abs(live[r["call"]]["t"] - r["t"]) <= self.SAME_SEC:
-                        continue
-                    keep.append(r)
-                self.emit_many(keep)
-                self.status("live", "Live (every %ds)" % every)
+                if now - hist_at >= self.HIST_SEC:
+                    hist_at = now
+                    hist = svx_history(http_get_json(base + "/lastheard_data", timeout=15), now)
+                    keep = []
+                    for r in hist:
+                        if any(c == r["call"] and g == r["tg"] and abs(t - r["t"]) <= self.SAME_SEC for c, g, t in done):
+                            continue
+                        if r["call"] in live and live[r["call"]]["tg"] == r["tg"] and abs(live[r["call"]]["t"] - r["t"]) <= self.SAME_SEC:
+                            continue
+                        keep.append(r)
+                    self.emit_many(keep)
+                self.status("live", "Live (every %gs)" % every)
                 self.fails = 0
             except Exception as e:
                 self.status("error", "Retrying: " + friendly(e))
