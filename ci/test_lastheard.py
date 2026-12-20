@@ -1840,9 +1840,20 @@ class FeedCase(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), ["aslfav", "tgif", "hamsunited", "svxlink", "dmr-g1", "brandmeister",
                                                   "ysf", "p25", "nxdn", "dstar", "m17", "mine"])
 
+    def test_one_pause_on_every_page(self):
+        page = lh.PAGE
+        self.assertEqual(page.count('data-actp aria-pressed="false"'), 3)
+        self.assertIn('<span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actp', page)
+        self.assertIn('<b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp', page)
+        self.assertIn("'<div class=\"lab\"><span>Active now</span>'+PAUSE_BTN+'</div><div id=\"actl\"></div>'", page)
+        self.assertIn("$('pause').addEventListener('click',togglePause);", page)
+        self.assertIn("const HOLD={add:1,upd:1,fd:1,air:1,bd:1},PAUSE_MAX=3000;", page)
+        self.assertNotIn("pgtools').innerHTML", page)
+        self.assertNotIn("actPauseBtn", page)
+
     def test_page_has_pause_and_full_names(self):
-        for bit in ("function actPause(){", "data-actp", "if(e.target.closest('button[data-actp]')){actPause();return;}",
-                    "const F=S.actPaused&&S.actFrozen?S.actFrozen:actRows();", "function fullName(n,r){",
+        for bit in ("function togglePause(){", "data-actp", "if(e.target.closest('button[data-actp]')){e.preventDefault();togglePause();return;}",
+                    "const l=$('actl'),F=actRows();", "function fullName(n,r){",
                     "afHtml(x,true)", 'id="pgtools"', "#pgl .af{grid-template-columns:"):
             self.assertIn(bit, lh.PAGE)
         node = shutil.which("node")
