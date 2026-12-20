@@ -5948,7 +5948,7 @@ function wfRow(col,bins){
     const d=(x+.5-c)/wd,w=Math.exp(-d*d)*amp*(.7+.3*Math.random());
     v[x]=Math.min(1,w+Math.random()*.16);
   }
-  return {v,k:Math.min(bins-1,Math.max(0,Math.round(c-.5)))};
+  return {v,k:Math.min(bins-1,Math.max(0,Math.round(c-.5))),f:WFBLEND.map((b,i)=>b*(i?.6+.4*Math.random():.9+.1*Math.random()))};
 }
 const WFRED=[255,42,42],WFBLEND=[.8,.62,.45,.3,.18,.09,0];
 function wfLayout(){
@@ -6021,26 +6021,26 @@ function wfFrame(now){
       if(col.rows.length>R)col.rows.length=R;
     }
     const x0=i*cw+2,bw=(cw-4)/bins,mid=x0+(bins/2+col.drift)*bw;
-    if(side>0&&!still){
-      const rgb=wfRgb(col.color),d=col.img.data;
+    if(!still){
+      const rgb=wfRgb(col.color),d=col.img.data,tp=col.live?0:Math.min(1,col.idle/30),reach=(1-tp)*bins/2;
       d.fill(0);
       col.rows.forEach((r,y)=>{
         for(let x=0;x<bins;x++){
           const o=(y*bins+x)*4;
-          const v=r.v[x],k=Math.min(1,Math.max(0,(v-.7)*3.3)),dx=Math.abs(x-r.k),
-              m=WFBLEND[Math.min(dx,6)]*(dx?.6+.4*Math.random():.9+.1*Math.random());
+          const v=r.v[x],k=Math.min(1,Math.max(0,(v-.7)*3.3)),dx=Math.abs(x-r.k),att=tp?Math.max(0,Math.min(1,(reach-dx)/3+.5)):1,
+              m=r.f[Math.min(dx,6)];
           const cr=rgb[0]+(255-rgb[0])*k,cg=rgb[1]+(255-rgb[1])*k,cb=rgb[2]+(255-rgb[2])*k;
           d[o]=cr+(WFRED[0]-cr)*m;d[o+1]=cg+(WFRED[1]-cg)*m;d[o+2]=cb+(WFRED[2]-cb)*m;
-          d[o+3]=Math.min(255,Math.max(v*1.5,m*.9)*255);
+          d[o+3]=Math.min(255,Math.max(v*1.5*side*att,m*.9*car)*255);
         }
       });
       col.cv.getContext('2d').putImageData(col.img,0,0);
-      g.globalAlpha=side;
+      g.globalAlpha=1;
       g.save();
       if(down)g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);
       else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);}
       g.restore();
-    }else if(side>0){g.globalAlpha=.3*side;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);}
+    }else{g.globalAlpha=.3*side;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);}
     g.fillStyle='rgb('+WFRED+')';
     [[10,.05],[6,.08],[3,.17],[1.2,.45]].forEach(a=>{g.globalAlpha=Math.min(1,car*a[1]*(1+col.flare*.8));g.fillRect(mid-bw*a[0]/2,0,Math.max(1.5,bw*a[0]),H);});
   });
@@ -6498,7 +6498,7 @@ function buildSettings(){
   h+='</div></div>';
   const wf=Object.assign({},WFDEF,d.wf||{});
   h+='<div class="card"><div class="cardh"><h3>Waterfall</h3><span class="note">'+(wf.on?'':'Off')+'</span>'+foldBtn('_wf')+'</div><div id="g-_wf"'+(folded('_wf')?' hidden':'')+
-      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; the carrier is red in every mode and the sidebands take the colour of the mode. When the key-up ends the sidebands hold and fade away over 30 seconds, leaving the red carrier, which goes out at 45 seconds. A new key-up brings the carrier back and flares the sidebands. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
+      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; the carrier is red in every mode and the sidebands take the colour of the mode. When the key-up ends the sidebands taper in towards the carrier and fade away over the next 30 seconds, leaving the red carrier, which goes out at 45 seconds. A new key-up brings the carrier back and flares the sidebands. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
       '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
       slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
       '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
