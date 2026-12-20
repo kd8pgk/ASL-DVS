@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_52_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_53_0_20261220.py`. Newest entries first.
+
+## 0.53.0 (2026-12-20)
+
+- **Network pages have the waterfall.** On a network's page (not one that shows the network's web page) the page's own favorites, those whose network is that one, are listed in order in a row of `TG` boxes at the top, under the title bar; the calls table keeps its place under them, and the waterfall fills the rest of the page with one column per listed favorite only. The boxes and columns tune as on the Favorites page, the tuned favorite's box is outlined (and its waterfall column enclosed), and a network with no favorites shows no waterfall. With the waterfall off the page is as before. Other pages keep the 120 px strip with every favorite.
+- **A long list scrolls sideways.** Each waterfall column is at least as wide as the widest `TG` box (the largest number), so a long favorites list, such as Node Controller's full one, no longer squeezes the columns thin: the waterfall and its markers scroll sideways, and on a network page the row of boxes at the top scrolls with it. A short list still fills the width in equal columns.
+- Tests: the golden page record has the network page's favorites row and the sideways-scrolling strip.
 
 ## 0.52.0 (2026-12-20)
 
@@ -12,8 +18,6 @@ Current file: `lastheard_v0_52_0_20261220.py`. Newest entries first.
 - **The Favorites page is the waterfall.** With the waterfall on, the Favorite cards are gone from the Favorites page (its title bar with Node Controller, Node Talker and Pause stays) and the waterfall fills the page from under the title bar down to the `TG` boxes, so the favorites are tuned from the boxes and columns. On every other page the strip is still 120 px. With the waterfall off, or no favorites, the cards show as before.
 - **No Favorites cards while the waterfall is on.** The Overview's Favorites column is hidden as well as the Favorites page cards. With the waterfall off both come back, and the Favorites page lists its cards in one column the full width of the slot.
 - **The sidebands taper as they fade.** Right after a key-up the sidebands start to narrow towards the carrier, and over the following 30 seconds they both fade and pull in until only the carrier is left (it goes out at 45 seconds, as before). The carrier keeps its fuzz the whole time.
-- **Network pages have the waterfall.** On a network's page (not one that shows the network's web page) the page's own favorites, those whose network is that one, are listed in order in a row of `TG` boxes at the top, under the title bar; the calls table keeps its place under them, and the waterfall fills the rest of the page with one column per listed favorite only. The boxes and columns tune as on the Favorites page, the tuned favorite's box is outlined (and its waterfall column enclosed), and a network with no favorites shows no waterfall. With the waterfall off the page is as before. Other pages keep the 120 px strip with every favorite.
-- **A long list scrolls sideways.** Each waterfall column is at least as wide as the widest `TG` box (the largest number), so a long favorites list, such as Node Controller's full one, no longer squeezes the columns thin: the waterfall and its markers scroll sideways, and on a network page the row of boxes at the top scrolls with it. A short list still fills the width in equal columns.
 - The tune message sits above the waterfall strip.
 - **The waterfall tunes.** Each `TG` box, and its column of the waterfall, is a button that tunes that favorite (the same tune as on the Favorites page, with the same checks); a tuned favorite's box is lit. Without a login the boxes are plain labels.
 - **Waterfall settings** (`wf`: `on`, `speed` 1 to 10, `dir` `down`/`up`, `colors` per mode as `#rrggbb`): a **Waterfall** card in Settings with an on/off switch, a speed slider, the direction and a colour for each mode (the Node Controller tab colour until changed).
