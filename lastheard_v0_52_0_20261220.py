@@ -5817,20 +5817,21 @@ summary{cursor:pointer;font-weight:600}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
 #wf{flex:none;position:relative;height:120px;overflow:hidden;background:var(--panel);border-top:1px solid var(--line)}
 #wf[hidden]{display:none}
+#wfs{position:absolute;left:0;top:0;right:0;bottom:0;overflow-x:auto;overflow-y:hidden}#wfin{position:relative;height:100%;width:100%}
 #wfc{position:absolute;left:0;top:0;width:100%;height:calc(100% - 26px);display:block}
 #wf.full{flex:1 1 0;height:auto;min-height:120px}body.wfull main{flex:none}#pg.wfonly .wrap{display:none}#pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
 #wfl{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;border-top:1px solid #18283d}
 #wfl .b,#solofav .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan)}
 #wfl button.b,#solofav button.b{cursor:pointer}#wfl button.b:hover,#solofav button.b:hover{box-shadow:0 0 8px currentColor}#wfl button.b:focus-visible,#solofav button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#wfl .b.busy,#solofav .b.busy{opacity:.6;cursor:progress}#solofav .b.here{border-width:2px;box-shadow:0 0 8px currentColor}
 #wfsel div{position:absolute;top:1px;bottom:1px;box-sizing:border-box;border:2px solid;border-radius:6px;pointer-events:none;box-shadow:0 0 10px currentColor,inset 0 0 10px currentColor}
-#solofav{display:flex;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}#solofav[hidden]{display:none}
+#solofav{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:6px 0;border-bottom:1px solid var(--line)}#solofav::-webkit-scrollbar{display:none}#solofav .in{display:flex;align-items:center;min-width:100%}#solofav[hidden]{display:none}
 body.wfnet main{flex:0 1 auto}body.wfnet #solo .wrap{flex:0 1 auto}body.wfnet #wf{margin:0 max(12px,calc(env(safe-area-inset-right) + 12px))}#wf.nomark #wfc{height:100%}#wf.nomark #wfl{display:none}
 #wfc.tap{cursor:pointer}
 </style>
 <section id="set" role="tabpanel"></section>
 
 </main>
-<div id="wf" hidden aria-hidden="true"><canvas id="wfc"></canvas><div id="wfl"></div><div id="wfsel"></div></div>
+<div id="wf" hidden aria-hidden="true"><div id="wfs"><div id="wfin"><canvas id="wfc"></canvas><div id="wfl"></div><div id="wfsel"></div></div></div></div>
 <script nonce="__NONCE__">
 {
 const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null,newKeys:new Set()};
@@ -5980,13 +5981,17 @@ function wfBuild(){
     return S.auth&&!(x.mode==='ZELLO'&&S.favs.source!=='nt')?'<button type="button" class="b" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'" '+st+'>'+esc(favShort(x))+'</button>':
         '<span class="b" title="'+esc(x.label)+'" '+st+'>'+esc(favShort(x))+'</span>';
   }).join('');
-  $('wfl').innerHTML=nm?'':boxes;$('solofav').innerHTML=nm?boxes:'';
+  const me=document.createElement('span');me.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;font-family:var(--mono);font-size:var(--fs-xs)';document.body.appendChild(me);
+  WF.colW=Math.max(60,Math.ceil(Math.max(...idx.map(i=>{me.textContent=favShort(all[i]);return me.offsetWidth;})))+14);me.remove();
+  $('wfl').innerHTML=nm?'':boxes;$('solofav').innerHTML=nm?'<div class="in">'+boxes+'</div>':'';
   $('wfc').classList.toggle('tap',!!S.auth);
   WF.cols=idx.map(()=>({rows:[],acc:0,voice:.5,drift:0,flare:0,idle:Infinity,live:false,color:'#00ffb0',bins:0,cv:null,img:null}));
   wfSize();
 }
 function wfSize(){
   const c=$('wfc');if(!c||$('wf').hidden)return;
+  const n=WF.cols.length||1,avail=$('wfs').clientWidth,wide=n*(WF.colW||60)>avail,wpx=wide?n*WF.colW+'px':'100%',sf=$('solofav').firstElementChild;
+  $('wfin').style.width=wpx;if(sf)sf.style.width=wpx;
   WF.dpr=Math.min(2,window.devicePixelRatio||1);WF.W=c.clientWidth;WF.H=c.clientHeight||100;
   c.width=Math.max(1,Math.round(WF.W*WF.dpr));c.height=Math.max(1,Math.round(WF.H*WF.dpr));
 }
@@ -6063,6 +6068,10 @@ function wfFrame(now){
   if(busy)requestAnimationFrame(wfFrame);else WF.run=false;
 }
 new ResizeObserver(wfSize).observe($('wf'));
+let wfSync=false;
+function wfScroll(from,to){return()=>{if(wfSync)return;wfSync=true;to().scrollLeft=from().scrollLeft;requestAnimationFrame(()=>{wfSync=false;});};}
+$('wfs').addEventListener('scroll',wfScroll(()=>$('wfs'),()=>$('solofav')));
+$('solofav').addEventListener('scroll',wfScroll(()=>$('solofav'),()=>$('wfs')));
 $('wfc').addEventListener('click',e=>{
   const n=WF.cols.length;if(!n||!S.auth)return;
   const p=Math.min(n-1,Math.floor((e.clientX-e.currentTarget.getBoundingClientRect().left)/(WF.W/n))),i=(WF.idx||[])[p],b=document.querySelector('#wfl .b[data-fav="'+i+'"],#solofav .b[data-fav="'+i+'"]');
