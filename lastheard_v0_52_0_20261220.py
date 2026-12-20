@@ -5819,13 +5819,13 @@ summary{cursor:pointer;font-weight:600}
 #wfc{position:absolute;left:0;top:0;width:100%;height:94px;display:block}
 #wfl{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;border-top:1px solid #18283d}
 #wfl .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan)}
-#wfl button.b{cursor:pointer}#wfl button.b:hover{box-shadow:0 0 8px currentColor}#wfl button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#wfl .b.here{background:rgba(255,255,255,.1)}#wfl .b.busy{opacity:.6;cursor:progress}
+#wfl button.b{cursor:pointer}#wfl button.b:hover{box-shadow:0 0 8px currentColor}#wfl button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#wfsel div{position:absolute;top:1px;bottom:1px;box-sizing:border-box;border:2px solid;border-radius:6px;pointer-events:none;box-shadow:0 0 10px currentColor,inset 0 0 10px currentColor}#wfl .b.busy{opacity:.6;cursor:progress}
 #wfc.tap{cursor:pointer}
 </style>
 <section id="set" role="tabpanel"></section>
 
 </main>
-<div id="wf" hidden aria-hidden="true"><canvas id="wfc"></canvas><div id="wfl"></div></div>
+<div id="wf" hidden aria-hidden="true"><canvas id="wfc"></canvas><div id="wfl"></div><div id="wfsel"></div></div>
 <script nonce="__NONCE__">
 {
 const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null,newKeys:new Set()};
@@ -5983,7 +5983,11 @@ function wfTick(){
     if(live){if(!c.live)c.flare=1;c.live=true;c.idle=0;any=true;}else if(c.live){c.live=false;c.idle=0;}
   });
   WF.any=any;
-  document.querySelectorAll('#wfl .b[data-fav]').forEach(b=>b.classList.toggle('here',!!(S.favOn&&S.favOn.includes(+b.dataset.fav))));
+  const on=(S.favOn||[]).filter(i=>it[i]),key=JSON.stringify([on,it.length,w.colors]);
+  if(key!==WF.selKey){
+    WF.selKey=key;
+    $('wfsel').innerHTML=on.map(i=>{const k=wfColor(it[i].mode);return '<div style="left:calc('+(100*i/it.length)+'% + 1px);width:calc('+(100/it.length)+'% - 2px);color:'+k+';border-color:'+k+'"></div>';}).join('');
+  }
   if((any||WF.cols.some(c=>c.idle<45))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
 }
 function wfFrame(now){
@@ -6016,10 +6020,11 @@ function wfFrame(now){
       col.rows.forEach((r,y)=>{
         for(let x=0;x<bins;x++){
           const o=(y*bins+x)*4;
-          if(x===r.k){d[o]=WFRED[0];d[o+1]=WFRED[1];d[o+2]=WFRED[2];d[o+3]=255;continue;}
-          const v=r.v[x],k=Math.min(1,Math.max(0,(v-.7)*3.3));
-          d[o]=rgb[0]+(255-rgb[0])*k;d[o+1]=rgb[1]+(255-rgb[1])*k;d[o+2]=rgb[2]+(255-rgb[2])*k;
-          d[o+3]=Math.min(255,v*1.5*255);
+          const v=r.v[x],k=Math.min(1,Math.max(0,(v-.7)*3.3)),dx=Math.abs(x-r.k),
+              m=dx===0?.85+.15*Math.random():dx===1?.5*(.6+.4*Math.random()):dx===2?.22*(.5+.5*Math.random()):dx===3?.08*Math.random():0;
+          const cr=rgb[0]+(255-rgb[0])*k,cg=rgb[1]+(255-rgb[1])*k,cb=rgb[2]+(255-rgb[2])*k;
+          d[o]=cr+(WFRED[0]-cr)*m;d[o+1]=cg+(WFRED[1]-cg)*m;d[o+2]=cb+(WFRED[2]-cb)*m;
+          d[o+3]=Math.min(255,Math.max(v*1.5,m)*255);
         }
       });
       col.cv.getContext('2d').putImageData(col.img,0,0);
@@ -6030,8 +6035,7 @@ function wfFrame(now){
       g.restore();
     }else if(side>0){g.globalAlpha=.3*side;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);}
     g.fillStyle='rgb('+WFRED+')';
-    g.globalAlpha=car*.14*(1+col.flare);g.fillRect(mid-bw*2,0,bw*4,H);
-    g.globalAlpha=car*(.8+.2*col.flare);g.fillRect(mid-bw/2,0,Math.max(1.5,bw),H);
+    [[5,.07],[3,.12],[1.6,.3],[.7,.8]].forEach(a=>{g.globalAlpha=Math.min(1,car*a[1]*(1+col.flare*.8));g.fillRect(mid-bw*a[0]/2,0,Math.max(1.5,bw*a[0]),H);});
   });
   g.globalAlpha=1;
   if(busy)requestAnimationFrame(wfFrame);else WF.run=false;
