@@ -5804,7 +5804,7 @@ input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visibl
 summary{cursor:pointer;font-weight:600}
 .tgb{font:inherit;color:inherit;background:transparent;border:1px solid var(--blue-dim);border-radius:4px;padding:0 5px;min-height:24px;cursor:pointer}
 .tgb:hover{border-color:var(--cyan);box-shadow:0 0 8px rgba(0,190,255,.35)}.tgb:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-#tunemsg{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:2147483000;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:9px 14px;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--text);font-size:var(--fs-sm);box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:none}
+#tunemsg{position:fixed;left:50%;bottom:128px;transform:translateX(-50%);z-index:2147483000;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:9px 14px;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--text);font-size:var(--fs-sm);box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:none}
 #tunemsg.good{border-color:var(--green-dim);color:var(--green)}#tunemsg.bad{border-color:var(--red-dim);color:var(--red)}
 .tgb.busy{opacity:.6;cursor:progress}
 #pickbox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex}
@@ -5939,18 +5939,17 @@ const WF={cols:[],sig:'',run:false,last:0,W:0,H:100,dpr:1};
 const WFROW=2;
 function wfRgb(h){const n=parseInt(h.slice(1),16);return [n>>16&255,n>>8&255,n&255];}
 function wfRow(col,bins){
-  const r=new Float32Array(bins),c=bins/2+col.drift;
-  col.voice=Math.max(.12,Math.min(1,col.voice+(Math.random()-.5)*.5));
+  const v=new Float32Array(bins),c=bins/2+col.drift,fl=col.flare;
+  col.voice=Math.max(.12,Math.min(1,col.voice+(Math.random()-.5)*.5+fl*.15));
   col.drift=Math.max(-bins*.06,Math.min(bins*.06,col.drift+(Math.random()-.5)*.6));
-  const wd=Math.max(1.2,bins*(.09+.2*col.voice)),amp=.55+.45*col.voice;
+  const wd=Math.max(1.2,bins*(.09+.2*col.voice)*(1+fl*.9)),amp=Math.min(1,(.55+.45*col.voice)*(1+fl*.7));
   for(let x=0;x<bins;x++){
-    const d=(x+.5-c)/wd,v=Math.exp(-d*d)*amp*(.7+.3*Math.random());
-    r[x]=Math.min(1,v+Math.random()*.16);
+    const d=(x+.5-c)/wd,w=Math.exp(-d*d)*amp*(.7+.3*Math.random());
+    v[x]=Math.min(1,w+Math.random()*.16);
   }
-  const k=Math.min(bins-1,Math.max(0,Math.round(c)));
-  r[k]=Math.min(1,r[k]+.3);
-  return r;
+  return {v,k:Math.min(bins-1,Math.max(0,Math.round(c-.5)))};
 }
+const WFRED=[255,42,42];
 function wfBuild(){
   const el=$('wf'),it=(S.favs&&S.favs.items)||[],w=wfSet();
   const show=!!(w.on&&it.length);
@@ -5962,7 +5961,7 @@ function wfBuild(){
         '<span class="b" title="'+esc(x.label)+'" '+st+'>'+esc(favShort(x))+'</span>';
   }).join('');
   $('wfc').classList.toggle('tap',!!S.auth);
-  WF.cols=it.map(()=>({rows:[],acc:0,voice:.5,drift:0,fade:0,live:false,color:'#00ffb0',bins:0,cv:null,img:null}));
+  WF.cols=it.map(()=>({rows:[],acc:0,voice:.5,drift:0,flare:0,idle:Infinity,live:false,color:'#00ffb0',bins:0,cv:null,img:null}));
   wfSize();
 }
 function wfSize(){
@@ -5981,11 +5980,11 @@ function wfTick(){
     const c=WF.cols[i];if(!c)return;
     const h=favHeard(x),live=!!(h&&h.r.live);
     c.color=wfColor(x.mode);
-    if(live){c.live=true;c.fade=1;any=true;}else c.live=false;
+    if(live){if(!c.live)c.flare=1;c.live=true;c.idle=0;any=true;}else if(c.live){c.live=false;c.idle=0;}
   });
   WF.any=any;
   document.querySelectorAll('#wfl .b[data-fav]').forEach(b=>b.classList.toggle('here',!!(S.favOn&&S.favOn.includes(+b.dataset.fav))));
-  if((any||WF.cols.some(c=>c.fade>0))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
+  if((any||WF.cols.some(c=>c.idle<45))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
 }
 function wfFrame(now){
   const c=$('wfc');
@@ -5998,8 +5997,10 @@ function wfFrame(now){
   g.imageSmoothingEnabled=true;
   let busy=false;
   WF.cols.forEach((col,i)=>{
-    if(!col.live)col.fade=Math.max(0,col.fade-dt/30);
-    if(col.fade<=0){col.rows=[];return;}
+    if(!col.live)col.idle+=dt;
+    col.flare=Math.max(0,col.flare-dt/1.5);
+    const side=col.live?1:Math.max(0,1-col.idle/30),car=col.live||col.idle<44?1:Math.max(0,45-col.idle);
+    if(car<=0){col.rows=[];return;}
     busy=true;
     const bins=Math.max(6,Math.floor((cw-4)/2));
     if(col.bins!==bins){col.bins=bins;col.rows=[];col.cv=document.createElement('canvas');col.cv.width=bins;col.cv.height=R;col.img=col.cv.getContext('2d').createImageData(bins,R);}
@@ -6008,22 +6009,29 @@ function wfFrame(now){
       while(col.acc>=1){col.acc-=1;col.rows.unshift(wfRow(col,bins));}
       if(col.rows.length>R)col.rows.length=R;
     }
-    const rgb=wfRgb(col.color),d=col.img.data;
-    d.fill(0);
-    if(still){g.globalAlpha=.3*col.fade;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);return;}
-    col.rows.forEach((r,y)=>{
-      for(let x=0;x<bins;x++){
-        const v=r[x],k=Math.max(0,(v-.7)*3.3),o=(y*bins+x)*4;
-        d[o]=rgb[0]+(255-rgb[0])*Math.min(1,k);d[o+1]=rgb[1]+(255-rgb[1])*Math.min(1,k);d[o+2]=rgb[2]+(255-rgb[2])*Math.min(1,k);
-        d[o+3]=Math.min(255,v*1.5*255);
-      }
-    });
-    col.cv.getContext('2d').putImageData(col.img,0,0);
-    g.globalAlpha=col.fade;
-    g.save();
-    if(down)g.drawImage(col.cv,0,0,bins,R,i*cw+2,0,cw-4,R*WFROW);
-    else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,i*cw+2,0,cw-4,R*WFROW);}
-    g.restore();
+    const x0=i*cw+2,bw=(cw-4)/bins,mid=x0+(bins/2+col.drift)*bw;
+    if(side>0&&!still){
+      const rgb=wfRgb(col.color),d=col.img.data;
+      d.fill(0);
+      col.rows.forEach((r,y)=>{
+        for(let x=0;x<bins;x++){
+          const o=(y*bins+x)*4;
+          if(x===r.k){d[o]=WFRED[0];d[o+1]=WFRED[1];d[o+2]=WFRED[2];d[o+3]=255;continue;}
+          const v=r.v[x],k=Math.min(1,Math.max(0,(v-.7)*3.3));
+          d[o]=rgb[0]+(255-rgb[0])*k;d[o+1]=rgb[1]+(255-rgb[1])*k;d[o+2]=rgb[2]+(255-rgb[2])*k;
+          d[o+3]=Math.min(255,v*1.5*255);
+        }
+      });
+      col.cv.getContext('2d').putImageData(col.img,0,0);
+      g.globalAlpha=side;
+      g.save();
+      if(down)g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);
+      else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);}
+      g.restore();
+    }else if(side>0){g.globalAlpha=.3*side;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);}
+    g.fillStyle='rgb('+WFRED+')';
+    g.globalAlpha=car*.14*(1+col.flare);g.fillRect(mid-bw*2,0,bw*4,H);
+    g.globalAlpha=car*(.8+.2*col.flare);g.fillRect(mid-bw/2,0,Math.max(1.5,bw),H);
   });
   g.globalAlpha=1;
   if(busy)requestAnimationFrame(wfFrame);else WF.run=false;
@@ -6479,7 +6487,7 @@ function buildSettings(){
   h+='</div></div>';
   const wf=Object.assign({},WFDEF,d.wf||{});
   h+='<div class="card"><div class="cardh"><h3>Waterfall</h3><span class="note">'+(wf.on?'':'Off')+'</span>'+foldBtn('_wf')+'</div><div id="g-_wf"'+(folded('_wf')?' hidden':'')+
-      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; when the key-up ends the picture holds and fades out over 30 seconds. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
+      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; the carrier is red in every mode and the sidebands take the colour of the mode. When the key-up ends the sidebands hold and fade away over 30 seconds, leaving the red carrier, which goes out at 45 seconds. A new key-up brings the carrier back and flares the sidebands. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
       '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
       slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
       '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
