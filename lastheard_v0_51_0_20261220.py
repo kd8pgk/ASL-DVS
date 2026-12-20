@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.50.0"
+VERSION = "0.51.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1293,8 +1293,8 @@ def default_settings():
         nd["hist10"] = True
         nd["poll2"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
-            "active": check_active(None, nets), "favs": check_favs(None), "server": dict(DEFAULT_SERVER),
-            "lh_from": {}}
+            "active": check_active(None, nets), "favs": check_favs(None), "wf": check_wf(None, nets),
+            "server": dict(DEFAULT_SERVER), "lh_from": {}}
 
 
 AIR_KEEP = 30
@@ -1325,6 +1325,23 @@ def check_favs(v):
     src = v.get("source")
     return dict({"source": src if src in FAV_SOURCES else "auto", "column": v.get("column") is not False},
                 **check_look(v))
+
+
+WF_SPEED = (1, 10)
+WF_DIRS = ("down", "up")
+
+
+def check_wf(v, nets):
+    v = v if isinstance(v, dict) else {}
+    sp = v.get("speed")
+    sp = int(sp) if isinstance(sp, (int, float)) and not isinstance(sp, bool) else 5
+    cols = v.get("colors") if isinstance(v.get("colors"), dict) else {}
+    colors = {}
+    for nid, c in cols.items():
+        if nid in nets and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+            colors[nid] = c.lower()
+    return {"on": v.get("on") is not False, "speed": max(WF_SPEED[0], min(WF_SPEED[1], sp)),
+            "dir": v.get("dir") if v.get("dir") in WF_DIRS else "down", "colors": colors}
 
 
 def check_active(v, nets):
@@ -1401,6 +1418,8 @@ def load_settings():
         s["active"] = check_active(disk.get("active"), s["networks"])
     if "favs" in disk:
         s["favs"] = check_favs(disk.get("favs"))
+    if "wf" in disk:
+        s["wf"] = check_wf(disk.get("wf"), s["networks"])
     if "lh_from" in disk:
         try:
             s["lh_from"] = check_lh_from(disk.get("lh_from"))
@@ -1589,9 +1608,10 @@ def check_settings(new, cur):
             nd["auto"] = False
     active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
+    wf = check_wf(new["wf"] if "wf" in new else cur.get("wf"), nets)
     lh_from = check_lh_from(new["lh_from"] if "lh_from" in new else cur.get("lh_from"))
     return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-            "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER),
+            "active": active, "favs": favs, "wf": wf, "server": dict(cur.get("server") or DEFAULT_SERVER),
             "lh_from": lh_from}
 
 
@@ -1599,6 +1619,7 @@ def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
     s["favs"] = check_favs(cur.get("favs"))
+    s["wf"] = check_wf(cur.get("wf"), s["networks"])
     s["lh_from"] = dict(cur.get("lh_from") or {})
     nc_fill(s)
     return s
@@ -4553,7 +4574,8 @@ def fav_snapshot(settings):
         it["nets"] = fav_nets(it, settings, fav)
         it.pop("from", None)
     return {"source": src, "chosen": favs.get("source", "auto"), "column": favs.get("column", True) is not False,
-            "tuner": tuner_name(src), "found": os.path.exists(fav_path(settings)), "items": items}
+            "tuner": tuner_name(src), "found": os.path.exists(fav_path(settings)), "items": items,
+            "files": {"nc": os.path.exists(NC_CONF), "nt": os.path.exists(NT_FAV_CONF)}}
 
 
 KNOWN_NETS = (
@@ -5791,10 +5813,16 @@ summary{cursor:pointer;font-weight:600}
 #pickbox .pkz{position:relative;overflow:hidden}#pickbox iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
 #pickbox .pko{position:absolute;inset:0;cursor:crosshair;touch-action:none}#pickbox .pkr{position:absolute;border:2px solid var(--amber);background:rgba(255,184,0,.15)}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
+#wf{flex:none;position:relative;height:120px;overflow:hidden;background:var(--panel);border-top:1px solid var(--line)}
+#wf[hidden]{display:none}
+#wfc{position:absolute;left:0;top:0;width:100%;height:100px;display:block}
+#wfl{position:absolute;left:0;right:0;bottom:0;height:20px;display:flex;border-top:1px solid #18283d}
+#wfl span{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:19px;font-family:var(--mono);font-size:var(--fs-xs);color:var(--soft)}
 </style>
 <section id="set" role="tabpanel"></section>
 
 </main>
+<div id="wf" hidden aria-hidden="true"><canvas id="wfc"></canvas><div id="wfl"></div></div>
 <script nonce="__NONCE__">
 {
 const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null};
@@ -5878,6 +5906,109 @@ function paintFavs(){
   l.innerHTML=favOrder().map(i=>favHtml(S.favs.items[i],i,now)).join('');
   const c=$('favc');if(c)c.textContent=S.favs.items.length;
 }
+function favSrcPaint(){
+  const t=$('pgtools'),f=S.favs||{},fl=f.files||{};
+  const h=[['nc','Node Controller'],['nt','Node Talker']].map(o=>'<button type="button" class="btn actp" data-favsrc="'+o[0]+'" aria-pressed="'+(f.source===o[0])+
+      '"'+(S.auth&&fl[o[0]]?'':' disabled')+(fl[o[0]]?'':' title="'+esc(o[1])+'\'s favorites were not found on this node"')+'>'+esc(o[1])+'</button>').join('');
+  if(t.dataset.k!==h){t.dataset.k=h;t.innerHTML=h;}
+}
+function favSrcPick(src){
+  const st=S.settings,fl=(S.favs&&S.favs.files)||{};
+  if(!S.auth||!st||!fl[src]||(S.favs&&S.favs.source===src&&(st.favs||{}).source===src))return;
+  const body={slots:st.slots,networks:st.networks,view_open:!!st.view_open,active:st.active,favs:Object.assign({},st.favs,{source:src}),wf:st.wf,lh_from:st.lh_from||{}};
+  fetch('api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(body)})
+   .then(r=>{if(r.status===401){expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
+     if(!ok||!j.ok){tuneMsg(j.error||'Not saved','bad',9000);return;}
+     if(S.draft&&S.draft.favs)S.draft.favs.source=src;
+     S.tuneKey='';load(true);
+   }).catch(x=>{if(x!==0)tuneMsg('No answer from Last Heard','bad',9000);});
+}
+const WFPAL=['#00ffb0','#4fc3ff','#ffd040','#ff6bd6','#a98bff','#ff8a4c','#7be0ff','#c6ff5a'];
+const WFDEF={on:true,speed:5,dir:'down',colors:{}};
+function wfSet(){return Object.assign({},WFDEF,(S.settings&&S.settings.wf)||{});}
+function wfColor(n){
+  const w=wfSet(),c=(w.colors||{})[n];if(c)return c;
+  const ids=Object.keys((S.settings&&S.settings.networks)||{}),i=ids.indexOf(n);
+  return WFPAL[(i<0?0:i)%WFPAL.length];
+}
+function favShort(it){
+  return it.mode==='YSF'||it.mode==='DSTAR'?(it.ref||it.num):it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):String(it.num);
+}
+const WF={cols:[],sig:'',run:false,last:0,W:0,H:100,dpr:1};
+const WFCH='abcdefghijklmnopqrstuvwxyz0123456789';
+function wfLine(n){
+  let t='';
+  while(t.length<n){
+    const l=2+Math.floor(Math.random()*6);
+    for(let k=0;k<l&&t.length<n;k++)t+=WFCH[Math.floor(Math.random()*WFCH.length)];
+    t+=' ';
+  }
+  return t.slice(0,n);
+}
+function wfBuild(){
+  const el=$('wf'),it=(S.favs&&S.favs.items)||[],w=wfSet();
+  const show=!!(w.on&&it.length);
+  el.hidden=!show;
+  if(!show){WF.cols=[];WF.sig='';return;}
+  $('wfl').innerHTML=it.map(x=>'<span title="'+esc(x.label)+'">'+esc(favShort(x))+'</span>').join('');
+  WF.cols=it.map(()=>({lines:[],d:0,fade:0,live:false,color:'#00ffb0'}));
+  wfSize();
+}
+function wfSize(){
+  const c=$('wfc');if(!c||$('wf').hidden)return;
+  WF.dpr=Math.min(2,window.devicePixelRatio||1);WF.W=c.clientWidth;WF.H=c.clientHeight||100;
+  c.width=Math.max(1,Math.round(WF.W*WF.dpr));c.height=Math.max(1,Math.round(WF.H*WF.dpr));
+}
+function wfTick(){
+  if(document.hidden)return;
+  const it=(S.favs&&S.favs.items)||[],w=wfSet();
+  const sig=JSON.stringify([w.on,it.map(x=>[x.label,x.mode,x.num,x.ref,x.module])]);
+  if(sig!==WF.sig){WF.sig=sig;wfBuild();}
+  if(!WF.cols.length)return;
+  let any=false;
+  it.forEach((x,i)=>{
+    const c=WF.cols[i];if(!c)return;
+    const h=favHeard(x),live=!!(h&&h.r.live),n=h?h.n:(x.nets||[])[0];
+    c.color=wfColor(n);
+    if(live){c.live=true;c.fade=1;any=true;}else c.live=false;
+  });
+  if((any||WF.cols.some(c=>c.lines.length))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
+}
+function wfFrame(now){
+  const c=$('wfc');
+  if(!c||$('wf').hidden||document.hidden){WF.run=false;return;}
+  const g=c.getContext('2d'),w=wfSet(),dt=Math.min(0.1,(now-WF.last)/1000);WF.last=now;
+  const N=WF.cols.length,cw=WF.W/N,H=WF.H,LH=11,sp=14*w.speed,down=w.dir!=='up';
+  const still=window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches;
+  g.setTransform(WF.dpr,0,0,WF.dpr,0,0);g.clearRect(0,0,WF.W,H);
+  g.font='9px ui-monospace,Menlo,Consolas,monospace';g.textBaseline='top';
+  const nch=Math.max(1,Math.floor((cw-4)/5.4));
+  let busy=false;
+  WF.cols.forEach((col,i)=>{
+    const x=i*cw+2;
+    if(!col.live)col.fade=Math.max(0,col.fade-dt/2.5);
+    if(still){
+      if(col.fade>0){g.globalAlpha=.3*col.fade;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);busy=true;}
+      return;
+    }
+    col.d+=sp*dt;
+    if(col.live&&col.d>=LH){col.d=0;col.lines.unshift({d:0,t:wfLine(nch),k:.6+Math.random()*.4});}
+    col.lines.forEach(l=>{l.d+=sp*dt;});
+    col.lines=col.lines.filter(l=>l.d<H&&col.fade>0);
+    if(col.lines.length||col.live)busy=true;
+    g.fillStyle=col.color;
+    col.lines.forEach(l=>{
+      const y=down?l.d:H-LH-l.d;
+      g.globalAlpha=Math.max(0,l.k*col.fade*(1-.75*l.d/H));
+      if(cw>=30)g.fillText(l.t,x,y);
+      else g.fillRect(x,y+2,Math.max(1,cw-4),5);
+    });
+  });
+  g.globalAlpha=1;
+  if(busy)requestAnimationFrame(wfFrame);else WF.run=false;
+}
+new ResizeObserver(wfSize).observe($('wf'));
+setInterval(wfTick,400);
 function favTune(btn,i){
   const it=S.favs&&S.favs.items[i];if(!it)return;
   if(S.favOn&&S.favOn.includes(i)){tuneMsg(tunerName()+' is already on '+it.label+'.','good',4000);return;}
@@ -6133,7 +6264,7 @@ function paintPage(){
         'Nothing heard yet - no network is running, or all are off in Settings, Active now.';
     return;
   }
-  setFit(l,favFit());$('pgname').textContent='Favorites';$('pgtools').innerHTML='';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
+  setFit(l,favFit());$('pgname').textContent='Favorites';favSrcPaint();const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
   l.innerHTML=favOrder().map(i=>favHtml(items[i],i,now)).join('');$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
 }
@@ -6298,11 +6429,8 @@ function buildSettings(){
       'Node Talker\'s favorites not found.')+(sf.tuner?' In use now: '+sf.tuner+'.':'');
   h+='<div class="card"><div class="cardh"><h3>Favorites</h3><span class="note">'+(fv.column===false?'Column hidden on Overview':'')+'</span>'+foldBtn('_favs')+
       '</div><div id="g-_favs"'+(folded('_favs')?' hidden':'')+
-      '><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are used. With no Node Controller on the node, Auto uses Node Talker.</p><div class="grid2">';
-  h+='<label for="favsrc">Favorites from</label><select id="favsrc">'+
-      [['auto','Auto (Node Controller, else Node Talker)'],['nc','Node Controller'],['nt','Node Talker']].map(o=>'<option value="'+o[0]+'"'+(fv.source===o[0]?
-          ' selected':'')+'>'+esc(o[1])+'</option>').join('')+
-      '</select>';
+      '><p class="note">One list of your favorite talkgroups, nodes and reflectors from every network, by name. A number lights up when it is on the air, with the callsign where the network gives one. Tap a number to tune it. Tunes go to the tool whose favorites are shown.</p><div class="grid2">';
+  h+='<span>Favorites from</span><span class="note">'+esc(sf.tuner||'')+' - change it with the Node Controller and Node Talker buttons on the Favorites page (Networks menu).</span>';
   h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+esc(srcNote)+
@@ -6310,6 +6438,14 @@ function buildSettings(){
   const ls=info.lists||{};
   if(ls.nt)h+='<div class="grid2">'+fromRows(ls.nt,'nt','Node Talker\'s favorites')+'</div>';
   h+='</div></div>';
+  const wf=Object.assign({},WFDEF,d.wf||{});
+  h+='<div class="card"><div class="cardh"><h3>Waterfall</h3><span class="note">'+(wf.on?'':'Off')+'</span>'+foldBtn('_wf')+'</div><div id="g-_wf"'+(folded('_wf')?' hidden':'')+
+      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, its number below. While a favorite is on the air (the green bar) text falls in its column, then fades out when the key-up ends.</p><div class="grid2">'+
+      '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
+      slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
+      '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
+      ids.map(x=>'<label for="wfc-'+esc(x)+'">'+esc(nets[x].name||x)+' colour</label><input id="wfc-'+esc(x)+'" type="color" data-wfc="'+esc(x)+'" value="'+esc((wf.colors||{})[x]||wfColor(x))+'">').join('')+
+      '</div></div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id),auto=!!nd.auto;
     h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+
@@ -6348,7 +6484,7 @@ function foldBtn(id){
   return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':
       'Hide')+'</button>';
 }
-const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
+const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %'],wfs:[1,10,1,'','']};
 function slideOut(k,v){const z=SLIDE[k];return (k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
 function slider(id,k,v,label,attrs){
   const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);
@@ -6373,10 +6509,18 @@ function onSetInput(e){
     setMsg('Not saved yet');
     return;
   }
+  if(el.dataset.wf||el.dataset.wfc){
+    const w=d.wf||(d.wf=Object.assign({},WFDEF,{colors:{}}));
+    if(el.dataset.wfc)(w.colors||(w.colors={}))[el.dataset.wfc]=el.value;
+    else if(el.dataset.wf==='on')w.on=el.checked;
+    else if(el.dataset.wf==='speed')w.speed=+el.value;
+    else if(el.dataset.wf==='dir')w.dir=el.value==='up'?'up':'down';
+    S.dirty=true;setMsg('Not saved yet');return;
+  }
   if(el.id==='acthide'){(d.active||(d.active={off:[],all:false})).hide=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
-  if(el.id==='favsrc'||el.id==='favcol'){
+  if(el.id==='favcol'){
     const f=d.favs||(d.favs={source:'auto',column:true});
-    if(el.id==='favsrc')f.source=el.value;else f.column=!el.checked;
+    f.column=!el.checked;
     S.dirty=true;
     setMsg('Not saved yet');
     return;
@@ -6512,11 +6656,11 @@ function onSetClick(e){
   if(b.id==='ncshow'){
     d.nc_skip=[];
     S.dirty=true;
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,wf:d.wf,nc_skip:[]});
     return;
   }
   if(b.id==='save'){
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,lh_from:d.lh_from||{},removed:d.removed||[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,wf:d.wf,lh_from:d.lh_from||{},removed:d.removed||[]});
   }
 }
 function post(url,body){
@@ -6679,6 +6823,7 @@ document.addEventListener('click',e=>{
   if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}
 });
 ['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{
+  const fs=e.target.closest('button[data-favsrc]');if(fs){favSrcPick(fs.dataset.favsrc);return;}
   if(e.target.closest('button[data-actp]')){actPause();return;}
   const b=e.target.closest('button[data-go]');
   if(b)show('net-'+b.dataset.go);

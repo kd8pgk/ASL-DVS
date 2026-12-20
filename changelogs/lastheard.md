@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_50_0_20261219.py`. Newest entries first.
+Current file: `lastheard_v0_51_0_20261220.py`. Newest entries first.
+
+## 0.51.0 (2026-12-20)
+
+- **Favorites has a Node Controller / Node Talker switch.** On the Favorites page (Networks menu) two buttons, **Node Controller** and **Node Talker**, show that tool's favorites and send tunes to it. The choice is saved (`favs.source`). A tool whose favorites are not on the node is greyed; with no login the buttons only show the current choice. This replaces the **Favorites from** pull-down in Settings, which now only says where to change it. An old saved `auto` still resolves the way it did (Node Controller, else Node Talker) until a button is pressed. The favorites snapshot gains `files` (`nc`, `nt`).
+- **Waterfall.** A decorative 120 px strip along the bottom of every page: one equal-width column per favorite of the chosen list, in the list's own order, with its number (node, talkgroup or reflector room) underneath. Columns and numbers never move. While a favorite is on the air (the same signal as its green bar) text falls in its column; when the key-up ends the fall fades to empty. Reduced-motion shows a still glow instead. It is not drawn while the page is hidden.
+- **Waterfall settings** (`wf`: `on`, `speed` 1 to 10, `dir` `down`/`up`, `colors` per network as `#rrggbb`): a **Waterfall** card in Settings with an on/off switch, a speed slider, the direction and a colour for each network. A column takes the colour of the network it was last heard on, else its first network.
+- Tests: `WaterfallSettings`; the golden settings and page records have `wf` and the new Settings card.
 
 ## 0.50.0 (2026-12-19)
 

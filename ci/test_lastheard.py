@@ -1672,6 +1672,28 @@ def sweep_later():
         lh.HUB.sweep_live()
 
 
+class WaterfallSettings(unittest.TestCase):
+    NETS = {"tgif": {}, "ysf": {}}
+
+    def test_defaults(self):
+        self.assertEqual(lh.check_wf(None, self.NETS), {"on": True, "speed": 5, "dir": "down", "colors": {}})
+
+    def test_values_are_cleaned(self):
+        w = lh.check_wf({"on": False, "speed": 99, "dir": "sideways",
+                         "colors": {"tgif": "#AABBCC", "ysf": "red", "gone": "#000000"}}, self.NETS)
+        self.assertEqual(w, {"on": False, "speed": 10, "dir": "down", "colors": {"tgif": "#aabbcc"}})
+        self.assertEqual(lh.check_wf({"speed": 0, "dir": "up"}, self.NETS)["speed"], 1)
+        self.assertEqual(lh.check_wf({"dir": "up"}, self.NETS)["dir"], "up")
+
+    def test_saved_with_the_settings(self):
+        cur = lh.default_settings()
+        body = {"slots": cur["slots"], "networks": cur["networks"], "wf": {"on": False, "speed": 3, "dir": "up"}}
+        new = lh.check_settings(body, cur)
+        self.assertEqual(new["wf"], {"on": False, "speed": 3, "dir": "up", "colors": {}})
+        body.pop("wf")
+        self.assertEqual(lh.check_settings(body, new)["wf"]["speed"], 3)
+
+
 class RowsKeptFull(unittest.TestCase):
     def test_an_older_row_than_the_full_list_is_not_added_again(self):
         lh.HUB.settings = lh.default_settings()

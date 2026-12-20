@@ -561,6 +561,10 @@
    "snapshot": {
     "chosen": "auto",
     "column": true,
+    "files": {
+     "nc": true,
+     "nt": true
+    },
     "found": true,
     "items": [
      {
@@ -894,6 +898,10 @@
    "snapshot": {
     "chosen": "nc",
     "column": true,
+    "files": {
+     "nc": true,
+     "nt": true
+    },
     "found": true,
     "items": [
      {
@@ -1227,6 +1235,10 @@
    "snapshot": {
     "chosen": "nt",
     "column": true,
+    "files": {
+     "nc": true,
+     "nt": true
+    },
     "found": true,
     "items": [
      {
@@ -1801,6 +1813,10 @@
     "favs": {
      "chosen": "auto",
      "column": true,
+     "files": {
+      "nc": true,
+      "nt": true
+     },
      "found": true,
      "items": [
       {
@@ -2381,7 +2397,13 @@
       "tgif",
       "ysf"
      ],
-     "view_open": false
+     "view_open": false,
+     "wf": {
+      "colors": {},
+      "dir": "down",
+      "on": true,
+      "speed": 5
+     }
     },
     "tune": {
      "brandmeister": {
@@ -3244,7 +3266,13 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false
+    "view_open": false,
+    "wf": {
+     "colors": {},
+     "dir": "down",
+     "on": true,
+     "speed": 5
+    }
    }
   }
  },
@@ -3418,6 +3446,7 @@
     "100 %",
     "",
     "Favorites from",
+    "Node Controller - change it with the Node Controller and Node Talker buttons on the Favorites page (Networks menu).",
     "Column",
     "Hide the Favorites column on Overview",
     "Column width",
@@ -3436,6 +3465,22 @@
     "Ref 1D-STAR \u00b7 REF001CL",
     "M17 USAM17 \u00b7 M17-USA C",
     "Ham RadioZello \u00b7 ham radio channel",
+    "",
+    "Waterfall",
+    "Show the waterfall",
+    "Speed",
+    "5",
+    "Direction",
+    "AllStar Favorites colour",
+    "TGIF colour",
+    "Ham United colour",
+    "SvxLink NA colour",
+    "STFU colour",
+    "YSF colour",
+    "P25 colour",
+    "NXDN colour",
+    "D-STAR colour",
+    "M17 colour",
     "",
     "off",
     "Name",
@@ -4222,7 +4267,13 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false
+    "view_open": false,
+    "wf": {
+     "colors": {},
+     "dir": "down",
+     "on": true,
+     "speed": 5
+    }
    }
   },
   "bad_type": {
@@ -4485,7 +4536,13 @@
     "tgif",
     "ysf"
    ],
-   "view_open": false
+   "view_open": false,
+   "wf": {
+    "colors": {},
+    "dir": "down",
+    "on": true,
+    "speed": 5
+   }
   },
   "keep": {
    "ok": {
@@ -4742,7 +4799,13 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false
+    "view_open": false,
+    "wf": {
+     "colors": {},
+     "dir": "down",
+     "on": true,
+     "speed": 5
+    }
    }
   },
   "look": {
@@ -5000,7 +5063,13 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false
+    "view_open": false,
+    "wf": {
+     "colors": {},
+     "dir": "down",
+     "on": true,
+     "speed": 5
+    }
    }
   },
   "no_networks": {
@@ -5256,7 +5325,13 @@
     "tgif",
     "ysf"
    ],
-   "view_open": false
+   "view_open": false,
+   "wf": {
+    "colors": {},
+    "dir": "down",
+    "on": true,
+    "speed": 5
+   }
   },
   "rename": {
    "ok": {
@@ -5513,7 +5588,13 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false
+    "view_open": false,
+    "wf": {
+     "colors": {},
+     "dir": "down",
+     "on": true,
+     "speed": 5
+    }
    }
   },
   "same": {
@@ -5771,7 +5852,13 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false
+    "view_open": false,
+    "wf": {
+     "colors": {},
+     "dir": "down",
+     "on": true,
+     "speed": 5
+    }
    }
   }
  },
