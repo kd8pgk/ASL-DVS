@@ -5817,7 +5817,7 @@ summary{cursor:pointer;font-weight:600}
 #wf{flex:none;position:relative;height:120px;overflow:hidden;background:var(--panel);border-top:1px solid var(--line)}
 #wf[hidden]{display:none}
 #wfc{position:absolute;left:0;top:0;width:100%;height:calc(100% - 26px);display:block}
-#wf.full{flex:1 1 0;height:auto;min-height:120px}body.wfull main{flex:none}#pg.wfonly .wrap{display:none}
+#wf.full{flex:1 1 0;height:auto;min-height:120px}body.wfull main{flex:none}#pg.wfonly .wrap{display:none}#pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
 #wfl{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;border-top:1px solid #18283d}
 #wfl .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan)}
 #wfl button.b{cursor:pointer}#wfl button.b:hover{box-shadow:0 0 8px currentColor}#wfl button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#wfsel div{position:absolute;top:1px;bottom:1px;box-sizing:border-box;border:2px solid;border-radius:6px;pointer-events:none;box-shadow:0 0 10px currentColor,inset 0 0 10px currentColor}#wfl .b.busy{opacity:.6;cursor:progress}
@@ -5872,7 +5872,7 @@ function canTune(n,r){
 }
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
-function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
+function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length&&!wfSet().on);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
 function favNum(it){
   return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:
