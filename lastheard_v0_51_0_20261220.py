@@ -1293,7 +1293,7 @@ def default_settings():
         nd["hist10"] = True
         nd["poll2"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
-            "active": check_active(None, nets), "favs": check_favs(None), "wf": check_wf(None, nets),
+            "active": check_active(None, nets), "favs": check_favs(None), "wf": check_wf(None),
             "server": dict(DEFAULT_SERVER), "lh_from": {}}
 
 
@@ -1329,16 +1329,17 @@ def check_favs(v):
 
 WF_SPEED = (1, 10)
 WF_DIRS = ("down", "up")
+WF_MODES = ("ASL", "EchoLink", "DMR", "STFU", "SVX", "YSF", "P25", "NXDN", "DSTAR", "M17", "ZELLO")
 
 
-def check_wf(v, nets):
+def check_wf(v):
     v = v if isinstance(v, dict) else {}
     sp = v.get("speed")
     sp = int(sp) if isinstance(sp, (int, float)) and not isinstance(sp, bool) else 5
     cols = v.get("colors") if isinstance(v.get("colors"), dict) else {}
     colors = {}
     for nid, c in cols.items():
-        if nid in nets and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+        if nid in WF_MODES and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
             colors[nid] = c.lower()
     return {"on": v.get("on") is not False, "speed": max(WF_SPEED[0], min(WF_SPEED[1], sp)),
             "dir": v.get("dir") if v.get("dir") in WF_DIRS else "down", "colors": colors}
@@ -1419,7 +1420,7 @@ def load_settings():
     if "favs" in disk:
         s["favs"] = check_favs(disk.get("favs"))
     if "wf" in disk:
-        s["wf"] = check_wf(disk.get("wf"), s["networks"])
+        s["wf"] = check_wf(disk.get("wf"))
     if "lh_from" in disk:
         try:
             s["lh_from"] = check_lh_from(disk.get("lh_from"))
@@ -1608,7 +1609,7 @@ def check_settings(new, cur):
             nd["auto"] = False
     active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
-    wf = check_wf(new["wf"] if "wf" in new else cur.get("wf"), nets)
+    wf = check_wf(new["wf"] if "wf" in new else cur.get("wf"))
     lh_from = check_lh_from(new["lh_from"] if "lh_from" in new else cur.get("lh_from"))
     return {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
             "active": active, "favs": favs, "wf": wf, "server": dict(cur.get("server") or DEFAULT_SERVER),
@@ -1619,7 +1620,7 @@ def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
     s["favs"] = check_favs(cur.get("favs"))
-    s["wf"] = check_wf(cur.get("wf"), s["networks"])
+    s["wf"] = check_wf(cur.get("wf"))
     s["lh_from"] = dict(cur.get("lh_from") or {})
     nc_fill(s)
     return s
@@ -5815,9 +5816,9 @@ summary{cursor:pointer;font-weight:600}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
 #wf{flex:none;position:relative;height:120px;overflow:hidden;background:var(--panel);border-top:1px solid var(--line)}
 #wf[hidden]{display:none}
-#wfc{position:absolute;left:0;top:0;width:100%;height:100px;display:block}
-#wfl{position:absolute;left:0;right:0;bottom:0;height:20px;display:flex;border-top:1px solid #18283d}
-#wfl span{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:19px;font-family:var(--mono);font-size:var(--fs-xs);color:var(--soft)}
+#wfc{position:absolute;left:0;top:0;width:100%;height:94px;display:block}
+#wfl{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;border-top:1px solid #18283d}
+#wfl span{flex:1 1 0;min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-family:var(--mono);font-size:var(--fs-xs);color:var(--cyan)}
 </style>
 <section id="set" role="tabpanel"></section>
 
@@ -5923,35 +5924,38 @@ function favSrcPick(src){
      S.tuneKey='';load(true);
    }).catch(x=>{if(x!==0)tuneMsg('No answer from Last Heard','bad',9000);});
 }
-const WFPAL=['#00ffb0','#4fc3ff','#ffd040','#ff6bd6','#a98bff','#ff8a4c','#7be0ff','#c6ff5a'];
+const WFMODES=[['ASL','AllStar','#00ffe5'],['EchoLink','EchoLink','#ffd040'],['DMR','DMR','#22d4ff'],['STFU','STFU','#00ffb0'],['SVX','SvxLink','#a9bbd0'],
+  ['YSF','YSF','#d466ff'],['P25','P25','#ffaa22'],['NXDN','NXDN','#d4ff00'],['DSTAR','D-STAR','#ff44cc'],['M17','M17','#d466ff'],['ZELLO','Zello','#a9bbd0']];
 const WFDEF={on:true,speed:5,dir:'down',colors:{}};
 function wfSet(){return Object.assign({},WFDEF,(S.settings&&S.settings.wf)||{});}
-function wfColor(n){
-  const w=wfSet(),c=(w.colors||{})[n];if(c)return c;
-  const ids=Object.keys((S.settings&&S.settings.networks)||{}),i=ids.indexOf(n);
-  return WFPAL[(i<0?0:i)%WFPAL.length];
+function wfColor(mode){
+  const c=(wfSet().colors||{})[mode];if(c)return c;
+  const m=WFMODES.find(x=>x[0]===mode);return m?m[2]:'#a9bbd0';
 }
-function favShort(it){
-  return it.mode==='YSF'||it.mode==='DSTAR'?(it.ref||it.num):it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):String(it.num);
-}
+function favShort(it){return favNum(it);}
 const WF={cols:[],sig:'',run:false,last:0,W:0,H:100,dpr:1};
-const WFCH='abcdefghijklmnopqrstuvwxyz0123456789';
-function wfLine(n){
-  let t='';
-  while(t.length<n){
-    const l=2+Math.floor(Math.random()*6);
-    for(let k=0;k<l&&t.length<n;k++)t+=WFCH[Math.floor(Math.random()*WFCH.length)];
-    t+=' ';
+const WFROW=2;
+function wfRgb(h){const n=parseInt(h.slice(1),16);return [n>>16&255,n>>8&255,n&255];}
+function wfRow(col,bins){
+  const r=new Float32Array(bins),c=bins/2+col.drift;
+  col.voice=Math.max(.12,Math.min(1,col.voice+(Math.random()-.5)*.5));
+  col.drift=Math.max(-bins*.06,Math.min(bins*.06,col.drift+(Math.random()-.5)*.6));
+  const wd=Math.max(1.2,bins*(.09+.2*col.voice)),amp=.55+.45*col.voice;
+  for(let x=0;x<bins;x++){
+    const d=(x+.5-c)/wd,v=Math.exp(-d*d)*amp*(.7+.3*Math.random());
+    r[x]=Math.min(1,v+Math.random()*.16);
   }
-  return t.slice(0,n);
+  const k=Math.min(bins-1,Math.max(0,Math.round(c)));
+  r[k]=Math.min(1,r[k]+.3);
+  return r;
 }
 function wfBuild(){
   const el=$('wf'),it=(S.favs&&S.favs.items)||[],w=wfSet();
   const show=!!(w.on&&it.length);
   el.hidden=!show;
   if(!show){WF.cols=[];WF.sig='';return;}
-  $('wfl').innerHTML=it.map(x=>'<span title="'+esc(x.label)+'">'+esc(favShort(x))+'</span>').join('');
-  WF.cols=it.map(()=>({lines:[],d:0,fade:0,live:false,color:'#00ffb0'}));
+  $('wfl').innerHTML=it.map(x=>{const k=wfColor(x.mode);return '<span title="'+esc(x.label)+'" style="color:'+k+';border-color:'+k+'80">'+esc(favShort(x))+'</span>';}).join('');
+  WF.cols=it.map(()=>({rows:[],acc:0,voice:.5,drift:0,fade:0,live:false,color:'#00ffb0',bins:0,cv:null,img:null}));
   wfSize();
 }
 function wfSize(){
@@ -5962,47 +5966,56 @@ function wfSize(){
 function wfTick(){
   if(document.hidden)return;
   const it=(S.favs&&S.favs.items)||[],w=wfSet();
-  const sig=JSON.stringify([w.on,it.map(x=>[x.label,x.mode,x.num,x.ref,x.module])]);
+  const sig=JSON.stringify([w.on,w.colors,it.map(x=>[x.label,x.mode,x.num,x.ref,x.module,x.dmod])]);
   if(sig!==WF.sig){WF.sig=sig;wfBuild();}
   if(!WF.cols.length)return;
   let any=false;
   it.forEach((x,i)=>{
     const c=WF.cols[i];if(!c)return;
-    const h=favHeard(x),live=!!(h&&h.r.live),n=h?h.n:(x.nets||[])[0];
-    c.color=wfColor(n);
+    const h=favHeard(x),live=!!(h&&h.r.live);
+    c.color=wfColor(x.mode);
     if(live){c.live=true;c.fade=1;any=true;}else c.live=false;
   });
-  if((any||WF.cols.some(c=>c.lines.length))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
+  WF.any=any;
+  if((any||WF.cols.some(c=>c.fade>0))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
 }
 function wfFrame(now){
   const c=$('wfc');
   if(!c||$('wf').hidden||document.hidden){WF.run=false;return;}
+  if(!WF.any&&now-WF.last<66){requestAnimationFrame(wfFrame);return;}
   const g=c.getContext('2d'),w=wfSet(),dt=Math.min(0.1,(now-WF.last)/1000);WF.last=now;
-  const N=WF.cols.length,cw=WF.W/N,H=WF.H,LH=11,sp=14*w.speed,down=w.dir!=='up';
+  const N=WF.cols.length,cw=WF.W/N,H=WF.H,R=Math.ceil(H/WFROW),perSec=w.speed*4,down=w.dir!=='up';
   const still=window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches;
   g.setTransform(WF.dpr,0,0,WF.dpr,0,0);g.clearRect(0,0,WF.W,H);
-  g.font='9px ui-monospace,Menlo,Consolas,monospace';g.textBaseline='top';
-  const nch=Math.max(1,Math.floor((cw-4)/5.4));
+  g.imageSmoothingEnabled=true;
   let busy=false;
   WF.cols.forEach((col,i)=>{
-    const x=i*cw+2;
-    if(!col.live)col.fade=Math.max(0,col.fade-dt/2.5);
-    if(still){
-      if(col.fade>0){g.globalAlpha=.3*col.fade;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);busy=true;}
-      return;
+    if(!col.live)col.fade=Math.max(0,col.fade-dt/30);
+    if(col.fade<=0){col.rows=[];return;}
+    busy=true;
+    const bins=Math.max(6,Math.floor((cw-4)/2));
+    if(col.bins!==bins){col.bins=bins;col.rows=[];col.cv=document.createElement('canvas');col.cv.width=bins;col.cv.height=R;col.img=col.cv.getContext('2d').createImageData(bins,R);}
+    if(col.live&&!still){
+      col.acc+=perSec*dt;
+      while(col.acc>=1){col.acc-=1;col.rows.unshift(wfRow(col,bins));}
+      if(col.rows.length>R)col.rows.length=R;
     }
-    col.d+=sp*dt;
-    if(col.live&&col.d>=LH){col.d=0;col.lines.unshift({d:0,t:wfLine(nch),k:.6+Math.random()*.4});}
-    col.lines.forEach(l=>{l.d+=sp*dt;});
-    col.lines=col.lines.filter(l=>l.d<H&&col.fade>0);
-    if(col.lines.length||col.live)busy=true;
-    g.fillStyle=col.color;
-    col.lines.forEach(l=>{
-      const y=down?l.d:H-LH-l.d;
-      g.globalAlpha=Math.max(0,l.k*col.fade*(1-.75*l.d/H));
-      if(cw>=30)g.fillText(l.t,x,y);
-      else g.fillRect(x,y+2,Math.max(1,cw-4),5);
+    const rgb=wfRgb(col.color),d=col.img.data;
+    d.fill(0);
+    if(still){g.globalAlpha=.3*col.fade;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);return;}
+    col.rows.forEach((r,y)=>{
+      for(let x=0;x<bins;x++){
+        const v=r[x],k=Math.max(0,(v-.7)*3.3),o=(y*bins+x)*4;
+        d[o]=rgb[0]+(255-rgb[0])*Math.min(1,k);d[o+1]=rgb[1]+(255-rgb[1])*Math.min(1,k);d[o+2]=rgb[2]+(255-rgb[2])*Math.min(1,k);
+        d[o+3]=Math.min(255,v*1.5*255);
+      }
     });
+    col.cv.getContext('2d').putImageData(col.img,0,0);
+    g.globalAlpha=col.fade;
+    g.save();
+    if(down)g.drawImage(col.cv,0,0,bins,R,i*cw+2,0,cw-4,R*WFROW);
+    else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,i*cw+2,0,cw-4,R*WFROW);}
+    g.restore();
   });
   g.globalAlpha=1;
   if(busy)requestAnimationFrame(wfFrame);else WF.run=false;
@@ -6440,11 +6453,11 @@ function buildSettings(){
   h+='</div></div>';
   const wf=Object.assign({},WFDEF,d.wf||{});
   h+='<div class="card"><div class="cardh"><h3>Waterfall</h3><span class="note">'+(wf.on?'':'Off')+'</span>'+foldBtn('_wf')+'</div><div id="g-_wf"'+(folded('_wf')?' hidden':'')+
-      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, its number below. While a favorite is on the air (the green bar) text falls in its column, then fades out when the key-up ends.</p><div class="grid2">'+
+      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; when the key-up ends the picture holds and fades out over 30 seconds. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
       '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
       slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
       '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
-      ids.map(x=>'<label for="wfc-'+esc(x)+'">'+esc(nets[x].name||x)+' colour</label><input id="wfc-'+esc(x)+'" type="color" data-wfc="'+esc(x)+'" value="'+esc((wf.colors||{})[x]||wfColor(x))+'">').join('')+
+      WFMODES.map(m=>'<label for="wfc-'+m[0]+'">'+esc(m[1])+' colour</label><input id="wfc-'+m[0]+'" type="color" data-wfc="'+m[0]+'" value="'+esc((wf.colors||{})[m[0]]||m[2])+'">').join('')+
       '</div></div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id),auto=!!nd.auto;

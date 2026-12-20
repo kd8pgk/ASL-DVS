@@ -1673,17 +1673,15 @@ def sweep_later():
 
 
 class WaterfallSettings(unittest.TestCase):
-    NETS = {"tgif": {}, "ysf": {}}
-
     def test_defaults(self):
-        self.assertEqual(lh.check_wf(None, self.NETS), {"on": True, "speed": 5, "dir": "down", "colors": {}})
+        self.assertEqual(lh.check_wf(None), {"on": True, "speed": 5, "dir": "down", "colors": {}})
 
     def test_values_are_cleaned(self):
         w = lh.check_wf({"on": False, "speed": 99, "dir": "sideways",
-                         "colors": {"tgif": "#AABBCC", "ysf": "red", "gone": "#000000"}}, self.NETS)
-        self.assertEqual(w, {"on": False, "speed": 10, "dir": "down", "colors": {"tgif": "#aabbcc"}})
-        self.assertEqual(lh.check_wf({"speed": 0, "dir": "up"}, self.NETS)["speed"], 1)
-        self.assertEqual(lh.check_wf({"dir": "up"}, self.NETS)["dir"], "up")
+                         "colors": {"DMR": "#AABBCC", "YSF": "red", "gone": "#000000"}})
+        self.assertEqual(w, {"on": False, "speed": 10, "dir": "down", "colors": {"DMR": "#aabbcc"}})
+        self.assertEqual(lh.check_wf({"speed": 0, "dir": "up"})["speed"], 1)
+        self.assertEqual(lh.check_wf({"dir": "up"})["dir"], "up")
 
     def test_saved_with_the_settings(self):
         cur = lh.default_settings()
