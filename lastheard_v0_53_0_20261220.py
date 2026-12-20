@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.53.0"
+VERSION = "0.53.0.1"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5777,9 +5777,9 @@ tr.live td{background:rgba(0,255,176,.08)}
 <section id="solo" class="solo" role="tabpanel">
 <div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="solocount"></span></div>
 <div class="msg" id="solomsg"></div>
-<div id="solofav" hidden></div>
 <div class="webbox" id="solowebbox" hidden><iframe id="soloweb" title="Web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>
 <div class="wrap" id="solowrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
+<div id="solofav" hidden></div>
 </section>
 
 <style>
@@ -5824,7 +5824,7 @@ summary{cursor:pointer;font-weight:600}
 #wfl .b,#solofav .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan)}
 #wfl button.b,#solofav button.b{cursor:pointer}#wfl button.b:hover,#solofav button.b:hover{box-shadow:0 0 8px currentColor}#wfl button.b:focus-visible,#solofav button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#wfl .b.busy,#solofav .b.busy{opacity:.6;cursor:progress}#solofav .b.here{border-width:2px;box-shadow:0 0 8px currentColor}
 #wfsel div{position:absolute;top:1px;bottom:1px;box-sizing:border-box;border:2px solid;border-radius:6px;pointer-events:none;box-shadow:0 0 10px currentColor,inset 0 0 10px currentColor}
-#solofav{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:6px 0;border-bottom:1px solid var(--line)}#solofav::-webkit-scrollbar{display:none}#solofav .in{display:flex;align-items:center;min-width:100%}#solofav[hidden]{display:none}
+#solofav{flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:6px 0;border-top:1px solid var(--line)}#solofav::-webkit-scrollbar{display:none}#solofav .in{display:flex;align-items:center;min-width:100%}#solofav[hidden]{display:none}
 body.wfnet main{flex:0 1 auto}body.wfnet #solo .wrap{flex:0 1 auto}body.wfnet #wf{margin:0 max(12px,calc(env(safe-area-inset-right) + 12px))}#wf.nomark #wfc{height:100%}#wf.nomark #wfl{display:none}
 #wfc.tap{cursor:pointer}
 </style>

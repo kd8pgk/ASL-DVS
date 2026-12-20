@@ -2,6 +2,10 @@
 
 Current file: `lastheard_v0_53_0_20261220.py`. Newest entries first.
 
+## 0.53.0.1 (2026-12-20)
+
+- **The favorites row sits just above the waterfall on network pages.** The row of `TG` boxes moved from under the title bar to the top of the waterfall, under the calls table. Layout only; the boxes still tune, outline and scroll sideways with the waterfall as before.
+
 ## 0.53.0 (2026-12-20)
 
 - **Network pages have the waterfall.** On a network's page (not one that shows the network's web page) the page's own favorites, those whose network is that one, are listed in order in a row of `TG` boxes at the top, under the title bar; the calls table keeps its place under them, and the waterfall fills the rest of the page with one column per listed favorite only. The boxes and columns tune as on the Favorites page, the tuned favorite's box is outlined (and its waterfall column enclosed), and a network with no favorites shows no waterfall. With the waterfall off the page is as before. Other pages keep the 120 px strip with every favorite.
