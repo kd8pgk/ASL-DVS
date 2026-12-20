@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.51.0"
+VERSION = "0.52.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5770,12 +5770,12 @@ tr.live td{background:rgba(0,255,176,.08)}
 #pg.act .pgl{display:block;padding:6px 0}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
 <section id="pg" class="solo" role="tabpanel">
-<div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgtools" class="actt"></span><span class="n" id="pgcount"></span></div>
+<div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgsrc" class="actt"></span><span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="pgcount"></span></div>
 <div class="msg" id="pgmsg"></div>
 <div class="wrap"><div class="pgl" id="pgl"></div></div>
 </section>
 <section id="solo" class="solo" role="tabpanel">
-<div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="n" id="solocount"></span></div>
+<div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="solocount"></span></div>
 <div class="msg" id="solomsg"></div>
 <div class="webbox" id="solowebbox" hidden><iframe id="soloweb" title="Web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>
 <div class="wrap" id="solowrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
@@ -5826,7 +5826,7 @@ summary{cursor:pointer;font-weight:600}
 <div id="wf" hidden aria-hidden="true"><canvas id="wfc"></canvas><div id="wfl"></div></div>
 <script nonce="__NONCE__">
 {
-const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null};
+const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null,newKeys:new Set()};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -5908,7 +5908,7 @@ function paintFavs(){
   const c=$('favc');if(c)c.textContent=S.favs.items.length;
 }
 function favSrcPaint(){
-  const t=$('pgtools'),f=S.favs||{},fl=f.files||{};
+  const t=$('pgsrc'),f=S.favs||{},fl=f.files||{};
   const h=[['nc','Node Controller'],['nt','Node Talker']].map(o=>'<button type="button" class="btn actp" data-favsrc="'+o[0]+'" aria-pressed="'+(f.source===o[0])+
       '"'+(S.auth&&fl[o[0]]?'':' disabled')+(fl[o[0]]?'':' title="'+esc(o[1])+'\'s favorites were not found on this node"')+'>'+esc(o[1])+'</button>').join('');
   if(t.dataset.k!==h){t.dataset.k=h;t.innerHTML=h;}
@@ -6232,18 +6232,24 @@ function fullName(n,r){
   const num=String(r.tg||'').replace(/^0+(?=\d)/,''),it=((S.favs&&S.favs.items)||[]).find(x=>(x.nets||[]).includes(n)&&String(x.num)===num);
   return it?String(it.label||''):'';
 }
-function actPauseBtn(){
-  const p=!!S.actPaused,k=p?actRows().filter(x=>(x.r.t||0)>S.actPauseT).length:
-      0,q=p?'Resume Active now'+(k?' ('+k+' new)':''):'Pause Active now: stop new entries moving the list';
-  return '<button type="button" class="btn small actp" data-actp aria-pressed="'+p+'" title="'+esc(q)+'" aria-label="'+esc(q)+'">'+(p?'Resume':'Pause')+
-      '</button>'+(p?'<span class="actn">'+(k?k+' new':'paused')+'</span>':'');
+const PAUSE_BTN='<button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span>';
+function setIf(el,k,v){if(el[k]!==v)el[k]=v;}
+function syncPause(){
+  const p=S.paused,k=S.newKeys.size,q=p?'Resume'+(k?' ('+k+' new)':''):'Pause: stop new entries moving the lists',t=p?(k?k+' new':'paused'):'';
+  document.querySelectorAll('button[data-actp],#pause').forEach(b=>{
+    if(b.getAttribute('aria-pressed')!==String(p))b.setAttribute('aria-pressed',String(p));setIf(b,'textContent',p?'Resume':'Pause');
+    if(b.hasAttribute('data-actp')){setIf(b,'title',q);if(b.getAttribute('aria-label')!==q)b.setAttribute('aria-label',q);}
+  });
+  document.querySelectorAll('[data-actp]+.actn').forEach(x=>{setIf(x,'textContent',t);setIf(x,'hidden',!p);});
+  setIf($('newcount'),'textContent',p&&k?k+' new':'');
 }
-function actPause(){
-  if(S.actPaused){
-    S.actPaused=false;
-    S.actFrozen=null;
-  }else{S.actFrozen=actRows();S.actPaused=true;S.actPauseT=S.actFrozen.reduce((m,x)=>Math.max(m,x.r.t||0),0);}
-  paintActive();
+function togglePause(){
+  if(S.paused){
+    S.paused=false;const b=S.buf;S.buf=[];S.bulk=true;
+    try{b.forEach(apply);}finally{S.bulk=false;}
+    S.newKeys=new Set();Object.keys(S.nets).forEach(paintStatus);repaintTune();
+  }else{S.paused=true;S.newKeys=new Set();}
+  syncPause();
 }
 function afHtml(x,full){
   const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=full?fullName(n,r):'';
@@ -6253,14 +6259,20 @@ function afHtml(x,full){
 }
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
 function paintActive(){
+  if(S.bulk||S.paintQ)return;
+  S.paintQ=requestAnimationFrame(()=>{S.paintQ=0;paintActiveNow();});
+}
+function paintActiveNow(){
   fitCols();
   paintFavs();
   const a=$('act');if(!a||!S.settings)return;
-  const F=S.actPaused&&S.actFrozen?S.actFrozen:actRows();
+  if(!$('actl')){a.innerHTML='<div class="lab"><span>Active now</span>'+PAUSE_BTN+'</div><div id="actl"></div>';syncPause();}
+  const l=$('actl'),F=actRows();
   S.actHtml=F.map(x=>afHtml(x)).join('');
-  if(S.menuBtn&&a.contains(S.menuBtn)){paintPage();return;}
+  if(S.menuBtn&&l.contains(S.menuBtn)){paintPage();return;}
   S.actFit=actFit(F);setFit(a,S.actFit);
-  a.innerHTML='<div class="lab"><span>Active now</span>'+actPauseBtn()+'</div>'+(S.actHtml||'<div class="msg">Nothing heard yet.</div>');
+  const h=S.actHtml||'<div class="msg">Nothing heard yet.</div>';
+  if(S.actLast!==h){S.actLast=h;l.innerHTML=h;}
   paintPage();
 }
 function paintPage(){
@@ -6269,19 +6281,20 @@ function paintPage(){
     if(S.menuBtn&&l.contains(S.menuBtn))return;
     setFit(l,S.actFit||{need:18});
     $('pgname').textContent='Active now';
-    $('pgtools').innerHTML=actPauseBtn();
-    const h=(S.actPaused&&S.actFrozen?S.actFrozen:actRows()).map(x=>afHtml(x,true)).join('');
-    l.innerHTML=h;
+    if($('pgsrc').dataset.k){$('pgsrc').dataset.k='';$('pgsrc').innerHTML='';}
+    const h=actRows().map(x=>afHtml(x,true)).join('');
+    if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}
     $('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
     $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':
         'Nothing heard yet - no network is running, or all are off in Settings, Active now.';
     return;
   }
   setFit(l,favFit());$('pgname').textContent='Favorites';favSrcPaint();const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
-  l.innerHTML=favOrder().map(i=>favHtml(items[i],i,now)).join('');$('pgcount').textContent=items.length||'';
+  const h=favOrder().map(i=>favHtml(items[i],i,now)).join('');if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites found in Node Controller or Node Talker.';
 }
 function repaintTune(){
+  if(S.bulk)return;
   const sn=soloNet();if(sn&&$('solobody'))$('solobody').innerHTML=(S.nets[sn]?S.nets[sn].rows:[]).map(r=>soloHtml(sn,r)).join('');
   paintActive();
 }
@@ -6692,6 +6705,7 @@ function loadInfo(){
   }).catch(()=>{});
 }
 function paintStatus(n){
+  if(S.bulk)return;
   const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
   const cnt=webOf(n)?'':(S.nets[n]?S.nets[n].rows.length:0);
   const msg=st.state==='live'?'':(st.msg||STATE[st.state]||'');
@@ -6722,7 +6736,7 @@ function apply(m){
   const n=m.n;
   if(m.e==='cfg'){load();return;}
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
-  if(m.e==='st'){st.status=m.s;paintStatus(n);paintActive();return;}
+  if(m.e==='st'){st.status=m.s;paintStatus(n);if(!S.paused)paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
   if(m.e==='fd'){
     const F=S.feed||(S.feed=[]),k=F.findIndex(x=>x.f===m.f),old=k>=0?F[k]:null;
@@ -6745,7 +6759,7 @@ function apply(m){
   if(m.e==='upd'){
     const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
     paintActive();
-    document.querySelectorAll('[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
+    if(!S.bulk)document.querySelectorAll('[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
       if(el.tagName!=='TR')return;
       const tmp=document.createElement('tbody');tmp.innerHTML=soloHtml(n,r);el.replaceWith(tmp.firstChild);
     });
@@ -6753,13 +6767,19 @@ function apply(m){
   }
   if(m.e==='add'){
     st.rows.unshift(r);const k=keep(n);if(st.rows.length>k)st.rows.length=k;
-    if(soloNet()===n){const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}
+    if(!S.bulk&&soloNet()===n){const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}
     paintStatus(n);paintActive();
   }
 }
+const HOLD={add:1,upd:1,fd:1,air:1,bd:1},PAUSE_MAX=3000;
 function onMsg(e){
   let m;try{m=JSON.parse(e.data);}catch(x){return;}
-  if(S.paused&&(m.e==='add'||m.e==='upd')){S.buf.push(m);$('newcount').textContent=S.buf.length+' waiting';return;}
+  if(S.paused&&HOLD[m.e]){
+    S.buf.push(m);if(m.r&&(m.e!=='upd'))S.newKeys.add(m.n+'|'+m.r.k);
+    if(m.e==='bd')(m.rows||[]).forEach(r=>{if(r&&r.call&&r.t&&!(S.nets[m.n]&&S.nets[m.n].rows.some(x=>x.k===r.k&&x.t===r.t&&x.call===r.call)))S.newKeys.add(m.n+'|'+r.k+'|'+r.t);});
+    if(S.buf.length>=PAUSE_MAX)togglePause();else syncPause();
+    return;
+  }
   apply(m);
 }
 function stream(){
@@ -6830,6 +6850,7 @@ $('tabs').addEventListener('click',e=>{
   if(b)show(b.dataset.tab);
 });
 document.addEventListener('click',e=>{
+  if(e.target.closest('button[data-actp]')){e.preventDefault();togglePause();return;}
   const f=e.target.closest('button[data-fav]');
   if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}
   const b=e.target.closest('button[data-tune]');
@@ -6837,11 +6858,10 @@ document.addEventListener('click',e=>{
 });
 ['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{
   const fs=e.target.closest('button[data-favsrc]');if(fs){favSrcPick(fs.dataset.favsrc);return;}
-  if(e.target.closest('button[data-actp]')){actPause();return;}
   const b=e.target.closest('button[data-go]');
   if(b)show('net-'+b.dataset.go);
 }));
-setInterval(()=>{if(S.tab==='overview'&&!document.hidden)paintActive();},5000);
+setInterval(()=>{if(S.tab==='overview'&&!document.hidden&&!S.paused)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});
 setInterval(()=>{
@@ -6857,10 +6877,7 @@ $('set').addEventListener('input',onSetInput);
 $('set').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')onSetInput(e);});
 $('set').addEventListener('click',onSetClick);
 window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
-$('pause').addEventListener('click',()=>{
-  S.paused=!S.paused;$('pause').setAttribute('aria-pressed',String(S.paused));$('pause').textContent=S.paused?'Resume':'Pause';
-  if(!S.paused){const b=S.buf;S.buf=[];b.forEach(apply);$('newcount').textContent='';}
-});
+$('pause').addEventListener('click',togglePause);
 $('loginform').addEventListener('submit',e=>{e.preventDefault();doLogin($('pw').value,$('lerr'));});
 $('set').addEventListener('keydown',e=>{if(e.target.id==='pw2'&&e.key==='Enter')doLogin(e.target.value,$('lerr2'));});
 $('logout').addEventListener('click',()=>{

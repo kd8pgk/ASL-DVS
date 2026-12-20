@@ -3323,8 +3323,23 @@
    "paused": [
     "Active nowResumepaused"
    ],
+   "pausedEverywhere": [
+    "true:Resume",
+    "true:Resume",
+    "true:Resume",
+    "true:Resume"
+   ],
+   "pgTools": [
+    "Resumepaused"
+   ],
    "pgname": [
     "Active now"
+   ],
+   "resumedEverywhere": [
+    "false",
+    "false",
+    "false",
+    "false"
    ],
    "setFields": [
     "aslfav|name|",
@@ -3725,8 +3740,23 @@
    "paused": [
     "Active nowResumepaused"
    ],
+   "pausedEverywhere": [
+    "true:Resume",
+    "true:Resume",
+    "true:Resume",
+    "true:Resume"
+   ],
+   "pgTools": [
+    "Resumepaused"
+   ],
    "pgname": [
     "Active now"
+   ],
+   "resumedEverywhere": [
+    "false",
+    "false",
+    "false",
+    "false"
    ],
    "sw": true
   },

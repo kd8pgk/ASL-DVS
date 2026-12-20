@@ -1,13 +1,21 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_51_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_52_0_20261220.py`. Newest entries first.
 
-## 0.51.0 (2026-12-20)
+## 0.52.0 (2026-12-20)
 
 - **Favorites has a Node Controller / Node Talker switch.** On the Favorites page (Networks menu) two buttons, **Node Controller** and **Node Talker**, show that tool's favorites and send tunes to it. The choice is saved (`favs.source`). A tool whose favorites are not on the node is greyed; with no login the buttons only show the current choice. This replaces the **Favorites from** pull-down in Settings, which now only says where to change it. An old saved `auto` still resolves the way it did (Node Controller, else Node Talker) until a button is pressed. The favorites snapshot gains `files` (`nc`, `nt`).
 - **Waterfall.** A decorative 120 px strip along the bottom of every page, drawn like the waterfall under a radio's panadapter: one equal-width column per favorite, in the chosen list's own order, marked along the bottom with its `TG 31665` / `Node 2560` / reflector box (the same label as on the Favorites page). Columns and boxes never move. While a favorite is on the air (the same signal as its green bar) a signal trace scrolls through its column: a bright carrier line with ragged voice sidebands and a little background noise. When the key-up ends the picture holds and fades to empty over 30 seconds, so recent activity stays visible. Each mode takes the colour of its tab in Node Controller (AllStar, DMR, STFU, YSF, P25, NXDN, D-STAR, M17, EchoLink; SvxLink and Zello have no tab there and use grey-blue). Reduced-motion shows a still glow instead. It is not drawn while the page is hidden.
 - **Waterfall settings** (`wf`: `on`, `speed` 1 to 10, `dir` `down`/`up`, `colors` per mode as `#rrggbb`): a **Waterfall** card in Settings with an on/off switch, a speed slider, the direction and a colour for each mode (the Node Controller tab colour until changed).
 - Tests: `WaterfallSettings`; the golden settings and page records have `wf` and the new Settings card.
+
+## 0.51.0 (2026-12-20)
+
+- **One Pause on every page.** The Pause button that was only on Active now is now in the title bar of the Overview's Active now, the Active now page, the Favorites page and every network page. They and the header's Pause share one state: pause anywhere and every list holds still, with "paused" or "N new" beside each button; Resume anywhere applies everything that came in at once. Before, the header's Pause held only the network tables (Active now and the reflector boards kept moving), and Active now's own Pause held only Active now.
+- **Pause answers every press.** Active now rebuilt its title bar, button included, on every new key-up, so a press that landed during a rebuild was lost (7 of 20 presses with a key-up every quarter second). The buttons are now built once and only their label changes (0 of 20 missed).
+- **Nothing moves while paused.** New rows, row changes, Active now entries, on-air entries and reflector boards are all held (`HOLD`); status dots still update. A busy feed changed the paused Active now list 0 times in 3 s (24 before). After 3,000 held updates (`PAUSE_MAX`) it resumes by itself.
+- **Lighter redraws.** Active now redraws at most once per screen frame, and a list is only rewritten when its content changed.
+- Tests: `test_one_pause_on_every_page`; the golden page check presses Pause on the Active now page and Resume in the header and records every button.
 
 ## 0.50.0 (2026-12-19)
 
