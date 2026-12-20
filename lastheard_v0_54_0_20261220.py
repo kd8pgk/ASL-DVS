@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.53.0.1"
+VERSION = "0.54.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -6035,13 +6035,14 @@ function wfFrame(now){
     busy=true;
     const bins=Math.max(6,Math.floor((cw-4)/2));
     if(col.bins!==bins||col.R!==R){col.bins=bins;col.R=R;col.rows=[];col.cv=document.createElement('canvas');col.cv.width=bins;col.cv.height=R;col.img=col.cv.getContext('2d').createImageData(bins,R);}
-    if(col.live&&!still){
+    if(col.live&&still){while(col.rows.length<R)col.rows.push(wfRow(col,bins));}
+    else if(col.live){
       col.acc+=perSec*dt;
       while(col.acc>=1){col.acc-=1;col.rows.unshift(wfRow(col,bins));}
       if(col.rows.length>R)col.rows.length=R;
     }
     const x0=i*cw+2,bw=(cw-4)/bins,mid=x0+(bins/2+col.drift)*bw;
-    if(!still){
+    {
       const rgb=wfRgb(col.color),d=col.img.data,tp=col.live?0:Math.min(1,col.idle/30),reach=(1-tp)*bins/2;
       d.fill(0);
       col.rows.forEach((r,y)=>{
@@ -6060,7 +6061,7 @@ function wfFrame(now){
       if(down)g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);
       else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);}
       g.restore();
-    }else{g.globalAlpha=.3*side;g.fillStyle=col.color;g.fillRect(i*cw+1,0,cw-2,H);}
+    }
     g.fillStyle='rgb('+WFRED+')';
     [[10,.05],[6,.08],[3,.17],[1.2,.45]].forEach(a=>{g.globalAlpha=Math.min(1,car*a[1]*(1+col.flare*.8));g.fillRect(mid-bw*a[0]/2,0,Math.max(1.5,bw*a[0]),H);});
   });
