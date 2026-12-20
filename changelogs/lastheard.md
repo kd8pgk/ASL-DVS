@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_55_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_56_0_20261220.py`. Newest entries first.
+
+## 0.56.0 (2026-12-20)
+
+- **Mirrored sine-wave sidebands, no red carrier.** The two sidebands of each column now swell and pinch together as mirror images of one sine wave around a straight centre, in place of the whole trace swaying. The tapering over the countdown is kept. The red carrier is gone: the carrier is a lighter shade of the mode colour, still going out at 45 s. The Waterfall card text says so.
 
 ## 0.55.0 (2026-12-20)
 

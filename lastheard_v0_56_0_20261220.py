@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.55.0"
+VERSION = "0.56.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5955,7 +5955,7 @@ function wfRow(col,bins){
   }
   return {v,k:Math.min(bins-1,Math.max(0,Math.round(c-.5))),f:WFBLEND.map((b,i)=>b*(i?.6+.4*Math.random():.9+.1*Math.random()))};
 }
-const WFRED=[255,42,42],WFBLEND=[.8,.62,.45,.3,.18,.09,0];
+const WFBLEND=[.8,.62,.45,.3,.18,.09,0];
 function wfNet(){return S.tab&&S.tab.startsWith('net-')?S.tab.slice(4):'';}
 function wfIdx(){
   const it=(S.favs&&S.favs.items)||[],n=wfNet(),out=[];
@@ -6042,20 +6042,20 @@ function wfFrame(now){
       if(col.rows.length>R)col.rows.length=R;
     }
     const x0=i*cw+2,bw=(cw-4)/bins,mid=x0+(bins/2+col.drift)*bw;
-    const wamp=(col.live?1:Math.max(0,1-col.idle/45))*Math.min(bins*.14,6),wph=still?0:now/1000*1.7+i*.9;
-    const wsh=y=>wamp*Math.sin(y*.21-wph);
+    const wamp=(col.live?1:Math.max(0,1-col.idle/45))*.5,wph=still?0:now/1000*1.7+i*.9;
+    const wsc=y=>1+wamp*Math.sin(y*.21-wph);
     {
-      const rgb=wfRgb(col.color),d=col.img.data,tp=col.live?0:Math.min(1,col.idle/30),reach=(1-tp)*bins/2;
+      const rgb=wfRgb(col.color),cx=rgb.map(c=>c+(255-c)*.55),d=col.img.data,tp=col.live?0:Math.min(1,col.idle/30),reach=(1-tp)*bins/2;
       d.fill(0);
       col.rows.forEach((r,y)=>{
-        const sh=Math.round(wsh(y));
+        const sc=wsc(y);
         for(let x=0;x<bins;x++){
-          const xd=x+sh;if(xd<0||xd>=bins)continue;
-          const o=(y*bins+xd)*4;
-          const v=r.v[x],k=Math.min(1,Math.max(0,(v-.7)*3.3)),dx=Math.abs(x-r.k),att=tp?Math.max(0,Math.min(1,(reach-dx)/3+.5)):1,
+          const o=(y*bins+x)*4;
+          const xs=Math.round(r.k+(x-r.k)/sc);if(xs<0||xs>=bins)continue;
+          const v=r.v[xs],k=Math.min(1,Math.max(0,(v-.7)*3.3)),dx=Math.abs(xs-r.k),att=tp?Math.max(0,Math.min(1,(reach-dx)/3+.5)):1,
               m=r.f[Math.min(dx,6)];
           const cr=rgb[0]+(255-rgb[0])*k,cg=rgb[1]+(255-rgb[1])*k,cb=rgb[2]+(255-rgb[2])*k;
-          d[o]=cr+(WFRED[0]-cr)*m;d[o+1]=cg+(WFRED[1]-cg)*m;d[o+2]=cb+(WFRED[2]-cb)*m;
+          d[o]=cr+(cx[0]-cr)*m;d[o+1]=cg+(cx[1]-cg)*m;d[o+2]=cb+(cx[2]-cb)*m;
           d[o+3]=Math.min(255,Math.max(v*1.5*side*att,m*.9*car)*255);
         }
       });
@@ -6066,11 +6066,11 @@ function wfFrame(now){
       else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);}
       g.restore();
     }
-    g.fillStyle='rgb('+WFRED+')';
+    g.fillStyle='rgb('+wfRgb(col.color).map(c=>Math.round(c+(255-c)*.55))+')';
     [[10,.05],[6,.08],[3,.17],[1.2,.45]].forEach(a=>{
       g.globalAlpha=Math.min(1,car*a[1]*(1+col.flare*.8));
       const lw=Math.max(1.5,bw*a[0]);
-      for(let y=0;y<R;y+=2){const ty=down?y*WFROW:H-(y+2)*WFROW;g.fillRect(mid+wsh(y+1)*bw-lw/2,ty,lw,WFROW*2);}
+      g.fillRect(mid-lw/2,0,lw,H);
     });
   });
   g.globalAlpha=1;
@@ -6531,7 +6531,7 @@ function buildSettings(){
   h+='</div></div>';
   const wf=Object.assign({},WFDEF,d.wf||{});
   h+='<div class="card"><div class="cardh"><h3>Waterfall</h3><span class="note">'+(wf.on?'':'Off')+'</span>'+foldBtn('_wf')+'</div><div id="g-_wf"'+(folded('_wf')?' hidden':'')+
-      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; the carrier is red in every mode and the sidebands take the colour of the mode. When the key-up ends the sidebands taper in towards the carrier and fade away over the next 30 seconds, leaving the red carrier, which goes out at 45 seconds. A new key-up brings the carrier back and flares the sidebands. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
+      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; the sidebands take the colour of the mode, and the carrier is a lighter shade of it. When the key-up ends the sidebands taper in towards the carrier and fade away over the next 30 seconds, leaving the carrier, which goes out at 45 seconds. A new key-up brings the carrier back and flares the sidebands. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
       '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
       slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
       '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
