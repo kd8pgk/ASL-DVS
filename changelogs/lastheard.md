@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_54_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_55_0_20261220.py`. Newest entries first.
+
+## 0.55.0 (2026-12-20)
+
+- **The waterfall flows along a sine wave.** Each column's signal, sidebands and red carrier sway side to side along a travelling sine wave. It is at full swing while a favorite is live, and the swing tapers as the time since the last transmission counts down, reaching a straight carrier at 45 s when the carrier is killed. With "reduce motion" on the wave is held still.
 
 ## 0.54.0 (2026-12-20)
 
