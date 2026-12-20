@@ -330,6 +330,11 @@ const pw = require(process.env.PW_MODULE || 'playwright');
     await p.click('#netsbtn'); r.menu = await txt('#menu [data-v]');
     await p.click('#menu [data-v="p:act"]'); await p.waitForTimeout(300);
     r.page = await txt('#pgl .af'); r.pgname = await txt('#pgname');
+    await p.click('#pgtools [data-actp]'); await p.waitForTimeout(150);
+    r.pausedEverywhere = await p.evaluate(() => [...document.querySelectorAll('button[data-actp],#pause')].map(b => b.getAttribute('aria-pressed') + ':' + b.textContent));
+    r.pgTools = await txt('#pgtools');
+    await p.click('#pause'); await p.waitForTimeout(150);
+    r.resumedEverywhere = await p.evaluate(() => [...document.querySelectorAll('button[data-actp],#pause')].map(b => b.getAttribute('aria-pressed')));
     r.sw = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
     if (w === 1280) {
       await p.click('[data-tab="settings"]');
