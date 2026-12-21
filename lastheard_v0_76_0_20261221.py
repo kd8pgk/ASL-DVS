@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.75.0"
+VERSION = "0.76.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1370,9 +1370,23 @@ def act_off_nets(modes, nets):
     return [n for n, nd in nets.items() if isinstance(nd, dict) and all(m in modes for m in act_modes(n, nd))]
 
 
+ACT_ROWS = (1.0, 3.0)
+
+
+def act_rows(v):
+    r = v.get("rows")
+    if isinstance(r, (int, float)) and not isinstance(r, bool):
+        r = float(r)
+    else:
+        fs = check_look(v)["fs"]
+        r = 1 + max(0, fs - 100) * (ACT_ROWS[1] - ACT_ROWS[0]) / float(COL_FS[1] - 100)
+    r = round(max(ACT_ROWS[0], min(ACT_ROWS[1], r)) * 4) / 4.0
+    return int(r) if r == int(r) else r
+
+
 def check_active(v, nets):
     if not isinstance(v, dict):
-        return dict({"off": [], "modes": [], "all": False, "hide": False}, **check_look(None))
+        return dict({"off": [], "modes": [], "all": False, "hide": False, "rows": 1}, **check_look(None))
     if isinstance(v.get("modes"), list):
         modes = [m for m in ACT_MODES if m in v["modes"]]
     else:
@@ -1384,7 +1398,7 @@ def check_active(v, nets):
                     by.setdefault(m, []).append(n)
         modes = [m for m in ACT_MODES if by.get(m) and all(n in off for n in by[m])]
     return dict({"off": act_off_nets(modes, nets)[:MAX_NETWORKS], "modes": modes, "all": v.get("all") is True,
-                 "hide": v.get("hide") is True}, **check_look(v))
+                 "hide": v.get("hide") is True, "rows": act_rows(v)}, **check_look(v))
 
 
 def load_settings():
@@ -6533,7 +6547,12 @@ tr.live td{background:rgba(0,255,176,.08)}
 .grid2[hidden]{display:none}.cardh:has(+.grid2[hidden]){margin-bottom:0}.cardh{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}.cardh h3{margin:0}.cardh .note{flex:1}
 .grid2{display:grid;grid-template-columns:minmax(9em,14em) minmax(0,1fr);gap:8px 12px;align-items:center}
 .sl{display:flex;align-items:center;gap:10px;min-width:0}.sl input[type=range]{flex:1;min-width:0;min-height:32px;accent-color:var(--amber)}.sl output{flex:0 0 9em;color:var(--soft);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
-#act.w{flex:0 0 var(--w);min-width:0;max-width:none}.col.favcol.w{flex:0 0 var(--w);min-width:0;max-width:none}
+#act.w{flex:0 0 var(--w);min-width:0;max-width:none}
+#ov>#act{flex:0 0 50%;max-width:50%}#ov:has(>#cols:empty)>#act{flex:1 1 0;max-width:none}
+#act,#pg.act .pgl{--fit:clamp(12px,calc(100cqi * var(--rows,1) / (var(--need,25) * .6)),40px)}
+#act .af,#pg.act .af{display:flex;flex-wrap:wrap;column-gap:6px;row-gap:0;align-items:baseline}
+#act .af .t,#pg.act .af .t{flex:0 0 4.6em}#act .af .afn,#pg.act .af .afn{flex:0 0 calc(var(--an,6) * 1ch + 1ch)}
+#act .af .c,#pg.act .af .c{flex:0 0 calc(var(--ac,6) * 1ch + 3ch)}#act .af .g,#pg.act .af .g{flex:0 1 auto}#pg.act .af .anm{flex:1 1 8em}.col.favcol.w{flex:0 0 var(--w);min-width:0;max-width:none}
 .lhh{grid-column:1/-1;margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--amber);letter-spacing:.06em}.lhh .note{font-weight:400;letter-spacing:0}.lhn{min-width:0;overflow-wrap:anywhere}.lhn small{display:block;color:var(--soft);font-size:var(--fs-xs)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
@@ -6813,9 +6832,14 @@ function lookOn(el,o){
   if(w>0)el.style.setProperty('--w',Math.round(w*100/fs)+'px');else el.style.removeProperty('--w');
   el.style.zoom=fs===100?'':String(fs/100);
 }
+function actLook(el,a){
+  el.classList.remove('w');el.style.removeProperty('--w');el.style.zoom='';
+  setFit(el,{rows:Math.max(1,Math.min(3,+(a&&a.rows)||1))});
+}
 function applyLook(){
   const st=S.settings||{},a=st.active||{},a2=$('act');
-  if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}
+  if(a2){a2.hidden=!!a.hide;actLook(a2,a);}
+  const pl=$('pgl');if(pl)actLook(pl,a);
   lookOn(document.querySelector('.col.favcol'),st.favs||{});
   const sn=soloIds()[0];if(sn&&$('solowrap'))soloSize(sn);
 }
@@ -6902,9 +6926,10 @@ function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
   if(pk==='act'){
     if(S.menuBtn&&l.contains(S.menuBtn))return;
-    setFit(l,S.actFit||{need:18});
+    const F=actRows(),f=S.actFit||{need:18},nm=avgLen(F.map(x=>fullName(x.n,x.r)),10,0,24);
+    setFit(l,Object.assign({},f,{need:f.need+(nm?nm+2:0)}));
     $('pgname').textContent='Active now';
-    const h=actRows().map(x=>afHtml(x,true)).join('');
+    const h=F.map(x=>afHtml(x,true)).join('');
     if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}
     $('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
     $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':
@@ -7131,14 +7156,16 @@ function foldBtn(id){
   return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':
       'Hide')+'</button>';
 }
-const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
-function slideOut(k,v){const z=SLIDE[k];return (k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
+const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %'],rows:[1,3,.25,'',' rows']};
+function slideOut(k,v){const z=SLIDE[k];return k==='rows'?(v===1?'1 row':v+' rows'):(k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
 function slider(id,k,v,label,attrs){
-  const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);
+  const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):k==='rows'?(v||1):(v||0);
   return '<label for="'+id+'">'+esc(label)+'</label><span class="sl"><input id="'+id+'" type="range" min="'+z[0]+'" max="'+z[1]+'" step="'+z[2]+'" value="'+x+
       '" data-sl="'+k+'" '+attrs+'><output for="'+id+'">'+esc(slideOut(k,x))+'</output></span>';
 }
 function lookRows(key,o){
+  if(key==='active')return slider('lk-active-rows','rows',o.rows,'Text size','data-look="active" data-k="rows"')+
+      '<span></span><span class="note">From everything on one row to about three rows of text. Active now takes half of Overview, and all of its own page.</span>';
   return slider('lk-'+key+'-w','w',o.w,'Column width','data-look="'+key+'" data-k="w"')+
       slider('lk-'+key+'-fs','fs',o.fs,'Text size','data-look="'+key+'" data-k="fs"');
 }

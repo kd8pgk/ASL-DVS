@@ -1689,6 +1689,7 @@
       "hide": false,
       "modes": [],
       "off": [],
+      "rows": 1,
       "w": 0
      },
      "dropped": [],
@@ -2831,10 +2832,10 @@
     "M17 (none)",
     "All traffic on these networks, not only the favorites each one keeps",
     "Hide the Active now column on Overview",
-    "Column width",
-    "Auto",
     "Text size",
-    "100 %",
+    "1 row",
+    "",
+    "From everything on one row to about three rows of text. Active now takes half of Overview, and all of its own page.",
     "",
     "Column",
     "Hide the Favorites column on Overview",
@@ -3354,6 +3355,7 @@
      "hide": false,
      "modes": [],
      "off": [],
+     "rows": 1,
      "w": 0
     },
     "dropped": [],
@@ -3527,6 +3529,7 @@
     "hide": false,
     "modes": [],
     "off": [],
+    "rows": 1,
     "w": 0
    },
    "dropped": [],
@@ -3694,6 +3697,7 @@
      "hide": false,
      "modes": [],
      "off": [],
+     "rows": 1,
      "w": 0
     },
     "dropped": [],
@@ -3862,6 +3866,7 @@
      "hide": false,
      "modes": [],
      "off": [],
+     "rows": 1,
      "w": 0
     },
     "dropped": [],
@@ -4032,6 +4037,7 @@
     "hide": false,
     "modes": [],
     "off": [],
+    "rows": 1,
     "w": 0
    },
    "dropped": [],
@@ -4195,6 +4201,7 @@
      "hide": false,
      "modes": [],
      "off": [],
+     "rows": 1,
      "w": 0
     },
     "dropped": [],
@@ -4363,6 +4370,7 @@
      "hide": false,
      "modes": [],
      "off": [],
+     "rows": 1,
      "w": 0
     },
     "dropped": [],
