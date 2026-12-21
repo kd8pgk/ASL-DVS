@@ -1780,13 +1780,11 @@ class NoWaterfall(unittest.TestCase):
         finally:
             os.remove(lh.CONF_PATH)
 
-    def test_page_keeps_only_the_favorite_boxes(self):
+    def test_page_has_no_waterfall_or_favorite_row(self):
         page = lh.PAGE
-        for gone in ("<canvas", "id=\"wf\"", "function wfFrame(", "Preview for 10 s", "data-wf=", "WFMODES"):
+        for gone in ("<canvas", "id=\"wf\"", "function wfFrame(", "Preview for 10 s", "data-wf=", "WFMODES",
+                     "solofav", "function fbTick(", "setInterval(fbTick"):
             self.assertNotIn(gone, page)
-        for bit in ("function fbBuild(){", "function fbTick(){", "setInterval(fbTick,400);", "#solofav .b.live{",
-                    "b.classList.toggle('live',live.includes(i))"):
-            self.assertIn(bit, page)
 
 
 class RowsKeptFull(unittest.TestCase):

@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.65.0"
+VERSION = "0.66.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5873,7 +5873,6 @@ tr.live td{background:rgba(0,255,176,.08)}
 <div class="msg" id="solomsg"></div>
 <div class="webbox" id="solowebbox" hidden><iframe id="soloweb" title="Web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>
 <div class="wrap" id="solowrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
-<div id="solofav" hidden></div>
 </section>
 
 <style>
@@ -5910,10 +5909,6 @@ summary{cursor:pointer;font-weight:600}
 #pickbox .pko{position:absolute;inset:0;cursor:crosshair;touch-action:none}#pickbox .pkr{position:absolute;border:2px solid var(--amber);background:rgba(255,184,0,.15)}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
 #pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
-#solofav .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan);transition:background-color .4s,box-shadow .4s}
-#solofav button.b{cursor:pointer}#solofav button.b:hover{box-shadow:0 0 8px currentColor}#solofav button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#solofav .b.busy{opacity:.6;cursor:progress}
-#solofav .b.here{border-width:2px;box-shadow:0 0 8px currentColor}#solofav .b.live{background:color-mix(in srgb,currentColor 22%,transparent);box-shadow:0 0 12px currentColor,inset 0 0 8px currentColor}
-#solofav{flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:6px 0;border-top:1px solid var(--line)}#solofav::-webkit-scrollbar{display:none}#solofav .in{display:flex;align-items:center;min-width:100%}#solofav[hidden]{display:none}
 </style>
 <section id="set" role="tabpanel"></section>
 
@@ -5999,46 +5994,6 @@ function paintFavs(){
   l.innerHTML=favOrder().map(i=>favHtml(S.favs.items[i],i,now)).join('');
   const c=$('favc');if(c)c.textContent=S.favs.items.length;
 }
-const MODECOL={ASL:'#00ffe5',EchoLink:'#ffd040',DMR:'#22d4ff',STFU:'#00ffb0',SVX:'#a9bbd0',YSF:'#d466ff',P25:'#ffaa22',NXDN:'#d4ff00',DSTAR:'#ff44cc',M17:'#d466ff'};
-function modeColor(mode){return MODECOL[mode]||'#a9bbd0';}
-function favShort(it){return favNum(it);}
-const FB={sig:'',idx:[],key:''};
-function fbNet(){return S.tab&&S.tab.startsWith('net-')?S.tab.slice(4):'';}
-function fbIdx(){
-  const it=(S.favs&&S.favs.items)||[],n=fbNet(),out=[];
-  if(n)it.forEach((x,i)=>{if((x.nets||[]).includes(n))out.push(i);});
-  return out;
-}
-function fbBuild(){
-  const all=(S.favs&&S.favs.items)||[],idx=fbIdx(),nn=fbNet(),sf=$('solofav');
-  FB.idx=idx;FB.key='';
-  const none=!!nn&&!idx.length&&!!S.favs&&S.favs.found!==false;
-  sf.hidden=!idx.length&&!none;
-  if(!idx.length){
-    sf.innerHTML=none?'<div class="note" style="padding:2px 8px">No favorites on '+esc(net(nn).name||nn)+'. Add them on its card in Settings, or import them from Node Controller there.</div>':'';
-    return;
-  }
-  sf.innerHTML='<div class="in">'+idx.map(i=>{
-    const x=all[i],k=modeColor(x.mode),st='style="color:'+k+';border-color:'+k+'80"',q='Tune '+x.label+' ('+favShort(x)+')';
-    return S.auth?'<button type="button" class="b" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'" '+st+'>'+esc(favShort(x))+'</button>':
-        '<span class="b" title="'+esc(x.label)+'" '+st+'>'+esc(favShort(x))+'</span>';
-  }).join('')+'</div>';
-  const me=document.createElement('span');me.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;font-family:var(--mono);font-size:var(--fs-xs)';document.body.appendChild(me);
-  const w=Math.max(60,Math.ceil(Math.max(...idx.map(i=>{me.textContent=favShort(all[i]);return me.offsetWidth;})))+14);me.remove();
-  sf.firstElementChild.style.minWidth=idx.length*w+'px';
-}
-function fbTick(){
-  if(document.hidden)return;
-  const it=(S.favs&&S.favs.items)||[];
-  const sig=JSON.stringify([!!S.auth,S.tab,it.map(x=>[x.label,x.mode,x.num,x.ref,x.module,x.dmod,x.nets])]);
-  if(sig!==FB.sig){FB.sig=sig;fbBuild();}
-  if(!FB.idx.length)return;
-  const live=FB.idx.filter(i=>{const h=favHeard(it[i]);return !!(h&&h.r.live);}),on=(S.favOn||[]).filter(i=>FB.idx.includes(i)),key=JSON.stringify([live,on]);
-  if(key===FB.key)return;
-  FB.key=key;
-  document.querySelectorAll('#solofav .b[data-fav]').forEach(b=>{const i=+b.dataset.fav;b.classList.toggle('live',live.includes(i));b.classList.toggle('here',on.includes(i));});
-}
-setInterval(fbTick,400);
 function favTune(btn,i){
   const it=S.favs&&S.favs.items[i];if(!it)return;
   if(S.favOn&&S.favOn.includes(i)){tuneMsg(tunerName()+' is already on '+it.label+'.','good',4000);return;}
@@ -6796,7 +6751,6 @@ function show(tab){
   $('solo').classList.toggle('on',tab.startsWith('net-'));
   $('set').classList.toggle('on',tab==='settings');
   if(tab.startsWith('net-'))buildSolo();
-  fbTick();
   if(tab==='settings'){buildSettings();loadInfo();if(S.pendingMsg){setMsg(S.pendingMsg);S.pendingMsg='';}}
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
   try{localStorage.setItem('lh_tab',tab);}catch(e){}

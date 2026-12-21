@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_65_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_66_0_20261221.py`. Newest entries first.
+
+## 0.66.0 (2026-12-21)
+
+- **No row of favorite boxes on network pages.** The row under the table is removed; a network page shows only its table (or its web page). Favorites are tuned from the Favorites column on Overview, the Favorites page, or a number in the table.
 
 ## 0.65.0 (2026-12-21)
 
