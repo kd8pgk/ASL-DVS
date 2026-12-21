@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.59.0"
+VERSION = "0.60.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5996,8 +5996,13 @@ function wfBuild(){
   el.hidden=!show;
   WF.idx=idx;
   wfLayout();
-  $('solofav').hidden=!(show&&nm);
-  if(!show){WF.cols=[];WF.sig='';$('solofav').innerHTML='';$('wfl').innerHTML='';return;}
+  const nn=wfNet(),none=!!nn&&w.on&&!idx.length&&!!S.favs&&S.favs.found!==false;
+  $('solofav').hidden=!(show&&nm)&&!none;
+  if(!show){
+    WF.cols=[];WF.sig='';$('wfl').innerHTML='';
+    $('solofav').innerHTML=none?'<div class="note" style="padding:2px 8px">No '+esc(S.favs.source==='nt'?'Node Talker':'Node Controller')+' favorites are on '+esc(net(nn).name||nn)+'. Pick the other list on the Favorites page, or add favorites for this network.</div>':'';
+    return;
+  }
   const boxes=idx.map(i=>{
     const x=all[i],k=wfColor(x.mode),st='style="color:'+k+';border-color:'+k+'80"',q='Tune '+x.label+' ('+favShort(x)+')';
     return S.auth&&!(x.mode==='ZELLO'&&S.favs.source!=='nt')?'<button type="button" class="b" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'" '+st+'>'+esc(favShort(x))+'</button>':

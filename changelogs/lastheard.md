@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_59_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_60_0_20261221.py`. Newest entries first.
+
+## 0.60.0 (2026-12-21)
+
+- **A network page with no favorites says so.** When the waterfall is on and the favorites list in use (Node Controller or Node Talker) has none for that network, the page shows a note under the table naming the list, instead of nothing. The note points to the other list on the Favorites page.
 
 ## 0.59.0 (2026-12-21)
 
