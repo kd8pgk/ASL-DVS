@@ -2322,7 +2322,7 @@ class NodeControllerFavorites(unittest.TestCase):
             for nid, nd in n.items():
                 want = [] if nd["type"] in lh.BOARD_TYPES else list(dict.fromkeys(str(f["num"]).upper() for f in nd["favs"]))
                 self.assertEqual(lh.split_list(nd["tgs"]), want, nid)
-            self.assertEqual(n["hamsunited"]["tgs"], "")
+            self.assertEqual(n["hamsunited"]["tgs"], "1, 3100, 91")
             self.assertFalse(lh.nc_fill(s, self.fav))
             n["tgif"]["favs"] = [{"mode": "DMR", "num": "777", "module": "", "net": "", "label": "x", "links": []}]
             self.assertTrue(lh.nc_fill(s, self.fav))
@@ -2331,6 +2331,36 @@ class NodeControllerFavorites(unittest.TestCase):
         with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
             self.assertTrue(lh.nc_fill(s))
             self.assertFalse(lh.nc_fill(s))
+
+    def test_tgif_and_ham_united_start_with_favorites_once(self):
+        s = lh.default_settings()
+        s["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "9990", "module": "", "net": "TGIF", "label": "P", "links": []}]
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+            self.assertTrue(lh.nc_fill(s))
+        n = s["networks"]
+        self.assertTrue(s["seeded"])
+        self.assertEqual([f["num"] for f in n["tgif"]["favs"]], ["9990"])
+        self.assertEqual([(f["num"], f["label"], f["net"]) for f in n["hamsunited"]["favs"]],
+                         [("1", "HU-DMR Main", ""), ("3100", "USA", ""), ("91", "Worldwide", "")])
+        self.assertEqual(n["hamsunited"]["tgs"], "1, 3100, 91")
+        n["hamsunited"]["favs"] = []
+        n["tgif"]["favs"] = []
+        lh.nc_fill(s, self.fav)
+        self.assertEqual((n["hamsunited"]["favs"], n["tgif"]["favs"]), ([], []))
+        s = lh.default_settings()
+        s["favs_filled"] = True
+        lh.nc_fill(s, self.fav)
+        self.assertEqual([(f["num"], f["net"]) for f in s["networks"]["tgif"]["favs"]], [("31665", "TGIF")])
+        lh.write_settings(s)
+        try:
+            self.assertTrue(lh.load_settings()["seeded"])
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertTrue(lh.check_settings(lh.public_settings(s), s)["seeded"])
+
+    def test_unknown_names_are_blank(self):
+        self.assertEqual(lh.no_unknown("Unknown"), "")
+        self.assertEqual(lh.no_unknown("Glenn"), "Glenn")
 
     def test_old_talkgroup_fields_are_dropped(self):
         with open(lh.CONF_PATH, "w") as fh:

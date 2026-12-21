@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.69.0"
+VERSION = "0.70.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1267,7 +1267,7 @@ def default_settings():
     nets = _deepcopy(DEFAULT_NETWORKS)
     s = {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
          "active": check_active(None, nets), "favs": check_favs(None), "feeds": check_feeds(None),
-         "server": dict(DEFAULT_SERVER), "favs_filled": False, "dropped": []}
+         "server": dict(DEFAULT_SERVER), "favs_filled": False, "seeded": False, "dropped": []}
     tidy_all(s)
     return s
 
@@ -1424,6 +1424,7 @@ def load_settings():
         if not any(s["slots"]):
             s["slots"] = ([x for x in DEFAULT_SLOTS if x in s["networks"]] + [""] * 4)[:4]
     s["favs_filled"] = disk.get("favs_filled") is True
+    s["seeded"] = disk.get("seeded") is True
     if not s["favs_filled"] and isinstance(disk.get("lh_from"), dict):
         s["lh_from"] = {k: v for k, v in disk["lh_from"].items() if isinstance(k, str) and isinstance(v, str)}
     srv = disk.get("server")
@@ -1614,7 +1615,7 @@ def check_settings(new, cur):
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
     out = {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
            "active": active, "favs": favs, "feeds": feeds, "server": dict(cur.get("server") or DEFAULT_SERVER),
-           "favs_filled": cur.get("favs_filled") is True, "dropped": dropped}
+           "favs_filled": cur.get("favs_filled") is True, "seeded": cur.get("seeded") is True, "dropped": dropped}
     if not out["favs_filled"] and cur.get("lh_from"):
         out["lh_from"] = dict(cur["lh_from"])
     return out
@@ -2328,6 +2329,10 @@ class SocketIOFeed(Feed):
                 self.emit(row)
 
 
+def no_unknown(name):
+    return "" if name.lower() == "unknown" else name
+
+
 def tgif_row(p, now=None):
     if not isinstance(p, dict):
         return None
@@ -2342,7 +2347,7 @@ def tgif_row(p, now=None):
         "k": "tgif:%d:%s:%d" % (sid, rid or call, t),
         "t": t,
         "call": call,
-        "name": " ".join(str(p.get("shortname") or p.get("name") or "").split())[:40],
+        "name": no_unknown(" ".join(str(p.get("shortname") or p.get("name") or "").split()))[:40],
         "id": rid,
         "tg": str(tg),
         "tgname": " ".join(str(p.get("talkgroup_name") or "").split())[:60],
@@ -3038,7 +3043,7 @@ def hu_records(text, tz, now=None):
             "k": "hu:%s:%s:%d" % (call, tg, t),
             "t": t,
             "call": call,
-            "name": "" if name.strip().lower() == "unknown" else name.strip()[:40],
+            "name": no_unknown(name.strip())[:40],
             "id": None,
             "tg": tg[:12],
             "tgname": tgname.strip()[:60],
@@ -4921,12 +4926,34 @@ def nc_networks(settings, fav):
     return changed
 
 
+START_FAVS = {"tgif": (("31665", "TGIF The Mothership"),),
+              "hamsunited": (("1", "HU-DMR Main"), ("3100", "USA"), ("91", "Worldwide"))}
+
+
+def seed_favs(settings, fav):
+    if settings.get("seeded"):
+        return False
+    settings["seeded"] = True
+    for nid, tgs in START_FAVS.items():
+        nd = settings["networks"].get(nid)
+        if not nd or nd.get("favs"):
+            continue
+        names = [x.get("name", "") for x in tune_servers(nid, nd, fav)] if fav else []
+        nd["favs"] = [{"mode": "DMR", "num": n, "module": "", "net": names[0] if names else "", "label": label,
+                       "links": []} for n, label in tgs]
+        log_event("Favorites: %s starts with %s" % (nd.get("name") or nid, ", ".join(n for n, _ in tgs)))
+    return True
+
+
 def nc_fill(settings, fav=None):
     fav = fav if fav is not None else fav_nc(settings)
     if fav is None:
-        return tidy_all(settings)
+        changed = seed_favs(settings, None)
+        return tidy_all(settings) or changed
     changed = nc_networks(settings, fav)
     if fill_favs_once(settings, fav):
+        changed = True
+    if seed_favs(settings, fav):
         changed = True
     if tidy_all(settings):
         changed = True
