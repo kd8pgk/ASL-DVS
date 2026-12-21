@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.61.0"
+VERSION = "0.62.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3554,7 +3554,7 @@ def board_watch(items, mode, keyf=lambda it: (it["num"],), more=lambda it: {}):
             continue
         key = keyf(it)
         if key and key not in out:
-            out[key] = dict({"label": it.get("label") or it["num"], "url": it.get("url") or ""}, **more(it))
+            out[key] = dict({"label": it.get("label") or it["num"], "url": it.get("url") or "", "urls": list(it.get("urls") or [])}, **more(it))
     return list(out.items())[:M17_MAX_WATCH]
 
 
@@ -3611,7 +3611,17 @@ class BoardFeed(Feed):
         return ""
 
     def base_url(self, ref, info, hosts):
-        return info["url"] if m17_good_url(info["url"]) else self.guess_url(ref, info, hosts)
+        return (self.candidates(ref, info, hosts) or [""])[0]
+
+    def candidates(self, ref, info, hosts):
+        out = []
+        for u in fav_dash_urls(info.get("url")) + list(info.get("urls") or []):
+            if m17_good_url(u) and u not in out:
+                out.append(u)
+        g = self.guess_url(ref, info, hosts)
+        if g and g not in out:
+            out.append(g)
+        return out
 
     def read(self, url, mem, now):
         return dash_read(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), mem, now)
@@ -3640,6 +3650,7 @@ class BoardFeed(Feed):
     def run(self):
         every = max(10, _int(self.nd.get("poll"), 30))
         mem, got, errs, since = {}, {}, {}, {}
+        self.good = {}
         first = True
         while not self.stopping.is_set():
             watch = self.watched()
@@ -3653,7 +3664,7 @@ class BoardFeed(Feed):
             urls = OrderedDict()
             for key, w in watch:
                 if not urls.get(key[0]):
-                    urls[key[0]] = self.base_url(key[0], w, hosts)
+                    urls[key[0]] = self.candidates(key[0], w, hosts)
             n = len(urls)
             began = time.monotonic()
             self.publish(watch, got, errs, since)
@@ -3666,16 +3677,21 @@ class BoardFeed(Feed):
                 if not url:
                     errs[ref] = self.NO_URL
                     continue
+                if self.good.get(ref) in url:
+                    url = [self.good[ref]] + [u for u in url if u != self.good[ref]]
                 if i and self.stopping.wait(M17_GAP):
                     return
                 now = time.time()
-                try:
-                    got[ref] = self.read(url, mem.setdefault(ref, {}), now)
-                    errs[ref] = ""
-                    good += 1
-                except Exception as e:
-                    errs[ref] = "Dashboard: " + friendly(e)
-                    log("%s: %s: %s", self.nid, ref, e)
+                for u in url:
+                    try:
+                        got[ref] = self.read(u, mem.setdefault(ref, {}), now)
+                        errs[ref] = ""
+                        self.good[ref] = u
+                        good += 1
+                        break
+                    except Exception as e:
+                        errs[ref] = "Dashboard: " + friendly(e)
+                        log("%s: %s: %s: %s", self.nid, ref, u, e)
                 if first:
                     self.publish(watch, got, errs, since)
             first = False
@@ -4410,6 +4426,16 @@ def _fav_num(mode, val):
     return v[:24] if v and all(ch.isalnum() or ch in " -_#." for ch in v) else ""
 
 
+def fav_dash_urls(*vals):
+    out = []
+    for v in vals:
+        for piece in re.split(r"[,;\s]+", str(v or "")):
+            u = fav_dash_url(piece)
+            if u and u not in out:
+                out.append(u)
+    return out
+
+
 def fav_dash_url(v):
     v = str(v or "").strip()
     if v.startswith(("http://", "https://")):
@@ -4448,18 +4474,20 @@ def fav_items(path=None):
             mode = FAV_SECTIONS.get(section)
         if not mode or not name or name.lower() == "blank" or val in ("", "000000"):
             continue
-        url, ref = "", ""
+        ref = ""
         if mode == "YSF":
             ref = ysf_ref(name)
+        urls = []
         if mode in ("YSF", "DSTAR", "P25", "NXDN") and len(parts) >= 3:
-            url = fav_dash_url(parts[2])
+            urls = fav_dash_urls(*parts[2:])
         if mode == "M17":
             if len(parts) >= 4:
                 module = parts[2].upper()[:4] or "@ALL"
                 if len(parts) >= 5:
-                    url = fav_dash_url(parts[4])
-                if not url and any(ch.isalpha() for ch in parts[3]):
-                    url = fav_dash_url(parts[3])
+                    urls = fav_dash_urls(*parts[4:])
+                if any(ch.isalpha() for ch in parts[3]):
+                    urls += [u for u in fav_dash_urls(parts[3])
+                             if urllib.parse.urlsplit(u).netloc not in [urllib.parse.urlsplit(x).netloc for x in urls]]
             else:
                 val, module = name, "@ALL"
         num = _fav_num(mode, val)
@@ -4470,8 +4498,9 @@ def fav_items(path=None):
             continue
         seen.add(key)
         item = {"mode": mode, "num": num, "label": _clean_text(name, 40) or num, "net": net, "module": module}
-        if url:
-            item["url"] = url
+        if urls:
+            item["url"] = urls[0]
+            item["urls"] = urls
         if ref:
             item["ref"] = ref
         if mode == "DSTAR":

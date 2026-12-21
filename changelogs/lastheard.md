@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_61_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_62_0_20261221.py`. Newest entries first.
+
+## 0.62.0 (2026-12-21)
+
+- **A favorite can have several dashboard addresses.** A YSF, D-STAR, P25, NXDN or M17 favorite may list more than one address (separated by spaces, commas or semicolons, or in the extra fields of its line). They are kept in order and tried one after another until a dashboard answers; the one that worked is tried first on the next check. An M17 line's host name is added after its dashboard addresses, and the node's host list and the built-in M17 list come last. Before, only the first address was used, so one dead address left the reflector with no calls.
 
 ## 0.61.0 (2026-12-21)
 

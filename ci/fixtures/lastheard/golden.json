@@ -3,6 +3,7 @@
   "dstar": {
    "asked": [
     "http://127.0.0.1:1",
+    "http://ref001.dstargateway.org",
     "https://dcs001.xreflector.net"
    ],
    "board": [

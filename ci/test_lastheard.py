@@ -1701,6 +1701,20 @@ class M17Dashboards(unittest.TestCase):
         self.assertEqual(conf[0]["url"], "http://m17.example.org")
         self.assertNotIn("url", conf[1])
 
+    def test_several_addresses_are_all_kept_in_order(self):
+        items = lh.fav_items(self._conf(
+            "[YSF]\nA|x.example.org:42000|ysf.one.org, https://two.org/dash ysf.three.org\n"
+            "[M17]\nB|M17-ZZZ|A|m17.host.org|https://dash.one.org;dash.two.org\n"))
+        self.assertEqual(items[0]["urls"], ["http://ysf.one.org", "https://two.org/dash", "http://ysf.three.org"])
+        self.assertEqual(items[1]["urls"], ["https://dash.one.org", "http://dash.two.org", "http://m17.host.org"])
+        self.assertEqual(items[1]["url"], "https://dash.one.org")
+
+    def test_candidates_put_the_favorite_first_and_the_guess_last(self):
+        feed = lh.M17Feed("m17", {})
+        info = {"url": "", "urls": ["http://a.org", "http://b.org"]}
+        self.assertEqual(feed.candidates("M17-KCW", info, {}), ["http://a.org", "http://b.org", "http://m17.kansascitywide.com"])
+        self.assertEqual(feed.candidates("M17-KCW", {"url": "http://a.org, http://c.org"}, {})[:2], ["http://a.org", "http://c.org"])
+
     def _conf(self, text):
         import tempfile
         f = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
