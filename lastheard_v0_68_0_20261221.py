@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.67.0"
+VERSION = "0.68.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1185,72 +1185,52 @@ DEFAULT_NETWORKS = OrderedDict([
     ("brandmeister", {
         "name": "STFU", "type": "bm", "enabled": True,
         "url": "https://api.brandmeister.network", "path": "/lh",
-        "join": "everything", "history": 10,
+        "join": "everything",
         "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
-        "tgs": "", "calls": "", "keep": 10, "nc_lists": ["STFU"],
-        "webview": False, "page_url": "https://brandmeister.network/?page=lh",
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "", "nc_lists": ["STFU"],
     }),
     ("tgif", {
         "name": "TGIF", "type": "tgif", "enabled": True,
         "url": "https://prime.tgif.network", "poll": 15, "utc": True,
-        "path": "/socket.io", "join": "", "event": "", "history": 10,
+        "path": "/socket.io", "join": "", "event": "",
         "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
-        "tgs": "", "calls": "", "keep": 10, "nc_lists": ["NET_TGIF", "DMR"],
-        "webview": False, "page_url": "https://prime.tgif.network/lastheard-v3.php",
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "", "nc_lists": ["NET_TGIF", "DMR"],
     }),
     ("hamsunited", {
         "name": "Ham United", "type": "hu", "enabled": True,
         "url": "https://hamunited.com/pages/home_live_data.php", "poll": 10, "utc": True, "tz": "America/Chicago",
         "path": "/socket.io", "join": "", "event": "", "tg_names_url": "",
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "https://hamunited.com/",
-        "page_w": 1300, "crop_x": 56, "crop_y": 1162, "crop_w": 1188,
+        "tgs": "",
     }),
     ("svxlink", {
         "name": "SvxLink NA", "type": "svx", "enabled": True,
         "url": "https://north.america.svxlink.net", "poll": 2,
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "https://north.america.svxlink.net/",
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "",
     }),
     ("m17", {
         "name": "M17", "type": "m17", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "", "reload": 0,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "",
     }),
     ("ysf", {
         "name": "YSF", "type": "ysf", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "", "reload": 0,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "",
     }),
     ("dstar", {
         "name": "D-STAR", "type": "dstar", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "", "reload": 0,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "",
     }),
     ("p25", {
         "name": "P25", "type": "p25", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "", "reload": 0,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "",
     }),
     ("nxdn", {
         "name": "NXDN", "type": "nxdn", "enabled": True, "poll": 30,
-        "tgs": "", "calls": "", "keep": 10,
-        "webview": False, "page_url": "", "reload": 0,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "",
     }),
     ("aslfav", {
         "name": "AllStar Favorites", "type": "aslnodes", "enabled": True,
         "url": "https://stats.allstarlink.org", "poll": 15,
-        "tgs": "", "calls": "", "keep": 10, "nc_lists": ["ASL"],
-        "webview": False, "page_url": "https://stats.allstarlink.org/", "reload": 0,
-        "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0,
+        "tgs": "", "nc_lists": ["ASL"],
     }),
 ])
 DEFAULT_SLOTS = ["aslfav", "brandmeister", "tgif", "ysf"]
@@ -1285,14 +1265,11 @@ def _deepcopy(o):
 
 def default_settings():
     nets = _deepcopy(DEFAULT_NETWORKS)
-    for nd in nets.values():
-        nd["all_tgs"] = False
-        nd["keep10"] = True
-        nd["hist10"] = True
-        nd["poll2"] = True
-    return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
-            "active": check_active(None, nets), "favs": check_favs(None),
-            "server": dict(DEFAULT_SERVER), "favs_filled": False, "dropped": []}
+    s = {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
+         "active": check_active(None, nets), "favs": check_favs(None), "feeds": check_feeds(None),
+         "server": dict(DEFAULT_SERVER), "favs_filled": False, "dropped": []}
+    tidy_all(s)
+    return s
 
 
 AIR_KEEP = 30
@@ -1300,6 +1277,55 @@ FEED_MAX = 200
 FEED_MIN = 5
 KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"column": True}
+BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn")
+DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10}
+FEEDS_SPEC = {"poll": (1, 600), "history": (0, 500), "keep": (5, 1000)}
+NET_GONE = ("calls", "all_tgs", "webview", "page_url", "reload", "page_w", "crop_x", "crop_y", "crop_w",
+            "keep10", "hist10", "poll2")
+
+
+def check_feeds(v, strict=False):
+    v = v if isinstance(v, dict) else {}
+    out = {}
+    for k, (lo, hi) in FEEDS_SPEC.items():
+        x = v.get(k)
+        if isinstance(x, (int, float)) and not isinstance(x, bool) and lo <= x <= hi:
+            out[k] = int(x)
+        elif strict and k in v:
+            raise SettingsError("All networks: %s must be %d to %d" % (k, lo, hi))
+        else:
+            out[k] = DEFAULT_FEEDS[k]
+    return out
+
+
+def own_tgs(nd):
+    if nd.get("type") in BOARD_TYPES:
+        return ""
+    out = []
+    for f in nd.get("favs") or []:
+        x = str(f.get("num") or "").strip().upper()
+        if x and x not in out:
+            out.append(x)
+    return ", ".join(out)
+
+
+def tidy_net(nd, feeds):
+    before = json.dumps(nd, sort_keys=True)
+    for k in NET_GONE:
+        nd.pop(k, None)
+    nd.update(feeds)
+    nd["tgs"] = own_tgs(nd)
+    return json.dumps(nd, sort_keys=True) != before
+
+
+def tidy_all(s):
+    feeds = check_feeds(s.get("feeds"))
+    s["feeds"] = feeds
+    changed = False
+    for nd in s["networks"].values():
+        if tidy_net(nd, feeds):
+            changed = True
+    return changed
 
 
 COL_W = (140, 480)
@@ -1362,19 +1388,8 @@ def load_settings():
             merged = dict(s["networks"].get(nid, {}))
             base_picks = merged.get("nc_lists")
             merged.update(nd)
-            if nd.get("keep") == 200 and not nd.get("keep10"):
-                merged["keep"] = 10
-            merged["keep10"] = True
-            if nd.get("history") == 200 and not nd.get("hist10"):
-                merged["history"] = 10
-            merged["hist10"] = True
-            if merged.get("type") == "svx" and nd.get("poll") == 5 and not nd.get("poll2"):
-                merged["poll"] = 2
-            merged["poll2"] = True
-            if "all_tgs" not in nd:
-                merged["all_tgs"] = nd.get("nc_lists") == [] and not str(nd.get("tgs") or "").strip()
-                if nd.get("nc_lists") == []:
-                    merged["nc_lists"] = list(base_picks or [])
+            if nd.get("nc_lists") == []:
+                merged["nc_lists"] = list(base_picks or [])
             if move_old_default(nid, merged):
                 log_event("Settings: %s moved from the old default feed to the %s feed" % (nid, merged["type"]))
             if rename_old_default(nid, merged):
@@ -1396,6 +1411,7 @@ def load_settings():
         s["active"] = check_active(disk.get("active"), s["networks"])
     if "favs" in disk:
         s["favs"] = check_favs(disk.get("favs"))
+    s["feeds"] = check_feeds(disk.get("feeds"))
     dropped = disk.get("dropped")
     if isinstance(dropped, list):
         s["dropped"] = [x for x in dropped if isinstance(x, str) and x in DEFAULT_NETWORKS]
@@ -1415,6 +1431,7 @@ def load_settings():
         for k in DEFAULT_SERVER:
             if isinstance(srv.get(k), bool):
                 s["server"][k] = srv[k]
+    tidy_all(s)
     return s
 
 
@@ -1428,10 +1445,8 @@ MAX_NETWORKS = 120
 FIELD_SPEC = {
     "name": ("text", 24), "type": ("type", None), "enabled": ("bool", None),
     "url": ("url", 300), "tg_names_url": ("url", 300), "path": ("path", 60),
-    "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
-    "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (5, 1000)),
-    "tgs": ("list", 400), "calls": ("list", 400), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20), "all_tgs": ("bool", None),
-    "fs": ("int", (70, 150)), "reflector": ("text", 64), "favs": ("favs", 200), "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
+    "join": ("text", 120), "event": ("text", 40), "utc": ("bool", None), "tz": ("tz", 64),
+    "nc_lists": ("picks", 20), "fs": ("int", (70, 150)), "reflector": ("text", 64), "favs": ("favs", 200),
 }
 
 
@@ -1538,11 +1553,6 @@ def check_network(nid, nd, old):
         x = FIELD_KINDS[spec[0]](k, v, spec[1], label, old)
         if x is not _SKIP:
             out[k] = x
-    out["keep10"] = True
-    out["hist10"] = True
-    out["poll2"] = True
-    if 0 < out.get("reload", 0) < 30:
-        out["reload"] = 30
     if not out.get("name"):
         out["name"] = old.get("name") or nid
     if out.get("type") not in FEED_CLASSES:
@@ -1558,6 +1568,7 @@ def check_settings(new, cur):
         raise SettingsError("no networks given")
     if len(nets_in) > MAX_NETWORKS:
         raise SettingsError("at most %d networks (%d given)" % (MAX_NETWORKS, len(nets_in)))
+    feeds = check_feeds(new["feeds"], strict=True) if "feeds" in new else check_feeds(cur.get("feeds"))
     nets = OrderedDict()
     for nid, nd in nets_in.items():
         if not _good_id(nid):
@@ -1565,6 +1576,7 @@ def check_settings(new, cur):
         old = cur["networks"].get(nid) or DEFAULT_NETWORKS.get(nid) or {}
         merged = dict(old)
         merged.update(check_network(nid, nd, old))
+        tidy_net(merged, feeds)
         nets[nid] = merged
     dropped = [x for x in (cur.get("dropped") or []) if x in DEFAULT_NETWORKS]
     for nid in DEFAULT_NETWORKS:
@@ -1601,7 +1613,7 @@ def check_settings(new, cur):
     active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
     out = {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-           "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER),
+           "active": active, "favs": favs, "feeds": feeds, "server": dict(cur.get("server") or DEFAULT_SERVER),
            "favs_filled": cur.get("favs_filled") is True, "dropped": dropped}
     if not out["favs_filled"] and cur.get("lh_from"):
         out["lh_from"] = dict(cur["lh_from"])
@@ -1612,6 +1624,7 @@ def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
     s["favs"] = check_favs(cur.get("favs"))
+    s["feeds"] = check_feeds(cur.get("feeds"))
     nc_fill(s)
     return s
 
@@ -1635,10 +1648,10 @@ def apply_settings(new):
                 HUB.active.drop(lambda n: n == nid)
                 continue
             last = HUB.last.get(nid)
-            if last and any(od.get(k) != nd.get(k) for k in ("tgs", "calls")):
+            if last and any(od.get(k) != nd.get(k) for k in ("tgs", "favs")):
                 for k in [k for k, r in last.items() if not HUB._passes(nid, r)]:
                     del last[k]
-            if store and any(od.get(k) != nd.get(k) for k in ("tgs", "calls", "keep")):
+            if store and any(od.get(k) != nd.get(k) for k in ("tgs", "favs", "keep")):
                 for k in [k for k, r in store.items() if not HUB._passes(nid, r)]:
                     del store[k]
                 keep = HUB._keep(nid)
@@ -1653,7 +1666,7 @@ def apply_settings(new):
         HUB.active.drop(lambda n: n not in new["networks"])
         for nid in list(HUB.air):
             nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
-            if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs", "calls")):
+            if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs")):
                 HUB.air.pop(nid, None)
         for nid in list(HUB.status):
             if nid not in new["networks"]:
@@ -1670,9 +1683,8 @@ def settings_info():
     with HUB.lock:
         cur = _deepcopy(HUB.settings)
     nets = cur.get("networks", {})
-    ftg = {nid: fav_tgs(nid, dict(nd, all_tgs=False), fav) for nid, nd in nets.items()} if fav else {}
     offer = {nid: nc_offer(nid, nd, items, fav) for nid, nd in nets.items()} if fav else {}
-    return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "fav_tgs": ftg,
+    return {"ok": True, "types": sorted(FEED_CLASSES), "defaults": list(DEFAULT_NETWORKS), "feeds_spec": FEEDS_SPEC,
             "max_networks": MAX_NETWORKS, "removable": [x for x in DEFAULT_NETWORKS
                                                         if DEFAULT_NETWORKS[x]["type"] in BOARD_TYPES],
             "nc_favs": offer, "auto_links": auto_links(nets), "fav_max": NET_FAV_MAX, "links_max": FAV_LINKS_MAX,
@@ -1777,20 +1789,9 @@ class Hub:
 
     def _passes(self, nid, row):
         nd = self.settings["networks"].get(nid, {})
-        tgs = split_list(nd.get("tgs"))
-        calls = split_list(nd.get("calls"))
-        if tgs:
-            tgs += [str(f.get("num", "")).upper() for f in nd.get("favs") or []]
-        if tgs and str(row.get("tg", "")).upper() not in tgs:
-            return False
-        if calls:
-            c = str(row.get("call", "")).upper()
-            for pat in calls:
-                if (pat.endswith("*") and c.startswith(pat[:-1])) or c == pat:
-                    break
-            else:
-                return False
-        return True
+        if nd.get("type") in BOARD_TYPES or nd.get("type") == "aslnodes":
+            return True
+        return str(row.get("tg", "")).strip().upper() in split_list(own_tgs(nd))
 
     def wants_air(self, nid):
         act = self.settings.get("active") or {}
@@ -2231,7 +2232,7 @@ class SocketIOFeed(Feed):
         if self.nd.get("type") != "bm":
             return [x.strip() for x in str(self.nd.get("join") or "").split(",") if x.strip()]
         tgs = [t for t in split_list(self.nd.get("tgs")) if t.isdigit()]
-        if tgs and not split_list(self.nd.get("calls")):
+        if tgs:
             return ["dst_" + t for t in tgs]
         return [self.nd.get("join") or "everything"]
 
@@ -2843,7 +2844,7 @@ def fdmr_active(text):
 
 
 def fdmr_ws_urls(nd):
-    page = nd.get("url") or nd.get("page_url") or ""
+    page = nd.get("url") or ""
     u = urllib.parse.urlsplit(page)
     if not u.hostname:
         return []
@@ -3596,7 +3597,7 @@ class BoardFeed(Feed):
         raise NotImplementedError
 
     def watched(self):
-        return self.watch_list([fav_full(f) for f in self.nd.get("favs") or []], split_list(self.nd.get("tgs")))
+        return self.watch_list([fav_full(f) for f in self.nd.get("favs") or []], [])
 
     def hosts(self):
         return {}
@@ -3717,7 +3718,7 @@ M17_DASH = {
 
 class M17Feed(BoardFeed):
     MODE = "M17"
-    EMPTY = "No M17 favorites to watch - add some, or type reflectors in Settings"
+    EMPTY = "No M17 favorites to watch - add some on its card in Settings"
     NO_URL = "No dashboard address (not in the favorite or %s)" % os.path.basename(M17_HOSTS)
 
     def __init__(self, nid, nd):
@@ -4004,7 +4005,7 @@ def ysf_extra(x):
 
 class YsfFeed(BoardFeed):
     MODE = "YSF"
-    EMPTY = "No YSF favorites to watch - add some, or type reflectors in Settings"
+    EMPTY = "No YSF favorites to watch - add some on its card in Settings"
     NO_URL = "No dashboard address in the favorite"
 
     @classmethod
@@ -4066,7 +4067,7 @@ def tg_extra(x):
 
 class TgBoardFeed(BoardFeed):
     MODE = "P25"
-    EMPTY = "No P25 favorites to watch - add some, or type reflectors in Settings"
+    EMPTY = "No P25 favorites to watch - add some on its card in Settings"
     NO_URL = "No dashboard address (not in the favorite or the hosts file)"
 
     @classmethod
@@ -4093,7 +4094,7 @@ class P25Feed(TgBoardFeed):
 
 class NxdnFeed(TgBoardFeed):
     MODE = "NXDN"
-    EMPTY = "No NXDN favorites to watch - add some, or type reflectors in Settings"
+    EMPTY = "No NXDN favorites to watch - add some on its card in Settings"
 
 
 DSTAR_REF = re.compile(r"^(REF|XRF|DCS|XLX)[0-9A-Z]{3}$")
@@ -4177,7 +4178,7 @@ def dstar_extra(x):
 
 class DstarFeed(BoardFeed):
     MODE = "DSTAR"
-    EMPTY = "No D-STAR favorites to watch - add some, or type reflectors in Settings"
+    EMPTY = "No D-STAR favorites to watch - add some on its card in Settings"
     NO_URL = "No dashboard address in the favorite"
 
     @classmethod
@@ -4303,9 +4304,6 @@ def start_feeds():
                 HUB.set_status(nid, "off", "Turned off in Settings")
                 continue
             cls = FEED_CLASSES.get(nd.get("type"))
-            if not cls and shows_page(nd):
-                HUB.set_status(nid, "live", "Showing the web page")
-                continue
             if not cls:
                 HUB.set_status(nid, "setup", "Unknown feed type - pick one in Settings")
                 continue
@@ -4674,7 +4672,6 @@ def reflector_name(mode, ref, its):
 def reflector_network(mode, ref, its):
     nd = _deepcopy(DEFAULT_NETWORKS[FAV_NET_TYPES[mode]])
     nd.update({"name": reflector_name(mode, ref, its), "reflector": ref, "tgs": "", "enabled": True,
-               "all_tgs": False, "keep10": True, "hist10": True, "poll2": True,
                "favs": [stored_fav(it) for it in its][:NET_FAV_MAX]})
     return nd
 
@@ -4898,8 +4895,7 @@ def nc_network(g, base):
     nd.update({"name": g["label"][:24], "enabled": True, "auto": True, "nc_group": g["id"],
                "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
     if g["id"] != "brandmeister":
-        nd.update({"type": "json", "url": "", "webview": bool(g["url"]), "page_url": g["url"],
-                   "tg_names_url": "", "page_w": 0, "crop_x": 0, "crop_y": 0, "crop_w": 0})
+        nd.update({"type": "json", "url": "", "tg_names_url": ""})
     return nd
 
 
@@ -4928,45 +4924,14 @@ def nc_networks(settings, fav):
 def nc_fill(settings, fav=None):
     fav = fav if fav is not None else fav_nc(settings)
     if fav is None:
-        changed = False
-        for nd in settings["networks"].values():
-            if nd.get("all_tgs") and nd.get("type") not in BOARD_TYPES + ("aslnodes",) and nd.get("tgs"):
-                nd["tgs"] = ""
-                changed = True
-        return changed
+        return tidy_all(settings)
     changed = nc_networks(settings, fav)
     if fill_favs_once(settings, fav):
         changed = True
-    for nid, nd in settings["networks"].items():
-        tgs = fav_tgs(nid, nd, fav)
-        if tgs is None:
-            continue
-        tgs = ", ".join(tgs)
-        if nd.get("tgs") != tgs:
-            nd["tgs"] = tgs
-            changed = True
+    if tidy_all(settings):
+        changed = True
     return changed
 
-
-BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn")
-
-
-def net_picks(nid, nd, fav):
-    picks = list(nd.get("nc_lists") or [])
-    if picks:
-        return picks
-    if nd.get("type") == "svx":
-        return ["SVX"]
-    return ["NET_" + gid.upper() for gid in nc_groups(fav) if group_net_id(gid) == nid]
-
-
-def fav_tgs(nid, nd, fav):
-    t = nd.get("type")
-    if t in BOARD_TYPES:
-        return None
-    if t != "aslnodes" and nd.get("all_tgs"):
-        return []
-    return nc_numbers(fav, net_picks(nid, nd, fav))
 
 
 def nc_sync_loop():
@@ -4994,10 +4959,6 @@ def nc_sync_loop():
                 log_event("Settings: talkgroups updated from Node Controller's favorites")
         except Exception as e:
             log("nc sync: %s", e)
-
-
-def shows_page(nd):
-    return bool(nd.get("webview") and nd.get("page_url"))
 
 
 NC_KEY_PATH = os.environ.get("LASTHEARD_NC_KEY", "/etc/asl_dvs/local_api.key")
@@ -5101,7 +5062,7 @@ def tune_servers(nid, nd, fav):
 
 
 def tune_plan(nid, nd, fav):
-    if not isinstance(nd, dict) or not nd.get("enabled") or shows_page(nd):
+    if not isinstance(nd, dict) or not nd.get("enabled"):
         return None
     t = nd.get("type")
     if fav is None:
@@ -5353,27 +5314,6 @@ def do_fav_tune(index, key=None):
         _tune_end()
 
 
-def page_origin(url):
-    try:
-        u = urllib.parse.urlsplit(str(url or ""))
-    except ValueError:
-        return ""
-    if u.scheme not in ("http", "https") or not u.netloc or u.username or u.password:
-        return ""
-    if any(not (ch.isalnum() or ch in ".-:[]") for ch in u.netloc):
-        return ""
-    return "%s://%s" % (u.scheme, u.netloc.lower())
-
-
-def frame_origins(settings):
-    out = []
-    for nd in settings.get("networks", {}).values():
-        o = page_origin(nd.get("page_url"))
-        if o and o not in out:
-            out.append(o)
-    return out
-
-
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -5425,10 +5365,10 @@ class Server(ThreadingHTTPServer):
         log_event("Request error from %s: %s" % (client_address[0] if client_address else "?", exc), "warn")
 
 
-def _csp(nonce, frames=()):
+def _csp(nonce):
     return ("default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
-            "frame-src " + (" ".join(frames) if frames else "'none'") + "; "
+            "frame-src 'none'; "
             "base-uri 'none'; object-src 'none'; form-action 'self'")
 
 
@@ -5597,9 +5537,7 @@ class Handler(BaseHTTPRequestHandler):
     def get_page(self):
         nonce = secrets.token_urlsafe(18)
         body = render_page(nonce)
-        with HUB.lock:
-            frames = frame_origins(HUB.settings)
-        self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce, frames)})
+        self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce)})
         self.wfile.write(body)
 
     def get_health(self):
@@ -5853,7 +5791,6 @@ section.on{display:flex}
 #menu .mi:hover,#menu .mi:focus{background:rgba(255,255,255,.07);outline:none}
 #menu .mi.cur{color:var(--amber)}#menu .mi .ck{margin-left:auto;padding-left:12px}
 #menu .dot.none{visibility:hidden}
-#menu .mi[hidden]{display:none}#menu .mi.sub{color:var(--soft);font-weight:700}#menu .mi.sub .ar{display:inline-block;width:1em}#menu .mi.in{padding-left:28px}
 .refg>.refgin{display:flex;flex-direction:column;gap:10px;margin-top:8px}.refg .card{margin:0}.refg>.refgin[hidden]{display:none}
 .fved{display:flex;flex-direction:column;gap:6px;margin-top:6px}.fved .lhh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .fvr{display:grid;grid-template-columns:minmax(110px,1fr) minmax(120px,1.2fr) minmax(140px,2fr) auto;gap:6px;align-items:center}
@@ -5871,9 +5808,7 @@ section.on{display:flex}
 .msg{padding:10px 12px;color:var(--soft);font-size:var(--fs-sm);border-bottom:1px solid var(--line)}
 .msg:empty{display:none}
 .list{flex:1;overflow-y:auto;overscroll-behavior:contain}
-.webbox{flex:1;position:relative;overflow:hidden;min-height:0;background:#fff}.webbox[hidden]{display:none}
 #act[hidden]{display:none}.cardh:has(+[hidden]){margin-bottom:0}
-.webbox iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform-origin:0 0}
 @keyframes p{to{opacity:.55}}
 .col.favcol{flex:1 1 0}
 #cols:empty{display:none}
@@ -5914,7 +5849,6 @@ tr.live td{background:rgba(0,255,176,.08)}
 <section id="solo" class="solo" role="tabpanel">
 <div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="solocount"></span></div>
 <div class="msg" id="solomsg"></div>
-<div class="webbox" id="solowebbox" hidden><iframe id="soloweb" title="Web page" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe></div>
 <div class="wrap" id="solowrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
 </section>
 
@@ -5944,12 +5878,6 @@ summary{cursor:pointer;font-weight:600}
 #tunemsg{position:fixed;left:50%;bottom:128px;transform:translateX(-50%);z-index:2147483000;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:9px 14px;border:1px solid var(--border2);border-radius:6px;background:var(--surface);color:var(--text);font-size:var(--fs-sm);box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:none}
 #tunemsg.good{border-color:var(--green-dim);color:var(--green)}#tunemsg.bad{border-color:var(--red-dim);color:var(--red)}
 .tgb.busy{opacity:.6;cursor:progress}
-#pickbox{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex}
-#pickbox .pk{margin:8px;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--surface);border:1px solid var(--border2);border-radius:6px}
-#pickbox .pkh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}#pickbox .pkh input{width:6.5em;min-height:32px;padding:4px 6px;background:var(--bg);border:1px solid var(--border2);border-radius:4px}
-#pickbox .pks{flex:1;min-height:0;overflow:auto;border:1px solid var(--border2);background:#fff}
-#pickbox .pkz{position:relative;overflow:hidden}#pickbox iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
-#pickbox .pko{position:absolute;inset:0;cursor:crosshair;touch-action:none}#pickbox .pkr{position:absolute;border:2px solid var(--amber);background:rgba(255,184,0,.15)}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
 #pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
 .favmore{padding:6px 8px}.favmore a{color:var(--cyan)}
@@ -6112,27 +6040,31 @@ const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];
 function stOf(n){return net(n).enabled?(((S.nets[n]&&S.nets[n].status)||{}).state||'off'):'off';}
 const PAGES=[['act','Active now'],['favs','Favorites']];
 function pageOf(tab){return tab&&tab.startsWith('page-')?tab.slice(5):null;}
-function netItems(cur,skip,pages){
+const MODES={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};
+function modeOf(tab){return tab&&tab.startsWith('mode-')&&MODES[tab.slice(5)]?tab.slice(5):null;}
+function modeIds(t){const nets=(S.settings&&S.settings.networks)||{};return ncOrder(nets).filter(n=>nets[n].type===t);}
+function soloIds(){const t=modeOf(S.tab);return t?modeIds(t):S.tab.startsWith('net-')?[S.tab.slice(4)]:[];}
+function inSolo(n){return soloIds().includes(n);}
+function bestSt(ids){const a=ids.map(stOf);return ['live','connecting','error','setup'].find(x=>a.includes(x))||'off';}
+function netItems(pages){
   const out=[];
   let g=-1;
   if(pages){out.push({head:'Pages'});PAGES.forEach(([k,l])=>out.push({v:'p:'+k,label:l,st:'live',cur:S.tab==='page-'+k}));}
   const seen={};
   netOrder().forEach(n=>{
-    if(skip&&skip.includes(n))return;
-    const k=grpOf(net(n));
-    if(k>=3){
-      let s=seen[k];
-      if(!s){s=seen[k]={sub:k,label:GRP[k],kids:[],open:false};if(g<3||g===undefined||g===-1){out.push({head:'Reflectors'});}g=k;out.push(s);}
-      s.kids.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:n===cur,in:k});if(n===cur)s.open=true;
+    const k=grpOf(net(n)),t=net(n).type;
+    if(MODES[t]){
+      if(seen[t])return;
+      seen[t]=1;
+      if(g<3){out.push({head:'Reflectors'});g=3;}
+      const ids=modeIds(t);
+      out.push({v:'m:'+t,label:MODES[t]+(ids.length>1?' ('+ids.length+')':''),st:bestSt(ids),cur:S.tab==='mode-'+t});
       return;
     }
     if(k!==g){g=k;out.push({head:GRP[k]});}
-    out.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:n===cur});
+    out.push({v:'n:'+n,label:net(n).name||n,st:stOf(n),cur:S.tab==='net-'+n});
   });
-  const flat=[];
-  out.forEach(x=>{if(!x.sub){flat.push(x);return;}
-    flat.push({g:x.sub,label:x.label+' ('+x.kids.length+')',open:x.open});x.kids.forEach(c=>flat.push(Object.assign(c,{hide:!x.open})));});
-  return flat;
+  return out;
 }
 function closeMenu(){
   const m=$('menu');if(m)m.remove();
@@ -6164,17 +6096,13 @@ function openMenu(btn,items,pick,label){
   if(S.menuBtn===btn){closeMenu();return;}
   closeMenu();
   const m=document.createElement('div');m.id='menu';m.setAttribute('role','menu');m.setAttribute('aria-label',label||'Networks');
-  m.innerHTML=items.map(x=>x.head?'<div class="mh" role="presentation">'+esc(x.head)+'</div>':x.g!==undefined?'<button type="button" role="menuitem" class="mi sub" data-g="'+
-      x.g+'" aria-expanded="'+!!x.open+'"><span class="ar" aria-hidden="true">'+(x.open?'\u25be':'\u25b8')+'</span><span>'+esc(x.label)+'</span></button>':
-      '<button type="button" role="menuitem" class="mi'+(x.cur?' cur':'')+(x.in!==undefined?' in':'')+'"'+(x.in!==undefined?' data-in="'+x.in+'"':'')+(x.hide?' hidden':'')+' data-v="'+esc(x.v)+'"><span class="dot '+esc(x.st||'none')+'"></span><span>'+esc(x.label)+'</span>'+(x.cur?
+  m.innerHTML=items.map(x=>x.head?'<div class="mh" role="presentation">'+esc(x.head)+'</div>':
+      '<button type="button" role="menuitem" class="mi'+(x.cur?' cur':'')+'" data-v="'+esc(x.v)+'"><span class="dot '+esc(x.st||'none')+'"></span><span>'+esc(x.label)+'</span>'+(x.cur?
       '<span class="ck" aria-hidden="true">\u2713</span>':'')+'</button>').join('');
   document.body.appendChild(m);
   S.menuBtn=btn;btn.setAttribute('aria-expanded','true');
   placeMenu(m,btn);
   m.addEventListener('click',e=>{
-    const sg=e.target.closest('button[data-g]');
-    if(sg){const o=sg.getAttribute('aria-expanded')!=='true';sg.setAttribute('aria-expanded',String(o));sg.querySelector('.ar').textContent=o?'\u25be':'\u25b8';
-      m.querySelectorAll('.mi[data-in="'+sg.dataset.g+'"]').forEach(x=>{x.hidden=!o;});placeMenu(m,S.menuBtn);sg.focus();return;}
     const b=e.target.closest('button[data-v]');
     if(!b)return;
     const f=S.menuBtn;
@@ -6197,25 +6125,6 @@ function netOrder(nets){
   nets=nets||(S.settings&&S.settings.networks)||{};
   return Object.keys(nets).map((n,i)=>[n,i,grpOf(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);
 }
-function webOf(n){const nd=net(n);return nd.webview&&nd.enabled&&/^https?:\/\//.test(nd.page_url||'')?nd.page_url:'';}
-function cropOf(nd){
-  const W=Math.max(0,+nd.page_w||0);
-  if(!W)return null;
-  const x=Math.max(0,+nd.crop_x||0),y=Math.max(0,+nd.crop_y||0);
-  let w=Math.max(0,+nd.crop_w||0);
-  if(!w||x+w>W)w=Math.max(40,W-x);
-  return {W,x,y,w};
-}
-function fitWeb(box){
-  const f=box.querySelector('iframe'),n=box.dataset.web;if(!f||!n)return;
-  const c=cropOf(net(n));
-  if(!c){f.style.width='100%';f.style.height='100%';f.style.transform='';return;}
-  const cw=box.clientWidth,ch=box.clientHeight;if(!cw||!ch)return;
-  const k=Math.min(1,cw/c.w);
-  f.style.width=c.W+'px';f.style.height=Math.ceil(c.y+ch/k)+'px';
-  f.style.transform='translate('+(-c.x*k)+'px,'+(-c.y*k)+'px) scale('+k+')';
-}
-const RO=new ResizeObserver(es=>es.forEach(e=>fitWeb(e.target)));
 function buildOverview(){
   const a=S.settings&&S.settings.active||{};
   $('cols').innerHTML=favCols()?
@@ -6236,7 +6145,7 @@ function applyLook(){
   const st=S.settings||{},a=st.active||{},a2=$('act');
   if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}
   lookOn(document.querySelector('.col.favcol'),st.favs||{});
-  const sn=soloNet();if(sn&&$('solowrap'))soloSize(sn);
+  const sn=soloIds()[0];if(sn&&$('solowrap'))soloSize(sn);
 }
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
 function avgLen(a,def,lo,hi){
@@ -6328,7 +6237,7 @@ function paintPage(){
 }
 function repaintTune(){
   if(S.bulk)return;
-  const sn=soloNet();if(sn&&$('solobody'))$('solobody').innerHTML=(S.nets[sn]?S.nets[sn].rows:[]).map(r=>soloHtml(sn,r)).join('');
+  paintSoloBody();
   paintActive();
 }
 function pollTune(){
@@ -6339,7 +6248,7 @@ function pollTune(){
   }).catch(()=>{});
 }
 function soloHtml(n,r){
-  return '<tr class="'+(r.live?'live':'')+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+
+  return '<tr class="'+(r.live?'live':'')+'" data-n="'+esc(n)+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+
       '</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+
       '</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
 }
@@ -6347,22 +6256,19 @@ function soloSize(n){
   const w=$('solowrap'),fs=Math.max(70,Math.min(150,+(net(n)||{}).fs||100));
   [['xs',.66],['sm',.72],['base',.8],['md',.9]].forEach(a=>{if(fs===100)w.style.removeProperty('--fs-'+a[0]);else w.style.setProperty('--fs-'+a[0],(a[1]*fs/100).toFixed(3)+'rem');});
 }
-function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
+function paintSoloBody(){
+  const b=$('solobody');if(!b||!soloIds().length)return;
+  b.innerHTML=soloIds().map(n=>(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('')).join('');
+}
 function buildSolo(){
-  const n=soloNet();
-  if(!n)return;
-  $('soloname').textContent=net(n).name||n;
-  soloSize(n);
-  const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';
+  const ids=soloIds(),n=ids[0],t=modeOf(S.tab);
+  if(!n&&!t)return;
+  $('soloname').textContent=t?MODES[t]+' reflectors':net(n).name||n;
+  if(n)soloSize(n);
+  const typ=t||net(n).type,asl=typ==='aslnodes',m17=isM17T(typ),ysf=typ==='ysf';
   $('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';
-  $('th-tgn').textContent=ysf?'Address':net(n).type==='p25'||net(n).type==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
-  $('solobody').innerHTML=(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('');
-  const w=webOf(n),f=$('soloweb');
-  if(w){if(f.getAttribute('src')!==w)f.setAttribute('src',w);f.title=(net(n).name||n)+' web page';}else if(f.hasAttribute('src'))f.removeAttribute('src');
-  const bx=$('solowebbox');
-  bx.hidden=!w;
-  $('solowrap').hidden=!!w;
-  if(w){bx.dataset.web=n;RO.observe(bx);fitWeb(bx);}else delete bx.dataset.web;
+  $('th-tgn').textContent=ysf?'Address':typ==='p25'||typ==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
+  paintSoloBody();
   paintStatus(n);
 }
 const TYPES={
@@ -6382,73 +6288,43 @@ const TYPES={
   fdmr:'FDMR-Monitor dashboard, live'
 };
 const FIELDS={
- bm:['webview','page_url','pick','reload','url','path','join','history','tgs','calls','keep','tg_names_url'],
- tgif:['webview','page_url','pick','reload','url','history','tgs','calls','keep','tg_names_url'],
- hu:['webview','page_url','pick','reload','url','poll','tz','tgs','calls','keep'],
- svx:['webview','page_url','pick','reload','url','poll','tgs','calls','keep'],
- aslnodes:['webview','page_url','pick','reload','tgs','url','poll','keep'],
- m17:['webview','page_url','pick','reload','tgs','poll'],
- ysf:['webview','page_url','pick','reload','tgs','poll'],
- dstar:['webview','page_url','pick','reload','tgs','poll'],
- p25:['webview','page_url','pick','reload','tgs','poll'],
- nxdn:['webview','page_url','pick','reload','tgs','poll'],
- socketio:['webview','page_url','pick','reload','url','path','event','join','tgs','calls','keep','tg_names_url'],
- json:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
- html:['webview','page_url','pick','reload','url','poll','utc','tgs','calls','keep','tg_names_url'],
- fdmr:['webview','page_url','pick','reload','url','tz','tgs','calls','keep','tg_names_url']};
+ bm:['url','path','join','tgs','tg_names_url'],
+ tgif:['url','tgs','tg_names_url'],
+ hu:['url','tz','tgs'],
+ svx:['url','tgs'],
+ aslnodes:['tgs','url'],
+ m17:['tgs'],
+ ysf:['tgs'],
+ dstar:['tgs'],
+ p25:['tgs'],
+ nxdn:['tgs'],
+ socketio:['url','path','event','join','tgs','tg_names_url'],
+ json:['url','utc','tgs','tg_names_url'],
+ html:['url','utc','tgs','tg_names_url'],
+ fdmr:['url','tz','tgs','tg_names_url']};
 const LABEL={
   url:['Feed address','https://...'],
   path:['socket.io path','/socket.io'],
   join:['Rooms to join','comma list'],
   event:['Event name','mqtt'],
-  history:['Past key-ups loaded on connect','0 to 500'],
-  poll:['Check every (seconds)',''],
   utc:['Times on the site are UTC',''],
-  webview:['Show the network\'s web page instead of the feed',''],
-  page_url:['Web page address','https://...'],
-  page_w:['Page width (px)','0 = no crop'],
-  crop_x:['Crop left (px)','0'],
-  crop_y:['Crop top (px)','0'],
-  crop_w:['Crop width (px)','0 = to the right edge'],
   tz:['Site time zone','America/Chicago'],
-  reload:['Reload the page every (seconds)','0 = never, at least 30'],
-  tgs:['Only these talkgroups','blank = all, e.g. 91, 3100'],
-  calls:['Only these callsigns','blank = all, W8* = starts with W8'],
-  keep:['Rows kept','5 to 1000'],
   tg_names_url:['Talkgroup names address','optional']
 };
-const REF_POLL=['Check the dashboards every (seconds)','at least 10'];
-function refMore(md,eg){return ['More reflectors to watch','e.g. '+eg+' ('+md+' favorites are watched already; these also show on the '+md+' page and in Active now)'];}
-const TYPE_LABEL={aslnodes:{tgs:['Nodes to watch','e.g. 2560, 27339 (20 at most)'],poll:['Check each node every (seconds)','at least 3 per node']},
- m17:{tgs:refMore('M17','M17-M17/C, M17-020'),poll:REF_POLL},
- ysf:{tgs:refMore('YSF','55295, 40557'),poll:REF_POLL},
- dstar:{tgs:refMore('D-STAR','REF001/C, DCS001/A'),poll:REF_POLL},
- p25:{tgs:refMore('P25','10200, 31665'),poll:REF_POLL},
- nxdn:{tgs:refMore('NXDN','65000, 31665'),poll:REF_POLL}};
-const NUM={fs:1,history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
+const FEEDF=[['poll','Check every (seconds)','Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 3 seconds per node. BrandMeister, TGIF and FDMR are live.'],
+ ['history','Past key-ups loaded on connect','BrandMeister and TGIF, when the feed connects.'],['keep','Rows kept','Rows each network table keeps.']];
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
-  const tl=(TYPE_LABEL[nd.type]||{})[f];if(tl){label=tl[0];ph=tl[1];}
-  const info=S.info||{};
   const fid='f-'+id+'-'+f,v=nd[f]==null?'':nd[f];
-  if(f==='tgs'&&!isM17T(nd.type)){
-    const ft=((S.info||{}).fav_tgs||{})[id],has=ft&&ft.length,asl=nd.type==='aslnodes';
-    if(asl)return '<span>'+esc(label)+'</span><span class="note">'+(has?'From your AllStar favorites: '+esc(ft.join(', ')):'No AllStar favorites found')+
-        '</span>';
-    return '<span>Talkgroups</span><span class="nclists"><label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+'" data-f="all_tgs"'+
-        (nd.all_tgs?' checked':'')+'> All</label><span class="note">'+(nd.all_tgs?'Every talkgroup on this network':has?'Your favorites: '+esc(ft.join(', ')):
-        'No favorites for this network found, so every talkgroup is shown')+'</span></span>';
+  if(f==='tgs'){
+    const w=[...new Set((nd.favs||[]).map(favNum))];
+    return '<span>'+(nd.type==='aslnodes'?'Nodes watched':isM17T(nd.type)?'Watched':'Talkgroups')+'</span><span class="note">'+(w.length?'Your favorites: '+esc(w.join(', ')):
+        'No favorites yet, so its table stays empty - add some below')+'</span>';
   }
-  if(f==='pick'){
-    const c=cropOf(nd);
-    return '<span>Part of the page</span><span class="row"><button class="btn small" data-pick="'+esc(id)+'">Pick\u2026</button><span class="note">'+(c?'x '+
-        c.x+', y '+c.y+', '+c.w+' wide, page '+c.W+' wide':'whole page')+'</span></span>';
-  }
-  if(SLIDE[f])return slider(fid,f,+v||0,(LABEL[f]||[f])[0].replace(/ \(px\)$/,''),'data-n="'+esc(id)+'" data-f="'+f+'"');
-  if(f==='utc'||f==='webview')return (f==='webview'?'<span>View</span>':'')+'<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+
+  if(f==='utc')return '<label class="chk"><input type="checkbox" id="'+fid+'" data-n="'+esc(id)+
       '" data-f="'+f+'"'+(v?' checked':'')+'> '+esc(label)+'</label>';
-  return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" '+(NUM[f]?'type="number" step="any" inputmode="decimal"':'type="text"')+' data-n="'+
+  return '<label for="'+fid+'">'+esc(label)+'</label><input id="'+fid+'" type="text" data-n="'+
       esc(id)+'" data-f="'+f+'" placeholder="'+esc(ph)+'" value="'+esc(v)+'">';
 }
 function loginBox(where){
@@ -6493,14 +6369,14 @@ function buildSettings(){
   const act=d.active||(d.active={off:[],all:false});
   h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+
       '</div><div id="g-_act"'+(folded('_act')?' hidden':'')+
-      '><p class="note">Active now lists the last heard on these networks and reflectors, newest first, up to 200 (each keeps at least its newest 5). A network that shows its web page still feeds Active now.</p><div class="acts">';
+      '><p class="note">Active now lists the last heard on these networks and reflectors, newest first, up to 200 (each keeps at least its newest 5).</p><div class="acts">';
   ids.forEach(x=>{
     const nd=nets[x];
     h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||!nd.enabled?'':' checked')+(!nd.enabled?' disabled':'')+'> '+
         esc(nd.name||x)+(!nd.enabled?' (off)':'')+'</label>';
   });
   h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+
-      '> All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)</label>';
+      '> All traffic on these networks, not only the favorites each one keeps</label>';
   h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+
       lookRows('active',act)+'</div></div></div>';
   const fv=d.favs||(d.favs={column:true}),nc=info.nc||{};
@@ -6510,7 +6386,13 @@ function buildSettings(){
   h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+(nc.found===false?'Node Controller\'s favorites were not found on this node.':'Node Controller\'s favorites found.')+'</p></div></div>';
-  const REFG={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'},seenG={};
+  const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});
+  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows</span>'+foldBtn('_feeds')+
+      '</div><div id="g-_feeds"'+(folded('_feeds')?' hidden':'')+'><p class="note">These apply to every network and reflector. Each network\'s table shows only its own favorites.</p><div class="grid2">';
+  FEEDF.forEach(([k,l,nt])=>{h+='<label for="fe-'+k+'">'+esc(l)+'</label><span><input id="fe-'+k+'" type="number" step="1" inputmode="numeric" data-feed="'+k+
+      '" value="'+esc(fd[k])+'"><span class="note"> '+esc(nt)+'</span></span>';});
+  h+='</div></div></div>';
+  const REFG=MODES,seenG={};
   for(const gid of ids){const gt=(nets[gid]||{}).type;
    let grp=[gid];
    if(REFG[gt]){
@@ -6593,6 +6475,7 @@ function onSetInput(e){
     setMsg('Not saved yet');
     return;
   }
+  if(el.dataset.feed){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.dataset.feed]=el.value===''?'':Number(el.value);S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
   if(el.dataset.favlabel||el.dataset.favlinks){
     const a=(el.dataset.favlabel||el.dataset.favlinks).split(':'),fv=((d.networks[a[0]]||{}).favs||[])[+a[1]];if(!fv)return;
@@ -6606,87 +6489,9 @@ function onSetInput(e){
     S.dirty=true;setMsg('Not saved yet');return;}
   const n=el.dataset.n,f=el.dataset.f;if(!n||!f)return;
   const nd=d.networks[n];
-  nd[f]=el.type==='checkbox'?el.checked:(NUM[f]&&el.value!==''?Number(el.value):el.value);
+  nd[f]=el.type==='checkbox'?el.checked:f==='fs'?Number(el.value):el.value;
   S.dirty=true;setMsg('Not saved yet');
-  if(f==='type'||f==='all_tgs'){buildSettings();setMsg('Not saved yet');}
-}
-function closePick(){
-  const m=$('pickbox');
-  if(m)m.remove();
-  document.removeEventListener('keydown',pickKey);
-  if(S.pickLay){window.removeEventListener('resize',S.pickLay);S.pickLay=null;}
-}
-function pickKey(e){if(e.key==='Escape')closePick();}
-function openPick(id){
-  closePick();
-  const d=draft(),nd=d.networks[id];
-  if(!nd||!/^https?:\/\//.test(nd.page_url||'')){setMsg('Set the web page address first',true);return;}
-  const W=Math.max(320,Math.min(4000,+nd.page_w||1300)),H=6000;
-  const m=document.createElement('div');
-  m.id='pickbox';
-  m.setAttribute('role','dialog');
-  m.setAttribute('aria-modal','true');
-  m.setAttribute('aria-label','Pick part of the page');
-  m.innerHTML='<div class="pk"><div class="pkh"><b>'+esc(nd.name||id)+
-      '</b><span class="note">Scroll to the part you want, then drag a box around it. Page width</span><input id="pkw" type="number" min="320" max="4000" step="10" value="'+
-      W+'"><button class="btn small" id="pkuse">Use box</button><button class="btn small" id="pkall">Whole page</button><button class="btn small" id="pkno">Cancel</button></div><div class="pks" id="pks"><div class="pkz" id="pkz"><iframe id="pkf" title="Page to pick from" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms"></iframe><div class="pko" id="pko"><div class="pkr" id="pkr" hidden></div></div></div></div><div class="note" id="pkmsg" role="status"></div></div>';
-  document.body.appendChild(m);
-  const sc=$('pks'),z=$('pkz'),f=$('pkf'),o=$('pko'),r=$('pkr');
-  let k=1,box=null,st=null;
-  const c0=cropOf(nd);
-  function lay(){
-    const w=Math.max(320,Math.min(4000,+$('pkw').value||1300));
-    k=Math.min(1,(sc.clientWidth-2)/w);
-    f.style.width=w+'px';
-    f.style.height=H+'px';
-    f.style.transform='scale('+k+')';
-    z.style.width=Math.floor(w*k)+'px';
-    z.style.height=Math.floor(H*k)+'px';
-    drawBox();
-    return w;
-  }
-  function drawBox(){
-    if(!box){r.hidden=true;return;}
-    r.hidden=false;
-    r.style.left=box.x*k+'px';
-    r.style.top=box.y*k+'px';
-    r.style.width=box.w*k+'px';
-    r.style.height=box.h*k+'px';
-    $('pkmsg').textContent='x '+box.x+', y '+box.y+', '+box.w+' wide';
-  }
-  f.src=nd.page_url;
-  let W0=lay();
-  if(c0&&c0.W===W0){box={x:c0.x,y:c0.y,w:c0.w,h:Math.round(400/k)};drawBox();setTimeout(()=>{sc.scrollTop=Math.max(0,c0.y*k-20);},50);}
-  $('pkw').addEventListener('change',()=>{box=null;W0=lay();});
-  const pt=e=>{const b=o.getBoundingClientRect();return {x:Math.max(0,Math.round((e.clientX-b.left)/k)),y:Math.max(0,Math.round((e.clientY-b.top)/k))};};
-  o.addEventListener('pointerdown',e=>{st=pt(e);box={x:st.x,y:st.y,w:0,h:0};o.setPointerCapture(e.pointerId);drawBox();e.preventDefault();});
-  o.addEventListener('pointermove',e=>{
-    if(!st)return;
-    const p=pt(e);
-    box={x:Math.min(st.x,p.x),y:Math.min(st.y,p.y),w:Math.abs(p.x-st.x),h:Math.abs(p.y-st.y)};
-    drawBox();
-  });
-  o.addEventListener('pointerup',()=>{st=null;if(box&&(box.w<40||box.h<20)){box=null;drawBox();$('pkmsg').textContent='Drag a bigger box';}});
-  S.pickLay=lay;
-  window.addEventListener('resize',lay);
-  $('pkno').addEventListener('click',closePick);
-  $('pkall').addEventListener('click',()=>{
-    Object.assign(nd,{page_w:0,crop_x:0,crop_y:0,crop_w:0});
-    S.dirty=true;
-    closePick();
-    buildSettings();
-    setMsg('Whole page - Save to keep this');
-  });
-  $('pkuse').addEventListener('click',()=>{
-    if(!box){$('pkmsg').textContent='Drag a box first';return;}
-    Object.assign(nd,{page_w:W0,crop_x:box.x,crop_y:box.y,crop_w:Math.min(box.w,W0-box.x)});
-    S.dirty=true;
-    closePick();
-    buildSettings();
-    setMsg('Part picked - Save to keep this');
-  });
-  document.addEventListener('keydown',pickKey);
-  $('pkno').focus();
+  if(f==='type'){buildSettings();setMsg('Not saved yet');}
 }
 function slug(t){
   let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'net',x=b,i=2;
@@ -6707,9 +6512,8 @@ function onSetClick(e){
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
     const mx=(S.info&&S.info.max_networks)||40;if(Object.keys(d.networks).length>=mx){setMsg('At most '+mx+' networks',true);return;}
-    d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',poll:10,utc:true,tgs:'',calls:'',keep:10,all_tgs:false,tg_names_url:''};
+    d.networks[slug(nm)]={name:nm.slice(0,24),type:'json',enabled:true,url:'',utc:true,tg_names_url:'',favs:[]};
     S.dirty=true;buildSettings();setMsg('Added - fill in its feed, then Save');return;}
-  if(b.dataset.pick){openPick(b.dataset.pick);return;}
   if(b.dataset.favimp){S.imp=S.imp===b.dataset.favimp?'':b.dataset.favimp;keepScroll(buildSettings);return;}
   if(b.dataset.impgo||b.dataset.impall){
     const id=b.dataset.impgo||b.dataset.impall,nd=d.networks[id];if(!nd)return;
@@ -6752,11 +6556,11 @@ function onSetClick(e){
   if(b.id==='ncshow'){
     d.nc_skip=[];
     S.dirty=true;
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,nc_skip:[]});
     return;
   }
   if(b.id==='save'){
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,removed:d.removed||[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,removed:d.removed||[]});
   }
 }
 function post(url,body){
@@ -6776,28 +6580,32 @@ function loadInfo(){
 }
 function paintStatus(n){
   if(S.bulk)return;
-  const st=(S.nets[n]&&S.nets[n].status)||{state:'off',msg:''};
-  const cnt=webOf(n)?'':(S.nets[n]?S.nets[n].rows.length:0);
-  const msg=st.state==='live'?'':(st.msg||STATE[st.state]||'');
-  if(soloNet()===n){$('solodot').className='dot '+st.state;$('solocount').textContent=cnt===''?'web page':cnt+' rows';$('solomsg').textContent=msg;}
+  const ids=soloIds();
+  if(!(n===undefined?ids.length||modeOf(S.tab):ids.includes(n)))return;
+  const one=ids.length===1,cnt=ids.reduce((a,x)=>a+(S.nets[x]?S.nets[x].rows.length:0),0),msgs=[];
+  ids.forEach(x=>{const st=(S.nets[x]&&S.nets[x].status)||{state:'off',msg:''};if(st.state!=='live'){const m=st.msg||STATE[st.state]||'';if(m)msgs.push(one?m:(net(x).name||x)+': '+m);}});
+  if(!ids.some(x=>(net(x).favs||[]).length))msgs.unshift(ids.length?'No favorites yet, so nothing is shown - add some on '+(one?'its card':'the cards')+' in Settings.':'No reflectors of this mode - add favorites in Settings.');
+  $('solodot').className='dot '+bestSt(ids);$('solocount').textContent=cnt+' rows';$('solomsg').textContent=msgs.join(' \u00b7 ');
 }
 function show(tab){
-  if(!['overview','settings','page-act','page-favs'].includes(tab)&&!(tab.startsWith('net-')&&S.settings&&S.settings.networks[tab.slice(4)]))tab='overview';
+  tab=tab||'';
+  if(tab.startsWith('net-')&&MODES[net(tab.slice(4)).type])tab='mode-'+net(tab.slice(4)).type;
+  if(!['overview','settings','page-act','page-favs'].includes(tab)&&!(tab.startsWith('net-')&&S.settings&&S.settings.networks[tab.slice(4)])&&!(modeOf(tab)&&modeIds(modeOf(tab)).length))tab='overview';
   S.tab=tab;
   closeMenu();
   document.querySelectorAll('#tabs button[data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
   const nb=$('netsbtn'),pk=pageOf(tab);
   if(nb){
-    const solo=tab.startsWith('net-');
-    nb.setAttribute('aria-selected',String(solo||!!pk));
-    $('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):pk?'Networks: '+PAGES.find(x=>x[0]===pk)[1]:'Networks';
+    const solo=tab.startsWith('net-'),md=modeOf(tab);
+    nb.setAttribute('aria-selected',String(solo||!!md||!!pk));
+    $('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):md?'Networks: '+MODES[md]:pk?'Networks: '+PAGES.find(x=>x[0]===pk)[1]:'Networks';
   }
   $('pg').classList.toggle('on',!!pk);
   if(pk){$('pg').classList.toggle('act',pk==='act');$('pg').classList.toggle('favs',pk==='favs');paintPage();}
   $('ov').classList.toggle('on',tab==='overview');
-  $('solo').classList.toggle('on',tab.startsWith('net-'));
+  $('solo').classList.toggle('on',soloIds().length>0);
   $('set').classList.toggle('on',tab==='settings');
-  if(tab.startsWith('net-'))buildSolo();
+  if(soloIds().length)buildSolo();
   if(tab==='settings'){buildSettings();loadInfo();if(S.pendingMsg){setMsg(S.pendingMsg);S.pendingMsg='';}}
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
   try{localStorage.setItem('lh_tab',tab);}catch(e){}
@@ -6829,15 +6637,15 @@ function apply(m){
   if(m.e==='upd'){
     const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
     paintActive();
-    if(!S.bulk)document.querySelectorAll('[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
-      if(el.tagName!=='TR')return;
+    if(!S.bulk)document.querySelectorAll('tr[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
+      if(el.dataset.n!==n)return;
       const tmp=document.createElement('tbody');tmp.innerHTML=soloHtml(n,r);el.replaceWith(tmp.firstChild);
     });
     return;
   }
   if(m.e==='add'){
     st.rows.unshift(r);const k=keep(n);if(st.rows.length>k)st.rows.length=k;
-    if(!S.bulk&&soloNet()===n){const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}
+    if(!S.bulk&&inSolo(n)){if(soloIds().length>1)paintSoloBody();else{const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}}
     paintStatus(n);paintActive();
   }
 }
@@ -6905,7 +6713,7 @@ function load(keepStream){
     $('logout').hidden=!S.auth;
     buildTabs();
     buildOverview();
-    if(soloNet())paintStatus(soloNet());
+    paintStatus();
     let want=location.hash.slice(1);
     if(!want){try{want=localStorage.getItem('lh_tab')||'';}catch(e){}}
     show(want||'overview');
@@ -6915,7 +6723,7 @@ function load(keepStream){
 }
 $('tabs').addEventListener('click',e=>{
   const nb=e.target.closest('#netsbtn');
-  if(nb){openMenu(nb,netItems(soloNet(),null,true),v=>show(v.startsWith('p:')?'page-'+v.slice(2):'net-'+v.slice(2)),'Networks');return;}
+  if(nb){openMenu(nb,netItems(true),v=>show((v.startsWith('p:')?'page-':v.startsWith('m:')?'mode-':'net-')+v.slice(2)),'Networks');return;}
   const b=e.target.closest('button[data-tab]');
   if(b)show(b.dataset.tab);
 });
@@ -6933,15 +6741,6 @@ document.addEventListener('click',e=>{
 setInterval(()=>{if(S.tab==='overview'&&!document.hidden&&!S.paused)paintActive();},5000);
 setInterval(pollTune,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTune();});
-setInterval(()=>{
-  if(document.hidden)return;const now=Date.now();S.reloaded=S.reloaded||{};
-  document.querySelectorAll('.webbox[data-web]').forEach(b=>{
-    if(!b.offsetParent||b.hidden)return;const n=b.dataset.web,every=Math.max(30,+net(n).reload||0)*1000;
-    if(!(+net(n).reload>0))return;const f=b.querySelector('iframe');if(!f)return;
-    const last=S.reloaded[n+'|'+(f.id||'')]||(S.reloaded[n+'|'+(f.id||'')]=now);
-    if(now-last>=every){S.reloaded[n+'|'+(f.id||'')]=now;const u=webOf(n);if(u){f.removeAttribute('src');f.setAttribute('src',u);}}
-  });
-},5000);
 $('set').addEventListener('input',onSetInput);
 $('set').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')onSetInput(e);});
 $('set').addEventListener('click',onSetClick);

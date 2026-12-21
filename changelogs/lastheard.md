@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_67_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_68_0_20261221.py`. Newest entries first.
+
+## 0.68.0 (2026-12-21)
+
+- **One page per reflector mode.** The Networks menu lists YSF, D-STAR, P25, NXDN and M17 once each under **Reflectors** (with how many reflectors), with no submenus. Each opens one page that shows the calls of every reflector of that mode, with the Reflector column naming which one. The single-reflector pages are gone (an old link to one opens its mode's page). Active now and the Favorites page are unchanged. In Settings each reflector keeps its own card, grouped by mode.
+- **Tables show favorites only.** A network's table shows only its own favorite talkgroups, nodes or reflectors. With no favorites its table stays empty and says to add some on its card. The Talkgroups line on a card now only shows what the network watches (its favorites); the **All** box is gone.
+- **New "All networks" card.** **Check every (seconds)**, 3 by default, sets how often every feed that runs on a timer is checked (Ham United, SvxLink, AllStar, JSON and web page feeds, reflector dashboards). The longer gaps some feeds need are kept: Ham United and web page tables 5 s, reflector dashboards 10 s, AllStar 3 s per node. **Past key-ups loaded on connect** (BrandMeister and TGIF) and **Rows kept** moved to this card too. BrandMeister, TGIF and FDMR are live and do not use the timer.
+- **Removed from the network cards:** View (show the network's web page), the web page address, **Part of the page**, the page reload time, **Only these callsigns**, and each card's own check time, past key-ups and rows kept. Reflector cards lose **More reflectors to watch**. Old values for these are dropped when the settings are read; favorites are kept. The page no longer allows any framed web page (`frame-src 'none'`).
 
 ## 0.67.0 (2026-12-21)
 

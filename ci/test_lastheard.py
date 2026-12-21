@@ -59,6 +59,12 @@ def offer_nets(it, s):
             if any(f["num"] == it["num"] for f in lh.nc_offer(nid, nd, [it], None))]
 
 
+def pass_all(case):
+    p = unittest.mock.patch.object(lh.HUB, "_passes", lambda nid, row: True)
+    p.start()
+    case.addCleanup(p.stop)
+
+
 def own_favs(path, mode):
     return [lh.stored_fav(i) for i in lh.fav_items(path) if i["mode"] == mode]
 
@@ -125,14 +131,22 @@ class SettingsCheck(unittest.TestCase):
     def cur(self):
         return lh.default_settings()
 
-    def test_blank_number_keeps_the_old_value(self):
+    def test_all_networks_card_sets_every_network(self):
         cur = self.cur()
+        self.assertEqual(cur["feeds"], {"poll": 3, "history": 10, "keep": 10})
         new = lh._deepcopy(cur)
-        new["networks"]["tgif"]["poll"] = ""
-        new["networks"]["brandmeister"]["history"] = ""
+        new["feeds"] = {"poll": 7, "history": 0, "keep": 50}
+        new["networks"]["tgif"].update({"poll": 99, "keep": 400, "history": 300})
         out = lh.check_settings(new, cur)
-        self.assertEqual(out["networks"]["tgif"]["poll"], 15)
-        self.assertEqual(out["networks"]["brandmeister"]["history"], 10)
+        self.assertEqual(out["feeds"], {"poll": 7, "history": 0, "keep": 50})
+        for nd in out["networks"].values():
+            self.assertEqual((nd["poll"], nd["history"], nd["keep"]), (7, 0, 50))
+        for bad in ({"poll": 0}, {"keep": 4}, {"history": 501}, {"poll": ""}, {"keep": True}):
+            new["feeds"] = bad
+            with self.assertRaises(lh.SettingsError, msg=bad):
+                lh.check_settings(new, cur)
+        del new["feeds"]
+        self.assertEqual(lh.check_settings(new, cur)["feeds"], cur["feeds"])
 
     def test_public_settings_hide_the_server(self):
         new = lh.public_settings(self.cur())
@@ -141,8 +155,8 @@ class SettingsCheck(unittest.TestCase):
 
     def test_bad_values_are_refused(self):
         cur = self.cur()
-        for net, key, val in (("tgif", "url", "ftp://x"), ("tgif", "url", "https://"), ("tgif", "keep", 4),
-                              ("tgif", "tgs", "91<"), ("tgif", "type", "zz")):
+        for net, key, val in (("tgif", "url", "ftp://x"), ("tgif", "url", "https://"),
+                              ("tgif", "tz", "../x"), ("tgif", "type", "zz")):
             new = lh._deepcopy(cur)
             new["networks"][net][key] = val
             with self.assertRaises(lh.SettingsError, msg=(key, val)):
@@ -193,7 +207,7 @@ class SettingsCheck(unittest.TestCase):
             os.remove(lh.CONF_PATH)
         for gone in ("asl3", "mynode", "aslkeyed"):
             self.assertNotIn(gone, s["networks"])
-        self.assertEqual(s["networks"]["tgif"]["tgs"], "91")
+        self.assertEqual(s["networks"]["tgif"]["tgs"], "")
         self.assertEqual(s["slots"], ["aslfav", "brandmeister", "tgif", "ysf"])
         self.assertEqual(lh.DEFAULT_SLOTS, ["aslfav", "brandmeister", "tgif", "ysf"])
         for gone in ("asl3", "aslkeyed"):
@@ -204,18 +218,24 @@ class SettingsCheck(unittest.TestCase):
 class HubRows(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         lh.HUB.rows.clear()
 
     def test_filters_and_keep(self):
-        lh.HUB.settings["networks"]["tgif"].update({"tgs": "91, 3100", "calls": "W8*", "keep": 20})
+        unittest.mock.patch.stopall()
+        lh.HUB.settings["networks"]["tgif"].update({"favs": [{"mode": "DMR", "num": "91"}, {"mode": "DMR", "num": "3100"}],
+                                                     "keep": 20})
         for i in range(30):
             lh.HUB.ingest("tgif", {"k": str(i), "t": i, "call": "W8A%d" % i, "tg": "91"})
         lh.HUB.ingest("tgif", {"k": "x", "t": 99, "call": "K8A", "tg": "91"})
         lh.HUB.ingest("tgif", {"k": "y", "t": 99, "call": "W8B", "tg": "92"})
         rows = lh.HUB.rows["tgif"]
         self.assertEqual(len(rows), 20)
-        self.assertNotIn("x", rows)
+        self.assertIn("x", rows)
         self.assertNotIn("y", rows)
+        lh.HUB.settings["networks"]["tgif"]["favs"] = []
+        lh.HUB.ingest("tgif", {"k": "z", "t": 100, "call": "W8C", "tg": "91"})
+        self.assertNotIn("z", rows)
 
     def test_update_broadcasts_a_copy(self):
         q = lh.HUB.add_client()
@@ -303,6 +323,7 @@ class SIOHandler(socketserver.StreamRequestHandler):
 class SocketIOCase(unittest.TestCase):
     def test_brandmeister_style_feed(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         lh.HUB.rows.clear()
         srv = FakeSocketIO()
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -390,6 +411,7 @@ class TgifHandler(SIOHandler):
 class TgifCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         lh.HUB.rows.clear()
         lh.HUB.status.clear()
 
@@ -504,6 +526,7 @@ class HamUnitedCase(unittest.TestCase):
 
     def test_feed_polls_the_dashboard(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         lh.HUB.rows.clear()
         nd = dict(lh.DEFAULT_NETWORKS["hamsunited"], url="https://hamunited.invalid/x", poll=600)
         feed = lh.HamUnitedFeed("hamsunited", nd)
@@ -553,6 +576,7 @@ class SvxLinkCase(unittest.TestCase):
 
     def test_feed_live_then_done_without_a_double(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         lh.HUB.rows.clear()
         start = int(lh._dt.datetime(2026, 12, 16, 23, 38, 13, tzinfo=lh._dt.timezone.utc).timestamp())
         clock = [start + 20]
@@ -585,6 +609,7 @@ class SvxLinkCase(unittest.TestCase):
 
     def test_status_every_poll_history_every_30s(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         clock, asked = [1000.0], []
 
         class Stop:
@@ -611,16 +636,17 @@ class SvxLinkCase(unittest.TestCase):
         self.assertEqual([t for t, u in asked if u == "lastheard_data"], [1000.0, 1026.0, 1056.0])
         self.assertEqual(lh.HUB.status["svxlink"]["msg"], "Live (every 2s)")
 
-    def test_old_default_poll_moves_to_2_once(self):
+    def test_poll_comes_from_the_all_networks_card(self):
         with open(lh.CONF_PATH, "w") as fh:
-            json.dump({"networks": {"svxlink": {"poll": 5}, "hamsunited": {"poll": 5},
-                                    "svx2": {"type": "svx", "name": "Svx Two", "url": "https://s.invalid", "poll": 5, "poll2": True}}}, fh)
+            json.dump({"feeds": {"poll": 9}, "networks": {"svxlink": {"poll": 5}, "hamsunited": {"poll": 5},
+                       "svx2": {"type": "svx", "name": "Svx Two", "url": "https://s.invalid", "poll": 5, "poll2": True}}}, fh)
         try:
             n = lh.load_settings()["networks"]
         finally:
             os.remove(lh.CONF_PATH)
-        self.assertEqual((n["svxlink"]["poll"], n["hamsunited"]["poll"], n["svx2"]["poll"]), (2, 5, 5))
-        self.assertTrue(lh.check_network("svxlink", {"poll": 5}, n["svxlink"])["poll2"])
+        self.assertEqual((n["svxlink"]["poll"], n["hamsunited"]["poll"], n["svx2"]["poll"]), (9, 9, 9))
+        self.assertNotIn("poll2", n["svx2"])
+        self.assertNotIn("poll", lh.check_network("svxlink", {"poll": 5}, n["svxlink"]))
 
     def test_type_is_known(self):
         self.assertIs(lh.FEED_CLASSES["svx"], lh.SvxFeed)
@@ -786,7 +812,7 @@ class M17Case(unittest.TestCase):
                 unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
             feed.start()
             try:
-                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("m17", [])) == 4 and
+                self.assertTrue(wait_for(lambda: len(lh.HUB.boards.get("m17", [])) == 3 and
                                          not any(r.get("wait") for r in lh.HUB.boards["m17"])))
                 first = lh.HUB.boards["m17"]
                 html["page"] = m17_mrefd([("KB2OIE-9", "C", "2026-12-17 12:01", "1 minute")])
@@ -796,7 +822,7 @@ class M17Case(unittest.TestCase):
                 feed.join(5)
         self.assertEqual([(r["tg"], r["mod"], r["call"], r["live"]) for r in first],
                          [("M17-TST", "C", "KB2OIE-9", True), ("M17-TST", "@ALL", "KB2OIE-9", True),
-                          ("M17-OLD", "@ALL", "", False), ("M17-NONE", "A", "", False)])
+                          ("M17-OLD", "@ALL", "", False)])
         self.assertTrue(first[2]["err"].startswith("No dashboard address"))
         done = lh.HUB.boards["m17"][0]
         self.assertEqual(done["call"], "KB2OIE-9")
@@ -804,7 +830,7 @@ class M17Case(unittest.TestCase):
         self.assertGreater(first[0]["t"], 0)
         self.assertEqual(lh.HUB.status["m17"]["state"], "live")
         snap = lh.HUB.snapshot()
-        self.assertEqual(len(snap["nets"]["m17"]["rows"]), 4)
+        self.assertEqual(len(snap["nets"]["m17"]["rows"]), 3)
 
 
 def ysf_dg9vh(rows, tz="America/New_York"):
@@ -907,31 +933,26 @@ class TgBoardCase(unittest.TestCase):
 
 
 class RowsKeptCase(unittest.TestCase):
-    def test_default_and_old_default_move_to_10(self):
+    def test_old_per_network_values_give_way_to_the_card(self):
         self.assertEqual({nd["keep"] for nd in lh.default_settings()["networks"].values()}, {10})
         with open(lh.CONF_PATH, "w") as fh:
-            json.dump({"networks": {"tgif": {"keep": 200}, "brandmeister": {"keep": 50},
-                                    "hamsunited": {"keep": 200, "keep10": True}}}, fh)
+            json.dump({"feeds": {"keep": 40, "history": 25}, "networks": {
+                "tgif": {"keep": 200, "history": 200}, "brandmeister": {"keep": 50, "history": 50, "keep10": True}}}, fh)
         try:
             n = lh.load_settings()["networks"]
         finally:
             os.remove(lh.CONF_PATH)
-        self.assertEqual((n["tgif"]["keep"], n["brandmeister"]["keep"], n["hamsunited"]["keep"]), (10, 50, 200))
-        self.assertTrue(lh.check_network("tgif", {"keep": 200}, n["tgif"])["keep10"])
+        self.assertEqual({(nd["keep"], nd["history"]) for nd in n.values()}, {(40, 25)})
+        self.assertNotIn("keep10", n["brandmeister"])
 
-    def test_past_key_ups_follow(self):
-        nets = lh.default_settings()["networks"]
-        self.assertEqual((nets["brandmeister"]["history"], nets["tgif"]["history"]), (10, 10))
+    def test_bad_card_values_on_disk_fall_back(self):
         with open(lh.CONF_PATH, "w") as fh:
-            json.dump({"networks": {"tgif": {"history": 200}, "brandmeister": {"history": 50},
-                                    "hamsunited": {"history": 200, "hist10": True}}}, fh)
+            json.dump({"feeds": {"keep": 4, "history": "x", "poll": 601}}, fh)
         try:
-            n = lh.load_settings()["networks"]
+            s = lh.load_settings()
         finally:
             os.remove(lh.CONF_PATH)
-        self.assertEqual((n["tgif"]["history"], n["brandmeister"]["history"], n["hamsunited"]["history"]),
-                         (10, 50, 200))
-        self.assertTrue(lh.check_network("tgif", {"history": 200}, n["tgif"])["hist10"])
+        self.assertEqual(s["feeds"], lh.DEFAULT_FEEDS)
 
 
 class DstarCase(unittest.TestCase):
@@ -1267,8 +1288,11 @@ class FillOnceCase(unittest.TestCase):
         nd["all_tgs"] = False
         nd["favs"] = [{"mode": "DMR", "num": "31665", "module": "", "net": "TGIF", "label": "Hams", "links": []}]
         self.assertTrue(lh.HUB._passes("tgif", {"tg": "31665", "call": "W8A"}))
-        self.assertTrue(lh.HUB._passes("tgif", {"tg": "91", "call": "W8A"}))
+        self.assertFalse(lh.HUB._passes("tgif", {"tg": "91", "call": "W8A"}))
         self.assertFalse(lh.HUB._passes("tgif", {"tg": "3100", "call": "W8A"}))
+        nd["favs"] = []
+        self.assertFalse(lh.HUB._passes("tgif", {"tg": "31665", "call": "W8A"}))
+        self.assertTrue(lh.HUB._passes("m17", {"tg": "M17-XYZ", "call": "W8A"}))
 
 
 class YsfHostsCase(unittest.TestCase):
@@ -1360,21 +1384,20 @@ class MoreReflectors(unittest.TestCase):
             self.assertEqual([(k, bool(i.get("extra"))) for k, i in w], [(("10200",), False), (("31665",), True)])
         self.assertEqual(len(lh.YsfFeed.watch_list([], [str(n) for n in range(1, 40)])), lh.M17_MAX_WATCH)
 
-    def test_feed_reads_its_own_list(self):
+    def test_feed_watches_only_its_favorites(self):
         for cls, nid, typed in ((lh.YsfFeed, "ysf", "40557"), (lh.DstarFeed, "dstar", "REF001/C"), (lh.P25Feed, "p25", "31665"),
                                 (lh.NxdnFeed, "nxdn", "65000"), (lh.M17Feed, "m17", "M17-020")):
             feed = cls(nid, dict(lh.DEFAULT_NETWORKS[nid], tgs=typed))
-            w = feed.watched()
-            self.assertEqual(len(w), 1, nid)
-            self.assertTrue(w[0][1]["extra"], nid)
-            self.assertIn("or type reflectors in Settings", cls.EMPTY)
+            self.assertEqual(feed.watched(), [], nid)
+            self.assertIn("add some on its card in Settings", cls.EMPTY)
 
-    def test_settings_card_matches_m17(self):
+    def test_settings_cards_have_no_extra_fields(self):
         page = lh.PAGE
         for t in ("m17", "ysf", "dstar", "p25", "nxdn"):
-            self.assertIn(" %s:['webview','page_url','pick','reload','tgs','poll']," % t, page)
-            self.assertRegex(page, r"\n %s:\{tgs:refMore\('[^']+','[^']+'\),poll:REF_POLL\}" % t)
-        self.assertIn("if(f==='tgs'&&!isM17T(nd.type)){", page)
+            self.assertIn(" %s:['tgs']," % t, page)
+        for gone in ("refMore", "REF_POLL", "'webview'", "'page_url'", "'calls'", "'reload'", "data-f=\"all_tgs\"",
+                     "function openPick", "function webOf", "soloweb", "'pick'"):
+            self.assertNotIn(gone, page)
 
 
 class BoardCycle(unittest.TestCase):
@@ -1565,8 +1588,8 @@ class FdmrCase(unittest.TestCase):
         self.assertEqual(u(url="https://dmr.freestar.network/dashboard"),
                          ["wss://dmr.freestar.network/wss/", "wss://dmr.freestar.network:9000/"])
         self.assertEqual(u(url="http://example.org:9100/x"), ["ws://example.org:9100/"])
-        self.assertEqual(u(url="", page_url="https://dmr.cq-uk.uk/"),
-                         ["wss://dmr.cq-uk.uk/wss/", "wss://dmr.cq-uk.uk:9000/"])
+        self.assertEqual(u(url="https://dmr.cq-uk.uk/"), ["wss://dmr.cq-uk.uk/wss/", "wss://dmr.cq-uk.uk:9000/"])
+        self.assertEqual(u(url="", page_url="https://dmr.cq-uk.uk/"), [])
         self.assertEqual(u(url=""), [])
 
     def test_type_and_settings(self):
@@ -1574,10 +1597,11 @@ class FdmrCase(unittest.TestCase):
         out = lh.check_network("amcomm", {"type": "fdmr", "url": "http://3103.amcomm.network/", "tz": ""}, {})
         self.assertEqual(out["type"], "fdmr")
         self.assertIn("fdmr:'FDMR-Monitor dashboard, live'", lh.PAGE)
-        self.assertIn(" fdmr:['webview'", lh.PAGE)
+        self.assertIn(" fdmr:['url','tz','tgs','tg_names_url']}", lh.PAGE)
 
     def run_feed(self, srv, nd, cond):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         lh.HUB.settings["networks"]["amcomm"] = dict(nd, name="AmComm", enabled=True, keep=200)
         lh.HUB.rows.clear()
         lh.HUB.status.clear()
@@ -1683,7 +1707,7 @@ class ActiveNow(unittest.TestCase):
         self.assertEqual(lh.load_settings()["active"], {"off": ["tgif"], "all": True, "hide": False, "w": 0, "fs": 100})
 
     def test_all_keeps_filtered_traffic_apart(self):
-        lh.HUB.settings["networks"]["tgif"]["tgs"] = "91"
+        lh.HUB.settings["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "91"}]
         q = lh.HUB.add_client()
         try:
             lh.HUB.ingest("tgif", {"k": "a", "t": 1, "call": "W8A", "tg": "3100", "live": True})
@@ -1709,7 +1733,7 @@ class ActiveNow(unittest.TestCase):
             lh.HUB.drop_client(q)
 
     def test_air_is_capped_swept_and_cleared(self):
-        lh.HUB.settings["networks"]["tgif"]["tgs"] = "91"
+        lh.HUB.settings["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "91"}]
         lh.HUB.settings["active"] = {"off": [], "all": True}
         old = int(time.time()) - lh.LIVE_SWEEP_SEC - 10
         for i in range(lh.AIR_KEEP + 5):
@@ -1808,6 +1832,7 @@ class NoWaterfall(unittest.TestCase):
 class RowsKeptFull(unittest.TestCase):
     def test_an_older_row_than_the_full_list_is_not_added_again(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.active.prev, lh.HUB.seen):
             d.clear()
         lh.HUB.settings["networks"]["svxlink"]["keep"] = 5
@@ -1832,6 +1857,7 @@ class RowsKeptFull(unittest.TestCase):
 class FeedCase(unittest.TestCase):
     def setUp(self):
         lh.HUB.settings = lh.default_settings()
+        pass_all(self)
         for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev, lh.HUB.seen):
             d.clear()
 
@@ -2018,7 +2044,8 @@ class FixedListCase(unittest.TestCase):
         lh.HUB.air.clear()
         lh.HUB.seen.clear()
         lh.HUB.last.clear()
-        lh.HUB.settings["networks"]["tgif"].update({"tgs": "91, 3100", "keep": 5})
+        lh.HUB.settings["networks"]["tgif"].update({"favs": [{"mode": "DMR", "num": "91"}, {"mode": "DMR", "num": "3100"}],
+                                                     "keep": 5})
 
     def test_last_per_favorite_outlives_keep(self):
         now = int(time.time())
@@ -2040,7 +2067,7 @@ class FixedListCase(unittest.TestCase):
         self.assertFalse(lh.HUB.last["tgif"]["3100"]["live"])
         lh.HUB.ingest("tgif", {"k": "b", "t": old, "call": "W8B", "tg": "91", "live": False})
         new = lh._deepcopy(lh.HUB.settings)
-        new["networks"]["tgif"]["tgs"] = "91"
+        new["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "91"}]
         with unittest.mock.patch.object(lh, "start_feeds"):
             lh.apply_settings(new)
         self.assertEqual(list(lh.HUB.last["tgif"]), ["91"])
@@ -2056,9 +2083,11 @@ class FixedListCase(unittest.TestCase):
                     "key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}",
                     "function favEditor(id,nd){", "data-favimp=", "data-favadd=", "data-favdel=", "data-favlinks=",
                     "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];",
-                    "const REFG={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'},seenG={};"):
+                    "const REFG=MODES,seenG={};", "const MODES={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};",
+                    "v:'m:'+t,label:MODES[t]", "function soloIds(){", "No favorites yet, so nothing is shown",
+                    "<h3>All networks</h3>", "feeds:d.feeds,removed:"):
             self.assertIn(bit, lh.PAGE)
-        for gone in ("function ntList", "favSrcPaint", "data-favsrc", "lh_from", "Node Talker"):
+        for gone in ("function ntList", "favSrcPaint", "data-favsrc", "lh_from", "Node Talker", "data-g=", "mi sub"):
             self.assertNotIn(gone, lh.PAGE)
 
 
@@ -2085,14 +2114,22 @@ class AllStarStats(unittest.TestCase):
         self.assertEqual(fav["lists"]["ASL"], ["2560", "4000"])
         self.assertEqual(fav["lists"]["STFU"], ["91"])
         s = lh.default_settings()
-        lh.nc_fill(s, fav)
+        with unittest.mock.patch.object(lh, "NC_CONF", conf):
+            lh.nc_fill(s, fav)
         self.assertEqual(s["networks"]["aslfav"]["tgs"], "2560, 4000")
+        self.assertEqual(s["networks"]["brandmeister"]["tgs"], "91")
+        s["networks"]["aslfav"]["favs"].pop(0)
+        lh.nc_fill(s, fav)
+        self.assertEqual(s["networks"]["aslfav"]["tgs"], "4000")
 
-    def test_reload_is_at_least_30(self):
+    def test_page_settings_are_gone(self):
         old = lh.DEFAULT_NETWORKS["aslfav"]
-        self.assertEqual(lh.check_network("aslfav", {"reload": 5}, old)["reload"], 30)
-        self.assertEqual(lh.check_network("aslfav", {"reload": 0}, old)["reload"], 0)
-        self.assertEqual(lh.check_network("aslfav", {"reload": 90}, old)["reload"], 90)
+        out = lh.check_network("aslfav", {"reload": 5, "webview": True, "page_url": "https://x.org/", "calls": "W8*",
+                                          "all_tgs": True, "crop_x": 4}, old)
+        for k in ("reload", "webview", "page_url", "calls", "all_tgs", "crop_x"):
+            self.assertNotIn(k, out)
+        for nd in lh.DEFAULT_NETWORKS.values():
+            self.assertFalse(set(nd) & set(lh.NET_GONE))
 
     def test_feed_sees_key_ups(self):
         lh.HUB.settings = lh.default_settings()
@@ -2154,7 +2191,7 @@ class OldDefaults(unittest.TestCase):
         n = self.load({"tgif": {"type": "html", "url": "https://prime.tgif.network/lastheard.php", "tgs": "91"},
                        "hamsunited": {"name": "Hams United", "type": "json", "url": "", "enabled": False}})
         self.assertEqual((n["tgif"]["type"], n["tgif"]["url"], n["tgif"]["tgs"]),
-                         ("tgif", "https://prime.tgif.network", "91"))
+                         ("tgif", "https://prime.tgif.network", ""))
         self.assertEqual((n["hamsunited"]["type"], n["hamsunited"]["name"], n["hamsunited"]["enabled"]),
                          ("hu", "Ham United", False))
         self.assertEqual(n["hamsunited"]["url"], "https://hamunited.com/pages/home_live_data.php")
@@ -2178,58 +2215,36 @@ class OldDefaults(unittest.TestCase):
                 lh.check_network("hamsunited", {"tz": bad}, old)
 
 
-class WebView(unittest.TestCase):
-    def test_page_origin(self):
-        self.assertEqual(lh.page_origin("https://Prime.TGIF.network/lastheard-v3.php?x=1"), "https://prime.tgif.network")
-        self.assertEqual(lh.page_origin("http://192.168.1.5:8080/a"), "http://192.168.1.5:8080")
-        for bad in ("javascript:alert(1)", "ftp://x.org/", "https://u:p@x.org/", "https://x.org;y/", "", None):
-            self.assertEqual(lh.page_origin(bad), "", bad)
-
-    def test_frame_sources_follow_the_settings(self):
-        s = lh.default_settings()
-        self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://prime.tgif.network",
-                                               "https://hamunited.com", "https://north.america.svxlink.net",
-                                               "https://stats.allstarlink.org"])
-        s["networks"]["tgif"]["page_url"] = ""
-        s["networks"]["svxlink"]["page_url"] = ""
-        s["networks"]["aslfav"]["page_url"] = ""
-        self.assertEqual(lh.frame_origins(s), ["https://brandmeister.network", "https://hamunited.com"])
-        csp = lh._csp("n", lh.frame_origins(s))
-        self.assertIn("frame-src https://brandmeister.network https://hamunited.com;", csp)
-        self.assertIn("frame-ancestors 'none'", csp)
+class NoWebView(unittest.TestCase):
+    def test_pages_are_not_framed(self):
         self.assertIn("frame-src 'none';", lh._csp("n"))
+        self.assertIn("frame-ancestors 'none'", lh._csp("n"))
+        for gone in ("page_origin", "frame_origins", "shows_page"):
+            self.assertFalse(hasattr(lh, gone), gone)
 
-    def test_web_view_still_feeds_active_now(self):
-        self.assertTrue(lh.shows_page({"webview": True, "page_url": "https://x.org/", "type": "tgif"}))
-        self.assertFalse(lh.shows_page({"webview": True, "page_url": "", "type": "tgif"}))
+    def test_old_web_view_settings_are_dropped(self):
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"networks": {"hamsunited": {"webview": True, "page_url": "https://hamunited.com/", "page_w": 1300,
+                                                   "crop_x": 56, "reload": 60, "calls": "W8*", "all_tgs": True}}}, fh)
+        try:
+            n = lh.load_settings()["networks"]["hamsunited"]
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertFalse(set(n) & set(lh.NET_GONE))
+
+    def test_unknown_type_needs_setup(self):
         old = lh.HUB.settings
         lh.HUB.settings = lh.default_settings()
-        lh.HUB.settings["networks"]["tgif"]["webview"] = True
-        lh.HUB.settings["networks"]["custom"] = dict(lh.DEFAULT_NETWORKS["tgif"], type="nope", webview=True,
-                                                     page_url="https://x.org/")
+        lh.HUB.settings["networks"]["custom"] = dict(lh.DEFAULT_NETWORKS["tgif"], type="nope")
         try:
-            with unittest.mock.patch.object(lh.Feed, "start") as start, \
-                    unittest.mock.patch.object(lh.TgifFeed, "start") as tstart:
+            with unittest.mock.patch.object(lh.Feed, "start"), unittest.mock.patch.object(lh.TgifFeed, "start"):
                 lh.start_feeds()
-            self.assertTrue(start.called or tstart.called)
-            self.assertIn("tgif", lh.FEEDS)
             self.assertNotIn("custom", lh.FEEDS)
-            self.assertEqual(lh.HUB.status["custom"]["msg"], "Showing the web page")
+            self.assertEqual(lh.HUB.status["custom"]["state"], "setup")
         finally:
             for nid in list(lh.FEEDS):
                 lh.FEEDS.pop(nid)
             lh.HUB.settings = old
-
-    def test_page_fields_are_checked(self):
-        old = lh.DEFAULT_NETWORKS["hamsunited"]
-        out = lh.check_network("hamsunited", {"webview": True, "page_url": "https://hamunited.com/",
-                                              "page_w": 1300, "crop_x": 56, "crop_y": 1162, "crop_w": 1188}, old)
-        self.assertEqual((out["webview"], out["page_w"], out["crop_y"]), (True, 1300, 1162))
-        for bad in ({"page_url": "javascript:alert(1)"}, {"page_url": "https://x.org/\"a"}, {"page_w": 9000},
-                    {"crop_x": -1}, {"crop_y": 50000}):
-            with self.assertRaises(lh.SettingsError):
-                lh.check_network("hamsunited", bad, old)
-        self.assertIs(lh.check_network("hamsunited", {"webview": "yes"}, old)["webview"], False)
 
 
 NC_SAMPLE = """# asl_dvs.conf
@@ -2287,44 +2302,40 @@ class NodeControllerFavorites(unittest.TestCase):
         ids = [c["id"] for c in lh.nc_choices(self.fav)]
         self.assertEqual(ids, ["STFU", "DMR", "ASL", "NET_TGIF", "DMR_TGIF", "DMR_TGIF_TWO"])
 
-    def test_favorites_or_all(self):
+    def test_watch_list_is_each_networks_own_favorites(self):
         s = lh.default_settings()
         s["networks"]["hamsunited"]["tgs"] = "1"
-        self.assertTrue(lh.nc_fill(s, self.fav))
-        n = s["networks"]
-        self.assertEqual(n["brandmeister"]["tgs"], "3139, 91")
-        self.assertEqual(n["tgif"]["tgs"], "31665, 9990, 31339, 9, 3139")
-        self.assertEqual(n["hamsunited"]["tgs"], "")
-        n["tgif"]["all_tgs"] = True
-        self.assertTrue(lh.nc_fill(s, self.fav))
-        self.assertEqual(n["tgif"]["tgs"], "")
-        n["tgif"]["all_tgs"] = False
-        self.assertTrue(lh.nc_fill(s, self.fav))
-        self.assertFalse(lh.nc_fill(s, self.fav))
+        with unittest.mock.patch.object(lh, "NC_CONF", self.path):
+            self.assertTrue(lh.nc_fill(s, self.fav))
+            n = s["networks"]
+            for nid, nd in n.items():
+                want = [] if nd["type"] in lh.BOARD_TYPES else list(dict.fromkeys(str(f["num"]).upper() for f in nd["favs"]))
+                self.assertEqual(lh.split_list(nd["tgs"]), want, nid)
+            self.assertEqual(n["hamsunited"]["tgs"], "")
+            self.assertFalse(lh.nc_fill(s, self.fav))
+            n["tgif"]["favs"] = [{"mode": "DMR", "num": "777", "module": "", "net": "", "label": "x", "links": []}]
+            self.assertTrue(lh.nc_fill(s, self.fav))
+            self.assertEqual(n["tgif"]["tgs"], "777")
         s["networks"]["brandmeister"]["tgs"] = "1"
         with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+            self.assertTrue(lh.nc_fill(s))
             self.assertFalse(lh.nc_fill(s))
-        self.assertEqual(n["brandmeister"]["tgs"], "1")
 
-    def test_old_talkgroup_fields_become_favorites_or_all(self):
+    def test_old_talkgroup_fields_are_dropped(self):
         with open(lh.CONF_PATH, "w") as fh:
             json.dump({"networks": {"brandmeister": {"tgs": "91, 3100", "nc_lists": []},
-                                    "tgif": {"tgs": "", "nc_lists": []},
-                                    "svxlink": {"tgs": ""}},
+                                    "tgif": {"tgs": "", "nc_lists": [], "all_tgs": True},
+                                    "svxlink": {"tgs": "", "calls": "W8*"}},
                        "slots": lh.DEFAULT_SLOTS}, fh)
         try:
             n = lh.load_settings()["networks"]
         finally:
             os.remove(lh.CONF_PATH)
-        self.assertEqual((n["brandmeister"]["nc_lists"], n["brandmeister"]["all_tgs"]), (["STFU"], False))
-        self.assertEqual((n["tgif"]["nc_lists"], n["tgif"]["all_tgs"]), (["NET_TGIF", "DMR"], True))
-        self.assertFalse(n["svxlink"]["all_tgs"])
-        self.assertEqual(lh.fav_tgs("svxlink", n["svxlink"], {"lists": {"SVX": ["240"]}, "servers": []}), ["240"])
-        self.assertIsNone(lh.fav_tgs("m17", n["m17"], self.fav))
-        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
-            s = {"networks": {"x": {"type": "json", "all_tgs": True, "tgs": "9"}}}
-            self.assertTrue(lh.nc_fill(s))
-            self.assertEqual(s["networks"]["x"]["tgs"], "")
+        self.assertEqual((n["brandmeister"]["nc_lists"], n["brandmeister"]["tgs"]), (["STFU"], ""))
+        self.assertEqual(n["tgif"]["nc_lists"], ["NET_TGIF", "DMR"])
+        for nid in ("brandmeister", "tgif", "svxlink"):
+            self.assertNotIn("all_tgs", n[nid])
+            self.assertNotIn("calls", n[nid])
 
     def test_choices_are_checked(self):
         old = lh.DEFAULT_NETWORKS["tgif"]
@@ -2403,6 +2414,9 @@ class DmrTabs(unittest.TestCase):
 
     def test_a_tab_for_each_network(self):
         s = lh.default_settings()
+        p = unittest.mock.patch.object(lh, "NC_CONF", self.path)
+        p.start()
+        self.addCleanup(p.stop)
         self.assertTrue(lh.nc_fill(s, self.fav))
         n = s["networks"]
         self.assertEqual(n["brandmeister"]["name"], "STFU")
@@ -2410,11 +2424,13 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual([k for k in n if k.startswith("dmr-")], ["dmr-dmrplus", "dmr-brandmeister", "dmr-myclub"])
         self.assertNotIn("dmr-tgif", n)
         bm = n["dmr-brandmeister"]
-        self.assertEqual((bm["name"], bm["type"], bm["tgs"], bm["webview"]), ("BrandMeister", "bm", "3139", False))
+        self.assertEqual((bm["name"], bm["type"]), ("BrandMeister", "bm"))
         plus = n["dmr-dmrplus"]
-        self.assertEqual((plus["name"], plus["tgs"], plus["webview"], plus["auto"]), ("DMR+", "262", False, True))
-        club = n["dmr-myclub"]
-        self.assertEqual((club["webview"], club["page_url"], club["tgs"]), (True, "https://myclub.org/lh", "1234"))
+        self.assertEqual((plus["name"], plus["auto"]), ("DMR+", True))
+        self.assertEqual(n["dmr-myclub"]["type"], "json")
+        for nd in n.values():
+            self.assertFalse(set(nd) & set(lh.NET_GONE))
+            self.assertEqual(nd["tgs"], lh.own_tgs(nd))
         self.assertEqual(s["slots"], lh.DEFAULT_SLOTS)
         self.assertFalse(lh.nc_fill(s, self.fav))
 
@@ -2777,8 +2793,7 @@ class TuneCase(unittest.TestCase):
         self.assertIsNone(lh.tune_plan("aslfav", nets["aslfav"], {"lists": {}, "servers": []}))
         off = dict(nets["tgif"], enabled=False)
         self.assertIsNone(lh.tune_plan("tgif", off, self.fav))
-        page = dict(nets["tgif"], webview=True)
-        self.assertIsNone(lh.tune_plan("tgif", page, self.fav))
+        self.assertIsNone(lh.tune_plan("tgif", dict(nets["tgif"], enabled=False), self.fav))
 
     def test_stays_on_current_server(self):
         servers = lh.tune_plan("tgif", lh.HUB.settings["networks"]["tgif"], self.fav)["servers"]
