@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.56.0"
+VERSION = "0.57.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -5948,10 +5948,10 @@ function wfRow(col,bins){
   const v=new Float32Array(bins),c=bins/2+col.drift,fl=col.flare;
   col.voice=Math.max(.12,Math.min(1,col.voice+(Math.random()-.5)*.5+fl*.15));
   col.drift=Math.max(-bins*.06,Math.min(bins*.06,col.drift+(Math.random()-.5)*.6));
-  const wd=Math.max(1.2,bins*(.09+.2*col.voice)*(1+fl*.9)),amp=Math.min(1,(.55+.45*col.voice)*(1+fl*.7));
+  const wd=Math.max(1.2,bins*.43*(.09+.2*col.voice)*(1+fl*.9)),amp=Math.min(1,(.55+.45*col.voice)*(1+fl*.7));
   for(let x=0;x<bins;x++){
     const d=(x+.5-c)/wd,w=Math.exp(-d*d)*amp*(.7+.3*Math.random());
-    v[x]=Math.min(1,w+Math.random()*.16);
+    v[x]=Math.min(1,w+Math.random()*.16*Math.exp(-d*d/3));
   }
   return {v,k:Math.min(bins-1,Math.max(0,Math.round(c-.5))),f:WFBLEND.map((b,i)=>b*(i?.6+.4*Math.random():.9+.1*Math.random()))};
 }
@@ -6023,7 +6023,6 @@ function wfFrame(now){
   if(!WF.any&&now-WF.last<66){requestAnimationFrame(wfFrame);return;}
   const g=c.getContext('2d'),w=wfSet(),dt=Math.min(0.1,(now-WF.last)/1000);WF.last=now;
   const N=WF.cols.length,cw=WF.W/N,H=WF.H,R=Math.ceil(H/WFROW),perSec=w.speed*4,down=w.dir!=='up';
-  const still=window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches;
   g.setTransform(WF.dpr,0,0,WF.dpr,0,0);g.clearRect(0,0,WF.W,H);
   g.imageSmoothingEnabled=true;
   let busy=false;
@@ -6035,14 +6034,13 @@ function wfFrame(now){
     busy=true;
     const bins=Math.max(6,Math.floor((cw-4)/2));
     if(col.bins!==bins||col.R!==R){col.bins=bins;col.R=R;col.rows=[];col.cv=document.createElement('canvas');col.cv.width=bins;col.cv.height=R;col.img=col.cv.getContext('2d').createImageData(bins,R);}
-    if(col.live&&still){while(col.rows.length<R)col.rows.push(wfRow(col,bins));}
-    else if(col.live){
+    if(col.live){
       col.acc+=perSec*dt;
       while(col.acc>=1){col.acc-=1;col.rows.unshift(wfRow(col,bins));}
       if(col.rows.length>R)col.rows.length=R;
     }
     const x0=i*cw+2,bw=(cw-4)/bins,mid=x0+(bins/2+col.drift)*bw;
-    const wamp=(col.live?1:Math.max(0,1-col.idle/45))*.5,wph=still?0:now/1000*1.7+i*.9;
+    const wamp=(col.live?1:Math.max(0,1-col.idle/45))*.5,wph=now/1000*1.7+i*.9;
     const wsc=y=>1+wamp*Math.sin(y*.21-wph);
     {
       const rgb=wfRgb(col.color),cx=rgb.map(c=>c+(255-c)*.55),d=col.img.data,tp=col.live?0:Math.min(1,col.idle/30),reach=(1-tp)*bins/2;

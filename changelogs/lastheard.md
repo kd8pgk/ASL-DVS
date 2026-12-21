@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_56_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_57_0_20261220.py`. Newest entries first.
+
+## 0.57.0 (2026-12-20)
+
+- **The waterfall always moves.** It no longer follows the system's "reduce motion" setting, which held the wave and the live trace still on machines that have it on (0.54.0 to 0.56.0). The wave and the scroll run whatever that setting says.
+- **Narrower sidebands.** The sidebands are narrowed so that, at the widest point of the wave, they take about 65% of the column (the rest of the column stays empty on both sides).
 
 ## 0.56.0 (2026-12-20)
 
