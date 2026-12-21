@@ -1911,22 +1911,37 @@ class ActiveNow(unittest.TestCase):
 
     def test_settings_are_checked_and_kept(self):
         cur = lh.default_settings()
-        self.assertEqual(cur["active"], {"off": [], "all": False, "hide": False, "w": 0, "fs": 100})
+        self.assertEqual(cur["active"], {"off": [], "modes": [], "all": False, "hide": False, "w": 0, "fs": 100})
         new = {"slots": cur["slots"], "networks": cur["networks"],
-               "active": {"off": ["tgif", "nope", "tgif", 5], "all": "yes"}}
+               "active": {"modes": ["dmr", "nope", "dmr", 5, "echo"], "all": "yes"}}
         out = lh.check_settings(new, cur)
-        self.assertEqual(out["active"], {"off": ["tgif"], "all": False, "hide": False, "w": 0, "fs": 100})
+        self.assertEqual(out["active"], {"off": ["tgif", "hamsunited"], "modes": ["echo", "dmr"], "all": False, "hide": False,
+                                         "w": 0, "fs": 100})
         out = lh.check_settings(dict(new, active={"off": [], "all": True}), cur)
         self.assertTrue(out["active"]["all"])
         kept = lh.check_settings({"slots": cur["slots"], "networks": cur["networks"]}, out)
         self.assertEqual(kept["active"], out["active"])
-        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "all": False, "hide": False, "w": 0, "fs": 100})
+        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "modes": [], "all": False, "hide": False, "w": 0, "fs": 100})
+
+    def test_modes_come_from_the_old_network_list(self):
+        nets = lh.default_settings()["networks"]
+        nets["dstar-xlx020"] = {"type": "dstar", "reflector": "XLX020", "enabled": True}
+        nets["dstar-ref001"] = {"type": "dstar", "reflector": "REF001", "enabled": True}
+        self.assertEqual([lh.act_modes(n, nets[n]) for n in ("aslfav", "brandmeister", "tgif", "svxlink", "dstar-xlx020",
+                                                             "dstar-ref001", "fcs")],
+                         [("asl", "echo"), ("stfu",), ("dmr",), ("svx",), ("xlx",), ("dstar",), ("fcs",)])
+        a = lh.check_active({"off": ["tgif", "aslfav", "dstar-xlx020", "svxlink"]}, nets)
+        self.assertEqual(a["modes"], ["asl", "echo", "svx", "xlx"])
+        self.assertEqual(a["off"], ["svxlink", "aslfav", "dstar-xlx020"])
+        a = lh.check_active({"modes": ["asl"], "off": ["tgif"]}, nets)
+        self.assertEqual((a["modes"], a["off"]), (["asl"], []))
 
     def test_saved_and_read_back(self):
         s = lh.default_settings()
-        s["active"] = {"off": ["tgif"], "all": True}
+        s["active"] = {"modes": ["dmr"], "all": True}
         lh.write_settings(s)
-        self.assertEqual(lh.load_settings()["active"], {"off": ["tgif"], "all": True, "hide": False, "w": 0, "fs": 100})
+        self.assertEqual(lh.load_settings()["active"], {"off": ["tgif", "hamsunited"], "modes": ["dmr"], "all": True,
+                                                        "hide": False, "w": 0, "fs": 100})
 
     def test_all_keeps_filtered_traffic_apart(self):
         lh.HUB.settings["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "91"}]
@@ -1970,8 +1985,94 @@ class ActiveNow(unittest.TestCase):
         self.assertNotIn("tgif", lh.HUB.air)
 
     def test_page_has_the_card(self):
-        for bit in ('<h3>Active now</h3>', 'data-act="', 'id="actall"', "m.e==='air'", "active:d.active"):
+        for bit in ('<h3>Active now</h3>', 'data-actm="', "['VoIP',[['asl','AllStar Link'],['echo','EchoLink'],['svx','SvxLink']]]",
+                    "['xlx','XLX'],['dstar','D-Star'],['m17','M17']", 'id="actall"', "m.e==='air'", "active:d.active"):
             self.assertIn(bit, lh.PAGE)
+
+
+class TunerFallback(unittest.TestCase):
+    def setUp(self):
+        lh._TUNE_STATUS.update(at=-1e9, v={}, src="nc")
+
+    def nets_file(self):
+        path = os.path.join(TMP, "nt_favs.conf")
+        with open(path, "w") as fh:
+            fh.write("[CONFIG]\nx=1\n[DMR_SERVERS]\nTGIF NT|pw|tgif.network:62031|\nHU|pw|dmr.hamunited.com:62031|\n"
+                     "[FAVORITES]\nOhio|DMR|31665|TGIF NT\n")
+        return path
+
+    def test_picks_node_controller_first(self):
+        up = set()
+        with unittest.mock.patch.object(lh, "port_up", side_effect=lambda p: p in up), \
+                unittest.mock.patch.object(lh, "nc_port", return_value=8989), \
+                unittest.mock.patch.object(lh, "nt_port", return_value=(8993, True)):
+            self.assertEqual(lh.pick_tuner(), "")
+            up.add(8993)
+            self.assertEqual(lh.pick_tuner(), "nt")
+            up.add(8989)
+            self.assertEqual(lh.pick_tuner(), "nc")
+
+    def test_bodies_for_node_talker(self):
+        nets = lh.nt_dmr_nets(self.nets_file())
+        self.assertEqual(nets, [{"name": "TGIF NT", "address": "tgif.network:62031"},
+                                {"name": "HU", "address": "dmr.hamunited.com:62031"}])
+        cases = [
+            ({"action": "connect", "mode": "EchoLink", "node": "927382", "name": "ECR"},
+             {"action": "fav-tune", "mode": "EchoLink", "num": "927382", "label": "ECR"}),
+            ({"action": "svx-tune", "tg": "9050", "name": "ECR"}, {"action": "fav-tune", "mode": "SVX", "num": "9050", "label": "ECR"}),
+            ({"action": "m17-connect", "reflector": "M17-KCW", "module": "A", "name": "KCW"},
+             {"action": "fav-tune", "mode": "M17", "num": "M17-KCW", "module": "A", "label": "KCW"}),
+            ({"action": "dvs-tune", "mode": "YSF", "tg": "900290", "name": "America Link"},
+             {"action": "fav-tune", "mode": "YSF", "num": "900290", "label": "America Link"}),
+            ({"action": "dvs-tune", "mode": "DMR", "tg": "31665", "name": "Ohio",
+              "net": {"name": "TGIF", "address": "TGIF.network:62031 ", "password": "", "url": ""}},
+             {"action": "fav-tune", "mode": "DMR", "num": "31665", "net": "TGIF NT", "label": "Ohio"}),
+            ({"action": "dvs-tune", "mode": "DMR", "tg": "3100", "name": "USA",
+              "net": {"name": "HU", "address": "other:1", "password": "", "url": ""}},
+             {"action": "fav-tune", "mode": "DMR", "num": "3100", "net": "HU", "label": "USA"}),
+        ]
+        for nc, nt in cases:
+            self.assertEqual(lh.nt_body(nc, nets), (nt, ""))
+        body, err = lh.nt_body({"action": "dvs-tune", "mode": "DMR", "tg": "91",
+                                "net": {"name": "System-X", "address": "dmr.freestar.network:62031"}}, nets)
+        self.assertIsNone(body)
+        self.assertIn("Node Talker has no DMR network for System-X", err)
+
+    def test_send_goes_to_node_talker_when_node_controller_is_down(self):
+        sent = []
+
+        def call(src, body, timeout=25):
+            sent.append((src, body))
+            return {"ok": True, "message": "Tuned ECR"}
+        with unittest.mock.patch.object(lh, "pick_tuner", return_value="nt"), \
+                unittest.mock.patch.object(lh, "tuner_call", side_effect=call), \
+                unittest.mock.patch.object(lh, "NT_FAV_CONF", self.nets_file()):
+            code, out = lh._tune_send("nc", {"action": "connect", "mode": "ASL", "node": "45192", "name": "ECR"}, "AllStar node 45192")
+        self.assertEqual(code, 200)
+        self.assertEqual(sent, [("nt", {"action": "fav-tune", "mode": "ASL", "num": "45192", "label": "ECR"})])
+        self.assertIn("through Node Talker", out["message"])
+        self.assertEqual(lh.current_tuner(), "Node Talker")
+        with unittest.mock.patch.object(lh, "pick_tuner", return_value="nc"), \
+                unittest.mock.patch.object(lh, "tuner_call", side_effect=call):
+            code, out = lh._tune_send("nc", {"action": "svx-tune", "tg": "9050", "name": "ECR"}, "SvxLink TG 9050", "svx")
+        self.assertEqual((code, sent[-1]), (200, ("nc", {"action": "svx-tune", "tg": "9050", "name": "ECR"})))
+        self.assertEqual(out["message"], "Tuned ECR")
+        with unittest.mock.patch.object(lh, "pick_tuner", return_value=""), \
+                unittest.mock.patch.object(lh, "tuner_call", side_effect=call):
+            code, out = lh._tune_send("nc", {"action": "svx-tune", "tg": "9050"}, "SvxLink TG 9050")
+        self.assertEqual(code, 503)
+        self.assertIn("Neither Node Controller nor Node Talker", out["error"])
+        self.assertEqual(len(sent), 2)
+
+    def test_node_talker_status_marks_the_favorite(self):
+        st = json.dumps({"mode": "SVX", "target": "SVX|9050", "tune": "9050", "links": ["45192"]})
+        with unittest.mock.patch.object(lh, "pick_tuner", return_value="nt"), \
+                unittest.mock.patch.object(lh, "nt_call", return_value={"ok": True, "message": st}):
+            v = lh.cached_status()
+        self.assertEqual((v["page"], v["svx_tg"], v["links"]), ("SVX", "9050", ["45192"]))
+        items = [{"mode": "SVX", "num": "9050", "net": "", "module": ""}, {"mode": "ASL", "num": "45192", "net": "", "module": ""}]
+        self.assertEqual(lh.fav_on(items, v), [0, 1])
+        self.assertEqual(lh.current_tuner(), "Node Talker")
 
 
 def sweep_later():
@@ -2977,7 +3078,7 @@ class FavoritesCase(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(lh.check_favs({"source": "x", "column": 0}), {"column": True, "w": 0, "fs": 100})
         self.assertEqual(lh.check_favs("no"), dict(lh.DEFAULT_FAVS, w=0, fs=100))
-        self.assertFalse(hasattr(lh, "NT_FAV_CONF"))
+        self.assertFalse(hasattr(lh, "fav_source"))
 
     def test_column_look(self):
         self.assertEqual(lh.check_favs({"column": False, "w": 300, "fs": 120}),
