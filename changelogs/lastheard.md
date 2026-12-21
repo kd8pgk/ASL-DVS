@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_75_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_76_0_20261221.py`. Newest entries first.
+
+## 0.76.0 (2026-12-21)
+
+- **Active now has no column width any more.** On Overview it takes half the width beside the favorites (all of it when no favorite column is shown); on its own page it takes the whole slot or screen.
+- **Its text size is set in rows**, from everything on one line per transmission to about three lines' worth of text: the slider makes the text larger until each entry wraps onto up to that many lines (never above 40 px). A saved text size carries over (100 % and smaller is one row, 150 % is three).
 
 ## 0.75.0 (2026-12-21)
 

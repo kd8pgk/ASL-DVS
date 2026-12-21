@@ -1911,17 +1911,17 @@ class ActiveNow(unittest.TestCase):
 
     def test_settings_are_checked_and_kept(self):
         cur = lh.default_settings()
-        self.assertEqual(cur["active"], {"off": [], "modes": [], "all": False, "hide": False, "w": 0, "fs": 100})
+        self.assertEqual(cur["active"], {"off": [], "modes": [], "all": False, "hide": False, "rows": 1, "w": 0, "fs": 100})
         new = {"slots": cur["slots"], "networks": cur["networks"],
                "active": {"modes": ["dmr", "nope", "dmr", 5, "echo"], "all": "yes"}}
         out = lh.check_settings(new, cur)
         self.assertEqual(out["active"], {"off": ["tgif", "hamsunited"], "modes": ["echo", "dmr"], "all": False, "hide": False,
-                                         "w": 0, "fs": 100})
+                                         "rows": 1, "w": 0, "fs": 100})
         out = lh.check_settings(dict(new, active={"off": [], "all": True}), cur)
         self.assertTrue(out["active"]["all"])
         kept = lh.check_settings({"slots": cur["slots"], "networks": cur["networks"]}, out)
         self.assertEqual(kept["active"], out["active"])
-        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "modes": [], "all": False, "hide": False, "w": 0, "fs": 100})
+        self.assertEqual(lh.check_active("x", cur["networks"]), {"off": [], "modes": [], "all": False, "hide": False, "rows": 1, "w": 0, "fs": 100})
 
     def test_modes_come_from_the_old_network_list(self):
         nets = lh.default_settings()["networks"]
@@ -1941,7 +1941,7 @@ class ActiveNow(unittest.TestCase):
         s["active"] = {"modes": ["dmr"], "all": True}
         lh.write_settings(s)
         self.assertEqual(lh.load_settings()["active"], {"off": ["tgif", "hamsunited"], "modes": ["dmr"], "all": True,
-                                                        "hide": False, "w": 0, "fs": 100})
+                                                        "hide": False, "rows": 1, "w": 0, "fs": 100})
 
     def test_all_keeps_filtered_traffic_apart(self):
         lh.HUB.settings["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "91"}]
@@ -3090,6 +3090,16 @@ class FavoritesCase(unittest.TestCase):
         a = lh.check_active({"off": [], "hide": True, "w": 260, "fs": 90}, {})
         self.assertEqual((a["hide"], a["w"], a["fs"]), (True, 260, 90))
         self.assertFalse(lh.check_active({"hide": "yes"}, {})["hide"])
+
+    def test_active_rows(self):
+        self.assertEqual([lh.act_rows(v) for v in ({}, {"fs": 70}, {"fs": 100}, {"fs": 125}, {"fs": 150})], [1, 1, 1, 2, 3])
+        self.assertEqual([lh.act_rows({"rows": v}) for v in (2.3, 0, 9, 1.5, "x", True)], [2.25, 1, 3, 1.5, 1, 1])
+        self.assertEqual(lh.check_active({"rows": 2.5}, {})["rows"], 2.5)
+        page = lh.PAGE
+        for bit in ("function actLook(", "rows:[1,3,.25,", "#ov>#act{flex:0 0 50%;max-width:50%}",
+                    "#ov:has(>#cols:empty)>#act{flex:1 1 0;max-width:none}",
+                    "100cqi * var(--rows,1)", "three rows of text"):
+            self.assertIn(bit, page)
 
     def test_fit_from_averages(self):
         page = lh.PAGE
