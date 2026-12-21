@@ -4,7 +4,9 @@
    "asked": [
     "http://127.0.0.1:1",
     "http://ref001.dstargateway.org",
-    "https://dcs001.xreflector.net"
+    "https://dstarusers.org/viewrepeater.php?system=REF001",
+    "https://dcs001.xreflector.net",
+    "https://dstarusers.org/viewrepeater.php?system=DCS001"
    ],
    "board": [
     {
@@ -28,7 +30,7 @@
      "call": "",
      "clock": "",
      "dur": null,
-     "err": "Dashboard: no last heard table on the dashboard",
+     "err": "Dashboard: no dashboard here",
      "id": null,
      "k": "dstar:DCS001 CL",
      "live": false,

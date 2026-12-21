@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.70.0"
+VERSION = "0.71.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -4122,6 +4122,68 @@ def dstar_guess_url(base):
     return ""
 
 
+DSTAR_TIME = re.compile(r"(\d{4})/(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})"
+                        r"|(\d{1,2})/(\d{1,2})/(\d{2})\s+(\d{1,2}):(\d{2}):(\d{2})")
+DSTARUSERS = "https://dstarusers.org/viewrepeater.php?system="
+DSTARUSERS_EVERY = 120
+
+
+def dstar_time(text):
+    m = DSTAR_TIME.search(text or "")
+    if not m:
+        return None
+    g = m.groups()
+    y, mo, d, h, mi, sec = g[0:6] if g[0] else ("20" + g[8], g[6], g[7], g[9], g[10], g[11])
+    try:
+        return int(_dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec),
+                                tzinfo=_dt.timezone.utc).timestamp())
+    except ValueError:
+        return None
+
+
+def dstar_call(v):
+    words = _strip_tags(v).upper().split()
+    m = re.match(r"[A-Z0-9/-]+", words[0]) if words else None
+    return m.group(0)[:16] if m else ""
+
+
+def dstar_heads(html, want, at, now):
+    for tbl in parse_html(_DashTables(), html).tables:
+        for hi in range(min(4, len(tbl))):
+            heads = [" ".join(h.lower().split()) for h in tbl[hi]]
+            if all(w in heads for w in want):
+                idx = [heads.index(w) for w in want]
+                out = []
+                for r in tbl[hi + 1:][:60]:
+                    if len(r) <= max(idx):
+                        continue
+                    call, t = dstar_call(r[idx[0]]), dstar_time(r[idx[1]])
+                    if call and t:
+                        out.append({"call": call, "mod": at(r[idx[2]]), "t": min(int(now), t),
+                                    "tzq": False, "clock": "", "via": "", "live": False})
+                out.sort(key=lambda x: x["t"], reverse=True)
+                return out
+    return None
+
+
+def dstar_plus(html, now):
+    return dstar_heads(html, ("callsign", "time", "last tx on"), m17_mod, now)
+
+
+def dstar_users(html, now):
+    def node_mod(v):
+        w = v.split()
+        return m17_mod(w[1]) if len(w) >= 2 else ""
+    return dstar_heads(html, ("callsign", "time heard", "reporting node"), node_mod, now)
+
+
+def dstarusers_url(base):
+    name = (base or "").split(".")[0]
+    if base.startswith(("XLX", "XRF")) or not (3 <= len(name) <= 8 and name.isalnum()):
+        return ""
+    return DSTARUSERS + name
+
+
 def dstar_is_dcs(html):
     return "_user.html" in html and "DCS" in html
 
@@ -4198,10 +4260,35 @@ class DstarFeed(BoardFeed):
     def guess_url(self, ref, info, hosts):
         return dstar_guess_url(ref)
 
+    def candidates(self, ref, info, hosts):
+        out = []
+        for u in super().candidates(ref, info, hosts) + [dstarusers_url(ref)]:
+            if u.lower().startswith(("http://www.dstarusers.org/", "https://www.dstarusers.org/")):
+                u = DSTARUSERS[:8] + u.split("://www.", 1)[1]
+            if u and u not in out:
+                out.append(u)
+        return out
+
     def read(self, url, mem, now):
+        users = urllib.parse.urlsplit(url).hostname in ("dstarusers.org", "www.dstarusers.org")
+        if users:
+            last = mem.get("users")
+            if last and last[0] == url and now - last[1] < DSTARUSERS_EVERY:
+                if last[2] is None:
+                    raise ValueError(last[3])
+                return last[2]
+            mem["users"] = (url, now, None, "D-StarUsers did not answer (next try within 2 minutes)")
         html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
         if dstar_is_dcs(html):
             return dstar_dcs(http_get_text(url.rstrip("/") + "/_user.html", "text/html", 15, 2 * 1024 * 1024), now)
+        for read in (dstar_plus, dstar_users):
+            rows = read(html, now)
+            if rows is not None:
+                if users:
+                    mem["users"] = (url, now, rows, "")
+                return rows
+        if users:
+            raise ValueError("no station list on the D-StarUsers page")
         return dash_read(html, mem, now)
 
 
@@ -4437,7 +4524,7 @@ def fav_items(path=None):
             if len(parts) >= 3 and parts[0]:
                 servers.setdefault(nc_key(parts[0]), parts[0][:40])
             continue
-        parts = [x for x in parts if "=" not in x]
+        parts = [x for x in parts if "=" not in x or x.lower().startswith(("http://", "https://"))]
         if len(parts) < 2:
             continue
         rows.append((section, parts))

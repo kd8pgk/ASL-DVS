@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_70_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_71_0_20261221.py`. Newest entries first.
+
+## 0.71.0 (2026-12-21)
+
+- **D-STAR REF reflectors read.** The dstargateway.org REF dashboards (DPLUS) list their last heard as Callsign, User Message, Last TX on and Time, which Last Heard did not recognise ("no last heard table on the dashboard"). That table is now read: the call, the module it was heard on and its time (UTC).
+- **A REF link that fails falls back.** When the favorite's https address does not answer (REF001 resets the connection, REF030's certificate has expired) the plain http dashboard is tried, then the reflector's page on D-StarUsers.org.
+- **Repeater favorites (K8WGR B) read from D-StarUsers.org.** A favorite whose link is a D-StarUsers repeater page lost the link, because Last Heard dropped any field with an `=` in it. Links keep it now, and the page's "Stations heard" list is read (call, module, time in UTC). `www.dstarusers.org` and `dstarusers.org` are taken as the same site, and the site is read at most every 2 minutes per favorite, also after a failure.
+- An XLX reflector with no link in its favorite still needs its dashboard address added on its card.
 
 ## 0.70.0 (2026-12-21)
 

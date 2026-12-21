@@ -1006,6 +1006,65 @@ class DstarCase(unittest.TestCase):
                          ("dstar:" + items[1]["num"], items[1]["num"], "DCS001", "C", "W8ABC", False))
         self.assertIs(lh.FEED_CLASSES["dstar"], lh.DstarFeed)
 
+    def test_dplus_last_heard_table(self):
+        html = ('<table><tr><td class="pageName">Last Heard</td></tr><tr><td><table>'
+                '<tr><th><span>Callsign</span></th><th>User Message</th><th>Last TX on</th><th>Time<br /></th></tr>'
+                '<tr><td><a href="x"><strong>W8ABC </strong></a></td><td>hi</td><td>B</td>'
+                '<td>2026/12/17 17:40:00</td></tr>'
+                '<tr><td>KD8XYZ </td><td> </td><td>C</td><td>2026/12/17 18:00:12<br /></td></tr>'
+                '</table></td></tr></table>')
+        rows = lh.dstar_plus(html, self.NOW)
+        self.assertEqual([(r["call"], r["mod"], r["t"], r["tzq"]) for r in rows],
+                         [("KD8XYZ", "C", utc(2026, 12, 17, 18, 0, 12), False),
+                          ("W8ABC", "B", utc(2026, 12, 17, 17, 40), False)])
+        self.assertIsNone(lh.dstar_plus("<table><tr><th>Callsign</th></tr></table>", self.NOW))
+
+    def test_dstarusers_station_list(self):
+        html = ('<table><tr class="rowreshdr"><td>Callsign</td><td>Time Heard</td><td>Reporting Node</td></tr>'
+                '<tr><td>N8FAL</td><td>12/17/26 17:21:12 UTC</td><td>K8WGR B 440 MHz</td></tr>'
+                '<tr><td>K2GRG\xff\xff</td><td>12/13/26 16:14:45 UTC</td><td>K8WGR C 2 Meters</td></tr></table>')
+        rows = lh.dstar_users(html, self.NOW)
+        self.assertEqual([(r["call"], r["mod"], r["t"]) for r in rows],
+                         [("N8FAL", "B", utc(2026, 12, 17, 17, 21, 12)), ("K2GRG", "C", utc(2026, 12, 13, 16, 14, 45))])
+        self.assertEqual(lh.dstarusers_url("K8WGR.DSTARGATEWAY.ORG"),
+                         "https://dstarusers.org/viewrepeater.php?system=K8WGR")
+        self.assertEqual(lh.dstarusers_url("XLX237"), "")
+
+    def test_link_with_a_query_and_fallbacks(self):
+        path = os.path.join(TMP, "dstarlinks.conf")
+        with open(path, "w") as fh:
+            fh.write("[DSTAR]\nK8WGR|K8WGR BL|https://www.dstarusers.org/viewrepeater.php?system=K8WGR\n"
+                     "REF001 C|REF001CL|https://ref001.dstargateway.org\nX|XLX237AL\n")
+        items = lh.fav_items(path)
+        self.assertEqual(items[0]["urls"], ["https://www.dstarusers.org/viewrepeater.php?system=K8WGR"])
+        feed = lh.DstarFeed("dstar", dict(lh.DEFAULT_NETWORKS["dstar"]))
+        got = [feed.candidates(k[0], v, {}) for k, v in lh.DstarFeed.watch_list(items)]
+        self.assertEqual(got, [["https://dstarusers.org/viewrepeater.php?system=K8WGR"],
+                               ["https://ref001.dstargateway.org", "http://ref001.dstargateway.org",
+                                "https://dstarusers.org/viewrepeater.php?system=REF001"], []])
+
+    def test_dstarusers_is_read_at_most_every_two_minutes(self):
+        url = "https://dstarusers.org/viewrepeater.php?system=K8WGR"
+        page = ('<table><tr><td>Callsign</td><td>Time Heard</td><td>Reporting Node</td></tr>'
+                '<tr><td>N8FAL</td><td>12/17/26 17:21:12 UTC</td><td>K8WGR B 440 MHz</td></tr></table>')
+        calls = []
+
+        def fake(u, *a):
+            calls.append(u)
+            if len(calls) == 2:
+                raise OSError("down")
+            return page
+        feed, mem = lh.DstarFeed("dstar", dict(lh.DEFAULT_NETWORKS["dstar"])), {}
+        with unittest.mock.patch.object(lh, "http_get_text", fake):
+            self.assertEqual(feed.read(url, mem, self.NOW)[0]["call"], "N8FAL")
+            self.assertEqual(feed.read(url, mem, self.NOW + 60)[0]["call"], "N8FAL")
+            with self.assertRaises(OSError):
+                feed.read(url, mem, self.NOW + 121)
+            with self.assertRaises(ValueError):
+                feed.read(url, mem, self.NOW + 200)
+            self.assertEqual(feed.read(url, mem, self.NOW + 242)[0]["call"], "N8FAL")
+        self.assertEqual(len(calls), 3)
+
 
 class YsfCase(unittest.TestCase):
     NOW = utc(2026, 12, 17, 17, 0, 30)
