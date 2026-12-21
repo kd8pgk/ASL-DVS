@@ -1,6 +1,15 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_71_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_72_0_20261221.py`. Newest entries first.
+
+## 0.72.0 (2026-12-21)
+
+- **P25 and NXDN: the "Modern" reflector dashboard reads** (dvswitch.org's NXDN and P25 North America pages, for example). It builds its tables in the browser, so Last Heard showed nothing; it now reads the dashboard's own `api.php` answer: who is talking now, and the last heard list (UTC).
+- **P25 and NXDN: URF and XLX dashboards read with their times** (urf097, for example). They were read as a YSF table, which did not understand their dates, so no call showed.
+- **The new JSON host files are read.** P25Gateway and NXDNGateway now keep `P25Hosts.json` / `NXDNHosts.json`; Last Heard reads them next to the old `.txt` files, and a dashboard address in them is used for a favorite without a link.
+- **A dashboard link that fails over https is also tried over http** (every reflector mode), for sites with a broken certificate or https.
+- **YSF: XLX and URF dashboards read** (k2hzexlx's XLX749 and ysf.toads.site's XLX546, for example). YSF favorites now use the same reader as P25 and NXDN, so these pages show their calls instead of nothing.
+- **System-X (FreeSTAR) and QuadNet DMR read live.** A tab made from Node Controller's servers for these networks was a generic feed with no address, so it showed nothing. Both run FreeDMR servers with an FDMR-Monitor dashboard: System-X reads `dmr.freestar.network/dashboard`, QuadNet the dashboard on its own server (`quadnet2.ddns.net/dashboard/` for QuadNet Ohio). A tab already made this way is set up once; a tab you gave an address yourself is left alone.
 
 ## 0.71.0 (2026-12-21)
 

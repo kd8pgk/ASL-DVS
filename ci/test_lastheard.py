@@ -942,6 +942,47 @@ class TgBoardCase(unittest.TestCase):
         e = lh.NxdnFeed.board_row(("65000",), {"label": "Ohio NXDN"}, None, "Dashboard: timed out")
         self.assertEqual((e["k"], e["call"], e["err"]), ("nxdn:65000", "", "Dashboard: timed out"))
 
+    def test_json_hosts_file(self):
+        hosts = os.path.join(TMP, "NXDNHosts.json")
+        with open(hosts, "w") as fh:
+            json.dump({"reflectors": [{"designator": 10200, "ipv4": "1.2.3.4", "port": 41400},
+                                      {"designator": "97", "ipv4": "5.6.7.8", "url": "https://urf.example/"},
+                                      {"designator": 0, "ipv4": "9.9.9.9"}, "junk",
+                                      {"designator": 31313, "url": "javascript:x", "ipv4": None}]}, fh)
+        h = lh.tg_hosts([hosts])
+        self.assertEqual(h, {"10200": "1.2.3.4", "97": "https://urf.example/"})
+        self.assertEqual(lh.tg_guess_url(h["97"]), "https://urf.example/")
+        self.assertEqual(lh.tg_guess_url(h["10200"]), "http://1.2.3.4")
+        self.assertIn("/var/lib/mmdvm/NXDNHosts.json", lh.TG_HOSTS["NXDN"])
+
+    def test_modern_dashboard_api(self):
+        html = ("<tbody id=\"last-heard-body\"></tbody><script>const r = await fetch('api.php?' + "
+                "urlParams.toString());</script>")
+        self.assertEqual(lh.modern_api("https://d.example/Modern/?conf=NXDN_NA", html),
+                         "https://d.example/Modern/api.php?conf=NXDN_NA")
+        self.assertEqual(lh.modern_api("https://d.example/Modern/index.php", html), "https://d.example/Modern/api.php")
+        self.assertEqual(lh.modern_api("https://d.example/", "<table></table>"), "")
+        data = {"transmitting": {"callsign": "K8AA", "gateway": "K8AA-HS"},
+                "heard": [{"time": "2026-12-17 16:58:28.597", "callsign": "SV1FKQ", "gateway": "SV1FKQ"},
+                          {"time": "bad", "callsign": "X"}, "junk"]}
+        rows = lh.modern_rows(data, self.NOW)
+        self.assertEqual([(r["call"], r["live"], r["t"], r["via"]) for r in rows],
+                         [("K8AA", True, self.NOW, "K8AA-HS"), ("SV1FKQ", False, utc(2026, 12, 17, 16, 58, 28), "SV1FKQ")])
+        with self.assertRaises(ValueError):
+            lh.modern_rows({"heard": "x"}, self.NOW)
+
+    def test_urf_page_reads_its_own_times(self):
+        html = ("<table><tr><th>#</th><th>Callsign</th><th>Suffix</th><th>Via / Peer</th><th>Last heard</th>"
+                "<th>Module</th></tr><tr><td>1</td><td>KC1VAX</td><td></td><td>KC1VAX B / URF097</td>"
+                "<td>17.12.2026 16:57</td><td>B</td></tr></table>")
+        with unittest.mock.patch.object(lh, "http_get_text", lambda *a: html):
+            rows = lh.tg_read("http://urf.example", {}, self.NOW)
+        self.assertEqual([(r["call"], r["mod"]) for r in rows], [("KC1VAX", "B")])
+        self.assertIsNotNone(rows[0]["t"])
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        with unittest.mock.patch.object(lh, "http_get_text", lambda *a: html):
+            self.assertEqual([r["call"] for r in feed.read("http://xlx.example", {}, self.NOW)], ["KC1VAX"])
+
 
 class RowsKeptCase(unittest.TestCase):
     def test_old_per_network_values_give_way_to_the_card(self):
@@ -2511,6 +2552,28 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual(s["slots"], ["", "tgif", "", ""])
         self.assertEqual([x["name"] for x in lh.tune_plan("hamsunited", n["hamsunited"], fav)["servers"]],
                          ["Ham United", "Ham United 2"])
+
+    def test_system_x_and_quadnet_read_their_fdmr_dashboards(self):
+        fav = {"lists": {"DMR_SYSTEM-X": ["91"], "DMR_QUADNET": ["320"]},
+               "servers": [{"name": "System-X", "address": "usa.freestar.network:62031",
+                            "url": "https://dmr.freestar.network/dashboard"},
+                           {"name": "QuadNet", "address": "quadnet2.ddns.net:62031",
+                            "url": "https://openquad.net/last.php"}]}
+        s = lh.default_settings()
+        lh.nc_fill(s, fav)
+        n = s["networks"]
+        self.assertEqual((n["dmr-freestar"]["type"], n["dmr-freestar"]["url"]),
+                         ("fdmr", "https://dmr.freestar.network/dashboard"))
+        self.assertEqual((n["dmr-quadnet"]["type"], n["dmr-quadnet"]["url"]),
+                         ("fdmr", "https://quadnet2.ddns.net/dashboard/"))
+        self.assertEqual(lh.fdmr_ws_urls(n["dmr-quadnet"])[0], "wss://quadnet2.ddns.net/wss/")
+        n["dmr-quadnet"].update(type="json", url="")
+        n["dmr-freestar"].update(type="json", url="https://mine.example/lh.json")
+        self.assertTrue(lh.nc_fill(s, fav))
+        self.assertEqual(n["dmr-quadnet"]["type"], "fdmr")
+        self.assertEqual((n["dmr-freestar"]["type"], n["dmr-freestar"]["url"]), ("json", "https://mine.example/lh.json"))
+        self.assertEqual(lh.group_feed({"id": "quadnet", "servers": []}), None)
+        self.assertEqual(lh.group_feed({"id": "myclub", "servers": []}), None)
 
     def test_a_tab_for_each_network(self):
         s = lh.default_settings()
