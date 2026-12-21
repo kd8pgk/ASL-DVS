@@ -2553,6 +2553,28 @@ class DmrTabs(unittest.TestCase):
         self.assertEqual([x["name"] for x in lh.tune_plan("hamsunited", n["hamsunited"], fav)["servers"]],
                          ["Ham United", "Ham United 2"])
 
+    def test_system_x_and_quadnet_read_their_fdmr_dashboards(self):
+        fav = {"lists": {"DMR_SYSTEM-X": ["91"], "DMR_QUADNET": ["320"]},
+               "servers": [{"name": "System-X", "address": "usa.freestar.network:62031",
+                            "url": "https://dmr.freestar.network/dashboard"},
+                           {"name": "QuadNet", "address": "quadnet2.ddns.net:62031",
+                            "url": "https://openquad.net/last.php"}]}
+        s = lh.default_settings()
+        lh.nc_fill(s, fav)
+        n = s["networks"]
+        self.assertEqual((n["dmr-freestar"]["type"], n["dmr-freestar"]["url"]),
+                         ("fdmr", "https://dmr.freestar.network/dashboard"))
+        self.assertEqual((n["dmr-quadnet"]["type"], n["dmr-quadnet"]["url"]),
+                         ("fdmr", "https://quadnet2.ddns.net/dashboard/"))
+        self.assertEqual(lh.fdmr_ws_urls(n["dmr-quadnet"])[0], "wss://quadnet2.ddns.net/wss/")
+        n["dmr-quadnet"].update(type="json", url="")
+        n["dmr-freestar"].update(type="json", url="https://mine.example/lh.json")
+        self.assertTrue(lh.nc_fill(s, fav))
+        self.assertEqual(n["dmr-quadnet"]["type"], "fdmr")
+        self.assertEqual((n["dmr-freestar"]["type"], n["dmr-freestar"]["url"]), ("json", "https://mine.example/lh.json"))
+        self.assertEqual(lh.group_feed({"id": "quadnet", "servers": []}), None)
+        self.assertEqual(lh.group_feed({"id": "myclub", "servers": []}), None)
+
     def test_a_tab_for_each_network(self):
         s = lh.default_settings()
         p = unittest.mock.patch.object(lh, "NC_CONF", self.path)

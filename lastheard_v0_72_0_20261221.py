@@ -5049,12 +5049,27 @@ def nc_numbers(fav, picks):
     return out
 
 
+GROUP_FEEDS = {"freestar": "https://dmr.freestar.network/dashboard", "quadnet": "https://%s/dashboard/"}
+
+
+def group_feed(g):
+    url = GROUP_FEEDS.get(g["id"], "")
+    if "%s" in url:
+        host = next((h for h in (_srv_host(x.get("address")) for x in g.get("servers", []))
+                     if h and "." in h and all(ch.isalnum() or ch in ".-" for ch in h)), "")
+        url = url % host if host else ""
+    return ("fdmr", url) if url else None
+
+
 def nc_network(g, base):
     nd = _deepcopy(base)
     nd.update({"name": g["label"][:24], "enabled": True, "auto": True, "nc_group": g["id"],
                "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
     if g["id"] != "brandmeister":
         nd.update({"type": "json", "url": "", "tg_names_url": ""})
+        feed = group_feed(g)
+        if feed:
+            nd.update({"type": feed[0], "url": feed[1]})
     return nd
 
 
@@ -5065,6 +5080,12 @@ def nc_networks(settings, fav):
     changed = False
     for gid, g in groups.items():
         nid = group_net_id(gid)
+        old = nets.get(nid)
+        feed = group_feed(g)
+        if old and old.get("auto") and old.get("type") == "json" and not old.get("url") and feed:
+            old.update({"type": feed[0], "url": feed[1]})
+            log_event("%s: reads its FDMR dashboard %s" % (old.get("name") or nid, feed[1]))
+            changed = True
         if nid in nets or gid in skip or len(nets) >= MAX_NETWORKS:
             continue
         base = DEFAULT_NETWORKS["brandmeister"] if gid == "brandmeister" else DEFAULT_NETWORKS["hamsunited"]
