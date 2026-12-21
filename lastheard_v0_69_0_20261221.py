@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.68.0"
+VERSION = "0.69.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3048,7 +3048,7 @@ def hu_records(text, tz, now=None):
         }
         out.append((row, (cells[6].strip().upper() if len(cells) > 6 else "")))
     rows, pending = [], {}
-    for row, ev in sorted(out, key=lambda x: x[0]["t"]):
+    for row, ev in sorted(out, key=lambda x: (x[0]["t"], x[1] != "TX")):
         pk = (row["call"], row["tg"])
         if ev == "TX":
             if pk in pending:

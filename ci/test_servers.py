@@ -52,7 +52,7 @@ SERVERS = {
                 "files_env": {"NODEMON_RPT_CONF": "run/rpt.conf", "NODEMON_AMI_CONF": "run/manager.conf",
                               "NODEMON_M17_INI": "run/m17.ini", "NODEMON_SVX_CONF": "run/svxlink.conf",
                               "NODEMON_SVX_LOG": "run/svxlink.log", "NODEMON_ABINFO_GLOB": "run/ABInfo_none.json"}},
-    "lastheard": {"file": "lastheard_v0_68_0_20261221.py", "port": 8992, "scheme": "https", "health": "/api/health",
+    "lastheard": {"file": "lastheard_v0_69_0_20261221.py", "port": 8992, "scheme": "https", "health": "/api/health",
                   "plain_loopback": True, "error_keys": ("message",),
                   "dirs_env": {"LASTHEARD_CONFIG_DIR": "config", "LASTHEARD_RUN_DIR": "run", "LASTHEARD_ABINFO_DIR": "ab"},
                   "files_env": {"LASTHEARD_RPT_CONF": "run/rpt.conf", "LASTHEARD_AMI_CONF": "run/manager.conf"}},

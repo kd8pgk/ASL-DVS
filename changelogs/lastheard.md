@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_68_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_69_0_20261221.py`. Newest entries first.
+
+## 0.69.0 (2026-12-21)
+
+- **Ham United: a short key-up no longer shows as an hours-long call.** When a TX and its RX fall in the same second, the site lists the RX first, and Last Heard paired that RX with the same station's previous TX (an hour or more earlier), showing calls of 3599 s and more while the real key-up waited unpaired. A TX now comes before an RX of the same second, so each key-up pairs with its own end.
 
 ## 0.68.0 (2026-12-21)
 

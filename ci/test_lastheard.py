@@ -516,6 +516,17 @@ class HamUnitedCase(unittest.TestCase):
         late = lh.hu_records(reply, tz, now=now + 600)
         self.assertFalse(late[0]["live"])
 
+    def test_same_second_rx_before_tx_pairs_with_its_own_tx(self):
+        def tr(t, ev):
+            return "<tr><td>2026-12-21</td><td>%s</td><td>KN1B</td><td>Kirk</td><td>36940</td><td>Doghouse</td><td>%s</td></tr>" % (t, ev)
+        html = (tr("06:30:13", "RX") + tr("06:30:12", "TX") + tr("05:31:13", "RX") + tr("05:31:13", "TX") +
+                tr("01:10:04", "RX") + tr("01:10:04", "TX"))
+        import datetime
+        now = int(datetime.datetime(2026, 12, 21, 7, 0, 0, tzinfo=datetime.timezone.utc).timestamp())
+        rows = lh.hu_records(json.dumps({"lastheard": html}), lh.zone_of("UTC"), now=now)
+        self.assertEqual([(r["t"] % 86400, r["dur"], r["live"]) for r in rows],
+                         [(6 * 3600 + 30 * 60 + 12, 1, False), (5 * 3600 + 31 * 60 + 13, 0, False), (1 * 3600 + 10 * 60 + 4, 0, False)])
+
     def test_future_rows_and_bad_replies(self):
         tz = lh.zone_of("UTC")
         self.assertEqual(lh.hu_records(json.dumps(HU_REPLY), tz, now=1700000000), [])
