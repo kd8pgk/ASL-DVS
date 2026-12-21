@@ -979,6 +979,9 @@ class TgBoardCase(unittest.TestCase):
             rows = lh.tg_read("http://urf.example", {}, self.NOW)
         self.assertEqual([(r["call"], r["mod"]) for r in rows], [("KC1VAX", "B")])
         self.assertIsNotNone(rows[0]["t"])
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        with unittest.mock.patch.object(lh, "http_get_text", lambda *a: html):
+            self.assertEqual([r["call"] for r in feed.read("http://xlx.example", {}, self.NOW)], ["KC1VAX"])
 
 
 class RowsKeptCase(unittest.TestCase):

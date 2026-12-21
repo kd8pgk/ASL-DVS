@@ -8,6 +8,7 @@ Current file: `lastheard_v0_72_0_20261221.py`. Newest entries first.
 - **P25 and NXDN: URF and XLX dashboards read with their times** (urf097, for example). They were read as a YSF table, which did not understand their dates, so no call showed.
 - **The new JSON host files are read.** P25Gateway and NXDNGateway now keep `P25Hosts.json` / `NXDNHosts.json`; Last Heard reads them next to the old `.txt` files, and a dashboard address in them is used for a favorite without a link.
 - **A dashboard link that fails over https is also tried over http** (every reflector mode), for sites with a broken certificate or https.
+- **YSF: XLX and URF dashboards read** (k2hzexlx's XLX749 and ysf.toads.site's XLX546, for example). YSF favorites now use the same reader as P25 and NXDN, so these pages show their calls instead of nothing.
 
 ## 0.71.0 (2026-12-21)
 

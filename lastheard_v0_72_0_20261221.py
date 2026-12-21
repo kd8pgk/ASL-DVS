@@ -3998,13 +3998,6 @@ def ysf_dash(num, ref, hosts):
     return ysf_guess_url(num)
 
 
-def ysf_read(url, mem, now):
-    page = ysf_table(http_get_text(url, "text/html", 15, 2 * 1024 * 1024), now)
-    if page is None:
-        raise ValueError("no last heard table on the dashboard")
-    return ysf_times(page, mem, now)
-
-
 def ysf_extra(x):
     x = x.strip()
     if x and len(x) <= 40 and all(ch.isalnum() or ch in ".:-_" for ch in x):
@@ -4034,7 +4027,7 @@ class YsfFeed(BoardFeed):
         return ysf_dash(ref, info.get("ref"), hosts)
 
     def read(self, url, mem, now):
-        return ysf_read(url, mem, now)
+        return tg_read(url, mem, now)
 
 
 TG_HOSTS = {
