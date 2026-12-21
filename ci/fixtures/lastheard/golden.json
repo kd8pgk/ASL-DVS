@@ -2004,13 +2004,7 @@
       "tgif",
       "ysf"
      ],
-     "view_open": false,
-     "wf": {
-      "colors": {},
-      "dir": "down",
-      "on": true,
-      "speed": 5
-     }
+     "view_open": false
     },
     "tune": {
      "brandmeister": {
@@ -2873,13 +2867,7 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false,
-    "wf": {
-     "colors": {},
-     "dir": "down",
-     "on": true,
-     "speed": 5
-    }
+    "view_open": false
    }
   }
  },
@@ -3011,6 +2999,15 @@
     "ysf|reload|0 = never, at least 30",
     "ysf|tgs|e.g. 55295, 40557 (YSF favorites are watched already; these also show on the YSF page and in Active now)",
     "ysf|poll|at least 10",
+    "dstar|name|",
+    "dstar|fs|",
+    "dstar|enabled|",
+    "dstar|type|",
+    "dstar|webview|",
+    "dstar|page_url|https://...",
+    "dstar|reload|0 = never, at least 30",
+    "dstar|tgs|e.g. REF001/C, DCS001/A (D-STAR favorites are watched already; these also show on the D-STAR page and in Active now)",
+    "dstar|poll|at least 10",
     "p25|name|",
     "p25|fs|",
     "p25|enabled|",
@@ -3029,15 +3026,6 @@
     "nxdn|reload|0 = never, at least 30",
     "nxdn|tgs|e.g. 65000, 31665 (NXDN favorites are watched already; these also show on the NXDN page and in Active now)",
     "nxdn|poll|at least 10",
-    "dstar|name|",
-    "dstar|fs|",
-    "dstar|enabled|",
-    "dstar|type|",
-    "dstar|webview|",
-    "dstar|page_url|https://...",
-    "dstar|reload|0 = never, at least 30",
-    "dstar|tgs|e.g. REF001/C, DCS001/A (D-STAR favorites are watched already; these also show on the D-STAR page and in Active now)",
-    "dstar|poll|at least 10",
     "m17|name|",
     "m17|fs|",
     "m17|enabled|",
@@ -3056,9 +3044,9 @@
     "SvxLink NA (off)",
     "STFU",
     "YSF (off)",
+    "D-STAR (off)",
     "P25 (off)",
     "NXDN (off)",
-    "D-STAR (off)",
     "M17",
     "All traffic on these networks, not only the talkgroups and calls each one keeps (your favorites, unless its All box is ticked)",
     "Hide the Active now column on Overview",
@@ -3073,25 +3061,6 @@
     "Auto",
     "Text size",
     "100 %",
-    "",
-    "Waterfall",
-    "Show the waterfall",
-    "Speed",
-    "5",
-    "Direction",
-    "Preview",
-    "Preview for 10 s Fakes a key-up on every column so you can see the waterfall without traffic.",
-    "Fakes a key-up on every column so you can see the waterfall without traffic.",
-    "AllStar colour",
-    "EchoLink colour",
-    "DMR colour",
-    "STFU colour",
-    "SvxLink colour",
-    "YSF colour",
-    "P25 colour",
-    "NXDN colour",
-    "D-STAR colour",
-    "M17 colour",
     "",
     "off",
     "Name",
@@ -3214,6 +3183,7 @@
     "Rows kept",
     "Talkgroup names address",
     "(0 of 200)",
+    "1 reflector, 0 running",
     "",
     "off",
     "Name",
@@ -3232,6 +3202,7 @@
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
     "(0 of 200)",
+    "1 reflector, 0 running",
     "",
     "off",
     "Name",
@@ -3250,6 +3221,7 @@
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
     "(0 of 200)",
+    "1 reflector, 0 running",
     "",
     "off",
     "Name",
@@ -3268,6 +3240,7 @@
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
     "(0 of 200)",
+    "1 reflector, 0 running",
     "",
     "off",
     "Name",
@@ -3286,6 +3259,7 @@
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
     "(0 of 200)",
+    "1 reflector, 1 running",
     "",
     "off",
     "Name",
@@ -3903,13 +3877,7 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false,
-    "wf": {
-     "colors": {},
-     "dir": "down",
-     "on": true,
-     "speed": 5
-    }
+    "view_open": false
    }
   },
   "bad_type": {
@@ -4172,13 +4140,7 @@
     "tgif",
     "ysf"
    ],
-   "view_open": false,
-   "wf": {
-    "colors": {},
-    "dir": "down",
-    "on": true,
-    "speed": 5
-   }
+   "view_open": false
   },
   "keep": {
    "ok": {
@@ -4435,13 +4397,7 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false,
-    "wf": {
-     "colors": {},
-     "dir": "down",
-     "on": true,
-     "speed": 5
-    }
+    "view_open": false
    }
   },
   "look": {
@@ -4699,13 +4655,7 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false,
-    "wf": {
-     "colors": {},
-     "dir": "down",
-     "on": true,
-     "speed": 5
-    }
+    "view_open": false
    }
   },
   "no_networks": {
@@ -4961,13 +4911,7 @@
     "tgif",
     "ysf"
    ],
-   "view_open": false,
-   "wf": {
-    "colors": {},
-    "dir": "down",
-    "on": true,
-    "speed": 5
-   }
+   "view_open": false
   },
   "rename": {
    "ok": {
@@ -5224,13 +5168,7 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false,
-    "wf": {
-     "colors": {},
-     "dir": "down",
-     "on": true,
-     "speed": 5
-    }
+    "view_open": false
    }
   },
   "same": {
@@ -5488,13 +5426,7 @@
      "tgif",
      "ysf"
     ],
-    "view_open": false,
-    "wf": {
-     "colors": {},
-     "dir": "down",
-     "on": true,
-     "speed": 5
-    }
+    "view_open": false
    }
   }
  },

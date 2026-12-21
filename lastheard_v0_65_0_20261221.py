@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.64.0"
+VERSION = "0.65.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1291,7 +1291,7 @@ def default_settings():
         nd["hist10"] = True
         nd["poll2"] = True
     return {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
-            "active": check_active(None, nets), "favs": check_favs(None), "wf": check_wf(None),
+            "active": check_active(None, nets), "favs": check_favs(None),
             "server": dict(DEFAULT_SERVER), "favs_filled": False, "dropped": []}
 
 
@@ -1320,24 +1320,6 @@ def check_favs(v):
     if not isinstance(v, dict):
         return dict(DEFAULT_FAVS, **check_look(None))
     return dict({"column": v.get("column") is not False}, **check_look(v))
-
-
-WF_SPEED = (1, 10)
-WF_DIRS = ("down", "up")
-WF_MODES = ("ASL", "EchoLink", "DMR", "STFU", "SVX", "YSF", "P25", "NXDN", "DSTAR", "M17", "ZELLO")
-
-
-def check_wf(v):
-    v = v if isinstance(v, dict) else {}
-    sp = v.get("speed")
-    sp = int(sp) if isinstance(sp, (int, float)) and not isinstance(sp, bool) else 5
-    cols = v.get("colors") if isinstance(v.get("colors"), dict) else {}
-    colors = {}
-    for nid, c in cols.items():
-        if nid in WF_MODES and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
-            colors[nid] = c.lower()
-    return {"on": v.get("on") is not False, "speed": max(WF_SPEED[0], min(WF_SPEED[1], sp)),
-            "dir": v.get("dir") if v.get("dir") in WF_DIRS else "down", "colors": colors}
 
 
 def check_active(v, nets):
@@ -1414,8 +1396,6 @@ def load_settings():
         s["active"] = check_active(disk.get("active"), s["networks"])
     if "favs" in disk:
         s["favs"] = check_favs(disk.get("favs"))
-    if "wf" in disk:
-        s["wf"] = check_wf(disk.get("wf"))
     dropped = disk.get("dropped")
     if isinstance(dropped, list):
         s["dropped"] = [x for x in dropped if isinstance(x, str) and x in DEFAULT_NETWORKS]
@@ -1620,9 +1600,8 @@ def check_settings(new, cur):
             nd["auto"] = False
     active = check_active(new["active"] if "active" in new else cur.get("active"), nets)
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
-    wf = check_wf(new["wf"] if "wf" in new else cur.get("wf"))
     out = {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
-           "active": active, "favs": favs, "wf": wf, "server": dict(cur.get("server") or DEFAULT_SERVER),
+           "active": active, "favs": favs, "server": dict(cur.get("server") or DEFAULT_SERVER),
            "favs_filled": cur.get("favs_filled") is True, "dropped": dropped}
     if not out["favs_filled"] and cur.get("lh_from"):
         out["lh_from"] = dict(cur["lh_from"])
@@ -1633,7 +1612,6 @@ def reset_settings(cur):
     s = default_settings()
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
     s["favs"] = check_favs(cur.get("favs"))
-    s["wf"] = check_wf(cur.get("wf"))
     nc_fill(s)
     return s
 
@@ -5833,6 +5811,7 @@ section.on{display:flex}
 #menu .mi.cur{color:var(--amber)}#menu .mi .ck{margin-left:auto;padding-left:12px}
 #menu .dot.none{visibility:hidden}
 #menu .mi[hidden]{display:none}#menu .mi.sub{color:var(--soft);font-weight:700}#menu .mi.sub .ar{display:inline-block;width:1em}#menu .mi.in{padding-left:28px}
+.refg>.refgin{display:flex;flex-direction:column;gap:10px;margin-top:8px}.refg .card{margin:0}.refg>.refgin[hidden]{display:none}
 .fved{display:flex;flex-direction:column;gap:6px;margin-top:6px}.fved .lhh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .fvr{display:grid;grid-template-columns:minmax(110px,1fr) minmax(120px,1.2fr) minmax(140px,2fr) auto;gap:6px;align-items:center}
 .fvr .fvn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -5930,23 +5909,15 @@ summary{cursor:pointer;font-weight:600}
 #pickbox .pkz{position:relative;overflow:hidden}#pickbox iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
 #pickbox .pko{position:absolute;inset:0;cursor:crosshair;touch-action:none}#pickbox .pkr{position:absolute;border:2px solid var(--amber);background:rgba(255,184,0,.15)}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
-#wf{flex:none;position:relative;height:120px;overflow:hidden;background:var(--panel);border-top:1px solid var(--line)}
-#wf[hidden]{display:none}
-#wfs{position:absolute;left:0;top:0;right:0;bottom:0;overflow-x:auto;overflow-y:hidden}#wfin{position:relative;height:100%;width:100%}
-#wfc{position:absolute;left:0;top:0;width:100%;height:calc(100% - 26px);display:block}
-#wf.full{flex:1 1 0;height:auto;min-height:120px}body.wfull main{flex:none}#pg.wfonly .wrap{display:none}#pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
-#wfl{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;border-top:1px solid #18283d}
-#wfl .b,#solofav .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan)}
-#wfl button.b,#solofav button.b{cursor:pointer}#wfl button.b:hover,#solofav button.b:hover{box-shadow:0 0 8px currentColor}#wfl button.b:focus-visible,#solofav button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#wfl .b.busy,#solofav .b.busy{opacity:.6;cursor:progress}#solofav .b.here{border-width:2px;box-shadow:0 0 8px currentColor}
-#wfsel div{position:absolute;top:1px;bottom:1px;box-sizing:border-box;border:2px solid;border-radius:6px;pointer-events:none;box-shadow:0 0 10px currentColor,inset 0 0 10px currentColor}
+#pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
+#solofav .b{flex:1 1 0;background:transparent;font-family:var(--mono);min-width:0;margin:0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:20px;height:22px;padding:0 3px;border:1px solid var(--blue-dim);border-radius:4px;font-size:var(--fs-xs);color:var(--cyan);transition:background-color .4s,box-shadow .4s}
+#solofav button.b{cursor:pointer}#solofav button.b:hover{box-shadow:0 0 8px currentColor}#solofav button.b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}#solofav .b.busy{opacity:.6;cursor:progress}
+#solofav .b.here{border-width:2px;box-shadow:0 0 8px currentColor}#solofav .b.live{background:color-mix(in srgb,currentColor 22%,transparent);box-shadow:0 0 12px currentColor,inset 0 0 8px currentColor}
 #solofav{flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:6px 0;border-top:1px solid var(--line)}#solofav::-webkit-scrollbar{display:none}#solofav .in{display:flex;align-items:center;min-width:100%}#solofav[hidden]{display:none}
-body.wfnet main{flex:0 1 auto}body.wfnet #solo .wrap{flex:0 1 auto}body.wfnet #wf{margin:0 max(12px,calc(env(safe-area-inset-right) + 12px))}#wf.nomark #wfc{height:100%}#wf.nomark #wfl{display:none}
-#wfc.tap{cursor:pointer}
 </style>
 <section id="set" role="tabpanel"></section>
 
 </main>
-<div id="wf" hidden aria-hidden="true"><div id="wfs"><div id="wfin"><canvas id="wfc"></canvas><div id="wfl"></div><div id="wfsel"></div></div></div></div>
 <script nonce="__NONCE__">
 {
 const S={nets:{},settings:null,tab:'overview',paused:false,buf:[],es:null,newKeys:new Set()};
@@ -5990,7 +5961,7 @@ function canTune(n,r){
 }
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
-function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length&&!wfSet().on);}
+function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
 function favNum(it){
   return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:
@@ -6028,164 +5999,46 @@ function paintFavs(){
   l.innerHTML=favOrder().map(i=>favHtml(S.favs.items[i],i,now)).join('');
   const c=$('favc');if(c)c.textContent=S.favs.items.length;
 }
-const WFMODES=[['ASL','AllStar','#00ffe5'],['EchoLink','EchoLink','#ffd040'],['DMR','DMR','#22d4ff'],['STFU','STFU','#00ffb0'],['SVX','SvxLink','#a9bbd0'],
-  ['YSF','YSF','#d466ff'],['P25','P25','#ffaa22'],['NXDN','NXDN','#d4ff00'],['DSTAR','D-STAR','#ff44cc'],['M17','M17','#d466ff']];
-const WFDEF={on:true,speed:5,dir:'down',colors:{}};
-function wfSet(){return Object.assign({},WFDEF,(S.settings&&S.settings.wf)||{});}
-function wfColor(mode){
-  const c=(wfSet().colors||{})[mode];if(c)return c;
-  const m=WFMODES.find(x=>x[0]===mode);return m?m[2]:'#a9bbd0';
-}
+const MODECOL={ASL:'#00ffe5',EchoLink:'#ffd040',DMR:'#22d4ff',STFU:'#00ffb0',SVX:'#a9bbd0',YSF:'#d466ff',P25:'#ffaa22',NXDN:'#d4ff00',DSTAR:'#ff44cc',M17:'#d466ff'};
+function modeColor(mode){return MODECOL[mode]||'#a9bbd0';}
 function favShort(it){return favNum(it);}
-const WF={cols:[],sig:'',run:false,last:0,W:0,H:100,dpr:1};
-const WFROW=2;
-function wfRgb(h){const n=parseInt(h.slice(1),16);return [n>>16&255,n>>8&255,n&255];}
-function wfRow(col,bins){
-  const v=new Float32Array(bins),c=bins/2+col.drift,fl=col.flare;
-  col.voice=Math.max(.12,Math.min(1,col.voice+(Math.random()-.5)*.5+fl*.15));
-  col.drift=Math.max(-bins*.06,Math.min(bins*.06,col.drift+(Math.random()-.5)*.6));
-  const wd=Math.max(1.2,bins*.43*(.09+.2*col.voice)*(1+fl*.9)),amp=Math.min(1,(.55+.45*col.voice)*(1+fl*.7));
-  for(let x=0;x<bins;x++){
-    const d=(x+.5-c)/wd,w=Math.exp(-d*d)*amp*(.7+.3*Math.random());
-    v[x]=Math.min(1,w+Math.random()*.16*Math.exp(-d*d/3));
-  }
-  return {v,k:Math.min(bins-1,Math.max(0,Math.round(c-.5))),f:WFBLEND.map((b,i)=>b*(i?.6+.4*Math.random():.9+.1*Math.random()))};
-}
-const WFBLEND=[.8,.62,.45,.3,.18,.09,0];
-function wfNet(){return S.tab&&S.tab.startsWith('net-')?S.tab.slice(4):'';}
-function wfIdx(){
-  const it=(S.favs&&S.favs.items)||[],n=wfNet(),out=[];
-  it.forEach((x,i)=>{if(!n||(x.nets||[]).includes(n))out.push(i);});
+const FB={sig:'',idx:[],key:''};
+function fbNet(){return S.tab&&S.tab.startsWith('net-')?S.tab.slice(4):'';}
+function fbIdx(){
+  const it=(S.favs&&S.favs.items)||[],n=fbNet(),out=[];
+  if(n)it.forEach((x,i)=>{if((x.nets||[]).includes(n))out.push(i);});
   return out;
 }
-function wfLayout(){
-  const n=wfNet(),on=wfSet().on&&wfIdx().length>0,full=S.tab==='page-favs'&&on,nm=!!n&&on&&!webOf(n);
-  $('wf').classList.toggle('full',full||nm);$('wf').classList.toggle('nomark',nm);$('pg').classList.toggle('wfonly',full);
-  document.body.classList.toggle('wfull',full);document.body.classList.toggle('wfnet',nm);
-  if(full||nm)wfSize();
-}
-function wfBuild(){
-  const el=$('wf'),all=(S.favs&&S.favs.items)||[],w=wfSet(),idx=wfIdx(),nm=!!wfNet()&&!webOf(wfNet());
-  const show=!!(w.on&&idx.length);
-  el.hidden=!show;
-  WF.idx=idx;
-  wfLayout();
-  const nn=wfNet(),none=!!nn&&w.on&&!idx.length&&!!S.favs&&S.favs.found!==false;
-  $('solofav').hidden=!(show&&nm)&&!none;
-  if(!show){
-    WF.cols=[];WF.sig='';$('wfl').innerHTML='';
-    $('solofav').innerHTML=none?'<div class="note" style="padding:2px 8px">No favorites on '+esc(net(nn).name||nn)+'. Add them on its card in Settings, or import them from Node Controller there.</div>':'';
+function fbBuild(){
+  const all=(S.favs&&S.favs.items)||[],idx=fbIdx(),nn=fbNet(),sf=$('solofav');
+  FB.idx=idx;FB.key='';
+  const none=!!nn&&!idx.length&&!!S.favs&&S.favs.found!==false;
+  sf.hidden=!idx.length&&!none;
+  if(!idx.length){
+    sf.innerHTML=none?'<div class="note" style="padding:2px 8px">No favorites on '+esc(net(nn).name||nn)+'. Add them on its card in Settings, or import them from Node Controller there.</div>':'';
     return;
   }
-  const boxes=idx.map(i=>{
-    const x=all[i],k=wfColor(x.mode),st='style="color:'+k+';border-color:'+k+'80"',q='Tune '+x.label+' ('+favShort(x)+')';
+  sf.innerHTML='<div class="in">'+idx.map(i=>{
+    const x=all[i],k=modeColor(x.mode),st='style="color:'+k+';border-color:'+k+'80"',q='Tune '+x.label+' ('+favShort(x)+')';
     return S.auth?'<button type="button" class="b" data-fav="'+i+'" title="'+esc(q)+'" aria-label="'+esc(q)+'" '+st+'>'+esc(favShort(x))+'</button>':
         '<span class="b" title="'+esc(x.label)+'" '+st+'>'+esc(favShort(x))+'</span>';
-  }).join('');
+  }).join('')+'</div>';
   const me=document.createElement('span');me.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;font-family:var(--mono);font-size:var(--fs-xs)';document.body.appendChild(me);
-  WF.colW=Math.max(60,Math.ceil(Math.max(...idx.map(i=>{me.textContent=favShort(all[i]);return me.offsetWidth;})))+14);me.remove();
-  $('wfl').innerHTML=nm?'':boxes;$('solofav').innerHTML=nm?'<div class="in">'+boxes+'</div>':'';
-  $('wfc').classList.toggle('tap',!!S.auth);
-  WF.cols=idx.map(()=>({rows:[],acc:0,voice:.5,drift:0,flare:0,idle:Infinity,live:false,color:'#00ffb0',bins:0,cv:null,img:null}));
-  wfSize();
+  const w=Math.max(60,Math.ceil(Math.max(...idx.map(i=>{me.textContent=favShort(all[i]);return me.offsetWidth;})))+14);me.remove();
+  sf.firstElementChild.style.minWidth=idx.length*w+'px';
 }
-function wfSize(){
-  const c=$('wfc');if(!c||$('wf').hidden)return;
-  const n=WF.cols.length||1,avail=$('wfs').clientWidth,wide=n*(WF.colW||60)>avail,wpx=wide?n*WF.colW+'px':'100%',sf=$('solofav').firstElementChild;
-  $('wfin').style.width=wpx;if(sf)sf.style.width=wpx;
-  WF.dpr=Math.min(2,window.devicePixelRatio||1);WF.W=c.clientWidth;WF.H=c.clientHeight||100;
-  c.width=Math.max(1,Math.round(WF.W*WF.dpr));c.height=Math.max(1,Math.round(WF.H*WF.dpr));
-}
-function wfTick(){
+function fbTick(){
   if(document.hidden)return;
-  const it=(S.favs&&S.favs.items)||[],w=wfSet();
-  const sig=JSON.stringify([w.on,w.colors,!!S.auth,S.tab,it.map(x=>[x.label,x.mode,x.num,x.ref,x.module,x.dmod,x.nets])]);
-  if(sig!==WF.sig){WF.sig=sig;wfBuild();}
-  if(!WF.cols.length)return;
-  let any=false;
-  (WF.idx||[]).forEach((oi,i)=>{
-    const x=it[oi],c=WF.cols[i];if(!c||!x)return;
-    const h=favHeard(x),live=!!(h&&h.r.live)||(S.wfTest||0)>Date.now();
-    c.color=wfColor(x.mode);
-    if(live){if(!c.live)c.flare=1;c.live=true;c.idle=0;any=true;}else if(c.live){c.live=false;c.idle=0;}
-  });
-  WF.any=any;
-  const idx=WF.idx||[],on=(S.favOn||[]).filter(i=>it[i]&&idx.includes(i)),key=JSON.stringify([on,idx,w.colors]);
-  if(key!==WF.selKey){
-    WF.selKey=key;
-    $('wfsel').innerHTML=on.map(i=>{const p=idx.indexOf(i),k=wfColor(it[i].mode);return '<div style="left:calc('+(100*p/idx.length)+'% + 1px);width:calc('+(100/idx.length)+'% - 2px);color:'+k+';border-color:'+k+'"></div>';}).join('');
-    document.querySelectorAll('#solofav .b[data-fav]').forEach(b=>b.classList.toggle('here',on.includes(+b.dataset.fav)));
-  }
-  if((any||WF.cols.some(c=>c.idle<45))&&!WF.run){WF.run=true;WF.last=performance.now();requestAnimationFrame(wfFrame);}
+  const it=(S.favs&&S.favs.items)||[];
+  const sig=JSON.stringify([!!S.auth,S.tab,it.map(x=>[x.label,x.mode,x.num,x.ref,x.module,x.dmod,x.nets])]);
+  if(sig!==FB.sig){FB.sig=sig;fbBuild();}
+  if(!FB.idx.length)return;
+  const live=FB.idx.filter(i=>{const h=favHeard(it[i]);return !!(h&&h.r.live);}),on=(S.favOn||[]).filter(i=>FB.idx.includes(i)),key=JSON.stringify([live,on]);
+  if(key===FB.key)return;
+  FB.key=key;
+  document.querySelectorAll('#solofav .b[data-fav]').forEach(b=>{const i=+b.dataset.fav;b.classList.toggle('live',live.includes(i));b.classList.toggle('here',on.includes(i));});
 }
-function wfFrame(now){
-  const c=$('wfc');
-  if(!c||$('wf').hidden||document.hidden){WF.run=false;return;}
-  if(!WF.any&&now-WF.last<66){requestAnimationFrame(wfFrame);return;}
-  const g=c.getContext('2d'),w=wfSet(),dt=Math.min(0.1,(now-WF.last)/1000);WF.last=now;
-  const N=WF.cols.length,cw=WF.W/N,H=WF.H,R=Math.ceil(H/WFROW),perSec=w.speed*4,down=w.dir!=='up';
-  g.setTransform(WF.dpr,0,0,WF.dpr,0,0);g.clearRect(0,0,WF.W,H);
-  g.imageSmoothingEnabled=true;
-  let busy=false;
-  WF.cols.forEach((col,i)=>{
-    if(!col.live)col.idle+=dt;
-    col.flare=Math.max(0,col.flare-dt/1.5);
-    const side=col.live?1:Math.max(0,1-col.idle/30),car=col.live||col.idle<44?1:Math.max(0,45-col.idle);
-    if(car<=0){col.rows=[];return;}
-    busy=true;
-    const bins=Math.max(6,Math.floor((cw-4)/2));
-    if(col.bins!==bins||col.R!==R){col.bins=bins;col.R=R;col.rows=[];col.cv=document.createElement('canvas');col.cv.width=bins;col.cv.height=R;col.img=col.cv.getContext('2d').createImageData(bins,R);}
-    if(col.live){
-      col.acc+=perSec*dt;
-      while(col.acc>=1){col.acc-=1;col.rows.unshift(wfRow(col,bins));}
-      if(col.rows.length>R)col.rows.length=R;
-    }
-    const x0=i*cw+2,bw=(cw-4)/bins,mid=x0+(bins/2+col.drift)*bw;
-    const wamp=(col.live?1:Math.max(0,1-col.idle/45))*.5,wph=now/1000*1.7+i*.9;
-    const wsc=y=>1+wamp*Math.sin(y*.21-wph);
-    {
-      const rgb=wfRgb(col.color),cx=rgb.map(c=>c+(255-c)*.55),d=col.img.data,tp=col.live?0:Math.min(1,col.idle/30),reach=(1-tp)*bins/2;
-      d.fill(0);
-      col.rows.forEach((r,y)=>{
-        const sc=wsc(y);
-        for(let x=0;x<bins;x++){
-          const o=(y*bins+x)*4;
-          const xs=Math.round(r.k+(x-r.k)/sc);if(xs<0||xs>=bins)continue;
-          const v=r.v[xs],k=Math.min(1,Math.max(0,(v-.7)*3.3)),dx=Math.abs(xs-r.k),att=tp?Math.max(0,Math.min(1,(reach-dx)/3+.5)):1,
-              m=r.f[Math.min(dx,6)];
-          const cr=rgb[0]+(255-rgb[0])*k,cg=rgb[1]+(255-rgb[1])*k,cb=rgb[2]+(255-rgb[2])*k;
-          d[o]=cr+(cx[0]-cr)*m;d[o+1]=cg+(cx[1]-cg)*m;d[o+2]=cb+(cx[2]-cb)*m;
-          d[o+3]=Math.min(255,Math.max(v*1.5*side*att,m*.9*car)*255);
-        }
-      });
-      col.cv.getContext('2d').putImageData(col.img,0,0);
-      g.globalAlpha=1;
-      g.save();
-      if(down)g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);
-      else{g.translate(0,H);g.scale(1,-1);g.drawImage(col.cv,0,0,bins,R,x0,0,cw-4,R*WFROW);}
-      g.restore();
-    }
-    g.fillStyle='rgb('+wfRgb(col.color).map(c=>Math.round(c+(255-c)*.55))+')';
-    [[10,.05],[6,.08],[3,.17],[1.2,.45]].forEach(a=>{
-      g.globalAlpha=Math.min(1,car*a[1]*(1+col.flare*.8));
-      const lw=Math.max(1.5,bw*a[0]);
-      g.fillRect(mid-lw/2,0,lw,H);
-    });
-  });
-  g.globalAlpha=1;
-  if(busy)requestAnimationFrame(wfFrame);else WF.run=false;
-}
-new ResizeObserver(wfSize).observe($('wf'));
-let wfSync=false;
-function wfScroll(from,to){return()=>{if(wfSync)return;wfSync=true;to().scrollLeft=from().scrollLeft;requestAnimationFrame(()=>{wfSync=false;});};}
-$('wfs').addEventListener('scroll',wfScroll(()=>$('wfs'),()=>$('solofav')));
-$('solofav').addEventListener('scroll',wfScroll(()=>$('solofav'),()=>$('wfs')));
-$('wfc').addEventListener('click',e=>{
-  const n=WF.cols.length;if(!n||!S.auth)return;
-  const p=Math.min(n-1,Math.floor((e.clientX-e.currentTarget.getBoundingClientRect().left)/(WF.W/n))),i=(WF.idx||[])[p],b=document.querySelector('#wfl .b[data-fav="'+i+'"],#solofav .b[data-fav="'+i+'"]');
-  if(b)favTune(b,i);
-});
-setInterval(wfTick,400);
+setInterval(fbTick,400);
 function favTune(btn,i){
   const it=S.favs&&S.favs.items[i];if(!it)return;
   if(S.favOn&&S.favOn.includes(i)){tuneMsg(tunerName()+' is already on '+it.label+'.','good',4000);return;}
@@ -6334,7 +6187,7 @@ function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'?1:t==
 function ncRank(nd){
   nd=nd||{};
   const t=nd.type,l=nd.nc_lists||[];
-  return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='p25'?6:t==='nxdn'?7:t==='dstar'?8:t==='m17'?10:nd.nc_group||
+  return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='dstar'?5:t==='p25'?6:t==='nxdn'?7:t==='m17'?10:nd.nc_group||
       l.some(x=>x==='DMR'||x.startsWith('NET_'))||['bm','tgif','hu','svx'].includes(t)?2:20;
 }
 function ncOrder(nets){return Object.keys(nets).map((n,i)=>[n,i,ncRank(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
@@ -6468,7 +6321,7 @@ function paintPage(){
     return;
   }
   setFit(l,favFit());$('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
-  const h=$('pg').classList.contains('wfonly')?'':favOrder().map(i=>favHtml(items[i],i,now)).join('');if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}$('pgcount').textContent=items.length||'';
+  const h=favOrder().map(i=>favHtml(items[i],i,now)).join('');if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites yet - add them on the network cards in Settings, or import them from Node Controller there.';
 }
 function repaintTune(){
@@ -6655,16 +6508,16 @@ function buildSettings(){
   h+='<span>Column</span><label class="chk"><input type="checkbox" id="favcol"'+(fv.column===false?' checked':'')+
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+(nc.found===false?'Node Controller\'s favorites were not found on this node.':'Node Controller\'s favorites found.')+'</p></div></div>';
-  const wf=Object.assign({},WFDEF,d.wf||{});
-  h+='<div class="card"><div class="cardh"><h3>Waterfall</h3><span class="note">'+(wf.on?'':'Off')+'</span>'+foldBtn('_wf')+'</div><div id="g-_wf"'+(folded('_wf')?' hidden':'')+
-      '><p class="note">A decorative strip along the bottom of every page: one column per favorite, marked with its number. While a favorite is on the air (the green bar) a signal trace scrolls in its column like the waterfall display on a radio; the sidebands take the colour of the mode, and the carrier is a lighter shade of it. When the key-up ends the sidebands taper in towards the carrier and fade away over the next 30 seconds, leaving the carrier, which goes out at 45 seconds. A new key-up brings the carrier back and flares the sidebands. Each mode has the colour of its tab in Node Controller.</p><div class="grid2">'+
-      '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
-      slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
-      '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
-      '<span>Preview</span><span><button type="button" class="btn small" id="wftest">Preview for 10 s</button> <span class="note">Fakes a key-up on every column so you can see the waterfall without traffic.</span></span>'+
-      WFMODES.map(m=>'<label for="wfc-'+m[0]+'">'+esc(m[1])+' colour</label><input id="wfc-'+m[0]+'" type="color" data-wfc="'+m[0]+'" value="'+esc((wf.colors||{})[m[0]]||m[2])+'">').join('')+
-      '</div></div></div>';
-  for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
+  const REFG={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'},seenG={};
+  for(const gid of ids){const gt=(nets[gid]||{}).type;
+   let grp=[gid];
+   if(REFG[gt]){
+    if(seenG[gt])continue;
+    seenG[gt]=1;grp=ids.filter(x=>nets[x].type===gt);const gk='_r-'+gt,on=grp.filter(x=>nets[x].enabled).length;
+    h+='<div class="card refg"><div class="cardh"><h3>'+esc(REFG[gt])+' reflectors</h3><span class="note">'+grp.length+(grp.length===1?' reflector':' reflectors')+
+        ', '+on+' running</span>'+foldBtn(gk)+'</div><div class="refgin" id="g-'+gk+'"'+(folded(gk)?' hidden':'')+'>';
+   }
+   for(const id of grp){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id)||(info.removable||[]).includes(id),auto=!!nd.auto;
     h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+
         esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':
@@ -6677,6 +6530,8 @@ function buildSettings(){
     (FIELDS[nd.type]||[]).forEach(f=>{h+=fieldHtml(id,nd,f);});
     h+=favEditor(id,nd);
     h+='</div></div>';
+   }
+   if(REFG[gt])h+='</div></div>';
   }
   h+='<div class="card"><h3>Access</h3><label class="chk"><input type="checkbox" id="viewopen"'+(d.view_open?' checked':'')+
       '> View without login (Overview and network tabs only - Settings always need the password)</label></div>';
@@ -6703,7 +6558,7 @@ function foldBtn(id){
   return '<button class="btn small" data-fold="'+esc(id)+'" aria-expanded="'+(folded(id)?'false':'true')+'" aria-controls="g-'+esc(id)+'">'+(folded(id)?'Show':
       'Hide')+'</button>';
 }
-const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %'],wfs:[1,10,1,'','']};
+const SLIDE={w:[130,480,10,'Auto',' px'],fs:[70,150,5,'',' %']};
 function slideOut(k,v){const z=SLIDE[k];return (k==='w'?v<=z[0]:!v&&z[3])?z[3]:v+z[4];}
 function slider(id,k,v,label,attrs){
   const z=SLIDE[k],x=k==='w'?Math.max(z[0],v||0):k==='fs'?(v||100):(v||0);
@@ -6727,14 +6582,6 @@ function onSetInput(e){
     S.dirty=true;
     setMsg('Not saved yet');
     return;
-  }
-  if(el.dataset.wf||el.dataset.wfc){
-    const w=d.wf||(d.wf=Object.assign({},WFDEF,{colors:{}}));
-    if(el.dataset.wfc)(w.colors||(w.colors={}))[el.dataset.wfc]=el.value;
-    else if(el.dataset.wf==='on')w.on=el.checked;
-    else if(el.dataset.wf==='speed')w.speed=+el.value;
-    else if(el.dataset.wf==='dir')w.dir=el.value==='up'?'up':'down';
-    S.dirty=true;setMsg('Not saved yet');return;
   }
   if(el.id==='acthide'){(d.active||(d.active={off:[],all:false})).hide=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='favcol'){
@@ -6855,7 +6702,6 @@ function onSetClick(e){
     b.setAttribute('aria-expanded',hide?'false':'true');
     return;
   }
-  if(b.id==='wftest'){S.wfTest=Date.now()+10000;wfTick();return;}
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
     const mx=(S.info&&S.info.max_networks)||40;if(Object.keys(d.networks).length>=mx){setMsg('At most '+mx+' networks',true);return;}
@@ -6904,11 +6750,11 @@ function onSetClick(e){
   if(b.id==='ncshow'){
     d.nc_skip=[];
     S.dirty=true;
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,wf:d.wf,nc_skip:[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,nc_skip:[]});
     return;
   }
   if(b.id==='save'){
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,wf:d.wf,removed:d.removed||[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,removed:d.removed||[]});
   }
 }
 function post(url,body){
@@ -6945,13 +6791,12 @@ function show(tab){
     $('netslab').textContent=solo?'Networks: '+(net(tab.slice(4)).name||tab.slice(4)):pk?'Networks: '+PAGES.find(x=>x[0]===pk)[1]:'Networks';
   }
   $('pg').classList.toggle('on',!!pk);
-  wfLayout();
   if(pk){$('pg').classList.toggle('act',pk==='act');$('pg').classList.toggle('favs',pk==='favs');paintPage();}
   $('ov').classList.toggle('on',tab==='overview');
   $('solo').classList.toggle('on',tab.startsWith('net-'));
   $('set').classList.toggle('on',tab==='settings');
   if(tab.startsWith('net-'))buildSolo();
-  wfTick();
+  fbTick();
   if(tab==='settings'){buildSettings();loadInfo();if(S.pendingMsg){setMsg(S.pendingMsg);S.pendingMsg='';}}
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
   try{localStorage.setItem('lh_tab',tab);}catch(e){}

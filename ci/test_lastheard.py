@@ -1767,24 +1767,26 @@ class NetworkTextSize(unittest.TestCase):
         self.assertNotIn("fs", lh.check_network("tgif", {"name": "TGIF"}, n["tgif"]))
 
 
-class WaterfallSettings(unittest.TestCase):
-    def test_defaults(self):
-        self.assertEqual(lh.check_wf(None), {"on": True, "speed": 5, "dir": "down", "colors": {}})
-
-    def test_values_are_cleaned(self):
-        w = lh.check_wf({"on": False, "speed": 99, "dir": "sideways",
-                         "colors": {"DMR": "#AABBCC", "YSF": "red", "gone": "#000000"}})
-        self.assertEqual(w, {"on": False, "speed": 10, "dir": "down", "colors": {"DMR": "#aabbcc"}})
-        self.assertEqual(lh.check_wf({"speed": 0, "dir": "up"})["speed"], 1)
-        self.assertEqual(lh.check_wf({"dir": "up"})["dir"], "up")
-
-    def test_saved_with_the_settings(self):
+class NoWaterfall(unittest.TestCase):
+    def test_old_setting_is_dropped(self):
         cur = lh.default_settings()
+        self.assertNotIn("wf", cur)
         body = {"slots": cur["slots"], "networks": cur["networks"], "wf": {"on": False, "speed": 3, "dir": "up"}}
-        new = lh.check_settings(body, cur)
-        self.assertEqual(new["wf"], {"on": False, "speed": 3, "dir": "up", "colors": {}})
-        body.pop("wf")
-        self.assertEqual(lh.check_settings(body, new)["wf"]["speed"], 3)
+        self.assertNotIn("wf", lh.check_settings(body, cur))
+        with open(lh.CONF_PATH, "w") as fh:
+            json.dump({"wf": {"on": True}}, fh)
+        try:
+            self.assertNotIn("wf", lh.load_settings())
+        finally:
+            os.remove(lh.CONF_PATH)
+
+    def test_page_keeps_only_the_favorite_boxes(self):
+        page = lh.PAGE
+        for gone in ("<canvas", "id=\"wf\"", "function wfFrame(", "Preview for 10 s", "data-wf=", "WFMODES"):
+            self.assertNotIn(gone, page)
+        for bit in ("function fbBuild(){", "function fbTick(){", "setInterval(fbTick,400);", "#solofav .b.live{",
+                    "b.classList.toggle('live',live.includes(i))"):
+            self.assertIn(bit, page)
 
 
 class RowsKeptFull(unittest.TestCase):
@@ -1953,7 +1955,7 @@ class FeedCase(unittest.TestCase):
         out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout), ["aslfav", "tgif", "hamsunited", "svxlink", "dmr-g1", "brandmeister",
-                                                  "ysf", "p25", "nxdn", "dstar", "m17", "mine"])
+                                                  "ysf", "dstar", "p25", "nxdn", "m17", "mine"])
 
     def test_one_pause_on_every_page(self):
         page = lh.PAGE
@@ -2035,7 +2037,8 @@ class FixedListCase(unittest.TestCase):
     def test_page_orders_favorites(self):
         for bit in ("favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))",
                     "function favEditor(id,nd){", "data-favimp=", "data-favadd=", "data-favdel=", "data-favlinks=",
-                    "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];"):
+                    "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];",
+                    "const REFG={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'},seenG={};"):
             self.assertIn(bit, lh.PAGE)
         for gone in ("function ntList", "favSrcPaint", "data-favsrc", "lh_from", "Node Talker"):
             self.assertNotIn(gone, lh.PAGE)

@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_64_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_65_0_20261221.py`. Newest entries first.
+
+## 0.65.0 (2026-12-21)
+
+- **The waterfall is gone; the scrolling list of favorites stays.** A network's page keeps its row of favorite boxes under the table, which scrolls sideways when there are many. A box glows while that favorite is on the air, is outlined while it is tuned, and tunes it when tapped. The waterfall picture, its Settings card (on/off, speed, direction, mode colours) and the Preview button are removed; the saved `wf` setting is dropped. With no waterfall, the Favorites column on Overview and the cards on the Favorites page show again (the column can still be hidden in Settings).
+- **Reflectors are grouped by mode in Settings.** Each reflector keeps its own card, and the cards of one mode sit together in one group (YSF, D-STAR, P25, NXDN and M17 reflectors, in the same order as the Networks menu), with how many there are and how many are running, and a Show/Hide button for the whole group.
 
 ## 0.64.0 (2026-12-21)
 
