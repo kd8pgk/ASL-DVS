@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_73_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_74_0_20261221.py`. Newest entries first.
+
+## 0.74.0 (2026-12-21)
+
+- **AllStar shows who is talking on your hubs.** A hub has no radio of its own, so AllStarLink almost never shows it keyed and Last Heard saw little but "key-ups between checks". It now reads AllStarLink's keyed list (every 5 seconds; the list itself refreshes about every 15 to 20 seconds): a node that is transmitting and is linked to one of your hubs shows with its callsign, its town and its node number, live until it unkeys, then with how long it talked. Each hub's own record is read once a minute for its links and its key-up count; key-ups the keyed list did not catch still show as "key-ups between checks".
+- **EchoLink favorites are watched through AllStar.** Node Controller's `[ECHO]` favorites join the AllStar Favorites list (a node already set up gets them once). AllStar names an EchoLink node 3 and its six-digit number, so a talker shows on an EchoLink favorite when it is linked to that EchoLink node, or to one of your hubs the EchoLink node is linked to (ECR's EchoLink 927382 rides on hub 45192, for example). EchoLink nodes not linked to AllStar cannot be seen: EchoLink's own pages only say whether a station is on, never who is talking.
+- **Clicking an EchoLink row tunes that favorite** (a Node Controller EchoLink connect). The callsign links to the talker's own AllStar page.
+- **SvxLink: a talker who keys again right away no longer overlaps.** A new key-up closed the last row only when it was noticed, so it could run past the start of the next one; it now ends where the next one starts. A talker missing from the dashboard for a single check (BUFFALO on the North America reflector does this) no longer splits one transmission into two rows.
+- **AllStar's stats answer is given 30 seconds** (it was 15): a hub record that is not cached can take over 20 seconds.
 
 ## 0.73.0 (2026-12-21)
 

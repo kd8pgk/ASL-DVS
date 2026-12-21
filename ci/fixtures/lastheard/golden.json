@@ -676,6 +676,14 @@
        "module": "",
        "net": "",
        "num": "2560"
+      },
+      {
+       "label": "Echo test",
+       "links": [],
+       "mode": "EchoLink",
+       "module": "",
+       "net": "",
+       "num": "9999"
       }
      ],
      "history": 10,
@@ -685,7 +693,7 @@
       "ASL"
      ],
      "poll": 3,
-     "tgs": "2560",
+     "tgs": "2560, 3009999",
      "type": "aslnodes",
      "url": "https://stats.allstarlink.org"
     },
@@ -955,6 +963,16 @@
        "aslfav"
       ],
       "num": "2560"
+     },
+     {
+      "label": "Echo test",
+      "mode": "EchoLink",
+      "module": "",
+      "net": "",
+      "nets": [
+       "aslfav"
+      ],
+      "num": "9999"
      },
      {
       "label": "America Link",
@@ -2824,8 +2842,8 @@
     "100 %",
     "Every 3 s, 10 rows",
     "Check every (seconds)",
-    "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 3 seconds per node. BrandMeister, TGIF and FDMR are live.",
-    "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 3 seconds per node. BrandMeister, TGIF and FDMR are live.",
+    "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 5 seconds (its keyed list, which also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.",
+    "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 5 seconds (its keyed list, which also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.",
     "Past key-ups loaded on connect",
     "BrandMeister and TGIF, when the feed connects.",
     "BrandMeister and TGIF, when the feed connects.",
@@ -4626,6 +4644,21 @@
   "fav:6": {
    "code": 200,
    "reply": {
+    "message": "Tuned 9999",
+    "ok": true
+   },
+   "sent": [
+    {
+     "action": "connect",
+     "mode": "EchoLink",
+     "name": "Echo test",
+     "node": "9999"
+    }
+   ]
+  },
+  "fav:7": {
+   "code": 200,
+   "reply": {
     "message": "Tuned US-AMERICA",
     "ok": true
    },
@@ -4638,7 +4671,7 @@
     }
    ]
   },
-  "fav:7": {
+  "fav:8": {
    "code": 200,
    "reply": {
     "message": "Tuned REF001CL",
@@ -4653,7 +4686,7 @@
     }
    ]
   },
-  "fav:8": {
+  "fav:9": {
    "code": 200,
    "reply": {
     "message": "Tuned None",
@@ -4667,14 +4700,6 @@
      "reflector": "M17-USA"
     }
    ]
-  },
-  "fav:9": {
-   "code": 404,
-   "reply": {
-    "error": "That favorite is gone - the list changed.",
-    "ok": false
-   },
-   "sent": []
   },
   "net:brandmeister:3100:": {
    "code": 200,
