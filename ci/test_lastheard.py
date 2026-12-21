@@ -647,6 +647,34 @@ class SvxLinkCase(unittest.TestCase):
         self.assertEqual([t for t, u in asked if u == "lastheard_data"], [1000.0, 1026.0, 1056.0])
         self.assertEqual(lh.HUB.status["svxlink"]["msg"], "Live (every 2s)")
 
+    def test_new_key_up_and_a_missed_poll(self):
+        lh.HUB.settings = lh.default_settings()
+        pass_all(self)
+        lh.HUB.rows.clear()
+        clock = [1000.0]
+        seq = {1000: (990, 10), 1002: (1000, 2), 1004: None, 1006: (1000, 6), 1008: None}
+
+        class Stop:
+            def is_set(self):
+                return clock[0] >= 1010
+
+            def wait(self, t=None):
+                clock[0] += t
+                return self.is_set()
+
+        def get(url, timeout=20):
+            if url.endswith("/api/status"):
+                cur = seq.get(int(clock[0]))
+                return svx_status({"BUFFALO": (3167813, int(clock[0]) - cur[0])} if cur else {})
+            return {"entries": []}
+        feed = lh.SvxFeed("svxlink", dict(lh.DEFAULT_NETWORKS["svxlink"], url="https://svx.invalid/", poll=2))
+        feed.stopping = Stop()
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get), \
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
+            feed.run()
+        rows = sorted(lh.HUB.rows["svxlink"].values(), key=lambda r: r["t"])
+        self.assertEqual([(r["t"], r["dur"], r["live"]) for r in rows], [(990, 10, False), (1000, 6, False)])
+
     def test_poll_comes_from_the_all_networks_card(self):
         with open(lh.CONF_PATH, "w") as fh:
             json.dump({"feeds": {"poll": 9}, "networks": {"svxlink": {"poll": 5}, "hamsunited": {"poll": 5},

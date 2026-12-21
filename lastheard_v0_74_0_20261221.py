@@ -3164,6 +3164,7 @@ def svx_talkers(data, now=None):
 class SvxFeed(Feed):
     SAME_SEC = 90
     HIST_SEC = 30
+    BACK_SEC = 15
 
     def run(self):
         base = (self.nd.get("url") or "").rstrip("/")
@@ -3176,24 +3177,35 @@ class SvxFeed(Feed):
             every = 2.0
         live = {}
         done = []
+        ended = {}
         hist_at = 0.0
         while not self.stopping.is_set():
             try:
                 now = time.time()
+                for call in [c for c, (_, at) in ended.items() if now - at > self.BACK_SEC]:
+                    del ended[call]
                 talk = svx_talkers(http_get_json(base + "/api/status", timeout=15), now)
                 for call, row in list(live.items()):
                     cur = talk.get(call)
                     if cur and cur["tg"] == row["tg"] and abs(cur["start"] - row["t"]) <= 5:
                         continue
-                    row = dict(row, live=False, dur=max(row.get("dur") or 0, int(now - row["t"])))
+                    dur = max(1, row.get("dur") or 0)
+                    if cur:
+                        dur = max(1, min(dur, cur["start"] - row["t"]))
+                    row = dict(row, live=False, dur=dur)
                     self.emit(row)
                     done.append((call, row["tg"], row["t"]))
+                    ended[call] = (row, now)
                     del live[call]
                     hist_at = min(hist_at, now - self.HIST_SEC + 5)
                 for call, cur in talk.items():
                     if call in live:
-                        if live[call]["dur"] != cur["dur"]:
-                            live[call] = dict(live[call], dur=cur["dur"])
+                        live[call] = dict(live[call], dur=max(cur["dur"], int(now - live[call]["t"])))
+                        continue
+                    old, at = ended.pop(call, (None, 0))
+                    if old and old["tg"] == cur["tg"] and abs(cur["start"] - old["t"]) <= 5 and now - at <= self.BACK_SEC:
+                        live[call] = dict(old, live=True, dur=max(cur["dur"], int(now - old["t"])))
+                        self.emit(dict(old, live=True, dur=None))
                         continue
                     row = {"k": "svx:%s:%s:%d" % (call, cur["tg"], cur["start"]), "t": cur["start"],
                            "call": call, "name": "", "id": None, "tg": cur["tg"], "tgname": "",
