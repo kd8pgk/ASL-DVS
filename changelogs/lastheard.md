@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_72_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_73_0_20261221.py`. Newest entries first.
+
+## 0.73.0 (2026-12-21)
+
+- **FCS rooms are watched.** Node Controller's `[FCS]` favorites (FCS002-90 America-Link, FCS001-05 Great-Britain and so on) are read once and give one network per FCS server, shown together on an FCS page like the other reflectors. Each server's activity page (`_monitor.html`, or under `/ycs/` as on FCS004) is read every 8 seconds: who is on air now and the last heard list, for your rooms only.
+- **A node already set up gets its FCS favorites too**, filled once from Node Controller without touching the other modes.
+- **Clicking an FCS favorite tunes it as Node Controller does**: a YSF tune of the six-digit room (900290 for FCS002-90).
 
 ## 0.72.0 (2026-12-21)
 

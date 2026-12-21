@@ -1107,6 +1107,89 @@ class DstarCase(unittest.TestCase):
         self.assertEqual(len(calls), 3)
 
 
+
+FCS_PAGE = ("<h1><strong>USER ACTIV</strong></h1>(Version F.11.24) 2026-12-17 19:00:25</div>"
+            "<table><tr><th>NR</th><th>TIME</th><th>DUR</th><th>FROM</th><th>RPTR</th><th>CALL</th><th>DG-ID</th></tr>"
+            "<tr class='trow'><td>1</td><td>2026-12-17 19:00:20</td><td>0.0</td><td>FCS</td><td>FCS00290</td>"
+            "<td>KE9AEK</td><td>90</td></tr>"
+            "<tr><td>USER LASTHEARD</td></tr>"
+            "<tr><th>NR</th><th>TIME</th><th>DUR</th><th>FROM</th><th>RPTR</th><th>CALL</th><th>DG-ID</th></tr>"
+            "<tr><td>2</td><td>2026-12-17 18:59:00</td><td>4.0</td><td>FCS</td><td>FCS00290</td><td>K7RAN</td>"
+            "<td>90</td></tr><tr><td>3</td><td>2026-12-17 18:40:00</td><td>2.0</td><td>FCS</td><td>FCS00237</td>"
+            "<td>W8ABC</td><td>37</td></tr><tr><td>4</td><td>bad</td><td></td><td></td><td>FCS00290</td><td>X</td>"
+            "<td></td></tr></table>")
+
+
+class FcsCase(unittest.TestCase):
+    NOW = utc(2026, 12, 17, 18, 0, 30)
+
+    def test_room_numbers(self):
+        self.assertEqual([lh.fcs_num(x) for x in ("900290", "FCS00290", "FCS002-90", "fcs 002 90", "00290")],
+                         ["900290"] * 5)
+        self.assertEqual([lh.fcs_num(x) for x in ("000000", "FCS00000", "FCS00200", "9002900", "x", "")], [""] * 6)
+        self.assertEqual((lh.fcs_ref("900290"), lh.fcs_room("900290")), ("FCS002", "FCS00290"))
+        self.assertEqual(lh.fcs_guess_url("900290"), "https://fcs002.xreflector.net")
+        self.assertEqual(lh.fcs_guess_url("900105"), "http://fcs001.xreflector.net")
+        self.assertEqual(lh.fcs_guess_url("909901"), "http://fcs099.xreflector.net")
+
+    def test_activity_page(self):
+        rows = lh.fcs_monitor(FCS_PAGE, self.NOW)
+        self.assertEqual([(r["call"], r["mod"], r["live"], r["t"]) for r in rows],
+                         [("KE9AEK", "FCS00290", True, utc(2026, 12, 17, 18, 0, 20)),
+                          ("K7RAN", "FCS00290", False, utc(2026, 12, 17, 17, 59)),
+                          ("W8ABC", "FCS00237", False, utc(2026, 12, 17, 17, 40))])
+        noclock = FCS_PAGE.replace("(Version F.11.24) 2026-12-17 19:00:25", "")
+        self.assertEqual(lh.fcs_monitor(noclock, self.NOW)[1]["t"], utc(2026, 12, 17, 17, 59))
+        with self.assertRaises(ValueError):
+            lh.fcs_monitor("<table><tr><th>x</th></tr></table>", self.NOW)
+        r = lh.FcsFeed.board_row(("900290",), {"label": "America Link"}, rows)
+        self.assertEqual((r["k"], r["tg"], r["ref"], r["call"], r["live"]),
+                         ("fcs:900290", "900290", "FCS002", "KE9AEK", True))
+        r = lh.FcsFeed.board_row(("900237",), {"label": "x"}, rows)
+        self.assertEqual((r["call"], r["live"]), ("W8ABC", False))
+        self.assertEqual(lh.FcsFeed.board_row(("900299",), {"label": "x"}, rows)["call"], "")
+
+    def test_feed_tries_the_ycs_folder_and_shares_one_page(self):
+        asked = []
+
+        def fake(u, *a):
+            asked.append(u)
+            if not u.endswith("/ycs/_monitor.html"):
+                raise OSError("404")
+            return FCS_PAGE
+        feed = lh.FcsFeed("fcs", dict(lh.DEFAULT_NETWORKS["fcs"]))
+        with unittest.mock.patch.object(lh, "http_get_text", fake):
+            self.assertEqual(len(feed.read("http://fcs004.example/", {}, self.NOW)), 3)
+            feed.read("http://fcs004.example/", {}, self.NOW + 2)
+        self.assertEqual(asked, ["http://fcs004.example/_monitor.html", "http://fcs004.example/ycs/_monitor.html"])
+        self.assertIs(lh.FEED_CLASSES["fcs"], lh.FcsFeed)
+
+    def test_filled_later_tuned_as_ysf(self):
+        path = os.path.join(TMP, "fcsfavs.conf")
+        with open(path, "w") as fh:
+            fh.write("[FCS]\nnetwork_url=http://xreflector.net\nFCS002-90 America-Link|900290|"
+                     "https://fcs002.xreflector.net\nFCS001-05 GB|900105|http://fcs001.xreflector.net\n"
+                     "FCS001-02 Europe|900102|\nblank|000000\n")
+        s = lh.default_settings()
+        s["favs_filled"] = True
+        with unittest.mock.patch.object(lh, "NC_CONF", path):
+            self.assertTrue(lh.fill_favs_once(s))
+            self.assertFalse(lh.fill_favs_once(s))
+        n = s["networks"]
+        self.assertEqual(s["favs_more"], ["FCS"])
+        self.assertNotIn("fcs", n)
+        self.assertEqual([(f["num"], f["links"]) for f in n["fcs-fcs001"]["favs"]],
+                         [("900105", ["http://fcs001.xreflector.net"]), ("900102", [])])
+        self.assertEqual((n["fcs-fcs002"]["name"], n["fcs-fcs002"]["reflector"]), ("FCS002", "FCS002"))
+        feed = lh.FcsFeed("fcs-fcs001", n["fcs-fcs001"])
+        self.assertEqual([feed.candidates(k[0], v, {}) for k, v in feed.watched()],
+                         [["http://fcs001.xreflector.net"], ["http://fcs001.xreflector.net"]])
+        it = dict(lh.fav_full(n["fcs-fcs002"]["favs"][0]), nets=["fcs-fcs002"])
+        self.assertEqual(lh.fav_body("nc", it, None, {}),
+                         ({"action": "dvs-tune", "mode": "YSF", "tg": "900290", "name": "FCS002-90 America-Link"}, ""))
+        self.assertEqual(lh.check_fav({"mode": "FCS", "num": "FCS003-15"}, "x")["num"], "900315")
+
+
 class YsfCase(unittest.TestCase):
     NOW = utc(2026, 12, 17, 17, 0, 30)
 
@@ -1232,17 +1315,17 @@ class NetworkCapCase(unittest.TestCase):
 
     def test_built_ins_and_seventeen_dmr_networks_save(self):
         cur = self.auto_nets(lh.default_settings(), 17)
-        self.assertEqual(len(cur["networks"]), 27)
+        self.assertEqual(len(cur["networks"]), 28)
         new = lh._deepcopy(cur)
         out = lh.check_settings(new, cur)
-        self.assertEqual(len(out["networks"]), 27)
+        self.assertEqual(len(out["networks"]), 28)
 
     def test_over_the_cap_is_refused_with_the_count(self):
         cur = lh.default_settings()
         new = self.auto_nets(lh._deepcopy(cur), lh.MAX_NETWORKS)
         with self.assertRaises(lh.SettingsError) as e:
             lh.check_settings(new, cur)
-        self.assertIn("at most %d networks (%d given)" % (lh.MAX_NETWORKS, lh.MAX_NETWORKS + 10), str(e.exception))
+        self.assertIn("at most %d networks (%d given)" % (lh.MAX_NETWORKS, lh.MAX_NETWORKS + 11), str(e.exception))
 
     def test_load_trims_the_last_auto_networks(self):
         s = self.auto_nets(lh.default_settings(), lh.MAX_NETWORKS)
@@ -2108,7 +2191,7 @@ class FeedCase(unittest.TestCase):
         out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout), ["aslfav", "tgif", "hamsunited", "svxlink", "dmr-g1", "brandmeister",
-                                                  "ysf", "dstar", "p25", "nxdn", "m17", "mine"])
+                                                  "ysf", "dstar", "p25", "nxdn", "m17", "fcs", "mine"])
 
     def test_one_pause_on_every_page(self):
         page = lh.PAGE
@@ -2193,8 +2276,8 @@ class FixedListCase(unittest.TestCase):
                     "favOrder().map(i=>favHtml(items[i],i,now))",
                     "key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}",
                     "function favEditor(id,nd){", "data-favimp=", "data-favadd=", "data-favdel=", "data-favlinks=",
-                    "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];",
-                    "const REFG=MODES,seenG={};", "const MODES={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};",
+                    "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17','FCS'];",
+                    "const REFG=MODES,seenG={};", "const MODES={ysf:'YSF',fcs:'FCS',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};",
                     "v:'m:'+t,label:MODES[t]", "function soloIds(){", "No favorites yet, so nothing is shown",
                     "<h3>All networks</h3>", "feeds:d.feeds,removed:"):
             self.assertIn(bit, lh.PAGE)

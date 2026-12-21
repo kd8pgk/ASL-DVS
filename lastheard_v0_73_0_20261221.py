@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.72.0"
+VERSION = "0.73.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1227,6 +1227,10 @@ DEFAULT_NETWORKS = OrderedDict([
         "name": "NXDN", "type": "nxdn", "enabled": True, "poll": 30,
         "tgs": "",
     }),
+    ("fcs", {
+        "name": "FCS", "type": "fcs", "enabled": True, "poll": 30,
+        "tgs": "",
+    }),
     ("aslfav", {
         "name": "AllStar Favorites", "type": "aslnodes", "enabled": True,
         "url": "https://stats.allstarlink.org", "poll": 15,
@@ -1267,7 +1271,7 @@ def default_settings():
     nets = _deepcopy(DEFAULT_NETWORKS)
     s = {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
          "active": check_active(None, nets), "favs": check_favs(None), "feeds": check_feeds(None),
-         "server": dict(DEFAULT_SERVER), "favs_filled": False, "seeded": False, "dropped": []}
+         "server": dict(DEFAULT_SERVER), "favs_filled": False, "seeded": False, "favs_more": [], "dropped": []}
     tidy_all(s)
     return s
 
@@ -1277,7 +1281,7 @@ FEED_MAX = 200
 FEED_MIN = 5
 KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"column": True}
-BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn")
+BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn", "fcs")
 DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10}
 FEEDS_SPEC = {"poll": (1, 600), "history": (0, 500), "keep": (5, 1000)}
 NET_GONE = ("calls", "all_tgs", "webview", "page_url", "reload", "page_w", "crop_x", "crop_y", "crop_w",
@@ -1425,6 +1429,8 @@ def load_settings():
             s["slots"] = ([x for x in DEFAULT_SLOTS if x in s["networks"]] + [""] * 4)[:4]
     s["favs_filled"] = disk.get("favs_filled") is True
     s["seeded"] = disk.get("seeded") is True
+    more = disk.get("favs_more")
+    s["favs_more"] = [m for m in FILL_LATER if isinstance(more, list) and m in more]
     if not s["favs_filled"] and isinstance(disk.get("lh_from"), dict):
         s["lh_from"] = {k: v for k, v in disk["lh_from"].items() if isinstance(k, str) and isinstance(v, str)}
     srv = disk.get("server")
@@ -1615,7 +1621,8 @@ def check_settings(new, cur):
     favs = check_favs(new["favs"] if "favs" in new else cur.get("favs"))
     out = {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
            "active": active, "favs": favs, "feeds": feeds, "server": dict(cur.get("server") or DEFAULT_SERVER),
-           "favs_filled": cur.get("favs_filled") is True, "seeded": cur.get("seeded") is True, "dropped": dropped}
+           "favs_filled": cur.get("favs_filled") is True, "seeded": cur.get("seeded") is True,
+           "favs_more": [m for m in FILL_LATER if m in (cur.get("favs_more") or [])], "dropped": dropped}
     if not out["favs_filled"] and cur.get("lh_from"):
         out["lh_from"] = dict(cur["lh_from"])
     return out
@@ -4359,11 +4366,115 @@ class DstarFeed(BoardFeed):
         return dash_read(html, mem, now)
 
 
-BOARD_FEEDS = {"M17": M17Feed, "YSF": YsfFeed, "DSTAR": DstarFeed, "P25": P25Feed, "NXDN": NxdnFeed}
+FCS_SCHEMES = {"001": "http", "002": "https", "003": "http", "004": "http"}
+FCS_ZONE = "Europe/Berlin"
+
+
+def fcs_num(v):
+    t = "".join(str(v or "").upper().split()).replace("-", "")
+    if t.startswith("FCS"):
+        t = t[3:]
+    if not t.isdigit():
+        return ""
+    if len(t) == 6 and t.startswith("9"):
+        t = t[1:]
+    if len(t) > 5:
+        return ""
+    t = t.zfill(5)
+    return "9" + t if int(t[:3]) and int(t[3:]) else ""
+
+
+def fcs_ref(num):
+    return "FCS" + num[1:4] if len(num) == 6 else ""
+
+
+def fcs_room(num):
+    return "FCS" + num[1:6] if len(num) == 6 else ""
+
+
+def fcs_guess_url(num):
+    sid = num[1:4] if len(num) == 6 else ""
+    return "%s://fcs%s.xreflector.net" % (FCS_SCHEMES.get(sid, "http"), sid) if sid else ""
+
+
+def fcs_monitor(html, now):
+    p = parse_html(_DashTables(), html)
+    m = re.search(r"\(Version[^)]*\)\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", html)
+    clock = m17_clock(m.group(1))[0] if m else None
+    off = m17_round(clock - now) if clock is not None else None
+    if off is None or abs(off) > 14 * 3600:
+        tz = zone_of(FCS_ZONE)
+        off = int(_dt.datetime.fromtimestamp(now, tz).utcoffset().total_seconds()) if tz else 0
+    found, out = 0, []
+    for tbl in p.tables:
+        idx = None
+        for r in tbl[:200]:
+            heads = [" ".join(h.upper().split()) for h in r]
+            if all(w in heads for w in ("TIME", "CALL", "RPTR")):
+                found += 1
+                idx = (heads.index("TIME"), heads.index("CALL"), heads.index("RPTR"),
+                       heads.index("DG-ID") if "DG-ID" in heads else None)
+                continue
+            if idx is None or len(r) <= max(idx[:3]) or len(out) >= 80:
+                continue
+            ti, ci, ri, gi = idx
+            call, naive = dstar_call(r[ci]), m17_clock(r[ti])[0]
+            room = "".join(r[ri].upper().split())
+            if not call or naive is None or not re.match(r"^FCS\d{5}$", room):
+                continue
+            out.append({"call": call, "mod": room, "t": min(int(now), naive - off), "tzq": False, "clock": "",
+                        "via": (r[gi] if gi is not None and len(r) > gi else "")[:24], "live": found == 1})
+    if not found:
+        raise ValueError("no activity list on the FCS dashboard")
+    out.sort(key=lambda x: (x["live"], x["t"]), reverse=True)
+    return out
+
+
+class FcsFeed(BoardFeed):
+    MODE = "FCS"
+    EMPTY = "No FCS favorites to watch - add some on its card in Settings"
+    NO_URL = "No dashboard address for this FCS server"
+    PAGE_SEC = 8
+
+    @classmethod
+    def watch_list(cls, items, extra=()):
+        return board_watch(items, "FCS")
+
+    @classmethod
+    def board_row(cls, key, info, got, err=""):
+        num = key[0]
+        room = fcs_room(num)
+        r = next((x for x in got if x["mod"] == room), None) if got else None
+        return board_base("fcs:%s" % num, num, info["label"], r, err, ref=fcs_ref(num))
+
+    def guess_url(self, ref, info, hosts):
+        return fcs_guess_url(ref)
+
+    def read(self, url, mem, now):
+        pages = getattr(self, "_pages", None)
+        if pages is None:
+            pages = self._pages = {}
+        last = pages.get(url)
+        if last and now - last[0] < self.PAGE_SEC:
+            return last[1]
+        base = url.rstrip("/")
+        err = None
+        for page in (base + "/_monitor.html", base + "/ycs/_monitor.html"):
+            try:
+                rows = fcs_monitor(http_get_text(page, "text/html", 15, 2 * 1024 * 1024), now)
+            except Exception as e:
+                err = err or e
+                continue
+            pages[url] = (now, rows)
+            return rows
+        raise err
+
+
+BOARD_FEEDS = {"M17": M17Feed, "YSF": YsfFeed, "DSTAR": DstarFeed, "P25": P25Feed, "NXDN": NxdnFeed, "FCS": FcsFeed}
 FEED_CLASSES = {"bm": SocketIOFeed, "socketio": SocketIOFeed, "json": JsonPollFeed,
                 "html": HtmlTableFeed, "fdmr": FdmrFeed, "tgif": TgifFeed, "hu": HamUnitedFeed,
                 "svx": SvxFeed, "aslnodes": AslStatsFeed, "m17": M17Feed, "ysf": YsfFeed, "dstar": DstarFeed,
-                "p25": P25Feed, "nxdn": NxdnFeed}
+                "p25": P25Feed, "nxdn": NxdnFeed, "fcs": FcsFeed}
 
 
 def parse_tgnames(data):
@@ -4543,7 +4654,8 @@ def fav_nc(settings=None):
 
 FAV_MAX = 200
 FAV_SECTIONS = {"STFU": "STFU", "DMR": "DMR", "ASL": "ASL", "ECHO": "EchoLink", "SVX": "SVX", "YSF": "YSF",
-                "P25": "P25", "NXDN": "NXDN", "DSTAR": "DSTAR", "XLX": "DSTAR", "M17": "M17", "ZELLO": "ZELLO"}
+                "P25": "P25", "NXDN": "NXDN", "DSTAR": "DSTAR", "XLX": "DSTAR", "M17": "M17", "ZELLO": "ZELLO",
+                "FCS": "FCS"}
 FAV_DVS = ("STFU", "DMR", "YSF", "P25", "NXDN", "DSTAR")
 
 
@@ -4553,6 +4665,8 @@ def _fav_num(mode, val):
         return str(int(v)) if v.isdigit() and len(v) <= 9 and int(v) else ""
     if mode == "ZELLO":
         return v[:60]
+    if mode == "FCS":
+        return fcs_num(v)
     if mode == "YSF" and ":" in v:
         return v[:64] if all(ch.isalnum() or ch in "-_.:[]" for ch in v) else ""
     v = v.upper()
@@ -4611,7 +4725,7 @@ def fav_items(path=None):
         if mode == "YSF":
             ref = ysf_ref(name)
         urls = []
-        if mode in ("YSF", "DSTAR", "P25", "NXDN") and len(parts) >= 3:
+        if mode in ("YSF", "DSTAR", "P25", "NXDN", "FCS") and len(parts) >= 3:
             urls = fav_dash_urls(*parts[2:])
         if mode == "M17":
             if len(parts) >= 4:
@@ -4644,10 +4758,11 @@ def fav_items(path=None):
     return out
 
 
-REF_MODES = ("M17", "YSF", "DSTAR", "P25", "NXDN")
+REF_MODES = ("M17", "YSF", "DSTAR", "P25", "NXDN", "FCS")
+FILL_LATER = ("FCS",)
 FAV_NET_TYPES = {"ASL": "aslnodes", "SVX": "svx", "M17": "m17", "YSF": "ysf", "DSTAR": "dstar", "P25": "p25",
-                 "NXDN": "nxdn"}
-NET_FAV_MODES = ("STFU", "DMR", "ASL", "SVX", "YSF", "P25", "NXDN", "DSTAR", "M17")
+                 "NXDN": "nxdn", "FCS": "fcs"}
+NET_FAV_MODES = ("STFU", "DMR", "ASL", "SVX", "YSF", "P25", "NXDN", "DSTAR", "M17", "FCS")
 NET_FAV_MAX = 200
 FAV_LINKS_MAX = 6
 FAV_INDEX_MAX = MAX_NETWORKS * NET_FAV_MAX
@@ -4705,7 +4820,8 @@ def check_fav(x, label):
 
 
 FAV_MODE_NAMES = {"STFU": "talkgroup", "DMR": "talkgroup", "ASL": "node", "SVX": "talkgroup", "YSF": "reflector",
-                  "P25": "talkgroup", "NXDN": "talkgroup", "DSTAR": "reflector", "M17": "reflector"}
+                  "P25": "talkgroup", "NXDN": "talkgroup", "DSTAR": "reflector", "M17": "reflector",
+                  "FCS": "room"}
 
 
 def check_net_favs(v, label):
@@ -4739,12 +4855,16 @@ def fav_full(f):
             it["ref"] = r
     if it["mode"] == "DSTAR":
         it["ref"], it["dmod"] = dstar_split(it["num"])
+    if it["mode"] == "FCS":
+        it["ref"] = fcs_ref(it["num"])
     return it
 
 
 def ref_key(it):
     if it["mode"] == "DSTAR":
         return dstar_split(it["num"])[0]
+    if it["mode"] == "FCS":
+        return fcs_ref(it["num"])
     return it["num"].upper()
 
 
@@ -4821,7 +4941,7 @@ def reflector_id(mode, ref, nets):
 def reflector_name(mode, ref, its):
     if len(its) == 1 and mode in ("YSF", "P25", "NXDN"):
         return its[0]["label"][:24]
-    if mode == "DSTAR":
+    if mode in ("DSTAR", "FCS"):
         return ref[:24]
     if mode == "M17":
         return ref[:24]
@@ -4846,16 +4966,49 @@ def apply_old_from(favs, over):
 
 def fill_favs_once(settings, fav=None):
     if settings.get("favs_filled"):
-        return False
+        return fill_later(settings)
     items = fav_items(NC_CONF)
     if items is None:
         return False
     fav = fav if fav is not None else read_nc_favorites(NC_CONF)
     nets = settings["networks"]
     over = settings.pop("lh_from", None) or {}
+    make_reflectors(settings, items, REF_MODES)
+    for nid, nd in nets.items():
+        if nd.get("reflector") or (net_kind(nid, nd) in REF_MODES and nid in DEFAULT_NETWORKS):
+            continue
+        nd["favs"] = [f for f in nc_offer(nid, nd, items, fav) if not f.get("general")]
+    for nd in nets.values():
+        apply_old_from(nd.get("favs") or [], over)
+    settings["favs_filled"] = True
+    settings["favs_more"] = list(FILL_LATER)
+    log_event("Favorites: filled once from Node Controller (%d reflector entries made)" % sum(
+        1 for nd in nets.values() if nd.get("reflector")))
+    return True
+
+
+def fill_later(settings):
+    todo = [m for m in FILL_LATER if m not in (settings.get("favs_more") or [])]
+    if not todo:
+        return False
+    items = fav_items(NC_CONF)
+    if items is None:
+        return False
+    made = make_reflectors(settings, items, todo)
+    settings["favs_more"] = [m for m in FILL_LATER if m in (settings.get("favs_more") or []) or m in todo]
+    for mode in todo:
+        n = sum(1 for nd in settings["networks"].values() if nd.get("reflector") and nd.get("type") == FAV_NET_TYPES[mode])
+        log_event("Favorites: %s filled once from Node Controller (%d entr%s made)" % (
+            mode, n, "y" if n == 1 else "ies") if mode in made or n else
+            "Favorites: no %s favorites in Node Controller" % mode)
+    return True
+
+
+def make_reflectors(settings, items, modes):
+    nets = settings["networks"]
     groups = OrderedDict()
     for it in items:
-        if it["mode"] in REF_MODES:
+        if it["mode"] in modes:
             groups.setdefault((it["mode"], ref_key(it)), []).append(it)
     made = OrderedDict()
     have = {(net_kind(n, d), str(d.get("reflector") or "").upper()) for n, d in nets.items() if d.get("reflector")}
@@ -4875,16 +5028,7 @@ def fill_favs_once(settings, fav=None):
         if old not in dropped:
             dropped.append(old)
         settings["slots"] = [first if x == old else x for x in settings["slots"]]
-    for nid, nd in nets.items():
-        if nd.get("reflector") or (net_kind(nid, nd) in REF_MODES and nid in DEFAULT_NETWORKS):
-            continue
-        nd["favs"] = [f for f in nc_offer(nid, nd, items, fav) if not f.get("general")]
-    for nd in nets.values():
-        apply_old_from(nd.get("favs") or [], over)
-    settings["favs_filled"] = True
-    log_event("Favorites: filled once from Node Controller (%d reflector entries made)" % sum(
-        1 for nd in nets.values() if nd.get("reflector")))
-    return True
+    return made
 
 
 def fav_auto_from(it, feed=None, hosts=None):
@@ -5455,6 +5599,8 @@ def fav_body(src, it, fav, status):
         return {"action": "m17-connect", "reflector": num, "module": it["module"] or "@ALL", "name": label}, ""
     if m == "ZELLO":
         return None, "Zello channels tune from Node Controller's own page."
+    if m == "FCS":
+        return {"action": "dvs-tune", "mode": "YSF", "tg": num, "name": label}, ""
     body = {"action": "dvs-tune", "mode": m, "tg": num, "name": label}
     if m == "DMR":
         servers = [x for x in (fav or {}).get("servers", []) if not is_placeholder(x)]
@@ -6111,10 +6257,10 @@ function link(n,r){
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){return net(n).type==='aslnodes';}
-function isM17T(t){return ['m17','ysf','dstar','p25','nxdn'].includes(t);}
+function isM17T(t){return ['m17','ysf','dstar','p25','nxdn','fcs'].includes(t);}
 function isM17(n){return isM17T(net(n).type);}
 function tgText(n,r){
-  return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?
+  return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='fcs'?(r.ref&&/^9\d{5}$/.test(String(r.tg))?r.ref+'-'+String(r.tg).slice(4):r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?
       ('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);
 }
 function tCell(n,r){return r.fx&&!r.t?'\u2014':!isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
@@ -6132,9 +6278,9 @@ function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
 const FAV_RECENT=3600;
 function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
-const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
+const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello',FCS:'FCS'};
 function favNum(it){
-  return it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:
+  return it.mode==='FCS'&&/^9\d{5}$/.test(it.num)?'FCS'+it.num.slice(1,4)+'-'+it.num.slice(4):it.mode==='YSF'&&it.ref?it.ref:it.mode==='DSTAR'&&it.ref?it.ref+(it.dmod?' '+it.dmod:''):it.mode==='ASL'||it.mode==='EchoLink'?'Node '+it.num:
       it.mode==='M17'?it.num+(it.module&&it.module!=='@ALL'?' '+it.module:''):it.mode==='ZELLO'||it.mode==='YSF'||it.mode==='DSTAR'?it.num:'TG '+it.num;
 }
 function favHeard(it){
@@ -6144,7 +6290,7 @@ function favHeard(it){
     if(!st)return;
     (st.rows||[]).concat(st.air||[]).forEach(r=>{
       if(shortR(r))return;
-      if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode===
+      if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='FCS'||it.mode===
           'NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;
       if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};
     });
@@ -6186,7 +6332,7 @@ function favTune(btn,i){
 }
 function favMatch(it,n,r){
   if(!(it.nets||[]).includes(n)||!r||!r.tg)return false;
-  return it.mode==='M17'?String(r.tg)===it.num&&(r.mod||'@ALL')===(it.module||'@ALL'):['YSF','DSTAR','P25','NXDN'].includes(it.mode)?String(r.tg)===it.num:
+  return it.mode==='M17'?String(r.tg)===it.num&&(r.mod||'@ALL')===(it.module||'@ALL'):['YSF','DSTAR','P25','NXDN','FCS'].includes(it.mode)?String(r.tg)===it.num:
       false;
 }
 function boardFav(n,r){const items=(S.favs&&S.favs.items)||[];for(let i=0;i<items.length;i++)if(favMatch(items[i],n,r))return i;return -1;}
@@ -6238,11 +6384,11 @@ function openTune(btn,n,num,nm){
 function buildTabs(){
   $('tabs').innerHTML='<button role="tab" data-tab="overview" aria-selected="false">Overview</button><button role="tab" id="netsbtn" aria-haspopup="menu" aria-expanded="false" aria-selected="false"><span id="netslab">Networks</span> <span class="cv" aria-hidden="true">\u25BE</span></button><button role="tab" data-tab="settings" aria-selected="false">Settings</button>';
 }
-const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];
+const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17','FCS'];
 function stOf(n){return net(n).enabled?(((S.nets[n]&&S.nets[n].status)||{}).state||'off'):'off';}
 const PAGES=[['act','Active now'],['favs','Favorites']];
 function pageOf(tab){return tab&&tab.startsWith('page-')?tab.slice(5):null;}
-const MODES={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};
+const MODES={ysf:'YSF',fcs:'FCS',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};
 function modeOf(tab){return tab&&tab.startsWith('mode-')&&MODES[tab.slice(5)]?tab.slice(5):null;}
 function modeIds(t){const nets=(S.settings&&S.settings.networks)||{};return ncOrder(nets).filter(n=>nets[n].type===t);}
 function soloIds(){const t=modeOf(S.tab);return t?modeIds(t):S.tab.startsWith('net-')?[S.tab.slice(4)]:[];}
@@ -6315,11 +6461,11 @@ function openMenu(btn,items,pick,label){
   document.addEventListener('keydown',menuKey,true);document.addEventListener('pointerdown',menuOut,true);window.addEventListener('resize',closeMenu);
   const first=m.querySelector('.mi.cur')||m.querySelector('.mi');if(first)first.focus({preventScroll:false});
 }
-function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'?1:t==='ysf'?3:t==='dstar'?4:t==='p25'?5:t==='nxdn'?6:t==='m17'?7:2;}
+function grpOf(nd){const t=(nd||{}).type;return t==='aslnodes'?0:t==='svx'?1:t==='ysf'?3:t==='dstar'?4:t==='p25'?5:t==='nxdn'?6:t==='m17'?7:t==='fcs'?8:2;}
 function ncRank(nd){
   nd=nd||{};
   const t=nd.type,l=nd.nc_lists||[];
-  return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='dstar'?5:t==='p25'?6:t==='nxdn'?7:t==='m17'?10:nd.nc_group||
+  return t==='aslnodes'?0:l.includes('STFU')?3:t==='ysf'?4:t==='dstar'?5:t==='p25'?6:t==='nxdn'?7:t==='m17'?10:t==='fcs'?11:nd.nc_group||
       l.some(x=>x==='DMR'||x.startsWith('NET_'))||['bm','tgif','hu','svx'].includes(t)?2:20;
 }
 function ncOrder(nets){return Object.keys(nets).map((n,i)=>[n,i,ncRank(nets[n])]).sort((a,b)=>a[2]-b[2]||a[1]-b[1]).map(x=>x[0]);}
@@ -6468,8 +6614,8 @@ function buildSolo(){
   $('soloname').textContent=t?MODES[t]+' reflectors':net(n).name||n;
   if(n)soloSize(n);
   const typ=t||net(n).type,asl=typ==='aslnodes',m17=isM17T(typ),ysf=typ==='ysf';
-  $('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';
-  $('th-tgn').textContent=ysf?'Address':typ==='p25'||typ==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
+  $('th-tg').textContent=typ==='fcs'?'Room':m17?'Reflector':asl?'Node':'Talkgroup';
+  $('th-tgn').textContent=ysf?'Address':typ==='p25'||typ==='nxdn'||typ==='fcs'?'':m17?'Module':asl?'Location':'TG name';
   paintSoloBody();
   paintStatus(n);
 }
@@ -6484,6 +6630,7 @@ const TYPES={
   dstar:'D-STAR reflector dashboards, for your D-STAR favorites',
   p25:'P25 reflector dashboards, for your P25 favorites',
   nxdn:'NXDN reflector dashboards, for your NXDN favorites',
+  fcs:'FCS server dashboards, for your FCS rooms',
   socketio:'socket.io feed',
   json:'JSON address, checked on a timer',
   html:'Web page table, checked on a timer',
@@ -6500,6 +6647,7 @@ const FIELDS={
  dstar:['tgs'],
  p25:['tgs'],
  nxdn:['tgs'],
+ fcs:['tgs'],
  socketio:['url','path','event','join','tgs','tg_names_url'],
  json:['url','utc','tgs','tg_names_url'],
  html:['url','utc','tgs','tg_names_url'],
@@ -6533,7 +6681,7 @@ function loginBox(where){
   return '<div class="loginbox"><h3>Log in</h3><p class="note">'+esc(where)+
       '</p><input type="password" id="pw2" autocomplete="current-password" aria-label="Root password" placeholder="Root password"><button id="login2">Log in</button><div class="lerr" id="lerr2" role="alert"></div></div>';
 }
-const REFK=['YSF','P25','NXDN','DSTAR','M17'];
+const REFK=['YSF','P25','NXDN','DSTAR','M17','FCS'];
 function netKind(id,nd){const t=(nd||{}).type;return id==='brandmeister'||t==='bm'?'STFU':t==='aslnodes'?'ASL':t==='svx'?'SVX':isM17T(t)?t.toUpperCase():'DMR';}
 function favKey(f){return [f.mode,String(f.num).toUpperCase(),String(f.net||'').toLowerCase(),f.module||''].join('|');}
 function favWhat(f){return (FAVMODE[f.mode]||f.mode)+' \u00b7 '+favNum(f)+(f.net?' \u00b7 '+f.net:'');}
@@ -6554,7 +6702,7 @@ function favEditor(id,nd){
     h+='<div class="fvr"><input type="text" maxlength="40" data-favlabel="'+at+'" value="'+esc(f.label)+'" aria-label="Name of '+esc(f.label)+'"><span class="note fvn">'+esc(favWhat(f))+'</span>'+
         (ref?'<input type="text" maxlength="300" data-favlinks="'+at+'" value="'+esc((f.links||[]).join(', '))+'" placeholder="'+esc(auto[i]?auto[i]+' (found by itself)':'Last heard link, e.g. https://dashboard.example/')+'" title="'+esc(lk)+'" aria-label="'+esc(lk)+' for '+esc(f.label)+'">':'<span></span>')+
         '<button type="button" class="btn small" data-favdel="'+at+'" title="Remove '+esc(f.label)+'" aria-label="Remove '+esc(f.label)+'">\u2715</button></div>';});
-  const np=k==='ASL'?'Node number':ref?(k==='M17'?'Reflector, e.g. M17-KCW':k==='DSTAR'?'Reflector, e.g. XLX020 A':k==='YSF'?'Reflector number':'Talkgroup'):'Talkgroup';
+  const np=k==='ASL'?'Node number':ref?(k==='M17'?'Reflector, e.g. M17-KCW':k==='DSTAR'?'Reflector, e.g. XLX020 A':k==='FCS'?'Room, e.g. FCS002-90':k==='YSF'?'Reflector number':'Talkgroup'):'Talkgroup';
   h+='<div class="fvr fvadd"><input type="text" maxlength="24" id="fa-'+esc(id)+'-num" placeholder="'+esc(np)+'" aria-label="'+esc(np)+'">'+
       (k==='M17'?'<input type="text" maxlength="4" id="fa-'+esc(id)+'-mod" placeholder="Module A-Z" aria-label="Module">':'')+
       '<input type="text" maxlength="40" id="fa-'+esc(id)+'-label" placeholder="Name (optional)" aria-label="Name">'+
