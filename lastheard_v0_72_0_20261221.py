@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.71.0"
+VERSION = "0.72.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3621,6 +3621,10 @@ class BoardFeed(Feed):
         g = self.guess_url(ref, info, hosts)
         if g and g not in out:
             out.append(g)
+        for u in list(out):
+            plain = "http://" + u[8:] if u.startswith("https://") else ""
+            if plain and plain not in out:
+                out.append(plain)
         return out
 
     def read(self, url, mem, now):
@@ -4034,9 +4038,29 @@ class YsfFeed(BoardFeed):
 
 
 TG_HOSTS = {
-    "P25": ("/opt/P25Gateway/P25Hosts.txt", "/var/lib/mmdvm/P25Hosts.txt", "/usr/local/etc/P25Hosts.txt"),
-    "NXDN": ("/opt/NXDNGateway/NXDNHosts.txt", "/var/lib/mmdvm/NXDNHosts.txt", "/usr/local/etc/NXDNHosts.txt"),
+    "P25": ("/opt/P25Gateway/P25Hosts.txt", "/var/lib/mmdvm/P25Hosts.txt", "/usr/local/etc/P25Hosts.txt",
+            "/var/lib/mmdvm/P25Hosts.json", "/opt/P25Gateway/P25Hosts.json", "/usr/local/etc/P25Hosts.json"),
+    "NXDN": ("/opt/NXDNGateway/NXDNHosts.txt", "/var/lib/mmdvm/NXDNHosts.txt", "/usr/local/etc/NXDNHosts.txt",
+             "/var/lib/mmdvm/NXDNHosts.json", "/opt/NXDNGateway/NXDNHosts.json", "/usr/local/etc/NXDNHosts.json"),
 }
+
+
+def tg_hosts_json(text, out):
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return
+    refs = doc.get("reflectors") if isinstance(doc, dict) else None
+    for e in refs if isinstance(refs, list) else []:
+        if not isinstance(e, dict):
+            continue
+        tg = str(e.get("designator") or "").strip()
+        if not (tg.isdigit() and len(tg) <= 9 and int(tg)) or str(int(tg)) in out:
+            continue
+        url = str(e.get("url") or "").strip()[:300]
+        host = url if m17_good_url(url) else str(e.get("ipv4") or e.get("host") or "").strip()[:253]
+        if host:
+            out[str(int(tg))] = host
 
 
 def tg_hosts(paths):
@@ -4044,7 +4068,11 @@ def tg_hosts(paths):
     for path in paths:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
-                for raw in f.read(2 * 1024 * 1024).splitlines():
+                text = f.read(4 * 1024 * 1024)
+                if text.lstrip().startswith("{"):
+                    tg_hosts_json(text, out)
+                    continue
+                for raw in text.splitlines():
                     parts = raw.split("#", 1)[0].split()
                     if len(parts) >= 2 and parts[0].isdigit() and len(parts[0]) <= 9:
                         tg = str(int(parts[0]))
@@ -4056,11 +4084,57 @@ def tg_hosts(paths):
 
 
 def tg_guess_url(host):
+    if str(host or "").startswith(("http://", "https://")):
+        return host if m17_good_url(host) else ""
     h = str(host or "").strip().lower()
     if not h or not all(ch.isalnum() or ch in ".-" for ch in h) or h.startswith(("-", ".")):
         return ""
     url = "http://" + h
     return url if m17_good_url(url) else ""
+
+
+def modern_api(url, html):
+    if "fetch('api.php?'" not in html or "last-heard-body" not in html:
+        return ""
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path if parts.path.endswith("/") else parts.path.rsplit("/", 1)[0] + "/"
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path + "api.php", parts.query, ""))
+
+
+def modern_rows(data, now):
+    if not isinstance(data, dict) or not isinstance(data.get("heard"), list):
+        raise ValueError("no last heard list in the dashboard's answer")
+    out = []
+    tx = data.get("transmitting")
+    if isinstance(tx, dict):
+        call = dstar_call(str(tx.get("callsign") or ""))
+        if call:
+            out.append({"call": call, "mod": "", "t": int(now), "tzq": False, "clock": "",
+                        "via": " ".join(str(tx.get("gateway") or "").split())[:24], "live": True})
+    for e in data["heard"][:60]:
+        if not isinstance(e, dict):
+            continue
+        call = dstar_call(str(e.get("callsign") or ""))
+        naive, _ = m17_clock(str(e.get("time") or ""))
+        if call and naive:
+            out.append({"call": call, "mod": "", "t": min(int(now), naive), "tzq": False, "clock": "",
+                        "via": " ".join(str(e.get("gateway") or "").split())[:24], "live": False})
+    return out
+
+
+def tg_read(url, mem, now):
+    html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
+    api = modern_api(url, html)
+    if api:
+        return modern_rows(http_get_json(api, timeout=15), now)
+    page = ysf_table(html, now)
+    if page is None or (page["rows"] and all(r["naive"] is None for r in page["rows"])):
+        other = m17_table(html)
+        if other is not None:
+            return m17_times(other, mem, now)
+    if page is None:
+        raise ValueError("no last heard table on the dashboard")
+    return ysf_times(page, mem, now)
 
 
 def tg_extra(x):
@@ -4090,7 +4164,7 @@ class TgBoardFeed(BoardFeed):
         return tg_guess_url(hosts.get(ref))
 
     def read(self, url, mem, now):
-        return ysf_read(url, mem, now)
+        return tg_read(url, mem, now)
 
 
 class P25Feed(TgBoardFeed):

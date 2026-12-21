@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_71_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_72_0_20261221.py`. Newest entries first.
+
+## 0.72.0 (2026-12-21)
+
+- **P25 and NXDN: the "Modern" reflector dashboard reads** (dvswitch.org's NXDN and P25 North America pages, for example). It builds its tables in the browser, so Last Heard showed nothing; it now reads the dashboard's own `api.php` answer: who is talking now, and the last heard list (UTC).
+- **P25 and NXDN: URF and XLX dashboards read with their times** (urf097, for example). They were read as a YSF table, which did not understand their dates, so no call showed.
+- **The new JSON host files are read.** P25Gateway and NXDNGateway now keep `P25Hosts.json` / `NXDNHosts.json`; Last Heard reads them next to the old `.txt` files, and a dashboard address in them is used for a favorite without a link.
+- **A dashboard link that fails over https is also tried over http** (every reflector mode), for sites with a broken certificate or https.
 
 ## 0.71.0 (2026-12-21)
 
