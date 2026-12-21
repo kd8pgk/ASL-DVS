@@ -1687,6 +1687,7 @@
       "all": false,
       "fs": 100,
       "hide": false,
+      "modes": [],
       "off": [],
       "w": 0
      },
@@ -2816,17 +2817,18 @@
    ],
    "setText": [
     "",
-    "AllStar Favorites (off)",
-    "TGIF",
-    "Ham United",
-    "SvxLink NA (off)",
+    "AllStar Link (none)",
+    "EchoLink (none)",
+    "SvxLink (none)",
+    "DMR",
     "STFU",
-    "YSF (off)",
-    "D-STAR (off)",
-    "P25 (off)",
-    "NXDN (off)",
-    "M17",
-    "FCS (off)",
+    "YSF (none)",
+    "FCS (none)",
+    "P25 (none)",
+    "NXDN (none)",
+    "XLX (none)",
+    "D-Star (none)",
+    "M17 (none)",
     "All traffic on these networks, not only the favorites each one keeps",
     "Hide the Active now column on Overview",
     "Column width",
@@ -3350,9 +3352,8 @@
      "all": true,
      "fs": 100,
      "hide": false,
-     "off": [
-      "tgif"
-     ],
+     "modes": [],
+     "off": [],
      "w": 0
     },
     "dropped": [],
@@ -3524,6 +3525,7 @@
     "all": false,
     "fs": 100,
     "hide": false,
+    "modes": [],
     "off": [],
     "w": 0
    },
@@ -3690,6 +3692,7 @@
      "all": false,
      "fs": 100,
      "hide": false,
+     "modes": [],
      "off": [],
      "w": 0
     },
@@ -3857,6 +3860,7 @@
      "all": false,
      "fs": 100,
      "hide": false,
+     "modes": [],
      "off": [],
      "w": 0
     },
@@ -4026,6 +4030,7 @@
     "all": false,
     "fs": 100,
     "hide": false,
+    "modes": [],
     "off": [],
     "w": 0
    },
@@ -4188,6 +4193,7 @@
      "all": false,
      "fs": 100,
      "hide": false,
+     "modes": [],
      "off": [],
      "w": 0
     },
@@ -4355,6 +4361,7 @@
      "all": false,
      "fs": 100,
      "hide": false,
+     "modes": [],
      "off": [],
      "w": 0
     },

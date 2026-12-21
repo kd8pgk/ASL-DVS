@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.74.0"
+VERSION = "0.75.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1354,12 +1354,36 @@ def check_favs(v):
     return dict({"column": v.get("column") is not False}, **check_look(v))
 
 
+ACT_MODES = ("asl", "echo", "svx", "dmr", "stfu", "ysf", "fcs", "p25", "nxdn", "xlx", "dstar", "m17")
+
+
+def act_modes(nid, nd):
+    k = net_kind(nid, nd)
+    if k == "ASL":
+        return ("asl", "echo")
+    if k == "DSTAR":
+        return ("xlx",) if str(nd.get("reflector") or "").upper().startswith("XLX") else ("dstar",)
+    return (k.lower(),)
+
+
+def act_off_nets(modes, nets):
+    return [n for n, nd in nets.items() if isinstance(nd, dict) and all(m in modes for m in act_modes(n, nd))]
+
+
 def check_active(v, nets):
     if not isinstance(v, dict):
-        return dict({"off": [], "all": False, "hide": False}, **check_look(None))
-    off = v.get("off")
-    off = [x for x in off if isinstance(x, str) and x in nets] if isinstance(off, list) else []
-    return dict({"off": list(OrderedDict.fromkeys(off))[:MAX_NETWORKS], "all": v.get("all") is True,
+        return dict({"off": [], "modes": [], "all": False, "hide": False}, **check_look(None))
+    if isinstance(v.get("modes"), list):
+        modes = [m for m in ACT_MODES if m in v["modes"]]
+    else:
+        off = v.get("off") if isinstance(v.get("off"), list) else []
+        by = {}
+        for n, nd in nets.items():
+            if isinstance(nd, dict):
+                for m in act_modes(n, nd):
+                    by.setdefault(m, []).append(n)
+        modes = [m for m in ACT_MODES if by.get(m) and all(n in off for n in by[m])]
+    return dict({"off": act_off_nets(modes, nets)[:MAX_NETWORKS], "modes": modes, "all": v.get("all") is True,
                  "hide": v.get("hide") is True}, **check_look(v))
 
 
@@ -4701,7 +4725,7 @@ def nc_key(name):
 
 
 def tuner_name(src="nc"):
-    return "Node Controller"
+    return "Node Talker" if src == "nt" else "Node Controller"
 
 
 def fav_lines(path):
@@ -5205,7 +5229,7 @@ def auto_links(nets, now=None):
 
 def fav_snapshot(settings):
     favs = settings.get("favs") or DEFAULT_FAVS
-    return {"column": favs.get("column", True) is not False, "tuner": "Node Controller",
+    return {"column": favs.get("column", True) is not False, "tuner": current_tuner(),
             "found": os.path.exists(NC_CONF), "items": net_fav_items(settings)}
 
 
@@ -5431,13 +5455,16 @@ def nc_sync_loop():
 
 
 NC_KEY_PATH = os.environ.get("LASTHEARD_NC_KEY", "/etc/asl_dvs/local_api.key")
+NT_CONF = os.environ.get("LASTHEARD_NT_CONF", "/etc/asl_dvs/nodetalker.conf")
+NT_FAV_CONF = os.environ.get("LASTHEARD_NT_FAV", "/etc/asl_dvs/nodetalker_favorites.conf")
+TUNER_PROBE_SEC = 1.0
 NC_TUNE_TIMEOUT = 220
 NC_TUNE_GAP = 2.0
 HU_WORDS = ("hamunited", "hams united", "ham united", "hamsunited")
 _TUNE_LOCK = threading.Lock()
 _TUNE_LAST = [-1e9]
 TUNE_STATUS_SEC = 10
-_TUNE_STATUS = {"at": -1e9, "v": {}}
+_TUNE_STATUS = {"at": -1e9, "v": {}, "src": "nc"}
 _TUNE_STATUS_LOCK = threading.Lock()
 
 
@@ -5515,8 +5542,164 @@ def nc_call(body, timeout=25):
             or "Node Controller answered HTTP %d" % resp.status}
 
 
+def nt_port(path=None):
+    port, https = 8993, True
+    env = os.environ.get("LASTHEARD_NT_PORT", "")
+    if env.isdigit() and 0 < int(env) < 65536:
+        port = int(env)
+    try:
+        with open(path or NT_CONF, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(256 * 1024)
+    except OSError:
+        return port, https
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and "]" in line:
+            section = line[1:line.index("]")].strip().lower()
+            continue
+        if section != "nodetalker" or "=" not in line or line.startswith(("#", ";")):
+            continue
+        k, v = [x.strip() for x in line.split("=", 1)]
+        k = k.lower()
+        if k == "port" and v.isdigit() and 0 < int(v) < 65536 and not env:
+            port = int(v)
+        elif k == "https":
+            https = v.lower() not in ("0", "no", "false", "off")
+    return port, https
+
+
+def nt_call(body, timeout=25):
+    key = nc_local_key()
+    if not key:
+        return None
+    port, https = nt_port()
+    try:
+        if https:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=timeout, context=ctx)
+        else:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            conn.request("POST", "/api/local/action", json.dumps(body),
+                         {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
+            resp = conn.getresponse()
+            raw = resp.read(65536)
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException, ssl.SSLError):
+        return None
+    if resp.status in (404, 405):
+        return {"ok": False, "old": True,
+                "message": "This Node Talker is too old to take tune requests (it needs 0.17.11 or later)"}
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        d = None
+    if not isinstance(d, dict):
+        return {"ok": False, "message": "Node Talker answered HTTP %d" % resp.status}
+    return {"ok": bool(d.get("ok")), "message": str(d.get("message") or d.get("error") or "")[:400]
+            or "Node Talker answered HTTP %d" % resp.status}
+
+
+def port_up(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=TUNER_PROBE_SEC).close()
+        return True
+    except OSError:
+        return False
+
+
+def pick_tuner():
+    if port_up(nc_port()):
+        return "nc"
+    if port_up(nt_port()[0]):
+        return "nt"
+    return ""
+
+
+def nt_dmr_nets(path=None):
+    try:
+        with open(path or NT_FAV_CONF, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(1024 * 1024)
+    except OSError:
+        return []
+    out, section = [], None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and "]" in line and "|" not in line:
+            section = line[1:line.index("]")].strip().upper()
+            continue
+        if section == "DMR_SERVERS" and "|" in line:
+            parts = [x.strip() for x in line.split("|")]
+            if len(parts) >= 3 and parts[0]:
+                out.append({"name": parts[0][:40], "address": parts[2][:120]})
+    return out
+
+
+def _addr_key(a):
+    return " ".join(str(a or "").split()).lower().rstrip("/")
+
+
+def nt_body(body, nets=None):
+    a = body.get("action")
+    label = body.get("name") or ""
+    if a == "connect":
+        out = {"mode": body.get("mode") or "ASL", "num": body.get("node")}
+    elif a == "svx-tune":
+        out = {"mode": "SVX", "num": body.get("tg")}
+    elif a == "m17-connect":
+        out = {"mode": "M17", "num": body.get("reflector"), "module": body.get("module") or "@ALL"}
+    elif a == "dvs-tune":
+        out = {"mode": body.get("mode"), "num": body.get("tg")}
+        net = body.get("net")
+        if out["mode"] == "DMR" and isinstance(net, dict):
+            nets = nt_dmr_nets() if nets is None else nets
+            want = _addr_key(net.get("address"))
+            hit = next((x for x in nets if want and _addr_key(x["address"]) == want), None) or next(
+                (x for x in nets if x["name"].strip().lower() == str(net.get("name") or "").strip().lower()), None)
+            if hit is None:
+                return None, ("Node Talker has no DMR network for %s (%s) - add it to Node Talker's DMR networks."
+                              % (net.get("name") or "?", net.get("address") or "?"))
+            out["net"] = hit["name"]
+    else:
+        return None, "Node Talker cannot do that tune."
+    out.update(action="fav-tune", label=label)
+    return out, ""
+
+
+def nt_status():
+    r = nt_call({"action": "tune-status"}, timeout=10)
+    if not r or not r.get("ok"):
+        return {}
+    try:
+        d = json.loads(r["message"])
+    except ValueError:
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    mode = str(d.get("mode") or "").upper()
+    target = str(d.get("target") or "")
+    tune = str(d.get("tune") or "").strip()
+    out = {"tuner": "nt", "mode": mode, "page": mode, "target": target, "links": d.get("links") or []}
+    parts = target.split("|")
+    if mode in ("STFU", "DMR", "YSF", "P25", "NXDN", "DSTAR"):
+        out["fav"] = tune or (parts[-1] if len(parts) > 1 else "")
+    if mode == "DMR" and len(parts) >= 3:
+        out["server"] = parts[1]
+    if mode == "SVX":
+        out["svx_tg"] = tune or (parts[-1] if len(parts) > 1 else "")
+    if mode in ("ASL", "ECHOLINK", "M17", "ZELLO"):
+        out["num"] = parts[-1] if len(parts) > 1 else tune
+    return out
+
+
 def tuner_call(src, body, timeout=25):
-    return nc_call(body, timeout)
+    return nt_call(body, timeout) if src == "nt" else nc_call(body, timeout)
 
 
 def tune_servers(nid, nd, fav):
@@ -5566,9 +5749,14 @@ def cached_status(src="nc"):
     with _TUNE_STATUS_LOCK:
         if time.monotonic() - _TUNE_STATUS["at"] < TUNE_STATUS_SEC:
             return _TUNE_STATUS["v"]
-        v = dvs_status()
-        _TUNE_STATUS.update(at=time.monotonic(), v=v)
+        who = pick_tuner()
+        v = nt_status() if who == "nt" else dvs_status() if who == "nc" else {}
+        _TUNE_STATUS.update(at=time.monotonic(), v=v, src=who or "nc")
         return v
+
+
+def current_tuner():
+    return tuner_name(_TUNE_STATUS.get("src") or "nc")
 
 
 def tune_now(settings, fav, status):
@@ -5620,7 +5808,7 @@ def tune_status(settings):
     status = cached_status()
     items = net_fav_items(settings)
     return {"ok": True, "tune": tune_info(settings, fav), "on": tune_now(settings, fav, status),
-            "favs_on": fav_on(items, status), "tuner": "Node Controller"}
+            "favs_on": fav_on(items, status), "tuner": current_tuner()}
 
 
 def pick_server(servers, status):
@@ -5662,6 +5850,16 @@ def _tune_end():
 
 
 def _tune_send(src, body, what, kind=""):
+    src = pick_tuner()
+    if not src:
+        log_event("Tune %s: neither Node Controller nor Node Talker is running" % what, "warn")
+        return 503, {"ok": False, "error": "Neither Node Controller nor Node Talker is running - start one to tune."}
+    _TUNE_STATUS["src"] = src
+    if src == "nt":
+        body, err = nt_body(body)
+        if body is None:
+            log_event("Tune %s: %s" % (what, err), "warn")
+            return 409, {"ok": False, "error": err}
     who = tuner_name(src)
     r = tuner_call(src, body, timeout=NC_TUNE_TIMEOUT)
     if r is None:
@@ -5673,7 +5871,8 @@ def _tune_send(src, body, what, kind=""):
         log_event("Tune %s: %s" % (what, r["message"]), "warn")
         return 409, {"ok": False, "error": r["message"]}
     log_event("Tuned %s through %s" % (what, who), "ok")
-    return 200, {"ok": True, "message": r["message"] or ("Tuned " + what)}
+    msg = r["message"] or ("Tuned " + what)
+    return 200, {"ok": True, "message": msg + (" (through Node Talker - Node Controller is not running)" if src == "nt" else "")}
 
 
 def do_tune(nid, num, name=""):
@@ -6339,7 +6538,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
 .row{display:flex;gap:10px}
-.acts{display:flex;flex-wrap:wrap;gap:0 18px}.nclists{display:flex;flex-direction:column;gap:2px}.nclists .chk{min-height:32px}.grid2 input[readonly]{opacity:.7}
+.acts{display:flex;flex-wrap:wrap;gap:0 18px}.actg h4{margin:10px 0 2px;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}.chk.none{opacity:.55}.nclists{display:flex;flex-direction:column;gap:2px}.nclists .chk{min-height:32px}.grid2 input[readonly]{opacity:.7}
 .btn.small{min-height:30px;padding:.2rem .6rem;font-size:var(--fs-xs)}.btn.primary{color:var(--green);border-color:var(--green-dim);background:rgba(0,255,176,.07);text-shadow:0 0 8px rgba(0,255,176,.4)}
 .bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg)}
 input:focus-visible,select:focus-visible,.btn:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -6638,9 +6837,17 @@ function actFit(F){
 function shortR(r){return !r.live&&typeof r.dur==='number'&&r.dur<KERCHUNK;}
 function young(x){return x.r.live&&x.seen&&Date.now()-x.seen<KERCHUNK*1000;}
 function feedEvict(F){const c={};F.forEach(x=>{c[x.n]=(c[x.n]||0)+1;});for(let i=F.length-1;i>=0;i--)if(c[F[i].n]>FEED_MIN){F.splice(i,1);return;}F.pop();}
+const ACTG=[['VoIP',[['asl','AllStar Link'],['echo','EchoLink'],['svx','SvxLink']]],
+  ['Digital Voice',[['dmr','DMR'],['stfu','STFU'],['ysf','YSF'],['fcs','FCS'],['p25','P25'],['nxdn','NXDN'],['xlx','XLX'],['dstar','D-Star'],['m17','M17']]]];
+function actModes(id,nd){
+  const k=netKind(id,nd);
+  return k==='ASL'?['asl','echo']:k==='DSTAR'?[/^XLX/i.test(String(nd.reflector||''))?'xlx':'dstar']:[k.toLowerCase()];
+}
+function actMode(n,r){const m=actModes(n,net(n));return m.length>1?(isEcho(r&&r.tg)?'echo':'asl'):m[0];}
 function actRows(){
-  const act=(S.settings&&S.settings.active)||{off:[]},off=act.off||[];
-  return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!shortR(x.r)&&!young(x)).slice(0,FEED_MAX);
+  const act=(S.settings&&S.settings.active)||{},mo=act.modes||[],off=act.modes?[]:act.off||[];
+  return (S.feed||[]).filter(x=>S.settings.networks[x.n]&&net(x.n).enabled&&!off.includes(x.n)&&!mo.includes(actMode(x.n,x.r))&&
+      !shortR(x.r)&&!young(x)).slice(0,FEED_MAX);
 }
 function fullName(n,r){
   const v=isM17(n)?r.name:isNodes(n)?(r.tgname||r.name):r.tgname;
@@ -6841,16 +7048,23 @@ function buildSettings(){
   const d=draft(),nets=d.networks,ids=ncOrder(nets),info=S.info||{},defs=info.defaults||
       ['brandmeister','tgif','hamsunited','svxlink','m17','ysf','dstar','aslfav'];
   let h='<h2>Settings</h2>';
-  const act=d.active||(d.active={off:[],all:false});
+  const act=d.active||(d.active={off:[],modes:[],all:false});
+  if(!act.modes)act.modes=[];
   h+='<div class="card"><div class="cardh"><h3>Active now</h3><span class="note">'+(act.hide?'Column hidden on Overview':'')+'</span>'+foldBtn('_act')+
       '</div><div id="g-_act"'+(folded('_act')?' hidden':'')+
-      '><p class="note">Active now lists the last heard on these networks and reflectors, newest first, up to 200 (each keeps at least its newest 5).</p><div class="acts">';
-  ids.forEach(x=>{
-    const nd=nets[x];
-    h+='<label class="chk"><input type="checkbox" data-act="'+esc(x)+'"'+(act.off.includes(x)||!nd.enabled?'':' checked')+(!nd.enabled?' disabled':'')+'> '+
-        esc(nd.name||x)+(!nd.enabled?' (off)':'')+'</label>';
+      '><p class="note">Active now lists the last heard on these modes, newest first, up to 200 (each network keeps at least its newest 5). DMR covers every DMR network; each reflector mode covers all its reflectors.</p>';
+  const cnt={};
+  ids.forEach(x=>{const nd=nets[x];if(!nd.enabled)return;actModes(x,nd).forEach(m=>{
+    const fs=nd.favs||[],has=m==='echo'?fs.some(f=>f.mode==='EchoLink'):m==='asl'?fs.some(f=>f.mode!=='EchoLink'):fs.length>0;
+    if(has)cnt[m]=(cnt[m]||0)+1;});});
+  ACTG.forEach(([g,ms])=>{
+    h+='<div class="actg"><h4>'+esc(g)+'</h4><div class="acts">';
+    ms.forEach(([m,l])=>{const none=!cnt[m];
+      h+='<label class="chk'+(none?' none':'')+'"><input type="checkbox" data-actm="'+m+'"'+(none||act.modes.includes(m)?'':' checked')+(none?' disabled':'')+'> '+
+          esc(l)+(none?' (none)':'')+'</label>';});
+    h+='</div></div>';
   });
-  h+='</div><label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+
+  h+='<label class="chk"><input type="checkbox" id="actall"'+(act.all?' checked':'')+
       '> All traffic on these networks, not only the favorites each one keeps</label>';
   h+='<label class="chk"><input type="checkbox" id="acthide"'+(act.hide?' checked':'')+'> Hide the Active now column on Overview</label><div class="grid2">'+
       lookRows('active',act)+'</div></div></div>';
@@ -6959,8 +7173,8 @@ function onSetInput(e){
   }
   if(el.id&&el.id.startsWith('fa-'))return;
   if(el.dataset.impx!==undefined)return;
-  if(el.id==='actall'||el.dataset.act){const a=d.active||(d.active={off:[],all:false});
-    if(el.id==='actall')a.all=el.checked;else{a.off=a.off.filter(x=>x!==el.dataset.act);if(!el.checked)a.off.push(el.dataset.act);}
+  if(el.id==='actall'||el.dataset.actm){const a=d.active||(d.active={off:[],modes:[],all:false});if(!a.modes)a.modes=[];
+    if(el.id==='actall')a.all=el.checked;else{a.modes=a.modes.filter(x=>x!==el.dataset.actm);if(!el.checked)a.modes.push(el.dataset.actm);}
     S.dirty=true;setMsg('Not saved yet');return;}
   const n=el.dataset.n,f=el.dataset.f;if(!n||!f)return;
   const nd=d.networks[n];

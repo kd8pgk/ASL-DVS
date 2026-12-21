@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_74_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_75_0_20261221.py`. Newest entries first.
+
+## 0.75.0 (2026-12-21)
+
+- **The Active now card is by mode, not by network.** Two groups, always in the same order: **VoIP** (AllStar Link, EchoLink, SvxLink) and **Digital Voice** (DMR, STFU, YSF, FCS, P25, NXDN, XLX, D-Star, M17). DMR is one switch for every DMR network (TGIF, Ham United, System-X, QuadNet and any added later); each reflector mode is one switch for all its reflectors. XLX is any D-STAR reflector named XLX..., D-Star the rest. EchoLink has its own switch apart from AllStar. A mode with no favorites is greyed with "(none)". A mode starts off only if every network in it was off before; the old per-network list is still written, so an older version reads the file.
+- **Node Talker tunes when Node Controller is not running.** Before each tune Last Heard checks whether Node Controller is up; if it is, the tune goes there as before (its own error is shown, not passed on). If it is not and Node Talker is, the same tune goes to Node Talker (0.17.11 or later), whichever list the favorite came from; the message says so. FCS goes as a YSF tune of the room. A DMR tune uses the Node Talker DMR network with the same server address (or else the same name); with no match it says to add that network in Node Talker. The tick on the tuned favorite follows Node Talker's state while it is the one tuning. With neither running, the message says to start one.
 
 ## 0.74.0 (2026-12-21)
 
