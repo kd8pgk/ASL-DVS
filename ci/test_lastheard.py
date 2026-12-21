@@ -470,6 +470,23 @@ class HamUnitedCase(unittest.TestCase):
         self.assertEqual(a["t"], 1797449497)
         self.assertEqual((b["call"], b["name"], b["t"]), ("DMR-2348007", "", 1783173600))
 
+    def test_tx_rx_pairs_and_live(self):
+        def tr(d, t, call, tg, ev):
+            return "<tr><td>%s</td><td>%s</td><td>%s</td><td>Op</td><td>%s</td><td>TG</td><td>%s</td></tr>" % (d, t, call, tg, ev)
+        html = (tr("2026-12-20", "19:40:00", "W1AAA", "43389", "TX") + tr("2026-12-20", "19:30:05", "W2BBB", "36940", "RX") +
+                tr("2026-12-20", "19:30:00", "W2BBB", "36940", "TX"))
+        reply = json.dumps({"lastheard": html})
+        tz = lh.zone_of("UTC")
+        import datetime
+        now = int(datetime.datetime(2026, 12, 20, 19, 40, 20, tzinfo=datetime.timezone.utc).timestamp())
+        rows = lh.hu_records(reply, tz, now=now)
+        self.assertEqual(len(rows), 2)
+        live, done = rows
+        self.assertEqual((live["call"], live["live"], live["dur"]), ("W1AAA", True, None))
+        self.assertEqual((done["call"], done["live"], done["dur"]), ("W2BBB", False, 5))
+        late = lh.hu_records(reply, tz, now=now + 600)
+        self.assertFalse(late[0]["live"])
+
     def test_future_rows_and_bad_replies(self):
         tz = lh.zone_of("UTC")
         self.assertEqual(lh.hu_records(json.dumps(HU_REPLY), tz, now=1700000000), [])

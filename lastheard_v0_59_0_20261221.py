@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.58.0"
+VERSION = "0.59.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3003,6 +3003,9 @@ def zone_of(name):
         return None
 
 
+HU_LIVE_SEC = 90
+
+
 def hu_records(text, tz, now=None):
     data = json.loads(text)
     if not isinstance(data, dict):
@@ -3036,7 +3039,7 @@ def hu_records(text, tz, now=None):
             t = int(time.mktime(d.timetuple()))
         if t > now + 600:
             continue
-        out.append({
+        row = {
             "k": "hu:%s:%s:%d" % (call, tg, t),
             "t": t,
             "call": call,
@@ -3047,8 +3050,27 @@ def hu_records(text, tz, now=None):
             "dur": None,
             "via": "",
             "live": False,
-        })
-    return out
+        }
+        out.append((row, (cells[6].strip().upper() if len(cells) > 6 else "")))
+    rows, pending = [], {}
+    for row, ev in sorted(out, key=lambda x: x[0]["t"]):
+        pk = (row["call"], row["tg"])
+        if ev == "TX":
+            if pk in pending:
+                rows.append(pending[pk])
+            pending[pk] = row
+        elif ev == "RX" and pk in pending and pending[pk]["t"] <= row["t"]:
+            tx = pending.pop(pk)
+            tx["dur"] = row["t"] - tx["t"]
+            rows.append(tx)
+        else:
+            rows.append(row)
+    for row in pending.values():
+        if now - row["t"] <= HU_LIVE_SEC:
+            row["live"] = True
+        rows.append(row)
+    rows.sort(key=lambda r: -r["t"])
+    return rows
 
 
 class HamUnitedFeed(Feed):
@@ -6004,7 +6026,7 @@ function wfTick(){
   let any=false;
   (WF.idx||[]).forEach((oi,i)=>{
     const x=it[oi],c=WF.cols[i];if(!c||!x)return;
-    const h=favHeard(x),live=!!(h&&h.r.live);
+    const h=favHeard(x),live=!!(h&&h.r.live)||(S.wfTest||0)>Date.now();
     c.color=wfColor(x.mode);
     if(live){if(!c.live)c.flare=1;c.live=true;c.idle=0;any=true;}else if(c.live){c.live=false;c.idle=0;}
   });
@@ -6539,6 +6561,7 @@ function buildSettings(){
       '<span>Waterfall</span><label class="chk"><input type="checkbox" data-wf="on"'+(wf.on?' checked':'')+'> Show the waterfall</label>'+
       slider('wf-speed','wfs',wf.speed,'Speed','data-wf="speed"')+
       '<label for="wf-dir">Direction</label><select id="wf-dir" data-wf="dir"><option value="down"'+(wf.dir==='up'?'':' selected')+'>Falls down</option><option value="up"'+(wf.dir==='up'?' selected':'')+'>Rises up</option></select>'+
+      '<span>Preview</span><span><button type="button" class="btn small" id="wftest">Preview for 10 s</button> <span class="note">Fakes a key-up on every column so you can see the waterfall without traffic.</span></span>'+
       WFMODES.map(m=>'<label for="wfc-'+m[0]+'">'+esc(m[1])+' colour</label><input id="wfc-'+m[0]+'" type="color" data-wfc="'+m[0]+'" value="'+esc((wf.colors||{})[m[0]]||m[2])+'">').join('')+
       '</div></div></div>';
   for(const id of ids){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
@@ -6732,6 +6755,7 @@ function onSetClick(e){
     b.setAttribute('aria-expanded',hide?'false':'true');
     return;
   }
+  if(b.id==='wftest'){S.wfTest=Date.now()+10000;wfTick();return;}
   const d=draft();
   if(b.id==='addnet'){const nm=$('newname').value.trim();if(!nm){$('newname').focus();return;}
     const mx=(S.info&&S.info.max_networks)||40;if(Object.keys(d.networks).length>=mx){setMsg('At most '+mx+' networks',true);return;}

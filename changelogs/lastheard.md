@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_58_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_59_0_20261221.py`. Newest entries first.
+
+## 0.59.0 (2026-12-21)
+
+- **Ham United shows who is on the air.** Ham United's feed now lists a call as a TX line and an RX line. They are joined into one row with its length, and a TX with no RX yet (up to 90 s old) shows as live. Before, every Ham United row was marked finished, so a favorite there could never light its waterfall column or the green bar, and each call showed twice.
+- **Waterfall preview.** The Waterfall card in Settings has a **Preview for 10 s** button that fakes a key-up on every column, so the waterfall can be checked without traffic. Nothing is saved or sent.
+- Note: a network's table only lists the talkgroups it is set to show (its Talkgroups list or favorites), so Ham United and TGIF can show only the table headers while none of the listed talkgroups is active. The waterfall likewise only moves while a favorite is on the air, and tapers away for 45 s afterwards.
 
 ## 0.58.0 (2026-12-21)
 
