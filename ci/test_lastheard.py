@@ -1689,6 +1689,27 @@ def sweep_later():
         lh.HUB.sweep_live()
 
 
+class M17Dashboards(unittest.TestCase):
+    def test_known_reflector_gets_its_dashboard(self):
+        feed = lh.M17Feed("m17", {})
+        it = {"mode": "M17", "num": "M17-KCW", "module": "A", "label": "KCW", "net": ""}
+        self.assertEqual(lh.fav_auto_from(it), "http://m17.kansascitywide.com")
+        self.assertEqual(feed.guess_url("M17-NOPE", {}, {}), "")
+
+    def test_host_name_in_the_line_is_the_dashboard(self):
+        conf = lh.fav_items(self._conf("[M17]\nKCW|M17-KCW|A|m17.example.org\nIP|M17-IP|B|10.0.0.1\n"))
+        self.assertEqual(conf[0]["url"], "http://m17.example.org")
+        self.assertNotIn("url", conf[1])
+
+    def _conf(self, text):
+        import tempfile
+        f = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
+        f.write(text)
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+
 class NetworkTextSize(unittest.TestCase):
     def test_text_size_is_kept_and_limited(self):
         n = lh.default_settings()["networks"]

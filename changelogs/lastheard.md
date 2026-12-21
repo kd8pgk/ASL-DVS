@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_60_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_61_0_20261221.py`. Newest entries first.
+
+## 0.61.0 (2026-12-21)
+
+- **M17 favorites from Node Talker get their dashboards.** Node Talker's M17 lines carry no dashboard address, so the M17 page had a row per favorite but no calls ("No dashboard address"). A reflector with no address now falls back to a built-in list of known dashboards (M17-M17, M17-DMR, M17-LIM, M17-KCW, M17-NET, M17-DHN, M17-PNW, M17-177), and a host name in the line's address field is used as the dashboard. `M17Hosts.json` and a favorite's own address still come first. Checked live against the Kansas City Wide and OpenQuad dashboards.
 
 ## 0.60.0 (2026-12-21)
 

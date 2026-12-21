@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.60.0"
+VERSION = "0.61.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -3697,6 +3697,14 @@ def m17_extra(x):
     return None
 
 
+M17_DASH = {
+    "M17-M17": "https://m17.openquad.net", "M17-DMR": "https://m17.freestar.network",
+    "M17-LIM": "https://m17.pa7lim.nl", "M17-KCW": "http://m17.kansascitywide.com",
+    "M17-NET": "http://netoholicsnetwork.net", "M17-DHN": "https://doghousenet.com/m17",
+    "M17-PNW": "https://m17pnw.net", "M17-177": "https://k2hzem17.duckdns.org",
+}
+
+
 class M17Feed(BoardFeed):
     MODE = "M17"
     EMPTY = "No M17 favorites to watch - add some, or type reflectors in Settings"
@@ -3726,7 +3734,7 @@ class M17Feed(BoardFeed):
         return self._hosts
 
     def guess_url(self, ref, info, hosts):
-        return hosts.get(ref, "")
+        return hosts.get(ref, "") or M17_DASH.get(ref, "")
 
     def read(self, url, mem, now):
         html = http_get_text(url, "text/html", 15, 2 * 1024 * 1024)
@@ -4450,6 +4458,8 @@ def fav_items(path=None):
                 module = parts[2].upper()[:4] or "@ALL"
                 if len(parts) >= 5:
                     url = fav_dash_url(parts[4])
+                if not url and any(ch.isalpha() for ch in parts[3]):
+                    url = fav_dash_url(parts[3])
             else:
                 val, module = name, "@ALL"
         num = _fav_num(mode, val)
