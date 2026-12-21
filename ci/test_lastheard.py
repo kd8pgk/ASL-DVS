@@ -1672,6 +1672,16 @@ def sweep_later():
         lh.HUB.sweep_live()
 
 
+class NetworkTextSize(unittest.TestCase):
+    def test_text_size_is_kept_and_limited(self):
+        n = lh.default_settings()["networks"]
+        self.assertEqual(lh.check_network("tgif", {"fs": 120}, n["tgif"])["fs"], 120)
+        for bad in (10, 400):
+            with self.assertRaises(lh.SettingsError):
+                lh.check_network("tgif", {"fs": bad}, n["tgif"])
+        self.assertNotIn("fs", lh.check_network("tgif", {"name": "TGIF"}, n["tgif"]))
+
+
 class WaterfallSettings(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(lh.check_wf(None), {"on": True, "speed": 5, "dir": "down", "colors": {}})

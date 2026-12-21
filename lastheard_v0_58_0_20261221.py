@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.57.0"
+VERSION = "0.58.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1447,7 +1447,7 @@ FIELD_SPEC = {
     "join": ("text", 120), "event": ("text", 40), "history": ("int", (0, 500)),
     "poll": ("num", (0.5, 600)), "utc": ("bool", None), "tz": ("tz", 64), "keep": ("int", (5, 1000)),
     "tgs": ("list", 400), "calls": ("list", 400), "webview": ("bool", None), "page_url": ("url", 300), "nc_lists": ("picks", 20), "all_tgs": ("bool", None),
-    "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
+    "fs": ("int", (70, 150)), "reload": ("int", (0, 3600)), "page_w": ("int", (0, 4000)), "crop_x": ("int", (0, 4000)), "crop_y": ("int", (0, 40000)), "crop_w": ("int", (0, 4000)),
 }
 
 
@@ -6266,6 +6266,7 @@ function applyLook(){
   const st=S.settings||{},a=st.active||{},a2=$('act');
   if(a2){a2.hidden=!!a.hide;lookOn(a2,a);}
   lookOn(document.querySelector('.col.favcol'),st.favs||{});
+  const sn=soloNet();if(sn&&$('solowrap'))soloSize(sn);
 }
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
 function avgLen(a,def,lo,hi){
@@ -6373,11 +6374,16 @@ function soloHtml(n,r){
       '</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+
       '</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
 }
+function soloSize(n){
+  const w=$('solowrap'),fs=Math.max(70,Math.min(150,+(net(n)||{}).fs||100));
+  [['xs',.66],['sm',.72],['base',.8],['md',.9]].forEach(a=>{if(fs===100)w.style.removeProperty('--fs-'+a[0]);else w.style.setProperty('--fs-'+a[0],(a[1]*fs/100).toFixed(3)+'rem');});
+}
 function soloNet(){return S.tab.startsWith('net-')?S.tab.slice(4):null;}
 function buildSolo(){
   const n=soloNet();
   if(!n)return;
   $('soloname').textContent=net(n).name||n;
+  soloSize(n);
   const asl=isNodes(n),m17=isM17(n),ysf=net(n).type==='ysf';
   $('th-tg').textContent=m17?'Reflector':asl?'Node':'Talkgroup';
   $('th-tgn').textContent=ysf?'Address':net(n).type==='p25'||net(n).type==='nxdn'?'':m17?'Module':asl?'Location':'TG name';
@@ -6450,7 +6456,7 @@ const TYPE_LABEL={aslnodes:{tgs:['Nodes to watch','e.g. 2560, 27339 (20 at most)
  dstar:{tgs:refMore('D-STAR','REF001/C, DCS001/A'),poll:REF_POLL},
  p25:{tgs:refMore('P25','10200, 31665'),poll:REF_POLL},
  nxdn:{tgs:refMore('NXDN','65000, 31665'),poll:REF_POLL}};
-const NUM={history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
+const NUM={fs:1,history:1,poll:1,keep:1,reload:1,page_w:1,crop_x:1,crop_y:1,crop_w:1};
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
   const lab=LABEL[f]||[f,''];let label=lab[0],ph=lab[1];
@@ -6541,6 +6547,7 @@ function buildSettings(){
         esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':
         '')+foldBtn(id)+'</div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
+    h+=slider('f-'+id+'-fs','fs',nd.fs,'Text size','data-n="'+esc(id)+'" data-f="fs"');
     h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+
         Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';

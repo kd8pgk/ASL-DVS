@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_57_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_58_0_20261221.py`. Newest entries first.
+
+## 0.58.0 (2026-12-21)
+
+- **Text size slider on every network card in Settings.** Each network card has a Text size slider (70 to 150%, 100% by default) under its name. It sizes the text of that network's page (the calls table). Saved with the network and checked on the server (`fs`, 70 to 150).
 
 ## 0.57.0 (2026-12-20)
 
