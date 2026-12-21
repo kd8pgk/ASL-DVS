@@ -516,6 +516,17 @@ class HamUnitedCase(unittest.TestCase):
         late = lh.hu_records(reply, tz, now=now + 600)
         self.assertFalse(late[0]["live"])
 
+    def test_same_second_rx_before_tx_pairs_with_its_own_tx(self):
+        def tr(t, ev):
+            return "<tr><td>2026-12-21</td><td>%s</td><td>KN1B</td><td>Kirk</td><td>36940</td><td>Doghouse</td><td>%s</td></tr>" % (t, ev)
+        html = (tr("06:30:13", "RX") + tr("06:30:12", "TX") + tr("05:31:13", "RX") + tr("05:31:13", "TX") +
+                tr("01:10:04", "RX") + tr("01:10:04", "TX"))
+        import datetime
+        now = int(datetime.datetime(2026, 12, 21, 7, 0, 0, tzinfo=datetime.timezone.utc).timestamp())
+        rows = lh.hu_records(json.dumps({"lastheard": html}), lh.zone_of("UTC"), now=now)
+        self.assertEqual([(r["t"] % 86400, r["dur"], r["live"]) for r in rows],
+                         [(6 * 3600 + 30 * 60 + 12, 1, False), (5 * 3600 + 31 * 60 + 13, 0, False), (1 * 3600 + 10 * 60 + 4, 0, False)])
+
     def test_future_rows_and_bad_replies(self):
         tz = lh.zone_of("UTC")
         self.assertEqual(lh.hu_records(json.dumps(HU_REPLY), tz, now=1700000000), [])
@@ -2311,7 +2322,7 @@ class NodeControllerFavorites(unittest.TestCase):
             for nid, nd in n.items():
                 want = [] if nd["type"] in lh.BOARD_TYPES else list(dict.fromkeys(str(f["num"]).upper() for f in nd["favs"]))
                 self.assertEqual(lh.split_list(nd["tgs"]), want, nid)
-            self.assertEqual(n["hamsunited"]["tgs"], "")
+            self.assertEqual(n["hamsunited"]["tgs"], "1, 3100, 91")
             self.assertFalse(lh.nc_fill(s, self.fav))
             n["tgif"]["favs"] = [{"mode": "DMR", "num": "777", "module": "", "net": "", "label": "x", "links": []}]
             self.assertTrue(lh.nc_fill(s, self.fav))
@@ -2320,6 +2331,36 @@ class NodeControllerFavorites(unittest.TestCase):
         with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
             self.assertTrue(lh.nc_fill(s))
             self.assertFalse(lh.nc_fill(s))
+
+    def test_tgif_and_ham_united_start_with_favorites_once(self):
+        s = lh.default_settings()
+        s["networks"]["tgif"]["favs"] = [{"mode": "DMR", "num": "9990", "module": "", "net": "TGIF", "label": "P", "links": []}]
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "missing.conf")):
+            self.assertTrue(lh.nc_fill(s))
+        n = s["networks"]
+        self.assertTrue(s["seeded"])
+        self.assertEqual([f["num"] for f in n["tgif"]["favs"]], ["9990"])
+        self.assertEqual([(f["num"], f["label"], f["net"]) for f in n["hamsunited"]["favs"]],
+                         [("1", "HU-DMR Main", ""), ("3100", "USA", ""), ("91", "Worldwide", "")])
+        self.assertEqual(n["hamsunited"]["tgs"], "1, 3100, 91")
+        n["hamsunited"]["favs"] = []
+        n["tgif"]["favs"] = []
+        lh.nc_fill(s, self.fav)
+        self.assertEqual((n["hamsunited"]["favs"], n["tgif"]["favs"]), ([], []))
+        s = lh.default_settings()
+        s["favs_filled"] = True
+        lh.nc_fill(s, self.fav)
+        self.assertEqual([(f["num"], f["net"]) for f in s["networks"]["tgif"]["favs"]], [("31665", "TGIF")])
+        lh.write_settings(s)
+        try:
+            self.assertTrue(lh.load_settings()["seeded"])
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertTrue(lh.check_settings(lh.public_settings(s), s)["seeded"])
+
+    def test_unknown_names_are_blank(self):
+        self.assertEqual(lh.no_unknown("Unknown"), "")
+        self.assertEqual(lh.no_unknown("Glenn"), "Glenn")
 
     def test_old_talkgroup_fields_are_dropped(self):
         with open(lh.CONF_PATH, "w") as fh:

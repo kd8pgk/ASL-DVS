@@ -1,6 +1,15 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_68_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_70_0_20261221.py`. Newest entries first.
+
+## 0.70.0 (2026-12-21)
+
+- **TGIF and Ham United start with favorites.** Tables show favorites only, so a node with no Node Controller favorites for them showed two empty tables. Once, after the fill from Node Controller, a TGIF with no favorites gets **31665 TGIF The Mothership** and a Ham United with none gets **1 HU-DMR Main**, **3100 USA** and **91 Worldwide** (the networks' own names for them), tuned on Node Controller's server for that network when it has one. Your favorites always come first; favorites you remove do not come back. Reset to defaults gives them again.
+- **TGIF: no "Unknown" names.** An operator with no name showed the word Unknown; the name is now left blank, as on Ham United.
+
+## 0.69.0 (2026-12-21)
+
+- **Ham United: a short key-up no longer shows as an hours-long call.** When a TX and its RX fall in the same second, the site lists the RX first, and Last Heard paired that RX with the same station's previous TX (an hour or more earlier), showing calls of 3599 s and more while the real key-up waited unpaired. A TX now comes before an RX of the same second, so each key-up pairs with its own end.
 
 ## 0.68.0 (2026-12-21)
 
