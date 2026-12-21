@@ -116,8 +116,8 @@ def board_page(nid, url):
                         ("2026-12-17 12:50:00", "K8QRS", "65000", "K8QRS-HS", "20")])
 
 
-def run_board(nid):
-    feed = lh.FEED_CLASSES[nid](nid, dict(lh.DEFAULT_NETWORKS[nid]))
+def run_board(nid, favs=()):
+    feed = lh.FEED_CLASSES[nid](nid, dict(lh.DEFAULT_NETWORKS[nid], favs=list(favs)))
     asked = []
 
     def fetch(url, *a, **k):
@@ -141,11 +141,11 @@ def run_board(nid):
 def g_boards():
     fav = write("golden_favs.conf", FAVS)
     out = {}
-    with um.patch.object(lh, "NT_FAV_CONF", fav), um.patch.object(lh, "NC_CONF", os.path.join(T.TMP, "no-nc.conf")), \
+    with um.patch.object(lh, "NC_CONF", os.path.join(T.TMP, "no-nc.conf")), \
             um.patch.object(lh, "M17_HOSTS", os.path.join(T.TMP, "no-m17hosts.json")):
         for nid in ("m17", "ysf", "p25", "nxdn", "dstar"):
             fresh_hub()
-            out[nid] = run_board(nid)
+            out[nid] = run_board(nid, T.own_favs(fav, nid.upper()))
     return out
 
 
@@ -182,31 +182,27 @@ def g_favorites():
     nc = write("golden_nc.conf", T.NC_SAMPLE)
     nt = write("golden_nt.conf", T.NT_SAMPLE)
     out = {}
-    with um.patch.object(lh, "NT_FAV_CONF", nt), um.patch.object(lh, "NC_CONF", nc):
-        for src in ("auto", "nt", "nc"):
+    for name, path in (("nc", nc), ("nt_file_as_nc", nt)):
+        with um.patch.object(lh, "NC_CONF", path):
             s = lh.default_settings()
-            s["favs"] = dict(s["favs"], source=src)
-            fav = lh.read_nc_favorites(nc)
+            fav = lh.read_nc_favorites(path)
             lh.nc_fill(s, fav)
-            out[src] = {"snapshot": lh.fav_snapshot(s), "tune_info": lh.tune_info(s, fav), "nets": s["networks"]}
+            out[name] = {"snapshot": lh.fav_snapshot(s), "tune_info": lh.tune_info(s, fav), "nets": s["networks"],
+                         "dropped": s["dropped"], "slots": s["slots"]}
     return out
 
 
 def g_tune():
-    nt_fav = write("golden_tune_nt.conf", T.NT_SAMPLE)
-    ntconf = os.path.join(T.TMP, "golden_nodetalker.conf")
+    nc_fav = write("golden_tune_nc.conf", T.NT_SAMPLE)
     keyp = os.path.join(T.TMP, "golden_local_api.key")
-    missing = os.path.join(T.TMP, "golden-no-nc.conf")
     out = {}
-    with um.patch.object(lh, "NT_FAV_CONF", nt_fav), um.patch.object(lh, "NT_CONF", ntconf), \
-            um.patch.object(lh, "NC_CONF", missing), um.patch.object(lh, "NC_KEY_PATH", keyp):
+    with um.patch.object(lh, "NC_CONF", nc_fav), um.patch.object(lh, "NC_KEY_PATH", keyp):
         lh.HUB.settings = lh.default_settings()
         lh.nc_fill(lh.HUB.settings)
         nt = T.FakeNC(lh.nc_local_key())
         threading.Thread(target=nt.serve_forever, daemon=True).start()
+        os.environ["LASTHEARD_NC_PORT"] = str(nt.server_address[1])
         try:
-            with open(ntconf, "w") as fh:
-                fh.write("[nodetalker]\nport = %d\nhttps = no\n" % nt.server_address[1])
             calls = [("fav", i) for i in range(12)] + [("net", "hamsunited", "31665", ""), ("net", "tgif", "91", "WW"),
                                                        ("net", "brandmeister", "3100", ""), ("net", "nope", "1", "")]
             for c in calls:
@@ -217,6 +213,7 @@ def g_tune():
                 out["%s:%s" % (c[0], ":".join(str(x) for x in c[1:]))] = {"code": code, "reply": r,
                                                                          "sent": nt.got[before:]}
         finally:
+            os.environ.pop("LASTHEARD_NC_PORT", None)
             nt.shutdown()
             nt.server_close()
     return out
@@ -260,11 +257,10 @@ def populate():
 
 def g_http():
     nc = write("golden_http_nc.conf", T.NC_SAMPLE)
-    nt = write("golden_http_nt.conf", T.NT_SAMPLE)
     out = {}
     with um.patch.object(lh, "_verify_root_password", lambda p: p == "right"), \
             um.patch.object(lh, "_pw_stamp", lambda: "stamp"), \
-            um.patch.object(lh, "NT_FAV_CONF", nt), um.patch.object(lh, "NC_CONF", nc):
+            um.patch.object(lh, "NC_CONF", nc):
         lh.auth_shared_mutate(lambda d: d.clear())
         populate()
         srv = Http()
@@ -373,13 +369,12 @@ def g_page():
     if env is None:
         return None
     nc = write("golden_page_nc.conf", T.NC_SAMPLE)
-    nt = write("golden_page_nt.conf", T.NT_SAMPLE)
     script = os.path.join(T.TMP, "golden_page.js")
     with open(script, "w") as fh:
         fh.write(PAGE_JS)
     with um.patch.object(lh, "_verify_root_password", lambda p: p == "right"), \
             um.patch.object(lh, "_pw_stamp", lambda: "stamp"), \
-            um.patch.object(lh, "NT_FAV_CONF", nt), um.patch.object(lh, "NC_CONF", nc):
+            um.patch.object(lh, "NC_CONF", nc):
         lh.auth_shared_mutate(lambda d: d.clear())
         populate()
         srv = Http()

@@ -1,6 +1,96 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_51_0_20261220.py`. Newest entries first.
+Current file: `lastheard_v0_67_0_20261221.py`. Newest entries first.
+
+## 0.67.0 (2026-12-21)
+
+- **A tap tunes the favorite it shows.** The page now sends the favorite itself (network, mode, number, DMR network, module) with its place in the list. If the list changed since the page was drawn (favorites edited and saved in another tab), the favorite is found by what it is, or the tap answers "That favorite is gone" instead of tuning whichever favorite now holds that place. Older pages that send only the place still work.
+- **Settings opens faster with many reflector favorites.** The dashboard Last Heard finds for a favorite with no link (shown greyed in its link field) was worked out by reading and parsing the host file again for every favorite, each time Settings opened. Each host file is now read once per opening and the answers are kept for 10 minutes.
+- **The Overview Favorites column shows only favorites heard in the last hour,** on the air first, with a count (shown / all) and a link to the rest on the Favorites page. With none heard it says so. The Favorites page still lists every favorite.
+
+## 0.66.0 (2026-12-21)
+
+- **No row of favorite boxes on network pages.** The row under the table is removed; a network page shows only its table (or its web page). Favorites are tuned from the Favorites column on Overview, the Favorites page, or a number in the table.
+
+## 0.65.0 (2026-12-21)
+
+- **The waterfall is gone; the scrolling list of favorites stays.** A network's page keeps its row of favorite boxes under the table, which scrolls sideways when there are many. A box glows while that favorite is on the air, is outlined while it is tuned, and tunes it when tapped. The waterfall picture, its Settings card (on/off, speed, direction, mode colours) and the Preview button are removed; the saved `wf` setting is dropped. With no waterfall, the Favorites column on Overview and the cards on the Favorites page show again (the column can still be hidden in Settings).
+- **Reflectors are grouped by mode in Settings.** Each reflector keeps its own card, and the cards of one mode sit together in one group (YSF, D-STAR, P25, NXDN and M17 reflectors, in the same order as the Networks menu), with how many there are and how many are running, and a Show/Hide button for the whole group.
+
+## 0.64.0 (2026-12-21)
+
+- **Each network and reflector keeps its own favorites.** The Node Talker side of favorites is gone: no Node Controller / Node Talker buttons on the Favorites page, no Node Talker list in Settings, and every tune goes through Node Controller. Each network card in Settings has a Favorites list: rename a favorite, remove it (✕), add one with the **Add** row (number, module for M17, name, and for a reflector its last heard link or links), or **Import from Node Controller…** to tick favorites from Node Controller's list (those already there are greyed). Up to 200 per network. A favorite that tunes on the general Node Controller DMR list is marked as such and is only added if ticked. A reflector favorite with no link of its own still uses the dashboard found in the host files or the built-in list, which is shown greyed in its link field.
+- **Filled once from Node Controller.** On the first start of this version the lists are filled from Node Controller's favorites by themselves (DMR by server, STFU, AllStar, SvxLink). Old **Last heard from** addresses are carried over as links. After that Last Heard never refills them; the Import button adds more.
+- **Every reflector is its own network.** Each YSF, D-STAR, P25, NXDN and M17 reflector in Node Controller's favorites gets its own entry, page and favorites (its modules), named after the reflector. The shared YSF, D-STAR and M17 entries are removed when they had no favorites or typed reflectors of their own; any built-in reflector entry can now be removed. FCS reflectors are not imported, as Node Controller cannot tune them.
+- **The Networks menu is grouped by mode.** Under **Reflectors**, YSF, D-STAR, P25, NXDN and M17 open into their reflectors (the one in use opens by itself).
+- **TGIF, Ham United and M17 waterfalls.** A network's feed and waterfall follow its own favorites, and a favorite talkgroup always passes a network's talkgroup filter, so these columns now light on traffic like SvxLink and STFU.
+- An Overview slot whose shared reflector entry was removed shows the first reflector of the same mode.
+- Note on host files: `M17Hosts.json`, `YSFHosts` and the P25/NXDN host lists only hold reflector names, addresses and sometimes a dashboard address; they carry no last heard. Last Heard uses them only to find a reflector's dashboard.
+
+## 0.63.0 (2026-12-21)
+
+- **Long favorites lists are read in full.** Last Heard stopped reading a favorites file after 60 favorites, so on a long Node Controller list everything late in the file was dropped: the M17 section, and the per-network DMR sections. M17 then had nothing to watch with Node Controller selected, while a short Node Talker list worked. The limit is now 200 (also the highest tune number accepted).
+
+## 0.62.0 (2026-12-21)
+
+- **A favorite can have several dashboard addresses.** A YSF, D-STAR, P25, NXDN or M17 favorite may list more than one address (separated by spaces, commas or semicolons, or in the extra fields of its line). They are kept in order and tried one after another until a dashboard answers; the one that worked is tried first on the next check. An M17 line's host name is added after its dashboard addresses, and the node's host list and the built-in M17 list come last. Before, only the first address was used, so one dead address left the reflector with no calls.
+
+## 0.61.0 (2026-12-21)
+
+- **M17 favorites from Node Talker get their dashboards.** Node Talker's M17 lines carry no dashboard address, so the M17 page had a row per favorite but no calls ("No dashboard address"). A reflector with no address now falls back to a built-in list of known dashboards (M17-M17, M17-DMR, M17-LIM, M17-KCW, M17-NET, M17-DHN, M17-PNW, M17-177), and a host name in the line's address field is used as the dashboard. `M17Hosts.json` and a favorite's own address still come first. Checked live against the Kansas City Wide and OpenQuad dashboards.
+
+## 0.60.0 (2026-12-21)
+
+- **A network page with no favorites says so.** When the waterfall is on and the favorites list in use (Node Controller or Node Talker) has none for that network, the page shows a note under the table naming the list, instead of nothing. The note points to the other list on the Favorites page.
+
+## 0.59.0 (2026-12-21)
+
+- **Ham United shows who is on the air.** Ham United's feed now lists a call as a TX line and an RX line. They are joined into one row with its length, and a TX with no RX yet (up to 90 s old) shows as live. Before, every Ham United row was marked finished, so a favorite there could never light its waterfall column or the green bar, and each call showed twice.
+- **Waterfall preview.** The Waterfall card in Settings has a **Preview for 10 s** button that fakes a key-up on every column, so the waterfall can be checked without traffic. Nothing is saved or sent.
+- Note: a network's table only lists the talkgroups it is set to show (its Talkgroups list or favorites), so Ham United and TGIF can show only the table headers while none of the listed talkgroups is active. The waterfall likewise only moves while a favorite is on the air, and tapers away for 45 s afterwards.
+
+## 0.58.0 (2026-12-21)
+
+- **Text size slider on every network card in Settings.** Each network card has a Text size slider (70 to 150%, 100% by default) under its name. It sizes the text of that network's page (the calls table). Saved with the network and checked on the server (`fs`, 70 to 150).
+
+## 0.57.0 (2026-12-20)
+
+- **The waterfall always moves.** It no longer follows the system's "reduce motion" setting, which held the wave and the live trace still on machines that have it on (0.54.0 to 0.56.0). The wave and the scroll run whatever that setting says.
+- **Narrower sidebands.** The sidebands are narrowed so that, at the widest point of the wave, they take about 65% of the column (the rest of the column stays empty on both sides).
+
+## 0.56.0 (2026-12-20)
+
+- **Mirrored sine-wave sidebands, no red carrier.** The two sidebands of each column now swell and pinch together as mirror images of one sine wave around a straight centre, in place of the whole trace swaying. The tapering over the countdown is kept. The red carrier is gone: the carrier is a lighter shade of the mode colour, still going out at 45 s. The Waterfall card text says so.
+
+## 0.55.0 (2026-12-20)
+
+- **The waterfall flows along a sine wave.** Each column's signal, sidebands and red carrier sway side to side along a travelling sine wave. It is at full swing while a favorite is live, and the swing tapers as the time since the last transmission counts down, reaching a straight carrier at 45 s when the carrier is killed. With "reduce motion" on the wave is held still.
+
+## 0.54.0 (2026-12-20)
+
+- **The favorites row sits just above the waterfall on network pages.** The row of `TG` boxes moved from under the title bar to the top of the waterfall, under the calls table. The boxes still tune, outline and scroll sideways with the waterfall.
+- **The sidebands show when the system asks for less motion.** With "reduce motion" on, the waterfall drew only a faint tint and the carrier, so a live key-up looked like the carrier alone. It now draws the same picture, sidebands and all, filled in at once and held still instead of scrolling (and still tapering over 30 seconds after the key-up).
+
+## 0.53.0 (2026-12-20)
+
+- **Network pages have the waterfall.** On a network's page (not one that shows the network's web page) the page's own favorites, those whose network is that one, are listed in order in a row of `TG` boxes at the top, under the title bar; the calls table keeps its place under them, and the waterfall fills the rest of the page with one column per listed favorite only. The boxes and columns tune as on the Favorites page, the tuned favorite's box is outlined (and its waterfall column enclosed), and a network with no favorites shows no waterfall. With the waterfall off the page is as before. Other pages keep the 120 px strip with every favorite.
+- **A long list scrolls sideways.** Each waterfall column is at least as wide as the widest `TG` box (the largest number), so a long favorites list, such as Node Controller's full one, no longer squeezes the columns thin: the waterfall and its markers scroll sideways, and on a network page the row of boxes at the top scrolls with it. A short list still fills the width in equal columns.
+- Tests: the golden page record has the network page's favorites row and the sideways-scrolling strip.
+
+## 0.52.0 (2026-12-20)
+
+- **Favorites has a Node Controller / Node Talker switch.** On the Favorites page (Networks menu) two buttons, **Node Controller** and **Node Talker**, show that tool's favorites and send tunes to it. The choice is saved (`favs.source`). A tool whose favorites are not on the node is greyed; with no login the buttons only show the current choice. This replaces the **Favorites from** pull-down in Settings, which now only says where to change it. An old saved `auto` still resolves the way it did (Node Controller, else Node Talker) until a button is pressed. The favorites snapshot gains `files` (`nc`, `nt`).
+- **Waterfall.** A decorative 120 px strip along the bottom of every page, drawn like the waterfall under a radio's panadapter: one equal-width column per favorite, in the chosen list's own order, marked along the bottom with its `TG 31665` / `Node 2560` / reflector box (the same label as on the Favorites page). Columns and boxes never move. While a favorite is on the air (the same signal as its green bar) a signal trace scrolls through its column: a red carrier line (red in every mode) with ragged voice sidebands in the mode's colour and a little background noise. When the key-up ends the sidebands taper in towards the carrier and fade over 30 seconds until only the red carrier is left, and the carrier goes out at 45 seconds; a new key-up at any point brings the carrier back and flares the sidebands. The sidebands take the colour of the mode's tab in Node Controller (AllStar, DMR, STFU, YSF, P25, NXDN, D-STAR, M17, EchoLink; SvxLink and Zello have no tab there and use grey-blue). Reduced-motion shows the same picture held still. It is not drawn while the page is hidden.
+- **The carrier is a little fuzzy.** Its edges blend into the sidebands (the nearest few bins mix red into the sideband colour) and the red line outside the picture has a soft glow, so it no longer looks like a hard stripe.
+- **The tuned favorite is outlined.** The column of the favorite the tool is tuned to is enclosed, box and all, in an outline in its mode colour (a glowing 2 px border), replacing the lit box.
+- **The carrier blends further into the sidebands.** The red now mixes into the sideband colour over about six bins either side (a smooth falloff, not three), and its glow outside the picture is wider and softer.
+- **The Favorites page is the waterfall.** With the waterfall on, the Favorite cards are gone from the Favorites page (its title bar with Node Controller, Node Talker and Pause stays) and the waterfall fills the page from under the title bar down to the `TG` boxes, so the favorites are tuned from the boxes and columns. On every other page the strip is still 120 px. With the waterfall off, or no favorites, the cards show as before.
+- **No Favorites cards while the waterfall is on.** The Overview's Favorites column is hidden as well as the Favorites page cards. With the waterfall off both come back, and the Favorites page lists its cards in one column the full width of the slot.
+- **The sidebands taper as they fade.** Right after a key-up the sidebands start to narrow towards the carrier, and over the following 30 seconds they both fade and pull in until only the carrier is left (it goes out at 45 seconds, as before). The carrier keeps its fuzz the whole time.
+- The tune message sits above the waterfall strip.
+- **The waterfall tunes.** Each `TG` box, and its column of the waterfall, is a button that tunes that favorite (the same tune as on the Favorites page, with the same checks); a tuned favorite's box is lit. Without a login the boxes are plain labels.
+- **Waterfall settings** (`wf`: `on`, `speed` 1 to 10, `dir` `down`/`up`, `colors` per mode as `#rrggbb`): a **Waterfall** card in Settings with an on/off switch, a speed slider, the direction and a colour for each mode (the Node Controller tab colour until changed).
+- Tests: `WaterfallSettings`; the golden settings and page records have `wf` and the new Settings card.
 
 ## 0.51.0 (2026-12-20)
 
