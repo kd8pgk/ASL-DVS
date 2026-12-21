@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.73.0"
+VERSION = "0.74.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -1308,6 +1308,8 @@ def own_tgs(nd):
     out = []
     for f in nd.get("favs") or []:
         x = str(f.get("num") or "").strip().upper()
+        if f.get("mode") == "EchoLink":
+            x = echo_node(x)
         if x and x not in out:
             out.append(x)
     return ", ".join(out)
@@ -3220,8 +3222,20 @@ class SvxFeed(Feed):
             self.stopping.wait(every)
 
 
-ASL_STATS_MAX_NODES = 20
-ASL_STATS_GAP = 3.0
+ASL_STATS_MAX_NODES = 30
+ASL_KEYED_EVERY = 5
+ASL_RECORD_EVERY = 60
+ASL_RECORDS_PER_TICK = 2
+ASL_KEYED_PATH = "/stats/keyed"
+
+
+def echo_node(num):
+    s = str(num or "").strip()
+    return "3%06d" % int(s) if s.isdigit() and 0 < int(s) < 1000000 else ""
+
+
+def is_echo_node(node):
+    return len(node) == 7 and node.startswith("3")
 
 
 def asl_stats_node(data):
@@ -3239,7 +3253,38 @@ def asl_stats_node(data):
         "call": " ".join(str(un.get("callsign") or un.get("User_ID") or "").split()).upper()[:16],
         "where": " ".join(str(srv.get("Location") or "").split())[:60],
         "links": len(links),
+        "linked": [str(x) for x in links if str(x).isdigit()][:500],
     }
+
+
+ASL_TH = re.compile(r"<th[^>]*>(.*?)</th>", re.S | re.I)
+
+
+def asl_keyed(html):
+    loose = [" ".join(re.sub(r"<[^>]+>", " ", h).split()).lower() for h in ASL_TH.findall(html)]
+    for tbl in parse_html(_Tables(), html).tables:
+        if not tbl:
+            continue
+        head = [h.strip().lower() for h in tbl[0]]
+        body = tbl[1:]
+        if "connected nodes" not in head:
+            head, body = loose, tbl
+        if "node" not in head or "connected nodes" not in head:
+            continue
+        col = {k: head.index(k) for k in ("node", "callsign", "location", "connected nodes") if k in head}
+        out = []
+        for row in body:
+            cell = lambda k: row[col[k]] if k in col and col[k] < len(row) else ""
+            node = cell("node").strip()
+            if not node.isdigit():
+                continue
+            out.append({"node": node, "call": " ".join(cell("callsign").split()).upper()[:16],
+                        "where": " ".join(cell("location").split())[:60],
+                        "links": [x for x in cell("connected nodes").split() if x.isdigit()][:200]})
+        return out
+    if "node" in loose and "connected nodes" in loose:
+        return []
+    raise ValueError("the reply is not the AllStarLink keyed list")
 
 
 class AslStatsFeed(Feed):
@@ -3251,10 +3296,41 @@ class AslStatsFeed(Feed):
                 out.append(str(int(x)))
         return out[:ASL_STATS_MAX_NODES]
 
+    def labels(self):
+        out = {}
+        for f in self.nd.get("favs") or []:
+            num = str(f.get("num") or "")
+            key = echo_node(num) if f.get("mode") == "EchoLink" else num.lstrip("0")
+            if key and f.get("label"):
+                out.setdefault(key, str(f["label"])[:40])
+        return out
+
     def row(self, node, info, t, live, dur=None, note=""):
         return {"k": "asln:%s:%d" % (node, t), "t": t, "call": info["call"] or node,
                 "name": note, "id": None, "tg": node, "tgname": info["where"], "dur": dur,
                 "via": "%d linked" % info["links"] if info["links"] else "", "live": live}
+
+    def hits(self, keyed, watch, recs):
+        bridge = {}
+        for hub, info in recs.items():
+            for x in info.get("linked") or []:
+                if x in watch and x != hub:
+                    bridge.setdefault(hub, set()).add(x)
+        out = {}
+        for k in keyed:
+            near = [k["node"]] + k["links"]
+            for x in near:
+                if x in watch:
+                    out.setdefault((x, k["node"]), (k, "" if x == k["node"] else "node " + k["node"]))
+                for e in sorted(bridge.get(x, ())):
+                    if e not in near:
+                        out.setdefault((e, k["node"]), (k, "through AllStar %s" % x))
+        return out
+
+    def talk_row(self, w, k, via, t, live, dur, names):
+        return {"k": "asln:%s:%s:%d" % (w, k["node"], t), "t": t, "call": k["call"] or k["node"],
+                "name": k["where"], "id": None, "tg": w, "tgname": names.get(w, ""), "dur": dur,
+                "via": via, "live": live, "src": k["node"]}
 
     def run(self):
         base = (self.nd.get("url") or "").rstrip("/")
@@ -3265,52 +3341,65 @@ class AslStatsFeed(Feed):
         if not nodes:
             self.status("setup", "No nodes to watch - tick AllStar favorites or type node numbers in Settings")
             return
-        gap = max(ASL_STATS_GAP, float(_int(self.nd.get("poll"), 15)) / len(nodes))
-        every = int(round(gap * len(nodes)))
-        seen = {}
-        bad = 0
+        watch = set(nodes)
+        hubs = [n for n in nodes if not is_echo_node(n)]
+        every = max(ASL_KEYED_EVERY, _int(self.nd.get("poll"), ASL_KEYED_EVERY))
+        labels = self.labels()
+        recs, rec_at, heard, live = {}, {}, set(), {}
+        fails = 0
         while not self.stopping.is_set():
-            for node in nodes:
-                if self.stopping.is_set():
-                    return
+            now = time.time()
+            due = sorted((n for n in hubs if now - rec_at.get(n, 0) >= ASL_RECORD_EVERY), key=lambda n: rec_at.get(n, 0))
+            for node in due[:ASL_RECORDS_PER_TICK]:
+                rec_at[node] = now
                 try:
-                    info = asl_stats_node(http_get_json(base + "/api/stats/" + node, timeout=15))
-                    bad = 0
-                except urllib.error.HTTPError as e:
-                    if e.code == 429:
-                        self.status("error", "AllStarLink asked us to slow down - waiting")
-                        self.stopping.wait(120)
-                        continue
-                    info = None
-                    bad += 1
-                    log("%s: node %s: %s", self.nid, node, e)
+                    info = asl_stats_node(http_get_json(base + "/api/stats/" + node, timeout=30))
                 except Exception as e:
-                    info = None
-                    bad += 1
                     log("%s: node %s: %s", self.nid, node, e)
-                if info is not None:
-                    now = int(time.time())
-                    old = seen.get(node)
-                    if info["keyed"]:
-                        if not (old and old.get("live")):
-                            self.emit(self.row(node, info, now, True))
-                            info["live"] = now
-                        else:
-                            info["live"] = old["live"]
-                    elif old and old.get("live"):
-                        t0 = old["live"]
-                        self.emit(self.row(node, info, t0, False, max(1, now - t0)))
-                    elif old and old["keyups"] >= 0 and info["keyups"] > old["keyups"]:
-                        n = info["keyups"] - old["keyups"]
-                        self.emit(self.row(node, info, now, False, None,
-                                           "%d key-up%s between checks" % (n, "" if n == 1 else "s")))
-                    seen[node] = info
-                if bad >= len(nodes):
-                    self.status("error", "Retrying: AllStarLink stats did not answer")
-                elif seen:
-                    self.status("live", "Watching %d node%s (each every %ds)" % (
-                        len(nodes), "" if len(nodes) == 1 else "s", every))
-                self.stopping.wait(gap)
+                    continue
+                old = recs.get(node)
+                if old and old["keyups"] >= 0 and info["keyups"] > old["keyups"] and node not in heard:
+                    n = info["keyups"] - old["keyups"]
+                    self.emit(dict(self.row(node, info, int(now), False, None,
+                                            "%d key-up%s between checks" % (n, "" if n == 1 else "s")),
+                                   tgname=labels.get(node) or info["where"]))
+                heard.discard(node)
+                recs[node] = info
+            names = dict((n, labels.get(n) or (recs[n]["where"] if n in recs else "")) for n in nodes)
+            try:
+                keyed = asl_keyed(http_get_text(base + ASL_KEYED_PATH, "text/html", timeout=30))
+            except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    self.status("error", "AllStarLink asked us to slow down - waiting")
+                    self.stopping.wait(120)
+                    continue
+                keyed = None
+                log("%s: keyed list: %s", self.nid, e)
+            except Exception as e:
+                keyed = None
+                log("%s: keyed list: %s", self.nid, e)
+            if keyed is None:
+                fails += 1
+                self.status("error", "Retrying: AllStarLink stats did not answer")
+                self.stopping.wait(min(60, every * fails))
+                continue
+            fails = 0
+            now = int(time.time())
+            cur = self.hits(keyed, watch, recs)
+            for key in [x for x in live if x not in cur]:
+                k, via, t0 = live.pop(key)
+                self.emit(self.talk_row(key[0], k, via, t0, False, max(1, now - t0), names))
+            for key, (k, via) in cur.items():
+                heard.add(key[0])
+                for x in [k["node"]] + k["links"]:
+                    if x in watch:
+                        heard.add(x)
+                if key not in live:
+                    live[key] = (k, via, now)
+                    self.emit(self.talk_row(key[0], k, via, now, True, None, names))
+            self.status("live", "Watching %d node%s (keyed list every %ds)" % (
+                len(nodes), "" if len(nodes) == 1 else "s", every))
+            self.stopping.wait(every)
 
 
 M17_HOSTS = os.environ.get("LASTHEARD_M17_HOSTS", "/var/lib/mmdvm/M17Hosts.json")
@@ -4759,10 +4848,11 @@ def fav_items(path=None):
 
 
 REF_MODES = ("M17", "YSF", "DSTAR", "P25", "NXDN", "FCS")
-FILL_LATER = ("FCS",)
+FILL_LATER = ("FCS", "EchoLink")
+LIST_LATER = {"EchoLink": "aslnodes"}
 FAV_NET_TYPES = {"ASL": "aslnodes", "SVX": "svx", "M17": "m17", "YSF": "ysf", "DSTAR": "dstar", "P25": "p25",
                  "NXDN": "nxdn", "FCS": "fcs"}
-NET_FAV_MODES = ("STFU", "DMR", "ASL", "SVX", "YSF", "P25", "NXDN", "DSTAR", "M17", "FCS")
+NET_FAV_MODES = ("STFU", "DMR", "ASL", "EchoLink", "SVX", "YSF", "P25", "NXDN", "DSTAR", "M17", "FCS")
 NET_FAV_MAX = 200
 FAV_LINKS_MAX = 6
 FAV_INDEX_MAX = MAX_NETWORKS * NET_FAV_MAX
@@ -4819,7 +4909,7 @@ def check_fav(x, label):
             "links": fav_links(x.get("links"), "%s, %s" % (label, name))}
 
 
-FAV_MODE_NAMES = {"STFU": "talkgroup", "DMR": "talkgroup", "ASL": "node", "SVX": "talkgroup", "YSF": "reflector",
+FAV_MODE_NAMES = {"STFU": "talkgroup", "DMR": "talkgroup", "ASL": "node", "EchoLink": "node", "SVX": "talkgroup", "YSF": "reflector",
                   "P25": "talkgroup", "NXDN": "talkgroup", "DSTAR": "reflector", "M17": "reflector",
                   "FCS": "room"}
 
@@ -4894,7 +4984,7 @@ def nc_offer(nid, nd, items, fav):
     out = []
     names = None
     for it in items or []:
-        if it["mode"] != kind:
+        if it["mode"] != kind and not (kind == "ASL" and it["mode"] == "EchoLink"):
             continue
         if kind == "DMR":
             if names is None:
@@ -4994,14 +5084,35 @@ def fill_later(settings):
     items = fav_items(NC_CONF)
     if items is None:
         return False
-    made = make_reflectors(settings, items, todo)
+    made = make_reflectors(settings, items, [m for m in todo if m not in LIST_LATER])
     settings["favs_more"] = [m for m in FILL_LATER if m in (settings.get("favs_more") or []) or m in todo]
-    for mode in todo:
+    for mode in [m for m in todo if m in LIST_LATER]:
+        n = add_list_favs(settings, items, mode)
+        log_event("Favorites: %s filled once from Node Controller (%d added)" % (mode, n) if n else
+                  "Favorites: no %s favorites in Node Controller" % mode)
+    for mode in [m for m in todo if m not in LIST_LATER]:
         n = sum(1 for nd in settings["networks"].values() if nd.get("reflector") and nd.get("type") == FAV_NET_TYPES[mode])
         log_event("Favorites: %s filled once from Node Controller (%d entr%s made)" % (
             mode, n, "y" if n == 1 else "ies") if mode in made or n else
             "Favorites: no %s favorites in Node Controller" % mode)
     return True
+
+
+def add_list_favs(settings, items, mode):
+    add = [stored_fav(it) for it in items if it["mode"] == mode]
+    n = 0
+    for nd in settings["networks"].values():
+        if nd.get("type") != LIST_LATER[mode] or nd.get("reflector"):
+            continue
+        favs = nd.setdefault("favs", [])
+        have = {(f.get("mode"), str(f.get("num"))) for f in favs}
+        for f in add:
+            if (f["mode"], f["num"]) not in have and len(favs) < NET_FAV_MAX:
+                favs.append(dict(f))
+                have.add((f["mode"], f["num"]))
+                n += 1
+        nd["tgs"] = own_tgs(nd)
+    return n
 
 
 def make_reflectors(settings, items, modes):
@@ -6252,16 +6363,18 @@ function favOrder(){
 function keep(n){return Math.max(5,Math.min(1000,+(net(n).keep)||10));}
 function link(n,r){
   const nd=net(n);
-  if(nd.type==='aslnodes'){const node=String(r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
+  if(nd.type==='aslnodes'){const node=String(r.src||r.tg||'').replace(/\D/g,'');return node?'https://stats.allstarlink.org/stats/'+node:'';}
   return /^[A-Z0-9]{3,8}$/.test(r.call)?'https://radioid.net/database/view?callsign='+encodeURIComponent(r.call):'';
 }
 function callHtml(n,r){const u=link(n,r),c=esc(r.call);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+c+'</a>':c;}
 function isNodes(n){return net(n).type==='aslnodes';}
+function isEcho(tg){return /^3\d{6}$/.test(String(tg||''));}
+function echoN(num){return /^\d{1,6}$/.test(String(num))&&+num>0?'3'+String(+num).padStart(6,'0'):'';}
 function isM17T(t){return ['m17','ysf','dstar','p25','nxdn','fcs'].includes(t);}
 function isM17(n){return isM17T(net(n).type);}
 function tgText(n,r){
   return net(n).type==='ysf'?(r.ref||r.tg):net(n).type==='fcs'?(r.ref&&/^9\d{5}$/.test(String(r.tg))?r.ref+'-'+String(r.tg).slice(4):r.tg):net(n).type==='dstar'?((r.ref||r.tg)+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):net(n).type==='p25'||net(n).type==='nxdn'?
-      ('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?('Node '+r.tg):('TG '+r.tg);
+      ('TG '+r.tg):isM17(n)?(r.tg+(r.mod&&r.mod!=='@ALL'?' '+r.mod:'')):isNodes(n)?(isEcho(r.tg)?'EchoLink '+(+String(r.tg).slice(1)):'Node '+r.tg):('TG '+r.tg);
 }
 function tCell(n,r){return r.fx&&!r.t?'\u2014':!isM17(n)?tfmt(r.t):r.tzq&&r.clock?esc(r.clock):r.t?tfmt(r.t):'\u2014';}
 function cCell(n,r){
@@ -6291,7 +6404,7 @@ function favHeard(it){
     (st.rows||[]).concat(st.air||[]).forEach(r=>{
       if(shortR(r))return;
       if(it.mode==='M17'?(String(r.tg)!==it.num||(r.mod||'@ALL')!==(it.module||'@ALL')||!r.call):it.mode==='YSF'||it.mode==='DSTAR'||it.mode==='P25'||it.mode==='FCS'||it.mode===
-          'NXDN'?(String(r.tg)!==it.num||!r.call):String(+r.tg)!==it.num)return;
+          'NXDN'?(String(r.tg)!==it.num||!r.call):it.mode==='EchoLink'?String(r.tg)!==echoN(it.num):String(+r.tg)!==it.num)return;
       if(!best||(r.live&&!best.r.live)||(!!r.live===!!best.r.live&&(r.t||0)>(best.r.t||0)))best={n,r};
     });
   });
@@ -6333,7 +6446,7 @@ function favTune(btn,i){
 function favMatch(it,n,r){
   if(!(it.nets||[]).includes(n)||!r||!r.tg)return false;
   return it.mode==='M17'?String(r.tg)===it.num&&(r.mod||'@ALL')===(it.module||'@ALL'):['YSF','DSTAR','P25','NXDN','FCS'].includes(it.mode)?String(r.tg)===it.num:
-      false;
+      it.mode==='EchoLink'?String(r.tg)===echoN(it.num):false;
 }
 function boardFav(n,r){const items=(S.favs&&S.favs.items)||[];for(let i=0;i<items.length;i++)if(favMatch(items[i],n,r))return i;return -1;}
 function boardTune(n,r,t){
@@ -6346,7 +6459,7 @@ function boardTune(n,r,t){
 }
 function tgCell(n,r,pre){
   const t=esc((pre||'')+tgText(n,r));
-  if(isM17(n))return boardTune(n,r,t);
+  if(isM17(n)||isNodes(n)&&isEcho(r.tg))return boardTune(n,r,t);
   if(!canTune(n,r))return t;
   const num=String(+r.tg),here=isOn(n,num),q=here?tunerName()+' is on '+tgText(n,r)+' now':tuneQ(n,num);
   return '<button type="button" class="tgb'+(here?' here':'')+'" data-tune="'+esc(n)+'" data-num="'+esc(num)+'" data-nm="'+esc(r.tgname||'')+'" title="'+esc(q)+
@@ -6624,7 +6737,7 @@ const TYPES={
   tgif:'TGIF Live Watch',
   hu:'Ham United dashboard, checked on a timer',
   svx:'SvxLink reflector dashboard, checked on a timer',
-  aslnodes:'AllStar nodes, through AllStarLink stats',
+  aslnodes:'AllStar and EchoLink nodes, through AllStarLink stats',
   m17:'M17 reflector dashboards, for your M17 favorites',
   ysf:'YSF reflector dashboards, for your YSF favorites',
   dstar:'D-STAR reflector dashboards, for your D-STAR favorites',
@@ -6661,7 +6774,7 @@ const LABEL={
   tz:['Site time zone','America/Chicago'],
   tg_names_url:['Talkgroup names address','optional']
 };
-const FEEDF=[['poll','Check every (seconds)','Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 3 seconds per node. BrandMeister, TGIF and FDMR are live.'],
+const FEEDF=[['poll','Check every (seconds)','Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 5 seconds (its keyed list, which also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.'],
  ['history','Past key-ups loaded on connect','BrandMeister and TGIF, when the feed connects.'],['keep','Rows kept','Rows each network table keeps.']];
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){

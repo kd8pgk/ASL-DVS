@@ -1176,7 +1176,7 @@ class FcsCase(unittest.TestCase):
             self.assertTrue(lh.fill_favs_once(s))
             self.assertFalse(lh.fill_favs_once(s))
         n = s["networks"]
-        self.assertEqual(s["favs_more"], ["FCS"])
+        self.assertEqual(s["favs_more"], ["FCS", "EchoLink"])
         self.assertNotIn("fcs", n)
         self.assertEqual([(f["num"], f["links"]) for f in n["fcs-fcs001"]["favs"]],
                          [("900105", ["http://fcs001.xreflector.net"]), ("900102", [])])
@@ -2291,10 +2291,25 @@ def asl_rec(keyed, keyups, call="WB7TJD", links=3):
             "node": {}, "keyups": []}
 
 
+ASL_KEYED = """<html><body><table class="table table-striped table-sm"> <thead> <th>Node</th> <th>Chart</th>
+<th>Callsign</th> <th>Frequency</th> <th>CTCSS</th> <th>Location</th> <th>Connected Nodes</th> </thead> <tbody>
+<tr> <td><a href="/stats/51953">51953</a></td> <td><a href="/stats/51953/networkMap">Bubble</a></td>
+<td><a href="/stats/byCallsign?callsign=WA5TBB">WA5TBB</td> <td>146.840</td> <td>88.5</td> <td>Lubbock, TX</td>
+<td> <a href="/stats/45192">45192</a> <a href="/stats/2288">2288</a> </td> </tr>
+<tr> <td><a href="/stats/53101">53101</a></td> <td><a href="/stats/53101/networkMap">Bubble</a></td>
+<td><a href="/stats/byCallsign?callsign=GB3MO">GB3MO</td> <td>145.650</td> <td></td> <td>Morecambe, Lancashire, UK</td>
+<td> <a href="/stats/53573">53573</a> </td> </tr>
+<tr> <td><a href="/stats/515420">515420</a></td> <td><a href="/stats/515420/networkMap">Bubble</a></td>
+<td><a href="/stats/byCallsign?callsign=AE5ME">AE5ME</td> <td>147.090 Repeater</td> <td>88.5</td> <td>Claremore, OK</td>
+<td> <a href="/stats/3101960">3101960</a> <a href="/stats/3746258">3746258</a> </td> </tr>
+</tbody></table></body></html>"""
+
+
 class AllStarStats(unittest.TestCase):
     def test_node_record(self):
         i = lh.asl_stats_node(asl_rec(True, 4345))
-        self.assertEqual(i, {"keyed": True, "keyups": 4345, "call": "WB7TJD", "where": "Mesa, Arizona", "links": 3})
+        self.assertEqual(i, {"keyed": True, "keyups": 4345, "call": "WB7TJD", "where": "Mesa, Arizona", "links": 3,
+                             "linked": ["1", "1", "1"]})
         for bad in ([], {"stats": "x"}, {"nodes": {}}):
             with self.assertRaises(ValueError):
                 lh.asl_stats_node(bad)
@@ -2325,40 +2340,109 @@ class AllStarStats(unittest.TestCase):
         for nd in lh.DEFAULT_NETWORKS.values():
             self.assertFalse(set(nd) & set(lh.NET_GONE))
 
-    def test_feed_sees_key_ups(self):
+    def test_keyed_list(self):
+        rows = lh.asl_keyed(ASL_KEYED)
+        self.assertEqual(rows, [
+            {"node": "51953", "call": "WA5TBB", "where": "Lubbock, TX", "links": ["45192", "2288"]},
+            {"node": "53101", "call": "GB3MO", "where": "Morecambe, Lancashire, UK", "links": ["53573"]},
+            {"node": "515420", "call": "AE5ME", "where": "Claremore, OK", "links": ["3101960", "3746258"]}])
+        self.assertEqual(lh.asl_keyed(ASL_KEYED.split("<tbody>")[0] + "<tbody></tbody></table>"), [])
+        with self.assertRaises(ValueError):
+            lh.asl_keyed("<html><table><tr><th>Call</th></tr></table></html>")
+        self.assertEqual((lh.echo_node("927382"), lh.echo_node("4"), lh.echo_node("0"), lh.echo_node("1234567")),
+                         ("3927382", "3000004", "", ""))
+
+    def test_feed_reads_the_keyed_list(self):
         lh.HUB.settings = lh.default_settings()
         lh.HUB.rows.clear()
-        replies = {"53656": asl_rec(False, 10), "2560": asl_rec(False, 5, "HUB")}
+        hub = asl_rec(False, 10, "W2ECR")
+        hub["stats"]["data"]["links"] = ["51953", "3927382"]
+        replies = {"45192": hub, "53573": asl_rec(False, 5, "NWAG")}
+        page = {"html": ASL_KEYED}
         asked = []
 
         def get(url, timeout=20):
-            node = url.rsplit("/", 1)[1]
             asked.append(url)
-            return replies[node]
-        nd = dict(lh.DEFAULT_NETWORKS["aslfav"], tgs="53656, 2560, x, 53656", url="https://asl.invalid/")
+            return replies[url.rsplit("/", 1)[1]]
+
+        def text(url, accept, timeout=15):
+            asked.append(url)
+            return page["html"]
+        favs = [{"mode": "ASL", "num": "45192", "label": "ECR"}, {"mode": "ASL", "num": "53573", "label": "NWAG Hub"},
+                {"mode": "EchoLink", "num": "927382", "label": "ECR Echo"},
+                {"mode": "EchoLink", "num": "746258", "label": "KC Wide"}]
+        nd = dict(lh.DEFAULT_NETWORKS["aslfav"], favs=favs, url="https://asl.invalid/", poll=3)
+        nd["tgs"] = lh.own_tgs(nd)
+        self.assertEqual(nd["tgs"], "45192, 53573, 3927382, 3746258")
         feed = lh.AslStatsFeed("aslfav", nd)
-        self.assertEqual(feed.nodes(), ["53656", "2560"])
         feed.stopping.wait = lambda s=None: time.sleep(0.02)
-        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get):
+        rows = lambda: {(r["tg"], r["src"] if "src" in r else ""): r for r in lh.HUB.rows.get("aslfav", {}).values()}
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get), \
+                unittest.mock.patch.object(lh, "http_get_text", side_effect=text):
             feed.start()
             try:
-                self.assertTrue(wait_for(lambda: len(asked) >= 4))
-                replies["53656"] = asl_rec(True, 11)
-                rows = lambda: list(lh.HUB.rows.get("aslfav", {}).values())
-                self.assertTrue(wait_for(lambda: any(r["live"] for r in rows())))
-                replies["53656"] = asl_rec(False, 11)
-                self.assertTrue(wait_for(lambda: rows() and not rows()[0]["live"]))
-                replies["2560"] = asl_rec(False, 8, "HUB")
-                self.assertTrue(wait_for(lambda: len(rows()) == 2))
+                self.assertTrue(wait_for(lambda: len(rows()) >= 4))
+                page["html"] = ASL_KEYED.split("<tbody>")[0] + "<tbody></tbody></table>"
+                self.assertTrue(wait_for(lambda: not any(r["live"] for r in rows().values())))
             finally:
                 feed.stop()
                 feed.join(5)
-        r1, r2 = rows()
-        self.assertEqual((r1["call"], r1["tg"], r1["tgname"], r1["via"]), ("WB7TJD", "53656", "Mesa, Arizona", "3 linked"))
-        self.assertGreaterEqual(r1["dur"], 1)
-        self.assertEqual((r2["call"], r2["tg"], r2["name"], r2["live"]), ("HUB", "2560", "3 key-ups between checks", False))
-        self.assertTrue(all(u.startswith("https://asl.invalid/api/stats/") for u in asked))
+        got = rows()
+        self.assertEqual(set(got), {("45192", "51953"), ("53573", "53101"), ("3927382", "51953"), ("3746258", "515420")})
+        ecr = got[("45192", "51953")]
+        self.assertEqual((ecr["call"], ecr["name"], ecr["tgname"], ecr["via"]), ("WA5TBB", "Lubbock, TX", "ECR", "node 51953"))
+        self.assertGreaterEqual(ecr["dur"], 1)
+        self.assertEqual(got[("3927382", "51953")]["via"], "through AllStar 45192")
+        self.assertEqual(got[("3746258", "515420")]["tgname"], "KC Wide")
+        self.assertTrue(all(u.startswith("https://asl.invalid/") for u in asked))
+        self.assertIn("https://asl.invalid/stats/keyed", asked)
         self.assertEqual(lh.HUB.status["aslfav"]["state"], "live")
+
+    def test_key_ups_between_checks_when_not_on_the_list(self):
+        lh.HUB.settings = lh.default_settings()
+        lh.HUB.rows.clear()
+        replies = {"2560": asl_rec(False, 5, "HUB")}
+        feed = lh.AslStatsFeed("aslfav", dict(lh.DEFAULT_NETWORKS["aslfav"], tgs="2560", url="https://asl.invalid"))
+        feed.stopping.wait = lambda s=None: time.sleep(0.02)
+        empty = ASL_KEYED.split("<tbody>")[0] + "<tbody></tbody></table>"
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=lambda u, timeout=20: replies["2560"]), \
+                unittest.mock.patch.object(lh, "http_get_text", return_value=empty), \
+                unittest.mock.patch.object(lh, "ASL_RECORD_EVERY", 0.05):
+            feed.start()
+            try:
+                time.sleep(0.2)
+                replies["2560"] = asl_rec(False, 8, "HUB")
+                self.assertTrue(wait_for(lambda: lh.HUB.rows.get("aslfav")))
+            finally:
+                feed.stop()
+                feed.join(5)
+        r = list(lh.HUB.rows["aslfav"].values())[0]
+        self.assertEqual((r["call"], r["tg"], r["name"], r["live"]), ("HUB", "2560", "3 key-ups between checks", False))
+
+    def test_echolink_favorites_join_the_allstar_list(self):
+        conf = os.path.join(TMP, "nc_echo.conf")
+        with open(conf, "w") as fh:
+            fh.write("[ASL]\nECR|45192\n[ECHO]\nnetwork_url=\nECR|927382\nWØFH-L KC Wide|746258\nblank|000000\n")
+        fav = lh.read_nc_favorites(conf)
+        s = lh.default_settings()
+        with unittest.mock.patch.object(lh, "NC_CONF", conf):
+            lh.nc_fill(s, fav)
+            self.assertEqual(s["networks"]["aslfav"]["tgs"], "45192, 3927382, 3746258")
+            old = lh.default_settings()
+            old["favs_filled"] = True
+            old["favs_more"] = ["FCS"]
+            old["networks"]["aslfav"]["favs"] = [{"mode": "ASL", "num": "45192", "module": "", "net": "", "label": "ECR",
+                                                  "links": []}]
+            with unittest.mock.patch.object(lh, "log_event") as ev:
+                self.assertTrue(lh.fill_favs_once(old))
+                self.assertFalse(lh.fill_favs_once(old))
+            self.assertIn("Favorites: EchoLink filled once from Node Controller (2 added)", [c.args[0] for c in ev.call_args_list])
+        self.assertEqual(old["networks"]["aslfav"]["tgs"], "45192, 3927382, 3746258")
+        self.assertEqual(old["favs_more"], ["FCS", "EchoLink"])
+        out = lh.check_net_favs(old["networks"]["aslfav"]["favs"], "AllStar")
+        self.assertEqual([(f["mode"], f["num"]) for f in out], [("ASL", "45192"), ("EchoLink", "927382"), ("EchoLink", "746258")])
+        body, err = lh.fav_body("x", lh.fav_full(out[1]), None, None)
+        self.assertEqual(body, {"action": "connect", "mode": "EchoLink", "node": "927382", "name": "ECR"})
 
     def test_no_nodes_needs_setup(self):
         lh.HUB.settings = lh.default_settings()
@@ -2927,7 +3011,7 @@ class FavoritesCase(unittest.TestCase):
         ysf = by[("YSF", "US-AMERICA", "")][0]
         self.assertEqual((nets[ysf]["type"], nets[ysf]["reflector"]), ("ysf", "US-AMERICA"))
         self.assertNotIn(("ZELLO", "ham radio channel", ""), by)
-        self.assertNotIn(("EchoLink", "9999", ""), by)
+        self.assertEqual(by[("EchoLink", "9999", "")], ["aslfav"])
         self.assertNotIn("secret", json.dumps(snap))
 
     def test_tune_by_index(self):
