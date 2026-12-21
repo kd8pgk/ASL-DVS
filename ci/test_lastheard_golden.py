@@ -37,8 +37,15 @@ def write(name, text):
     return path
 
 
+GOLDEN_FAVS = {"tgif": ("91", "31665"), "brandmeister": ("3100",), "hamsunited": ("31665",)}
+
+
 def fresh_hub():
     lh.HUB.settings = lh.default_settings()
+    for nid, nums in GOLDEN_FAVS.items():
+        lh.HUB.settings["networks"][nid]["favs"] = [{"mode": "DMR", "num": n, "module": "", "net": "", "label": "TG " + n,
+                                                     "links": []} for n in nums]
+    lh.tidy_all(lh.HUB.settings)
     for d in (lh.HUB.rows, lh.HUB.air, lh.HUB.last, lh.HUB.active.items, lh.HUB.boards, lh.HUB.active.prev, lh.HUB.status, lh.HUB.seen):
         d.clear()
 
