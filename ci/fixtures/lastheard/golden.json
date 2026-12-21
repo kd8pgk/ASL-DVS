@@ -393,6 +393,15 @@
      "tgs": "",
      "type": "dstar"
     },
+    "fcs": {
+     "enabled": true,
+     "history": 10,
+     "keep": 10,
+     "name": "FCS",
+     "poll": 3,
+     "tgs": "",
+     "type": "fcs"
+    },
     "hamsunited": {
      "enabled": true,
      "event": "",
@@ -725,6 +734,15 @@
      "reflector": "REF001",
      "tgs": "",
      "type": "dstar"
+    },
+    "fcs": {
+     "enabled": true,
+     "history": 10,
+     "keep": 10,
+     "name": "FCS",
+     "poll": 3,
+     "tgs": "",
+     "type": "fcs"
     },
     "hamsunited": {
      "enabled": true,
@@ -1109,6 +1127,7 @@
    "body": {
     "auto_links": {
      "dstar": [],
+     "fcs": [],
      "m17": [],
      "nxdn": [],
      "p25": [],
@@ -1124,6 +1143,7 @@
      "dstar",
      "p25",
      "nxdn",
+     "fcs",
      "aslfav"
     ],
     "fav_max": 200,
@@ -1215,6 +1235,7 @@
       }
      ],
      "dstar": [],
+     "fcs": [],
      "hamsunited": [
       {
        "general": true,
@@ -1299,12 +1320,14 @@
      "ysf",
      "dstar",
      "p25",
-     "nxdn"
+     "nxdn",
+     "fcs"
     ],
     "types": [
      "aslnodes",
      "bm",
      "dstar",
+     "fcs",
      "fdmr",
      "html",
      "hu",
@@ -1503,6 +1526,15 @@
        "state": "off"
       }
      },
+     "fcs": {
+      "air": [],
+      "last": [],
+      "rows": [],
+      "status": {
+       "msg": "",
+       "state": "off"
+      }
+     },
      "hamsunited": {
       "air": [],
       "last": [
@@ -1647,6 +1679,7 @@
       "w": 0
      },
      "favs_filled": false,
+     "favs_more": [],
      "feeds": {
       "history": 10,
       "keep": 10,
@@ -1701,6 +1734,15 @@
        "poll": 3,
        "tgs": "",
        "type": "dstar"
+      },
+      "fcs": {
+       "enabled": false,
+       "history": 10,
+       "keep": 10,
+       "name": "FCS",
+       "poll": 3,
+       "tgs": "",
+       "type": "fcs"
       },
       "hamsunited": {
        "enabled": true,
@@ -2295,6 +2337,15 @@
       "state": "off"
      }
     },
+    "fcs": {
+     "air": [],
+     "last": [],
+     "rows": [],
+     "status": {
+      "msg": "",
+      "state": "off"
+     }
+    },
     "hamsunited": {
      "air": [],
      "last": [
@@ -2441,6 +2492,7 @@
      "w": 0
     },
     "favs_filled": false,
+    "favs_more": [],
     "feeds": {
      "history": 10,
      "keep": 10,
@@ -2495,6 +2547,15 @@
       "poll": 3,
       "tgs": "",
       "type": "dstar"
+     },
+     "fcs": {
+      "enabled": true,
+      "history": 10,
+      "keep": 10,
+      "name": "FCS",
+      "poll": 3,
+      "tgs": "",
+      "type": "fcs"
      },
      "hamsunited": {
       "enabled": true,
@@ -2648,7 +2709,8 @@
     "D-STAR",
     "P25",
     "NXDN",
-    "M17"
+    "M17",
+    "FCS"
    ],
    "page": [
     "17:57:05M17KB2OIEM17-USA AM17 USA",
@@ -2728,7 +2790,11 @@
     "m17|name|",
     "m17|fs|",
     "m17|enabled|",
-    "m17|type|"
+    "m17|type|",
+    "fcs|name|",
+    "fcs|fs|",
+    "fcs|enabled|",
+    "fcs|type|"
    ],
    "setText": [
     "",
@@ -2742,6 +2808,7 @@
     "P25 (off)",
     "NXDN (off)",
     "M17",
+    "FCS (off)",
     "All traffic on these networks, not only the favorites each one keeps",
     "Hide the Active now column on Overview",
     "Column width",
@@ -2898,6 +2965,18 @@
     "Watched",
     "No favorites yet, so its table stays empty - add some below",
     "(0 of 200)",
+    "1 reflector, 0 running",
+    "",
+    "off",
+    "Name",
+    "Text size",
+    "100 %",
+    "On",
+    "Running",
+    "Feed type",
+    "Watched",
+    "No favorites yet, so its table stays empty - add some below",
+    "(0 of 200)",
     "View without login (Overview and network tabs only - Settings always need the password)",
     ""
    ],
@@ -2933,7 +3012,8 @@
     "D-STAR",
     "P25",
     "NXDN",
-    "M17"
+    "M17",
+    "FCS"
    ],
    "page": [
     "17:57:05M17KB2OIEM17-USA AM17 USA",
@@ -3264,6 +3344,7 @@
      "w": 0
     },
     "favs_filled": false,
+    "favs_more": [],
     "feeds": {
      "history": 10,
      "keep": 10,
@@ -3308,6 +3389,15 @@
       "poll": 3,
       "tgs": "",
       "type": "dstar"
+     },
+     "fcs": {
+      "enabled": true,
+      "history": 10,
+      "keep": 10,
+      "name": "FCS",
+      "poll": 3,
+      "tgs": "",
+      "type": "fcs"
      },
      "hamsunited": {
       "enabled": true,
@@ -3426,6 +3516,7 @@
     "w": 0
    },
    "favs_filled": false,
+   "favs_more": [],
    "feeds": {
     "history": 10,
     "keep": 10,
@@ -3470,6 +3561,15 @@
      "poll": 3,
      "tgs": "",
      "type": "dstar"
+    },
+    "fcs": {
+     "enabled": true,
+     "history": 10,
+     "keep": 10,
+     "name": "FCS",
+     "poll": 3,
+     "tgs": "",
+     "type": "fcs"
     },
     "hamsunited": {
      "enabled": true,
@@ -3582,6 +3682,7 @@
      "w": 0
     },
     "favs_filled": false,
+    "favs_more": [],
     "feeds": {
      "history": 10,
      "keep": 10,
@@ -3626,6 +3727,15 @@
       "poll": 3,
       "tgs": "",
       "type": "dstar"
+     },
+     "fcs": {
+      "enabled": true,
+      "history": 10,
+      "keep": 10,
+      "name": "FCS",
+      "poll": 3,
+      "tgs": "",
+      "type": "fcs"
      },
      "hamsunited": {
       "enabled": true,
@@ -3739,6 +3849,7 @@
      "w": 0
     },
     "favs_filled": false,
+    "favs_more": [],
     "feeds": {
      "history": 10,
      "keep": 10,
@@ -3783,6 +3894,15 @@
       "poll": 3,
       "tgs": "",
       "type": "dstar"
+     },
+     "fcs": {
+      "enabled": true,
+      "history": 10,
+      "keep": 10,
+      "name": "FCS",
+      "poll": 3,
+      "tgs": "",
+      "type": "fcs"
      },
      "hamsunited": {
       "enabled": true,
@@ -3898,6 +4018,7 @@
     "w": 0
    },
    "favs_filled": false,
+   "favs_more": [],
    "feeds": {
     "history": 10,
     "keep": 10,
@@ -3942,6 +4063,15 @@
      "poll": 3,
      "tgs": "",
      "type": "dstar"
+    },
+    "fcs": {
+     "enabled": true,
+     "history": 10,
+     "keep": 10,
+     "name": "FCS",
+     "poll": 3,
+     "tgs": "",
+     "type": "fcs"
     },
     "hamsunited": {
      "enabled": true,
@@ -4050,6 +4180,7 @@
      "w": 0
     },
     "favs_filled": false,
+    "favs_more": [],
     "feeds": {
      "history": 10,
      "keep": 10,
@@ -4094,6 +4225,15 @@
       "poll": 3,
       "tgs": "",
       "type": "dstar"
+     },
+     "fcs": {
+      "enabled": true,
+      "history": 10,
+      "keep": 10,
+      "name": "FCS",
+      "poll": 3,
+      "tgs": "",
+      "type": "fcs"
      },
      "hamsunited": {
       "enabled": true,
@@ -4207,6 +4347,7 @@
      "w": 0
     },
     "favs_filled": false,
+    "favs_more": [],
     "feeds": {
      "history": 10,
      "keep": 10,
@@ -4251,6 +4392,15 @@
       "poll": 3,
       "tgs": "",
       "type": "dstar"
+     },
+     "fcs": {
+      "enabled": true,
+      "history": 10,
+      "keep": 10,
+      "name": "FCS",
+      "poll": 3,
+      "tgs": "",
+      "type": "fcs"
      },
      "hamsunited": {
       "enabled": true,
