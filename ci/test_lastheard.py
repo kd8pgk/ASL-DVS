@@ -26,8 +26,6 @@ for sub in ("cfg", "run", "ab"):
     os.makedirs(os.path.join(TMP, sub), exist_ok=True)
 os.environ.update({"LASTHEARD_CONFIG_DIR": os.path.join(TMP, "cfg"), "LASTHEARD_RUN_DIR": os.path.join(TMP, "run"),
                    "LASTHEARD_NC_CONF": os.path.join(TMP, "no-node-controller.conf"),
-                   "LASTHEARD_NT_FAV": os.path.join(TMP, "no-node-talker-favorites.conf"),
-                   "LASTHEARD_NT_CONF": os.path.join(TMP, "no-node-talker.conf"),
                    "LASTHEARD_ABINFO_DIR": os.path.join(TMP, "ab")})
 spec = importlib.util.spec_from_file_location("lastheard_under_test", PATH)
 lh = importlib.util.module_from_spec(spec)
@@ -54,6 +52,15 @@ def page_fn(page, head):
     if page[i:end].rstrip().endswith("}"):
         return page[i:end]
     return page[i:page.index("\n}\n", i) + 2]
+
+
+def offer_nets(it, s):
+    return [nid for nid, nd in s["networks"].items()
+            if any(f["num"] == it["num"] for f in lh.nc_offer(nid, nd, [it], None))]
+
+
+def own_favs(path, mode):
+    return [lh.stored_fav(i) for i in lh.fav_items(path) if i["mode"] == mode]
 
 
 class Parsers(unittest.TestCase):
@@ -745,7 +752,7 @@ class M17Case(unittest.TestCase):
         self.assertEqual(lh.m17_hosts(hosts), {"M17-OLD": "https://old.invalid"})
         self.assertEqual(lh.m17_hosts(os.path.join(TMP, "none.json")), {})
         s = lh.default_settings()
-        self.assertEqual(lh.fav_nets(m17[0], s, None), ["m17"])
+        self.assertEqual(offer_nets(m17[0], s), ["m17"])
         self.assertIs(lh.FEED_CLASSES["m17"], lh.M17Feed)
 
     def test_feed_builds_the_board(self):
@@ -772,10 +779,9 @@ class M17Case(unittest.TestCase):
         lh.HUB.settings = lh.default_settings()
         lh.HUB.boards.clear()
         clock = [self.NOW]
-        feed = lh.M17Feed("m17", dict(lh.DEFAULT_NETWORKS["m17"], tgs="M17-NONE/A"))
+        feed = lh.M17Feed("m17", dict(lh.DEFAULT_NETWORKS["m17"], tgs="M17-NONE/A", favs=own_favs(path, "M17")))
         feed.stopping.wait = lambda s=None: (clock.__setitem__(0, clock[0] + 30), time.sleep(0.05))[1]
-        with unittest.mock.patch.object(lh, "NT_FAV_CONF", path), \
-                unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
                 unittest.mock.patch.object(lh, "M17_HOSTS", os.path.join(TMP, "no-hosts.json")), \
                 unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
             feed.start()
@@ -886,7 +892,7 @@ class TgBoardCase(unittest.TestCase):
         self.assertEqual(lh.tg_guess_url("-x"), "")
         self.assertEqual([k[0] for k, _ in lh.NxdnFeed.watch_list(items)], ["65000"])
         p25 = [i for i in items if i["mode"] == "P25"][0]
-        self.assertEqual(lh.fav_nets(p25, lh.default_settings(), None), ["p25"])
+        self.assertEqual(offer_nets(p25, lh.default_settings()), ["p25"])
         self.assertIs(lh.FEED_CLASSES["nxdn"], lh.NxdnFeed)
 
     def test_dashboard_rows(self):
@@ -957,7 +963,7 @@ class DstarCase(unittest.TestCase):
         items = [i for i in lh.fav_items(path) if i["mode"] == "DSTAR"]
         self.assertEqual([(i["ref"], i["dmod"], i.get("url", "")) for i in items],
                          [("REF001", "B", "http://127.0.0.1:1"), ("DCS001", "C", ""), ("XLX020", "A", "")])
-        self.assertEqual(lh.fav_nets(items[0], lh.default_settings(), None), ["dstar"])
+        self.assertEqual(offer_nets(items[0], lh.default_settings()), ["dstar"])
         w = lh.DstarFeed.watch_list(items)
         feed = lh.DstarFeed("dstar", dict(lh.DEFAULT_NETWORKS["dstar"]))
         self.assertEqual([feed.base_url(k[0], v, {}) for k, v in w],
@@ -1022,7 +1028,7 @@ class YsfCase(unittest.TestCase):
                          ["http://127.0.0.1:1", "http://217.160.209.125", ""])
         self.assertEqual(lh.ysf_guess_url("[2001:db8::1]:42000"), "http://[2001:db8::1]")
         self.assertEqual(lh.ysf_guess_url("bad host:42000"), "")
-        self.assertEqual(lh.fav_nets(items[0], lh.default_settings(), None), ["ysf"])
+        self.assertEqual(offer_nets(items[0], lh.default_settings()), ["ysf"])
         body, err = lh.fav_body("nc", items[0], None, {})
         self.assertEqual((body["action"], body["tg"], err), ("dvs-tune", "98.30.116.247:42002", ""))
         self.assertIs(lh.FEED_CLASSES["ysf"], lh.YsfFeed)
@@ -1060,11 +1066,10 @@ class YsfCase(unittest.TestCase):
         lh.HUB.settings = lh.default_settings()
         lh.HUB.boards.clear()
         clock = [self.NOW]
-        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"], favs=own_favs(path, "YSF")))
         feed.stopping.wait = lambda s=None: (clock.__setitem__(0, clock[0] + (30 if s and s >= 10 else 0)),
                                              time.sleep(0.05))[1]
-        with unittest.mock.patch.object(lh, "NT_FAV_CONF", path), \
-                unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
                 unittest.mock.patch.object(lh, "http_get_text", side_effect=lambda url, *a, **k: (
                     html["page"] if "127.0.0.1" in url else (_ for _ in ()).throw(OSError("unreachable")))), \
                 unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
@@ -1116,8 +1121,8 @@ class NetworkCapCase(unittest.TestCase):
         self.assertIn("mine", got["networks"])
         for nid in lh.DEFAULT_NETWORKS:
             self.assertIn(nid, got["networks"])
-        self.assertIn("dmr-g0", got["networks"])
-        self.assertNotIn("dmr-g%d" % (lh.MAX_NETWORKS - 1), got["networks"])
+        self.assertEqual(sum(1 for n in got["networks"] if n.startswith("dmr-g")),
+                         lh.MAX_NETWORKS - len(lh.DEFAULT_NETWORKS) - 1)
         lh.check_settings(lh._deepcopy(got), got)
 
 
@@ -1143,85 +1148,109 @@ class FavFileRules(unittest.TestCase):
         self.assertEqual(fav["lists"]["STFU"], ["91"])
         self.assertEqual(self.nums(items), [("DMR", "31339"), ("DMR", "3139"), ("DMR", "31665"), ("STFU", "91")])
 
-    def test_node_talker_file_follows_node_talker(self):
-        nt = self.write("rules_nt.conf")
-        with unittest.mock.patch.object(lh, "NT_FAV_CONF", nt):
-            fav = lh.read_nc_favorites(nt)
-            items = lh.fav_items(nt)
-        self.assertEqual(fav["lists"]["DMR"], ["31665", "91"])
-        self.assertNotIn("STFU", fav["lists"])
-        self.assertEqual(self.nums(items), [("DMR", "31339"), ("DMR", "31665"), ("DMR", "91")])
 
-
-class LhFromCase(unittest.TestCase):
+class FillOnceCase(unittest.TestCase):
     NC = ("[YSF]\nYSF US TOADS|55295|ysf.toads.site\nOhio Link|40557\n"
           "[M17]\nDXLINK|M17-177|A|k2hzem17.duckdns.org|https://k2hzem17.duckdns.org\n"
-          "[STFU]\nOhio|3139\n")
-    NT = "[YSF]\nOhio Link|40557\n[STFU]\nOhio|3139\n[ASL]\nHub|2560\n"
+          "DXLINK B|M17-177|B|k2hzem17.duckdns.org|https://k2hzem17.duckdns.org\n"
+          "[XLX]\nRef 30|REF030 CL\n"
+          "[STFU]\nOhio|3139\n[DMR]\nLocal|9\n"
+          "[DMR_SERVERS]\nTGIF|pw|tgif.network:62031|\n[DMR_TGIF]\nHams|31665\n")
 
     def setUp(self):
-        self.nc = os.path.join(TMP, "lhfrom-nc.conf")
-        self.nt = os.path.join(TMP, "lhfrom-nt.conf")
+        self.nc = os.path.join(TMP, "fillonce-nc.conf")
         with open(self.nc, "w") as fh:
             fh.write(self.NC)
-        with open(self.nt, "w") as fh:
-            fh.write(self.NT)
-        for name, path in (("NC_CONF", self.nc), ("NT_FAV_CONF", self.nt),
-                           ("M17_HOSTS", os.path.join(TMP, "no-hosts.json"))):
+        for name, path in (("NC_CONF", self.nc), ("M17_HOSTS", os.path.join(TMP, "no-hosts.json"))):
             pt = unittest.mock.patch.object(lh, name, path)
             pt.start()
             self.addCleanup(pt.stop)
         self.s = lh.default_settings()
 
-    def test_check_keeps_dashboards_and_tabs(self):
-        out = lh.check_lh_from({"YSF|40557|": " ysf.ke8o.net ", "M17|M17-177|A": "https://m17.example.org/dash",
-                                "STFU|3139|": "STFU, TGIF ,", "DMR|9|": "  ", "bad key": "x", 5: "y",
-                                "NOPE|1|": "http://a.example"})
-        self.assertEqual(out, {"YSF|40557|": "http://ysf.ke8o.net", "M17|M17-177|A": "https://m17.example.org/dash",
-                               "STFU|3139|": "STFU, TGIF"})
-        self.assertEqual(lh.check_lh_from(None), {})
-        for bad in ("not a host", "javascript:alert(1)", "ftp://x.org"):
+    def test_check_net_favs(self):
+        got = lh.check_net_favs([{"mode": "YSF", "num": "40557", "label": " Ohio ", "links": "ysf.ke8o.net, https://b.example.org"},
+                                 {"mode": "M17", "num": "M17-177", "module": "a"},
+                                 {"mode": "YSF", "num": "40557"}], "YSF")
+        self.assertEqual(got, [{"mode": "YSF", "num": "40557", "module": "", "net": "", "label": "Ohio",
+                                "links": ["http://ysf.ke8o.net", "https://b.example.org"]},
+                               {"mode": "M17", "num": "M17-177", "module": "A", "net": "", "label": "M17-177 A", "links": []}])
+        self.assertEqual(lh.check_net_favs(None, "x"), [])
+        for bad in ([{"mode": "NOPE", "num": "1"}], [{"mode": "YSF", "num": ""}], [{"mode": "M17", "num": "M17-1", "module": "12"}],
+                    [{"mode": "YSF", "num": "1", "links": "javascript:alert(1)"}],
+                    [{"mode": "YSF", "num": "1", "links": ["a%d.example.org" % i for i in range(lh.FAV_LINKS_MAX + 1)]}],
+                    "x", [{"mode": "YSF", "num": str(i)} for i in range(lh.NET_FAV_MAX + 1)]):
             with self.assertRaises(lh.SettingsError):
-                lh.check_lh_from({"YSF|40557|": bad})
+                lh.check_net_favs(bad, "x")
+        nd = lh.check_network("tgif", {"favs": [{"mode": "DMR", "num": "31665", "net": "TGIF"}]}, self.s["networks"]["tgif"])
+        self.assertEqual(nd["favs"][0]["label"], "31665")
 
-    def test_settings_carry_it(self):
-        new = lh._deepcopy(self.s)
-        new["lh_from"] = {"YSF|40557|": "ysf.ke8o.net"}
-        out = lh.check_settings(new, self.s)
-        self.assertEqual(out["lh_from"], {"YSF|40557|": "http://ysf.ke8o.net"})
-        del new["lh_from"]
-        self.assertEqual(lh.check_settings(new, out)["lh_from"], {"YSF|40557|": "http://ysf.ke8o.net"})
-        self.assertEqual(lh.reset_settings(out)["lh_from"], {"YSF|40557|": "http://ysf.ke8o.net"})
-
-    def test_feeds_and_favorites_use_it(self):
-        self.s["lh_from"] = {"YSF|40557|": "http://ysf.ke8o.net", "M17|M17-177|A": "https://other.example.org",
-                             "STFU|3139|": "TGIF"}
-        items = lh.fav_items_lh(self.nc, self.s)
-        by = {i["num"]: i for i in items}
-        self.assertEqual(by["40557"]["url"], "http://ysf.ke8o.net")
-        self.assertEqual(by["M17-177"]["url"], "https://other.example.org")
-        self.assertEqual(lh.YsfFeed.watch_list(items)[1][1]["url"], "http://ysf.ke8o.net")
-        self.assertEqual(lh.fav_nets(by["3139"], self.s, None), ["tgif"])
-        self.assertNotIn("url", lh.fav_items(self.nc)[1])
-        snap = lh.fav_snapshot(dict(self.s, favs={"source": "nc", "column": True}))
-        stfu = [i for i in snap["items"] if i["mode"] == "STFU"][0]
-        self.assertEqual(stfu["nets"], ["tgif"])
-        self.assertNotIn("from", stfu)
-
-    def test_lists_show_both_files(self):
+    def test_fill_once_makes_reflector_entries(self):
         self.s["lh_from"] = {"YSF|40557|": "http://ysf.ke8o.net"}
-        ls = lh.fav_lists(self.s)
-        self.assertEqual([r["key"] for r in ls["nc"]], ["YSF|55295|", "YSF|40557|", "M17|M17-177|A", "STFU|3139|"])
-        self.assertEqual([r["key"] for r in ls["nt"]], ["YSF|40557|", "STFU|3139|", "ASL|2560|"])
-        nc = {r["key"]: r for r in ls["nc"]}
-        self.assertEqual(nc["YSF|55295|"]["auto"], "http://ysf.toads.site")
-        self.assertEqual(nc["YSF|40557|"]["from"], "http://ysf.ke8o.net")
-        self.assertEqual(nc["YSF|40557|"]["auto"], "")
-        self.assertEqual(nc["M17|M17-177|A"]["auto"], "https://k2hzem17.duckdns.org")
-        self.assertEqual(nc["STFU|3139|"]["auto"], "STFU")
-        self.assertEqual({r["key"]: r["auto"] for r in ls["nt"]}["ASL|2560|"], "AllStar Favorites")
-        os.remove(self.nt)
-        self.assertIsNone(lh.fav_lists(self.s)["nt"])
+        self.assertTrue(lh.fill_favs_once(self.s))
+        nets = self.s["networks"]
+        refs = {nid: (nd["type"], nd["reflector"], [(f["num"], f["module"]) for f in nd["favs"]])
+                for nid, nd in nets.items() if nd.get("reflector")}
+        self.assertEqual(sorted(refs.values()), [
+            ("dstar", "REF030", [("REF030 CL", "")]),
+            ("m17", "M17-177", [("M17-177", "A"), ("M17-177", "B")]),
+            ("ysf", "40557", [("40557", "")]), ("ysf", "55295", [("55295", "")])])
+        for gone in ("ysf", "m17", "dstar"):
+            self.assertNotIn(gone, nets)
+            self.assertIn(gone, self.s["dropped"])
+        self.assertIn("p25", nets)
+        ohio = [nd for nd in nets.values() if nd.get("reflector") == "40557"][0]
+        self.assertEqual(ohio["favs"][0]["links"], ["http://ysf.ke8o.net"])
+        self.assertEqual(ohio["name"], "Ohio Link")
+        m17 = [nd for nd in nets.values() if nd.get("reflector") == "M17-177"][0]
+        self.assertEqual(m17["favs"][0]["links"], ["https://k2hzem17.duckdns.org"])
+        self.assertEqual([(f["num"], f["net"]) for f in nets["tgif"]["favs"]], [("31665", "TGIF")])
+        self.assertEqual([f["num"] for f in nets["brandmeister"]["favs"]], ["3139"])
+        self.assertNotIn("lh_from", self.s)
+        self.assertTrue(self.s["favs_filled"])
+        self.assertTrue(all(x in nets or x == "" for x in self.s["slots"]))
+        self.assertFalse(lh.fill_favs_once(self.s))
+        out = lh.check_settings(lh._deepcopy(self.s), self.s)
+        self.assertEqual(out["dropped"], self.s["dropped"])
+        self.assertEqual(len(out["networks"]), len(nets))
+        lh.write_settings(out)
+        try:
+            got = lh.load_settings()
+        finally:
+            os.remove(lh.CONF_PATH)
+        self.assertEqual(set(got["networks"]), set(nets))
+        self.assertEqual(got["slots"][:3], ["aslfav", "brandmeister", "tgif"])
+        self.assertEqual(got["networks"][got["slots"][3]]["type"], "ysf")
+        self.assertTrue(got["favs_filled"])
+
+    def test_offer_marks_the_general_dmr_list(self):
+        fav = lh.read_nc_favorites(self.nc)
+        items = lh.fav_items(self.nc)
+        offer = lh.nc_offer("tgif", self.s["networks"]["tgif"], items, fav)
+        self.assertEqual([(f["num"], f["net"], f.get("general", False)) for f in offer],
+                         [("9", "TGIF", True), ("31665", "TGIF", False)])
+        self.assertEqual([f["num"] for f in lh.nc_offer("ysf", self.s["networks"]["ysf"], items, fav)], ["55295", "40557"])
+
+    def test_feeds_and_snapshot_use_each_list(self):
+        lh.fill_favs_once(self.s)
+        snap = lh.fav_snapshot(self.s)
+        by = {(i["mode"], i["num"], i["module"]): i for i in snap["items"]}
+        self.assertEqual(by[("STFU", "3139", "")]["nets"], ["brandmeister"])
+        self.assertEqual(snap["tuner"], "Node Controller")
+        nid = by[("YSF", "40557", "")]["nets"][0]
+        feed = lh.YsfFeed(nid, self.s["networks"][nid])
+        self.assertEqual([k[0] for k, _ in feed.watched()], ["40557"])
+        self.s["networks"][nid]["enabled"] = False
+        self.assertNotIn(("YSF", "40557", ""), {(i["mode"], i["num"], i["module"]) for i in lh.fav_snapshot(self.s)["items"]})
+
+    def test_favorite_tgs_pass_the_filter(self):
+        lh.HUB.settings = lh._deepcopy(self.s)
+        nd = lh.HUB.settings["networks"]["tgif"]
+        nd["tgs"] = "91"
+        nd["all_tgs"] = False
+        nd["favs"] = [{"mode": "DMR", "num": "31665", "module": "", "net": "TGIF", "label": "Hams", "links": []}]
+        self.assertTrue(lh.HUB._passes("tgif", {"tg": "31665", "call": "W8A"}))
+        self.assertTrue(lh.HUB._passes("tgif", {"tg": "91", "call": "W8A"}))
+        self.assertFalse(lh.HUB._passes("tgif", {"tg": "3100", "call": "W8A"}))
 
 
 class YsfHostsCase(unittest.TestCase):
@@ -1317,8 +1346,7 @@ class MoreReflectors(unittest.TestCase):
         for cls, nid, typed in ((lh.YsfFeed, "ysf", "40557"), (lh.DstarFeed, "dstar", "REF001/C"), (lh.P25Feed, "p25", "31665"),
                                 (lh.NxdnFeed, "nxdn", "65000"), (lh.M17Feed, "m17", "M17-020")):
             feed = cls(nid, dict(lh.DEFAULT_NETWORKS[nid], tgs=typed))
-            with unittest.mock.patch.object(lh, "fav_items_lh", lambda: []):
-                w = feed.watched()
+            w = feed.watched()
             self.assertEqual(len(w), 1, nid)
             self.assertTrue(w[0][1]["extra"], nid)
             self.assertIn("or type reflectors in Settings", cls.EMPTY)
@@ -1381,15 +1409,14 @@ class BoardEarlyCase(unittest.TestCase):
         lh.HUB.boards.clear()
         lh.HUB.status.pop("ysf", None)
         gate, seen = threading.Event(), []
-        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"]))
+        feed = lh.YsfFeed("ysf", dict(lh.DEFAULT_NETWORKS["ysf"], favs=own_favs(path, "YSF")))
         feed.stopping.wait = lambda s=None: time.sleep(0.02)
 
         def slow(url, *a, **k):
             seen.append(url)
             gate.wait(5)
             raise OSError("unreachable")
-        with unittest.mock.patch.object(lh, "NT_FAV_CONF", path), \
-                unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
+        with unittest.mock.patch.object(lh, "NC_CONF", os.path.join(TMP, "no-nc.conf")), \
                 unittest.mock.patch.object(lh, "http_get_text", side_effect=slow):
             feed.start()
             try:
@@ -2005,10 +2032,13 @@ class FixedListCase(unittest.TestCase):
             lh.apply_settings(new)
         self.assertNotIn("tgif", lh.HUB.last)
 
-    def test_page_orders_favorites_by_source(self):
-        for bit in ("function ntList(){return !!(S.favs&&S.favs.source==='nt');}",
-                    "favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))"):
+    def test_page_orders_favorites(self):
+        for bit in ("favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))",
+                    "function favEditor(id,nd){", "data-favimp=", "data-favadd=", "data-favdel=", "data-favlinks=",
+                    "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];"):
             self.assertIn(bit, lh.PAGE)
+        for gone in ("function ntList", "favSrcPaint", "data-favsrc", "lh_from", "Node Talker"):
+            self.assertNotIn(gone, lh.PAGE)
 
 
 def asl_rec(keyed, keyups, call="WB7TJD", links=3):
@@ -2516,17 +2546,14 @@ Odd|5|
 
 class FavoritesCase(unittest.TestCase):
     def setUp(self):
-        self.nt = os.path.join(TMP, "nt_favorites.conf")
-        with open(self.nt, "w") as fh:
+        self.conf = os.path.join(TMP, "nc_favorites.conf")
+        with open(self.conf, "w") as fh:
             fh.write(NT_SAMPLE)
-        self.ntconf = os.path.join(TMP, "nodetalker.conf")
         self.keyp = os.path.join(TMP, "local_api.key")
         if os.path.exists(self.keyp):
             os.remove(self.keyp)
         self.missing = os.path.join(TMP, "no-such-asl_dvs.conf")
-        self.p = [unittest.mock.patch.object(lh, "NT_FAV_CONF", self.nt),
-                  unittest.mock.patch.object(lh, "NT_CONF", self.ntconf),
-                  unittest.mock.patch.object(lh, "NC_CONF", self.missing),
+        self.p = [unittest.mock.patch.object(lh, "NC_CONF", self.conf),
                   unittest.mock.patch.object(lh, "NC_KEY_PATH", self.keyp)]
         for p in self.p:
             p.start()
@@ -2538,32 +2565,28 @@ class FavoritesCase(unittest.TestCase):
     def tearDown(self):
         for p in self.p:
             p.stop()
+        os.environ.pop("LASTHEARD_NC_PORT", None)
 
-    def fake(self, https="no"):
-        nt = FakeNC(lh.nc_local_key())
-        threading.Thread(target=nt.serve_forever, daemon=True).start()
-        self.addCleanup(nt.server_close)
-        self.addCleanup(nt.shutdown)
-        with open(self.ntconf, "w") as fh:
-            fh.write("[nodetalker]\nport = %d\nhttps = %s\n" % (nt.server_address[1], https))
-        return nt
+    def fake(self):
+        nc = FakeNC(lh.nc_local_key())
+        threading.Thread(target=nc.serve_forever, daemon=True).start()
+        self.addCleanup(nc.server_close)
+        self.addCleanup(nc.shutdown)
+        os.environ["LASTHEARD_NC_PORT"] = str(nc.server_address[1])
+        return nc
 
-    def test_source_choice(self):
-        self.assertEqual(lh.fav_source(), "nt")
-        self.assertEqual(lh.fav_path(), self.nt)
-        self.assertEqual(lh.fav_source({"favs": {"source": "nc"}}), "nc")
-        with open(self.missing, "w") as fh:
-            fh.write(NC_SAMPLE)
-        self.addCleanup(os.remove, self.missing)
-        self.assertEqual(lh.fav_source(), "nc")
-        self.assertEqual(lh.fav_source({"favs": {"source": "nt"}}), "nt")
-        self.assertEqual(lh.check_favs({"source": "x", "column": 0}), {"source": "auto", "column": True, "w": 0, "fs": 100})
-        self.assertEqual(lh.check_favs({"source": "nt", "column": False}), {"source": "nt", "column": False, "w": 0, "fs": 100})
+    def index(self, mode, num, net=""):
+        items = lh.net_fav_items(lh.HUB.settings)
+        return [k for k, i in enumerate(items) if (i["mode"], i["num"], i["net"]) == (mode, num, net)][0]
+
+    def test_defaults(self):
+        self.assertEqual(lh.check_favs({"source": "x", "column": 0}), {"column": True, "w": 0, "fs": 100})
         self.assertEqual(lh.check_favs("no"), dict(lh.DEFAULT_FAVS, w=0, fs=100))
+        self.assertFalse(hasattr(lh, "NT_FAV_CONF"))
 
     def test_column_look(self):
         self.assertEqual(lh.check_favs({"column": False, "w": 300, "fs": 120}),
-                         {"source": "auto", "column": False, "w": 300, "fs": 120})
+                         {"column": False, "w": 300, "fs": 120})
         self.assertEqual(lh.check_look({"w": 50, "fs": 500}), {"w": 140, "fs": 150})
         self.assertEqual(lh.check_look({"w": 9999, "fs": 1}), {"w": 480, "fs": 70})
         self.assertEqual(lh.check_look({"w": -5, "fs": "big"}), {"w": 0, "fs": 100})
@@ -2594,7 +2617,7 @@ class FavoritesCase(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), [5, 6, 6, 10])
 
     def test_mixed_list(self):
-        items = lh.fav_items(self.nt)
+        items = lh.fav_items(self.conf)
         got = [(i["mode"], i["num"], i["net"], i["module"], i["label"]) for i in items]
         self.assertEqual(got, [
             ("DMR", "31665", "TGIF Two", "", "Hams"), ("DMR", "9990", "TGIF Two", "", "Parrot"),
@@ -2611,76 +2634,41 @@ class FavoritesCase(unittest.TestCase):
         self.assertIn("tgif", nets)
         self.assertIn("hamsunited", nets)
         snap = lh.fav_snapshot(lh.HUB.settings)
-        self.assertEqual((snap["source"], snap["tuner"], snap["column"], snap["found"]),
-                         ("nt", "Node Talker", True, True))
+        self.assertEqual((snap["tuner"], snap["column"], snap["found"]), ("Node Controller", True, True))
         by = {(i["mode"], i["num"], i["net"]): i["nets"] for i in snap["items"]}
         self.assertEqual(by[("DMR", "31665", "TGIF Two")], ["tgif"])
         self.assertEqual(by[("DMR", "31665", "Ham United")], ["hamsunited"])
         self.assertEqual(by[("STFU", "91", "")], ["brandmeister"])
         self.assertEqual(by[("ASL", "2560", "")], ["aslfav"])
         self.assertEqual(by[("SVX", "240", "")], ["svxlink"])
-        self.assertEqual(by[("YSF", "US-AMERICA", "")], ["ysf"])
+        ysf = by[("YSF", "US-AMERICA", "")][0]
+        self.assertEqual((nets[ysf]["type"], nets[ysf]["reflector"]), ("ysf", "US-AMERICA"))
+        self.assertNotIn(("ZELLO", "ham radio channel", ""), by)
+        self.assertNotIn(("EchoLink", "9999", ""), by)
         self.assertNotIn("secret", json.dumps(snap))
 
-    def test_tune_through_node_talker(self):
-        nt = self.fake()
-        code, r = lh.do_fav_tune(0)
+    def test_tune_by_index(self):
+        nc = self.fake()
+        code, r = lh.do_fav_tune(self.index("DMR", "31665", "TGIF Two"))
         self.assertEqual(code, 200, r)
-        self.assertEqual(nt.got[-1], {"action": "fav-tune", "mode": "DMR", "num": "31665", "label": "Hams",
-                                      "net": "TGIF Two"})
+        self.assertEqual(nc.got[-1]["action"], "dvs-tune")
+        self.assertEqual(nc.got[-1]["net"]["name"], "TGIF Two")
         lh._TUNE_LAST[0] = -1e9
-        code, r = lh.do_fav_tune(9)
+        code, r = lh.do_fav_tune(self.index("M17", "M17-USA"))
         self.assertEqual(code, 200, r)
-        self.assertEqual(nt.got[-1], {"action": "fav-tune", "mode": "M17", "num": "M17-USA", "label": "M17 USA",
-                                      "module": "C"})
+        self.assertEqual(nc.got[-1], {"action": "m17-connect", "reflector": "M17-USA", "module": "C", "name": "M17 USA"})
         lh._TUNE_LAST[0] = -1e9
-        self.assertEqual(lh.do_fav_tune(10)[0], 200)
-        self.assertEqual(nt.got[-1]["mode"], "ZELLO")
-        lh._TUNE_LAST[0] = -1e9
-        self.assertEqual(lh.do_fav_tune(40)[0], 404)
-        lh._TUNE_LAST[0] = -1e9
-        code, r = lh.do_tune("hamsunited", "31665", "")
-        self.assertEqual(code, 200, r)
-        self.assertEqual(nt.got[-1], {"action": "fav-tune", "mode": "DMR", "num": "31665", "label": "TG 31665",
-                                      "net": "Ham United"})
-        lh._TUNE_LAST[0] = -1e9
-        code, r = lh.do_tune("tgif", "666", "")
-        self.assertEqual(code, 409)
-        self.assertEqual(r["error"], "Recording in progress")
+        self.assertEqual(lh.do_fav_tune(len(lh.net_fav_items(lh.HUB.settings)))[0], 404)
 
-    def test_status_from_node_talker(self):
-        nt = self.fake()
+    def test_status(self):
+        self.fake()
         st = lh.tune_status(lh.HUB.settings)
-        self.assertEqual(st["tuner"], "Node Talker")
-        self.assertEqual(st["on"], {"tgif": "31665"})
-        self.assertEqual(st["favs_on"], [0, 4])
-        nt.ntstatus = {"mode": "SVX", "target": "SVX|240", "tune": "240", "links": []}
-        lh._TUNE_STATUS["at"] = -1e9
-        st = lh.tune_status(lh.HUB.settings)
-        self.assertEqual(st["on"], {"svxlink": "240"})
-        self.assertEqual(st["favs_on"], [6])
-        nt.ntstatus = {"mode": "M17", "target": "M17|M17-USA", "links": []}
-        lh._TUNE_STATUS["at"] = -1e9
-        self.assertEqual(lh.tune_status(lh.HUB.settings)["favs_on"], [9])
-
-    def test_old_or_missing_node_talker(self):
-        self.assertEqual(lh.nt_port(), (8993, True))
-        nt = self.fake()
-        nt.code = 404
-        code, r = lh.do_fav_tune(3)
-        self.assertEqual(code, 409)
-        self.assertIn("0.17.11", r["error"])
-        nt.code = 200
-        self.fake(https="yes")
-        lh._TUNE_LAST[0] = -1e9
-        code, r = lh.do_fav_tune(3)
-        self.assertEqual(code, 503)
-        self.assertIn("Node Talker did not answer", r["error"])
+        self.assertEqual(st["tuner"], "Node Controller")
+        self.assertIn(self.index("DMR", "31665", "TGIF Two"), st["favs_on"])
 
     def test_node_controller_mapping(self):
-        s = {"favs": {"source": "nc"}}
         fav = {"lists": {}, "servers": [{"name": "TGIF Two", "address": "prime.tgif.network:62031", "url": ""}]}
-        items = lh.fav_items(self.nt)
+        items = lh.fav_items(self.conf)
         body, err = lh.fav_body("nc", items[0], fav, {})
         self.assertEqual(body["net"], {"name": "TGIF Two", "address": "prime.tgif.network:62031",
                                        "password": "", "url": ""})
@@ -2695,7 +2683,6 @@ class FavoritesCase(unittest.TestCase):
         general = dict(items[0], net="")
         self.assertEqual(lh.fav_body("nc", general, fav, {"server": "TGIF Two"})[0]["net"]["name"], "TGIF Two")
         self.assertIsNone(lh.fav_body("nc", general, fav, {})[0])
-        self.assertEqual(lh.fav_source(s), "nc")
 
 
 class TuneCase(unittest.TestCase):
@@ -2947,7 +2934,7 @@ class HttpCase(unittest.TestCase):
         st, _, body = self.req("GET", "/api/tune-status", headers={"Cookie": cookie})
         self.assertEqual(st, 200)
         self.assertEqual(set(json.loads(body)), {"ok", "tune", "on", "favs_on", "tuner"})
-        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": 200}, {"fav": 1.5}):
+        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": lh.FAV_INDEX_MAX}, {"fav": 1.5}):
             st, _, body = self.req("POST", "/api/tune", bad, {"Cookie": cookie})
             self.assertEqual(st, 400, bad)
             self.assertIn("message", json.loads(body))

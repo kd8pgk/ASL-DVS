@@ -330,344 +330,8 @@
   }
  },
  "favorites": {
-  "auto": {
-   "nets": {
-    "aslfav": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "AllStar Favorites",
-     "nc_lists": [
-      "ASL"
-     ],
-     "page_url": "https://stats.allstarlink.org/",
-     "page_w": 0,
-     "poll": 15,
-     "poll2": true,
-     "reload": 0,
-     "tgs": "",
-     "type": "aslnodes",
-     "url": "https://stats.allstarlink.org",
-     "webview": false
-    },
-    "brandmeister": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "history": 10,
-     "join": "everything",
-     "keep": 10,
-     "keep10": true,
-     "name": "STFU",
-     "nc_lists": [
-      "STFU"
-     ],
-     "page_url": "https://brandmeister.network/?page=lh",
-     "page_w": 0,
-     "path": "/lh",
-     "poll2": true,
-     "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
-     "tgs": "3139, 91",
-     "type": "bm",
-     "url": "https://api.brandmeister.network",
-     "webview": false
-    },
-    "dstar": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "D-STAR",
-     "page_url": "",
-     "page_w": 0,
-     "poll": 30,
-     "poll2": true,
-     "reload": 0,
-     "tgs": "",
-     "type": "dstar",
-     "webview": false
-    },
-    "hamsunited": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 1188,
-     "crop_x": 56,
-     "crop_y": 1162,
-     "enabled": true,
-     "event": "",
-     "hist10": true,
-     "join": "",
-     "keep": 10,
-     "keep10": true,
-     "name": "Ham United",
-     "page_url": "https://hamunited.com/",
-     "page_w": 1300,
-     "path": "/socket.io",
-     "poll": 10,
-     "poll2": true,
-     "tg_names_url": "",
-     "tgs": "",
-     "type": "hu",
-     "tz": "America/Chicago",
-     "url": "https://hamunited.com/pages/home_live_data.php",
-     "utc": true,
-     "webview": false
-    },
-    "m17": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "M17",
-     "page_url": "",
-     "page_w": 0,
-     "poll": 30,
-     "poll2": true,
-     "reload": 0,
-     "tgs": "",
-     "type": "m17",
-     "webview": false
-    },
-    "nxdn": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "NXDN",
-     "page_url": "",
-     "page_w": 0,
-     "poll": 30,
-     "poll2": true,
-     "reload": 0,
-     "tgs": "",
-     "type": "nxdn",
-     "webview": false
-    },
-    "p25": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "P25",
-     "page_url": "",
-     "page_w": 0,
-     "poll": 30,
-     "poll2": true,
-     "reload": 0,
-     "tgs": "",
-     "type": "p25",
-     "webview": false
-    },
-    "svxlink": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "SvxLink NA",
-     "page_url": "https://north.america.svxlink.net/",
-     "page_w": 0,
-     "poll": 2,
-     "poll2": true,
-     "tgs": "",
-     "type": "svx",
-     "url": "https://north.america.svxlink.net",
-     "webview": false
-    },
-    "tgif": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "event": "",
-     "hist10": true,
-     "history": 10,
-     "join": "",
-     "keep": 10,
-     "keep10": true,
-     "name": "TGIF",
-     "nc_lists": [
-      "NET_TGIF",
-      "DMR"
-     ],
-     "page_url": "https://prime.tgif.network/lastheard-v3.php",
-     "page_w": 0,
-     "path": "/socket.io",
-     "poll": 15,
-     "poll2": true,
-     "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
-     "tgs": "31665, 9990, 31339, 9, 3139",
-     "type": "tgif",
-     "url": "https://prime.tgif.network",
-     "utc": true,
-     "webview": false
-    },
-    "ysf": {
-     "all_tgs": false,
-     "calls": "",
-     "crop_w": 0,
-     "crop_x": 0,
-     "crop_y": 0,
-     "enabled": true,
-     "hist10": true,
-     "keep": 10,
-     "keep10": true,
-     "name": "YSF",
-     "page_url": "",
-     "page_w": 0,
-     "poll": 30,
-     "poll2": true,
-     "reload": 0,
-     "tgs": "",
-     "type": "ysf",
-     "webview": false
-    }
-   },
-   "snapshot": {
-    "chosen": "auto",
-    "column": true,
-    "files": {
-     "nc": true,
-     "nt": true
-    },
-    "found": true,
-    "items": [
-     {
-      "label": "Ohio",
-      "mode": "STFU",
-      "module": "",
-      "net": "",
-      "nets": [
-       "brandmeister"
-      ],
-      "num": "3139"
-     },
-     {
-      "label": "World",
-      "mode": "STFU",
-      "module": "",
-      "net": "",
-      "nets": [
-       "brandmeister"
-      ],
-      "num": "91"
-     },
-     {
-      "label": "Local",
-      "mode": "DMR",
-      "module": "",
-      "net": "",
-      "nets": [],
-      "num": "9"
-     },
-     {
-      "label": "Ohio again",
-      "mode": "DMR",
-      "module": "",
-      "net": "",
-      "nets": [],
-      "num": "3139"
-     },
-     {
-      "label": "Hams",
-      "mode": "DMR",
-      "module": "",
-      "net": "TGIF",
-      "nets": [
-       "tgif"
-      ],
-      "num": "31665"
-     },
-     {
-      "label": "Parrot",
-      "mode": "DMR",
-      "module": "",
-      "net": "TGIF",
-      "nets": [
-       "tgif"
-      ],
-      "num": "9990"
-     },
-     {
-      "label": "Ohio",
-      "mode": "DMR",
-      "module": "",
-      "net": "TGIF Two",
-      "nets": [
-       "tgif"
-      ],
-      "num": "31665"
-     },
-     {
-      "label": "Net",
-      "mode": "DMR",
-      "module": "",
-      "net": "TGIF Two",
-      "nets": [
-       "tgif"
-      ],
-      "num": "31339"
-     },
-     {
-      "label": "Free",
-      "mode": "DMR",
-      "module": "",
-      "net": "FreeDMR",
-      "nets": [],
-      "num": "2350"
-     }
-    ],
-    "source": "nc",
-    "tuner": "Node Controller"
-   },
-   "tune_info": {
-    "brandmeister": {
-     "kind": "stfu",
-     "label": "STFU"
-    },
-    "tgif": {
-     "kind": "dmr",
-     "label": "TGIF"
-    }
-   }
-  },
   "nc": {
+   "dropped": [],
    "nets": {
     "aslfav": {
      "all_tgs": false,
@@ -676,6 +340,7 @@
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [],
      "hist10": true,
      "keep": 10,
      "keep10": true,
@@ -700,6 +365,24 @@
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "Ohio",
+       "links": [],
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "3139"
+      },
+      {
+       "label": "World",
+       "links": [],
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "91"
+      }
+     ],
      "hist10": true,
      "history": 10,
      "join": "everything",
@@ -747,6 +430,7 @@
      "crop_y": 1162,
      "enabled": true,
      "event": "",
+     "favs": [],
      "hist10": true,
      "join": "",
      "keep": 10,
@@ -832,6 +516,7 @@
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [],
      "hist10": true,
      "keep": 10,
      "keep10": true,
@@ -853,6 +538,40 @@
      "crop_y": 0,
      "enabled": true,
      "event": "",
+     "favs": [
+      {
+       "label": "Hams",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "31665"
+      },
+      {
+       "label": "Parrot",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "9990"
+      },
+      {
+       "label": "Ohio",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31665"
+      },
+      {
+       "label": "Net",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31339"
+      }
+     ],
      "hist10": true,
      "history": 10,
      "join": "",
@@ -896,13 +615,14 @@
      "webview": false
     }
    },
+   "slots": [
+    "aslfav",
+    "brandmeister",
+    "tgif",
+    "ysf"
+   ],
    "snapshot": {
-    "chosen": "nc",
     "column": true,
-    "files": {
-     "nc": true,
-     "nt": true
-    },
     "found": true,
     "items": [
      {
@@ -924,22 +644,6 @@
        "brandmeister"
       ],
       "num": "91"
-     },
-     {
-      "label": "Local",
-      "mode": "DMR",
-      "module": "",
-      "net": "",
-      "nets": [],
-      "num": "9"
-     },
-     {
-      "label": "Ohio again",
-      "mode": "DMR",
-      "module": "",
-      "net": "",
-      "nets": [],
-      "num": "3139"
      },
      {
       "label": "Hams",
@@ -980,17 +684,8 @@
        "tgif"
       ],
       "num": "31339"
-     },
-     {
-      "label": "Free",
-      "mode": "DMR",
-      "module": "",
-      "net": "FreeDMR",
-      "nets": [],
-      "num": "2350"
      }
     ],
-    "source": "nc",
     "tuner": "Node Controller"
    },
    "tune_info": {
@@ -1004,7 +699,12 @@
     }
    }
   },
-  "nt": {
+  "nt_file_as_nc": {
+   "dropped": [
+    "ysf",
+    "dstar",
+    "m17"
+   ],
    "nets": {
     "aslfav": {
      "all_tgs": false,
@@ -1013,6 +713,16 @@
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "Hub",
+       "links": [],
+       "mode": "ASL",
+       "module": "",
+       "net": "",
+       "num": "2560"
+      }
+     ],
      "hist10": true,
      "keep": 10,
      "keep10": true,
@@ -1025,7 +735,7 @@
      "poll": 15,
      "poll2": true,
      "reload": 0,
-     "tgs": "",
+     "tgs": "2560",
      "type": "aslnodes",
      "url": "https://stats.allstarlink.org",
      "webview": false
@@ -1037,6 +747,16 @@
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "World",
+       "links": [],
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "91"
+      }
+     ],
      "hist10": true,
      "history": 10,
      "join": "everything",
@@ -1051,26 +771,37 @@
      "path": "/lh",
      "poll2": true,
      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
-     "tgs": "3139, 91",
+     "tgs": "91",
      "type": "bm",
      "url": "https://api.brandmeister.network",
      "webview": false
     },
-    "dstar": {
+    "dstar-ref001": {
      "all_tgs": false,
      "calls": "",
      "crop_w": 0,
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "Ref 1",
+       "links": [],
+       "mode": "DSTAR",
+       "module": "",
+       "net": "",
+       "num": "REF001CL"
+      }
+     ],
      "hist10": true,
      "keep": 10,
      "keep10": true,
-     "name": "D-STAR",
+     "name": "REF001",
      "page_url": "",
      "page_w": 0,
      "poll": 30,
      "poll2": true,
+     "reflector": "REF001",
      "reload": 0,
      "tgs": "",
      "type": "dstar",
@@ -1084,6 +815,16 @@
      "crop_y": 1162,
      "enabled": true,
      "event": "",
+     "favs": [
+      {
+       "label": "Hams",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "Ham United",
+       "num": "31665"
+      }
+     ],
      "hist10": true,
      "join": "",
      "keep": 10,
@@ -1095,28 +836,39 @@
      "poll": 10,
      "poll2": true,
      "tg_names_url": "",
-     "tgs": "",
+     "tgs": "31665",
      "type": "hu",
      "tz": "America/Chicago",
      "url": "https://hamunited.com/pages/home_live_data.php",
      "utc": true,
      "webview": false
     },
-    "m17": {
+    "m17-usa": {
      "all_tgs": false,
      "calls": "",
      "crop_w": 0,
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "M17 USA",
+       "links": [],
+       "mode": "M17",
+       "module": "C",
+       "net": "",
+       "num": "M17-USA"
+      }
+     ],
      "hist10": true,
      "keep": 10,
      "keep10": true,
-     "name": "M17",
+     "name": "M17-USA",
      "page_url": "",
      "page_w": 0,
      "poll": 30,
      "poll2": true,
+     "reflector": "M17-USA",
      "reload": 0,
      "tgs": "",
      "type": "m17",
@@ -1169,6 +921,16 @@
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "Chat",
+       "links": [],
+       "mode": "SVX",
+       "module": "",
+       "net": "",
+       "num": "240"
+      }
+     ],
      "hist10": true,
      "keep": 10,
      "keep10": true,
@@ -1177,7 +939,7 @@
      "page_w": 0,
      "poll": 2,
      "poll2": true,
-     "tgs": "",
+     "tgs": "240",
      "type": "svx",
      "url": "https://north.america.svxlink.net",
      "webview": false
@@ -1190,6 +952,24 @@
      "crop_y": 0,
      "enabled": true,
      "event": "",
+     "favs": [
+      {
+       "label": "Hams",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31665"
+      },
+      {
+       "label": "Parrot",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "9990"
+      }
+     ],
      "hist10": true,
      "history": 10,
      "join": "",
@@ -1206,42 +986,64 @@
      "poll": 15,
      "poll2": true,
      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
-     "tgs": "31665, 9990, 31339, 9, 3139",
+     "tgs": "31665, 9990",
      "type": "tgif",
      "url": "https://prime.tgif.network",
      "utc": true,
      "webview": false
     },
-    "ysf": {
+    "ysf-us-america": {
      "all_tgs": false,
      "calls": "",
      "crop_w": 0,
      "crop_x": 0,
      "crop_y": 0,
      "enabled": true,
+     "favs": [
+      {
+       "label": "America Link",
+       "links": [],
+       "mode": "YSF",
+       "module": "",
+       "net": "",
+       "num": "US-AMERICA"
+      }
+     ],
      "hist10": true,
      "keep": 10,
      "keep10": true,
-     "name": "YSF",
+     "name": "America Link",
      "page_url": "",
      "page_w": 0,
      "poll": 30,
      "poll2": true,
+     "reflector": "US-AMERICA",
      "reload": 0,
      "tgs": "",
      "type": "ysf",
      "webview": false
     }
    },
+   "slots": [
+    "aslfav",
+    "brandmeister",
+    "tgif",
+    "ysf-us-america"
+   ],
    "snapshot": {
-    "chosen": "nt",
     "column": true,
-    "files": {
-     "nc": true,
-     "nt": true
-    },
     "found": true,
     "items": [
+     {
+      "label": "World",
+      "mode": "STFU",
+      "module": "",
+      "net": "",
+      "nets": [
+       "brandmeister"
+      ],
+      "num": "91"
+     },
      {
       "label": "Hams",
       "mode": "DMR",
@@ -1273,14 +1075,14 @@
       "num": "31665"
      },
      {
-      "label": "World",
-      "mode": "STFU",
+      "label": "Chat",
+      "mode": "SVX",
       "module": "",
       "net": "",
       "nets": [
-       "brandmeister"
+       "svxlink"
       ],
-      "num": "91"
+      "num": "240"
      },
      {
       "label": "Hub",
@@ -1293,30 +1095,12 @@
       "num": "2560"
      },
      {
-      "label": "Echo test",
-      "mode": "EchoLink",
-      "module": "",
-      "net": "",
-      "nets": [],
-      "num": "9999"
-     },
-     {
-      "label": "Chat",
-      "mode": "SVX",
-      "module": "",
-      "net": "",
-      "nets": [
-       "svxlink"
-      ],
-      "num": "240"
-     },
-     {
       "label": "America Link",
       "mode": "YSF",
       "module": "",
       "net": "",
       "nets": [
-       "ysf"
+       "ysf-us-america"
       ],
       "num": "US-AMERICA"
      },
@@ -1327,7 +1111,7 @@
       "module": "",
       "net": "",
       "nets": [
-       "dstar"
+       "dstar-ref001"
       ],
       "num": "REF001CL",
       "ref": "REF001"
@@ -1338,26 +1122,35 @@
       "module": "C",
       "net": "",
       "nets": [
-       "m17"
+       "m17-usa"
       ],
       "num": "M17-USA"
-     },
-     {
-      "label": "Ham Radio",
-      "mode": "ZELLO",
-      "module": "",
-      "net": "",
-      "nets": [],
-      "num": "ham radio channel"
      }
     ],
-    "source": "nt",
-    "tuner": "Node Talker"
+    "tuner": "Node Controller"
    },
    "tune_info": {
+    "aslfav": {
+     "kind": "asl",
+     "label": "AllStar",
+     "only": [
+      "2560"
+     ]
+    },
     "brandmeister": {
      "kind": "stfu",
      "label": "STFU"
+    },
+    "hamsunited": {
+     "kind": "dmr",
+     "label": "Ham United"
+    },
+    "svxlink": {
+     "kind": "svx",
+     "label": "SvxLink",
+     "only": [
+      "240"
+     ]
     },
     "tgif": {
      "kind": "dmr",
@@ -1470,6 +1263,13 @@
   },
   "settings_info": {
    "body": {
+    "auto_links": {
+     "dstar": [],
+     "m17": [],
+     "nxdn": [],
+     "p25": [],
+     "ysf": []
+    },
     "defaults": [
      "brandmeister",
      "tgif",
@@ -1482,11 +1282,7 @@
      "nxdn",
      "aslfav"
     ],
-    "fav_files": {
-     "nc": true,
-     "nt": true,
-     "source": "nc"
-    },
+    "fav_max": 200,
     "fav_tgs": {
      "aslfav": [],
      "brandmeister": [
@@ -1508,213 +1304,8 @@
      ],
      "ysf": null
     },
-    "lists": {
-     "nc": [
-      {
-       "auto": "STFU",
-       "from": "",
-       "key": "STFU|3139|",
-       "label": "Ohio",
-       "mode": "STFU",
-       "module": "",
-       "net": "",
-       "num": "3139"
-      },
-      {
-       "auto": "STFU",
-       "from": "",
-       "key": "STFU|91|",
-       "label": "World",
-       "mode": "STFU",
-       "module": "",
-       "net": "",
-       "num": "91"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "DMR|9|",
-       "label": "Local",
-       "mode": "DMR",
-       "module": "",
-       "net": "",
-       "num": "9"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "DMR|3139|",
-       "label": "Ohio again",
-       "mode": "DMR",
-       "module": "",
-       "net": "",
-       "num": "3139"
-      },
-      {
-       "auto": "TGIF",
-       "from": "",
-       "key": "DMR|31665|",
-       "label": "Hams",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF",
-       "num": "31665"
-      },
-      {
-       "auto": "TGIF",
-       "from": "",
-       "key": "DMR|9990|",
-       "label": "Parrot",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF",
-       "num": "9990"
-      },
-      {
-       "auto": "TGIF",
-       "from": "",
-       "key": "DMR|31665|",
-       "label": "Ohio",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF Two",
-       "num": "31665"
-      },
-      {
-       "auto": "TGIF",
-       "from": "",
-       "key": "DMR|31339|",
-       "label": "Net",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF Two",
-       "num": "31339"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "DMR|2350|",
-       "label": "Free",
-       "mode": "DMR",
-       "module": "",
-       "net": "FreeDMR",
-       "num": "2350"
-      }
-     ],
-     "nt": [
-      {
-       "auto": "TGIF",
-       "from": "",
-       "key": "DMR|31665|",
-       "label": "Hams",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF Two",
-       "num": "31665"
-      },
-      {
-       "auto": "TGIF",
-       "from": "",
-       "key": "DMR|9990|",
-       "label": "Parrot",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF Two",
-       "num": "9990"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "DMR|31665|",
-       "label": "Hams",
-       "mode": "DMR",
-       "module": "",
-       "net": "Ham United",
-       "num": "31665"
-      },
-      {
-       "auto": "STFU",
-       "from": "",
-       "key": "STFU|91|",
-       "label": "World",
-       "mode": "STFU",
-       "module": "",
-       "net": "",
-       "num": "91"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "ASL|2560|",
-       "label": "Hub",
-       "mode": "ASL",
-       "module": "",
-       "net": "",
-       "num": "2560"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "EchoLink|9999|",
-       "label": "Echo test",
-       "mode": "EchoLink",
-       "module": "",
-       "net": "",
-       "num": "9999"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "SVX|240|",
-       "label": "Chat",
-       "mode": "SVX",
-       "module": "",
-       "net": "",
-       "num": "240"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "YSF|US-AMERICA|",
-       "label": "America Link",
-       "mode": "YSF",
-       "module": "",
-       "net": "",
-       "num": "US-AMERICA"
-      },
-      {
-       "auto": "http://ref001.dstargateway.org",
-       "from": "",
-       "key": "DSTAR|REF001CL|",
-       "label": "Ref 1",
-       "mode": "DSTAR",
-       "module": "",
-       "net": "",
-       "num": "REF001CL"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "M17|M17-USA|C",
-       "label": "M17 USA",
-       "mode": "M17",
-       "module": "C",
-       "net": "",
-       "num": "M17-USA"
-      },
-      {
-       "auto": "",
-       "from": "",
-       "key": "ZELLO|HAM RADIO CHANNEL|",
-       "label": "Ham Radio",
-       "mode": "ZELLO",
-       "module": "",
-       "net": "",
-       "num": "ham radio channel"
-      }
-     ]
-    },
-    "max_networks": 40,
+    "links_max": 6,
+    "max_networks": 120,
     "nc": {
      "found": true,
      "lists": [
@@ -1766,7 +1357,113 @@
       }
      ]
     },
+    "nc_favs": {
+     "aslfav": [],
+     "brandmeister": [
+      {
+       "label": "Ohio",
+       "links": [],
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "3139"
+      },
+      {
+       "label": "World",
+       "links": [],
+       "mode": "STFU",
+       "module": "",
+       "net": "",
+       "num": "91"
+      }
+     ],
+     "dstar": [],
+     "hamsunited": [
+      {
+       "general": true,
+       "label": "Local",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "",
+       "num": "9"
+      },
+      {
+       "general": true,
+       "label": "Ohio again",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "",
+       "num": "3139"
+      }
+     ],
+     "m17": [],
+     "nxdn": [],
+     "p25": [],
+     "svxlink": [],
+     "tgif": [
+      {
+       "general": true,
+       "label": "Local",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "9"
+      },
+      {
+       "general": true,
+       "label": "Ohio again",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "3139"
+      },
+      {
+       "label": "Hams",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "31665"
+      },
+      {
+       "label": "Parrot",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF",
+       "num": "9990"
+      },
+      {
+       "label": "Ohio",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31665"
+      },
+      {
+       "label": "Net",
+       "links": [],
+       "mode": "DMR",
+       "module": "",
+       "net": "TGIF Two",
+       "num": "31339"
+      }
+     ],
+     "ysf": []
+    },
     "ok": true,
+    "removable": [
+     "m17",
+     "ysf",
+     "dstar",
+     "p25",
+     "nxdn"
+    ],
     "types": [
      "aslnodes",
      "bm",
@@ -1812,100 +1509,9 @@
    "body": {
     "auth": true,
     "favs": {
-     "chosen": "auto",
      "column": true,
-     "files": {
-      "nc": true,
-      "nt": true
-     },
      "found": true,
-     "items": [
-      {
-       "label": "Ohio",
-       "mode": "STFU",
-       "module": "",
-       "net": "",
-       "nets": [
-        "brandmeister"
-       ],
-       "num": "3139"
-      },
-      {
-       "label": "World",
-       "mode": "STFU",
-       "module": "",
-       "net": "",
-       "nets": [
-        "brandmeister"
-       ],
-       "num": "91"
-      },
-      {
-       "label": "Local",
-       "mode": "DMR",
-       "module": "",
-       "net": "",
-       "nets": [],
-       "num": "9"
-      },
-      {
-       "label": "Ohio again",
-       "mode": "DMR",
-       "module": "",
-       "net": "",
-       "nets": [],
-       "num": "3139"
-      },
-      {
-       "label": "Hams",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF",
-       "nets": [
-        "tgif"
-       ],
-       "num": "31665"
-      },
-      {
-       "label": "Parrot",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF",
-       "nets": [
-        "tgif"
-       ],
-       "num": "9990"
-      },
-      {
-       "label": "Ohio",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF Two",
-       "nets": [
-        "tgif"
-       ],
-       "num": "31665"
-      },
-      {
-       "label": "Net",
-       "mode": "DMR",
-       "module": "",
-       "net": "TGIF Two",
-       "nets": [
-        "tgif"
-       ],
-       "num": "31339"
-      },
-      {
-       "label": "Free",
-       "mode": "DMR",
-       "module": "",
-       "net": "FreeDMR",
-       "nets": [],
-       "num": "2350"
-      }
-     ],
-     "source": "nc",
+     "items": [],
      "tuner": "Node Controller"
     },
     "feed": [
@@ -2156,13 +1762,13 @@
       "off": [],
       "w": 0
      },
+     "dropped": [],
      "favs": {
       "column": true,
       "fs": 100,
-      "source": "auto",
       "w": 0
      },
-     "lh_from": {},
+     "favs_filled": false,
      "nc_skip": [],
      "networks": {
       "aslfav": {
@@ -3025,13 +2631,13 @@
      "all": true,
      "off": []
     },
+    "dropped": [],
     "favs": {
      "column": true,
      "fs": 100,
-     "source": "auto",
      "w": 0
     },
-    "lh_from": {},
+    "favs_filled": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -3295,21 +2901,21 @@
     "Favorites",
     "AllStar Favorites",
     "SvxLink NA",
-    "M17",
+    "STFU",
+    "TGIF",
+    "Ham United",
     "YSF",
     "D-STAR",
     "P25",
     "NXDN",
-    "STFU",
-    "TGIF",
-    "Ham United"
+    "M17"
    ],
    "page": [
     "17:57:05M17KB2OIEM17-USA AM17 USA",
     "17:56:25TGIFKD8PGKTG 91",
     "17:56:05Ham UnitedN8QRSTG 31665",
     "17:55:45STFUK8XYZTG 3100",
-    "17:55:25TGIFW8ABCTG 31665Hams"
+    "17:55:25TGIFW8ABCTG 31665"
    ],
    "paused": [
     "Active nowResumepaused"
@@ -3461,26 +3067,12 @@
     "Text size",
     "100 %",
     "",
-    "Favorites from",
-    "Node Controller - change it with the Node Controller and Node Talker buttons on the Favorites page (Networks menu).",
     "Column",
     "Hide the Favorites column on Overview",
     "Column width",
     "Auto",
     "Text size",
     "100 %",
-    "(11 of 15) - Last heard from",
-    "HamsDMR \u00b7 TG 31665 \u00b7 TGIF Two",
-    "ParrotDMR \u00b7 TG 9990 \u00b7 TGIF Two",
-    "HamsDMR \u00b7 TG 31665 \u00b7 Ham United",
-    "WorldSTFU \u00b7 TG 91",
-    "HubAllStar \u00b7 Node 2560",
-    "Echo testEchoLink \u00b7 Node 9999",
-    "ChatSvxLink \u00b7 TG 240",
-    "America LinkYSF \u00b7 US-AMERICA",
-    "Ref 1D-STAR \u00b7 REF001CL",
-    "M17 USAM17 \u00b7 M17-USA C",
-    "Ham RadioZello \u00b7 ham radio channel",
     "",
     "Waterfall",
     "Show the waterfall",
@@ -3500,7 +3092,6 @@
     "NXDN colour",
     "D-STAR colour",
     "M17 colour",
-    "Zello colour",
     "",
     "off",
     "Name",
@@ -3521,6 +3112,7 @@
     "Feed address",
     "Check each node every (seconds)",
     "Rows kept",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3545,6 +3137,7 @@
     "Only these callsigns",
     "Rows kept",
     "Talkgroup names address",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3569,6 +3162,7 @@
     "No favorites for this network found, so every talkgroup is shown",
     "Only these callsigns",
     "Rows kept",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3592,6 +3186,7 @@
     "No favorites for this network found, so every talkgroup is shown",
     "Only these callsigns",
     "Rows kept",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3618,6 +3213,7 @@
     "Only these callsigns",
     "Rows kept",
     "Talkgroup names address",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3635,8 +3231,7 @@
     "Reload the page every (seconds)",
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
-    "(0 of 10) - Last heard from",
-    "None in Node Controller's favorites.",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3654,8 +3249,7 @@
     "Reload the page every (seconds)",
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
-    "(0 of 10) - Last heard from",
-    "None in Node Controller's favorites.",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3673,8 +3267,7 @@
     "Reload the page every (seconds)",
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
-    "(0 of 10) - Last heard from",
-    "None in Node Controller's favorites.",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3692,8 +3285,7 @@
     "Reload the page every (seconds)",
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
-    "(0 of 10) - Last heard from",
-    "None in Node Controller's favorites.",
+    "(0 of 200)",
     "",
     "off",
     "Name",
@@ -3711,8 +3303,7 @@
     "Reload the page every (seconds)",
     "More reflectors to watch",
     "Check the dashboards every (seconds)",
-    "(0 of 10) - Last heard from",
-    "None in Node Controller's favorites.",
+    "(0 of 200)",
     "View without login (Overview and network tabs only - Settings always need the password)",
     ""
    ],
@@ -3735,21 +3326,21 @@
     "Favorites",
     "AllStar Favorites",
     "SvxLink NA",
-    "M17",
+    "STFU",
+    "TGIF",
+    "Ham United",
     "YSF",
     "D-STAR",
     "P25",
     "NXDN",
-    "STFU",
-    "TGIF",
-    "Ham United"
+    "M17"
    ],
    "page": [
     "17:57:05M17KB2OIEM17-USA AM17 USA",
     "17:56:25TGIFKD8PGKTG 91",
     "17:56:05Ham UnitedN8QRSTG 31665",
     "17:55:45STFUK8XYZTG 3100",
-    "17:55:25TGIFW8ABCTG 31665Hams"
+    "17:55:25TGIFW8ABCTG 31665"
    ],
    "paused": [
     "Active nowResumepaused"
@@ -4066,13 +3657,13 @@
      ],
      "w": 0
     },
+    "dropped": [],
     "favs": {
      "column": true,
      "fs": 100,
-     "source": "auto",
      "w": 0
     },
-    "lh_from": {},
+    "favs_filled": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -4335,13 +3926,13 @@
     "off": [],
     "w": 0
    },
+   "dropped": [],
    "favs": {
     "column": true,
     "fs": 100,
-    "source": "auto",
     "w": 0
    },
-   "lh_from": {},
+   "favs_filled": false,
    "nc_skip": [],
    "networks": {
     "aslfav": {
@@ -4598,13 +4189,13 @@
      "off": [],
      "w": 0
     },
+    "dropped": [],
     "favs": {
      "column": true,
      "fs": 100,
-     "source": "auto",
      "w": 0
     },
-    "lh_from": {},
+    "favs_filled": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -4862,13 +4453,13 @@
      "off": [],
      "w": 0
     },
+    "dropped": [],
     "favs": {
      "column": true,
      "fs": 100,
-     "source": "auto",
      "w": 0
     },
-    "lh_from": {},
+    "favs_filled": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -5128,13 +4719,13 @@
     "off": [],
     "w": 0
    },
+   "dropped": [],
    "favs": {
     "column": true,
     "fs": 100,
-    "source": "auto",
     "w": 0
    },
-   "lh_from": {},
+   "favs_filled": false,
    "nc_skip": [],
    "networks": {
     "aslfav": {
@@ -5387,13 +4978,13 @@
      "off": [],
      "w": 0
     },
+    "dropped": [],
     "favs": {
      "column": true,
      "fs": 100,
-     "source": "auto",
      "w": 0
     },
-    "lh_from": {},
+    "favs_filled": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -5651,13 +5242,13 @@
      "off": [],
      "w": 0
     },
+    "dropped": [],
     "favs": {
      "column": true,
      "fs": 100,
-     "source": "auto",
      "w": 0
     },
-    "lh_from": {},
+    "favs_filled": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -5911,49 +5502,46 @@
   "fav:0": {
    "code": 200,
    "reply": {
-    "message": "Tuned Hams",
+    "message": "Tuned 91",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Hams",
-     "mode": "DMR",
-     "net": "TGIF Two",
-     "num": "31665"
+     "action": "dvs-tune",
+     "mode": "STFU",
+     "name": "World",
+     "tg": "91"
     }
    ]
   },
   "fav:1": {
    "code": 200,
    "reply": {
-    "message": "Tuned Parrot",
+    "message": "Tuned 31665",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Parrot",
+     "action": "dvs-tune",
      "mode": "DMR",
-     "net": "TGIF Two",
-     "num": "9990"
+     "name": "Hams",
+     "net": {
+      "address": "prime.tgif.network:62031",
+      "name": "TGIF Two",
+      "password": "",
+      "url": ""
+     },
+     "tg": "31665"
     }
    ]
   },
   "fav:10": {
-   "code": 200,
+   "code": 404,
    "reply": {
-    "message": "Tuned Ham Radio",
-    "ok": true
+    "error": "That favorite is gone - the list changed.",
+    "ok": false
    },
-   "sent": [
-    {
-     "action": "fav-tune",
-     "label": "Ham Radio",
-     "mode": "ZELLO",
-     "num": "ham radio channel"
-    }
-   ]
+   "sent": []
   },
   "fav:11": {
    "code": 404,
@@ -5966,156 +5554,163 @@
   "fav:2": {
    "code": 200,
    "reply": {
-    "message": "Tuned Hams",
+    "message": "Tuned 9990",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Hams",
+     "action": "dvs-tune",
      "mode": "DMR",
-     "net": "Ham United",
-     "num": "31665"
+     "name": "Parrot",
+     "net": {
+      "address": "prime.tgif.network:62031",
+      "name": "TGIF Two",
+      "password": "",
+      "url": ""
+     },
+     "tg": "9990"
     }
    ]
   },
   "fav:3": {
    "code": 200,
    "reply": {
-    "message": "Tuned World",
+    "message": "Tuned 31665",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "World",
-     "mode": "STFU",
-     "num": "91"
+     "action": "dvs-tune",
+     "mode": "DMR",
+     "name": "Hams",
+     "net": {
+      "address": "dmr.hamunited.com:62031",
+      "name": "Ham United",
+      "password": "",
+      "url": ""
+     },
+     "tg": "31665"
     }
    ]
   },
   "fav:4": {
    "code": 200,
    "reply": {
-    "message": "Tuned Hub",
+    "message": "Tuned 240",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Hub",
-     "mode": "ASL",
-     "num": "2560"
+     "action": "svx-tune",
+     "name": "Chat",
+     "tg": "240"
     }
    ]
   },
   "fav:5": {
    "code": 200,
    "reply": {
-    "message": "Tuned Echo test",
+    "message": "Tuned 2560",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Echo test",
-     "mode": "EchoLink",
-     "num": "9999"
+     "action": "connect",
+     "mode": "ASL",
+     "name": "Hub",
+     "node": "2560"
     }
    ]
   },
   "fav:6": {
    "code": 200,
    "reply": {
-    "message": "Tuned Chat",
+    "message": "Tuned US-AMERICA",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Chat",
-     "mode": "SVX",
-     "num": "240"
+     "action": "dvs-tune",
+     "mode": "YSF",
+     "name": "America Link",
+     "tg": "US-AMERICA"
     }
    ]
   },
   "fav:7": {
    "code": 200,
    "reply": {
-    "message": "Tuned America Link",
+    "message": "Tuned REF001CL",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "America Link",
-     "mode": "YSF",
-     "num": "US-AMERICA"
+     "action": "dvs-tune",
+     "mode": "DSTAR",
+     "name": "Ref 1",
+     "tg": "REF001CL"
     }
    ]
   },
   "fav:8": {
    "code": 200,
    "reply": {
-    "message": "Tuned Ref 1",
+    "message": "Tuned None",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "Ref 1",
-     "mode": "DSTAR",
-     "num": "REF001CL"
+     "action": "m17-connect",
+     "module": "C",
+     "name": "M17 USA",
+     "reflector": "M17-USA"
     }
    ]
   },
   "fav:9": {
-   "code": 200,
+   "code": 404,
    "reply": {
-    "message": "Tuned M17 USA",
-    "ok": true
+    "error": "That favorite is gone - the list changed.",
+    "ok": false
    },
-   "sent": [
-    {
-     "action": "fav-tune",
-     "label": "M17 USA",
-     "mode": "M17",
-     "module": "C",
-     "num": "M17-USA"
-    }
-   ]
+   "sent": []
   },
   "net:brandmeister:3100:": {
    "code": 200,
    "reply": {
-    "message": "Tuned TG 3100",
+    "message": "Tuned 3100",
     "ok": true
    },
    "sent": [
     {
-     "action": "fav-tune",
-     "label": "TG 3100",
+     "action": "dvs-tune",
      "mode": "STFU",
-     "num": "3100"
+     "name": "TG 3100",
+     "tg": "3100"
     }
    ]
   },
   "net:hamsunited:31665:": {
    "code": 200,
    "reply": {
-    "message": "Tuned TG 31665",
+    "message": "Tuned 31665",
     "ok": true
    },
    "sent": [
     {
-     "action": "tune-status"
+     "action": "dvs-status"
     },
     {
-     "action": "fav-tune",
-     "label": "TG 31665",
+     "action": "dvs-tune",
      "mode": "DMR",
-     "net": "Ham United",
-     "num": "31665"
+     "name": "TG 31665",
+     "net": {
+      "address": "dmr.hamunited.com:62031",
+      "name": "Ham United",
+      "password": "",
+      "url": ""
+     },
+     "tg": "31665"
     }
    ]
   },
@@ -6130,19 +5725,24 @@
   "net:tgif:91:WW": {
    "code": 200,
    "reply": {
-    "message": "Tuned WW",
+    "message": "Tuned 91",
     "ok": true
    },
    "sent": [
     {
-     "action": "tune-status"
+     "action": "dvs-status"
     },
     {
-     "action": "fav-tune",
-     "label": "WW",
+     "action": "dvs-tune",
      "mode": "DMR",
-     "net": "TGIF Two",
-     "num": "91"
+     "name": "WW",
+     "net": {
+      "address": "prime.tgif.network:62031",
+      "name": "TGIF Two",
+      "password": "",
+      "url": ""
+     },
+     "tg": "91"
     }
    ]
   }

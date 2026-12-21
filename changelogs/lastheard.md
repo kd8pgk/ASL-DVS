@@ -1,6 +1,16 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_63_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_64_0_20261221.py`. Newest entries first.
+
+## 0.64.0 (2026-12-21)
+
+- **Each network and reflector keeps its own favorites.** The Node Talker side of favorites is gone: no Node Controller / Node Talker buttons on the Favorites page, no Node Talker list in Settings, and every tune goes through Node Controller. Each network card in Settings has a Favorites list: rename a favorite, remove it (✕), add one with the **Add** row (number, module for M17, name, and for a reflector its last heard link or links), or **Import from Node Controller…** to tick favorites from Node Controller's list (those already there are greyed). Up to 200 per network. A favorite that tunes on the general Node Controller DMR list is marked as such and is only added if ticked. A reflector favorite with no link of its own still uses the dashboard found in the host files or the built-in list, which is shown greyed in its link field.
+- **Filled once from Node Controller.** On the first start of this version the lists are filled from Node Controller's favorites by themselves (DMR by server, STFU, AllStar, SvxLink). Old **Last heard from** addresses are carried over as links. After that Last Heard never refills them; the Import button adds more.
+- **Every reflector is its own network.** Each YSF, D-STAR, P25, NXDN and M17 reflector in Node Controller's favorites gets its own entry, page and favorites (its modules), named after the reflector. The shared YSF, D-STAR and M17 entries are removed when they had no favorites or typed reflectors of their own; any built-in reflector entry can now be removed. FCS reflectors are not imported, as Node Controller cannot tune them.
+- **The Networks menu is grouped by mode.** Under **Reflectors**, YSF, D-STAR, P25, NXDN and M17 open into their reflectors (the one in use opens by itself).
+- **TGIF, Ham United and M17 waterfalls.** A network's feed and waterfall follow its own favorites, and a favorite talkgroup always passes a network's talkgroup filter, so these columns now light on traffic like SvxLink and STFU.
+- An Overview slot whose shared reflector entry was removed shows the first reflector of the same mode.
+- Note on host files: `M17Hosts.json`, `YSFHosts` and the P25/NXDN host lists only hold reflector names, addresses and sometimes a dashboard address; they carry no last heard. Last Heard uses them only to find a reflector's dashboard.
 
 ## 0.63.0 (2026-12-21)
 
