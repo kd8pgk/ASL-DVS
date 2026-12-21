@@ -1242,6 +1242,24 @@ class FillOnceCase(unittest.TestCase):
         self.s["networks"][nid]["enabled"] = False
         self.assertNotIn(("YSF", "40557", ""), {(i["mode"], i["num"], i["module"]) for i in lh.fav_snapshot(self.s)["items"]})
 
+    def test_auto_links_read_each_host_file_once_and_are_cached(self):
+        lh._AUTO_LINKS.clear()
+        nets = {"ysf-a": dict(lh.DEFAULT_NETWORKS["ysf"], reflector="1", favs=[
+            {"mode": "YSF", "num": str(n), "module": "", "net": "", "label": "x", "links": []} for n in range(1, 30)] + [
+            {"mode": "YSF", "num": "99", "module": "", "net": "", "label": "y", "links": ["http://own.example.org"]}])}
+        calls = []
+        real = lh.ysf_hosts
+        with unittest.mock.patch.object(lh, "ysf_hosts", side_effect=lambda *a: calls.append(1) or real(*a)):
+            first = lh.auto_links(nets, now=100)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(lh.auto_links(nets, now=200), first)
+            self.assertEqual(len(calls), 1)
+            lh.auto_links(nets, now=100 + lh.AUTO_LINK_SEC + 1)
+            self.assertEqual(len(calls), 2)
+        self.assertEqual(len(first["ysf-a"]), 30)
+        self.assertEqual(first["ysf-a"][-1], "")
+        self.assertNotIn("tgif", lh.auto_links(self.s["networks"], now=100))
+
     def test_favorite_tgs_pass_the_filter(self):
         lh.HUB.settings = lh._deepcopy(self.s)
         nd = lh.HUB.settings["networks"]["tgif"]
@@ -2033,7 +2051,9 @@ class FixedListCase(unittest.TestCase):
         self.assertNotIn("tgif", lh.HUB.last)
 
     def test_page_orders_favorites(self):
-        for bit in ("favOrder().map(i=>favHtml(S.favs.items[i],i,now))", "favOrder().map(i=>favHtml(items[i],i,now))",
+        for bit in ("const FAV_RECENT=3600;", "now-(h.r.t||0)<=FAV_RECENT", "on the Favorites page</a>",
+                    "favOrder().map(i=>favHtml(items[i],i,now))",
+                    "key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}",
                     "function favEditor(id,nd){", "data-favimp=", "data-favadd=", "data-favdel=", "data-favlinks=",
                     "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17'];",
                     "const REFG={ysf:'YSF',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'},seenG={};"):
@@ -2661,6 +2681,17 @@ class FavoritesCase(unittest.TestCase):
         lh._TUNE_LAST[0] = -1e9
         self.assertEqual(lh.do_fav_tune(len(lh.net_fav_items(lh.HUB.settings)))[0], 404)
 
+    def test_tune_by_key_survives_a_changed_list(self):
+        nc = self.fake()
+        key = {"n": "hamsunited", "mode": "DMR", "num": "31665", "net": "Ham United", "module": ""}
+        lh.HUB.settings["networks"]["tgif"]["favs"] = []
+        code, r = lh.do_fav_tune(0, key)
+        self.assertEqual(code, 200, r)
+        self.assertEqual(nc.got[-1]["net"]["name"], "Ham United")
+        lh._TUNE_LAST[0] = -1e9
+        self.assertEqual(lh.do_fav_tune(0, dict(key, num="9"))[0], 404)
+        self.assertIsNone(lh.fav_find(lh.net_fav_items(lh.HUB.settings), dict(key, n="tgif")))
+
     def test_status(self):
         self.fake()
         st = lh.tune_status(lh.HUB.settings)
@@ -2935,7 +2966,10 @@ class HttpCase(unittest.TestCase):
         st, _, body = self.req("GET", "/api/tune-status", headers={"Cookie": cookie})
         self.assertEqual(st, 200)
         self.assertEqual(set(json.loads(body)), {"ok", "tune", "on", "favs_on", "tuner"})
-        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": lh.FAV_INDEX_MAX}, {"fav": 1.5}):
+        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": lh.FAV_INDEX_MAX}, {"fav": 1.5},
+                    {"fav": 0, "key": "x"}, {"fav": 0, "key": {"n": "..", "mode": "DMR"}},
+                    {"fav": 0, "key": {"n": "tgif", "mode": "NOPE"}},
+                    {"fav": 0, "key": {"n": "tgif", "mode": "DMR", "num": 5}}):
             st, _, body = self.req("POST", "/api/tune", bad, {"Cookie": cookie})
             self.assertEqual(st, 400, bad)
             self.assertIn("message", json.loads(body))

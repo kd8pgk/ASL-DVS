@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.66.0"
+VERSION = "0.67.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -4731,30 +4731,52 @@ def fill_favs_once(settings, fav=None):
     return True
 
 
-def fav_auto_from(it):
+def fav_auto_from(it, feed=None, hosts=None):
     if m17_good_url(it.get("url")):
         return it["url"]
     cls = BOARD_FEEDS.get(it["mode"])
     watch = cls.watch_list([it]) if cls else []
     if not watch:
         return ""
-    feed = cls("fav", {})
+    feed = feed or cls("fav", {})
     key, info = watch[0]
-    return feed.guess_url(key[0], info, feed.hosts())
+    return feed.guess_url(key[0], info, feed.hosts() if hosts is None else hosts)
 
 
-def auto_links(nets):
-    out = {}
-    for nid, nd in nets.items():
-        if net_kind(nid, nd) not in REF_MODES:
-            continue
-        row = []
-        for f in nd.get("favs") or []:
-            try:
-                row.append("" if f.get("links") else fav_auto_from(fav_full(f)))
-            except Exception:
-                row.append("")
-        out[nid] = row
+AUTO_LINK_SEC = 600
+_AUTO_LINKS = {}
+_AUTO_LOCK = threading.Lock()
+
+
+def auto_links(nets, now=None):
+    now = time.monotonic() if now is None else now
+    out, feeds = {}, {}
+    with _AUTO_LOCK:
+        for k in [k for k, v in _AUTO_LINKS.items() if now - v[0] > AUTO_LINK_SEC]:
+            del _AUTO_LINKS[k]
+        for nid, nd in nets.items():
+            if net_kind(nid, nd) not in REF_MODES:
+                continue
+            row = []
+            for f in nd.get("favs") or []:
+                if f.get("links"):
+                    row.append("")
+                    continue
+                key = (f["mode"], f["num"].upper(), f.get("module") or "")
+                hit = _AUTO_LINKS.get(key)
+                if hit is None:
+                    try:
+                        if f["mode"] not in feeds:
+                            cls = BOARD_FEEDS.get(f["mode"])
+                            fd = cls("fav", {}) if cls else None
+                            feeds[f["mode"]] = (fd, fd.hosts() if fd else {})
+                        fd, hosts = feeds[f["mode"]]
+                        url = fav_auto_from(fav_full(f), fd, hosts) if fd else ""
+                    except Exception:
+                        url = ""
+                    hit = _AUTO_LINKS[key] = (now, url)
+                row.append(hit[1])
+            out[nid] = row
     return out
 
 
@@ -5296,14 +5318,28 @@ def fav_what(it):
     return out
 
 
-def do_fav_tune(index):
+def fav_find(items, key):
+    want = (key.get("n"), key.get("mode"), str(key.get("num") or "").upper(), str(key.get("net") or "").lower(),
+            key.get("module") or "")
+    for it in items:
+        if (it["nets"][0], it["mode"], it["num"].upper(), it["net"].lower(), it["module"]) == want:
+            return it
+    return None
+
+
+def do_fav_tune(index, key=None):
     with HUB.lock:
         cur = _deepcopy(HUB.settings)
     src = "nc"
     items = net_fav_items(cur)
-    if not 0 <= index < len(items):
+    if key is not None:
+        it = fav_find(items, key)
+        if it is None:
+            return 404, {"ok": False, "error": "That favorite is gone - the list changed."}
+    elif not 0 <= index < len(items):
         return 404, {"ok": False, "error": "That favorite is gone - the list changed."}
-    it = items[index]
+    else:
+        it = items[index]
     status = dvs_status() if it["mode"] == "DMR" and not it["net"] else {}
     body, err = fav_body(src, it, fav_nc(), status)
     if body is None:
@@ -5652,7 +5688,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < FAV_INDEX_MAX:
                 self._json(400, {"ok": False, "error": "Bad favorite."})
                 return
-            code, reply = do_fav_tune(i)
+            key = body.get("key")
+            if key is not None and not (isinstance(key, dict) and _good_id(key.get("n")) and
+                                        key.get("mode") in NET_FAV_MODES and
+                                        all(isinstance(key.get(k, ""), str) and len(key.get(k, "")) <= 40
+                                            for k in ("num", "net", "module"))):
+                self._json(400, {"ok": False, "error": "Bad favorite."})
+                return
+            code, reply = do_fav_tune(i, key)
             self._json(code, reply)
             return
         nid, num = body.get("n"), body.get("num")
@@ -5909,6 +5952,7 @@ summary{cursor:pointer;font-weight:600}
 #pickbox .pko{position:absolute;inset:0;cursor:crosshair;touch-action:none}#pickbox .pkr{position:absolute;border:2px solid var(--amber);background:rgba(255,184,0,.15)}
 @media (max-width:600px){.grid2{grid-template-columns:1fr}}
 #pg.favs .pgl{grid-template-columns:minmax(0,1fr)}
+.favmore{padding:6px 8px}.favmore a{color:var(--cyan)}
 </style>
 <section id="set" role="tabpanel"></section>
 
@@ -5956,6 +6000,7 @@ function canTune(n,r){
 }
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
+const FAV_RECENT=3600;
 function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello'};
 function favNum(it){
@@ -5990,9 +6035,11 @@ function favHtml(it,i,now){
 }
 function paintFavs(){
   if(pageOf(S.tab)==='favs')paintPage();
-  const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000;
-  l.innerHTML=favOrder().map(i=>favHtml(S.favs.items[i],i,now)).join('');
-  const c=$('favc');if(c)c.textContent=S.favs.items.length;
+  const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000,all=S.favs.items;
+  const show=favOrder().filter(i=>{const h=favHeard(all[i]);return !!h&&(h.r.live||now-(h.r.t||0)<=FAV_RECENT);}),more=all.length-show.length;
+  l.innerHTML=show.map(i=>favHtml(all[i],i,now)).join('')+'<div class="note favmore">'+(show.length?'':'None of your favorites heard in the last hour. ')+
+      (more?'<a href="#page-favs">'+more+(show.length?' more':(more===1?' favorite':' favorites'))+' on the Favorites page</a>':'')+'</div>';
+  const c=$('favc');if(c)c.textContent=show.length+' / '+all.length;
 }
 function favTune(btn,i){
   const it=S.favs&&S.favs.items[i];if(!it)return;
@@ -6001,7 +6048,7 @@ function favTune(btn,i){
   S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
   tuneMsg('Tuning '+it.label+' ('+favNum(it)+')...'+(it.mode==='DMR'?' A DMR network change can take a while.':''),'',0);
   const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
-  fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({fav:i})})
+  fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({fav:i,key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}})})
    .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
      if(good){S.tuneKey='';pollTune();}

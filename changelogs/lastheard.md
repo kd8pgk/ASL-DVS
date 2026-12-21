@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_66_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_67_0_20261221.py`. Newest entries first.
+
+## 0.67.0 (2026-12-21)
+
+- **A tap tunes the favorite it shows.** The page now sends the favorite itself (network, mode, number, DMR network, module) with its place in the list. If the list changed since the page was drawn (favorites edited and saved in another tab), the favorite is found by what it is, or the tap answers "That favorite is gone" instead of tuning whichever favorite now holds that place. Older pages that send only the place still work.
+- **Settings opens faster with many reflector favorites.** The dashboard Last Heard finds for a favorite with no link (shown greyed in its link field) was worked out by reading and parsing the host file again for every favorite, each time Settings opened. Each host file is now read once per opening and the answers are kept for 10 minutes.
+- **The Overview Favorites column shows only favorites heard in the last hour,** on the air first, with a count (shown / all) and a link to the rest on the Favorites page. With none heard it says so. The Favorites page still lists every favorite.
 
 ## 0.66.0 (2026-12-21)
 
