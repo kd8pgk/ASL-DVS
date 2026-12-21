@@ -26,7 +26,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.62.0"
+VERSION = "0.63.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -4408,7 +4408,7 @@ def fav_nc(settings=None):
     return read_nc_favorites(fav_path(settings))
 
 
-FAV_MAX = 60
+FAV_MAX = 200
 FAV_SECTIONS = {"STFU": "STFU", "DMR": "DMR", "ASL": "ASL", "ECHO": "EchoLink", "SVX": "SVX", "YSF": "YSF",
                 "P25": "P25", "NXDN": "NXDN", "DSTAR": "DSTAR", "M17": "M17", "ZELLO": "ZELLO"}
 FAV_DVS = ("STFU", "DMR", "YSF", "P25", "NXDN", "DSTAR")

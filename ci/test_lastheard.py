@@ -1715,6 +1715,12 @@ class M17Dashboards(unittest.TestCase):
         self.assertEqual(feed.candidates("M17-KCW", info, {}), ["http://a.org", "http://b.org", "http://m17.kansascitywide.com"])
         self.assertEqual(feed.candidates("M17-KCW", {"url": "http://a.org, http://c.org"}, {})[:2], ["http://a.org", "http://c.org"])
 
+    def test_late_sections_survive_a_long_favorites_file(self):
+        text = "[ASL]\n" + "".join("Node %d|%d\n" % (n, 1000 + n) for n in range(80)) + "[M17]\nKCW|M17-KCW|A|m17.example.org\n"
+        items = lh.fav_items(self._conf(text))
+        self.assertEqual(items[-1]["num"], "M17-KCW")
+        self.assertEqual(len(items), 81)
+
     def _conf(self, text):
         import tempfile
         f = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
@@ -2941,7 +2947,7 @@ class HttpCase(unittest.TestCase):
         st, _, body = self.req("GET", "/api/tune-status", headers={"Cookie": cookie})
         self.assertEqual(st, 200)
         self.assertEqual(set(json.loads(body)), {"ok", "tune", "on", "favs_on", "tuner"})
-        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": 60}, {"fav": 1.5}):
+        for bad in ({"fav": -1}, {"fav": "1"}, {"fav": True}, {"fav": 200}, {"fav": 1.5}):
             st, _, body = self.req("POST", "/api/tune", bad, {"Cookie": cookie})
             self.assertEqual(st, 400, bad)
             self.assertIn("message", json.loads(body))

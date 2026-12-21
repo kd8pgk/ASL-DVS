@@ -1,6 +1,10 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_62_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_63_0_20261221.py`. Newest entries first.
+
+## 0.63.0 (2026-12-21)
+
+- **Long favorites lists are read in full.** Last Heard stopped reading a favorites file after 60 favorites, so on a long Node Controller list everything late in the file was dropped: the M17 section, and the per-network DMR sections. M17 then had nothing to watch with Node Controller selected, while a short Node Talker list worked. The limit is now 200 (also the highest tune number accepted).
 
 ## 0.62.0 (2026-12-21)
 
