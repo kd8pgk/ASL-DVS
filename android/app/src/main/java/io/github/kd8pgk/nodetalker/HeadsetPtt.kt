@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -20,8 +18,6 @@ class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
     private val work = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var keyedByButton = false
-    private var routed = false
-    private var oldMode = AudioManager.MODE_NORMAL
     private var registered = false
 
     fun register() {
@@ -62,44 +58,12 @@ class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
             main.post { Toast.makeText(service, R.string.headset_ptt_not_ready, Toast.LENGTH_LONG).show() }
             return
         }
-        routeMic()
-        keyedByButton = service.key(HeadsetKey.guard(Talk.lastGuard), Talk.lastGain, Talk.lastMic, Talk.lastQk)
-        if (!keyedByButton) unrouteMic()
+        keyedByButton = service.key(HeadsetKey.guard(Talk.lastGuard), Talk.lastGain, Talk.lastMic, Talk.lastQk, true)
     }
 
     private fun release() {
         if (keyedByButton) service.unkey()
         keyedByButton = false
-        unrouteMic()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun routeMic() {
-        val am = service.getSystemService(AudioManager::class.java)
-        oldMode = am.mode
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val sco = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-            if (sco != null) am.setCommunicationDevice(sco)
-        } else {
-            am.startBluetoothSco()
-            am.isBluetoothScoOn = true
-        }
-        routed = true
-    }
-
-    @Suppress("DEPRECATION")
-    private fun unrouteMic() {
-        if (!routed) return
-        val am = service.getSystemService(AudioManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            am.clearCommunicationDevice()
-        } else {
-            am.isBluetoothScoOn = false
-            am.stopBluetoothSco()
-        }
-        am.mode = oldMode
-        routed = false
     }
 
     private companion object {

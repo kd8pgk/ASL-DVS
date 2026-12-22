@@ -155,7 +155,7 @@ data class AudioSettings(
     }
 }
 
-data class BluetoothSettings(val autoStart: Boolean = false, val autoStop: Boolean = false, val resume: Boolean = false, val headsetPtt: Boolean = false)
+data class BluetoothSettings(val autoStart: Boolean = false, val autoStop: Boolean = false, val resume: Boolean = false, val headsetPtt: Boolean = false, val noPhoneMic: Boolean = false)
 
 object NodeStore {
     private const val PREFS = "nodetalker"
@@ -172,6 +172,7 @@ object NodeStore {
     private const val KEY_BT_STOP = "bt_auto_stop"
     private const val KEY_BT_RESUME = "bt_resume"
     private const val KEY_BT_PTT = "bt_headset_ptt"
+    private const val KEY_BT_NO_PHONE_MIC = "bt_no_phone_mic"
     private const val KEY_LAST_NODE = "last_node"
     private const val KEY_LIVE_TEXT = "live_text"
 
@@ -225,11 +226,11 @@ object NodeStore {
         .putBoolean(KEY_RX_CLEAN, a.rxClean).putBoolean(KEY_TX_CLEAN, a.txClean).apply()
 
     fun bluetooth(c: Context) = prefs(c).let {
-        BluetoothSettings(it.getBoolean(KEY_BT_START, false), it.getBoolean(KEY_BT_STOP, false), it.getBoolean(KEY_BT_RESUME, false), it.getBoolean(KEY_BT_PTT, false))
+        BluetoothSettings(it.getBoolean(KEY_BT_START, false), it.getBoolean(KEY_BT_STOP, false), it.getBoolean(KEY_BT_RESUME, false), it.getBoolean(KEY_BT_PTT, false), it.getBoolean(KEY_BT_NO_PHONE_MIC, false))
     }
 
     fun setBluetooth(c: Context, b: BluetoothSettings) = prefs(c).edit()
-        .putBoolean(KEY_BT_START, b.autoStart).putBoolean(KEY_BT_STOP, b.autoStop).putBoolean(KEY_BT_RESUME, b.resume).putBoolean(KEY_BT_PTT, b.headsetPtt).apply()
+        .putBoolean(KEY_BT_START, b.autoStart).putBoolean(KEY_BT_STOP, b.autoStop).putBoolean(KEY_BT_RESUME, b.resume).putBoolean(KEY_BT_PTT, b.headsetPtt).putBoolean(KEY_BT_NO_PHONE_MIC, b.noPhoneMic).apply()
 
     fun lastNode(c: Context): String? = prefs(c).getString(KEY_LAST_NODE, null)
 

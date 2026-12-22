@@ -26,6 +26,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.webkit.CookieManager
 import org.json.JSONArray
+import android.widget.Toast
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
@@ -144,6 +145,7 @@ class ListenService : Service() {
     private var talkThread: Thread? = null
     @Volatile private var ws: WsClient? = null
     private var mic: Mic? = null
+    private val route by lazy { MicRoute(this) }
     private val talkLock = Any()
     @Volatile private var talking = false
     @Volatile private var keyed = false
@@ -399,9 +401,15 @@ class ListenService : Service() {
         Talk.emit(t)
     }
 
-    fun key(guardSec: Double, gainDb: Double, opts: MicOpts? = null, qk: Boolean? = null): Boolean {
+    fun key(guardSec: Double, gainDb: Double, opts: MicOpts? = null, qk: Boolean? = null, button: Boolean = false): Boolean {
         val c = ws ?: return false
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        val headsetOnly = NodeStore.bluetooth(this).noPhoneMic && Bluetooth.outputs(this).isNotEmpty()
+        val only = if (headsetOnly) route.headsetMic() else null
+        if (headsetOnly && only == null) {
+            noHeadsetMic()
+            return false
+        }
         synchronized(talkLock) {
             if (talking) return true
             talking = true
@@ -420,11 +428,17 @@ class ListenService : Service() {
             stopTalk()
             return false
         }
+        if (button || headsetOnly) route.on()
         val a = NodeStore.audio(this)
         val statsOut: ((String) -> Unit)? = if (opts != null) { json -> Talk.emit(json) } else null
         val m = Mic(a.voiceMic && (opts == null || opts.voice), a.txClean, opts, gainDb, ::micFrame, { db ->
             Talk.emit(JSONObject().put("ev", "level").put("db", db).toString())
-        }, statsOut)
+        }, statsOut, only, {
+            handler.post {
+                unkey()
+                noHeadsetMic()
+            }
+        })
         if (!m.start()) {
             unkey()
             Talk.emit("{\"ev\":\"micfail\"}")
@@ -435,6 +449,11 @@ class ListenService : Service() {
         Talk.talking = true
         node?.let { notifyState(it) }
         return true
+    }
+
+    private fun noHeadsetMic() {
+        Talk.emit("{\"ev\":\"micfail\"}")
+        handler.post { Toast.makeText(this, R.string.headset_mic_missing, Toast.LENGTH_LONG).show() }
     }
 
     private fun micFrame(f: ByteArray) {
@@ -475,6 +494,7 @@ class ListenService : Service() {
         handler.removeCallbacks(guardRun)
         mic?.stop()
         mic = null
+        route.off()
         Talk.talking = false
         handler.postDelayed(unmute, 1000)
         node?.let { notifyState(it) }

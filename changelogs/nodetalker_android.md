@@ -1,6 +1,14 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.14`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.15`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.15 (2026-12-22)
+
+A switch to turn the phone's mic off while Bluetooth is in use.
+
+- **Turn the phone mic off while Bluetooth audio is connected** (new, off by default, never turned on by itself), in the **Bluetooth audio** box. With it on and Bluetooth audio connected, transmit sends only the headset's mic. If there is no headset mic, or it is lost or not there within 3 seconds, transmit stops and says so; it never falls back to the phone's mic.
+- **App audio only:** with Page audio the browser chooses the mic.
+- Not yet tried with a real headset.
 
 ## 0.17.14 (2026-12-22)
 
