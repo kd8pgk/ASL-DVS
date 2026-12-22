@@ -276,13 +276,15 @@ class NodesActivity : Activity() {
         start.isChecked = b.autoStart
         stop.isChecked = b.autoStop
         resume.isChecked = b.resume
+        val ptt = v.findViewById<CheckBox>(R.id.bt_headset_ptt)
+        ptt.isChecked = b.headsetPtt
         resume.isEnabled = stop.isChecked
         stop.setOnCheckedChangeListener { _, on -> resume.isEnabled = on }
         AlertDialog.Builder(this)
             .setTitle(R.string.bluetooth_title)
             .setView(v)
             .setPositiveButton(R.string.save) { _, _ ->
-                NodeStore.setBluetooth(this, BluetoothSettings(start.isChecked, stop.isChecked, stop.isChecked && resume.isChecked))
+                NodeStore.setBluetooth(this, BluetoothSettings(start.isChecked, stop.isChecked, stop.isChecked && resume.isChecked, ptt.isChecked))
             }
             .setNegativeButton(R.string.cancel, null)
             .setNeutralButton(R.string.button_test) { _, _ -> ButtonTest.show(this) }

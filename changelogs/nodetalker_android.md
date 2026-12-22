@@ -1,6 +1,16 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.13`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.14`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.14 (2026-12-22)
+
+Hold to talk from the headset button.
+
+- **Headset button is push-to-talk** (new, off by default), in the **Bluetooth audio** box: hold a BlueParrott's button to transmit and release it to stop. It acts on the press and release the headset sends (`+ANDROID BP,PTT,P` and `R`); tap and long-hold events are ignored.
+- **When it works:** only while the app's talk channel is open (App audio, logged in, push-to-talk set up), including with the screen off.
+- **Stops by itself** on the guard time of the last Talk press (60 s before the first one), or when the headset disconnects.
+- **Headset mic:** the app asks Android to use the headset's microphone while the button is held.
+- Not yet tried with a real headset.
 
 ## 0.17.13 (2026-12-22)
 

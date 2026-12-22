@@ -89,6 +89,10 @@ object Talk {
     @Volatile var fails = 0
     @Volatile var svc: ListenService? = null
     @Volatile var micRate = 0
+    @Volatile var lastGuard = 0.0
+    @Volatile var lastGain = 0.0
+    @Volatile var lastMic: MicOpts? = null
+    @Volatile var lastQk: Boolean? = null
 
     val listeners = CopyOnWriteArrayList<(String) -> Unit>()
 
@@ -126,6 +130,7 @@ class ListenService : Service() {
     private var playerSettings: AudioSettings? = null
     @Volatile private var focusLost = false
     private var session: MediaSession? = null
+    private var headset: HeadsetPtt? = null
     private val queue = ArrayBlockingQueue<ShortArray>(QUEUE_FRAMES)
     private val jitter = JitterEst()
     private var wake: PowerManager.WakeLock? = null
@@ -157,6 +162,7 @@ class ListenService : Service() {
     override fun onCreate() {
         super.onCreate()
         Talk.svc = this
+        headset = HeadsetPtt(this).apply { register() }
         session = MediaSession(this, "NodeTalker").apply {
             setCallback(object : MediaSession.Callback() {})
             setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f).build())
@@ -241,6 +247,8 @@ class ListenService : Service() {
     }
 
     override fun onDestroy() {
+        headset?.close()
+        headset = null
         if (running) logEnd("system", "service_destroyed", "{\"trim\":$trimLevel}")
         shutdown()
         if (Talk.svc === this) Talk.svc = null
