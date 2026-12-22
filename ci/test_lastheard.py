@@ -133,15 +133,15 @@ class SettingsCheck(unittest.TestCase):
 
     def test_all_networks_card_sets_every_network(self):
         cur = self.cur()
-        self.assertEqual(cur["feeds"], {"poll": 3, "history": 10, "keep": 10})
+        self.assertEqual(cur["feeds"], {"poll": 3, "history": 10, "keep": 10, "low": False})
         new = lh._deepcopy(cur)
-        new["feeds"] = {"poll": 7, "history": 0, "keep": 50}
-        new["networks"]["tgif"].update({"poll": 99, "keep": 400, "history": 300})
+        new["feeds"] = {"poll": 7, "history": 0, "keep": 50, "low": True}
+        new["networks"]["tgif"].update({"poll": 99, "keep": 400, "history": 300, "low": False})
         out = lh.check_settings(new, cur)
-        self.assertEqual(out["feeds"], {"poll": 7, "history": 0, "keep": 50})
+        self.assertEqual(out["feeds"], {"poll": 7, "history": 0, "keep": 50, "low": True})
         for nd in out["networks"].values():
-            self.assertEqual((nd["poll"], nd["history"], nd["keep"]), (7, 0, 50))
-        for bad in ({"poll": 0}, {"keep": 4}, {"history": 501}, {"poll": ""}, {"keep": True}):
+            self.assertEqual((nd["poll"], nd["history"], nd["keep"], nd["low"]), (7, 0, 50, True))
+        for bad in ({"poll": 0}, {"keep": 4}, {"history": 501}, {"poll": ""}, {"keep": True}, {"low": "yes"}, {"low": 1}):
             new["feeds"] = bad
             with self.assertRaises(lh.SettingsError, msg=bad):
                 lh.check_settings(new, cur)
@@ -642,10 +642,10 @@ class SvxLinkCase(unittest.TestCase):
                 unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]), \
                 unittest.mock.patch.object(lh.HUB, "ingest"), unittest.mock.patch.object(lh.HUB, "ingest_many"):
             feed.run()
-        self.assertEqual(lh.DEFAULT_NETWORKS["svxlink"]["poll"], 2)
-        self.assertEqual(sum(1 for _, u in asked if u == "status"), 32)
-        self.assertEqual([t for t, u in asked if u == "lastheard_data"], [1000.0, 1026.0, 1056.0])
-        self.assertEqual(lh.HUB.status["svxlink"]["msg"], "Live (every 2s)")
+        self.assertEqual(lh.DEFAULT_NETWORKS["svxlink"]["poll"], 5)
+        self.assertEqual(sum(1 for _, u in asked if u == "status"), 13)
+        self.assertEqual([t for t, u in asked if u == "lastheard_data"], [1000.0, 1025.0, 1055.0])
+        self.assertEqual(lh.HUB.status["svxlink"]["msg"], "Live (every 5s)")
 
     def test_new_key_up_and_a_missed_poll(self):
         lh.HUB.settings = lh.default_settings()
@@ -670,7 +670,8 @@ class SvxLinkCase(unittest.TestCase):
         feed = lh.SvxFeed("svxlink", dict(lh.DEFAULT_NETWORKS["svxlink"], url="https://svx.invalid/", poll=2))
         feed.stopping = Stop()
         with unittest.mock.patch.object(lh, "http_get_json", side_effect=get), \
-                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]), \
+                unittest.mock.patch.object(lh, "SVX_MIN_EVERY", 2):
             feed.run()
         rows = sorted(lh.HUB.rows["svxlink"].values(), key=lambda r: r["t"])
         self.assertEqual([(r["t"], r["dur"], r["live"]) for r in rows], [(990, 10, False), (1000, 6, False)])
@@ -3359,6 +3360,105 @@ class TuneCase(unittest.TestCase):
         self.assertFalse(lh._TUNE_LOCK.locked())
 
 
+class FakeAnswer:
+    def __init__(self, body, enc=None, ctype="text/html; charset=utf-8"):
+        import email.message
+        self.body, self.headers = body, email.message.Message()
+        self.headers["Content-Type"] = ctype
+        if enc:
+            self.headers["Content-Encoding"] = enc
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n=-1):
+        return self.body if n is None or n < 0 else self.body[:n]
+
+
+class BandwidthCase(unittest.TestCase):
+    def test_downloads_ask_for_gzip_and_unpack_it(self):
+        import gzip
+        sent = []
+
+        def opener(req, timeout=None):
+            sent.append(dict(req.header_items()))
+            return FakeAnswer(gzip.compress("<p>caf\u00e9</p>".encode()), "gzip")
+        with unittest.mock.patch.object(lh.urllib.request, "urlopen", opener):
+            self.assertEqual(lh.http_get_text("https://x.invalid/", "text/html"), "<p>caf\u00e9</p>")
+        self.assertEqual(sent[0]["Accept-encoding"], "gzip")
+        with unittest.mock.patch.object(lh.urllib.request, "urlopen", lambda req, timeout=None: FakeAnswer(b'{"a":1}')):
+            self.assertEqual(lh.http_get_json("https://x.invalid/"), {"a": 1})
+
+    def test_unpacked_size_is_capped(self):
+        import gzip
+        big = gzip.compress(b"x" * 500000)
+        self.assertEqual(len(lh.unzip_body(big, 1000)), 1000)
+        self.assertEqual(lh.unzip_body(gzip.compress(b"abc"), 1000), b"abc")
+        with unittest.mock.patch.object(lh.urllib.request, "urlopen", lambda req, timeout=None: FakeAnswer(big, "gzip")):
+            self.assertEqual(len(lh.http_get_text("https://x.invalid/", "text/html", limit=4096)), 4096)
+
+    def test_low_bandwidth_spreads_the_checks(self):
+        self.assertEqual([lh.pace({}, 5, k) for k in ("timer", "svx", "asl", "board")], [5, 5, 5, 5])
+        self.assertEqual([lh.pace({"low": True}, 5, k) for k in ("timer", "svx", "asl", "board")], [30, 15, 15, 60])
+        self.assertEqual(lh.pace({"low": True}, 90, "timer"), 90)
+        self.assertEqual(lh.pace({"low": "yes"}, 5, "timer"), 5)
+        s = lh.default_settings()
+        s["feeds"]["low"] = True
+        lh.tidy_all(s)
+        self.assertTrue(all(nd["low"] is True for nd in s["networks"].values()))
+        self.assertEqual(lh.check_feeds({"low": 1}), {"poll": 3, "history": 10, "keep": 10, "low": False})
+
+    def test_svxlink_low_bandwidth_every_15s_and_keeps_a_gap(self):
+        lh.HUB.settings = lh.default_settings()
+        pass_all(self)
+        lh.HUB.rows.clear()
+        clock, asked = [1000.0], []
+        seq = {1000: (995, 5), 1015: None, 1030: (995, 35), 1045: None}
+
+        class Stop:
+            def is_set(self):
+                return clock[0] >= 1060
+
+            def wait(self, t=None):
+                clock[0] += t
+                return self.is_set()
+
+        def get(url, timeout=20):
+            asked.append(clock[0])
+            if url.endswith("/api/status"):
+                cur = seq.get(int(clock[0]))
+                return svx_status({"BUFFALO": (3167813, int(clock[0]) - cur[0])} if cur else {})
+            return {"entries": []}
+        feed = lh.SvxFeed("svxlink", dict(lh.DEFAULT_NETWORKS["svxlink"], url="https://svx.invalid/", poll=3, low=True))
+        feed.stopping = Stop()
+        with unittest.mock.patch.object(lh, "http_get_json", side_effect=get), \
+                unittest.mock.patch.object(lh.time, "time", side_effect=lambda: clock[0]):
+            feed.run()
+        self.assertEqual(sorted(set(asked)), [1000.0, 1015.0, 1030.0, 1045.0])
+        self.assertEqual(lh.HUB.status["svxlink"]["msg"], "Live (every 15s)")
+        rows = list(lh.HUB.rows["svxlink"].values())
+        self.assertEqual([(r["t"], r["live"]) for r in rows], [(995, False)])
+        self.assertGreaterEqual(rows[0]["dur"], 35)
+
+    def test_svxlink_never_checks_faster_than_5s(self):
+        feed = lh.SvxFeed("svxlink", dict(lh.DEFAULT_NETWORKS["svxlink"], url="https://svx.invalid/", poll=1))
+        feed.stopping = unittest.mock.Mock(is_set=lambda: False)
+        waits = []
+
+        def wait(t=None):
+            waits.append(t)
+            feed.stopping.is_set = lambda: True
+        feed.stopping.wait = wait
+        with unittest.mock.patch.object(lh, "http_get_json", return_value={"entries": []}), \
+                unittest.mock.patch.object(lh, "svx_talkers", return_value={}), \
+                unittest.mock.patch.object(lh.HUB, "ingest_many"):
+            feed.run()
+        self.assertEqual(waits, [5.0])
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -3401,6 +3501,25 @@ class HttpCase(unittest.TestCase):
         self.assertIn("HttpOnly", h["Set-Cookie"])
         self.assertIn("SameSite=Strict", h["Set-Cookie"])
         return h["Set-Cookie"].split(";")[0]
+
+    def test_page_and_big_answers_are_gzipped_when_asked(self):
+        import gzip
+        st, h, body = self.req("GET", "/", headers={"Accept-Encoding": "gzip, deflate, br"})
+        self.assertEqual((st, h.get("Content-Encoding"), h.get("Vary")), (200, "gzip", "Accept-Encoding"))
+        self.assertEqual(int(h["Content-Length"]), len(body))
+        page = gzip.decompress(body).decode()
+        self.assertIn('id="felow"', page)
+        self.assertLess(len(body), len(page.encode()) * 0.7)
+        st, h, plain = self.req("GET", "/")
+        self.assertNotIn("Content-Encoding", h)
+        self.assertEqual(len(plain), len(page.encode()))
+        st, h, body = self.req("GET", "/api/health", headers={"Accept-Encoding": "gzip"})
+        self.assertNotIn("Content-Encoding", h)
+        self.assertEqual(json.loads(body)["ok"], True)
+        cookie = self.login()
+        st, h, body = self.req("GET", "/api/snapshot", headers={"Cookie": cookie, "Accept-Encoding": "gzip"})
+        self.assertEqual(h.get("Content-Encoding"), "gzip")
+        self.assertIn("nets", json.loads(gzip.decompress(body)))
 
     def test_login_settings_logout(self):
         cookie = self.login()
