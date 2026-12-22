@@ -141,7 +141,7 @@ class Actions(unittest.TestCase):
         self.assertIn("--no-remove", cmd)
         self.assertTrue(h44._is_apt_mutating(cmd))
 
-    def setup_run(self, masked, starts=True):
+    def setup_run(self, masked, starts=True, adapters=("hci0",), boot=""):
         calls = []
 
         def run(argv, timeout=8):
@@ -153,7 +153,8 @@ class Actions(unittest.TestCase):
             if argv == ["systemctl", "enable", "--now", "bluetooth"] and ("bluetooth.service" in masked or not starts):
                 return 1, "it did not start"
             return 0, ""
-        saved = {k: getattr(h44, k) for k in ("bt_run", "bt_user_argv", "_bt_wireplumber_conf")}
+        saved = {k: getattr(h44, k) for k in ("bt_run", "bt_user_argv", "_bt_wireplumber_conf", "_bt_adapters", "_bt_disabled_in_boot")}
+        h44._bt_adapters, h44._bt_disabled_in_boot = (lambda wait=0: list(adapters)), (lambda: boot)
         h44.bt_run, h44.bt_user_argv, h44._bt_wireplumber_conf = run, (lambda user, argv: argv), (lambda lines: True)
         try:
             return h44._bt_setup("root"), calls
@@ -173,6 +174,13 @@ class Actions(unittest.TestCase):
         self.assertTrue(res["success"])
         self.assertFalse([c for c in calls if "unmask" in c])
         self.assertEqual(calls[-1], "bluetoothctl power on")
+
+    def test_setup_says_why_there_is_no_adapter(self):
+        res, calls = self.setup_run({}, adapters=(), boot="/boot/firmware/config.txt")
+        self.assertFalse(res["success"])
+        self.assertNotIn("bluetoothctl power on", calls)
+        self.assertIn("turned off in /boot/firmware/config.txt", res["output"])
+        self.assertIn("reboot first", self.setup_run({}, adapters=())[0]["output"])
 
     def test_setup_does_not_wait_for_an_adapter_without_the_service(self):
         res, calls = self.setup_run({}, starts=False)

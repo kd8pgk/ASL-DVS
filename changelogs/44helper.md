@@ -1,6 +1,11 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_105_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_106_20261222.py`. Newest entries first.
+
+## 0.1.106 (2026-12-22)
+
+- **Copy output on every output box.** Each box that shows what a command printed has a **Copy output** button that copies just that text, all of it. It is greyed out until there is output. The terminal window has one too. **Copy** (command and output) and **Copy command** stay as they were.
+- **Bluetooth, Set up:** when the node has no Bluetooth adapter, Set up says why and what to do (`dtoverlay=disable-bt` in config.txt, a reboot that is still due, or a USB adapter) instead of "No default controller available".
 
 ## 0.1.105 (2026-12-22)
 
