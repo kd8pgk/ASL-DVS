@@ -4,7 +4,7 @@ Current file: `lastheard_v0_80_0_20261222.py`. Newest entries first.
 
 ## 0.80.0 (2026-12-22)
 
-- **Active now holds still long enough to click.** Its rows move at most once every 4 seconds, and while you are pointing at, touching or scrolling the list they stay put until 4 seconds after you stop. Changes that do not move rows (a key-up ending, a tune) still show at once. Applies to the Active now column and its own page.
+- **Active now holds still long enough to click.** Its rows move at most once every 4 seconds, and while you are pointing at, touching or scrolling the list they stay put until 4 seconds after you stop. That includes a list still coasting after a flick. Changes that do not move rows (a key-up ending, a tune) still show at once, except while a row is being pressed, so the click is not lost. Applies to the Active now column and its own page.
 
 ## 0.79.0 (2026-12-22)
 

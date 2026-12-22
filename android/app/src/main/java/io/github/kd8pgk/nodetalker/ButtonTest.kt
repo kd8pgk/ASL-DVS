@@ -26,6 +26,9 @@ object ButtonTest {
     private const val REQ = 71
     private const val LAST_COMPANY_ID = 1500
 
+    @Volatile var open = false
+        private set
+
     fun show(a: Activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             a.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
@@ -86,6 +89,7 @@ object ButtonTest {
             .setView(ScrollView(a).apply { addView(log) })
             .setPositiveButton(android.R.string.ok, null)
             .setOnDismissListener {
+                open = false
                 a.unregisterReceiver(receiver)
                 session.release()
                 silence?.release()
@@ -99,6 +103,7 @@ object ButtonTest {
                 true
             }
         }
+        open = true
         dialog.show()
     }
 

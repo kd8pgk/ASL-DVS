@@ -1,6 +1,17 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.15`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.16`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.16 (2026-12-22)
+
+Fixes to the headset button and the phone mic switch.
+
+- **A refused key-up can no longer leave the mic on.** Starting and stopping a transmission now take turns, so a "busy" answer that arrives while the mic is opening stops it.
+- **The headset button uses only the headset's mic.** It never falls back to the phone's. With the headset mic, the node is keyed when the mic is live, so there is no silence on the air first. No mic within 3 seconds: nothing is sent.
+- **Turn the phone mic off** also stops a transmission on the phone's mic when Bluetooth connects in the middle of it.
+- **The headset button waits after receive** like the Talk button (4 seconds, unless that is turned off). It goes by the audio the app is playing, so it needs App audio listening.
+- Ticking the push-to-talk box asks for Android's Bluetooth permission. The button test never transmits. A late release of the headset button cannot stop a newer transmission.
+- Not yet tried with a real headset.
 
 ## 0.17.15 (2026-12-22)
 

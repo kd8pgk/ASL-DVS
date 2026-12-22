@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
 class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
     private val work = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private var keyedByButton = false
+    private var keyedSeq = -1
     private var registered = false
 
     fun register() {
@@ -47,7 +47,7 @@ class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         val args = (i.extras?.get(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_ARGS) as? Array<*>).orEmpty().map { it.toString() }
         when (HeadsetKey.parse(i.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD), args)) {
-            HeadsetKey.PRESS -> if (NodeStore.bluetooth(service).headsetPtt) work.execute { press() }
+            HeadsetKey.PRESS -> if (NodeStore.bluetooth(service).headsetPtt && !ButtonTest.open) work.execute { press() }
             HeadsetKey.RELEASE -> work.execute { release() }
         }
     }
@@ -55,15 +55,24 @@ class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
     private fun press() {
         if (Talk.talking) return
         if (!Talk.open || service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            main.post { Toast.makeText(service, R.string.headset_ptt_not_ready, Toast.LENGTH_LONG).show() }
+            say(service.getString(R.string.headset_ptt_not_ready))
             return
         }
-        keyedByButton = service.key(HeadsetKey.guard(Talk.lastGuard), Talk.lastGain, Talk.lastMic, Talk.lastQk, true)
+        val wait = if (Talk.lastQk == false) 0L else service.gapLeftMs()
+        if (wait > 0) {
+            say(service.getString(R.string.headset_ptt_wait, (wait + 999) / 1000))
+            return
+        }
+        if (service.key(HeadsetKey.guard(Talk.lastGuard), Talk.lastGain, Talk.lastMic, Talk.lastQk, true)) keyedSeq = service.keySeq
     }
 
     private fun release() {
-        if (keyedByButton) service.unkey()
-        keyedByButton = false
+        if (keyedSeq >= 0) service.unkey(keyedSeq)
+        keyedSeq = -1
+    }
+
+    private fun say(text: String) {
+        main.post { Toast.makeText(service, text, Toast.LENGTH_LONG).show() }
     }
 
     private companion object {

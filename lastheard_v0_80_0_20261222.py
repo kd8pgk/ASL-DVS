@@ -7069,6 +7069,7 @@ const DWELL=4000;
 function rowOrder(h){return (h.match(/ data-f="[^"]*"/g)||[]).join('');}
 function dwellPaint(el,h){
   const o=rowOrder(h),now=Date.now();
+  if(S.pressAt&&now-S.pressAt<10000)return false;
   if(el.rowOrder&&o!==el.rowOrder){
     const wait=Math.max(el.movedAt||0,S.holdAt||0)+DWELL-now;
     if(wait>0){if(!S.dwellT)S.dwellT=setTimeout(()=>{S.dwellT=0;paintActive();},wait+20);return false;}
@@ -7077,7 +7078,13 @@ function dwellPaint(el,h){
   el.innerHTML=h;return true;
 }
 function holdRows(e){if(e.target&&e.target.closest&&e.target.closest('#actl,#pgl'))S.holdAt=Date.now();}
+function pressRows(e){if(e.target&&e.target.closest&&e.target.closest('#actl,#pgl'))S.pressAt=Date.now();}
+function pressEnd(){if(S.pressAt)setTimeout(()=>{S.pressAt=0;paintActive();},100);}
+function scrollRows(e){if(['actl','pgl'].some(i=>$(i)&&e.target.contains($(i))))S.holdAt=Date.now();}
 ['pointerdown','pointermove','wheel','touchmove'].forEach(t=>document.addEventListener(t,holdRows,{capture:true,passive:true}));
+document.addEventListener('pointerdown',pressRows,true);
+['pointerup','pointercancel'].forEach(t=>document.addEventListener(t,pressEnd,true));
+document.addEventListener('scroll',scrollRows,{capture:true,passive:true});
 function paintActive(){
   if(S.bulk||S.paintQ)return;
   S.paintQ=requestAnimationFrame(()=>{S.paintQ=0;paintActiveNow();});

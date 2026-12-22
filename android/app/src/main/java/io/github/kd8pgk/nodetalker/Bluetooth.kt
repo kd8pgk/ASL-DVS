@@ -48,6 +48,7 @@ object Bluetooth {
     }
 
     private fun onConnect(c: Context) {
+        Talk.svc?.bluetoothConnected()
         val s = NodeStore.bluetooth(c)
         val start = s.autoStart || (s.resume && resumePending)
         resumePending = false
