@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -27,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.78.0"
+VERSION = "0.79.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -50,6 +51,9 @@ MAX_CONN_GLOBAL = 48
 MAX_CONN_PER_IP = 16
 SSE_QUEUE_MAX = 600
 SSE_KEEPALIVE_SEC = 15
+SSE_PEEK_SEC = 3
+VIEW_GRACE_SEC = 10
+VIEW_KINDS = ("all", "act", "favs", "nets", "none")
 ZIP_MIN = 1024
 MAX_JSON_BYTES = 65536
 LIVE_SWEEP_SEC = 300
@@ -1284,7 +1288,7 @@ FEED_MIN = 5
 KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"column": True}
 BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn", "fcs")
-DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10, "low": False}
+DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10, "low": False, "pause": True}
 LOW_EVERY = {"timer": 30, "svx": 15, "asl": 15, "board": 60}
 SVX_MIN_EVERY = 5
 ASL_RECORD_LOW = 180
@@ -1316,6 +1320,52 @@ def check_feeds(v, strict=False):
     if strict and "low" in v and not isinstance(low, bool):
         raise SettingsError("All networks: Low bandwidth must be on or off")
     out["low"] = low is True
+    pause = v.get("pause")
+    if strict and "pause" in v and not isinstance(pause, bool):
+        raise SettingsError("All networks: Pause what is not on screen must be on or off")
+    out["pause"] = pause is not False
+    return out
+
+
+def check_view(v):
+    if not isinstance(v, dict) or v.get("view") not in VIEW_KINDS:
+        return None
+    kind = v["view"]
+    if kind == "all":
+        return None
+    ids = ()
+    if kind == "nets":
+        raw = v.get("ids")
+        if not isinstance(raw, list):
+            return None
+        ids = tuple(sorted({x for x in raw[:MAX_NETWORKS] if isinstance(x, str) and 0 < len(x) <= 64}))
+    return (kind, ids)
+
+
+def view_wants(settings, view):
+    if view is None:
+        return None
+    kind, ids = view
+    nets = settings.get("networks") or {}
+    if kind == "none":
+        return set()
+    if kind == "act":
+        off = set(check_active(settings.get("active"), nets)["off"])
+        return {n for n in nets if n not in off}
+    if kind == "favs":
+        return {n for n, nd in nets.items() if nd.get("favs")}
+    return {n for n in ids if n in nets}
+
+
+def view_demand(settings, views):
+    if (settings.get("feeds") or {}).get("pause") is False:
+        return None
+    out = set()
+    for v in views:
+        w = view_wants(settings, v)
+        if w is None:
+            return None
+        out |= w
     return out
 
 
@@ -1844,6 +1894,8 @@ class Hub:
         self.boards = {}
         self.tgnames = {}
         self.clients = []
+        self.views = {}
+        self.leaving = {}
         self.settings = default_settings()
 
     def _keep(self, nid):
@@ -2005,16 +2057,38 @@ class Hub:
                 }
             return {"version": VERSION, "settings": public_settings(self.settings), "nets": nets, "feed": self.active.list()}
 
-    def add_client(self):
+    def add_client(self, view=None):
         q = queue.Queue(maxsize=SSE_QUEUE_MAX)
+        q.sid = secrets.token_hex(8)
         with self.lock:
             self.clients.append(q)
+            self.views[q.sid] = view
         return q
 
     def drop_client(self, q):
         with self.lock:
             if q in self.clients:
                 self.clients.remove(q)
+            sid = getattr(q, "sid", None)
+            if sid in self.views:
+                self.leaving[sid] = (self.views.pop(sid), time.monotonic() + VIEW_GRACE_SEC)
+
+    def set_view(self, sid, view):
+        with self.lock:
+            if sid not in self.views:
+                return None
+            if self.views[sid] == view:
+                return False
+            self.views[sid] = view
+            return True
+
+    def demand(self):
+        with self.lock:
+            now = time.monotonic()
+            for sid in [k for k, (_, until) in self.leaving.items() if until <= now]:
+                del self.leaving[sid]
+            views = list(self.views.values()) + [v for v, _ in self.leaving.values()]
+            return view_demand(self.settings, views)
 
     def close_clients(self):
         with self.lock:
@@ -4733,8 +4807,9 @@ def start_feeds():
                     wanted.append(nid)
             wanted = list(OrderedDict.fromkeys(wanted))
             nets = {nid: dict(s["networks"].get(nid, {})) for nid in wanted}
+            dem = HUB.demand()
         for nid in list(FEEDS):
-            if nid not in wanted or FEEDS[nid].nd != nets.get(nid):
+            if nid not in wanted or FEEDS[nid].nd != nets.get(nid) or (dem is not None and nid not in dem):
                 FEEDS.pop(nid).stop()
         for nid in wanted:
             nd = nets[nid]
@@ -4743,6 +4818,9 @@ def start_feeds():
             if not nd.get("enabled"):
                 HUB.set_status(nid, "off", "Turned off in Settings")
                 continue
+            if dem is not None and nid not in dem:
+                HUB.set_status(nid, "paused", "Paused - not on screen")
+                continue
             cls = FEED_CLASSES.get(nd.get("type"))
             if not cls:
                 HUB.set_status(nid, "setup", "Unknown feed type - pick one in Settings")
@@ -4750,6 +4828,21 @@ def start_feeds():
             f = cls(nid, dict(nd))
             FEEDS[nid] = f
             f.start()
+
+
+FEEDS_LIVE = threading.Event()
+
+
+def views_changed():
+    if FEEDS_LIVE.is_set():
+        start_feeds()
+
+
+def views_changed_later():
+    if FEEDS_LIVE.is_set():
+        t = threading.Timer(VIEW_GRACE_SEC + 0.5, start_feeds)
+        t.daemon = True
+        t.start()
 
 
 def housekeeping_loop():
@@ -6106,7 +6199,7 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/tune-status": ("auth", "get_tune_status")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/tune": ("auth", "post_tune"), "/api/settings": ("auth", "post_settings"),
-               "/api/settings/reset": ("auth", "post_settings_reset")}
+               "/api/settings/reset": ("auth", "post_settings_reset"), "/api/view": ("view", "post_view")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -6394,15 +6487,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream(self):
         token = self._token()
-        q = HUB.add_client()
+        raw = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("v", [""])[0]
+        try:
+            view = check_view(json.loads(raw)) if raw else None
+        except ValueError:
+            view = None
+        q = HUB.add_client(view)
+        views_changed()
         try:
             self._head(200, "text/event-stream", None, {"X-Accel-Buffering": "no"})
             self.wfile.write(b"retry: 3000\n\n")
+            self.wfile.write(b"data: " + json.dumps({"e": "hi", "sid": q.sid}).encode("utf-8") + b"\n\n")
             self.wfile.flush()
-            checked = time.monotonic()
+            checked = wrote = time.monotonic()
             while True:
                 try:
-                    data = q.get(timeout=SSE_KEEPALIVE_SEC)
+                    data = q.get(timeout=SSE_PEEK_SEC)
                 except queue.Empty:
                     data = ""
                 if time.monotonic() - checked >= SSE_KEEPALIVE_SEC:
@@ -6410,17 +6510,40 @@ class Handler(BaseHTTPRequestHandler):
                     if not self._still_allowed(token):
                         break
                 if data == "":
+                    if self._gone():
+                        break
+                    if time.monotonic() - wrote < SSE_KEEPALIVE_SEC:
+                        continue
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
+                    wrote = time.monotonic()
                     continue
                 if data is None:
                     break
                 self.wfile.write(b"data: " + data.encode("utf-8") + b"\n\n")
                 self.wfile.flush()
+                wrote = time.monotonic()
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             HUB.drop_client(q)
+            views_changed_later()
+
+    def _gone(self):
+        try:
+            return bool(select.select([self.connection.fileno()], [], [], 0)[0])
+        except (OSError, ValueError):
+            return True
+
+    def post_view(self, body):
+        sid = body.get("sid")
+        changed = HUB.set_view(sid, check_view(body)) if isinstance(sid, str) else None
+        if changed is None:
+            self._json(404, {"ok": False, "error": "That live connection has closed - the page reconnects by itself."})
+            return
+        if changed:
+            views_changed()
+        self._json(200, {"ok": True})
 
 
 _FONTS = r"""@font-face{font-family:"Readex Pro";font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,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) format("woff2")}
@@ -6525,7 +6648,7 @@ section.on{display:flex}
 .colh{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
 .colh .n{margin-left:auto;color:var(--soft);font-size:var(--fs-xs)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--soft);flex:none}
-.dot.live{background:var(--green);box-shadow:0 0 8px var(--green)}.dot.connecting{background:var(--amber)}.dot.error{background:var(--red)}.dot.setup,.dot.off{background:#56677d}
+.dot.live{background:var(--green);box-shadow:0 0 8px var(--green)}.dot.connecting{background:var(--amber)}.dot.error{background:var(--red)}.dot.setup,.dot.off{background:#56677d}.dot.paused{background:transparent;box-shadow:inset 0 0 0 2px #56677d}
 .msg{padding:10px 12px;color:var(--soft);font-size:var(--fs-sm);border-bottom:1px solid var(--line)}
 .msg:empty{display:none}
 .list{flex:1;overflow-y:auto;overscroll-behavior:contain}
@@ -6619,7 +6742,7 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const pad=n=>String(n).padStart(2,'0');
 const tfmt=t=>{const d=new Date(t*1000);return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());};
 const dfmt=s=>s==null?'':(s<60?s+'s':Math.floor(s/60)+'m'+pad(s%60));
-const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off'};
+const STATE={live:'Live',connecting:'Connecting',error:'Error',setup:'Needs setup',off:'Off',paused:'Paused'};
 function net(n){return (S.settings&&S.settings.networks[n])||{name:n};}
 const FEED_MAX=200,FEED_MIN=5,KERCHUNK=2;
 function favOrder(){
@@ -7138,10 +7261,12 @@ function buildSettings(){
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+(nc.found===false?'Node Controller\'s favorites were not found on this node.':'Node Controller\'s favorites found.')+'</p></div></div>';
   const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});
-  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows'+(fd.low?', low bandwidth':'')+'</span>'+foldBtn('_feeds')+
+  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows'+(fd.low?', low bandwidth':'')+(fd.pause===false?'':', paused off screen')+'</span>'+foldBtn('_feeds')+
       '</div><div id="g-_feeds"'+(folded('_feeds')?' hidden':'')+'><p class="note">These apply to every network and reflector. Each network\'s table shows only its own favorites.</p><div class="grid2">';
   FEEDF.forEach(([k,l,nt])=>{h+='<label for="fe-'+k+'">'+esc(l)+'</label><span><input id="fe-'+k+'" type="number" step="1" inputmode="numeric" data-feed="'+k+
       '" value="'+esc(fd[k])+'"><span class="note"> '+esc(nt)+'</span></span>';});
+  h+='<span>Off screen</span><span><label class="chk"><input type="checkbox" id="fepause"'+(fd.pause===false?'':' checked')+
+      '> Pause what is not on screen</label><span class="note"> Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.</span></span>';
   h+='<span>Low bandwidth</span><span><label class="chk"><input type="checkbox" id="felow"'+(fd.low?' checked':'')+
       '> Check less often</label><span class="note"> For a node on a slow or metered line. Checks are spread out: AllStar and SvxLink every 15 seconds, timed feeds every 30, reflector dashboards every 60, and each AllStar hub record every 3 minutes. Talkers show a little later and very short key-ups can be missed. BrandMeister and TGIF stay live.</span></span>';
   h+='</div></div></div>';
@@ -7232,7 +7357,7 @@ function onSetInput(e){
     setMsg('Not saved yet');
     return;
   }
-  if(el.id==='felow'){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd.low=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.id==='felow'||el.id==='fepause'){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.id==='felow'?'low':'pause']=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.dataset.feed){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.dataset.feed]=el.value===''?'':Number(el.value);S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
   if(el.dataset.favlabel||el.dataset.favlinks){
@@ -7376,6 +7501,7 @@ function show(tab){
   $('solo').classList.toggle('on',soloIds().length>0);
   $('set').classList.toggle('on',tab==='settings');
   if(soloIds().length)buildSolo();
+  sendView();
   if(tab==='settings'){buildSettings();loadInfo();if(S.pendingMsg){setMsg(S.pendingMsg);S.pendingMsg='';}}
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
   try{localStorage.setItem('lh_tab',tab);}catch(e){}
@@ -7422,6 +7548,7 @@ function apply(m){
 const HOLD={add:1,upd:1,fd:1,air:1,bd:1},PAUSE_MAX=3000;
 function onMsg(e){
   let m;try{m=JSON.parse(e.data);}catch(x){return;}
+  if(m.e==='hi'){S.sid=String(m.sid||'');sendView(true);return;}
   if(S.paused&&HOLD[m.e]){
     S.buf.push(m);if(m.r&&(m.e!=='upd'))S.newKeys.add(m.n+'|'+m.r.k);
     if(m.e==='bd')(m.rows||[]).forEach(r=>{if(r&&r.call&&r.t&&!(S.nets[m.n]&&S.nets[m.n].rows.some(x=>x.k===r.k&&x.t===r.t&&x.call===r.call)))S.newKeys.add(m.n+'|'+r.k+'|'+r.t);});
@@ -7430,9 +7557,27 @@ function onMsg(e){
   }
   apply(m);
 }
+function viewOf(){
+  if(document.hidden)return {view:'none'};
+  const t=S.tab||'overview';
+  if(t==='settings')return S.lastView||{view:'all'};
+  let v={view:'all'};
+  if(t==='page-act')v={view:'act'};else if(t==='page-favs')v={view:'favs'};else if(soloIds().length)v={view:'nets',ids:soloIds()};
+  S.lastView=v;return v;
+}
+function sendView(force,over){
+  const v=over||viewOf(),k=JSON.stringify(v);
+  if(!S.sid||(!force&&k===S.viewKey))return;
+  S.viewKey=k;
+  fetch('api/view',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},
+    body:JSON.stringify(Object.assign({sid:S.sid},v))}).catch(()=>{});
+}
+addEventListener('visibilitychange',()=>sendView());
+addEventListener('pagehide',()=>{if(S.sid)sendView(true,{view:'none'});});
 function stream(){
   if(S.es)S.es.close();
-  S.es=new EventSource('api/stream');
+  S.sid='';S.viewKey='';
+  S.es=new EventSource('api/stream?v='+encodeURIComponent(JSON.stringify(viewOf())));
   S.es.onmessage=onMsg;
   S.es.onerror=()=>{
     fetch('api/whoami',{cache:'no-store'}).then(r=>r.json()).then(w=>{
@@ -7674,6 +7819,7 @@ def run_server(port):
                 HUB.settings = s
     except Exception as e:
         log("nc sync: %s", e)
+    FEEDS_LIVE.set()
     start_feeds()
     threading.Thread(target=tgnames_loop, daemon=True, name="tgnames").start()
     threading.Thread(target=nc_sync_loop, daemon=True, name="ncsync").start()

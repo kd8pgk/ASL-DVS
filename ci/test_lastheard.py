@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATH = sorted(glob.glob(os.path.join(ROOT, "lastheard_v*.py")))[-1]
@@ -133,15 +134,15 @@ class SettingsCheck(unittest.TestCase):
 
     def test_all_networks_card_sets_every_network(self):
         cur = self.cur()
-        self.assertEqual(cur["feeds"], {"poll": 3, "history": 10, "keep": 10, "low": False})
+        self.assertEqual(cur["feeds"], {"poll": 3, "history": 10, "keep": 10, "low": False, "pause": True})
         new = lh._deepcopy(cur)
-        new["feeds"] = {"poll": 7, "history": 0, "keep": 50, "low": True}
+        new["feeds"] = {"poll": 7, "history": 0, "keep": 50, "low": True, "pause": False}
         new["networks"]["tgif"].update({"poll": 99, "keep": 400, "history": 300, "low": False})
         out = lh.check_settings(new, cur)
-        self.assertEqual(out["feeds"], {"poll": 7, "history": 0, "keep": 50, "low": True})
+        self.assertEqual(out["feeds"], {"poll": 7, "history": 0, "keep": 50, "low": True, "pause": False})
         for nd in out["networks"].values():
             self.assertEqual((nd["poll"], nd["history"], nd["keep"], nd["low"]), (7, 0, 50, True))
-        for bad in ({"poll": 0}, {"keep": 4}, {"history": 501}, {"poll": ""}, {"keep": True}, {"low": "yes"}, {"low": 1}):
+        for bad in ({"poll": 0}, {"keep": 4}, {"history": 501}, {"poll": ""}, {"keep": True}, {"low": "yes"}, {"low": 1}, {"pause": "no"}):
             new["feeds"] = bad
             with self.assertRaises(lh.SettingsError, msg=bad):
                 lh.check_settings(new, cur)
@@ -3409,7 +3410,7 @@ class BandwidthCase(unittest.TestCase):
         s["feeds"]["low"] = True
         lh.tidy_all(s)
         self.assertTrue(all(nd["low"] is True for nd in s["networks"].values()))
-        self.assertEqual(lh.check_feeds({"low": 1}), {"poll": 3, "history": 10, "keep": 10, "low": False})
+        self.assertEqual(lh.check_feeds({"low": 1}), {"poll": 3, "history": 10, "keep": 10, "low": False, "pause": True})
 
     def test_svxlink_low_bandwidth_every_15s_and_keeps_a_gap(self):
         lh.HUB.settings = lh.default_settings()
@@ -3510,6 +3511,116 @@ class RunningCase(unittest.TestCase):
                     "S.dirty=true;grunSync(gt);"):
             self.assertIn(bit, page)
         self.assertNotIn("<span>On</span>", page)
+
+
+class PauseCase(unittest.TestCase):
+    def setUp(self):
+        self.keep = (dict(lh.HUB.views), dict(lh.HUB.leaving))
+        lh.HUB.views.clear()
+        lh.HUB.leaving.clear()
+        self.addCleanup(lambda: (lh.HUB.views.clear(), lh.HUB.views.update(self.keep[0]), lh.HUB.leaving.clear(),
+                                 lh.HUB.leaving.update(self.keep[1])))
+        self.s = lh.default_settings()
+        for nid, nd in self.s["networks"].items():
+            nd["enabled"] = nid in ("svxlink", "tgif", "aslfav", "ysf")
+        self.s["networks"]["aslfav"]["favs"] = [{"mode": "AllStar", "num": "45192", "module": "", "net": "", "label": "ECR",
+                                                 "links": []}]
+        self.s["networks"]["tgif"]["favs"] = []
+        self.s["networks"]["svxlink"]["favs"] = []
+        self.s["networks"]["ysf"]["favs"] = []
+
+    def test_views_are_checked(self):
+        self.assertIsNone(lh.check_view({"view": "all"}))
+        self.assertIsNone(lh.check_view({"view": "bogus"}))
+        self.assertIsNone(lh.check_view("act"))
+        self.assertIsNone(lh.check_view({"view": "nets", "ids": "svxlink"}))
+        self.assertEqual(lh.check_view({"view": "act", "ids": ["x"]}), ("act", ()))
+        self.assertEqual(lh.check_view({"view": "none"}), ("none", ()))
+        self.assertEqual(lh.check_view({"view": "nets", "ids": ["tgif", "svxlink", "tgif", 5, "", "x" * 65]}),
+                         ("nets", ("svxlink", "tgif")))
+
+    def test_what_each_page_keeps_running(self):
+        s = self.s
+        d = lambda *v: lh.view_demand(s, list(v))
+        self.assertEqual(d(), set())
+        self.assertIsNone(d(None))
+        self.assertIsNone(d(("nets", ("tgif",)), None))
+        self.assertEqual(d(("none", ())), set())
+        self.assertEqual(d(("nets", ("tgif", "nope"))), {"tgif"})
+        self.assertEqual(d(("nets", ("tgif",)), ("nets", ("svxlink",))), {"tgif", "svxlink"})
+        self.assertEqual(d(("favs", ())), {"aslfav"})
+        s["active"] = {"modes": ["svx", "dmr"]}
+        act = d(("act", ()))
+        self.assertIn("aslfav", act)
+        self.assertNotIn("svxlink", act)
+        self.assertNotIn("tgif", act)
+        s["feeds"]["pause"] = False
+        self.assertIsNone(d())
+        self.assertIsNone(d(("none", ())))
+
+    def test_feeds_pause_and_come_back(self):
+        started, stopped = [], []
+
+        class Fake(lh.Feed):
+            def run(self):
+                started.append(self.nid)
+                self.stopping.wait(30)
+                stopped.append(self.nid)
+        types = {nd["type"] for nd in self.s["networks"].values()}
+        old = dict(lh.FEEDS)
+        lh.FEEDS.clear()
+        clients = []
+        try:
+            with unittest.mock.patch.dict(lh.FEED_CLASSES, {t: Fake for t in types}), \
+                    unittest.mock.patch.object(lh, "VIEW_GRACE_SEC", 0.2):
+                lh.HUB.settings = self.s
+                lh.start_feeds()
+                self.assertEqual(lh.FEEDS, {})
+                self.assertEqual(lh.HUB.status["tgif"]["state"], "paused")
+                self.assertEqual(lh.HUB.status["ysf"]["state"], "paused")
+                self.assertNotEqual(lh.HUB.status.get("hamsunited", {}).get("state"), "paused")
+                q = lh.HUB.add_client(("nets", ("svxlink",)))
+                clients.append(q)
+                lh.start_feeds()
+                self.assertEqual(sorted(lh.FEEDS), ["svxlink"])
+                self.assertTrue(lh.HUB.set_view(q.sid, None))
+                self.assertFalse(lh.HUB.set_view(q.sid, None))
+                self.assertIsNone(lh.HUB.set_view("nope", None))
+                lh.start_feeds()
+                self.assertEqual(sorted(lh.FEEDS), ["aslfav", "svxlink", "tgif", "ysf"])
+                lh.HUB.set_view(q.sid, ("nets", ("tgif",)))
+                lh.start_feeds()
+                self.assertEqual(sorted(lh.FEEDS), ["tgif"])
+                self.assertTrue(wait_for(lambda: {"svxlink", "aslfav", "ysf"} <= set(stopped)))
+                self.assertEqual(lh.HUB.status["svxlink"]["state"], "paused")
+                lh.HUB.drop_client(q)
+                clients.remove(q)
+                lh.start_feeds()
+                self.assertEqual(sorted(lh.FEEDS), ["tgif"])
+                time.sleep(0.3)
+                lh.start_feeds()
+                self.assertEqual(lh.FEEDS, {})
+                self.s["feeds"]["pause"] = False
+                lh.tidy_all(self.s)
+                lh.start_feeds()
+                self.assertEqual(sorted(lh.FEEDS), ["aslfav", "svxlink", "tgif", "ysf"])
+        finally:
+            for q in clients:
+                lh.HUB.drop_client(q)
+            lh.HUB.leaving.clear()
+            for f in list(lh.FEEDS.values()):
+                f.stop()
+            lh.FEEDS.clear()
+            lh.FEEDS.update(old)
+            lh.HUB.settings = lh.default_settings()
+
+    def test_page_reports_what_it_shows(self):
+        page = lh.PAGE
+        for bit in ("function viewOf(", "function sendView(", "if(document.hidden)return {view:'none'};",
+                    "if(t==='settings')return S.lastView||{view:'all'};", "addEventListener('visibilitychange',()=>sendView());",
+                    "new EventSource('api/stream?v='+encodeURIComponent(JSON.stringify(viewOf())))",
+                    "if(m.e==='hi'){S.sid=String(m.sid||'');sendView(true);return;}", 'id="fepause"', ".dot.paused{"):
+            self.assertIn(bit, page)
 
 
 class HttpCase(unittest.TestCase):
@@ -3676,6 +3787,30 @@ class HttpCase(unittest.TestCase):
         self.assertTrue(json.loads(body)["auth"])
         self.assertNotIn(token, open(os.path.join(lh._SHARED_AUTH_DIR, "auth_session.json")).read())
 
+    def test_stream_view_and_view_route(self):
+        cookie = self.login()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", "/api/stream?v=" + urllib.parse.quote(json.dumps({"view": "nets", "ids": ["tgif"]})),
+                     headers={"Cookie": cookie})
+        r = conn.getresponse()
+        r.fp.readline()
+        r.fp.readline()
+        sid = json.loads(r.fp.readline()[6:])["sid"]
+        self.assertEqual(lh.HUB.views[sid], ("nets", ("tgif",)))
+        st, _, _ = self.req("POST", "/api/view", {"sid": sid, "view": "act"}, {"Cookie": cookie})
+        self.assertEqual(st, 200)
+        self.assertEqual(lh.HUB.views[sid], ("act", ()))
+        st, _, _ = self.req("POST", "/api/view", {"sid": sid, "view": "all"})
+        self.assertEqual(st, 401)
+        st, _, body = self.req("POST", "/api/view", {"sid": "gone", "view": "all"}, {"Cookie": cookie})
+        self.assertEqual(st, 404)
+        self.assertIn("message", json.loads(body))
+        r.close()
+        conn.close()
+        self.assertTrue(wait_for(lambda: sid not in lh.HUB.views, 8))
+        self.assertIn(sid, lh.HUB.leaving)
+        lh.HUB.leaving.clear()
+
     def test_logout_ends_an_open_stream(self):
         cookie = self.login()
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -3683,6 +3818,9 @@ class HttpCase(unittest.TestCase):
         r = conn.getresponse()
         self.assertEqual(r.status, 200)
         self.assertEqual(r.fp.readline(), b"retry: 3000\n")
+        self.assertEqual(r.fp.readline(), b"\n")
+        self.assertTrue(r.fp.readline().startswith(b'data: {"e": "hi", "sid": "'))
+        self.assertEqual(r.fp.readline(), b"\n")
         self.req("POST", "/api/logout", headers={"Cookie": cookie})
         rest = r.read()
         conn.close()

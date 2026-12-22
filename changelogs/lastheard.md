@@ -1,6 +1,14 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_78_0_20261222.py`. Newest entries first.
+Current file: `lastheard_v0_79_0_20261222.py`. Newest entries first.
+
+## 0.79.0 (2026-12-22)
+
+- **Last Heard checks only what is on screen.** Each open page tells the node what it shows, and only those networks are checked: Overview every running network, Active now the networks whose modes it watches, Favorites the networks and reflectors with favorites, a network or reflector page just that one, and Settings whatever the page before it showed. With two pages open (a phone and a desktop) both are kept. With no page open, or the page hidden (phone locked, tab in the background), nothing is checked. A network pauses as soon as its page is left; a page that closes or reloads gives it 10 seconds first. A paused network says "Paused - not on screen" with a hollow dot.
+- **Coming back** restarts the paused networks at once: BrandMeister and TGIF load their last key-ups again, AllStar reports the key-ups it missed, SvxLink fills in from its last-heard list and reflectors show their board. Key-ups made while paused can be missed.
+- **"Pause what is not on screen"** on the All networks card, on by default. Untick it to check every running network all the time, as before. A page from an older version, which does not say what it shows, keeps everything running while it is open.
+- The node notices a closed page within a few seconds (it took up to 30), and a closing page sends its last word on the way out.
+- Checked against the live networks: no page open, nothing; Overview, everything; one network page, just that network; the page hidden, nothing; two pages on SvxLink and M17, just those two.
 
 ## 0.78.0 (2026-12-22)
 
