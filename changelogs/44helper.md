@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_100_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_101_20261222.py`. Newest entries first.
+
+## 0.1.101 (2026-12-22)
+
+Download progress on package installs, like a normal terminal. This is a release: new live status on the job consoles.
+
+- **While packages download** the last line shows a bar, how much of the total has arrived, the speed, the time left and the files in progress. **While they install** it shows a bar and the step count.
+- **A stuck download says so:** after 20 seconds with no new data it reads "No data for 25 s. The connection may have stopped." It only tells you; it does not stop the install.
+- Every step that installs with `apt` as a background job has it, on every tab, including the Bluetooth card and the Build tab. Steps that download with `curl`, `git` or `pip` look as before.
+- The console follows the newest line while the progress shows. Scroll up and it stays where you put it.
+- The progress is worked out from `apt`'s own messages and the size of its download folder, so no install command changed.
 
 ## 0.1.100 (2026-12-22)
 

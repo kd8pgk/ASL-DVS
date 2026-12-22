@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.100"
+APP_VERSION = "0.1.101"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -2988,6 +2988,7 @@ def _job_status(job_key: str) -> dict:
                      "returncode": None, "verified": None}
         end = time.time() if job["status"] == "running" else job.get("finished_at", time.time())
         return {"job_key": job_key, "status": job["status"], "output": job["output"],
+                "progress": job.get("progress", "") if job["status"] == "running" else "",
                 "success": job.get("success"), "returncode": job.get("returncode"),
                 "verified": job.get("verified"),
                 "elapsed_sec": int(max(0, end - job.get("started_at", end)))}
@@ -3011,14 +3012,14 @@ def _ev_write(wfile, event: str, data) -> None:
 def _ev_job_diffs(sent: dict) -> list[dict]:
     with _JOBS_LOCK:
         snap = {k: (v.get("started_at"), v.get("out_seq", 0), v.get("output", ""), v.get("status"),
-                    v.get("success"), v.get("returncode"), v.get("verified"), v.get("finished_at"))
+                    v.get("success"), v.get("returncode"), v.get("verified"), v.get("finished_at"), v.get("progress", ""))
                 for k, v in _JOBS.items()}
     out: list[dict] = []
-    for k, (st, seq, output, status, succ, rc, ver, fin) in snap.items():
-        meta = (status, succ, rc, ver, fin)
+    for k, (st, seq, output, status, succ, rc, ver, fin, prog) in snap.items():
+        meta = (status, succ, rc, ver, fin, prog)
         prev = sent.get(k)
         ent = {"key": k, "status": status, "success": succ, "returncode": rc, "verified": ver,
-               "started_at": st, "finished_at": fin}
+               "started_at": st, "finished_at": fin, "progress": prog}
         if prev is None or prev[0] != st or (status == "done" and prev[2][0] != "done"):
             ent["output"] = output
             ent["reset"] = True
@@ -8517,6 +8518,116 @@ def _unit_jobs_present() -> set:
     _UNIT_LIST_CACHE.update(at=now, units=units)
     return units
 
+_APT_DIRS = ("/var/cache/apt/archives", "/var/cache/apt/archives/partial", "/var/lib/apt/lists/partial")
+_APT_NEED_RE = re.compile(r"^(?:Need to get|\s*Download size:)\s+([\d.,]+) ?([kMGT]?)B(?: ?/ ?[\d.,]+ ?[kMGT]?B)?(?: of archives.*)?$")
+_APT_COUNT_RE = re.compile(r"^(\d+) upgraded, (\d+) newly installed, (?:(\d+) reinstalled, )?(?:\d+ downgraded, )?\d+ to remove")
+_APT_GET_RE = re.compile(r"^(?:Get|Hit|Ign|Err):(\d+) ")
+_APT_STALL_SEC = 20
+
+def _apt_bytes(num: str, unit: str) -> float:
+    try:
+        return float(num.replace(",", "")) * 1000 ** " kMGT".index(unit or " ")
+    except ValueError:
+        return 0.0
+
+def _apt_size_text(n: float) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} kB"
+
+def _apt_bar(share: float) -> str:
+    full = int(min(1.0, max(0.0, share)) * 20)
+    return "\u2588" * full + "\u2591" * (20 - full) + f" {int(min(1.0, max(0.0, share)) * 100)}%"
+
+class _AptProgress:
+    def __init__(self, dirs: tuple = _APT_DIRS, now: float | None = None):
+        self.dirs = dirs
+        self.phase = ""
+        self.need = self.base = 0.0
+        self.steps = self.done = self.item = 0
+        self.files: list[str] = []
+        self.sizes = (0.0, 0.0)
+        self.trail: deque = deque()
+        self.moved = time.time() if now is None else now
+        self._measure()
+
+    def _measure(self) -> None:
+        sizes, files = [], []
+        for d in self.dirs:
+            total = 0.0
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        if not e.is_file(follow_symlinks=False) or e.name == "lock":
+                            continue
+                        st = e.stat(follow_symlinks=False)
+                        total += st.st_size
+                        if d == self.dirs[1]:
+                            files.append((st.st_mtime, e.name.split("_", 1)[0]))
+            except OSError:
+                total += 0.0
+            sizes.append(total)
+        self.sizes = (sizes[0] + sizes[1], sizes[2])
+        self.files = [name for _t, name in sorted(files, reverse=True)[:2]]
+
+    def _start(self, phase: str, now: float) -> None:
+        self.phase = phase
+        self.moved = now
+        self.trail.clear()
+
+    def feed(self, line: str, now: float) -> None:
+        line = line.rstrip()
+        m = _APT_COUNT_RE.match(line)
+        if m:
+            self.steps, self.done = 2 * sum(int(x or 0) for x in m.groups()), 0
+            return
+        m = _APT_NEED_RE.match(line)
+        if m:
+            self.need, self.base = _apt_bytes(m.group(1), m.group(2)), self.sizes[0]
+            self._start("get" if self.need > 0 else "", now)
+            return
+        m = _APT_GET_RE.match(line)
+        if m:
+            if not self.phase or self.phase == "set":
+                self._start("lists", now)
+            self.item, self.moved = int(m.group(1)), now
+        elif line.startswith("Fetched ") or line.startswith("Reading package lists"):
+            self.phase = "" if self.phase in ("get", "lists") else self.phase
+        elif line.startswith(("Unpacking ", "Setting up ")):
+            self.phase = "set"
+            self.done += 1
+
+    def text(self, now: float) -> str:
+        before = self.sizes
+        self._measure()
+        if self.sizes != before:
+            self.moved = now
+        idle = int(now - self.moved)
+        wait = f"\nNo data for {idle} s. The connection may have stopped." if idle >= _APT_STALL_SEC else ""
+        if self.phase == "lists":
+            return f"\u25b6 Downloading package lists: item {self.item}" + wait
+        if self.phase == "set" and self.steps:
+            return f"\u25b6 Installing {_apt_bar(self.done / self.steps)}  step {min(self.done, self.steps)} of {self.steps}"
+        if self.phase != "get":
+            return ""
+        got = min(self.need, max(0.0, self.sizes[0] - self.base))
+        self.trail.append((now, got))
+        while len(self.trail) > 2 and now - self.trail[0][0] > 10:
+            self.trail.popleft()
+        t0, b0 = self.trail[0]
+        rate = max(0.0, got - b0) / (now - t0) if now > t0 else 0.0
+        out = f"\u25b6 Downloading {_apt_bar(got / self.need)}  {_apt_size_text(got)} of {_apt_size_text(self.need)}"
+        if rate >= 100 and not wait:
+            left = int((self.need - got) / rate)
+            out += f"  {_apt_size_text(rate)}/s  " + (f"{left // 60} min {left % 60} s left" if left >= 60 else f"{left} s left")
+        return out + ("\n" + ", ".join(self.files) if self.files else "") + wait
+
+def _job_set_progress(job_key: str, text: str) -> None:
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_key)
+        if job is None or job.get("progress", "") == text:
+            return
+        job["progress"] = text
+    _ev_notify()
+
 def _follow_unit_to_end(job_key: str, unit: str, replay: bool = False,
                         sink: Callable[[str], None] | None = None) -> dict:
     argv = ["journalctl", "-f", "-o", "cat", "--no-pager", "-u", unit]
@@ -8524,6 +8635,7 @@ def _follow_unit_to_end(job_key: str, unit: str, replay: bool = False,
         argv[1:1] = ["-n", "all"]
     follower = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     fd, pending = follower.stdout.fileno(), [""]
+    progress, ticked = _AptProgress(), 0.0
 
     def _pump(wait: float) -> bool:
         ready, _, _ = select.select([fd], [], [], wait)
@@ -8538,6 +8650,7 @@ def _follow_unit_to_end(job_key: str, unit: str, replay: bool = False,
         for ln in lines:
             if not _DPKG_PROGRESS_RE.match(ln.rstrip("\r")):
                 _job_append_output(job_key, ln + "\n")
+                progress.feed(ln, time.time())
                 if sink is not None:
                     sink(ln + "\n")
         return True
@@ -8546,6 +8659,9 @@ def _follow_unit_to_end(job_key: str, unit: str, replay: bool = False,
     try:
         while True:
             _pump(1.0)
+            if time.time() - ticked >= 1.0:
+                ticked = time.time()
+                _job_set_progress(job_key, progress.text(ticked))
             if time.time() - last_check >= _QM_JOB_POLL_SEC:
                 last_check = time.time()
                 props = _qm_unit_props(unit)
@@ -8561,6 +8677,7 @@ def _follow_unit_to_end(job_key: str, unit: str, replay: bool = False,
             if sink is not None:
                 sink(pending[0] + "\n")
     finally:
+        _job_set_progress(job_key, "")
         follower.terminate()
         try:
             follower.wait(timeout=5)
@@ -31242,7 +31359,7 @@ function _evApplyJobs(d) {
       e.output += j.append;
       if (e.output.length > _EV_CAP) e.output = _EV_TRUNC + e.output.slice(e.output.length - _EV_CAP);
     }
-    ['status', 'success', 'returncode', 'verified', 'started_at', 'finished_at'].forEach(function(f) { e[f] = j[f]; });
+    ['status', 'success', 'returncode', 'verified', 'started_at', 'finished_at', 'progress'].forEach(function(f) { e[f] = j[f]; });
     e.t = t;
     _evHub.jobs[j.key] = e;
   });
@@ -31254,10 +31371,27 @@ function _evStatusFor(key) {
   if (e.status === 'done' && e.t <= _evHub.lastPost) return null;  // may be the previous run: ask the server
   var nowS = (Date.now() + _evHub.skew) / 1000;
   var end = e.status === 'running' ? nowS : (e.finished_at || nowS);
-  return {job_key: key, status: e.status, output: e.output, success: e.success,
+  var shown = e.output || '';
+  if (e.status === 'running' && e.progress) {
+    var nl = String.fromCharCode(10);
+    shown = (shown ? shown.trimEnd() + nl + nl : '') + e.progress;
+  }
+  return {job_key: key, status: e.status, output: shown, success: e.success,
           returncode: e.returncode, verified: e.verified,
           elapsed_sec: Math.floor(Math.max(0, end - (e.started_at || end)))};
 }
+document.addEventListener('scroll', function(ev) {
+  var el = ev.target;
+  if (el && el.classList && el.classList.contains('asl3-console')) el._up = el.scrollHeight - el.scrollTop - el.clientHeight > 24;
+}, true);
+function evFollowConsoles(recs) {
+  recs.forEach(function(r) {
+    var el = r.target;
+    if (!el.classList || !el.classList.contains('asl3-console') || el._up) return;
+    if (el.textContent.lastIndexOf(String.fromCharCode(9654) + ' ') >= 0) el.scrollTop = el.scrollHeight;
+  });
+}
+if (typeof MutationObserver !== 'undefined') new MutationObserver(evFollowConsoles).observe(document.documentElement, {childList: true, subtree: true});
 var _evPrevFetch = window.fetch;
 window.fetch = function(input, init) {
   var url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -35315,7 +35449,10 @@ def _route_action_status(query: dict) -> tuple[int, str, bytes]:
     job_key = query.get("job_key", [""])[0]
     if not job_key:
         return 400, "application/json", json.dumps({"error": "job_key required"}).encode("utf-8")
-    return 200, "application/json", json.dumps(_job_status(job_key)).encode("utf-8")
+    st = _job_status(job_key)
+    if st.get("progress"):
+        st["output"] = (st["output"].rstrip("\n") + "\n\n" + st["progress"]).lstrip("\n")
+    return 200, "application/json", json.dumps(st).encode("utf-8")
 
 _BLD_FILE = "/etc/44helper/build.json"
 _BLD_LOCK = threading.Lock()
@@ -37212,6 +37349,7 @@ def _bld_wait_job(job_key: str, build_key: str, limit: float) -> dict:
         if len(out) > seen:
             _job_append_output(build_key, out[seen:])
             seen = len(out)
+        _job_set_progress(build_key, st.get("progress", ""))
         if st.get("status") == "done":
             return st
         if time.time() - t0 > limit:
