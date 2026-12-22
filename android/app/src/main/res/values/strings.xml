@@ -71,6 +71,8 @@
     <string name="bluetooth_button">Bluetooth</string>
     <string name="bluetooth_title">Bluetooth audio</string>
     <string name="bluetooth_note">Read from Android while the app is open. Nothing here needs a Bluetooth permission.</string>
+    <string name="button_test">Test headset button</string>
+    <string name="button_test_help">Stop listening first. Then press each headset button once, long, and twice. What Android receives is listed below. If nothing appears for a button, this app cannot see it.</string>
     <string name="bt_none">none connected</string>
     <string name="bt_device">Device: %1$s</string>
     <string name="bt_profile">Profile: %1$s</string>

@@ -1,6 +1,22 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_98_20261215.py`. Newest entries first.
+Current file: `44helper_v0_1_100_20261222.py`. Newest entries first.
+
+## 0.1.100 (2026-12-22)
+
+The Bluetooth pairing code moved into `shared/confio.py` so SysMon uses the same copy. This is a release: code layout changed; the tab works as before.
+
+## 0.1.99 (2026-12-22)
+
+Bluetooth tab. This is a release: a new tab and two new routes.
+
+- **Detect:** the adapter, rfkill blocks, `dtoverlay=disable-bt` in `config.txt`, the packages, the BlueZ service and the audio services.
+- **Install:** `bluez`, `pipewire`, `pipewire-pulse`, `wireplumber`, `libspa-0.2-bluetooth`, `pulseaudio-utils` and `rfkill`, as a background job with `--no-remove`.
+- **Set up:** unblocks and starts Bluetooth, keeps a login user's audio services running without a login (linger), turns off WirePlumber's seat monitoring so headset audio works headless (0.4 and 0.5 settings; removed by the uninstaller), and powers on the adapter.
+- **Devices:** scan, pair and connect, disconnect, forget, and switch between headset (mic and speaker) and music modes. A headset goes to headset mode after connecting.
+- **Not included:** node audio is not routed to the headset, and its buttons do not key the transmitter.
+- New routes `GET /api/bluetooth/status` and `POST /api/bluetooth/action` (login required; the actions need root).
+- Not yet tried with a real adapter or headset.
 
 ## 0.1.98 (2026-12-15)
 

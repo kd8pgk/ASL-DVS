@@ -1,6 +1,15 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_112_20261215.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_113_20261222.py`. Newest entries first.
+
+## 6.13.113-pi02w (2026-12-22)
+
+Bluetooth card on the Hardware tab. This is a release: a new card and route.
+
+- **Bluetooth card:** shows the adapter and devices; scan, pair and connect, disconnect, forget, audio mode (headset or music) and adapter on/off. It does not install anything: when packages or setup are missing it points to 44helper's Bluetooth tab.
+- New route `GET` and `POST /api/bluetooth` (login required; changes need root).
+- The pairing code is the shared `bt_*` set in `shared/confio.py`, the same as 44helper's.
+- Not yet tried with a real adapter or headset.
 
 ## 6.13.112-pi02w (2026-12-15)
 

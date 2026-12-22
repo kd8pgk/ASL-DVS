@@ -48,6 +48,8 @@ jobs:
         run: python3 ci/test_rpt_shared.py
       - name: Shared whole-log download tests (log_collect)
         run: python3 ci/test_log_collect.py
+      - name: Bluetooth tab tests (44helper)
+        run: python3 ci/test_h44_bluetooth.py
       - name: Identity card set tests (44helper)
         run: python3 ci/test_h44_identity.py
       - name: SvxLink callsign suffix tests (44helper)

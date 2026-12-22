@@ -14,7 +14,7 @@ By KD8PGK, written with Claude (Anthropic).
 | SysMon | `sysmon_v*.py` | 9999 | System monitor and health checks for the node, DVSwitch and its config files. |
 | instmon | `instmon_v*.py` | 8990 | Installer and manager. Install, update, start and stop the other tools, update from GitHub, Quiet System, disk images, and the manuals and any other PDF to upload, open or download. |
 | wifimon | `wifimon_v*.py` | 8991 | WiFi and supply-voltage watchdog. Powers off on sustained low voltage; reboots (or powers off) on a lost network. Hardware watchdog, and alerts by ntfy or webhook. |
-| 44helper | `44helper_v*.py` | 9997 | 44Net Connect, firewall, router and SvxLink helper; config restore points, presets and a Pi Zero 2 W full config replacement from `configs/pi02w/` (Config tab); boot timeline, logs and saved copies (Boot tab); AllStarLink App Authentication check and fix (Update tab). |
+| 44helper | `44helper_v*.py` | 9997 | 44Net Connect, firewall, router and SvxLink helper; config restore points, presets and a Pi Zero 2 W full config replacement from `configs/pi02w/` (Config tab); boot timeline, logs and saved copies (Boot tab); AllStarLink App Authentication check and fix (Update tab). Bluetooth headset and speaker detect, install, pairing and audio mode (Bluetooth tab). |
 | Node Talker | `nodetalker_v*.py` | 8993 | Listen to an ASL node's audio in the browser and talk with push-to-talk; connect or tune up to 15 ASL, EchoLink, DVSwitch and M17 favorites, on its own or through Node Controller. Was Node Listen (`nodelisten_v*.py`). |
 | Node Recorder | `noderecorder_v*.py` | 8995 | Records an ASL node's audio from the private node 1921 (shared with Node Talker, which owns it when installed). Schedule (set on the Connect tab with a favorite picker that reads Node Talker's and Node Controller's favorites), recording to u-law or PCM WAV, then compressed to MP3, Opus or FLAC by lame, sox, shine, opusenc or flac (installable from the Setup tab; the WAV is deleted after a good conversion), stored on USB in preference to the SD card within an MB limit and a status route for the other tools. Callsigns (0.23.0): whisper.cpp on the Pi turns recordings into text, Claude can check it (with the owner's Anthropic API key), and each recording's callsigns, with the times they were heard, are saved as a PDF in Pibrary's PDF tab (the full text optional); an AI button opens the AI website of the user's choice for the text. Forked from Node Talker. |
 | Node Talker for AMP | `amp_nodetalker_v*.py` | 8993 | Node Talker for a node that runs the Ampersand AMP server instead of Asterisk. Stands alone; see below. Was Node Listen for AMP. |
@@ -61,7 +61,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_3_20261215.py` | `sysmon_pi02w_v6_13_112_20261215.py` | `instmon_v2_127_0_20261216.py` |
+| File name | `sysmon_v6_14_4_20261222.py` | `sysmon_pi02w_v6_13_113_20261222.py` | `instmon_v2_127_0_20261216.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -544,11 +544,11 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 |---|---|
 | `nodecontrol_v9_3_132_20261218.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_134_20261218.py` | Dashboard, Pi Zero 2 W (current) |
-| `sysmon_v6_14_3_20261215.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_112_20261215.py` | SysMon, Pi Zero 2 W (current) |
+| `sysmon_v6_14_4_20261222.py` | SysMon, full (current) |
+| `sysmon_pi02w_v6_13_113_20261222.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_127_0_20261216.py` | common |
 | `wifimon_v5_68_0_20261215.py` | common |
-| `44helper_v0_1_98_20261215.py` | common |
+| `44helper_v0_1_100_20261222.py` | common |
 | `nodetalker_v0_17_12_20261217.py` | common |
 | `noderecorder_v0_23_2_20261215.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |

@@ -29,7 +29,7 @@ PATHS = {
     "/api/config/action", "/api/system_opt/action", "/api/nodes/peer_add", "/api/nodes/peer_edit", "/api/nodes/peer_remove",
     "/api/nodes/save_snippet", "/api/asl3/action", "/api/dvswitch/action", "/api/svxlink/action", "/api/m17/action", "/api/amp/action",
     "/api/cr/action", "/api/cf/action", "/api/zello/settings", "/api/zello/account", "/api/zello/action", "/api/zello/node", "/api/update/action", "/api/repair/action", "/api/guard/action", "/api/quiet/action",
-    "/api/update/lookup_installed", "/api/update/lookup_policy", "/api/appauth/action",
+    "/api/update/lookup_installed", "/api/update/lookup_policy", "/api/appauth/action", "/api/bluetooth/action",
 }
 
 
@@ -151,7 +151,7 @@ class Dispatch(unittest.TestCase):
                  "/api/dvswitch/action": "_dispatch_dvswitch_action", "/api/svxlink/action": "_dispatch_svxlink_action",
                  "/api/m17/action": "_dispatch_m17_action", "/api/amp/action": "_dispatch_amp_action", "/api/cr/action": "_dispatch_cr_action",
                  "/api/cf/action": "_dispatch_cf_action", "/api/update/action": "_dispatch_update_action", "/api/quiet/action": "_dispatch_quiet_action",
-                 "/api/appauth/action": "_dispatch_appauth_action"}
+                 "/api/appauth/action": "_dispatch_appauth_action", "/api/bluetooth/action": "_dispatch_bt_action"}
         for path, name in names.items():
             with mock.patch.object(h44, name, lambda p, name=name: {"via": name}), \
                     mock.patch.object(h44, "_dispatch_guarded", lambda fn, p: fn(p)):
