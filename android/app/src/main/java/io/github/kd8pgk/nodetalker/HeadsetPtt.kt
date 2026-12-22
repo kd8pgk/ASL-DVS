@@ -63,7 +63,11 @@ class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
             say(service.getString(R.string.headset_ptt_wait, (wait + 999) / 1000))
             return
         }
-        if (service.key(HeadsetKey.guard(Talk.lastGuard), Talk.lastGain, Talk.lastMic, Talk.lastQk, true)) keyedSeq = service.keySeq
+        if (service.key(HeadsetKey.guard(Talk.lastGuard), Talk.lastGain, Talk.lastMic, Talk.lastQk, true)) {
+            keyedSeq = service.keySeq
+        } else if (!Talk.talking) {
+            service.refusedCue()
+        }
     }
 
     private fun release() {
@@ -72,6 +76,7 @@ class HeadsetPtt(private val service: ListenService) : BroadcastReceiver() {
     }
 
     private fun say(text: String) {
+        service.refusedCue()
         main.post { Toast.makeText(service, text, Toast.LENGTH_LONG).show() }
     }
 
