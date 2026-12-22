@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.103"
+APP_VERSION = "0.1.104"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -30807,12 +30807,22 @@ function refreshUpdateScript() {
   });
 }
 
+function updToggleUpgradable() {
+  var body = document.getElementById('upd-status-upgradable'), btn = document.getElementById('upd-upg-btn');
+  body.hidden = !body.hidden;
+  btn.textContent = body.hidden ? 'Show' : 'Hide';
+  btn.setAttribute('aria-expanded', String(!body.hidden));
+}
+
 function refreshUpdateStatus() {
+  document.getElementById('upd-upg-count').textContent = 'Checking\\u2026';
   document.getElementById('upd-status-upgradable').textContent = 'Checking\\u2026';
   document.getElementById('upd-status-held').textContent = 'Checking\\u2026';
   fetch('/api/update/status').then(function(r) { return r.json(); }).then(function(data) {
     var upgHtml = data.upgradable.length ? data.upgradable.map(updEscapeAttr).join('<br>') : '(none — up to date)';
     document.getElementById('upd-status-upgradable').innerHTML = upgHtml;
+    var n = data.upgradable.length;
+    document.getElementById('upd-upg-count').textContent = n ? n + (n === 1 ? ' package can be upgraded' : ' packages can be upgraded') : 'Up to date';
     var heldHtml = data.held.length ? data.held.map(updEscapeAttr).join('<br>') : '(none)';
     document.getElementById('upd-status-held').innerHTML = heldHtml;
     var banner = document.getElementById('upd-reboot-banner');
@@ -34148,7 +34158,11 @@ def _render_update_panel() -> str:
   <div class="ov-grid" style="margin-top:.9rem">
     <div class="ov-card">
       <span class="ov-card-title">Upgradable Packages</span>
-      <div class="ov-card-body" id="upd-status-upgradable">…</div>
+      <div class="step-actions">
+        <button class="btn-recheck" id="upd-upg-btn" aria-expanded="false" aria-controls="upd-status-upgradable" onclick="updToggleUpgradable()">Show</button>
+        <span class="term-label" id="upd-upg-count">…</span>
+      </div>
+      <div class="ov-card-body" id="upd-status-upgradable" hidden>…</div>
     </div>
     <div class="ov-card">
       <span class="ov-card-title">Held Packages</span>

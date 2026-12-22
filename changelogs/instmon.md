@@ -1,6 +1,17 @@
 # instmon changelog
 
-Current file: `instmon_v2_127_0_20261216.py`.
+Current file: `instmon_v2_128_0_20261222.py`.
+
+## 2.128.0 (2026-12-22)
+
+Install asks for a quiet first. Large tools such as 44helper could fail or stall on a Pi Zero 2 W that was short of memory. This is a release.
+
+- **Install, Reinstall and Install selected** ask: **Quiet, then install**, **Install without quiet** or **Cancel**. The quiet is the System tab's **Quiet**: the web tools pause and Asterisk, the radio, the bridges, SSH and WifiMon stay up.
+- **The paused tools start again by themselves** when the install ends, also when it fails or the file does not pass its check. If the quiet itself fails, nothing is installed.
+- **A quiet you started yourself stays on** until you press Restore, and the question is then only Install or Cancel.
+- The 30-minute automatic restore waits while an install is running.
+- **The check of a Python file runs in its own short process.** Checking 44helper used to take instmon from about 24 MB to 111 MB of memory, and the page stood still meanwhile; now instmon stays at 24 MB. If the node runs out of memory, the message says so and suggests a quiet.
+- Popups stay inside the window and scroll when they are too tall.
 
 ## 2.127.0 (2026-12-16)
 

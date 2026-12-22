@@ -1,6 +1,10 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_103_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_104_20261222.py`. Newest entries first.
+
+## 0.1.104 (2026-12-22)
+
+- **Update tab, Upgradable Packages:** the list is hidden at first. A **Show** / **Hide** button opens it, and the card always says how many packages can be upgraded. This is a release: a new button.
 
 ## 0.1.103 (2026-12-22)
 

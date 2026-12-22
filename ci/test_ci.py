@@ -4177,9 +4177,18 @@ class InstmonFetchMissingTests(unittest.TestCase):
     def test_a_missing_tool_is_downloaded_and_nothing_is_installed(self):
         m = self.m
         e = self.entry("termon_v0_2_2_20261109.py", "termon", "0.2.2")
-        with mock.patch.object(m.subprocess, "run", side_effect=AssertionError("nothing may be run")), \
+        checked = []
+
+        def only_the_check(argv, **kw):
+            if argv[:-1] != [sys.executable, "-I", "-W", "ignore", "-c", m._SYNTAX_CHECK_CODE]:
+                raise AssertionError("nothing may be run")
+            checked.append(argv[-1])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with mock.patch.object(m.subprocess, "run", side_effect=only_the_check), \
                 mock.patch.object(m.subprocess, "Popen", side_effect=AssertionError("nothing may be run")):
             got = m._gh_fetch_missing([e])
+        self.assertEqual(len(checked), 1)
+        self.assertNotIn("exec(", m._SYNTAX_CHECK_CODE)
         self.assertEqual(got, [e["name"]])
         self.assertEqual(self.listed(e), [e["name"]])
         rec = m._fetched_read()[e["name"]]

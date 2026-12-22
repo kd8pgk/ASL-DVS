@@ -16,7 +16,6 @@ import http .server
 import ipaddress
 import json 
 import os 
-import py_compile 
 import pwd
 import re
 import secrets
@@ -41,8 +40,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.127.0"
-DATE_STR ="2026-12-16"
+VERSION ="2.128.0"
+DATE_STR ="2026-12-22"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -4495,26 +4494,33 @@ def script_has_self_uninstall (path ):
     _sha ,_ver ,_self_install ,self_uninstall =_file_meta (path )
     return self_uninstall 
 
-def check_python_syntax (path ):
+_SYNTAX_CHECK_SEC = 180
+_SYNTAX_CHECK_CODE = (
+    "import sys, traceback\n"
+    "try:\n"
+    "    with open(sys.argv[1], 'rb') as fh:\n"
+    "        compile(fh.read(), sys.argv[1], 'exec', dont_inherit=True)\n"
+    "except (SyntaxError, ValueError) as exc:\n"
+    "    print(''.join(traceback.format_exception_only(type(exc), exc)).strip())\n"
+    "    sys.exit(3)\n"
+    "except MemoryError:\n"
+    "    sys.exit(4)\n")
 
-    tmp_cfile =None 
-    try :
-        with tempfile .NamedTemporaryFile (suffix =".pyc",delete =False )as tmp :
-            tmp_cfile =tmp .name 
-        py_compile .compile (path ,cfile =tmp_cfile ,doraise =True )
-        return None 
-    except py_compile .PyCompileError as exc :
-        return str (getattr (exc ,"msg",exc ))
-    except (SyntaxError ,ValueError )as exc :
-        return str (exc )
-    except OSError as exc :
-        return f"Could not check syntax: {exc }"
-    finally :
-        if tmp_cfile and os .path .exists (tmp_cfile ):
-            try :
-                os .remove (tmp_cfile )
-            except OSError :
-                pass 
+def check_python_syntax(path):
+    try:
+        r = subprocess.run([sys.executable, "-I", "-W", "ignore", "-c", _SYNTAX_CHECK_CODE, path],
+                           capture_output=True, text=True, errors="replace", timeout=_SYNTAX_CHECK_SEC)
+    except subprocess.TimeoutExpired:
+        return f"Could not check syntax: no result after {_SYNTAX_CHECK_SEC} seconds. Quiet the system and try again."
+    except OSError as exc:
+        return f"Could not check syntax: {exc}"
+    if r.returncode == 0:
+        return None
+    if r.returncode == 3:
+        return r.stdout.strip() or "syntax error"
+    if r.returncode in (4, -9):
+        return "Could not check syntax: this node ran out of free memory. Quiet the system and try again."
+    return "Could not check syntax: " + ((r.stderr or "").strip().splitlines() or [f"exit code {r.returncode}"])[-1]
 
 def check_bash_syntax (path ):
     try :
@@ -6650,7 +6656,9 @@ def _quiet_arm_timer(delay):
             _quiet_timer.start()
 
 def _quiet_auto_restore():
-    if full_update_running():
+    with _running_installs_lock:
+        installing = bool(_running_installs)
+    if installing or full_update_running():
         _quiet_arm_timer(60)
         return
     log_event(f"Quiet System: auto-restore after {QUIET_AUTO_RESTORE_SEC // 60} min", "warn")
@@ -6687,6 +6695,50 @@ def quiet_restore():
     summary = _quiesce_format_results(results) or "Nothing needed restarting."
     log_event(f"Quiet System restored: {summary}", "ok" if ok else "err")
     return ok, f"Restored. {summary}", "ok" if ok else "err"
+
+def _quiet_for_install():
+    if quiet_status()["on"]:
+        return False, ""
+    ok, msg, _level = quiet_start()
+    return ok, "" if ok else msg
+
+def _quiet_after_install(mine):
+    if mine and quiet_status()["on"]:
+        ok, msg, _level = quiet_restore()
+        if not ok:
+            _gh_event("After the install: " + msg, "err")
+
+def install_quietly(src, name, comp):
+    mine, why = False, ""
+    started = False
+    try:
+        mine, why = _quiet_for_install()
+        if not why:
+            err = check_script_syntax(src)
+            if err:
+                why = f"{name} failed its check: {err}"
+        if why:
+            _gh_event(f"Not installed: {why}", "err")
+            return
+        started = True
+        run_self_install_bg(src, name, comp)
+    finally:
+        if not started:
+            with _running_installs_lock:
+                _running_installs.discard(comp["service"])
+        _quiet_after_install(mine)
+
+def suite_quietly(plan):
+    mine, why = _quiet_for_install()
+    try:
+        if why:
+            with _suite_lock:
+                _suite_state.update(running=False, current="", left=[])
+            _gh_event(f"Not installed: {why}", "err")
+            return
+        _suite_run(plan)
+    finally:
+        _quiet_after_install(mine)
 
 _USER_STOPPED_PATH = os.path.join(CONFIG_DIR, "instmon_user_stopped.json")
 _user_stopped_lock = threading.Lock()
@@ -10476,10 +10528,19 @@ _CSS_LOG = """#log{background:#070b10;border:1px solid var(--border2);border-rad
   background:#1a2438; border:1px solid var(--border2); border-radius:8px;
   padding:1rem 1.6rem; font-family:var(--sans); font-size:var(--fs-md); line-height:1.4;
   color:var(--text-bright); box-shadow:0 8px 40px rgba(0,0,0,.8);
-  max-width:80vw; text-align:center;
-  opacity:0; transform:scale(.92); transition:opacity .16s ease, transform .16s ease;
+  max-width:min(80vw,calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto; overflow-wrap:anywhere; text-align:center;
+  box-sizing:border-box; opacity:0; transform:scale(.92); transition:opacity .16s ease, transform .16s ease;
 }
 .popup-show{opacity:1; transform:scale(1)}
+#ask-box{
+  position:fixed; inset:0; margin:auto; box-sizing:border-box; width:min(30rem,calc(100vw - 16px)); height:fit-content;
+  max-width:none; max-height:calc(100vh - 16px); overflow:auto; padding:1rem 1.2rem;
+  background:#1a2438; color:var(--text-bright); border:1px solid var(--blue-dim); border-radius:8px;
+  font-family:var(--sans); font-size:var(--fs-md); line-height:1.45; overflow-wrap:anywhere;
+}
+#ask-box::backdrop{background:rgba(0,0,0,.6)}
+#ask-title{font-weight:700; margin-bottom:.4rem}
+#ask-text{white-space:pre-line}
 .popup-ok{border-color:var(--green-dim); color:var(--grn); box-shadow:0 0 24px rgba(0,255,176,.25)}
 .popup-warn{border-color:var(--amber-dim); color:var(--yel); box-shadow:0 0 24px rgba(255,208,64,.25)}
 .popup-err{border-color:var(--red-dim); color:var(--red); box-shadow:0 0 24px rgba(255,61,90,.25)}
@@ -10764,6 +10825,7 @@ let _ghSeenSeq = null;
 
 // v2.37.0 Quiet System + Full Update
 let _fuState = null;
+let _quietNow = null;
 const _FU_STATUS = {
   update: 'UPDATE', current: 'CURRENT', not_installed: 'NOT INSTALLED', not_on_github: 'NOT ON GITHUB',
   newer_installed: 'NEWER HERE', unknown: 'UNKNOWN', error: 'ERROR', switch: 'SWITCH',
@@ -10844,6 +10906,7 @@ function _fuProgTick() {
 
 function renderQuietFullUpdate(quiet, fu) {
   _fuState = fu;
+  _quietNow = quiet;
   const running = !!(fu && fu.running);
   const banners = [];
   if (quiet && quiet.on) {
@@ -11961,6 +12024,37 @@ function showPopup(message, level) {
   }, /recording is in progress/.test(message) ? 9000 : 2500);
 }
 
+function askBox(title, text, choices) {
+  const box = document.getElementById('ask-box'), row = document.getElementById('ask-actions');
+  if (box.open) return Promise.resolve('');
+  document.getElementById('ask-title').textContent = title;
+  document.getElementById('ask-text').textContent = text;
+  row.textContent = '';
+  return new Promise(resolve => {
+    let picked = '';
+    choices.forEach(([value, label, cls]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; b.className = cls || '';
+      b.onclick = () => { picked = value; box.close(); };
+      row.appendChild(b);
+    });
+    box.onclose = () => resolve(picked);
+    box.showModal();
+    row.firstChild.focus();
+  });
+}
+
+async function askQuiet(title, text) {
+  if (_quietNow && _quietNow.on) {
+    return await askBox(title, text + '\\n\\nThe system is quiet already. It stays quiet until you press Restore.',
+      [['now', 'Install', 'b-start'], ['', 'Cancel', '']]);
+  }
+  return await askBox(title, text + '\\n\\nQuiet the system first? It frees memory, which a small node such as a Pi Zero 2 W needs for a large tool. ' +
+    'SysMon, Node Controller and the other web tools pause and start again when the install ends. ' +
+    'Asterisk, the radio, the bridges, SSH and WifiMon stay up.',
+    [['quiet', 'Quiet, then install', 'b-start'], ['now', 'Install without quiet', ''], ['', 'Cancel', '']]);
+}
+
 function dismissPopup() {
   clearTimeout(_popupTimer);
   const overlay = document.getElementById('popup-overlay');
@@ -12567,8 +12661,9 @@ function wireButtons() {
       btn.disabled = true;
       try {
         if (action === 'install') {
-          if (!confirm(`Install ${btn.dataset.name}? This will restart its service.`)) { btn.disabled = false; return; }
-          await postAction({action: 'install', category: btn.dataset.category, name: btn.dataset.name, confirm: true});
+          const how = await askQuiet(`Install ${btn.dataset.name}?`, 'This restarts its service.');
+          if (!how) { btn.disabled = false; return; }
+          await postAction({action: 'install', category: btn.dataset.category, name: btn.dataset.name, confirm: true, quiet: how === 'quiet'});
         } else if (action === 'uninstall') {
           // Asks first (2.101.0). Stops and removes the service (unit,
           // symlink, and installed files); the library copies stay.
@@ -12588,9 +12683,10 @@ function wireButtons() {
           if (!ticked.length) { showPopup('Tick the tools to install first.', 'warn'); btn.disabled = false; return; }
           const rootShell = ticked.some(cb => cb.dataset.rootShell);
           const names = ticked.map(cb => cb.closest('.avail-row').querySelector('b').textContent).join(', ');
-          if (!confirm(`Install ${names}, one after another? Each one restarts its own service.`)) { btn.disabled = false; return; }
+          const how = await askQuiet('Install the selected tools?', `${names}, one after another. Each one restarts its own service.`);
+          if (!how) { btn.disabled = false; return; }
           if (rootShell && !confirm('Terminal Monitor gives a root shell to anyone on your LAN who knows the password. Install it?')) { btn.disabled = false; return; }
-          await postAction({action: 'install_suite', confirm: true, root_shell_ok: rootShell,
+          await postAction({action: 'install_suite', confirm: true, root_shell_ok: rootShell, quiet: how === 'quiet',
             items: ticked.map(cb => ({category: cb.dataset.category, name: cb.dataset.name}))});
         } else if (action === 'go') {
           if (btn.dataset.path) {
@@ -14493,6 +14589,7 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
 </div>
 
 <div id="popup-overlay"><div id="popup-box" class="popup-box"></div></div>
+<dialog id="ask-box" aria-labelledby="ask-title"><div id="ask-title"></div><div id="ask-text"></div><div class="popup-actions" id="ask-actions"></div></dialog>
 
 <!-- Editor Overlay (Stage 8/9, Library Card Rework Plan) -- replaces
      the old centered-dialog editor with the full-screen uf-overlay/
@@ -16138,6 +16235,15 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
             self ._send_json (400 ,{"error":msg ,"message":msg ,"level":"err"})
             return 
 
+        if body.get("quiet") is True:
+            threading.Thread(target=install_quietly, args=(src, name, comp), daemon=True).start()
+            self._send_json(200, {
+                "started": name,
+                "message": f"Quieting the system, then installing {name}. The paused tools are started again when it ends. Watch the log below.",
+                "level": "info",
+            })
+            return
+
         syntax_err =check_script_syntax (src )
         if syntax_err :
             with _running_installs_lock :
@@ -16218,7 +16324,7 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
                 self ._send_json (409 ,{"error":"busy","message":"Install selected is already running -- wait for it to finish.","level":"warn"})
                 return 
             _suite_state .update (running =True ,total =len (plan ),done =[],failed =[],current ="",left =[c ["name"]for c ,_s ,_n in plan ])
-        threading .Thread (target =_suite_run ,args =(plan ,),daemon =True ).start ()
+        threading .Thread (target =suite_quietly if body.get("quiet") is True else _suite_run ,args =(plan ,),daemon =True ).start ()
         self ._send_json (200 ,{
         "started":len (plan ),"skipped":skipped ,
         "message":f"Installing {len (plan )} tool(s) one after another -- watch the log below.","level":"info",
