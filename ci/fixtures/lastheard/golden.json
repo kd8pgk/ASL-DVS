@@ -346,6 +346,7 @@
      "nc_lists": [
       "ASL"
      ],
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "aslnodes",
@@ -380,6 +381,7 @@
       "STFU"
      ],
      "path": "/lh",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
      "tgs": "3139, 91",
@@ -392,6 +394,7 @@
      "keep": 10,
      "low": false,
      "name": "D-STAR",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "dstar"
@@ -402,6 +405,7 @@
      "keep": 10,
      "low": false,
      "name": "FCS",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "fcs"
@@ -441,6 +445,7 @@
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "",
      "tgs": "1, 3100, 91",
@@ -455,6 +460,7 @@
      "keep": 10,
      "low": false,
      "name": "M17",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "m17"
@@ -465,6 +471,7 @@
      "keep": 10,
      "low": false,
      "name": "NXDN",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "nxdn"
@@ -475,6 +482,7 @@
      "keep": 10,
      "low": false,
      "name": "P25",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "p25"
@@ -486,6 +494,7 @@
      "keep": 10,
      "low": false,
      "name": "SvxLink NA",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "svx",
@@ -538,6 +547,7 @@
       "DMR"
      ],
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
      "tgs": "31665, 9990, 31339",
@@ -551,6 +561,7 @@
      "keep": 10,
      "low": false,
      "name": "YSF",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "ysf"
@@ -704,6 +715,7 @@
      "nc_lists": [
       "ASL"
      ],
+     "pause": true,
      "poll": 3,
      "tgs": "2560, 3009999",
      "type": "aslnodes",
@@ -730,6 +742,7 @@
       "STFU"
      ],
      "path": "/lh",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
      "tgs": "91",
@@ -752,6 +765,7 @@
      "keep": 10,
      "low": false,
      "name": "REF001",
+     "pause": true,
      "poll": 3,
      "reflector": "REF001",
      "tgs": "",
@@ -763,6 +777,7 @@
      "keep": 10,
      "low": false,
      "name": "FCS",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "fcs"
@@ -786,6 +801,7 @@
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "",
      "tgs": "31665",
@@ -810,6 +826,7 @@
      "keep": 10,
      "low": false,
      "name": "M17-USA",
+     "pause": true,
      "poll": 3,
      "reflector": "M17-USA",
      "tgs": "",
@@ -821,6 +838,7 @@
      "keep": 10,
      "low": false,
      "name": "NXDN",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "nxdn"
@@ -831,6 +849,7 @@
      "keep": 10,
      "low": false,
      "name": "P25",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "p25"
@@ -851,6 +870,7 @@
      "keep": 10,
      "low": false,
      "name": "SvxLink NA",
+     "pause": true,
      "poll": 3,
      "tgs": "240",
      "type": "svx",
@@ -887,6 +907,7 @@
       "DMR"
      ],
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
      "tgs": "31665, 9990",
@@ -910,6 +931,7 @@
      "keep": 10,
      "low": false,
      "name": "America Link",
+     "pause": true,
      "poll": 3,
      "reflector": "US-AMERICA",
      "tgs": "",
@@ -1726,6 +1748,7 @@
       "history": 10,
       "keep": 10,
       "low": false,
+      "pause": true,
       "poll": 3
      },
      "nc_skip": [],
@@ -1739,6 +1762,7 @@
        "nc_lists": [
         "ASL"
        ],
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "aslnodes",
@@ -1765,6 +1789,7 @@
         "STFU"
        ],
        "path": "/lh",
+       "pause": true,
        "poll": 3,
        "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
        "tgs": "3100",
@@ -1777,6 +1802,7 @@
        "keep": 10,
        "low": false,
        "name": "D-STAR",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "dstar"
@@ -1787,6 +1813,7 @@
        "keep": 10,
        "low": false,
        "name": "FCS",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "fcs"
@@ -1810,6 +1837,7 @@
        "low": false,
        "name": "Ham United",
        "path": "/socket.io",
+       "pause": true,
        "poll": 3,
        "tg_names_url": "",
        "tgs": "31665",
@@ -1824,6 +1852,7 @@
        "keep": 10,
        "low": false,
        "name": "M17",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "m17"
@@ -1834,6 +1863,7 @@
        "keep": 10,
        "low": false,
        "name": "NXDN",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "nxdn"
@@ -1844,6 +1874,7 @@
        "keep": 10,
        "low": false,
        "name": "P25",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "p25"
@@ -1854,6 +1885,7 @@
        "keep": 10,
        "low": false,
        "name": "SvxLink NA",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "svx",
@@ -1890,6 +1922,7 @@
         "DMR"
        ],
        "path": "/socket.io",
+       "pause": true,
        "poll": 3,
        "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
        "tgs": "91, 31665",
@@ -1903,6 +1936,7 @@
        "keep": 10,
        "low": false,
        "name": "YSF",
+       "pause": true,
        "poll": 3,
        "tgs": "",
        "type": "ysf"
@@ -2551,6 +2585,7 @@
      "history": 10,
      "keep": 10,
      "low": false,
+     "pause": true,
      "poll": 3
     },
     "nc_skip": [],
@@ -2564,6 +2599,7 @@
       "nc_lists": [
        "ASL"
       ],
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "aslnodes",
@@ -2590,6 +2626,7 @@
        "STFU"
       ],
       "path": "/lh",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
       "tgs": "3100",
@@ -2602,6 +2639,7 @@
       "keep": 10,
       "low": false,
       "name": "D-STAR",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "dstar"
@@ -2612,6 +2650,7 @@
       "keep": 10,
       "low": false,
       "name": "FCS",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "fcs"
@@ -2635,6 +2674,7 @@
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "",
       "tgs": "31665",
@@ -2649,6 +2689,7 @@
       "keep": 10,
       "low": false,
       "name": "M17",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "m17"
@@ -2659,6 +2700,7 @@
       "keep": 10,
       "low": false,
       "name": "NXDN",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "nxdn"
@@ -2669,6 +2711,7 @@
       "keep": 10,
       "low": false,
       "name": "P25",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "p25"
@@ -2679,6 +2722,7 @@
       "keep": 10,
       "low": false,
       "name": "SvxLink NA",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "svx",
@@ -2715,6 +2759,7 @@
        "DMR"
       ],
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
       "tgs": "91, 31665",
@@ -2728,6 +2773,7 @@
       "keep": 10,
       "low": false,
       "name": "YSF",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "ysf"
@@ -2889,7 +2935,7 @@
     "Auto",
     "Text size",
     "100 %",
-    "Every 3 s, 10 rows",
+    "Every 3 s, 10 rows, paused off screen",
     "Check every (seconds)",
     "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, SvxLink and AllStar 5 seconds (the AllStar keyed list also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.",
     "Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, SvxLink and AllStar 5 seconds (the AllStar keyed list also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.",
@@ -2899,6 +2945,10 @@
     "Rows kept",
     "Rows each network table keeps.",
     "Rows each network table keeps.",
+    "Off screen",
+    "Pause what is not on screen Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
+    "Pause what is not on screen",
+    "Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
     "Low bandwidth",
     "Check less often For a node on a slow or metered line. Checks are spread out: AllStar and SvxLink every 15 seconds, timed feeds every 30, reflector dashboards every 60, and each AllStar hub record every 3 minutes. Talkers show a little later and very short key-ups can be missed. BrandMeister and TGIF stay live.",
     "Check less often",
@@ -3415,6 +3465,7 @@
      "history": 10,
      "keep": 10,
      "low": false,
+     "pause": true,
      "poll": 3
     },
     "nc_skip": [],
@@ -3428,6 +3479,7 @@
       "nc_lists": [
        "ASL"
       ],
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "aslnodes",
@@ -3444,6 +3496,7 @@
        "STFU"
       ],
       "path": "/lh",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
       "tgs": "",
@@ -3456,6 +3509,7 @@
       "keep": 10,
       "low": false,
       "name": "D-STAR",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "dstar"
@@ -3466,6 +3520,7 @@
       "keep": 10,
       "low": false,
       "name": "FCS",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "fcs"
@@ -3479,6 +3534,7 @@
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "",
       "tgs": "",
@@ -3493,6 +3549,7 @@
       "keep": 10,
       "low": false,
       "name": "M17",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "m17"
@@ -3503,6 +3560,7 @@
       "keep": 10,
       "low": false,
       "name": "NXDN",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "nxdn"
@@ -3513,6 +3571,7 @@
       "keep": 10,
       "low": false,
       "name": "P25",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "p25"
@@ -3523,6 +3582,7 @@
       "keep": 10,
       "low": false,
       "name": "SvxLink NA",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "svx",
@@ -3541,6 +3601,7 @@
        "DMR"
       ],
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
       "tgs": "",
@@ -3554,6 +3615,7 @@
       "keep": 10,
       "low": false,
       "name": "YSF",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "ysf"
@@ -3601,6 +3663,7 @@
     "history": 10,
     "keep": 10,
     "low": false,
+    "pause": true,
     "poll": 3
    },
    "nc_skip": [],
@@ -3614,6 +3677,7 @@
      "nc_lists": [
       "ASL"
      ],
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "aslnodes",
@@ -3630,6 +3694,7 @@
       "STFU"
      ],
      "path": "/lh",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
      "tgs": "",
@@ -3642,6 +3707,7 @@
      "keep": 10,
      "low": false,
      "name": "D-STAR",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "dstar"
@@ -3652,6 +3718,7 @@
      "keep": 10,
      "low": false,
      "name": "FCS",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "fcs"
@@ -3665,6 +3732,7 @@
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "",
      "tgs": "",
@@ -3679,6 +3747,7 @@
      "keep": 10,
      "low": false,
      "name": "M17",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "m17"
@@ -3689,6 +3758,7 @@
      "keep": 10,
      "low": false,
      "name": "NXDN",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "nxdn"
@@ -3699,6 +3769,7 @@
      "keep": 10,
      "low": false,
      "name": "P25",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "p25"
@@ -3709,6 +3780,7 @@
      "keep": 10,
      "low": false,
      "name": "SvxLink NA",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "svx",
@@ -3727,6 +3799,7 @@
       "DMR"
      ],
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
      "tgs": "",
@@ -3740,6 +3813,7 @@
      "keep": 10,
      "low": false,
      "name": "YSF",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "ysf"
@@ -3781,6 +3855,7 @@
      "history": 10,
      "keep": 10,
      "low": false,
+     "pause": true,
      "poll": 3
     },
     "nc_skip": [],
@@ -3794,6 +3869,7 @@
       "nc_lists": [
        "ASL"
       ],
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "aslnodes",
@@ -3810,6 +3886,7 @@
        "STFU"
       ],
       "path": "/lh",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
       "tgs": "",
@@ -3822,6 +3899,7 @@
       "keep": 10,
       "low": false,
       "name": "D-STAR",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "dstar"
@@ -3832,6 +3910,7 @@
       "keep": 10,
       "low": false,
       "name": "FCS",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "fcs"
@@ -3845,6 +3924,7 @@
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "",
       "tgs": "",
@@ -3859,6 +3939,7 @@
       "keep": 10,
       "low": false,
       "name": "M17",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "m17"
@@ -3869,6 +3950,7 @@
       "keep": 10,
       "low": false,
       "name": "NXDN",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "nxdn"
@@ -3879,6 +3961,7 @@
       "keep": 10,
       "low": false,
       "name": "P25",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "p25"
@@ -3889,6 +3972,7 @@
       "keep": 10,
       "low": false,
       "name": "SvxLink NA",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "svx",
@@ -3907,6 +3991,7 @@
        "DMR"
       ],
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
       "tgs": "",
@@ -3920,6 +4005,7 @@
       "keep": 10,
       "low": false,
       "name": "YSF",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "ysf"
@@ -3962,6 +4048,7 @@
      "history": 10,
      "keep": 10,
      "low": false,
+     "pause": true,
      "poll": 3
     },
     "nc_skip": [],
@@ -3975,6 +4062,7 @@
       "nc_lists": [
        "ASL"
       ],
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "aslnodes",
@@ -3991,6 +4079,7 @@
        "STFU"
       ],
       "path": "/lh",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
       "tgs": "",
@@ -4003,6 +4092,7 @@
       "keep": 10,
       "low": false,
       "name": "D-STAR",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "dstar"
@@ -4013,6 +4103,7 @@
       "keep": 10,
       "low": false,
       "name": "FCS",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "fcs"
@@ -4026,6 +4117,7 @@
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "",
       "tgs": "",
@@ -4040,6 +4132,7 @@
       "keep": 10,
       "low": false,
       "name": "M17",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "m17"
@@ -4050,6 +4143,7 @@
       "keep": 10,
       "low": false,
       "name": "NXDN",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "nxdn"
@@ -4060,6 +4154,7 @@
       "keep": 10,
       "low": false,
       "name": "P25",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "p25"
@@ -4070,6 +4165,7 @@
       "keep": 10,
       "low": false,
       "name": "SvxLink NA",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "svx",
@@ -4088,6 +4184,7 @@
        "DMR"
       ],
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
       "tgs": "",
@@ -4101,6 +4198,7 @@
       "keep": 10,
       "low": false,
       "name": "YSF",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "ysf"
@@ -4145,6 +4243,7 @@
     "history": 10,
     "keep": 10,
     "low": false,
+    "pause": true,
     "poll": 3
    },
    "nc_skip": [],
@@ -4158,6 +4257,7 @@
      "nc_lists": [
       "ASL"
      ],
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "aslnodes",
@@ -4174,6 +4274,7 @@
       "STFU"
      ],
      "path": "/lh",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
      "tgs": "",
@@ -4186,6 +4287,7 @@
      "keep": 10,
      "low": false,
      "name": "D-STAR",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "dstar"
@@ -4196,6 +4298,7 @@
      "keep": 10,
      "low": false,
      "name": "FCS",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "fcs"
@@ -4209,6 +4312,7 @@
      "low": false,
      "name": "Ham United",
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "",
      "tgs": "",
@@ -4223,6 +4327,7 @@
      "keep": 10,
      "low": false,
      "name": "M17",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "m17"
@@ -4233,6 +4338,7 @@
      "keep": 10,
      "low": false,
      "name": "NXDN",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "nxdn"
@@ -4243,6 +4349,7 @@
      "keep": 10,
      "low": false,
      "name": "P25",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "p25"
@@ -4253,6 +4360,7 @@
      "keep": 10,
      "low": false,
      "name": "SvxLink NA",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "svx",
@@ -4271,6 +4379,7 @@
       "DMR"
      ],
      "path": "/socket.io",
+     "pause": true,
      "poll": 3,
      "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
      "tgs": "",
@@ -4284,6 +4393,7 @@
      "keep": 10,
      "low": false,
      "name": "YSF",
+     "pause": true,
      "poll": 3,
      "tgs": "",
      "type": "ysf"
@@ -4321,6 +4431,7 @@
      "history": 10,
      "keep": 10,
      "low": false,
+     "pause": true,
      "poll": 3
     },
     "nc_skip": [],
@@ -4334,6 +4445,7 @@
       "nc_lists": [
        "ASL"
       ],
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "aslnodes",
@@ -4350,6 +4462,7 @@
        "STFU"
       ],
       "path": "/lh",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
       "tgs": "",
@@ -4362,6 +4475,7 @@
       "keep": 10,
       "low": false,
       "name": "D-STAR",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "dstar"
@@ -4372,6 +4486,7 @@
       "keep": 10,
       "low": false,
       "name": "FCS",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "fcs"
@@ -4385,6 +4500,7 @@
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "",
       "tgs": "",
@@ -4399,6 +4515,7 @@
       "keep": 10,
       "low": false,
       "name": "M17",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "m17"
@@ -4409,6 +4526,7 @@
       "keep": 10,
       "low": false,
       "name": "NXDN",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "nxdn"
@@ -4419,6 +4537,7 @@
       "keep": 10,
       "low": false,
       "name": "P25",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "p25"
@@ -4429,6 +4548,7 @@
       "keep": 10,
       "low": false,
       "name": "SvxLink NA",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "svx",
@@ -4447,6 +4567,7 @@
        "DMR"
       ],
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
       "tgs": "",
@@ -4460,6 +4581,7 @@
       "keep": 10,
       "low": false,
       "name": "YSF",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "ysf"
@@ -4502,6 +4624,7 @@
      "history": 10,
      "keep": 10,
      "low": false,
+     "pause": true,
      "poll": 3
     },
     "nc_skip": [],
@@ -4515,6 +4638,7 @@
       "nc_lists": [
        "ASL"
       ],
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "aslnodes",
@@ -4531,6 +4655,7 @@
        "STFU"
       ],
       "path": "/lh",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
       "tgs": "",
@@ -4543,6 +4668,7 @@
       "keep": 10,
       "low": false,
       "name": "D-STAR",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "dstar"
@@ -4553,6 +4679,7 @@
       "keep": 10,
       "low": false,
       "name": "FCS",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "fcs"
@@ -4566,6 +4693,7 @@
       "low": false,
       "name": "Ham United",
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "",
       "tgs": "",
@@ -4580,6 +4708,7 @@
       "keep": 10,
       "low": false,
       "name": "M17",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "m17"
@@ -4590,6 +4719,7 @@
       "keep": 10,
       "low": false,
       "name": "NXDN",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "nxdn"
@@ -4600,6 +4730,7 @@
       "keep": 10,
       "low": false,
       "name": "P25",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "p25"
@@ -4610,6 +4741,7 @@
       "keep": 10,
       "low": false,
       "name": "SvxLink NA",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "svx",
@@ -4628,6 +4760,7 @@
        "DMR"
       ],
       "path": "/socket.io",
+      "pause": true,
       "poll": 3,
       "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
       "tgs": "",
@@ -4641,6 +4774,7 @@
       "keep": 10,
       "low": false,
       "name": "YSF",
+      "pause": true,
       "poll": 3,
       "tgs": "",
       "type": "ysf"
