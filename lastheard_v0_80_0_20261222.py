@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.79.0"
+VERSION = "0.80.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -7065,6 +7065,19 @@ function afHtml(x,full){
       '</span><span class="g">'+tgCell(n,r)+'</span>'+(full?'<span class="anm" title="'+esc(fn)+'">'+esc(fn)+'</span>':'')+'</div>';
 }
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
+const DWELL=4000;
+function rowOrder(h){return (h.match(/ data-f="[^"]*"/g)||[]).join('');}
+function dwellPaint(el,h){
+  const o=rowOrder(h),now=Date.now();
+  if(el.rowOrder&&o!==el.rowOrder){
+    const wait=Math.max(el.movedAt||0,S.holdAt||0)+DWELL-now;
+    if(wait>0){if(!S.dwellT)S.dwellT=setTimeout(()=>{S.dwellT=0;paintActive();},wait+20);return false;}
+  }
+  if(o!==el.rowOrder){el.rowOrder=o;el.movedAt=now;}
+  el.innerHTML=h;return true;
+}
+function holdRows(e){if(e.target&&e.target.closest&&e.target.closest('#actl,#pgl'))S.holdAt=Date.now();}
+['pointerdown','pointermove','wheel','touchmove'].forEach(t=>document.addEventListener(t,holdRows,{capture:true,passive:true}));
 function paintActive(){
   if(S.bulk||S.paintQ)return;
   S.paintQ=requestAnimationFrame(()=>{S.paintQ=0;paintActiveNow();});
@@ -7079,7 +7092,7 @@ function paintActiveNow(){
   if(S.menuBtn&&l.contains(S.menuBtn)){paintPage();return;}
   S.actFit=actFit(F);setFit(a,S.actFit);
   const h=S.actHtml||'<div class="msg">Nothing heard yet.</div>';
-  if(S.actLast!==h){S.actLast=h;l.innerHTML=h;}
+  if(S.actLast!==h&&dwellPaint(l,h))S.actLast=h;
   paintPage();
 }
 function paintPage(){
@@ -7090,7 +7103,7 @@ function paintPage(){
     setFit(l,Object.assign({},f,{need:f.need+(nm?nm+2:0)}));
     $('pgname').textContent='Active now';
     const h=F.map(x=>afHtml(x,true)).join('');
-    if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}
+    if(S.pgLast!==h&&dwellPaint(l,h))S.pgLast=h;
     $('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
     $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':
         'Nothing heard yet - no network is running, or all are off in Settings, Active now.';
