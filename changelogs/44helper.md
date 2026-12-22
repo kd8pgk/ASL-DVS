@@ -1,6 +1,20 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_102_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_103_20261222.py`. Newest entries first.
+
+## 0.1.103 (2026-12-22)
+
+Reliability fixes from an external audit. Each point was checked against the code first. This is a release.
+
+- **An unexpected error in an action** now answers with a message on the page and a line in the Actions Log. Before, the connection just closed.
+- **A damaged `44helper.conf`** is moved aside as `44helper.conf.damaged-<date>` and 44helper starts with the default settings. Before, the service could not start. A port that is not a valid number falls back to 9997.
+- **Router port forward:** the rule is added, saved and loaded in one go. If it cannot be finished, the unfinished rule is removed from the router again. If only the reload failed, the page says the rule is saved, so it is not added twice.
+- **After a fix**, a check that was already running can no longer put the old result back on the page.
+- **wg0.conf:** `AllowedIPs = ::/0` on a line of its own is also removed when the tunnel has no IPv6 address (it stays when it is the only entry). Changing an address to /32 no longer matches part of a longer address.
+- **Installing and removing:** `systemctl` calls have a time limit and a clear message. Installing says so when the firewall port is open now but was not saved for the next reboot.
+- **Files** (sessions, firewall zones, backups, the service file) are written under a random temporary name, readable only by their owner until they are complete.
+- **Port fields** in the install steps accept 1 to 65535 only.
+- Unit states are matched by name when `systemctl` answers for fewer units than asked.
 
 ## 0.1.102 (2026-12-22)
 

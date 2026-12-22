@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.102"
+APP_VERSION = "0.1.103"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -668,11 +668,7 @@ def _sessions_persist(force: bool = False) -> None:
     _session_last_save[0] = now
     try:
         os.makedirs(_SESSION_STORE_DIR, mode=0o700, exist_ok=True)
-        tmp = _SESSION_STORE_FILE + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(sess_dump(_sessions, _boot_id()), f)
-        os.replace(tmp, _SESSION_STORE_FILE)
+        atomic_write(_SESSION_STORE_FILE, json.dumps(sess_dump(_sessions, _boot_id())), mode=0o600)
     except OSError as exc:
         log(f"WARNING: could not save sessions to {_SESSION_STORE_FILE}: {exc}")
 
@@ -725,12 +721,37 @@ def _login_record_success(client_ip: str) -> None:
     with _lock_lock:
         lock_ok(_lock_state, client_ip)
 
-def load_config() -> configparser.ConfigParser:
+def _config_defaults() -> configparser.ConfigParser:
     cfg = configparser.ConfigParser()
     cfg.read_dict(_DEFAULT_CONFIG)
+    return cfg
+
+def _read_config() -> configparser.ConfigParser:
+    cfg = _config_defaults()
+    try:
+        cfg.read(CONFIG_FILE, encoding="utf-8")
+        return cfg
+    except (configparser.Error, UnicodeDecodeError) as e:
+        aside = f"{CONFIG_FILE}.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            os.replace(CONFIG_FILE, aside)
+            log(f"WARNING: {CONFIG_FILE} is damaged ({type(e).__name__}). It was moved to {aside} and the default settings are in use.")
+        except OSError as exc:
+            log(f"WARNING: {CONFIG_FILE} is damaged and could not be moved aside ({exc}). The default settings are in use.")
+    return _config_defaults()
+
+def _own_port(cfg: configparser.ConfigParser) -> int:
+    text = cfg.get("server", "port", fallback="9997", raw=True).strip()
+    if text.isdecimal() and 1 <= int(text) <= 65535:
+        return int(text)
+    log(f"WARNING: the port in {CONFIG_FILE} is not a number from 1 to 65535, so 9997 is used")
+    return 9997
+
+def load_config() -> configparser.ConfigParser:
+    cfg = _config_defaults()
 
     if CONFIG_FILE.exists():
-        cfg.read(CONFIG_FILE)
+        cfg = _read_config()
     else:
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -1089,6 +1110,34 @@ def allmon3_sync(text, add=(), remove=(), own=""):
     return "\n".join(out) + "\n", notes
 
 
+def _open_own_port(port: int) -> tuple[str, str]:
+    mark, msg = open_firewall_port(port)
+    if mark == "+" and "firewalld zone" in msg:
+        zone = msg.split("firewalld zone ", 1)[1].split(" ", 1)[0]
+        try:
+            saved = subprocess.run(["firewall-cmd", "--permanent", "--zone=" + zone, f"--query-port={port}/tcp"],
+                                   capture_output=True, text=True, timeout=30).stdout.strip() == "yes"
+        except (OSError, subprocess.TimeoutExpired):
+            saved = False
+        if not saved:
+            return "!", (f"{port}/tcp is open in firewalld zone {zone} now, but it was not saved for the next reboot. "
+                         f"Run: sudo firewall-cmd --permanent --zone={zone} --add-port={port}/tcp")
+    return mark, msg
+
+def _systemctl_step(args: list[str], timeout: int = 60, must: bool = True) -> None:
+    cmd = "systemctl " + " ".join(args)
+    try:
+        r = subprocess.run(["systemctl"] + args, capture_output=True, text=True, timeout=timeout)
+        why = "" if r.returncode == 0 else (r.stderr or r.stdout or f"exit code {r.returncode}").strip()
+    except FileNotFoundError:
+        why = "systemctl was not found"
+    except subprocess.TimeoutExpired:
+        why = f"no answer after {timeout} seconds"
+    if why and must:
+        print(f"  [!] {cmd} failed: {why}")
+        print("  See: journalctl -u 44helper -n 50")
+        sys.exit(1)
+
 def install_service() -> None:
     if os.geteuid() != 0:
         print("Error: Installation requires root privileges. Run with 'sudo'.")
@@ -1142,18 +1191,15 @@ def install_service() -> None:
     _prune_pyc(INSTALL_DIR)
     _write_launcher()
 
-    with open(SYSTEMD_SERVICE_PATH, "w") as f:
-        f.write(SYSTEMD_SERVICE_CONTENT)
+    atomic_write(SYSTEMD_SERVICE_PATH, SYSTEMD_SERVICE_CONTENT, mode=0o644)
     print(f"  [+] Created service file at {SYSTEMD_SERVICE_PATH}")
 
-    cfg = configparser.ConfigParser()
-    cfg.read(CONFIG_FILE)
-    mark, msg = open_firewall_port(cfg.getint("server", "port", fallback=9997))
+    mark, msg = _open_own_port(_own_port(_read_config()))
     print(f"  [{mark}] {msg}")
     
-    subprocess.run(["systemctl", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "enable", "44helper.service"], check=True)
-    subprocess.run(["systemctl", "restart", "44helper.service"], check=True)
+    _systemctl_step(["daemon-reload"])
+    _systemctl_step(["enable", "44helper.service"])
+    _systemctl_step(["restart", "44helper.service"], timeout=180)
     print("  [+] Enabled and restarted 44helper.service")
     print("\nInstallation complete! View logs anytime using:")
     print("  journalctl -u 44helper -f")
@@ -1165,14 +1211,14 @@ def uninstall_service() -> None:
 
     print(f"Uninstalling {APP_HEADER}...")
 
-    subprocess.run(["systemctl", "disable", "--now", "44helper.service"], stderr=subprocess.DEVNULL)
+    _systemctl_step(["disable", "--now", "44helper.service"], timeout=180, must=False)
     print("  [-] Stopped and disabled 44helper.service")
 
     if os.path.exists(SYSTEMD_SERVICE_PATH):
         os.remove(SYSTEMD_SERVICE_PATH)
         print(f"  [-] Removed {SYSTEMD_SERVICE_PATH}")
 
-    subprocess.run(["systemctl", "daemon-reload"], stderr=subprocess.DEVNULL)
+    _systemctl_step(["daemon-reload"], must=False)
 
     targets = set()
     for link in (INSTALL_BIN_PATH, LEGACY_BIN_PATH):
@@ -1204,9 +1250,7 @@ def uninstall_service() -> None:
             pass
     _remove_launcher_if_unused()
 
-    cfg = configparser.ConfigParser()
-    cfg.read(CONFIG_FILE)
-    mark, msg = close_firewall_port(cfg.getint("server", "port", fallback=9997))
+    mark, msg = close_firewall_port(_own_port(_read_config()))
     print(f"  [{mark}] {msg}")
 
     print(f"\nUninstallation complete. {CONFIG_FILE} was left untouched.")
@@ -1359,11 +1403,7 @@ def _compare_before_write(dest_path: str, data_bytes: bytes) -> tuple[bool, str]
             existing = f.read()
         if existing == data_bytes:
             return False, "unchanged (skipped write)"
-    tmp_path = dest_path + ".tmp"
-    with open(tmp_path, "wb") as f:
-        f.write(data_bytes)
-    os.chmod(tmp_path, 0o600)
-    os.replace(tmp_path, dest_path)
+    atomic_write(dest_path, data_bytes, mode=0o600)
     return True, "written"
 
 FIREWALLD_ZONE = "44NetConnect"
@@ -1391,10 +1431,9 @@ def _zone_xml_write(zone: str, root: ET.Element) -> None:
     path = _zone_xml_path(zone)
     tree = ET.ElementTree(root)
     ET.indent(tree, space="  ")
-    tmp_path = path + ".tmp"
-    tree.write(tmp_path, encoding="utf-8", xml_declaration=True)
-    os.chmod(tmp_path, _ZONE_XML_MODE)
-    os.replace(tmp_path, path)
+    buf = io.BytesIO()
+    tree.write(buf, encoding="utf-8", xml_declaration=True)
+    atomic_write(path, buf.getvalue(), mode=_ZONE_XML_MODE)
 
 def _zone_xml_ensure_zone(zone: str) -> None:
     if not os.path.isfile(_zone_xml_path(zone)):
@@ -1426,8 +1465,27 @@ _FW_ZONE_INFO_LOCK = threading.Lock()
 def _fw_timeout(argv: list[str], timeout: int) -> int:
     return max(timeout, _FW_CMD_TIMEOUT) if argv and argv[0] == "firewall-cmd" else timeout
 
+_CACHE_LOCK = threading.Lock()
+
+def _cache_gen(cache: dict) -> int:
+    with _CACHE_LOCK:
+        return cache.get("gen", 0)
+
+def _cache_drop(cache: dict) -> None:
+    with _CACHE_LOCK:
+        cache.update(at=0.0, gen=cache.get("gen", 0) + 1)
+
+def _cache_put(cache: dict, gen: int, **values) -> None:
+    with _CACHE_LOCK:
+        cache.update(values, at=time.time() if cache.get("gen", 0) == gen else 0.0)
+
 def _reload_firewalld() -> dict:
-    _FW_ZONE_INFO_CACHE["at"] = 0.0
+    try:
+        return _reload_firewalld_now()
+    finally:
+        _cache_drop(_FW_ZONE_INFO_CACHE)
+
+def _reload_firewalld_now() -> dict:
     r = _run_argv(["firewall-cmd", "--reload"])
     if not r["success"] and _polkit_signature_crash(r["output"]):
         r2 = _run_argv(["systemctl", "kill", "-s", "HUP", "firewalld"])
@@ -1539,13 +1597,14 @@ def _firewalld_zone_info(zone: str = FIREWALLD_ZONE) -> dict | None:
     return info
 
 def _fw_zone_info_refresh(zone: str) -> None:
+    gen = _cache_gen(_FW_ZONE_INFO_CACHE)
     try:
         info = _firewalld_zone_info(zone)
     finally:
         with _FW_ZONE_INFO_LOCK:
             _FW_ZONE_INFO_CACHE["busy"] = False
     with _FW_ZONE_INFO_LOCK:
-        _FW_ZONE_INFO_CACHE.update(at=time.time(), zone=zone, info=info)
+        _cache_put(_FW_ZONE_INFO_CACHE, gen, zone=zone, info=info)
 
 def _firewalld_zone_info_cached(zone: str = FIREWALLD_ZONE) -> dict | None:
     with _FW_ZONE_INFO_LOCK:
@@ -1651,12 +1710,16 @@ def _installed_units_show(units: list[str]) -> dict[str, dict]:
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return res
     blocks = r.stdout.strip().split("\n\n")
-    for unit, block in zip(units, blocks):
+    by_id = len(blocks) != len(units)
+    for n, block in enumerate(blocks):
         kv = {}
         for line in block.splitlines():
             if "=" in line:
                 k, v = line.split("=", 1)
                 kv[k.strip()] = v.strip()
+        unit = kv.get("Id", "") if by_id else units[n]
+        if unit not in units:
+            continue
         res[unit] = {"load": kv.get("LoadState", "unknown"),
                      "active": kv.get("ActiveState", "unknown"),
                      "file": kv.get("UnitFileState", "")}
@@ -1774,7 +1837,7 @@ def _asl_reg_cached(force: bool = False) -> dict | None:
     return data
 
 def build_overview_data(cfg: configparser.ConfigParser, force: bool = False) -> dict:
-    my_port = cfg.getint("server", "port", fallback=9997)
+    my_port = _own_port(cfg)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         f_wg_conf = pool.submit(_parse_wg0_conf)
@@ -1894,7 +1957,8 @@ _OV_EP_CACHE: dict = {"at": 0.0, "data": []}
 
 def _ov_endpoint_findings_cached(force: bool = False) -> list[dict]:
     if force or time.time() - _OV_EP_CACHE["at"] >= _OV_HEALTH_TTL:
-        _OV_EP_CACHE.update(data=_ov_endpoint_findings(), at=time.time())
+        gen = _cache_gen(_OV_EP_CACHE)
+        _cache_put(_OV_EP_CACHE, gen, data=_ov_endpoint_findings())
     return list(_OV_EP_CACHE["data"])
 
 def _wg_pin_outdated() -> bool:
@@ -2100,8 +2164,9 @@ def _ov_health_findings(force: bool = False) -> list[dict]:
     now = time.time()
     if not force and now - _OV_HEALTH_CACHE["at"] < _OV_HEALTH_TTL:
         return list(_OV_HEALTH_CACHE["data"])
+    gen = _cache_gen(_OV_HEALTH_CACHE)
     data = _ov_health_compute()
-    _OV_HEALTH_CACHE.update(at=time.time(), data=data)
+    _cache_put(_OV_HEALTH_CACHE, gen, data=data)
     return list(data)
 
 def _ov_boot_finding(text: str | None) -> dict | None:
@@ -2256,9 +2321,8 @@ def _hl_read_conf() -> str | None:
         return None
 
 def _hl_done(res: dict) -> dict:
-    _OV_HEALTH_CACHE["at"] = 0.0
-    _OV_EP_CACHE["at"] = 0.0
-    _RS_ANSWER_CACHE["at"] = 0.0
+    for cache in (_OV_HEALTH_CACHE, _OV_EP_CACHE, _RS_ANSWER_CACHE):
+        _cache_drop(cache)
     _WG_EP_CACHE.clear()
     return res
 
@@ -2348,9 +2412,11 @@ def _wg_set_address32(text: str, target: str) -> str | None:
         if low.startswith("["):
             section = low
             continue
-        if section == "[interface]" and re.match(r"^\s*address\s*=", body, re.I) and target in body:
-            lines[i] = body.replace(target, new_addr, 1) + raw[len(body):]
-            return "".join(lines)
+        if section == "[interface]" and re.match(r"^\s*address\s*=", body, re.I):
+            changed, n = re.subn(r"(?<![0-9.])" + re.escape(target) + r"(?![0-9])", new_addr, body, count=1)
+            if n:
+                lines[i] = changed + raw[len(body):]
+                return "".join(lines)
     return None
 
 def _wg_add_keepalive(text: str) -> str | None:
@@ -2436,12 +2502,13 @@ def _wg_drop_v6_default(text: str) -> tuple[str, list[str]]:
         if ":" in addr:
             return text, []
     lines = text.splitlines(keepends=True)
-    section, dropped = "", []
+    section, dropped, peer, others, alone = "", [], 0, set(), []
     for i, raw in enumerate(lines):
         body = raw.rstrip("\r\n")
         low = body.split("#", 1)[0].strip().lower()
         if low.startswith("["):
             section = low
+            peer += 1
             continue
         m = _AIP_LINE_RE.match(body) if section == "[peer]" else None
         if not m:
@@ -2454,8 +2521,16 @@ def _wg_drop_v6_default(text: str) -> tuple[str, list[str]]:
                 keep.append(part)
                 continue
             (gone if net.version == 6 and net.prefixlen == 0 else keep).append(part)
+        if keep:
+            others.add(peer)
         if gone and keep:
             lines[i] = m.group(1) + ", ".join(keep) + m.group(3) + raw[len(body):]
+            dropped += gone
+        elif gone:
+            alone.append((i, peer, gone))
+    for i, owner, gone in alone:
+        if owner in others:
+            lines[i] = ""
             dropped += gone
     return ("".join(lines), dropped) if dropped else (text, [])
 
@@ -5819,13 +5894,15 @@ def _dispatch_guard_action(payload: dict) -> dict:
         return _guard_turn_on(tab, str(payload.get("unit", "")))
     return {"success": False, "output": f"Unknown guard action: {action}"}
 
+_PORT_RULE = (re.compile(r"[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]"), "use a number from 1 to 65535")
+
 _STEP_FIELD_RULES = {
     "callsign": (re.compile(r"[A-Za-z0-9-]{3,16}"), "use 3 to 16 letters, digits or -"),
     "dmrid": (re.compile(r"[0-9]{6,9}"), "use 6 to 9 digits"),
-    "port": (re.compile(r"[0-9]{1,5}"), "use a number from 1 to 65535"),
+    "port": _PORT_RULE,
     "branch": (re.compile(r"[A-Za-z0-9._/-]{1,100}"), "use letters, digits and . _ / -"),
     "username": (re.compile(r"[A-Za-z0-9._-]{1,32}"), "use 1 to 32 letters, digits and . _ -"),
-    "rx_port": (re.compile(r"[0-9]{1,5}"), "use a number from 1 to 65535"),
+    "rx_port": _PORT_RULE,
     "version": (re.compile(r"[0-9]{8}"), "use the 8-digit release date, for example 20260610"),
     "node": (re.compile(r"[0-9]{4,7}"), "use the 4 to 7 digit node number"),
     "hubpassword": (re.compile(r"[A-Za-z0-9._+=@%^~,:-]{0,64}"),
@@ -5852,7 +5929,7 @@ _STEP_FIELD_RULES = {
                   "use 3 to 20 letters, digits or -, for example W1ABC-N (a login of this node's own)"),
     "svx_monitor": (re.compile(r"([0-9]{1,9}(,[0-9]{1,9}){0,19})?"),
                     "use talkgroup numbers separated by commas, or leave it blank"),
-    "refl_port": (re.compile(r"[0-9]{1,5}"), "use a number from 1 to 65535"),
+    "refl_port": _PORT_RULE,
     "refl_key": (re.compile(r"[A-Za-z0-9._+=@%^~,:-]{6,64}"),
                  "use 6 to 64 letters, digits and . _ + = @ % ^ ~ , : - (no spaces, quotes, / or &)"),
     "refl_tg": (re.compile(r"[0-9]{1,9}"), "use a talkgroup number (0 for none)"),
@@ -10802,7 +10879,8 @@ _RS_ANSWER_CACHE: dict = {"at": 0.0, "data": (False, "")}
 def _resolved_answers_cached(force: bool = False) -> tuple[bool, str]:
     now = time.time()
     if force or now - _RS_ANSWER_CACHE["at"] > 20:
-        _RS_ANSWER_CACHE.update(at=now, data=_wg_resolved_answers())
+        gen = _cache_gen(_RS_ANSWER_CACHE)
+        _cache_put(_RS_ANSWER_CACHE, gen, data=_wg_resolved_answers())
     return _RS_ANSWER_CACHE["data"]
 
 def status_resolved_prereq(force: bool = False) -> dict:
@@ -14346,35 +14424,23 @@ def action_add_port_forward(cfg: configparser.ConfigParser, name: str, port: str
     if base is None:
         return {"success": False, "verified": False, "output": "Router access not configured/reachable."}
 
-    try:
-        r_add = subprocess.run(base + ["uci add firewall redirect"], capture_output=True, text=True, timeout=10)
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        return {"success": False, "verified": False, "output": f"ssh failed: {e}"}
-    new_id = r_add.stdout.strip()
-    if r_add.returncode != 0 or not new_id:
-        return {"success": False, "verified": False, "output": f"uci add failed: {(r_add.stdout + r_add.stderr).strip()}"}
-
     q = shlex.quote
-    cfg_id = f"firewall.{new_id}"
-    set_cmd = (
-        f"uci set {cfg_id}.name={q(name)} && "
-        f"uci set {cfg_id}.src='wireguard' && "
-        f"uci set {cfg_id}.src_dport={q(port)} && "
-        f"uci set {cfg_id}.dest='lan' && "
-        f"uci set {cfg_id}.dest_ip={q(pi_ip)} && "
-        f"uci set {cfg_id}.dest_port={q(port)} && "
-        f"uci set {cfg_id}.proto={q(proto)} && "
-        f"uci set {cfg_id}.target='DNAT' && "
-        f"uci commit firewall && "
-        f"/etc/init.d/firewall reload"
-    )
+    sets = " && ".join(f'uci set "firewall.$id.{key}="{q(value)}' for key, value in (
+        ("name", name), ("src", "wireguard"), ("src_dport", port), ("dest", "lan"), ("dest_ip", pi_ip),
+        ("dest_port", port), ("proto", proto), ("target", "DNAT")))
+    cmd = ('id=$(uci add firewall redirect) && [ -n "$id" ] || { echo "uci add failed"; exit 1; }; '
+           f'if {sets} && uci commit firewall; then /etc/init.d/firewall reload || exit 3; '
+           'else uci -q revert "firewall.$id"; echo "The unfinished rule was removed again."; exit 1; fi')
     try:
-        r_set = subprocess.run(base + [set_cmd], capture_output=True, text=True, timeout=15)
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        r = subprocess.run(base + [cmd], capture_output=True, text=True, timeout=25)
+    except subprocess.TimeoutExpired:
+        return {"success": False, "verified": False,
+                "output": "The router did not answer in time. The forward may have been added: check the router's list before you try again."}
+    except OSError as e:
         return {"success": False, "verified": False, "output": f"ssh failed: {e}"}
 
-    ok = r_set.returncode == 0
-    if ok:
+    ok = r.returncode == 0
+    if ok or r.returncode == 3:
         existing = cfg.get("tunnels", "tunnel.router.forwards", fallback="")
         entries = [e for e in existing.split(",") if e]
         entries.append(f"{name}:{port}/{proto}")
@@ -14382,8 +14448,11 @@ def action_add_port_forward(cfg: configparser.ConfigParser, name: str, port: str
         save_config(cfg)
         log(f"Added router port-forward: {name} {port}/{proto} -> {pi_ip}")
 
-    return {"success": ok, "verified": ok,
-            "output": (r_set.stdout + r_set.stderr).strip() or ("OK" if ok else "uci command failed")}
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode == 3:
+        out = (out + "\nThe forward is saved on the router, but its firewall did not reload. "
+                     "Restart the router's firewall; do not add the forward again.").strip()
+    return {"success": ok, "verified": ok, "output": out or ("OK" if ok else "uci command failed")}
 
 def check_model_b_verify(cfg: configparser.ConfigParser) -> dict:
     myip = check_myip()
@@ -14500,7 +14569,7 @@ def build_services_status(cfg: configparser.ConfigParser) -> dict:
         groups.setdefault(group, []).append({
             "label": label, "source": f"port {port}/{proto}", "active": listening, "flag_public": flag,
         })
-    my_port = cfg.getint("server", "port", fallback=9997)
+    my_port = _own_port(cfg)
     groups.setdefault("Dashboards (should stay private)", []).append({
         "label": "44helper (this dashboard)", "source": f"port {my_port}/tcp", "active": True, "flag_public": True,
     })
@@ -14649,7 +14718,7 @@ def build_ports_status(cfg: configparser.ConfigParser) -> dict:
     pi_mode = cfg.get("tunnels", "tunnel.pi.mode", fallback="")
     router_mode = cfg.get("tunnels", "tunnel.router.mode", fallback="")
 
-    my_port = cfg.getint("server", "port", fallback=9997)
+    my_port = _own_port(cfg)
     iax_port = _cfgr_bindport()
     reference = []
     for t in _PORTS_REFERENCE:
@@ -15363,7 +15432,7 @@ def _half_listening_tcp() -> set[int]:
 
 def _half_tool_ports() -> dict[int, str]:
     try:
-        own = _cfg.getint("server", "port", fallback=9997)
+        own = _own_port(_cfg)
     except Exception:
         own = 9997
     return {8989: "Dashboard", 9999: "sysmon", 8990: "instmon", own: "44helper"}
@@ -35306,7 +35375,7 @@ def _route_log(query: dict) -> tuple[int, str, bytes]:
 def _route_overview(query: dict) -> tuple[int, str, bytes]:
     if (query.get("force") or [""])[0] == "1":
         _detect_installed_products(force=True)
-        _OV_HEALTH_CACHE["at"] = 0.0
+        _cache_drop(_OV_HEALTH_CACHE)
         _ASL_REG_CACHE["at"] = 0.0
         return 200, "application/json", json.dumps(overview_shared(_cfg, force=True)).encode("utf-8")
     return 200, "application/json", json.dumps(overview_shared(_cfg)).encode("utf-8")
@@ -38371,11 +38440,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_failure(self, path: str, exc: Exception) -> None:
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        where = f" at {tb.tb_frame.f_code.co_name}:{tb.tb_lineno}" if tb is not None else ""
+        why = "" if isinstance(exc, subprocess.SubprocessError) else f": {exc}"
+        log(f"ERROR: {path} failed: {type(exc).__name__}{where}{why}")
+        text = f"44helper hit an unexpected error ({type(exc).__name__}). Details are in the Actions Log."
+        self._send(500, "application/json", json.dumps(
+            {"success": False, "verified": False, "output": text, "message": text}).encode("utf-8"))
+
     def _read_json_body(self) -> tuple[dict | None, bytes | None]:
-        length = int(self.headers.get("Content-Length", 0))
         try:
-            payload = json.loads(self.rfile.read(length) or b"{}")
-        except json.JSONDecodeError:
+            length = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(max(0, length)) or b"{}")
+        except ValueError:
             return None, b'{"success": false, "output": "bad JSON"}'
         return payload, None
 
@@ -38437,7 +38517,11 @@ class Handler(BaseHTTPRequestHandler):
 
         route_fn = _GET_ROUTES.get(path)
         if route_fn is not None:
-            status, content_type, body = route_fn(query)
+            try:
+                status, content_type, body = route_fn(query)
+            except Exception as exc:
+                self._send_failure(path, exc)
+                return
             self._send(status, content_type, body)
             return
 
@@ -38486,8 +38570,12 @@ class Handler(BaseHTTPRequestHandler):
             if err is not None:
                 self._send(400, "application/json", err)
                 return
-            result = handler_fn(payload, self)
-            self._send(200, "application/json", json.dumps(result).encode("utf-8"))
+            try:
+                body = json.dumps(handler_fn(payload, self)).encode("utf-8")
+            except Exception as exc:
+                self._send_failure(path, exc)
+                return
+            self._send(200, "application/json", body)
             return
 
         self._send(404, "text/plain; charset=utf-8", b"not found")
@@ -40319,7 +40407,7 @@ def main() -> None:
     _ensure_sudo_shim()
 
     host = _cfg.get("server", "host", fallback="0.0.0.0")
-    port = _cfg.getint("server", "port", fallback=9997)
+    port = _own_port(_cfg)
 
     log(f"{APP_HEADER} v{APP_VERSION} ({APP_STAGE}) starting on {host}:{port}")
     log("Serving plaintext HTTP only (no built-in TLS). Keep this on a "
