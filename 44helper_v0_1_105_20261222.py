@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.104"
+APP_VERSION = "0.1.105"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -10075,7 +10075,7 @@ def action_bt_status() -> dict:
     rfkill = _bt_rfkill()
     adapters = sorted(os.path.basename(d) for d in glob.glob("/sys/class/bluetooth/hci*") if ":" not in os.path.basename(d))
     service = bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() == "active"
-    d = {"missing": missing, "install_cmd": _bt_install_cmd(), "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
+    d = {"missing": missing, "install_cmd": _bt_install_cmd(), "masked": [u for u, _s in _bt_masked()], "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
          "service": service, "powered": False, "user": user, "users": bt_users(), "linger": False,
          "units": {}, "headless": os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA),
          "devices": [], "audio_note": ""}
@@ -10108,10 +10108,24 @@ def _bt_wireplumber_conf(lines: list) -> bool:
     lines.append(f"OK    Headless audio setting written ({path})")
     return True
 
+def _bt_masked() -> list[tuple[str, str]]:
+    out = []
+    for unit in ("hciuart.service", "bluetooth.service"):
+        state = bt_run(["systemctl", "is-enabled", unit])[1].strip().splitlines()
+        if state and state[0] in ("masked", "masked-runtime"):
+            out.append((unit, state[0]))
+    return out
+
 def _bt_setup(user: str) -> dict:
     lines = []
     ok = bt_step(lines, "Unblock the Bluetooth radio", ["rfkill", "unblock", "bluetooth"])
-    ok = bt_step(lines, "Start the bluetooth service", ["systemctl", "enable", "--now", "bluetooth"], 60) and ok
+    for unit, state in _bt_masked():
+        ok = bt_step(lines, f"Lift the block on {unit} (it was masked)",
+                     ["systemctl", "unmask"] + (["--runtime"] if state == "masked-runtime" else []) + [unit]) and ok
+        if unit == "hciuart.service":
+            bt_step(lines, "Start the Bluetooth chip's service", ["systemctl", "enable", "--now", unit], 60)
+    running = bt_step(lines, "Start the bluetooth service", ["systemctl", "enable", "--now", "bluetooth"], 60)
+    ok = running and ok
     uid = pwd.getpwnam(user).pw_uid
     ok = bt_step(lines, f"Keep {user}'s audio running without a login", ["loginctl", "enable-linger", user]) and ok
     ok = bt_step(lines, f"Start {user}'s service manager", ["systemctl", "start", f"user@{uid}.service"], 60) and ok
@@ -10120,7 +10134,10 @@ def _bt_setup(user: str) -> dict:
                   bt_user_argv(user, ["systemctl", "--user", "enable"] + list(_BT_UNITS)), 60) and ok
     ok = bt_step(lines, "Restart the audio services",
                   bt_user_argv(user, ["systemctl", "--user", "restart"] + list(_BT_UNITS)), 60) and ok
-    ok = bt_step(lines, "Power on the adapter", ["bluetoothctl", "power", "on"]) and ok
+    if running:
+        ok = bt_step(lines, "Power on the adapter", ["bluetoothctl", "power", "on"]) and ok
+    else:
+        lines.append("SKIP  Power on the adapter: the bluetooth service is not running, so the adapter cannot answer")
     if not ok:
         lines.append("Some steps failed. Fix the first FAIL and run Set up again.")
     return {"success": ok, "output": "\n".join(lines)}
@@ -31054,7 +31071,8 @@ function btRender(d) {
   if (d.rfkill.hard) box.appendChild(btRow('danger', 'The radio is blocked by a hardware switch.'));
   else if (d.rfkill.soft) box.appendChild(btRow('warn', 'The radio is blocked (rfkill). Set up unblocks it.'));
   box.appendChild(btRow(d.missing.length ? 'warn' : 'ok', d.missing.length ? 'Packages to install: ' + d.missing.join(', ') : 'Packages installed.'));
-  box.appendChild(btRow(d.service ? 'ok' : 'warn', d.service ? 'Bluetooth service running.' : 'Bluetooth service not running.'));
+  box.appendChild(btRow(d.service ? 'ok' : 'warn', d.service ? 'Bluetooth service running.' :
+    ((d.masked || []).length ? 'Bluetooth is blocked from starting (masked: ' + d.masked.join(', ') + '). Set up lifts the block.' : 'Bluetooth service not running.')));
   box.appendChild(btRow(d.powered ? 'ok' : 'warn', d.powered ? 'Adapter powered on.' : 'Adapter not powered on.'));
   if (!d.user) box.appendChild(btRow('danger', 'No ordinary login user to run the audio services.'));
   else box.appendChild(btRow(audio && d.linger && d.headless ? 'ok' : 'warn', audio && d.linger && d.headless ? 'Audio services running for ' + d.user + '.' : 'Audio not set up for ' + d.user + ' yet. Run Set up.'));

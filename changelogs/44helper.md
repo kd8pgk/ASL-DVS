@@ -1,6 +1,11 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_104_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_105_20261222.py`. Newest entries first.
+
+## 0.1.105 (2026-12-22)
+
+- **Bluetooth, Set up:** when the Bluetooth service is masked (blocked from ever starting), Set up now lifts the block and starts it. Before, it failed with "Unit bluetooth.service is masked" and then waited 30 seconds for an adapter that could not answer. The card says so before you press Set up.
+- If the service still does not start, powering on the adapter is skipped and the reason is shown.
 
 ## 0.1.104 (2026-12-22)
 

@@ -141,6 +141,45 @@ class Actions(unittest.TestCase):
         self.assertIn("--no-remove", cmd)
         self.assertTrue(h44._is_apt_mutating(cmd))
 
+    def setup_run(self, masked, starts=True):
+        calls = []
+
+        def run(argv, timeout=8):
+            calls.append(" ".join(argv))
+            if argv[:2] == ["systemctl", "is-enabled"]:
+                return (1, masked[argv[2]]) if argv[2] in masked else (0, "enabled")
+            if argv[:2] == ["systemctl", "unmask"]:
+                masked.pop(argv[-1])
+            if argv == ["systemctl", "enable", "--now", "bluetooth"] and ("bluetooth.service" in masked or not starts):
+                return 1, "it did not start"
+            return 0, ""
+        saved = {k: getattr(h44, k) for k in ("bt_run", "bt_user_argv", "_bt_wireplumber_conf")}
+        h44.bt_run, h44.bt_user_argv, h44._bt_wireplumber_conf = run, (lambda user, argv: argv), (lambda lines: True)
+        try:
+            return h44._bt_setup("root"), calls
+        finally:
+            for k, v in saved.items():
+                setattr(h44, k, v)
+
+    def test_setup_lifts_a_mask_first(self):
+        res, calls = self.setup_run({"bluetooth.service": "masked", "hciuart.service": "masked-runtime"})
+        self.assertTrue(res["success"], res["output"])
+        self.assertLess(calls.index("systemctl unmask bluetooth.service"), calls.index("systemctl enable --now bluetooth"))
+        self.assertIn("systemctl unmask --runtime hciuart.service", calls)
+        self.assertIn("Lift the block on bluetooth.service", res["output"])
+
+    def test_setup_unmasks_nothing_when_nothing_is_masked(self):
+        res, calls = self.setup_run({})
+        self.assertTrue(res["success"])
+        self.assertFalse([c for c in calls if "unmask" in c])
+        self.assertEqual(calls[-1], "bluetoothctl power on")
+
+    def test_setup_does_not_wait_for_an_adapter_without_the_service(self):
+        res, calls = self.setup_run({}, starts=False)
+        self.assertFalse(res["success"])
+        self.assertNotIn("bluetoothctl power on", calls)
+        self.assertIn("SKIP  Power on the adapter", res["output"])
+
 
 class SysMonCard(unittest.TestCase):
     def load(self, pattern, name):
