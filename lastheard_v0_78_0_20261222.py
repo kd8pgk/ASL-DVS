@@ -27,7 +27,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.77.0"
+VERSION = "0.78.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -7152,16 +7152,17 @@ function buildSettings(){
     if(seenG[gt])continue;
     seenG[gt]=1;grp=ids.filter(x=>nets[x].type===gt);const gk='_r-'+gt,on=grp.filter(x=>nets[x].enabled).length;
     h+='<div class="card refg"><div class="cardh"><h3>'+esc(REFG[gt])+' reflectors</h3><span class="note">'+grp.length+(grp.length===1?' reflector':' reflectors')+
-        ', '+on+' running</span>'+foldBtn(gk)+'</div><div class="refgin" id="g-'+gk+'"'+(folded(gk)?' hidden':'')+'>';
+        ', '+on+' running</span><label class="chk grun"><input type="checkbox" data-grun="'+esc(gt)+'"'+(on===grp.length?' checked':'')+
+        '> Running</label>'+foldBtn(gk)+'</div><div class="refgin" id="g-'+gk+'"'+(folded(gk)?' hidden':'')+'>';
    }
    for(const id of grp){const nd=nets[id],st=(S.nets[id]&&S.nets[id].status)||{state:'off',msg:''};
     const custom=!defs.includes(id)||(info.removable||[]).includes(id),auto=!!nd.auto;
     h+='<div class="card"><div class="cardh"><span class="dot '+esc(st.state)+'"></span><h3>'+esc(nd.name||id)+'</h3><span class="note">'+
-        esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':
+        esc((st.msg||st.state)+(nd.nc_group?' - from Node Controller':''))+'</span><label class="chk grun"><input type="checkbox" data-n="'+esc(id)+
+        '" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>'+(custom?'<button class="btn small" data-del="'+esc(id)+'">Remove</button>':
         '')+foldBtn(id)+'</div><div class="grid2" id="g-'+esc(id)+'"'+(folded(id)?' hidden':'')+'>';
     h+='<label for="f-'+id+'-name">Name</label><input id="f-'+id+'-name" type="text" data-n="'+esc(id)+'" data-f="name" value="'+esc(nd.name||'')+'">';
     h+=slider('f-'+id+'-fs','fs',nd.fs,'Text size','data-n="'+esc(id)+'" data-f="fs"');
-    h+='<span>On</span><label class="chk"><input type="checkbox" data-n="'+esc(id)+'" data-f="enabled"'+(nd.enabled?' checked':'')+'> Running</label>';
     h+='<label for="f-'+id+'-type">Feed type</label><select id="f-'+id+'-type" data-n="'+esc(id)+'" data-f="type">'+
         Object.keys(TYPES).map(t=>'<option value="'+t+'"'+(t===nd.type?' selected':'')+'>'+esc(TYPES[t])+'</option>').join('')+'</select>';
     (FIELDS[nd.type]||[]).forEach(f=>{h+=fieldHtml(id,nd,f);});
@@ -7178,6 +7179,7 @@ function buildSettings(){
   h+='<details class="card"><summary>How to find a feed address</summary><ol class="note"><li>On a computer, open the network\'s live Last Heard page in Chrome.</li><li>Press F12, open the Network tab, and pick Fetch/XHR (or WS).</li><li>Wait for a key-up, then click the request whose Preview lists callsigns.</li><li>Copy its address (right-click, Copy, Copy URL) into Feed address.</li><li>Choose "JSON address" for Fetch/XHR, or "socket.io feed" for WS, then Save.</li></ol></details>';
   h+='<div class="bar"><button class="btn primary" id="save">Save</button><button class="btn" id="revert">Undo changes</button><button class="btn" id="reset">Reset to defaults</button><span id="savemsg" class="note" role="status"></span></div>';
   $('set').innerHTML=h;
+  document.querySelectorAll('input[data-grun]').forEach(x=>grunSync(x.dataset.grun));
   const lm=S.lastMsg;if(lm&&(S.dirty||Date.now()<lm.until)){$('savemsg').textContent=lm.t;$('savemsg').style.color=lm.bad?'var(--red)':'';}
 }
 function keepScroll(fn){const y=window.scrollY;fn();window.scrollTo(0,y);}
@@ -7243,11 +7245,23 @@ function onSetInput(e){
   if(el.id==='actall'||el.dataset.actm){const a=d.active||(d.active={off:[],modes:[],all:false});if(!a.modes)a.modes=[];
     if(el.id==='actall')a.all=el.checked;else{a.modes=a.modes.filter(x=>x!==el.dataset.actm);if(!el.checked)a.modes.push(el.dataset.actm);}
     S.dirty=true;setMsg('Not saved yet');return;}
+  if(el.dataset.grun){const gt=el.dataset.grun;
+    Object.keys(d.networks).forEach(x=>{const nd=d.networks[x];if(nd.type!==gt)return;nd.enabled=el.checked;
+      document.querySelectorAll('input[data-f="enabled"]').forEach(i=>{if(i.dataset.n===x)i.checked=el.checked;});});
+    S.dirty=true;grunSync(gt);setMsg('Not saved yet');return;}
   const n=el.dataset.n,f=el.dataset.f;if(!n||!f)return;
   const nd=d.networks[n];
   nd[f]=el.type==='checkbox'?el.checked:f==='fs'?Number(el.value):el.value;
   S.dirty=true;setMsg('Not saved yet');
+  if(f==='enabled'&&nd.type)grunSync(nd.type);
   if(f==='type'){buildSettings();setMsg('Not saved yet');}
+}
+function grunSync(gt){
+  const box=[...document.querySelectorAll('input[data-grun]')].find(x=>x.dataset.grun===gt);if(!box)return;
+  const l=Object.values(draft().networks).filter(nd=>nd.type===gt),on=l.filter(nd=>nd.enabled).length;
+  box.checked=!!l.length&&on===l.length;box.indeterminate=on>0&&on<l.length;
+  const nt=box.closest('.cardh')&&box.closest('.cardh').querySelector('.note');
+  if(nt)nt.textContent=l.length+(l.length===1?' reflector':' reflectors')+', '+on+' running';
 }
 function slug(t){
   let b=String(t).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'net',x=b,i=2;

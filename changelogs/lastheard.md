@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_77_0_20261222.py`. Newest entries first.
+Current file: `lastheard_v0_78_0_20261222.py`. Newest entries first.
+
+## 0.78.0 (2026-12-22)
+
+- **Running sits in the header of every Settings card**, so it can be switched without opening the card: each network (AllStar, TGIF, Ham United, SvxLink, STFU and any added) and each reflector. A network or reflector that is not running is not checked at all: Last Heard makes no request for it until it is ticked again, and Node Controller's favorites never turn it back on.
+- **Each mode's reflector group has its own Running** (YSF, D-STAR, P25, NXDN, M17, FCS): it starts or stops every reflector of that mode at once. It shows a dash when only some are running, and the group's count follows.
+- Checked against the live networks: with every network and reflector unticked, Last Heard made no outside connection in a minute; with only SvxLink, YSF and M17 unticked, only those three stopped.
 
 ## 0.77.0 (2026-12-22)
 

@@ -3459,6 +3459,59 @@ class BandwidthCase(unittest.TestCase):
         self.assertEqual(waits, [5.0])
 
 
+class RunningCase(unittest.TestCase):
+    def test_unticking_running_stops_the_feed_and_it_stays_off(self):
+        started, stopped = [], []
+
+        class Fake(lh.Feed):
+            def run(self):
+                started.append(self.nid)
+                self.stopping.wait(30)
+                stopped.append(self.nid)
+        s = lh.default_settings()
+        for nid, nd in s["networks"].items():
+            nd["enabled"] = nid in ("svxlink", "tgif")
+        types = {nd["type"] for nd in s["networks"].values()}
+        old = dict(lh.FEEDS)
+        lh.FEEDS.clear()
+        try:
+            with unittest.mock.patch.dict(lh.FEED_CLASSES, {t: Fake for t in types}), \
+                    unittest.mock.patch.object(lh, "write_settings"):
+                lh.HUB.settings = s
+                lh.start_feeds()
+                self.assertEqual(sorted(lh.FEEDS), ["svxlink", "tgif"])
+                new = lh._deepcopy(s)
+                new["networks"]["svxlink"]["enabled"] = False
+                cur = lh.check_settings(new, s)
+                lh.apply_settings(cur)
+                self.assertEqual(sorted(lh.FEEDS), ["tgif"])
+                self.assertTrue(wait_for(lambda: "svxlink" in stopped))
+                self.assertEqual(lh.HUB.status["svxlink"]["state"], "off")
+                again = lh._deepcopy(cur)
+                lh.nc_fill(again, None)
+                self.assertFalse(again["networks"]["svxlink"]["enabled"])
+                new = lh._deepcopy(cur)
+                for nd in new["networks"].values():
+                    nd["enabled"] = False
+                lh.apply_settings(lh.check_settings(new, cur))
+                self.assertEqual(lh.FEEDS, {})
+                self.assertTrue(wait_for(lambda: "tgif" in stopped))
+        finally:
+            for f in list(lh.FEEDS.values()):
+                f.stop()
+            lh.FEEDS.clear()
+            lh.FEEDS.update(old)
+            lh.HUB.settings = lh.default_settings()
+
+    def test_page_has_running_on_every_card_and_group(self):
+        page = lh.PAGE
+        for bit in ("data-grun=\"'+esc(gt)+'\"", "function grunSync(", "box.indeterminate=on>0&&on<l.length",
+                    "'\" data-f=\"enabled\"'+(nd.enabled?' checked':'')+'> Running</label>'+(custom?",
+                    "S.dirty=true;grunSync(gt);"):
+            self.assertIn(bit, page)
+        self.assertNotIn("<span>On</span>", page)
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
