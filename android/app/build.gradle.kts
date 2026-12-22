@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersion = "0.17.16"
+val appVersion = "0.17.17"
 
 android {
     namespace = "io.github.kd8pgk.nodetalker"

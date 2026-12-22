@@ -1,55 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingHorizontal="20dp"
-    android:paddingTop="8dp">
+    android:layout_height="wrap_content">
 
-    <EditText
-        android:id="@+id/name"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:autofillHints="name"
-        android:hint="@string/field_name"
-        android:inputType="textCapWords"
-        android:maxLength="40"
-        android:minHeight="48dp" />
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="8dp">
 
-    <EditText
-        android:id="@+id/address"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:hint="@string/field_address"
-        android:importantForAutofill="no"
-        android:inputType="textUri"
-        android:maxLength="255"
-        android:minHeight="48dp" />
+        <EditText
+            android:id="@+id/name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:autofillHints="name"
+            android:hint="@string/field_name"
+            android:inputType="textCapWords"
+            android:maxLength="40"
+            android:minHeight="48dp" />
 
-    <EditText
-        android:id="@+id/port"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:hint="@string/field_port"
-        android:importantForAutofill="no"
-        android:inputType="number"
-        android:maxLength="5"
-        android:minHeight="48dp" />
+        <EditText
+            android:id="@+id/address"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/field_address"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:maxLength="255"
+            android:minHeight="48dp" />
 
-    <CheckBox
-        android:id="@+id/https"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="48dp"
-        android:text="@string/field_https" />
+        <EditText
+            android:id="@+id/port"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/field_port"
+            android:importantForAutofill="no"
+            android:inputType="number"
+            android:maxLength="5"
+            android:minHeight="48dp" />
 
-    <EditText
-        android:id="@+id/away"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:hint="@string/field_away"
-        android:importantForAutofill="no"
-        android:inputType="textUri"
-        android:maxLength="255"
-        android:minHeight="48dp" />
-</LinearLayout>
+        <CheckBox
+            android:id="@+id/https"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/field_https" />
+
+        <EditText
+            android:id="@+id/away"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/field_away"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:maxLength="255"
+            android:minHeight="48dp" />
+    </LinearLayout>
+</ScrollView>
