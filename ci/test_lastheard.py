@@ -1215,7 +1215,7 @@ class FcsCase(unittest.TestCase):
         self.assertEqual([feed.candidates(k[0], v, {}) for k, v in feed.watched()],
                          [["http://fcs001.xreflector.net"], ["http://fcs001.xreflector.net"]])
         it = dict(lh.fav_full(n["fcs-fcs002"]["favs"][0]), nets=["fcs-fcs002"])
-        self.assertEqual(lh.fav_body("nc", it, None, {}),
+        self.assertEqual(lh.fav_body(it, None, {}),
                          ({"action": "dvs-tune", "mode": "YSF", "tg": "900290", "name": "FCS002-90 America-Link"}, ""))
         self.assertEqual(lh.check_fav({"mode": "FCS", "num": "FCS003-15"}, "x")["num"], "900315")
 
@@ -1274,7 +1274,7 @@ class YsfCase(unittest.TestCase):
         self.assertEqual(lh.ysf_guess_url("[2001:db8::1]:42000"), "http://[2001:db8::1]")
         self.assertEqual(lh.ysf_guess_url("bad host:42000"), "")
         self.assertEqual(offer_nets(items[0], lh.default_settings()), ["ysf"])
-        body, err = lh.fav_body("nc", items[0], None, {})
+        body, err = lh.fav_body(items[0], None, {})
         self.assertEqual((body["action"], body["tg"], err), ("dvs-tune", "98.30.116.247:42002", ""))
         self.assertIs(lh.FEED_CLASSES["ysf"], lh.YsfFeed)
 
@@ -2049,19 +2049,19 @@ class TunerFallback(unittest.TestCase):
         with unittest.mock.patch.object(lh, "pick_tuner", return_value="nt"), \
                 unittest.mock.patch.object(lh, "tuner_call", side_effect=call), \
                 unittest.mock.patch.object(lh, "NT_FAV_CONF", self.nets_file()):
-            code, out = lh._tune_send("nc", {"action": "connect", "mode": "ASL", "node": "45192", "name": "ECR"}, "AllStar node 45192")
+            code, out = lh._tune_send({"action": "connect", "mode": "ASL", "node": "45192", "name": "ECR"}, "AllStar node 45192")
         self.assertEqual(code, 200)
         self.assertEqual(sent, [("nt", {"action": "fav-tune", "mode": "ASL", "num": "45192", "label": "ECR"})])
         self.assertIn("through Node Talker", out["message"])
         self.assertEqual(lh.current_tuner(), "Node Talker")
         with unittest.mock.patch.object(lh, "pick_tuner", return_value="nc"), \
                 unittest.mock.patch.object(lh, "tuner_call", side_effect=call):
-            code, out = lh._tune_send("nc", {"action": "svx-tune", "tg": "9050", "name": "ECR"}, "SvxLink TG 9050", "svx")
+            code, out = lh._tune_send({"action": "svx-tune", "tg": "9050", "name": "ECR"}, "SvxLink TG 9050", "svx")
         self.assertEqual((code, sent[-1]), (200, ("nc", {"action": "svx-tune", "tg": "9050", "name": "ECR"})))
         self.assertEqual(out["message"], "Tuned ECR")
         with unittest.mock.patch.object(lh, "pick_tuner", return_value=""), \
                 unittest.mock.patch.object(lh, "tuner_call", side_effect=call):
-            code, out = lh._tune_send("nc", {"action": "svx-tune", "tg": "9050"}, "SvxLink TG 9050")
+            code, out = lh._tune_send({"action": "svx-tune", "tg": "9050"}, "SvxLink TG 9050")
         self.assertEqual(code, 503)
         self.assertIn("Neither Node Controller nor Node Talker", out["error"])
         self.assertEqual(len(sent), 2)
@@ -2329,7 +2329,7 @@ class FeedCase(unittest.TestCase):
         self.assertEqual(page.count('data-actp aria-pressed="false"'), 3)
         self.assertIn('<span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actp', page)
         self.assertIn('<b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp', page)
-        self.assertIn("'<div class=\"lab\"><span>Active now</span>'+PAUSE_BTN+'</div><div id=\"actl\"></div>'", page)
+        self.assertIn("'<div class=\"lab\"><span>Active now</span>'+PAUSE_BTN+'</div><div class=\"actdown\" hidden></div><div id=\"actl\"></div>'", page)
         self.assertIn("$('pause').addEventListener('click',togglePause);", page)
         self.assertIn("const HOLD={add:1,upd:1,fd:1,air:1,bd:1},PAUSE_MAX=3000;", page)
         self.assertNotIn("pgtools').innerHTML", page)
@@ -2572,7 +2572,7 @@ class AllStarStats(unittest.TestCase):
         self.assertEqual(old["favs_more"], ["FCS", "EchoLink"])
         out = lh.check_net_favs(old["networks"]["aslfav"]["favs"], "AllStar")
         self.assertEqual([(f["mode"], f["num"]) for f in out], [("ASL", "45192"), ("EchoLink", "927382"), ("EchoLink", "746258")])
-        body, err = lh.fav_body("x", lh.fav_full(out[1]), None, None)
+        body, err = lh.fav_body(lh.fav_full(out[1]), None, None)
         self.assertEqual(body, {"action": "connect", "mode": "EchoLink", "node": "927382", "name": "ECR"})
 
     def test_no_nodes_needs_setup(self):
@@ -3188,20 +3188,20 @@ class FavoritesCase(unittest.TestCase):
     def test_node_controller_mapping(self):
         fav = {"lists": {}, "servers": [{"name": "TGIF Two", "address": "prime.tgif.network:62031", "url": ""}]}
         items = lh.fav_items(self.conf)
-        body, err = lh.fav_body("nc", items[0], fav, {})
+        body, err = lh.fav_body(items[0], fav, {})
         self.assertEqual(body["net"], {"name": "TGIF Two", "address": "prime.tgif.network:62031",
                                        "password": "", "url": ""})
-        self.assertIsNone(lh.fav_body("nc", items[2], fav, {})[0])
-        self.assertEqual(lh.fav_body("nc", items[5], fav, {})[0],
+        self.assertIsNone(lh.fav_body(items[2], fav, {})[0])
+        self.assertEqual(lh.fav_body(items[5], fav, {})[0],
                          {"action": "connect", "mode": "EchoLink", "node": "9999", "name": "Echo test"})
-        self.assertEqual(lh.fav_body("nc", items[7], fav, {})[0],
+        self.assertEqual(lh.fav_body(items[7], fav, {})[0],
                          {"action": "dvs-tune", "mode": "YSF", "tg": "US-AMERICA", "name": "America Link"})
-        self.assertEqual(lh.fav_body("nc", items[9], fav, {})[0],
+        self.assertEqual(lh.fav_body(items[9], fav, {})[0],
                          {"action": "m17-connect", "reflector": "M17-USA", "module": "C", "name": "M17 USA"})
-        self.assertIn("Zello", lh.fav_body("nc", items[10], fav, {})[1])
+        self.assertIn("Zello", lh.fav_body(items[10], fav, {})[1])
         general = dict(items[0], net="")
-        self.assertEqual(lh.fav_body("nc", general, fav, {"server": "TGIF Two"})[0]["net"]["name"], "TGIF Two")
-        self.assertIsNone(lh.fav_body("nc", general, fav, {})[0])
+        self.assertEqual(lh.fav_body(general, fav, {"server": "TGIF Two"})[0]["net"]["name"], "TGIF Two")
+        self.assertIsNone(lh.fav_body(general, fav, {})[0])
 
 
 class TuneCase(unittest.TestCase):
@@ -3623,6 +3623,114 @@ class PauseCase(unittest.TestCase):
             self.assertIn(bit, page)
 
 
+class AuditFixes(unittest.TestCase):
+    def test_a_damaged_settings_file_is_kept(self):
+        for text in ('{"networks": {"tgif": ', "[1, 2]", "null"):
+            with open(lh.CONF_PATH, "w") as fh:
+                fh.write(text)
+            self.assertEqual(lh.load_settings()["networks"].keys(), lh.default_settings()["networks"].keys())
+            self.assertFalse(os.path.exists(lh.CONF_PATH))
+            folder, base = os.path.split(lh.CONF_PATH)
+            kept = [os.path.join(folder, x) for x in os.listdir(folder) if x.startswith(base + ".damaged-")]
+            self.assertEqual(len(kept), 1)
+            with open(kept[0]) as fh:
+                self.assertEqual(fh.read(), text)
+            os.remove(kept[0])
+
+    def test_a_failed_favorites_update_is_tried_again(self):
+        path, calls, mem = os.path.join(TMP, "sync.conf"), [], {}
+        with open(path, "w") as fh:
+            fh.write("x")
+
+        def fill(s):
+            calls.append(1)
+            if len(calls) < 3:
+                raise OSError("disk full")
+            return False
+        with unittest.mock.patch.object(lh, "NC_CONF", path), unittest.mock.patch.object(lh, "nc_fill", fill), \
+                unittest.mock.patch.object(lh, "log") as said:
+            for _ in range(5):
+                lh.nc_sync_step(mem)
+        self.assertEqual((len(calls), said.call_count), (3, 1))
+
+    def test_two_saves_at_once_do_not_undo_each_other(self):
+        lh.HUB.settings = lh.default_settings()
+        wrote, inside = [], []
+
+        def write(s):
+            inside.append(1)
+            self.assertEqual(len(inside), 1)
+            time.sleep(0.05)
+            wrote.append(s["n"])
+            inside.pop()
+            return True
+
+        def check(body, cur):
+            return dict(cur, n=cur.get("n", 0) + 1)
+
+        def apply(s):
+            lh.HUB.settings = s
+        h = unittest.mock.Mock()
+        with unittest.mock.patch.multiple(lh, write_settings=write, check_settings=check, apply_settings=apply,
+                                          nc_fill=lambda s: False):
+            ts = [threading.Thread(target=lh.Handler.post_settings, args=(h, {})) for _ in range(4)]
+            [x.start() for x in ts]
+            [x.join() for x in ts]
+        lh.HUB.settings = lh.default_settings()
+        self.assertEqual(wrote, [1, 2, 3, 4])
+
+    def test_an_answer_without_a_list_is_an_error(self):
+        for data, want in (({"error": "gone"}, "error"), ({"a": {"b": 1}}, "error"), ([], "live"), ({}, "live"),
+                           ({"data": []}, "live"), ({"data": {"rows": []}}, "live")):
+            f = lh.JsonPollFeed("x", {"url": "http://192.0.2.1/", "type": "json"})
+            said = []
+            with unittest.mock.patch.object(lh, "http_get_json", lambda *a, **k: data), \
+                    unittest.mock.patch.object(f, "status", lambda s, m="": (said.append(s), f.stopping.set())):
+                f.run()
+            self.assertEqual(said, [want], data)
+
+    def test_down_time_lasts_until_it_is_live_again(self):
+        hub = lh.Hub()
+        with unittest.mock.patch.object(lh.time, "time", lambda: 1000):
+            hub.set_status("x", "error", "a")
+        with unittest.mock.patch.object(lh.time, "time", lambda: 1090):
+            hub.set_status("x", "connecting", "b")
+            hub.set_status("x", "error", "c")
+            self.assertEqual((hub.status["x"]["down"], hub.status["x"]["since"]), (1000, 1090))
+            hub.set_status("x", "live", "")
+            self.assertNotIn("down", hub.status["x"])
+            hub.set_status("x", "error", "a")
+            self.assertEqual(hub.status["x"]["down"], 1090)
+
+    def test_many_closed_pages_start_one_timer(self):
+        runs = []
+        with unittest.mock.patch.object(lh, "start_feeds", lambda: runs.append(1)), \
+                unittest.mock.patch.object(lh, "VIEW_GRACE_SEC", -0.3), \
+                unittest.mock.patch.object(lh.FEEDS_LIVE, "is_set", lambda: True):
+            before = threading.active_count()
+            for _ in range(30):
+                lh.views_changed_later()
+            self.assertLessEqual(threading.active_count(), before + 1)
+            time.sleep(0.6)
+            lh.views_changed_later()
+            time.sleep(0.5)
+        self.assertEqual(len(runs), 2)
+
+    def test_the_login_page_says_when_https_did_not_start(self):
+        try:
+            for note in ("", "HTTPS could not start"):
+                lh._page_cache.clear()
+                with unittest.mock.patch.object(lh, "_TLS_NOTE", note):
+                    self.assertIn('id="tlsnote">%s</div>' % note, lh.render_page("n").decode())
+        finally:
+            lh._page_cache.clear()
+
+    def test_page_script(self):
+        page = lh.PAGE
+        self.assertEqual(page.count("signal:tuneStop()"), 2)
+        self.assertIn("not saved yet');return;}\n     S.dirty=false", page)
+
+
 class HttpCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -3747,6 +3855,15 @@ class HttpCase(unittest.TestCase):
         self.assertNotIn("tune", json.loads(body))
         st, _, _ = self.req("GET", "/api/tune-status")
         self.assertEqual(st, 401)
+
+    def test_the_cookie_is_secure_behind_an_https_proxy(self):
+        on = unittest.mock.patch.dict(lh.HUB.settings["server"], {"allow_wan": True})
+        on.start()
+        self.addCleanup(on.stop)
+        for proto, want in (("https", True), ("http", False)):
+            _, h, _ = self.req("POST", "/api/login", {"password": "right"},
+                               {"X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": proto})
+            self.assertEqual("; Secure" in h["Set-Cookie"], want)
 
     def test_whoami_does_not_renew(self):
         cookie = self.login()

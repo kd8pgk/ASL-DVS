@@ -1,6 +1,19 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_80_0_20261222.py`. Newest entries first.
+Current file: `lastheard_v0_81_0_20261222.py`. Newest entries first.
+
+## 0.81.0 (2026-12-22)
+
+Fixes from an outside code review. This is a release: behaviour changes.
+
+- **A damaged settings file is kept.** Last Heard started with its defaults and could then write them over the damaged file. It now moves that file aside as `....damaged-<date>` next to the settings and says so in the log.
+- **"Not answering" on Active now.** A network or reflector mode that has not answered for a minute is named under the heading with the time it stopped, so old rows are not taken for current ones.
+- **Editing while a save is running** no longer loses what you changed after pressing Save; the page says it is not saved yet.
+- **Two saves at the same moment**, or a save during the update from Node Controller's favorites, can no longer undo each other. An update from the favorites that fails is tried again every minute (it waited for the next change).
+- **The login page says when HTTPS could not start** and the password would go unencrypted. It was only in the log.
+- **A tune with no answer gives up after 4 minutes** and the buttons work again.
+- A timed feed whose answer has no list in it is shown as an error, not as live. A dashboard page that cannot be read to the end is noted in the log once.
+- The login cookie is marked Secure behind an HTTPS proxy. Many pages closing at once start one timer, not one each.
 
 ## 0.80.0 (2026-12-22)
 

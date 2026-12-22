@@ -16,7 +16,7 @@ import test_lastheard as T
 lh = T.lh
 GOLDEN = os.path.join(HERE, "fixtures", "lastheard", "golden.json")
 NOW = T.utc(2026, 12, 17, 18, 0, 25)
-VOLATILE = {"version", "since", "now"}
+VOLATILE = {"version", "since", "now", "down"}
 FAVS = T.YSF_FAVS + T.DSTAR_FAVS + T.TG_FAVS
 
 
