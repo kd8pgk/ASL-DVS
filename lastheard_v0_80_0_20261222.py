@@ -7110,7 +7110,7 @@ function paintPage(){
     return;
   }
   setFit(l,favFit());$('pgname').textContent='Favorites';const items=(S.favs&&S.favs.items)||[],now=Date.now()/1000;
-  const h=favOrder().map(i=>favHtml(items[i],i,now)).join('');if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;}$('pgcount').textContent=items.length||'';
+  const h=favOrder().map(i=>favHtml(items[i],i,now)).join('');if(S.pgLast!==h){S.pgLast=h;l.innerHTML=h;l.rowOrder='';}$('pgcount').textContent=items.length||'';
   $('pgmsg').textContent=items.length?'Tunes go to '+tunerName():'No favorites yet - add them on the network cards in Settings, or import them from Node Controller there.';
 }
 function repaintTune(){
