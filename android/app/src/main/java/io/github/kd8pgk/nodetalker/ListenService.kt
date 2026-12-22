@@ -147,6 +147,8 @@ class ListenService : Service() {
     private var mic: Mic? = null
     private val route by lazy { MicRoute(this) }
     private val setupLock = Any()
+    private val cues by lazy { CuePlayer(handler) }
+    @Volatile private var byButton = false
     private val rxGap = RxGap()
     @Volatile var keySeq = 0
         private set
@@ -162,8 +164,10 @@ class ListenService : Service() {
         if (talking && keyed) {
             Talk.emit("{\"ev\":\"guard\"}")
             unkey()
+            if (byButton) endCue(Cue.ENDED)
         }
     }
+    private val warnRun = Runnable { if (talking && keyed && byButton) cues.play(Cue.WARNING, true, 0) }
     private val unmute = Runnable { if (!talking) Listen.muted = false }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -365,7 +369,10 @@ class ListenService : Service() {
                 if (talkWanted && g == talkGen) talkFailed(e)
             }
             ws = null
-            if (talking) stopTalk()
+            if (talking) {
+                stopTalk()
+                if (byButton) endCue(Cue.ENDED)
+            }
             c.close()
             val was = Talk.open
             Talk.open = false
@@ -402,8 +409,17 @@ class ListenService : Service() {
                     talkWriteFailed(e)
                 }
                 if (guardMs > 0 && talking) handler.postDelayed(guardRun, guardMs)
+                if (byButton && talking) {
+                    val seq = keySeq
+                    handler.postDelayed({ if (talking && seq == keySeq) cues.play(Cue.READY, true, 0) }, m.optLong("lead_ms", 0))
+                    val warn = Cue.warnAfter(guardMs, m.optDouble("tot", 0.0))
+                    if (warn > 0) handler.postDelayed(warnRun, warn)
+                }
             }
-            "denied", "unkeyed" -> if (talking) stopTalk()
+            "denied", "unkeyed" -> if (talking) {
+                stopTalk()
+                if (byButton) endCue(if (m.optString("ev") == "denied") Cue.REFUSED else Cue.ENDED)
+            }
         }
         Talk.emit(t)
     }
@@ -419,6 +435,7 @@ class ListenService : Service() {
             return false
         }
         val seq = ++keySeq
+        byButton = button
         synchronized(talkLock) {
             talking = true
             keyed = false
@@ -431,6 +448,7 @@ class ListenService : Service() {
         txFailSent = false
         handler.removeCallbacks(unmute)
         handler.removeCallbacks(guardRun)
+        handler.removeCallbacks(warnRun)
         Listen.muted = true
         if (headsetOnly) {
             route.on()
@@ -467,10 +485,16 @@ class ListenService : Service() {
         handler.post { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
     }
 
+    fun refusedCue() = cues.play(Cue.REFUSED, false, 0)
+
+    private fun endCue(cue: Cue) = cues.play(cue, false, AFTER_CALL_MS)
+
     private fun stopFor(seq: Int, text: Int) {
         synchronized(setupLock) {
             if (!talking || seq != keySeq) return
+            val onAir = keyed
             endKey()
+            if (byButton) endCue(if (onAir) Cue.ENDED else Cue.REFUSED)
         }
         micRefused(text)
     }
@@ -540,6 +564,7 @@ class ListenService : Service() {
             }
             rxGap.unkeyed(SystemClock.elapsedRealtime())
             handler.removeCallbacks(guardRun)
+            handler.removeCallbacks(warnRun)
             mic?.stop()
             mic = null
             route.off()
@@ -1004,6 +1029,7 @@ class ListenService : Service() {
         const val ACTION_TALK = "io.github.kd8pgk.nodetalker.TALK"
         const val ACTION_TALK_CLOSE = "io.github.kd8pgk.nodetalker.TALK_CLOSE"
         private const val PRE_KEY_FRAMES = 25
+        private const val AFTER_CALL_MS = 1000L
         const val EXTRA_NODE = "node"
         const val EXTRA_SRC = "src"
         const val EXTRA_WHY = "why"

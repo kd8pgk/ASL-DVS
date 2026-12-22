@@ -1,6 +1,23 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.16`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.18`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.18 (2026-12-22)
+
+Sound cues for the headset button, so you know what it did with the screen off.
+
+- **One high beep:** you are on the air, talk now.
+- **Two low buzzes:** not transmitting (the node is busy or refused, waiting after receive, the talk channel is not open, or no headset mic).
+- **Two quick beeps:** 10 seconds left before the guard time or the node's time-out.
+- **Three falling tones:** the transmission ended by itself (guard time, time-out, lost connection, lost mic, PPT locked).
+- Letting go of the button makes no sound. The Talk button on the page is unchanged.
+- The beeps play in the headset, at call volume while transmitting and media volume otherwise.
+- Not yet tried with a real headset.
+
+## 0.17.17 (2026-12-22)
+
+- **The node list works in landscape.** The list is on the left and the buttons and settings on the right, and that side scrolls, so nothing at the bottom is cut off. Upright it looks the same, and the buttons scroll if they do not fit (a small screen or large text).
+- The add and edit node box scrolls too.
 
 ## 0.17.16 (2026-12-22)
 
