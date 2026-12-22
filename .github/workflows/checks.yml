@@ -50,6 +50,11 @@ jobs:
         run: python3 ci/test_log_collect.py
       - name: Bluetooth tab tests (44helper)
         run: python3 ci/test_h44_bluetooth.py
+      - name: Install progress tests (44helper)
+        run: python3 ci/test_h44_progress.py
+
+      - name: 44helper reliability tests (external audit)
+        run: python3 ci/test_h44_reliability.py
       - name: Identity card set tests (44helper)
         run: python3 ci/test_h44_identity.py
       - name: SvxLink callsign suffix tests (44helper)

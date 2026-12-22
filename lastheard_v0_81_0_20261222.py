@@ -28,8 +28,8 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.80.0"
-DATE_STR = "2026-12-18"
+VERSION = "0.81.0"
+DATE_STR = "2026-12-22"
 APP_NAME = "Last Heard"
 PORT = 8992
 
@@ -1468,6 +1468,16 @@ def check_active(v, nets):
                  "hide": v.get("hide") is True, "rows": act_rows(v)}, **check_look(v))
 
 
+def settings_set_aside(path):
+    kept = "%s.damaged-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    try:
+        os.replace(path, kept)
+    except OSError as e:
+        log_event("Settings: could not keep the damaged file: %s" % e, "err")
+        return
+    log_event("Settings: the damaged file is kept as %s" % kept, "warn")
+
+
 def load_settings():
     s = default_settings()
     disk = None
@@ -1477,13 +1487,18 @@ def load_settings():
                 disk = json.load(f)
             if path != CONF_PATH:
                 log_event("Settings: read %s from an older version; Save writes %s" % (path, CONF_PATH), "warn")
-            break
         except FileNotFoundError:
             continue
         except Exception as e:
             log_event("Settings: could not read %s (%s); using defaults" % (path, e), "warn")
+            settings_set_aside(path)
             return s
-    if not isinstance(disk, dict):
+        if not isinstance(disk, dict):
+            log_event("Settings: %s does not hold settings; using defaults" % path, "warn")
+            settings_set_aside(path)
+            return s
+        break
+    if disk is None:
         return s
     nets = disk.get("networks")
     if isinstance(nets, dict):
@@ -1748,6 +1763,9 @@ def write_settings(s):
     body = json.dumps(s, indent=2, sort_keys=True) + "\n"
     os.makedirs(CONFIG_DIR, exist_ok=True)
     return atomic_write(CONF_PATH, body, mode=0o600, skip_same=True)
+
+
+SETTINGS_LOCK = threading.Lock()
 
 
 def apply_settings(new):
@@ -2027,7 +2045,10 @@ class Hub:
             cur = self.status.get(nid)
             if cur and cur["state"] == state and cur["msg"] == msg:
                 return
-            self.status[nid] = {"state": state, "msg": msg, "since": int(time.time())}
+            now = int(time.time())
+            self.status[nid] = {"state": state, "msg": msg, "since": now}
+            if state in ("error", "connecting"):
+                self.status[nid]["down"] = (cur or {}).get("down") or now
             st = dict(self.status[nid])
         self.broadcast({"e": "st", "n": nid, "s": st})
 
@@ -2756,6 +2777,12 @@ def find_records(data, depth=0):
     return []
 
 
+def has_list(data, depth=0):
+    if isinstance(data, list):
+        return True
+    return isinstance(data, dict) and depth <= 6 and any(has_list(v, depth + 1) for v in data.values())
+
+
 class JsonPollFeed(Feed):
     def run(self):
         url = self.nd.get("url") or ""
@@ -2766,10 +2793,13 @@ class JsonPollFeed(Feed):
         utc = self.nd.get("utc", True)
         while not self.stopping.is_set():
             try:
-                recs = find_records(http_get_json(url, timeout=15))
+                data = http_get_json(url, timeout=15)
+                recs = find_records(data)
                 rows = [r for r in (generic_row(x, utc) for x in recs) if r]
                 if recs and not rows:
                     self.status("error", "Data found, but no callsign / talkgroup fields in it")
+                elif data and not has_list(data):
+                    self.status("error", "The answer has no list of key-ups in it")
                 else:
                     self.status("live", "Live (every %ds)" % every)
                     self.emit_many(rows)
@@ -2849,12 +2879,18 @@ def head_field(h):
     return None
 
 
+_HTML_TROUBLE = set()
+
+
 def parse_html(p, html):
     try:
         p.feed(html)
         p.close()
-    except Exception:
-        pass
+    except Exception as e:
+        what = "%s: %s" % (type(e).__name__, str(e)[:120])
+        if what not in _HTML_TROUBLE and len(_HTML_TROUBLE) < 20:
+            _HTML_TROUBLE.add(what)
+            log("A dashboard page could not be read to the end (%s)", what)
     return p
 
 
@@ -4838,11 +4874,30 @@ def views_changed():
         start_feeds()
 
 
+_LATER = {"at": 0.0, "on": False}
+_LATER_LOCK = threading.Lock()
+
+
+def _later_run():
+    while True:
+        with _LATER_LOCK:
+            wait = _LATER["at"] - time.monotonic()
+            if wait <= 0:
+                _LATER["on"] = False
+                break
+        time.sleep(wait)
+    start_feeds()
+
+
 def views_changed_later():
-    if FEEDS_LIVE.is_set():
-        t = threading.Timer(VIEW_GRACE_SEC + 0.5, start_feeds)
-        t.daemon = True
-        t.start()
+    if not FEEDS_LIVE.is_set():
+        return
+    with _LATER_LOCK:
+        _LATER["at"] = time.monotonic() + VIEW_GRACE_SEC + 0.5
+        if _LATER["on"]:
+            return
+        _LATER["on"] = True
+    threading.Thread(target=_later_run, daemon=True, name="views-later").start()
 
 
 def housekeeping_loop():
@@ -5565,31 +5620,38 @@ def nc_fill(settings, fav=None):
 
 
 
-def nc_sync_loop():
-    seen = None
-    while True:
-        time.sleep(NC_SYNC_SEC)
-        try:
-            path = NC_CONF
-            st = os.stat(path)
-            stamp = (path, st.st_mtime_ns, st.st_size)
-        except OSError:
-            continue
-        if stamp == seen:
-            continue
-        first = seen is None
-        seen = stamp
-        if not first:
-            HUB.broadcast({"e": "cfg"})
-        try:
+def nc_sync_step(mem):
+    try:
+        st = os.stat(NC_CONF)
+        stamp = (NC_CONF, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return
+    seen, failed = mem.get("seen"), mem.get("failed", False)
+    if stamp == seen and not failed:
+        return
+    mem["seen"] = stamp
+    if seen is not None and stamp != seen:
+        HUB.broadcast({"e": "cfg"})
+    try:
+        with SETTINGS_LOCK:
             with HUB.lock:
                 s = _deepcopy(HUB.settings)
             if nc_fill(s):
                 write_settings(s)
                 apply_settings(s)
                 log_event("Settings: talkgroups updated from Node Controller's favorites")
-        except Exception as e:
-            log("nc sync: %s", e)
+        mem["failed"] = False
+    except Exception as e:
+        if not failed or stamp != seen:
+            log("nc sync: %s; trying again every minute", e)
+        mem["failed"] = True
+
+
+def nc_sync_loop():
+    mem = {}
+    while True:
+        time.sleep(NC_SYNC_SEC)
+        nc_sync_step(mem)
 
 
 NC_KEY_PATH = os.environ.get("LASTHEARD_NC_KEY", "/etc/asl_dvs/local_api.key")
@@ -5987,7 +6049,7 @@ def _tune_end():
     _TUNE_LOCK.release()
 
 
-def _tune_send(src, body, what, kind=""):
+def _tune_send(body, what, kind=""):
     src = pick_tuner()
     if not src:
         log_event("Tune %s: neither Node Controller nor Node Talker is running" % what, "warn")
@@ -6018,7 +6080,6 @@ def do_tune(nid, num, name=""):
         nd = _deepcopy(HUB.settings["networks"].get(nid))
     if not nd:
         return 404, {"ok": False, "error": "No such network."}
-    src = "nc"
     plan = tune_plan(nid, nd, fav_nc())
     if not plan:
         return 400, {"ok": False, "error": "%s cannot tune from here." % (nd.get("name") or nid)}
@@ -6044,12 +6105,12 @@ def do_tune(nid, num, name=""):
             body = {"action": "dvs-tune", "mode": "DMR", "tg": num, "name": label,
                     "net": {"name": srv["name"], "address": srv["address"], "password": "", "url": ""}}
             what = "DMR TG %s on %s" % (num, srv["name"])
-        return _tune_send(src, body, what, kind)
+        return _tune_send(body, what, kind)
     finally:
         _tune_end()
 
 
-def fav_body(src, it, fav, status):
+def fav_body(it, fav, status):
     m, num, label = it["mode"], it["num"], it["label"]
     if m in ("ASL", "EchoLink"):
         return {"action": "connect", "mode": m, "node": num, "name": label}, ""
@@ -6099,7 +6160,6 @@ def fav_find(items, key):
 def do_fav_tune(index, key=None):
     with HUB.lock:
         cur = _deepcopy(HUB.settings)
-    src = "nc"
     items = net_fav_items(cur)
     if key is not None:
         it = fav_find(items, key)
@@ -6110,14 +6170,14 @@ def do_fav_tune(index, key=None):
     else:
         it = items[index]
     status = dvs_status() if it["mode"] == "DMR" and not it["net"] else {}
-    body, err = fav_body(src, it, fav_nc(), status)
+    body, err = fav_body(it, fav_nc(), status)
     if body is None:
         return 400, {"ok": False, "error": err}
     busy = _tune_begin()
     if busy:
         return 429, {"ok": False, "error": busy}
     try:
-        return _tune_send(src, body, fav_what(it), "svx" if it["mode"] == "SVX" else "")
+        return _tune_send(body, fav_what(it), "svx" if it["mode"] == "SVX" else "")
     finally:
         _tune_end()
 
@@ -6181,12 +6241,13 @@ def _csp(nonce):
 
 
 _page_cache = {}
+_TLS_NOTE = ""
 
 
 def render_page(nonce):
     html = _page_cache.get("html")
     if html is None:
-        html = PAGE.replace("__FONTS__", _FONTS).replace("__VERSION__", VERSION)
+        html = PAGE.replace("__FONTS__", _FONTS).replace("__VERSION__", VERSION).replace("__TLS_NOTE__", _TLS_NOTE)
         html = login_ui_inject(html, "pw", "__NONCE__")
         _page_cache["html"] = html
     return html.replace("__NONCE__", nonce).encode("utf-8")
@@ -6225,7 +6286,7 @@ class Handler(BaseHTTPRequestHandler):
         return str(ip) if ip is not None else self._peer()
 
     def _secure(self):
-        return tls_secure(self.connection)
+        return tls_secure(self.connection, self.headers, self._proxied())
 
     def _wan_refused(self):
         with HUB.lock:
@@ -6463,12 +6524,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_settings(self, body, reset=False):
         try:
-            with HUB.lock:
-                cur = _deepcopy(HUB.settings)
-            new = reset_settings(cur) if reset else check_settings(body, cur)
-            nc_fill(new)
-            wrote = write_settings(new)
-            apply_settings(new)
+            with SETTINGS_LOCK:
+                with HUB.lock:
+                    cur = _deepcopy(HUB.settings)
+                new = reset_settings(cur) if reset else check_settings(body, cur)
+                nc_fill(new)
+                wrote = write_settings(new)
+                apply_settings(new)
             self._json(200, {"ok": True, "saved": wrote})
         except SettingsError as e:
             self._json(400, {"ok": False, "error": str(e)})
@@ -6604,13 +6666,14 @@ section.on{display:flex}
 <body>
 <header><h1>Last Heard</h1><span class="ver">v__VERSION__</span><span class="sp"></span><span id="newcount" class="ver"></span><button id="pause" aria-pressed="false">Pause</button><button id="logout" hidden>Log out</button></header>
 <nav id="tabs" role="tablist"></nav>
-<div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">Last Heard</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div></div><div class="lg-license">Last Heard · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
+<div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">Last Heard</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note" id="tlsnote">__TLS_NOTE__</div></div><div class="lg-license">Last Heard · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main>
 
 <style>
 #ov{flex-direction:row}
 #act{flex:1 1 0;min-width:0;container-type:inline-size;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border-right:1px solid var(--line);scrollbar-width:thin}
 #act:empty{display:none}
+.actdown{padding:4px 4px 0;font-size:var(--fs-sm,12px);color:var(--amber,#e0a030)}.actdown[hidden]{display:none}
 #act .lab{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
 .af{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);justify-content:start;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px solid #18283d;font-size:var(--fit)}
 .af .t{min-width:0;overflow:hidden;white-space:nowrap;color:var(--soft);font-family:var(--mono);font-size:.82em}
@@ -6688,6 +6751,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 <section id="pg" class="solo" role="tabpanel">
 <div class="colh"><span class="dot live"></span><b id="pgname"></b><span id="pgtools" class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="pgcount"></span></div>
 <div class="msg" id="pgmsg"></div>
+<div class="actdown" hidden></div>
 <div class="wrap"><div class="pgl" id="pgl"></div></div>
 </section>
 <section id="solo" class="solo" role="tabpanel">
@@ -6820,6 +6884,9 @@ function paintFavs(){
       (more?'<a href="#page-favs">'+more+(show.length?' more':(more===1?' favorite':' favorites'))+' on the Favorites page</a>':'')+'</div>';
   const c=$('favc');if(c)c.textContent=show.length+' / '+all.length;
 }
+const TUNE_WAIT=240;
+function tuneStop(){const c=new AbortController();setTimeout(()=>c.abort(),TUNE_WAIT*1000);return c.signal;}
+function tuneLost(x){tuneMsg(x&&x.name==='AbortError'?'No answer after '+TUNE_WAIT/60+' minutes. Check what '+tunerName()+' is on before you tune again.':'No answer from Last Heard','bad',9000);}
 function favTune(btn,i){
   const it=S.favs&&S.favs.items[i];if(!it)return;
   if(S.favOn&&S.favOn.includes(i)){tuneMsg(tunerName()+' is already on '+it.label+'.','good',4000);return;}
@@ -6827,11 +6894,11 @@ function favTune(btn,i){
   S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
   tuneMsg('Tuning '+it.label+' ('+favNum(it)+')...'+(it.mode==='DMR'?' A DMR network change can take a while.':''),'',0);
   const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
-  fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({fav:i,key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}})})
+  fetch('api/tune',{method:'POST',signal:tuneStop(),headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({fav:i,key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}})})
    .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
      if(good){S.tuneKey='';pollTune();}
-   }).catch(x=>{if(x===0)return;done();tuneMsg('No answer from Last Heard','bad',9000);});
+   }).catch(x=>{if(x===0)return;done();tuneLost(x);});
 }
 function favMatch(it,n,r){
   if(!(it.nets||[]).includes(n)||!r||!r.tg)return false;
@@ -6877,11 +6944,11 @@ function openTune(btn,n,num,nm){
   tuneMsg((p.kind==='asl'?'Connecting to AllStar node '+num:tuneQ(n,num).replace(/^Tune/,'Tuning'))+'...'+(p.kind==='dmr'?
       ' A DMR network change can take a while.':''),'',0);
   const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
-  fetch('api/tune',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({n:n,num:num,name:nm})})
+  fetch('api/tune',{method:'POST',signal:tuneStop(),headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({n:n,num:num,name:nm})})
    .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
      if(good){S.tuneKey='';pollTune();}
-   }).catch(x=>{if(x===0)return;done();tuneMsg('No answer from Last Heard','bad',9000);});
+   }).catch(x=>{if(x===0)return;done();tuneLost(x);});
 }
 
 function buildTabs(){
@@ -7089,11 +7156,28 @@ function paintActive(){
   if(S.bulk||S.paintQ)return;
   S.paintQ=requestAnimationFrame(()=>{S.paintQ=0;paintActiveNow();});
 }
+const DOWN_SEC=60;
+function downNets(){
+  const now=Date.now()/1000,by={};
+  Object.keys(S.nets).forEach(n=>{
+    const st=(S.nets[n]||{}).status||{},t=net(n).type;
+    if(!net(n).enabled||st.state!=='error'||!st.down||now-st.down<DOWN_SEC)return;
+    const k=MODES[t]?MODES[t]+' reflectors':net(n).name||n;by[k]=Math.min(by[k]||st.down,st.down);
+  });
+  return Object.keys(by).map(k=>[k,by[k]]).sort((a,b)=>a[1]-b[1]);
+}
+function downText(){
+  const d=downNets();if(!d.length)return '';
+  return 'Not answering: '+d.slice(0,3).map(([k,t])=>k+' since '+new Date(t*1000).toTimeString().slice(0,5)).join(', ')+(d.length>3?' and '+(d.length-3)+' more':'');
+}
+function paintDown(){const t=downText();document.querySelectorAll('.actdown').forEach(e=>{if(e.textContent!==t)e.textContent=t;e.hidden=!t;});}
+setInterval(()=>{if(S.settings)paintDown();},30000);
 function paintActiveNow(){
   fitCols();
   paintFavs();
   const a=$('act');if(!a||!S.settings)return;
-  if(!$('actl')){a.innerHTML='<div class="lab"><span>Active now</span>'+PAUSE_BTN+'</div><div id="actl"></div>';syncPause();}
+  if(!$('actl')){a.innerHTML='<div class="lab"><span>Active now</span>'+PAUSE_BTN+'</div><div class="actdown" hidden></div><div id="actl"></div>';syncPause();}
+  paintDown();
   const l=$('actl'),F=actRows();
   S.actHtml=F.map(x=>afHtml(x)).join('');
   if(S.menuBtn&&l.contains(S.menuBtn)){paintPage();return;}
@@ -7479,10 +7563,12 @@ function onSetClick(e){
   }
 }
 function post(url,body){
+  const sent=JSON.stringify(S.draft);
   setMsg('Saving...');
   fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(body)})
    .then(r=>{if(r.status===401){expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      if(!ok||!j.ok){setMsg(j.error||'Not saved',true);return;}
+     if(url==='api/settings'&&S.draft&&JSON.stringify(S.draft)!==sent){S.draft.removed=[];setMsg('Saved. What you changed since then is not saved yet');return;}
      S.dirty=false;S.draft=null;S.pendingMsg=j.saved?'Saved':'No changes to save';setMsg(S.pendingMsg);
    }).catch(x=>{if(x!==0)setMsg('Not saved - no answer from the server',true);});
 }
@@ -7811,6 +7897,7 @@ def uninstall_service():
 
 
 def run_server(port):
+    global _TLS_NOTE
     HUB.settings = load_settings()
     try:
         os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
@@ -7825,9 +7912,9 @@ def run_server(port):
         return 1
     https = bool(HUB.settings["server"].get("https", True))
     tls_dir = (tls_node_dir(NODE_TLS_DIR, TLS_SOURCES, "lastheard", log_event) if https else None) or TLS_DIR
-    note = tls_start(httpd, https, tls_dir, "lastheard", log_event)
-    if note:
-        log_event(note, "warn")
+    _TLS_NOTE = tls_start(httpd, https, tls_dir, "lastheard", log_event)
+    if _TLS_NOTE:
+        log_event(_TLS_NOTE, "warn")
     scheme = "https" if httpd.ssl_ctx is not None else "http"
     tool_announce("lastheard", port, scheme, VERSION)
     try:

@@ -26,6 +26,7 @@ spec.loader.exec_module(h44)
 h44._cfg = configparser.ConfigParser()
 
 PRELUDE = r"""
+function jobCmdBar() {}
 function cfgEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function clickTab(id) {}
 var _STEP_DOCKS = {asl3: {}, dvs: {}, m17: {}, svx: {}, tunnel: {}, half: {}, fullx: {}};
