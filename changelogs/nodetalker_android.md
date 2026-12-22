@@ -1,6 +1,35 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.13`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.16`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.16 (2026-12-22)
+
+Fixes to the headset button and the phone mic switch.
+
+- **A refused key-up can no longer leave the mic on.** Starting and stopping a transmission now take turns, so a "busy" answer that arrives while the mic is opening stops it.
+- **The headset button uses only the headset's mic.** It never falls back to the phone's. With the headset mic, the node is keyed when the mic is live, so there is no silence on the air first. No mic within 3 seconds: nothing is sent.
+- **Turn the phone mic off** also stops a transmission on the phone's mic when Bluetooth connects in the middle of it.
+- **The headset button waits after receive** like the Talk button (4 seconds, unless that is turned off). It goes by the audio the app is playing, so it needs App audio listening.
+- Ticking the push-to-talk box asks for Android's Bluetooth permission. The button test never transmits. A late release of the headset button cannot stop a newer transmission.
+- Not yet tried with a real headset.
+
+## 0.17.15 (2026-12-22)
+
+A switch to turn the phone's mic off while Bluetooth is in use.
+
+- **Turn the phone mic off while Bluetooth audio is connected** (new, off by default, never turned on by itself), in the **Bluetooth audio** box. With it on and Bluetooth audio connected, transmit sends only the headset's mic. If there is no headset mic, or it is lost or not there within 3 seconds, transmit stops and says so; it never falls back to the phone's mic.
+- **App audio only:** with Page audio the browser chooses the mic.
+- Not yet tried with a real headset.
+
+## 0.17.14 (2026-12-22)
+
+Hold to talk from the headset button.
+
+- **Headset button is push-to-talk** (new, off by default), in the **Bluetooth audio** box: hold a BlueParrott's button to transmit and release it to stop. It acts on the press and release the headset sends (`+ANDROID BP,PTT,P` and `R`); tap and long-hold events are ignored.
+- **When it works:** only while the app's talk channel is open (App audio, logged in, push-to-talk set up), including with the screen off.
+- **Stops by itself** on the guard time of the last Talk press (60 s before the first one), or when the headset disconnects.
+- **Headset mic:** the app asks Android to use the headset's microphone while the button is held.
+- Not yet tried with a real headset.
 
 ## 0.17.13 (2026-12-22)
 

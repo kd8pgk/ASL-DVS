@@ -1,8 +1,10 @@
 package io.github.kd8pgk.nodetalker
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -276,13 +278,22 @@ class NodesActivity : Activity() {
         start.isChecked = b.autoStart
         stop.isChecked = b.autoStop
         resume.isChecked = b.resume
+        val ptt = v.findViewById<CheckBox>(R.id.bt_headset_ptt)
+        ptt.isChecked = b.headsetPtt
+        val noPhoneMic = v.findViewById<CheckBox>(R.id.bt_no_phone_mic)
+        noPhoneMic.isChecked = b.noPhoneMic
         resume.isEnabled = stop.isChecked
         stop.setOnCheckedChangeListener { _, on -> resume.isEnabled = on }
         AlertDialog.Builder(this)
             .setTitle(R.string.bluetooth_title)
             .setView(v)
             .setPositiveButton(R.string.save) { _, _ ->
-                NodeStore.setBluetooth(this, BluetoothSettings(start.isChecked, stop.isChecked, stop.isChecked && resume.isChecked))
+                NodeStore.setBluetooth(this, BluetoothSettings(start.isChecked, stop.isChecked, stop.isChecked && resume.isChecked, ptt.isChecked, noPhoneMic.isChecked))
+                if (ptt.isChecked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_HEADSET)
+                }
             }
             .setNegativeButton(R.string.cancel, null)
             .setNeutralButton(R.string.button_test) { _, _ -> ButtonTest.show(this) }
@@ -332,6 +343,7 @@ class NodesActivity : Activity() {
     }
 
     companion object {
+        private const val REQ_HEADSET = 72
         fun fitInsets(root: View) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
             root.setOnApplyWindowInsetsListener { view, insets ->

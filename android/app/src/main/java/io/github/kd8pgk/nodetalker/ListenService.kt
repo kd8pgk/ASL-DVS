@@ -26,6 +26,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.webkit.CookieManager
 import org.json.JSONArray
+import android.widget.Toast
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
@@ -89,6 +90,10 @@ object Talk {
     @Volatile var fails = 0
     @Volatile var svc: ListenService? = null
     @Volatile var micRate = 0
+    @Volatile var lastGuard = 0.0
+    @Volatile var lastGain = 0.0
+    @Volatile var lastMic: MicOpts? = null
+    @Volatile var lastQk: Boolean? = null
 
     val listeners = CopyOnWriteArrayList<(String) -> Unit>()
 
@@ -126,6 +131,7 @@ class ListenService : Service() {
     private var playerSettings: AudioSettings? = null
     @Volatile private var focusLost = false
     private var session: MediaSession? = null
+    private var headset: HeadsetPtt? = null
     private val queue = ArrayBlockingQueue<ShortArray>(QUEUE_FRAMES)
     private val jitter = JitterEst()
     private var wake: PowerManager.WakeLock? = null
@@ -139,6 +145,14 @@ class ListenService : Service() {
     private var talkThread: Thread? = null
     @Volatile private var ws: WsClient? = null
     private var mic: Mic? = null
+    private val route by lazy { MicRoute(this) }
+    private val setupLock = Any()
+    private val rxGap = RxGap()
+    @Volatile var keySeq = 0
+        private set
+    @Volatile private var onHeadset = false
+    private var keySent = false
+    private var keyText = ""
     private val talkLock = Any()
     @Volatile private var talking = false
     @Volatile private var keyed = false
@@ -157,6 +171,7 @@ class ListenService : Service() {
     override fun onCreate() {
         super.onCreate()
         Talk.svc = this
+        headset = HeadsetPtt(this).apply { register() }
         session = MediaSession(this, "NodeTalker").apply {
             setCallback(object : MediaSession.Callback() {})
             setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f).build())
@@ -241,6 +256,8 @@ class ListenService : Service() {
     }
 
     override fun onDestroy() {
+        headset?.close()
+        headset = null
         if (running) logEnd("system", "service_destroyed", "{\"trim\":$trimLevel}")
         shutdown()
         if (Talk.svc === this) Talk.svc = null
@@ -384,41 +401,57 @@ class ListenService : Service() {
                 } catch (e: IOException) {
                     talkWriteFailed(e)
                 }
-                if (guardMs > 0) handler.postDelayed(guardRun, guardMs)
+                if (guardMs > 0 && talking) handler.postDelayed(guardRun, guardMs)
             }
             "denied", "unkeyed" -> if (talking) stopTalk()
         }
         Talk.emit(t)
     }
 
-    fun key(guardSec: Double, gainDb: Double, opts: MicOpts? = null, qk: Boolean? = null): Boolean {
+    fun key(guardSec: Double, gainDb: Double, opts: MicOpts? = null, qk: Boolean? = null, button: Boolean = false): Boolean = synchronized(setupLock) {
         val c = ws ?: return false
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (talking) return !button
+        val headsetOnly = button || (NodeStore.bluetooth(this).noPhoneMic && Bluetooth.outputs(this).isNotEmpty())
+        val only = if (headsetOnly) route.headsetMic() else null
+        if (headsetOnly && only == null) {
+            micRefused(R.string.headset_mic_missing)
+            return false
+        }
+        val seq = ++keySeq
         synchronized(talkLock) {
-            if (talking) return true
             talking = true
             keyed = false
+            keySent = !headsetOnly
+            keyText = Talk.keyOp(qk)
             preKey.clear()
             guardMs = (guardSec * 1000).toLong()
         }
+        onHeadset = headsetOnly
         txFailSent = false
         handler.removeCallbacks(unmute)
         handler.removeCallbacks(guardRun)
         Listen.muted = true
-        try {
-            c.sendText(Talk.keyOp(qk))
-        } catch (e: IOException) {
-            talkWriteFailed(e)
-            stopTalk()
-            return false
+        if (headsetOnly) {
+            route.on()
+        } else {
+            try {
+                c.sendText(keyText)
+            } catch (e: IOException) {
+                talkWriteFailed(e)
+                stopTalk()
+                return false
+            }
         }
         val a = NodeStore.audio(this)
         val statsOut: ((String) -> Unit)? = if (opts != null) { json -> Talk.emit(json) } else null
         val m = Mic(a.voiceMic && (opts == null || opts.voice), a.txClean, opts, gainDb, ::micFrame, { db ->
             Talk.emit(JSONObject().put("ev", "level").put("db", db).toString())
-        }, statsOut)
+        }, statsOut, only, {
+            Thread({ stopFor(seq, R.string.headset_mic_missing) }, "nt-unkey").start()
+        })
         if (!m.start()) {
-            unkey()
+            endKey()
             Talk.emit("{\"ev\":\"micfail\"}")
             return false
         }
@@ -429,15 +462,40 @@ class ListenService : Service() {
         return true
     }
 
-    private fun micFrame(f: ByteArray) {
-        synchronized(talkLock) {
-            if (!talking) return
-            if (!keyed) {
-                if (preKey.size < PRE_KEY_FRAMES) preKey.add(f)
-                return
-            }
+    private fun micRefused(text: Int) {
+        Talk.emit("{\"ev\":\"micfail\"}")
+        handler.post { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun stopFor(seq: Int, text: Int) {
+        synchronized(setupLock) {
+            if (!talking || seq != keySeq) return
+            endKey()
         }
+        micRefused(text)
+    }
+
+    fun bluetoothConnected() {
+        if (!NodeStore.bluetooth(this).noPhoneMic) return
+        Thread({
+            val seq = synchronized(setupLock) { if (talking && !onHeadset) keySeq else -1 }
+            if (seq >= 0) stopFor(seq, R.string.phone_mic_stopped)
+        }, "nt-unkey").start()
+    }
+
+    private fun micFrame(f: ByteArray) {
         try {
+            synchronized(talkLock) {
+                if (!talking) return
+                if (!keyed) {
+                    if (preKey.size < PRE_KEY_FRAMES) preKey.add(f)
+                    if (!keySent) {
+                        keySent = true
+                        ws?.sendText(keyText)
+                    }
+                    return
+                }
+            }
             ws?.sendBinary(f)
         } catch (e: IOException) {
             talkWriteFailed(e)
@@ -450,27 +508,48 @@ class ListenService : Service() {
             Thread({ unkey() }, "nt-unkey").start()
             return
         }
-        try {
-            ws?.sendText("{\"op\":\"unkey\"}")
-        } catch (e: IOException) {
-            talkWriteFailed(e)
+        endKey()
+    }
+
+    fun unkey(seq: Int) = synchronized(setupLock) { if (seq == keySeq) endKey() }
+
+    private fun endKey() {
+        synchronized(setupLock) {
+            val sent = synchronized(talkLock) {
+                if (!talking) return
+                talking = false
+                keySent
+            }
+            if (sent) {
+                try {
+                    ws?.sendText("{\"op\":\"unkey\"}")
+                } catch (e: IOException) {
+                    talkWriteFailed(e)
+                }
+            }
+            stopTalk()
         }
-        stopTalk()
     }
 
     private fun stopTalk() {
-        synchronized(talkLock) {
-            talking = false
-            keyed = false
-            preKey.clear()
+        synchronized(setupLock) {
+            synchronized(talkLock) {
+                talking = false
+                keyed = false
+                preKey.clear()
+            }
+            rxGap.unkeyed(SystemClock.elapsedRealtime())
+            handler.removeCallbacks(guardRun)
+            mic?.stop()
+            mic = null
+            route.off()
+            Talk.talking = false
+            handler.postDelayed(unmute, 1000)
+            node?.let { notifyState(it) }
         }
-        handler.removeCallbacks(guardRun)
-        mic?.stop()
-        mic = null
-        Talk.talking = false
-        handler.postDelayed(unmute, 1000)
-        node?.let { notifyState(it) }
     }
+
+    fun gapLeftMs(): Long = rxGap.left(SystemClock.elapsedRealtime())
 
     private fun set(state: String, err: String = Listen.error) {
         val changed = state != Listen.state || err != Listen.error
@@ -746,6 +825,7 @@ class ListenService : Service() {
                     if (act == Adapt.DROP) continue
                     if (act == Adapt.PAD) track.write(silence, 0, FRAME)
                 }
+                if (!concealed && !talking) rxGap.heard(raw, SystemClock.elapsedRealtime())
                 val f = chain?.process(raw) ?: raw
                 LiveFeed.sink?.invoke(f)
                 val statsSink = Listen.statsSink

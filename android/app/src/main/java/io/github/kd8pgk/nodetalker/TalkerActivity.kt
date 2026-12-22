@@ -230,7 +230,11 @@ class TalkerActivity : Activity() {
                 )
             }
             val qk = if (o.has("qk")) o.optBoolean("qk") else null
-            return s.key(o.optDouble("guard", 0.0), o.optDouble("gain", 0.0), opts, qk)
+            Talk.lastGuard = o.optDouble("guard", 0.0)
+            Talk.lastGain = o.optDouble("gain", 0.0)
+            Talk.lastMic = opts
+            Talk.lastQk = qk
+            return s.key(Talk.lastGuard, Talk.lastGain, opts, qk)
         }
 
         @JavascriptInterface

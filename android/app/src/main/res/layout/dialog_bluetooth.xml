@@ -88,6 +88,20 @@
             android:minHeight="48dp"
             android:text="@string/bt_resume" />
 
+        <CheckBox
+            android:id="@+id/bt_headset_ptt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/headset_ptt" />
+
+        <CheckBox
+            android:id="@+id/bt_no_phone_mic"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/no_phone_mic" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

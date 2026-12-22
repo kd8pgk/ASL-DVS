@@ -73,6 +73,12 @@
     <string name="bluetooth_note">Read from Android while the app is open. Nothing here needs a Bluetooth permission.</string>
     <string name="button_test">Test headset button</string>
     <string name="button_test_help">Stop listening first. Then press each headset button once, long, and twice. What Android receives is listed below. If nothing appears for a button, this app cannot see it.</string>
+    <string name="headset_ptt">Headset button is push-to-talk: hold to talk (BlueParrott)</string>
+    <string name="headset_ptt_not_ready">Headset button: transmit is not ready. Open the node, log in and set up push-to-talk first.</string>
+    <string name="no_phone_mic">Turn the phone mic off while Bluetooth audio is connected (App audio)</string>
+    <string name="headset_mic_missing">Not transmitting: no Bluetooth headset mic is available.</string>
+    <string name="phone_mic_stopped">Stopped transmitting: Bluetooth connected and the phone mic is turned off.</string>
+    <string name="headset_ptt_wait">Waiting after receive: talk in %1$d s.</string>
     <string name="bt_none">none connected</string>
     <string name="bt_device">Device: %1$s</string>
     <string name="bt_profile">Profile: %1$s</string>

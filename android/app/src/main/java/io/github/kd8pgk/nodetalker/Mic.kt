@@ -1,9 +1,11 @@
 package io.github.kd8pgk.nodetalker
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -22,6 +24,8 @@ class Mic(
     private val sink: (ByteArray) -> Unit,
     private val level: (Double) -> Unit,
     private val stats: ((String) -> Unit)?,
+    private val only: AudioDeviceInfo? = null,
+    private val noHeadset: () -> Unit = {},
 ) {
     private val gain = 10.0.pow(gainDb.coerceIn(-20.0, 20.0) / 20.0)
     @Volatile private var running = false
@@ -56,7 +60,10 @@ class Mic(
             } catch (e: SecurityException) {
                 return null
             }
-            if (r.state == AudioRecord.STATE_INITIALIZED) return r
+            if (r.state == AudioRecord.STATE_INITIALIZED) {
+                if (only != null) r.preferredDevice = only
+                return r
+            }
             r.release()
         }
         return null
@@ -77,12 +84,20 @@ class Mic(
         var frames = 0
         var fss = 0.0
         var fpk = 0.0
+        val gate = if (only != null) MicGate(HEADSET_WAIT_MS) else null
         try {
             rec.startRecording()
             while (running) {
                 val got = rec.read(buf, 0, buf.size)
                 if (got < 0) break
                 if (got == 0) continue
+                if (gate != null && !gate.pass(rec.routedDevice?.let { MicRoute.isHeadsetMic(it.type) } == true, SystemClock.elapsedRealtime())) {
+                    if (gate.gaveUp()) {
+                        noHeadset()
+                        break
+                    }
+                    continue
+                }
                 for (k in 0 until got) {
                     val y = dec.push(buf[k].toDouble() / 32768.0) ?: continue
                     var x = y * gain
@@ -135,6 +150,7 @@ class Mic(
     }
 
     companion object {
+        private const val HEADSET_WAIT_MS = 3000L
         private const val FRAME = 160
         private const val BATCH = 5
     }
