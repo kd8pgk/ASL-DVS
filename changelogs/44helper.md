@@ -1,6 +1,10 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_99_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_100_20261222.py`. Newest entries first.
+
+## 0.1.100 (2026-12-22)
+
+The Bluetooth pairing code moved into `shared/confio.py` so SysMon uses the same copy. This is a release: code layout changed; the tab works as before.
 
 ## 0.1.99 (2026-12-22)
 

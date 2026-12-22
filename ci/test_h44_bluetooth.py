@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -68,19 +69,19 @@ for line in sys.stdin:
 
 class Parsing(unittest.TestCase):
     def test_devices(self):
-        out = h44._bt_parse_devices("\x1b[0;94mDevice aa:bb:cc:dd:ee:0f Head set\x1b[0m\nDevice nonsense x\n")
+        out = h44.bt_parse_devices("\x1b[0;94mDevice aa:bb:cc:dd:ee:0f Head set\x1b[0m\nDevice nonsense x\n")
         self.assertEqual(out, [{"mac": MAC, "name": "Head set"}])
 
     def test_info(self):
-        i = h44._bt_parse_info(INFO)
+        i = h44.bt_parse_info(INFO)
         self.assertEqual(i["name"], "BlueParrott M300-XT")
         self.assertEqual((i["paired"], i["connected"], i["audio"], i["mic"]), (True, False, True, True))
 
     def test_cards_and_headset_profile(self):
-        card = h44._bt_parse_cards(CARDS)[MAC]
+        card = h44.bt_parse_cards(CARDS)[MAC]
         self.assertEqual(card["profiles"], ["a2dp-sink", "headset-head-unit"])
         self.assertEqual(card["active"], "a2dp-sink")
-        self.assertEqual(h44._bt_headset_profile(card["profiles"]), "headset-head-unit")
+        self.assertEqual(h44.bt_headset_profile(card["profiles"]), "headset-head-unit")
 
     def test_boot_disable(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
@@ -100,9 +101,9 @@ class Parsing(unittest.TestCase):
 
 class Actions(unittest.TestCase):
     def setUp(self):
-        self.saved = {n: getattr(h44, n) for n in ("_require_root", "_start_python_job", "_bt_user", "_bt_info", "_BtSession", "_bt_cards", "_half_q")}
+        self.saved = {n: getattr(h44, n) for n in ("_require_root", "_start_python_job", "bt_user", "bt_info", "BtSession", "bt_cards")}
         h44._require_root = lambda: None
-        h44._bt_user = lambda: ""
+        h44.bt_user = lambda state=None: ""
         self.jobs = []
         h44._start_python_job = lambda key, fn: self.jobs.append((key, fn)) or {"job_key": key, "status": "running"}
 
@@ -117,7 +118,7 @@ class Actions(unittest.TestCase):
         self.assertEqual(self.jobs, [])
 
     def test_profile_must_be_one_the_device_offers(self):
-        h44._bt_cards = lambda user: (h44._bt_parse_cards(CARDS), "")
+        h44.bt_cards = lambda user: (h44.bt_parse_cards(CARDS), "")
         r = h44._dispatch_bt_action({"action": "profile", "mac": MAC, "profile": "off"})
         self.assertFalse(r["success"])
 
@@ -127,10 +128,10 @@ class Actions(unittest.TestCase):
             with open(fake, "w") as f:
                 f.write(FAKE)
             os.chmod(fake, 0o755)
-            real = self.saved["_BtSession"]
-            h44._BtSession = lambda: real((fake,))
-            h44._bt_info = lambda mac: {"paired": False, "mic": False}
-            r = h44._bt_pair(MAC, "")
+            real = self.saved["BtSession"]
+            h44.BtSession = lambda: real((fake,))
+            h44.bt_info = lambda mac: {"paired": False, "mic": False}
+            r = h44.bt_pair(MAC, "")
         self.assertTrue(r["success"], r["output"])
         for word in ("Paired", "Trusted", "Connected"):
             self.assertIn(word, r["output"])
@@ -139,6 +140,50 @@ class Actions(unittest.TestCase):
         cmd = h44._bt_install_cmd()
         self.assertIn("--no-remove", cmd)
         self.assertTrue(h44._is_apt_mutating(cmd))
+
+
+class SysMonCard(unittest.TestCase):
+    def load(self, pattern, name):
+        spec = importlib.util.spec_from_file_location(name, newest(pattern))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def check(self, m):
+        class H:
+            path = "/api/bluetooth?job=1"
+            sent = []
+            def send_json(self, data, status=200, extra_headers=None):
+                self.sent.append((status, data))
+            def _client_ip(self):
+                return "x"
+        h = H()
+        self.assertIn("/api/bluetooth", m._GET_ROUTES)
+        self.assertIn("/api/bluetooth", m._POST_ROUTES)
+        m._route_bt_get(h)
+        self.assertEqual(h.sent[-1][1]["job"]["status"], "idle")
+        saved = m.os.geteuid, m.bt_user
+        m.os.geteuid, m.bt_user = (lambda: 0), (lambda: "")
+        try:
+            for data in ({"action": "install"}, {"action": "setup"}, {"action": "pair", "mac": "no"}):
+                m._route_bt_post(h, data)
+                self.assertEqual(h.sent[-1][0], 400, data)
+        finally:
+            m.os.geteuid, m.bt_user = saved
+        job = m.BtJob()
+        self.assertTrue(job.start("x", lambda: {"success": True, "output": "ok"}))
+        for _ in range(100):
+            if job.status()["status"] == "done":
+                break
+            time.sleep(0.02)
+        self.assertEqual((job.status()["success"], job.status()["output"]), (True, "ok"))
+
+    def test_full_build(self):
+        self.check(self.load("sysmon_v[0-9]*.py", "sysmon_bt_under_test"))
+
+    def test_pi02w_build(self):
+        self.check(self.load("sysmon_pi02w_v[0-9]*.py", "sysmon_pi02w_bt_under_test"))
 
 
 if __name__ == "__main__":

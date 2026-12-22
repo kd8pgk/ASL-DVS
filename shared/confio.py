@@ -10,6 +10,30 @@ USED_BY = {
     "tool_ports": ("nodecontrol_pi02w", "sysmon_pi02w", "instmon", "nodemon", "nodetalker"),
     "owned_record": ("wifimon", "44helper", "sysmon_pi02w"),
     "http_get": ("44helper",),
+    "bt_run": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_clean": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_users": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_user": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_user_argv": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_mac_ok": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_parse_devices": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_parse_info": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_parse_cards": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_headset_profile": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_cards": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_info": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_devices": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_step": ("44helper", "sysmon", "sysmon_pi02w"),
+    "BtSession": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_use_headset": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_pair": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_scan": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_device": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_power": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_set_profile": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_prepare": ("44helper", "sysmon", "sysmon_pi02w"),
+    "bt_overview": ("sysmon", "sysmon_pi02w"),
+    "BtJob": ("sysmon", "sysmon_pi02w"),
     "fill_secrets": ("44helper", "confputter"),
     "firewall_backend": ("termon", "nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "lastheard"),
     "open_firewall_port": ("termon", "nodecontrol", "sysmon", "sysmon_pi02w", "nodecontrol_pi02w", "wifimon", "instmon", "44helper", "nodetalker", "amp_nodetalker", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "lastheard"),
@@ -2541,3 +2565,354 @@ def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
         head += "== cut to the newest %d MB; older lines left out ==\n" % (cap // 1000000)
     name = "%s-%s-%s.log" % (tool, host, time.strftime("%Y%m%d-%H%M", now))
     return name, head.encode("utf-8") + b"\n" + joined
+
+
+def bt_run(argv, timeout=8):
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        return -1, str(exc)
+    return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+
+def bt_clean(text):
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f]", "", text or "")
+
+
+def bt_users():
+    found = []
+    for ent in pwd.getpwall():
+        if 1000 <= ent.pw_uid < 60000 and not ent.pw_shell.endswith(("nologin", "false")):
+            found.append((ent.pw_uid, ent.pw_name))
+    return [name for _uid, name in sorted(found)]
+
+
+def bt_user(state_file="/var/lib/asl_dvs/44helper/bluetooth.json"):
+    users = bt_users()
+    try:
+        with open(state_file, "r") as fh:
+            saved = json.load(fh).get("user", "")
+    except (OSError, ValueError, AttributeError):
+        saved = ""
+    if saved in users:
+        return saved
+    return users[0] if users else ""
+
+
+def bt_user_argv(user: str, argv: list) -> list:
+    uid = pwd.getpwnam(user).pw_uid
+    return ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"] + argv
+
+
+def bt_mac_ok(mac):
+    return re.match(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$", mac) is not None
+
+
+def bt_parse_devices(text: str) -> list:
+    out = []
+    seen = set()
+    for line in bt_clean(text).splitlines():
+        m = re.match(r"\s*Device\s+([0-9A-Fa-f:]{17})\s*(.*)$", line)
+        if not m:
+            continue
+        mac = m.group(1).upper()
+        if bt_mac_ok(mac) and mac not in seen:
+            seen.add(mac)
+            out.append({"mac": mac, "name": m.group(2).strip()[:80]})
+    return out
+
+
+def bt_parse_info(text: str) -> dict:
+    info = {"name": "", "paired": False, "trusted": False, "connected": False, "audio": False, "mic": False}
+    for line in bt_clean(text).splitlines():
+        line = line.strip()
+        key, _sep, val = line.partition(": ")
+        if key in ("Alias", "Name") and (key == "Alias" or not info["name"]):
+            info["name"] = val.strip()[:80]
+        elif key in ("Paired", "Trusted", "Connected"):
+            info[key.lower()] = val.strip() == "yes"
+        elif key == "UUID":
+            if val.startswith(("Audio Sink", "Audio Source")):
+                info["audio"] = True
+            elif val.startswith(("Headset", "Handsfree")):
+                info["audio"] = True
+                info["mic"] = True
+    return info
+
+
+def bt_parse_cards(text: str) -> dict:
+    cards = {}
+    card = None
+    in_profiles = False
+    for line in bt_clean(text).splitlines():
+        s = line.strip()
+        if s.startswith("Name: "):
+            m = re.match(r"bluez_card\.([0-9A-Fa-f_]{17})$", s[6:])
+            card = None
+            in_profiles = False
+            if m:
+                card = {"name": s[6:], "profiles": [], "active": ""}
+                cards[m.group(1).upper().replace("_", ":")] = card
+        elif card is None:
+            continue
+        elif s == "Profiles:":
+            in_profiles = True
+        elif s.startswith("Active Profile: "):
+            card["active"] = s[len("Active Profile: "):].strip()
+            in_profiles = False
+        elif in_profiles:
+            m = re.match(r"([A-Za-z0-9_+.-]+): ", s)
+            if m and m.group(1) != "off" and not s.endswith("available: no)"):
+                card["profiles"].append(m.group(1))
+    return cards
+
+
+def bt_headset_profile(profiles: list) -> str:
+    for want in ("headset-head-unit", "headset-head-unit-msbc", "headset-head-unit-cvsd", "handsfree_head_unit",
+                 "headset_head_unit"):
+        if want in profiles:
+            return want
+    return ""
+
+
+def bt_cards(user: str) -> tuple:
+    if not user:
+        return {}, "No login user."
+    rc, out = bt_run(bt_user_argv(user, ["env", "LC_ALL=C", "pactl", "list", "cards"]), timeout=8)
+    if rc != 0:
+        return {}, out[-300:] or "pactl failed"
+    return bt_parse_cards(out), ""
+
+
+def bt_info(mac: str) -> dict:
+    rc, out = bt_run(["bluetoothctl", "info", mac], timeout=8)
+    return bt_parse_info(out)
+
+
+def bt_devices(cards):
+    out = []
+    for dev in bt_parse_devices(bt_run(["bluetoothctl", "devices"])[1])[:40]:
+        info = bt_info(dev["mac"])
+        dev.update({k: info[k] for k in ("paired", "trusted", "connected", "audio", "mic")})
+        dev["name"] = info["name"] or dev["name"]
+        card = cards.get(dev["mac"])
+        dev["profiles"] = card["profiles"] if card else []
+        dev["active"] = card["active"] if card else ""
+        out.append(dev)
+    out.sort(key=lambda x: (not x["connected"], not x["paired"], not x["audio"], x["name"].lower()))
+    return out
+
+
+def bt_step(lines: list, label: str, argv: list, timeout: int = 30) -> bool:
+    rc, out = bt_run(argv, timeout=timeout)
+    lines.append(("OK    " if rc == 0 else "FAIL  ") + label + ("" if rc == 0 else ": " + out[-300:]))
+    return rc == 0
+
+
+class BtSession:
+    def __init__(self, argv=("bluetoothctl",)):
+        master, slave = os.openpty()
+        try:
+            self.proc = subprocess.Popen(list(argv), stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+        except OSError:
+            os.close(master)
+            raise
+        finally:
+            os.close(slave)
+        self.fd = master
+        self.text = ""
+
+    def read(self, seconds: float) -> None:
+        ready, _w, _x = select.select([self.fd], [], [], seconds)
+        if not ready:
+            return
+        try:
+            data = os.read(self.fd, 4096)
+        except OSError:
+            data = b""
+        if not data:
+            time.sleep(min(seconds, 0.1))
+            return
+        self.text = (self.text + bt_clean(data.decode("utf-8", "replace")))[-60000:]
+
+    def send(self, line: str) -> int:
+        mark = len(self.text)
+        os.write(self.fd, (line + "\n").encode("ascii"))
+        return mark
+
+    def wait(self, wanted: tuple, seconds: float, mark: int = 0) -> str:
+        end = time.monotonic() + seconds
+        asked = mark
+        while True:
+            tail = self.text[mark:]
+            for w in wanted:
+                if w in tail:
+                    return w
+            if "(yes/no)" in self.text[asked:]:
+                asked = len(self.text)
+                self.send("yes")
+            if time.monotonic() >= end:
+                return ""
+            self.read(0.3)
+
+    def close(self) -> None:
+        try:
+            self.send("quit")
+            self.proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+            self.proc.wait()
+        os.close(self.fd)
+
+
+def bt_use_headset(user: str, mac: str, lines: list, seconds: float = 10.0) -> None:
+    end = time.monotonic() + seconds
+    while True:
+        card = bt_cards(user)[0].get(mac)
+        profile = bt_headset_profile(card["profiles"]) if card else ""
+        if profile or time.monotonic() >= end:
+            break
+        time.sleep(1)
+    if not profile:
+        lines.append("No headset (mic) mode showed up for this device. Press Refresh in a moment and pick it on the device.")
+        return
+    bt_step(lines, "Switch to headset mode (mic and speaker)",
+             bt_user_argv(user, ["pactl", "set-card-profile", card["name"], profile]))
+
+
+def bt_pair(mac: str, user: str) -> dict:
+    lines = []
+    try:
+        session = BtSession()
+    except OSError as exc:
+        return {"success": False, "output": f"Cannot run bluetoothctl: {exc}"}
+    try:
+        for cmd in ("power on", "agent off", "agent NoInputNoOutput", "default-agent"):
+            session.send(cmd)
+            session.read(0.5)
+        if not bt_info(mac)["paired"]:
+            mark = session.send("scan on")
+            session.wait((mac,), 25, mark)
+            mark = session.send("pair " + mac)
+            got = session.wait(("Pairing successful", "AlreadyExists", "Failed to pair", "not available"), 40, mark)
+            if got not in ("Pairing successful", "AlreadyExists"):
+                lines.append("FAIL  Pair. Put the device in pairing mode, keep it close, and try again.")
+                lines.append(session.text[mark:].strip()[-400:])
+                return {"success": False, "output": "\n".join(lines)}
+        lines.append("OK    Paired")
+        mark = session.send("trust " + mac)
+        trusted = session.wait(("trust succeeded", "Failed", "not available"), 15, mark) == "trust succeeded"
+        lines.append("OK    Trusted (reconnects by itself)" if trusted else "FAIL  Trust")
+        mark = session.send("connect " + mac)
+        connected = session.wait(("Connection successful", "Failed to connect", "not available"), 30, mark) == "Connection successful"
+        lines.append("OK    Connected" if connected else "FAIL  Connect: " + session.text[mark:].strip()[-300:])
+        session.send("scan off")
+    finally:
+        session.close()
+    if connected and user and bt_info(mac)["mic"]:
+        bt_use_headset(user, mac, lines)
+    return {"success": trusted and connected, "output": "\n".join(lines)}
+
+
+def bt_scan() -> dict:
+    lines = []
+    if not bt_step(lines, "Power on the adapter", ["bluetoothctl", "power", "on"]):
+        return {"success": False, "output": "\n".join(lines)}
+    bt_run(["bluetoothctl", "--timeout", "15", "scan", "on"], timeout=25)
+    found = bt_parse_devices(bt_run(["bluetoothctl", "devices"])[1])
+    lines.append(f"Scan finished: {len(found)} device(s) listed below.")
+    return {"success": True, "output": "\n".join(lines)}
+
+
+def bt_device(action: str, mac: str, user: str) -> dict:
+    lines = []
+    ok = bt_step(lines, action.capitalize() + " " + mac, ["bluetoothctl", action, mac], 30)
+    if ok and action == "connect" and user and bt_info(mac)["mic"]:
+        bt_use_headset(user, mac, lines)
+    return {"success": ok, "output": "\n".join(lines)}
+
+
+def bt_power(on):
+    lines = []
+    if on:
+        bt_step(lines, "Unblock the Bluetooth radio", ["rfkill", "unblock", "bluetooth"])
+    ok = bt_step(lines, "Power on the adapter" if on else "Power off the adapter",
+                 ["bluetoothctl", "power", "on" if on else "off"])
+    return {"success": ok, "output": "\n".join(lines)}
+
+
+def bt_set_profile(user, card, profile):
+    lines = []
+    ok = bt_step(lines, "Audio mode " + profile, bt_user_argv(user, ["pactl", "set-card-profile", card, profile]))
+    return {"success": ok, "output": "\n".join(lines)}
+
+
+def bt_prepare(action, payload, user):
+    if action == "scan":
+        return "", bt_scan
+    if action in ("power_on", "power_off"):
+        return "", lambda: bt_power(action == "power_on")
+    if action not in ("pair", "connect", "disconnect", "remove", "profile"):
+        return f"Unknown action: {action}", None
+    mac = str(payload.get("mac", "")).strip().upper()
+    if not bt_mac_ok(mac):
+        return "That is not a Bluetooth address.", None
+    if action == "pair":
+        return "", lambda: bt_pair(mac, user)
+    if action == "profile":
+        card = bt_cards(user)[0].get(mac)
+        profile = str(payload.get("profile", ""))
+        if not card or profile not in card["profiles"]:
+            return "That audio mode is not offered by this device right now. Press Refresh.", None
+        return "", lambda: bt_set_profile(user, card["name"], profile)
+    return "", lambda: bt_device(action, mac, user)
+
+
+def bt_overview(user):
+    missing = []
+    for pkg in ("bluez", "pipewire", "wireplumber", "libspa-0.2-bluetooth", "pulseaudio-utils"):
+        rc, out = bt_run(["dpkg-query", "-W", "-f=${Status}", pkg])
+        if rc != 0 or not out.startswith("install ok installed"):
+            missing.append(pkg)
+    adapters = sorted(os.path.basename(d) for d in glob.glob("/sys/class/bluetooth/hci*") if ":" not in os.path.basename(d))
+    service = bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() == "active"
+    d = {"missing": missing, "adapters": adapters, "service": service, "powered": False, "user": user,
+         "audio": False, "audio_note": "", "devices": []}
+    if user:
+        d["audio"] = all(bt_run(bt_user_argv(user, ["systemctl", "--user", "is-active", u]))[1].strip() == "active"
+                         for u in ("pipewire", "pipewire-pulse", "wireplumber"))
+    if "bluez" in missing or not service:
+        return d
+    d["powered"] = "Powered: yes" in bt_run(["bluetoothctl", "show"])[1]
+    cards, note = ({}, "") if "pulseaudio-utils" in missing else bt_cards(user)
+    d["audio_note"] = note
+    d["devices"] = bt_devices(cards)
+    return d
+
+
+class BtJob:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state = {"status": "idle", "action": "", "success": None, "output": ""}
+
+    def status(self):
+        with self.lock:
+            return dict(self.state)
+
+    def start(self, action, fn):
+        with self.lock:
+            if self.state["status"] == "running":
+                return False
+            self.state = {"status": "running", "action": action, "success": None, "output": ""}
+        threading.Thread(target=self._work, args=(action, fn), daemon=True).start()
+        return True
+
+    def _work(self, action, fn):
+        try:
+            result = fn()
+        except Exception as exc:
+            result = {"success": False, "output": f"error: {exc}"}
+        with self.lock:
+            self.state = {"status": "done", "action": action, "success": bool(result.get("success")),
+                          "output": str(result.get("output", ""))}

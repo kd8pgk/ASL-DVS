@@ -61,7 +61,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_3_20261215.py` | `sysmon_pi02w_v6_13_112_20261215.py` | `instmon_v2_127_0_20261216.py` |
+| File name | `sysmon_v6_14_4_20261222.py` | `sysmon_pi02w_v6_13_113_20261222.py` | `instmon_v2_127_0_20261216.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -544,11 +544,11 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 |---|---|
 | `nodecontrol_v9_3_132_20261218.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_134_20261218.py` | Dashboard, Pi Zero 2 W (current) |
-| `sysmon_v6_14_3_20261215.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_112_20261215.py` | SysMon, Pi Zero 2 W (current) |
+| `sysmon_v6_14_4_20261222.py` | SysMon, full (current) |
+| `sysmon_pi02w_v6_13_113_20261222.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_127_0_20261216.py` | common |
 | `wifimon_v5_68_0_20261215.py` | common |
-| `44helper_v0_1_99_20261222.py` | common |
+| `44helper_v0_1_100_20261222.py` | common |
 | `nodetalker_v0_17_12_20261217.py` | common |
 | `noderecorder_v0_23_2_20261215.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
