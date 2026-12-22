@@ -1,6 +1,13 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.12`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.13`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.13 (2026-12-22)
+
+Headset button test.
+
+- **Test headset button**, in the **Bluetooth audio** box on the node list: lists the key and headset events Android gives the app when a headset button is pressed (media buttons, keys, vendor headset commands). It only shows them; nothing is keyed. A button that talks only through its maker's own software will show nothing.
+- Not yet tried with a real headset.
 
 ## 0.17.12 (2026-12-17)
 

@@ -285,6 +285,7 @@ class NodesActivity : Activity() {
                 NodeStore.setBluetooth(this, BluetoothSettings(start.isChecked, stop.isChecked, stop.isChecked && resume.isChecked))
             }
             .setNegativeButton(R.string.cancel, null)
+            .setNeutralButton(R.string.button_test) { _, _ -> ButtonTest.show(this) }
             .setOnDismissListener { Bluetooth.listeners.remove(update) }
             .show()
         Bluetooth.listeners.add(update)
