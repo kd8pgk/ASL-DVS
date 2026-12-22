@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.101"
+APP_VERSION = "0.1.102"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -2749,6 +2749,27 @@ def _unit_env_args() -> list[str]:
         out.append("--setenv=PATH=" + os.environ["PATH"])
     return out
 
+def _unit_cmd_env(cmd: str) -> list[str]:
+    text = base64.b64encode(cmd.encode("utf-8")).decode("ascii")
+    return [f"--setenv=H44_CMD={text}"] if len(text) < 100_000 else []
+
+def _unit_cmd_read(unit: str) -> str:
+    try:
+        r = subprocess.run(["systemctl", "show", unit, "-p", "Environment", "--value"],
+                           capture_output=True, text=True, timeout=15)
+        m = re.search(r"(?:^|\s)\"?H44_CMD=([A-Za-z0-9+/=]+)", r.stdout or "")
+        return base64.b64decode(m.group(1)).decode("utf-8") if m else ""
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return ""
+
+def _job_set_cmd(job_key: str, cmd: str) -> None:
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_key)
+        if job is None or not cmd or job.get("cmd", "") == cmd:
+            return
+        job["cmd"] = cmd
+    _ev_notify()
+
 def _run_argv(argv: list[str], timeout: int = 20) -> dict:
     log(f"RUN: {' '.join(argv)}")
     try:
@@ -2988,6 +3009,7 @@ def _job_status(job_key: str) -> dict:
                      "returncode": None, "verified": None}
         end = time.time() if job["status"] == "running" else job.get("finished_at", time.time())
         return {"job_key": job_key, "status": job["status"], "output": job["output"],
+                "cmd": job.get("cmd", ""),
                 "progress": job.get("progress", "") if job["status"] == "running" else "",
                 "success": job.get("success"), "returncode": job.get("returncode"),
                 "verified": job.get("verified"),
@@ -3012,14 +3034,16 @@ def _ev_write(wfile, event: str, data) -> None:
 def _ev_job_diffs(sent: dict) -> list[dict]:
     with _JOBS_LOCK:
         snap = {k: (v.get("started_at"), v.get("out_seq", 0), v.get("output", ""), v.get("status"),
-                    v.get("success"), v.get("returncode"), v.get("verified"), v.get("finished_at"), v.get("progress", ""))
+                    v.get("success"), v.get("returncode"), v.get("verified"), v.get("finished_at"), v.get("progress", ""), v.get("cmd", ""))
                 for k, v in _JOBS.items()}
     out: list[dict] = []
-    for k, (st, seq, output, status, succ, rc, ver, fin, prog) in snap.items():
-        meta = (status, succ, rc, ver, fin, prog)
+    for k, (st, seq, output, status, succ, rc, ver, fin, prog, cmd) in snap.items():
+        meta = (status, succ, rc, ver, fin, prog, cmd)
         prev = sent.get(k)
         ent = {"key": k, "status": status, "success": succ, "returncode": rc, "verified": ver,
                "started_at": st, "finished_at": fin, "progress": prog}
+        if prev is None or prev[2][6] != cmd:
+            ent["cmd"] = cmd
         if prev is None or prev[0] != st or (status == "done" and prev[2][0] != "done"):
             ent["output"] = output
             ent["reset"] = True
@@ -8700,6 +8724,7 @@ def _run_pkg_unit(job_key: str, cmd: str) -> dict:
     gate = _pkg_health_gate(cmd)
     if gate:
         return {"success": False, "returncode": None, "output": gate.get("output", "")}
+    _job_set_cmd(job_key, cmd)
     unit = _job_unit_name(job_key)
     lines: list[str] = []
     try:
@@ -8708,7 +8733,8 @@ def _run_pkg_unit(job_key: str, cmd: str) -> dict:
             subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
             subprocess.run(["systemctl", "reset-failed", unit], capture_output=True, timeout=30)
             start = _run_argv(["systemd-run", f"--unit={unit}", "-p", "RemainAfterExit=yes",
-                               "-p", "LogRateLimitIntervalSec=0"] + _unit_env_args() + ["/bin/sh", "-c", _unit_cmd(cmd)],
+                               "-p", "LogRateLimitIntervalSec=0"] + _unit_env_args() + _unit_cmd_env(cmd) +
+                              ["/bin/sh", "-c", _unit_cmd(cmd)],
                               timeout=30)
             if not start["success"]:
                 return {"success": False, "returncode": None,
@@ -8748,7 +8774,7 @@ def _unit_job_worker(job_key: str, cmd: str, quiet: bool, low_priority: bool) ->
                       "-p", f"RuntimeMaxSec={_PKG_JOB_MAX_SEC}"]
         if low_priority:
             props_argv += ["-p", "Nice=19", "-p", "IOSchedulingClass=best-effort", "-p", "IOSchedulingPriority=7"]
-        start = _run_argv(["systemd-run", f"--unit={unit}"] + props_argv + _unit_env_args() +
+        start = _run_argv(["systemd-run", f"--unit={unit}"] + props_argv + _unit_env_args() + _unit_cmd_env(cmd) +
                           ["/bin/sh", "-c", _unit_cmd(cmd)], timeout=30)
         if not start["success"]:
             _job_append_output(job_key, "Could not start the package job: " + start["output"] + "\n")
@@ -8799,12 +8825,13 @@ def _adopt_unit_job(job_key: str, unit: str) -> None:
             return
         started = time.time()
         _JOBS[job_key] = {"status": "running", "success": None, "returncode": None, "started_at": started,
-                          "cmd": "(re-attached)", "output": f"=== Re-attached to {unit} after a helper "
+                          "cmd": "", "output": f"=== Re-attached to {unit} after a helper "
                                                             "restart -- output so far: ===\n"}
 
     def _run():
         job_ok, rc = False, None
         try:
+            _job_set_cmd(job_key, _unit_cmd_read(unit))
             p = _follow_unit_to_end(job_key, unit, replay=True)
             job_ok, rc = _finish_unit(unit, p)
             _job_append_output(job_key, f"=== Package job finished: {'OK' if job_ok else 'FAILED'} (exit {rc}) ===\n")
@@ -9971,7 +9998,7 @@ def action_bt_status() -> dict:
     rfkill = _bt_rfkill()
     adapters = sorted(os.path.basename(d) for d in glob.glob("/sys/class/bluetooth/hci*") if ":" not in os.path.basename(d))
     service = bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() == "active"
-    d = {"missing": missing, "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
+    d = {"missing": missing, "install_cmd": _bt_install_cmd(), "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
          "service": service, "powered": False, "user": user, "users": bt_users(), "linger": False,
          "units": {}, "headless": os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA),
          "devices": [], "audio_note": ""}
@@ -25299,7 +25326,8 @@ function stepCardsHtml(c) {
     var stateKey = c.mode + '_' + c.distro + '_' + step.id;
     var st = (c.state || {})[stateKey] || {};
     var args = '\\'' + c.mode + '\\',\\'' + c.distro + '\\',\\'' + step.id + '\\'';
-    var copyBtn = '<button class="btn-copy" onclick="' + c.copy + '(this,' + args + ')">Copy</button>';
+    var copyBtn = '<button class="btn-copy" onclick="' + c.copy + '(this,' + args + ')">Copy</button>' +
+      (step.pi_action || /^https?:/.test(step.cmd || '') ? '' : cmdBtn(c.copy, args, step.manual));
     var isBlock = c.block === 'any' ? step.manual_block : (c.block === 'manual' && step.manual && step.manual_block);
     html += '<div class="step-card">';
     html += '<div class="step-head"><div class="step-title"><span class="step-num">' + step.num + '.</span>' + step.title + '</div>';
@@ -25313,7 +25341,7 @@ function stepCardsHtml(c) {
       } else {
         html += '<input type="text" class="asl3-cmd-input" readonly value="' + esc(step.cmd) + '">';
       }
-      html += '<div class="step-actions">' + copyBtn + '</div>';
+      html += '<div class="step-actions">' + (isBlock ? copyBtn.split('</button>')[0] + '</button>' : copyBtn) + '</div>';
       html += '</div>';
       return;
     }
@@ -25395,7 +25423,62 @@ function toggleStepWarn(btn) {
 // prompt() (pre-filled, select-all-and-copy by hand) as a last resort so
 // it always works somehow. btn is optional — pass it to get the brief
 // "Copied!" label flip.
+var _copyCmdOnly = false;
+function pasteCmd(cmd) {
+  var c = String(cmd || '').trim();
+  if (!c) return '';
+  if (c.indexOf('sudo ') === 0 && !/[;&|!<>(){}#\\n]/.test(c)) return c;
+  return 'sudo sh -c ' + "'" + c.split("'").join("'" + '"' + "'" + '"' + "'") + "'";
+}
+function stepBlankOk(id) { var r = _STEP_RULES[id]; return !!r && new RegExp('^(?:' + r[0] + ')$').test(''); }
+function cmdFieldTrouble(btn) {
+  var card = btn && btn.closest('.step-card'), bad = '';
+  if (!card) return '';
+  card.querySelectorAll('[id*="-field-"]').forEach(function(el) {
+    var m = /-field-([a-z_]+)-/.exec(el.id), rule = m && _STEP_RULES[m[1]];
+    if (!bad && rule && !new RegExp('^(?:' + rule[0] + ')$').test(el.value)) {
+      bad = (el.closest('label') ? el.closest('label').firstChild.textContent : m[1] + ':') + ' ' + rule[1] + '.';
+    }
+  });
+  return bad;
+}
+function cmdOnly(btn, fn) {
+  var args = [btn].concat(Array.prototype.slice.call(arguments, 2));
+  var bad = cmdFieldTrouble(btn);
+  if (bad) { alert(bad); return; }
+  _copyCmdOnly = btn.hasAttribute('data-raw') ? 'raw' : 'root'; try { window[fn].apply(null, args); } finally { _copyCmdOnly = false; }
+}
+function cmdBtn(fn, args, raw) {
+  return '<button class="btn-copy btn-cmd"' + (raw ? ' data-raw="1"' : '') + ' title="Copies only the command, ready to paste into Terminal Monitor or any terminal on this node" onclick="cmdOnly(this,\\'' + fn + '\\',' + args + ')">Copy command</button>';
+}
+function jobCmdBar(out, st) {
+  if (!out || !out.parentNode || !st) return;
+  var bar = out.nextElementSibling;
+  if (!bar || !bar.classList.contains('job-cmd')) bar = null;
+  if (!st.cmd) { if (bar && st.status !== 'running') bar.style.display = 'none'; return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'step-actions job-cmd';
+    var b = document.createElement('button'), note = document.createElement('span');
+    b.type = 'button'; b.className = 'btn-copy btn-cmd'; b.textContent = 'Copy command';
+    b.title = 'Copies only the command, ready to paste into Terminal Monitor or any terminal on this node';
+    b.onclick = function() { copyTextToClipboard(pasteCmd(bar._cmd), b); };
+    note.className = 'term-label';
+    bar.appendChild(b); bar.appendChild(note);
+    out.parentNode.insertBefore(bar, out.nextSibling);
+  }
+  bar._cmd = st.cmd;
+  bar.style.display = '';
+  var t = st.status === 'running' ? 'Still running here. Two installs cannot run at once, so let this one end first.' : '';
+  if (bar.lastChild.textContent !== t) bar.lastChild.textContent = t;
+}
 function copyTextToClipboard(text, btn) {
+  if (_copyCmdOnly) {
+    var nl = String.fromCharCode(10), at = text.indexOf(nl + '$ '), end = text.lastIndexOf(nl + nl + '--- output ---');
+    if (at < 0) return;
+    text = text.slice(at + 3, end > at ? end : text.length);
+    if (_copyCmdOnly !== 'raw') text = pasteCmd(text);
+  }
   function flip(ok) {
     if (!btn) return;
     var original = btn.getAttribute('data-original-label') || btn.textContent;
@@ -25762,6 +25845,7 @@ function renderPiInstall(kind, data) {
       html += '<div class="step-actions">';
       html += '<button class="btn-run" onclick="piRunStep(\\'' + meta.id + '\\')"' + disabledAttr + '>Run</button>';
       html += '<button class="btn-copy" onclick="piCopyStep(this,\\'' + kind + '\\',\\'' + meta.id + '\\')">Copy</button>';
+      if (meta.cmd.indexOf('  (') < 0) html += cmdBtn('piCopyStep', '\\'' + kind + '\\',\\'' + meta.id + '\\'');
       html += '</div><div class="cmd-preview">$ ' + meta.cmd + '</div>';
     } else if (meta.id === 'service_ports') {
       html += '<div class="step-actions"><button class="btn-copy" onclick="piCopyStep(this,\\'' + kind + '\\',\\'service_ports\\')">Copy</button></div>';
@@ -26387,6 +26471,7 @@ function piPurgeCardHtml(meta, kind) {
   html += '<div class="step-actions">';
   html += '<button class="btn-run" onclick="piPurgeRunStep(\\'' + meta.id + '\\')">Run</button>';
   html += '<button class="btn-copy" onclick="piPurgeCopyStep(this,\\'' + kind + '\\',\\'' + meta.id + '\\')">Copy</button>';
+  if (meta.cmd.indexOf('  (') < 0) html += cmdBtn('piPurgeCopyStep', '\\'' + kind + '\\',\\'' + meta.id + '\\'');
   html += '</div><div class="cmd-preview">$ ' + meta.cmd + '</div>';
   html += '<div class="' + consoleCls + '" id="pi-out-' + kind + '-' + meta.id + '">' + consoleTxt + '</div>';
   html += '</div>';
@@ -28091,7 +28176,7 @@ function asl3ResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('asl3-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -28105,7 +28190,7 @@ function asl3ResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('asl3-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -28390,7 +28475,7 @@ function dvResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('dv-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -28404,7 +28489,7 @@ function dvResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('dv-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -28759,7 +28844,7 @@ function svxResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('svx-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -28773,7 +28858,7 @@ function svxResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('svx-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -29067,7 +29152,7 @@ function m17ResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('m17-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -29081,7 +29166,7 @@ function m17ResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('m17-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -29353,7 +29438,7 @@ function ampResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('amp-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -29367,7 +29452,7 @@ function ampResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('amp-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -29599,7 +29684,7 @@ function crResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('cr-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -29613,7 +29698,7 @@ function crResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('cr-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -29864,7 +29949,7 @@ function cfResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('cf-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -29878,7 +29963,7 @@ function cfResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('cf-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -30360,7 +30445,7 @@ function zsResolveCommand(mode, distro, stepId) {
     step.fields.forEach(function(f) {
       var el = document.getElementById('zs-field-' + f.id + '-' + stateKey);
       var v = el ? el.value : '';
-      if (!v) missing = true;
+      if (!v && !stepBlankOk(f.id)) missing = true;
       values[f.id] = v;
     });
     if (missing) return {cmd: null, confirmText: null};
@@ -30374,7 +30459,7 @@ function zsResolveCommand(mode, distro, stepId) {
     return {cmd: cmd, confirmText: maskedCmd, values: values};
   } else {
     var inputEl = document.getElementById('zs-cmd-' + stateKey);
-    var cmd2 = inputEl ? inputEl.value : (step ? step.cmd : '');
+    var cmd2 = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
     return {cmd: cmd2, confirmText: cmd2};
   }
 }
@@ -30494,7 +30579,7 @@ function updStepCardHtml(step, isAlt) {
     html += '<label style="display:block;font-family:var(--sans);font-size:var(--fs-sm);color:var(--amber);margin-top:.4rem">' +
       '<input type="checkbox" id="upd-quiet-' + stateKey + '" checked> Run in quiet mode (pauses node services, low priority, keeps running if 44helper restarts)</label>';
   }
-  html += '<div class="step-actions"><button class="btn-run" id="upd-btn-' + stateKey + '" onclick="updRunStep(this,\\'' + step.id + '\\')">Run</button><button class="btn-copy" onclick="updCopyStep(this,\\'' + step.id + '\\')">Copy</button></div>';
+  html += '<div class="step-actions"><button class="btn-run" id="upd-btn-' + stateKey + '" onclick="updRunStep(this,\\'' + step.id + '\\')">Run</button><button class="btn-copy" onclick="updCopyStep(this,\\'' + step.id + '\\')">Copy</button>' + cmdBtn('updCopyStep', '\\'' + step.id + '\\'') + '</div>';
   html += '<div class="asl3-console shown' + (st.status === 'fail' ? ' fail' : (st.status === 'ok' ? ' ok' : (st.output ? '' : ' placeholder'))) + '" id="upd-out-' + stateKey + '">' + (st.output ? updEscapeAttr(st.output) : '(not run yet)') + '</div>';
   html += '</div>';
   return html;
@@ -30626,7 +30711,8 @@ function updReconnectRunningJobs() {
 function updRunStep(btn, stepId) {
   var stateKey = 'upd_' + stepId;
   var inputEl = document.getElementById('upd-cmd-' + stateKey);
-  var cmd = inputEl ? inputEl.value : '';
+  var step = updFindStep(stepId);
+  var cmd = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
   if (!cmd.trim()) return;
   if (!confirm('Run this on the node?\\n\\n' + cmd)) return;
   updExecuteStep(stepId, cmd, btn);
@@ -30637,7 +30723,7 @@ function updCopyStep(btn, stepId) {
   var step = updFindStep(stepId);
   var label = 'Step ' + (step && step.num ? step.num : 'Alt') + '. ' + (step ? step.title : stepId);
   var inputEl = document.getElementById('upd-cmd-' + stateKey);
-  var cmd = inputEl ? inputEl.value : (step ? step.cmd : '');
+  var cmd = step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '');
   var outEl = document.getElementById('upd-out-' + stateKey);
   var output = outEl ? outEl.textContent : '(not run yet)';
   var text = label + '\\n$ ' + cmd + '\\n\\n--- output ---\\n' + output;
@@ -30841,6 +30927,7 @@ function aaPoll() {
   var timer = setInterval(function() {
     fetch('/api/action_status?job_key=appauth_update').then(function(r) { return r.json(); }).then(function(s) {
       if (s.status !== 'unknown') aaOut(s.output || 'Running…', s.status === 'done' ? !!s.success : undefined);
+      jobCmdBar(document.getElementById('aa-out'), s);
       if (s.status === 'done' || s.status === 'unknown') {
         clearInterval(timer);
         _aaPolling = false;
@@ -30902,6 +30989,8 @@ function btRender(d) {
   d.users.forEach(function(u) { var o = btEl('option', '', u); o.value = u; sel.appendChild(o); });
   sel.value = d.user;
   document.getElementById('bt-install-btn').disabled = _btBusy;
+  var cb = document.getElementById('bt-cmd-btn');
+  cb._cmd = d.install_cmd || ''; cb.disabled = !cb._cmd;
   document.getElementById('bt-setup-btn').disabled = _btBusy || !!d.missing.length || !d.user;
   document.getElementById('bt-scan-btn').disabled = _btBusy || !d.service;
   var list = document.getElementById('bt-devices');
@@ -30945,6 +31034,7 @@ function btPoll(job) {
   var timer = setInterval(function() {
     fetch('/api/action_status?job_key=' + job).then(function(r) { return r.json(); }).then(function(s) {
       if (s.status !== 'unknown') btOut(s.output || 'Working\u2026', s.status === 'done' ? !!s.success : undefined);
+      jobCmdBar(document.getElementById('bt-out'), s);
       if (s.status === 'done' || s.status === 'unknown') {
         clearInterval(timer);
         _btPolling = false;
@@ -31169,6 +31259,7 @@ function sysoptRunAction(action, btn) {
 // v0.0.154: package remove/reinstall runs as a background job -- poll it.
 function sysoptPollJob(jobKey, out, btn) {
   fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(st) {
+    jobCmdBar(out, st);
     if (st.status === 'running') {
       if (out) { out.className = 'asl3-console shown placeholder'; out.textContent = (st.output || 'Running\u2026') + '\\n(still running, ' + (st.elapsed_sec || 0) + 's)'; }
       setTimeout(function() { sysoptPollJob(jobKey, out, btn); }, jobPollMs(1000));
@@ -31360,6 +31451,7 @@ function _evApplyJobs(d) {
       if (e.output.length > _EV_CAP) e.output = _EV_TRUNC + e.output.slice(e.output.length - _EV_CAP);
     }
     ['status', 'success', 'returncode', 'verified', 'started_at', 'finished_at', 'progress'].forEach(function(f) { e[f] = j[f]; });
+    if (typeof j.cmd === 'string') e.cmd = j.cmd;
     e.t = t;
     _evHub.jobs[j.key] = e;
   });
@@ -31377,7 +31469,7 @@ function _evStatusFor(key) {
     shown = (shown ? shown.trimEnd() + nl + nl : '') + e.progress;
   }
   return {job_key: key, status: e.status, output: shown, success: e.success,
-          returncode: e.returncode, verified: e.verified,
+          returncode: e.returncode, verified: e.verified, cmd: e.cmd || '',
           elapsed_sec: Math.floor(Math.max(0, end - (e.started_at || end)))};
 }
 document.addEventListener('scroll', function(ev) {
@@ -31981,6 +32073,7 @@ function repairPoll(jobKey, out) {
       if (!jobPollDue(firstFailureAt)) return;
       fetch('/api/action_status?job_key=' + encodeURIComponent(jobKey)).then(function(r) { return r.json(); }).then(function(st) {
         firstFailureAt = null;
+        jobCmdBar(out, st);
         if (st.status === 'running') {
           out.textContent = jobRunningLabel(jobElapsedSec(st, startedAt)) + String.fromCharCode(10) + (st.output || '');
         } else if (st.status === 'done' || st.status === 'unknown') {
@@ -33131,6 +33224,7 @@ function @F@Poll(key) {
   function tick() {
     fetch('/api/action_status?job_key=' + encodeURIComponent(key)).then(function(r) { return r.json(); }).then(function(j) {
       var shown = j.output;
+      jobCmdBar(out, j);
       if (stage === 'rest') {
         var sp = @F@SplitRest(j.output);
         Object.keys(sp.sections).forEach(function(id) {
@@ -33483,6 +33577,7 @@ _JS = (
     _JS_AUTH
     + _JS_EVENTS
     + _JS_JOBUI
+    + "var _STEP_RULES = " + json.dumps({k: [v[0].pattern, v[1]] for k, v in _STEP_FIELD_RULES.items()}) + ";\n"
     + _JS_TABS
     + _JS_OVERVIEW
     + _JS_PI_INSTALL
@@ -33906,6 +34001,7 @@ def _render_bluetooth_panel() -> str:
     <div class="step-actions">
       <button class="btn-recheck" onclick="refreshBluetooth()">Refresh</button>
       <button class="btn-run" id="bt-install-btn" onclick="btInstall()">1. Install packages</button>
+      <button class="btn-copy btn-cmd" id="bt-cmd-btn" disabled title="Copies only the install command, ready to paste into Terminal Monitor or any terminal on this node" onclick="copyTextToClipboard(pasteCmd(this._cmd), this)">Copy install command</button>
       <button class="btn-run" id="bt-setup-btn" onclick="btAct('setup')">2. Set up</button>
       <label class="term-label">Audio user <select id="bt-user" onchange="btUser()"></select></label>
     </div>
@@ -37350,6 +37446,7 @@ def _bld_wait_job(job_key: str, build_key: str, limit: float) -> dict:
             _job_append_output(build_key, out[seen:])
             seen = len(out)
         _job_set_progress(build_key, st.get("progress", ""))
+        _job_set_cmd(build_key, st.get("cmd", ""))
         if st.get("status") == "done":
             return st
         if time.time() - t0 > limit:

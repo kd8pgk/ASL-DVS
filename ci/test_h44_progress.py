@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -92,6 +94,55 @@ class Delivery(unittest.TestCase):
             self.assertEqual(body["output"], "Get:1 x\n\n\u25b6 Downloading")
             job.update(status="done", finished_at=h44.time.time())
             self.assertEqual(json.loads(h44._route_action_status({"job_key": ["k"]})[2])["output"], "Get:1 x\n")
+
+
+class CopyCommand(unittest.TestCase):
+    def test_the_command_reaches_the_page_and_is_sent_once(self):
+        with mock.patch.dict(h44._JOBS, {"k": {"status": "running", "output": "", "started_at": 1, "cmd": "apt-get update"}}, clear=True):
+            sent = {}
+            self.assertEqual(h44._ev_job_diffs(sent)[0]["cmd"], "apt-get update")
+            h44._job_append_output("k", "x\n")
+            self.assertNotIn("cmd", h44._ev_job_diffs(sent)[0])
+            h44._job_set_cmd("k", "apt-get install -y bluez")
+            self.assertEqual(h44._ev_job_diffs(sent)[0]["cmd"], "apt-get install -y bluez")
+            h44._job_set_cmd("k", "")
+            self.assertEqual(h44._job_status("k")["cmd"], "apt-get install -y bluez")
+
+    def test_the_command_is_found_again_after_a_restart(self):
+        cmd = "a='x y'; echo \"$a\" \u2014 done\nexit 1"
+        env = h44._unit_cmd_env(cmd)[0].split("=", 1)[1]
+        out = subprocess.CompletedProcess([], 0, f"DEBIAN_FRONTEND=noninteractive {env} PATH=/bin\n", "")
+        with mock.patch.object(h44.subprocess, "run", lambda *a, **k: out):
+            self.assertEqual(h44._unit_cmd_read("44helper-job-x"), cmd)
+        self.assertEqual(h44._unit_cmd_env("x" * 200_000), [])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_pasted_command_runs_as_the_helper_runs_it(self):
+        src = next(v for k, v in vars(h44).items() if k.startswith("_JS") and isinstance(v, str) and "function pasteCmd(" in v)
+        fn = src[src.index("function pasteCmd("):src.index("function cmdOnly(")]
+        cmds = ["sudo apt update", "apt-get update", "echo 'a b' \"c\" $((1+2)) \\\\n!; exit 3", "x=1\necho \"$x\"",
+                "sudo echo a && echo \"it's\"", ""]
+        js = fn + ";console.log(JSON.stringify(" + json.dumps(cmds) + ".map(pasteCmd)))"
+        got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual((got[0], got[1], got[5]), ("sudo apt update", "sudo sh -c 'apt-get update'", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "sudo"), "w") as fh:
+                fh.write('#!/bin/sh\nexec "$@"\n')
+            os.chmod(fh.name, 0o755)
+            env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"])
+            for cmd, paste in list(zip(cmds, got))[2:5]:
+                a = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True, env=env)
+                b = subprocess.run(["bash", "-c", paste], capture_output=True, text=True, env=env)
+                self.assertEqual((a.returncode, a.stdout), (b.returncode, b.stdout), cmd)
+
+    def test_every_step_card_uses_the_step_text_and_the_field_rules(self):
+        page = h44._JS
+        self.assertNotIn("inputEl.value : (step ? step.cmd : '')", page)
+        self.assertEqual(page.count("step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '')"), 10)
+        self.assertEqual(page.count("if (!v && !stepBlankOk(f.id)) missing = true;"), 8)
+        rules = json.loads(re.search(r"var _STEP_RULES = (\{.*?\});\n", page).group(1))
+        self.assertEqual(rules.keys(), h44._STEP_FIELD_RULES.keys())
+        self.assertEqual(h44.action_bt_status()["install_cmd"], h44._bt_install_cmd())
 
 
 if __name__ == "__main__":
