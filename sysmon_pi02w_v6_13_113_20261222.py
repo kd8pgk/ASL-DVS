@@ -4,8 +4,6 @@ import argparse
 import codecs
 import configparser
 import glob
-import select
-import pwd
 import gzip
 import hashlib
 import io
@@ -21073,6 +21071,7 @@ def _route_health(h: Handler) -> None:
     h.send_json({"ok": True, "checks": get_node_health()})
 
 def bt_run(argv, timeout=8):
+    import subprocess
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
@@ -21081,10 +21080,12 @@ def bt_run(argv, timeout=8):
 
 
 def bt_clean(text):
+    import re
     return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f]", "", text or "")
 
 
 def bt_users():
+    import pwd
     found = []
     for ent in pwd.getpwall():
         if 1000 <= ent.pw_uid < 60000 and not ent.pw_shell.endswith(("nologin", "false")):
@@ -21093,6 +21094,7 @@ def bt_users():
 
 
 def bt_user(state_file="/var/lib/asl_dvs/44helper/bluetooth.json"):
+    import json
     users = bt_users()
     try:
         with open(state_file, "r") as fh:
@@ -21105,16 +21107,19 @@ def bt_user(state_file="/var/lib/asl_dvs/44helper/bluetooth.json"):
 
 
 def bt_user_argv(user: str, argv: list) -> list:
+    import pwd
     uid = pwd.getpwnam(user).pw_uid
     return ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
             f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"] + argv
 
 
 def bt_mac_ok(mac):
+    import re
     return re.match(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$", mac) is not None
 
 
 def bt_parse_devices(text: str) -> list:
+    import re
     out = []
     seen = set()
     for line in bt_clean(text).splitlines():
@@ -21147,6 +21152,7 @@ def bt_parse_info(text: str) -> dict:
 
 
 def bt_parse_cards(text: str) -> dict:
+    import re
     cards = {}
     card = None
     in_profiles = False
@@ -21217,6 +21223,8 @@ def bt_step(lines: list, label: str, argv: list, timeout: int = 30) -> bool:
 
 class BtSession:
     def __init__(self, argv=("bluetoothctl",)):
+        import os
+        import subprocess
         master, slave = os.openpty()
         try:
             self.proc = subprocess.Popen(list(argv), stdin=slave, stdout=slave, stderr=slave, close_fds=True)
@@ -21229,6 +21237,9 @@ class BtSession:
         self.text = ""
 
     def read(self, seconds: float) -> None:
+        import os
+        import select
+        import time
         ready, _w, _x = select.select([self.fd], [], [], seconds)
         if not ready:
             return
@@ -21242,11 +21253,13 @@ class BtSession:
         self.text = (self.text + bt_clean(data.decode("utf-8", "replace")))[-60000:]
 
     def send(self, line: str) -> int:
+        import os
         mark = len(self.text)
         os.write(self.fd, (line + "\n").encode("ascii"))
         return mark
 
     def wait(self, wanted: tuple, seconds: float, mark: int = 0) -> str:
+        import time
         end = time.monotonic() + seconds
         asked = mark
         while True:
@@ -21262,6 +21275,8 @@ class BtSession:
             self.read(0.3)
 
     def close(self) -> None:
+        import os
+        import subprocess
         try:
             self.send("quit")
             self.proc.wait(timeout=3)
@@ -21272,6 +21287,7 @@ class BtSession:
 
 
 def bt_use_headset(user: str, mac: str, lines: list, seconds: float = 10.0) -> None:
+    import time
     end = time.monotonic() + seconds
     while True:
         card = bt_cards(user)[0].get(mac)
@@ -21375,6 +21391,8 @@ def bt_prepare(action, payload, user):
 
 
 def bt_overview(user):
+    import glob
+    import os
     missing = []
     for pkg in ("bluez", "pipewire", "wireplumber", "libspa-0.2-bluetooth", "pulseaudio-utils"):
         rc, out = bt_run(["dpkg-query", "-W", "-f=${Status}", pkg])
@@ -21398,6 +21416,7 @@ def bt_overview(user):
 
 class BtJob:
     def __init__(self):
+        import threading
         self.lock = threading.Lock()
         self.state = {"status": "idle", "action": "", "success": None, "output": ""}
 
@@ -21406,6 +21425,7 @@ class BtJob:
             return dict(self.state)
 
     def start(self, action, fn):
+        import threading
         with self.lock:
             if self.state["status"] == "running":
                 return False
