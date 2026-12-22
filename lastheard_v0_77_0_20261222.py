@@ -20,13 +20,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 import base64
 import datetime as _dt
 from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.76.0"
+VERSION = "0.77.0"
 DATE_STR = "2026-12-18"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -49,6 +50,7 @@ MAX_CONN_GLOBAL = 48
 MAX_CONN_PER_IP = 16
 SSE_QUEUE_MAX = 600
 SSE_KEEPALIVE_SEC = 15
+ZIP_MIN = 1024
 MAX_JSON_BYTES = 65536
 LIVE_SWEEP_SEC = 300
 USER_AGENT = "lastheard/" + VERSION + " (KD8PGK Node Management Suite)"
@@ -1204,7 +1206,7 @@ DEFAULT_NETWORKS = OrderedDict([
     }),
     ("svxlink", {
         "name": "SvxLink NA", "type": "svx", "enabled": True,
-        "url": "https://north.america.svxlink.net", "poll": 2,
+        "url": "https://north.america.svxlink.net", "poll": 5,
         "tgs": "",
     }),
     ("m17", {
@@ -1282,7 +1284,18 @@ FEED_MIN = 5
 KERCHUNK_SEC = 2
 DEFAULT_FAVS = {"column": True}
 BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn", "fcs")
-DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10}
+DEFAULT_FEEDS = {"poll": 3, "history": 10, "keep": 10, "low": False}
+LOW_EVERY = {"timer": 30, "svx": 15, "asl": 15, "board": 60}
+SVX_MIN_EVERY = 5
+ASL_RECORD_LOW = 180
+
+
+def low_bw(nd):
+    return nd.get("low") is True
+
+
+def pace(nd, every, kind):
+    return max(every, LOW_EVERY[kind]) if low_bw(nd) else every
 FEEDS_SPEC = {"poll": (1, 600), "history": (0, 500), "keep": (5, 1000)}
 NET_GONE = ("calls", "all_tgs", "webview", "page_url", "reload", "page_w", "crop_x", "crop_y", "crop_w",
             "keep10", "hist10", "poll2")
@@ -1299,6 +1312,10 @@ def check_feeds(v, strict=False):
             raise SettingsError("All networks: %s must be %d to %d" % (k, lo, hi))
         else:
             out[k] = DEFAULT_FEEDS[k]
+    low = v.get("low")
+    if strict and "low" in v and not isinstance(low, bool):
+        raise SettingsError("All networks: Low bandwidth must be on or off")
+    out["low"] = low is True
     return out
 
 
@@ -2028,14 +2045,25 @@ class Hub:
 HUB = Hub()
 
 
+def unzip_body(raw, limit):
+    z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = z.decompress(raw, limit)
+    if len(out) < limit and not z.unconsumed_tail:
+        out += z.flush()
+    return out[:limit]
+
+
 def http_get_text(url, accept, timeout=15, limit=4 * 1024 * 1024):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         charset = r.headers.get_content_charset() or "utf-8"
-        try:
-            return r.read(limit).decode(charset, "replace")
-        except LookupError:
-            return r.read(limit).decode("utf-8", "replace")
+        raw = r.read(limit)
+        if (r.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+            raw = unzip_body(raw, limit)
+    try:
+        return raw.decode(charset, "replace")
+    except LookupError:
+        return raw.decode("utf-8", "replace")
 
 
 def http_get_json(url, timeout=20):
@@ -2660,7 +2688,7 @@ class JsonPollFeed(Feed):
         if not url:
             self.status("setup", "Feed address needed - set it in Settings")
             return
-        every = max(3, _int(self.nd.get("poll"), 10))
+        every = pace(self.nd, max(3, _int(self.nd.get("poll"), 10)), "timer")
         utc = self.nd.get("utc", True)
         while not self.stopping.is_set():
             try:
@@ -2783,7 +2811,7 @@ class HtmlTableFeed(Feed):
         if not url:
             self.status("setup", "Feed address needed - set it in Settings")
             return
-        every = max(5, _int(self.nd.get("poll"), 15))
+        every = pace(self.nd, max(5, _int(self.nd.get("poll"), 15)), "timer")
         utc = self.nd.get("utc", True)
         while not self.stopping.is_set():
             try:
@@ -3126,7 +3154,7 @@ class HamUnitedFeed(Feed):
         if not url:
             self.status("setup", "Feed address needed - set it in Settings")
             return
-        every = max(5, _int(self.nd.get("poll"), 10))
+        every = pace(self.nd, max(5, _int(self.nd.get("poll"), 10)), "timer")
         tz = zone_of(self.nd.get("tz") or "America/Chicago")
         note = "" if tz is not None else " - time zone not found, using this node's"
         while not self.stopping.is_set():
@@ -3210,9 +3238,11 @@ class SvxFeed(Feed):
             self.status("setup", "Dashboard address needed - set it in Settings")
             return
         try:
-            every = max(1.0, min(600.0, float(self.nd.get("poll") or 2)))
+            every = max(float(SVX_MIN_EVERY), min(600.0, float(self.nd.get("poll") or SVX_MIN_EVERY)))
         except (TypeError, ValueError):
-            every = 2.0
+            every = float(SVX_MIN_EVERY)
+        every = pace(self.nd, every, "svx")
+        back = max(self.BACK_SEC, every * 2 + 1)
         live = {}
         done = []
         ended = {}
@@ -3220,7 +3250,7 @@ class SvxFeed(Feed):
         while not self.stopping.is_set():
             try:
                 now = time.time()
-                for call in [c for c, (_, at) in ended.items() if now - at > self.BACK_SEC]:
+                for call in [c for c, (_, at) in ended.items() if now - at > back]:
                     del ended[call]
                 talk = svx_talkers(http_get_json(base + "/api/status", timeout=15), now)
                 for call, row in list(live.items()):
@@ -3241,7 +3271,7 @@ class SvxFeed(Feed):
                         live[call] = dict(live[call], dur=max(cur["dur"], int(now - live[call]["t"])))
                         continue
                     old, at = ended.pop(call, (None, 0))
-                    if old and old["tg"] == cur["tg"] and abs(cur["start"] - old["t"]) <= 5 and now - at <= self.BACK_SEC:
+                    if old and old["tg"] == cur["tg"] and abs(cur["start"] - old["t"]) <= 5 and now - at <= back:
                         live[call] = dict(old, live=True, dur=max(cur["dur"], int(now - old["t"])))
                         self.emit(dict(old, live=True, dur=None))
                         continue
@@ -3393,13 +3423,14 @@ class AslStatsFeed(Feed):
             return
         watch = set(nodes)
         hubs = [n for n in nodes if not is_echo_node(n)]
-        every = max(ASL_KEYED_EVERY, _int(self.nd.get("poll"), ASL_KEYED_EVERY))
+        every = pace(self.nd, max(ASL_KEYED_EVERY, _int(self.nd.get("poll"), ASL_KEYED_EVERY)), "asl")
+        rec_every = ASL_RECORD_LOW if low_bw(self.nd) else ASL_RECORD_EVERY
         labels = self.labels()
         recs, rec_at, heard, live = {}, {}, set(), {}
         fails = 0
         while not self.stopping.is_set():
             now = time.time()
-            due = sorted((n for n in hubs if now - rec_at.get(n, 0) >= ASL_RECORD_EVERY), key=lambda n: rec_at.get(n, 0))
+            due = sorted((n for n in hubs if now - rec_at.get(n, 0) >= rec_every), key=lambda n: rec_at.get(n, 0))
             for node in due[:ASL_RECORDS_PER_TICK]:
                 rec_at[node] = now
                 try:
@@ -3798,7 +3829,7 @@ class BoardFeed(Feed):
         HUB.set_board(self.nid, board)
 
     def run(self):
-        every = max(10, _int(self.nd.get("poll"), 30))
+        every = pace(self.nd, max(10, _int(self.nd.get("poll"), 30)), "board")
         mem, got, errs, since = {}, {}, {}, {}
         self.good = {}
         first = True
@@ -6158,10 +6189,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, item)
         self.end_headers()
 
+    def _zipped(self, body, extra):
+        if len(body) < ZIP_MIN or "gzip" not in (self.headers.get("Accept-Encoding") or "").lower():
+            return body, extra
+        z = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+        return z.compress(body) + z.flush(), dict(extra or {}, **{"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+
     def _json(self, code, obj, extra=None):
         if isinstance(obj, dict) and obj.get("error") and "message" not in obj:
             obj = dict(obj, message=obj["error"])
-        body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        body, extra = self._zipped(json.dumps(obj, separators=(",", ":")).encode("utf-8"), extra)
         self._head(code, "application/json", len(body), extra)
         self.wfile.write(body)
 
@@ -6220,8 +6257,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_page(self):
         nonce = secrets.token_urlsafe(18)
-        body = render_page(nonce)
-        self._head(200, "text/html; charset=utf-8", len(body), {"Content-Security-Policy": _csp(nonce)})
+        body, extra = self._zipped(render_page(nonce), {"Content-Security-Policy": _csp(nonce)})
+        self._head(200, "text/html; charset=utf-8", len(body), extra)
         self.wfile.write(body)
 
     def get_health(self):
@@ -7018,7 +7055,7 @@ const LABEL={
   tz:['Site time zone','America/Chicago'],
   tg_names_url:['Talkgroup names address','optional']
 };
-const FEEDF=[['poll','Check every (seconds)','Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, and AllStar 5 seconds (its keyed list, which also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.'],
+const FEEDF=[['poll','Check every (seconds)','Feeds checked on a timer: Ham United, SvxLink, AllStar, JSON and web page feeds. Some keep a longer gap: Ham United and web page tables 5 seconds, reflector dashboards 10 seconds, SvxLink and AllStar 5 seconds (the AllStar keyed list also shows EchoLink nodes linked to AllStar). BrandMeister, TGIF and FDMR are live.'],
  ['history','Past key-ups loaded on connect','BrandMeister and TGIF, when the feed connects.'],['keep','Rows kept','Rows each network table keeps.']];
 function draft(){if(!S.draft||!S.dirty)S.draft=JSON.parse(JSON.stringify(S.settings));return S.draft;}
 function fieldHtml(id,nd,f){
@@ -7101,10 +7138,12 @@ function buildSettings(){
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+(nc.found===false?'Node Controller\'s favorites were not found on this node.':'Node Controller\'s favorites found.')+'</p></div></div>';
   const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});
-  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows</span>'+foldBtn('_feeds')+
+  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows'+(fd.low?', low bandwidth':'')+'</span>'+foldBtn('_feeds')+
       '</div><div id="g-_feeds"'+(folded('_feeds')?' hidden':'')+'><p class="note">These apply to every network and reflector. Each network\'s table shows only its own favorites.</p><div class="grid2">';
   FEEDF.forEach(([k,l,nt])=>{h+='<label for="fe-'+k+'">'+esc(l)+'</label><span><input id="fe-'+k+'" type="number" step="1" inputmode="numeric" data-feed="'+k+
       '" value="'+esc(fd[k])+'"><span class="note"> '+esc(nt)+'</span></span>';});
+  h+='<span>Low bandwidth</span><span><label class="chk"><input type="checkbox" id="felow"'+(fd.low?' checked':'')+
+      '> Check less often</label><span class="note"> For a node on a slow or metered line. Checks are spread out: AllStar and SvxLink every 15 seconds, timed feeds every 30, reflector dashboards every 60, and each AllStar hub record every 3 minutes. Talkers show a little later and very short key-ups can be missed. BrandMeister and TGIF stay live.</span></span>';
   h+='</div></div></div>';
   const REFG=MODES,seenG={};
   for(const gid of ids){const gt=(nets[gid]||{}).type;
@@ -7191,6 +7230,7 @@ function onSetInput(e){
     setMsg('Not saved yet');
     return;
   }
+  if(el.id==='felow'){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd.low=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.dataset.feed){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.dataset.feed]=el.value===''?'':Number(el.value);S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
   if(el.dataset.favlabel||el.dataset.favlinks){

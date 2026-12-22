@@ -1,6 +1,12 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_76_0_20261221.py`. Newest entries first.
+Current file: `lastheard_v0_77_0_20261222.py`. Newest entries first.
+
+## 0.77.0 (2026-12-22)
+
+- **Last Heard uses far less of the node's internet.** Measured with nine AllStar hubs and ten SvxLink talkgroups, the node downloaded about 96 kbps without a break, more than an AllStar audio link; it now downloads about 30 kbps. Every feed asks for compressed answers (AllStar's keyed list goes from 26 KB to under 5 KB, a hub record from 60 KB to about 10 KB), and SvxLink is checked every 5 seconds at most (it was every 2 or 3).
+- **Low bandwidth switch** on the All networks card, for a node on a slow or metered line: AllStar and SvxLink every 15 seconds, timed feeds every 30, reflector dashboards every 60, each AllStar hub record every 3 minutes. About 11 kbps in the same test. Talkers show a little later and very short key-ups can be missed; BrandMeister and TGIF stay live. Off by default.
+- **The page reaches a phone compressed**: about 50 KB instead of 114 KB when it opens, and the lists it loads at start and on every reconnect about 2 KB instead of 12 KB.
 
 ## 0.76.0 (2026-12-21)
 
