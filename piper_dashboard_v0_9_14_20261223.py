@@ -1627,6 +1627,14 @@ a { color: var(--blue); }
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
+<fieldset><legend>Phrases</legend>
+<div class="small" id="phnote">Add puts the phrase in the message box. Nothing is sent until you press Send.</div>
+<div class="phrow"><input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1"><button class="sec phadd" data-n="0">Add</button></div>
+<div class="phrow"><input id="ph1" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 2"><button class="sec phadd" data-n="1">Add</button></div>
+<div class="phrow"><input id="ph2" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 3"><button class="sec phadd" data-n="2">Add</button></div>
+<div class="phrow"><input id="ph3" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 4"><button class="sec phadd" data-n="3">Add</button></div>
+<div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
+</fieldset>
 </div>
 <div class="talkcol">
 <div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
@@ -1640,14 +1648,6 @@ a { color: var(--blue); }
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
 <input id="rxfloor" type="range" min="50" max="3000" step="50" value="400">
 <div class="small">Right: splits more. Left: chops less.</div>
-<fieldset><legend>Phrases</legend>
-<div class="small" id="phnote">Add puts the phrase in the message box. Nothing is sent until you press Send.</div>
-<div class="phrow"><input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1"><button class="sec phadd" data-n="0">Add</button></div>
-<div class="phrow"><input id="ph1" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 2"><button class="sec phadd" data-n="1">Add</button></div>
-<div class="phrow"><input id="ph2" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 3"><button class="sec phadd" data-n="2">Add</button></div>
-<div class="phrow"><input id="ph3" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 4"><button class="sec phadd" data-n="3">Add</button></div>
-<div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
-</fieldset>
 </div>
 </div>
 
