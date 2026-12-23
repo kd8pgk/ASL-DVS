@@ -1,6 +1,13 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_12_20261223.py`.
+Current file: `piper_dashboard_v0_9_13_20261223.py`.
+
+## 0.9.13 (2026-12-23)
+
+- **Talk tab in two columns:** Outgoing on the left, Incoming on the right, each filling the page with the newest message at the bottom. On a narrow screen they stack.
+- **Phrases.** Five saved phrases under Incoming; **Add** puts one at the end of the message box, so several can be strung together. They are kept in this browser.
+- **Only Send transmits.** Enter no longer sends; the message box takes several lines.
+- **Clear** on both columns. Outgoing keeps lines still waiting or on air.
 
 ## 0.9.12 (2026-12-23)
 

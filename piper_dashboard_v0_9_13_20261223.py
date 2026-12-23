@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.12"
+VERSION = "0.9.13"
 
 import argparse
 import configparser
@@ -1453,6 +1453,18 @@ a { color: var(--blue); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.55rem;min-height:30rem}
+.talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
+.talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
+.talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
+.msgs{flex:1;min-height:6rem;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.msgs>:first-child{margin-top:auto}
+.msgs>*{flex-shrink:0}
+#talktxt{min-height:0;margin-top:0}
+.phrow{display:flex;gap:.4rem;margin-top:.35rem}
+.phrow input{flex:1}
+.phrow button{width:auto;margin:0;padding:.25rem .7rem}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);height:auto!important}.msgs{flex:none;height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1567,16 +1579,26 @@ a { color: var(--blue); }
 </div>
 
 <div id="pg-talk" hidden>
-<fieldset><legend>Outgoing</legend>
-<div id="outlist"></div>
-<label for="talktxt">Type and press Enter to transmit (uses the voice picked on the Run tab)</label>
-<input id="talktxt" type="text" maxlength="500" autocomplete="off">
+<div class="talkcol">
+<div class="talkhead"><span>Outgoing</span><button id="outclear" class="sec">Clear</button></div>
+<div id="outlist" class="msgs"></div>
+<label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
+<textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
-</fieldset>
-<fieldset><legend>Incoming</legend>
+</div>
+<div class="talkcol">
+<div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
 <div class="small" id="rxnote"></div>
-<div id="rxlist"></div>
+<div id="rxlist" class="msgs"></div>
+<fieldset><legend>Phrases</legend>
+<div class="small" id="phnote">Add puts the phrase in the message box. Nothing is sent until you press Send.</div>
+<div class="phrow"><input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1"><button class="sec phadd" data-n="0">Add</button></div>
+<div class="phrow"><input id="ph1" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 2"><button class="sec phadd" data-n="1">Add</button></div>
+<div class="phrow"><input id="ph2" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 3"><button class="sec phadd" data-n="2">Add</button></div>
+<div class="phrow"><input id="ph3" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 4"><button class="sec phadd" data-n="3">Add</button></div>
+<div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
 </fieldset>
+</div>
 </div>
 
 <div id="pg-cfg" hidden>
@@ -2280,7 +2302,7 @@ function showTab(which) {
   $('tab-cfg').className = 'tab' + (which === 'cfg' ? ' on' : '');
   $('pg-talk').hidden = which !== 'talk';
   $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
-  if (which === 'talk') rxPoll();
+  if (which === 'talk') { fitTalk(); rxPoll(); }
   if (which === 'cfg') loadConfig();
 }
 function cfgMsg(m, err) {
@@ -2397,12 +2419,15 @@ function msgRow(list, when, text, state) {
   const b = document.createElement('div');
   d.style.margin = '.4rem 0';
   d.append(t, b);
+  const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.append(d);
   const set = (w, x, s) => {
     t.textContent = new Date(w).toLocaleTimeString() + (s ? ' - ' + s : '');
     b.textContent = x;
+    d.dataset.busy = ['queued', 'making speech', 'waiting for the channel', 'on air'].includes(s) ? '1' : '';
   };
   set(when, text, state);
+  if (low) list.scrollTop = list.scrollHeight;
   return set;
 }
 const BUSY_WORDS = ['channel is busy', 'already transmitting', 'already being sent', 'engine busy'];
@@ -2455,7 +2480,37 @@ function outSend() {
   outRun();
 }
 $('talksend').onclick = outSend;
-$('talktxt').onkeydown = e => { if (e.key === 'Enter') outSend(); };
+$('outclear').onclick = () => [...$('outlist').children].forEach(d => { if (!d.dataset.busy) d.remove(); });
+function stored(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+}
+const PHRASE_HELP = $('phnote').textContent;
+const phrases = stored('piperPhrases', []);
+for (let n = 0; n < 5; n++) {
+  const box = $('ph' + n);
+  box.value = typeof phrases[n] === 'string' ? phrases[n] : '';
+  box.oninput = () => { phrases[n] = box.value; store('piperPhrases', phrases); };
+}
+document.querySelectorAll('.phadd').forEach(btn => {
+  btn.onclick = () => {
+    const add = $('ph' + btn.dataset.n).value.trim();
+    if (!add) return;
+    const now = $('talktxt').value.trim();
+    const next = now ? now + ' ' + add : add;
+    const full = next.length > 500;
+    $('phnote').textContent = full ? 'Not added: the message would pass 500 characters.' : PHRASE_HELP;
+    if (!full) $('talktxt').value = next;
+  };
+});
+function fitTalk() {
+  const el = $('pg-talk');
+  if (el.hidden) return;
+  el.style.height = Math.max(480, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
+}
+window.addEventListener('resize', fitTalk);
 $('talkstop').onclick = async () => {
   outGen++;
   outQueue.splice(0).forEach(m => m.set(m.when, m.text, 'stopped'));
@@ -2464,16 +2519,25 @@ $('talkstop').onclick = async () => {
 const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
+let rxFloor = Number(stored('piperRxFloor', 0)) || 0;
+$('rxclear').onclick = () => {
+  if (!rxRows.size) return;
+  rxFloor = Math.max(...rxRows.keys()) + 1;
+  store('piperRxFloor', rxFloor);
+  rxRows.clear();
+  $('rxlist').textContent = '';
+};
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
   rxBusy = true;
   try {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
-    const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : 0;
+    const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
     const j = await getJSON('/api/rx?after=' + (open.length ? Math.min(...open) : last));
     $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears after the other station unkeys.' : '');
     for (const i of j.items) {
+      if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
       const state = i.state === 'waiting' ? 'transcribing' : i.secs + ' s';
       let row = rxRows.get(i.id);
