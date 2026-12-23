@@ -1,6 +1,19 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_81_0_20261222.py`. Newest entries first.
+Current file: `lastheard_v0_82_0_20261223.py`. Newest entries first.
+
+## 0.82.0 (2026-12-23)
+
+- **FDMR dashboards use a fraction of the bandwidth.** FreeSTAR (System-X), QuadNet and the other FDMR-Monitor networks were read from the dashboard's main page, which the server sends again every second or so: about 90 to 125 kbps for each network, all the time. Last Heard now asks for the dashboard's log instead, one short line when a station keys up and one when it lets go, about 3 kbps on a busy network. Live key-ups and their length are shown as before. One over that a server passes to many systems is one row, and two overs in a row from the same station are two rows.
+- **More DMR networks from Node Controller's list are read:**
+  - **FreeDMR** reads the FreeDMR global last-heard page (the newest 25 calls, at most every 15 seconds).
+  - **ADN** reads the ADN server's own log stream, compressed.
+  - **AmComm** reads its FDMR dashboard on the server named in the list.
+  - QRM, DVSPh-M, DMR SE, New England DMR and AmateurWire still need a feed address: their dashboards could not be reached or read from the build session.
+- **Ham United servers** from Node Controller (for example "Ham United 1 (Day)") now go to the Ham United network. They also made a second, empty Ham United card, which is removed.
+- **BrandMeister servers in the DMR list** (for example "BM Canada") are DMR networks, so their talkgroups are offered as favorites. They were taken for STFU and got none.
+- A dashboard table whose caller column is headed "Subscriber" is read, a duration like "8.2s" is understood, and a talkgroup cell that carries its name after the number gives the name.
+- A page read as a whole table is fetched at most every 15 seconds (was 5).
 
 ## 0.81.0 (2026-12-22)
 
