@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.10"
+VERSION = "0.9.13"
 
 import argparse
 import configparser
@@ -426,6 +426,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -667,7 +689,7 @@ STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
 STT_WANTED_SEC = 90.0
-STT_POLL_SEC = 2.0
+STT_POLL_SEC = 0.5
 STT_JOB_SEC = 600
 STT_PROMPT = ("Amateur radio net on an AllStarLink node. Stations give callsigns, often in phonetics, "
               "like Kilo Delta Eight Papa Golf Kilo. This is net control, go ahead, over, seventy-three.")
@@ -698,6 +720,10 @@ def stt_engine():
     return (exe, model), ""
 
 
+def stt_audio_ctx(pcm_bytes):
+    return min(1500, max(768, pcm_bytes * 50 // 16000 + 128))
+
+
 def run_stt(engine, pcm):
     exe, model = engine
     fd, path = tempfile.mkstemp(suffix=".wav")
@@ -709,6 +735,7 @@ def run_stt(engine, pcm):
             w.writeframes(pcm)
         threads = max(1, min(4, (os.cpu_count() or 2) - 1))
         cmd = [exe, "-m", model, "-f", path, "-l", "en", "-t", str(threads), "-nt", "-np", "-sns",
+               "-bs", "1", "-bo", "1", "-nf", "-ac", str(stt_audio_ctx(len(pcm))),
                "--prompt", STT_PROMPT]
         nice = shutil.which("nice")
         if nice:
@@ -1448,6 +1475,18 @@ a { color: var(--blue); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.55rem;min-height:30rem}
+.talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
+.talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
+.talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
+.msgs{flex:1;min-height:6rem;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.msgs>:first-child{margin-top:auto}
+.msgs>*{flex-shrink:0}
+#talktxt{min-height:0;margin-top:0}
+.phrow{display:flex;gap:.4rem;margin-top:.35rem}
+.phrow input{flex:1}
+.phrow button{width:auto;margin:0;padding:.25rem .7rem}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);height:auto!important}.msgs{flex:none;height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1536,6 +1575,16 @@ a { color: var(--blue); }
 <div><button id="stream">Stream</button></div>
 <div><button id="onair">Send to radio</button></div>
 </div>
+<label for="lead">Delay after key up, before the voice (Send to radio and Talk)</label>
+<select id="lead">
+<option value="0">None</option>
+<option value="0.25">0.25 s</option>
+<option value="0.5">0.5 s</option>
+<option value="1">1 s</option>
+<option value="1.5">1.5 s</option>
+<option value="2">2 s</option>
+<option value="3">3 s</option>
+</select>
 <button id="stop" class="sec" hidden>Cancel</button>
 <progress id="runp" max="100" value="0" hidden></progress>
 <div id="status"></div>
@@ -1552,16 +1601,26 @@ a { color: var(--blue); }
 </div>
 
 <div id="pg-talk" hidden>
-<fieldset><legend>Outgoing</legend>
-<div id="outlist"></div>
-<label for="talktxt">Type and press Enter to transmit (uses the voice picked on the Run tab)</label>
-<input id="talktxt" type="text" maxlength="500" autocomplete="off">
+<div class="talkcol">
+<div class="talkhead"><span>Outgoing</span><button id="outclear" class="sec">Clear</button></div>
+<div id="outlist" class="msgs"></div>
+<label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
+<textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
-</fieldset>
-<fieldset><legend>Incoming</legend>
+</div>
+<div class="talkcol">
+<div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
 <div class="small" id="rxnote"></div>
-<div id="rxlist"></div>
+<div id="rxlist" class="msgs"></div>
+<fieldset><legend>Phrases</legend>
+<div class="small" id="phnote">Add puts the phrase in the message box. Nothing is sent until you press Send.</div>
+<div class="phrow"><input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1"><button class="sec phadd" data-n="0">Add</button></div>
+<div class="phrow"><input id="ph1" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 2"><button class="sec phadd" data-n="1">Add</button></div>
+<div class="phrow"><input id="ph2" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 3"><button class="sec phadd" data-n="2">Add</button></div>
+<div class="phrow"><input id="ph3" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 4"><button class="sec phadd" data-n="3">Add</button></div>
+<div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
 </fieldset>
+</div>
 </div>
 
 <div id="pg-cfg" hidden>
@@ -2009,7 +2068,8 @@ function reqBody() {
     speaker: parseInt($('speaker').value || '0', 10),
     length_scale: parseFloat($('ls').value),
     noise_scale: parseFloat($('ns').value),
-    noise_w_scale: parseFloat($('nw').value)
+    noise_w_scale: parseFloat($('nw').value),
+    lead: parseFloat($('lead').value)
   };
   if ($('src').value === 'text') b.text = $('txt').value;
   else b.file = $('file').value;
@@ -2264,7 +2324,7 @@ function showTab(which) {
   $('tab-cfg').className = 'tab' + (which === 'cfg' ? ' on' : '');
   $('pg-talk').hidden = which !== 'talk';
   $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
-  if (which === 'talk') rxPoll();
+  if (which === 'talk') { fitTalk(); rxPoll(); }
   if (which === 'cfg') loadConfig();
 }
 function cfgMsg(m, err) {
@@ -2369,6 +2429,8 @@ $('cf-restart').onclick = async () => {
 $('tab-run').onclick = () => showTab('run');
 $('tab-cfg').onclick = () => showTab('cfg');
 $('tab-talk').onclick = () => showTab('talk');
+try { $('lead').value = localStorage.getItem('piperLead') || '0.5'; } catch (e) { $('lead').value = '0.5'; }
+$('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').value); } catch (e) {} };
 const outQueue = [];
 let outRunning = false;
 let outGen = 0;
@@ -2379,12 +2441,15 @@ function msgRow(list, when, text, state) {
   const b = document.createElement('div');
   d.style.margin = '.4rem 0';
   d.append(t, b);
+  const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.append(d);
   const set = (w, x, s) => {
     t.textContent = new Date(w).toLocaleTimeString() + (s ? ' - ' + s : '');
     b.textContent = x;
+    d.dataset.busy = ['queued', 'making speech', 'waiting for the channel', 'on air'].includes(s) ? '1' : '';
   };
   set(when, text, state);
+  if (low) list.scrollTop = list.scrollHeight;
   return set;
 }
 const BUSY_WORDS = ['channel is busy', 'already transmitting', 'already being sent', 'engine busy'];
@@ -2437,7 +2502,37 @@ function outSend() {
   outRun();
 }
 $('talksend').onclick = outSend;
-$('talktxt').onkeydown = e => { if (e.key === 'Enter') outSend(); };
+$('outclear').onclick = () => [...$('outlist').children].forEach(d => { if (!d.dataset.busy) d.remove(); });
+function stored(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+}
+const PHRASE_HELP = $('phnote').textContent;
+const phrases = stored('piperPhrases', []);
+for (let n = 0; n < 5; n++) {
+  const box = $('ph' + n);
+  box.value = typeof phrases[n] === 'string' ? phrases[n] : '';
+  box.oninput = () => { phrases[n] = box.value; store('piperPhrases', phrases); };
+}
+document.querySelectorAll('.phadd').forEach(btn => {
+  btn.onclick = () => {
+    const add = $('ph' + btn.dataset.n).value.trim();
+    if (!add) return;
+    const now = $('talktxt').value.trim();
+    const next = now ? now + ' ' + add : add;
+    const full = next.length > 500;
+    $('phnote').textContent = full ? 'Not added: the message would pass 500 characters.' : PHRASE_HELP;
+    if (!full) $('talktxt').value = next;
+  };
+});
+function fitTalk() {
+  const el = $('pg-talk');
+  if (el.hidden) return;
+  el.style.height = Math.max(480, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
+}
+window.addEventListener('resize', fitTalk);
 $('talkstop').onclick = async () => {
   outGen++;
   outQueue.splice(0).forEach(m => m.set(m.when, m.text, 'stopped'));
@@ -2446,16 +2541,25 @@ $('talkstop').onclick = async () => {
 const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
+let rxFloor = Number(stored('piperRxFloor', 0)) || 0;
+$('rxclear').onclick = () => {
+  if (!rxRows.size) return;
+  rxFloor = Math.max(...rxRows.keys()) + 1;
+  store('piperRxFloor', rxFloor);
+  rxRows.clear();
+  $('rxlist').textContent = '';
+};
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
   rxBusy = true;
   try {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
-    const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : 0;
+    const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
     const j = await getJSON('/api/rx?after=' + (open.length ? Math.min(...open) : last));
     $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears after the other station unkeys.' : '');
     for (const i of j.items) {
+      if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
       const state = i.state === 'waiting' ? 'transcribing' : i.secs + ' s';
       let row = rxRows.get(i.id);
@@ -2470,7 +2574,7 @@ async function rxPoll() {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
   rxBusy = false;
-  rxTimer = setTimeout(rxPoll, 2000);
+  rxTimer = setTimeout(rxPoll, 500);
 }
 $('logout').onclick = async () => {
   try { await post('/api/logout'); } catch (e) {}
@@ -2607,7 +2711,7 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/", "/api/status") and not self.authed():
             return self._json(401, {"message": "login required", "login": True})
         if path == "/":
-            self._send(200, login_ui_inject(HTML.replace("__VERSION__", VERSION), "lg-pw"),
+            self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION), "lg-pw"), "lg-pw"),
                        "text/html; charset=utf-8")
         elif path == "/api/voices":
             self._json(200, list_voices(CFG["voices"]))
@@ -3033,7 +3137,8 @@ class Handler(BaseHTTPRequestHandler):
             ENG.lock.release()
         if cancelled:
             return self._json(200, {"cancelled": True})
-        ok, d = talker_call("/api/local/speak", radio_pcm(np, b"".join(audio), rate),
+        lead = clamp_float(json.loads(raw.decode("utf-8")).get("lead"), 0.0, 5.0, 0.0)
+        ok, d = talker_call("/api/local/speak", bytes(int(lead * 8000) * 2) + radio_pcm(np, b"".join(audio), rate),
                             "application/octet-stream")
         if not ok:
             return self._json(502, {"error": d["error"]})
@@ -3648,6 +3753,24 @@ def run_selftests():
             finally:
                 M.CFG.update(saved)
 
+        def test_lead_silence_goes_ahead_of_the_voice(self):
+            got = []
+            saved = M.talker_call
+            M.talker_call = lambda path, body, ctype, timeout=20: (got.append(body), (True, {"seconds": 1.2}))[1]
+            try:
+                c, j, _ = self.call("POST", "/api/radio/tx", {"voice": "a.onnx", "file": "t.txt", "lead": 1})
+            finally:
+                M.talker_call = saved
+            self.assertEqual((c, len(got[0]), got[0][:16000]), (200, 19200, bytes(16000)), j)
+            self.assertEqual(M.stt_audio_ctx(5 * 16000), 768)
+            self.assertEqual(M.stt_audio_ctx(20 * 16000), 1128)
+            self.assertEqual(M.stt_audio_ctx(60 * 16000), 1500)
+
+        def test_service_can_save_its_settings(self):
+            unit = M.service_content()
+            self.assertIn("ProtectSystem=full", unit)
+            self.assertIn("ReadWritePaths=-" + os.path.dirname(M.CONFIG_PATH) + "\n", unit)
+
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
@@ -4126,6 +4249,7 @@ StandardError=journal
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
+ReadWritePaths=-{os.path.dirname(CONFIG_PATH)}
 
 [Install]
 WantedBy=multi-user.target
@@ -4155,6 +4279,7 @@ def install_service(a):
     _write_launcher()
     for sub in ("voices", "input", "output"):
         os.makedirs(os.path.join(DATA_ROOT, sub), exist_ok=True)
+    os.makedirs(os.path.dirname(CONFIG_PATH), mode=0o755, exist_ok=True)
     if not os.path.exists(CONFIG_PATH):
         _atomic_write(CONFIG_PATH, config_text(default_values(a.host, a.port)), 0o644)
         print("  [+] Wrote %s" % CONFIG_PATH)

@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.15"
+VERSION = "0.17.16"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -8841,9 +8841,14 @@ def balance_keep(_body=None):
     return {"ok": True, "message": "Changes kept."}
 
 
-RXCLIP_KEEP = 10
+RXCLIP_KEEP = 40
 RXCLIP_MIN_BYTES = SPEAK_BYTES_PER_SEC
-RXCLIP_MAX_BYTES = 60 * SPEAK_BYTES_PER_SEC
+RXCLIP_TAIL_BYTES = SPEAK_BYTES_PER_SEC // 4
+RXCLIP_CUT_BYTES = 5 * SPEAK_BYTES_PER_SEC // 2
+RXCLIP_MAX_BYTES = 8 * SPEAK_BYTES_PER_SEC
+RXCLIP_QUIET_LEVEL = 400
+RXCLIP_QUIET_SHARE = 0.15
+RXCLIP_QUIET_FRAMES = 15
 RXCLIP_GAP_SEC = 1.0
 RXCLIP_WANTED_SEC = 90.0
 
@@ -8857,33 +8862,52 @@ class RxClips:
         self.last_voice = 0.0
         self.started = 0.0
         self.wanted = 0.0
+        self.peak = 0
+        self.quiet = 0
+        self.cont = False
 
     def packet(self, data, now=None):
         now = time.monotonic() if now is None else now
         with self.lock:
             if now - self.wanted > RXCLIP_WANTED_SEC:
                 self.buf = bytearray()
+                self.cont = False
                 return
             if len(data) < USRP_HEADER.size:
                 return
             magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
             if magic != b"USRP" or kind != 0:
                 return
-            if self.buf and now - self.last_voice > RXCLIP_GAP_SEC:
+            if (self.buf or self.cont) and now - self.last_voice > RXCLIP_GAP_SEC:
                 self._end()
             payload = data[USRP_HEADER.size:]
             if keyup and len(payload) == FRAME_BYTES and not TALKER.keyed:
                 if not self.buf:
                     self.started = time.time()
+                    self.peak = self.quiet = 0
                 self.buf += payload
                 self.last_voice = now
-                if len(self.buf) >= RXCLIP_MAX_BYTES:
-                    self._end()
-            elif not keyup and self.buf:
+                level = sum(map(abs, array.array("h", payload))) // (FRAME_BYTES // 2)
+                self.peak = max(self.peak, level)
+                low = level < max(RXCLIP_QUIET_LEVEL, self.peak * RXCLIP_QUIET_SHARE)
+                self.quiet = self.quiet + 1 if low else 0
+                paused = (self.quiet >= RXCLIP_QUIET_FRAMES and self.peak >= RXCLIP_QUIET_LEVEL
+                          and len(self.buf) >= RXCLIP_CUT_BYTES)
+                if paused or len(self.buf) >= RXCLIP_MAX_BYTES:
+                    self._cut()
+                    self.cont = True
+            elif not keyup:
                 self._end()
 
     def _end(self):
-        if len(self.buf) >= RXCLIP_MIN_BYTES:
+        self._cut()
+        self.cont = False
+
+    def _cut(self):
+        enough = len(self.buf) >= RXCLIP_MIN_BYTES
+        if self.cont:
+            enough = len(self.buf) >= RXCLIP_TAIL_BYTES and self.peak >= RXCLIP_QUIET_LEVEL
+        if enough:
             self.last_id = max(self.last_id + 1, int(self.started * 1000))
             self.clips.append((self.last_id, self.started, bytes(self.buf)))
         self.buf = bytearray()
@@ -8892,7 +8916,7 @@ class RxClips:
         now = time.monotonic() if now is None else now
         with self.lock:
             self.wanted = now
-            if self.buf and now - self.last_voice > RXCLIP_GAP_SEC:
+            if (self.buf or self.cont) and now - self.last_voice > RXCLIP_GAP_SEC:
                 self._end()
             for clip in self.clips:
                 if clip[0] > after:
@@ -14323,6 +14347,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -14340,7 +14386,7 @@ def render_page(lite=False, packed=False):
         for key, val in (("__CSS__", _CSS), ("__JS__", _JS), ("__ICON_CONNECT__", _ICON_CONNECT), ("__ICON_LISTEN__", _ICON_LISTEN),
                          ("__ICON_SETUP__", _ICON_SETUP), ("__VERSION__", VERSION), ("__TLS_NOTE__", _TLS_NOTE)):
             html = html.replace(key, val)
-        html = login_ui_inject(html, "pw")
+        html = login_focus_inject(login_ui_inject(html, "pw"), "pw")
         _page = html.encode("utf-8")
     key = (bool(lite), bool(packed))
     body = _page_variants.get(key)

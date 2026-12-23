@@ -1,6 +1,23 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_10_20261223.py`.
+Current file: `piper_dashboard_v0_9_13_20261223.py`.
+
+## 0.9.13 (2026-12-23)
+
+- **Login focus.** The cursor goes to the password box whenever the login screen shows.
+- **Talk tab in two columns:** Outgoing on the left, Incoming on the right, each filling the page with the newest message at the bottom. On a narrow screen they stack.
+- **Phrases.** Five saved phrases under Incoming; **Add** puts one at the end of the message box, so several can be strung together. They are kept in this browser.
+- **Only Send transmits.** Enter no longer sends; the message box takes several lines.
+- **Clear** on both columns. Outgoing keeps lines still waiting or on air.
+
+## 0.9.12 (2026-12-23)
+
+- **Settings can be saved again when run as a service.** The service file made `/etc` read-only, so **Save settings** failed with "Read-only file system". `/etc/asl_dvs` is now writable. The service file is rewritten by `--install`, so update with that (or the Install Monitor), not by copying the file.
+
+## 0.9.11 (2026-12-23)
+
+- **Delay after key up.** A new list on the Run tab (None to 3 s, 0.5 s to start, remembered by the browser) puts silence on the air before the voice, for Send to radio and Talk.
+- **Faster incoming text.** Transcription processes an audio window sized to the clip instead of 30 s, with simpler decoding and no retries. Pi-Piper and the page check for new audio every half second (was 2 s).
 
 ## 0.9.10 (2026-12-23)
 
