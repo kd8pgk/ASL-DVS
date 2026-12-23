@@ -1,6 +1,20 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_103_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_106_20261222.py`. Newest entries first.
+
+## 0.1.106 (2026-12-22)
+
+- **Copy output on every output box.** Each box that shows what a command printed has a **Copy output** button that copies just that text, all of it. It is greyed out until there is output. The terminal window has one too. **Copy** (command and output) and **Copy command** stay as they were.
+- **Bluetooth, Set up:** when the node has no Bluetooth adapter, Set up says why and what to do (`dtoverlay=disable-bt` in config.txt, a reboot that is still due, or a USB adapter) instead of "No default controller available".
+
+## 0.1.105 (2026-12-22)
+
+- **Bluetooth, Set up:** when the Bluetooth service is masked (blocked from ever starting), Set up now lifts the block and starts it. Before, it failed with "Unit bluetooth.service is masked" and then waited 30 seconds for an adapter that could not answer. The card says so before you press Set up.
+- If the service still does not start, powering on the adapter is skipped and the reason is shown.
+
+## 0.1.104 (2026-12-22)
+
+- **Update tab, Upgradable Packages:** the list is hidden at first. A **Show** / **Hide** button opens it, and the card always says how many packages can be upgraded. This is a release: a new button.
 
 ## 0.1.103 (2026-12-22)
 

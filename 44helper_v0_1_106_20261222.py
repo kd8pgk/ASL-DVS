@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.103"
+APP_VERSION = "0.1.106"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -10069,13 +10069,30 @@ def _bt_disabled_in_boot(paths=_BT_BOOT_CONFIGS) -> str:
             continue
     return ""
 
+def _bt_adapters(wait: int = 0) -> list[str]:
+    end = time.time() + wait
+    while True:
+        found = sorted(os.path.basename(d) for d in glob.glob("/sys/class/bluetooth/hci*") if ":" not in os.path.basename(d))
+        if found or time.time() >= end:
+            return found
+        time.sleep(0.5)
+
+def _bt_no_adapter_text() -> str:
+    path = _bt_disabled_in_boot()
+    if path:
+        return (f"Bluetooth is turned off in {path}. Put a # in front of the line dtoverlay=disable-bt, reboot, and run "
+                "Set up again. That line is often there on purpose, to give the serial port to a radio or GPS board on "
+                "the GPIO pins. With such a board, leave the line and use a USB Bluetooth adapter.")
+    return ("This node shows no Bluetooth adapter. If you changed config.txt, reboot first. Otherwise plug in a USB "
+            "Bluetooth adapter and run Set up again.")
+
 def action_bt_status() -> dict:
     missing = [p for p in _BT_PKGS if not _sysopt_dpkg_installed(p)]
     user = bt_user()
     rfkill = _bt_rfkill()
-    adapters = sorted(os.path.basename(d) for d in glob.glob("/sys/class/bluetooth/hci*") if ":" not in os.path.basename(d))
+    adapters = _bt_adapters()
     service = bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() == "active"
-    d = {"missing": missing, "install_cmd": _bt_install_cmd(), "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
+    d = {"missing": missing, "install_cmd": _bt_install_cmd(), "masked": [u for u, _s in _bt_masked()], "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
          "service": service, "powered": False, "user": user, "users": bt_users(), "linger": False,
          "units": {}, "headless": os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA),
          "devices": [], "audio_note": ""}
@@ -10108,10 +10125,24 @@ def _bt_wireplumber_conf(lines: list) -> bool:
     lines.append(f"OK    Headless audio setting written ({path})")
     return True
 
+def _bt_masked() -> list[tuple[str, str]]:
+    out = []
+    for unit in ("hciuart.service", "bluetooth.service"):
+        state = bt_run(["systemctl", "is-enabled", unit])[1].strip().splitlines()
+        if state and state[0] in ("masked", "masked-runtime"):
+            out.append((unit, state[0]))
+    return out
+
 def _bt_setup(user: str) -> dict:
     lines = []
     ok = bt_step(lines, "Unblock the Bluetooth radio", ["rfkill", "unblock", "bluetooth"])
-    ok = bt_step(lines, "Start the bluetooth service", ["systemctl", "enable", "--now", "bluetooth"], 60) and ok
+    for unit, state in _bt_masked():
+        ok = bt_step(lines, f"Lift the block on {unit} (it was masked)",
+                     ["systemctl", "unmask"] + (["--runtime"] if state == "masked-runtime" else []) + [unit]) and ok
+        if unit == "hciuart.service":
+            bt_step(lines, "Start the Bluetooth chip's service", ["systemctl", "enable", "--now", unit], 60)
+    running = bt_step(lines, "Start the bluetooth service", ["systemctl", "enable", "--now", "bluetooth"], 60)
+    ok = running and ok
     uid = pwd.getpwnam(user).pw_uid
     ok = bt_step(lines, f"Keep {user}'s audio running without a login", ["loginctl", "enable-linger", user]) and ok
     ok = bt_step(lines, f"Start {user}'s service manager", ["systemctl", "start", f"user@{uid}.service"], 60) and ok
@@ -10120,7 +10151,13 @@ def _bt_setup(user: str) -> dict:
                   bt_user_argv(user, ["systemctl", "--user", "enable"] + list(_BT_UNITS)), 60) and ok
     ok = bt_step(lines, "Restart the audio services",
                   bt_user_argv(user, ["systemctl", "--user", "restart"] + list(_BT_UNITS)), 60) and ok
-    ok = bt_step(lines, "Power on the adapter", ["bluetoothctl", "power", "on"]) and ok
+    if running and not _bt_adapters(wait=6):
+        ok = False
+        lines.append("FAIL  Power on the adapter: " + _bt_no_adapter_text())
+    elif running:
+        ok = bt_step(lines, "Power on the adapter", ["bluetoothctl", "power", "on"]) and ok
+    else:
+        lines.append("SKIP  Power on the adapter: the bluetooth service is not running, so the adapter cannot answer")
     if not ok:
         lines.append("Some steps failed. Fix the first FAIL and run Set up again.")
     return {"success": ok, "output": "\n".join(lines)}
@@ -18175,6 +18212,10 @@ _CSS_COMPONENTS = """
 }
 .btn-copy:hover { background: rgba(255,255,255,.06); color: var(--text-bright); }
 .btn-copy.copied { color: var(--green); border-color: var(--green); }
+.btn-copy:disabled { opacity: .45; cursor: default; }
+.btn-out[hidden] { display: none; }
+.out-row { margin-top: .4rem; }
+.out-row:has(> .btn-out[hidden]) { display: none; }
 .cmd-preview {
   font-family: var(--sans);
   font-size:var(--fs-sm);
@@ -25634,7 +25675,7 @@ function renderOverview(data) {
       regEl.innerHTML = _ovDot('warn') + 'Couldn\\'t read <code>rpt show registrations</code>: ' + _ovEsc(reg.error || 'no answer');
     } else if (!(reg.entries || []).length) {
       regEl.innerHTML = _ovDot('warn') + 'No AllStar registrations listed.' +
-        (reg.raw ? '<pre style="white-space:pre-wrap;font-size:var(--fs-sm);margin:.3rem 0 0">' + _ovEsc(reg.raw) + '</pre>' : '');
+        (reg.raw ? '<pre class="raw-out" style="white-space:pre-wrap;font-size:var(--fs-sm);margin:.3rem 0 0">' + _ovEsc(reg.raw) + '</pre>' : '');
     } else {
       var viaText = {tunnel: 'through the 44Net tunnel', 'public': 'your public internet address (not the tunnel)',
                      'private': 'a private address (check NAT)'};
@@ -30807,12 +30848,22 @@ function refreshUpdateScript() {
   });
 }
 
+function updToggleUpgradable() {
+  var body = document.getElementById('upd-status-upgradable'), btn = document.getElementById('upd-upg-btn');
+  body.hidden = !body.hidden;
+  btn.textContent = body.hidden ? 'Show' : 'Hide';
+  btn.setAttribute('aria-expanded', String(!body.hidden));
+}
+
 function refreshUpdateStatus() {
+  document.getElementById('upd-upg-count').textContent = 'Checking\\u2026';
   document.getElementById('upd-status-upgradable').textContent = 'Checking\\u2026';
   document.getElementById('upd-status-held').textContent = 'Checking\\u2026';
   fetch('/api/update/status').then(function(r) { return r.json(); }).then(function(data) {
     var upgHtml = data.upgradable.length ? data.upgradable.map(updEscapeAttr).join('<br>') : '(none — up to date)';
     document.getElementById('upd-status-upgradable').innerHTML = upgHtml;
+    var n = data.upgradable.length;
+    document.getElementById('upd-upg-count').textContent = n ? n + (n === 1 ? ' package can be upgraded' : ' packages can be upgraded') : 'Up to date';
     var heldHtml = data.held.length ? data.held.map(updEscapeAttr).join('<br>') : '(none)';
     document.getElementById('upd-status-held').innerHTML = heldHtml;
     var banner = document.getElementById('upd-reboot-banner');
@@ -31044,7 +31095,8 @@ function btRender(d) {
   if (d.rfkill.hard) box.appendChild(btRow('danger', 'The radio is blocked by a hardware switch.'));
   else if (d.rfkill.soft) box.appendChild(btRow('warn', 'The radio is blocked (rfkill). Set up unblocks it.'));
   box.appendChild(btRow(d.missing.length ? 'warn' : 'ok', d.missing.length ? 'Packages to install: ' + d.missing.join(', ') : 'Packages installed.'));
-  box.appendChild(btRow(d.service ? 'ok' : 'warn', d.service ? 'Bluetooth service running.' : 'Bluetooth service not running.'));
+  box.appendChild(btRow(d.service ? 'ok' : 'warn', d.service ? 'Bluetooth service running.' :
+    ((d.masked || []).length ? 'Bluetooth is blocked from starting (masked: ' + d.masked.join(', ') + '). Set up lifts the block.' : 'Bluetooth service not running.')));
   box.appendChild(btRow(d.powered ? 'ok' : 'warn', d.powered ? 'Adapter powered on.' : 'Adapter not powered on.'));
   if (!d.user) box.appendChild(btRow('danger', 'No ordinary login user to run the audio services.'));
   else box.appendChild(btRow(audio && d.linger && d.headless ? 'ok' : 'warn', audio && d.linger && d.headless ? 'Audio services running for ' + d.user + '.' : 'Audio not set up for ' + d.user + ' yet. Run Set up.'));
@@ -31553,6 +31605,45 @@ function evFollowConsoles(recs) {
   });
 }
 if (typeof MutationObserver !== 'undefined') new MutationObserver(evFollowConsoles).observe(document.documentElement, {childList: true, subtree: true});
+var OUT_BOXES = '.asl3-console, #asl3-custom-transcript, [id^="rt-out-"], [id^="pi-netcheck-journal-"], #iax-check-out, #fw2-listall, #note-view, .undo-log, .raw-out';
+function outText(el) { return (el.innerText || el.textContent || '').trim(); }
+function outButtons() {
+  document.querySelectorAll('.btn-out').forEach(function(b) {
+    if (b._out && b._out.isConnected) return;
+    var row = b.parentNode;
+    row.removeChild(b);
+    if (row.classList.contains('out-row')) row.remove();
+  });
+  document.querySelectorAll(OUT_BOXES).forEach(function(el) {
+    var b = el._outBtn, prev = el.previousElementSibling;
+    if (!b || !b.isConnected) {
+      b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn-copy btn-out'; b.textContent = 'Copy output';
+      b.title = 'Copies everything in this output box';
+      b._out = el; el._outBtn = b;
+      b.addEventListener('click', function() { copyTextToClipboard(outText(el), b); });
+      if (!prev || !prev.classList.contains('step-actions') || prev.classList.contains('job-cmd') || prev.querySelector('.btn-out')) {
+        prev = document.createElement('div');
+        prev.className = 'step-actions out-row';
+        el.parentNode.insertBefore(prev, el);
+      }
+      prev.appendChild(b);
+    }
+    var text = (el.textContent || '').trim();
+    var hide = getComputedStyle(el).display === 'none' || !text, off = el.classList.contains('placeholder');
+    if (b.hidden !== hide) b.hidden = hide;
+    if (b.disabled !== off) b.disabled = off;
+  });
+}
+var _outTimer = null;
+function outSoon() {
+  if (_outTimer) return;
+  _outTimer = setTimeout(function() { _outTimer = null; outButtons(); }, 120);
+}
+if (typeof MutationObserver !== 'undefined') {
+  new MutationObserver(outSoon).observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden']});
+  outSoon();
+}
 var _evPrevFetch = window.fetch;
 window.fetch = function(input, init) {
   var url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -31677,19 +31768,33 @@ function termDisable() {
     .then(function(d) { if (!d.success) alert(d.output || 'Could not switch the terminal off.'); termRefreshAll(); })
     .catch(function(e) { alert('Could not switch the terminal off: ' + e); });
 }
+function termText(xt) {
+  var buf = xt.buffer.active, lines = [];
+  for (var i = 0; i < buf.length; i++) {
+    var line = buf.getLine(i);
+    if (!line) continue;
+    var next = buf.getLine(i + 1), text = line.translateToString(!(next && next.isWrapped));
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text; else lines.push(text);
+  }
+  return lines.join(String.fromCharCode(10)).trim();
+}
 function _termEnsureBox() {
   var box = document.getElementById('term-box');
   if (box) return box;
   box = document.createElement('div');
   box.id = 'term-box'; box.className = 'term-box';
   box.innerHTML = '<div class="term-panel"><div class="term-bar"><span id="term-title">Terminal</span>' +
-    '<span id="term-state" class="term-state"></span><button type="button" class="btn-copy" id="term-close">Close</button></div>' +
+    '<span id="term-state" class="term-state"></span><button type="button" class="btn-copy" id="term-copy" title="Copies everything in this terminal">Copy output</button><button type="button" class="btn-copy" id="term-close">Close</button></div>' +
     '<div id="term-auth" class="term-auth"><div id="term-auth-msg">Re-enter the root password to open this command in a terminal.</div>' +
     '<input type="password" id="term-pw" autocomplete="current-password" placeholder="root password">' +
     '<button type="button" class="btn-run" id="term-go">Open</button><div id="term-err" class="term-err"></div></div>' +
     '<div id="term-screen" class="term-screen"></div></div>';
   document.body.appendChild(box);
   document.getElementById('term-close').addEventListener('click', termClose);
+  document.getElementById('term-copy').addEventListener('click', function() {
+    var text = _term.xt ? termText(_term.xt) : '';
+    if (text) copyTextToClipboard(text, this);
+  });
   document.getElementById('term-go').addEventListener('click', termOpen);
   document.getElementById('term-pw').addEventListener('keydown', function(e) { if (e.key === 'Enter') termOpen(); });
   window.addEventListener('resize', _termFit);
@@ -32427,7 +32532,7 @@ _htSections.push(function(d) {
   }
   if ((d.undo_log || []).length) {
     html += '<details style="margin-top:.3rem"><summary style="cursor:pointer;color:var(--muted);font-family:var(--sans);font-size:var(--fs-base)">Undo log</summary>';
-    html += '<div class="cmd-preview" style="white-space:pre-wrap;max-height:220px;overflow-y:auto">' + htEsc(d.undo_log.join('\n')) + '</div></details>';
+    html += '<div class="cmd-preview undo-log" style="white-space:pre-wrap;max-height:220px;overflow-y:auto">' + htEsc(d.undo_log.join('\n')) + '</div></details>';
   }
   return html;
 });
@@ -32683,7 +32788,7 @@ function fxRender() {
   }
   if ((d.undo_log || []).length) {
     html += '<details style="margin-top:.3rem"><summary style="cursor:pointer;color:var(--muted);font-family:var(--sans);font-size:var(--fs-base)">Undo log</summary>';
-    html += '<div class="cmd-preview" style="white-space:pre-wrap;max-height:220px;overflow-y:auto">' + htEsc(d.undo_log.join('\n')) + '</div></details>';
+    html += '<div class="cmd-preview undo-log" style="white-space:pre-wrap;max-height:220px;overflow-y:auto">' + htEsc(d.undo_log.join('\n')) + '</div></details>';
   }
 
   html += '<div class="step-body" style="margin-top:.5rem;font-weight:bold">Checks</div>';
@@ -34148,7 +34253,11 @@ def _render_update_panel() -> str:
   <div class="ov-grid" style="margin-top:.9rem">
     <div class="ov-card">
       <span class="ov-card-title">Upgradable Packages</span>
-      <div class="ov-card-body" id="upd-status-upgradable">…</div>
+      <div class="step-actions">
+        <button class="btn-recheck" id="upd-upg-btn" aria-expanded="false" aria-controls="upd-status-upgradable" onclick="updToggleUpgradable()">Show</button>
+        <span class="term-label" id="upd-upg-count">…</span>
+      </div>
+      <div class="ov-card-body" id="upd-status-upgradable" hidden>…</div>
     </div>
     <div class="ov-card">
       <span class="ov-card-title">Held Packages</span>

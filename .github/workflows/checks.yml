@@ -52,6 +52,8 @@ jobs:
         run: python3 ci/test_h44_bluetooth.py
       - name: Install progress tests (44helper)
         run: python3 ci/test_h44_progress.py
+      - name: Copy output button tests (44helper)
+        run: python3 ci/test_h44_copyoutput.py
 
       - name: 44helper reliability tests (external audit)
         run: python3 ci/test_h44_reliability.py
@@ -201,6 +203,9 @@ jobs:
         run: python3 ci/test_instmon_page.py
       - name: instmon tool tests (log, start at boot, free space, restore, daily check)
         run: python3 ci/test_instmon_tools.py
+
+      - name: instmon quiet install tests (question, order, light file check)
+        run: python3 ci/test_instmon_quiet.py
       - name: Node Talker baseline tests
         run: python3 ci/test_talker_baseline.py
       - name: Node Talker stream tests (login, handshake, origin, idle, listeners)
