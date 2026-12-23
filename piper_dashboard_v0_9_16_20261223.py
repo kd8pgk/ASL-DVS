@@ -1512,6 +1512,7 @@ a { color: var(--blue); }
 .talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
+.msgs .live{font-size:1.45rem;line-height:1.35}
 #talktxt{min-height:0;margin-top:0}
 .meterhead{display:flex;justify-content:space-between;font-size:.9rem;font-weight:bold;letter-spacing:.15em;margin-top:.5rem}
 .meterhead.on{color:var(--green)}
@@ -2500,7 +2501,27 @@ function msgRow(list, when, text, state) {
   };
   set(when, text, state);
   if (low) list.scrollTop = list.scrollHeight;
+  set.body = b;
   return set;
+}
+let typingEnd = null;
+function typeIn(list, body, text) {
+  if (typingEnd) typingEnd();
+  const words = text.split(' ');
+  let n = 0;
+  let timer = null;
+  const show = (part, live) => {
+    const low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    body.className = live ? 'live' : '';
+    body.textContent = part;
+    if (low) list.scrollTop = list.scrollHeight;
+  };
+  typingEnd = () => { clearTimeout(timer); typingEnd = null; show(text, false); };
+  const step = () => {
+    show(words.slice(0, ++n).join(' '), true);
+    timer = setTimeout(n < words.length ? step : typingEnd, n < words.length ? 220 : 4000);
+  };
+  step();
 }
 const BUSY_WORDS = ['channel is busy', 'already transmitting', 'already being sent', 'engine busy'];
 async function outRun() {
@@ -2633,6 +2654,7 @@ $('talkstop').onclick = async () => {
 const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
+let rxPrimed = false;
 let rxFloor = Number(stored('piperRxFloor', 0)) || 0;
 $('rxclear').onclick = () => {
   if (!rxRows.size) return;
@@ -2659,9 +2681,12 @@ async function rxPoll() {
         row = { set: msgRow($('rxlist'), i.time * 1000, text, state) };
         rxRows.set(i.id, row);
       }
+      if (row.state === 'done') continue;
       row.state = i.state;
       row.set(i.time * 1000, text, state);
+      if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
     }
+    rxPrimed = true;
   } catch (e) {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
