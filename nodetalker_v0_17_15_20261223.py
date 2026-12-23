@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.14"
+VERSION = "0.17.15"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -15093,6 +15093,7 @@ def run_server():
     threading.Thread(target=link_log_loop, name="link-log", daemon=True).start()
     threading.Thread(target=_sd_watchdog_loop, args=(port, httpd.ssl_ctx is not None), name="watchdog", daemon=True).start()
     scheme = "https" if httpd.ssl_ctx is not None else "http"
+    local_key()
     log_event(f"{APP_NAME} v{VERSION} on {scheme} port {port}, node audio on 127.0.0.1:{_cfg_get('udp_port')}/udp, "
               f"transmit to node {TX_NODE} on 127.0.0.1:{TX_USRP_SEND}/udp", "ok")
     _sd_notify("READY=1")

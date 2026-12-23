@@ -1,6 +1,10 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_14_20261223.py`. Newest entries first.
+Current file: `nodetalker_v0_17_15_20261223.py`. Newest entries first.
+
+## 0.17.15 (2026-12-23)
+
+- **Local key made at start.** `/etc/asl_dvs/local_api.key` is now created when Node Talker starts. Before, it was only made when Node Talker first called Node Controller, so on a node without one, Pi-Piper's Send to radio and Talk tab said "No local key yet" every time.
 
 ## 0.17.14 (2026-12-23)
 
