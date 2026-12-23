@@ -707,6 +707,14 @@ def mem_total_kb():
     return 0
 
 
+def stt_model_order():
+    try:
+        chosen = read_config().get("engine", "stt_model", fallback="")
+    except (OSError, ValueError, configparser.Error):
+        chosen = ""
+    return ("tiny.en", "base.en") if chosen == "tiny.en" else ("base.en", "tiny.en")
+
+
 def stt_engine():
     ram, cpus = mem_total_kb(), os.cpu_count() or 1
     if ram < STT_MIN_RAM_KB or cpus < STT_MIN_CPUS:
@@ -714,7 +722,7 @@ def stt_engine():
     exe = os.path.join(WHISPER_DIR, "whisper-cli")
     if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
         exe = shutil.which("whisper-cli") or ""
-    models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in ("tiny.en", "base.en")]
+    models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in stt_model_order()]
     model = next((m for m in models if os.path.isfile(m)), "")
     if not exe or not model:
         return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)."
@@ -1682,6 +1690,9 @@ a { color: var(--blue); }
 <fieldset><legend>Engine and voices</legend>
 <label><input id="cf-cuda" type="checkbox"> Use GPU (needs onnxruntime-gpu)</label>
 <label for="cf-preload">Preload voice at start</label><select id="cf-preload"></select>
+<label for="cf-stt">Speech to text model (incoming)</label>
+<select id="cf-stt"><option value="base.en">base.en - more accurate</option><option value="tiny.en">tiny.en - faster, many more mistakes</option></select>
+<div class="small">If the chosen model is not installed, the other is used. Install models on Node Recorder's Setup tab.</div>
 <label for="cf-vbase">Voice catalog URL</label><input id="cf-vbase" type="text" maxlength="300">
 </fieldset>
 <fieldset><legend>Save output to Pibrary</legend>
@@ -2396,6 +2407,7 @@ function fillSettingLists(c) {
   const voices = [['', 'None']].concat(c.voices.map(n => [n, n]));
   if (c.preload && !c.voices.includes(c.preload)) voices.push([c.preload, c.preload + ' (not installed)']);
   fillSelect($('cf-preload'), voices, c.preload);
+  $('cf-stt').value = c.stt_model;
   const t = c.talker_node;
   const nodes = [['', 'Off'], [t, t + ' - Node Talker (recommended)' + (c.rpt_nodes.includes(t) ? '' : ', not set up yet')]];
   c.rpt_nodes.filter(n => n !== t).forEach(n => nodes.push([n, n]));
@@ -2442,7 +2454,7 @@ async function saveConfig(extra) {
     host: $('cf-host').value, port: $('cf-port').value, cuda: $('cf-cuda').checked,
     preload: $('cf-preload').value, voices_base: $('cf-vbase').value, nodes: $('cf-nodes').value,
     sounds_dir: $('cf-sounds').value, max_seconds: $('cf-maxs').value, asterisk_cmd: $('cf-ast').value,
-    pibrary_root: $('cf-pib').value
+    pibrary_root: $('cf-pib').value, stt_model: $('cf-stt').value
   };
   Object.assign(body, extra || {});
   const r = await fetch('/api/config', {
@@ -3540,6 +3552,19 @@ def run_selftests():
             ok = M.validate_config(dict(good, nodes="1234", sounds_dir="/var/lib/x", radio_confirm=True), cur)
             self.assertEqual(ok["nodes"], "1234")
 
+        def test_speech_model_defaults_to_base(self):
+            good = M.default_values("0.0.0.0", 8765)
+            self.assertEqual(good["stt_model"], "base.en")
+            self.assertIn("stt_model = tiny.en", M.config_text(dict(good, stt_model="tiny.en")))
+            with self.assertRaises(ValueError):
+                M.validate_config(dict(good, stt_model="large"), good)
+            saved = M.read_config
+            try:
+                M.read_config = lambda: M.configparser.ConfigParser()
+                self.assertEqual(M.stt_model_order()[0], "base.en")
+            finally:
+                M.read_config = saved
+
         def test_pibrary_output_falls_back_to_local(self):
             saved = dict(M.CFG)
             try:
@@ -4177,7 +4202,8 @@ RE_ASTERISK = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
 
 def default_values(host, port):
     return {"host": host, "port": port, "cuda": False, "preload": "", "voices_base": VOICES_BASE,
-            "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": ""}
+            "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": "",
+            "stt_model": "base.en"}
 
 
 def read_config():
@@ -4215,6 +4241,7 @@ def config_values(cp):
         "port": cp.getint("server", "port", fallback=d["port"]),
         "cuda": cp.getboolean("engine", "cuda", fallback=d["cuda"]),
         "preload": cp.get("engine", "preload", fallback=d["preload"]),
+        "stt_model": cp.get("engine", "stt_model", fallback=d["stt_model"]),
         "voices_base": cp.get("catalog", "voices_base", fallback=d["voices_base"]),
         "nodes": cp.get("radio", "nodes", fallback=d["nodes"]),
         "sounds_dir": cp.get("radio", "sounds_dir", fallback=d["sounds_dir"]),
@@ -4228,7 +4255,8 @@ def config_text(v, text=""):
     sections = (("server", {"host": v["host"], "port": str(v["port"])}),
                 ("paths", {"voices": DATA_ROOT + "/voices", "workdir": DATA_ROOT + "/input",
                            "outdir": DATA_ROOT + "/output", "venv": DATA_ROOT + "/venv"}),
-                ("engine", {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"]}),
+                ("engine", {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"],
+                            "stt_model": v["stt_model"]}),
                 ("catalog", {"voices_base": v["voices_base"]}),
                 ("radio", {"nodes": v["nodes"], "sounds_dir": v["sounds_dir"],
                            "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"]}),
@@ -4257,6 +4285,9 @@ def validate_config(b, current):
     preload = str(b.get("preload", "")).strip()
     if not RE_PRELOAD.match(preload):
         raise ValueError("preload must be a voice .onnx file name, or blank")
+    stt = str(b.get("stt_model", "base.en")).strip()
+    if stt not in ("base.en", "tiny.en"):
+        raise ValueError("speech model must be base.en or tiny.en")
     vbase = str(b.get("voices_base", "")).strip().rstrip("/")
     if not re.match(r"^https?://[^\s]{1,300}$", vbase):
         raise ValueError("voice catalog must be an http or https URL")
@@ -4281,7 +4312,7 @@ def validate_config(b, current):
     pib = _clean_path(str(b.get("pibrary_root", "")).strip(), "Pibrary drive")
     return {"host": host, "port": port, "cuda": bool(b.get("cuda")), "preload": preload,
             "voices_base": vbase, "nodes": nodes, "sounds_dir": sounds, "max_seconds": maxs,
-            "asterisk_cmd": ast_cmd, "pibrary_root": pib}
+            "asterisk_cmd": ast_cmd, "pibrary_root": pib, "stt_model": stt}
 
 
 def pibrary_roots():

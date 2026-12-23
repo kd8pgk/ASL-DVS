@@ -6,6 +6,7 @@ Current file: `piper_dashboard_v0_9_16_20261223.py`.
 
 - **Talk tab balanced.** Outgoing and Incoming text start at the same line at the top and scroll down to the same bottom line. The listening note moved below the incoming text.
 - **Incoming text arrives word by word** in large type, then settles into a normal block a few seconds later.
+- **Speech model choice** on Settings, Engine and voices. **base.en** is now used by default even when tiny.en is installed; tiny.en made too many mistakes.
 
 ## 0.9.15 (2026-12-23)
 
