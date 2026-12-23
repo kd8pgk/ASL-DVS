@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "4197e1f0e471a1cbef1ad55ac5097306419ff01e",
-   "commit": "444e38e21eaec8a0ab88ae28ccdcbad5d2f3cd80",
-   "file": "44helper_v0_1_95_20261214.py",
-   "landed": "2026-12-14T15:05:03Z",
-   "promoted": "2026-12-22T14:03:26Z",
+   "blob": "a539d1640580f69a1ec5f6c0591d8134ea36b2f0",
+   "commit": "844c6def257376e3e975926bff6a14692164bc89",
+   "file": "44helper_v0_1_96_20261214.py",
+   "landed": "2026-12-14T16:56:53Z",
+   "promoted": "2026-12-22T23:38:37Z",
    "reason": "count",
-   "version": "0.1.95"
+   "version": "0.1.96"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
