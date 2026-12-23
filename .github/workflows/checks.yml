@@ -54,6 +54,8 @@ jobs:
         run: python3 ci/test_h44_progress.py
       - name: Copy output button tests (44helper)
         run: python3 ci/test_h44_copyoutput.py
+      - name: Red dot on tabs with warnings (44helper)
+        run: python3 ci/test_h44_tabwarn.py
 
       - name: 44helper reliability tests (external audit)
         run: python3 ci/test_h44_reliability.py
@@ -179,6 +181,8 @@ jobs:
         run: python3 ci/test_owned_files.py
       - name: wifimon network tidy-up (duplicate profiles, idle systemd-networkd)
         run: python3 ci/test_wifimon_tidy.py
+      - name: wifimon settings stay set, dots instead of popups
+        run: python3 ci/test_wifimon_settings.py
       - name: SysMon health check on its own address
         run: python3 ci/test_sysmon_health_probe.py
       - name: Login screen (shared look and eye)

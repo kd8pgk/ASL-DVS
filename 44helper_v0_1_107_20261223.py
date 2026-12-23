@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.106"
+APP_VERSION = "0.1.107"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -1911,7 +1911,7 @@ def _run_self_check(my_port: int, fw_zone: dict | None, wg0_perms_ok: bool | Non
 
         if _port_exposed(my_port):
             findings.append({
-                "level": "danger",
+                "level": "danger", "tab": "ports",
                 "msg": (
                     f"44helper's own dashboard port ({my_port}) appears "
                     f"exposed in the {FIREWALLD_ZONE} zone. This dashboard "
@@ -1922,13 +1922,13 @@ def _run_self_check(my_port: int, fw_zone: dict | None, wg0_perms_ok: bool | Non
         for port, label in _WATCHED_DASHBOARD_PORTS.items():
             if _port_exposed(port):
                 findings.append({
-                    "level": "danger",
+                    "level": "danger", "tab": "ports",
                     "msg": f"{label} port ({port}) appears exposed in the {FIREWALLD_ZONE} zone.",
                 })
 
         if _port_exposed(_WATCHED_AMI_PORT) or "astmgr" in exposed_services:
             findings.append({
-                "level": "danger",
+                "level": "danger", "tab": "ports",
                 "msg": (
                     f"Asterisk AMI ({_WATCHED_AMI_PORT}) appears exposed in the "
                     f"{FIREWALLD_ZONE} zone — the 44Net Connect manual flags "
@@ -17993,6 +17993,10 @@ header {
   flex-shrink: 0;
 }
 .tab:hover { color: var(--text-bright); border-color: #ffffff; background: #253550; }
+.tab-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-left: 7px; vertical-align: middle; box-shadow: 0 0 6px var(--red); }
+.tab-dot[hidden] { display: none; }
+.tab-why { border: 1px solid var(--red); border-radius: 5px; background: rgba(255,61,90,.10); color: var(--text-bright); padding: .5rem .8rem; margin-bottom: .8rem; font-family: var(--sans); font-size: var(--fs-base); overflow-wrap: anywhere; }
+.tab-why ul { margin: .3rem 0 0; padding-left: 1.2rem; }
 
 /* Active-tab color assignment — design plan §10 table.
    Same --mc/--mc-rgb custom-property trick the source dashboard uses for
@@ -25322,6 +25326,50 @@ def action_save_node_snippet(cfg: configparser.ConfigParser, scope: str, text: s
     return {**result, "scope": scope}
 
 _JS_TABS = """
+var _tabWarn = {tabs: {}, timer: null, soon: null, busy: false};
+var TAB_WHY_OWN = ['overview', 'boot'];
+function tabWarnShow(tabs) {
+  _tabWarn.tabs = tabs || {};
+  document.querySelectorAll('.tab[id^="tab-"]').forEach(function(el) {
+    var id = el.id.slice(4), msgs = _tabWarn.tabs[id] || [], dot = el.querySelector('.tab-dot');
+    if (!dot) return;
+    dot.hidden = !msgs.length;
+    dot.setAttribute('aria-label', msgs.length + (msgs.length === 1 ? ' warning' : ' warnings'));
+    el.title = msgs.join(String.fromCharCode(10));
+    var panel = document.getElementById('panel-' + id), box = document.getElementById('tab-why-' + id);
+    if (!panel || TAB_WHY_OWN.indexOf(id) >= 0) return;
+    if (!msgs.length) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'tab-why-' + id; box.className = 'tab-why'; box.setAttribute('role', 'status');
+      panel.insertBefore(box, panel.firstChild);
+    }
+    var key = JSON.stringify(msgs);
+    if (box._key === key) return;
+    box._key = key;
+    box.textContent = msgs.length === 1 ? 'Warning on this tab:' : 'Warnings on this tab:';
+    var ul = document.createElement('ul');
+    msgs.forEach(function(m) { var li = document.createElement('li'); li.textContent = m; ul.appendChild(li); });
+    box.appendChild(ul);
+  });
+}
+function tabWarnSoon() {
+  if (!_tabWarn.timer || _tabWarn.soon) return;
+  _tabWarn.soon = setTimeout(function() { _tabWarn.soon = null; refreshTabWarnings(true); }, 3000);
+}
+function startTabWarnings() {
+  if (_tabWarn.timer) return;
+  setTimeout(function() { refreshTabWarnings(); }, 1500);
+  _tabWarn.timer = setInterval(function() { refreshTabWarnings(); }, 60000);
+}
+function refreshTabWarnings(force) {
+  if (_tabWarn.busy || document.hidden) return;
+  _tabWarn.busy = true;
+  fetch('/api/tab_warnings' + (force ? '?force=1' : '')).then(function(r) { return r.ok ? r.json() : null; }).then(function(d) {
+    _tabWarn.busy = false;
+    if (d) tabWarnShow(d.tabs);
+  }).catch(function() { _tabWarn.busy = false; });
+}
 var _tabSeen = {};
 var _TAB_FIRST = {
   router_install: function() { refreshRouterInstall(); },
@@ -25395,6 +25443,7 @@ function clickTab(id) {
   document.querySelectorAll('.tab-panel').forEach(function(el) {
     el.classList.toggle('hidden', el.id !== 'panel-' + id);
   });
+  if ((_tabWarn.tabs[id] || []).length) tabWarnSoon();
   tabFirstOpen(id);
   stepsDock(id === 'build' || id === 'magic' ? id : '');
   if (typeof guardOnTab === 'function') guardOnTab(id);
@@ -27192,6 +27241,7 @@ function _startApp() {
   refreshOverview();
   startQuietPolling();
   _ovTimer = setInterval(refreshOverview, 5000);
+  startTabWarnings();
 }
 """
 
@@ -31571,6 +31621,7 @@ function _evApplyJobs(d) {
       e.output += j.append;
       if (e.output.length > _EV_CAP) e.output = _EV_TRUNC + e.output.slice(e.output.length - _EV_CAP);
     }
+    if (e.status === 'running' && j.status === 'done') tabWarnSoon();
     ['status', 'success', 'returncode', 'verified', 'started_at', 'finished_at', 'progress'].forEach(function(f) { e[f] = j[f]; });
     if (typeof j.cmd === 'string') e.cmd = j.cmd;
     e.t = t;
@@ -31670,7 +31721,7 @@ window.fetch = function(input, init) {
   if (method === 'GET') return _evPrevFetch(input, init);
   _evHub.lastPost = Date.now();
   var p = _evPrevFetch(input, init);
-  p.then(function() { _evHub.lastPost = Date.now(); }, function() { _evHub.lastPost = Date.now(); });
+  p.then(function() { _evHub.lastPost = Date.now(); tabWarnSoon(); }, function() { _evHub.lastPost = Date.now(); });
   return p;
 };
 """
@@ -33793,7 +33844,7 @@ def _render_tab_bar() -> str:
     for tab_id, label, css_class, _stage in TABS:
         buttons.append(
             f'<div class="tab {css_class}" id="tab-{tab_id}" '
-            f'onclick="clickTab(\'{tab_id}\')">{label}</div>'
+            f'onclick="clickTab(\'{tab_id}\')">{label}<span class="tab-dot" role="img" hidden></span></div>'
         )
         if tab_id == "nodes":
             buttons.append('<div class="tab-break"></div>')
@@ -35488,6 +35539,111 @@ def _route_overview(query: dict) -> tuple[int, str, bytes]:
         _ASL_REG_CACHE["at"] = 0.0
         return 200, "application/json", json.dumps(overview_shared(_cfg, force=True)).encode("utf-8")
     return 200, "application/json", json.dumps(overview_shared(_cfg)).encode("utf-8")
+
+_TABWARN_TTL = 60.0
+_TABWARN_SLOW_TTL = 600.0
+_TABWARN_FORCE_GAP = 10.0
+_TABWARN_LOCK = threading.Lock()
+_TABWARN_CACHE: dict = {"at": None, "slow_at": None, "data": {}, "slow": {}}
+
+def _tw_bad(findings: list[dict]) -> list[str]:
+    return [str(f.get("msg") or "") for f in findings if f.get("level") in ("warn", "danger") and f.get("msg")]
+
+def _tw_overview() -> dict[str, list[str]]:
+    checks = overview_shared(_cfg)["self_check"]
+    out: dict[str, list[str]] = {"overview": _tw_bad(checks), "ports": _tw_bad([f for f in checks if f.get("tab") == "ports"])}
+    if os.path.exists(WG0_CONF_PATH):
+        tab = "full_tunnel" if _pi_tunnel_mode() == "full" else "split_tunnel"
+        out[tab] = _tw_bad([f for f in checks if f.get("tab") != "ports"])
+        if check_allstarlink_zone_guardrail()["wg0_attached"]:
+            out[tab].append("wg0 is in the allstarlink firewall zone, which opens AllStar's ports on your 44 address.")
+    return out
+
+def _tw_nodes() -> dict[str, list[str]]:
+    return {"nodes": _tw_bad(build_nodes_tab_data(_cfg)["guardrails"])}
+
+def _tw_config() -> dict[str, list[str]]:
+    clashes = _cfgr_port_clashes()[0]
+    out = [f"{len(clashes)} port clash{'' if len(clashes) == 1 else 'es'} between the DVSwitch settings."] if clashes else []
+    out += [str(x) for x in _cfgr_gateway_pairs()[1] + _cfgr_usrp_pairs()[1]]
+    ambe = _cfgr_ambe_state()[0]
+    return {"config": out + ([ambe] if ambe else [])}
+
+def _tw_update() -> dict[str, list[str]]:
+    out = []
+    if os.path.exists("/var/run/reboot-required"):
+        out.append("A reboot is needed to finish an earlier upgrade.")
+    app = _appauth_file_check()
+    if app["readable"] and app["found"] and not app["appauth"]:
+        out.append("The web-app login of AllStarLink needs its update (App Auth card).")
+    return {"update": out}
+
+def _tw_bluetooth() -> dict[str, list[str]]:
+    if not (os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA)):
+        return {}
+    masked = [u for u, _s in _bt_masked()]
+    if masked:
+        return {"bluetooth": ["Bluetooth is blocked from starting (masked: " + ", ".join(masked) + "). Set up lifts the block."]}
+    if bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() != "active":
+        return {"bluetooth": ["The Bluetooth service is not running."]}
+    return {} if _bt_adapters() else {"bluetooth": [_bt_no_adapter_text()]}
+
+_TW_TAB_OF = {"dv": "dvswitch", "svx": "svxlink", "cf": "cloudflare", "zl": "zello", "cr": "claude-remote"}
+
+def _tw_units() -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    masked, keep = _guard_masked_all(), set(_guard_keep_list())
+    for tab in _GUARD_TAB_UNITS:
+        if tab == "update":
+            continue
+        units = [u for u, _s in _guard_masked_for(tab, masked) if u not in keep]
+        if units:
+            out[_TW_TAB_OF.get(tab, tab)] = ["Blocked from starting (masked): " + ", ".join(units) + "."]
+    rc, text = _ov_q(["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"], timeout=20)
+    failed = {ln.split()[0] for ln in (text if rc == 0 else "").splitlines() if ln.split()}
+    down = [label for label, unit, _g, _f in _SERVICE_UNIT_DEFS if (unit if "." in unit else unit + ".service") in failed]
+    if down:
+        out["services"] = ["Stopped with an error: " + ", ".join(down) + "."]
+    return out
+
+def _tw_boot() -> dict[str, list[str]]:
+    return {"boot": _tw_bad(_bt_findings(_bt_collect()))}
+
+_TABWARN_CHECKS = ("_tw_overview", "_tw_nodes", "_tw_config", "_tw_update", "_tw_bluetooth", "_tw_units")
+
+def _tw_run(names: tuple) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for name in names:
+        try:
+            part = globals()[name]()
+        except Exception as exc:
+            log(f"TABS: the warning check {name} failed: {exc}")
+            continue
+        for tab, msgs in part.items():
+            for msg in msgs:
+                if msg not in out.setdefault(tab, []):
+                    out[tab].append(msg)
+    return {t: m for t, m in out.items() if m}
+
+def tab_warnings(force: bool = False) -> dict[str, list[str]]:
+    c = _TABWARN_CACHE
+    if not _TABWARN_LOCK.acquire(blocking=c["at"] is None):
+        return {**c["slow"], **c["data"]}
+    try:
+        now = time.monotonic()
+        if c["at"] is None or now - c["at"] >= (_TABWARN_FORCE_GAP if force else _TABWARN_TTL):
+            c["data"] = _tw_run(_TABWARN_CHECKS)
+            c["at"] = time.monotonic()
+        if c["slow_at"] is None or now - c["slow_at"] >= (_TABWARN_FORCE_GAP if force else _TABWARN_SLOW_TTL):
+            c["slow"] = _tw_run(("_tw_boot",))
+            c["slow_at"] = time.monotonic()
+        return {**c["slow"], **c["data"]}
+    finally:
+        _TABWARN_LOCK.release()
+
+def _route_tab_warnings(query: dict) -> tuple[int, str, bytes]:
+    force = (query.get("force") or [""])[0] == "1"
+    return 200, "application/json", json.dumps({"tabs": tab_warnings(force)}).encode("utf-8")
 
 def _route_pi_install_status(query: dict) -> tuple[int, str, bytes]:
     return 200, "application/json", json.dumps(build_pi_install_status(_cfg)).encode("utf-8")
@@ -38099,6 +38255,7 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/version": _route_version,
     "/api/log": _route_log,
     "/api/overview": _route_overview,
+    "/api/tab_warnings": _route_tab_warnings,
     "/api/pi_install/status": _route_pi_install_status,
     "/api/pi_install/convert_preview": _route_pi_install_convert_preview,
     "/api/nodes/status": _route_nodes_status,

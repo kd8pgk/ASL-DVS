@@ -85,7 +85,7 @@ class Startup(unittest.TestCase):
 
     def test_startup_loads_only_the_first_tab_and_the_live_updates(self):
         calls = [c for c in self.init_calls() if c not in ("setInterval",)]
-        self.assertEqual(calls, ["evStart", "termInit", "clickTab", "refreshOverview", "startQuietPolling"])
+        self.assertEqual(calls, ["evStart", "termInit", "clickTab", "refreshOverview", "startQuietPolling", "startTabWarnings"])
 
     def test_every_tab_the_startup_used_to_load_is_loaded_on_first_open(self):
         for name in NAMES:

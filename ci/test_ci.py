@@ -5798,7 +5798,7 @@ class Wifimon553Tests(unittest.TestCase):
         h = H()
         h._change_begin_checks = lambda b, allow_hotspot=False, need_nm=False: True
         h._device_from_body = lambda b, wired=False: dev
-        h._change_result = lambda p, ok, msg, done: calls.append(("result", ok))
+        h._change_result = lambda p, ok, msg, done, **k: calls.append(("result", ok))
         h._release_and_send = lambda release=True: None
 
         def nmcli(args, timeout=30):
