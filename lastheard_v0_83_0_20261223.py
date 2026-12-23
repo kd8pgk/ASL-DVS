@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.82.0"
+VERSION = "0.83.0"
 DATE_STR = "2026-12-22"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -849,6 +849,28 @@ def login_ui_inject(html, input_id, nonce=""):
     return head + login_ui_html(input_id, nonce) + sep + tail
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def _parse_ip(text):
     import ipaddress
     try:
@@ -1277,7 +1299,8 @@ def default_settings():
     nets = _deepcopy(DEFAULT_NETWORKS)
     s = {"slots": list(DEFAULT_SLOTS), "networks": nets, "view_open": False, "nc_skip": [],
          "active": check_active(None, nets), "favs": check_favs(None), "feeds": check_feeds(None),
-         "server": dict(DEFAULT_SERVER), "favs_filled": False, "seeded": False, "favs_more": [], "dropped": []}
+         "server": dict(DEFAULT_SERVER), "favs_filled": False, "seeded": False, "favs_more": [], "dropped": [],
+         "follow": False}
     tidy_all(s)
     return s
 
@@ -1530,6 +1553,8 @@ def load_settings():
                   "while there is room)" % (MAX_NETWORKS + extra, MAX_NETWORKS, ", ".join(cut) or "none"), "warn")
     if isinstance(disk.get("view_open"), bool):
         s["view_open"] = disk["view_open"]
+    if isinstance(disk.get("follow"), bool):
+        s["follow"] = disk["follow"]
     skip = disk.get("nc_skip")
     if isinstance(skip, list):
         s["nc_skip"] = [x for x in skip if isinstance(x, str) and _good_id(x)][:40]
@@ -1723,6 +1748,9 @@ def check_settings(new, cur):
     if not any(slots):
         raise SettingsError("pick at least one network for the Overview")
     view_open = new.get("view_open", cur.get("view_open", False))
+    follow = new.get("follow", cur.get("follow", False))
+    if "follow" in new and not isinstance(follow, bool):
+        raise SettingsError("All networks: Follow Node Controller must be on or off")
     skip = [x for x in (cur.get("nc_skip") or []) if _good_id(x)]
     if new.get("nc_skip") == []:
         skip = []
@@ -1744,7 +1772,8 @@ def check_settings(new, cur):
     out = {"slots": list(slots), "networks": nets, "view_open": view_open is True, "nc_skip": skip[:40],
            "active": active, "favs": favs, "feeds": feeds, "server": dict(cur.get("server") or DEFAULT_SERVER),
            "favs_filled": cur.get("favs_filled") is True, "seeded": cur.get("seeded") is True,
-           "favs_more": [m for m in FILL_LATER if m in (cur.get("favs_more") or [])], "dropped": dropped}
+           "favs_more": [m for m in FILL_LATER if m in (cur.get("favs_more") or [])], "dropped": dropped,
+           "follow": follow is True}
     if not out["favs_filled"] and cur.get("lh_from"):
         out["lh_from"] = dict(cur["lh_from"])
     return out
@@ -1755,6 +1784,7 @@ def reset_settings(cur):
     s["server"] = dict(cur.get("server") or DEFAULT_SERVER)
     s["favs"] = check_favs(cur.get("favs"))
     s["feeds"] = check_feeds(cur.get("feeds"))
+    s["follow"] = cur.get("follow") is True
     nc_fill(s)
     return s
 
@@ -6157,6 +6187,75 @@ def pick_server(servers, status):
     return servers[0]
 
 
+FOLLOW_SEC = 2
+FOLLOW_MODES = {"DSTAR": "dstar", "XLX": "dstar", "YSF": "ysf", "P25": "p25", "NXDN": "nxdn", "M17": "m17",
+                "FCS": "fcs"}
+
+
+def follow_state(status):
+    st = status if isinstance(status, dict) else {}
+    return {"page": str(st.get("page") or "").upper()[:16], "server": str(st.get("server") or "").strip()[:64],
+            "fav": str(st.get("fav") or "").strip()[:16]}
+
+
+def follow_tab(settings, cur, last, fav=None):
+    if not last:
+        return ""
+    page = cur["page"]
+    nets = settings.get("networks") or {}
+    if page == "DMR":
+        if last["page"] != "DMR" or not cur["server"]:
+            return ""
+        if cur["server"] == last["server"] and (not cur["fav"] or cur["fav"] == last["fav"]):
+            return ""
+        fav = fav if fav is not None else fav_nc(settings)
+        want = cur["server"].lower()
+        for nid, nd in nets.items():
+            p = tune_plan(nid, nd, fav) if fav is not None else None
+            if p and p["kind"] == "dmr" and any(x.get("name", "").strip().lower() == want for x in p["servers"]):
+                return "net-" + nid
+        return ""
+    if page == last["page"]:
+        return ""
+    if page in FOLLOW_MODES:
+        return "mode-" + FOLLOW_MODES[page]
+    if page == "STFU":
+        return "net-brandmeister" if "brandmeister" in nets else ""
+    if page in ("ASL", "ECHO"):
+        ids = [n for n, nd in nets.items() if nd.get("type") == "aslnodes"]
+        ids.sort(key=lambda n: not nets[n].get("enabled"))
+        return "net-" + ids[0] if ids else ""
+    if page == "PHONE":
+        return "page-favs"
+    return ""
+
+
+def follow_step(last):
+    with HUB.lock:
+        settings = HUB.settings
+        watched = bool(HUB.clients)
+    if settings.get("follow") is not True or not watched:
+        return None
+    status = dvs_status()
+    if not status:
+        return last
+    cur = follow_state(status)
+    tab = follow_tab(settings, cur, last)
+    if tab:
+        HUB.broadcast({"e": "follow", "tab": tab})
+    return cur
+
+
+def follow_loop():
+    last = None
+    while True:
+        time.sleep(FOLLOW_SEC)
+        try:
+            last = follow_step(last)
+        except Exception as e:
+            log("follow: %s", e)
+
+
 def dvs_status():
     r = nc_call({"action": "dvs-status"}, timeout=10)
     if not r or not r.get("ok"):
@@ -6383,6 +6482,7 @@ def render_page(nonce):
     if html is None:
         html = PAGE.replace("__FONTS__", _FONTS).replace("__VERSION__", VERSION).replace("__TLS_NOTE__", _TLS_NOTE)
         html = login_ui_inject(html, "pw", "__NONCE__")
+        html = login_focus_inject(html, "pw", "__NONCE__")
         _page_cache["html"] = html
     return html.replace("__NONCE__", nonce).encode("utf-8")
 
@@ -7028,6 +7128,7 @@ function favTune(btn,i){
   S.tuning=true;btn.classList.add('busy');btn.setAttribute('aria-busy','true');
   tuneMsg('Tuning '+it.label+' ('+favNum(it)+')...'+(it.mode==='DMR'?' A DMR network change can take a while.':''),'',0);
   const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
+  followTune((it.nets||[])[0]||'');
   fetch('api/tune',{method:'POST',signal:tuneStop(),headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({fav:i,key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}})})
    .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
@@ -7078,6 +7179,7 @@ function openTune(btn,n,num,nm){
   tuneMsg((p.kind==='asl'?'Connecting to AllStar node '+num:tuneQ(n,num).replace(/^Tune/,'Tuning'))+'...'+(p.kind==='dmr'?
       ' A DMR network change can take a while.':''),'',0);
   const done=()=>{S.tuning=false;document.querySelectorAll('.tgb.busy').forEach(x=>{x.classList.remove('busy');x.removeAttribute('aria-busy');});};
+  followTune(n);
   fetch('api/tune',{method:'POST',signal:tuneStop(),headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({n:n,num:num,name:nm})})
    .then(r=>{if(r.status===401){done();expired();throw 0;}return r.json().then(j=>({ok:r.ok,j}));}).then(({ok,j})=>{
      done();const good=ok&&j.ok;tuneMsg(good?(j.message||'Done'):(j.error||j.message||'Not tuned'),good?'good':'bad',good?5000:9000);
@@ -7499,12 +7601,14 @@ function buildSettings(){
       '> Hide the Favorites column on Overview</label>'+lookRows('favs',fv);
   h+='</div><p class="note">'+(nc.found===false?'Node Controller\'s favorites were not found on this node.':'Node Controller\'s favorites found.')+'</p></div></div>';
   const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});
-  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows'+(fd.low?', low bandwidth':'')+(fd.pause===false?'':', paused off screen')+'</span>'+foldBtn('_feeds')+
+  h+='<div class="card"><div class="cardh"><h3>All networks</h3><span class="note">Every '+esc(fd.poll)+' s, '+esc(fd.keep)+' rows'+(fd.low?', low bandwidth':'')+(fd.pause===false?'':', paused off screen')+(d.follow===true?', follows Node Controller':'')+'</span>'+foldBtn('_feeds')+
       '</div><div id="g-_feeds"'+(folded('_feeds')?' hidden':'')+'><p class="note">These apply to every network and reflector. Each network\'s table shows only its own favorites.</p><div class="grid2">';
   FEEDF.forEach(([k,l,nt])=>{h+='<label for="fe-'+k+'">'+esc(l)+'</label><span><input id="fe-'+k+'" type="number" step="1" inputmode="numeric" data-feed="'+k+
       '" value="'+esc(fd[k])+'"><span class="note"> '+esc(nt)+'</span></span>';});
   h+='<span>Off screen</span><span><label class="chk"><input type="checkbox" id="fepause"'+(fd.pause===false?'':' checked')+
       '> Pause what is not on screen</label><span class="note"> Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.</span></span>';
+  h+='<span>Follow</span><span><label class="chk"><input type="checkbox" id="fefollow"'+(d.follow===true?' checked':'')+
+      '> Follow Node Controller</label><span class="note"> When Node Controller changes tabs, Last Heard opens that network\'s page: a reflector mode\'s page (XLX opens D-STAR), STFU, AllStar Favorites for AllStar and EchoLink, and the Favorites page for Phone. On DMR it waits until a network is picked. A tune from Overview, Active now or Favorites opens that network\'s page too. It never leaves this Settings tab. Off, Last Heard stays where you put it.</span></span>';
   h+='<span>Low bandwidth</span><span><label class="chk"><input type="checkbox" id="felow"'+(fd.low?' checked':'')+
       '> Check less often</label><span class="note"> For a node on a slow or metered line. Checks are spread out: AllStar and SvxLink every 15 seconds, timed feeds every 30, reflector dashboards every 60, and each AllStar hub record every 3 minutes. Talkers show a little later and very short key-ups can be missed. BrandMeister and TGIF stay live.</span></span>';
   h+='</div></div></div>';
@@ -7595,6 +7699,7 @@ function onSetInput(e){
     setMsg('Not saved yet');
     return;
   }
+  if(el.id==='fefollow'){d.follow=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='felow'||el.id==='fepause'){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.id==='felow'?'low':'pause']=el.checked;S.dirty=true;setMsg('Not saved yet');return;}
   if(el.dataset.feed){const fd=d.feeds||(d.feeds={poll:3,history:10,keep:10});fd[el.dataset.feed]=el.value===''?'':Number(el.value);S.dirty=true;setMsg('Not saved yet');return;}
   if(el.id==='pw2')return;
@@ -7689,11 +7794,11 @@ function onSetClick(e){
   if(b.id==='ncshow'){
     d.nc_skip=[];
     S.dirty=true;
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,nc_skip:[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,follow:d.follow===true,nc_skip:[]});
     return;
   }
   if(b.id==='save'){
-    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,removed:d.removed||[]});
+    post('api/settings',{slots:d.slots,networks:d.networks,view_open:!!d.view_open,active:d.active,favs:d.favs,feeds:d.feeds,follow:d.follow===true,removed:d.removed||[]});
   }
 }
 function post(url,body){
@@ -7746,9 +7851,20 @@ function show(tab){
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
   try{localStorage.setItem('lh_tab',tab);}catch(e){}
 }
+function followOn(){return !!(S.settings&&S.settings.follow===true);}
+function followGo(tab){
+  if(!followOn()||!tab||S.tab==='settings'||S.tab===tab)return;
+  const nets=(S.settings&&S.settings.networks)||{},md=modeOf(tab);
+  const ok=tab==='page-favs'||tab==='page-act'||(tab.startsWith('net-')&&!!nets[tab.slice(4)])||(!!md&&modeIds(md).length>0);
+  if(!ok)return;
+  if(tab.startsWith('net-')&&MODES[net(tab.slice(4)).type]&&S.tab==='mode-'+net(tab.slice(4)).type)return;
+  show(tab);
+}
+function followTune(n){if(n&&['overview','page-act','page-favs'].includes(S.tab))followGo('net-'+n);}
 function apply(m){
   const n=m.n;
   if(m.e==='cfg'){load();return;}
+  if(m.e==='follow'){followGo(String(m.tab||''));return;}
   const st=S.nets[n]||(S.nets[n]={rows:[],status:{state:'off',msg:''}});
   if(m.e==='st'){st.status=m.s;paintStatus(n);if(!S.paused)paintActive();return;}
   if(m.e==='bd'){st.rows=Array.isArray(m.rows)?m.rows:[];repaintTune();paintStatus(n);return;}
@@ -8064,6 +8180,7 @@ def run_server(port):
     start_feeds()
     threading.Thread(target=tgnames_loop, daemon=True, name="tgnames").start()
     threading.Thread(target=nc_sync_loop, daemon=True, name="ncsync").start()
+    threading.Thread(target=follow_loop, daemon=True, name="follow").start()
     threading.Thread(target=housekeeping_loop, daemon=True, name="housekeeping").start()
     log_event("%s v%s on %s port %d" % (APP_NAME, VERSION, scheme, port), "ok")
     sd_notify("READY=1")
