@@ -74,13 +74,13 @@
    "version": "9.3.127"
   },
   "nodecontrol_pi02w": {
-   "blob": "9e2fdd5389350cb407c7b911abcdd6e46d47714c",
-   "commit": "bf478568e70df578aa5c02777dcbb9df2a860591",
-   "file": "nodecontrol_pi02w_v9_3_129_20261211.py",
-   "landed": "2026-12-11T05:33:59Z",
-   "promoted": "2026-12-18T10:42:37Z",
+   "blob": "4438c8b4a8e198279fa2a33086efebf07241f60a",
+   "commit": "075173b7cc2c485f9cfea56415ff212e4eaf4d77",
+   "file": "nodecontrol_pi02w_v9_3_130_20261211.py",
+   "landed": "2026-12-11T18:59:37Z",
+   "promoted": "2026-12-23T17:09:47Z",
    "reason": "count",
-   "version": "9.3.129-pi02w"
+   "version": "9.3.130-pi02w"
   },
   "nodemon": {
    "blob": "36b148d768606032654a67c8526431846892163e",
