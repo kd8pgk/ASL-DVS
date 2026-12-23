@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_11_20261223.py`.
+Current file: `piper_dashboard_v0_9_12_20261223.py`.
+
+## 0.9.12 (2026-12-23)
+
+- **Settings can be saved again when run as a service.** The service file made `/etc` read-only, so **Save settings** failed with "Read-only file system". `/etc/asl_dvs` is now writable. The service file is rewritten by `--install`, so update with that (or the Install Monitor), not by copying the file.
 
 ## 0.9.11 (2026-12-23)
 

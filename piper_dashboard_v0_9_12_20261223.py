@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.11"
+VERSION = "0.9.12"
 
 import argparse
 import configparser
@@ -3680,6 +3680,11 @@ def run_selftests():
             self.assertEqual(M.stt_audio_ctx(20 * 16000), 1128)
             self.assertEqual(M.stt_audio_ctx(60 * 16000), 1500)
 
+        def test_service_can_save_its_settings(self):
+            unit = M.service_content()
+            self.assertIn("ProtectSystem=full", unit)
+            self.assertIn("ReadWritePaths=-" + os.path.dirname(M.CONFIG_PATH) + "\n", unit)
+
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
@@ -4158,6 +4163,7 @@ StandardError=journal
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
+ReadWritePaths=-{os.path.dirname(CONFIG_PATH)}
 
 [Install]
 WantedBy=multi-user.target
@@ -4187,6 +4193,7 @@ def install_service(a):
     _write_launcher()
     for sub in ("voices", "input", "output"):
         os.makedirs(os.path.join(DATA_ROOT, sub), exist_ok=True)
+    os.makedirs(os.path.dirname(CONFIG_PATH), mode=0o755, exist_ok=True)
     if not os.path.exists(CONFIG_PATH):
         _atomic_write(CONFIG_PATH, config_text(default_values(a.host, a.port)), 0o644)
         print("  [+] Wrote %s" % CONFIG_PATH)
