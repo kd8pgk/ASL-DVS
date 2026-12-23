@@ -2568,7 +2568,7 @@ class FixedListCase(unittest.TestCase):
                     "const GRP=['AllStar','SvxLink','DMR','YSF','D-STAR','P25','NXDN','M17','FCS'];",
                     "const REFG=MODES,seenG={};", "const MODES={ysf:'YSF',fcs:'FCS',dstar:'D-STAR',p25:'P25',nxdn:'NXDN',m17:'M17'};",
                     "v:'m:'+t,label:MODES[t]", "function soloIds(){", "No favorites yet, so nothing is shown",
-                    "<h3>All networks</h3>", "feeds:d.feeds,removed:"):
+                    "<h3>All networks</h3>", "feeds:d.feeds,follow:d.follow===true,removed:"):
             self.assertIn(bit, lh.PAGE)
         for gone in ("function ntList", "favSrcPaint", "data-favsrc", "lh_from", "Node Talker", "data-g=", "mi sub"):
             self.assertNotIn(gone, lh.PAGE)
@@ -3669,6 +3669,86 @@ class RunningCase(unittest.TestCase):
                     "S.dirty=true;grunSync(gt);"):
             self.assertIn(bit, page)
         self.assertNotIn("<span>On</span>", page)
+
+
+class FollowCase(unittest.TestCase):
+    FAV = {"lists": {"DMR_SYSTEM-X": ["91"], "DMR_TGIF": ["31665"]},
+           "servers": [{"name": "System-X", "address": "usa.freestar.network:62031",
+                        "url": "https://dmr.freestar.network/dashboard"},
+                       {"name": "TGIF", "address": "tgif.network:62031", "url": ""}]}
+
+    def setUp(self):
+        self.s = lh.default_settings()
+        lh.nc_fill(self.s, self.FAV)
+        self.s["follow"] = True
+
+    def tab(self, page, server="", fav="", last_page="ASL", last_server="", last_fav=""):
+        last = {"page": last_page, "server": last_server, "fav": last_fav}
+        return lh.follow_tab(self.s, {"page": page, "server": server, "fav": fav}, last, self.FAV)
+
+    def test_each_tab_opens_its_page(self):
+        want = {"DSTAR": "mode-dstar", "XLX": "mode-dstar", "YSF": "mode-ysf", "P25": "mode-p25",
+                "NXDN": "mode-nxdn", "M17": "mode-m17", "FCS": "mode-fcs", "STFU": "net-brandmeister",
+                "ECHO": "net-aslfav", "PHONE": "page-favs"}
+        for page, tab in want.items():
+            self.assertEqual(self.tab(page, last_page="YSF" if page != "YSF" else "M17"), tab, page)
+        self.assertEqual(self.tab("ASL", last_page="M17"), "net-aslfav")
+        for page in ("OVERVIEW", "SETTINGS", "", "ZELLO"):
+            self.assertEqual(self.tab(page, last_page="M17"), "", page)
+        self.assertEqual(self.tab("M17", last_page="M17"), "")
+        self.assertEqual(lh.follow_tab(self.s, {"page": "M17", "server": "", "fav": ""}, None, self.FAV), "")
+
+    def test_dmr_waits_for_a_network(self):
+        self.assertEqual(self.tab("DMR", "System-X", last_page="M17"), "")
+        self.assertEqual(self.tab("DMR", "System-X", last_page="DMR", last_server="System-X"), "")
+        self.assertEqual(self.tab("DMR", "System-X", last_page="DMR", last_server="TGIF"), "net-dmr-freestar")
+        self.assertEqual(self.tab("DMR", "tgif", last_page="DMR", last_server="System-X"), "net-tgif")
+        self.assertEqual(self.tab("DMR", "System-X", "91", last_page="DMR", last_server="System-X"),
+                         "net-dmr-freestar")
+        self.assertEqual(self.tab("DMR", "System-X", "91", last_page="DMR", last_server="System-X", last_fav="91"), "")
+        self.assertEqual(self.tab("DMR", "Nowhere", last_page="DMR", last_server="System-X"), "")
+        self.assertEqual(self.tab("DMR", "", last_page="DMR", last_server="System-X"), "")
+
+    def test_step_follows_node_controller_only_while_on_and_watched(self):
+        lh.HUB.settings = self.s
+        sent = []
+        answers = [{"page": "M17"}, {"page": "DSTAR"}, {"page": "DSTAR"}, {}, {"page": "DMR", "server": "System-X"},
+                   {"page": "DMR", "server": "TGIF"}]
+        with unittest.mock.patch.object(lh, "dvs_status", side_effect=answers), \
+                unittest.mock.patch.object(lh, "fav_nc", return_value=self.FAV), \
+                unittest.mock.patch.object(lh.HUB, "broadcast", side_effect=sent.append), \
+                unittest.mock.patch.object(lh.HUB, "clients", [object()]):
+            last = None
+            for _ in answers:
+                last = lh.follow_step(last)
+        self.assertEqual(sent, [{"e": "follow", "tab": "mode-dstar"}, {"e": "follow", "tab": "net-tgif"}])
+        with unittest.mock.patch.object(lh, "dvs_status") as st, unittest.mock.patch.object(lh.HUB, "clients", []):
+            self.assertIsNone(lh.follow_step({"page": "M17", "server": "", "fav": ""}))
+            st.assert_not_called()
+        self.s["follow"] = False
+        with unittest.mock.patch.object(lh, "dvs_status") as st, unittest.mock.patch.object(lh.HUB, "clients", [object()]):
+            self.assertIsNone(lh.follow_step({"page": "M17", "server": "", "fav": ""}))
+            st.assert_not_called()
+
+    def test_setting_is_kept_checked_and_off_by_default(self):
+        cur = lh.default_settings()
+        self.assertIs(cur["follow"], False)
+        body = lh.public_settings(cur)
+        body["follow"] = True
+        out = lh.check_settings(body, cur)
+        self.assertIs(out["follow"], True)
+        body.pop("follow")
+        self.assertIs(lh.check_settings(body, out)["follow"], True)
+        body["follow"] = "yes"
+        with self.assertRaises(lh.SettingsError):
+            lh.check_settings(body, cur)
+        with unittest.mock.patch.object(lh, "nc_fill"):
+            self.assertIs(lh.reset_settings(out)["follow"], True)
+        page = lh.PAGE
+        for want in ('id="fefollow"', "Follow Node Controller", "m.e==='follow'", "function followGo(",
+                     "followTune((it.nets||[])[0]||'');", "followTune(n);", "S.tab==='settings'",
+                     "['overview','page-act','page-favs'].includes(S.tab)", "follow:d.follow===true,removed:"):
+            self.assertIn(want, page)
 
 
 class PauseCase(unittest.TestCase):
