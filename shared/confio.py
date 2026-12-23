@@ -88,6 +88,7 @@ USED_BY = {
     "auth_lock_ok": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "lastheard"),
     "login_ui_html": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
     "login_ui_inject": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
+    "login_focus_inject": ("lastheard",),
     "tls_lan_ips": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_ensure_cert": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_node_dir": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "nodemon", "lastheard"),
@@ -1520,6 +1521,28 @@ def login_ui_inject(html, input_id, nonce=""):
     if not sep:
         return html
     return head + login_ui_html(input_id, nonce) + sep + tail
+
+
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
 
 
 def tls_lan_ips():

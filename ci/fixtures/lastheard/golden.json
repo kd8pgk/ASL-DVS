@@ -1751,6 +1751,7 @@
       "pause": true,
       "poll": 3
      },
+     "follow": false,
      "nc_skip": [],
      "networks": {
       "aslfav": {
@@ -2588,6 +2589,7 @@
      "pause": true,
      "poll": 3
     },
+    "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -2949,6 +2951,10 @@
     "Pause what is not on screen Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
     "Pause what is not on screen",
     "Only the networks an open page shows are checked: Overview all of them, Active now the ones it watches, Favorites the ones with favorites, a network or reflector page just that one, and Settings whatever the last page showed. With no page open, or the page hidden, nothing is checked. Coming back, BrandMeister and TGIF load their last key-ups again and the rest catch up, but key-ups while paused can be missed.",
+    "Follow",
+    "Follow Node Controller When Node Controller changes tabs, Last Heard opens that network's page: a reflector mode's page (XLX opens D-STAR), STFU, AllStar Favorites for AllStar and EchoLink, and the Favorites page for Phone. On DMR it waits until a network is picked. A tune from Overview, Active now or Favorites opens that network's page too. It never leaves this Settings tab. Off, Last Heard stays where you put it.",
+    "Follow Node Controller",
+    "When Node Controller changes tabs, Last Heard opens that network's page: a reflector mode's page (XLX opens D-STAR), STFU, AllStar Favorites for AllStar and EchoLink, and the Favorites page for Phone. On DMR it waits until a network is picked. A tune from Overview, Active now or Favorites opens that network's page too. It never leaves this Settings tab. Off, Last Heard stays where you put it.",
     "Low bandwidth",
     "Check less often For a node on a slow or metered line. Checks are spread out: AllStar and SvxLink every 15 seconds, timed feeds every 30, reflector dashboards every 60, and each AllStar hub record every 3 minutes. Talkers show a little later and very short key-ups can be missed. BrandMeister and TGIF stay live.",
     "Check less often",
@@ -3468,6 +3474,7 @@
      "pause": true,
      "poll": 3
     },
+    "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -3666,6 +3673,7 @@
     "pause": true,
     "poll": 3
    },
+   "follow": false,
    "nc_skip": [],
    "networks": {
     "aslfav": {
@@ -3858,6 +3866,7 @@
      "pause": true,
      "poll": 3
     },
+    "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -4051,6 +4060,7 @@
      "pause": true,
      "poll": 3
     },
+    "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -4246,6 +4256,7 @@
     "pause": true,
     "poll": 3
    },
+   "follow": false,
    "nc_skip": [],
    "networks": {
     "aslfav": {
@@ -4434,6 +4445,7 @@
      "pause": true,
      "poll": 3
     },
+    "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
@@ -4627,6 +4639,7 @@
      "pause": true,
      "poll": 3
     },
+    "follow": false,
     "nc_skip": [],
     "networks": {
      "aslfav": {
