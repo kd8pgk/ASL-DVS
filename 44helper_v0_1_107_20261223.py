@@ -25357,6 +25357,11 @@ function tabWarnSoon() {
   if (!_tabWarn.timer || _tabWarn.soon) return;
   _tabWarn.soon = setTimeout(function() { _tabWarn.soon = null; refreshTabWarnings(true); }, 3000);
 }
+function startTabWarnings() {
+  if (_tabWarn.timer) return;
+  setTimeout(function() { refreshTabWarnings(); }, 1500);
+  _tabWarn.timer = setInterval(function() { refreshTabWarnings(); }, 60000);
+}
 function refreshTabWarnings(force) {
   if (_tabWarn.busy || document.hidden) return;
   _tabWarn.busy = true;
@@ -27236,10 +27241,7 @@ function _startApp() {
   refreshOverview();
   startQuietPolling();
   _ovTimer = setInterval(refreshOverview, 5000);
-  if (!_tabWarn.timer) {
-    setTimeout(function() { refreshTabWarnings(); }, 1500);
-    _tabWarn.timer = setInterval(function() { refreshTabWarnings(); }, 60000);
-  }
+  startTabWarnings();
 }
 """
 
