@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_9_20261223.py`.
+Current file: `piper_dashboard_v0_9_10_20261223.py`.
+
+## 0.9.10 (2026-12-23)
+
+- **Play on node says when nothing played.** If Asterisk answers "No such command" (app_rpt is not loaded), Pi-Piper now reports the failure. Before, it reported success, because Asterisk exits normally for an unknown command.
 
 ## 0.9.9 (2026-12-23)
 

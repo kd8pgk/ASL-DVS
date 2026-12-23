@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.9"
+VERSION = "0.9.10"
 
 import argparse
 import configparser
@@ -2898,6 +2898,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"error": "%s: %s" % (type(e).__name__, e)})
         if r.returncode != 0:
             return self._json(500, {"error": "asterisk failed: " + (r.stderr or r.stdout).strip()[-200:]})
+        if "No such command" in r.stdout + r.stderr:
+            return self._json(500, {"error": "Nothing was played: Asterisk does not have app_rpt loaded "
+                                             "(it answered 'No such command')."})
         self._json(200, {"ok": True, "seconds": round(secs, 1), "output": r.stdout.strip()[-200:]})
 
     def handle_unload(self):
@@ -3622,6 +3625,28 @@ def run_selftests():
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "custom-dir")))
             finally:
                 M.SOUNDS_RECOMMENDED, M.SOUNDS_ASTERISK = saved
+
+        def test_play_reports_a_missing_app_rpt(self):
+            sounds = os.path.join(self.tmp, "play-sounds")
+            os.makedirs(sounds, exist_ok=True)
+            fake = os.path.join(self.tmp, "fake-asterisk")
+            with open(fake, "w") as fh:
+                fh.write("#!/bin/sh\necho \"No such command 'rpt playback'\"\n")
+            os.chmod(fake, 0o755)
+            with open(os.path.join(M.CFG["outdir"], "play-8k.wav"), "wb") as fh, wave.open(fh, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(8000)
+                w.writeframes(bytes(1600))
+            saved = {k: M.CFG[k] for k in ("radio_nodes", "radio_sounds", "asterisk")}
+            M.CFG.update(radio_nodes=["1921"], radio_sounds=sounds, asterisk=fake)
+            try:
+                c, j, _ = self.call("POST", "/api/radio/play", {"name": "play-8k.wav", "node": "1921"},
+                                    {"X-Requested-With": "XMLHttpRequest"})
+                self.assertEqual(c, 500, j)
+                self.assertIn("Nothing was played", j.get("error", "") + j.get("message", ""))
+            finally:
+                M.CFG.update(saved)
 
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
