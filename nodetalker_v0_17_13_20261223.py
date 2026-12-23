@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.12"
+VERSION = "0.17.13"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -7257,6 +7257,8 @@ def local_action(b):
         return local_tune(b)
     if act == "tune-status":
         return local_tune_status()
+    if act == "speak-stop":
+        return speak_stop()
     return {"ok": False, "error": f"Unknown local action '{act[:40]}'"}
 
 
@@ -8577,6 +8579,73 @@ class Talker:
 
 TALKER = Talker()
 PHONE = PhonePatch()
+
+
+SPEAK_BYTES_PER_SEC = 16000
+SPEAK_MAX_BYTES = 600 * SPEAK_BYTES_PER_SEC
+SPEAK_LOCK = threading.Lock()
+SPEAK = {"clip": None}
+_SPEAK_REFUSED = {
+    "locked": "PTT is locked on Node Talker.",
+    "not-ready": "Node Talker's transmit node is not set up (see its TX card).",
+    "not-linked": "Node Talker's transmit node is not linked.",
+    "busy": "The channel is busy.",
+    "in-use": "Someone is already transmitting.",
+}
+
+
+class SpeakClip:
+    def __init__(self, audio):
+        self.audio = audio
+        self.ended = threading.Event()
+
+    def send_json(self, obj):
+        if obj.get("ev") == "unkeyed":
+            self.ended.set()
+
+    def feed(self):
+        lead = min(tune_value("tx_buffer_ms") / 1000.0 + 0.1, 0.8)
+        start = time.monotonic()
+        try:
+            for n in range(len(self.audio) // FRAME_BYTES):
+                delay = start + n * FRAME_SEC - lead - time.monotonic()
+                if delay > 0 and self.ended.wait(delay):
+                    break
+                if self.ended.is_set():
+                    break
+                TALKER.audio(self, self.audio[n * FRAME_BYTES:(n + 1) * FRAME_BYTES])
+        finally:
+            TALKER.release(self)
+
+
+def speak_start(audio):
+    secs = len(audio) / SPEAK_BYTES_PER_SEC
+    tot = _cfg_get("tot_sec")
+    if len(audio) < FRAME_BYTES:
+        return {"ok": False, "error": "No audio to send."}
+    if secs > tot - 2:
+        return {"ok": False, "error": f"The clip is {secs:.0f} s; Node Talker's transmit time-out is {tot} s."}
+    audio = audio + bytes(-len(audio) % FRAME_BYTES)
+    with SPEAK_LOCK:
+        cur = SPEAK["clip"]
+        if cur is not None and not cur.ended.is_set() and TALKER.owner is cur:
+            return {"ok": False, "error": "A clip is already being sent."}
+        clip = SpeakClip(audio)
+        ok, why = TALKER.key(clip, "Pi-Piper", phone=False)
+        if not ok:
+            return {"ok": False, "error": _SPEAK_REFUSED.get(why, why)}
+        SPEAK["clip"] = clip
+    threading.Thread(target=clip.feed, daemon=True).start()
+    return {"ok": True, "message": f"Transmitting {secs:.1f} s on node {TX_NODE}.", "seconds": round(secs, 1)}
+
+
+def speak_stop():
+    with SPEAK_LOCK:
+        clip = SPEAK["clip"]
+    if clip is not None:
+        clip.ended.set()
+        TALKER.drop(clip)
+    return {"ok": True, "message": "Stopped."}
 
 
 def ptt_lock_state():
@@ -14772,7 +14841,7 @@ class Handler(BaseHTTPRequestHandler):
             ws.send(8, struct.pack(">H", ws.close_code) if ws.close_code else b"")
             ws.closed = True
 
-    def _local_action(self):
+    def _local_allowed(self):
         peer = _parse_ip(self._peer())
         sent = self.headers.get("X-ASL-DVS-Local-Key", "")
         key = _read_local_key()
@@ -14781,6 +14850,26 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             log_event(f"Local API: refused a request from {self._ip()}", "warn")
             self._json(403, {"ok": False, "error": "Forbidden", "message": "Forbidden"})
+            return False
+        return True
+
+    def _local_speak(self):
+        if not self._local_allowed():
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = -1
+        if not 0 <= n <= SPEAK_MAX_BYTES:
+            self.close_connection = True
+            self._json(400, {"ok": False, "error": "Bad length.", "message": "Bad length."})
+            return
+        r = speak_start(self.rfile.read(n) if n else b"")
+        msg = r.get("message") or r.get("error") or ""
+        self._json(200 if r["ok"] else 400, dict(r, message=msg))
+
+    def _local_action(self):
+        if not self._local_allowed():
             return
         body = self._read_json()
         if not isinstance(body, dict):
@@ -14802,6 +14891,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/local/action":
             self._local_action()
+            return
+        if path == "/api/local/speak":
+            self._local_speak()
             return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self.close_connection = True

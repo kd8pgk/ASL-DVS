@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_6_20261215.py`.
+Current file: `piper_dashboard_v0_9_7_20261223.py`.
+
+## 0.9.7 (2026-12-23)
+
+- **Send to radio** (Run tab): makes the whole clip, then has Node Talker transmit it on node 1921. Cancel stops it. Needs Node Talker 0.17.13 or later running on this node; an older one answers "Update Node Talker". The clip is limited to -6 dB peak.
+- Uses the shared `tool_ports` from `shared/confio.py` to find Node Talker.
 
 ## 0.9.6 (2026-12-15)
 
