@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_15_20261223.py`.
+Current file: `piper_dashboard_v0_9_16_20261223.py`.
+
+## 0.9.16 (2026-12-23)
+
+- **Talk tab balanced.** Outgoing and Incoming text start at the same line at the top and scroll down to the same bottom line. The listening note moved below the incoming text.
 
 ## 0.9.15 (2026-12-23)
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.15"
+VERSION = "0.9.16"
 
 import argparse
 import configparser
@@ -1506,12 +1506,11 @@ a { color: var(--blue); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.55rem;min-height:56rem}
-.talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:56rem}
+.talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
 .talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
-.msgs{flex:1;min-height:12rem;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
-.msgs>:first-child{margin-top:auto}
+.msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
 #talktxt{min-height:0;margin-top:0}
 .meterhead{display:flex;justify-content:space-between;font-size:.9rem;font-weight:bold;letter-spacing:.15em;margin-top:.5rem}
@@ -1525,7 +1524,7 @@ a { color: var(--blue); }
 .phrow{display:flex;gap:.4rem;margin-top:.35rem}
 .phrow input{flex:1}
 .phrow button{width:auto;margin:0;padding:.25rem .7rem}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);height:auto!important}.msgs{flex:none;height:40vh}}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1643,6 +1642,7 @@ a { color: var(--blue); }
 <div class="talkcol">
 <div class="talkhead"><span>Outgoing</span><button id="outclear" class="sec">Clear</button></div>
 <div id="outlist" class="msgs"></div>
+<div class="talkfoot">
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
@@ -1655,10 +1655,12 @@ a { color: var(--blue); }
 <div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
 </fieldset>
 </div>
+</div>
 <div class="talkcol">
 <div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
-<div class="small" id="rxnote"></div>
 <div id="rxlist" class="msgs"></div>
+<div class="talkfoot">
+<div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
@@ -1667,6 +1669,7 @@ a { color: var(--blue); }
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
 <input id="rxfloor" type="range" min="50" max="3000" step="50" value="400">
 <div class="small">Right: splits more. Left: chops less.</div>
+</div>
 </div>
 </div>
 
