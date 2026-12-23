@@ -1,6 +1,10 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_16_20261223.py`. Newest entries first.
+Current file: `nodetalker_v0_17_17_20261223.py`. Newest entries first.
+
+## 0.17.17 (2026-12-23)
+
+- **Split level can be set.** The local receive route takes the split level (3 to 50% of the speaker's loudness, 15 as before) and the noise floor (50 to 3000, 400 as before) under which audio counts as a pause, so Pi-Piper can change them while running. A second local route gives the current level and pause point for Pi-Piper's level bar.
 
 ## 0.17.16 (2026-12-23)
 

@@ -295,6 +295,45 @@ class Received(unittest.TestCase):
             lengths.append(len(clip[2]) // 320)
         self.assertEqual(lengths, [215, 400, 125])
 
+    def test_the_split_level_can_be_changed(self):
+        loud = (3000).to_bytes(2, "little", signed=True) * 160
+        soft = (900).to_bytes(2, "little", signed=True) * 160
+        for pct, want in ((15, 1), (40, 2)):
+            rx = nt.RxClips()
+            rx.set_quiet(pct)
+            rx.next_after(0, 999.0)
+            for n, frame in enumerate([loud] * 150 + [soft] * 20 + [loud] * 60):
+                rx.packet(usrp(1, frame), 1000.0 + n * 0.02)
+            rx.packet(usrp(0), 1005.0)
+            got, last = 0, 0
+            while rx.next_after(last, 1006.0):
+                last = rx.next_after(last, 1006.0)[0]
+                got += 1
+            self.assertEqual(got, want, pct)
+
+    def test_the_noise_floor_decides_what_a_pause_is(self):
+        loud = (3000).to_bytes(2, "little", signed=True) * 160
+        hiss = (900).to_bytes(2, "little", signed=True) * 160
+        for floor, want in ((400, 1), (1200, 2)):
+            rx = nt.RxClips()
+            rx.set_quiet(3, floor)
+            rx.next_after(0, 999.0)
+            for n, frame in enumerate([loud] * 150 + [hiss] * 20 + [loud] * 60):
+                rx.packet(usrp(1, frame), 1000.0 + n * 0.02)
+            rx.packet(usrp(0), 1005.0)
+            got, last = 0, 0
+            while rx.next_after(last, 1006.0):
+                last = rx.next_after(last, 1006.0)[0]
+                got += 1
+            self.assertEqual(got, want, floor)
+
+    def test_the_meter_shows_level_and_pause_point(self):
+        loud = (3000).to_bytes(2, "little", signed=True) * 160
+        self.assertEqual(self.rx.meter(999.0), {"ok": True, "keyed": False, "level": 0, "pause": 400})
+        self.rx.packet(usrp(1, loud), 1000.0)
+        self.assertEqual(self.rx.meter(1000.1), {"ok": True, "keyed": True, "level": 3000, "pause": 450})
+        self.assertFalse(self.rx.meter(1001.0)["keyed"])
+
     def test_a_lost_unkey_ends_after_a_gap(self):
         self.rx.next_after(0, 999.0)
         for n in range(60):

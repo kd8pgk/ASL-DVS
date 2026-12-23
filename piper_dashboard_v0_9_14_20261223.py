@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.13"
+VERSION = "0.9.14"
 
 import argparse
 import configparser
@@ -752,7 +752,17 @@ def run_stt(engine, pcm):
     return re.sub(r"\[[^\]]*\]", "", text).strip()
 
 
-def talker_clip(after):
+def talker_level(quiet, floor):
+    info = tool_ports(TOOLS_DIR).get("nodetalker")
+    if not info:
+        return {"ok": False, "reason": "Node Talker is not running on this node."}
+    ok, d = talker_call("/api/local/level", json.dumps({"quiet": quiet, "floor": floor}), "application/json", timeout=3)
+    if not ok:
+        return {"ok": False, "reason": d["error"]}
+    return {"ok": True, "keyed": bool(d.get("keyed")), "level": int(d.get("level", 0)), "pause": int(d.get("pause", 0))}
+
+
+def talker_clip(after, quiet=15, floor=400):
     info = tool_ports(TOOLS_DIR).get("nodetalker")
     if not info:
         return None, "Node Talker is not running on this node."
@@ -761,7 +771,7 @@ def talker_clip(after):
             key = f.read().strip()
         conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=20)
         try:
-            conn.request("POST", "/api/local/rx", json.dumps({"after": after}),
+            conn.request("POST", "/api/local/rx", json.dumps({"after": after, "quiet": quiet, "floor": floor}),
                          {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
             resp = conn.getresponse()
             kind = resp.getheader("Content-Type", "")
@@ -788,6 +798,8 @@ class Listener:
         self.wanted = 0.0
         self.after = 0
         self.note = ""
+        self.quiet = 15
+        self.floor = 400
         self.thread = None
         self.engine = None
 
@@ -810,7 +822,7 @@ class Listener:
                 time.sleep(STT_POLL_SEC)
 
     def step(self):
-        clip, note = talker_clip(self.after)
+        clip, note = talker_clip(self.after, self.quiet, self.floor)
         with self.lock:
             self.note = note
         if clip is None:
@@ -1475,14 +1487,22 @@ a { color: var(--blue); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.55rem;min-height:30rem}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.55rem;min-height:56rem}
 .talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
 .talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
-.msgs{flex:1;min-height:6rem;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.msgs{flex:1;min-height:12rem;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>:first-child{margin-top:auto}
 .msgs>*{flex-shrink:0}
 #talktxt{min-height:0;margin-top:0}
+.meterhead{display:flex;justify-content:space-between;font-size:.9rem;font-weight:bold;letter-spacing:.15em;margin-top:.5rem}
+.meterhead.on{color:var(--green)}
+#meter{position:relative;height:2rem;flex-shrink:0;background:var(--bg);border:2px solid var(--border2);border-radius:4px;overflow:hidden;margin:.2rem 0}
+#meter.on{border-color:var(--green)}
+#mfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--green)}
+#mpeak,#mpause{position:absolute;top:0;bottom:0;left:0;width:4px}
+#mpeak{background:#fff;display:none}
+#mpause{background:var(--amber)}
 .phrow{display:flex;gap:.4rem;margin-top:.35rem}
 .phrow input{flex:1}
 .phrow button{width:auto;margin:0;padding:.25rem .7rem}
@@ -1612,6 +1632,14 @@ a { color: var(--blue); }
 <div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
 <div class="small" id="rxnote"></div>
 <div id="rxlist" class="msgs"></div>
+<div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
+<div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
+<div class="small">White: peak. Yellow: pause line.</div>
+<label for="rxquiet">Split level <span id="rxquietv"></span></label>
+<input id="rxquiet" type="range" min="3" max="50" step="1" value="15">
+<label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
+<input id="rxfloor" type="range" min="50" max="3000" step="50" value="400">
+<div class="small">Right: splits more. Left: chops less.</div>
 <fieldset><legend>Phrases</legend>
 <div class="small" id="phnote">Add puts the phrase in the message box. Nothing is sent until you press Send.</div>
 <div class="phrow"><input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1"><button class="sec phadd" data-n="0">Add</button></div>
@@ -2324,7 +2352,7 @@ function showTab(which) {
   $('tab-cfg').className = 'tab' + (which === 'cfg' ? ' on' : '');
   $('pg-talk').hidden = which !== 'talk';
   $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
-  if (which === 'talk') { fitTalk(); rxPoll(); }
+  if (which === 'talk') { fitTalk(); rxPoll(); meterPoll(); }
   if (which === 'cfg') loadConfig();
 }
 function cfgMsg(m, err) {
@@ -2530,9 +2558,51 @@ document.querySelectorAll('.phadd').forEach(btn => {
 function fitTalk() {
   const el = $('pg-talk');
   if (el.hidden) return;
-  el.style.height = Math.max(480, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
+  el.style.height = Math.max(900, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
+const meterPos = v => Math.min(100, Math.sqrt(Math.max(0, v) / 16000) * 100);
+let meterTimer = null;
+let meterBusy = false;
+let peakValue = 0;
+let peakAt = 0;
+async function meterPoll() {
+  clearTimeout(meterTimer);
+  if (meterBusy || $('pg-talk').hidden) return;
+  meterBusy = true;
+  let wait = 150;
+  try {
+    const j = await getJSON('/api/level?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value);
+    if (!j.ok) {
+      $('mstate').textContent = j.reason;
+      wait = 3000;
+    } else {
+      const now = Date.now();
+      if (j.level >= peakValue || now - peakAt > 2000) { peakValue = j.level; peakAt = now; }
+      $('mfill').style.width = meterPos(j.level) + '%';
+      $('mpeak').style.left = 'calc(' + meterPos(peakValue) + '% - 4px)';
+      $('mpeak').style.display = peakValue ? 'block' : 'none';
+      $('mpause').style.left = meterPos(j.pause) + '%';
+      $('mstate').textContent = j.keyed ? (j.level < j.pause ? 'SIGNAL - PAUSE' : 'SIGNAL') : 'QUIET';
+      $('mstate').parentNode.classList.toggle('on', j.keyed);
+      $('meter').classList.toggle('on', j.keyed);
+      $('mnum').textContent = 'now ' + j.level + ' / peak ' + peakValue;
+    }
+  } catch (e) {
+    $('mstate').textContent = 'No level: ' + e.message;
+    wait = 3000;
+  }
+  meterBusy = false;
+  meterTimer = setTimeout(meterPoll, wait);
+}
+const showQuiet = () => { $('rxquietv').textContent = $('rxquiet').value + '%'; };
+$('rxquiet').value = stored('piperQuiet', 15);
+showQuiet();
+$('rxquiet').oninput = () => { showQuiet(); store('piperQuiet', Number($('rxquiet').value)); };
+const showFloor = () => { $('rxfloorv').textContent = $('rxfloor').value; };
+$('rxfloor').value = stored('piperFloor', 400);
+showFloor();
+$('rxfloor').oninput = () => { showFloor(); store('piperFloor', Number($('rxfloor').value)); };
 $('talkstop').onclick = async () => {
   outGen++;
   outQueue.splice(0).forEach(m => m.set(m.when, m.text, 'stopped'));
@@ -2556,8 +2626,8 @@ async function rxPoll() {
   try {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
     const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
-    const j = await getJSON('/api/rx?after=' + (open.length ? Math.min(...open) : last));
-    $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears after the other station unkeys.' : '');
+    const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last));
+    $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears a piece at a time while the other station talks.' : '');
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
@@ -2650,11 +2720,11 @@ class Handler(BaseHTTPRequestHandler):
         return {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
                 "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP}
 
-    def authed(self):
+    def authed(self, touch=True):
         token = sess_token_from(self.headers.get("Cookie"), _SESSION_COOKIE_NAME)
         now = time.time()
         with SESS_LOCK:
-            ok, renew, _left = sess_check(SESS_STORE, token, sess_policy(SESS_TIER), now, stamp=auth_stamp())
+            ok, renew, _left = sess_check(SESS_STORE, token, sess_policy(SESS_TIER), now, stamp=auth_stamp(), touch=touch)
         if ok and renew:
             self._renew_token = token
         return ok
@@ -2708,7 +2778,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path not in ("/", "/api/status") and not self.authed():
+        if path not in ("/", "/api/status") and not self.authed(touch=path not in ("/api/rx", "/api/level")):
             return self._json(401, {"message": "login required", "login": True})
         if path == "/":
             self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION), "lg-pw"), "lg-pw"),
@@ -2738,8 +2808,20 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == "/api/config":
             self.handle_config_get()
+        elif path == "/api/level":
+            query = parse_qs(urlparse(self.path).query)
+            quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
+            self._json(200, talker_level(int(quiet) if quiet.isdigit() else None,
+                                         int(floor) if floor.isdigit() else None))
         elif path == "/api/rx":
-            after = parse_qs(urlparse(self.path).query).get("after", ["0"])[0]
+            query = parse_qs(urlparse(self.path).query)
+            after = query.get("after", ["0"])[0]
+            quiet = query.get("quiet", [""])[0]
+            if quiet.isdigit():
+                LISTENER.quiet = min(50, max(3, int(quiet)))
+            floor = query.get("floor", [""])[0]
+            if floor.isdigit():
+                LISTENER.floor = min(3000, max(50, int(floor)))
             self._json(200, LISTENER.view(int(after) if after.isdigit() else 0))
         elif path == "/api/progress":
             self._json(200, prog_snapshot())
@@ -3771,10 +3853,21 @@ def run_selftests():
             self.assertIn("ProtectSystem=full", unit)
             self.assertIn("ReadWritePaths=-" + os.path.dirname(M.CONFIG_PATH) + "\n", unit)
 
+        def test_level_meter_goes_through_node_talker(self):
+            saved = (M.tool_ports, M.talker_call)
+            M.tool_ports = lambda run_dir=None: {"nodetalker": {"port": 1, "scheme": "https"}}
+            M.talker_call = lambda path, body, ctype, timeout=20: (True, {"keyed": True, "level": 900, "pause": 400})
+            try:
+                self.assertEqual(self.call("GET", "/api/level", auth=False)[0], 401)
+                c, j, _ = self.call("GET", "/api/level?quiet=15&floor=400")
+                self.assertEqual((c, j["level"], j["pause"], j["keyed"]), (200, 900, 400, True), j)
+            finally:
+                M.tool_ports, M.talker_call = saved
+
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
-            M.talker_clip = lambda after: clips.pop(0) if clips else (None, "")
+            M.talker_clip = lambda after, quiet, floor: clips.pop(0) if clips else (None, "")
             M.run_stt = lambda engine, pcm: "kilo delta eight"
             M.stt_engine = lambda: (("whisper-cli", "m.bin"), "")
             M.LISTENER = M.Listener()
@@ -3785,6 +3878,10 @@ def run_selftests():
                 self.assertEqual(self.call("GET", "/api/rx", auth=False)[0], 401)
                 c, j, _ = self.call("GET", "/api/rx?after=0")
                 self.assertEqual((c, j["items"][0]["text"], j["items"][0]["secs"]), (200, "kilo delta eight", 2.0), j)
+                self.assertEqual(self.call("GET", "/api/rx?after=0&quiet=99")[0], 200)
+                self.assertEqual(M.LISTENER.quiet, 50)
+                self.assertEqual(self.call("GET", "/api/rx?after=0&floor=9999")[0], 200)
+                self.assertEqual(M.LISTENER.floor, 3000)
                 M.stt_engine = lambda: (None, "needs a Pi 4")
                 self.assertEqual(self.call("GET", "/api/rx")[1]["available"], False)
             finally:
