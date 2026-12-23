@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.7"
+VERSION = "0.9.8"
 
 import argparse
 import configparser
@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import sysconfig
+import tempfile
 import threading
 import time
 import urllib.error
@@ -659,6 +660,152 @@ def radio_pcm(np, data, sr):
     if peak > RADIO_TX_PEAK:
         x = x * (RADIO_TX_PEAK / peak)
     return np.clip(np.rint(x), -32768, 32767).astype("<i2").tobytes()
+
+
+WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noderecorder/whisper")
+STT_MIN_RAM_KB = 1700000
+STT_MIN_CPUS = 4
+STT_KEEP = 50
+STT_WANTED_SEC = 90.0
+STT_POLL_SEC = 2.0
+STT_JOB_SEC = 600
+STT_PROMPT = ("Amateur radio net on an AllStarLink node. Stations give callsigns, often in phonetics, "
+              "like Kilo Delta Eight Papa Golf Kilo. This is net control, go ahead, over, seventy-three.")
+
+
+def mem_total_kb():
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def stt_engine():
+    ram, cpus = mem_total_kb(), os.cpu_count() or 1
+    if ram < STT_MIN_RAM_KB or cpus < STT_MIN_CPUS:
+        return None, "Speech to text needs a Pi 4 with 2 GB or more, or a laptop."
+    exe = os.path.join(WHISPER_DIR, "whisper-cli")
+    if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
+        exe = shutil.which("whisper-cli") or ""
+    models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in ("tiny.en", "base.en")]
+    model = next((m for m in models if os.path.isfile(m)), "")
+    if not exe or not model:
+        return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)."
+    return (exe, model), ""
+
+
+def run_stt(engine, pcm):
+    exe, model = engine
+    fd, path = tempfile.mkstemp(suffix=".wav")
+    try:
+        with os.fdopen(fd, "wb") as fh, wave.open(fh, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(pcm)
+        threads = max(1, min(4, (os.cpu_count() or 2) - 1))
+        cmd = [exe, "-m", model, "-f", path, "-l", "en", "-t", str(threads), "-nt", "-np", "-sns",
+               "--prompt", STT_PROMPT]
+        nice = shutil.which("nice")
+        if nice:
+            cmd = [nice, "-n", "19"] + cmd
+        r = subprocess.run(cmd, capture_output=True, timeout=STT_JOB_SEC)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if r.returncode != 0:
+        raise RuntimeError("whisper-cli failed (exit %d)" % r.returncode)
+    text = " ".join(r.stdout.decode("utf-8", "replace").split())
+    return re.sub(r"\[[^\]]*\]", "", text).strip()
+
+
+def talker_clip(after):
+    info = tool_ports(TOOLS_DIR).get("nodetalker")
+    if not info:
+        return None, "Node Talker is not running on this node."
+    try:
+        with open(LOCAL_KEY_PATH, "r", encoding="ascii") as f:
+            key = f.read().strip()
+        conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=20)
+        try:
+            conn.request("POST", "/api/local/rx", json.dumps({"after": after}),
+                         {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
+            resp = conn.getresponse()
+            kind = resp.getheader("Content-Type", "")
+            raw = resp.read(2 * 1024 * 1024)
+            cid = resp.getheader("X-Clip-Id", "")
+            when = resp.getheader("X-Clip-Time", "")
+        finally:
+            conn.close()
+        if resp.status != 200:
+            if resp.status == 404 or b"X-Requested-With" in raw:
+                return None, "Update Node Talker: this version does not hand over received audio."
+            return None, "Node Talker answered HTTP %d" % resp.status
+        if not kind.startswith("application/octet-stream"):
+            return None, ""
+        return (int(cid), float(when), raw), ""
+    except (OSError, UnicodeDecodeError, ValueError, http.client.HTTPException) as e:
+        return None, "Node Talker did not answer: %s" % e
+
+
+class Listener:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = []
+        self.wanted = 0.0
+        self.after = 0
+        self.note = ""
+        self.thread = None
+        self.engine = None
+
+    def view(self, after):
+        engine, reason = stt_engine()
+        with self.lock:
+            if engine is None:
+                return {"available": False, "reason": reason, "items": []}
+            self.engine = engine
+            self.wanted = time.monotonic()
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self.run, daemon=True)
+                self.thread.start()
+            return {"available": True, "reason": self.note,
+                    "items": [dict(i) for i in self.items if i["id"] >= after]}
+
+    def run(self):
+        while time.monotonic() - self.wanted < STT_WANTED_SEC:
+            if not self.step():
+                time.sleep(STT_POLL_SEC)
+
+    def step(self):
+        clip, note = talker_clip(self.after)
+        with self.lock:
+            self.note = note
+        if clip is None:
+            return False
+        cid, when, pcm = clip
+        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting"}
+        with self.lock:
+            self.after = cid
+            self.items = (self.items + [item])[-STT_KEEP:]
+        while ENG is not None and ENG.lock.locked():
+            time.sleep(0.2)
+        try:
+            text = run_stt(self.engine, pcm)
+            state = "done"
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            text, state = str(e), "failed"
+        with self.lock:
+            item.update(text=text or "(no words heard)", state=state)
+        return True
+
+
+LISTENER = Listener()
 
 
 def radio_enabled():
@@ -1318,7 +1465,7 @@ a { color: var(--blue); }
   <div class="hdr-right"><div class="hdr-ver">v__VERSION__</div><button id="logout" class="sec" hidden>Sign out</button></div>
 </header>
 <div class="wrap">
-<div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-cfg" class="tab">Settings</button></div>
+<div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-cfg" class="tab">Settings</button></div>
 <div id="pg-run">
 <div id="eng"></div>
 
@@ -1401,6 +1548,19 @@ a { color: var(--blue); }
 <select id="node"></select>
 </div>
 <ul id="outs"></ul>
+</fieldset>
+</div>
+
+<div id="pg-talk" hidden>
+<fieldset><legend>Outgoing</legend>
+<div id="outlist"></div>
+<label for="talktxt">Type and press Enter to transmit (uses the voice picked on the Run tab)</label>
+<input id="talktxt" type="text" maxlength="500" autocomplete="off">
+<div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
+</fieldset>
+<fieldset><legend>Incoming</legend>
+<div class="small" id="rxnote"></div>
+<div id="rxlist"></div>
 </fieldset>
 </div>
 
@@ -2100,6 +2260,9 @@ function showTab(which) {
   $('pg-cfg').hidden = which !== 'cfg';
   $('tab-run').className = 'tab' + (which === 'run' ? ' on' : '');
   $('tab-cfg').className = 'tab' + (which === 'cfg' ? ' on' : '');
+  $('pg-talk').hidden = which !== 'talk';
+  $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
+  if (which === 'talk') rxPoll();
   if (which === 'cfg') loadConfig();
 }
 function cfgMsg(m, err) {
@@ -2172,6 +2335,110 @@ $('cf-restart').onclick = async () => {
 };
 $('tab-run').onclick = () => showTab('run');
 $('tab-cfg').onclick = () => showTab('cfg');
+$('tab-talk').onclick = () => showTab('talk');
+const outQueue = [];
+let outRunning = false;
+let outGen = 0;
+function msgRow(list, when, text, state) {
+  const d = document.createElement('div');
+  const t = document.createElement('span');
+  t.className = 'small';
+  const b = document.createElement('div');
+  d.style.margin = '.4rem 0';
+  d.append(t, b);
+  list.append(d);
+  const set = (w, x, s) => {
+    t.textContent = new Date(w).toLocaleTimeString() + (s ? ' - ' + s : '');
+    b.textContent = x;
+  };
+  set(when, text, state);
+  return set;
+}
+const BUSY_WORDS = ['channel is busy', 'already transmitting', 'already being sent', 'engine busy'];
+async function outRun() {
+  if (outRunning) return;
+  outRunning = true;
+  const gen = outGen;
+  while (outQueue.length && gen === outGen) {
+    const m = outQueue.shift();
+    let done = false;
+    for (let attempt = 0; !done && gen === outGen; attempt++) {
+      m.set(m.when, m.text, attempt ? 'waiting for the channel' : 'making speech');
+      try {
+        const body = reqBody();
+        delete body.file;
+        body.text = m.text;
+        const r = await fetch('/api/radio/tx', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify(body)
+        });
+        if (r.status === 401) showLogin();
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.message || j.error);
+        if (j.cancelled) { m.set(m.when, m.text, 'cancelled'); done = true; break; }
+        m.set(m.when, m.text, 'on air');
+        await new Promise(res => setTimeout(res, (Number(j.seconds) || 0) * 1000 + 600));
+        if (gen === outGen) m.set(m.when, m.text, 'sent');
+        done = true;
+      } catch (e) {
+        if (attempt < 10 && BUSY_WORDS.some(w => e.message.includes(w))) {
+          await new Promise(res => setTimeout(res, 3000));
+        } else {
+          m.set(m.when, m.text, 'not sent: ' + e.message);
+          done = true;
+        }
+      }
+    }
+    if (!done) m.set(m.when, m.text, 'stopped');
+  }
+  outRunning = false;
+  if (outQueue.length) outRun();
+}
+function outSend() {
+  const text = $('talktxt').value.trim();
+  if (!text || !$('voice').value) return;
+  $('talktxt').value = '';
+  const when = Date.now();
+  outQueue.push({ text: text, when: when, set: msgRow($('outlist'), when, text, 'queued') });
+  outRun();
+}
+$('talksend').onclick = outSend;
+$('talktxt').onkeydown = e => { if (e.key === 'Enter') outSend(); };
+$('talkstop').onclick = async () => {
+  outGen++;
+  outQueue.splice(0).forEach(m => m.set(m.when, m.text, 'stopped'));
+  try { await post('/api/cancel'); await post('/api/radio/tx/stop'); } catch (e) {}
+};
+const rxRows = new Map();
+let rxTimer = null;
+let rxBusy = false;
+async function rxPoll() {
+  clearTimeout(rxTimer);
+  if (rxBusy || $('pg-talk').hidden) return;
+  rxBusy = true;
+  try {
+    const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
+    const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : 0;
+    const j = await getJSON('/api/rx?after=' + (open.length ? Math.min(...open) : last));
+    $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears after the other station unkeys.' : '');
+    for (const i of j.items) {
+      const text = i.state === 'waiting' ? '...' : i.text;
+      const state = i.state === 'waiting' ? 'transcribing' : i.secs + ' s';
+      let row = rxRows.get(i.id);
+      if (!row) {
+        row = { set: msgRow($('rxlist'), i.time * 1000, text, state) };
+        rxRows.set(i.id, row);
+      }
+      row.state = i.state;
+      row.set(i.time * 1000, text, state);
+    }
+  } catch (e) {
+    $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
+  }
+  rxBusy = false;
+  rxTimer = setTimeout(rxPoll, 2000);
+}
 $('logout').onclick = async () => {
   try { await post('/api/logout'); } catch (e) {}
   location.reload();
@@ -2334,6 +2601,9 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == "/api/config":
             self.handle_config_get()
+        elif path == "/api/rx":
+            after = parse_qs(urlparse(self.path).query).get("after", ["0"])[0]
+            self._json(200, LISTENER.view(int(after) if after.isdigit() else 0))
         elif path == "/api/progress":
             self._json(200, prog_snapshot())
         elif path == "/api/job":
@@ -3286,6 +3556,36 @@ def run_selftests():
             c, j, _ = self.call("POST", "/api/run", {"voice": "broken.onnx", "file": "t.txt"})
             self.assertEqual(c, 500)
             self.assertIn("bad model", j["error"])
+
+        def test_incoming_is_transcribed_once(self):
+            saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
+            clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
+            M.talker_clip = lambda after: clips.pop(0) if clips else (None, "")
+            M.run_stt = lambda engine, pcm: "kilo delta eight"
+            M.stt_engine = lambda: (("whisper-cli", "m.bin"), "")
+            M.LISTENER = M.Listener()
+            try:
+                M.LISTENER.engine = ("whisper-cli", "m.bin")
+                self.assertTrue(M.LISTENER.step())
+                self.assertFalse(M.LISTENER.step())
+                self.assertEqual(self.call("GET", "/api/rx", auth=False)[0], 401)
+                c, j, _ = self.call("GET", "/api/rx?after=0")
+                self.assertEqual((c, j["items"][0]["text"], j["items"][0]["secs"]), (200, "kilo delta eight", 2.0), j)
+                M.stt_engine = lambda: (None, "needs a Pi 4")
+                self.assertEqual(self.call("GET", "/api/rx")[1]["available"], False)
+            finally:
+                M.LISTENER.wanted = -1e9
+                M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
+
+        def test_small_nodes_get_no_speech_to_text(self):
+            saved = M.mem_total_kb
+            M.mem_total_kb = lambda: 430000
+            try:
+                engine, reason = M.stt_engine()
+                self.assertIsNone(engine)
+                self.assertIn("Pi 4", reason)
+            finally:
+                M.mem_total_kb = saved
 
         def test_radio_tx_goes_to_node_talker(self):
             got = []

@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_7_20261223.py`.
+Current file: `piper_dashboard_v0_9_8_20261223.py`.
+
+## 0.9.8 (2026-12-23)
+
+- **Talk tab.** **Outgoing:** type a line and press Enter; it is spoken and sent to the radio with the Run tab's voice. Lines queue, and a line waits while the channel is busy. **Incoming:** each received transmission as text, after the other station unkeys, while the tab is open.
+- Incoming needs a Pi 4 with 2 GB or more (or a laptop), Node Recorder's speech engine (whisper.cpp, tiny.en used first) and Node Talker 0.17.14. Otherwise the card says what is missing.
 
 ## 0.9.7 (2026-12-23)
 

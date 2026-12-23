@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.13"
+VERSION = "0.17.14"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -8841,6 +8841,68 @@ def balance_keep(_body=None):
     return {"ok": True, "message": "Changes kept."}
 
 
+RXCLIP_KEEP = 10
+RXCLIP_MIN_BYTES = SPEAK_BYTES_PER_SEC
+RXCLIP_MAX_BYTES = 60 * SPEAK_BYTES_PER_SEC
+RXCLIP_GAP_SEC = 1.0
+RXCLIP_WANTED_SEC = 90.0
+
+
+class RxClips:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.buf = bytearray()
+        self.clips = deque(maxlen=RXCLIP_KEEP)
+        self.last_id = 0
+        self.last_voice = 0.0
+        self.started = 0.0
+        self.wanted = 0.0
+
+    def packet(self, data, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if now - self.wanted > RXCLIP_WANTED_SEC:
+                self.buf = bytearray()
+                return
+            if len(data) < USRP_HEADER.size:
+                return
+            magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
+            if magic != b"USRP" or kind != 0:
+                return
+            if self.buf and now - self.last_voice > RXCLIP_GAP_SEC:
+                self._end()
+            payload = data[USRP_HEADER.size:]
+            if keyup and len(payload) == FRAME_BYTES and not TALKER.keyed:
+                if not self.buf:
+                    self.started = time.time()
+                self.buf += payload
+                self.last_voice = now
+                if len(self.buf) >= RXCLIP_MAX_BYTES:
+                    self._end()
+            elif not keyup and self.buf:
+                self._end()
+
+    def _end(self):
+        if len(self.buf) >= RXCLIP_MIN_BYTES:
+            self.last_id = max(self.last_id + 1, int(self.started * 1000))
+            self.clips.append((self.last_id, self.started, bytes(self.buf)))
+        self.buf = bytearray()
+
+    def next_after(self, after, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            self.wanted = now
+            if self.buf and now - self.last_voice > RXCLIP_GAP_SEC:
+                self._end()
+            for clip in self.clips:
+                if clip[0] > after:
+                    return clip
+        return None
+
+
+RXCLIPS = RxClips()
+
+
 def usrp_drain_loop():
     fwd = udp_socket()
     dest = ("127.0.0.1", RECORDER_FWD_PORT)
@@ -8854,6 +8916,7 @@ def usrp_drain_loop():
         try:
             while True:
                 data = s.recv(4096)
+                RXCLIPS.packet(data)
                 try:
                     fwd.sendto(data, dest)
                 except OSError:
@@ -14868,6 +14931,20 @@ class Handler(BaseHTTPRequestHandler):
         msg = r.get("message") or r.get("error") or ""
         self._json(200 if r["ok"] else 400, dict(r, message=msg))
 
+    def _local_rx(self):
+        if not self._local_allowed():
+            return
+        body = self._read_json()
+        after = body.get("after", 0) if isinstance(body, dict) else 0
+        if type(after) is not int:
+            after = 0
+        clip = RXCLIPS.next_after(after)
+        if clip is None:
+            self._json(200, {"ok": True, "clip": False})
+            return
+        self._send(200, clip[2], "application/octet-stream",
+                   {"X-Clip-Id": str(clip[0]), "X-Clip-Time": "%.1f" % clip[1]})
+
     def _local_action(self):
         if not self._local_allowed():
             return
@@ -14894,6 +14971,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/local/speak":
             self._local_speak()
+            return
+        if path == "/api/local/rx":
+            self._local_rx()
             return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self.close_connection = True
