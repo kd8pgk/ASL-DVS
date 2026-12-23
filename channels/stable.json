@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "c4bef231bdc67e265196fa0309412a80b72248ca",
-   "commit": "84d5a9caefc1f6fa1fb3c0478b7632f60c8289e0",
-   "file": "44helper_v0_1_97_20261214.py",
-   "landed": "2026-12-14T20:56:24Z",
-   "promoted": "2026-12-23T00:27:43Z",
+   "blob": "d0f20cca102ebe16917e1812cbc5cd42dda69e62",
+   "commit": "7cb4555850b324235280b0a82162e434f83b731d",
+   "file": "44helper_v0_1_98_20261215.py",
+   "landed": "2026-12-15T22:05:02Z",
+   "promoted": "2026-12-23T15:16:37Z",
    "reason": "count",
-   "version": "0.1.97"
+   "version": "0.1.98"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -182,13 +182,13 @@
    "version": "3.1"
   },
   "wifimon": {
-   "blob": "d3a249142628f4aeec2a17780ae2755d6b101ac7",
-   "commit": "173892a946473d9f63b1f58905532552fe73e130",
-   "file": "wifimon_v5_64_0_20261210.py",
-   "landed": "2026-12-11T00:14:01Z",
-   "promoted": "2026-12-15T22:05:02Z",
+   "blob": "3a26e74f258f88aea993e198b9534eb8dee69ab0",
+   "commit": "bcf82743dd8893d94d57aa9c3f5795e79b99fa17",
+   "file": "wifimon_v5_65_0_20261211.py",
+   "landed": "2026-12-11T00:44:04Z",
+   "promoted": "2026-12-23T15:16:37Z",
    "reason": "count",
-   "version": "5.64.0"
+   "version": "5.65.0"
   }
  }
 }
