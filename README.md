@@ -547,8 +547,8 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `sysmon_v6_14_4_20261222.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_113_20261222.py` | SysMon, Pi Zero 2 W (current) |
 | `instmon_v2_128_0_20261222.py` | common |
-| `wifimon_v5_68_0_20261215.py` | common |
-| `44helper_v0_1_106_20261222.py` | common |
+| `wifimon_v5_69_0_20261223.py` | common |
+| `44helper_v0_1_107_20261223.py` | common |
 | `nodetalker_v0_17_12_20261217.py` | common |
 | `noderecorder_v0_23_2_20261215.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |

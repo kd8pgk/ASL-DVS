@@ -1,6 +1,17 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_68_0_20261215.py`. Newest entries first.
+Current file: `wifimon_v5_69_0_20261223.py`. Newest entries first.
+
+## 5.69.0 (2026-12-23)
+
+A setting stays as you set it, and WifiMon no longer asks about it. This is a release: page logic and saved settings.
+
+- **"Turn the watchdogs on?" is gone.** It came back in every new browser session, also after you had chosen Off. A watchdog that is off is now shown by the red dot on the **Watchdogs** tab and by the amber **Off** in its card.
+- **"Change undone" is a line on the page**, with an **OK** button and the red dot on **Devices**, instead of a popup that vanished after 8 seconds. A change you undo yourself shows no line.
+- **Adapter settings that cannot cut you off are kept at once:** Auto, Keep on, and Keep off on an adapter that is not connected. They used to undo themselves when the page was closed within a minute. Changes that can cut you off (radio off, disconnect, another WiFi device, country, network options, Keep off on a connected adapter) keep that safety net.
+- **One unreadable saved watchdog setting no longer resets the others.** Before, a single value this version did not know (after going back to an older version, for example) put every watchdog setting back to its default. The others are used, and the odd one stays saved.
+- The questions before an action you start yourself (reboot, delete, disconnect and the like) are unchanged.
+- Messages in the middle of the page stay inside the window and scroll when they are too long.
 
 ## 5.68.0 (2026-12-15)
 

@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.68.0"
+APP_VERSION = "5.69.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -3855,13 +3855,13 @@ def _drop_change(p: Dict[str, object]) -> None:
             _pending = None
     _pending_persist(None)
 
-def _finish_change(p: Dict[str, object], outcome: str, ok: bool, message: str) -> None:
+def _finish_change(p: Dict[str, object], outcome: str, ok: bool, message: str, by: str = "") -> None:
     global _pending, _last_result
     with _change_lock:
         if _pending is not None and _pending.get("id") == p.get("id"):
             _pending = None
         _last_result = {"id": p.get("id"), "desc": p.get("desc"), "outcome": outcome,
-                        "ok": ok, "message": message, "at": time.time()}
+                        "ok": ok, "message": message, "at": time.time(), "by": by}
     _pending_persist(None)
     level = logging.INFO if ok else logging.WARNING
     log.log(level, "Change %s: %s (%s)", outcome, p.get("desc"), message)
@@ -3930,7 +3930,7 @@ def _apply_undo(undo: Dict[str, object]) -> Tuple[bool, str]:
             notes.append("reconnect: " + msg)
     return ok_all, "; ".join(notes)
 
-def _undo_change(change_id: str, why: str) -> bool:
+def _undo_change(change_id: str, why: str, by: str = "timer") -> bool:
     with _action_lock:
         with _change_lock:
             p = _pending
@@ -3938,7 +3938,7 @@ def _undo_change(change_id: str, why: str) -> bool:
             return False
         _grace_start("undoing a dashboard change")
         ok, msg = _apply_undo(p["undo"])
-        _finish_change(p, "undone", ok, why if ok else f"{why}; undo had problems: {msg}")
+        _finish_change(p, "undone", ok, why if ok else f"{why}; undo had problems: {msg}", by=by)
         _slow_refresh.set()
         return True
 
@@ -4766,6 +4766,7 @@ _SETTING_DEFAULTS: Dict[str, object] = {k: globals()[g] for k, (g, _t, _a, _b) i
 _NET_LOSS_ACTIONS = ("reboot", "poweroff")
 _HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 _timers_reset = threading.Event()
+_settings_unread: Dict[str, object] = {}
 
 def _settings_current() -> Dict[str, object]:
     return {k: globals()[g] for k, (g, _t, _a, _b) in _SETTINGS_SPEC.items()}
@@ -4826,7 +4827,9 @@ def _apply_settings(values: Dict[str, object], persist: bool = True) -> Optional
     if "hw_watchdog" in values and persist:
         notes.append(_apply_hw_watchdog(bool(values["hw_watchdog"])) or "")
     if persist:
-        _save_state({"settings": _settings_current()})
+        for key in values:
+            _settings_unread.pop(key, None)
+        _save_state({"settings": {**_settings_current(), **_settings_unread}})
     return " ".join(n for n in notes if n) or None
 
 def _watchdogs_public() -> Dict[str, bool]:
@@ -4874,10 +4877,17 @@ def _load_saved_settings() -> None:
     saved = data.get("settings") if isinstance(data, dict) else None
     if not saved:
         return
-    values, err = _validate_settings(saved)
-    if values is None:
-        log.warning("Ignoring saved watchdog settings in %s: %s", STATE_FILE, err)
+    if not isinstance(saved, dict):
+        log.warning("Ignoring saved watchdog settings in %s: not a list of settings", STATE_FILE)
         return
+    values: Dict[str, object] = {}
+    for key, value in saved.items():
+        good, err = _validate_settings({key: value})
+        if good is None:
+            _settings_unread[str(key)] = value
+            log.warning("Saved watchdog setting %s not used, the others are kept: %s", _log_safe(str(key)), err)
+        else:
+            values.update(good)
     _apply_settings(values, persist=False)
     log.info("Loaded watchdog settings from %s", STATE_FILE)
 
@@ -7778,9 +7788,13 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(400, {"error": f"{name} isn't a {'WiFi or wired' if wired else 'WiFi'} device on this node."})
         return None
 
-    def _change_result(self, p: Dict[str, object], ok: bool, msg: str, done_text: str) -> None:
+    def _change_result(self, p: Dict[str, object], ok: bool, msg: str, done_text: str,
+                       guard: bool = True) -> None:
         _slow_refresh.set()
-        if ok:
+        if ok and not guard:
+            _finish_change(p, "kept", True, "cannot cut this page off, so it stays set")
+            self._json(200, {"ok": True, "message": done_text, "pending": None})
+        elif ok:
             _arm_change(p)
             self._json(200, {"ok": True, "message": done_text, "pending": _pending_public()})
         else:
@@ -7927,7 +7941,7 @@ class _Handler(BaseHTTPRequestHandler):
                 done += " wifimon will join it to a saved network in a few seconds."
             elif mode == "on" and name == INTERFACE:
                 done += " The watchdog already reconnects this adapter; NetworkManager may now rejoin it too."
-            self._change_result(p, ok, msg, done)
+            self._change_result(p, ok, msg, done, guard=mode == "off" and state.startswith("connect"))
         finally:
             self._release_and_send()
 
@@ -8716,7 +8730,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle_undo(self, body: Dict[str, object]) -> None:
         change_id = body.get("id")
-        if not isinstance(change_id, str) or not _undo_change(change_id, "undone from the dashboard"):
+        if not isinstance(change_id, str) or not _undo_change(change_id, "undone from the dashboard", by="user"):
             self._json(409, {"error": "No matching change is waiting."})
             return
         with _change_lock:
@@ -9003,21 +9017,13 @@ a.btnlink{display:inline-block;border-radius:6px;border:1px solid var(--border2)
 a.btnlink:hover{border-color:var(--blue)}
 .popup{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10;
   background:var(--surface);border:1px solid var(--blue);border-radius:10px;padding:16px 22px;
-  max-width:90vw;box-shadow:0 12px 40px rgba(0,0,0,.55)}
+  width:max-content;max-width:min(90vw,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;
+  overflow-wrap:anywhere;box-sizing:border-box;box-shadow:0 12px 40px rgba(0,0,0,.55)}
 .popup.ok{border-color:var(--green);color:var(--green)}
 .popup.err{border-color:var(--red);color:var(--red)}
 .wd-sw{display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:8px 0;border-bottom:1px solid var(--border2)}
 .wd-sw .st{font-weight:600;margin-left:6px}
-.modal-back{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.62);
-  display:flex;align-items:center;justify-content:center;padding:16px}
-.modal{width:100%;max-width:460px;background:var(--surface);border:1px solid var(--border2);
-  border-top:3px solid var(--amber);border-radius:10px;padding:20px;display:grid;gap:10px;
-  box-shadow:0 12px 40px rgba(0,0,0,.55)}
-.modal h2{margin:0;font-size:var(--fs-lg)}
-.modal p{margin:0}
-.modal .check{align-items:flex-start}
-.modal .check input{margin-top:4px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .hdr-logout{font-family:var(--sans);font-size:var(--fs-sm);color:var(--muted);background:transparent;border:1px solid var(--border2);border-radius:5px;padding:.2rem .5rem;cursor:pointer}
 </style>
@@ -9052,6 +9058,10 @@ a.btnlink:hover{border-color:var(--blue)}
     <span id="rep-banner-text"></span>
     <button type="button" id="rep-banner-view">View report</button>
     <button type="button" id="rep-banner-close">Dismiss</button>
+  </div>
+  <div id="undone" class="banner pending" role="status" hidden>
+    <span id="undone-text"></span>
+    <button type="button" id="undone-close">OK</button>
   </div>
   <div id="job" class="banner job" role="status" hidden>
     <div id="j-text"></div>
@@ -9390,26 +9400,6 @@ a.btnlink:hover{border-color:var(--blue)}
 </div>
 
 <div id="popup" class="popup" role="status" hidden></div>
-<div id="wd-ask" class="modal-back" role="dialog" aria-modal="true" aria-labelledby="wd-ask-h" hidden>
-  <div class="modal">
-    <h2 id="wd-ask-h">Turn the watchdogs on?</h2>
-    <p>wifimon is running, but only watching. Until a watchdog is on, it won't reconnect the
-      WiFi or shut the node down.</p>
-    <label class="check" id="wd-ask-wifi-row"><input type="checkbox" id="wd-ask-wifi" checked>
-      <span><b>WiFi watchdog:</b> reconnects to your saved networks, and shuts the node down after
-      <span id="wd-ask-noconn"></span> with no connection.</span></label>
-    <label class="check" id="wd-ask-voltage-row"><input type="checkbox" id="wd-ask-voltage" checked>
-      <span><b>Voltage watchdog:</b> shuts the node down after <span id="wd-ask-lowv"></span> of
-      low voltage.</span></label>
-    <p class="hint" id="wd-ask-nonet" hidden>No WiFi networks are saved yet. The WiFi watchdog waits,
-      with no timer, until one is added.</p>
-    <p class="hint">You can turn each one on or off any time in the Watchdog card.</p>
-    <div class="actions">
-      <button type="button" id="wd-ask-on">Turn on</button>
-      <button type="button" id="wd-ask-later">Not now</button>
-    </div>
-  </div>
-</div>
 
 <script>
 "use strict";
@@ -10125,7 +10115,7 @@ a.btnlink:hover{border-color:var(--blue)}
           b.disabled = locked || !ctl.nm || cur || (m === "off" && dv.watched);
           if (m === "off" && dv.watched) b.title = "The watchdog is using this adapter. Use another one first.";
           b.addEventListener("click", () => doChange("/api/device/mode", { device: dv.device, mode: m },
-            DEV_MODE_ASK[m](dv.device), m === "off" ? dv.device : "-"));
+            DEV_MODE_ASK[m](dv.device), m === "off" ? dv.device : "-", !(m === "off" && /^connect/.test(dv.state || ""))));
           seg.appendChild(b);
         }
         row.appendChild(seg);
@@ -10185,7 +10175,7 @@ a.btnlink:hover{border-color:var(--blue)}
           b.setAttribute("aria-pressed", String(cur));
           b.disabled = locked || !ctl.nm || cur;
           b.addEventListener("click", () => doChange("/api/device/mode", { device: dv.device, mode: m },
-            ETH_MODE_ASK[m](dv.device), m === "off" ? dv.device : "-"));
+            ETH_MODE_ASK[m](dv.device), m === "off" ? dv.device : "-", !(m === "off" && /^connect/.test(dv.state || ""))));
           seg.appendChild(b);
         }
         row.appendChild(seg);
@@ -10224,7 +10214,7 @@ a.btnlink:hover{border-color:var(--blue)}
       + "even after a reboot. Wired adapters work the same way: Keep on brings the cable connection up again "
       + "when it drops, and Keep off disconnects it. Settings follow the adapter itself, even if its name changes. "
       + "Keep off on the adapter you reach this page through cuts you off until the change undoes itself. "
-      + "Turning the radio off, disconnecting, switching devices, or changing an adapter setting undoes itself after "
+      + "Turning the radio off, disconnecting, switching devices, or setting a connected adapter to Keep off undoes itself after "
       + dur(ctl.undo_secs) + " unless this page can still reach the node. The watchdog's shutdown timer pauses for "
       + dur(ctl.grace_total) + " after any change here.";
   }
@@ -10256,27 +10246,37 @@ a.btnlink:hover{border-color:var(--blue)}
         .then((r) => { if (r.status === 200) { showPopup(r.data.message); tick(); } else keepSent = null; })
         .catch(() => { keepSent = null; });
     }
-    const last = ctl.last_result;
-    if (last && last.outcome === "undone" && has(last.at) && d.now - last.at < 600) {
-      let seen = null;
-      try { seen = localStorage.getItem("wifimon.seenResult"); } catch (e) {}
-      if (seen !== last.id) {
-        try { localStorage.setItem("wifimon.seenResult", last.id); } catch (e) {}
-        showPopup("Change undone: " + last.desc + " (" + last.message + ")", !last.ok, 8000);
-      }
-    }
+    renderUndone(ctl.last_result);
   }
+  let undoneId = null;
+  function renderUndone(last) {
+    let seen = null;
+    try { seen = localStorage.getItem("wifimon.seenResult"); } catch (e) {}
+    const show = !!last && last.outcome === "undone" && last.by !== "user" && last.id !== undoneId && last.id !== seen;
+    if (show) $("undone-text").textContent = "Change undone: " + last.desc + " (" + last.message + ")";
+    $("undone").hidden = !show;
+  }
+  $("undone-close").addEventListener("click", () => {
+    const last = ((lastData || {}).control || {}).last_result;
+    if (last) {
+      undoneId = last.id;
+      try { localStorage.setItem("wifimon.seenResult", last.id); } catch (e) {}
+    }
+    $("undone").hidden = true;
+    if (lastData) renderDots(lastData);
+  });
 
   const ETH_MODE_ASK = {
     auto: (n) => "Set " + n + " to Auto? NetworkManager decides when it connects.",
     on: (n) => "Set " + n + " to Keep on? wifimon will bring the wired connection up again whenever it drops.",
     off: (n) => "Set " + n + " to Keep off? wifimon will disconnect the wired connection and keep it off, even after a reboot."
   };
-  async function doChange(path, body, question, dropsIface) {
+  async function doChange(path, body, question, dropsIface, stays) {
     const c = (lastData && lastData.client) || {};
     const undoSecs = ((lastData && lastData.control) || {}).undo_secs || 60;
     let q = question;
-    if ((c.via_wifi || c.via_eth) && (!dropsIface || dropsIface === c.via_iface)) {
+    if (stays) q += "\n\nIt stays set until you change it.";
+    else if ((c.via_wifi || c.via_eth) && (!dropsIface || dropsIface === c.via_iface)) {
       q += "\n\nYou're reaching this page through " + c.via_iface + ", so this may cut you off. "
          + "If the page can't reach the node again within " + undoSecs + " seconds, the change undoes itself.";
     } else {
@@ -11240,9 +11240,9 @@ a.btnlink:hover{border-color:var(--blue)}
   }
   function renderDots(d) {
     const wd = d.watchdog || {}, tg = d.tunnel_guard || {}, w = d.wifi || {}, h = d.hotspot || {};
-    setDot("watchdogs", has(wd.no_conn_remaining) || has(wd.lowv_remaining)
+    setDot("watchdogs", wd.wifi_on === false || wd.voltage_on === false || has(wd.no_conn_remaining) || has(wd.lowv_remaining)
       || ["acting", "backing off", "gave up"].indexOf(tg.state) >= 0);
-    setDot("devices", w.radio === false || !!h.active || w.country === "00");
+    setDot("devices", w.radio === false || !$("undone").hidden || !!h.active || w.country === "00");
     setDot("system", ((lastInstall || {}).tools || []).some((t) => t.level === "bad")
       || !$("rep-banner").hidden || (d.service || {}).root_pw === "none");
   }
@@ -11261,13 +11261,11 @@ a.btnlink:hover{border-color:var(--blue)}
     if (tabOn("watchdogs")) { renderWatchdog(d); renderAlerts(d); renderTunnelGuard(d); }
     renderWatchdogSwitches(d);
     renderService(d);
-    renderDots(d);
     handleControl(d);
+    renderDots(d);
   }
 
   // ── Watchdog on/off (v5.25) ─────────────────────────────────────────
-  let wdAsked = false;
-  try { wdAsked = sessionStorage.getItem("wifimon-wd-asked") === "1"; } catch (e) {}
   function renderWatchdogSwitches(d) {
     const wd = d.watchdog || {};
     [["wifi", wd.wifi_on], ["voltage", wd.voltage_on]].forEach(([k, on]) => {
@@ -11278,37 +11276,7 @@ a.btnlink:hover{border-color:var(--blue)}
       b.textContent = on === false ? "Turn on" : "Turn off";
       b.disabled = busy;
     });
-    if (!wdAsked && (wd.wifi_on === false || wd.voltage_on === false)) {
-      wdAsked = true;
-      showWdAsk(wd);
-    }
   }
-  function showWdAsk(wd) {
-    $("wd-ask-wifi-row").hidden = wd.wifi_on !== false;
-    $("wd-ask-voltage-row").hidden = wd.voltage_on !== false;
-    $("wd-ask-wifi").checked = true;
-    $("wd-ask-voltage").checked = true;
-    $("wd-ask-noconn").textContent = dur(wd.no_conn_total);
-    $("wd-ask-lowv").textContent = dur(wd.lowv_total);
-    $("wd-ask-nonet").hidden = !(wd.wifi_on === false && !wd.networks_configured);
-    $("wd-ask").hidden = false;
-    $("wd-ask-on").focus();
-  }
-  function closeWdAsk() {
-    $("wd-ask").hidden = true;
-    try { sessionStorage.setItem("wifimon-wd-asked", "1"); } catch (e) {}
-  }
-  $("wd-ask-later").addEventListener("click", closeWdAsk);
-  $("wd-ask").addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeWdAsk(); });
-  $("wd-ask-on").addEventListener("click", async () => {
-    const wd = (lastData && lastData.watchdog) || {};
-    const body = { confirm: true };
-    if (wd.wifi_on === false && $("wd-ask-wifi").checked) body.wifi = true;
-    if (wd.voltage_on === false && $("wd-ask-voltage").checked) body.voltage = true;
-    closeWdAsk();
-    if (body.wifi === undefined && body.voltage === undefined) return;
-    await post("/api/watchdogs", body);
-  });
   ["wifi", "voltage"].forEach((k) => {
     $("wd-" + k + "-btn").addEventListener("click", async () => {
       const wd = (lastData && lastData.watchdog) || {};

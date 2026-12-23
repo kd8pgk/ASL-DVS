@@ -1,6 +1,15 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_106_20261222.py`. Newest entries first.
+Current file: `44helper_v0_1_107_20261223.py`. Newest entries first.
+
+## 0.1.107 (2026-12-23)
+
+- **Red dot on tabs with warnings**, also on tabs you have not opened yet. The tab itself lists its warnings at the top (Overview and Boot already list theirs). Nothing pops up.
+  - **Overview:** any warning of its self-check. **Ports:** a tool's port open in the 44Net zone. **Full / Split Tunnel:** tunnel health, boot order, wg0 in the allstarlink zone.
+  - **Nodes:** its guardrail warnings. **Config:** port clashes and gateway or USRP pairs that do not match. **Boot:** its findings.
+  - **Update:** a reboot that is due, the App Auth change still missing. **Bluetooth** (only once Set up has run): service blocked or stopped, no adapter.
+  - **Services:** a service that stopped with an error. **ASL3, DVSwitch, SVXLink, M17, Ampersand, Cloudflare, Zello, Claude Remote:** a masked service, unless you chose to keep it masked.
+- The node checks at most once a minute (the boot findings every 10 minutes), only while the page is on screen, and again a few seconds after you change something. New route `GET /api/tab_warnings` (login required).
 
 ## 0.1.106 (2026-12-22)
 
