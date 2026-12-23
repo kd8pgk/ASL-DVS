@@ -246,5 +246,44 @@ class Speak(unittest.TestCase):
             text = f.read()
         self.assertIn("def _local_speak(self):\n        if not self._local_allowed():", text)
 
+
+def usrp(keyup, payload=bytes([1, 0]) * 160):
+    return nt.USRP_HEADER.pack(b"USRP", 1, 0, keyup, 0, 0, 0, 0) + payload
+
+
+class Received(unittest.TestCase):
+    def setUp(self):
+        self.rx = nt.RxClips()
+
+    def over(self, frames, start=1000.0):
+        for n in range(frames):
+            self.rx.packet(usrp(1), start + n * 0.02)
+        self.rx.packet(usrp(0), start + frames * 0.02)
+
+    def test_each_transmission_is_one_clip(self):
+        self.assertIsNone(self.rx.next_after(0, 999.0))
+        self.over(60)
+        self.over(70, 1005.0)
+        first = self.rx.next_after(0, 1010.0)
+        self.assertEqual(len(first[2]), 60 * 320)
+        second = self.rx.next_after(first[0], 1010.0)
+        self.assertEqual(len(second[2]), 70 * 320)
+        self.assertIsNone(self.rx.next_after(second[0], 1010.0))
+
+    def test_nothing_is_kept_unless_asked_or_when_short(self):
+        self.over(60)
+        self.assertIsNone(self.rx.next_after(0, 1002.0))
+        self.over(10, 1003.0)
+        self.assertIsNone(self.rx.next_after(0, 1004.0))
+        self.over(60, 1200.0)
+        self.assertIsNone(self.rx.next_after(0, 1202.0))
+
+    def test_a_lost_unkey_ends_after_a_gap(self):
+        self.rx.next_after(0, 999.0)
+        for n in range(60):
+            self.rx.packet(usrp(1), 1000.0 + n * 0.02)
+        self.assertIsNone(self.rx.next_after(0, 1001.3))
+        self.assertIsNotNone(self.rx.next_after(0, 1003.0))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

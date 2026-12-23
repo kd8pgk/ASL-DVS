@@ -1,6 +1,10 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_13_20261223.py`. Newest entries first.
+Current file: `nodetalker_v0_17_14_20261223.py`. Newest entries first.
+
+## 0.17.14 (2026-12-23)
+
+- **Received audio for Pi-Piper.** A new local route, `POST /api/local/rx` (this node only, with the local key), hands over what node 1921 transmits, one clip per transmission (1 to 60 s, the last 10, in memory). Clips are collected only while something has asked in the last 90 s, and not while Node Talker is transmitting. Nothing changes on the radio side.
 
 ## 0.17.13 (2026-12-23)
 
