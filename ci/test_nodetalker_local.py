@@ -189,5 +189,62 @@ class LastHeardPeer(unittest.TestCase):
         self.assertIsNone(nt.lastheard_peer())
 
 
+
+class Speak(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        self.saved = (nt.tx_state, nt.TALKER._packet, nt.HUB.audio_active, nt._cfg_get)
+        self.ready = {"ready": True, "linked": True}
+        real = nt._cfg_get
+        nt.tx_state = lambda *a, **k: dict(self.ready)
+        nt.TALKER._packet = lambda payload, keyup: self.sent.append((payload, keyup))
+        nt.HUB.audio_active = lambda: False
+        nt._cfg_get = lambda k: 30 if k == "tot_sec" else real(k)
+
+    def tearDown(self):
+        nt.speak_stop()
+        nt.tx_state, nt.TALKER._packet, nt.HUB.audio_active, nt._cfg_get = self.saved
+        nt.PTT_LOCK["on"] = False
+
+    def run_pacer(self, secs=3.0):
+        end = nt.time.monotonic() + secs
+        while nt.time.monotonic() < end:
+            nt.TALKER._tick()
+            nt.time.sleep(0.02)
+            if not nt.TALKER.keyed:
+                return
+
+    def test_a_clip_is_sent_whole_and_unkeys(self):
+        audio = bytes([1, 0]) * 160 * 25
+        r = nt.speak_start(audio)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["seconds"], 0.5)
+        self.assertFalse(nt.speak_start(audio)["ok"])
+        self.run_pacer()
+        self.assertFalse(nt.TALKER.keyed)
+        voiced = [p for p, k in self.sent if k and any(p)]
+        self.assertEqual(len(voiced), 25)
+        self.assertFalse(self.sent[-1][1])
+
+    def test_limits_and_locks_refuse_it(self):
+        self.assertIn("time-out", nt.speak_start(bytes(16000 * 29))["error"])
+        nt.PTT_LOCK["on"] = True
+        self.assertIn("locked", nt.speak_start(bytes(3200))["error"])
+        nt.PTT_LOCK["on"] = False
+        self.ready = {"ready": True, "linked": False}
+        self.assertIn("not linked", nt.speak_start(bytes(3200))["error"])
+        self.assertEqual(self.sent, [])
+
+    def test_stop_unkeys(self):
+        self.assertTrue(nt.local_action({"action": "speak-stop"})["ok"])
+        self.assertTrue(nt.speak_start(bytes(16000 * 5))["ok"])
+        self.assertTrue(nt.local_action({"action": "speak-stop"})["ok"])
+        self.assertFalse(nt.TALKER.keyed)
+
+    def test_the_route_needs_the_key(self):
+        with open(newest("nodetalker_v[0-9]*.py"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("def _local_speak(self):\n        if not self._local_allowed():", text)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

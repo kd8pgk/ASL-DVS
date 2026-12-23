@@ -1,6 +1,10 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_12_20261217.py`. Newest entries first.
+Current file: `nodetalker_v0_17_13_20261223.py`. Newest entries first.
+
+## 0.17.13 (2026-12-23)
+
+- **Audio from Pi-Piper on the transmit node.** A new local route, `POST /api/local/speak` (this node only, with the local key), takes 8 kHz 16-bit mono audio and transmits it on node 1921 as "Pi-Piper". It goes through the same checks as PTT: PTT lock, transmit node ready and linked, busy-channel lockout, someone else talking and the transmit time-out; a clip longer than the time-out is refused. TX gain applies. Local action `speak-stop` ends it. It does not send the phone-call open tones.
 
 ## 0.17.12 (2026-12-17)
 

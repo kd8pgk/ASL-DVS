@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.6"
+VERSION = "0.9.7"
 
 import argparse
 import configparser
@@ -580,6 +580,85 @@ def air_info(p):
         except (wave.Error, EOFError):
             return 0.0, False
     return 0.0, False
+
+
+def tool_ports(run_dir="/run/asl_dvs/tools"):
+    import json
+    import os
+    import re
+    out = {}
+    try:
+        names = sorted(os.listdir(run_dir))
+    except OSError:
+        return out
+    for fname in names:
+        name = fname[:-5]
+        if not fname.endswith(".json") or not re.fullmatch(r"[a-z0-9_]{1,32}", name):
+            continue
+        try:
+            fd = os.open(os.path.join(run_dir, fname), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as fh:
+                d = json.loads(fh.read(4096).decode("utf-8"))
+            port, pid = d["port"], d["pid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if d.get("tool") != name or d.get("scheme") not in ("http", "https"):
+            continue
+        if type(port) is not int or not 1 <= port <= 65535 or type(pid) is not int or pid < 2:
+            continue
+        if not os.path.exists("/proc/%d" % pid):
+            continue
+        out[name] = {"port": port, "scheme": d["scheme"], "version": str(d.get("version", ""))[:40]}
+    return out
+
+
+TOOLS_DIR = os.environ.get("NODETALKER_TOOLS_DIR", "/run/asl_dvs/tools")
+LOCAL_KEY_PATH = os.environ.get("NODETALKER_LOCAL_KEY", "/etc/asl_dvs/local_api.key")
+
+
+def talker_call(path, body, ctype, timeout=20):
+    info = tool_ports(TOOLS_DIR).get("nodetalker")
+    if not info:
+        return False, {"error": "Node Talker is not running on this node."}
+    try:
+        with open(LOCAL_KEY_PATH, "r", encoding="ascii") as f:
+            key = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return False, {"error": "No local key yet: open Node Talker once, then try again."}
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=timeout)
+        try:
+            conn.request("POST", path, body, {"Content-Type": ctype, "X-ASL-DVS-Local-Key": key})
+            resp = conn.getresponse()
+            raw = resp.read(65536)
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException) as e:
+        return False, {"error": "Node Talker did not answer: %s" % e}
+    try:
+        d = json.loads(raw.decode("utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (ValueError, UnicodeDecodeError):
+        d = {}
+    msg = str(d.get("message") or d.get("error") or "")
+    if resp.status == 404 or "X-Requested-With" in msg:
+        return False, {"error": "Update Node Talker: this version cannot take audio."}
+    ok = resp.status == 200 and bool(d.get("ok"))
+    if not ok:
+        d["error"] = msg or "Node Talker answered HTTP %d" % resp.status
+    return ok, d
+
+
+RADIO_TX_PEAK = 16384.0
+
+
+def radio_pcm(np, data, sr):
+    x = np.frombuffer(data, dtype="<i2").astype(np.float32)
+    x = to_8k(np, x, sr)
+    peak = float(np.max(np.abs(x))) if len(x) else 0.0
+    if peak > RADIO_TX_PEAK:
+        x = x * (RADIO_TX_PEAK / peak)
+    return np.clip(np.rint(x), -32768, 32767).astype("<i2").tobytes()
 
 
 def radio_enabled():
@@ -1308,6 +1387,7 @@ a { color: var(--blue); }
 <div class="row">
 <div><button id="run">Run (save WAV)</button></div>
 <div><button id="stream">Stream</button></div>
+<div><button id="onair">Send to radio</button></div>
 </div>
 <button id="stop" class="sec" hidden>Cancel</button>
 <progress id="runp" max="100" value="0" hidden></progress>
@@ -1802,6 +1882,7 @@ function trackProgress() {
 function setBusy(b) {
   $('run').disabled = b;
   $('stream').disabled = b;
+  $('onair').disabled = b;
 }
 function pcmFloats(u8, carry) {
   let b = u8;
@@ -1817,7 +1898,51 @@ function pcmFloats(u8, carry) {
   return { f: f, carry: b.slice(n * 2) };
 }
 
+let airTimer = null;
+function airDone() {
+  clearTimeout(airTimer);
+  airTimer = null;
+  $('stop').hidden = true;
+}
+$('onair').onclick = async () => {
+  if (!checkSrc()) return;
+  airDone();
+  setBusy(true);
+  runBusy = true;
+  $('stop').disabled = false;
+  $('stop').hidden = false;
+  setStatus('Synthesizing for the radio... (first run loads the voice)');
+  trackProgress();
+  let secs = 0;
+  try {
+    const r = await fetch('/api/radio/tx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      body: JSON.stringify(reqBody())
+    });
+    if (r.status === 401) showLogin();
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.message || j.error);
+    if (j.cancelled) setStatus('Cancelled');
+    else { secs = Number(j.seconds) || 0; setStatus(j.message); }
+  } catch (e) {
+    setStatus('Not sent: ' + e.message, true);
+  }
+  runBusy = false;
+  $('stop').disabled = false;
+  if (secs) airTimer = setTimeout(airDone, secs * 1000 + 1000);
+  else $('stop').hidden = true;
+  setBusy(false);
+  loadEngine();
+};
+
 $('stop').onclick = async () => {
+  if (airTimer) {
+    airDone();
+    try { await post('/api/radio/tx/stop'); setStatus('Stopped'); }
+    catch (e) { setStatus('Could not stop: ' + e.message, true); }
+    return;
+  }
   if (runBusy) {
     $('stop').disabled = true;
     setStatus('Cancelling... (stops after the current sentence)');
@@ -2272,6 +2397,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_export(raw)
         if path == "/api/output/delete":
             return self.handle_output_delete(raw)
+        if path == "/api/radio/tx":
+            return self.handle_radio_tx(raw)
+        if path == "/api/radio/tx/stop":
+            return self.handle_radio_tx_stop()
         if path == "/api/radio/play":
             return self.handle_radio_play(raw)
         if path == "/api/config":
@@ -2558,6 +2687,48 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"error": "%s: %s" % (type(e).__name__, e)})
         self._json(200, {"audio": out_name, "seconds": round(time.time() - t0, 1),
                          "saved_to": str(out), "note": note})
+
+    def handle_radio_tx(self, raw):
+        r = self._parse_run(raw)
+        if r is None:
+            return
+        voice, _stem, text, cfg = r
+        np = _numpy()
+        if np is None:
+            return self._json(500, {"error": "numpy is missing"})
+        if not ENG.lock.acquire(timeout=5):
+            return self._json(409, {"error": "engine busy"})
+        audio = []
+        try:
+            prog_start(text)
+            try:
+                v = ENG.ensure(voice)
+                for chunk in v.synthesize(text, syn_config=cfg):
+                    if CANCEL.is_set():
+                        break
+                    audio.append(chunk.audio_int16_bytes)
+                    prog_tick()
+                rate = v.config.sample_rate
+            except Exception as e:
+                prog_end(False)
+                return self._json(500, {"error": "%s: %s" % (type(e).__name__, e)})
+            cancelled = CANCEL.is_set()
+            prog_end(not cancelled)
+        finally:
+            ENG.lock.release()
+        if cancelled:
+            return self._json(200, {"cancelled": True})
+        ok, d = talker_call("/api/local/speak", radio_pcm(np, b"".join(audio), rate),
+                            "application/octet-stream")
+        if not ok:
+            return self._json(502, {"error": d["error"]})
+        self._json(200, {"message": str(d.get("message", "")), "seconds": d.get("seconds", 0)})
+
+    def handle_radio_tx_stop(self):
+        ok, d = talker_call("/api/local/action", json.dumps({"action": "speak-stop"}), "application/json")
+        if not ok:
+            return self._json(502, {"error": d["error"]})
+        self._json(200, {"ok": True})
 
     def handle_stream(self, raw):
         r = self._parse_run(raw)
@@ -3115,6 +3286,22 @@ def run_selftests():
             c, j, _ = self.call("POST", "/api/run", {"voice": "broken.onnx", "file": "t.txt"})
             self.assertEqual(c, 500)
             self.assertIn("bad model", j["error"])
+
+        def test_radio_tx_goes_to_node_talker(self):
+            got = []
+            saved = M.talker_call
+            M.talker_call = lambda path, body, ctype, timeout=20: (got.append((path, len(body))),
+                                                                  (True, {"message": "sent", "seconds": 0.2}))[1]
+            try:
+                c, j, _ = self.call("POST", "/api/radio/tx", {"voice": "a.onnx", "file": "t.txt"})
+                self.assertEqual((c, j["message"]), (200, "sent"), j)
+                self.assertEqual(got[0], ("/api/local/speak", 3200))
+                self.assertEqual(self.call("POST", "/api/radio/tx/stop", {})[0], 200)
+                M.talker_call = lambda *a, **k: (False, {"error": "PTT is locked on Node Talker."})
+                c, j, _ = self.call("POST", "/api/radio/tx", {"voice": "a.onnx", "file": "t.txt"})
+                self.assertEqual((c, j["error"]), (502, "PTT is locked on Node Talker."))
+            finally:
+                M.talker_call = saved
 
         def test_stream_headers_and_length(self):
             c, b, h = self.call("POST", "/api/stream", {"voice": "a.onnx", "file": "t.txt"}, raw=True)
