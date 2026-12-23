@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "a539d1640580f69a1ec5f6c0591d8134ea36b2f0",
-   "commit": "844c6def257376e3e975926bff6a14692164bc89",
-   "file": "44helper_v0_1_96_20261214.py",
-   "landed": "2026-12-14T16:56:53Z",
-   "promoted": "2026-12-22T23:38:37Z",
+   "blob": "c4bef231bdc67e265196fa0309412a80b72248ca",
+   "commit": "84d5a9caefc1f6fa1fb3c0478b7632f60c8289e0",
+   "file": "44helper_v0_1_97_20261214.py",
+   "landed": "2026-12-14T20:56:24Z",
+   "promoted": "2026-12-23T00:27:43Z",
    "reason": "count",
-   "version": "0.1.96"
+   "version": "0.1.97"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -47,13 +47,13 @@
    "version": "7.9.0"
   },
   "instmon": {
-   "blob": "dfc576eac390482309f3a0489fdb149716089849",
-   "commit": "bcf82743dd8893d94d57aa9c3f5795e79b99fa17",
-   "file": "instmon_v2_123_0_20261211.py",
-   "landed": "2026-12-11T00:44:04Z",
-   "promoted": "2026-12-16T17:51:55Z",
+   "blob": "4c152c2ee385acb4ec522855fd8e44bb790975bf",
+   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
+   "file": "instmon_v2_124_0_20261211.py",
+   "landed": "2026-12-11T05:03:20Z",
+   "promoted": "2026-12-23T00:27:43Z",
    "reason": "count",
-   "version": "2.123.0"
+   "version": "2.124.0"
   },
   "lastheard": {
    "blob": "b6f608bad90f8870a58c983e86be971fdf082036",
