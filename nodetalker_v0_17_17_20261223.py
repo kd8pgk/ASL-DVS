@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.16"
+VERSION = "0.17.17"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -8847,7 +8847,7 @@ RXCLIP_TAIL_BYTES = SPEAK_BYTES_PER_SEC // 4
 RXCLIP_CUT_BYTES = 5 * SPEAK_BYTES_PER_SEC // 2
 RXCLIP_MAX_BYTES = 8 * SPEAK_BYTES_PER_SEC
 RXCLIP_QUIET_LEVEL = 400
-RXCLIP_QUIET_SHARE = 0.15
+RXCLIP_QUIET_PCT = 15
 RXCLIP_QUIET_FRAMES = 15
 RXCLIP_GAP_SEC = 1.0
 RXCLIP_WANTED_SEC = 90.0
@@ -8865,10 +8865,37 @@ class RxClips:
         self.peak = 0
         self.quiet = 0
         self.cont = False
+        self.quiet_pct = RXCLIP_QUIET_PCT
+        self.floor = RXCLIP_QUIET_LEVEL
+        self.levels = deque(maxlen=20)
+
+    def _meter(self, data, now):
+        if len(data) != USRP_HEADER.size + FRAME_BYTES:
+            return
+        magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
+        if magic == b"USRP" and kind == 0 and keyup and not TALKER.keyed:
+            self.levels.append((now, sum(map(abs, array.array("h", data[USRP_HEADER.size:]))) // (FRAME_BYTES // 2)))
+
+    def meter(self, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            recent = [v for t, v in self.levels if now - t <= 0.3]
+            talking = max((v for t, v in self.levels if now - t <= 2.0), default=0)
+            peak = max(self.peak if self.buf else 0, talking)
+            return {"ok": True, "keyed": bool(recent), "level": max(recent, default=0),
+                    "pause": int(max(self.floor, peak * self.quiet_pct / 100))}
+
+    def set_quiet(self, pct, floor=None):
+        with self.lock:
+            if type(pct) is int:
+                self.quiet_pct = min(50, max(3, pct))
+            if type(floor) is int:
+                self.floor = min(3000, max(50, floor))
 
     def packet(self, data, now=None):
         now = time.monotonic() if now is None else now
         with self.lock:
+            self._meter(data, now)
             if now - self.wanted > RXCLIP_WANTED_SEC:
                 self.buf = bytearray()
                 self.cont = False
@@ -8889,7 +8916,7 @@ class RxClips:
                 self.last_voice = now
                 level = sum(map(abs, array.array("h", payload))) // (FRAME_BYTES // 2)
                 self.peak = max(self.peak, level)
-                low = level < max(RXCLIP_QUIET_LEVEL, self.peak * RXCLIP_QUIET_SHARE)
+                low = level < max(self.floor, self.peak * self.quiet_pct / 100)
                 self.quiet = self.quiet + 1 if low else 0
                 paused = (self.quiet >= RXCLIP_QUIET_FRAMES and self.peak >= RXCLIP_QUIET_LEVEL
                           and len(self.buf) >= RXCLIP_CUT_BYTES)
@@ -14977,6 +15004,14 @@ class Handler(BaseHTTPRequestHandler):
         msg = r.get("message") or r.get("error") or ""
         self._json(200 if r["ok"] else 400, dict(r, message=msg))
 
+    def _local_level(self):
+        if not self._local_allowed():
+            return
+        body = self._read_json()
+        if isinstance(body, dict):
+            RXCLIPS.set_quiet(body.get("quiet"), body.get("floor"))
+        self._json(200, RXCLIPS.meter())
+
     def _local_rx(self):
         if not self._local_allowed():
             return
@@ -14984,6 +15019,8 @@ class Handler(BaseHTTPRequestHandler):
         after = body.get("after", 0) if isinstance(body, dict) else 0
         if type(after) is not int:
             after = 0
+        if isinstance(body, dict):
+            RXCLIPS.set_quiet(body.get("quiet"), body.get("floor"))
         clip = RXCLIPS.next_after(after)
         if clip is None:
             self._json(200, {"ok": True, "clip": False})
@@ -15017,6 +15054,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/local/speak":
             self._local_speak()
+            return
+        if path == "/api/local/level":
+            self._local_level()
             return
         if path == "/api/local/rx":
             self._local_rx()

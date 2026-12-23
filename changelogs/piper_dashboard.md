@@ -1,6 +1,13 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_13_20261223.py`.
+Current file: `piper_dashboard_v0_9_14_20261223.py`.
+
+## 0.9.14 (2026-12-23)
+
+- **Phrases** moved to the Outgoing column, under Send, next to the message box they fill.
+- **Level bar for incoming audio**, for operators who cannot hear it: the sound now, the recent peak, the pause point, and SIGNAL or QUIET in words. It works without the speech engine.
+- Automatic checks no longer keep a sign-in alive.
+- **Split level and Noise floor sliders** under Incoming set what counts as a pause: move right if long transmissions do not split, left if words get chopped. Takes effect on the next check, remembered by the browser. Needs Node Talker 0.17.17; an older one ignores it.
 
 ## 0.9.13 (2026-12-23)
 
