@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.14"
+VERSION = "0.9.15"
 
 import argparse
 import configparser
@@ -688,6 +688,7 @@ WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noder
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
+STT_BATCH_BYTES = 28 * 16000
 STT_WANTED_SEC = 90.0
 STT_POLL_SEC = 0.5
 STT_JOB_SEC = 600
@@ -802,6 +803,7 @@ class Listener:
         self.floor = 400
         self.thread = None
         self.engine = None
+        self.held = None
 
     def view(self, after):
         engine, reason = stt_engine()
@@ -821,26 +823,43 @@ class Listener:
             if not self.step():
                 time.sleep(STT_POLL_SEC)
 
-    def step(self):
-        clip, note = talker_clip(self.after, self.quiet, self.floor)
+    def fetch(self, after):
+        clip, note = talker_clip(after, self.quiet, self.floor)
         with self.lock:
             self.note = note
+        return clip
+
+    def step(self):
+        while ENG is not None and ENG.lock.locked():
+            time.sleep(0.2)
+        clip, self.held = self.held, None
+        clip = clip or self.fetch(self.after)
         if clip is None:
             return False
         cid, when, pcm = clip
+        last, end = cid, when + len(pcm) / 16000.0
+        while len(pcm) < STT_BATCH_BYTES:
+            more = self.fetch(last)
+            if more is None:
+                break
+            if len(pcm) + len(more[2]) > STT_BATCH_BYTES:
+                self.held = more
+                break
+            last, end = more[0], more[1] + len(more[2]) / 16000.0
+            pcm += more[2]
         item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting"}
         with self.lock:
-            self.after = cid
+            self.after = last
             self.items = (self.items + [item])[-STT_KEEP:]
-        while ENG is not None and ENG.lock.locked():
-            time.sleep(0.2)
+        began = time.monotonic()
         try:
             text = run_stt(self.engine, pcm)
             state = "done"
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             text, state = str(e), "failed"
         with self.lock:
-            item.update(text=text or "(no words heard)", state=state)
+            item.update(text=text or "(no words heard)", state=state, took=round(time.monotonic() - began),
+                        late=max(0, round(time.time() - end)))
         return True
 
 
@@ -2631,7 +2650,7 @@ async function rxPoll() {
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
-      const state = i.state === 'waiting' ? 'transcribing' : i.secs + ' s';
+      const state = i.state === 'waiting' ? 'transcribing' : i.secs + ' s, read in ' + i.took + ' s' + (i.late >= 15 ? ', ' + i.late + ' s behind' : '');
       let row = rxRows.get(i.id);
       if (!row) {
         row = { set: msgRow($('rxlist'), i.time * 1000, text, state) };
@@ -3887,6 +3906,23 @@ def run_selftests():
             finally:
                 M.LISTENER.wanted = -1e9
                 M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
+
+        def test_waiting_pieces_are_read_in_one_run(self):
+            saved = (M.talker_clip, M.run_stt)
+            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1020.0, bytes(160000))}
+            runs = []
+            M.talker_clip = lambda after, quiet, floor: (clips.get(after), "")
+            M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
+            try:
+                ear = M.Listener()
+                self.assertTrue(ear.step())
+                self.assertTrue(ear.step())
+                self.assertFalse(ear.step())
+                self.assertEqual(runs, [320000, 160000])
+                self.assertEqual([i["id"] for i in ear.items], [1, 3])
+                self.assertGreater(ear.items[0]["late"], 15)
+            finally:
+                M.talker_clip, M.run_stt = saved
 
         def test_small_nodes_get_no_speech_to_text(self):
             saved = M.mem_total_kb
