@@ -554,7 +554,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_18_6_20261215.py` | common |
 | `termon_v0_2_10_20261211.py` | common (stands alone for now) |
-| `nodemon_v0_11_5_20261215.py` | common |
+| `nodemon_v0_11_6_20261223.py` | common |
 | `lastheard_v0_81_0_20261222.py` | common |
 | `piper_dashboard_v0_9_6_20261215.py` | common |
 | `routerflasher_v0_2_9_20261215.py` | PC only (not installed on a node) |

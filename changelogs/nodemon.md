@@ -1,6 +1,16 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_5_20261215.py`. Newest entries first.
+Current file: `nodemon_v0_11_6_20261223.py`. Newest entries first.
+
+## 0.11.6 (2026-12-23)
+
+The Overview's Notes column shows outside connections and the primary link. This is a release: page logic and what is read changed.
+
+- **Notes** no longer says "transmitting" or "receiving" (the row still lights). A node that is down now shows the reason in **State**. A gateway appears in Notes only when it is connected.
+- **DVSwitch** shows the talkgroup or reflector: `DMR TG 3100`, the YSF reflector's name, FCS rooms, `P25 TG 10200`. A talkgroup set without a tune command is read from the status file too.
+- **Passwords:** a network tune (`password@server`) is never shown; only the talkgroup, or the server name.
+- **Phone nodes** (found by their `dvs-node-*` or `dvs-phone-out` context in `rpt.conf`) show the call: network name, dialing, in call or incoming, and the number or caller. Only network names are read from `/etc/asl_dvs/phone.json`. A node running a plain ASL autopatch shows "autopatch call".
+- Phone channels are asked from Asterisk (`core show channels concise`) only when the node has a phone node.
 
 ## 0.11.5 (2026-12-15)
 
