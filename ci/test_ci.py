@@ -3928,7 +3928,7 @@ class InstmonLastheardTests(unittest.TestCase):
         self.assertTrue(self_uninstall)
 
     def test_nothing_else_claims_lastheard_files(self):
-        for name in ("sysmon_v1_0_0_20261101.py", "nodemon_v0_11_5_20261215.py", "nodetalker_v0_1_0_20261101.py"):
+        for name in ("sysmon_v1_0_0_20261101.py", "nodemon_v0_11_6_20261223.py", "nodetalker_v0_1_0_20261101.py"):
             self.assertNotEqual(self.m._gh_kind_for_name(name)[0], "lastheard")
 
     def test_home_scan_and_unit_logs(self):

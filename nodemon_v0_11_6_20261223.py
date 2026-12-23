@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.5"
+VERSION = "0.11.6"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -49,6 +49,8 @@ AMI_RETRY_SEC = 10.0
 AMI_REPLY_SEC = 5.0
 AMI_MAX_BYTES = 1000000
 ABINFO_GLOB = os.environ.get("NODEMON_ABINFO_GLOB", "/tmp/ABInfo_*.json")
+PHONE_CONF = os.environ.get("NODEMON_PHONE_CONF", "/etc/asl_dvs/phone.json")
+YSF_HOSTS = os.environ.get("NODEMON_YSF_HOSTS", "/var/lib/mmdvm/YSFHosts.txt")
 M17_INI = os.environ.get("NODEMON_M17_INI", "/opt/USRP2M17/USRP2M17.ini")
 SVX_CONF = os.environ.get("NODEMON_SVX_CONF", "/usr/local/etc/svxlink/svxlink.conf")
 SVX_USRP_CONF = os.environ.get("NODEMON_SVX_USRP_CONF", "/usr/local/etc/svxlink/svxlink.d/UsrpLogic.conf")
@@ -1760,9 +1762,74 @@ def node_plan():
         port = int(m.group(1)) if m else _cfg_get("bridge_map").get(n)
         if port in _BRIDGE_KINDS:
             kind[n] = _BRIDGE_KINDS[port]
+    phones = phone_sections(scan)
+    for n in names:
+        if n in phones:
+            kind[n] = _PHONE_KIND
     want = _cfg_get("main_node")
     main = want if want in public else (public[0] if public else "")
-    return {"ok": True, "error": "", "main": main, "public": public, "private": private, "kind": kind}
+    return {"ok": True, "error": "", "main": main, "public": public, "private": private, "kind": kind,
+            "phones": {n: phones[n] for n in names if n in phones}}
+
+
+_PHONE_KIND = ("phone", "Phone node")
+_PHONE_CTX_RE = re.compile(r"^\s*context\s*=>?\s*(?:dvs-node-([A-Za-z0-9_-]+)|(dvs-phone-out))\s*(?:;.*)?$")
+_PHONE_LOCAL_RE = re.compile(r"^Local/([0-9+*#]+)@dvs-node-([A-Za-z0-9_-]+?)-[0-9a-f]+;")
+_PHONE_TRUNK_RE = re.compile(r"^(IAX2|PJSIP)/dvs")
+
+
+def phone_sections(scan):
+    out = {}
+    for s in scan["secs"]:
+        for i in range(s["start"] + 1, s["end"]):
+            m = _PHONE_CTX_RE.match(scan["lines"][i])
+            if m and s["name"].isdigit():
+                out[s["name"]] = m.group(1) or ""
+    return out
+
+
+def phone_names():
+    try:
+        with open(PHONE_CONF, encoding="utf-8", errors="replace") as fh:
+            nets = json.load(fh).get("networks", [])
+        return {str(n["id"]): str(n["name"])[:32] for n in nets if n.get("id") and n.get("name")}
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        return {}
+
+
+def parse_channels(lines):
+    out = []
+    for ln in lines:
+        if ln.startswith("Output: "):
+            p = ln[8:].split("!")
+            if len(p) >= 8:
+                out.append([p[0], p[1], p[4], p[5], p[6], p[7]])
+    return out
+
+
+def _clean_caller(text):
+    text = "".join(c for c in str(text) if c.isprintable()).strip()[:32]
+    return "" if text in ("<unknown>", "unknown") else text
+
+
+def phone_call(node, net, rows, names):
+    answered = any(r[3].lower() == "appdial" and r[2] == "Up" and _PHONE_TRUNK_RE.match(r[0]) for r in rows)
+    for chan, ctx, state, app, data, cid in rows:
+        if app.lower() != "rpt" or data.split(",")[0] != node:
+            continue
+        who = _clean_caller(cid)
+        if ctx.startswith("dvs-in-"):
+            return (names.get(ctx[7:]) or "Phone") + ": in call" + (" from " + who if who else "")
+        m = _PHONE_LOCAL_RE.match(chan)
+        name = names.get(m.group(2) if m else net) or "Phone"
+        num = m.group(1) if m else ""
+        word = "in call" if answered else "dialing"
+        return name + ": " + word + (", " + num if num else "")
+    for chan, ctx, state, app, data, cid in rows:
+        if net and ctx == "dvs-in-" + net and app.lower() != "rpt":
+            who = _clean_caller(cid)
+            return (names.get(net) or "Phone") + ": incoming call" + (" from " + who if who else "")
+    return ""
 
 
 _MODE_NAMES = {"T": "Transceive", "R": "Monitor (receive only)", "C": "Connecting"}
@@ -1818,7 +1885,7 @@ def parse_xstat(lines):
         else:
             others.append(num)
     return {"links": links, "others": others, "txkeyed": vars_.get("RPT_TXKEYED") == "1",
-            "rxkeyed": vars_.get("RPT_RXKEYED") == "1"}
+            "rxkeyed": vars_.get("RPT_RXKEYED") == "1", "autopatch": vars_.get("RPT_AUTOPATCHUP") == "1"}
 
 
 _REG_ROW_RE = re.compile(r"^\s*(\S+)\s+(\d{4,7})\s+(\S+)\s+(\d+)\s+(.+?)\s*$")
@@ -1956,6 +2023,8 @@ class Monitor:
                  ("nmregs", {"Action": "Command", "Command": "rpt show registrations"})]
         for node in nodes:
             batch.append(("nmx" + node, {"Action": "RptStatus", "Command": "XStat", "Node": node}))
+        if plan.get("phones"):
+            batch.append(("nmchans", {"Action": "Command", "Command": "core show channels concise"}))
         self.kick_event.clear()
         guard = _cap_time(sock, AMI_REPLY_SEC * 2)
         try:
@@ -1974,7 +2043,8 @@ class Monitor:
             else:
                 msg = next((x[9:] for x in reply if x.startswith("Message: ")), "no answer")
                 out[node] = {"links": [], "others": [], "txkeyed": False, "rxkeyed": False, "ok": False, "error": msg}
-        new = {"ok": True, "error": "", "banner": banner, "loaded": loaded, "regs": regs, "nodes": out}
+        new = {"ok": True, "error": "", "banner": banner, "loaded": loaded, "regs": regs, "nodes": out,
+               "chans": parse_channels(got.get("nmchans", []))}
         with self.lock:
             first = not self.snap["ok"]
             changed = first or self.snap["idle"] or any(self.snap.get(k) != v for k, v in new.items())
@@ -2101,7 +2171,7 @@ def read_dvswitch():
             with open(max(files, key=os.path.getmtime), encoding="utf-8", errors="replace") as fh:
                 d = json.load(fh)
             if isinstance(d, dict):
-                last = str(d.get("last_tune", ""))
+                last = str(d.get("last_tune", "")).strip()
                 tlv = d.get("tlv") if isinstance(d.get("tlv"), dict) else {}
                 dig = d.get("digital") if isinstance(d.get("digital"), dict) else {}
                 raw = str(tlv.get("ambe_mode", "")).strip().upper()
@@ -2111,6 +2181,10 @@ def read_dvswitch():
                 last = ""
     except (OSError, ValueError):
         last = None
+    network = ""
+    if last and "@" in last:
+        network = re.split(r"[!;]", last.rsplit("@", 1)[1])[0].strip()
+    safe = network if last and "@" in last else last
     active = unit_active(UNIT_AB)
     src = "Analog_Bridge status file"
     if active is False and last is None:
@@ -2118,13 +2192,42 @@ def read_dvswitch():
     if last is None:
         return _gateway("dvswitch", "unknown", "no Analog_Bridge status file", source=src)
     if active is False:
-        return _gateway("dvswitch", "down", "Analog_Bridge is stopped", last, src)
-    tune = last.strip()
-    if not tune or tune in ("0", "4000"):
-        return _gateway("dvswitch", "idle", "nothing tuned", last, src)
-    text = tune if not mode or tune.upper().startswith(mode.upper()) else mode + " " + tune
-    detail = tg if tg not in ("", "0") and tg != tune else ""
+        return _gateway("dvswitch", "down", "Analog_Bridge is stopped", safe, src)
+    tune = safe
+    if not last or "@" in last:
+        tune = tg if tg not in ("", "0") else network
+    if tune in ("", "0", "4000"):
+        return _gateway("dvswitch", "idle", "nothing tuned", safe, src)
+    text = _tune_text(mode, tune)
+    detail = tg if tg not in ("", "0") and tg not in text else ""
     return _gateway("dvswitch", "connected", text, detail, src)
+
+
+def _ysf_name(key):
+    try:
+        with open(YSF_HOSTS, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                p = [x.strip() for x in line.split(";")]
+                if len(p) > 1 and not p[0].startswith("#") and p[1]:
+                    if p[0] == key or (len(p) > 4 and p[3] + ":" + p[4] == key):
+                        return "".join(c for c in p[1] if c.isprintable())[:32]
+    except OSError:
+        pass
+    return ""
+
+
+def _tune_text(mode, tune):
+    if mode == "YSF":
+        name = _ysf_name(tune)
+        if name:
+            return "YSF " + name
+        if len(tune) == 6 and tune.isdigit() and tune.startswith("9"):
+            return "YSF FCS " + tune[1:]
+        if tune.isdigit():
+            return "YSF " + tune
+    if tune.isdigit():
+        return (mode + " " if mode else "") + "TG " + tune
+    return tune if not mode or tune.upper().startswith(mode.upper()) else mode + " " + tune
 
 
 def _ini_read(path):
@@ -2396,6 +2499,8 @@ def build_status(authed=True):
             if g is not None:
                 gateways[kind] = g
     loaded = set(snap["loaded"])
+    phones = plan.get("phones", {})
+    names = phone_names() if phones else {}
     out = {"version": VERSION, "ami": {"ok": snap["ok"], "error": snap["error"], "banner": snap["banner"],
                                         "age": (time.time() - snap["at"]) if snap["at"] else None},
            "plan": {"ok": plan["ok"], "error": plan["error"]}, "main": None, "private": [],
@@ -2414,6 +2519,11 @@ def build_status(authed=True):
                 "others": list((st or {}).get("others", []))}
         if kind and kind[0] in gateways:
             view["gateway"] = gateways[kind[0]]
+        call = phone_call(node, phones[node], snap.get("chans", []), names) if node in phones else ""
+        if not call and (st or {}).get("autopatch"):
+            call = "autopatch call"
+        if call:
+            view["phone"] = call
         return view
 
     if plan["main"]:
@@ -3011,15 +3121,14 @@ function nodeSummary(n, privNodes) {
   const st = stateOf(n);
   const down = st[0] !== 'ok';
   const cells = [{text: n.node, mono: true}, n.role === 'main' ? 'Main node' : (n.bridge || 'Private node'),
-                 {node: badge(st[0], down ? 'down' : 'up')},
+                 {node: badge(st[0], down ? 'down: ' + st[1] : 'up')},
                  linkedCell(n)];
-  let note = down ? st[1] : '';
-  if (n.txkeyed) note = 'transmitting';
-  else if (n.rxkeyed) note = 'receiving';
-  if (n.gateway) note += (note ? '; ' : '') + n.gateway.text;
+  const note = [];
+  if (n.phone) note.push(n.phone);
+  if (n.gateway && n.gateway.state === 'connected') note.push(n.gateway.text);
   const pl = primaryLink(n, privNodes);
-  if (pl) note += (note ? '; ' : '') + 'primary link ' + pl;
-  cells.push(note || '-');
+  if (pl) note.push('primary link ' + pl);
+  cells.push(note.join('; ') || '-');
   cells.push(disconCell(n));
   return cells;
 }

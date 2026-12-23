@@ -302,7 +302,7 @@ class Gateways(unittest.TestCase):
         self.assertEqual((g["state"], g["text"], g["detail"]), ("connected", "YSF US-Kansas", "12345"))
         self.path("ABInfo_34001.json", json.dumps({"last_tune": "3100", "tlv": {"ambe_mode": "DMR"}, "digital": {"tg": "3100"}}))
         g = nm.read_dvswitch()
-        self.assertEqual((g["text"], g["detail"]), ("DMR 3100", ""))
+        self.assertEqual((g["text"], g["detail"]), ("DMR TG 3100", ""))
         self.path("ABInfo_34001.json", json.dumps({"last_tune": "4000", "tlv": {"ambe_mode": "DMR"}}))
         self.assertEqual(nm.read_dvswitch()["state"], "idle")
 
@@ -337,9 +337,90 @@ class Gateways(unittest.TestCase):
         self.assertEqual(nm.read_dvswitch()["state"], "unknown")
         self.path("ABInfo_34001.json", json.dumps({"last_tune": "3100@bm_server"}))
         g = nm.read_dvswitch()
-        self.assertEqual((g["state"], g["text"]), ("connected", "3100@bm_server"))
+        self.assertEqual((g["state"], g["text"]), ("connected", "bm_server"))
         self.active(False)
         self.assertEqual(nm.read_dvswitch()["state"], "down")
+
+
+class DvswitchTunes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for name, value in (("ABINFO_GLOB", os.path.join(self.tmp.name, "ABInfo_*.json")),
+                            ("YSF_HOSTS", os.path.join(self.tmp.name, "YSFHosts.txt")),
+                            ("_root_owned", lambda path: True), ("unit_active", lambda unit: True)):
+            patch = unittest.mock.patch.object(nm, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        with open(nm.YSF_HOSTS, "w") as f:
+            f.write("# list\n12345;US-Kansas;d;ysf.example;42000;0\n")
+
+    def read(self, last, mode="DMR", tg=""):
+        with open(os.path.join(self.tmp.name, "ABInfo_34001.json"), "w") as f:
+            json.dump({"last_tune": last, "tlv": {"ambe_mode": mode}, "digital": {"tg": tg}}, f)
+        return nm.read_dvswitch()
+
+    def test_a_network_tune_shows_the_talkgroup_and_never_the_password(self):
+        g = self.read("s3cret@pass@tgif.network:62031!opt=1", tg="3100")
+        self.assertEqual(g["text"], "DMR TG 3100")
+        self.assertNotIn("s3cret", json.dumps(g))
+        g = self.read("s3cret@tgif.network:62031")
+        self.assertEqual(g["text"], "DMR tgif.network:62031")
+        self.assertNotIn("s3cret", json.dumps(g))
+
+    def test_a_talkgroup_without_a_tune_and_reflector_names(self):
+        self.assertEqual(self.read("", tg="91")["text"], "DMR TG 91")
+        self.assertEqual(self.read("", tg="0")["state"], "idle")
+        self.assertEqual(self.read("12345", "YSFN")["text"], "YSF US-Kansas")
+        self.assertEqual(self.read("ysf.example:42000", "YSFN")["text"], "YSF US-Kansas")
+        self.assertEqual(self.read("900390", "YSFN")["text"], "YSF FCS 00390")
+        self.assertEqual(self.read("REF030CL", "DSTAR")["text"], "D-Star REF030CL")
+        self.assertEqual(self.read("10200", "P25")["text"], "P25 TG 10200")
+
+
+class PhoneNodes(unittest.TestCase):
+    NAMES = {"a": "HamsOverIP"}
+
+    def rows(self, *lines):
+        return nm.parse_channels(["Output: " + "!".join(x) for x in lines])
+
+    def chan(self, name, ctx, state, app, data="", cid=""):
+        return [name, ctx, "s", "1", state, app, data, cid, "", "", "3", "12", "b1"]
+
+    def test_phone_sections_come_from_the_context_line(self):
+        scan = nm.rpt_scan("[1001](node-main)\ncontext = dvs-node-a\n[1002]\ncontext = dvs-phone-out\n"
+                           "[1999]\ncontext = radio\n")
+        self.assertEqual(nm.phone_sections(scan), {"1001": "a", "1002": ""})
+
+    def test_a_dialed_call(self):
+        local = self.chan("Local/15551234567@dvs-node-a-0001;1", "dvs-node-a", "Up", "Rpt", "1001,Pv")
+        self.assertEqual(nm.phone_call("1001", "a", self.rows(local), self.NAMES),
+                         "HamsOverIP: dialing, 15551234567")
+        trunk = self.chan("PJSIP/dvs-a-0002", "dvs-net-a", "Up", "AppDial")
+        self.assertEqual(nm.phone_call("1001", "a", self.rows(local, trunk), self.NAMES),
+                         "HamsOverIP: in call, 15551234567")
+        self.assertEqual(nm.phone_call("1002", "", self.rows(local, trunk), self.NAMES), "")
+
+    def test_an_incoming_call(self):
+        ring = self.chan("PJSIP/dvs-a-0003", "dvs-in-a", "Ring", "Read", cid="5551234")
+        self.assertEqual(nm.phone_call("1001", "a", self.rows(ring), self.NAMES),
+                         "HamsOverIP: incoming call from 5551234")
+        joined = self.chan("PJSIP/dvs-a-0003", "dvs-in-a", "Up", "Rpt", "1001,Pv", "<unknown>")
+        self.assertEqual(nm.phone_call("1001", "a", self.rows(joined), self.NAMES), "HamsOverIP: in call")
+
+    def test_only_the_network_names_are_read_from_the_phone_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "phone.json")
+            with open(path, "w") as f:
+                json.dump({"networks": [{"id": "a", "name": "HamsOverIP", "password": "s3cret"}]}, f)
+            with unittest.mock.patch.object(nm, "PHONE_CONF", path):
+                self.assertEqual(nm.phone_names(), self.NAMES)
+            with unittest.mock.patch.object(nm, "PHONE_CONF", path + ".none"):
+                self.assertEqual(nm.phone_names(), {})
+
+    def test_autopatch_is_read_from_the_node_variables(self):
+        self.assertTrue(nm.parse_xstat(["Var: RPT_AUTOPATCHUP=1"])["autopatch"])
+        self.assertFalse(nm.parse_xstat(XSTAT)["autopatch"])
 
 
 class FakeAmi(socketserver.ThreadingTCPServer):
@@ -754,11 +835,14 @@ class NodeDiscon(AmiCase):
         self.assertLess(bar.index("disconNode(node)"), bar.index("window.confirm"))
         self.assertIn(".r{text-align:right}", nm._CSS)
 
-    def test_the_state_badge_is_short_and_the_reason_moves_to_the_notes(self):
+    def test_the_reason_is_in_the_state_and_notes_show_only_outside_connections(self):
         js = nm._JS
         body = js.split("function nodeSummary(n, privNodes) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("badge(st[0], down ? 'down' : 'up')", body)
-        self.assertIn("let note = down ? st[1] : '';", body)
+        self.assertIn("badge(st[0], down ? 'down: ' + st[1] : 'up')", body)
+        self.assertNotIn("transmitting", body)
+        self.assertNotIn("receiving", body)
+        self.assertIn("n.gateway.state === 'connected'", body)
+        self.assertIn("note.push(n.phone)", body)
         card = js.split("function nodeCard(n, title) {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("badge(st[0], st[1])", card)
 
