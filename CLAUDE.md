@@ -1241,6 +1241,10 @@
 
 ## Workflow
 
+- **Environment updates wait for the owner.** If the work needs a change to the
+  cloud environment (allowed hosts, variables, the setup script, a credential),
+  say what is needed and why, and change nothing until the owner confirms.
+  Meanwhile carry on with the parts of the work that do not need it.
 - After a build is pushed, open the pull request and merge it, without
   asking, once the `checks` workflow passes on it. A failing check is fixed
   in the same pull request.
