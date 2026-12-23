@@ -849,6 +849,28 @@ def login_ui_inject(html, input_id, nonce=""):
     return head + login_ui_html(input_id, nonce) + sep + tail
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def _parse_ip(text):
     import ipaddress
     try:
@@ -6460,6 +6482,7 @@ def render_page(nonce):
     if html is None:
         html = PAGE.replace("__FONTS__", _FONTS).replace("__VERSION__", VERSION).replace("__TLS_NOTE__", _TLS_NOTE)
         html = login_ui_inject(html, "pw", "__NONCE__")
+        html = login_focus_inject(html, "pw", "__NONCE__")
         _page_cache["html"] = html
     return html.replace("__NONCE__", nonce).encode("utf-8")
 

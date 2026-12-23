@@ -93,6 +93,11 @@
   to the left near an edge, and scrolls when still too tall; each app's smoke
   or page test checks it at its smallest window. Node Controller Desktop has it
   since 0.16.0; every other app and tool gets it in its next release.
+- **Login focus** (the owner's rule, 2026-12-23). Whenever a login screen
+  shows, the cursor goes to its password box. Each app with a login takes
+  `login_focus_inject` from `shared/confio.py` (and its `USED_BY` entry) in
+  its next release, the full build included; Last Heard has it since 0.83.0.
+  Node Talker for AMP stays archived.
 - **Manuals** (the user manual, the dialplan guide and the install manuals in
   `docs/`) are updated only when the request says so. A code change alone does
   not update them.

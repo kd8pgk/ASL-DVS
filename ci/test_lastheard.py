@@ -3751,6 +3751,16 @@ class FollowCase(unittest.TestCase):
             self.assertIn(want, page)
 
 
+class LoginFocusCase(unittest.TestCase):
+    def test_login_page_focuses_the_password(self):
+        html = lh.login_focus_inject("<body><input id=pw></body>", "pw", "N")
+        self.assertIn('<script nonce="N">(function(){var ID="pw";', html)
+        self.assertIn("input.focus(", html)
+        self.assertTrue(html.endswith("</script></body>"))
+        self.assertEqual(lh.login_focus_inject("<p>no body</p>", "pw"), "<p>no body</p>")
+        self.assertIn('html = login_focus_inject(html, "pw", "__NONCE__")', open(lh.__file__, encoding="utf-8").read())
+
+
 class PauseCase(unittest.TestCase):
     def setUp(self):
         self.keep = (dict(lh.HUB.views), dict(lh.HUB.leaving))

@@ -12,6 +12,7 @@ Current file: `lastheard_v0_83_0_20261223.py`. Newest entries first.
 - A tune clicked on Overview, Active now or Favorites also opens that network's page while the box is on.
 - Last Heard moves only when Node Controller's tab changes, so you can still visit other pages in between. It never leaves Last Heard's Settings tab. Node Controller is asked every 2 seconds, on the node itself, only while the box is on and a page is open.
 - With the box off, Last Heard works as before.
+- **The login screen puts the cursor in the password box** whenever it shows (first load, after Log out, or when a login runs out), so you can type the password at once.
 
 ## 0.82.0 (2026-12-23)
 
