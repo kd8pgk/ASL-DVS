@@ -1,6 +1,10 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_15_20261223.py`. Newest entries first.
+Current file: `nodetalker_v0_17_16_20261223.py`. Newest entries first.
+
+## 0.17.16 (2026-12-23)
+
+- **Received audio in pieces.** For Pi-Piper's Talk tab, a transmission is now handed over while it is still going on: cut at a quiet pause once a piece is 2.5 s long, or at 8 s at the latest (was one clip at unkey, up to 60 s). Text arrives sooner; a word can be split when the 8 s limit is hit. The last 40 pieces are held.
 
 ## 0.17.15 (2026-12-23)
 

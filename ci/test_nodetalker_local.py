@@ -278,6 +278,23 @@ class Received(unittest.TestCase):
         self.over(60, 1200.0)
         self.assertIsNone(self.rx.next_after(0, 1202.0))
 
+    def test_a_long_over_is_cut_at_pauses_and_at_the_cap(self):
+        loud = (3000).to_bytes(2, "little", signed=True) * 160
+        hush = bytes(320)
+        self.rx.next_after(0, 999.0)
+        frames = [loud] * 200 + [hush] * 20 + [loud] * 500 + [hush] * 20
+        for n, frame in enumerate(frames):
+            self.rx.packet(usrp(1, frame), 1000.0 + n * 0.02)
+        self.rx.packet(usrp(0), 1000.0 + len(frames) * 0.02)
+        lengths, last = [], 0
+        while True:
+            clip = self.rx.next_after(last, 1020.0)
+            if clip is None:
+                break
+            last = clip[0]
+            lengths.append(len(clip[2]) // 320)
+        self.assertEqual(lengths, [215, 400, 125])
+
     def test_a_lost_unkey_ends_after_a_gap(self):
         self.rx.next_after(0, 999.0)
         for n in range(60):
