@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.8"
+VERSION = "0.9.9"
 
 import argparse
 import configparser
@@ -1571,7 +1571,7 @@ a { color: var(--blue); }
 </fieldset>
 <fieldset><legend>Engine and voices</legend>
 <label><input id="cf-cuda" type="checkbox"> Use GPU (needs onnxruntime-gpu)</label>
-<label for="cf-preload">Preload voice at start (.onnx file name, blank = none)</label><input id="cf-preload" type="text" maxlength="140">
+<label for="cf-preload">Preload voice at start</label><select id="cf-preload"></select>
 <label for="cf-vbase">Voice catalog URL</label><input id="cf-vbase" type="text" maxlength="300">
 </fieldset>
 <fieldset><legend>Save output to Pibrary</legend>
@@ -1579,8 +1579,10 @@ a { color: var(--blue); }
 <div class="small" id="cf-pibnote"></div>
 </fieldset>
 <fieldset><legend>Play on node (transmits)</legend>
-<label for="cf-nodes">Node numbers (blank = off)</label><input id="cf-nodes" type="text" maxlength="200">
-<label for="cf-sounds">Sounds directory (dedicated; Asterisk must read it)</label><input id="cf-sounds" type="text" maxlength="300">
+<label for="cf-nodes">Node to play on</label><select id="cf-nodes"></select>
+<div class="small">A clip played on a node may only be heard on that node. Node Talker's node has no radio of its own: try one clip, and pick your main node if you hear nothing.</div>
+<label for="cf-sounds-pick">Folder Asterisk plays clips from</label><select id="cf-sounds-pick"></select>
+<input id="cf-sounds" type="text" maxlength="300" hidden>
 <label for="cf-maxs">Longest clip on air (seconds)</label><input id="cf-maxs" type="number" min="1" max="600">
 <label for="cf-ast">Asterisk command</label><input id="cf-ast" type="text" maxlength="200">
 </fieldset>
@@ -2269,16 +2271,47 @@ function cfgMsg(m, err) {
   $('cf-msg').textContent = m;
   $('cf-msg').className = err ? 'err' : '';
 }
+function fillSelect(sel, items, value) {
+  sel.textContent = '';
+  items.forEach(i => opt(sel, i[0], i[1]));
+  sel.value = value;
+}
+function soundsPicked() {
+  const v = $('cf-sounds-pick').value;
+  $('cf-sounds').hidden = v !== 'custom';
+  if (v !== 'custom') $('cf-sounds').value = v;
+}
+function fillSettingLists(c) {
+  const voices = [['', 'None']].concat(c.voices.map(n => [n, n]));
+  if (c.preload && !c.voices.includes(c.preload)) voices.push([c.preload, c.preload + ' (not installed)']);
+  fillSelect($('cf-preload'), voices, c.preload);
+  const t = c.talker_node;
+  const nodes = [['', 'Off'], [t, t + ' - Node Talker (recommended)' + (c.rpt_nodes.includes(t) ? '' : ', not set up yet')]];
+  c.rpt_nodes.filter(n => n !== t).forEach(n => nodes.push([n, n]));
+  if (c.nodes && !nodes.some(n => n[0] === c.nodes)) nodes.push([c.nodes, c.nodes + ' (saved)']);
+  fillSelect($('cf-nodes'), nodes, c.nodes);
+  const dirs = [['', 'None'], [c.sounds_options[0], 'Recommended: ' + c.sounds_options[0]],
+    [c.sounds_options[1], c.sounds_options[1]], ['custom', 'Custom...']];
+  const known = !c.sounds_dir || c.sounds_options.includes(c.sounds_dir);
+  fillSelect($('cf-sounds-pick'), dirs, known ? c.sounds_dir : 'custom');
+  $('cf-sounds').value = c.sounds_dir;
+  $('cf-sounds').hidden = known;
+  $('cf-sounds-pick').onchange = soundsPicked;
+  $('cf-nodes').onchange = () => {
+    if ($('cf-nodes').value && !$('cf-sounds').value) {
+      $('cf-sounds-pick').value = c.sounds_options[0];
+      soundsPicked();
+    }
+  };
+}
 async function loadConfig() {
   try {
     const c = await getJSON('/api/config');
     $('cf-host').value = c.host;
     $('cf-port').value = c.port;
     $('cf-cuda').checked = c.cuda;
-    $('cf-preload').value = c.preload;
+    fillSettingLists(c);
     $('cf-vbase').value = c.voices_base;
-    $('cf-nodes').value = c.nodes;
-    $('cf-sounds').value = c.sounds_dir;
     $('cf-maxs').value = c.max_seconds;
     $('cf-ast').value = c.asterisk_cmd;
     const sel = $('cf-pib');
@@ -2689,6 +2722,10 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, configparser.Error) as e:
             return self._json(500, {"message": "settings unreadable: %s" % e})
         vals["pibrary"] = pibrary_choices(vals["pibrary_root"])
+        vals["voices"] = [v["name"] for v in list_voices(CFG["voices"])]
+        vals["rpt_nodes"] = rpt_node_numbers()
+        vals["talker_node"] = TALKER_NODE
+        vals["sounds_options"] = [SOUNDS_RECOMMENDED, SOUNDS_ASTERISK]
         self._json(200, vals)
 
     def handle_config_save(self, raw):
@@ -2701,6 +2738,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(409, {"message": str(e), "confirm": "radio"})
         except (ValueError, TypeError, AttributeError, configparser.Error) as e:
             return self._json(400, {"message": str(e)})
+        if vals["nodes"]:
+            try:
+                make_sounds_dir(vals["sounds_dir"])
+            except OSError as e:
+                return self._json(500, {"message": "could not make %s: %s" % (vals["sounds_dir"], e)})
         try:
             try:
                 with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
@@ -3557,6 +3599,30 @@ def run_selftests():
             self.assertEqual(c, 500)
             self.assertIn("bad model", j["error"])
 
+        def test_settings_offer_voices_nodes_and_folders(self):
+            saved = M.RPT_CONF
+            M.RPT_CONF = os.path.join(self.tmp, "rpt.conf")
+            with open(M.RPT_CONF, "w") as fh:
+                fh.write("[node-main](!)\n[652701](node-main)\n[1921]\nduplex = 0\n;[9999]\n[652701]\n")
+            try:
+                c, j, _ = self.call("GET", "/api/config")
+                self.assertEqual((c, j["rpt_nodes"], j["talker_node"]), (200, ["652701", "1921"], "1921"), j)
+                self.assertIn("a.onnx", j["voices"])
+                self.assertEqual(j["sounds_options"][0], M.DATA_ROOT + "/radio")
+            finally:
+                M.RPT_CONF = saved
+
+        def test_only_offered_folders_are_made(self):
+            saved = (M.SOUNDS_RECOMMENDED, M.SOUNDS_ASTERISK)
+            M.SOUNDS_RECOMMENDED = os.path.join(self.tmp, "made", "radio")
+            try:
+                M.make_sounds_dir(M.SOUNDS_RECOMMENDED)
+                M.make_sounds_dir(os.path.join(self.tmp, "custom-dir"))
+                self.assertEqual(os.stat(M.SOUNDS_RECOMMENDED).st_mode & 0o777, 0o755)
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "custom-dir")))
+            finally:
+                M.SOUNDS_RECOMMENDED, M.SOUNDS_ASTERISK = saved
+
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
@@ -3809,6 +3875,28 @@ def read_config():
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(CONFIG_PATH)
     return cp
+
+
+RPT_CONF = os.environ.get("PIPER_RPT_CONF", "/etc/asterisk/rpt.conf")
+TALKER_NODE = "1921"
+SOUNDS_RECOMMENDED = DATA_ROOT + "/radio"
+SOUNDS_ASTERISK = "/var/lib/asterisk/sounds/pipertts"
+
+
+def rpt_node_numbers():
+    try:
+        with open(RPT_CONF, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    return list(dict.fromkeys(re.findall(r"(?m)^[ \t]*\[(\d+)\]", text)))
+
+
+def make_sounds_dir(path):
+    if path not in (SOUNDS_RECOMMENDED, SOUNDS_ASTERISK):
+        return
+    os.makedirs(path, mode=0o755, exist_ok=True)
+    os.chmod(path, 0o755)
 
 
 def config_values(cp):

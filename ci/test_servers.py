@@ -29,7 +29,7 @@ SERVERS = {
     "nodetalker": {"file": "nodetalker_v0_17_14_20261223.py", "port": 8993, "scheme": "https", "health": "/api/health", "plain_loopback": True},
     "amp_nodetalker": {"file": "amp_nodetalker_v0_3_7_20261101.py", "port": 8993, "scheme": "https", "health": "/api/health"},
     "noderecorder": {"file": "noderecorder_v0_23_2_20261215.py", "port": 8995, "scheme": "https", "health": "/api/health", "plain_loopback": True},
-    "piper_dashboard": {"file": "piper_dashboard_v0_9_8_20261223.py", "port": 8765, "scheme": "http", "health": "/api/status", "health_expect": b"engine_ok"},
+    "piper_dashboard": {"file": "piper_dashboard_v0_9_9_20261223.py", "port": 8765, "scheme": "http", "health": "/api/status", "health_expect": b"engine_ok"},
     "pibrary": {"file": "pibrary_v0_18_6_20261215.py", "port": 9000, "scheme": "http", "health": "/api/health",
                 "dirs_env": {"PIBRARY_CONFIG_DIR": "config", "PIBRARY_STAGE_DIR": "staged"}, "login_password": True},
     "instmon": {"file": "instmon_v2_128_0_20261222.py", "port": 8990, "scheme": "http", "health": "/",

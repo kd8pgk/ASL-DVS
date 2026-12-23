@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_8_20261223.py`.
+Current file: `piper_dashboard_v0_9_9_20261223.py`.
+
+## 0.9.9 (2026-12-23)
+
+- **Settings are picked from lists.** Preload voice: None or a downloaded voice. Node to play on: Off, Node Talker's 1921 (recommended), or a node from `rpt.conf`; a saved list of several stays as a choice. Folder Asterisk plays clips from (was "Sounds directory"): the recommended `/srv/piper_dashboard/radio`, `/var/lib/asterisk/sounds/pipertts`, or Custom. The two offered folders are made when you save with a node picked.
+- The settings file keeps its format.
 
 ## 0.9.8 (2026-12-23)
 
