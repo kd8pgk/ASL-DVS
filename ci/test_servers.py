@@ -23,7 +23,7 @@ SHARED_AUTH_STATE = "/run/asl_dvs/auth_session.json"
 
 SERVERS = {
     "nodecontrol": {"file": "nodecontrol_v9_3_132_20261218.py", "port": 8989, "scheme": "http"},
-    "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_134_20261218.py", "port": 8989, "scheme": "https", "plain_loopback": True},
+    "nodecontrol_pi02w": {"file": "nodecontrol_pi02w_v9_3_135_20261223.py", "port": 8989, "scheme": "https", "plain_loopback": True},
     "sysmon": {"file": "sysmon_v6_14_4_20261222.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "sysmon_pi02w": {"file": "sysmon_pi02w_v6_13_113_20261222.py", "port": 9999, "scheme": "https", "plain_loopback": True},
     "nodetalker": {"file": "nodetalker_v0_17_12_20261217.py", "port": 8993, "scheme": "https", "health": "/api/health", "plain_loopback": True},

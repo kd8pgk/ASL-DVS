@@ -1,6 +1,12 @@
 # Dashboard, Pi Zero 2 W build changelog
 
-Current file: `nodecontrol_pi02w_v9_3_134_20261218.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+Current file: `nodecontrol_pi02w_v9_3_135_20261223.py`. Before 9.3.76 / 9.3.71.15-pi02w the file was `asl_dvs_dashboard[_pi02w]_v….py` and this log was `asl_dvs_dashboard[_pi02w].md`. Newest entries first.
+
+## 9.3.135-pi02w (2026-12-23)
+
+- **New phone network type: FreeSTAR Everywhere** (Edit page, Phone, under AmateurWire). The card asks for the extension, server, port, SIP username, authentication ID and password. FreeSTAR publishes no server or port that could be checked, so none is filled in: take them from your extension ticket. No voicemail boxes. The extension is the username, authentication ID and caller ID unless you type others.
+- **Picking a ham phone service now sets Dialing to Extensions.** Choosing Hams Over IP, AmateurWire or the new type left Dialing on Phone numbers (and Hams Over IP got no test number), because the page recorded the new type before comparing it with the old one.
+- Not tried against the live service (no account). New test `ci/test_nodecontrol_fstar.py`. The full build is unchanged.
 
 ## 9.3.134-pi02w (2026-12-18)
 

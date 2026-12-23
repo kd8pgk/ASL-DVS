@@ -40,7 +40,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "9.3.134-pi02w"
+VERSION      = "9.3.135-pi02w"
 BUILD_DATE   = "2026-11-21"
 
 ASL_NODE        = "652702"
@@ -1120,10 +1120,10 @@ def _atomic_write(path: Path, data: str) -> None:
 PHONE_CONF       = "/etc/asl_dvs/phone.json"
 PHONE_MAX_NETS   = 6
 PHONE_FAV_COUNT  = 10
-PHONE_TYPES      = ("sip", "sip_ip", "hoip", "awire", "iax2")
-_PHONE_SIP_TYPES   = ("sip", "sip_ip", "hoip", "awire")
-_PHONE_LOGIN_SIP   = ("sip", "hoip", "awire")
-_PHONE_EXT_TYPES   = ("hoip", "awire")
+PHONE_TYPES      = ("sip", "sip_ip", "hoip", "awire", "fstar", "iax2")
+_PHONE_SIP_TYPES   = ("sip", "sip_ip", "hoip", "awire", "fstar")
+_PHONE_LOGIN_SIP   = ("sip", "hoip", "awire", "fstar")
+_PHONE_EXT_TYPES   = ("hoip", "awire", "fstar")
 _AWIRE_DEFAULT_HOST = "pbx1-wv.amateurwire.org"
 _AWIRE_DEFAULT_PORT = "5060"
 _AWIRE_NAME_RE      = re.compile(r"^[A-Za-z0-9 ./\-]{1,40}$")
@@ -1146,7 +1146,8 @@ _PHONE_TONE_PATH_LBL = {"provider": "Straight to the provider", "node": "Through
 PHONE_DIALING    = ("phone", "ext")
 PHONE_INCOMING   = ("pin", "open", "off")
 _PHONE_TYPE_LBL  = {"sip": "SIP with login", "sip_ip": "SIP by IP address",
-                    "hoip": "Hams Over IP", "awire": "AmateurWire", "iax2": "IAX2"}
+                    "hoip": "Hams Over IP", "awire": "AmateurWire",
+                    "fstar": "FreeSTAR Everywhere", "iax2": "IAX2"}
 _PHONE_DIALTIME_MIN, _PHONE_DIALTIME_MAX, _PHONE_DIALTIME_DEF = 5000, 90000, 20000
 _PHONE_SIMPLEX_LINES = ["duplex = 1", "voxtimeout = 10000", "voxrecover = 2000",
                         "simplexpatchdelay = 25", "simplexphonedelay = 25"]
@@ -1430,16 +1431,17 @@ def _phone_validate_net(raw: dict, old: Optional[dict]) -> Tuple[Optional[dict],
         return None, "Every phone network needs a name"
     ntype = str(raw.get("type", "")).strip()
     if ntype not in PHONE_TYPES:
-        return None, f"{name}: type must be SIP with login, SIP by IP address, Hams Over IP, AmateurWire or IAX2"
+        return None, f"{name}: type must be SIP with login, SIP by IP address, Hams Over IP, AmateurWire, FreeSTAR Everywhere or IAX2"
     hoip = ntype in _PHONE_EXT_TYPES
     awire = ntype == "awire"
     host = _strip_ctrl(str(raw.get("host", "")).strip())
-    if hoip and not host:
+    fstar = ntype == "fstar"
+    if hoip and not fstar and not host:
         host = _AWIRE_DEFAULT_HOST if awire else _HOIP_DEFAULT_HOST
     if not host or not _HOST_RE.match(host):
         return None, f"{name}: server must be a host name or IP address"
     port = str(raw.get("port", "")).strip()
-    if hoip and not port:
+    if hoip and not fstar and not port:
         port = _AWIRE_DEFAULT_PORT if awire else _HOIP_DEFAULT_PORT
     if port:
         if not port.isdigit() or not (1 <= int(port) <= 65535):
@@ -1487,6 +1489,8 @@ def _phone_validate_net(raw: dict, old: Optional[dict]) -> Tuple[Optional[dict],
         hx = {"callsign": call, "email": mail, "extension": ext, "transport": "udp",
               "voicemail": vbox, "voicemail_access": vacc, "login_url": url,
               "voicemail_pin": vpin}
+        if fstar:
+            hx.update(voicemail="", voicemail_access="", voicemail_pin="", login_url="")
         if awire:
             dname = _strip_ctrl(str(raw.get("display_name", "")).strip())
             if dname and not _AWIRE_NAME_RE.match(dname):
@@ -1495,7 +1499,7 @@ def _phone_validate_net(raw: dict, old: Optional[dict]) -> Tuple[Optional[dict],
             if dmr and not (dmr.isdigit() and 6 <= len(dmr) <= 7):
                 return None, f"{name}: DMR ID must be 6 or 7 digits"
             hx.update(display_name=dname, dmr_id=dmr)
-    if ntype in ("sip", "hoip", "awire", "iax2"):
+    if ntype in ("sip", "hoip", "awire", "fstar", "iax2"):
         user = _strip_ctrl(str(raw.get("username", "")).strip())
         if hoip and not user:
             user = hx.get("extension", "")
@@ -13547,11 +13551,12 @@ async function ptQuickSave(){
 // State lives in _ph while the Edit page is open.  Passwords and PINs are never
 // sent to the browser; a blank box on save means "keep the one on file".
 let _ph={loaded:false,dirty:false,nets:[],active:'',max:6,router:{}};
-const PH_TYPES=[['iax2','IAX2 (login)'],['sip','SIP with login'],['sip_ip','SIP by IP address'],['hoip','Hams Over IP'],['awire','AmateurWire']];
+const PH_TYPES=[['iax2','IAX2 (login)'],['sip','SIP with login'],['sip_ip','SIP by IP address'],['hoip','Hams Over IP'],['awire','AmateurWire'],['fstar','FreeSTAR Everywhere']];
 // v9.3.53: ham PBX services with an extension and voicemail share one card
-const PH_EXT_TYPES=['hoip','awire'];
+const PH_EXT_TYPES=['hoip','awire','fstar'];
 const PH_EXT_DEF={hoip:{name:'Hams Over IP',host:'premium.hamsoverip.com',port:'5160'},
-                  awire:{name:'AmateurWire',host:'pbx1-wv.amateurwire.org',port:'5060'}};
+                  awire:{name:'AmateurWire',host:'pbx1-wv.amateurwire.org',port:'5060'},
+                  fstar:{name:'FreeSTAR Everywhere',host:'',port:''}};
 // v9.3.54: HOIP wants RFC 2833 tone packets with ulaw; 3191 reads your tones back
 const PH_HOIP_TONE_TEST='3191';
 // v9.3.2: how keypad tones travel on a SIP network (IAX2 has no setting).
@@ -13594,7 +13599,7 @@ function phFavBlock(n,i){
   return h+`</div>`;
 }
 function phRenderNet(n,i){
-  const login=n.type!=='sip_ip', sip=n.type!=='iax2', phone=n.dialing==='phone', pin=n.incoming==='pin', opn=n.incoming==='open', hoip=PH_EXT_TYPES.includes(n.type), aw=n.type==='awire';
+  const login=n.type!=='sip_ip', sip=n.type!=='iax2', phone=n.dialing==='phone', pin=n.incoming==='pin', opn=n.incoming==='open', hoip=PH_EXT_TYPES.includes(n.type), aw=n.type==='awire', fs=n.type==='fstar';
   let h=`<div class="ph-net" data-i="${i}"><div class="ph-net-hdr"><span>${i+1}. ${esc(n.name||'New network')}${n.node?' · node '+esc(n.node):''}</span>`+
     `<button class="btn btn-muted" onclick="phRemoveNet(${i})">Remove</button></div><div class="cfg-grid">`;
   const au=k=>!!(n._auto&&k in n._auto);   // v9.3.51
@@ -13608,22 +13613,26 @@ function phRenderNet(n,i){
       h+=phField(i,'extension','Extension',n.extension,{max:10,num:true});
       h+=phField(i,'display_name','Display Name',n.display_name,{max:40,ph:'e.g. KD8PGK James',auto:au('display_name')});
       h+=phField(i,'dmr_id','DMR ID',n.dmr_id,{max:7,num:true,auto:au('dmr_id')});
+    }else if(fs){
+      h+=phField(i,'extension','Extension',n.extension,{max:10,num:true});
     }else{
     h+=phField(i,'callsign','Callsign',n.callsign,{max:12,ph:'e.g. KD8PGK',auto:au('callsign')});
     h+=phField(i,'email','Email',n.email,{max:120,auto:au('email')});
     h+=phField(i,'extension','Extension',n.extension,{max:10,num:true});
     }
-    h+=phField(i,'host',aw?'Server / Domain':'SIP Server / Proxy / Registrar',n.host,{max:120,ph:df.host,auto:au('host')});
-    h+=phField(i,'port','SIP Port',n.port,{max:5,num:true,ph:df.port,auto:au('port')});
+    h+=phField(i,'host',aw?'Server / Domain':'SIP Server / Proxy / Registrar',n.host,{max:120,ph:fs?'from your FreeSTAR extension ticket':df.host,auto:au('host')});
+    h+=phField(i,'port','SIP Port',n.port,{max:5,num:true,ph:fs?'blank = default':df.port,auto:au('port')});
     h+=`<div class="cfg-field"><label class="cfg-lbl">Transport</label><select class="cfg-inp" data-k="transport">${phOpts([['udp','UDP']],'udp')}</select></div>`;
     h+=phField(i,'username','SIP Username',n.username,{max:64,ph:'blank = the extension',auto:au('username')});
     h+=phField(i,'auth_id','Authentication ID',n.auth_id,{max:64,ph:'blank = the SIP username',auto:au('auth_id')});
     h+=phField(i,'password','SIP Password',n.password,{type:'password',max:128,ph:n.has_password?'unchanged':'required'});
+    if(!fs){
     h+=`<div class="ph-sub">Voicemail</div>`;
     if(!aw)h+=phField(i,'voicemail','Voicemail',n.voicemail,{max:64,ph:'e.g. 400353@default',auto:au('voicemail')});
     h+=phField(i,'voicemail_pin','Voicemail PIN',n.voicemail_pin,{type:'password',max:10,num:true,ph:n.has_voicemail_pin?'unchanged':'optional'});
     h+=phField(i,'voicemail_access','Voicemail Access',n.voicemail_access,{max:8,ph:'e.g. *97',auto:au('voicemail_access')});
     if(!aw)h+=phField(i,'login_url','Website login link',n.login_url,{max:300,ph:'https://...'});
+    }
   }else{
   h+=phField(i,'host','Server',n.host,{max:120,ph:'e.g. dallas1.voip.ms'});
   h+=phField(i,'port','Port (blank = default)',n.port,{max:5,num:true});
@@ -13662,6 +13671,7 @@ function phRenderNet(n,i){
   if(n.type==='iax2')h+=`<div class="ph-hint">IAX2 uses port ${esc(_ph.iaxPort||'4569')}, the same one AllStarLink already uses on this Pi.</div>`;
   else if(n.type==='hoip')h+=`<div class="ph-hint">Hams Over IP: SIP on UDP 5160, audio (RTP) on UDP 10000-15000. Voicemail Access adds a Voicemail row to the Phone tab.</div>`;
   else if(aw)h+=`<div class="ph-hint">AmateurWire: Voicemail Access adds a Voicemail row to the Phone tab.</div>`;
+  else if(fs)h+=`<div class="ph-hint">FreeSTAR Everywhere: register at support.freestareverywhere.com with your licence and DMR ID, then open a SIP Extension Request ticket. Take the server, port, extension and password from that ticket. On its bridges, *99 transmits and # unkeys (2196 is the AllStar hub): key them on the Phone tab keypad.</div>`;
   if(n.type==='hoip'){
     h+=`<div class="ph-hint">To test keypad tones on Hams Over IP, call ${PH_HOIP_TONE_TEST}: wait for the beep, key some digits then #, and they are read back to you.${n.test_number===PH_HOIP_TONE_TEST?' The Test call row on the Phone tab dials it.':''}</div>`;
   }
@@ -13709,7 +13719,7 @@ function phAutoFill(n,i){
   if(aw){   // v9.3.53: AmateurWire -- display name starts as your callsign; DMR ID from another card
     phAutoSet(n,'display_name',cs||(others.find(x=>x.display_name)||{}).display_name||'');
     phAutoSet(n,'dmr_id',(others.find(x=>x.dmr_id)||{}).dmr_id||'');
-  }else{
+  }else if(n.type==='hoip'){
     phAutoSet(n,'callsign',cs||(others.find(x=>x.callsign)||{}).callsign||'');
     phAutoSet(n,'email',(others.find(x=>x.email)||{}).email||'');
   }
@@ -13719,9 +13729,9 @@ function phAutoFill(n,i){
     phAutoSet(n,'name',nm);
   }
   phAutoSet(n,'host',df.host);phAutoSet(n,'port',df.port);
-  phAutoSet(n,'voicemail_access','*97');
+  if(n.type!=='fstar')phAutoSet(n,'voicemail_access','*97');
   const ext=String(n.extension||'').trim();
-  if(ext)Object.entries(PH_FROM_EXT).forEach(([k,f])=>{if(!(aw&&k==='voicemail'))phAutoSet(n,k,f(ext))});
+  if(ext)Object.entries(PH_FROM_EXT).forEach(([k,f])=>{if(!((aw||n.type==='fstar')&&k==='voicemail'))phAutoSet(n,k,f(ext))});
 }
 // typing: the extension carries on into the boxes still filled for you;
 // typing over a filled box makes it yours
@@ -13729,7 +13739,7 @@ document.addEventListener('input',e=>{
   const el=e.target;if(!el||!el.dataset||!el.dataset.k)return;
   const card=el.closest&&el.closest('.ph-net');if(!card)return;
   const n=_ph.nets[+card.dataset.i];if(!n)return;
-  const k=el.dataset.k;n[k]=el.value;
+  const k=el.dataset.k;if(k==='type')return;n[k]=el.value;
   if(n._auto&&k in n._auto&&n._auto[k]!==el.value){
     delete n._auto[k];const f=el.closest('.cfg-field');if(f)f.classList.remove('ph-auto-on');
   }
