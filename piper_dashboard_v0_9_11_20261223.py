@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.10"
+VERSION = "0.9.11"
 
 import argparse
 import configparser
@@ -667,7 +667,7 @@ STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
 STT_WANTED_SEC = 90.0
-STT_POLL_SEC = 2.0
+STT_POLL_SEC = 0.5
 STT_JOB_SEC = 600
 STT_PROMPT = ("Amateur radio net on an AllStarLink node. Stations give callsigns, often in phonetics, "
               "like Kilo Delta Eight Papa Golf Kilo. This is net control, go ahead, over, seventy-three.")
@@ -698,6 +698,10 @@ def stt_engine():
     return (exe, model), ""
 
 
+def stt_audio_ctx(pcm_bytes):
+    return min(1500, max(768, pcm_bytes * 50 // 16000 + 128))
+
+
 def run_stt(engine, pcm):
     exe, model = engine
     fd, path = tempfile.mkstemp(suffix=".wav")
@@ -709,6 +713,7 @@ def run_stt(engine, pcm):
             w.writeframes(pcm)
         threads = max(1, min(4, (os.cpu_count() or 2) - 1))
         cmd = [exe, "-m", model, "-f", path, "-l", "en", "-t", str(threads), "-nt", "-np", "-sns",
+               "-bs", "1", "-bo", "1", "-nf", "-ac", str(stt_audio_ctx(len(pcm))),
                "--prompt", STT_PROMPT]
         nice = shutil.which("nice")
         if nice:
@@ -1536,6 +1541,16 @@ a { color: var(--blue); }
 <div><button id="stream">Stream</button></div>
 <div><button id="onair">Send to radio</button></div>
 </div>
+<label for="lead">Delay after key up, before the voice (Send to radio and Talk)</label>
+<select id="lead">
+<option value="0">None</option>
+<option value="0.25">0.25 s</option>
+<option value="0.5">0.5 s</option>
+<option value="1">1 s</option>
+<option value="1.5">1.5 s</option>
+<option value="2">2 s</option>
+<option value="3">3 s</option>
+</select>
 <button id="stop" class="sec" hidden>Cancel</button>
 <progress id="runp" max="100" value="0" hidden></progress>
 <div id="status"></div>
@@ -2009,7 +2024,8 @@ function reqBody() {
     speaker: parseInt($('speaker').value || '0', 10),
     length_scale: parseFloat($('ls').value),
     noise_scale: parseFloat($('ns').value),
-    noise_w_scale: parseFloat($('nw').value)
+    noise_w_scale: parseFloat($('nw').value),
+    lead: parseFloat($('lead').value)
   };
   if ($('src').value === 'text') b.text = $('txt').value;
   else b.file = $('file').value;
@@ -2369,6 +2385,8 @@ $('cf-restart').onclick = async () => {
 $('tab-run').onclick = () => showTab('run');
 $('tab-cfg').onclick = () => showTab('cfg');
 $('tab-talk').onclick = () => showTab('talk');
+try { $('lead').value = localStorage.getItem('piperLead') || '0.5'; } catch (e) { $('lead').value = '0.5'; }
+$('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').value); } catch (e) {} };
 const outQueue = [];
 let outRunning = false;
 let outGen = 0;
@@ -2470,7 +2488,7 @@ async function rxPoll() {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
   rxBusy = false;
-  rxTimer = setTimeout(rxPoll, 2000);
+  rxTimer = setTimeout(rxPoll, 500);
 }
 $('logout').onclick = async () => {
   try { await post('/api/logout'); } catch (e) {}
@@ -3033,7 +3051,8 @@ class Handler(BaseHTTPRequestHandler):
             ENG.lock.release()
         if cancelled:
             return self._json(200, {"cancelled": True})
-        ok, d = talker_call("/api/local/speak", radio_pcm(np, b"".join(audio), rate),
+        lead = clamp_float(json.loads(raw.decode("utf-8")).get("lead"), 0.0, 5.0, 0.0)
+        ok, d = talker_call("/api/local/speak", bytes(int(lead * 8000) * 2) + radio_pcm(np, b"".join(audio), rate),
                             "application/octet-stream")
         if not ok:
             return self._json(502, {"error": d["error"]})
@@ -3647,6 +3666,19 @@ def run_selftests():
                 self.assertIn("Nothing was played", j.get("error", "") + j.get("message", ""))
             finally:
                 M.CFG.update(saved)
+
+        def test_lead_silence_goes_ahead_of_the_voice(self):
+            got = []
+            saved = M.talker_call
+            M.talker_call = lambda path, body, ctype, timeout=20: (got.append(body), (True, {"seconds": 1.2}))[1]
+            try:
+                c, j, _ = self.call("POST", "/api/radio/tx", {"voice": "a.onnx", "file": "t.txt", "lead": 1})
+            finally:
+                M.talker_call = saved
+            self.assertEqual((c, len(got[0]), got[0][:16000]), (200, 19200, bytes(16000)), j)
+            self.assertEqual(M.stt_audio_ctx(5 * 16000), 768)
+            self.assertEqual(M.stt_audio_ctx(20 * 16000), 1128)
+            self.assertEqual(M.stt_audio_ctx(60 * 16000), 1500)
 
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
