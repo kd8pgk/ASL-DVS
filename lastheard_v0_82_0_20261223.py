@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.81.0"
+VERSION = "0.82.0"
 DATE_STR = "2026-12-22"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -2245,7 +2245,11 @@ class WSClient:
         self._frame(0x1, text.encode("utf-8"))
 
     def recv_text(self):
+        return self.recv_message()[1].decode("utf-8", "replace")
+
+    def recv_message(self):
         parts = []
+        first = None
         size = 0
         while True:
             b1, b2 = self._exact(2)
@@ -2272,9 +2276,11 @@ class WSClient:
             if op == 0x8:
                 raise WSClosed("server closed")
             if op in (0x1, 0x2, 0x0):
+                if first is None:
+                    first = op
                 parts.append(data)
                 if fin:
-                    return b"".join(parts).decode("utf-8", "replace")
+                    return first, b"".join(parts)
 
     def abort(self):
         try:
@@ -2724,12 +2730,17 @@ def generic_row(rec, utc=True):
     call = words[0].upper()[:16] if words else ""
     tg = _strip_tags(tg)
     run = _first_digits(tg)
+    tg_rest = ""
     if run:
+        if tg.strip().startswith(run):
+            tg_rest = tg.strip()[len(run):].strip(" #:-")
         tg = run
     if not call or not tg:
         return None
     t = parse_time(_pick(low, TIME_KEYS), utc) or int(time.time())
     dur = _pick(low, DUR_KEYS)
+    if isinstance(dur, str):
+        dur = dur.strip().rstrip("sS").strip()
     dur = _int(dur, None) if dur not in (None, "") else None
     if dur is not None and not 0 <= dur <= 86400:
         dur = None
@@ -2744,7 +2755,7 @@ def generic_row(rec, utc=True):
         "name": _strip_tags(_pick(low, NAME_KEYS) or "")[:40],
         "id": _int(rid) or None,
         "tg": tg[:12],
-        "tgname": _strip_tags(_pick(low, TGNAME_KEYS) or "")[:60],
+        "tgname": (_strip_tags(_pick(low, TGNAME_KEYS) or "") or tg_rest)[:60],
         "dur": dur,
         "via": _strip_tags(_pick(low, VIA_KEYS) or "")[:24],
         "live": False,
@@ -2814,7 +2825,9 @@ class JsonPollFeed(Feed):
 
 HEAD_MAP = (
     (("tg name", "talkgroup name", "tg label"), "tgname"),
-    (("callsign", "call sign", "call", "source call"), "callsign"),
+    (("subscriber id", "sub id"), "dmrid"),
+    (("source server",), "server"),
+    (("callsign", "call sign", "call", "source call", "subscriber"), "callsign"),
     (("talkgroup", "talk group", "tg", "destination", "dst"), "talkgroup"),
     (("dmr id", "dmrid", "radio id", "source id"), "dmrid"),
     (("name",), "name"),
@@ -2915,13 +2928,16 @@ def table_records(html):
     return None
 
 
+HTML_MIN_EVERY = 15
+
+
 class HtmlTableFeed(Feed):
     def run(self):
         url = self.nd.get("url") or ""
         if not url:
             self.status("setup", "Feed address needed - set it in Settings")
             return
-        every = pace(self.nd, max(5, _int(self.nd.get("poll"), 15)), "timer")
+        every = pace(self.nd, max(HTML_MIN_EVERY, _int(self.nd.get("poll"), 15)), "timer")
         utc = self.nd.get("utc", True)
         while not self.stopping.is_set():
             try:
@@ -3033,6 +3049,36 @@ def fdmr_active(text):
     return out
 
 
+FDMR_LOG_RE = re.compile(r"^\s*(\d\d):(\d\d):(\d\d)\s+VOICE\s+(START|END)\b.*?\bTGID:\s*(\d+)\s*(.*?)\s*"
+                         r"\bSUB:\s*(\d+)\s*;?\s*([^,]*?)\s*(?:,\s*(.*?))?\s*(?:Time:\s*(\d+)\s*s)?\s*$")
+FDMR_INFLATE_MAX = 2 * 1024 * 1024
+
+
+def fdmr_log_line(line):
+    m = FDMR_LOG_RE.match(line or "")
+    if not m:
+        return None
+    h, mi, se = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if h > 23 or mi > 59 or se > 59:
+        return None
+    words = (m.group(8) or "").split()
+    call = words[0].upper()[:16] if words else ""
+    sub = m.group(7)
+    sm = re.search(r"\bSYS:\s*(\S+)", line)
+    return {"sys": sm.group(1)[:32] if sm else "", "sec": h * 3600 + mi * 60 + se, "start": m.group(4) == "START", "tg": m.group(5)[:12],
+            "tgname": " ".join((m.group(6) or "").split())[:60], "sub": sub[:12], "call": call or sub[:12],
+            "name": " ".join((m.group(9) or "").split())[:40],
+            "dur": int(m.group(10)) if m.group(10) else None}
+
+
+def fdmr_inflate(data):
+    d = zlib.decompressobj()
+    out = d.decompress(data, FDMR_INFLATE_MAX)
+    if d.unconsumed_tail:
+        raise ValueError("compressed message too large")
+    return out.decode("utf-8", "replace")
+
+
 def fdmr_ws_urls(nd):
     page = nd.get("url") or ""
     u = urllib.parse.urlsplit(page)
@@ -3041,6 +3087,9 @@ def fdmr_ws_urls(nd):
     secure = u.scheme in ("https", "wss")
     ws = "wss" if secure else "ws"
     host = u.hostname if ":" not in u.hostname else "[%s]" % u.hostname
+    if u.path in ("/ws", "/wss", "/wss/"):
+        hp = host + (":%d" % u.port if u.port else "")
+        return ["%s://%s%s" % (ws, hp, u.path + ("?z=1" if u.path == "/ws" else ""))]
     if u.port and u.port not in (80, 443):
         return ["%s://%s:%d/" % (ws, host, u.port)]
     proxied = "%s://%s/wss/" % (ws, host)
@@ -3051,6 +3100,9 @@ def fdmr_ws_urls(nd):
 class FdmrFeed(Feed):
     SAME_SEC = 90
     QUIET_SEC = 180
+    STALE_SEC = 300
+    DUP_SEC = 5
+    SUBSCRIBE = "conf,log"
 
     def offset_of(self, naive):
         tz = zone_of(self.nd.get("tz")) if self.nd.get("tz") else None
@@ -3117,9 +3169,84 @@ class FdmrFeed(Feed):
         for call, row in list(self.live.items()):
             self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
         self.live = {}
+        for key, row in list(self.live_log.items()):
+            self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
+        self.live_log = {}
+
+    def server_secs(self, now):
+        tz = zone_of(self.nd.get("tz")) if self.nd.get("tz") else None
+        if tz is not None:
+            off = int(_dt.datetime.fromtimestamp(now, tz).utcoffset().total_seconds())
+        else:
+            off = self.offset or 0
+        return int(now + off) % 86400
+
+    def log_time(self, sec, now):
+        if not self.nd.get("tz") and self.offset is None:
+            utc_sec = int(now) % 86400
+            diff = (sec - utc_sec + 43200) % 86400 - 43200
+            off = int(round(diff / 900.0) * 900)
+            self.offset = off if abs(off) <= 14 * 3600 else 0
+        age = (self.server_secs(now) - sec) % 86400
+        if age > 86400 - 600:
+            age = 0
+        return int(now - age)
+
+    def take_log(self, r, now):
+        t = self.log_time(r["sec"], now)
+        key = (r["sub"], r["tg"])
+        self.got_log = True
+        if r["start"]:
+            if key in self.live_log:
+                return
+            row = {"k": "fdmr:%s:%s:%d" % (r["sub"], r["tg"], t), "t": t, "call": r["call"], "name": r["name"],
+                   "id": _int(r["sub"]) or None, "tg": r["tg"], "tgname": r["tgname"], "dur": None,
+                   "via": "", "live": True}
+            self.live_log[key] = row
+            self.live_sys[key] = r["sys"]
+            self.emit(row)
+            return
+        if key in self.live_log and self.live_sys.get(key) != r["sys"]:
+            return
+        row = self.live_log.pop(key, None)
+        self.live_sys.pop(key, None)
+        dur = r["dur"]
+        if row is None:
+            start = t - (dur or 0)
+            if self.seen_end(r, t):
+                return
+            row = {"k": "fdmr:%s:%s:%d" % (r["sub"], r["tg"], start), "t": start, "call": r["call"],
+                   "name": r["name"], "id": _int(r["sub"]) or None, "tg": r["tg"], "tgname": r["tgname"],
+                   "dur": None, "via": "", "live": False}
+        row = dict(row, live=False, dur=dur if dur else max(1, t - row["t"]))
+        if not row.get("tgname"):
+            row["tgname"] = r["tgname"]
+        self.emit(row)
+        self.done.append(row)
+        del self.done[:-200]
+
+    def seen_end(self, r, t):
+        sub = _int(r["sub"])
+        return any(d["id"] == sub and d["tg"] == r["tg"] and abs(d["t"] + (d.get("dur") or 0) - t) <= self.DUP_SEC
+                   for d in self.done[-50:])
+
+    def end_stale(self, now):
+        for key, row in list(self.live_log.items()):
+            if now - row["t"] > self.STALE_SEC:
+                del self.live_log[key]
+                self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
 
     def handle(self, msg, now):
         op, body = msg[:1], msg[1:]
+        if op == "v":
+            return True
+        if op == "l":
+            for line in body[:1024 * 1024].splitlines():
+                r = fdmr_log_line(line)
+                if r and r["tg"] and r["sub"]:
+                    self.take_log(r, now)
+            self.end_stale(now)
+            return True
         if op not in ("i", "3", "4", "h") or "<" not in body:
             return False
         if op == "3":
@@ -3145,6 +3272,7 @@ class FdmrFeed(Feed):
             return
         self.offset, self.seen, self.live, self.done, self.first = None, set(), {}, [], True
         self.last_active = None
+        self.live_log, self.live_sys, self.got_log = {}, {}, False
         pick = 0
         while not self.stopping.is_set():
             ws = None
@@ -3156,10 +3284,11 @@ class FdmrFeed(Feed):
                 self.conn = ws
                 ws.connect()
                 ws.sock.settimeout(self.QUIET_SEC)
-                ws.send_text("conf,main")
+                ws.send_text(self.SUBSCRIBE)
                 got = False
                 while not self.stopping.is_set():
-                    msg = ws.recv_text()
+                    op, data = ws.recv_message()
+                    msg = fdmr_inflate(data) if op == 0x2 else data.decode("utf-8", "replace")
                     if self.handle(msg, time.time()) and not got:
                         got = worked = True
                         self.fails = 0
@@ -5189,7 +5318,7 @@ def ref_key(it):
 
 def net_kind(nid, nd):
     t = nd.get("type")
-    if nid == "brandmeister" or t == "bm":
+    if nid == "brandmeister" or (t == "bm" and not nd.get("nc_group")):
         return "STFU"
     if t == "aslnodes":
         return "ASL"
@@ -5426,6 +5555,7 @@ def fav_snapshot(settings):
             "found": os.path.exists(NC_CONF), "items": net_fav_items(settings)}
 
 
+HU_WORDS = ("hamunited", "hams united", "ham united", "hamsunited")
 KNOWN_NETS = (
     ("brandmeister", "BrandMeister", ("brandmeister",), "https://brandmeister.network/?page=lh"),
     ("tgif", "TGIF", ("tgif",), "https://prime.tgif.network/lastheard-v3.php"),
@@ -5435,6 +5565,7 @@ KNOWN_NETS = (
     ("qrm", "QRM", ("qrm",), "https://kc3ol.net/last_heard"),
     ("freestar", "FreeSTAR", ("freestar", "system x", "systemx"), "https://dmr.freestar.network/dashboard"),
     ("quadnet", "QuadNet", ("quadnet", "openquad"), "https://openquad.net/last.php"),
+    ("hamunited", "Ham United", HU_WORDS, "http://hamunited.com/"),
 )
 PLACEHOLDER_HOSTS = ("example.com", "example.org", "example.net", "example", "invalid", "localhost")
 
@@ -5533,16 +5664,20 @@ def nc_numbers(fav, picks):
     return out
 
 
-GROUP_FEEDS = {"freestar": "https://dmr.freestar.network/dashboard", "quadnet": "https://%s/dashboard/"}
+GROUP_FEEDS = {"freestar": ("fdmr", "https://dmr.freestar.network/dashboard"),
+               "quadnet": ("fdmr", "https://%s/dashboard/"),
+               "amcomm": ("fdmr", "http://%s/"),
+               "adn": ("fdmr", "https://%s/ws"),
+               "freedmr": ("html", "https://freedmr-lh.gb7fr.org.uk/?limit=25")}
 
 
 def group_feed(g):
-    url = GROUP_FEEDS.get(g["id"], "")
+    typ, url = GROUP_FEEDS.get(g["id"], ("", ""))
     if "%s" in url:
         host = next((h for h in (_srv_host(x.get("address")) for x in g.get("servers", []))
                      if h and "." in h and all(ch.isalnum() or ch in ".-" for ch in h)), "")
         url = url % host if host else ""
-    return ("fdmr", url) if url else None
+    return (typ, url) if url else None
 
 
 def nc_network(g, base):
@@ -5568,7 +5703,7 @@ def nc_networks(settings, fav):
         feed = group_feed(g)
         if old and old.get("auto") and old.get("type") == "json" and not old.get("url") and feed:
             old.update({"type": feed[0], "url": feed[1]})
-            log_event("%s: reads its FDMR dashboard %s" % (old.get("name") or nid, feed[1]))
+            log_event("%s: reads %s" % (old.get("name") or nid, feed[1]))
             changed = True
         if nid in nets or gid in skip or len(nets) >= MAX_NETWORKS:
             continue
@@ -5660,7 +5795,6 @@ NT_FAV_CONF = os.environ.get("LASTHEARD_NT_FAV", "/etc/asl_dvs/nodetalker_favori
 TUNER_PROBE_SEC = 1.0
 NC_TUNE_TIMEOUT = 220
 NC_TUNE_GAP = 2.0
-HU_WORDS = ("hamunited", "hams united", "ham united", "hamsunited")
 _TUNE_LOCK = threading.Lock()
 _TUNE_LAST = [-1e9]
 TUNE_STATUS_SEC = 10

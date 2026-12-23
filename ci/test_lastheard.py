@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import zlib
 import time
 import unittest
 import unittest.mock
@@ -1857,7 +1858,7 @@ class FdmrCase(unittest.TestCase):
                                  lambda: len(lh.HUB.rows.get("amcomm", {})) == 3)
         try:
             self.assertTrue(ok, lh.HUB.rows.get("amcomm"))
-            self.assertEqual(srv.asked, [("/", "conf,main")])
+            self.assertEqual(srv.asked, [("/", "conf,log")])
             self.assertEqual(lh.HUB.status["amcomm"]["state"], "live")
             rows = {r["call"]: r for r in lh.HUB.rows["amcomm"].values()}
             self.assertLess(abs(rows["N8BM"]["t"] - (time.time() - 120)), 30)
@@ -1902,6 +1903,163 @@ class FdmrCase(unittest.TestCase):
         lh.HUB.status.clear()
         lh.FdmrFeed("amcomm", {"type": "fdmr", "url": ""}).run()
         self.assertEqual(lh.HUB.status["amcomm"]["state"], "setup")
+
+
+def fdmr_log(*lines):
+    return "l" + "\n".join(lines)
+
+
+def log_line(kind, sys_, tg, tgname, sub, call, name, dur=None, ago=0, off_h=0, adn=False):
+    t = (lh._dt.datetime.now(lh._dt.timezone.utc) + lh._dt.timedelta(hours=off_h, seconds=-ago)).strftime("%H:%M:%S")
+    mid = ("%s RX SYS: %-10s STREAM: 1 " % (kind, sys_)) if adn else ("%s SYS: %-10s " % (kind, sys_))
+    end = (" Time: %ds" % dur) if dur is not None else ""
+    return " %s VOICE %sSRC_ID: 1 TS: 1 TGID: %-7s %-17s SUB: %-8s ; %s, %-10s%s" % (t, mid, tg, tgname, sub, call, name, end)
+
+
+def ws_bin(data):
+    head = bytes([0x82])
+    if len(data) < 126:
+        head += bytes([len(data)])
+    else:
+        head += bytes([126]) + len(data).to_bytes(2, "big")
+    return head + data
+
+
+FREEDMR_PAGE = ('<table class="lh-table" id="last-heard-table"><thead><tr><th scope="col">Time</th>'
+                '<th scope="col">Subscriber</th><th scope="col">Talkgroup</th><th scope="col">Duration</th>'
+                '<th scope="col">Source server</th><th scope="col">Repeater / hotspot / bridge</th></tr></thead>'
+                '<tbody><tr><td class="time-cell"><time datetime="2026-12-23T18:28:01Z">2026-12-23T18:28:01Z</time>'
+                '</td><td><a class="primary-value" href="/?subid=5053323">VK3HJQ</a> <span class="secondary-value">'
+                '5053323<span class="external-links"><a href="x"><img src="q.png" alt="QRZ"></a></span></span></td>'
+                '<td><a class="primary-value numeric" href="/?tg=50556">50556</a> <span class="secondary-value">'
+                '# ANZEL EchoLink Network</span></td><td class="numeric">8.2s</td><td><a href="/?srvr=50523">'
+                'Australia-OZ-DMR (3)</a> <span>50523</span></td><td><a href="/?rptr=505332399">VK3HJQ-99</a> '
+                '<span>505332399</span></td></tr></tbody></table>')
+
+
+class DmrNetworksCase(unittest.TestCase):
+    def feed(self, nd=None):
+        f = lh.FdmrFeed("x", nd or {"type": "fdmr", "url": "https://h/"})
+        out = []
+        f.emit = lambda r: out.append(dict(r))
+        f.offset, f.seen, f.live, f.done, f.first, f.last_active = None, set(), {}, [], True, None
+        f.live_log, f.live_sys, f.got_log = {}, {}, False
+        return f, out
+
+    def test_log_lines_parse_in_both_layouts(self):
+        r = lh.fdmr_log_line(" 18:32:31 VOICE END   SYS: OBP-PEER   SRC_ID: 2353  TS: 1 TGID: 9517    "
+                             "M17 Project Multi SUB: 2550510  ; US1GJK, Andriy     Time: 12s")
+        self.assertEqual((r["start"], r["tg"], r["tgname"], r["sub"], r["call"], r["name"], r["dur"], r["sys"]),
+                         (False, "9517", "M17 Project Multi", "2550510", "US1GJK", "Andriy", 12, "OBP-PEER"))
+        r = lh.fdmr_log_line(" 13:38:16 VOICE START   RX SYS: OBP-DOMINI STREAM: 3507325009 SRC_ID: 37010 TS: 1 "
+                             "TGID: 37050   REPDOM            SUB: 3142891  ; ND3I, Miguel      ")
+        self.assertEqual((r["start"], r["tg"], r["call"], r["dur"], r["sec"]), (True, "37050", "ND3I", None, 49096))
+        r = lh.fdmr_log_line(" 13:38:38 VOICE START   RX SYS: ADN_2222_I STREAM: 1 SRC_ID: 22239 TS: 1 TGID: 222  "
+                             "   Italy             SUB: 2220000  ; 2220000           ")
+        self.assertEqual((r["call"], r["name"]), ("2220000", ""))
+        for bad in ("", " 13:38:16 VOICE INGRESS RX SYS: X STREAM: 1 SRC_ID: 1 TS: 1 TGID: 1 A SUB: 2 ; B, C",
+                    " 25:00:00 VOICE START SYS: X SRC_ID: 1 TS: 1 TGID: 1 A SUB: 2 ; B, C", "DATA START"):
+            self.assertIsNone(lh.fdmr_log_line(bad), bad)
+
+    def test_one_over_seen_by_many_systems_is_one_row(self):
+        f, out = self.feed()
+        now = time.time()
+        f.handle(fdmr_log(log_line("START", "OBP-EU", "31486", "US-TEXAS-MRN", "3199677", "KJ5APA", "Ron", ago=6)), now)
+        f.handle(fdmr_log(log_line("END", "OBP-APOLLO", "31486", "US-TEXAS-MRN", "3199677", "KJ5APA", "Ron", 9, 5)), now)
+        f.handle(fdmr_log(log_line("END", "OBP-EU", "31486", "US-TEXAS-MRN", "3199677", "KJ5APA", "Ron", 5, 1)), now)
+        f.handle(fdmr_log(log_line("END", "OBP-PEER", "31486", "US-TEXAS-MRN", "3199677", "KJ5APA", "Ron", 5, 0),
+                          log_line("END", "OBP-APOLLO", "31486", "US-TEXAS-MRN", "3199677", "KJ5APA", "Ron", 5, 0)), now)
+        rows = {r["k"]: r for r in out}
+        self.assertEqual(len(rows), 1, out)
+        r = list(rows.values())[0]
+        self.assertEqual((r["call"], r["id"], r["tg"], r["tgname"], r["dur"], r["live"]),
+                         ("KJ5APA", 3199677, "31486", "US-TEXAS-MRN", 5, False))
+        self.assertLess(abs(r["t"] - (now - 6)), 2)
+        self.assertTrue(out[0]["live"])
+        f.handle(fdmr_log(log_line("START", "OBP-EU", "31486", "US-TEXAS-MRN", "3199677", "KJ5APA", "Ron", ago=0)),
+                 now + 2)
+        self.assertEqual(len({r["k"] for r in out}), 2)
+
+    def test_an_end_without_its_start_and_the_site_clock(self):
+        f, out = self.feed()
+        now = time.time()
+        f.handle(fdmr_log(log_line("END", "OBP-DOMINI", "37050", "REPDOM", "3142891", "ND3I", "Miguel", 23, 2,
+                                   off_h=-5, adn=True)), now)
+        self.assertEqual(f.offset, -5 * 3600)
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["dur"], out[0]["live"]), (23, False))
+        self.assertLess(abs(out[0]["t"] - (now - 25)), 2)
+        f.handle("l" + log_line("START", "X", "1", "A", "2", "B", "C", ago=0, off_h=-5), now)
+        f.end_stale(now + f.STALE_SEC + 1)
+        self.assertFalse(out[-1]["live"])
+        self.assertEqual(f.live_log, {})
+
+    def test_set_time_zone_and_compressed_messages(self):
+        f, out = self.feed({"type": "fdmr", "url": "https://h/", "tz": "UTC"})
+        msg = fdmr_log(log_line("END", "S", "91", "WW", "3100001", "W1AW", "Hiram", 4, 10))
+        self.assertEqual(lh.fdmr_inflate(zlib.compress(msg.encode())), msg)
+        f.handle(lh.fdmr_inflate(zlib.compress(msg.encode())), time.time())
+        self.assertLess(abs(out[0]["t"] - (time.time() - 14)), 2)
+        with self.assertRaises(ValueError):
+            lh.fdmr_inflate(zlib.compress(b"l" + b" " * (lh.FDMR_INFLATE_MAX + 10)))
+
+    def test_feed_asks_for_the_log_and_reads_binary_frames(self):
+        srv = FakeFdmr()
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        srv.out.put(fdmr_log(log_line("START", "S", "9050", "ECR", "3100002", "N0CALL", "Al", ago=3)))
+        lh.HUB.settings = lh.default_settings()
+        pass_all(self)
+        nd = {"type": "fdmr", "url": "http://127.0.0.1:%d/ws" % port, "name": "ADN", "enabled": True, "keep": 200}
+        lh.HUB.settings["networks"]["adn"] = nd
+        lh.HUB.rows.clear()
+        lh.HUB.status.clear()
+        self.assertEqual(lh.fdmr_ws_urls(nd), ["ws://127.0.0.1:%d/ws?z=1" % port])
+        feed = lh.FdmrFeed("adn", nd)
+        feed.start()
+        try:
+            self.assertTrue(wait_for(lambda: any(r["live"] for r in lh.HUB.rows.get("adn", {}).values())))
+            self.assertEqual(srv.asked, [("/ws?z=1", "conf,log")])
+            self.assertEqual(lh.HUB.status["adn"]["state"], "live")
+            srv.out.put(ws_bin(zlib.compress(fdmr_log(log_line("END", "S", "9050", "ECR", "3100002", "N0CALL", "Al",
+                                                               3, 0)).encode())))
+            self.assertTrue(wait_for(lambda: not any(r["live"] for r in lh.HUB.rows["adn"].values())))
+            r = list(lh.HUB.rows["adn"].values())
+            self.assertEqual((len(r), r[0]["dur"], r[0]["call"]), (1, 3, "N0CALL"))
+        finally:
+            feed.stop()
+            srv.out.put(None)
+            feed.join(5)
+            srv.shutdown()
+            srv.server_close()
+
+    def test_freedmr_last_heard_page(self):
+        recs = lh.table_records(FREEDMR_PAGE)
+        r = lh.generic_row(recs[0])
+        self.assertEqual((r["call"], r["tg"], r["tgname"], r["dur"], r["via"], r["t"]),
+                         ("VK3HJQ", "50556", "ANZEL EchoLink Network", 8, "VK3HJQ-99 505332399", 1798050481))
+        self.assertEqual(lh.head_field("Subscriber ID"), "dmrid")
+
+    def test_node_controller_dmr_servers_get_their_feeds(self):
+        fav = {"lists": {"DMR_FREEDMR": ["91"], "DMR_ADN": ["3165"], "DMR_AMCOMM": ["9050"],
+                         "DMR_HAM_UNITED_1_(DAY)": ["31777"], "DMR_BM_CANADA": ["30205"]},
+               "servers": [{"name": "FreeDMR", "address": "freedmr.dvswitch.org:62031", "url": "https://x.org/"},
+                           {"name": "ADN", "address": "3102.adn.systems:62031", "url": "3102.adn.systems"},
+                           {"name": "AmComm", "address": "3103.amcomm.network:62031", "url": ""},
+                           {"name": "Ham United 1 (Day)", "address": "104.251.223.142:62031", "url": ""},
+                           {"name": "BM Canada", "address": "3104.master.brandmeister.network:62031", "url": ""}]}
+        s = lh.default_settings()
+        lh.nc_fill(s, fav)
+        n = s["networks"]
+        self.assertEqual((n["dmr-freedmr"]["type"], n["dmr-freedmr"]["url"]),
+                         ("html", "https://freedmr-lh.gb7fr.org.uk/?limit=25"))
+        self.assertEqual((n["dmr-adn"]["type"], n["dmr-adn"]["url"]), ("fdmr", "https://3102.adn.systems/ws"))
+        self.assertEqual(lh.fdmr_ws_urls(n["dmr-adn"]), ["wss://3102.adn.systems/ws?z=1"])
+        self.assertEqual((n["dmr-amcomm"]["type"], n["dmr-amcomm"]["url"]), ("fdmr", "http://3103.amcomm.network/"))
+        self.assertFalse([k for k in n if "hamunited" in k and k != "hamsunited"], list(n))
+        self.assertEqual(lh.net_kind("dmr-brandmeister", n["dmr-brandmeister"]), "DMR")
+        self.assertEqual(lh.net_kind("brandmeister", n["brandmeister"]), "STFU")
+        lh.check_network("dmr-adn", n["dmr-adn"], {})
 
 
 class ActiveNow(unittest.TestCase):
