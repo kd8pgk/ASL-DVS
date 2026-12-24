@@ -733,6 +733,27 @@ def stt_audio_ctx(pcm_bytes):
     return min(1500, max(768, pcm_bytes * 50 // 16000 + 128))
 
 
+def unloop(text, secs):
+    words = text.split()
+    keys = [w.lower().strip(".,!?") for w in words]
+    out, i = [], 0
+    while i < len(words):
+        for size in range(1, 13):
+            times = 1
+            while keys[i + times * size:i + (times + 1) * size] == keys[i:i + size]:
+                times += 1
+            if times >= (5 if size == 1 else 3):
+                out += words[i:i + size]
+                i += times * size
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    if len(out) < len(words) and len(words) > secs * 6 + 10:
+        return "(unclear audio)"
+    return " ".join(out)
+
+
 def run_stt(engine, pcm):
     exe, model = engine
     fd, path = tempfile.mkstemp(suffix=".wav")
@@ -758,7 +779,7 @@ def run_stt(engine, pcm):
     if r.returncode != 0:
         raise RuntimeError("whisper-cli failed (exit %d)" % r.returncode)
     text = " ".join(r.stdout.decode("utf-8", "replace").split())
-    return re.sub(r"\[[^\]]*\]", "", text).strip()
+    return unloop(re.sub(r"\[[^\]]*\]", "", text).strip(), len(pcm) / 16000.0)
 
 
 def talker_level(quiet, floor):
@@ -3551,6 +3572,13 @@ def run_selftests():
                 M.validate_config(dict(good, nodes="1234", sounds_dir="/var/lib/x"), cur)
             ok = M.validate_config(dict(good, nodes="1234", sounds_dir="/var/lib/x", radio_confirm=True), cur)
             self.assertEqual(ok["nodes"], "1234")
+
+        def test_repeated_phrases_are_cut(self):
+            loop = "I'm still here. " * 40
+            self.assertEqual(M.unloop(loop, 2.5), "(unclear audio)")
+            self.assertEqual(M.unloop("go ahead go ahead go ahead over", 8), "go ahead over")
+            for said in ("CQ CQ CQ this is KD8PGK", "seven three, seven three"):
+                self.assertEqual(M.unloop(said, 4), said)
 
         def test_speech_model_defaults_to_base(self):
             good = M.default_values("0.0.0.0", 8765)
