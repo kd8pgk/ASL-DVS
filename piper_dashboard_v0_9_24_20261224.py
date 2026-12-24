@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.23"
+VERSION = "0.9.24"
 
 import argparse
 import configparser
@@ -71,9 +71,12 @@ def try_import_engine(venv=None):
             sys.path.insert(0, sp)
     importlib.invalidate_caches()
     try:
-        from piper import PiperVoice as pv, SynthesisConfig as sc
+        try:
+            from piper_tts import PiperVoice as pv, SynthesisConfig as sc
+        except ImportError:
+            from piper import PiperVoice as pv, SynthesisConfig as sc
     except Exception as e:
-        for k in [k for k in sys.modules if k == "piper" or k.startswith("piper.")]:
+        for k in [k for k in sys.modules if k.split(".")[0] in ("piper", "piper_tts")]:
             del sys.modules[k]
         ENGINE_ERR = "%s: %s" % (type(e).__name__, e)
         return False
@@ -936,6 +939,8 @@ CAT = {"t": 0.0, "data": None}
 CAT_LOCK = threading.Lock()
 CAT_TTL = 3600
 MAX_CATALOG = 8 * 1024 * 1024
+MAX_VOICE_BYTES = 400 * 1024 * 1024
+PIPER_PIN = "piper-tts>=1.3,<2"
 VOICE_KEY = re.compile(r"^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_]+$")
 CAT_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 UA = {"User-Agent": "piper_dashboard/" + VERSION}
@@ -1172,7 +1177,7 @@ def install_engine():
         run_cmd([sys.executable, "-m", "venv", str(venv)], 300)
     job_set(msg="pip install piper-tts (large download, be patient)")
     run_cmd([str(py), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
-             "--only-binary", ":all:", "piper-tts"], 1800)
+             "--only-binary", ":all:", PIPER_PIN], 1800)
     if not try_import_engine(CFG["venv"]):
         raise RuntimeError("installed but import failed: %s" % ENGINE_ERR)
     job_set(msg="engine ready")
@@ -1255,6 +1260,8 @@ def install_voice(key):
                     b = r.read(65536)
                     if not b:
                         break
+                    if n + len(b) > (size or MAX_VOICE_BYTES) or n + len(b) > MAX_VOICE_BYTES:
+                        raise RuntimeError("%s is larger than it should be" % name)
                     f.write(b)
                     h.update(b)
                     n += len(b)

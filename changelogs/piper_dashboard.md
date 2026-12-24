@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_23_20261224.py`.
+Current file: `piper_dashboard_v0_9_24_20261224.py`.
+
+## 0.9.24 (2026-12-24)
+
+- The speech engine is loaded by its new name, `piper_tts`, with the old `piper` as a fallback, and installs stay below version 2.
+- A voice download that grows past its listed size, or past 400 MB, is stopped.
 
 ## 0.9.23 (2026-12-24)
 
