@@ -6,6 +6,8 @@ Current file: `piper_dashboard_v0_9_19_20261224.py`.
 
 - The **Run**, **Talk** and **Settings** tabs stay on screen while the page scrolls.
 - The **Clear** buttons are below the scrolling text.
+- Fixed: the sliders still started at 15% and 400; they now start at 3% and 750.
+- The **Net mode** box sits beside its label.
 
 ## 0.9.18 (2026-12-24)
 

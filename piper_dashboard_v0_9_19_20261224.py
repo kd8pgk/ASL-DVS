@@ -1567,6 +1567,7 @@ a { color: var(--blue); }
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
 .msgs .live{font-size:1.45rem;line-height:1.35}
+.checkline{display:flex;align-items:center;gap:.5rem}.checkline input{width:auto;margin:0;flex:none}
 .msgs.net>div{border-top:1px solid var(--border);padding-top:.4rem;font-size:1.1rem;line-height:1.45}
 .msgs.net>div>span{font-weight:bold}
 .msgs.net>div.cont{border-top:0;padding-top:0;margin-top:-.3rem!important}
@@ -1729,7 +1730,7 @@ a { color: var(--blue); }
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
-<label><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
+<label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label for="rxquiet">Split level <span id="rxquietv"></span></label>
 <input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
@@ -2743,11 +2744,11 @@ async function meterPoll() {
   meterTimer = setTimeout(meterPoll, wait);
 }
 const showQuiet = () => { $('rxquietv').textContent = $('rxquiet').value + '%'; };
-$('rxquiet').value = stored('piperQuiet', 15);
+$('rxquiet').value = stored('piperQuiet', 3);
 showQuiet();
 $('rxquiet').oninput = () => { showQuiet(); store('piperQuiet', Number($('rxquiet').value)); };
 const showFloor = () => { $('rxfloorv').textContent = $('rxfloor').value; };
-$('rxfloor').value = stored('piperFloor', 400);
+$('rxfloor').value = stored('piperFloor', 750);
 showFloor();
 $('rxfloor').oninput = () => { showFloor(); store('piperFloor', Number($('rxfloor').value)); };
 $('talkstop').onclick = async () => {
