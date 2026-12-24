@@ -1,6 +1,12 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_26_20261224.py`.
+Current file: `piper_dashboard_v0_9_27_20261224.py`.
+
+## 0.9.27 (2026-12-24)
+
+- The phrase buttons scroll inside their own small box, so the incoming text gets its room back.
+- Their call sign is held once you press **Call them** or a QSO step that names them, so a new station heard cannot change it mid-contact. It follows the incoming text again after **Clear**, **Call CQ** or **Start over**.
+- A message waits up to three minutes for a busy channel (it was thirty seconds). One that is not sent goes back into the message box if the box is empty.
 
 ## 0.9.26 (2026-12-24)
 

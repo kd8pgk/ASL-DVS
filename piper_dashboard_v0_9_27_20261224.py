@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.26"
+VERSION = "0.9.27"
 
 import argparse
 import configparser
@@ -1613,11 +1613,13 @@ a { color: var(--blue); }
 .phgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem}
 .phgrid input{width:100%;min-width:0;margin:0}
 .phgrid button{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25;text-transform:none}
-.quickrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
+.quickrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem}
 .quickrow button{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
-.qsobank{margin-top:.45rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
+.qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
 .qsobank input{width:100%}
-.qsobank #their-call{grid-column:1/-1}
+.quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
+.phscroll{max-height:6.5rem;overflow-y:auto;padding-right:.2rem}
+@media (max-width:700px){.phscroll{max-height:14rem}}
 @media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
@@ -1739,14 +1741,15 @@ a { color: var(--blue); }
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
 <fieldset><legend>Phrases</legend>
-<div class="small" id="phnote">A button puts its text in the message box. Nothing is sent until you press Send.</div>
-<div id="quickbtns" class="quickrow"></div>
+<div class="small" id="phnote">Buttons only fill the message box. Scroll for more; set them on Settings.</div>
 <div class="qsobank">
-<label for="qso-their">Their call sign (fills from incoming text; you can type it)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
+<label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
 <div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="qso-next" type="button">QSO step 1</button><button id="qso-reset" class="sec" type="button">Start over</button></div>
 </div>
+<div class="phscroll">
+<div id="quickbtns" class="quickrow"></div>
 <div id="phbtns" class="phgrid"></div>
-<div class="small">Change these on the Settings tab.</div>
+</div>
 </fieldset>
 </div>
 </div>
@@ -2649,6 +2652,7 @@ function typeIn(list, body, text) {
   step();
 }
 const BUSY_WORDS = ['channel is busy', 'already transmitting', 'already being sent', 'engine busy'];
+const BUSY_TRIES = 60;
 async function outRun() {
   if (outRunning) return;
   outRunning = true;
@@ -2657,7 +2661,7 @@ async function outRun() {
     const m = outQueue.shift();
     let done = false;
     for (let attempt = 0; !done && gen === outGen; attempt++) {
-      m.set(m.when, m.text, attempt ? 'waiting for the channel' : 'making speech');
+      m.set(m.when, m.text, attempt ? 'waiting for a clear channel, Stop cancels' : 'making speech');
       try {
         const body = reqBody();
         delete body.file;
@@ -2676,10 +2680,11 @@ async function outRun() {
         if (gen === outGen) m.set(m.when, m.text, 'sent');
         done = true;
       } catch (e) {
-        if (attempt < 10 && BUSY_WORDS.some(w => e.message.includes(w))) {
+        if (attempt < BUSY_TRIES && BUSY_WORDS.some(w => e.message.includes(w))) {
           await new Promise(res => setTimeout(res, 3000));
         } else {
           m.set(m.when, m.text, 'not sent: ' + e.message);
+          if (!$('talktxt').value.trim()) $('talktxt').value = m.text;
           done = true;
         }
       }
@@ -2732,10 +2737,14 @@ function findCalls(text) {
   }
   return runs.flatMap(run => run.match(/(?:[A-Z]{1,2}|[0-9][A-Z])[0-9][A-Z]{1,3}/g) || []);
 }
-let theirTyped = false;
-$('qso-their').oninput = () => { theirTyped = !!$('qso-their').value.trim(); };
+let theirHeld = false;
+function holdTheir(held) {
+  theirHeld = held;
+  $('their-label').textContent = held ? 'Their call sign (held; Start over to follow incoming)' : 'Their call sign (fills from incoming text)';
+}
+$('qso-their').oninput = () => holdTheir(!!$('qso-their').value.trim());
 function heardCall(text) {
-  if (theirTyped) return;
+  if (theirHeld) return;
   const other = findCalls(text).filter(c => c !== phData.call);
   if (other.length) $('qso-their').value = other[other.length - 1];
 }
@@ -2761,7 +2770,9 @@ function addPhrase(text) {
   const next = now ? now + ' ' + add : add;
   const full = next.length > 500;
   $('phnote').textContent = full ? 'Not added: the message would pass 500 characters.' : PHRASE_HELP;
-  if (!full) $('talktxt').value = next;
+  if (full) return;
+  $('talktxt').value = next;
+  if (text.includes('{their}')) holdTheir(true);
 }
 function phButton(box, label, text) {
   const b = document.createElement('button');
@@ -2820,6 +2831,8 @@ $('qso-next').onclick = () => {
   if (next.length > 500) { $('phnote').textContent = 'Not added: the message would pass 500 characters.'; return; }
   $('talktxt').value = qsoLast = next;
   $('phnote').textContent = PHRASE_HELP;
+  if (step.their) holdTheir(true);
+  else holdTheir(false);
   qsoAt = (qsoAt + 1) % QSO_STEPS.length;
   qsoShow();
 };
@@ -2829,7 +2842,7 @@ $('qso-reset').onclick = () => {
   qsoAt = 0;
   qsoLast = '';
   $('qso-their').value = '';
-  theirTyped = false;
+  holdTheir(false);
   $('phnote').textContent = PHRASE_HELP;
   qsoShow();
 };
