@@ -515,6 +515,24 @@ def stored_dir():
     return Path(CFG["voices"]) / "storage"
 
 
+def voice_files():
+    out = []
+    for d, stored in ((Path(CFG["voices"]), False), (stored_dir(), True)):
+        for v in list_voices(d):
+            try:
+                out.append({"name": v["name"], "stored": stored, "size": (d / v["name"]).stat().st_size,
+                            "json_size": (d / (v["name"] + ".json")).stat().st_size})
+            except OSError:
+                pass
+    return out
+
+
+def voice_file_name(name):
+    if not SAFE_NAME.match(name) or name.startswith(".") or not name.endswith((".onnx", ".onnx.json")):
+        raise ValueError("a voice file is named name.onnx or name.onnx.json")
+    return name
+
+
 def configured_preload():
     try:
         return read_config().get("engine", "preload", fallback="")
@@ -1686,6 +1704,7 @@ a { color: var(--blue); }
 #mpeak,#mpause{position:absolute;top:0;bottom:0;left:0;width:4px}
 #mpeak{background:#fff;display:none}
 #mpause{background:var(--amber)}
+#vdl .vrow a{color:var(--blue);white-space:nowrap}
 .phgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem}
 .phgrid input{width:100%;min-width:0;margin:0}
 .phgrid button{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25;text-transform:none}
@@ -1735,6 +1754,16 @@ a { color: var(--blue); }
 <div class="small">Keeps only the preload voice (chosen on the Settings tab) in use. Stored voices can be brought back.</div>
 <div class="small" id="vstoremsg"></div>
 <div id="vstored"></div>
+</fieldset>
+<fieldset id="vdlcard"><legend>Download voices</legend>
+<div class="small">Each voice is two files: the model and its settings. Keep both.</div>
+<div id="vdl"></div>
+</fieldset>
+<fieldset id="vupcard"><legend>Upload a voice</legend>
+<label for="vup">Choose both files (.onnx and .onnx.json)</label><input id="vup" type="file" multiple accept=".onnx,.json">
+<button id="vupbtn" class="sec" type="button">Upload voice</button>
+<progress id="vupbar" max="100" hidden></progress>
+<div class="small" id="vupmsg" role="status"></div>
 </fieldset>
 <fieldset id="liccard"><legend>License check</legend>
 <div id="lictxt">Rough check of the installed engine and voices: local package data, PyPI, and each voice's model card. Not legal advice.</div>
@@ -2000,11 +2029,78 @@ async function loadStored() {
     box.appendChild(d);
   });
 }
+let voiceFiles = [];
+const mb = n => n >= 1048576 ? Math.round(n / 1048576) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+async function loadVoiceFiles() {
+  voiceFiles = await getJSON('/api/voices/files');
+  const box = $('vdl');
+  box.textContent = voiceFiles.length ? '' : 'No voices on this node.';
+  for (const v of voiceFiles) {
+    const d = document.createElement('div');
+    d.className = 'vrow';
+    const t = document.createElement('span');
+    t.textContent = v.name.slice(0, -5) + (v.stored ? ' (in storage)' : '');
+    d.appendChild(t);
+    for (const [name, label] of [[v.name, 'Model ' + mb(v.size)], [v.name + '.json', 'Settings ' + mb(v.json_size)]]) {
+      const a = document.createElement('a');
+      a.href = '/api/voices/download?name=' + encodeURIComponent(name);
+      a.download = name;
+      a.textContent = label;
+      d.appendChild(a);
+    }
+    box.appendChild(d);
+  }
+}
+function sendVoiceFile(file, shown) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/voices/upload?name=' + encodeURIComponent(file.name));
+    x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      $('vupbar').value = e.loaded / e.total * 100;
+      $('vupmsg').textContent = 'Uploading ' + shown + ': ' + mb(e.loaded) + ' of ' + mb(e.total);
+    };
+    x.onload = () => {
+      let j = {};
+      try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 401) showLogin();
+      if (x.status === 200) resolve(j);
+      else reject(new Error(j.message || 'upload failed (' + x.status + ')'));
+    };
+    x.onerror = () => reject(new Error('the connection dropped'));
+    x.send(file);
+  });
+}
+$('vupbtn').onclick = async () => {
+  const files = Array.from($('vup').files).sort((a, b) => a.name.length - b.name.length);
+  if (!files.length) { $('vupmsg').textContent = 'Choose the files first.'; return; }
+  const bad = files.find(f => !/^[A-Za-z0-9._-]{1,128}$/.test(f.name) || !/\.onnx(\.json)?$/.test(f.name));
+  if (bad) { $('vupmsg').textContent = bad.name + ' is not a voice file (.onnx or .onnx.json).'; return; }
+  const have = files.filter(f => voiceFiles.some(v => !v.stored && (v.name === f.name || v.name + '.json' === f.name)));
+  if (have.length && !confirm('Replace ' + have.map(f => f.name).join(' and ') + '?')) return;
+  $('vupbtn').disabled = true;
+  $('vupbar').hidden = false;
+  try {
+    for (const f of files) await sendVoiceFile(f, f.name);
+    await loadVoices();
+    await loadVoiceFiles();
+    const missing = files.map(f => f.name.replace(/\.json$/, '')).find(n => !voiceFiles.some(v => v.name === n));
+    $('vupmsg').textContent = missing ? 'Uploaded. ' + missing + ' still needs its other file before it shows.' : 'Uploaded.';
+    $('vup').value = '';
+  } catch (e) {
+    $('vupmsg').textContent = 'Not uploaded: ' + e.message;
+  }
+  $('vupbtn').disabled = false;
+  $('vupbar').hidden = true;
+};
 async function voiceMove(url, body) {
   try {
     $('vstoremsg').textContent = (await post(url, body)).message;
     await loadVoices();
     await loadStored();
+    await loadVoiceFiles();
     if (cat.length) await loadCatalog(false);
   } catch (e) {
     $('vstoremsg').textContent = e.message;
@@ -3125,6 +3221,7 @@ $('logout').onclick = async () => {
   try {
     await loadVoices();
     await loadStored();
+    await loadVoiceFiles();
     await loadFiles();
     await loadOutputs();
     await loadPhrases();
@@ -3259,6 +3356,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/voices":
             keep = configured_preload()
             self._json(200, [dict(v, preload=v["name"] == keep) for v in list_voices(CFG["voices"])])
+        elif path == "/api/voices/files":
+            self._json(200, voice_files())
+        elif path == "/api/voices/download":
+            self.handle_voice_download()
         elif path == "/api/voices/stored":
             self._json(200, [v["name"] for v in list_voices(stored_dir())])
         elif path == "/api/files":
@@ -3336,6 +3437,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
+        if path == "/api/voices/upload":
+            return self.handle_voice_upload(length)
         limit = MAX_UPLOAD if path == "/api/upload" else MAX_JSON
         if length > limit:
             self.close_connection = True
@@ -3644,6 +3747,83 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"error": "Nothing was played: Asterisk does not have app_rpt loaded "
                                              "(it answered 'No such command')."})
         self._json(200, {"ok": True, "seconds": round(secs, 1), "output": r.stdout.strip()[-200:]})
+
+    def handle_voice_download(self):
+        try:
+            name = voice_file_name(parse_qs(urlparse(self.path).query).get("name", [""])[0])
+        except ValueError as e:
+            return self._json(400, {"message": str(e)})
+        for d in (Path(CFG["voices"]), stored_dir()):
+            try:
+                fh = open(d / name, "rb")
+            except OSError:
+                continue
+            with fh:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(os.fstat(fh.fileno()).st_size))
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
+                self.send_header("Cache-Control", "no-store")
+                for k, v in self._sec_headers().items():
+                    self.send_header(k, v)
+                self.end_headers()
+                try:
+                    shutil.copyfileobj(fh, self.wfile, 65536)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
+            return
+        self._json(404, {"message": "no such voice file"})
+
+    def handle_voice_upload(self, length):
+        def refuse(code, message, **extra):
+            self.close_connection = True
+            self._json(code, dict(extra, message=message))
+
+        if self.headers.get("X-Requested-With") != "XMLHttpRequest":
+            return refuse(403, "forbidden")
+        if not self.authed():
+            return refuse(401, "login required", login=True)
+        try:
+            name = voice_file_name(parse_qs(urlparse(self.path).query).get("name", [""])[0])
+        except ValueError as e:
+            return refuse(400, str(e))
+        is_json = name.endswith(".json")
+        if not 0 < length <= (MAX_JSON if is_json else MAX_VOICE_BYTES):
+            return refuse(413, "%s is empty or too large" % name)
+        d = Path(CFG["voices"])
+        part = d / ("%s.%d.upload.part" % (name, threading.get_ident()))
+        try:
+            if shutil.disk_usage(d).free < length + (20 << 20):
+                return refuse(507, "not enough free space on the node")
+            left = length
+            with open(part, "wb") as fh:
+                while left:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        return refuse(400, "the upload stopped early")
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if is_json:
+                try:
+                    ok = isinstance(json.loads(part.read_text(encoding="utf-8")).get("audio"), dict)
+                except (ValueError, AttributeError):
+                    ok = False
+                if not ok:
+                    return self._json(400, {"message": "%s is not a Piper voice settings file" % name})
+            os.replace(part, d / name)
+        except OSError as e:
+            return refuse(500, "could not save %s: %s" % (name, e))
+        finally:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+        if ENG.lock.acquire(blocking=False):
+            try:
+                ENG.drop()
+            finally:
+                ENG.lock.release()
+        self._json(200, {"ok": True, "message": "saved " + name})
 
     def handle_unload(self):
         if not ENG.lock.acquire(blocking=False):
@@ -4221,6 +4401,30 @@ def run_selftests():
             b = r.read()
             c.close()
             return r.status, (b if raw else json.loads(b)), dict(r.getheaders())
+
+        def test_voices_upload_and_download(self):
+            vd = self.tmp + "/v"
+            model = bytes(range(256)) * 8000
+            conf = json.dumps({"audio": {"sample_rate": 22050}}).encode()
+            url = "/api/voices/upload?name="
+            try:
+                self.assertEqual(self.call("POST", url + "up-test.onnx", model, {"X-Requested-With": "XMLHttpRequest"}, auth=False)[0], 401)
+                self.assertEqual(self.call("POST", url + "..%2Fx.onnx", model)[0], 400)
+                self.assertEqual(self.call("POST", url + "x.sh", model)[0], 400)
+                self.assertEqual(self.call("POST", url + "up-test.onnx.json", b"[1]")[0], 400)
+                self.assertEqual(self.call("POST", url + "up-test.onnx", model)[0], 200)
+                self.assertEqual(self.call("POST", url + "up-test.onnx.json", conf)[0], 200)
+                got = [v for v in self.call("GET", "/api/voices/files")[1] if v["name"] == "up-test.onnx"]
+                self.assertEqual((got[0]["size"], got[0]["stored"]), (len(model), False))
+                c, body, h = self.call("GET", "/api/voices/download?name=up-test.onnx", raw=True)
+                self.assertEqual((c, body == model, h["Content-Disposition"]), (200, True, 'attachment; filename="up-test.onnx"'))
+                self.assertEqual(self.call("GET", "/api/voices/download?name=up-test.onnx", auth=False)[0], 401)
+                self.assertEqual(self.call("GET", "/api/voices/download?name=nope.onnx")[0], 404)
+                self.assertFalse([n for n in os.listdir(vd) if n.endswith(".part")])
+            finally:
+                for n in ("up-test.onnx", "up-test.onnx.json"):
+                    if os.path.exists(os.path.join(vd, n)):
+                        os.unlink(os.path.join(vd, n))
 
         def test_license_report(self):
             vd = self.tmp + "/v"

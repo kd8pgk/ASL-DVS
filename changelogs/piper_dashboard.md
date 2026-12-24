@@ -10,6 +10,11 @@ Installs show a progress bar and say when they stop moving. This is a release: h
 - **Voice download:** a percentage bar, and the stall warning after 20 s with no data.
 - A timed-out install now also stops the programs it started.
 
+## 0.9.29 (2026-12-24)
+
+- **Download voices** card on the Run tab, under Install engine / voices: the model and settings file of every voice on the node, stored ones too.
+- **Upload a voice** card: send a `.onnx` and its `.onnx.json` from your computer, with a progress bar. The file is written to the node as it arrives, not held in memory, up to 400 MB.
+
 ## 0.9.28 (2026-12-24)
 
 - The Talk tab uses the full width of the window, in three columns: the quick buttons on the left, Outgoing in the middle and Incoming on the right.
