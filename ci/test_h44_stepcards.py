@@ -50,6 +50,7 @@ TABS = [
     ("m17", "_JS_M17", "m17RenderStepList", "_M17_SCRIPTS"),
     ("amp", "_JS_AMP", "ampRenderStepList", "_AMP_SCRIPTS"),
     ("cr", "_JS_AMP", "crRenderStepList", "_CR_SCRIPTS"),
+    ("ra", "_JS_REMOTE", "raRenderStepList", "_RA_SCRIPTS"),
     ("cf", "_JS_CF", "cfRenderStepList", "_CF_SCRIPTS"),
     ("zs", "_JS_ZELLO_STEPS", "zsRenderStepList", "_ZL_SCRIPTS"),
 ]

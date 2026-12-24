@@ -207,6 +207,30 @@
   "sha256": "b97527337fec4c43ad648db799220566461796bf8b6a2660bc3df613123d08cd",
   "length": 17017
  },
+ "ra:install:empty": {
+  "sha256": "8c179179e97f9f18cc3b1097fa28b585a25e37c34e5c9e6016305f4e1808c09c",
+  "length": 47
+ },
+ "ra:install:syn": {
+  "sha256": "d82c15e1ae3f55e33f0388e540ef483572ceaaaed98ca1fc19c33331591c2863",
+  "length": 8028
+ },
+ "ra:install:xrdp": {
+  "sha256": "051fa480820eb1d5dcb140e7e3effd768c4ac0e708ff69f7ddd4d86242798115",
+  "length": 13487
+ },
+ "ra:install:xrdp (fresh)": {
+  "sha256": "a612d2454c67c53eedfe15c304a1ebfc72c27d78594824fe2a17d25898b7e5bf",
+  "length": 13470
+ },
+ "ra:purge:xrdp": {
+  "sha256": "65d88b1ab2a8c0ce923a3039cdf518cee3ea0975dbcb8d1dfd9f3a74a0a2ffdf",
+  "length": 11108
+ },
+ "ra:purge:xrdp (fresh)": {
+  "sha256": "827425697c87c17f689ad01ee99005a18b8c8e30e0bc181af5b267fed94b5748",
+  "length": 11091
+ },
  "svx:install:bookworm": {
   "sha256": "023a28c1ea19b04e38dcb5fd0297eb04eb6341e82ed972f6fcfbbc7ae5e23afe",
   "length": 12212

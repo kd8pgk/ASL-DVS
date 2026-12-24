@@ -138,8 +138,8 @@ class CopyCommand(unittest.TestCase):
     def test_every_step_card_uses_the_step_text_and_the_field_rules(self):
         page = h44._JS
         self.assertNotIn("inputEl.value : (step ? step.cmd : '')", page)
-        self.assertEqual(page.count("step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '')"), 10)
-        self.assertEqual(page.count("if (!v && !stepBlankOk(f.id)) missing = true;"), 8)
+        self.assertEqual(page.count("step && step.cmd ? step.cmd : (inputEl ? inputEl.value : '')"), 11)
+        self.assertEqual(page.count("if (!v && !stepBlankOk(f.id)) missing = true;"), 9)
         rules = json.loads(re.search(r"var _STEP_RULES = (\{.*?\});\n", page).group(1))
         self.assertEqual(rules.keys(), h44._STEP_FIELD_RULES.keys())
         self.assertEqual(h44.action_bt_status()["install_cmd"], h44._bt_install_cmd())
