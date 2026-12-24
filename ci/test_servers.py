@@ -41,7 +41,7 @@ SERVERS = {
                 "health_expect": b'"version"', "error_keys": ("message",)},
     "44helper": {"file": "44helper_v0_1_107_20261223.py", "port": 9997, "scheme": "http",
                  "error_keys": ("message",)},
-    "routerflasher": {"file": "routerflasher_v0_2_9_20261215.py", "port": 5555, "scheme": "http",
+    "routerflasher": {"file": "routerflasher_v0_2_10_20261224.py", "port": 5555, "scheme": "http",
                       "no_launcher": True, "dirs_env": {"ROUTERFLASHER_DIR": "data"}, "error_keys": ("message",)},
     "termon": {"file": "termon_v0_2_10_20261211.py", "port": 7878, "scheme": "https", "health": "/api/health",
                "no_launcher": True,
