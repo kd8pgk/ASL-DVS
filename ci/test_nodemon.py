@@ -551,6 +551,7 @@ class LivePoll(unittest.TestCase):
         old = nm.MON
         nm.MON = mon
         self.addCleanup(setattr, nm, "MON", old)
+        self.addCleanup(setattr, mon, "_wanted", lambda: False)
         threading.Thread(target=mon.loop, daemon=True).start()
         end = time.time() + 10
         while time.time() < end and not mon.state()["ok"] and mon.state()["error"] in ("starting", ""):
