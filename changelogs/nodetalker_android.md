@@ -1,6 +1,14 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.18`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.19`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.19 (2026-12-24)
+
+The talk channel could fail with "Trust anchor for certification path not found" while the page itself loaded.
+
+- The app had no saved certificate for the node, because Android's page view remembered an earlier **Trust** and did not ask again. It now asks again whenever none is saved, and saves your answer.
+- The talk and listen connections read the node's saved certificate on every retry, not only when they first start.
+- Not yet tried on a phone.
 
 ## 0.17.18 (2026-12-22)
 

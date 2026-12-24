@@ -510,6 +510,7 @@ class TalkerActivity : Activity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 node = routed
                 title = if (routed.viaAway) getString(R.string.title_away, routed.title) else routed.title
+                if (routed.https && routed.pin.isEmpty() && !routed.viaAway && !routed.viaLan) web.clearSslPreferences()
                 web.loadUrl(routed.origin + "/")
             }
         }, "nt-route").apply { isDaemon = true }.start()
@@ -568,6 +569,7 @@ class TalkerActivity : Activity() {
                 if (node.httpsUpgrade(request.url)) {
                     node = (NodeStore.get(this@TalkerActivity, node.id) ?: node).copy(https = true, pin = "")
                     NodeStore.put(this@TalkerActivity, node)
+                    view.clearSslPreferences()
                     return false
                 }
                 if (!isWeb(request.url)) return true
