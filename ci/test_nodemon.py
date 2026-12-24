@@ -378,6 +378,43 @@ class DvswitchTunes(unittest.TestCase):
         self.assertEqual(self.read("10200", "P25")["text"], "P25 TG 10200")
 
 
+    def test_a_disconnected_or_zero_tune(self):
+        for last in ("disconnect", "4000", "*88"):
+            self.assertEqual(self.read(last, tg="3100")["state"], "idle")
+        self.assertEqual(self.read("U", "DSTAR")["state"], "idle")
+        self.assertEqual(self.read("0", tg="3100")["text"], "DMR TG 3100")
+
+
+class DvswitchNode(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.rpt = os.path.join(self.tmp.name, "rpt.conf")
+        self.ini = os.path.join(self.tmp.name, "Analog_Bridge.ini")
+        for name, value in (("RPT_CONF", self.rpt), ("AB_INI", self.ini), ("_plan_cache", ["", None])):
+            patch = unittest.mock.patch.object(nm, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def kinds(self, ports, node="1999"):
+        with open(self.rpt, "w") as f:
+            f.write(f"[{node}]\nrxchannel = USRP/127.0.0.1:{ports}\n")
+        return {n: k[0] for n, k in nm.node_plan()["kind"].items()}
+
+    def test_the_ports_match_in_either_order_without_the_ini(self):
+        self.assertEqual(self.kinds("34001:32001"), {"1999": "dvswitch"})
+        self.assertEqual(self.kinds("32001:34001"), {"1999": "dvswitch"})
+
+    def test_the_ports_come_from_analog_bridge_ini(self):
+        with open(self.ini, "w") as f:
+            f.write("[USRP]\ntxPort = 41001 ; to Asterisk\nrxPort = 41002 ; from Asterisk\n")
+        self.assertEqual(self.kinds("41002:41001", "1998"), {"1998": "dvswitch"})
+
+    def test_the_configured_bridge_node_is_kept_on_unknown_ports(self):
+        with unittest.mock.patch.dict(nm._config, {"bridge_map": {"1999": 34001}}):
+            self.assertEqual(self.kinds("5000:5001"), {"1999": "dvswitch"})
+
+
 class PhoneNodes(unittest.TestCase):
     NAMES = {"a": "HamsOverIP"}
 
@@ -514,6 +551,7 @@ class LivePoll(unittest.TestCase):
         old = nm.MON
         nm.MON = mon
         self.addCleanup(setattr, nm, "MON", old)
+        self.addCleanup(setattr, mon, "_wanted", lambda: False)
         threading.Thread(target=mon.loop, daemon=True).start()
         end = time.time() + 10
         while time.time() < end and not mon.state()["ok"] and mon.state()["error"] in ("starting", ""):
@@ -773,6 +811,40 @@ class NodeDiscon(AmiCase):
             self.assertTrue(r["ok"], r)
             self.assertEqual(self.ami.cmds, [f"rpt cmd {node} ilink 6"])
             self.assertEqual(r["message"], f"Node {node}: links dropped.")
+
+    def dvs(self, code=0):
+        script = os.path.join(os.path.dirname(nm.RPT_CONF), "dvswitch.sh")
+        with open(script, "w") as fh:
+            fh.write(f'echo "$@" >> "{script}.log"\nexit {code}\n')
+        patch = unittest.mock.patch.object(nm, "DVS_SH", script)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return script + ".log"
+
+    def test_the_dvswitch_node_also_clears_its_tune(self):
+        log = self.dvs()
+        r = nm.node_discon("1999")
+        self.assertEqual(r["message"], "Node 1999: links dropped; DVSwitch tune cleared.")
+        with open(log) as fh:
+            self.assertEqual(fh.read(), "tune disconnect\n")
+        os.remove(log)
+        nm.node_discon("1900")
+        self.assertFalse(os.path.exists(log))
+        with self.state(), unittest.mock.patch.object(nm.time, "sleep", lambda s: None):
+            nm.node_discon("654321")
+        self.assertTrue(os.path.exists(log))
+
+    def test_a_tune_that_does_not_clear_is_reported(self):
+        self.dvs(1)
+        r = nm.node_discon("1999")
+        self.assertFalse(r["ok"])
+        self.assertIn("tune was not cleared", r["error"])
+
+    def test_no_tune_is_cleared_when_the_links_stay(self):
+        log = self.dvs()
+        self.ami.fail.add("rpt cmd 1999 ilink 6")
+        self.assertFalse(nm.node_discon("1999")["ok"])
+        self.assertFalse(os.path.exists(log))
 
     def test_node_talkers_transmit_node_only_drops_its_links_and_says_so(self):
         r = nm.node_discon("1921")

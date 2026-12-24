@@ -1,6 +1,15 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_6_20261223.py`. Newest entries first.
+Current file: `nodemon_v0_11_7_20261224.py`. Newest entries first.
+
+## 0.11.7 (2026-12-24)
+
+The DVSwitch node is found and shows what it is tuned to, and disconnecting it clears the tune. This is a release: page logic, what is read and what disconnect does changed.
+
+- **DVSwitch node found** by the USRP ports in `Analog_Bridge.ini`, in either order (32001 and 34001 when the file cannot be read). A node listed as `34001` in `bridge_nodes` is kept as DVSwitch on other ports. It was found only when `rxchannel` named port 34001 first, so it showed as "Private node" with no talkgroup.
+- **Disconnect** on the DVSwitch node, and **Disconnect All**, also send `dvswitch.sh tune disconnect` (with the D-Star unlink first in D-Star), so the last talkgroup is not left tuned. Nothing is sent if the links could not be dropped. Disconnecting any other way does not retune DVSwitch.
+- **Notes** shows the DVSwitch talkgroup or reflector only while the node has a link, otherwise `-`.
+- A `last_tune` of `0` uses the talkgroup from the status file; `disconnect`, `4000` and `*88` read as nothing tuned.
 
 ## 0.11.6 (2026-12-23)
 
