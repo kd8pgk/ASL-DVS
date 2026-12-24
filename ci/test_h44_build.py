@@ -242,7 +242,7 @@ class Stages(unittest.TestCase):
     def test_half_order(self):
         self.assertEqual(self.ids("half"), ["preflight", "tunnel", "asl3", "iax_port", "dvs", "stfu", "m17", "identity", "location", "passwords",
                                             "stfu_setup", "echolink", "preset", "half", "ports", "boot", "wiring", "radio", "restart",
-                                            "registration", "ready", "save", "reboot"])
+                                            "registration", "ready", "final", "save", "reboot"])
 
     def test_split_has_no_half_stage(self):
         self.assertNotIn("half", self.ids("split"))
@@ -256,7 +256,7 @@ class Stages(unittest.TestCase):
 
     def test_every_mode_ends_the_same(self):
         for m in ("half", "split", "full"):
-            self.assertEqual(self.ids(m)[-9:], ["ports", "boot", "wiring", "radio", "restart", "registration", "ready", "save", "reboot"])
+            self.assertEqual(self.ids(m)[-10:], ["ports", "boot", "wiring", "radio", "restart", "registration", "ready", "final", "save", "reboot"])
 
     def test_no_tunnel_mode_leaves_every_tunnel_step_out(self):
         for profile in ("travel", "magic"):
@@ -264,8 +264,8 @@ class Stages(unittest.TestCase):
             for gone in ("tunnel", "half", "fullx"):
                 self.assertNotIn(gone, ids)
             self.assertEqual(ids[0], "preflight")
-            self.assertEqual(ids[-8:] if profile == "travel" else [i for i in ids[-9:] if i != "svx_checks"],
-                             ["boot", "wiring", "radio", "restart", "registration", "ready", "save", "reboot"])
+            self.assertEqual(ids[-9:] if profile == "travel" else [i for i in ids[-10:] if i != "svx_checks"],
+                             ["boot", "wiring", "radio", "restart", "registration", "ready", "final", "save", "reboot"])
             self.assertIn("asl3", ids)
 
     def test_no_tunnel_is_a_valid_mode(self):

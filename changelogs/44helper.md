@@ -1,6 +1,15 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_108_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_109_20261224.py`. Newest entries first.
+
+## 0.1.109 (2026-12-24)
+
+Travel Node and Magic Box stop less often.
+
+- **The node is made for you.** When rpt.conf has no public node, **Set the callsign, node number and IDs** makes it from the form, so `asl-menu` is no longer needed. ASL3's untouched sample node 1999 is renamed, as `asl-menu` does; if 1999 is in use, a new node is added. It writes rpt.conf, simpleusb.conf, the sample registration line, Allmon3 and, if needed, `chan_simpleusb` in modules.conf. The node is SimpleUSB with `duplex = 1` (simplex radio or hotspot). An automatic Config Save is made first, and Preview shows every change.
+- **`NODE=` in extensions.conf** is set in the same step, only when the dialplan uses `${NODE}`.
+- **Wiring checks** also show port clashes, gateway port pairs and the Analog_Bridge audio pair. These are warnings and do not hold back later steps.
+- **New step: Final check**, before the Restore point. It lists every warning the other tabs show, also at the end of **Run the rest**.
 
 ## 0.1.108 (2026-12-24)
 

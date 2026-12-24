@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.108"
+APP_VERSION = "0.1.109"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -33278,14 +33278,14 @@ var _@P@Data = null;
 var _@P@IsDirty = false;
 var _@P@Tabs = {
   tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
-  iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@',
+  iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@', final: 'overview',
   half: 'split_tunnel', fullx: 'full_tunnel', ports: 'ports', preset: 'config', boot: 'split_tunnel', wiring: 'config',
   radio: 'config', save: 'config', reboot: 'boot', preflight: '@TAB@',
   svx: 'svxlink', svx_wire: 'svxlink', svx_reflector: 'svxlink', svx_checks: 'svxlink'
 };
 var _@P@StageNames = {
   tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
-  restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
+  restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', final: 'Overview tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
   boot: 'Split Tunnel tab, card 6b', wiring: 'Config tab', radio: 'Config tab', save: 'Config tab',
   reboot: 'Boot tab', preflight: 'this tab', svx: 'SVXLink tab', svx_wire: 'SVXLink tab, bridge node card', svx_reflector: 'SVXLink tab, step 11',
   svx_checks: 'SVXLink tab'
@@ -36236,7 +36236,7 @@ def _bld_radio_state(radio: dict) -> tuple[str, str]:
     if not radio["node"]:
         return "todo", "No node number yet."
     if not radio["rxchannel"]:
-        return "todo", f"Node {radio['node']} is not in rpt.conf yet (the ASL3 apply writes it)."
+        return "todo", f"Node {radio['node']} is not in rpt.conf yet (the step that sets the node number makes it)."
     if not radio["rxchannel"].lower().startswith("simpleusb/"):
         return "warn", f"Node {radio['node']} uses {radio['rxchannel']}, not SimpleUSB: Node Talker needs SimpleUSB."
     if not cards:
@@ -36335,7 +36335,7 @@ def _bld_stage_defs(mode: str, profile: str = "travel") -> list[tuple[str, str]]
     if profile == "magic":
         tail.append(("svx_checks", "SvxLink checks"))
     tail += [("radio", "Radio and Node Talker"), ("restart", "Restart the services"), ("registration", "AllStarLink registration"),
-             ("ready", "Ready to reboot"), ("save", "Restore point"), ("reboot", "Reboot test")]
+             ("ready", "Ready to reboot"), ("final", "Final check"), ("save", "Restore point"), ("reboot", "Reboot test")]
     ports = ("ports", "Open the ports")
     if mode == "none":
         return [("preflight", "Preflight")] + systems + [ports] + tail
@@ -36607,6 +36607,8 @@ def build_build_status(profile: str = "travel") -> dict:
             state, detail = _bld_echolink_state(form, profile)
         elif sid == "ready":
             state, detail = _bld_ready_state(stages, mode, up, age, form)
+        elif sid == "final":
+            state, detail = _bld_final_state(stages)
         elif sid.startswith("svx"):
             state, detail = _bld_svx_stage(sid, svx, form, radio)
         elif sid == "ports":
@@ -36628,10 +36630,13 @@ def build_build_status(profile: str = "travel") -> dict:
                 issues += [str(x) for x in (pn.get("refs_issues") or [])[:2]]
                 if pn.get("old_ext"):
                     issues.append("exten lines still in the old form")
+            soft = _bld_soft_wiring()
             if not usrp_ok and not usrp_warn:
                 state, detail = "todo", "No USRP pairs found yet."
             elif issues:
-                state, detail = "todo", "; ".join(issues[:4])
+                state, detail = "todo", "; ".join((issues + soft)[:4])
+            elif soft:
+                state, detail = "warn", "; ".join(soft[:4]) + ". See the Config tab, Port check."
             else:
                 state, detail = "done", f"{len(usrp_ok)} USRP pair(s) match."
         elif sid == "radio":
@@ -36917,8 +36922,11 @@ def _bld_identity_state(form: dict) -> tuple[str, str]:
     if rpt is None:
         return "todo", "rpt.conf is not on this node yet (the ASL3 install creates it)."
     off: list[str] = []
-    if form["node"] not in _cfgr_node_public(rpt):
-        off.append("node number")
+    public = _cfgr_node_public(rpt)
+    if form["node"] not in public:
+        off.append("node number" if public else "node number (Run makes the node)")
+    if _bld_ext_node_off(form, public):
+        off.append("NODE in extensions.conf")
     for group, want, fids in _bld_identity_wants(form):
         vals = _bld_scan_values(group, fids)
         if not vals:
@@ -36930,6 +36938,124 @@ def _bld_identity_state(form: dict) -> tuple[str, str]:
         return "todo", "Does not match the form yet: " + ", ".join(off) + "."
     return "done", "The callsign, node number and IDs in the files match the form."
 
+_BLD_SAMPLE_NODE = "1999"
+_BLD_STATPOST_RE = re.compile(r"^\s*;+\s*(statpost_url\s*=\s*\S+)")
+
+def _bld_sample_node(lines: list[str]) -> bool:
+    mask = _cfgr_managed_mask(lines)
+    sec = next((x for x in _cfgr_sections(lines, mask) if x["name"] == _BLD_SAMPLE_NODE), None)
+    if sec is None:
+        return False
+    keys = [kv for kv in (_cfgr_kv(ln) for ln in lines[sec["start"] + 1:sec["end"]]) if kv]
+    return [(k.lower(), v.lower()) for k, v in keys] == [("rxchannel", "simpleusb/" + _BLD_SAMPLE_NODE)]
+
+def _bld_new_node_usb(node: str, sample: bool, notes: list[str]) -> tuple[bytes, bytes] | None:
+    data = _cfgr_read(_BLD_SIMPLEUSB)
+    if data is None:
+        notes.append(f"{_BLD_SIMPLEUSB} not found, so the sound card settings were not written.")
+        return None
+    lines = _cfgr_lines(data.decode("utf-8", "replace"))
+    names = {}
+    for x in _cfgr_sections(lines, _cfgr_managed_mask(lines)):
+        names.setdefault(x["name"], x["start"])
+    if node in names:
+        return None
+    if sample and _BLD_SAMPLE_NODE in names:
+        i = names[_BLD_SAMPLE_NODE]
+        lines[i] = lines[i].replace("[" + _BLD_SAMPLE_NODE + "]", "[" + node + "]", 1)
+    else:
+        lines += ["", f"[{node}]" + ("(node-main)" if "node-main" in names else ""), "devstr =", "rxmixerset = 500",
+                  "txmixaset = 500", "txmixbset = 500"]
+    return data, _cfgr_join(lines).encode("utf-8")
+
+def _bld_new_node_register(node: str, notes: list[str]) -> tuple[bytes, bytes] | None:
+    data = _cfgr_read(_CFGR_RPT_HTTP)
+    if data is None:
+        notes.append(f"{_CFGR_RPT_HTTP} not found, so no registration line was written.")
+        return None
+    lines = _cfgr_lines(data.decode("utf-8", "replace"))
+    regs = [(i, m) for i, m in ((i, _CFGR_REG_RE.match(ln)) for i, ln in enumerate(lines)) if m]
+    if any(m.group(2) == node for _i, m in regs):
+        return None
+    for i, m in regs:
+        if m.group(2) == "1234":
+            lines[i] = m.group(1) + node + ":" + m.group(4) + m.group(5).split(";", 1)[0].rstrip()
+            notes.append("The sample registration line now names node " + node + ". The Set the passwords step puts your node password in it.")
+            return data, _cfgr_join(lines).encode("utf-8")
+    notes.append(f"No sample registration line in {_CFGR_RPT_HTTP}: add node {node} there (or in asl-menu) to register it.")
+    return None
+
+def _bld_new_node(form: dict, apply: bool) -> dict:
+    node = form["node"]
+    rpt_b = _cfgr_read(_CFGR_RPT)
+    if rpt_b is None:
+        return {"success": False, "output": f"{_CFGR_RPT} not found. Install ASL3 first."}
+    lines = _cfgr_lines(rpt_b.decode("utf-8", "replace"))
+    sc = _pn_scan(lines)
+    if node in sc["used"]:
+        return {"success": False, "output": f"Node {node} is already named in rpt.conf, but not as a node this step can read. Look at rpt.conf by hand."}
+    if not any(x["name"] == "node-main" for x in sc["secs"]):
+        return {"success": False, "output": "rpt.conf has no [node-main] template, so it is not the ASL3 file. Add the node with asl-menu."}
+    own = [f"rxchannel = SimpleUSB/{node}", "duplex = 1", f"idrecording = |i{form['callsign'].upper()}"]
+    stat = next((m.group(1) for m in map(_BLD_STATPOST_RE.match, lines) if m), "")
+    if stat:
+        own.append(stat)
+    notes = ["duplex = 1 is a simplex radio or hotspot with telemetry tones. Change it in rpt.conf for a repeater (2)."]
+    changes: dict[str, tuple[bytes, bytes]] = {}
+    sample = _bld_sample_node(lines)
+    if sample:
+        for path in _CFGR_NODE_FILES_ASL:
+            data = _cfgr_read(path)
+            if data is None:
+                continue
+            ls = data.decode("utf-8", "replace").splitlines(keepends=True)
+            for e in _cfgr_node_edit_lines(path, ls, _BLD_SAMPLE_NODE, node):
+                ls[e["line"]] = e["text"]
+            text = "".join(ls)
+            if path == _CFGR_RPT:
+                lines = _cfgr_lines(text)
+            elif text.encode("utf-8") != data:
+                changes[path] = (data, text.encode("utf-8"))
+        sec = next(x for x in _cfgr_sections(lines, _cfgr_managed_mask(lines)) if x["name"] == node)
+        at = next(i for i in range(sec["start"] + 1, sec["end"]) if _cfgr_kv(lines[i]))
+        lines[at:at + 1] = own
+    else:
+        line = _pn_nodes_canon(node, _cfgr_bindport())
+        tail = [] if sc["nodes"] is not None else ["", "[nodes]", line]
+        if sc["nodes"] is not None:
+            lines = _pn_insert_in_section(lines, sc["nodes"], [line])
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", f"[{node}](node-main)"] + own + tail
+    lines = _pn_tidy_into(lines, notes, _cfgr_bindport())
+    usb = _bld_new_node_usb(node, sample, notes)
+    if usb:
+        changes[_BLD_SIMPLEUSB] = usb
+    reg = _bld_new_node_register(node, notes)
+    if reg:
+        changes[_CFGR_RPT_HTTP] = reg
+    if _CFGR_ALLMON not in changes:
+        _pn_allmon(changes, notes, [node], [])
+    mod_b = _cfgr_read(_CFGR_MOD)
+    if mod_b is not None:
+        ml = _cfgr_lines(mod_b.decode("utf-8", "replace"))
+        if _cfgr_module_state(ml, "chan_simpleusb") not in ("load", "require", "preload"):
+            changes[_CFGR_MOD] = (mod_b, _cfgr_join(_bld_module_set(ml, "chan_simpleusb", "load")).encode("utf-8"))
+    changes[_CFGR_RPT] = (rpt_b, _cfgr_join(lines).encode("utf-8"))
+    head = [f"Node {node} on SimpleUSB, " + (f"made from ASL3's sample node {_BLD_SAMPLE_NODE}:" if sample else "added:")]
+    res = _pn_finish(changes, f"adding node {node}", apply, head, notes)
+    res["output"] = res["output"].replace("Use the ASL3 Restart button below when ready.", "The Restart the services step does it.")
+    return res
+
+def _bld_ext_node_off(form: dict, public: list[str]) -> bool:
+    c = globals().get("_cfg")
+    if c is None:
+        return False
+    found = parse_extensions_conf(c)
+    if not found["node_used"] or found["node"] == form.get("node"):
+        return False
+    return len(public) <= 1 or not found["node"]
+
 def _bld_run_identity(form: dict, preview: bool) -> tuple[bool, list[str]]:
     lines: list[str] = []
     ok = True
@@ -36940,7 +37066,12 @@ def _bld_run_identity(form: dict, preview: bool) -> tuple[bool, list[str]]:
         if len(public) == 1:
             steps.append(("node " + public[0] + " -> " + form["node"], {"group": "node", "node": public[0], "value": form["node"]}))
         elif not public:
-            lines.append("No node stanza in rpt.conf yet, so the node number is left alone.")
+            res = _bld_new_node(form, not preview)
+            lines += [f"== node {form['node']} =="] + _bld_out(res)
+            if not res.get("success"):
+                return False, lines
+            if preview:
+                lines.append("The callsign and IDs below are compared with the files as they are now.")
         else:
             lines.append("rpt.conf has more than one public node: change the node number on the Config tab, Identity card.")
     for group, want, fids in _bld_identity_wants(form):
@@ -36953,13 +37084,20 @@ def _bld_run_identity(form: dict, preview: bool) -> tuple[bool, list[str]]:
                     steps.append((f"{r['label']} ({r['file']})", {"group": "alone", "rid": r["rid"], "value": want}))
         else:
             steps.append((group, {"group": group, "value": want, "callsign": want}))
-    if not steps:
+    ext_off = _bld_ext_node_off(form, public)
+    if not steps and not lines and not ext_off:
         lines.append("Nothing to change.")
     for name, payload in steps:
         res = _cfgr_act_id_set(payload, not preview)
         ok = ok and bool(res.get("success"))
         lines += [f"== {name} =="] + _bld_out(res)
-    if not preview and steps:
+    if ext_off and preview:
+        lines += ["== NODE in extensions.conf ==", f"NODE = {form['node']} would be written: the dialplan uses ${{NODE}}."]
+    elif ext_off and _bld_ext_node_off(form, public):
+        res = action_set_ext_node(_cfg, form["node"])
+        ok = ok and bool(res.get("success"))
+        lines += ["== NODE in extensions.conf =="] + _bld_out(res)
+    if not preview and lines and lines != ["Nothing to change."]:
         lines.append("Restart the services afterwards (the Restart the services step).")
     return ok, lines
 
@@ -37555,6 +37693,36 @@ def _bld_ready_state(stages: list[dict], mode: str, up: bool, age: float | None,
         return "todo", "Not ready: " + "; ".join(bad) + "."
     return "done", f"IAX answers on {port}/udp" + ("" if mode == "none" else ", the tunnel handshake is fresh") + ", no restart pending."
 
+_BLD_FINAL_WAIT = "Runs when the steps above are done."
+
+def _bld_final_list(force: bool = False) -> list[str]:
+    tabs = dict(tab_warnings(force))
+    ready_at = _bld_marks_load().get("ready_at")
+    if not isinstance(ready_at, int) or _bt_btime() <= ready_at:
+        tabs.pop("boot", None)
+    names = {t[0]: t[1] for t in TABS}
+    return [f"{names.get(t, t)}: {m}" for t, msgs in tabs.items() for m in msgs]
+
+def _bld_final_state(stages: list[dict]) -> tuple[str, str]:
+    if any(x["state"] not in ("done", "warn") for x in stages):
+        return "todo", _BLD_FINAL_WAIT
+    left = _bld_final_list()
+    if not left:
+        return "done", "No tab has a warning."
+    more = f" And {len(left) - 3} more: press Run to list them all." if len(left) > 3 else ""
+    return "warn", f"{len(left)} warning(s) left. " + " ".join(left[:3]) + more
+
+def _bld_run_final() -> tuple[bool, list[str]]:
+    left = _bld_final_list(True)
+    return True, left or ["No tab has a warning."]
+
+def _bld_soft_wiring() -> list[str]:
+    try:
+        ambe = _cfgr_ambe_state()[0]
+        return _cfgr_port_clashes()[0] + _cfgr_gateway_pairs()[1] + ([ambe] if ambe else [])
+    except Exception:
+        return ["could not check the port clashes and gateway pairs"]
+
 def _bld_iax_state(form: dict) -> tuple[str, str]:
     want = form.get("iax_port", "")
     cur = _cfgr_bindport()
@@ -37617,7 +37785,7 @@ def _bld_run_preset(profile: str, preview: bool, iax_port: str = "") -> tuple[bo
              for ln in _bld_out(res)]
     return bool(res.get("success")), lines
 
-_BLD_RUNNABLE = frozenset({"iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
+_BLD_RUNNABLE = frozenset({"iax_port", "final", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
                            "asl3", "dvs", "m17", "svx", "tunnel", "reboot", "ports", "preset"})
 _BLD_PREVIEWABLE = frozenset({"iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "wiring", "svx_wire", "radio", "ports", "preset"})
 _BLD_RUN_MAX_LINES = 120
@@ -37698,7 +37866,7 @@ def _bld_run_radio(form: dict, cards: list[dict], preview: bool) -> tuple[bool, 
     old = _bld_read(_BLD_SIMPLEUSB)
     new = _bld_devstr_edit(old, node, pick) if old else None
     if new is None:
-        return False, [f"No [{node}] stanza in {_BLD_SIMPLEUSB}: apply the ASL3 config first."]
+        return False, [f"No [{node}] stanza in {_BLD_SIMPLEUSB}: run the step that sets the node number first."]
     if new == old:
         return True, ["devstr already says " + pick + ". Nothing to change."]
     diff = list(difflib.unified_diff(old.splitlines(), new.splitlines(), "now: " + _BLD_SIMPLEUSB, "after: " + _BLD_SIMPLEUSB, lineterm=""))
@@ -37749,6 +37917,8 @@ def _bld_act_run_stage(payload: dict) -> dict:
             elif sid == "boot":
                 res = action_boot_order_apply()
                 ok, lines = bool(res.get("success")), _bld_out(res)
+            elif sid == "final":
+                ok, lines = _bld_run_final()
             elif sid == "wiring":
                 ok, lines = _bld_run_wiring(preview, ("ext", "nodes", "refs"))
             elif sid == "svx_wire":
@@ -38058,6 +38228,8 @@ def _bld_rest_worker(key: str, profile: str, payload: dict) -> dict:
         nxt = next((s for s in st["stages"] if s["state"] in ("todo", "locked")), None)
         if nxt is None:
             rb = next((x for x in st["stages"] if x["id"] == "reboot"), {})
+            if any(x["id"] == "final" and x["state"] == "warn" for x in st["stages"]):
+                _job_append_output(key, "== Final check: warnings left ==\n" + "\n".join(_bld_final_list()) + "\n")
             tail = "Every step is done." + (" Reboot now, then open this tab again." if str(rb.get("detail", "")).startswith("Marked ready") else "")
             break
         if nxt["state"] == "locked":
