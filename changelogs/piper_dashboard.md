@@ -1,6 +1,15 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_22_20261224.py`.
+Current file: `piper_dashboard_v0_9_23_20261224.py`.
+
+## 0.9.23 (2026-12-24)
+
+From an outside audit:
+
+- A keyed transmission with no sound in it shows "(silence)" and is not given to the speech engine, which tends to invent text for it.
+- An upload from someone not signed in is refused before the file is read.
+- Uploaded text files are written whole or not at all.
+- Removed the hidden Self-update card, which had nothing behind it.
 
 ## 0.9.22 (2026-12-24)
 

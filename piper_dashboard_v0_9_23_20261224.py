@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.22"
+VERSION = "0.9.23"
 
 import argparse
 import configparser
@@ -21,6 +21,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import array
 import threading
 import time
 import urllib.error
@@ -705,6 +706,7 @@ WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noder
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
+STT_SILENCE_LEVEL = 200
 STT_NET_KEEP = 600
 STT_OVER_GAP_SEC = 1.5
 STT_BATCH_BYTES = 28 * 16000
@@ -746,6 +748,11 @@ def stt_engine():
     if not exe or not model:
         return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)."
     return (exe, model), ""
+
+
+def is_silent(pcm):
+    frames = array.array("h", pcm[:len(pcm) // 2 * 2])
+    return all(sum(map(abs, frames[i:i + 160])) < STT_SILENCE_LEVEL * 160 for i in range(0, len(frames), 160))
 
 
 def stt_audio_ctx(pcm_bytes):
@@ -906,7 +913,7 @@ class Listener:
             self.items = (self.items + [item])[-(STT_NET_KEEP if self.net else STT_KEEP):]
         began = time.monotonic()
         try:
-            text = run_stt(self.engine, pcm)
+            text = "(silence)" if is_silent(pcm) else run_stt(self.engine, pcm)
             state = "done"
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             text, state = str(e), "failed"
@@ -1636,14 +1643,6 @@ a { color: var(--blue); }
 <button id="blic" class="sec">Check licenses</button>
 <div id="licout"></div>
 </fieldset>
-<fieldset id="updbox" hidden><legend>Self-update</legend>
-<label for="updfile">New piper_dashboard.py</label>
-<input id="updfile" type="file" accept=".py">
-<label for="updtok">Update token</label>
-<input id="updtok" type="password" autocomplete="off">
-<label><input id="updrs" type="checkbox" checked style="width:auto"> Restart service after staging</label>
-<button id="upd" class="sec">Stage update</button>
-</fieldset>
 <div id="jobtxt"></div>
 <progress id="jp" max="100" hidden></progress>
 <pre id="joblog" hidden></pre>
@@ -1827,7 +1826,6 @@ async function loadEngine() {
     radio = r;
     $('radiobox').hidden = !r.enabled;
     curVersion = s.version;
-    $('updbox').hidden = !(s.update && s.update.enabled);
     const ns = $('node');
     if (r.enabled && ns.options.length !== r.nodes.length) {
       ns.textContent = '';
@@ -2144,38 +2142,6 @@ $('bcat').onclick = async () => {
     showJob('Catalog failed: ' + e.message, true);
   }
   $('bcat').disabled = false;
-};
-
-async function waitRestart() {
-  for (let i = 0; i < 40; i++) {
-    await new Promise(r => setTimeout(r, 1500));
-    try {
-      const s = await getJSON('/api/status');
-      if (s.version !== curVersion) { location.reload(); return; }
-    } catch (e) { /* server restarting */ }
-  }
-  showJob('Restart not confirmed, check the service', true);
-}
-$('upd').onclick = async () => {
-  const f = $('updfile').files[0];
-  if (!f || !$('updtok').value) { showJob('Pick a .py file and enter the token', true); return; }
-  $('upd').disabled = true;
-  try {
-    const r = await fetch('/api/update', {
-      method: 'POST',
-      headers: { 'X-Update-Token': $('updtok').value, 'X-Restart': $('updrs').checked ? '1' : '0' },
-      body: f
-    });
-    if (r.status === 401) showLogin();
-  const j = await r.json();
-    if (!r.ok) throw new Error(j.message || j.error || r.statusText);
-    showJob('Staged ' + j.staged + (j.restarting ? ', restarting...' : ' (restart the service to apply)'));
-    if (j.restarting) waitRestart();
-  } catch (e) {
-    showJob('Update failed: ' + e.message, true);
-  }
-  $('updtok').value = '';
-  $('upd').disabled = false;
 };
 
 $('ieng').onclick = async () => {
@@ -3093,6 +3059,9 @@ class Handler(BaseHTTPRequestHandler):
         if length > limit:
             self.close_connection = True
             return self._json(413, {"error": "request too large"})
+        if path == "/api/upload" and not self.authed():
+            self.close_connection = True
+            return self._json(401, {"message": "login required", "login": True})
         raw = self.rfile.read(length)
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             return self._json(403, {"message": "forbidden"})
@@ -3196,7 +3165,13 @@ class Handler(BaseHTTPRequestHandler):
             raw.decode("utf-8")
         except UnicodeDecodeError:
             return self._json(400, {"error": "file must be UTF-8 text"})
-        (Path(CFG["workdir"]) / name).write_bytes(raw)
+        target = Path(CFG["workdir"]) / name
+        part = target.with_name(name + ".part")
+        try:
+            part.write_bytes(raw)
+            os.replace(part, target)
+        except OSError as e:
+            return self._json(500, {"message": "write failed: %s" % e})
         self._json(200, {"name": name})
 
     def handle_catalog(self):
@@ -3799,6 +3774,10 @@ def run_selftests():
                     M.CFG.update(saved)
                     M.configured_preload = keep
 
+        def test_keyed_silence_is_not_read(self):
+            self.assertTrue(M.is_silent(bytes(16000)))
+            self.assertFalse(M.is_silent(bytes(16000) + b"\x00\x10" * 160))
+
         def test_speech_model_defaults_to_base(self):
             good = M.default_values("0.0.0.0", 8765)
             self.assertEqual(good["stt_model"], "base.en")
@@ -3906,7 +3885,7 @@ def run_selftests():
             M.CFG.clear()
             M.CFG.update(voices=cls.tmp + "/v", workdir=cls.tmp + "/i", outdir=cls.tmp + "/o", venv=cls.tmp + "/nov",
                          voices_base="http://127.0.0.1:9", radio_nodes=[], radio_sounds="", radio_max_seconds=60,
-                         asterisk="false", update_token="", update_dir=cls.tmp + "/upd")
+                         asterisk="false")
             M.ENG = M.Engine(cls.tmp + "/v", False)
             cls.srv = M.ThreadingHTTPServer(("127.0.0.1", 0), M.Handler)
             cls.srv.daemon_threads = True
@@ -4193,7 +4172,7 @@ def run_selftests():
 
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
-            clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
+            clips = [((7, 1000.0, b"\x00\x10" * 16000), ""), (None, "")]
             M.talker_clip = lambda after, quiet, floor: clips.pop(0) if clips else (None, "")
             M.run_stt = lambda engine, pcm: "kilo delta eight"
             M.stt_engine = lambda: (("whisper-cli", "m.bin"), "")
@@ -4218,7 +4197,7 @@ def run_selftests():
 
         def test_net_mode_keeps_overs_apart(self):
             saved = (M.talker_clip, M.run_stt)
-            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1040.0, bytes(160000))}
+            clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1040.0, b"\x00\x10" * 80000)}
             runs = []
             M.talker_clip = lambda after, quiet, floor, net=False: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
@@ -4234,7 +4213,7 @@ def run_selftests():
 
         def test_waiting_pieces_are_read_in_one_run(self):
             saved = (M.talker_clip, M.run_stt)
-            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1020.0, bytes(160000))}
+            clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1020.0, b"\x00\x10" * 80000)}
             runs = []
             M.talker_clip = lambda after, quiet, floor: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
