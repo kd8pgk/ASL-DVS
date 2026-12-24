@@ -1,6 +1,13 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_4_20261222.py`. Newest entries first.
+Current file: `sysmon_v6_14_5_20261224.py`. Newest entries first.
+
+## 6.14.5 (2026-12-24)
+
+Package installs show a progress bar and say when they stop moving. This is a release: how apt is run changed.
+
+- **Installs from SysMon** (module reinstall, name announcer, mtr): the output ends with apt's percentage as a bar, and after 20 s with nothing new "No data for N s. It may have stalled." Nothing is stopped by the warning.
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 6.14.4 (2026-12-22)
 

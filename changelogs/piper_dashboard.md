@@ -1,6 +1,14 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_29_20261224.py`.
+Current file: `piper_dashboard_v0_10_0_20261224.py`.
+
+## 0.10.0 (2026-12-24)
+
+Installs show a progress bar and say when they stop moving. This is a release: how installs run changed.
+
+- **Engine install:** pip's output as before, with the seconds elapsed, and after 120 s with nothing new "No data for N s. It may have stalled." (pip can be quiet while it downloads a large package). Nothing is stopped by the warning.
+- **Voice download:** a percentage bar, and the stall warning after 20 s with no data.
+- A timed-out install now also stops the programs it started.
 
 ## 0.9.29 (2026-12-24)
 

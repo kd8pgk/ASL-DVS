@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install_all.sh  v7.10.0  (2026-12-11)
+# install_all.sh  v7.11.0  (2026-12-24)
 
 set -euo pipefail
 
@@ -16,6 +16,91 @@ warn() { echo "${YEL}  ⚠ ${RST}$*"; }
 die()  { echo "${RED}  ✘ ${RST}$*" >&2; exit 1; }
 hdr()  { echo; echo "${BLD}${CYN}══ $* ${RST}"; }
 sep()  { echo "  ${CYN}──────────────────────────────────────────${RST}"; }
+
+STALL_SEC="${ASL_DVS_STALL_SEC:-20}"
+STEP_N=0
+STEP_M=0
+
+progress_bar() {
+    local pct="$1" full i out=""
+    (( pct < 0 )) && pct=0
+    (( pct > 100 )) && pct=100
+    full=$(( pct / 5 ))
+    for (( i = 0; i < 20; i++ )); do
+        if (( i < full )); then out+="█"; else out+="░"; fi
+    done
+    printf '%s %3d%%' "${out}" "${pct}"
+}
+
+progress_watch() {
+    local label="$1" tty="$2" line="" part="" pct=-1 now start moved said=0 shown rc drawn=false
+    local status_re='^(dlstatus|pmstatus):[^:]*:([0-9]+)(\.[0-9]+)?:' git_re='(Receiving|Resolving|Updating|Unpacking) [a-z]+: +([0-9]+)%'
+    printf -v start '%(%s)T' -1
+    moved=${start}
+    while true; do
+        part=""
+        if IFS= read -r -t 1 part; then rc=0; else rc=$?; fi
+        printf -v now '%(%s)T' -1
+        line+="${part}"
+        if (( rc == 0 )) || { (( rc <= 128 )) && [[ -n "${line}" ]]; }; then
+            if [[ "${line}" =~ ${status_re} ]]; then
+                (( 10#${BASH_REMATCH[2]} != pct )) && moved=${now}
+                pct=$(( 10#${BASH_REMATCH[2]} ))
+            else
+                [[ "${line}" =~ ${git_re} ]] && pct=$(( 10#${BASH_REMATCH[2]} ))
+                [[ "${drawn}" == true ]] && printf '\r\033[K'
+                drawn=false
+                printf '%s\n' "${line}"
+                moved=${now}
+            fi
+            line=""
+        fi
+        (( rc != 0 && rc <= 128 )) && break
+        shown="${label}"
+        (( STEP_M > 0 )) && shown="step ${STEP_N} of ${STEP_M}: ${label}"
+        if (( pct >= 0 )); then
+            shown="$(progress_bar "${pct}")  ${shown}"
+        elif (( STEP_M > 0 )); then
+            shown="$(progress_bar $(( (STEP_N - 1) * 100 / STEP_M )))  ${shown}"
+        fi
+        shown+="  $(( now - start ))s"
+        if (( now - moved >= STALL_SEC )); then
+            shown+="  ${YEL}No data for $(( now - moved ))s. It may have stalled.${RST}"
+        fi
+        if [[ "${tty}" == true ]]; then
+            printf '\r\033[K  %s' "${shown}"
+            drawn=true
+        elif (( now - said >= STALL_SEC && now - start >= STALL_SEC )); then
+            printf '  %s\n' "${shown}"
+            said=${now}
+        fi
+    done
+    [[ "${drawn}" == true ]] && printf '\r\033[K'
+    return 0
+}
+
+next_step() { STEP_N=$(( STEP_N + 1 )); }
+
+run_step() {
+    local label="$1" tty=false rc=0
+    shift
+    [[ -t 1 ]] && tty=true
+    { "$@"; } > >(stdbuf -oL tr '\r' '\n' | progress_watch "${label}" "${tty}") 2>&1 || rc=$?
+    wait "${!:-}" 2>/dev/null || true
+    return "${rc}"
+}
+
+git_clone_repo() {
+    GIT_TERMINAL_PROMPT=0 git clone --progress --depth 1 --filter=blob:none --no-checkout "$1" "$2"
+}
+
+git_fetch_commit() {
+    GIT_TERMINAL_PROMPT=0 git -C "${FETCH_REPO}" fetch --progress --depth 1 --filter=blob:none origin "$1"
+}
+
+git_show_to() {
+    GIT_TERMINAL_PROMPT=0 git -C "${FETCH_REPO}" show "$1" > "$2"
+}
 
 NONINTERACTIVE=false
 DOWNLOAD=true
@@ -367,10 +452,10 @@ apt_install() {
         return 1
     fi
     if [[ "${APT_UPDATED}" != "true" ]]; then
-        apt-get update -qq || return 1
+        run_step "Updating package lists" apt-get -o APT::Status-Fd=1 update || return 1
         APT_UPDATED=true
     fi
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
+    DEBIAN_FRONTEND=noninteractive run_step "Installing $*" apt-get -o APT::Status-Fd=1 install -y "$@"
 }
 
 ensure_git() {
@@ -471,8 +556,7 @@ open_repo() {
     FETCH_DIR="$(mktemp -d /tmp/asl_dvs_fetch.XXXXXX)" || return 1
     FETCH_REPO="${FETCH_DIR}/repo"
     info "Connecting to github.com/${GH_REPO} (${GH_CHANNEL} channel)…"
-    if ! GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 --filter=blob:none --no-checkout \
-            "${ASL_DVS_GIT_URL:-https://github.com/${GH_REPO}.git}" "${FETCH_REPO}" 2>/dev/null; then
+    if ! run_step "Connecting to GitHub" git_clone_repo "${ASL_DVS_GIT_URL:-https://github.com/${GH_REPO}.git}" "${FETCH_REPO}"; then
         warn "Could not reach github.com/${GH_REPO} — no files downloaded"
         return 1
     fi
@@ -505,7 +589,7 @@ fetch_tool() {
             if ! name_matches "${file}" "${pattern}" "${exclude}"; then
                 warn "${label}: the stable list names ${file}, which is not a ${label} file — not downloaded"
                 return 1
-            elif ! GIT_TERMINAL_PROMPT=0 git -C "${FETCH_REPO}" fetch -q --depth 1 --filter=blob:none origin "${commit}" 2>/dev/null; then
+            elif ! run_step "${label}: fetching ${file}" git_fetch_commit "${commit}"; then
                 warn "${label}: could not fetch the stable build (${file}) — not downloaded"
                 return 1
             elif [[ "$(git -C "${FETCH_REPO}" rev-parse "${commit}:${file}" 2>/dev/null)" != "${blob}" ]]; then
@@ -536,7 +620,7 @@ fetch_tool() {
     fi
     mkdir -p "${lib_dir}" || return 1
     tmp="$(mktemp "${FETCH_DIR}/dl.XXXXXX")"
-    if ! GIT_TERMINAL_PROMPT=0 git -C "${FETCH_REPO}" show "${rev}:${file}" > "${tmp}" 2>/dev/null || [[ ! -s "${tmp}" ]]; then
+    if ! run_step "${label}: downloading ${file}" git_show_to "${rev}:${file}" "${tmp}" || [[ ! -s "${tmp}" ]]; then
         warn "${label}: download of ${file} failed"
         rm -f -- "${tmp}"
         return 1
@@ -1529,7 +1613,7 @@ manuals_install() {
     for row in "${rows[@]}"; do
         read -r blob size name why <<< "${row}"
         tmp="$(mktemp "${FETCH_DIR}/doc.XXXXXX")"
-        if ! GIT_TERMINAL_PROMPT=0 git -C "${FETCH_REPO}" show "HEAD:docs/${name}" > "${tmp}" 2>/dev/null; then
+        if ! run_step "Downloading manual ${name}" git_show_to "HEAD:docs/${name}" "${tmp}"; then
             warn "Manual ${name}: download failed"
             rm -f -- "${tmp}"
             failed=$((failed + 1))
@@ -2374,10 +2458,18 @@ else
     done
 fi
 
+for _c in "${INSTMON_CHOSEN}" "${DASH_CHOSEN}" "${SYSMON_CHOSEN}" "${WIFIMON_CHOSEN}" "${HELPER_CHOSEN}" "${NODELISTEN_CHOSEN}"; do
+    [[ -n "${_c}" ]] && STEP_M=$(( STEP_M + 1 ))
+done
+for _k in "${OPT_KEYS[@]}"; do
+    [[ -n "${OPT_CHOSEN[${_k}]:-}" ]] && STEP_M=$(( STEP_M + 1 ))
+done
+
 if [[ -n "${INSTMON_CHOSEN}" ]]; then
     hdr "Installing instmon"
     info "Delegating to: python3 $(basename "${INSTMON_CHOSEN}") --install"
-    python3 "${INSTMON_CHOSEN}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${INSTMON_CHOSEN}")" python3 "${INSTMON_CHOSEN}" --install \
         || die "instmon --install failed — see output above"
     ok "instmon installed, enabled, and restarted"
 fi
@@ -2413,7 +2505,8 @@ if [[ -n "${DASH_CHOSEN}" ]]; then
     _dash_svc0="${DASH_SERVICE}"
     hold_begin "${_dash_svc0}" "${_dash_exists}"
     info "Delegating to: python3 $(basename "${DASH_CHOSEN}") --install"
-    python3 "${DASH_CHOSEN}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${DASH_CHOSEN}")" python3 "${DASH_CHOSEN}" --install \
         || die "Dashboard --install failed — see output above"
     DASH_SERVICE="$(dash_service)"
     hold_end "${_dash_svc0}" "Dashboard" "${DASH_SERVICE}"
@@ -2438,7 +2531,8 @@ if [[ -n "${SYSMON_CHOSEN}" ]]; then
 
     hold_begin "${SYSMON_SERVICE}" "${_sysmon_exists}"
     info "Delegating to: python3 $(basename "${SYSMON_CHOSEN}") --install"
-    python3 "${SYSMON_CHOSEN}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${SYSMON_CHOSEN}")" python3 "${SYSMON_CHOSEN}" --install \
         || die "SysMon --install failed — see output above"
     ok "SysMon installed, enabled, and restarted"
     hold_end "${SYSMON_SERVICE}" "SysMon"
@@ -2448,7 +2542,8 @@ if [[ -n "${WIFIMON_CHOSEN}" ]]; then
     hdr "Installing wifimon"
     hold_begin "${WIFIMON_SERVICE}" "${_wifimon_exists}"
     info "Delegating to: python3 $(basename "${WIFIMON_CHOSEN}") --install"
-    python3 "${WIFIMON_CHOSEN}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${WIFIMON_CHOSEN}")" python3 "${WIFIMON_CHOSEN}" --install \
         || die "wifimon --install failed — see output above"
     ok "wifimon installed, enabled, and restarted"
     hold_end "${WIFIMON_SERVICE}" "wifimon"
@@ -2458,7 +2553,8 @@ if [[ -n "${HELPER_CHOSEN}" ]]; then
     hdr "Installing 44helper"
     hold_begin "${HELPER_SERVICE}" "${_helper_exists}"
     info "Delegating to: python3 $(basename "${HELPER_CHOSEN}") --install"
-    python3 "${HELPER_CHOSEN}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${HELPER_CHOSEN}")" python3 "${HELPER_CHOSEN}" --install \
         || die "44helper --install failed — see output above"
     ok "44helper installed, enabled, and restarted"
     hold_end "${HELPER_SERVICE}" "44helper"
@@ -2480,7 +2576,8 @@ if [[ -n "${NODELISTEN_CHOSEN}" ]]; then
     _nl_svc0="${NODELISTEN_SERVICE}"
     hold_begin "${_nl_svc0}" "${_nodelisten_exists}"
     info "Delegating to: python3 $(basename "${NODELISTEN_CHOSEN}") --install"
-    python3 "${NODELISTEN_CHOSEN}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${NODELISTEN_CHOSEN}")" python3 "${NODELISTEN_CHOSEN}" --install \
         || die "Node Talker --install failed — see output above"
     ok "Node Talker installed, enabled, and restarted"
     hold_end "${_nl_svc0}" "Node Talker" "${NODELISTEN_SERVICE}"
@@ -2502,7 +2599,8 @@ for _k in "${OPT_KEYS[@]}"; do
     fi
     hold_begin "${OPT_SERVICE[${_k}]}" "${OPT_EXISTS[${_k}]:-false}"
     info "Delegating to: python3 $(basename "${OPT_CHOSEN[${_k}]}") --install"
-    python3 "${OPT_CHOSEN[${_k}]}" --install \
+    next_step
+    PYTHONUNBUFFERED=1 run_step "Installing $(basename "${OPT_CHOSEN[${_k}]}")" python3 "${OPT_CHOSEN[${_k}]}" --install \
         || die "${_label} --install failed — see output above"
     ok "${_label} installed, enabled, and restarted"
     hold_end "${OPT_SERVICE[${_k}]}" "${_label}"

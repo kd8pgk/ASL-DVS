@@ -40,7 +40,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.23.2"
+VERSION = "0.24.0"
 DATE_STR = "2026-12-14"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -6386,31 +6386,98 @@ def enc_sweep(d):
     return n
 
 
-_enc_job = {"running": False, "key": "", "lines": deque(maxlen=400), "rc": None}
+_enc_job = {"running": False, "key": "", "lines": deque(maxlen=400), "rc": None, "bar": ""}
 _enc_job_lock = threading.Lock()
+
+
+def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
+    import codecs
+    import os
+    import re
+    import select
+    import signal
+    import subprocess
+    import time
+    status_re = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+    argv = list(argv)
+    if argv and os.path.basename(argv[0]) == "apt-get":
+        argv[1:1] = ["-o", "APT::Status-Fd=1"]
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    except OSError as exc:
+        line_cb("could not run %s: %s" % (argv[0], exc))
+        return 127
+    fd = proc.stdout.fileno()
+    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+    start = moved = time.monotonic()
+    pending, pct, shown, timed_out = "", None, 0.0, False
+    while True:
+        ready = select.select([fd], [], [], 1.0)[0]
+        now = time.monotonic()
+        if ready:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            parts = re.split(r"[\r\n]", pending + decode(chunk))
+            pending = parts.pop()
+            for line in parts:
+                m = status_re.match(line)
+                if m:
+                    if int(m.group(1)) != pct:
+                        pct, moved = min(100, int(m.group(1))), now
+                elif line.strip():
+                    moved = now
+                    line_cb(line)
+        elif proc.poll() is not None:
+            break
+        if now - shown >= 1.0:
+            shown = now
+            text = "\u25b6 "
+            if pct is not None:
+                full = pct // 5
+                text += "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % pct
+            text += "%d s" % (now - start)
+            if now - moved >= stall:
+                text += "  No data for %d s. It may have stalled." % (now - moved)
+            status_cb(text, pct)
+        if now - start > timeout:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            break
+    if pending.strip() and not status_re.match(pending):
+        line_cb(pending)
+    proc.stdout.close()
+    rc = proc.wait()
+    status_cb("", None)
+    if timed_out:
+        line_cb("timed out after %d s and was stopped" % timeout)
+        return 124
+    return rc
+
+
+def _apt_script(pkgs):
+    return ("export DEBIAN_FRONTEND=noninteractive; "
+            "echo '$ apt-get update'; apt-get -o APT::Status-Fd=1 update -q -o DPkg::Lock::Timeout=120 || exit 1; echo; "
+            f"echo '$ apt-get install -y --no-install-recommends {pkgs}'; "
+            f"apt-get -o APT::Status-Fd=1 install -y --no-install-recommends -o DPkg::Lock::Timeout=120 {pkgs} || exit 1")
 
 
 def _enc_install_run(key):
     pkgs = ENCODERS[key]["pkgs"]
-    script = ("export DEBIAN_FRONTEND=noninteractive; "
-              "echo '$ apt-get update'; apt-get update -q -o DPkg::Lock::Timeout=120 || exit 1; echo; "
-              f"echo '$ apt-get install -y --no-install-recommends {pkgs}'; "
-              f"apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 {pkgs} || exit 1")
-    cmd = ["sh", "-c", script]
-    tmo = shutil.which("timeout")
-    if tmo:
-        cmd = [tmo, str(ENCODER_INSTALL_SEC)] + cmd
-    rc = 1
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                text=True, errors="replace")
-        for line in proc.stdout:
-            with _enc_job_lock:
-                _enc_job["lines"].append(line.rstrip("\n")[:300])
-        rc = proc.wait()
-    except OSError as exc:
+
+    def line(text):
         with _enc_job_lock:
-            _enc_job["lines"].append(f"could not run apt-get: {exc}")
+            _enc_job["lines"].append(text[:300])
+
+    def status(text, pct):
+        with _enc_job_lock:
+            _enc_job["bar"] = text
+
+    rc = stream_job(["sh", "-c", _apt_script(pkgs)], line, status, ENCODER_INSTALL_SEC)
     found = bool(encoder_path(key))
     with _enc_job_lock:
         _enc_job["lines"].append("")
@@ -6438,7 +6505,7 @@ def encoder_install(body):
     with _enc_job_lock:
         if _enc_job["running"]:
             return {"ok": False, "error": "An install is already running."}
-        _enc_job.update(running=True, key=key, rc=None)
+        _enc_job.update(running=True, key=key, rc=None, bar="")
         _enc_job["lines"].clear()
     threading.Thread(target=_enc_install_run, args=(key,), name="enc-install", daemon=True).start()
     return {"ok": True, "message": f"Installing {ENCODERS[key]['pkgs']}..."}
@@ -6446,7 +6513,7 @@ def encoder_install(body):
 
 def encoder_view():
     with _enc_job_lock:
-        job = {"running": _enc_job["running"], "key": _enc_job["key"], "rc": _enc_job["rc"], "lines": list(_enc_job["lines"])}
+        job = {"running": _enc_job["running"], "key": _enc_job["key"], "rc": _enc_job["rc"], "lines": list(_enc_job["lines"]), "bar": _enc_job["bar"]}
     with _enc_lock:
         st = {"queued": len(_enc["pending"]), "current": _enc["current"], "done": _enc["done"],
               "failed": _enc["failed"], "last": _enc["last"]}
@@ -7469,7 +7536,7 @@ def transcribe_cancel(body=None):
     return {"ok": True, "message": "Cancelled." if waiting or proc is not None else "Nothing was running."}
 
 
-_wh_job = {"running": False, "lines": deque(maxlen=400), "rc": None, "model": "", "echo": False}
+_wh_job = {"running": False, "lines": deque(maxlen=400), "rc": None, "model": "", "echo": False, "bar": "", "moved": 0.0}
 _wh_job_lock = threading.Lock()
 
 
@@ -7478,7 +7545,17 @@ def _wh_line(text):
         _wh_job["lines"].append(str(text)[:300])
         echo = _wh_job["echo"]
     if echo:
+        if sys.stdout.isatty():
+            print("\r\033[K", end="")
         print(f"  {text}", flush=True)
+
+
+def _wh_status(text, pct):
+    with _wh_job_lock:
+        _wh_job["bar"] = text
+        echo = _wh_job["echo"]
+    if echo and sys.stdout.isatty():
+        print(f"\r\033[K  {text}", end="", flush=True)
 
 
 def _wh_lock_take():
@@ -7517,9 +7594,7 @@ def _mem_total_mb():
 def _wh_build():
     jobs = 1 if _mem_total_mb() < 1500 else 2
     script = (
-        "set -e; export DEBIAN_FRONTEND=noninteractive; "
-        "echo '$ apt-get install build-essential cmake git'; apt-get update -q -o DPkg::Lock::Timeout=120; "
-        "apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 build-essential cmake git ca-certificates; "
+        "set -e; "
         f"rm -rf {WHISPER_SRC}; echo '$ git clone {WHISPER_REPO} ({WHISPER_TAG})'; "
         f"git -c advice.detachedHead=false clone -q --depth 1 --branch {WHISPER_TAG} {WHISPER_REPO} {WHISPER_SRC}; "
         f"test \"$(git -C {WHISPER_SRC} rev-parse HEAD)\" = {WHISPER_COMMIT} || {{ echo 'The download does not match the expected commit.'; exit 1; }}; "
@@ -7529,19 +7604,25 @@ def _wh_build():
         f"nice -n 10 cmake --build {WHISPER_SRC}/build -j {jobs} --target whisper-cli; "
         f"install -D -m 0755 {WHISPER_SRC}/build/bin/whisper-cli {WHISPER_BIN}; rm -rf {WHISPER_SRC}; "
         "echo 'whisper-cli is built.'")
-    cmd = ["sh", "-c", script]
-    tmo = shutil.which("timeout")
-    if tmo:
-        cmd = [tmo, str(WHISPER_INSTALL_SEC)] + cmd
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                text=True, errors="replace")
-        for line in proc.stdout:
-            _wh_line(line.rstrip("\n"))
-        return proc.wait()
-    except OSError as exc:
-        _wh_line(f"could not run the build: {exc}")
-        return 1
+    rc = stream_job(["sh", "-c", _apt_script("build-essential cmake git ca-certificates")],
+                    _wh_line, _wh_status, WHISPER_INSTALL_SEC)
+    if rc != 0:
+        return rc
+    percent = [None]
+
+    def line(text):
+        found = re.match(r"\[\s*(\d+)%\]", text)
+        if found:
+            percent[0] = min(100, int(found.group(1)))
+        _wh_line(text)
+
+    def status(text, pct):
+        if text and percent[0] is not None:
+            full = percent[0] // 5
+            text = "\u25b6 " + "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % percent[0] + text[2:]
+        _wh_status(text, pct)
+
+    return stream_job(["sh", "-c", script], line, status, WHISPER_INSTALL_SEC, stall=300)
 
 
 def _wh_fetch_model(model):
@@ -7563,12 +7644,19 @@ def _wh_fetch_model(model):
                 fh.write(chunk)
                 h.update(chunk)
                 got += len(chunk)
+                share = min(100, got * 100 // (spec["mb"] * 1048576))
+                _wh_status("\u25b6 " + "\u2588" * (share // 5) + "\u2591" * (20 - share // 5) + " %d%%" % share, share)
+                with _wh_job_lock:
+                    _wh_job["moved"] = time.monotonic()
                 if got // step != (got - len(chunk)) // step:
                     _wh_line(f"  {got // 1048576} MB of about {spec['mb']} MB")
     except (urllib.error.URLError, OSError, ValueError) as exc:
         _remove_quiet(part)
         _wh_line(f"The download failed: {getattr(exc, 'reason', exc)}")
         return False
+    _wh_status("", None)
+    with _wh_job_lock:
+        _wh_job["moved"] = 0.0
     if h.hexdigest() != spec["sha1"]:
         _remove_quiet(part)
         _wh_line("The model's checksum is wrong; it was deleted. Try again later.")
@@ -7613,7 +7701,7 @@ def whisper_install(body):
         lock, busy = _wh_lock_take()
         if busy:
             return {"ok": False, "error": busy}
-        _wh_job.update(running=True, rc=None, model=model)
+        _wh_job.update(running=True, rc=None, model=model, bar="", moved=0.0)
         _wh_job["lines"].clear()
     threading.Thread(target=_wh_install_run, args=(model, lock), name="whisper-install", daemon=True).start()
     return {"ok": True, "message": "Installing. Building the speech engine takes a long time on a Pi; the page shows its progress."}
@@ -7633,19 +7721,7 @@ def tr_apt_ready(key):
 
 def _tr_apt_run(key):
     pkgs = TR_APT[key]["pkgs"]
-    script = ("export DEBIAN_FRONTEND=noninteractive; "
-              "echo '$ apt-get update'; apt-get update -q -o DPkg::Lock::Timeout=120 || exit 1; echo; "
-              f"echo '$ apt-get install -y --no-install-recommends {pkgs}'; "
-              f"apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 {pkgs} || exit 1")
-    rc = 1
-    try:
-        proc = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, errors="replace")
-        for line in proc.stdout:
-            _wh_line(line.rstrip("\n"))
-        rc = proc.wait()
-    except OSError as exc:
-        _wh_line(f"could not run apt-get: {exc}")
+    rc = stream_job(["sh", "-c", _apt_script(pkgs)], _wh_line, _wh_status, ENCODER_INSTALL_SEC)
     ok = rc == 0 and tr_apt_ready(key)
     with _wh_job_lock:
         _wh_job["lines"].append("")
@@ -7666,7 +7742,7 @@ def tr_apt_install(body):
     with _wh_job_lock:
         if _wh_job["running"]:
             return {"ok": False, "error": "An install is already running."}
-        _wh_job.update(running=True, rc=None, model="")
+        _wh_job.update(running=True, rc=None, model="", bar="", moved=0.0)
         _wh_job["lines"].clear()
     threading.Thread(target=_tr_apt_run, args=(key,), name="transcribe-apt", daemon=True).start()
     return {"ok": True, "message": f"Installing {TR_APT[key]['pkgs']}..."}
@@ -7704,7 +7780,11 @@ def transcripts_view():
         if len(rows) >= TRANSCRIPT_LIST:
             break
     with _wh_job_lock:
-        job = {"running": _wh_job["running"], "rc": _wh_job["rc"], "lines": list(_wh_job["lines"])}
+        bar = _wh_job["bar"]
+        idle = time.monotonic() - _wh_job["moved"] if _wh_job["moved"] else 0
+        if bar and idle >= 20:
+            bar += "  No data for %d s. It may have stalled." % idle
+        job = {"running": _wh_job["running"], "rc": _wh_job["rc"], "lines": list(_wh_job["lines"]), "bar": bar}
     models = [{"id": k, "label": v["label"], "note": v["note"], "installed": os.path.isfile(whisper_model_path(k))}
               for k, v in WHISPER_MODELS.items()]
     return {"ok": True, "items": rows, "queue": q, "job": job, "engine": bool(whisper_path()), "models": models,
@@ -9914,7 +9994,7 @@ async function loadConv() {
   const c = d.convert;
   $('conv-stat').textContent = (c.current ? 'Converting ' + c.current + '. ' : '') + (c.queued ? c.queued + ' waiting or running. ' : '') +
     (c.done || c.failed ? c.done + ' converted, ' + c.failed + ' failed since Node Recorder started.' : '') + (c.last ? ' Last: ' + c.last : '');
-  const term = $('conv-term'), lines = d.job.lines;
+  const term = $('conv-term'), lines = d.job.bar ? d.job.lines.concat(d.job.bar) : d.job.lines;
   term.classList.toggle('hidden', !lines.length);
   if (lines.length) {
     const atEnd = term.scrollTop + term.clientHeight >= term.scrollHeight - 8;
@@ -10249,7 +10329,7 @@ async function loadTrs() {
   put('trs-key-st', d.claude.key ? 'An API key is saved on this Pi.' : 'No API key is saved: transcripts are speech-to-text only.');
   $('trs-key-test').disabled = !d.claude.key;
   $('trs-key-del').disabled = !d.claude.key;
-  const term = $('trs-term'), lines = d.job.lines;
+  const term = $('trs-term'), lines = d.job.bar ? d.job.lines.concat(d.job.bar) : d.job.lines;
   term.classList.toggle('hidden', !lines.length);
   if (lines.length) {
     const atEnd = term.scrollTop + term.clientHeight >= term.scrollHeight - 8;
@@ -11243,6 +11323,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -11257,7 +11359,7 @@ def render_page(lite=False, packed=False):
         for key, val in (("__CSS__", _CSS), ("__JS__", _JS), ("__ICON_CONNECT__", _ICON_CONNECT), ("__ICON_RECORD__", _ICON_RECORD),
                          ("__ICON_SETUP__", _ICON_SETUP), ("__VERSION__", VERSION), ("__TLS_NOTE__", _TLS_NOTE)):
             html = html.replace(key, val)
-        html = login_ui_inject(html, "pw")
+        html = login_focus_inject(login_ui_inject(html, "pw"), "pw")
         _page = html.encode("utf-8")
     key = (bool(lite), bool(packed))
     body = _page_variants.get(key)
@@ -12098,7 +12200,7 @@ def install_whisper_cli(model):
     if not whisper_path():
         print("  [i] Building whisper.cpp takes an hour or more on a Pi Zero 2 W.")
     with _wh_job_lock:
-        _wh_job.update(running=True, rc=None, model=model, echo=True)
+        _wh_job.update(running=True, rc=None, model=model, echo=True, bar="", moved=0.0)
         _wh_job["lines"].clear()
     _wh_install_run(model, lock)
     rc = _wh_job["rc"] or 0

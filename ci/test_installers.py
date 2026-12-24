@@ -675,7 +675,7 @@ class PrerequisiteTests(InstallerBase):
         self.assertEqual(rc, 0, out[-2500:])
         self.assertEqual(self.unanswered, [])
         self.assertIn("git — needed for downloads from GitHub", out)
-        self.assertIn("install -y -qq git", self.apt_log())
+        self.assertIn("install -y git", self.apt_log())
         self.assertTrue(self.installed("wifimon"))
 
     def test_no_to_git_uses_only_the_files_on_the_pi(self):
@@ -703,7 +703,7 @@ class PrerequisiteTests(InstallerBase):
                                         ("Select wifimon version [a]: ", "")])
         self.assertEqual(rc, 0, out[-2500:])
         self.assertEqual(self.unanswered, [])
-        self.assertIn("install -y -qq iproute2 openssl", self.apt_log())
+        self.assertIn("install -y iproute2 openssl", self.apt_log())
         self.assertIn("Installed: iproute2 openssl", out)
 
     def test_a_run_without_a_terminal_installs_git_as_before_and_only_warns_about_the_rest(self):
@@ -712,7 +712,7 @@ class PrerequisiteTests(InstallerBase):
         rc, out = self.run_installer("--non-interactive", "--core", env={"ASL_DVS_GIT_URL": url, "PATH": path})
         self.assertEqual(rc, 0, out[-2500:])
         self.assertIn("openssl is not installed", out)
-        self.assertIn("install -y -qq git", self.apt_log())
+        self.assertIn("install -y git", self.apt_log())
         self.assertNotIn("openssl", self.apt_log())
         self.assertTrue(self.installed("wifimon"))
 

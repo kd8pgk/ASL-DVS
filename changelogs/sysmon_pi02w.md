@@ -1,6 +1,13 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_113_20261222.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_114_20261224.py`. Newest entries first.
+
+## 6.13.114-pi02w (2026-12-24)
+
+Package installs show a progress bar and say when they stop moving. This is a release: how apt is run changed.
+
+- **Installs from SysMon** (module reinstall): the output ends with apt's percentage as a bar, and after 20 s with nothing new "No data for N s. It may have stalled." Nothing is stopped by the warning.
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 6.13.113-pi02w (2026-12-22)
 

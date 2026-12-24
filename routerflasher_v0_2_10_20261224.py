@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.9"
+VERSION = "0.2.10"
 
 import argparse
 import atexit
@@ -132,7 +132,7 @@ STATE_LOCK = threading.RLock()
 STATE = {}
 SECRET = {"password": ""}
 JOB_LOCK = threading.Lock()
-JOB = {"id": 0, "step": "", "kind": "", "state": "idle", "log": [], "progress": None, "started": 0.0, "ended": 0.0}
+JOB = {"id": 0, "step": "", "kind": "", "state": "idle", "log": [], "progress": None, "status": "", "started": 0.0, "ended": 0.0}
 CANCEL = threading.Event()
 LOOKUP_CACHE = {"t": 0.0, "items": [], "errors": {}, "offline": ""}
 NET_TIMER = {"timer": None}
@@ -388,6 +388,93 @@ def jlog(text):
         JOB["log"].append("%s  %s" % (time.strftime("%H:%M:%S"), text))
         if len(JOB["log"]) > 600:
             del JOB["log"][:100]
+
+
+def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
+    import codecs
+    import os
+    import re
+    import select
+    import signal
+    import subprocess
+    import time
+    status_re = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+    argv = list(argv)
+    if argv and os.path.basename(argv[0]) == "apt-get":
+        argv[1:1] = ["-o", "APT::Status-Fd=1"]
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    except OSError as exc:
+        line_cb("could not run %s: %s" % (argv[0], exc))
+        return 127
+    fd = proc.stdout.fileno()
+    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+    start = moved = time.monotonic()
+    pending, pct, shown, timed_out = "", None, 0.0, False
+    while True:
+        ready = select.select([fd], [], [], 1.0)[0]
+        now = time.monotonic()
+        if ready:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            parts = re.split(r"[\r\n]", pending + decode(chunk))
+            pending = parts.pop()
+            for line in parts:
+                m = status_re.match(line)
+                if m:
+                    if int(m.group(1)) != pct:
+                        pct, moved = min(100, int(m.group(1))), now
+                elif line.strip():
+                    moved = now
+                    line_cb(line)
+        elif proc.poll() is not None:
+            break
+        if now - shown >= 1.0:
+            shown = now
+            text = "\u25b6 "
+            if pct is not None:
+                full = pct // 5
+                text += "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % pct
+            text += "%d s" % (now - start)
+            if now - moved >= stall:
+                text += "  No data for %d s. It may have stalled." % (now - moved)
+            status_cb(text, pct)
+        if now - start > timeout:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            break
+    if pending.strip() and not status_re.match(pending):
+        line_cb(pending)
+    proc.stdout.close()
+    rc = proc.wait()
+    status_cb("", None)
+    if timed_out:
+        line_cb("timed out after %d s and was stopped" % timeout)
+        return 124
+    return rc
+
+
+def jstatus(text, pct):
+    with STATE_LOCK:
+        JOB["status"] = text
+    if pct is not None:
+        jprogress(pct, 100)
+
+
+def japt(argv, env):
+    out = []
+
+    def line(text):
+        out.append(text)
+        jlog(text[:200])
+
+    rc = stream_job(argv, line, jstatus, 900, env)
+    return rc, "\n".join(out)
 
 
 def jprogress(done, total):
@@ -1286,6 +1373,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -1994,13 +2103,12 @@ def job_install_deps():
     jlog("Installing: " + " ".join(miss))
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     argv = ["apt-get", "install", "-y", "--no-install-recommends"] + miss
-    rc, out = run(argv, 900, env=env)
+    rc, out = japt(argv, env)
     if rc != 0 and re.search(r"Unable to locate package|has no installation candidate|404", out):
         jlog("Package lists look old; running apt-get update")
-        run(["apt-get", "update"], 600, env=env)
-        rc, out = run(argv, 900, env=env)
-    for line in out.strip().splitlines()[-12:]:
-        jlog(line[:200])
+        japt(["apt-get", "update"], env)
+        rc, out = japt(argv, env)
+    JOB["progress"] = None
     MISSING_CACHE["at"] = 0.0
     tadd(tests, "apt-get install " + " ".join(miss), rc == 0,
          "finished" if rc == 0 else "failed (exit %d): %s" % (rc, out.strip().splitlines()[-1][:200] if out.strip() else "no output"))
@@ -2707,7 +2815,7 @@ def start_job(kind, step, fn):
     with JOB_LOCK:
         if JOB["state"] == "running":
             return False, "another job is running; wait or cancel it"
-        JOB.update(id=JOB["id"] + 1, step=step, kind=kind, state="running", log=[], progress=None,
+        JOB.update(id=JOB["id"] + 1, step=step, kind=kind, state="running", log=[], progress=None, status="",
                    started=now(), ended=0.0, tests=[])
         CANCEL.clear()
     threading.Thread(target=job_main, args=(kind, step, fn), daemon=True).start()
@@ -2881,7 +2989,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path == "/":
-            return self.send_data(200, login_ui_inject(page_text(), "login-pw"), "text/html; charset=utf-8")
+            return self.send_data(200, login_focus_inject(login_ui_inject(page_text(), "login-pw"), "login-pw"), "text/html; charset=utf-8")
         if path in ("/healthz", "/api/ping"):
             return self.send_json(200, {"ok": True, "version": VERSION})
         name = GET_ROUTES.get(path)
@@ -3005,7 +3113,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_job(self, q):
         with STATE_LOCK:
-            view = {k: JOB.get(k) for k in ("id", "step", "kind", "state", "progress", "started", "ended", "tests")}
+            view = {k: JOB.get(k) for k in ("id", "step", "kind", "state", "progress", "status", "started", "ended", "tests")}
             view["log"] = list(JOB["log"])[-300:]
         self.send_json(200, view)
 
@@ -3341,6 +3449,7 @@ html[data-theme="light"] *{text-shadow:none!important}
     <h3>Live log</h3>
     <div id="jobline" class="hint"></div>
     <div class="bar" id="bar" hidden><div id="barfill"></div></div>
+    <div class="hint" id="jstat" role="status"></div>
     <pre id="log"></pre>
     <div class="row"><a href="/api/log/download" download style="color:var(--blue)">Download the log</a><button id="b-copylive" type="button">Copy last 200</button><span class="hint" id="copylivenote"></span></div>
     <div class="row"><button id="b-cancel" type="button" disabled>Cancel the running job</button><button id="b-restore" type="button">Restore this PC's network now</button><button id="b-reset" class="warn" type="button">Start over</button></div>
@@ -3445,7 +3554,7 @@ try{await navigator.clipboard.writeText(text);note.textContent='Copied '+lines.l
 function copyLog(){return copyLast(FULL.lines,'full log','copynote')}
 function copyLive(){return copyLast((J&&J.log)||[],'live log','copylivenote')}
 function logView(){var lines=(J&&J.log)||[];var pre=$('log');var atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-30;pre.textContent=lines.join('\n');if(atEnd)pre.scrollTop=pre.scrollHeight;
-var run=J&&J.state==='running';$('b-cancel').disabled=!run;var p=J&&J.progress;$('bar').hidden=!(run&&p&&p.total);if(p&&p.total)$('barfill').style.width=Math.min(100,Math.round(100*p.done/p.total))+'%';
+var run=J&&J.state==='running';$('b-cancel').disabled=!run;var p=J&&J.progress;$('bar').hidden=!(run&&p&&p.total);if(p&&p.total)$('barfill').style.width=Math.min(100,Math.round(100*p.done/p.total))+'%';$('jstat').textContent=(run&&J.status)||'';
 if(run)say('Running: '+(J.step||J.kind)+'...');else if(J&&J.state==='failed')say('The last job failed. Read the tests above.',true);else if(J&&J.state==='done')say('Last job finished.')}
 async function refresh(force){if(busy)return;busy=true;try{var a=await Promise.all([api('GET','/api/state'),api('GET','/api/job'),api('GET','/api/firmware/library')]);S=a[0];J=a[1];LIB=a[2].files;
 var sig=JSON.stringify([S,J,LIB,LOOK]);showApp();fillSettings();if(sig!==last||force){last=sig;stepsView();logView()}}catch(e){if(e.message!=='login required')say(e.message,true)}busy=false;

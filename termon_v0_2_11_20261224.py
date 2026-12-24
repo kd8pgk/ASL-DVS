@@ -30,7 +30,7 @@ import urllib.parse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.10"
+VERSION = "0.2.11"
 DATE_STR = "2026-11-13"
 APP_NAME = "Terminal Monitor"
 SERVICE_NAME = "termon.service"
@@ -102,6 +102,28 @@ SEC_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+
+
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
 
 
 def _csp(nonce=None):
@@ -996,13 +1018,32 @@ _job = {"id": 0, "pkg": "", "state": "idle", "output": "", "code": None}
 
 def _job_view():
     with _job_lock:
-        return dict(_job)
+        job = dict(_job)
+    found = []
+
+    def status(match):
+        found.append(min(100, int(match.group(1))))
+        return ""
+
+    job["output"] = re.sub(r"(?m)^(?:dlstatus|pmstatus):[^:\n]*:(\d+)[^\n]*\n?", status, job["output"])
+    moved, started = job.pop("moved", 0.0), job.pop("started", 0.0)
+    if job["state"] == "running" and started:
+        now = time.monotonic()
+        bar = ""
+        if found:
+            bar = "\u2588" * (found[-1] // 5) + "\u2591" * (20 - found[-1] // 5) + " %d%%  " % found[-1]
+        bar += "%d s" % (now - started)
+        if now - moved >= 20:
+            bar += "  No data for %d s. It may have stalled." % (now - moved)
+        job["output"] += bar + "\n"
+    return job
 
 
 def _job_add(jid, text):
     with _job_lock:
         if jid == _job["id"]:
             _job["output"] = (_job["output"] + text)[-JOB_OUTPUT_MAX:]
+            _job["moved"] = time.monotonic()
 
 
 def _dpkg_busy():
@@ -1027,7 +1068,7 @@ def _dpkg_busy():
 
 def _run_install(jid, pkg):
     env = _clean_env(DEBIAN_FRONTEND="noninteractive", LC_ALL="C.UTF-8")
-    steps = (["apt-get", "update", "-qq"], ["apt-get", "install", "-y", "--no-install-recommends", pkg])
+    steps = (["apt-get", "-o", "APT::Status-Fd=1", "update"], ["apt-get", "-o", "APT::Status-Fd=1", "install", "-y", "--no-install-recommends", pkg])
     code = -1
     try:
         for cmd in steps:
@@ -1478,7 +1519,8 @@ class Privileged:
                 raise PrivError(409, "An install is already running.")
             _job["id"] += 1
             jid = _job["id"]
-            _job.update(pkg=pkg, state="running", output="", code=None)
+            _job.update(pkg=pkg, state="running", output="", code=None,
+                        started=time.monotonic(), moved=time.monotonic())
         audit(f"install: apt {pkg} started (requested from {who})")
         threading.Thread(target=_run_install, args=(jid, pkg), daemon=True).start()
         return jid
@@ -2879,7 +2921,7 @@ def _host_only(h):
 
 def r_page(h, q):
     nonce = secrets.token_urlsafe(18)
-    body = PAGE.replace("__NONCE__", nonce)
+    body = login_focus_inject(PAGE, "pw", "__NONCE__").replace("__NONCE__", nonce)
     h._send(200, "text/html; charset=utf-8", body.encode("utf-8"), csp=_csp(nonce))
 
 

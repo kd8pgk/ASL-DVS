@@ -1,4 +1,5 @@
 USED_BY = {
+    "stream_job": ("routerflasher", "noderecorder", "piper_dashboard"),
     "svx_log_state": ("nodetalker", "nodemon", "nodecontrol", "noderecorder"),
     "zello_bridge_state": ("sysmon", "nodecontrol", "nodetalker", "noderecorder"),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
@@ -88,7 +89,7 @@ USED_BY = {
     "auth_lock_ok": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "lastheard"),
     "login_ui_html": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
     "login_ui_inject": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
-    "login_focus_inject": ("lastheard", "nodetalker", "piper_dashboard"),
+    "login_focus_inject": ("lastheard", "nodetalker", "piper_dashboard", "instmon", "routerflasher", "wifimon", "noderecorder", "sysmon_pi02w", "sysmon", "termon"),
     "tls_lan_ips": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_ensure_cert": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_node_dir": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "nodemon", "lastheard"),
@@ -2961,3 +2962,72 @@ class BtJob:
         with self.lock:
             self.state = {"status": "done", "action": action, "success": bool(result.get("success")),
                           "output": str(result.get("output", ""))}
+
+
+def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
+    import codecs
+    import os
+    import re
+    import select
+    import signal
+    import subprocess
+    import time
+    status_re = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+    argv = list(argv)
+    if argv and os.path.basename(argv[0]) == "apt-get":
+        argv[1:1] = ["-o", "APT::Status-Fd=1"]
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    except OSError as exc:
+        line_cb("could not run %s: %s" % (argv[0], exc))
+        return 127
+    fd = proc.stdout.fileno()
+    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+    start = moved = time.monotonic()
+    pending, pct, shown, timed_out = "", None, 0.0, False
+    while True:
+        ready = select.select([fd], [], [], 1.0)[0]
+        now = time.monotonic()
+        if ready:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            parts = re.split(r"[\r\n]", pending + decode(chunk))
+            pending = parts.pop()
+            for line in parts:
+                m = status_re.match(line)
+                if m:
+                    if int(m.group(1)) != pct:
+                        pct, moved = min(100, int(m.group(1))), now
+                elif line.strip():
+                    moved = now
+                    line_cb(line)
+        elif proc.poll() is not None:
+            break
+        if now - shown >= 1.0:
+            shown = now
+            text = "\u25b6 "
+            if pct is not None:
+                full = pct // 5
+                text += "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % pct
+            text += "%d s" % (now - start)
+            if now - moved >= stall:
+                text += "  No data for %d s. It may have stalled." % (now - moved)
+            status_cb(text, pct)
+        if now - start > timeout:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            break
+    if pending.strip() and not status_re.match(pending):
+        line_cb(pending)
+    proc.stdout.close()
+    rc = proc.wait()
+    status_cb("", None)
+    if timed_out:
+        line_cb("timed out after %d s and was stopped" % timeout)
+        return 124
+    return rc

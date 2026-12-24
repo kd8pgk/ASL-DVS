@@ -1,6 +1,14 @@
 # Terminal Monitor (termon) changelog
 
-Current file: `termon_v0_2_10_20261211.py`. Newest entries first.
+Current file: `termon_v0_2_11_20261224.py`. Newest entries first.
+
+## 0.2.11 (2026-12-24)
+
+Installing a package shows a progress bar and says when it stops moving. This is a release: how apt is run changed.
+
+- **Install:** apt's percentage as a bar, the seconds elapsed, and after 20 s with nothing new "No data for N s. It may have stalled." Nothing is stopped by the warning.
+- `apt-get update` is no longer run with `-qq`, so its lines appear.
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 0.2.10 (2026-12-11)
 

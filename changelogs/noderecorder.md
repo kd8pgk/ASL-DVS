@@ -1,6 +1,15 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_23_2_20261215.py`. Newest entries first.
+Current file: `noderecorder_v0_24_0_20261224.py`. Newest entries first.
+
+## 0.24.0 (2026-12-24)
+
+Installs show a progress bar and say when they stop moving. This is a release: how installs run changed.
+
+- **Encoders, build tools, opusdec and the speech engine:** the output ends with a bar, the seconds elapsed, and after 20 s with nothing new "No data for N s. It may have stalled." (300 s while whisper.cpp compiles, where a single file can take minutes). Nothing is stopped by the warning.
+- **Speech model download:** a percentage bar.
+- The command-line install draws the same bar in the terminal.
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 0.23.2 (2026-12-15)
 

@@ -1,6 +1,14 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_69_0_20261223.py`. Newest entries first.
+Current file: `wifimon_v5_70_0_20261224.py`. Newest entries first.
+
+## 5.70.0 (2026-12-24)
+
+Installs and driver updates show a progress bar and say when they stop moving. This is a release: how apt is run changed.
+
+- **Install tools** and **driver updates:** apt's percentage as a bar, the seconds elapsed, and after 20 s with nothing new "No data for N s. It may have stalled." Nothing is stopped by the warning.
+- `apt-get update` is no longer run with `-qq` for installs, so its lines appear in the output.
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 5.69.0 (2026-12-23)
 

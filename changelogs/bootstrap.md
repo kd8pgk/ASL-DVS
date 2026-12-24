@@ -2,6 +2,11 @@
 
 Current file: `bootstrap.sh`. Newest entries first. The file name never changes (the one-line install points at it), so a new version only moves the title line.
 
+## 1.1.0 (2026-12-24)
+
+- The installer download shows a progress bar.
+- A download with no data for 60 s stops with a message saying so, instead of waiting without end.
+
 ## 1.0.0 (2026-11-12)
 
 First version. The one-line install:
