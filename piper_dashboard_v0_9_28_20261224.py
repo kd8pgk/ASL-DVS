@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.27"
+VERSION = "0.9.28"
 
 import argparse
 import configparser
@@ -1582,11 +1582,14 @@ a { color: var(--blue); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:56rem}
+.wrap:has(#pg-talk:not([hidden])){max-width:none}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(15rem,.7fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:44rem}
 .talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
+.quickcol{grid-row:span 3;display:flex;flex-direction:column;min-width:0;min-height:0}
+.quickcol fieldset{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
-.savebar{display:flex;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
-.savebar #lag{margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
+.savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
+.savebar #lag{white-space:nowrap;margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
@@ -1618,9 +1621,9 @@ a { color: var(--blue); }
 .qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
 .qsobank input{width:100%}
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
-.phscroll{max-height:6.5rem;overflow-y:auto;padding-right:.2rem}
-@media (max-width:700px){.phscroll{max-height:14rem}}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
+.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.phscroll{flex:1;min-height:6rem;overflow-y:auto;padding-right:.2rem}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:1;grid-row:auto}.quickcol+.talkcol~.talkcol{order:2}.phscroll{max-height:14rem}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1732,14 +1735,7 @@ a { color: var(--blue); }
 </div>
 
 <div id="pg-talk" hidden>
-<div class="talkcol">
-<div class="talkhead"><span>Outgoing</span></div>
-<div id="outlist" class="msgs"></div>
-<div class="talkfoot">
-<button id="outclear" class="sec clearbtn">Clear outgoing</button>
-<label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
-<textarea id="talktxt" rows="3" maxlength="500"></textarea>
-<div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
+<div class="quickcol">
 <fieldset><legend>Phrases</legend>
 <div class="small" id="phnote">Buttons only fill the message box. Scroll for more; set them on Settings.</div>
 <div class="qsobank">
@@ -1751,6 +1747,15 @@ a { color: var(--blue); }
 <div id="phbtns" class="phgrid"></div>
 </div>
 </fieldset>
+</div>
+<div class="talkcol">
+<div class="talkhead"><span>Outgoing</span></div>
+<div id="outlist" class="msgs"></div>
+<div class="talkfoot">
+<button id="outclear" class="sec clearbtn">Clear outgoing</button>
+<label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
+<textarea id="talktxt" rows="3" maxlength="500"></textarea>
+<div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
 </div>
 </div>
 <div class="talkcol">
@@ -2862,7 +2867,7 @@ $('ph-save').onclick = async () => {
 function fitTalk() {
   const el = $('pg-talk');
   if (el.hidden) return;
-  el.style.height = Math.max(900, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
+  el.style.height = Math.max(700, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
 const hdr = document.querySelector('header');

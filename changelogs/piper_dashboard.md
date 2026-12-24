@@ -1,6 +1,12 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_27_20261224.py`.
+Current file: `piper_dashboard_v0_9_28_20261224.py`.
+
+## 0.9.28 (2026-12-24)
+
+- The Talk tab uses the full width of the window, in three columns: the quick buttons on the left, Outgoing in the middle and Incoming on the right.
+- The quick buttons column runs the height of the page and scrolls when the phrases do not fit.
+- On a narrow screen (a phone) the columns stack: Outgoing, the quick buttons, then Incoming.
 
 ## 0.9.27 (2026-12-24)
 
