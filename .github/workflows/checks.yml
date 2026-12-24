@@ -99,6 +99,8 @@ jobs:
         run: python3 ci/test_h44_fincard.py
       - name: Boot order lasting fix (44helper)
         run: python3 ci/test_h44_bootheal.py
+      - name: Undo on the Health and fixes card (44helper)
+        run: python3 ci/test_h44_undo.py
       - name: Presets and the preset build step (44helper)
         run: python3 ci/test_h44_presets.py
       - name: IAX check on the Ports tab (44helper)

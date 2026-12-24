@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_112_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_113_20261224.py`. Newest entries first.
+
+## 0.1.113 (2026-12-24)
+
+**Undo** on the Health and fixes card. Every fix there can now be put back.
+
+- It undoes the last change: **Set the boot order**, netcheck fixes, /32, keepalive, DNS Off, PreDown, the tunnel-server route, **Start them** (stops those services again) and any wg0.conf change made by **Restart tunnel**. Up to 10 changes are kept, newest first.
+- It puts back the files as they were, disables at boot what the fix enabled, and does not restart the tunnel.
+- A file changed again after the fix is left as it is, and the output says so.
+- The record is in 44helper's state folder, readable by root only (it can hold a copy of wg0.conf), and is removed when wg0.conf is purged.
+- Changes made before this version are not recorded. For those, **Remove** on the boot-order card still works.
 
 ## 0.1.112 (2026-12-24)
 
