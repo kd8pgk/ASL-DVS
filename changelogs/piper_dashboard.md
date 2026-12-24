@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_16_20261223.py`.
+Current file: `piper_dashboard_v0_9_17_20261224.py`.
+
+## 0.9.17 (2026-12-24)
+
+- The incoming-audio sliders start at **Split level 3%** and **Noise floor 750**. A browser that has moved them keeps its own positions.
 
 ## 0.9.16 (2026-12-23)
 

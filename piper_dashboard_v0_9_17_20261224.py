@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.16"
+VERSION = "0.9.17"
 
 import argparse
 import configparser
@@ -771,7 +771,7 @@ def talker_level(quiet, floor):
     return {"ok": True, "keyed": bool(d.get("keyed")), "level": int(d.get("level", 0)), "pause": int(d.get("pause", 0))}
 
 
-def talker_clip(after, quiet=15, floor=400):
+def talker_clip(after, quiet=3, floor=750):
     info = tool_ports(TOOLS_DIR).get("nodetalker")
     if not info:
         return None, "Node Talker is not running on this node."
@@ -807,8 +807,8 @@ class Listener:
         self.wanted = 0.0
         self.after = 0
         self.note = ""
-        self.quiet = 15
-        self.floor = 400
+        self.quiet = 3
+        self.floor = 750
         self.thread = None
         self.engine = None
         self.held = None
@@ -1674,9 +1674,9 @@ a { color: var(--blue); }
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
 <label for="rxquiet">Split level <span id="rxquietv"></span></label>
-<input id="rxquiet" type="range" min="3" max="50" step="1" value="15">
+<input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
-<input id="rxfloor" type="range" min="50" max="3000" step="50" value="400">
+<input id="rxfloor" type="range" min="50" max="3000" step="50" value="750">
 <div class="small">Right: splits more. Left: chops less.</div>
 </div>
 </div>
