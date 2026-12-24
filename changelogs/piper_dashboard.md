@@ -1,6 +1,13 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_3_20261224.py`.
+Current file: `piper_dashboard_v0_10_4_20261224.py`.
+
+## 0.10.4 (2026-12-24)
+
+Talk tab side bar. This is a release.
+
+- **Q codes** dropdown: pick one and its letters are added to the message box, spaced so the voice spells them (`Q S L.`). It lists the amateur radio Q codes with a short meaning.
+- **The QSO step button is gone.** **Start over** is now **Clear call sign**: it empties their call sign, which fills from incoming text again.
 
 ## 0.10.3 (2026-12-24)
 

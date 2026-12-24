@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.3"
+VERSION = "0.10.4"
 
 import argparse
 import configparser
@@ -1722,7 +1722,8 @@ a { color: var(--blue); }
 .quickrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem}
 .quickrow button{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
 .qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
-.qsobank input{width:100%}
+.qsobank input,.qsobank select{width:100%}
+.qsobank select{margin-top:.35rem}
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
 .quickcol .quickrow,.quickcol .phgrid{grid-template-columns:minmax(0,1fr)}
 .quickcol.wide .quickrow,.quickcol.wide .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1859,7 +1860,8 @@ a { color: var(--blue); }
 </div>
 <div class="qsobank">
 <label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
-<div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="qso-next" type="button">QSO step 1</button><button id="qso-reset" class="sec" type="button">Start over</button></div>
+<div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="their-clear" class="sec" type="button">Clear call sign</button></div>
+<select id="qcodes" aria-label="Q codes"><option value="">Q codes...</option></select>
 </div>
 <div class="phscroll">
 <div id="quickbtns" class="quickrow"></div>
@@ -2955,7 +2957,7 @@ function findCalls(text) {
 let theirHeld = false;
 function holdTheir(held) {
   theirHeld = held;
-  $('their-label').textContent = held ? 'Their call sign (held; Start over to follow incoming)' : 'Their call sign (fills from incoming text)';
+  $('their-label').textContent = held ? 'Their call sign (held; Clear call sign to follow incoming)' : 'Their call sign (fills from incoming text)';
 }
 $('qso-their').oninput = () => holdTheir(!!$('qso-their').value.trim());
 function heardCall(text) {
@@ -3024,44 +3026,66 @@ async function loadPhrases() {
   phData = { call: j.call, name: j.name || '', qth: j.qth || '', grid: j.grid || '', phrases: list };
   showPhrases();
 }
-const QSO_STEPS = [
-  { name: 'Call CQ', text: () => 'CQ CQ CQ, this is {call}, calling CQ.' },
-  { name: 'Answer', their: true, text: () => '{their}, this is {call}. Thanks for the call.' +
-    (phData.name ? ' My name is ' + phData.name + '.' : '') + (phData.qth ? ' I am in ' + phData.qth + '.' : '') + ' Over.' },
-  { name: 'Return', their: true, text: () => '{their}, {call} returning. Copy all, your signal is good. Over.' },
-  { name: 'Thanks, 73', their: true, text: () => '{their}, this is {call}. Thank you for the contact. 73.' },
-  { name: 'Clear', text: () => '{call} is clear.' }
+const QCODES = [
+  ['QRA', 'Station name'],
+  ['QRB', 'Distance between us'],
+  ['QRG', 'Exact frequency'],
+  ['QRH', 'Frequency is drifting'],
+  ['QRI', 'Tone of signal'],
+  ['QRK', 'Readability of signal'],
+  ['QRL', 'Frequency is busy'],
+  ['QRM', 'Interference'],
+  ['QRN', 'Static noise'],
+  ['QRO', 'Raise power'],
+  ['QRP', 'Lower power'],
+  ['QRQ', 'Send faster'],
+  ['QRS', 'Send slower'],
+  ['QRT', 'Stop sending'],
+  ['QRU', 'Nothing for you'],
+  ['QRV', 'Ready'],
+  ['QRW', 'Tell them I am calling'],
+  ['QRX', 'Wait, I will call again'],
+  ['QRZ', 'Who is calling me'],
+  ['QSA', 'Signal strength'],
+  ['QSB', 'Signal is fading'],
+  ['QSD', 'Keying is bad'],
+  ['QSG', 'Send several messages at a time'],
+  ['QSK', 'I can hear between my signals'],
+  ['QSL', 'I acknowledge'],
+  ['QSM', 'Repeat the last message'],
+  ['QSN', 'I heard you'],
+  ['QSO', 'Contact'],
+  ['QSP', 'I will relay'],
+  ['QSU', 'Reply on this frequency'],
+  ['QSW', 'I will send on this frequency'],
+  ['QSX', 'I am listening on another frequency'],
+  ['QSY', 'Change frequency'],
+  ['QSZ', 'Send each word more than once'],
+  ['QTA', 'Cancel message'],
+  ['QTB', 'Word count check'],
+  ['QTC', 'Messages to send'],
+  ['QTH', 'Location'],
+  ['QTR', 'Correct time'],
+  ['QTU', 'Hours my station is open'],
+  ['QTX', 'Keeping my station open for you']
 ];
-let qsoAt = 0;
-let qsoLast = '';
-function qsoShow() { $('qso-next').textContent = 'QSO ' + (qsoAt + 1) + ' of ' + QSO_STEPS.length + ': ' + QSO_STEPS[qsoAt].name; }
-$('qso-next').onclick = () => {
-  const step = QSO_STEPS[qsoAt];
-  const their = theirCall();
-  if (!phData.call) { $('phnote').textContent = 'Set your call sign on the Settings tab first.'; return; }
-  if (step.their && !their) { $('phnote').textContent = 'Type their call sign first.'; $('qso-their').focus(); return; }
-  const text = step.text().split('{call}').join(spelled(phData.call)).split('{their}').join(spelled(their));
-  const now = $('talktxt').value.trim();
-  const next = !now || now === qsoLast ? text : now + ' ' + text;
-  if (next.length > 500) { $('phnote').textContent = 'Not added: the message would pass 500 characters.'; return; }
-  $('talktxt').value = qsoLast = next;
-  $('phnote').textContent = PHRASE_HELP;
-  if (step.their) holdTheir(true);
-  else holdTheir(false);
-  qsoAt = (qsoAt + 1) % QSO_STEPS.length;
-  qsoShow();
+for (const [code, meaning] of QCODES) {
+  const o = document.createElement('option');
+  o.value = code;
+  o.textContent = code + ' - ' + meaning;
+  $('qcodes').appendChild(o);
+}
+$('qcodes').onchange = () => {
+  const code = $('qcodes').value;
+  $('qcodes').value = '';
+  if (code) addPhrase(spelled(code) + '.');
 };
 $('their-call').onclick = () => addPhrase('{their}, this is {call}.');
-$('qso-reset').onclick = () => {
-  if ($('talktxt').value.trim() === qsoLast) $('talktxt').value = '';
-  qsoAt = 0;
-  qsoLast = '';
+$('their-clear').onclick = () => {
   $('qso-their').value = '';
   holdTheir(false);
   $('phnote').textContent = PHRASE_HELP;
-  qsoShow();
 };
-qsoShow();
 $('ph-save').onclick = async () => {
   const phrases = [];
   for (let n = 0; n < PHRASE_SLOTS; n++) phrases.push($('ph' + n).value);
