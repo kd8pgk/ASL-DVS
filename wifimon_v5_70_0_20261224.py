@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.69.0"
+APP_VERSION = "5.70.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -7048,6 +7048,34 @@ _DRVJ_LOCK = threading.Lock()
 _DRVJ: Dict[str, object] = {"mode": None, "running": False, "rc": None, "started": 0.0, "message": ""}
 _DRV_ALLOWED = frozenset(p for _, pkgs in DRV_FIRMWARE for p in pkgs)
 
+_APT_STATUS_RE = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+_JOB_STALL_SEC = 20
+
+def _job_view(path: str, job: Dict[str, object], raw: str) -> Tuple[Dict[str, object], str]:
+    pct = None
+    lines = []
+    for line in raw.split("\n"):
+        found = _APT_STATUS_RE.match(line)
+        if found:
+            pct = min(100, int(found.group(1)))
+        else:
+            lines.append(line)
+    bar = ""
+    if job.get("running"):
+        now = time.time()
+        if pct is not None:
+            full = pct // 5
+            bar = "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % pct
+        bar += "%d s" % max(0, int(now - float(job.get("started") or now)))
+        try:
+            idle = int(now - os.path.getmtime(path))
+        except OSError:
+            idle = 0
+        if idle >= _JOB_STALL_SEC:
+            bar += "  No data for %d s. It may have stalled." % idle
+    job["bar"] = bar
+    return job, "\n".join(lines)[-16000:]
+
 def _drvj_read_log() -> str:
     try:
         with open(_DRVJ_LOG, "rb") as f:
@@ -7130,9 +7158,9 @@ def _drvj_start(mode: str, device: Optional[str], link_ok: bool) -> Tuple[int, D
         subprocess.run(["systemctl", "stop", _DRVJ_UNIT], capture_output=True, timeout=30)
         subprocess.run(["systemctl", "reset-failed", _DRVJ_UNIT], capture_output=True, timeout=30)
         if mode == "refresh":
-            cmd = "apt-get update; echo WIFIMON_RC=$?"
+            cmd = "apt-get -o APT::Status-Fd=1 update; echo WIFIMON_RC=$?"
         else:
-            cmd = ("DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "
+            cmd = ("DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 install -y --only-upgrade "
                    "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
                    + " ".join(packages) + "; echo WIFIMON_RC=$?")
         start = subprocess.run(["systemd-run", f"--unit={_DRVJ_UNIT}", "-p", "RemainAfterExit=yes",
@@ -7189,7 +7217,8 @@ def _drvj_watch(unit: str) -> None:
 def _drvj_status() -> Dict[str, object]:
     with _DRVJ_LOCK:
         job = dict(_DRVJ)
-    return {"job": job, "output": _drvj_read_log()[-16000:]}
+    job, output = _job_view(_DRVJ_LOG, job, _drvj_read_log())
+    return {"job": job, "output": output}
 
 def _handle_drivers_start(h, body: Dict[str, object]) -> None:
     if body.get("confirm") is not True:
@@ -7327,7 +7356,8 @@ def _install_start(tools: List[str]) -> Tuple[bool, str]:
         unit = "wifimon-install"
         subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
         subprocess.run(["systemctl", "reset-failed", unit], capture_output=True, timeout=30)
-        cmd = ("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y "
+        cmd = ("apt-get -o APT::Status-Fd=1 update && DEBIAN_FRONTEND=noninteractive "
+               "apt-get -o APT::Status-Fd=1 install -y "
                "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
                + packages + "; echo WIFIMON_RC=$?")
         start = subprocess.run(["systemd-run", f"--unit={unit}", "-p", "RemainAfterExit=yes",
@@ -7382,8 +7412,9 @@ def _install_status() -> Dict[str, object]:
     with _INSTALL_STATE_LOCK:
         job = dict(_INSTALL_STATE)
     blocker = _install_blocker()
+    job, output = _job_view(_INSTALL_LOG, job, _install_read_log())
     return {"tools": _install_rows(), "can_install": not blocker, "reason": blocker, "job": job,
-            "output": _install_read_log()[-16000:]}
+            "output": output}
 
 def _handle_install_start(h, body: Dict[str, object]) -> None:
     if body.get("confirm") is not True:
@@ -11062,7 +11093,7 @@ a.btnlink:hover{border-color:var(--blue)}
     const note = $("dr-job"), log = $("dr-log");
     if (job.mode) {
       note.hidden = false;
-      note.textContent = job.message || "";
+      note.textContent = (job.message || "") + (job.bar ? "  " + job.bar : "");
       log.hidden = false;
       $("dr-log-act").hidden = false;
       log.textContent = r.output || "";
@@ -11387,7 +11418,7 @@ a.btnlink:hover{border-color:var(--blue)}
         tools.append(row);
       });
     }
-    $("in-state").textContent = job.message || "";
+    $("in-state").textContent = (job.message || "") + (job.bar ? "  " + job.bar : "");
     const out = $("in-out");
     out.textContent = installOutputText(s.output);
     out.scrollTop = out.scrollHeight;
@@ -11500,6 +11531,27 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -11512,7 +11564,7 @@ _page_cache: Optional[bytes] = None
 def _page_bytes() -> bytes:
     global _page_cache
     if _page_cache is None:
-        _page_cache = login_ui_inject(_PAGE_HTML.replace("__APP_VERSION__", APP_VERSION), "login-pw").encode("utf-8")
+        _page_cache = login_focus_inject(login_ui_inject(_PAGE_HTML.replace("__APP_VERSION__", APP_VERSION), "login-pw"), "login-pw").encode("utf-8")
     return _page_cache
 
 def run() -> None:
