@@ -1,6 +1,15 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_1_20261224.py`.
+Current file: `piper_dashboard_v0_10_2_20261224.py`.
+
+## 0.10.2 (2026-12-24)
+
+The Phrases side bar on the Talk tab can be resized.
+
+- **One Side bar size slider**, from 40% to 100% of full size. Full is 40% of the page width, and the conversation takes the rest. The button text grows and shrinks with the bar. On a narrow screen (a phone) the columns stack and the slider is hidden.
+- Above 75% the buttons are in two columns; at 75% and below, in a single stack.
+- The size is remembered in the browser.
+- **Pause transcribing** moved up beside the lag time, to the left of **Save text**.
 
 ## 0.10.1 (2026-12-24)
 

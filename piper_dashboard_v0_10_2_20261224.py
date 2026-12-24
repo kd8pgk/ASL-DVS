@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.1"
+VERSION = "0.10.2"
 
 import argparse
 import configparser
@@ -1674,10 +1674,10 @@ a { color: var(--blue); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
 .wrap:has(#pg-talk:not([hidden])){max-width:none}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(15rem,20rem) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:max(11rem,calc(40% * var(--qs,.75))) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
 .talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkfoot{flex-shrink:0}
-.quickcol{display:flex;flex-direction:column;min-width:0;min-height:0}
+.quickcol{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
 .quickcol fieldset{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
 .savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.4rem;margin-top:.45rem}.savebar .clearbtn{margin:.15rem 0}
@@ -1717,9 +1717,12 @@ a { color: var(--blue); }
 .qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
 .qsobank input{width:100%}
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
-.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:minmax(0,1fr)}
+.quickcol.wide .quickrow,.quickcol.wide .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.quickcol .quickrow button,.quickcol .phgrid button{font-size:clamp(11px,4.4cqw,22px)}
+.barctl{display:grid;gap:.1rem;margin:.3rem 0}.barctl label{margin:.2rem 0 0}.barctl input{width:100%;margin:0}
 .phscroll{flex:1;min-height:6rem;overflow-y:auto;padding-right:.2rem}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}.phscroll{max-height:14rem}.msgs{height:45vh;flex:none}}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}#qs,label[for=qs]{display:none}.quickcol.wide .quickrow,.quickcol.wide .phgrid{grid-template-columns:minmax(0,1fr)}.phscroll{max-height:14rem}.msgs{height:45vh;flex:none}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1844,6 +1847,9 @@ a { color: var(--blue); }
 <div class="quickcol">
 <fieldset><legend>Phrases</legend>
 <div class="small" id="phnote">Buttons only fill the message box. Scroll for more; set them on Settings.</div>
+<div class="barctl">
+<label for="qs">Side bar size</label><input id="qs" type="range" min="40" max="100" step="1" value="75">
+</div>
 <div class="qsobank">
 <label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
 <div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="qso-next" type="button">QSO step 1</button><button id="qso-reset" class="sec" type="button">Start over</button></div>
@@ -1861,7 +1867,7 @@ a { color: var(--blue); }
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
-<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="sliders">
@@ -1875,7 +1881,6 @@ a { color: var(--blue); }
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 </div>
-<button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
 </div>
@@ -3065,6 +3070,16 @@ function fitTalk() {
   el.style.height = Math.max(document.querySelector('.talkfoot').offsetHeight + 280, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
+function sideSize(value) {
+  $('pg-talk').style.setProperty('--qs', value / 100);
+  document.querySelector('.quickcol').classList.toggle('wide', value > 75);
+}
+try { $('qs').value = localStorage.getItem('piperBarSize') || '75'; } catch (e) {}
+sideSize(Number($('qs').value));
+$('qs').oninput = () => {
+  sideSize(Number($('qs').value));
+  try { localStorage.setItem('piperBarSize', $('qs').value); } catch (e) {}
+};
 new ResizeObserver(fitTalk).observe(document.querySelector('.talkfoot'));
 const hdr = document.querySelector('header');
 new ResizeObserver(() => document.documentElement.style.setProperty('--hdrh', hdr.offsetHeight + 'px')).observe(hdr);
