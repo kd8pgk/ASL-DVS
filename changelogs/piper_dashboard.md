@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_28_20261224.py`.
+Current file: `piper_dashboard_v0_9_29_20261224.py`.
+
+## 0.9.29 (2026-12-24)
+
+- **Download voices** card on the Run tab, under Install engine / voices: the model and settings file of every voice on the node, stored ones too.
+- **Upload a voice** card: send a `.onnx` and its `.onnx.json` from your computer, with a progress bar. The file is written to the node as it arrives, not held in memory, up to 400 MB.
 
 ## 0.9.28 (2026-12-24)
 
