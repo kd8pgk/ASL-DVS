@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.19"
+VERSION = "0.9.20"
 
 import argparse
 import configparser
@@ -1563,6 +1563,7 @@ a { color: var(--blue); }
 #pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:56rem}
 .talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
+.savebar{display:flex;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
@@ -1725,7 +1726,8 @@ a { color: var(--blue); }
 <div class="talkhead"><span>Incoming</span></div>
 <div id="rxlist" class="msgs"></div>
 <div class="talkfoot">
-<button id="rxclear" class="sec clearbtn">Clear incoming</button>
+<div class="savebar"><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
+<div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
@@ -2598,11 +2600,13 @@ function msgRow(list, when, text, state) {
   const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.append(d);
   const set = (w, x, s) => {
+    d.dataset.when = new Date(w).getTime();
     t.textContent = new Date(w).toLocaleTimeString() + (s ? ' - ' + s : '');
     b.textContent = x;
     d.dataset.busy = ['queued', 'making speech', 'waiting for the channel', 'on air'].includes(s) ? '1' : '';
   };
   set(when, text, state);
+  d.said = () => ({ when: Number(d.dataset.when), head: t.textContent, text: b.textContent });
   if (low) list.scrollTop = list.scrollHeight;
   set.body = b;
   return set;
@@ -2772,6 +2776,34 @@ function netShow() { $('rxlist').classList.toggle('net', $('rxnet').checked); }
 $('rxnet').checked = stored('piperNet', false) === true;
 $('rxnet').onchange = () => { store('piperNet', $('rxnet').checked); netShow(); };
 netShow();
+function talkText() {
+  if (typingEnd) typingEnd();
+  const stamp = w => { const d = new Date(w); const two = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); };
+  const lines = [];
+  for (const [list, who] of [['outlist', 'OUT'], ['rxlist', 'IN ']])
+    for (const d of $(list).children) {
+      const said = d.said();
+      if (said.text === '...') continue;
+      const state = who === 'OUT' ? said.head.split(' - ').slice(1).join(' - ') : '';
+      lines.push({ when: said.when, line: stamp(said.when) + '  ' + who + '  ' + said.text + (state && state !== 'sent' ? ' (' + state + ')' : '') });
+    }
+  return lines.sort((a, b) => a.when - b.when).map(x => x.line).join('\n');
+}
+$('talksave').onclick = async () => {
+  const text = talkText();
+  if (!text) { $('savemsg').textContent = 'Nothing to save yet.'; return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'text/plain' }));
+  a.download = 'talk-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  try {
+    $('savemsg').textContent = (await post('/api/talk/save', { text: text + '\n' })).message;
+  } catch (e) {
+    $('savemsg').textContent = 'Downloaded, but not saved on the node: ' + e.message;
+  }
+};
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
@@ -3048,6 +3080,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_export(raw)
         if path == "/api/output/delete":
             return self.handle_output_delete(raw)
+        if path == "/api/talk/save":
+            return self.handle_talk_save(raw)
         if path == "/api/radio/tx":
             return self.handle_radio_tx(raw)
         if path == "/api/radio/tx/stop":
@@ -3239,6 +3273,22 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json(500, {"error": "write failed: %s" % e})
         self._json(200, {"name": out_name, "bytes": len(data)})
+
+    def handle_talk_save(self, raw):
+        try:
+            text = str(json.loads(raw.decode("utf-8"))["text"])
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"message": "bad request"})
+        if not text.strip():
+            return self._json(400, {"message": "nothing to save"})
+        folder, note = talk_save_dir()
+        name = "talk-%s.txt" % time.strftime("%Y%m%d-%H%M%S")
+        try:
+            _atomic_write(os.path.join(folder, name), text, 0o644)
+        except (OSError, UnicodeError) as e:
+            return self._json(500, {"message": "could not save: %s" % e})
+        where = "Pibrary, Books, Talk" if not note else "%s. Saved on the node in %s" % (note, folder)
+        self._json(200, {"ok": True, "name": name, "message": "Saved %s: %s" % (name, where)})
 
     def handle_radio_play(self, raw):
         if not radio_enabled():
@@ -4095,6 +4145,14 @@ def run_selftests():
             finally:
                 M.tool_ports, M.talker_call = saved
 
+        def test_talk_text_is_saved_on_the_node(self):
+            self.assertEqual(self.call("POST", "/api/talk/save", {"text": "x"}, auth=False)[0], 401)
+            self.assertEqual(self.call("POST", "/api/talk/save", {"text": " "})[0], 400)
+            c, j, _ = self.call("POST", "/api/talk/save", {"text": "2026-12-24 07:00:00  IN   hello\n"})
+            self.assertEqual(c, 200, j)
+            with open(os.path.join(M.CFG["outdir"], j["name"]), encoding="utf-8") as fh:
+                self.assertIn("hello", fh.read())
+
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
@@ -4518,6 +4576,27 @@ def pibrary_choices(current):
     if current and current not in [o["root"] for o in options]:
         options.append({"root": current, "label": current + " (not available now)"})
     return {"running": roots is not None, "options": options}
+
+
+def talk_save_dir():
+    try:
+        root = read_config().get("pibrary", "root", fallback="").strip()
+    except configparser.Error:
+        root = ""
+    note = "No Pibrary drive is chosen on Settings"
+    if root:
+        d = os.path.join(root, "books", "Talk")
+        if root in (pibrary_roots() or []) and os.path.isdir(root):
+            try:
+                os.makedirs(d, exist_ok=True)
+                if os.access(d, os.W_OK):
+                    return d, ""
+                note = d + " is not writable"
+            except OSError as e:
+                note = "cannot write to %s (%s)" % (d, e)
+        else:
+            note = "Pibrary or its drive is not available"
+    return CFG["outdir"], note
 
 
 def tts_output_dir():

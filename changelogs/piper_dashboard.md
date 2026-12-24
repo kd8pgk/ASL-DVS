@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_19_20261224.py`.
+Current file: `piper_dashboard_v0_9_20_20261224.py`.
+
+## 0.9.20 (2026-12-24)
+
+- **Save text** beside Clear incoming puts both sides in one text file in time order, marked IN and OUT. It downloads to the computer and is saved in the Pibrary drive's `books/Talk` folder (on the node when no drive is chosen).
 
 ## 0.9.19 (2026-12-24)
 
