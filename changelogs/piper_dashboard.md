@@ -1,6 +1,16 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_3_20261224.py`.
+Current file: `piper_dashboard_v0_10_4_20261224.py`.
+
+## 0.10.4 (2026-12-24)
+
+Talk tab side bar. This is a release.
+
+- **Q codes** dropdown: pick one and its letters are added to the message box, spaced so the voice spells them (`Q S L.`). It lists the amateur radio Q codes with a short meaning.
+- **The QSO step and Start over buttons are gone.** To let their call sign fill from incoming text again, empty its box.
+- **Clear message** button to the right of Stop on the Conversation card: it empties the message box and does nothing else.
+- **Pause transcribing, Save text and Clear log** (was Clear) are now a row of full-size buttons under Send and Stop.
+- The help text above and below the Flash and Net mode boxes is gone. A line still shows below them when something is wrong (for example the speech engine is missing).
 
 ## 0.10.3 (2026-12-24)
 
