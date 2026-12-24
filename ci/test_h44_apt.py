@@ -219,7 +219,7 @@ class Page(unittest.TestCase):
             for ident in ("apt", "apt-scope", "apt-btn", "suite-btn"):
                 self.assertIn(f'id="{pfx}-{ident}"', html)
             self.assertIn(f"{fn}InstallApt(this)", html)
-            self.assertIn("Both installs here are optional", html)
+            self.assertIn("The System packages step installs the required packages.", html)
             self.assertIn(f"function {fn}InstallApt(", js)
             self.assertIn(f"function {fn}RenderApt(", js)
             self.assertIn("action: 'install_apt'", js)
@@ -230,6 +230,84 @@ class Page(unittest.TestCase):
         self.assertIn('out["apt"] = _bld_apt_state(form.get("mode", "half"))', src)
         for sid in ("apt", "install_apt", "suite"):
             self.assertNotIn(sid, [i for m in ("half", "split", "full", "none") for i, _ in h44._bld_stage_defs(m, "magic")])
+
+
+class PackagesStep(unittest.TestCase):
+    def state(self, installed):
+        with mock.patch.object(h44, "_installed_dpkg_all", lambda: installed), mock.patch.object(h44, "_bld_is_pi", lambda: False):
+            return h44._bld_packages_state("none")
+
+    def test_names_only_the_required_packages_it_can_install(self):
+        st, why = self.state(dpkg("curl"))
+        self.assertEqual(st, "todo")
+        self.assertIn("iw", why)
+        for other in ("curl", "firewalld", "network-manager", "usbutils"):
+            self.assertNotIn(other, why)
+
+    def test_done_without_firewalld_and_warns_when_dpkg_cannot_be_read(self):
+        have = [e["pkg"] for e in h44._BLD_APT if e["group"] == "required" and e.get("auto", True)]
+        self.assertEqual(self.state(dpkg(*have))[0], "done")
+        self.assertEqual(self.state(None)[0], "warn")
+
+    def work(self, good=True, gate=None):
+        cmds = []
+        with mock.patch.multiple(h44, _bld_apt_state=lambda mode: {"rows": h44._bld_apt_rows(mode, False, dpkg("curl"))},
+                                 _pkg_health_gate=lambda cmd: gate, _start_unit_job=lambda k, cmd: cmds.append((k, cmd)),
+                                 _bld_wait_job=lambda k, key, limit: {"success": good}, _bld_job_text=lambda key, t: t):
+            return h44._bld_packages_worker("build_travel_packages", "none"), cmds
+
+    def test_the_worker_installs_reports_a_failure_and_obeys_the_gate(self):
+        res, cmds = self.work()
+        self.assertTrue(res["success"])
+        self.assertIn("iw", cmds[0][1].split())
+        self.assertNotIn("firewalld", cmds[0][1].split())
+        self.assertFalse(cmds[0][0].startswith(h44._BLD_JOB_PREFIX))
+        self.assertFalse(self.work(good=False)[0]["success"])
+        res, cmds = self.work(gate={"output": "broken"})
+        self.assertEqual((res["success"], cmds), (False, []))
+
+
+class AppAuthStep(unittest.TestCase):
+    def state(self, fc=None, live=True, curl=True, tried=False):
+        base = {"readable": True, "found": True, "appauth": True, "where": h44._APPAUTH_EXT}
+        with mock.patch.multiple(h44, _appauth_file_check=lambda: dict(base, **(fc or {})), _appauth_live=lambda: {"appauth": live},
+                                 _appauth_curl=lambda: {"loaded": curl}, _APPAUTH_SCRIPT="/nonexistent/x",
+                                 _appauth_state_read=lambda: {"pkg_update_at": "x"} if tried else {}):
+            return h44._bld_appauth_state()[0]
+
+    def test_states(self):
+        self.assertEqual(self.state(), "done")
+        self.assertEqual(self.state(live=None, curl=None), "done")
+        self.assertEqual(self.state({"found": False, "appauth": False, "where": ""}), "done")
+        self.assertEqual(self.state({"appauth": False}), "todo")
+        self.assertEqual(self.state({"readable": False}), "todo")
+        self.assertEqual(self.state(live=False), "warn")
+        self.assertEqual(self.state(curl=False), "warn")
+
+    def test_an_included_file_is_a_warning_only_after_the_update_was_tried(self):
+        fc = {"appauth": False, "where": "/etc/asterisk/custom/x.conf"}
+        self.assertEqual(self.state(fc), "todo")
+        self.assertEqual(self.state(fc, tried=True), "warn")
+
+    def work(self, checks, update=None, waited=True):
+        seq, calls = iter(checks), []
+
+        def act(payload):
+            calls.append(payload["action"])
+            return (update or {"job_key": "appauth_update"}) if payload["action"] == "update" else {"success": True, "output": "ok"}
+
+        with mock.patch.multiple(h44, _appauth_file_check=lambda: {"appauth": next(seq)}, _dispatch_appauth_action=act,
+                                 _bld_wait_job=lambda k, key, limit: {"success": waited}, _bld_job_text=lambda key, t: t):
+            return h44._bld_appauth_worker("k")["success"], calls
+
+    def test_packages_first_and_the_context_only_when_still_needed(self):
+        self.assertEqual(self.work([True]), (True, ["reload"]))
+        self.assertEqual(self.work([False, True]), (True, ["update"]))
+        self.assertEqual(self.work([False, False]), (True, ["update", "fix"]))
+
+    def test_a_failed_or_refused_update_changes_nothing_more(self):
+        self.assertEqual(self.work([False], waited=False), (False, ["update"]))
+        self.assertEqual(self.work([False], update={"success": False, "output": "gated"}), (False, ["update"]))
 
 
 if __name__ == "__main__":

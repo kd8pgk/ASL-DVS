@@ -1,6 +1,47 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_107_20261223.py`. Newest entries first.
+Current file: `44helper_v0_1_112_20261224.py`. Newest entries first.
+
+## 0.1.112 (2026-12-24)
+
+**Finish** card on the ASL3, DVSwitch, SVXLink and M17 tabs, for adding one system without the Travel Node or Magic Box tab.
+
+- It runs four things in order: the wiring fixes 44helper can make by itself, the ports, a restart, and the final check of every tab. What it cannot fix is listed.
+- The ports follow the tunnel the node has now, not the build form. As in the build's ports step, ports of systems that are not installed are closed.
+- It restarts only ASL3 and that system. A service you turned off stays off.
+- **Preview** shows the changes first. It needs the system to be installed, and does not start while another job runs.
+- It does not set a node number, callsign or password.
+
+## 0.1.111 (2026-12-24)
+
+Three optional tick boxes in the Travel Node and Magic Box form, under **Extras**, all off by default. Each is done by a new step before **Restart the services**, also in **Run the rest**. A step whose box is not ticked shows done and changes nothing.
+
+- **Write less to the SD card:** noatime on the root filesystem, and man-db.timer off.
+- **Keep logs in memory only:** the journal in memory and rsyslog off. No log survives a reboot, crash or power loss.
+- **Bluetooth audio:** the packages and the Bluetooth tab's Set up. Pairing stays on that tab. A node with no Bluetooth adapter gets a warning, and the later steps go on.
+
+Clearing a tick later undoes nothing; Revert is on the System Optimization tab.
+
+## 0.1.110 (2026-12-24)
+
+Travel Node and Magic Box have two new steps, also part of **Run the rest**.
+
+- **System packages**, right after the Preflight. It installs the required packages that are missing, before the tunnel and the systems need them. firewalld and systemd-resolved still come with the tunnel steps, and a network manager is never installed. The recommended and optional packages keep their button.
+- **App Auth**, after ASL3 and the IAX port. It is done at once when extensions.conf already has the new web-app login, or has no `[allstar-public]` context. Otherwise Run updates the ASL3 packages, and replaces the context only if the packages did not. A copy of extensions.conf is kept, and Undo is on the App Auth card.
+
+## 0.1.109 (2026-12-24)
+
+Travel Node and Magic Box stop less often.
+
+- **The node is made for you.** When rpt.conf has no public node, **Set the callsign, node number and IDs** makes it from the form, so `asl-menu` is no longer needed. ASL3's untouched sample node 1999 is renamed, as `asl-menu` does; if 1999 is in use, a new node is added. It writes rpt.conf, simpleusb.conf, the sample registration line, Allmon3 and, if needed, `chan_simpleusb` in modules.conf. The node is SimpleUSB with `duplex = 1` (simplex radio or hotspot). An automatic Config Save is made first, and Preview shows every change.
+- **`NODE=` in extensions.conf** is set in the same step, only when the dialplan uses `${NODE}`.
+- **Wiring checks** also show port clashes, gateway port pairs and the Analog_Bridge audio pair. These are warnings and do not hold back later steps.
+- **New step: Final check**, before the Restore point. It lists every warning the other tabs show, also at the end of **Run the rest**.
+
+## 0.1.108 (2026-12-24)
+
+- **`NODE=` in extensions.conf is only warned about when the dialplan uses `${NODE}`** (included files count). Before, a stock file with no `NODE=` line showed a warning.
+- **Nodes tab: a card to fix it.** When the dialplan uses `${NODE}` and the line is missing, or names a node this box does not have, type the node number (the local one is filled in) and save: the line goes under `[globals]`, a copy of the old file is kept, and the dialplan is reloaded.
 
 ## 0.1.107 (2026-12-23)
 

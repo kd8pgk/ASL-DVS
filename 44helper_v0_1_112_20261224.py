@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.107"
+APP_VERSION = "0.1.112"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -24619,6 +24619,24 @@ def parse_rpt_conf(cfg: configparser.ConfigParser) -> dict:
 
     return result
 
+def dialplan_text(text: str, base: str, depth: int = 0) -> str:
+    out = []
+    for raw in text.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        m = re.match(r'#(?:try)?include\s+["<]?([^">]+)', line)
+        if not m:
+            out.append(line)
+            continue
+        if depth >= 3:
+            continue
+        for path in sorted(glob.glob(os.path.join(base, m.group(1).strip()))):
+            try:
+                with open(path, "r", errors="replace") as fh:
+                    out.append(dialplan_text(fh.read(), base, depth + 1))
+            except OSError:
+                pass
+    return "\n".join(out)
+
 def parse_extensions_conf(cfg: configparser.ConfigParser) -> dict:
     path = cfg.get("nodes", "extensions_conf_path", fallback="/etc/asterisk/extensions.conf")
 
@@ -24629,6 +24647,7 @@ def parse_extensions_conf(cfg: configparser.ConfigParser) -> dict:
         "node": None,
         "node_line_no": None,
         "node_raw_line": None,
+        "node_used": False,
     }
 
     if not result["exists"]:
@@ -24651,6 +24670,13 @@ def parse_extensions_conf(cfg: configparser.ConfigParser) -> dict:
             result["node_line_no"] = i
             result["node_raw_line"] = raw_line
             break
+
+    whole = dialplan_text(text, os.path.dirname(path))
+    result["node_used"] = bool(re.search(r"\$\{NODE[}:]", whole))
+    if result["node"] is None:
+        m = re.search(r"(?mi)^NODE\s*=>?\s*([0-9]+)", whole)
+        if m:
+            result["node"] = m.group(1)
 
     return result
 
@@ -24768,6 +24794,7 @@ def build_local_node_cards(snapshot: dict) -> list[dict]:
             "own_target_parsed": own_target,
             "extensions_node": ext_conf.get("node"),
             "extensions_match": (ext_conf.get("node") == node) if ext_conf.get("node") else None,
+            "extensions_uses_node": bool(ext_conf.get("node_used")),
         })
     return cards
 
@@ -24947,17 +24974,11 @@ def build_nodes_guardrails(box: dict, local_cards: list[dict], peer_cards: list[
         else:
             findings.append({"level": "ok", "scope": f"local:{node}", "msg": f"Node {node} wired correctly."})
 
-        if card["extensions_match"] is False and len(local_cards) == 1:
+        if card["extensions_uses_node"] and card["extensions_match"] is False and len(local_cards) == 1:
             findings.append({
                 "level": "danger", "scope": f"local:{node}",
                 "msg": f"extensions.conf NODE={card['extensions_node']} doesn't match this box's only local node ({node}).",
-                "fix": (
-                    f"1. This tab doesn't edit extensions.conf yet — open /etc/asterisk/extensions.conf "
-                    f"directly (SSH in, or use another editor).\n"
-                    f"2. Find the line 'NODE = {card['extensions_node']}' and change it to: NODE = {node}\n"
-                    f"3. Save the file.\n"
-                    f"4. {restart_note}"
-                ),
+                "fix": "Use the extensions.conf NODE card at the top of this tab.",
             })
 
     if not local_cards:
@@ -24970,18 +24991,11 @@ def build_nodes_guardrails(box: dict, local_cards: list[dict], peer_cards: list[
                 "hosted here; verify this is the intended primary node."
             ),
         })
-    elif local_cards and local_cards[0]["extensions_node"] is None:
+    elif local_cards and local_cards[0]["extensions_uses_node"] and local_cards[0]["extensions_node"] is None:
         findings.append({
             "level": "warn", "scope": "box",
-            "msg": "extensions.conf has no NODE= declaration — dialplan may not resolve correctly.",
-            "fix": (
-                f"1. This tab doesn't edit extensions.conf yet — open /etc/asterisk/extensions.conf "
-                f"directly (SSH in, or use another editor).\n"
-                f"2. Add a line near the top: NODE = {local_cards[0]['node']} "
-                f"(use your primary node's number).\n"
-                f"3. Save the file.\n"
-                f"4. {restart_note}"
-            ),
+            "msg": "The dialplan uses ${NODE} but extensions.conf has no NODE= line.",
+            "fix": "Use the extensions.conf NODE card at the top of this tab.",
         })
 
     for card in peer_cards:
@@ -25138,6 +25152,7 @@ def build_nodes_tab_data(cfg: configparser.ConfigParser, probe_peers: bool = Fal
         "box": box,
         "local_nodes": local_cards,
         "peer_nodes": peer_cards,
+        "ext_node": ext_node_card(snapshot, local_cards),
         "guardrails": guardrails,
         "guardrail_level": _self_check_worst_level(guardrails),
         "snapshot": snapshot,
@@ -25294,6 +25309,48 @@ def _apply_targeted_conf_edit(path: str, line_no: int | None, new_text: str, sta
         "backup_path": backup_path,
         "diff": diff,
     }
+
+def ext_node_card(snapshot: dict, local_cards: list[dict]) -> dict:
+    ext = snapshot["extensions_conf"]
+    out = {"needed": False, "current": ext["node"], "suggest": "", "path": ext["path"]}
+    if not ext["exists"] or ext["unreadable"] or not ext["node_used"] or not local_cards:
+        return out
+    out["suggest"] = local_cards[0]["node"]
+    out["needed"] = not ext["node"] or (len(local_cards) == 1 and ext["node"] != local_cards[0]["node"])
+    return out
+
+def action_set_ext_node(cfg: configparser.ConfigParser, node: str) -> dict:
+    if not re.fullmatch(r"[0-9]{3,7}", node):
+        return {"success": False, "output": "A node number is 3 to 7 digits."}
+    found = parse_extensions_conf(cfg)
+    path = found["path"]
+    if not found["exists"] or found["unreadable"]:
+        return {"success": False, "output": f"Could not read {path}."}
+    try:
+        with open(path, "rb") as fh:
+            lines = fh.read().decode("latin-1").split("\n")
+        line = f"NODE = {node}"
+        if found["node_line_no"] is not None:
+            i = found["node_line_no"] - 1
+            comment = lines[i].partition(";")[2]
+            lines[i] = line + (f" ;{comment}" if comment else "")
+        else:
+            head = next((i for i, l in enumerate(lines) if l.strip().lower().startswith("[globals]")), None)
+            if head is None:
+                while lines and not lines[-1].strip():
+                    lines.pop()
+                lines += ["", "[globals]", line, ""]
+            else:
+                lines.insert(head + 1, line)
+        backup_path = f"{path}.bak.{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        shutil.copy2(path, backup_path)
+        atomic_write(path, "\n".join(lines).encode("latin-1"))
+    except OSError as e:
+        return {"success": False, "output": f"Could not change {path}: {e}"}
+    r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
+    log(f"Nodes tab: set NODE = {node} in {path} (backup: {backup_path})")
+    return {"success": True, "output": f"{line} is in {path}. The old file is {backup_path}.\nDialplan reload: "
+            + (r.get("output") or ("done" if r.get("success") else "failed"))}
 
 def action_save_node_snippet(cfg: configparser.ConfigParser, scope: str, text: str) -> dict:
     text = text.strip()
@@ -27084,6 +27141,17 @@ function renderNodes(data) {
     banner.textContent = wide.length ? wide.map(function(f) { return f.msg; }).join('  |  ') : 'No box/peer-wide issues found.';
   }
 
+  var ext = data.ext_node || {};
+  var extCard = document.getElementById('nd-extnode-card');
+  if (extCard) {
+    extCard.style.display = ext.needed ? '' : 'none';
+    document.getElementById('nd-extnode-why').textContent = ext.current
+      ? 'NODE is ' + ext.current + ' in extensions.conf, but the node on this box is ' + ext.suggest + '.'
+      : 'The dialplan uses ${NODE} but extensions.conf has no NODE= line. Check the number and save it. A copy of the old file is kept.';
+    var extIn = document.getElementById('nd-extnode');
+    if (!extIn.value) extIn.value = ext.suggest || '';
+  }
+
   var box = data.box;
   var boxBody = document.getElementById('nd-box-body');
   if (boxBody) {
@@ -27223,6 +27291,23 @@ function ndPeerRemove(node) {
     method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
     body: JSON.stringify({node: node})
   }).then(function(r) { return r.json(); }).then(function() { refreshNodes(); });
+}
+
+function ndSetExtNode() {
+  var btn = document.getElementById('nd-extnode-btn'), msg = document.getElementById('nd-extnode-msg');
+  btn.disabled = true;
+  fetch('/api/nodes/set_ext_node', {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({node: document.getElementById('nd-extnode').value.trim()})
+  }).then(function(r) { return r.json(); }).then(function(result) {
+    btn.disabled = false;
+    msg.textContent = result.output || result.message || '';
+    refreshNodes();
+    tabWarnSoon();
+  }).catch(function(e) {
+    btn.disabled = false;
+    msg.textContent = 'Not saved: ' + e.message;
+  });
 }
 
 function refreshNodes() {
@@ -31123,6 +31208,35 @@ function aaReconnect() {
 }
 """
 
+_JS_FINISH = """
+function finOut(product, text, ok) {
+  var o = document.getElementById('fin-' + product + '-out');
+  o.style.display = '';
+  o.className = 'asl3-console shown' + (ok === true ? ' ok' : ok === false ? ' fail' : '');
+  o.textContent = text;
+  o.scrollTop = o.scrollHeight;
+}
+function finPoll(product, key, btn) {
+  fetch('/api/action_status?job_key=' + encodeURIComponent(key)).then(function(r) { return r.json(); }).then(function(j) {
+    var going = j.status === 'running';
+    if (j.status === 'unknown') { finOut(product, '44helper restarted, so the result is gone. Press Finish again.', false); }
+    else { finOut(product, j.output || 'Working...', going ? undefined : !!j.success); }
+    if (going) { setTimeout(function() { finPoll(product, key, btn); }, 2000); } else { btn.disabled = false; }
+  }).catch(function() { setTimeout(function() { finPoll(product, key, btn); }, 5000); });
+}
+function finRun(product, preview, btn) {
+  if (!preview && !confirm('Finish this install now? It changes config and ports where needed and restarts the services. Links drop for a few seconds. Did you read the Preview?')) { return; }
+  btn.disabled = true;
+  finOut(product, 'Working...');
+  fetch('/api/build/action', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({action: 'finish', product: product, preview: preview})}).then(function(r) { return r.json(); }).then(function(res) {
+    if (res.job_key) { finPoll(product, res.job_key, btn); return; }
+    finOut(product, [res.message || ''].concat(res.notes || []).join(String.fromCharCode(10)), !!res.success);
+    btn.disabled = false;
+  }).catch(function(e) { finOut(product, 'Request failed: ' + e, false); btn.disabled = false; });
+}
+"""
+
 _JS_BLUETOOTH = """
 var _btPolling = false;
 var _btBusy = false;
@@ -33139,6 +33253,10 @@ _BLD_PANEL_TMPL = """<div class="tab-panel hidden" id="panel-@TAB@">
         <tr><td>Frequency (MHz)</td><td><input type="text" class="asl3-cmd-input" id="@P@-el_freq" maxlength="9" autocomplete="off" oninput="@F@Dirty()"> <span class="cfg-hint" id="@P@-e-el_freq"></span></td></tr>
         <tr><td>CTCSS tone (Hz)</td><td><input type="text" class="asl3-cmd-input" id="@P@-el_tone" maxlength="5" autocomplete="off" oninput="@F@Dirty()"> <span class="cfg-hint" id="@P@-e-el_tone"></span></td></tr>
       </table></details></td></tr>
+      <tr><td colspan="2"><div style="white-space:normal;max-width:calc(100vw - 120px)"><b>Extras</b> <span class="cfg-hint">(optional, off by default. Clearing a tick later undoes nothing: use Revert on the System Optimization tab.)</span></div></td></tr>
+      <tr><td>SD card</td><td><label class="cfg-chk" style="display:block;white-space:normal;max-width:calc(100vw - 215px)"><input type="checkbox" id="@P@-opt_disk" onchange="@F@Dirty()"> Write less: no access times (noatime) and no man page rebuilds</label></td></tr>
+      <tr><td>Logs</td><td><label class="cfg-chk" style="display:block;white-space:normal;max-width:calc(100vw - 215px)"><input type="checkbox" id="@P@-opt_ramlog" onchange="@F@Dirty()"> Keep logs in memory only: no log survives a reboot, crash or power loss</label></td></tr>
+      <tr><td>Bluetooth</td><td><label class="cfg-chk" style="display:block;white-space:normal;max-width:calc(100vw - 215px)"><input type="checkbox" id="@P@-opt_bt" onchange="@F@Dirty()"> Install and set up Bluetooth audio. Pair the headset on the Bluetooth tab afterwards</label></td></tr>
       <tr><td>Suite build</td><td><select id="@P@-suite_build" onchange="@F@Dirty()"><option value="auto">Automatic (by the board)</option>
         <option value="pi02w">Pi Zero 2 W build</option><option value="full">Full build</option></select></td></tr>
       <tr><td>Suite channel</td><td><select id="@P@-suite_channel" onchange="@F@Dirty()"><option value="stable">Stable</option>
@@ -33163,7 +33281,7 @@ _BLD_PANEL_TMPL = """<div class="tab-panel hidden" id="panel-@TAB@">
         <option value="all">Everything on the list</option></select>
       <button class="btn-run" id="@P@-apt-btn" onclick="@F@InstallApt(this)">Install the missing packages (apt)</button>
     </div>
-    <div class="cfg-hint">Both installs here are optional: nothing runs until you press its button, and the build does not wait for them.</div>
+    <div class="cfg-hint">The System packages step installs the required packages. The other packages and the suite are optional: nothing runs until you press its button, and the build does not wait for them.</div>
     <div id="@P@-suite" style="margin-top:.8rem"></div>
     <div class="step-actions"><button class="btn-run" id="@P@-suite-btn" onclick="@F@InstallSuite(this)">Install the missing suite tools</button></div>
   </div>
@@ -33192,15 +33310,15 @@ var _@P@Fields = @FIELDS@;
 var _@P@Data = null;
 var _@P@IsDirty = false;
 var _@P@Tabs = {
-  tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
-  iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@',
+  sysopt: 'system_opt', bluetooth: 'bluetooth', packages: '@TAB@', appauth: 'update', tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
+  iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@', final: 'overview',
   half: 'split_tunnel', fullx: 'full_tunnel', ports: 'ports', preset: 'config', boot: 'split_tunnel', wiring: 'config',
   radio: 'config', save: 'config', reboot: 'boot', preflight: '@TAB@',
   svx: 'svxlink', svx_wire: 'svxlink', svx_reflector: 'svxlink', svx_checks: 'svxlink'
 };
 var _@P@StageNames = {
-  tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
-  restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
+  sysopt: 'System Optimization tab', bluetooth: 'Bluetooth tab', packages: 'this tab', appauth: 'Update tab, App Auth card', tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
+  restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', final: 'Overview tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
   boot: 'Split Tunnel tab, card 6b', wiring: 'Config tab', radio: 'Config tab', save: 'Config tab',
   reboot: 'Boot tab', preflight: 'this tab', svx: 'SVXLink tab', svx_wire: 'SVXLink tab, bridge node card', svx_reflector: 'SVXLink tab, step 11',
   svx_checks: 'SVXLink tab'
@@ -33227,7 +33345,8 @@ function @F@FillForm(d) {
   var f = d.form || {};
   _@P@Fields.forEach(function(k) {
     var el = document.getElementById('@P@-' + k);
-    if (el) { el.value = f[k] || ''; }
+    if (el && el.type === 'checkbox') { el.checked = f[k] === '1'; }
+    else if (el) { el.value = f[k] || ''; }
   });
   var mode = document.getElementById('@P@-mode');
   if (mode) { mode.value = f.mode || 'half'; }
@@ -33651,7 +33770,8 @@ function @F@Post(payload, outId, btn) {
 function @F@FormValues() {
   var v = {action: 'form_save', profile: '@PROFILE@', mode: document.getElementById('@P@-mode').value, usb: document.getElementById('@P@-usb').value};
   _@P@Fields.forEach(function(k) {
-    v[k] = document.getElementById('@P@-' + k).value;
+    var el = document.getElementById('@P@-' + k);
+    v[k] = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value;
   });
   return v;
 }
@@ -33780,7 +33900,8 @@ _BLD_LOCATION_FIELDS = ("sysop", "location", "qth", "lat", "lon")
 _BLD_SECRET_FIELDS = ("pw_node", "pw_bm", "pw_ami", "pw_allmon", "pw_el", "pw_tgif", "pw_reflector", "pw_ircddb", "pw_ircddb_remote", "pw_iax")
 _BLD_EL_FIELDS = ("el_enable", "el_owner", "el_call", "el_name", "el_qth", "el_email", "el_power", "el_height", "el_gain", "el_dir", "el_freq", "el_tone")
 _BLD_STFU_FIELDS = ("stfu_master", "stfu_other", "stfu_port", "stfu_tg", "stfu_log")
-_BLD_VALUE_FIELDS = _BLD_LOCATION_FIELDS + _BLD_SECRET_FIELDS + ("el_node", "ta") + _BLD_EL_FIELDS + _BLD_STFU_FIELDS
+_BLD_OPT_FIELDS = ("opt_disk", "opt_ramlog", "opt_bt")
+_BLD_VALUE_FIELDS = _BLD_LOCATION_FIELDS + _BLD_SECRET_FIELDS + ("el_node", "ta") + _BLD_EL_FIELDS + _BLD_STFU_FIELDS + _BLD_OPT_FIELDS
 _BLD_FIELDS_TRAVEL = ["callsign", "node", "iax_port", "dmr_id", "nxdn_id", "m17_node", "bypass", "suite_build", "suite_channel"] + [
     k for k in _BLD_VALUE_FIELDS if k != "pw_reflector"]
 _BLD_FIELDS_MAGIC = _BLD_FIELDS_TRAVEL + ["svx_use", "svx_suffix", "svx_host", "svx_port", "svx_tg", "svx_mon", "pw_reflector"]
@@ -33830,6 +33951,7 @@ _JS = (
     + _JS_UPDATE
     + _JS_APPAUTH
     + _JS_BLUETOOTH
+    + _JS_FINISH
     + _JS_SYSTEM_OPT
     + _JS_CONFIG
     + _JS_QUIET
@@ -34031,6 +34153,22 @@ _SVXLINK_WARNING = """DEFAULT (v0.0.155): the USRP fork source build is selected
   present, and offers the USRP build's files as optional steps. BENCH-ONLY: confirm the actual build/branch on real hardware
   (652702/652703) before relying on it."""
 
+_FIN_CARDS = {"asl3": ("asl3", "ASL3"), "dv": ("dvs", "DVSwitch"), "svx": ("svx", "SvxLink")}
+
+def _finish_card(product: str, name: str) -> str:
+    return f"""<div class="step-card" id="fin-{product}">
+    <div class="step-head"><div class="step-title">Finish</div></div>
+    <div class="step-body">Run this after the install steps, when you add only {name} and do not use the Travel Node or Magic Box
+      tab. It fixes the node lines it can, opens the ports {name} and the other installed systems need, closes the ports of
+      systems that are not installed, restarts ASL3 and {name}, and lists every warning that is left. It does not set a node
+      number, callsign or password. Links drop for a few seconds.</div>
+    <div class="step-actions">
+      <button class="btn-copy" onclick="finRun('{product}', true, this)">Preview</button>
+      <button class="btn-run" onclick="finRun('{product}', false, this)">Finish</button>
+    </div>
+    <div class="asl3-console shown" id="fin-{product}-out" style="display:none"></div>
+  </div>"""
+
 def _render_install_panel(panel_id: str, prefix: str, warning_html: str, extra_options: str = "",
                           default_distro: str = "trixie") -> str:
     return f"""
@@ -34049,6 +34187,7 @@ def _render_install_panel(panel_id: str, prefix: str, warning_html: str, extra_o
   </div>
   <div id="{prefix}-purge-steps"></div>
   <div id="{prefix}-steps"></div>
+  {_finish_card(*_FIN_CARDS[prefix])}
   <div id="{prefix}-custom" style="display:none">
     <div class="step-card">
       <div class="step-head"><div class="step-title">Custom command</div></div>
@@ -34084,6 +34223,7 @@ def _render_m17_panel() -> str:
   </div>
   <div id="m17-purge-steps"></div>
   <div id="m17-steps"></div>
+  {finish}
   <div id="m17-custom" style="display:none">
     <div class="step-card">
       <div class="step-head"><div class="step-title">Custom command</div></div>
@@ -34093,7 +34233,7 @@ def _render_m17_panel() -> str:
     <div id="m17-custom-transcript"></div>
   </div>
 </div>
-""".format(warning=_M17_WARNING)
+""".format(warning=_M17_WARNING, finish=_finish_card("m17", "USRP2M17"))
 
 _AMP_WARNING = """Install helper for the Ampersand-ASL project (github.com/Ampersand-ASL) &mdash; a
   from-scratch, <b>Asterisk-free</b> ASL/IAX node. Choose a product from the dropdown:
@@ -34590,6 +34730,16 @@ def _render_nodes_panel() -> str:
     return """
 <div class="tab-panel hidden" id="panel-nodes">
   <div id="nd-banner" class="ov-banner lvl-info">Checking…</div>
+
+  <div class="step-card" id="nd-extnode-card" style="display:none">
+    <div class="step-head"><div class="step-title">extensions.conf NODE</div></div>
+    <div class="step-body">
+      <div id="nd-extnode-why"></div>
+      <div style="margin-top:.4rem"><label>Node #: <input type="text" id="nd-extnode" inputmode="numeric" maxlength="7" style="font-family:var(--sans);background:#0a1020;color:var(--text-bright);border:1px solid var(--border2);border-radius:4px;padding:.2rem .4rem;width:110px"></label>
+      <button class="btn-run" id="nd-extnode-btn" onclick="ndSetExtNode()">Save to extensions.conf</button></div>
+    </div>
+  </div>
+  <div id="nd-extnode-msg" role="status" style="white-space:pre-wrap"></div>
 
   <div class="step-card">
     <div class="step-head"><div class="step-title">This Box</div></div>
@@ -35983,6 +36133,8 @@ def _bld_form_clean(payload: dict, base: dict | None = None) -> dict:
         form["svx_use"] = _BLD_DEFAULT["svx_use"]
     if form["suite_build"] not in _BLD_SUITE_BUILDS:
         form["suite_build"] = _BLD_DEFAULT["suite_build"]
+    for k in _BLD_OPT_FIELDS:
+        form[k] = "1" if form[k] == "1" else ""
     if form["suite_channel"] not in _BLD_SUITE_CHANNELS:
         form["suite_channel"] = _BLD_DEFAULT["suite_channel"]
     form["callsign"] = form["callsign"].upper()
@@ -36141,7 +36293,7 @@ def _bld_radio_state(radio: dict) -> tuple[str, str]:
     if not radio["node"]:
         return "todo", "No node number yet."
     if not radio["rxchannel"]:
-        return "todo", f"Node {radio['node']} is not in rpt.conf yet (the ASL3 apply writes it)."
+        return "todo", f"Node {radio['node']} is not in rpt.conf yet (the step that sets the node number makes it)."
     if not radio["rxchannel"].lower().startswith("simpleusb/"):
         return "warn", f"Node {radio['node']} uses {radio['rxchannel']}, not SimpleUSB: Node Talker needs SimpleUSB."
     if not cards:
@@ -36229,8 +36381,9 @@ def _bld_lan_addrs() -> dict:
     return {"wg0": m.group(1) if m else ""}
 
 def _bld_stage_defs(mode: str, profile: str = "travel") -> list[tuple[str, str]]:
+    first = [("preflight", "Preflight"), ("packages", "System packages")]
     tunnel = ("tunnel", "Tunnel steps 1 to 6")
-    systems = [("asl3", "ASL3"), ("iax_port", "Set the IAX port"), ("dvs", "DVSwitch"), ("stfu", "STFU (optional)"), ("m17", "USRP2M17")]
+    systems = [("asl3", "ASL3"), ("iax_port", "Set the IAX port"), ("appauth", "App Auth"), ("dvs", "DVSwitch"), ("stfu", "STFU (optional)"), ("m17", "USRP2M17")]
     if profile == "magic":
         systems = systems + [("svx", "SvxLink"), ("svx_wire", "SvxLink bridge wiring"), ("svx_reflector", "Reflector")]
     systems = systems + [("identity", "Set the callsign, node number and IDs"), ("location", "Set the location"),
@@ -36239,15 +36392,16 @@ def _bld_stage_defs(mode: str, profile: str = "travel") -> list[tuple[str, str]]
     tail = [("boot", "Boot order"), ("wiring", "Wiring checks")]
     if profile == "magic":
         tail.append(("svx_checks", "SvxLink checks"))
-    tail += [("radio", "Radio and Node Talker"), ("restart", "Restart the services"), ("registration", "AllStarLink registration"),
-             ("ready", "Ready to reboot"), ("save", "Restore point"), ("reboot", "Reboot test")]
+    tail += [("radio", "Radio and Node Talker"), ("sysopt", "System Optimization (optional)"),
+             ("bluetooth", "Bluetooth (optional)"), ("restart", "Restart the services"), ("registration", "AllStarLink registration"),
+             ("ready", "Ready to reboot"), ("final", "Final check"), ("save", "Restore point"), ("reboot", "Reboot test")]
     ports = ("ports", "Open the ports")
     if mode == "none":
-        return [("preflight", "Preflight")] + systems + [ports] + tail
+        return first + systems + [ports] + tail
     if mode == "full":
-        return [("preflight", "Preflight")] + systems + [tunnel, ("fullx", "Full tunnel exceptions"), ports] + tail
+        return first + systems + [tunnel, ("fullx", "Full tunnel exceptions"), ports] + tail
     mid = [("half", "Half tunnel")] if mode == "half" else []
-    return [("preflight", "Preflight"), tunnel] + systems + mid + [ports] + tail
+    return first + [tunnel] + systems + mid + [ports] + tail
 
 _BLD_EXT = "/etc/asterisk/extensions.conf"
 
@@ -36496,6 +36650,14 @@ def build_build_status(profile: str = "travel") -> dict:
             have = inst(_BLD_PRODUCT[sid])
             state = "done" if have else "todo"
             detail = "installed" if have else ("not installed" if installed.get(_BLD_PRODUCT[sid], "absent") == "absent" else installed[_BLD_PRODUCT[sid]])
+        elif sid == "sysopt":
+            state, detail = _bld_sysopt_state(form)
+        elif sid == "bluetooth":
+            state, detail = _bld_bt_state(form)
+        elif sid == "packages":
+            state, detail = _bld_packages_state(mode)
+        elif sid == "appauth":
+            state, detail = _bld_appauth_state()
         elif sid == "identity":
             state, detail = _bld_identity_state(form)
         elif sid == "restart":
@@ -36512,6 +36674,8 @@ def build_build_status(profile: str = "travel") -> dict:
             state, detail = _bld_echolink_state(form, profile)
         elif sid == "ready":
             state, detail = _bld_ready_state(stages, mode, up, age, form)
+        elif sid == "final":
+            state, detail = _bld_final_state(stages)
         elif sid.startswith("svx"):
             state, detail = _bld_svx_stage(sid, svx, form, radio)
         elif sid == "ports":
@@ -36528,15 +36692,14 @@ def build_build_status(profile: str = "travel") -> dict:
             state, detail = ("done", "In place.") if bo_done else ("todo", "Missing: " + "; ".join(bo_missing[:3]))
         elif sid == "wiring":
             issues = list(usrp_warn)
-            if pn.get("available"):
-                issues += [str(x) for x in (pn.get("nodes_issues") or [])[:2]]
-                issues += [str(x) for x in (pn.get("refs_issues") or [])[:2]]
-                if pn.get("old_ext"):
-                    issues.append("exten lines still in the old form")
+            issues += _bld_pn_issues(pn)
+            soft = _bld_soft_wiring()
             if not usrp_ok and not usrp_warn:
                 state, detail = "todo", "No USRP pairs found yet."
             elif issues:
-                state, detail = "todo", "; ".join(issues[:4])
+                state, detail = "todo", "; ".join((issues + soft)[:4])
+            elif soft:
+                state, detail = "warn", "; ".join(soft[:4]) + ". See the Config tab, Port check."
             else:
                 state, detail = "done", f"{len(usrp_ok)} USRP pair(s) match."
         elif sid == "radio":
@@ -36822,8 +36985,11 @@ def _bld_identity_state(form: dict) -> tuple[str, str]:
     if rpt is None:
         return "todo", "rpt.conf is not on this node yet (the ASL3 install creates it)."
     off: list[str] = []
-    if form["node"] not in _cfgr_node_public(rpt):
-        off.append("node number")
+    public = _cfgr_node_public(rpt)
+    if form["node"] not in public:
+        off.append("node number" if public else "node number (Run makes the node)")
+    if _bld_ext_node_off(form, public):
+        off.append("NODE in extensions.conf")
     for group, want, fids in _bld_identity_wants(form):
         vals = _bld_scan_values(group, fids)
         if not vals:
@@ -36835,6 +37001,124 @@ def _bld_identity_state(form: dict) -> tuple[str, str]:
         return "todo", "Does not match the form yet: " + ", ".join(off) + "."
     return "done", "The callsign, node number and IDs in the files match the form."
 
+_BLD_SAMPLE_NODE = "1999"
+_BLD_STATPOST_RE = re.compile(r"^\s*;+\s*(statpost_url\s*=\s*\S+)")
+
+def _bld_sample_node(lines: list[str]) -> bool:
+    mask = _cfgr_managed_mask(lines)
+    sec = next((x for x in _cfgr_sections(lines, mask) if x["name"] == _BLD_SAMPLE_NODE), None)
+    if sec is None:
+        return False
+    keys = [kv for kv in (_cfgr_kv(ln) for ln in lines[sec["start"] + 1:sec["end"]]) if kv]
+    return [(k.lower(), v.lower()) for k, v in keys] == [("rxchannel", "simpleusb/" + _BLD_SAMPLE_NODE)]
+
+def _bld_new_node_usb(node: str, sample: bool, notes: list[str]) -> tuple[bytes, bytes] | None:
+    data = _cfgr_read(_BLD_SIMPLEUSB)
+    if data is None:
+        notes.append(f"{_BLD_SIMPLEUSB} not found, so the sound card settings were not written.")
+        return None
+    lines = _cfgr_lines(data.decode("utf-8", "replace"))
+    names = {}
+    for x in _cfgr_sections(lines, _cfgr_managed_mask(lines)):
+        names.setdefault(x["name"], x["start"])
+    if node in names:
+        return None
+    if sample and _BLD_SAMPLE_NODE in names:
+        i = names[_BLD_SAMPLE_NODE]
+        lines[i] = lines[i].replace("[" + _BLD_SAMPLE_NODE + "]", "[" + node + "]", 1)
+    else:
+        lines += ["", f"[{node}]" + ("(node-main)" if "node-main" in names else ""), "devstr =", "rxmixerset = 500",
+                  "txmixaset = 500", "txmixbset = 500"]
+    return data, _cfgr_join(lines).encode("utf-8")
+
+def _bld_new_node_register(node: str, notes: list[str]) -> tuple[bytes, bytes] | None:
+    data = _cfgr_read(_CFGR_RPT_HTTP)
+    if data is None:
+        notes.append(f"{_CFGR_RPT_HTTP} not found, so no registration line was written.")
+        return None
+    lines = _cfgr_lines(data.decode("utf-8", "replace"))
+    regs = [(i, m) for i, m in ((i, _CFGR_REG_RE.match(ln)) for i, ln in enumerate(lines)) if m]
+    if any(m.group(2) == node for _i, m in regs):
+        return None
+    for i, m in regs:
+        if m.group(2) == "1234":
+            lines[i] = m.group(1) + node + ":" + m.group(4) + m.group(5).split(";", 1)[0].rstrip()
+            notes.append("The sample registration line now names node " + node + ". The Set the passwords step puts your node password in it.")
+            return data, _cfgr_join(lines).encode("utf-8")
+    notes.append(f"No sample registration line in {_CFGR_RPT_HTTP}: add node {node} there (or in asl-menu) to register it.")
+    return None
+
+def _bld_new_node(form: dict, apply: bool) -> dict:
+    node = form["node"]
+    rpt_b = _cfgr_read(_CFGR_RPT)
+    if rpt_b is None:
+        return {"success": False, "output": f"{_CFGR_RPT} not found. Install ASL3 first."}
+    lines = _cfgr_lines(rpt_b.decode("utf-8", "replace"))
+    sc = _pn_scan(lines)
+    if node in sc["used"]:
+        return {"success": False, "output": f"Node {node} is already named in rpt.conf, but not as a node this step can read. Look at rpt.conf by hand."}
+    if not any(x["name"] == "node-main" for x in sc["secs"]):
+        return {"success": False, "output": "rpt.conf has no [node-main] template, so it is not the ASL3 file. Add the node with asl-menu."}
+    own = [f"rxchannel = SimpleUSB/{node}", "duplex = 1", f"idrecording = |i{form['callsign'].upper()}"]
+    stat = next((m.group(1) for m in map(_BLD_STATPOST_RE.match, lines) if m), "")
+    if stat:
+        own.append(stat)
+    notes = ["duplex = 1 is a simplex radio or hotspot with telemetry tones. Change it in rpt.conf for a repeater (2)."]
+    changes: dict[str, tuple[bytes, bytes]] = {}
+    sample = _bld_sample_node(lines)
+    if sample:
+        for path in _CFGR_NODE_FILES_ASL:
+            data = _cfgr_read(path)
+            if data is None:
+                continue
+            ls = data.decode("utf-8", "replace").splitlines(keepends=True)
+            for e in _cfgr_node_edit_lines(path, ls, _BLD_SAMPLE_NODE, node):
+                ls[e["line"]] = e["text"]
+            text = "".join(ls)
+            if path == _CFGR_RPT:
+                lines = _cfgr_lines(text)
+            elif text.encode("utf-8") != data:
+                changes[path] = (data, text.encode("utf-8"))
+        sec = next(x for x in _cfgr_sections(lines, _cfgr_managed_mask(lines)) if x["name"] == node)
+        at = next(i for i in range(sec["start"] + 1, sec["end"]) if _cfgr_kv(lines[i]))
+        lines[at:at + 1] = own
+    else:
+        line = _pn_nodes_canon(node, _cfgr_bindport())
+        tail = [] if sc["nodes"] is not None else ["", "[nodes]", line]
+        if sc["nodes"] is not None:
+            lines = _pn_insert_in_section(lines, sc["nodes"], [line])
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", f"[{node}](node-main)"] + own + tail
+    lines = _pn_tidy_into(lines, notes, _cfgr_bindport())
+    usb = _bld_new_node_usb(node, sample, notes)
+    if usb:
+        changes[_BLD_SIMPLEUSB] = usb
+    reg = _bld_new_node_register(node, notes)
+    if reg:
+        changes[_CFGR_RPT_HTTP] = reg
+    if _CFGR_ALLMON not in changes:
+        _pn_allmon(changes, notes, [node], [])
+    mod_b = _cfgr_read(_CFGR_MOD)
+    if mod_b is not None:
+        ml = _cfgr_lines(mod_b.decode("utf-8", "replace"))
+        if _cfgr_module_state(ml, "chan_simpleusb") not in ("load", "require", "preload"):
+            changes[_CFGR_MOD] = (mod_b, _cfgr_join(_bld_module_set(ml, "chan_simpleusb", "load")).encode("utf-8"))
+    changes[_CFGR_RPT] = (rpt_b, _cfgr_join(lines).encode("utf-8"))
+    head = [f"Node {node} on SimpleUSB, " + (f"made from ASL3's sample node {_BLD_SAMPLE_NODE}:" if sample else "added:")]
+    res = _pn_finish(changes, f"adding node {node}", apply, head, notes)
+    res["output"] = res["output"].replace("Use the ASL3 Restart button below when ready.", "The Restart the services step does it.")
+    return res
+
+def _bld_ext_node_off(form: dict, public: list[str]) -> bool:
+    c = globals().get("_cfg")
+    if c is None:
+        return False
+    found = parse_extensions_conf(c)
+    if not found["node_used"] or found["node"] == form.get("node"):
+        return False
+    return len(public) <= 1 or not found["node"]
+
 def _bld_run_identity(form: dict, preview: bool) -> tuple[bool, list[str]]:
     lines: list[str] = []
     ok = True
@@ -36845,7 +37129,12 @@ def _bld_run_identity(form: dict, preview: bool) -> tuple[bool, list[str]]:
         if len(public) == 1:
             steps.append(("node " + public[0] + " -> " + form["node"], {"group": "node", "node": public[0], "value": form["node"]}))
         elif not public:
-            lines.append("No node stanza in rpt.conf yet, so the node number is left alone.")
+            res = _bld_new_node(form, not preview)
+            lines += [f"== node {form['node']} =="] + _bld_out(res)
+            if not res.get("success"):
+                return False, lines
+            if preview:
+                lines.append("The callsign and IDs below are compared with the files as they are now.")
         else:
             lines.append("rpt.conf has more than one public node: change the node number on the Config tab, Identity card.")
     for group, want, fids in _bld_identity_wants(form):
@@ -36858,13 +37147,20 @@ def _bld_run_identity(form: dict, preview: bool) -> tuple[bool, list[str]]:
                     steps.append((f"{r['label']} ({r['file']})", {"group": "alone", "rid": r["rid"], "value": want}))
         else:
             steps.append((group, {"group": group, "value": want, "callsign": want}))
-    if not steps:
+    ext_off = _bld_ext_node_off(form, public)
+    if not steps and not lines and not ext_off:
         lines.append("Nothing to change.")
     for name, payload in steps:
         res = _cfgr_act_id_set(payload, not preview)
         ok = ok and bool(res.get("success"))
         lines += [f"== {name} =="] + _bld_out(res)
-    if not preview and steps:
+    if ext_off and preview:
+        lines += ["== NODE in extensions.conf ==", f"NODE = {form['node']} would be written: the dialplan uses ${{NODE}}."]
+    elif ext_off and _bld_ext_node_off(form, public):
+        res = action_set_ext_node(_cfg, form["node"])
+        ok = ok and bool(res.get("success"))
+        lines += ["== NODE in extensions.conf =="] + _bld_out(res)
+    if not preview and lines and lines != ["Nothing to change."]:
         lines.append("Restart the services afterwards (the Restart the services step).")
     return ok, lines
 
@@ -37460,6 +37756,42 @@ def _bld_ready_state(stages: list[dict], mode: str, up: bool, age: float | None,
         return "todo", "Not ready: " + "; ".join(bad) + "."
     return "done", f"IAX answers on {port}/udp" + ("" if mode == "none" else ", the tunnel handshake is fresh") + ", no restart pending."
 
+_BLD_FINAL_WAIT = "Runs when the steps above are done."
+
+def _bld_final_list(force: bool = False) -> list[str]:
+    tabs = dict(tab_warnings(force))
+    ready_at = _bld_marks_load().get("ready_at")
+    if not isinstance(ready_at, int) or _bt_btime() <= ready_at:
+        tabs.pop("boot", None)
+    names = {t[0]: t[1] for t in TABS}
+    return [f"{names.get(t, t)}: {m}" for t, msgs in tabs.items() for m in msgs]
+
+def _bld_final_state(stages: list[dict]) -> tuple[str, str]:
+    if any(x["state"] not in ("done", "warn") for x in stages):
+        return "todo", _BLD_FINAL_WAIT
+    left = _bld_final_list()
+    if not left:
+        return "done", "No tab has a warning."
+    more = f" And {len(left) - 3} more: press Run to list them all." if len(left) > 3 else ""
+    return "warn", f"{len(left)} warning(s) left. " + " ".join(left[:3]) + more
+
+def _bld_run_final() -> tuple[bool, list[str]]:
+    left = _bld_final_list(True)
+    return True, left or ["No tab has a warning."]
+
+def _bld_pn_issues(pn: dict) -> list[str]:
+    if not pn.get("available"):
+        return []
+    out = [str(x) for x in (pn.get("nodes_issues") or [])[:2]] + [str(x) for x in (pn.get("refs_issues") or [])[:2]]
+    return out + (["exten lines still in the old form"] if pn.get("old_ext") else [])
+
+def _bld_soft_wiring() -> list[str]:
+    try:
+        ambe = _cfgr_ambe_state()[0]
+        return _cfgr_port_clashes()[0] + _cfgr_gateway_pairs()[1] + ([ambe] if ambe else [])
+    except Exception:
+        return ["could not check the port clashes and gateway pairs"]
+
 def _bld_iax_state(form: dict) -> tuple[str, str]:
     want = form.get("iax_port", "")
     cur = _cfgr_bindport()
@@ -37522,9 +37854,9 @@ def _bld_run_preset(profile: str, preview: bool, iax_port: str = "") -> tuple[bo
              for ln in _bld_out(res)]
     return bool(res.get("success")), lines
 
-_BLD_RUNNABLE = frozenset({"iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
+_BLD_RUNNABLE = frozenset({"sysopt", "bluetooth", "packages", "appauth", "iax_port", "final", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
                            "asl3", "dvs", "m17", "svx", "tunnel", "reboot", "ports", "preset"})
-_BLD_PREVIEWABLE = frozenset({"iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "wiring", "svx_wire", "radio", "ports", "preset"})
+_BLD_PREVIEWABLE = frozenset({"sysopt", "iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "wiring", "svx_wire", "radio", "ports", "preset"})
 _BLD_RUN_MAX_LINES = 120
 
 def _bld_out(res: dict) -> list[str]:
@@ -37603,7 +37935,7 @@ def _bld_run_radio(form: dict, cards: list[dict], preview: bool) -> tuple[bool, 
     old = _bld_read(_BLD_SIMPLEUSB)
     new = _bld_devstr_edit(old, node, pick) if old else None
     if new is None:
-        return False, [f"No [{node}] stanza in {_BLD_SIMPLEUSB}: apply the ASL3 config first."]
+        return False, [f"No [{node}] stanza in {_BLD_SIMPLEUSB}: run the step that sets the node number first."]
     if new == old:
         return True, ["devstr already says " + pick + ". Nothing to change."]
     diff = list(difflib.unified_diff(old.splitlines(), new.splitlines(), "now: " + _BLD_SIMPLEUSB, "after: " + _BLD_SIMPLEUSB, lineterm=""))
@@ -37649,11 +37981,15 @@ def _bld_act_run_stage(payload: dict) -> dict:
                 ok, lines = _bld_run_stfu(form, preview)
             elif sid == "echolink":
                 ok, lines = _bld_run_echolink(form, profile, preview)
+            elif sid == "sysopt":
+                ok, lines = _bld_run_sysopt(form, preview)
             elif sid == "restart":
                 ok, lines = _bld_run_restart()
             elif sid == "boot":
                 res = action_boot_order_apply()
                 ok, lines = bool(res.get("success")), _bld_out(res)
+            elif sid == "final":
+                ok, lines = _bld_run_final()
             elif sid == "wiring":
                 ok, lines = _bld_run_wiring(preview, ("ext", "nodes", "refs"))
             elif sid == "svx_wire":
@@ -37687,7 +38023,7 @@ def _bld_act_run_stage(payload: dict) -> dict:
 
 _BLD_POLL = 2.0
 _BLD_JOB_PREFIX = "build_"
-_BLD_LONG = frozenset({"asl3", "dvs", "m17", "svx", "tunnel"})
+_BLD_LONG = frozenset({"bluetooth", "packages", "appauth", "asl3", "dvs", "m17", "svx", "tunnel"})
 _BLD_SOFT = frozenset({"allmon3_delete_default"})
 _BLD_INSTALL_STEPS = {
     "asl3": ["prereqs", "fetch_repo", "install_repo", "apt_update", "install_asl3_core", "install_allmon3",
@@ -37882,6 +38218,12 @@ def _bld_long_prepare(sid: str, form: dict, payload: dict) -> tuple[str, Callabl
             return "The config is not usable: " + msg, None, "", []
         steps = _bld_tunnel_plan(form, text)
         return "", (lambda key: _bld_tunnel_worker(key, steps)), f"tunnel steps 1 to 6 ({len(steps)} actions)", []
+    if sid == "packages":
+        return "", (lambda key: _bld_packages_worker(key, form["mode"])), "install of the required system packages", []
+    if sid == "bluetooth":
+        return "", (lambda key: _bld_bt_worker(key, form)), "Bluetooth install and setup", []
+    if sid == "appauth":
+        return "", _bld_appauth_worker, "App Auth step (it updates the ASL3 packages first)", []
     plan = _bld_install_plan(sid, form)
     if isinstance(plan, str):
         return plan, None, "", []
@@ -37963,6 +38305,8 @@ def _bld_rest_worker(key: str, profile: str, payload: dict) -> dict:
         nxt = next((s for s in st["stages"] if s["state"] in ("todo", "locked")), None)
         if nxt is None:
             rb = next((x for x in st["stages"] if x["id"] == "reboot"), {})
+            if any(x["id"] == "final" and x["state"] == "warn" for x in st["stages"]):
+                _job_append_output(key, "== Final check: warnings left ==\n" + "\n".join(_bld_final_list()) + "\n")
             tail = "Every step is done." + (" Reboot now, then open this tab again." if str(rb.get("detail", "")).startswith("Marked ready") else "")
             break
         if nxt["state"] == "locked":
@@ -38123,6 +38467,7 @@ def _bld_act_install_suite(payload: dict) -> dict:
             + f" in the background (build {_bld_suite_build(form)}, {form.get('suite_channel', 'stable')} channel).",
             "job_key": key}
 
+_BLD_PACKAGES_JOB = "syspkgs"
 _BLD_APT_GROUPS = {"required": ("required",), "recommended": ("required", "recommended"), "all": ("required", "recommended", "optional")}
 _BLD_APT = (
     {"pkg": "iproute2", "group": "required", "by": "SysMon, wifimon, 44helper", "why": "addresses, routes and sockets (ip, ss)"},
@@ -38189,6 +38534,142 @@ def _bld_apt_cmd(pkgs: list[str]) -> str:
     return ("DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y "
             "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " + " ".join(pkgs))
 
+def _bld_packages_state(mode: str) -> tuple[str, str]:
+    dpkg = _installed_dpkg_all()
+    if not dpkg:
+        return "warn", "Could not read the installed packages."
+    need = _bld_apt_pick(_bld_apt_rows(mode, _bld_is_pi(), dpkg), "required")
+    if need:
+        return "todo", "Missing: " + ", ".join(need) + "."
+    return "done", "Every required package this step can install is there."
+
+def _bld_packages_worker(key: str, mode: str) -> dict:
+    pkgs = _bld_apt_pick(_bld_apt_state(mode)["rows"], "required")
+    if not pkgs:
+        return {"success": True, "output": "Nothing to install."}
+    cmd = _bld_apt_cmd(pkgs)
+    gate = _pkg_health_gate(cmd)
+    if gate:
+        return {"success": False, "output": _bld_job_text(key, str(gate.get("output", "")))}
+    _start_unit_job(_BLD_PACKAGES_JOB, cmd)
+    done = _bld_wait_job(_BLD_PACKAGES_JOB, key, 3600)
+    return {"success": bool(done.get("success")),
+            "output": _bld_job_text(key, "Done." if done.get("success") else "The package install failed. Fix it, then press Run again.")}
+
+def _bld_job_text(key: str, text: str) -> str:
+    _job_append_output(key, text + "\n")
+    return _job_status(key).get("output", "")
+
+_BLD_SYSOPT_LABELS = {"fstab_noatime_apply": "noatime on the root filesystem", "mandb_timer_disable": "man-db.timer off",
+                      "journald_volatile_apply": "journald in memory", "rsyslog_disable": "rsyslog off"}
+
+def _bld_sysopt_plan(form: dict) -> tuple[list[str], list[str]]:
+    todo, notes = [], []
+    if form.get("opt_disk") == "1":
+        fstab = _sysopt_probe_fstab_noatime()
+        if "error" in fstab:
+            notes.append("noatime: " + fstab["error"])
+        elif not fstab["fstab_has_noatime"]:
+            todo.append("fstab_noatime_apply")
+        if _sysopt_probe_mandb().get("enabled") == "enabled":
+            todo.append("mandb_timer_disable")
+    if form.get("opt_ramlog") == "1":
+        if _sysopt_probe_journald()["storage"] != "volatile":
+            if os.path.isfile(_SYSOPT_JOURNALD_DROPIN_PATH):
+                notes.append("another file in /etc/systemd/journald.conf.d keeps the journal on disk")
+            else:
+                todo.append("journald_volatile_apply")
+        if _sysopt_probe_rsyslog().get("enabled") == "enabled":
+            todo.append("rsyslog_disable")
+    return todo, notes
+
+def _bld_sysopt_state(form: dict) -> tuple[str, str]:
+    if form.get("opt_disk") != "1" and form.get("opt_ramlog") != "1":
+        return "done", "Not ticked in the Preflight."
+    todo, notes = _bld_sysopt_plan(form)
+    if todo:
+        return "todo", "To do: " + ", ".join(_BLD_SYSOPT_LABELS[a] for a in todo) + "."
+    if notes:
+        return "warn", "; ".join(notes) + "."
+    return "done", "The ticked settings are in place."
+
+def _bld_run_sysopt(form: dict, preview: bool) -> tuple[bool, list[str]]:
+    todo, notes = _bld_sysopt_plan(form)
+    ok, lines = True, []
+    for a in todo:
+        if preview:
+            lines.append("Would set: " + _BLD_SYSOPT_LABELS[a])
+            continue
+        res = _dispatch_system_opt_action({"action": a})
+        ok = ok and bool(res.get("success"))
+        lines.append(f"{_BLD_SYSOPT_LABELS[a]}: {res.get('output', '')}")
+    if todo and not preview:
+        lines.append("Revert is on the System Optimization tab.")
+    return ok, lines + notes or ["Nothing to change."]
+
+def _bld_bt_state(form: dict) -> tuple[str, str]:
+    if form.get("opt_bt") != "1":
+        return "done", "Not ticked in the Preflight."
+    user = bt_user(_BT_STATE)
+    if not user:
+        return "warn", "This node has no ordinary login user to run the audio services. Add one, then press Run."
+    missing = [p for p in _BT_PKGS if not _sysopt_dpkg_installed(p)]
+    if missing:
+        return "todo", "Missing: " + ", ".join(missing) + "."
+    if not (os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA)) or _bt_masked() \
+            or not os.path.exists("/var/lib/systemd/linger/" + user):
+        return "todo", "Installed, not set up yet."
+    if not _bt_adapters():
+        return "warn", _bt_no_adapter_text()
+    if bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() != "active":
+        return "todo", "The Bluetooth service is not running."
+    return "done", "Set up. Pair a headset or speaker on the Bluetooth tab."
+
+def _bld_bt_worker(key: str, form: dict) -> dict:
+    for action in ("install", "setup"):
+        if action == "install" and all(_sysopt_dpkg_installed(p) for p in _BT_PKGS):
+            continue
+        res = _dispatch_bt_action({"action": action})
+        if not res.get("job_key"):
+            return {"success": False, "output": _bld_job_text(key, str(res.get("output", "The step did not start.")))}
+        done = _bld_wait_job(res["job_key"], key, 3600)
+        if action == "install" and not done.get("success"):
+            return {"success": False, "output": _bld_job_text(key, "The package install failed. Fix it, then press Run again.")}
+    ok = bool(done.get("success"))
+    state, detail = _bld_bt_state(form)
+    return {"success": ok or state == "warn", "output": _bld_job_text(key, "\n" + detail)}
+
+def _bld_appauth_state() -> tuple[str, str]:
+    fc = _appauth_file_check()
+    if not fc["readable"]:
+        return "todo", f"{_APPAUTH_EXT} is not there yet."
+    if not fc["found"]:
+        return "done", "No [allstar-public] context, so this node takes no web-app calls."
+    if not fc["appauth"]:
+        if fc["where"] != _APPAUTH_EXT and _appauth_state_read().get("pkg_update_at") and not os.path.isfile(_APPAUTH_SCRIPT):
+            return "warn", f"[allstar-public] is in {fc['where']}: change it by hand."
+        return "todo", "The web-app login still uses the old way."
+    if _appauth_live().get("appauth") is False:
+        return "warn", "In the file. Asterisk has not loaded it yet: the Restart the services step does it."
+    if _appauth_curl().get("loaded") is False:
+        return "warn", "In the file, but Asterisk's func_curl module is not loaded, so web-app calls will fail."
+    return "done", "In place."
+
+def _bld_appauth_worker(key: str) -> dict:
+    if _appauth_file_check()["appauth"]:
+        res = _dispatch_appauth_action({"action": "reload"})
+        return {"success": bool(res.get("success")), "output": _bld_job_text(key, str(res.get("output", "")))}
+    res = _dispatch_appauth_action({"action": "update"})
+    if not res.get("job_key"):
+        return {"success": False, "output": _bld_job_text(key, str(res.get("output", "The update did not start.")))}
+    done = _bld_wait_job(res["job_key"], key, 3600)
+    if not done.get("success"):
+        return {"success": False, "output": _bld_job_text(key, "The ASL3 package update failed. Fix it, then press Run again.")}
+    if _appauth_file_check()["appauth"]:
+        return {"success": True, "output": _bld_job_text(key, "The ASL3 packages put App Auth in place.")}
+    res = _dispatch_appauth_action({"action": "fix"})
+    return {"success": bool(res.get("success")), "output": _bld_job_text(key, str(res.get("output", "")))}
+
 def _bld_act_install_apt(payload: dict) -> dict:
     profile = payload.get("profile") if payload.get("profile") in _BLD_PROFILES else "travel"
     scope = payload.get("scope") if payload.get("scope") in _BLD_APT_GROUPS else "required"
@@ -38208,7 +38689,112 @@ def _bld_act_install_apt(payload: dict) -> dict:
     log(f"OK: Build tab started the apt install ({', '.join(pkgs)})")
     return {"success": True, "message": "Started: apt install " + " ".join(pkgs) + ".", "job_key": key}
 
+_FIN_PRODUCTS = {"asl3": ("asl3", "ASL3"), "dvs": ("dvs", "DVSwitch"), "svx": ("svx", "SvxLink"), "m17": ("usrp2m17", "USRP2M17")}
+_FIN_SETTLE = 8
+
+def _fin_mode() -> str:
+    return _pi_tunnel_mode() if os.path.exists(WG0_CONF_PATH) else "none"
+
+def _fin_wiring_left() -> list[str]:
+    try:
+        left = list(_cfgr_usrp_pairs()[1])
+    except Exception:
+        left = ["could not read the USRP pairs"]
+    try:
+        left += _bld_pn_issues(_pn_status())
+    except Exception:
+        left.append("could not read the private nodes")
+    return left + _bld_soft_wiring()
+
+def _fin_units(product: str) -> tuple[list[str], list[str]]:
+    inst = _cfgr_installed()
+    groups = [g for g in ("asl3", product) if inst.get(g)]
+    units = list(dict.fromkeys(u for g in groups for u in _CFGR_GROUPS[g]["services"]))
+    go, off = [], []
+    for u in units:
+        st = _sysopt_unit_state(u + ".service")
+        if not st["exists"]:
+            continue
+        if st["enabled"].startswith("enabled") or st["active"] in ("active", "activating", "reloading"):
+            go.append(u)
+        else:
+            off.append(u)
+    return go, off
+
+def _fin_restart(product: str, preview: bool) -> tuple[bool, list[str]]:
+    go, off = _fin_units(product)
+    ok, lines = True, []
+    for u in go:
+        if preview:
+            lines.append(f"would restart {u}")
+            continue
+        r = _run_argv(["systemctl", "restart", u], timeout=120)
+        ok = ok and bool(r["success"])
+        lines.append(f"{u}: {'restarted' if r['success'] else 'FAILED: ' + r['output']}")
+    lines += [f"{u}: turned off, left off" for u in off]
+    return ok, lines or ["No service to restart."]
+
+def _fin_steps(product: str, preview: bool, say: Callable[[str], None]) -> bool:
+    installed = {p["key"]: p["state"] for p in _detect_installed_products(True)}
+    good = True
+    with _BLD_LOCK:
+        for title, fn in (("Wiring", lambda: _bld_run_wiring(preview, ("ext", "nodes", "refs"))),
+                          ("Ports", lambda: _bld_run_ports(preview, _fin_mode(), installed)),
+                          ("Restart", lambda: _fin_restart(product, preview))):
+            say(f"== {title} ==")
+            try:
+                ok, lines = fn()
+            except Exception as exc:
+                ok, lines = False, [f"failed: {type(exc).__name__}"]
+            good = good and ok
+            for ln in lines:
+                if not ln.startswith("Nothing here can be fixed automatically"):
+                    say(ln)
+            if title == "Wiring":
+                left = _fin_wiring_left()
+                for ln in left:
+                    say(("Now: " if preview else "Still to fix: ") + ln)
+                if not left:
+                    say("No wiring problem found.")
+    return good
+
+def _fin_worker(key: str, product: str) -> dict:
+    good = _fin_steps(product, False, lambda ln: _job_append_output(key, ln + "\n"))
+    time.sleep(_FIN_SETTLE)
+    left = _bld_final_list(True)
+    out = ["== Final check =="] + (left or ["No tab has a warning."]) + [""]
+    out.append("A step failed: read the lines above." if not good
+               else f"Finished, with {len(left)} warning(s) to look at." if left else "Finished.")
+    log(f"{'OK' if good else 'FAIL'}: Finish {product}")
+    return {"success": good, "output": _job_status(key).get("output", "") + "\n".join(out)}
+
+def _bld_act_finish(payload: dict) -> dict:
+    product = str(payload.get("product", ""))
+    if product not in _FIN_PRODUCTS:
+        return {"success": False, "message": "Unknown system."}
+    key = f"{_BLD_JOB_PREFIX}finish_{product}"
+    running = _bld_running_job()
+    if running == key:
+        return {"success": True, "message": "Already running.", "job_key": key}
+    if running:
+        return {"success": False, "message": "Another build step is still running. Wait for it to finish."}
+    det, name = _FIN_PRODUCTS[product]
+    if {p["key"]: p["state"] for p in _detect_installed_products(True)}.get(det) != "installed":
+        return {"success": False, "message": f"{name} is not fully installed yet. Run the steps above first."}
+    if payload.get("preview") is True:
+        lines: list[str] = []
+        good = _fin_steps(product, True, lines.append)
+        return {"success": good, "message": "Preview: nothing was changed.", "notes": lines}
+    with _JOBS_LOCK:
+        busy = [k for k, v in _JOBS.items() if v.get("status") == "running"]
+    if busy:
+        return {"success": False, "message": "Another job is still running (" + busy[0] + "). Wait for it to finish."}
+    _start_python_job(key, lambda: _fin_worker(key, product))
+    log(f"OK: Finish started for {name}")
+    return {"success": True, "message": "Started.", "job_key": key}
+
 _BLD_ACTIONS: dict[str, Callable[[dict], dict]] = {
+    "finish": _bld_act_finish,
     "install_apt": _bld_act_install_apt,
     "install_suite": _bld_act_install_suite,
     "run_rest": _bld_act_run_rest,
@@ -38876,6 +39462,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/nodes/peer_add": _post_peer_upsert,
     "/api/nodes/peer_edit": _post_peer_upsert,
     "/api/nodes/peer_remove": lambda p, h: action_remove_peer(_cfg, str(p.get("node", "")).strip()),
+    "/api/nodes/set_ext_node": lambda p, h: action_set_ext_node(_cfg, str(p.get("node", "")).strip()),
     "/api/nodes/save_snippet": lambda p, h: action_save_node_snippet(_cfg, str(p.get("scope", "")).strip(), str(p.get("text", ""))),
     "/api/asl3/action": lambda p, h: _dispatch_asl3_action(p),
     "/api/dvswitch/action": lambda p, h: _dispatch_dvswitch_action(p),

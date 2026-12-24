@@ -1,6 +1,10 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_114_20261224.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_115_20261224.py`. Newest entries first.
+
+## 6.13.115-pi02w (2026-12-24)
+
+- **Node files: `NODE=` in extensions.conf fails only when the dialplan uses `${NODE}`** (included files count). A stock file without the line now shows "not set (not used)" instead of a failure.
 
 ## 6.13.114-pi02w (2026-12-24)
 

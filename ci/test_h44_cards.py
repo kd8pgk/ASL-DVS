@@ -108,13 +108,13 @@ console.log(JSON.stringify({{ids: ids, progress: __els['PFX-progress'].textConte
 __box('bld-cards'); __el('bld-progress');
 var d = {data};
 buildRenderCards(d);
-console.log(JSON.stringify({{first: __els['bld-main-tunnel']._html, last: __els['bld-main-reboot']._html}}));
+console.log(JSON.stringify({{first: __els['bld-main-packages']._html, last: __els['bld-main-reboot']._html}}));
 """)
-        self.assertIn('<span class="step-num">2.</span>Tunnel steps 1 to 6', out["first"])
-        self.assertIn('<span class="step-num">23.</span>Reboot test', out["last"])
+        self.assertIn('<span class="step-num">2.</span>System packages', out["first"])
+        self.assertIn('<span class="step-num">28.</span>Reboot test', out["last"])
 
     def test_pills_buttons_and_the_next_marker(self):
-        states = {"preflight": "done", "tunnel": "done", "asl3": "done", "iax_port": "warn", "dvs": "locked"}
+        states = {"preflight": "done", "packages": "done", "tunnel": "done", "asl3": "done", "appauth": "warn", "iax_port": "warn", "dvs": "locked"}
         data = json.dumps({"stages": stages("travel", "half", states)})
         out = run_js("travel", f"""
 __box('bld-cards'); __el('bld-progress');
@@ -135,7 +135,7 @@ console.log(JSON.stringify({{asl3: __els['bld-main-asl3']._html, iax: __els['bld
         self.assertIn(">waits<", out["dvs"])
         self.assertIn("<b>Next: </b>detail of dvs", out["dvs"])
         self.assertEqual(out["border"], ["", ""])
-        self.assertIn("3 of 23 steps done. Next: DVSwitch.", out["progress"])
+        self.assertIn("4 of 28 steps done. Next: DVSwitch.", out["progress"])
 
     def test_while_the_preflight_is_open_it_is_the_next_step_and_no_card_is_marked(self):
         data = json.dumps({"stages": stages("travel", "half")})
@@ -348,9 +348,9 @@ class Words(unittest.TestCase):
 
 
 class Pure(unittest.TestCase):
-    def test_python_side_has_23_stages_for_a_half_tunnel_travel_node(self):
-        self.assertEqual(len(h44._bld_stage_defs("half", "travel")), 23)
-        self.assertEqual(len(h44._bld_stage_defs("half", "magic")), 27)
+    def test_python_side_has_28_stages_for_a_half_tunnel_travel_node(self):
+        self.assertEqual(len(h44._bld_stage_defs("half", "travel")), 28)
+        self.assertEqual(len(h44._bld_stage_defs("half", "magic")), 32)
 
 
 if __name__ == "__main__":

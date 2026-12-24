@@ -52,7 +52,7 @@ class NoBundle(unittest.TestCase):
         for profile in ("travel", "magic"):
             ids = [i for i, _ in h44._bld_stage_defs("half", profile)]
             tail = ids[ids.index("radio"):]
-            self.assertEqual(tail, ["radio", "restart", "registration", "ready", "save", "reboot"])
+            self.assertEqual(tail, ["radio", "sysopt", "bluetooth", "restart", "registration", "ready", "final", "save", "reboot"])
             self.assertLess(ids.index("identity"), ids.index("preset"))
             self.assertLess(ids.index("m17"), ids.index("identity"))
 
@@ -116,10 +116,154 @@ class Identity(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertIn("Nothing to change.", lines)
 
-    def test_no_node_stanza_yet_leaves_the_node_alone(self):
-        _ok, lines, calls = self.run_it(self.GOOD, (), False)
-        self.assertEqual(calls, [])
-        self.assertTrue(any("No node stanza" in ln for ln in lines))
+    def test_no_node_stanza_yet_makes_the_node_and_stops_if_that_fails(self):
+        for ok in (True, False):
+            made = []
+            with mock.patch.object(h44, "_bld_new_node", lambda form, apply: made.append(apply) or {"success": ok, "output": "made"}):
+                got, lines, calls = self.run_it([row("rpt_call", ["callsign"], "OLD"), row("mb_id", ["dmr"], "3123456")], (), False)
+            self.assertEqual((got, made), (ok, [True]))
+            self.assertIn("made", lines)
+            self.assertEqual([c[0]["group"] for c in calls], ["callsign"] if ok else [])
+
+
+RPT = """[general]
+
+[nodes]
+; 1000 = radio@127.0.0.1/1000,NONE
+1999 = radio@127.0.0.1/1999,NONE
+
+[node-main](!)
+rxchannel = Local/pseudo            ; No radio (hub)
+duplex = 2                          ; 2 = Full Duplex
+;statpost_url = http://stats.example.org/uhandler ; Status updates
+idrecording = |iNOTSET              ; id recording
+
+[1999](node-main)
+rxchannel = SimpleUSB/1999      ; SimpleUSB
+;duplex = 0
+"""
+USB = """[general]
+
+[node-main](!)
+eeprom = 0
+
+[1999](node-main)
+devstr=
+rxmixerset=500
+"""
+REG = "[general]\n\n[registrations]\nregister => 1234:abcdef@provision.example.org ; This must be changed\n"
+
+
+class NewNode(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = d.name
+        at = lambda n: os.path.join(self.d, n)
+        self.names = {"_CFGR_RPT": at("rpt.conf"), "_BLD_SIMPLEUSB": at("simpleusb.conf"), "_CFGR_RPT_HTTP": at("reg.conf"),
+                      "_CFGR_ALLMON": at("allmon3.ini"), "_CFGR_EXT": at("extensions.conf"), "_CFGR_MOD": at("modules.conf")}
+        patches = dict(self.names, _CFGR_NODE_FILES_ASL=tuple(self.names[k] for k in ("_CFGR_RPT", "_CFGR_RPT_HTTP", "_CFGR_ALLMON", "_CFGR_EXT")),
+                       _cfgr_auto_point=lambda why, groups: ("auto1", []), _cfgr_bindport=lambda: "4574",
+                       _cfgr_installed=lambda: {}, log=lambda m: None)
+        p = mock.patch.multiple(h44, **patches)
+        p.start()
+        self.addCleanup(p.stop)
+        self.put(rpt=RPT, simpleusb=USB, reg=REG, modules="[modules]\nautoload=no\nnoload => chan_simpleusb.so\n")
+        with open(self.names["_CFGR_ALLMON"], "w") as f:
+            f.write("[1999]\nhost=127.0.0.1\nuser=admin\npass=x\n")
+
+    def put(self, **files):
+        for n, text in files.items():
+            with open(os.path.join(self.d, n + ".conf"), "w") as f:
+                f.write(text)
+
+    def got(self, name):
+        with open(os.path.join(self.d, name)) as f:
+            return f.read()
+
+    def test_the_stock_sample_node_is_renamed(self):
+        res = h44._bld_new_node(dict(FORM, callsign="kd8pgk"), True)
+        self.assertTrue(res["success"], res["output"])
+        rpt = self.got("rpt.conf")
+        self.assertNotIn("1999", rpt)
+        self.assertIn("652701 = radio@127.0.0.1:4574/652701,NONE", rpt)
+        self.assertIn("[652701](node-main)\nrxchannel = SimpleUSB/652701\nduplex = 1\nidrecording = |iKD8PGK\n"
+                      "statpost_url = http://stats.example.org/uhandler\n", rpt)
+        self.assertIn("[652701](node-main)\ndevstr=", self.got("simpleusb.conf"))
+        self.assertNotIn("1999", self.got("simpleusb.conf"))
+        self.assertIn("register => 652701:abcdef@provision.example.org\n", self.got("reg.conf"))
+        self.assertIn("[652701]", self.got("allmon3.ini"))
+        self.assertIn("\nload => chan_simpleusb.so", self.got("modules.conf"))
+        self.assertEqual(h44._cfgr_node_public(rpt), ["652701"])
+
+    def test_preview_writes_nothing(self):
+        res = h44._bld_new_node(FORM, False)
+        self.assertTrue(res["success"])
+        self.assertIn("+[652701](node-main)", res["output"])
+        self.assertEqual((self.got("rpt.conf"), self.got("simpleusb.conf"), self.got("reg.conf")), (RPT, USB, REG))
+
+    def test_a_1999_in_use_is_left_alone_and_the_node_is_added(self):
+        used = RPT.replace("SimpleUSB/1999 ", "USRP/127.0.0.1:34001:32001 ")
+        self.put(rpt=used)
+        self.assertTrue(h44._bld_new_node(FORM, True)["success"])
+        rpt = self.got("rpt.conf")
+        self.assertIn("[1999](node-main)\nrxchannel = USRP/127.0.0.1:34001:32001", rpt)
+        self.assertIn("[652701](node-main)\nrxchannel = SimpleUSB/652701", rpt)
+        self.assertEqual(rpt.count("652701 = radio@"), 1)
+        usb = self.got("simpleusb.conf")
+        self.assertIn("[1999](node-main)", usb)
+        self.assertIn("[652701](node-main)\ndevstr =", usb)
+
+    def test_a_file_that_is_not_asl3s_is_refused(self):
+        self.put(rpt="[general]\n")
+        self.assertFalse(h44._bld_new_node(FORM, True)["success"])
+        self.assertEqual(self.got("rpt.conf"), "[general]\n")
+
+    def test_a_real_registration_is_kept(self):
+        self.put(reg="[registrations]\nregister => 555555:pw@provision.example.org\n")
+        res = h44._bld_new_node(FORM, True)
+        self.assertIn("555555:pw", self.got("reg.conf"))
+        self.assertIn("No sample registration line", res["output"])
+
+
+class ExtNode(unittest.TestCase):
+    def test_only_wanted_when_the_dialplan_uses_it(self):
+        for used, node, public, want in ((True, None, [], True), (True, "1", ["652701"], True), (False, None, [], False),
+                                         (True, "652701", ["652701"], False), (True, "1", ["1111", "652701"], False)):
+            with mock.patch.object(h44, "_cfg", object(), create=True), \
+                    mock.patch.object(h44, "parse_extensions_conf", lambda c: {"node_used": used, "node": node}):
+                self.assertEqual(h44._bld_ext_node_off(FORM, public), want)
+
+
+class Final(unittest.TestCase):
+    def state(self, tabs, stages, marks=None):
+        with mock.patch.object(h44, "tab_warnings", lambda force=False: tabs), \
+                mock.patch.object(h44, "_bt_btime", lambda: 2000), \
+                mock.patch.object(h44, "_bld_marks_load", lambda: marks or {}):
+            return h44._bld_final_state(stages)
+
+    def test_waits_then_lists_what_is_left(self):
+        done = [{"id": "ready", "state": "done"}, {"id": "registration", "state": "warn"}]
+        self.assertEqual(self.state({"nodes": ["a"]}, done + [{"id": "x", "state": "todo"}])[0], "todo")
+        self.assertEqual(self.state({}, done)[0], "done")
+        st, why = self.state({"nodes": ["one"], "services": ["two", "three", "four"]}, done)
+        self.assertEqual(st, "warn")
+        self.assertIn("Nodes: one", why)
+        self.assertIn("1 more", why)
+
+    def test_boot_warnings_count_only_after_the_reboot(self):
+        done = [{"id": "ready", "state": "done"}]
+        self.assertEqual(self.state({"boot": ["old"]}, done)[0], "done")
+        self.assertEqual(self.state({"boot": ["old"]}, done, {"ready_at": 3000})[0], "done")
+        self.assertEqual(self.state({"boot": ["new"]}, done, {"ready_at": 1000})[0], "warn")
+
+
+class SoftWiring(unittest.TestCase):
+    def test_all_three_checks_are_listed(self):
+        with mock.patch.object(h44, "_cfgr_port_clashes", lambda: (["clash"], 2)), \
+                mock.patch.object(h44, "_cfgr_gateway_pairs", lambda: ([], ["pair"])), \
+                mock.patch.object(h44, "_cfgr_ambe_state", lambda: ("ambe", "")):
+            self.assertEqual(h44._bld_soft_wiring(), ["clash", "pair", "ambe"])
 
 
 class Restart(unittest.TestCase):
