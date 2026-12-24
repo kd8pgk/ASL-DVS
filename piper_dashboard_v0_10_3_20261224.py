@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.2"
+VERSION = "0.10.3"
 
 import argparse
 import configparser
@@ -755,6 +755,13 @@ def stt_model_order():
     return ("tiny.en", "base.en") if chosen == "tiny.en" else ("base.en", "tiny.en")
 
 
+def stt_fast():
+    try:
+        return read_config().getboolean("engine", "stt_fast", fallback=False)
+    except (OSError, ValueError, configparser.Error):
+        return False
+
+
 def stt_engine():
     ram, cpus = mem_total_kb(), os.cpu_count() or 1
     if ram < STT_MIN_RAM_KB or cpus < STT_MIN_CPUS:
@@ -774,8 +781,8 @@ def is_silent(pcm):
     return all(sum(map(abs, frames[i:i + 160])) < STT_SILENCE_LEVEL * 160 for i in range(0, len(frames), 160))
 
 
-def stt_audio_ctx(pcm_bytes):
-    return min(1500, max(768, pcm_bytes * 50 // 16000 + 128))
+def stt_audio_ctx(pcm_bytes, fast=False):
+    return min(1500, max(384 if fast else 768, pcm_bytes * 50 // 16000 + 128))
 
 
 def unloop(text, secs):
@@ -810,7 +817,7 @@ def run_stt(engine, pcm):
             w.writeframes(pcm)
         threads = max(1, min(4, (os.cpu_count() or 2) - 1))
         cmd = [exe, "-m", model, "-f", path, "-l", "en", "-t", str(threads), "-nt", "-np", "-sns",
-               "-bs", "1", "-bo", "1", "-nf", "-ac", str(stt_audio_ctx(len(pcm))),
+               "-bs", "1", "-bo", "1", "-nf", "-ac", str(stt_audio_ctx(len(pcm), stt_fast())),
                "--prompt", STT_PROMPT]
         nice = shutil.which("nice")
         if nice:
@@ -1919,6 +1926,8 @@ a { color: var(--blue); }
 <label for="cf-stt">Speech to text model (incoming)</label>
 <select id="cf-stt"><option value="base.en">base.en - more accurate</option><option value="tiny.en">tiny.en - faster, many more mistakes</option></select>
 <div class="small">If the chosen model is not installed, the other is used. Install models on Node Recorder's Setup tab.</div>
+<label class="checkline"><input id="cf-sttfast" type="checkbox"> Faster text on short overs</label>
+<div class="small">Reads less audio for overs under about 12 seconds, so the text comes sooner. It may get more words wrong. Takes effect after Save.</div>
 <label for="cf-vbase">Voice catalog URL</label><input id="cf-vbase" type="text" maxlength="300">
 </fieldset>
 <fieldset><legend>Save output to Pibrary</legend>
@@ -2697,6 +2706,7 @@ function fillSettingLists(c) {
   if (c.preload && !c.voices.includes(c.preload)) voices.push([c.preload, c.preload + ' (not installed)']);
   fillSelect($('cf-preload'), voices, c.preload);
   $('cf-stt').value = c.stt_model;
+  $('cf-sttfast').checked = !!c.stt_fast;
   const t = c.talker_node;
   const nodes = [['', 'Off'], [t, t + ' - Node Talker (recommended)' + (c.rpt_nodes.includes(t) ? '' : ', not set up yet')]];
   c.rpt_nodes.filter(n => n !== t).forEach(n => nodes.push([n, n]));
@@ -2743,7 +2753,7 @@ async function saveConfig(extra) {
     host: $('cf-host').value, port: $('cf-port').value, cuda: $('cf-cuda').checked,
     preload: $('cf-preload').value, voices_base: $('cf-vbase').value, nodes: $('cf-nodes').value,
     sounds_dir: $('cf-sounds').value, max_seconds: $('cf-maxs').value, asterisk_cmd: $('cf-ast').value,
-    pibrary_root: $('cf-pib').value, stt_model: $('cf-stt').value
+    pibrary_root: $('cf-pib').value, stt_model: $('cf-stt').value, stt_fast: $('cf-sttfast').checked
   };
   Object.assign(body, extra || {});
   const r = await fetch('/api/config', {
@@ -4304,6 +4314,9 @@ def run_selftests():
             good = M.default_values("0.0.0.0", 8765)
             self.assertEqual(good["stt_model"], "base.en")
             self.assertIn("stt_model = tiny.en", M.config_text(dict(good, stt_model="tiny.en")))
+            self.assertFalse(good["stt_fast"])
+            self.assertIn("stt_fast = true", M.config_text(dict(good, stt_fast=True)))
+            self.assertTrue(M.validate_config(dict(good, stt_fast=True), good)["stt_fast"])
             with self.assertRaises(ValueError):
                 M.validate_config(dict(good, stt_model="large"), good)
             saved = M.read_config
@@ -4691,6 +4704,9 @@ def run_selftests():
             self.assertEqual(M.stt_audio_ctx(5 * 16000), 768)
             self.assertEqual(M.stt_audio_ctx(20 * 16000), 1128)
             self.assertEqual(M.stt_audio_ctx(60 * 16000), 1500)
+            self.assertEqual(M.stt_audio_ctx(3 * 16000, True), 384)
+            self.assertEqual(M.stt_audio_ctx(7 * 16000, True), 478)
+            self.assertEqual(M.stt_audio_ctx(60 * 16000, True), 1500)
 
         def test_service_can_save_its_settings(self):
             unit = M.service_content()
@@ -5037,7 +5053,7 @@ RE_ASTERISK = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
 def default_values(host, port):
     return {"host": host, "port": port, "cuda": False, "preload": "", "voices_base": VOICES_BASE,
             "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": "",
-            "stt_model": "base.en"}
+            "stt_model": "base.en", "stt_fast": False}
 
 
 def read_config():
@@ -5076,6 +5092,7 @@ def config_values(cp):
         "cuda": cp.getboolean("engine", "cuda", fallback=d["cuda"]),
         "preload": cp.get("engine", "preload", fallback=d["preload"]),
         "stt_model": cp.get("engine", "stt_model", fallback=d["stt_model"]),
+        "stt_fast": cp.getboolean("engine", "stt_fast", fallback=d["stt_fast"]),
         "voices_base": cp.get("catalog", "voices_base", fallback=d["voices_base"]),
         "nodes": cp.get("radio", "nodes", fallback=d["nodes"]),
         "sounds_dir": cp.get("radio", "sounds_dir", fallback=d["sounds_dir"]),
@@ -5127,7 +5144,7 @@ def config_text(v, text=""):
                 ("paths", {"voices": DATA_ROOT + "/voices", "workdir": DATA_ROOT + "/input",
                            "outdir": DATA_ROOT + "/output", "venv": DATA_ROOT + "/venv"}),
                 ("engine", {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"],
-                            "stt_model": v["stt_model"]}),
+                            "stt_model": v["stt_model"], "stt_fast": "true" if v["stt_fast"] else "false"}),
                 ("catalog", {"voices_base": v["voices_base"]}),
                 ("radio", {"nodes": v["nodes"], "sounds_dir": v["sounds_dir"],
                            "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"]}),
@@ -5183,7 +5200,7 @@ def validate_config(b, current):
     pib = _clean_path(str(b.get("pibrary_root", "")).strip(), "Pibrary drive")
     return {"host": host, "port": port, "cuda": bool(b.get("cuda")), "preload": preload,
             "voices_base": vbase, "nodes": nodes, "sounds_dir": sounds, "max_seconds": maxs,
-            "asterisk_cmd": ast_cmd, "pibrary_root": pib, "stt_model": stt}
+            "asterisk_cmd": ast_cmd, "pibrary_root": pib, "stt_model": stt, "stt_fast": bool(b.get("stt_fast"))}
 
 
 def pibrary_roots():
