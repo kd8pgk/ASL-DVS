@@ -42,8 +42,9 @@ class StreamJob(unittest.TestCase):
     def test_the_time_limit_stops_the_whole_group(self):
         with tempfile.TemporaryDirectory() as tmp:
             mark = os.path.join(tmp, "late")
+            child = f"import time; time.sleep(4); open({mark!r}, 'w')"
             code = ("import subprocess, sys, time\n"
-                    f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4); open({mark!r}, \"w\")'])\n"
+                    f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
                     "time.sleep(30)")
             rc, lines, _status = go(code, timeout=1)
             self.assertEqual(rc, 124)
