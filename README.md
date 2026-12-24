@@ -126,7 +126,7 @@ This downloads the installer and runs it. On a node with nothing installed, the 
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
    ```
-   sudo bash install_all_v7_10_0_20261211.sh
+   sudo bash install_all_v7_11_0_20261224.sh
    ```
    - The installer (7.3.0 and later) only needs its own file. A tool with no file on the Pi is downloaded from this repo (stable channel; set `ASL_DVS_CHANNEL=testing` for `main`). It also installs instmon when it isn't installed.
    - **Menu (7.7.0 and later):** an interactive run asks `Choose [1-5/q]`: 1 full first install, 2 full upgrade, 3 full replace, 4 component install, 5 reset only. Enter is 1 on a fresh node and 2 on an installed one; the old keys `c`, `i` and `u` still work. Before anything changes it shows the plan and asks `Go ahead?`; type `C` or `D` there to leave out the manuals or the reset (a replace needs `skip` typed to drop the reset). `--reset-only` is the quick repair. Without a terminal and without `--action` or `--reset-only` the run is the same as 7.6.0.
@@ -558,7 +558,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `lastheard_v0_83_0_20261223.py` | common |
 | `piper_dashboard_v0_9_28_20261224.py` | common |
 | `routerflasher_v0_2_9_20261215.py` | PC only (not installed on a node) |
-| `install_all_v7_10_0_20261211.sh` | common |
+| `install_all_v7_11_0_20261224.sh` | common |
 | `uninstall_all_v1_12_0_20261211.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
 | `confputter_v1_0_0_20261027.py` | common |

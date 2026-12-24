@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bootstrap.sh  v1.0.0  (2026-11-12)
+# bootstrap.sh  v1.1.0  (2026-12-24)
 
 set -euo pipefail
 
@@ -25,9 +25,11 @@ main() {
     fi
 
     if command -v curl &>/dev/null; then
-        fetch() { curl -fsSL --retry 2 -o "$2" "$1"; }
+        fetch() { curl -fsSL --retry 2 --speed-limit 1 --speed-time 60 -o "$2" "$1"; }
+        fetch_bar() { curl -fL --progress-bar --retry 2 --speed-limit 1 --speed-time 60 -o "$2" "$1"; }
     elif command -v wget &>/dev/null; then
-        fetch() { wget -q -O "$2" "$1"; }
+        fetch() { wget -q --timeout=60 -O "$2" "$1"; }
+        fetch_bar() { wget -q --show-progress --progress=bar:force --timeout=60 -O "$2" "$1"; }
     else
         fail "curl or wget is needed.  Install one with: apt install curl"
     fi
@@ -67,8 +69,8 @@ main() {
     fi
 
     say "Downloading ${file}"
-    fetch "${raw}/${rev}/${file}" "${work}/${file}" 2>/dev/null \
-        || fail "Download of ${file} failed"
+    fetch_bar "${raw}/${rev}/${file}" "${work}/${file}" \
+        || fail "Download of ${file} failed. If it stopped at no data for 60 s, check the network and run this again"
     if [[ "$(head -c 2 "${work}/${file}")" != "#!" ]] || ! sed -n '2p' "${work}/${file}" | grep -q '^# install_all\.sh  *v[0-9]'; then
         fail "${file} is not an installer — not run"
     fi

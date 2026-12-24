@@ -1,6 +1,16 @@
 # Installer (install_all) changelog
 
-Current file: `install_all_v7_10_0_20261211.sh`. Newest entries first.
+Current file: `install_all_v7_11_0_20261224.sh`. Newest entries first.
+
+## 7.11.0 (2026-12-24)
+
+Every step that can wait shows its output, a progress bar and a stall warning. This is a release: how apt, git and each tool's `--install` are run changed.
+
+- **Live output** for apt (no longer `-qq`), the GitHub connection and downloads, the manuals and every tool's `--install`.
+- **Progress bar:** apt's own percentage for packages; "step N of M" across the tools being installed; elapsed seconds.
+- **Stall warning:** after 20 s with no output or progress, "No data for N s. It may have stalled." Nothing is stopped; Ctrl+C still stops the run. `ASL_DVS_STALL_SEC` changes the 20.
+- Without a terminal (instmon, logs) a status line is printed every 20 s instead of a moving bar.
+- git and apt error messages are now shown instead of hidden.
 
 ## 7.10.0 (2026-12-11)
 
