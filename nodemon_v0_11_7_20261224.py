@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.6"
+VERSION = "0.11.7"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -50,6 +50,12 @@ AMI_REPLY_SEC = 5.0
 AMI_MAX_BYTES = 1000000
 ABINFO_GLOB = os.environ.get("NODEMON_ABINFO_GLOB", "/tmp/ABInfo_*.json")
 PHONE_CONF = os.environ.get("NODEMON_PHONE_CONF", "/etc/asl_dvs/phone.json")
+AB_INI = os.environ.get("NODEMON_AB_INI", "/opt/Analog_Bridge/Analog_Bridge.ini")
+DVS_SH = os.environ.get("NODEMON_DVS_SH", "")
+DVS_SH_PATHS = ("/opt/MMDVM_Bridge/dvswitch.sh", "/usr/local/sbin/dvswitch.sh", "/var/lib/dvswitch/dvswitch.sh")
+DVS_USRP_PORTS = frozenset((32001, 34001))
+DVS_TUNE_SEC = 20
+DSTAR_UNLINK = "       U"
 YSF_HOSTS = os.environ.get("NODEMON_YSF_HOSTS", "/var/lib/mmdvm/YSFHosts.txt")
 M17_INI = os.environ.get("NODEMON_M17_INI", "/opt/USRP2M17/USRP2M17.ini")
 SVX_CONF = os.environ.get("NODEMON_SVX_CONF", "/usr/local/etc/svxlink/svxlink.conf")
@@ -1730,6 +1736,14 @@ def _svx_usrp_ports():
     return None
 
 
+def _dvs_usrp_ports():
+    usrp = (_ini_read(AB_INI) or {}).get("usrp", {})
+    try:
+        return frozenset(int(re.split(r"[;#]", usrp[k])[0]) for k in ("txport", "rxport"))
+    except (KeyError, ValueError):
+        return DVS_USRP_PORTS
+
+
 _plan_cache = ["", None]
 
 
@@ -1754,12 +1768,18 @@ def node_plan():
     private = [n for n in names if _is_private_node(n)]
     kind = {}
     svx_ports = _svx_usrp_ports()
+    dvs_ports = _dvs_usrp_ports()
     for n in names:
         m = _USRP_RX_RE.match(scan["rx"].get(n, ""))
         if m and svx_ports and frozenset((int(m.group(1)), int(m.group(2)))) == svx_ports:
             kind[n] = _BRIDGE_KINDS[34000]
             continue
+        if m and frozenset((int(m.group(1)), int(m.group(2)))) == dvs_ports:
+            kind[n] = _BRIDGE_KINDS[34001]
+            continue
         port = int(m.group(1)) if m else _cfg_get("bridge_map").get(n)
+        if port not in _BRIDGE_KINDS and _cfg_get("bridge_map").get(n) == 34001:
+            port = 34001
         if port in _BRIDGE_KINDS:
             kind[n] = _BRIDGE_KINDS[port]
     phones = phone_sections(scan)
@@ -2194,9 +2214,9 @@ def read_dvswitch():
     if active is False:
         return _gateway("dvswitch", "down", "Analog_Bridge is stopped", safe, src)
     tune = safe
-    if not last or "@" in last:
+    if last in ("", "0") or "@" in last:
         tune = tg if tg not in ("", "0") else network
-    if tune in ("", "0", "4000"):
+    if tune.lower() in ("", "0", "4000", "disconnect", "*88") or (mode == "D-Star" and tune == "U"):
         return _gateway("dvswitch", "idle", "nothing tuned", safe, src)
     text = _tune_text(mode, tune)
     detail = tg if tg not in ("", "0") and tg not in text else ""
@@ -2682,12 +2702,47 @@ def system_power(what, who="?"):
     return {"ok": True, "message": message}
 
 
+def _dvs_script():
+    for path in ((DVS_SH,) if DVS_SH else DVS_SH_PATHS):
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def dvs_clear_tune():
+    script = _dvs_script()
+    if not script:
+        return None
+    dstar = False
+    try:
+        files = [f for f in glob.glob(ABINFO_GLOB) if _root_owned(f)]
+        with open(max(files, key=os.path.getmtime), encoding="utf-8", errors="replace") as fh:
+            dstar = str(json.load(fh)["tlv"]["ambe_mode"]).strip().upper() in ("DSTAR", "DSTR")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    ok = True
+    for tune in ([DSTAR_UNLINK] if dstar else []) + ["disconnect"]:
+        try:
+            r = subprocess.run(["bash", script, "tune", tune], capture_output=True, timeout=DVS_TUNE_SEC)
+            ok = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+    _gw_cache.pop("dvswitch", None)
+    return ok
+
+
 def _discon_one(plan, node, who):
     kind = (plan["kind"].get(node) or ("", ""))[0]
     r = run_command({"node": node, "op": 6}, who)
     if not r["ok"]:
         return False, "links not dropped: " + r["error"]
     text = "links dropped"
+    if kind == "dvswitch":
+        cleared = dvs_clear_tune()
+        if cleared is False:
+            return False, "links dropped, but the DVSwitch tune was not cleared"
+        if cleared:
+            text += "; DVSwitch tune cleared"
     if kind == "nodetalker":
         text += "; Node Talker's transmit link stays down until Node Talker links it again"
     return True, text
@@ -3125,7 +3180,7 @@ function nodeSummary(n, privNodes) {
                  linkedCell(n)];
   const note = [];
   if (n.phone) note.push(n.phone);
-  if (n.gateway && n.gateway.state === 'connected') note.push(n.gateway.text);
+  if (n.gateway && n.gateway.state === 'connected' && (n.kind !== 'dvswitch' || n.links.length)) note.push(n.gateway.text);
   const pl = primaryLink(n, privNodes);
   if (pl) note.push('primary link ' + pl);
   cells.push(note.join('; ') || '-');
