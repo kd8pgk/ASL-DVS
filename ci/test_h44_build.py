@@ -240,18 +240,18 @@ class Stages(unittest.TestCase):
         return [i for i, _ in h44._bld_stage_defs(mode)]
 
     def test_half_order(self):
-        self.assertEqual(self.ids("half"), ["preflight", "tunnel", "asl3", "iax_port", "dvs", "stfu", "m17", "identity", "location", "passwords",
+        self.assertEqual(self.ids("half"), ["preflight", "packages", "tunnel", "asl3", "iax_port", "appauth", "dvs", "stfu", "m17", "identity", "location", "passwords",
                                             "stfu_setup", "echolink", "preset", "half", "ports", "boot", "wiring", "radio", "restart",
                                             "registration", "ready", "final", "save", "reboot"])
 
     def test_split_has_no_half_stage(self):
         self.assertNotIn("half", self.ids("split"))
-        self.assertEqual(self.ids("split")[1], "tunnel")
+        self.assertEqual(self.ids("split")[1:3], ["packages", "tunnel"])
 
     def test_full_puts_tunnel_after_the_systems(self):
         ids = self.ids("full")
-        self.assertEqual(ids[:12], ["preflight", "asl3", "iax_port", "dvs", "stfu", "m17", "identity", "location", "passwords", "stfu_setup", "echolink", "preset"])
-        self.assertEqual(ids[12:14], ["tunnel", "fullx"])
+        self.assertEqual(ids[:14], ["preflight", "packages", "asl3", "iax_port", "appauth", "dvs", "stfu", "m17", "identity", "location", "passwords", "stfu_setup", "echolink", "preset"])
+        self.assertEqual(ids[14:16], ["tunnel", "fullx"])
         self.assertNotIn("half", ids)
 
     def test_every_mode_ends_the_same(self):
@@ -305,7 +305,8 @@ class Status(Tmp):
                 mock.patch.object(h44, "_cfgr_snap_dir", lambda k, sid="": "x"), \
                 mock.patch.object(h44, "_cfgr_read_manifest", lambda d: {} if restore else None), \
                 mock.patch.object(h44, "_cfgr_load_preset", lambda p: None), \
-                mock.patch.multiple(h44, _bld_identity_state=lambda form: ("todo", "x"), _bld_iax_state=lambda form: ("done", "x"),
+                mock.patch.multiple(h44, _bld_packages_state=lambda mode: ("done", "x"), _bld_appauth_state=lambda: ("done", "x"),
+                                    _bld_identity_state=lambda form: ("todo", "x"), _bld_iax_state=lambda form: ("done", "x"),
                                     _bld_preset_state=lambda profile, port="": ("warn", "x"), _bld_restart_state=lambda: ("todo", "x"),
                                     _bld_registration_state=lambda node: ("warn", "x"),
                                     _bld_values_state=lambda step, form, profile: ("warn", "x"),
@@ -356,7 +357,7 @@ class Status(Tmp):
     def test_no_tunnel_status_has_no_tunnel_steps_and_the_systems_come_first(self):
         st = self.status(form=dict(GOOD, mode="none"))
         ids = [x["id"] for x in st["stages"]]
-        self.assertEqual(ids[:3], ["preflight", "asl3", "iax_port"])
+        self.assertEqual(ids[:5], ["preflight", "packages", "asl3", "iax_port", "appauth"])
         self.assertNotIn("tunnel", ids)
         self.assertEqual(self.by_id(st)["asl3"]["state"], "todo")
 

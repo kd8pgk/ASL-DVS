@@ -1,6 +1,13 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_109_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_110_20261224.py`. Newest entries first.
+
+## 0.1.110 (2026-12-24)
+
+Travel Node and Magic Box have two new steps, also part of **Run the rest**.
+
+- **System packages**, right after the Preflight. It installs the required packages that are missing, before the tunnel and the systems need them. firewalld and systemd-resolved still come with the tunnel steps, and a network manager is never installed. The recommended and optional packages keep their button.
+- **App Auth**, after ASL3 and the IAX port. It is done at once when extensions.conf already has the new web-app login, or has no `[allstar-public]` context. Otherwise Run updates the ASL3 packages, and replaces the context only if the packages did not. A copy of extensions.conf is kept, and Undo is on the App Auth card.
 
 ## 0.1.109 (2026-12-24)
 

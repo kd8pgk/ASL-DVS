@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.109"
+APP_VERSION = "0.1.110"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -33248,7 +33248,7 @@ _BLD_PANEL_TMPL = """<div class="tab-panel hidden" id="panel-@TAB@">
         <option value="all">Everything on the list</option></select>
       <button class="btn-run" id="@P@-apt-btn" onclick="@F@InstallApt(this)">Install the missing packages (apt)</button>
     </div>
-    <div class="cfg-hint">Both installs here are optional: nothing runs until you press its button, and the build does not wait for them.</div>
+    <div class="cfg-hint">The System packages step installs the required packages. The other packages and the suite are optional: nothing runs until you press its button, and the build does not wait for them.</div>
     <div id="@P@-suite" style="margin-top:.8rem"></div>
     <div class="step-actions"><button class="btn-run" id="@P@-suite-btn" onclick="@F@InstallSuite(this)">Install the missing suite tools</button></div>
   </div>
@@ -33277,14 +33277,14 @@ var _@P@Fields = @FIELDS@;
 var _@P@Data = null;
 var _@P@IsDirty = false;
 var _@P@Tabs = {
-  tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
+  packages: '@TAB@', appauth: 'update', tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
   iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@', final: 'overview',
   half: 'split_tunnel', fullx: 'full_tunnel', ports: 'ports', preset: 'config', boot: 'split_tunnel', wiring: 'config',
   radio: 'config', save: 'config', reboot: 'boot', preflight: '@TAB@',
   svx: 'svxlink', svx_wire: 'svxlink', svx_reflector: 'svxlink', svx_checks: 'svxlink'
 };
 var _@P@StageNames = {
-  tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
+  packages: 'this tab', appauth: 'Update tab, App Auth card', tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
   restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', final: 'Overview tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
   boot: 'Split Tunnel tab, card 6b', wiring: 'Config tab', radio: 'Config tab', save: 'Config tab',
   reboot: 'Boot tab', preflight: 'this tab', svx: 'SVXLink tab', svx_wire: 'SVXLink tab, bridge node card', svx_reflector: 'SVXLink tab, step 11',
@@ -36324,8 +36324,9 @@ def _bld_lan_addrs() -> dict:
     return {"wg0": m.group(1) if m else ""}
 
 def _bld_stage_defs(mode: str, profile: str = "travel") -> list[tuple[str, str]]:
+    first = [("preflight", "Preflight"), ("packages", "System packages")]
     tunnel = ("tunnel", "Tunnel steps 1 to 6")
-    systems = [("asl3", "ASL3"), ("iax_port", "Set the IAX port"), ("dvs", "DVSwitch"), ("stfu", "STFU (optional)"), ("m17", "USRP2M17")]
+    systems = [("asl3", "ASL3"), ("iax_port", "Set the IAX port"), ("appauth", "App Auth"), ("dvs", "DVSwitch"), ("stfu", "STFU (optional)"), ("m17", "USRP2M17")]
     if profile == "magic":
         systems = systems + [("svx", "SvxLink"), ("svx_wire", "SvxLink bridge wiring"), ("svx_reflector", "Reflector")]
     systems = systems + [("identity", "Set the callsign, node number and IDs"), ("location", "Set the location"),
@@ -36338,11 +36339,11 @@ def _bld_stage_defs(mode: str, profile: str = "travel") -> list[tuple[str, str]]
              ("ready", "Ready to reboot"), ("final", "Final check"), ("save", "Restore point"), ("reboot", "Reboot test")]
     ports = ("ports", "Open the ports")
     if mode == "none":
-        return [("preflight", "Preflight")] + systems + [ports] + tail
+        return first + systems + [ports] + tail
     if mode == "full":
-        return [("preflight", "Preflight")] + systems + [tunnel, ("fullx", "Full tunnel exceptions"), ports] + tail
+        return first + systems + [tunnel, ("fullx", "Full tunnel exceptions"), ports] + tail
     mid = [("half", "Half tunnel")] if mode == "half" else []
-    return [("preflight", "Preflight"), tunnel] + systems + mid + [ports] + tail
+    return first + [tunnel] + systems + mid + [ports] + tail
 
 _BLD_EXT = "/etc/asterisk/extensions.conf"
 
@@ -36591,6 +36592,10 @@ def build_build_status(profile: str = "travel") -> dict:
             have = inst(_BLD_PRODUCT[sid])
             state = "done" if have else "todo"
             detail = "installed" if have else ("not installed" if installed.get(_BLD_PRODUCT[sid], "absent") == "absent" else installed[_BLD_PRODUCT[sid]])
+        elif sid == "packages":
+            state, detail = _bld_packages_state(mode)
+        elif sid == "appauth":
+            state, detail = _bld_appauth_state()
         elif sid == "identity":
             state, detail = _bld_identity_state(form)
         elif sid == "restart":
@@ -37785,7 +37790,7 @@ def _bld_run_preset(profile: str, preview: bool, iax_port: str = "") -> tuple[bo
              for ln in _bld_out(res)]
     return bool(res.get("success")), lines
 
-_BLD_RUNNABLE = frozenset({"iax_port", "final", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
+_BLD_RUNNABLE = frozenset({"packages", "appauth", "iax_port", "final", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
                            "asl3", "dvs", "m17", "svx", "tunnel", "reboot", "ports", "preset"})
 _BLD_PREVIEWABLE = frozenset({"iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "wiring", "svx_wire", "radio", "ports", "preset"})
 _BLD_RUN_MAX_LINES = 120
@@ -37952,7 +37957,7 @@ def _bld_act_run_stage(payload: dict) -> dict:
 
 _BLD_POLL = 2.0
 _BLD_JOB_PREFIX = "build_"
-_BLD_LONG = frozenset({"asl3", "dvs", "m17", "svx", "tunnel"})
+_BLD_LONG = frozenset({"packages", "appauth", "asl3", "dvs", "m17", "svx", "tunnel"})
 _BLD_SOFT = frozenset({"allmon3_delete_default"})
 _BLD_INSTALL_STEPS = {
     "asl3": ["prereqs", "fetch_repo", "install_repo", "apt_update", "install_asl3_core", "install_allmon3",
@@ -38147,6 +38152,10 @@ def _bld_long_prepare(sid: str, form: dict, payload: dict) -> tuple[str, Callabl
             return "The config is not usable: " + msg, None, "", []
         steps = _bld_tunnel_plan(form, text)
         return "", (lambda key: _bld_tunnel_worker(key, steps)), f"tunnel steps 1 to 6 ({len(steps)} actions)", []
+    if sid == "packages":
+        return "", (lambda key: _bld_packages_worker(key, form["mode"])), "install of the required system packages", []
+    if sid == "appauth":
+        return "", _bld_appauth_worker, "App Auth step (it updates the ASL3 packages first)", []
     plan = _bld_install_plan(sid, form)
     if isinstance(plan, str):
         return plan, None, "", []
@@ -38390,6 +38399,7 @@ def _bld_act_install_suite(payload: dict) -> dict:
             + f" in the background (build {_bld_suite_build(form)}, {form.get('suite_channel', 'stable')} channel).",
             "job_key": key}
 
+_BLD_PACKAGES_JOB = "syspkgs"
 _BLD_APT_GROUPS = {"required": ("required",), "recommended": ("required", "recommended"), "all": ("required", "recommended", "optional")}
 _BLD_APT = (
     {"pkg": "iproute2", "group": "required", "by": "SysMon, wifimon, 44helper", "why": "addresses, routes and sockets (ip, ss)"},
@@ -38455,6 +38465,63 @@ def _bld_apt_pick(rows: list[dict], scope: str) -> list[str]:
 def _bld_apt_cmd(pkgs: list[str]) -> str:
     return ("DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y "
             "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " + " ".join(pkgs))
+
+def _bld_packages_state(mode: str) -> tuple[str, str]:
+    dpkg = _installed_dpkg_all()
+    if not dpkg:
+        return "warn", "Could not read the installed packages."
+    need = _bld_apt_pick(_bld_apt_rows(mode, _bld_is_pi(), dpkg), "required")
+    if need:
+        return "todo", "Missing: " + ", ".join(need) + "."
+    return "done", "Every required package this step can install is there."
+
+def _bld_packages_worker(key: str, mode: str) -> dict:
+    pkgs = _bld_apt_pick(_bld_apt_state(mode)["rows"], "required")
+    if not pkgs:
+        return {"success": True, "output": "Nothing to install."}
+    cmd = _bld_apt_cmd(pkgs)
+    gate = _pkg_health_gate(cmd)
+    if gate:
+        return {"success": False, "output": _bld_job_text(key, str(gate.get("output", "")))}
+    _start_unit_job(_BLD_PACKAGES_JOB, cmd)
+    done = _bld_wait_job(_BLD_PACKAGES_JOB, key, 3600)
+    return {"success": bool(done.get("success")),
+            "output": _bld_job_text(key, "Done." if done.get("success") else "The package install failed. Fix it, then press Run again.")}
+
+def _bld_job_text(key: str, text: str) -> str:
+    _job_append_output(key, text + "\n")
+    return _job_status(key).get("output", "")
+
+def _bld_appauth_state() -> tuple[str, str]:
+    fc = _appauth_file_check()
+    if not fc["readable"]:
+        return "todo", f"{_APPAUTH_EXT} is not there yet."
+    if not fc["found"]:
+        return "done", "No [allstar-public] context, so this node takes no web-app calls."
+    if not fc["appauth"]:
+        if fc["where"] != _APPAUTH_EXT and _appauth_state_read().get("pkg_update_at") and not os.path.isfile(_APPAUTH_SCRIPT):
+            return "warn", f"[allstar-public] is in {fc['where']}: change it by hand."
+        return "todo", "The web-app login still uses the old way."
+    if _appauth_live().get("appauth") is False:
+        return "warn", "In the file. Asterisk has not loaded it yet: the Restart the services step does it."
+    if _appauth_curl().get("loaded") is False:
+        return "warn", "In the file, but Asterisk's func_curl module is not loaded, so web-app calls will fail."
+    return "done", "In place."
+
+def _bld_appauth_worker(key: str) -> dict:
+    if _appauth_file_check()["appauth"]:
+        res = _dispatch_appauth_action({"action": "reload"})
+        return {"success": bool(res.get("success")), "output": _bld_job_text(key, str(res.get("output", "")))}
+    res = _dispatch_appauth_action({"action": "update"})
+    if not res.get("job_key"):
+        return {"success": False, "output": _bld_job_text(key, str(res.get("output", "The update did not start.")))}
+    done = _bld_wait_job(res["job_key"], key, 3600)
+    if not done.get("success"):
+        return {"success": False, "output": _bld_job_text(key, "The ASL3 package update failed. Fix it, then press Run again.")}
+    if _appauth_file_check()["appauth"]:
+        return {"success": True, "output": _bld_job_text(key, "The ASL3 packages put App Auth in place.")}
+    res = _dispatch_appauth_action({"action": "fix"})
+    return {"success": bool(res.get("success")), "output": _bld_job_text(key, str(res.get("output", "")))}
 
 def _bld_act_install_apt(payload: dict) -> dict:
     profile = payload.get("profile") if payload.get("profile") in _BLD_PROFILES else "travel"
