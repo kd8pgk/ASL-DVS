@@ -8,7 +8,7 @@ New **Remote Access** tab: this node's XFCE desktop on an Android phone, with xr
 
 - **Preflight** checks the system, XFCE, the dependencies, a login user with a password, the LAN address, disk space, memory and port 3389. **Set up the dependencies** installs what is missing, a small XFCE included.
 - **Install steps**, run like on the other tabs: dependencies, local network only, install, settings, start, turn off. **Uninstall** removes xrdp and 44helper's files; XFCE stays.
-- **Local network only** comes before the install. systemd refuses every address that is not private, so a public 44Net address does not expose it. If the system cannot enforce that, the later steps do not run.
+- **Local network only** comes before the install. systemd refuses every address that is not private, so a public 44Net address does not expose it. If the system cannot enforce that, the later steps do not run. An xrdp that was already running without the limit is stopped.
 - Encrypted connections only, root refused, and a certificate made on the node. The phone gets its own desktop, also while the same user is logged in on the HDMI screen.
 - **Test** card for after the install: services, a real encrypted connection, settings, login user, firewall, and that the local-only limit is in force.
 - When the login screen shows, the cursor goes to the password box.

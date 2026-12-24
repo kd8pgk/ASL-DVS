@@ -6940,6 +6940,8 @@ _RA_DEPS_CMD = (
 _RA_LAN_CMD = (
     f"sudo python3 -c '{_RA_FILTER_PY}' || {{ echo 'This system cannot limit a service to local addresses, so remote "
     "access could be reached from the internet on a node with a public 44Net address. Nothing was changed.'; exit 1; }; "
+    f"if [ ! -f {_RA_DROPIN} ] && systemctl is-active --quiet xrdp; then sudo systemctl stop xrdp && "
+    "echo 'xrdp was already running without the limit, so it was stopped. Step 5 starts it again.' || exit 1; fi; "
     f"sudo mkdir -p {os.path.dirname(_RA_DROPIN)} && printf '%s\\n' '[Unit]' 'ConditionPathExists={_RA_CERT}' '' '[Service]' "
     "'IPAddressDeny=any' 'IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7' "
     f"| sudo tee {_RA_DROPIN} >/dev/null && sudo systemctl daemon-reload && echo 'Local addresses only: checked and set'"
@@ -6998,8 +7000,10 @@ def _ra_install_steps() -> list[dict]:
                  "(xfce4 and its terminal), without a graphical login on the HDMI screen."},
         {"id": "ra_lan", "num": 2, "title": "Local network only",
          "cmd": _RA_LAN_CMD, "timeout": 90,
+         "confirm_text": "If xrdp is already running here without the local-only limit, this stops it, and a remote desktop that is open now can close and lose unsaved work. Go on?",
          "note": "Done before the install, so xrdp is never open to the internet. It first tests that this system can "
-                 "refuse other addresses, then limits xrdp to private ones. It also keeps xrdp from starting until "
+                 "refuse other addresses, then limits xrdp to private ones. An xrdp that already runs without the limit is "
+                 "stopped. It also keeps xrdp from starting until "
                  "step 4 is done."},
         {"id": "ra_install", "num": 3, "title": "Install xrdp",
          "cmd": _RA_INSTALL_CMD,

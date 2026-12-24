@@ -93,6 +93,28 @@ class Steps(unittest.TestCase):
         self.assertIn("'IPAddressDeny=any'", h44._RA_LAN_CMD)
         self.assertLess(h44._RA_LAN_CMD.index("systemd-run"), h44._RA_LAN_CMD.index("tee "))
 
+    def test_the_limit_stops_an_xrdp_that_ran_without_it(self):
+        for running, limited, enforced in ((True, False, True), (True, True, True), (False, False, True), (True, False, False)):
+            with self.subTest(running=running, limited=limited, enforced=enforced), tempfile.TemporaryDirectory() as d:
+                bins, units = os.path.join(d, "bin"), os.path.join(d, "units")
+                drop = os.path.join(units, "xrdp.service.d", "44helper-lan-only.conf")
+                os.mkdir(bins)
+                if limited:
+                    os.makedirs(os.path.dirname(drop))
+                    open(drop, "w").close()
+                stubs = {"sudo": 'exec "$@"', "python3": "exit %d" % (not enforced),
+                         "systemctl": 'echo "$*" >> %s/log; [ "$1" != is-active ] || exit %d' % (d, 0 if running else 3)}
+                for name, body in stubs.items():
+                    with open(os.path.join(bins, name), "w") as f:
+                        f.write("#!/bin/sh\n" + body + "\n")
+                    os.chmod(os.path.join(bins, name), 0o755)
+                r = subprocess.run(["bash", "-c", h44._RA_LAN_CMD.replace("/etc/systemd/system", units)],
+                                   env={"PATH": bins + ":/usr/bin:/bin"}, capture_output=True, text=True, timeout=20)
+                log = open(os.path.join(d, "log")).read() if os.path.exists(os.path.join(d, "log")) else ""
+                self.assertEqual(r.returncode, 0 if enforced else 1, r.stdout + r.stderr)
+                self.assertEqual("stop xrdp" in log, running and not limited and enforced)
+                self.assertEqual(os.path.exists(drop), limited or enforced)
+
     def test_apt_steps_run_as_system_jobs(self):
         for sid in ("ra_deps", "ra_install"):
             self.assertTrue(h44._is_apt_mutating(steps()[sid]["cmd"]), sid)
