@@ -1,6 +1,15 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_25_20261224.py`.
+Current file: `piper_dashboard_v0_9_26_20261224.py`.
+
+## 0.9.26 (2026-12-24)
+
+- Phrases are written on the Settings tab, ten of them in two columns, with your call sign, and saved on the node so every browser sees the same ones.
+- On the Talk tab, buttons for your call sign, "CQ CQ CQ", "73" and "returning", then one for each phrase. A button only fills the message box.
+- A **QSO** button walks through a contact, one message a press: call CQ, answer, return, thanks and 73, clear. Type their call sign on the Talk tab; your name and location are on Settings. **Start over** goes back to the first step.
+- **QTH location** and **QTH grid** buttons, filled from your location and grid square on Settings.
+- **Their call sign** fills from the last call sign in the incoming text, spoken as letters or phonetics; what you type stays until you empty the box or press **Start over**. **Call them** puts "*their call*, this is *your call*" in the message box.
+- Starter phrases are filled in until you save your own; phrases already typed in this browser come first.
 
 ## 0.9.25 (2026-12-24)
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.25"
+VERSION = "0.9.26"
 
 import argparse
 import configparser
@@ -1610,9 +1610,14 @@ a { color: var(--blue); }
 #mpeak,#mpause{position:absolute;top:0;bottom:0;left:0;width:4px}
 #mpeak{background:#fff;display:none}
 #mpause{background:var(--amber)}
-.phrow{display:flex;gap:.4rem;margin-top:.35rem}
-.phrow input{flex:1}
-.phrow button{width:auto;margin:0;padding:.25rem .7rem}
+.phgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem}
+.phgrid input{width:100%;min-width:0;margin:0}
+.phgrid button{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25;text-transform:none}
+.quickrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .4rem;margin-top:.35rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
+.quickrow button{width:100%;min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.qsobank{margin-top:.45rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
+.qsobank input{width:100%}
+.qsobank #their-call{grid-column:1/-1}
 @media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
@@ -1734,12 +1739,14 @@ a { color: var(--blue); }
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
 <fieldset><legend>Phrases</legend>
-<div class="small" id="phnote">Add puts the phrase in the message box. Nothing is sent until you press Send.</div>
-<div class="phrow"><input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1"><button class="sec phadd" data-n="0">Add</button></div>
-<div class="phrow"><input id="ph1" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 2"><button class="sec phadd" data-n="1">Add</button></div>
-<div class="phrow"><input id="ph2" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 3"><button class="sec phadd" data-n="2">Add</button></div>
-<div class="phrow"><input id="ph3" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 4"><button class="sec phadd" data-n="3">Add</button></div>
-<div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
+<div class="small" id="phnote">A button puts its text in the message box. Nothing is sent until you press Send.</div>
+<div id="quickbtns" class="quickrow"></div>
+<div class="qsobank">
+<label for="qso-their">Their call sign (fills from incoming text; you can type it)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
+<div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="qso-next" type="button">QSO step 1</button><button id="qso-reset" class="sec" type="button">Start over</button></div>
+</div>
+<div id="phbtns" class="phgrid"></div>
+<div class="small">Change these on the Settings tab.</div>
 </fieldset>
 </div>
 </div>
@@ -1766,6 +1773,27 @@ a { color: var(--blue); }
 </div>
 
 <div id="pg-cfg" hidden>
+<fieldset><legend>Phrases and call sign</legend>
+<label for="cf-call">My call sign</label><input id="cf-call" type="text" maxlength="12" autocomplete="off">
+<label for="cf-name">My name</label><input id="cf-name" type="text" maxlength="40" autocomplete="off">
+<label for="cf-qth">My location</label><input id="cf-qth" type="text" maxlength="60" autocomplete="off">
+<label for="cf-grid">My grid square</label><input id="cf-grid" type="text" maxlength="6" autocomplete="off" placeholder="EM85 or EM85ab">
+<div class="small">{call} in a phrase is replaced with your call sign, spelled out letter by letter.</div>
+<div class="phgrid">
+<input id="ph0" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 1" aria-label="Phrase 1">
+<input id="ph1" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 2" aria-label="Phrase 2">
+<input id="ph2" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 3" aria-label="Phrase 3">
+<input id="ph3" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 4" aria-label="Phrase 4">
+<input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5" aria-label="Phrase 5">
+<input id="ph5" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 6" aria-label="Phrase 6">
+<input id="ph6" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 7" aria-label="Phrase 7">
+<input id="ph7" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 8" aria-label="Phrase 8">
+<input id="ph8" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 9" aria-label="Phrase 9">
+<input id="ph9" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 10" aria-label="Phrase 10">
+</div>
+<button id="ph-save" type="button">Save phrases</button>
+<div id="ph-msg" role="status"></div>
+</fieldset>
 <fieldset><legend>Server</legend>
 <label for="cf-host">Bind address (0.0.0.0 serves the LAN)</label><input id="cf-host" type="text" maxlength="255">
 <label for="cf-port">Port</label><input id="cf-port" type="number" min="1" max="65535">
@@ -2678,23 +2706,146 @@ function store(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
 }
 const PHRASE_HELP = $('phnote').textContent;
-const phrases = stored('piperPhrases', []);
-for (let n = 0; n < 5; n++) {
-  const box = $('ph' + n);
-  box.value = typeof phrases[n] === 'string' ? phrases[n] : '';
-  box.oninput = () => { phrases[n] = box.value; store('piperPhrases', phrases); };
+const PHRASE_SLOTS = 10;
+const PHRASE_STARTERS = ['QSL, copy that.', 'Please say again.', 'Stand by.', 'Go ahead.', 'This is {call}, checking in to the net.',
+  '{call} is clear.', 'I am using text to speech, please allow a short delay.'];
+let phData = { call: '', name: '', qth: '', grid: '', phrases: [] };
+const spelled = call => call.split('').join(' ');
+const theirCall = () => $('qso-their').value.trim().toUpperCase().replace(/[^A-Z0-9/]/g, '');
+const SPOKEN = {};
+'alfa bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
+  .split(' ').forEach(w => { SPOKEN[w] = w[0].toUpperCase(); });
+Object.assign(SPOKEN, { alpha: 'A', juliet: 'J', whisky: 'W', niner: '9' });
+'zero one two three four five six seven eight nine'.split(' ').forEach((w, n) => { SPOKEN[w] = String(n); });
+function findCalls(text) {
+  const runs = [''];
+  for (const word of text.replace(/x[- ]ray/gi, 'xray').split(/[^A-Za-z0-9]+/)) {
+    const low = word.toLowerCase();
+    const run = runs[runs.length - 1];
+    let piece = '';
+    if (Object.prototype.hasOwnProperty.call(SPOKEN, low)) piece = SPOKEN[low];
+    else if (word.length === 1 || /^[0-9]{1,2}$/.test(word)) piece = word.toUpperCase();
+    else if (word.length <= 6 && /[0-9]/.test(word) && /[A-Za-z]/.test(word)) piece = word.toUpperCase();
+    else if (word.length <= 3 && /^[A-Z]+$/.test(word)) piece = word;
+    if (piece) runs[runs.length - 1] = run + piece;
+    else if (run) runs.push('');
+  }
+  return runs.flatMap(run => run.match(/(?:[A-Z]{1,2}|[0-9][A-Z])[0-9][A-Z]{1,3}/g) || []);
 }
-document.querySelectorAll('.phadd').forEach(btn => {
-  btn.onclick = () => {
-    const add = $('ph' + btn.dataset.n).value.trim();
-    if (!add) return;
-    const now = $('talktxt').value.trim();
-    const next = now ? now + ' ' + add : add;
-    const full = next.length > 500;
-    $('phnote').textContent = full ? 'Not added: the message would pass 500 characters.' : PHRASE_HELP;
-    if (!full) $('talktxt').value = next;
-  };
-});
+let theirTyped = false;
+$('qso-their').oninput = () => { theirTyped = !!$('qso-their').value.trim(); };
+function heardCall(text) {
+  if (theirTyped) return;
+  const other = findCalls(text).filter(c => c !== phData.call);
+  if (other.length) $('qso-their').value = other[other.length - 1];
+}
+function addPhrase(text) {
+  if (text.includes('{call}') && !phData.call) {
+    $('phnote').textContent = 'Set your call sign on the Settings tab first.';
+    return;
+  }
+  for (const [key, what] of [['qth', 'location'], ['grid', 'grid square']]) {
+    if (text.includes('{' + key + '}') && !phData[key]) {
+      $('phnote').textContent = 'Set your ' + what + ' on the Settings tab first.';
+      return;
+    }
+  }
+  if (text.includes('{their}') && !theirCall()) {
+    $('phnote').textContent = 'Type their call sign first.';
+    $('qso-their').focus();
+    return;
+  }
+  const add = text.split('{their}').join(spelled(theirCall())).split('{call}').join(spelled(phData.call)).split('{qth}').join(phData.qth).split('{grid}').join(spelled(phData.grid)).trim();
+  if (!add) return;
+  const now = $('talktxt').value.trim();
+  const next = now ? now + ' ' + add : add;
+  const full = next.length > 500;
+  $('phnote').textContent = full ? 'Not added: the message would pass 500 characters.' : PHRASE_HELP;
+  if (!full) $('talktxt').value = next;
+}
+function phButton(box, label, text) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'sec';
+  b.textContent = label;
+  b.title = text.split('{call}').join(phData.call || 'your call sign').split('{qth}').join(phData.qth || 'your location').split('{grid}').join(phData.grid || 'your grid square');
+  b.onclick = () => addPhrase(text);
+  $(box).appendChild(b);
+}
+function showPhrases() {
+  $('quickbtns').textContent = '';
+  $('phbtns').textContent = '';
+  phButton('quickbtns', phData.call || 'My call', 'This is {call}.');
+  phButton('quickbtns', 'CQ CQ CQ', phData.call ? 'CQ CQ CQ, this is {call}, calling CQ.' : 'CQ CQ CQ.');
+  phButton('quickbtns', '73', '73.');
+  phButton('quickbtns', phData.call ? phData.call + ' returning' : 'Returning', '{call} returning.');
+  phButton('quickbtns', 'QTH location', 'My QTH is {qth}.');
+  phButton('quickbtns', 'QTH grid', 'My grid square is {grid}.');
+  for (const p of phData.phrases) if (p.trim()) phButton('phbtns', p.split('{call}').join(phData.call || '{call}'), p);
+  $('cf-call').value = phData.call;
+  $('cf-name').value = phData.name;
+  $('cf-qth').value = phData.qth;
+  $('cf-grid').value = phData.grid;
+  for (let n = 0; n < PHRASE_SLOTS; n++) $('ph' + n).value = phData.phrases[n] || '';
+}
+async function loadPhrases() {
+  const j = await getJSON('/api/phrases');
+  let list = j.phrases;
+  if (!j.saved) {
+    const mine = stored('piperPhrases', []);
+    list = (Array.isArray(mine) ? mine : []).filter(p => typeof p === 'string' && p.trim()).concat(PHRASE_STARTERS).slice(0, PHRASE_SLOTS);
+  }
+  phData = { call: j.call, name: j.name || '', qth: j.qth || '', grid: j.grid || '', phrases: list };
+  showPhrases();
+}
+const QSO_STEPS = [
+  { name: 'Call CQ', text: () => 'CQ CQ CQ, this is {call}, calling CQ.' },
+  { name: 'Answer', their: true, text: () => '{their}, this is {call}. Thanks for the call.' +
+    (phData.name ? ' My name is ' + phData.name + '.' : '') + (phData.qth ? ' I am in ' + phData.qth + '.' : '') + ' Over.' },
+  { name: 'Return', their: true, text: () => '{their}, {call} returning. Copy all, your signal is good. Over.' },
+  { name: 'Thanks, 73', their: true, text: () => '{their}, this is {call}. Thank you for the contact. 73.' },
+  { name: 'Clear', text: () => '{call} is clear.' }
+];
+let qsoAt = 0;
+let qsoLast = '';
+function qsoShow() { $('qso-next').textContent = 'QSO ' + (qsoAt + 1) + ' of ' + QSO_STEPS.length + ': ' + QSO_STEPS[qsoAt].name; }
+$('qso-next').onclick = () => {
+  const step = QSO_STEPS[qsoAt];
+  const their = theirCall();
+  if (!phData.call) { $('phnote').textContent = 'Set your call sign on the Settings tab first.'; return; }
+  if (step.their && !their) { $('phnote').textContent = 'Type their call sign first.'; $('qso-their').focus(); return; }
+  const text = step.text().split('{call}').join(spelled(phData.call)).split('{their}').join(spelled(their));
+  const now = $('talktxt').value.trim();
+  const next = !now || now === qsoLast ? text : now + ' ' + text;
+  if (next.length > 500) { $('phnote').textContent = 'Not added: the message would pass 500 characters.'; return; }
+  $('talktxt').value = qsoLast = next;
+  $('phnote').textContent = PHRASE_HELP;
+  qsoAt = (qsoAt + 1) % QSO_STEPS.length;
+  qsoShow();
+};
+$('their-call').onclick = () => addPhrase('{their}, this is {call}.');
+$('qso-reset').onclick = () => {
+  if ($('talktxt').value.trim() === qsoLast) $('talktxt').value = '';
+  qsoAt = 0;
+  qsoLast = '';
+  $('qso-their').value = '';
+  theirTyped = false;
+  $('phnote').textContent = PHRASE_HELP;
+  qsoShow();
+};
+qsoShow();
+$('ph-save').onclick = async () => {
+  const phrases = [];
+  for (let n = 0; n < PHRASE_SLOTS; n++) phrases.push($('ph' + n).value);
+  try {
+    const j = await post('/api/phrases', { call: $('cf-call').value, name: $('cf-name').value, qth: $('cf-qth').value, grid: $('cf-grid').value, phrases });
+    phData = { call: j.call, name: j.name, qth: j.qth, grid: j.grid, phrases: j.phrases };
+    showPhrases();
+    $('ph-msg').textContent = 'Phrases saved.';
+  } catch (e) {
+    $('ph-msg').textContent = 'Not saved: ' + e.message;
+  }
+};
 function fitTalk() {
   const el = $('pg-talk');
   if (el.hidden) return;
@@ -2843,6 +2994,7 @@ async function rxPoll() {
       row.state = i.state;
       row.set(i.time * 1000, text, state);
       row.set.body.parentElement.classList.toggle('cont', !!i.cont);
+      if (i.state === 'done') heardCall(text);
       if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
     }
     rxPrimed = true;
@@ -2884,6 +3036,7 @@ $('logout').onclick = async () => {
     await loadStored();
     await loadFiles();
     await loadOutputs();
+    await loadPhrases();
   } catch (e) {
     setStatus('Load failed: ' + e.message, true);
   }
@@ -3040,6 +3193,8 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == "/api/config":
             self.handle_config_get()
+        elif path == "/api/phrases":
+            self._json(200, read_phrases())
         elif path == "/api/level":
             query = parse_qs(urlparse(self.path).query)
             quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
@@ -3114,6 +3269,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_unload()
         if path == "/api/stream":
             return self.handle_stream(raw)
+        if path == "/api/phrases":
+            try:
+                body = json.loads(raw.decode("utf-8"))
+                data = clean_phrases(body.get("call"), body.get("phrases"), body.get("name"), body.get("qth"), body.get("grid"))
+            except (ValueError, AttributeError) as e:
+                return self._json(400, {"message": str(e)})
+            try:
+                _atomic_write(phrases_path(), json.dumps(data), 0o644)
+            except OSError as e:
+                return self._json(500, {"message": "could not save the phrases: %s" % e})
+            return self._json(200, dict(data, ok=True))
         if path == "/api/rx/pause":
             try:
                 paused = bool(json.loads(raw or b"{}").get("paused"))
@@ -4299,6 +4465,24 @@ def run_selftests():
             finally:
                 M.mem_total_kb = saved
 
+        def test_phrases_are_saved_on_the_node(self):
+            saved = M.CONFIG_PATH
+            M.CONFIG_PATH = os.path.join(tempfile.mkdtemp(), "piper_dashboard.conf")
+            try:
+                self.assertEqual(self.call("GET", "/api/phrases", auth=False)[0], 401)
+                self.assertFalse(self.call("GET", "/api/phrases")[1]["saved"])
+                self.assertEqual(self.call("POST", "/api/phrases", {"call": "bad call", "phrases": []})[0], 400)
+                self.assertEqual(self.call("POST", "/api/phrases", {"call": "n0call", "phrases": ["a"] * 11})[0], 400)
+                c, j, _ = self.call("POST", "/api/phrases", {"call": "n0call", "name": " Al ", "phrases": ["Stand by.\n"]})
+                self.assertEqual((c, j["call"], j["phrases"][0], len(j["phrases"])), (200, "N0CALL", "Stand by.", 10), j)
+                got = self.call("GET", "/api/phrases")[1]
+                self.assertEqual((got["name"], got["qth"], got["grid"]), ("Al", "", ""))
+                self.assertEqual(self.call("POST", "/api/phrases", {"grid": "here", "phrases": []})[0], 400)
+                self.assertEqual(self.call("POST", "/api/phrases", {"grid": "em85ab", "phrases": []})[1]["grid"], "EM85AB")
+                self.assertEqual((got["saved"], got["call"], got["phrases"][0]), (True, "N0CALL", "Stand by."))
+            finally:
+                M.CONFIG_PATH = saved
+
         def test_radio_tx_goes_to_node_talker(self):
             got = []
             saved = M.talker_call
@@ -4561,6 +4745,43 @@ def config_values(cp):
         "asterisk_cmd": cp.get("radio", "asterisk_cmd", fallback=d["asterisk_cmd"]),
         "pibrary_root": cp.get("pibrary", "root", fallback=d["pibrary_root"]),
     }
+
+
+PHRASE_SLOTS = 10
+CALL_RE = re.compile(r"^[A-Z0-9/]{0,12}$")
+
+
+def phrases_path():
+    return os.path.join(os.path.dirname(CONFIG_PATH), "piper_phrases.json")
+
+
+GRID_RE = re.compile(r"^([A-R]{2}[0-9]{2}([A-X]{2})?)?$")
+
+
+def clean_line(text, most):
+    return "".join(c for c in str(text or "") if c.isprintable()).strip()[:most]
+
+
+def clean_phrases(call, phrases, name="", qth="", grid=""):
+    call = str(call or "").strip().upper()
+    if not CALL_RE.match(call):
+        raise ValueError("a call sign is letters, numbers and / only")
+    if not isinstance(phrases, list) or len(phrases) > PHRASE_SLOTS or not all(isinstance(p, str) for p in phrases):
+        raise ValueError("bad phrases")
+    grid = str(grid or "").strip().upper()
+    if not GRID_RE.match(grid):
+        raise ValueError("a grid square looks like EM85 or EM85ab")
+    out = [clean_line(p, 200) for p in phrases]
+    return {"call": call, "name": clean_line(name, 40), "qth": clean_line(qth, 60), "grid": grid, "phrases": out + [""] * (PHRASE_SLOTS - len(out))}
+
+
+def read_phrases():
+    try:
+        with open(phrases_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return dict(clean_phrases(data.get("call"), data.get("phrases"), data.get("name"), data.get("qth"), data.get("grid")), saved=True)
+    except (OSError, ValueError, AttributeError):
+        return {"call": "", "name": "", "qth": "", "grid": "", "phrases": [], "saved": False}
 
 
 def config_text(v, text=""):
