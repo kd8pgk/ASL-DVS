@@ -133,6 +133,24 @@ class Dispatch(unittest.TestCase):
         for bad in ("", "12", "63001\n[x]", "abc"):
             self.assertFalse(h44.action_set_ext_node(cfg, bad)["success"], bad)
 
+    def test_node_is_only_wanted_when_the_dialplan_uses_it(self):
+        import configparser
+        import tempfile
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "extensions.conf")
+        cfg = configparser.ConfigParser()
+        cfg.read_dict({"nodes": {"extensions_conf_path": path}})
+        with open(os.path.join(d, "more.conf"), "w") as fh:
+            fh.write("exten => 1,1,Rpt(${NODE})\n")
+        for text, used in (("[globals]\n", False), ("[x]\n; Rpt(${NODE})\n", False),
+                           ("[x]\nexten => 1,1,Rpt(${NODE})\n", True), ("#include more.conf\n", True)):
+            with open(path, "w") as fh:
+                fh.write(text)
+            found = h44.parse_extensions_conf(cfg)
+            self.assertEqual(found["node_used"], used, text)
+            card = h44.ext_node_card({"extensions_conf": found}, [{"node": "63001"}])
+            self.assertEqual(card["needed"], used, text)
+
     def test_router_config_defaults(self):
         got = {}
         with mock.patch.object(h44, "save_router_config", lambda cfg, *a: got.setdefault("a", a) and {}):

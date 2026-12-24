@@ -24619,6 +24619,24 @@ def parse_rpt_conf(cfg: configparser.ConfigParser) -> dict:
 
     return result
 
+def dialplan_text(text: str, base: str, depth: int = 0) -> str:
+    out = []
+    for raw in text.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        m = re.match(r'#(?:try)?include\s+["<]?([^">]+)', line)
+        if not m:
+            out.append(line)
+            continue
+        if depth >= 3:
+            continue
+        for path in sorted(glob.glob(os.path.join(base, m.group(1).strip()))):
+            try:
+                with open(path, "r", errors="replace") as fh:
+                    out.append(dialplan_text(fh.read(), base, depth + 1))
+            except OSError:
+                pass
+    return "\n".join(out)
+
 def parse_extensions_conf(cfg: configparser.ConfigParser) -> dict:
     path = cfg.get("nodes", "extensions_conf_path", fallback="/etc/asterisk/extensions.conf")
 
@@ -24629,6 +24647,7 @@ def parse_extensions_conf(cfg: configparser.ConfigParser) -> dict:
         "node": None,
         "node_line_no": None,
         "node_raw_line": None,
+        "node_used": False,
     }
 
     if not result["exists"]:
@@ -24651,6 +24670,13 @@ def parse_extensions_conf(cfg: configparser.ConfigParser) -> dict:
             result["node_line_no"] = i
             result["node_raw_line"] = raw_line
             break
+
+    whole = dialplan_text(text, os.path.dirname(path))
+    result["node_used"] = bool(re.search(r"\$\{NODE[}:]", whole))
+    if result["node"] is None:
+        m = re.search(r"(?mi)^NODE\s*=>?\s*([0-9]+)", whole)
+        if m:
+            result["node"] = m.group(1)
 
     return result
 
@@ -24768,6 +24794,7 @@ def build_local_node_cards(snapshot: dict) -> list[dict]:
             "own_target_parsed": own_target,
             "extensions_node": ext_conf.get("node"),
             "extensions_match": (ext_conf.get("node") == node) if ext_conf.get("node") else None,
+            "extensions_uses_node": bool(ext_conf.get("node_used")),
         })
     return cards
 
@@ -24947,7 +24974,7 @@ def build_nodes_guardrails(box: dict, local_cards: list[dict], peer_cards: list[
         else:
             findings.append({"level": "ok", "scope": f"local:{node}", "msg": f"Node {node} wired correctly."})
 
-        if card["extensions_match"] is False and len(local_cards) == 1:
+        if card["extensions_uses_node"] and card["extensions_match"] is False and len(local_cards) == 1:
             findings.append({
                 "level": "danger", "scope": f"local:{node}",
                 "msg": f"extensions.conf NODE={card['extensions_node']} doesn't match this box's only local node ({node}).",
@@ -24964,10 +24991,10 @@ def build_nodes_guardrails(box: dict, local_cards: list[dict], peer_cards: list[
                 "hosted here; verify this is the intended primary node."
             ),
         })
-    elif local_cards and local_cards[0]["extensions_node"] is None:
+    elif local_cards and local_cards[0]["extensions_uses_node"] and local_cards[0]["extensions_node"] is None:
         findings.append({
             "level": "warn", "scope": "box",
-            "msg": "extensions.conf has no NODE= declaration — dialplan may not resolve correctly.",
+            "msg": "The dialplan uses ${NODE} but extensions.conf has no NODE= line.",
             "fix": "Use the extensions.conf NODE card at the top of this tab.",
         })
 
@@ -25286,7 +25313,7 @@ def _apply_targeted_conf_edit(path: str, line_no: int | None, new_text: str, sta
 def ext_node_card(snapshot: dict, local_cards: list[dict]) -> dict:
     ext = snapshot["extensions_conf"]
     out = {"needed": False, "current": ext["node"], "suggest": "", "path": ext["path"]}
-    if not ext["exists"] or ext["unreadable"] or not local_cards:
+    if not ext["exists"] or ext["unreadable"] or not ext["node_used"] or not local_cards:
         return out
     out["suggest"] = local_cards[0]["node"]
     out["needed"] = not ext["node"] or (len(local_cards) == 1 and ext["node"] != local_cards[0]["node"])
@@ -25303,7 +25330,7 @@ def action_set_ext_node(cfg: configparser.ConfigParser, node: str) -> dict:
         with open(path, "rb") as fh:
             lines = fh.read().decode("latin-1").split("\n")
         line = f"NODE = {node}"
-        if found["node"] is not None:
+        if found["node_line_no"] is not None:
             i = found["node_line_no"] - 1
             comment = lines[i].partition(";")[2]
             lines[i] = line + (f" ;{comment}" if comment else "")
@@ -27120,7 +27147,7 @@ function renderNodes(data) {
     extCard.style.display = ext.needed ? '' : 'none';
     document.getElementById('nd-extnode-why').textContent = ext.current
       ? 'NODE is ' + ext.current + ' in extensions.conf, but the node on this box is ' + ext.suggest + '.'
-      : 'extensions.conf has no NODE= line. Check the number and save it. A copy of the old file is kept.';
+      : 'The dialplan uses ${NODE} but extensions.conf has no NODE= line. Check the number and save it. A copy of the old file is kept.';
     var extIn = document.getElementById('nd-extnode');
     if (!extIn.value) extIn.value = ext.suggest || '';
   }

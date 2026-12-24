@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.114-pi02w"
+VERSION      = "6.13.115-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -16101,12 +16101,36 @@ def parse_modules_conf(content: str) -> list:
 
 _COLLAPSIBLE_CHECKS = {"modules.conf"}
 
-def parse_extensions_conf(content: str) -> list:
+def dialplan_text(text: str, base: str, depth: int = 0) -> str:
+    out = []
+    for raw in text.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        m = re.match(r'#(?:try)?include\s+["<]?([^">]+)', line)
+        if not m:
+            out.append(line)
+            continue
+        if depth >= 3:
+            continue
+        for path in sorted(glob.glob(os.path.join(base, m.group(1).strip()))):
+            try:
+                with open(path, "r", errors="replace") as fh:
+                    out.append(dialplan_text(fh.read(), base, depth + 1))
+            except OSError:
+                pass
+    return "\n".join(out)
+
+def parse_extensions_conf(content: str, base: str = "/etc/asterisk") -> list:
     sections = _parse_sections(content)
     kv       = sections.get("globals", {})
 
     homenpa = (kv.get("HOMENPA","") or kv.get("homenpa","")).strip()
     node    = (kv.get("NODE","")    or kv.get("node","")).strip()
+
+    whole    = dialplan_text(content, base)
+    used     = bool(re.search(r"\$\{NODE[}:]", whole))
+    if not node:
+        m = re.search(r"(?mi)^NODE\s*=>?\s*([0-9]+)", whole)
+        node = m.group(1) if m else ""
 
     npa_ok   = bool(homenpa) and homenpa != "999"
     node_ok  = bool(node) and node.isdigit() and int(node) >= 1000
@@ -16120,8 +16144,8 @@ def parse_extensions_conf(content: str) -> list:
         },
         {
             "title":  "Node",
-            "value":  node if node else "not set",
-            "status": "pass" if node_ok else "fail",
+            "value":  node if node else ("not set" if used else "not set (not used)"),
+            "status": "pass" if node_ok else ("fail" if used else "info"),
             "note":   None, "url": None,
         },
     ]
