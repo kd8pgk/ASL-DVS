@@ -6,8 +6,8 @@ Current file: `piper_dashboard_v0_10_2_20261224.py`.
 
 The Phrases side bar on the Talk tab can be resized.
 
-- **Side bar width** slider: the conversation takes the rest of the width. The bar never takes more than 60%. On a narrow screen (a phone) the columns stack and the slider is hidden.
-- **Button text size** slider for the side bar's buttons.
+- **Side bar width** slider: the conversation takes the rest of the width. It stops at 40% of the width. On a narrow screen (a phone) the columns stack and the slider is hidden.
+- **Button text size** slider for the side bar's buttons, up to 40% larger than normal.
 - Both are remembered in the browser.
 - The buttons are in a single stack.
 

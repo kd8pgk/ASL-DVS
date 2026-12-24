@@ -1674,7 +1674,7 @@ a { color: var(--blue); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
 .wrap:has(#pg-talk:not([hidden])){max-width:none}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:min(var(--qw,18rem),60%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:min(max(12rem,var(--qw,18rem)),40%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
 .talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkfoot{flex-shrink:0}
 .quickcol{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -1847,8 +1847,8 @@ a { color: var(--blue); }
 <fieldset><legend>Phrases</legend>
 <div class="small" id="phnote">Buttons only fill the message box. Scroll for more; set them on Settings.</div>
 <div class="barctl">
-<label for="qw">Side bar width</label><input id="qw" type="range" min="12" max="40" step="1" value="18">
-<label for="qz">Button text size</label><input id="qz" type="range" min="11" max="28" step="1" value="14">
+<label for="qw">Side bar width</label><input id="qw" type="range" min="15" max="40" step="1" value="23">
+<label for="qz">Button text size</label><input id="qz" type="range" min="12" max="22" step="1" value="16">
 </div>
 <div class="qsobank">
 <label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
@@ -3071,7 +3071,7 @@ function fitTalk() {
   el.style.height = Math.max(document.querySelector('.talkfoot').offsetHeight + 280, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
-for (const [id, unit, key] of [['qw', 'rem', 'piperBarWidth'], ['qz', 'px', 'piperBarText']]) {
+for (const [id, unit, key] of [['qw', '%', 'piperBarWidth'], ['qz', 'px', 'piperBarText']]) {
   const slide = $(id), apply = () => $('pg-talk').style.setProperty('--' + id, slide.value + unit);
   let saved = null;
   try { saved = localStorage.getItem(key); } catch (e) {}
