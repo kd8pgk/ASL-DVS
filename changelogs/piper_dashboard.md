@@ -8,7 +8,8 @@ Talk tab side bar. This is a release.
 
 - **Q codes** dropdown: pick one and its letters are added to the message box, spaced so the voice spells them (`Q S L.`). It lists the amateur radio Q codes with a short meaning.
 - **The QSO step and Start over buttons are gone.** To let their call sign fill from incoming text again, empty its box.
-- **Stop is now Clear message** on the Conversation card: it empties the message box. It does not stop a message that is being sent, and the Talk tab has no button that does.
+- **Clear message** button to the right of Stop on the Conversation card: it empties the message box and does nothing else.
+- **Pause transcribing, Save text and Clear log** (was Clear) are now a row of full-size buttons under Send and Stop.
 
 ## 0.10.3 (2026-12-24)
 

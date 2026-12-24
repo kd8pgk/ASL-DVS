@@ -1687,6 +1687,8 @@ a { color: var(--blue); }
 .quickcol{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
 .quickcol fieldset{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
+.talkrow+.talkrow{margin-top:.5rem}.talkrow button{width:100%;height:100%;white-space:normal}
+@media (max-width:500px){.talkrow button{font-size:var(--fs-sm);letter-spacing:0;padding-left:.15rem;padding-right:.15rem}}
 .savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.4rem;margin-top:.45rem}.savebar .clearbtn{margin:.15rem 0}
 .savebar #lag{white-space:nowrap;margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
@@ -1876,8 +1878,9 @@ a { color: var(--blue); }
 <div class="talkfoot">
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
-<div class="row"><div><button id="talksend">Send</button></div><div><button id="talkwipe" class="sec">Clear message</button></div></div>
-<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
+<div class="row talkrow"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div><div><button id="talkwipe" class="sec">Clear message</button></div></div>
+<div class="row talkrow"><div><button id="rxpause" class="sec" type="button">Pause transcribing</button></div><div><button id="talksave" class="sec">Save text</button></div><div><button id="talkclear" class="sec" title="Empties the conversation. A message still waiting or on air stays.">Clear log</button></div></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="sliders">
@@ -2802,7 +2805,8 @@ try { $('lead').value = localStorage.getItem('piperLead') || '0.5'; } catch (e) 
 $('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').value); } catch (e) {} };
 const outQueue = [];
 let outRunning = false;
-const OUT_WAITING = ['queued', 'making speech', 'waiting for a clear channel'];
+let outGen = 0;
+const OUT_WAITING = ['queued', 'making speech', 'waiting for a clear channel, Stop cancels'];
 function follow(list, change) {
   const low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
   change();
@@ -2871,11 +2875,12 @@ const BUSY_TRIES = 60;
 async function outRun() {
   if (outRunning) return;
   outRunning = true;
-  while (outQueue.length) {
+  const gen = outGen;
+  while (outQueue.length && gen === outGen) {
     const m = outQueue.shift();
     let done = false;
-    for (let attempt = 0; !done; attempt++) {
-      m.set(m.when, m.text, attempt ? 'waiting for a clear channel' : 'making speech');
+    for (let attempt = 0; !done && gen === outGen; attempt++) {
+      m.set(m.when, m.text, attempt ? 'waiting for a clear channel, Stop cancels' : 'making speech');
       try {
         const body = reqBody();
         delete body.file;
@@ -2892,12 +2897,12 @@ async function outRun() {
         m.when = Date.now();
         m.set(m.when, m.text, 'on air');
         const end = m.when + (Number(j.seconds) || 0) * 1000 + 600;
-        while (Date.now() < end) await new Promise(res => setTimeout(res, 200));
-        m.set(m.when, m.text, 'sent');
+        while (gen === outGen && Date.now() < end) await new Promise(res => setTimeout(res, 200));
+        m.set(m.when, m.text, gen === outGen ? 'sent' : 'stopped');
         done = true;
       } catch (e) {
         if (attempt < BUSY_TRIES && BUSY_WORDS.some(w => e.message.includes(w))) {
-            m.set(m.when, m.text, 'waiting for a clear channel');
+            m.set(m.when, m.text, 'waiting for a clear channel, Stop cancels');
           await new Promise(res => setTimeout(res, 3000));
         } else {
           m.set(Date.now(), m.text, 'not sent: ' + e.message);
@@ -2906,6 +2911,7 @@ async function outRun() {
         }
       }
     }
+    if (!done) m.set(Date.now(), m.text, 'stopped');
   }
   outRunning = false;
   if (outQueue.length) outRun();
@@ -3172,6 +3178,11 @@ const showFloor = () => { $('rxfloorv').textContent = $('rxfloor').value; };
 $('rxfloor').value = stored('piperFloor', 750);
 showFloor();
 $('rxfloor').oninput = () => { showFloor(); store('piperFloor', Number($('rxfloor').value)); };
+$('talkstop').onclick = async () => {
+  outGen++;
+  outQueue.splice(0).forEach(m => m.set(Date.now(), m.text, 'stopped'));
+  try { await post('/api/cancel'); await post('/api/radio/tx/stop'); } catch (e) {}
+};
 const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
