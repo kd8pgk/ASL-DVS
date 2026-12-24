@@ -1,5 +1,5 @@
 USED_BY = {
-    "stream_job": ("routerflasher", "noderecorder"),
+    "stream_job": ("routerflasher", "noderecorder", "piper_dashboard"),
     "svx_log_state": ("nodetalker", "nodemon", "nodecontrol", "noderecorder"),
     "zello_bridge_state": ("sysmon", "nodecontrol", "nodetalker", "noderecorder"),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),

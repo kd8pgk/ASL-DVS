@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.28"
+VERSION = "0.10.0"
 
 import argparse
 import configparser
@@ -1086,12 +1086,21 @@ def job_log(line):
 def job_add(n):
     with JOB_LOCK:
         JOB["done"] += n
+        JOB["moved"] = time.monotonic()
+        if JOB["total"]:
+            pct = min(100, JOB["done"] * 100 // JOB["total"])
+            JOB["bar"] = "\u25b6 " + "\u2588" * (pct // 5) + "\u2591" * (20 - pct // 5) + " %d%%" % pct
 
 
 def job_snapshot():
     with JOB_LOCK:
         j = dict(JOB)
         j["log"] = list(JOB["log"])
+    moved = j.pop("moved", 0.0)
+    if j["state"] != "running":
+        j["bar"] = ""
+    elif moved and time.monotonic() - moved >= 20:
+        j["bar"] = "%s  No data for %d s. It may have stalled." % (j.get("bar", ""), time.monotonic() - moved)
     return j
 
 
@@ -1099,7 +1108,7 @@ def start_job(kind, name, fn, *args):
     with JOB_LOCK:
         if JOB["state"] == "running":
             return False
-        JOB.update(kind=kind, name=name, state="running", msg="starting", done=0, total=0, log=[])
+        JOB.update(kind=kind, name=name, state="running", msg="starting", done=0, total=0, log=[], bar="", moved=0.0)
     threading.Thread(target=run_job, args=(fn, args), daemon=True).start()
     return True
 
@@ -1112,23 +1121,87 @@ def run_job(fn, args):
         job_set(state="error", msg="%s: %s" % (type(e).__name__, e))
 
 
-def run_cmd(cmd, timeout):
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, errors="replace")
-    timer = threading.Timer(timeout, p.kill)
-    timer.start()
-    tail = []
+def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
+    import codecs
+    import os
+    import re
+    import select
+    import signal
+    import subprocess
+    import time
+    status_re = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+    argv = list(argv)
+    if argv and os.path.basename(argv[0]) == "apt-get":
+        argv[1:1] = ["-o", "APT::Status-Fd=1"]
     try:
-        for line in p.stdout:
-            if line.strip():
-                job_log(line)
-                tail.append(line)
-                del tail[:-20]
-        rc = p.wait()
-    finally:
-        timer.cancel()
-        if p.poll() is None:
-            p.kill()
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    except OSError as exc:
+        line_cb("could not run %s: %s" % (argv[0], exc))
+        return 127
+    fd = proc.stdout.fileno()
+    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+    start = moved = time.monotonic()
+    pending, pct, shown, timed_out = "", None, 0.0, False
+    while True:
+        ready = select.select([fd], [], [], 1.0)[0]
+        now = time.monotonic()
+        if ready:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            parts = re.split(r"[\r\n]", pending + decode(chunk))
+            pending = parts.pop()
+            for line in parts:
+                m = status_re.match(line)
+                if m:
+                    if int(m.group(1)) != pct:
+                        pct, moved = min(100, int(m.group(1))), now
+                elif line.strip():
+                    moved = now
+                    line_cb(line)
+        elif proc.poll() is not None:
+            break
+        if now - shown >= 1.0:
+            shown = now
+            text = "\u25b6 "
+            if pct is not None:
+                full = pct // 5
+                text += "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % pct
+            text += "%d s" % (now - start)
+            if now - moved >= stall:
+                text += "  No data for %d s. It may have stalled." % (now - moved)
+            status_cb(text, pct)
+        if now - start > timeout:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            break
+    if pending.strip() and not status_re.match(pending):
+        line_cb(pending)
+    proc.stdout.close()
+    rc = proc.wait()
+    status_cb("", None)
+    if timed_out:
+        line_cb("timed out after %d s and was stopped" % timeout)
+        return 124
+    return rc
+
+
+def run_cmd(cmd, timeout):
+    tail = []
+
+    def line(text):
+        job_log(text)
+        tail.append(text + "\n")
+        del tail[:-20]
+
+    def status(text, pct):
+        job_set(bar=text, moved=0.0)
+
+    rc = stream_job(cmd, line, status, timeout, stall=120)
     if rc != 0:
         out = "".join(tail)
         hint = ""
@@ -1136,7 +1209,7 @@ def run_cmd(cmd, timeout):
             hint = " (try: sudo apt install python3-venv)"
         elif "No matching distribution" in out:
             hint = " (needs 64-bit Python on x86_64 or aarch64)"
-        elif rc < 0:
+        elif rc < 0 or rc == 124:
             hint = " (timed out or killed)"
         raise RuntimeError("command failed, exit %d%s" % (rc, hint))
 
@@ -2084,7 +2157,7 @@ async function tickJob() {
   let j;
   try { j = await getJSON('/api/job'); } catch (e) { return false; }
   const run = j.state === 'running';
-  showJob(j.state === 'idle' ? '' : j.kind + ' ' + j.name + ': ' + j.state + ' - ' + j.msg, j.state === 'error');
+  showJob(j.state === 'idle' ? '' : j.kind + ' ' + j.name + ': ' + j.state + ' - ' + j.msg + (j.bar ? '  ' + j.bar : ''), j.state === 'error');
   const p = $('jp');
   p.hidden = !run;
   if (j.total > 0) { p.max = j.total; p.value = j.done; } else { p.removeAttribute('value'); }
