@@ -133,20 +133,6 @@
     const menu = $('menu');
     menu.textContent = '';
     const tab = tabFor(src);
-    const pg = pages.find((x) => x.id === src.pageId);
-    if (pg && pg.external) {
-      const b = el('button', 'menu-item', 'Open in web browser');
-      b.type = 'button';
-      b.addEventListener('click', () => {
-        closeMenu();
-        window.nc.openTab(src.nodeId, src.pageId);
-      });
-      menu.append(b);
-      placeMenu(menu, ev.clientX, ev.clientY, false);
-      menuOpen = true;
-      setOverlay();
-      return;
-    }
     const add = (label, fn) => {
       const b = el('button', 'menu-item', label);
       b.type = 'button';
@@ -278,7 +264,6 @@
     if (tab && tab.idle) c.push('idle');
     if (tab && tab.status === 'failed') c.push('failed');
     if (down) c.push('down');
-    if (p.external) c.push('ext');
     return c.join(' ');
   }
 
@@ -310,7 +295,7 @@
         count += 1;
         if (tab && tab.shown) held = true;
         const close = tab ? smallButton('×', 'Close this page', () => window.nc.closeTab(tab.key)) : null;
-        ul.append(entry({ nodeId: n.id, pageId: p.id }, p.external ? `${p.label} ↗` : p.label, entryClasses(tab, down, p), close, !p.single && !p.external, key));
+        ul.append(entry({ nodeId: n.id, pageId: p.id }, p.label, entryClasses(tab, down, p), close, !p.single, key));
       }
       if (!count) ul.append(el('li', 'hint', 'Nothing is running on this node.'));
       const id = `node:${n.id}`;

@@ -11,8 +11,8 @@ const PAGES = [
   { id: 'h44', label: '44helper', port: 9997, away: false, single: true },
   { id: 'instmon', label: 'Install Monitor', port: 8990, away: false, single: true },
   { id: 'termon', label: 'Terminal Monitor', port: 7878, away: false, single: true },
-  { id: 'piper', label: 'Pi-Piper', port: 8765, away: false, external: true },
-  { id: 'pibrary', label: 'Pibrary', port: 9000, away: false, external: true },
+  { id: 'piper', label: 'Pi-Piper', port: 8765, away: false, single: true },
+  { id: 'pibrary', label: 'Pibrary', port: 9000, away: false, single: true },
 ];
 
 const HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$|^[0-9A-Fa-f:.]{2,45}$/;

@@ -225,8 +225,7 @@
   and can shrink to 900 by 560. The pages are Node Controller, Node Talker, SysMon, Node Monitor, Last Heard
   (the node's `lastheard_v*.py`, port 8992, since 0.17.0), Node
   Recorder, WifiMon, 44helper, Install Monitor and Terminal Monitor, and the
-  Last Heard tiles (public last-heard pages); Pi-Piper and Pibrary have a sidebar entry but open in the system web
-  browser, never in the app. There are no title bar tabs: the sidebar lists
+  Last Heard tiles (public last-heard pages); Pi-Piper and Pibrary open in the app (since 0.18.0). There are no title bar tabs: the sidebar lists
   every page of every node as a single page by default, hides a page whose
   tool is stopped (unless it is open), and keeps Install Monitor at the bottom,
   always shown and never hideable. Every page opens as a single page first. The sidebar has three slots, Left, Right and Lower, each a
@@ -235,9 +234,9 @@
   are 6 and 6, adding Lower puts a full-width third under them (equal rows).
   Never more than three panes (no quarters). Clicking a page in a slot selects
   it and shows all the slots with focus on it; a page in no slot shows alone.
-  44helper, Install Monitor and Terminal Monitor are always single pages.
-  Pages that are not on screen are idle (slowed and muted), except Node
-  Talker, which is never idle; pages on screen never are. Last Heard opens as
+  44helper, Install Monitor, Terminal Monitor, Pi-Piper and Pibrary are always
+  single pages. Pages that are not on screen are idle (slowed and muted),
+  except Node Talker, Pi-Piper and Pibrary, which are never idle; pages on screen never are. Last Heard opens as
   a new single page. A page in a small pane is scaled to fit it (the pane's
   size against 800 by 500, 50% to 100%), per pane, with its own size set by −,
   + and Ctrl+0 (device emulation, not page zoom, which Chromium shares across

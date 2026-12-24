@@ -13,9 +13,9 @@ const CONNECTION_FIELDS = ['host', 'https', 'schemes', 'ports', 'pins', 'lanIp',
 
 function registerIpc(ctx) {
   const {
-    S, SES, INTERNAL, refused, router, monitor, presetStore,
+    S, SES, refused, router, monitor, presetStore,
     fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
-    snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
+    snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
     cleanExit, resumeRun, powerBus,
   } = ctx;
   let powerBusy = false;
@@ -112,10 +112,6 @@ function registerIpc(ctx) {
   ipcMain.handle('tabs:open', (e, nodeId, pageId) => {
     if (!fromShell(e) || !str(nodeId) || !str(pageId)) return { ok: false };
     if (!S.nodes.some((n) => n.id === nodeId) || !PAGES.some((p) => p.id === pageId)) return { ok: false };
-    if (PAGES.find((p) => p.id === pageId).external) {
-      openExternalPage(nodeId, pageId);
-      return { ok: true };
-    }
     update(L.openTab(S.ls, nodeId, pageId));
     focusView();
     return { ok: true };
@@ -137,7 +133,7 @@ function registerIpc(ctx) {
   const resolveKey = (arg) => {
     if (!arg || typeof arg !== 'object') return null;
     if (str(arg.key)) return S.ls.tabs.some((t) => t.key === arg.key) ? arg.key : null;
-    if (str(arg.nodeId) && str(arg.pageId) && S.nodes.some((n) => n.id === arg.nodeId) && INTERNAL.some((p) => p.id === arg.pageId)) {
+    if (str(arg.nodeId) && str(arg.pageId) && S.nodes.some((n) => n.id === arg.nodeId) && PAGES.some((p) => p.id === arg.pageId)) {
       S.ls = L.addTab(S.ls, arg.nodeId, arg.pageId);
       return L.keyOf(arg.nodeId, arg.pageId);
     }
@@ -206,7 +202,7 @@ function registerIpc(ctx) {
     if (!fromShell(e) || !str(id)) return { error: 'Not allowed.' };
     const preset = S.splits.find((p) => p.id === id);
     if (!preset) return { error: 'That split is gone.' };
-    const r = PR.apply(S.ls, preset, S.nodes, INTERNAL, lhOk);
+    const r = PR.apply(S.ls, preset, S.nodes, PAGES, lhOk);
     if (r.error) return { error: r.error };
     for (const t of S.ls.tabs) {
       if (t.kind !== 'lh') continue;

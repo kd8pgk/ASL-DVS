@@ -68,8 +68,7 @@ function readJson(file) {
   }
 }
 
-const INTERNAL = PAGES.filter((p) => !p.external);
-S.ls = crashedLast ? L.emptyState() : L.restore(readJson(layoutFile), S.nodes, INTERNAL);
+S.ls = crashedLast ? L.emptyState() : L.restore(readJson(layoutFile), S.nodes, PAGES);
 if (crashedLast) {
   try {
     fs.unlinkSync(layoutFile);
@@ -267,20 +266,9 @@ function externalOpen(url) {
   }
 }
 
-async function openExternalPage(nodeId, pageId) {
-  const node = S.nodes.find((n) => n.id === nodeId);
-  const page = PAGES.find((p) => p.id === pageId);
-  if (!node || !page || !page.external) return false;
-  const target = await router.pick(node, page);
-  externalOpen(`${originOf(target)}/`);
-  emitNotice(`${page.label} on ${node.name || node.host} opened in your web browser.`, false);
-  return true;
-}
-
 function openLink(url) {
   const m = matchPage(url, S.nodes);
-  const pg = m && PAGES.find((p) => p.id === m.pageId);
-  if (!m || (pg && pg.external)) {
+  if (!m) {
     externalOpen(url);
     return;
   }
@@ -443,6 +431,7 @@ async function ensureView(key) {
   });
   wc.setWindowOpenHandler(({ url, frameName }) => {
     if (P.isLastHeardWindow(page.id, frameName)) openLastHeard(node.id, url);
+    else if (P.isLibraryFile(page.id, url, e.origin)) wc.downloadURL(url);
     else openLink(url);
     return { action: 'deny' };
   });
@@ -626,9 +615,9 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   harden(session.defaultSession, 'shell');
   registerIpc({
-    S, SES, INTERNAL, refused, router, monitor, presetStore, startupNotice,
+    S, SES, refused, router, monitor, presetStore, startupNotice,
     fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
-    snapshot, emitNotice, openExternalPage, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
+    snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
     cleanExit, resumeRun, powerBus,
   });
   powerMonitor.on('shutdown', () => {

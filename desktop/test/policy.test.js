@@ -176,8 +176,8 @@ test('each page has its own Last Heard window name', () => {
   assert.equal(P.isLastHeardWindow('__proto__', 'nt_lh'), false);
 });
 
-test('only Node Talker is never idle', () => {
-  assert.deepEqual([...P.NEVER_IDLE], ['talker']);
+test('Node Talker, Pi-Piper and Pibrary are never idle', () => {
+  assert.deepEqual([...P.NEVER_IDLE], ['talker', 'piper', 'pibrary']);
   assert.equal(P.neverIdle('talker'), true);
   for (const id of ['controller', 'sysmon', 'nodemon', 'lasthard', '', 'constructor', '__proto__']) assert.equal(P.neverIdle(id), false, id);
 });
@@ -246,4 +246,12 @@ test('a restart picks the AppImage on Linux and the portable exe on Windows, and
   assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: 'C:\\a.bat' }, 'win32', true, yes), '');
   assert.equal(P.relaunchExec({ APPIMAGE: '/x.AppImage' }, 'win32', true, yes), '');
   assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'win32', true, () => false), '');
+});
+
+test('only Pibrary files from its own node are downloaded', () => {
+  const P = require('../src/policy');
+  assert.equal(P.isLibraryFile('pibrary', 'http://pi.local:9000/api/lib/file?type=pdf&id=1', 'http://pi.local:9000'), true);
+  assert.equal(P.isLibraryFile('pibrary', 'http://other.local:9000/api/lib/file?id=1', 'http://pi.local:9000'), false);
+  assert.equal(P.isLibraryFile('piper', 'http://pi.local:9000/api/lib/file?id=1', 'http://pi.local:9000'), false);
+  assert.equal(P.neverIdle('piper') && P.neverIdle('pibrary'), true);
 });
