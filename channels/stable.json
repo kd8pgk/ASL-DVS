@@ -47,13 +47,13 @@
    "version": "7.9.0"
   },
   "instmon": {
-   "blob": "4c152c2ee385acb4ec522855fd8e44bb790975bf",
-   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
-   "file": "instmon_v2_124_0_20261211.py",
-   "landed": "2026-12-11T05:03:20Z",
-   "promoted": "2026-12-23T00:27:43Z",
+   "blob": "10fc997e7e54ef6e39c68adebd6653f555ed5fc2",
+   "commit": "d34283d452114696cff0be4aa2b323cac93b5f6e",
+   "file": "instmon_v2_125_0_20261211.py",
+   "landed": "2026-12-11T08:31:21Z",
+   "promoted": "2026-12-24T15:39:32Z",
    "reason": "count",
-   "version": "2.124.0"
+   "version": "2.125.0"
   },
   "lastheard": {
    "blob": "e2de972482718a4aeb4ff0afd5c7f177b14bc72c",
@@ -92,13 +92,13 @@
    "version": "0.11.3"
   },
   "noderecorder": {
-   "blob": "4446b048ab78183e711342092bac2c3ff8687c35",
-   "commit": "bf478568e70df578aa5c02777dcbb9df2a860591",
-   "file": "noderecorder_v0_22_8_20261211.py",
-   "landed": "2026-12-11T05:33:59Z",
-   "promoted": "2026-12-15T22:05:02Z",
+   "blob": "c19fe6519631915ea520db38efbdcdce7eb1cdaa",
+   "commit": "075173b7cc2c485f9cfea56415ff212e4eaf4d77",
+   "file": "noderecorder_v0_22_9_20261211.py",
+   "landed": "2026-12-11T18:59:37Z",
+   "promoted": "2026-12-24T15:39:32Z",
    "reason": "count",
-   "version": "0.22.8"
+   "version": "0.22.9"
   },
   "nodetalker": {
    "blob": "98baaa3e8d15e4f8dc63b55ff28eb66ba702912f",
@@ -128,40 +128,40 @@
    "version": "0.9.6"
   },
   "routerflasher": {
-   "blob": "8a645d3b009c7c2b26083e7fb9ce698c1939cdc1",
-   "commit": "ba2a2709b50b7a5389606da1da2dfeaed5175d26",
-   "file": "routerflasher_v0_2_5_20261212.py",
-   "landed": "2026-12-12T18:34:20Z",
-   "promoted": "2026-12-15T22:05:02Z",
-   "reason": "count",
-   "version": "0.2.5"
-  },
-  "sysmon": {
-   "blob": "857a70f654ea3cd671ca16c4d9851e111f5b20b1",
-   "commit": "bce4beca54ec3691f2d36fe888e42456ddfc32a6",
-   "file": "sysmon_v6_14_0_20261214.py",
-   "landed": "2026-12-14T12:35:26Z",
-   "promoted": "2026-12-22T14:03:26Z",
-   "reason": "count",
-   "version": "6.14.0"
-  },
-  "sysmon_pi02w": {
-   "blob": "540d982698e0790d5037fff3d42af3cd3702254f",
-   "commit": "27f2be3e0d7148d3c0da284778cbb85fc5426de9",
-   "file": "sysmon_pi02w_v6_13_109_20261214.py",
-   "landed": "2026-12-14T17:52:56Z",
-   "promoted": "2026-12-22T14:03:26Z",
-   "reason": "count",
-   "version": "6.13.109-pi02w"
-  },
-  "termon": {
-   "blob": "cd5c3ddbb03c0b73064d33bccd2d2d12eeda7b29",
-   "commit": "5d5a69d4a81ce74e2183b59ec19996d9b8cb8343",
-   "file": "termon_v0_2_6_20261201.py",
-   "landed": "2026-12-01T19:56:56Z",
-   "promoted": "2026-12-11T05:33:59Z",
+   "blob": "a4c3b2669e6d053954bbbd293cb4f55819a7440a",
+   "commit": "c77c8554e80ecebde7f50194b1296ebe77d1ebac",
+   "file": "routerflasher_v0_2_6_20261212.py",
+   "landed": "2026-12-12T19:46:16Z",
+   "promoted": "2026-12-24T15:39:32Z",
    "reason": "count",
    "version": "0.2.6"
+  },
+  "sysmon": {
+   "blob": "94f51a53126fe9993dcd56e216f75cb4bd9cacd2",
+   "commit": "62d248028e9ece7a7f05b612536530eac2962520",
+   "file": "sysmon_v6_14_1_20261215.py",
+   "landed": "2026-12-15T08:35:53Z",
+   "promoted": "2026-12-24T15:39:32Z",
+   "reason": "count",
+   "version": "6.14.1"
+  },
+  "sysmon_pi02w": {
+   "blob": "9c3556bd4c95ff512bd4c686e3ce042f26a0b105",
+   "commit": "e9c9d14370c08f2cabcba30a00555393ad9eb2f4",
+   "file": "sysmon_pi02w_v6_13_110_20261215.py",
+   "landed": "2026-12-15T03:39:48Z",
+   "promoted": "2026-12-24T15:39:32Z",
+   "reason": "count",
+   "version": "6.13.110-pi02w"
+  },
+  "termon": {
+   "blob": "523bec33aca92ccdac7f04fd62a5a7cdf70ee2e4",
+   "commit": "6d2a73dc02e150b9259cfbb84cb5620a9d3a615f",
+   "file": "termon_v0_2_7_20261201.py",
+   "landed": "2026-12-01T23:15:32Z",
+   "promoted": "2026-12-24T15:39:32Z",
+   "reason": "count",
+   "version": "0.2.7"
   },
   "uninstall_all": {
    "blob": "7acb546da9725e69afd694f25f4fa2401adfd92c",
@@ -182,13 +182,13 @@
    "version": "3.1"
   },
   "wifimon": {
-   "blob": "3a26e74f258f88aea993e198b9534eb8dee69ab0",
-   "commit": "bcf82743dd8893d94d57aa9c3f5795e79b99fa17",
-   "file": "wifimon_v5_65_0_20261211.py",
-   "landed": "2026-12-11T00:44:04Z",
-   "promoted": "2026-12-23T15:16:37Z",
+   "blob": "d4d7bea54ebec9b136bbebf693ce50a6e44b12a9",
+   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
+   "file": "wifimon_v5_66_0_20261211.py",
+   "landed": "2026-12-11T05:03:20Z",
+   "promoted": "2026-12-24T15:39:32Z",
    "reason": "count",
-   "version": "5.65.0"
+   "version": "5.66.0"
   }
  }
 }
