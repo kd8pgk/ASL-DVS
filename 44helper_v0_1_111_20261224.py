@@ -33224,10 +33224,10 @@ _BLD_PANEL_TMPL = """<div class="tab-panel hidden" id="panel-@TAB@">
         <tr><td>Frequency (MHz)</td><td><input type="text" class="asl3-cmd-input" id="@P@-el_freq" maxlength="9" autocomplete="off" oninput="@F@Dirty()"> <span class="cfg-hint" id="@P@-e-el_freq"></span></td></tr>
         <tr><td>CTCSS tone (Hz)</td><td><input type="text" class="asl3-cmd-input" id="@P@-el_tone" maxlength="5" autocomplete="off" oninput="@F@Dirty()"> <span class="cfg-hint" id="@P@-e-el_tone"></span></td></tr>
       </table></details></td></tr>
-      <tr><td colspan="2"><b>Extras</b> <span class="cfg-hint">(optional, off by default. Clearing a tick later undoes nothing: use Revert on the System Optimization tab.)</span></td></tr>
-      <tr><td>SD card</td><td><label class="cfg-chk"><input type="checkbox" id="@P@-opt_disk" onchange="@F@Dirty()"> Write less: no access times (noatime) and no man page rebuilds</label></td></tr>
-      <tr><td>Logs</td><td><label class="cfg-chk"><input type="checkbox" id="@P@-opt_ramlog" onchange="@F@Dirty()"> Keep logs in memory only: no log survives a reboot, crash or power loss</label></td></tr>
-      <tr><td>Bluetooth</td><td><label class="cfg-chk"><input type="checkbox" id="@P@-opt_bt" onchange="@F@Dirty()"> Install and set up Bluetooth audio. Pair the headset on the Bluetooth tab afterwards</label></td></tr>
+      <tr><td colspan="2"><div style="white-space:normal;max-width:calc(100vw - 120px)"><b>Extras</b> <span class="cfg-hint">(optional, off by default. Clearing a tick later undoes nothing: use Revert on the System Optimization tab.)</span></div></td></tr>
+      <tr><td>SD card</td><td><label class="cfg-chk" style="display:block;white-space:normal;max-width:calc(100vw - 215px)"><input type="checkbox" id="@P@-opt_disk" onchange="@F@Dirty()"> Write less: no access times (noatime) and no man page rebuilds</label></td></tr>
+      <tr><td>Logs</td><td><label class="cfg-chk" style="display:block;white-space:normal;max-width:calc(100vw - 215px)"><input type="checkbox" id="@P@-opt_ramlog" onchange="@F@Dirty()"> Keep logs in memory only: no log survives a reboot, crash or power loss</label></td></tr>
+      <tr><td>Bluetooth</td><td><label class="cfg-chk" style="display:block;white-space:normal;max-width:calc(100vw - 215px)"><input type="checkbox" id="@P@-opt_bt" onchange="@F@Dirty()"> Install and set up Bluetooth audio. Pair the headset on the Bluetooth tab afterwards</label></td></tr>
       <tr><td>Suite build</td><td><select id="@P@-suite_build" onchange="@F@Dirty()"><option value="auto">Automatic (by the board)</option>
         <option value="pi02w">Pi Zero 2 W build</option><option value="full">Full build</option></select></td></tr>
       <tr><td>Suite channel</td><td><select id="@P@-suite_channel" onchange="@F@Dirty()"><option value="stable">Stable</option>
