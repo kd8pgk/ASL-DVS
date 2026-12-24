@@ -1,6 +1,12 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_2_20261224.py`.
+Current file: `piper_dashboard_v0_10_3_20261224.py`.
+
+## 0.10.3 (2026-12-24)
+
+Incoming text can come sooner on short overs. This is a release: a new setting.
+
+- **Faster text on short overs** (Settings, Engine and voices), off by default. The model reads at least 7.7 s of window instead of 15.4 s, which matters for overs under about 12 s. It may get more words wrong, so compare Lag Time and the text with it on and off.
 
 ## 0.10.2 (2026-12-24)
 
