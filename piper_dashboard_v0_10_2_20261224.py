@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.1"
+VERSION = "0.10.2"
 
 import argparse
 import configparser
@@ -1674,7 +1674,7 @@ a { color: var(--blue); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
 .wrap:has(#pg-talk:not([hidden])){max-width:none}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(15rem,20rem) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:min(var(--qw,18rem),60%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
 .talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkfoot{flex-shrink:0}
 .quickcol{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -1717,9 +1717,11 @@ a { color: var(--blue); }
 .qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
 .qsobank input{width:100%}
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
-.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:minmax(0,1fr)}
+.quickcol .quickrow button,.quickcol .phgrid button{font-size:var(--qz,var(--fs-sm))}
+.barctl{display:grid;gap:.1rem;margin:.3rem 0}.barctl label{margin:.2rem 0 0}.barctl input{width:100%;margin:0}
 .phscroll{flex:1;min-height:6rem;overflow-y:auto;padding-right:.2rem}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}.phscroll{max-height:14rem}.msgs{height:45vh;flex:none}}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}#qw,label[for=qw]{display:none}.phscroll{max-height:14rem}.msgs{height:45vh;flex:none}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1844,6 +1846,10 @@ a { color: var(--blue); }
 <div class="quickcol">
 <fieldset><legend>Phrases</legend>
 <div class="small" id="phnote">Buttons only fill the message box. Scroll for more; set them on Settings.</div>
+<div class="barctl">
+<label for="qw">Side bar width</label><input id="qw" type="range" min="12" max="40" step="1" value="18">
+<label for="qz">Button text size</label><input id="qz" type="range" min="11" max="28" step="1" value="14">
+</div>
 <div class="qsobank">
 <label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
 <div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="qso-next" type="button">QSO step 1</button><button id="qso-reset" class="sec" type="button">Start over</button></div>
@@ -3065,6 +3071,13 @@ function fitTalk() {
   el.style.height = Math.max(document.querySelector('.talkfoot').offsetHeight + 280, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
+for (const [id, unit, key] of [['qw', 'rem', 'piperBarWidth'], ['qz', 'px', 'piperBarText']]) {
+  const slide = $(id), apply = () => $('pg-talk').style.setProperty('--' + id, slide.value + unit);
+  let saved = null;
+  try { saved = localStorage.getItem(key); } catch (e) {}
+  if (saved) { slide.value = saved; apply(); }
+  slide.oninput = () => { apply(); try { localStorage.setItem(key, slide.value); } catch (e) {} };
+}
 new ResizeObserver(fitTalk).observe(document.querySelector('.talkfoot'));
 const hdr = document.querySelector('header');
 new ResizeObserver(() => document.documentElement.style.setProperty('--hdrh', hdr.offsetHeight + 'px')).observe(hdr);
