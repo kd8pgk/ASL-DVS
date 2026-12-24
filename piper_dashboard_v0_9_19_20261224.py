@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.18"
+VERSION = "0.9.19"
 
 import argparse
 import configparser
@@ -1559,11 +1559,11 @@ a { color: var(--blue); }
 .lv-restricted { color: var(--red); border-color: var(--red-dim); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
-.tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
+.tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
 #pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:56rem}
 .talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
-.talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
+.clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
 .msgs .live{font-size:1.45rem;line-height:1.35}
@@ -1703,9 +1703,10 @@ a { color: var(--blue); }
 
 <div id="pg-talk" hidden>
 <div class="talkcol">
-<div class="talkhead"><span>Outgoing</span><button id="outclear" class="sec">Clear</button></div>
+<div class="talkhead"><span>Outgoing</span></div>
 <div id="outlist" class="msgs"></div>
 <div class="talkfoot">
+<button id="outclear" class="sec clearbtn">Clear outgoing</button>
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
@@ -1720,9 +1721,10 @@ a { color: var(--blue); }
 </div>
 </div>
 <div class="talkcol">
-<div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
+<div class="talkhead"><span>Incoming</span></div>
 <div id="rxlist" class="msgs"></div>
 <div class="talkfoot">
+<button id="rxclear" class="sec clearbtn">Clear incoming</button>
 <div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
@@ -2704,6 +2706,8 @@ function fitTalk() {
   el.style.height = Math.max(900, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
+const hdr = document.querySelector('header');
+new ResizeObserver(() => document.documentElement.style.setProperty('--hdrh', hdr.offsetHeight + 'px')).observe(hdr);
 const meterPos = v => Math.min(100, Math.sqrt(Math.max(0, v) / 16000) * 100);
 let meterTimer = null;
 let meterBusy = false;

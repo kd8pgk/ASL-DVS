@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_18_20261224.py`.
+Current file: `piper_dashboard_v0_9_19_20261224.py`.
+
+## 0.9.19 (2026-12-24)
+
+- The **Run**, **Talk** and **Settings** tabs stay on screen while the page scrolls.
+- The **Clear** buttons are below the scrolling text.
 
 ## 0.9.18 (2026-12-24)
 
