@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_17_20261224.py`.
+Current file: `piper_dashboard_v0_9_18_20261224.py`.
+
+## 0.9.18 (2026-12-24)
+
+- **Preload voice at start now takes effect.** It was loaded, then the Run and Talk tabs chose the first voice in the list and swapped it out. The preload voice is now the one selected, and saving it loads it at once.
+- **Voice storage.** On Settings, Voices, **Move other voices to storage** puts every voice except the preload voice in `voices/storage`. **Bring back** returns one.
 
 ## 0.9.17 (2026-12-24)
 

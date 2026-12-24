@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.17"
+VERSION = "0.9.18"
 
 import argparse
 import configparser
@@ -505,6 +505,23 @@ def list_voices(d):
             pass
         out.append({"name": m.name, "speakers": max(1, speakers)})
     return out
+
+
+def stored_dir():
+    return Path(CFG["voices"]) / "storage"
+
+
+def configured_preload():
+    try:
+        return read_config().get("engine", "preload", fallback="")
+    except (OSError, ValueError, configparser.Error):
+        return ""
+
+
+def move_voice(name, src, dst):
+    dst.mkdir(mode=0o755, exist_ok=True)
+    for part in (name, name + ".json"):
+        os.replace(src / part, dst / part)
 
 
 def list_files(d, exts=None):
@@ -1588,6 +1605,10 @@ a { color: var(--blue); }
 <div><label for="cq">Search</label><input id="cq" type="text" placeholder="lessac, medium..."></div>
 </div>
 <div id="clist"></div>
+<button id="vstore" class="sec">Move other voices to storage</button>
+<div class="small">Keeps only the preload voice (set above the Voice catalog URL) in use. Stored voices can be brought back.</div>
+<div class="small" id="vstoremsg"></div>
+<div id="vstored"></div>
 </fieldset>
 <fieldset id="liccard"><legend>License check</legend>
 <div id="lictxt">Rough check of the installed engine and voices: local package data, PyPI, and each voice's model card. Not legal advice.</div>
@@ -1809,9 +1830,38 @@ async function loadVoices() {
   sel.textContent = '';
   if (!voices.length) opt(sel, '', '(no voices found)');
   voices.forEach(v => opt(sel, v.name, v.name));
+  const keep = voices.find(v => v.preload);
   if (prev && voices.some(v => v.name === prev)) sel.value = prev;
+  else if (keep) sel.value = keep.name;
   updateSpeakers();
 }
+async function loadStored() {
+  const names = await getJSON('/api/voices/stored');
+  const box = $('vstored');
+  box.textContent = names.length ? 'In storage:' : '';
+  names.forEach(n => {
+    const d = document.createElement('div');
+    d.className = 'vrow';
+    const t = document.createElement('span');
+    t.textContent = n;
+    const b = document.createElement('button');
+    b.textContent = 'Bring back';
+    b.onclick = () => voiceMove('/api/voices/restore', { name: n });
+    d.append(t, b);
+    box.appendChild(d);
+  });
+}
+async function voiceMove(url, body) {
+  try {
+    $('vstoremsg').textContent = (await post(url, body)).message;
+    await loadVoices();
+    await loadStored();
+    if (cat.length) await loadCatalog(false);
+  } catch (e) {
+    $('vstoremsg').textContent = e.message;
+  }
+}
+$('vstore').onclick = () => voiceMove('/api/voices/store');
 async function loadFiles(selectName) {
   const files = await getJSON('/api/files');
   const sel = $('file');
@@ -2408,7 +2458,7 @@ function showTab(which) {
   $('pg-talk').hidden = which !== 'talk';
   $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
   if (which === 'talk') { fitTalk(); rxPoll(); meterPoll(); }
-  if (which === 'cfg') loadConfig();
+  if (which === 'cfg') { loadConfig(); loadStored().catch(() => {}); }
 }
 function cfgMsg(m, err) {
   $('cf-msg').textContent = m;
@@ -2496,7 +2546,11 @@ async function saveConfig(extra) {
 $('cf-save').onclick = async () => {
   try {
     const j = await saveConfig();
-    if (j) cfgMsg(j.message, false);
+    if (j) {
+      cfgMsg(j.message, false);
+      $('voice').value = $('cf-preload').value;
+      await loadVoices();
+    }
   } catch (e) {
     cfgMsg('Save failed: ' + e.message, true);
   }
@@ -2864,7 +2918,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION), "lg-pw"), "lg-pw"),
                        "text/html; charset=utf-8")
         elif path == "/api/voices":
-            self._json(200, list_voices(CFG["voices"]))
+            keep = configured_preload()
+            self._json(200, [dict(v, preload=v["name"] == keep) for v in list_voices(CFG["voices"])])
+        elif path == "/api/voices/stored":
+            self._json(200, [v["name"] for v in list_voices(stored_dir())])
         elif path == "/api/files":
             self._json(200, list_files(CFG["workdir"], TEXT_EXTS))
         elif path == "/api/outputs":
@@ -2980,6 +3037,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_install_engine()
         if path == "/api/install/voice":
             return self.handle_install_voice(raw)
+        if path == "/api/voices/store":
+            return self.handle_voices_store()
+        if path == "/api/voices/restore":
+            return self.handle_voice_restore(raw)
         self._json(404, {"error": "not found"})
 
     def handle_config_get(self):
@@ -3018,7 +3079,9 @@ class Handler(BaseHTTPRequestHandler):
             _atomic_write(CONFIG_PATH, config_text(vals, old), 0o644)
         except OSError as e:
             return self._json(500, {"message": "could not write %s: %s" % (CONFIG_PATH, e)})
-        self._json(200, {"ok": True, "message": "Saved. Restart the service to apply."})
+        if vals["preload"] and ENG is not None and ENGINE_ERR is None:
+            threading.Thread(target=preload_voice, args=(vals["preload"],), daemon=True).start()
+        self._json(200, {"ok": True, "message": "Saved. The preload voice is in use now; restart for server changes."})
 
     def handle_restart(self):
         if not os.environ.get("INVOCATION_ID"):
@@ -3045,7 +3108,7 @@ class Handler(BaseHTTPRequestHandler):
             data = fetch_catalog(force)
         except Exception as e:
             return self._json(502, {"error": "catalog fetch failed: %s: %s" % (type(e).__name__, e)})
-        have = {v["name"] for v in list_voices(CFG["voices"])}
+        have = {v["name"] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}
         out = [{"key": e["key"], "lang": e["lang"], "lang_name": e["lang_name"],
                 "name": e["name"], "quality": e["quality"], "speakers": e["speakers"],
                 "mb": round(sum(f[1] for f in e["files"]) / 1048576, 1),
@@ -3069,6 +3132,32 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(409, {"error": "another install is running"})
         self._json(202, {"ok": True})
 
+    def handle_voices_store(self):
+        keep = configured_preload()
+        names = [v["name"] for v in list_voices(CFG["voices"])]
+        if keep not in names:
+            return self._json(409, {"message": "Choose a voice under Preload voice at start and save first."})
+        others = [n for n in names if n != keep]
+        try:
+            for name in others:
+                move_voice(name, Path(CFG["voices"]), stored_dir())
+        except OSError as e:
+            return self._json(500, {"message": "could not move the voices: %s" % e})
+        self._json(200, {"ok": True, "message": "Moved %d to storage. Kept %s." % (len(others), keep)})
+
+    def handle_voice_restore(self, raw):
+        try:
+            name = str(json.loads(raw.decode("utf-8")).get("name", ""))
+        except (ValueError, AttributeError):
+            return self._json(400, {"message": "bad request"})
+        if name not in [v["name"] for v in list_voices(stored_dir())]:
+            return self._json(400, {"message": "that voice is not in storage"})
+        try:
+            move_voice(name, stored_dir(), Path(CFG["voices"]))
+        except OSError as e:
+            return self._json(500, {"message": "could not move the voice: %s" % e})
+        self._json(200, {"ok": True, "message": "Brought back " + name})
+
     def handle_install_voice(self, raw):
         try:
             key = str(json.loads(raw.decode("utf-8")).get("key", ""))
@@ -3076,7 +3165,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad request"})
         if (CAT["data"] or {}).get(key) is None:
             return self._json(400, {"error": "unknown voice (refresh the catalog)"})
-        if key in {v["name"][:-5] for v in list_voices(CFG["voices"])}:
+        if key in {v["name"][:-5] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}:
             return self._json(409, {"error": "already installed"})
         if not start_job("voice", key, install_voice, key):
             return self._json(409, {"error": "another install is running"})
@@ -3579,6 +3668,23 @@ def run_selftests():
             self.assertEqual(M.unloop("go ahead go ahead go ahead over", 8), "go ahead over")
             for said in ("CQ CQ CQ this is KD8PGK", "seven three, seven three"):
                 self.assertEqual(M.unloop(said, 4), said)
+
+        def test_unused_voices_go_to_storage(self):
+            saved, keep = dict(M.CFG), M.configured_preload
+            with tempfile.TemporaryDirectory() as d:
+                M.CFG["voices"] = d
+                for name in ("a.onnx", "b.onnx"):
+                    for part in (name, name + ".json"):
+                        Path(d, part).write_text("{}", encoding="utf-8")
+                try:
+                    M.configured_preload = lambda: "b.onnx"
+                    M.move_voice("a.onnx", Path(d), M.stored_dir())
+                    self.assertEqual([v["name"] for v in M.list_voices(d)], ["b.onnx"])
+                    self.assertEqual([v["name"] for v in M.list_voices(M.stored_dir())], ["a.onnx"])
+                finally:
+                    M.CFG.clear()
+                    M.CFG.update(saved)
+                    M.configured_preload = keep
 
         def test_speech_model_defaults_to_base(self):
             good = M.default_values("0.0.0.0", 8765)
