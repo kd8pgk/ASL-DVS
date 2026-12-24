@@ -1588,8 +1588,8 @@ a { color: var(--blue); }
 .quickcol{grid-row:span 3;display:flex;flex-direction:column;min-width:0;min-height:0}
 .quickcol fieldset{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
-.savebar{display:flex;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
-.savebar #lag{margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
+.savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
+.savebar #lag{white-space:nowrap;margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
