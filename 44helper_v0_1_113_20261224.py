@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.112"
+APP_VERSION = "0.1.113"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -2326,6 +2326,197 @@ def _hl_done(res: dict) -> dict:
     _WG_EP_CACHE.clear()
     return res
 
+_HL_UNDO_PATH = STATE_DIR + "/health_undo.json"
+_HL_UNDO_KEEP = 10
+_HL_UNDO_LOCK = threading.Lock()
+_HL_UNDO_LABELS = {"health_start_services": "Start them", "health_netcheck_fixes": "Apply netcheck fixes",
+                   "health_address32": "Change to /32", "health_keepalive": "Add keepalive (25 s)",
+                   "health_dns_off": "Set DNS to Off", "health_dns_predown": "Move to PreDown",
+                   "health_boot_order": "Set the boot order", "health_restart_tunnel": "Restart tunnel",
+                   "repair_allowed_ips": "Fix the tunnel-server route"}
+_HL_WAIT_UNITS = ("NetworkManager-wait-online.service", "systemd-networkd-wait-online.service")
+
+def _hl_undo_files() -> list[str]:
+    units = (_BOOT_WG_UNIT, _BOOT_FALLBACK_UNIT, _NETCHECK_UNIT) + _OV_DVS_UNITS + _BOOT_ASL_UNITS
+    paths = [WG0_CONF_PATH, _BOOT_UNIT_PATH, _BOOT_SCRIPT_PATH, _BOOT_TIME_SCRIPT_PATH, _BOOT_HEAL_PATH, _BOOT_HEAL_APT_PATH,
+             _BOOT_NM_HOOK_PATH, _BOOT_NONLOCAL_PATH, _netcheck_nonfatal_path(), _netcheck_waitonline_marker()]
+    paths += [_boot_dropin_path(u) for u in units]
+    paths += [_netcheck_dropin_path(u) for u in [_NETCHECK_UNIT] + _NETCHECK_BRIDGE_UNITS]
+    paths += [_netcheck_override_path(u) for u in _NETCHECK_BRIDGE_UNITS]
+    return list(dict.fromkeys(paths))
+
+def _hl_file_state(path: str) -> dict | None:
+    if os.path.islink(path) or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        return {"text": data.decode("utf-8", "surrogateescape"), "mode": os.stat(path).st_mode & 0o777}
+    except OSError:
+        return None
+
+def _hl_nonlocal() -> str:
+    try:
+        with open("/proc/sys/net/ipv4/ip_nonlocal_bind", "r") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+def _hl_snapshot(step: str) -> dict:
+    return {"files": {p: _hl_file_state(p) for p in _hl_undo_files()},
+            "enabled": {u: _sc_is_enabled(u) in ("enabled", "enabled-runtime")
+                        for u in (_BOOT_WG_UNIT, _BOOT_FALLBACK_UNIT) + _HL_WAIT_UNITS},
+            "nonlocal": _hl_nonlocal(),
+            "stopped": _hl_stopped_units() if step == "health_start_services" else []}
+
+def _hl_undo_load() -> list[dict]:
+    try:
+        with open(_HL_UNDO_PATH, "r") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+def _hl_undo_save(stack: list[dict]) -> None:
+    os.makedirs(os.path.dirname(_HL_UNDO_PATH), mode=0o700, exist_ok=True)
+    tmp = _HL_UNDO_PATH + ".44htmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(stack[-_HL_UNDO_KEEP:], f)
+    os.replace(tmp, _HL_UNDO_PATH)
+
+def _hl_undo_forget() -> None:
+    try:
+        os.remove(_HL_UNDO_PATH)
+    except OSError:
+        pass
+
+def _hl_undo_peek() -> dict | None:
+    stack = _hl_undo_load()
+    if not stack:
+        return None
+    return {"label": str(stack[-1].get("label", "")), "at": str(stack[-1].get("at", "")), "count": len(stack)}
+
+def _hl_undo_entry(step: str, before: dict, after: dict) -> dict | None:
+    files = {p: {"before": before["files"].get(p), "after": st}
+             for p, st in after["files"].items() if st != before["files"].get(p)}
+    enabled = [u for u, on in after["enabled"].items() if on and not before["enabled"].get(u)]
+    started = [u for u in before["stopped"] if _systemctl_is_active(u)]
+    nonlocal_was = before["nonlocal"] if before["nonlocal"] != after["nonlocal"] else ""
+    if not (files or enabled or started or nonlocal_was):
+        return None
+    return {"step": step, "label": _HL_UNDO_LABELS[step], "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "files": files, "enabled": enabled, "started": started, "nonlocal": nonlocal_was}
+
+def _hl_recorded(step: str, fn: Callable[[], dict]) -> dict:
+    if os.geteuid() != 0:
+        return fn()
+    with _HL_UNDO_LOCK:
+        before = _hl_snapshot(step)
+        res, note = None, ""
+        try:
+            res = fn()
+        finally:
+            try:
+                entry = _hl_undo_entry(step, before, _hl_snapshot(step))
+                if entry:
+                    _hl_undo_save(_hl_undo_load() + [entry])
+                    note = "Undo, on the Health and fixes card, puts this back."
+            except OSError as e:
+                log(f"health undo record failed: {e}")
+                note = "This change could not be recorded, so Undo does not cover it."
+    if note:
+        res = dict(res, output=(res.get("output", "") + "\n" + note).strip())
+    return res
+
+def _hl_restore_file(path: str, state: dict | None, out: list[str]) -> None:
+    if state is None:
+        os.remove(path)
+        if os.path.dirname(path).endswith(".d") and path.startswith("/etc/systemd/system/"):
+            try:
+                os.rmdir(os.path.dirname(path))
+            except OSError:
+                pass
+        out.append("ok    removed " + path)
+        return
+    if path == WG0_CONF_PATH:
+        _wg_swap_write(state["text"], out)
+    else:
+        os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+        tmp = path + ".44htmp"
+        with open(tmp, "wb") as f:
+            f.write(state["text"].encode("utf-8", "surrogateescape"))
+        os.chmod(tmp, state["mode"])
+        os.replace(tmp, path)
+    out.append("ok    put back " + path)
+
+def action_health_undo() -> dict:
+    err = _require_root()
+    if err:
+        return err
+    with _HL_UNDO_LOCK:
+        stack = _hl_undo_load()
+        if not stack:
+            return _hl_done({"success": True, "verified": True, "output": "There is nothing to undo."})
+        entry = stack[-1]
+        allowed = set(_hl_undo_files())
+        files = {p: v for p, v in entry.get("files", {}).items() if p in allowed}
+        if WG0_CONF_PATH in files:
+            refusal = _hl_testing_refusal()
+            if refusal:
+                return refusal
+        out, ok = ["Undoing: " + str(entry.get("label", "")) + " (" + str(entry.get("at", "")) + ")"], True
+        for u in entry.get("enabled", []):
+            if u in (_BOOT_WG_UNIT, _BOOT_FALLBACK_UNIT) + _HL_WAIT_UNITS:
+                r = _run_argv(["systemctl", "disable", u])
+                ok = ok and r["success"]
+                out.append(("ok    " if r["success"] else "FAIL  ") + u.replace(".service", "") + " no longer enabled at boot"
+                           + ("" if r["success"] else ": " + r["output"]))
+        reload_needed, wg_back = False, False
+        for path, change in files.items():
+            now = _hl_file_state(path)
+            if now == change.get("before"):
+                continue
+            if now != change.get("after"):
+                out.append("skip  " + path + " was changed again after that fix, so it is left as it is")
+                continue
+            try:
+                _hl_restore_file(path, change.get("before"), out)
+            except OSError as e:
+                ok = False
+                out.append(f"FAIL  {path}: {e}")
+                continue
+            if path == WG0_CONF_PATH:
+                wg_back = True
+            else:
+                reload_needed = True
+        if reload_needed:
+            rl = _daemon_reload()
+            ok = ok and rl["success"]
+            if not rl["success"]:
+                out.append("FAIL  systemctl daemon-reload: " + rl["output"])
+        for u in entry.get("started", []):
+            if u in _OV_DVS_UNITS:
+                r = _run_argv(["systemctl", "stop", u], timeout=60)
+                ok = ok and r["success"]
+                out.append(("ok    " if r["success"] else "FAIL  ") + u.replace(".service", "") + " stopped again")
+        if entry.get("nonlocal") in ("0", "1"):
+            r = _run_argv(["sysctl", "-q", "-w", "net.ipv4.ip_nonlocal_bind=" + entry["nonlocal"]])
+            ok = ok and r["success"]
+            out.append(("ok    " if r["success"] else "FAIL  ") + "net.ipv4.ip_nonlocal_bind = " + entry["nonlocal"])
+        if wg_back:
+            parsed = _parse_wg_conf_text(_hl_read_conf() or "", mask_private_key=True)
+            peer = parsed["peers"][0] if parsed["peers"] else None
+            if entry.get("step") == "health_keepalive" and peer and _wg0_interface_present() \
+                    and _wg_keepalive_off(_wg_conf_field(peer, "PersistentKeepalive")):
+                r = _run_argv(["wg", "set", "wg0", "peer", _wg_conf_field(peer, "PublicKey"), "persistent-keepalive", "0"])
+                ok = ok and r["success"]
+                out.append(("ok    " if r["success"] else "FAIL  ") + "keepalive turned off on the running tunnel")
+            out.append("The running tunnel was not restarted. It uses the old wg0.conf in full after a restart (from the LAN) or a reboot.")
+        if ok:
+            _hl_undo_save(stack[:-1])
+    return _hl_done({"success": ok, "verified": ok, "output": "\n".join(out)})
+
 def action_health_start_services() -> dict:
     err = _require_root()
     if err:
@@ -2754,7 +2945,7 @@ def build_tunnel_health(force: bool = False) -> dict:
 
 def _route_tunnel_health(query: dict) -> tuple[int, str, bytes]:
     force = (query.get("force") or [""])[0] == "1"
-    return 200, "application/json", json.dumps(build_tunnel_health(force)).encode("utf-8")
+    return 200, "application/json", json.dumps(dict(build_tunnel_health(force), undo=_hl_undo_peek())).encode("utf-8")
 
 def _self_check_worst_level(findings: list[dict]) -> str:
     order = {"danger": 3, "warn": 2, "info": 1, "ok": 0}
@@ -13007,6 +13198,7 @@ def action_purge_remove_wg0_conf() -> dict:
                                      f"anyway since you asked to purge, but there is now no recoverable copy of "
                                      f"this private key.")
             os.remove(WG0_CONF_PATH)
+            _hl_undo_forget()
             output_lines.append(f"Removed {WG0_CONF_PATH}")
         else:
             output_lines.append(f"{WG0_CONF_PATH} was not present.")
@@ -33004,7 +33196,7 @@ var _HL_FIX = {
   keepalive: ['Add keepalive (25 s)', 'Add PersistentKeepalive = 25 under [Peer] and apply it to the running tunnel?'],
   restart_resolved: ['Restart systemd-resolved', 'Restart systemd-resolved? Name lookups pause for a moment.'],
   dns_off: ['Set DNS to Off', 'Take the DNS setting out of wg0.conf (44helper\u2019s DNS lines and any DNS = line)? The Pi keeps its own resolver. Restart the tunnel afterwards.'],
-  boot_order: ['Set the boot order', 'Make the tunnel start at boot and retry if it fails, and make netcheck, the bridges and the gateways wait (up to 3 minutes) for the network, the tunnel and DNS? Takes effect at the next boot; nothing running is restarted. Remove is on the boot-order card under step 6.'],
+  boot_order: ['Set the boot order', 'Make the tunnel start at boot and retry if it fails, and make netcheck, the bridges and the gateways wait (up to 3 minutes) for the network, the tunnel and DNS? Takes effect at the next boot; nothing running is restarted. Undo on this card puts it back.'],
   dns_predown: ['Move to PreDown', 'Change the DNS revert line in wg0.conf from PostDown to PreDown? Nothing else changes and the tunnel is not restarted.'],
   endpoint_pin: ['Fix the tunnel-server route', 'Keep the tunnel server on the normal route? wg0.conf gets the split-tunnel routing lines (or the tunnel-server route lines, when it has its own Table or FwMark), and the route is added now.']
 };
@@ -33032,7 +33224,7 @@ function hlRender() {
   var pill = {ok: ['All clear', 'done'], info: ['All clear', 'done'], warn: ['Needs a look', 'attempted_unconfirmed'], danger: ['Needs fixing', 'failed']}[worst];
   var html = '<div class="step-card"><div class="step-head"><div class="step-title">Health and fixes</div>';
   html += '<span class="step-pill ' + pill[1] + '">' + pill[0] + '</span></div>';
-  html += '<div class="step-body">The same checks as the Overview, with a fix for each problem. Every fix asks first and says what it changes.</div>';
+  html += '<div class="step-body">The same checks as the Overview, with a fix for each problem. Every fix asks first and says what it changes. Undo puts the last one back.</div>';
   if (d.testing) {
     html += '<div class="step-body" style="color:var(--amber)">A ' + (d.testing === 'half' ? 'half-tunnel' : 'full-tunnel-exceptions') + ' test is running: fixes that write wg0.conf are refused until it is undone or made permanent.</div>';
   }
@@ -33052,7 +33244,11 @@ function hlRender() {
     }
     html += '</div>';
   });
+  if (d.undo) {
+    html += '<div class="step-body" style="font-size:var(--fs-sm)">Last change: ' + hlEsc(d.undo.label) + ' (' + hlEsc(d.undo.at) + ')' + (d.undo.count > 1 ? ', ' + (d.undo.count - 1) + ' more before it' : '') + '.</div>';
+  }
   html += '<div class="step-actions" style="margin-top:.4rem">' + hlBtn('Restart tunnel', "hlFix('restart_tunnel')", d.root && d.conf_exists) +
+          ' ' + hlBtn('Undo', "hlFix('undo')", d.root && !!d.undo) +
           ' <button class="btn-copy" onclick="refreshHealth(true)">Re-check</button>' +
           ' <span style="font-family:var(--sans);font-size:var(--fs-sm);color:var(--muted)">checked ' + hlEsc(d.checked_at || '') + '</span></div>';
   html += '<div class="step-body" style="font-size:var(--fs-sm);color:var(--muted)">Restart tunnel briefly drops wg0: SSH or Cockpit from outside your network may disconnect. Use it from the LAN.</div>';
@@ -33072,8 +33268,11 @@ function hlRender() {
 }
 function hlFix(fix) {
   if (_hlBusy) { return; }
+  var last = (_hlData && _hlData.undo) || {};
   var msg = fix === 'restart_tunnel'
     ? 'Restart the tunnel now? wg0 drops for a moment; a remote SSH or Cockpit session may disconnect.'
+    : fix === 'undo'
+    ? 'Undo "' + last.label + '" from ' + last.at + '? The files and boot settings it changed are put back as they were. The tunnel is not restarted.'
     : (_HL_FIX[fix] || ['', 'Run this fix?'])[1];
   if (!confirm(msg)) { return; }
   var step = fix === 'endpoint_pin' ? 'repair_allowed_ips' : 'health_' + fix;
@@ -38898,16 +39097,17 @@ _PI_INSTALL_SIMPLE_ACTIONS: dict[str, Callable[[dict], dict]] = {
                                                   p.get("opts") if isinstance(p.get("opts"), dict) else None),
     "paste_preview": lambda p: action_paste_preview(p.get("config_text", ""), p.get("kind", ""),
                                                     p.get("opts") if isinstance(p.get("opts"), dict) else None),
-    "health_start_services": lambda p: action_health_start_services(),
+    "health_start_services": lambda p: _hl_recorded("health_start_services", lambda: action_health_start_services()),
     "boot_snapshot_save": lambda p: action_boot_snapshot_save(),
-    "health_netcheck_fixes": lambda p: action_health_netcheck_fixes(),
-    "health_address32": lambda p: action_health_address32(),
-    "health_keepalive": lambda p: action_health_keepalive(),
+    "health_netcheck_fixes": lambda p: _hl_recorded("health_netcheck_fixes", lambda: action_health_netcheck_fixes()),
+    "health_address32": lambda p: _hl_recorded("health_address32", lambda: action_health_address32()),
+    "health_keepalive": lambda p: _hl_recorded("health_keepalive", lambda: action_health_keepalive()),
     "health_restart_resolved": lambda p: action_health_restart_resolved(),
-    "health_dns_off": lambda p: action_health_dns_off(),
-    "health_restart_tunnel": lambda p: action_health_restart_tunnel(),
-    "health_dns_predown": lambda p: action_health_dns_predown(),
-    "health_boot_order": lambda p: _hl_done(action_boot_order_apply()),
+    "health_dns_off": lambda p: _hl_recorded("health_dns_off", lambda: action_health_dns_off()),
+    "health_restart_tunnel": lambda p: _hl_recorded("health_restart_tunnel", lambda: action_health_restart_tunnel()),
+    "health_dns_predown": lambda p: _hl_recorded("health_dns_predown", lambda: action_health_dns_predown()),
+    "health_boot_order": lambda p: _hl_recorded("health_boot_order", lambda: _hl_done(action_boot_order_apply())),
+    "health_undo": lambda p: action_health_undo(),
     "boot_order_apply": lambda p: action_boot_order_apply(),
     "boot_order_revert": lambda p: action_boot_order_revert(),
     "dv_boot_ready": lambda p: action_dv_boot_ready(),
@@ -38922,7 +39122,7 @@ _PI_INSTALL_SIMPLE_ACTIONS: dict[str, Callable[[dict], dict]] = {
     "purge_boot_order": lambda p: action_boot_order_revert(),
     "set_dns": lambda p: action_wg_set_dns(p.get("dns_mode", ""), p.get("dns_servers", "")),
     "set_mtu": lambda p: action_wg_set_mtu(p.get("mtu", "")),
-    "repair_allowed_ips": lambda p: action_wg_repair_allowed_ips(),
+    "repair_allowed_ips": lambda p: _hl_recorded("repair_allowed_ips", lambda: action_wg_repair_allowed_ips()),
     "split_routing": lambda p: action_split_routing(),
     "add_reflector_egress": lambda p: action_wg_add_reflector_egress(p.get("ports")),
     "remove_reflector_egress": lambda p: action_wg_remove_reflector_egress(p.get("ports")),
