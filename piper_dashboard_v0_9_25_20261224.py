@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.24"
+VERSION = "0.9.25"
 
 import argparse
 import configparser
@@ -708,12 +708,10 @@ def radio_pcm(np, data, sr):
 WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noderecorder/whisper")
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
-STT_KEEP = 50
 STT_SILENCE_LEVEL = 200
 STT_NET_KEEP = 600
 STT_OVER_GAP_SEC = 1.5
 STT_BATCH_BYTES = 28 * 16000
-STT_WANTED_SEC = 90.0
 STT_POLL_SEC = 0.5
 STT_JOB_SEC = 600
 STT_PROMPT = ("Amateur radio net on an AllStarLink node. Stations give callsigns, often in phonetics, "
@@ -854,7 +852,8 @@ class Listener:
     def __init__(self):
         self.lock = threading.Lock()
         self.items = []
-        self.wanted = 0.0
+        self.paused = False
+        self.since = 0.0
         self.after = 0
         self.note = ""
         self.quiet = 3
@@ -871,15 +870,21 @@ class Listener:
             if engine is None:
                 return {"available": False, "reason": reason, "items": []}
             self.engine = engine
-            self.wanted = time.monotonic()
-            if self.thread is None or not self.thread.is_alive():
+            if not self.paused and (self.thread is None or not self.thread.is_alive()):
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
-            return {"available": True, "reason": self.note, "now": time.time(),
+            return {"available": True, "reason": self.note, "now": time.time(), "paused": self.paused,
                     "items": [dict(i) for i in self.items if i["id"] >= after]}
 
+    def pause(self, paused):
+        with self.lock:
+            if self.paused and not paused:
+                self.since = time.time()
+                self.held = None
+            self.paused = paused
+
     def run(self):
-        while time.monotonic() - self.wanted < STT_WANTED_SEC:
+        while not self.paused:
             if not self.step():
                 time.sleep(STT_POLL_SEC)
 
@@ -899,6 +904,9 @@ class Listener:
             return False
         cid, when, pcm = clip
         last, end = cid, when + len(pcm) / 16000.0
+        if end < self.since:
+            self.after = cid
+            return True
         while len(pcm) < STT_BATCH_BYTES:
             more = self.fetch(last)
             if more is None:
@@ -913,7 +921,7 @@ class Listener:
         self.end = end
         with self.lock:
             self.after = last
-            self.items = (self.items + [item])[-(STT_NET_KEEP if self.net else STT_KEEP):]
+            self.items = (self.items + [item])[-STT_NET_KEEP:]
         began = time.monotonic()
         try:
             text = "(silence)" if is_silent(pcm) else run_stt(self.engine, pcm)
@@ -1740,8 +1748,6 @@ a { color: var(--blue); }
 <div id="rxlist" class="msgs"></div>
 <div class="talkfoot">
 <div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
-<div class="small" id="savemsg" role="status"></div>
-<div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
@@ -1752,6 +1758,9 @@ a { color: var(--blue); }
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
 <input id="rxfloor" type="range" min="50" max="3000" step="50" value="750">
 <div class="small">Right: splits more. Left: chops less.</div>
+<button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button>
+<div class="small" id="savemsg" role="status"></div>
+<div class="small" id="rxnote"></div>
 </div>
 </div>
 </div>
@@ -2813,13 +2822,14 @@ function showLag(sec) {
 let lagLast = null;
 async function rxPoll() {
   clearTimeout(rxTimer);
-  if (rxBusy || $('pg-talk').hidden) return;
+  if (rxBusy) return;
   rxBusy = true;
   try {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
     const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
     const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last) + ($('rxnet').checked ? '&net=1' : ''));
-    $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears a piece at a time while the other station talks.' : '');
+    $('rxnote').textContent = j.reason || (j.available ? 'The node keeps transcribing until you pause it. Text appears a piece at a time while the other station talks.' : '');
+    rxShowPause(!!j.paused);
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
@@ -2839,13 +2849,31 @@ async function rxPoll() {
     const waiting = j.items.filter(i => i.state === 'waiting' && i.id >= rxFloor);
     const read = j.items.filter(i => i.state !== 'waiting' && i.id >= rxFloor);
     if (read.length) lagLast = read[read.length - 1].late;
-    showLag(waiting.length ? j.now - (waiting[0].time + waiting[0].secs) : lagLast);
+    showLag(j.paused ? null : waiting.length ? j.now - (waiting[0].time + waiting[0].secs) : lagLast);
   } catch (e) {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
   rxBusy = false;
-  rxTimer = setTimeout(rxPoll, 500);
+  rxTimer = setTimeout(rxPoll, document.hidden || $('pg-talk').hidden ? 2000 : 500);
 }
+let rxPaused = false;
+function rxShowPause(paused) {
+  rxPaused = paused;
+  $('rxpause').textContent = paused ? 'Resume transcribing' : 'Pause transcribing';
+  if (paused) {
+    $('rxnote').textContent = 'PAUSED. Nothing is being transcribed. Resume starts from now.';
+    lagLast = null;
+  }
+}
+$('rxpause').onclick = async () => {
+  try {
+    rxShowPause((await post('/api/rx/pause', { paused: !rxPaused })).paused);
+    rxPoll();
+  } catch (e) {
+    $('rxnote').textContent = 'Could not change it: ' + e.message;
+  }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden && rxPrimed) rxPoll(); });
 $('logout').onclick = async () => {
   try { await post('/api/logout'); } catch (e) {}
   location.reload();
@@ -3086,6 +3114,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_unload()
         if path == "/api/stream":
             return self.handle_stream(raw)
+        if path == "/api/rx/pause":
+            try:
+                paused = bool(json.loads(raw or b"{}").get("paused"))
+            except (ValueError, AttributeError):
+                return self._json(400, {"message": "bad request"})
+            LISTENER.pause(paused)
+            return self._json(200, {"ok": True, "paused": paused})
         if path == "/api/cancel":
             if ENG.lock.locked():
                 CANCEL.set()
@@ -4199,7 +4234,7 @@ def run_selftests():
                 M.stt_engine = lambda: (None, "needs a Pi 4")
                 self.assertEqual(self.call("GET", "/api/rx")[1]["available"], False)
             finally:
-                M.LISTENER.wanted = -1e9
+                M.LISTENER.paused = True
                 M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
 
         def test_net_mode_keeps_overs_apart(self):
@@ -4232,6 +4267,25 @@ def run_selftests():
                 self.assertEqual(runs, [320000, 160000])
                 self.assertEqual([i["id"] for i in ear.items], [1, 3])
                 self.assertGreater(ear.items[0]["late"], 15)
+            finally:
+                M.talker_clip, M.run_stt = saved
+
+        def test_pause_skips_what_was_said_meanwhile(self):
+            saved = (M.talker_clip, M.run_stt)
+            now = time.time()
+            clips = {0: (1, now - 100, b"\x00\x10" * 80000), 1: (2, now + 5, b"\x00\x10" * 80000)}
+            runs = []
+            M.talker_clip = lambda after, quiet, floor: (clips.get(after), "")
+            M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
+            try:
+                ear = M.Listener()
+                ear.pause(True)
+                ear.run()
+                self.assertEqual(runs, [])
+                ear.pause(False)
+                self.assertTrue(ear.step())
+                self.assertTrue(ear.step())
+                self.assertEqual([i["id"] for i in ear.items], [2])
             finally:
                 M.talker_clip, M.run_stt = saved
 
