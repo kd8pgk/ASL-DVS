@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.111"
+APP_VERSION = "0.1.112"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -31208,6 +31208,35 @@ function aaReconnect() {
 }
 """
 
+_JS_FINISH = """
+function finOut(product, text, ok) {
+  var o = document.getElementById('fin-' + product + '-out');
+  o.style.display = '';
+  o.className = 'asl3-console shown' + (ok === true ? ' ok' : ok === false ? ' fail' : '');
+  o.textContent = text;
+  o.scrollTop = o.scrollHeight;
+}
+function finPoll(product, key, btn) {
+  fetch('/api/action_status?job_key=' + encodeURIComponent(key)).then(function(r) { return r.json(); }).then(function(j) {
+    var going = j.status === 'running';
+    if (j.status === 'unknown') { finOut(product, '44helper restarted, so the result is gone. Press Finish again.', false); }
+    else { finOut(product, j.output || 'Working...', going ? undefined : !!j.success); }
+    if (going) { setTimeout(function() { finPoll(product, key, btn); }, 2000); } else { btn.disabled = false; }
+  }).catch(function() { setTimeout(function() { finPoll(product, key, btn); }, 5000); });
+}
+function finRun(product, preview, btn) {
+  if (!preview && !confirm('Finish this install now? It changes config and ports where needed and restarts the services. Links drop for a few seconds. Did you read the Preview?')) { return; }
+  btn.disabled = true;
+  finOut(product, 'Working...');
+  fetch('/api/build/action', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({action: 'finish', product: product, preview: preview})}).then(function(r) { return r.json(); }).then(function(res) {
+    if (res.job_key) { finPoll(product, res.job_key, btn); return; }
+    finOut(product, [res.message || ''].concat(res.notes || []).join(String.fromCharCode(10)), !!res.success);
+    btn.disabled = false;
+  }).catch(function(e) { finOut(product, 'Request failed: ' + e, false); btn.disabled = false; });
+}
+"""
+
 _JS_BLUETOOTH = """
 var _btPolling = false;
 var _btBusy = false;
@@ -33922,6 +33951,7 @@ _JS = (
     + _JS_UPDATE
     + _JS_APPAUTH
     + _JS_BLUETOOTH
+    + _JS_FINISH
     + _JS_SYSTEM_OPT
     + _JS_CONFIG
     + _JS_QUIET
@@ -34123,6 +34153,22 @@ _SVXLINK_WARNING = """DEFAULT (v0.0.155): the USRP fork source build is selected
   present, and offers the USRP build's files as optional steps. BENCH-ONLY: confirm the actual build/branch on real hardware
   (652702/652703) before relying on it."""
 
+_FIN_CARDS = {"asl3": ("asl3", "ASL3"), "dv": ("dvs", "DVSwitch"), "svx": ("svx", "SvxLink")}
+
+def _finish_card(product: str, name: str) -> str:
+    return f"""<div class="step-card" id="fin-{product}">
+    <div class="step-head"><div class="step-title">Finish</div></div>
+    <div class="step-body">Run this after the install steps, when you add only {name} and do not use the Travel Node or Magic Box
+      tab. It fixes the node lines it can, opens the ports {name} and the other installed systems need, closes the ports of
+      systems that are not installed, restarts ASL3 and {name}, and lists every warning that is left. It does not set a node
+      number, callsign or password. Links drop for a few seconds.</div>
+    <div class="step-actions">
+      <button class="btn-copy" onclick="finRun('{product}', true, this)">Preview</button>
+      <button class="btn-run" onclick="finRun('{product}', false, this)">Finish</button>
+    </div>
+    <div class="asl3-console shown" id="fin-{product}-out" style="display:none"></div>
+  </div>"""
+
 def _render_install_panel(panel_id: str, prefix: str, warning_html: str, extra_options: str = "",
                           default_distro: str = "trixie") -> str:
     return f"""
@@ -34141,6 +34187,7 @@ def _render_install_panel(panel_id: str, prefix: str, warning_html: str, extra_o
   </div>
   <div id="{prefix}-purge-steps"></div>
   <div id="{prefix}-steps"></div>
+  {_finish_card(*_FIN_CARDS[prefix])}
   <div id="{prefix}-custom" style="display:none">
     <div class="step-card">
       <div class="step-head"><div class="step-title">Custom command</div></div>
@@ -34176,6 +34223,7 @@ def _render_m17_panel() -> str:
   </div>
   <div id="m17-purge-steps"></div>
   <div id="m17-steps"></div>
+  {finish}
   <div id="m17-custom" style="display:none">
     <div class="step-card">
       <div class="step-head"><div class="step-title">Custom command</div></div>
@@ -34185,7 +34233,7 @@ def _render_m17_panel() -> str:
     <div id="m17-custom-transcript"></div>
   </div>
 </div>
-""".format(warning=_M17_WARNING)
+""".format(warning=_M17_WARNING, finish=_finish_card("m17", "USRP2M17"))
 
 _AMP_WARNING = """Install helper for the Ampersand-ASL project (github.com/Ampersand-ASL) &mdash; a
   from-scratch, <b>Asterisk-free</b> ASL/IAX node. Choose a product from the dropdown:
@@ -36644,11 +36692,7 @@ def build_build_status(profile: str = "travel") -> dict:
             state, detail = ("done", "In place.") if bo_done else ("todo", "Missing: " + "; ".join(bo_missing[:3]))
         elif sid == "wiring":
             issues = list(usrp_warn)
-            if pn.get("available"):
-                issues += [str(x) for x in (pn.get("nodes_issues") or [])[:2]]
-                issues += [str(x) for x in (pn.get("refs_issues") or [])[:2]]
-                if pn.get("old_ext"):
-                    issues.append("exten lines still in the old form")
+            issues += _bld_pn_issues(pn)
             soft = _bld_soft_wiring()
             if not usrp_ok and not usrp_warn:
                 state, detail = "todo", "No USRP pairs found yet."
@@ -37735,6 +37779,12 @@ def _bld_run_final() -> tuple[bool, list[str]]:
     left = _bld_final_list(True)
     return True, left or ["No tab has a warning."]
 
+def _bld_pn_issues(pn: dict) -> list[str]:
+    if not pn.get("available"):
+        return []
+    out = [str(x) for x in (pn.get("nodes_issues") or [])[:2]] + [str(x) for x in (pn.get("refs_issues") or [])[:2]]
+    return out + (["exten lines still in the old form"] if pn.get("old_ext") else [])
+
 def _bld_soft_wiring() -> list[str]:
     try:
         ambe = _cfgr_ambe_state()[0]
@@ -38639,7 +38689,112 @@ def _bld_act_install_apt(payload: dict) -> dict:
     log(f"OK: Build tab started the apt install ({', '.join(pkgs)})")
     return {"success": True, "message": "Started: apt install " + " ".join(pkgs) + ".", "job_key": key}
 
+_FIN_PRODUCTS = {"asl3": ("asl3", "ASL3"), "dvs": ("dvs", "DVSwitch"), "svx": ("svx", "SvxLink"), "m17": ("usrp2m17", "USRP2M17")}
+_FIN_SETTLE = 8
+
+def _fin_mode() -> str:
+    return _pi_tunnel_mode() if os.path.exists(WG0_CONF_PATH) else "none"
+
+def _fin_wiring_left() -> list[str]:
+    try:
+        left = list(_cfgr_usrp_pairs()[1])
+    except Exception:
+        left = ["could not read the USRP pairs"]
+    try:
+        left += _bld_pn_issues(_pn_status())
+    except Exception:
+        left.append("could not read the private nodes")
+    return left + _bld_soft_wiring()
+
+def _fin_units(product: str) -> tuple[list[str], list[str]]:
+    inst = _cfgr_installed()
+    groups = [g for g in ("asl3", product) if inst.get(g)]
+    units = list(dict.fromkeys(u for g in groups for u in _CFGR_GROUPS[g]["services"]))
+    go, off = [], []
+    for u in units:
+        st = _sysopt_unit_state(u + ".service")
+        if not st["exists"]:
+            continue
+        if st["enabled"].startswith("enabled") or st["active"] in ("active", "activating", "reloading"):
+            go.append(u)
+        else:
+            off.append(u)
+    return go, off
+
+def _fin_restart(product: str, preview: bool) -> tuple[bool, list[str]]:
+    go, off = _fin_units(product)
+    ok, lines = True, []
+    for u in go:
+        if preview:
+            lines.append(f"would restart {u}")
+            continue
+        r = _run_argv(["systemctl", "restart", u], timeout=120)
+        ok = ok and bool(r["success"])
+        lines.append(f"{u}: {'restarted' if r['success'] else 'FAILED: ' + r['output']}")
+    lines += [f"{u}: turned off, left off" for u in off]
+    return ok, lines or ["No service to restart."]
+
+def _fin_steps(product: str, preview: bool, say: Callable[[str], None]) -> bool:
+    installed = {p["key"]: p["state"] for p in _detect_installed_products(True)}
+    good = True
+    with _BLD_LOCK:
+        for title, fn in (("Wiring", lambda: _bld_run_wiring(preview, ("ext", "nodes", "refs"))),
+                          ("Ports", lambda: _bld_run_ports(preview, _fin_mode(), installed)),
+                          ("Restart", lambda: _fin_restart(product, preview))):
+            say(f"== {title} ==")
+            try:
+                ok, lines = fn()
+            except Exception as exc:
+                ok, lines = False, [f"failed: {type(exc).__name__}"]
+            good = good and ok
+            for ln in lines:
+                if not ln.startswith("Nothing here can be fixed automatically"):
+                    say(ln)
+            if title == "Wiring":
+                left = _fin_wiring_left()
+                for ln in left:
+                    say(("Now: " if preview else "Still to fix: ") + ln)
+                if not left:
+                    say("No wiring problem found.")
+    return good
+
+def _fin_worker(key: str, product: str) -> dict:
+    good = _fin_steps(product, False, lambda ln: _job_append_output(key, ln + "\n"))
+    time.sleep(_FIN_SETTLE)
+    left = _bld_final_list(True)
+    out = ["== Final check =="] + (left or ["No tab has a warning."]) + [""]
+    out.append("A step failed: read the lines above." if not good
+               else f"Finished, with {len(left)} warning(s) to look at." if left else "Finished.")
+    log(f"{'OK' if good else 'FAIL'}: Finish {product}")
+    return {"success": good, "output": _job_status(key).get("output", "") + "\n".join(out)}
+
+def _bld_act_finish(payload: dict) -> dict:
+    product = str(payload.get("product", ""))
+    if product not in _FIN_PRODUCTS:
+        return {"success": False, "message": "Unknown system."}
+    key = f"{_BLD_JOB_PREFIX}finish_{product}"
+    running = _bld_running_job()
+    if running == key:
+        return {"success": True, "message": "Already running.", "job_key": key}
+    if running:
+        return {"success": False, "message": "Another build step is still running. Wait for it to finish."}
+    det, name = _FIN_PRODUCTS[product]
+    if {p["key"]: p["state"] for p in _detect_installed_products(True)}.get(det) != "installed":
+        return {"success": False, "message": f"{name} is not fully installed yet. Run the steps above first."}
+    if payload.get("preview") is True:
+        lines: list[str] = []
+        good = _fin_steps(product, True, lines.append)
+        return {"success": good, "message": "Preview: nothing was changed.", "notes": lines}
+    with _JOBS_LOCK:
+        busy = [k for k, v in _JOBS.items() if v.get("status") == "running"]
+    if busy:
+        return {"success": False, "message": "Another job is still running (" + busy[0] + "). Wait for it to finish."}
+    _start_python_job(key, lambda: _fin_worker(key, product))
+    log(f"OK: Finish started for {name}")
+    return {"success": True, "message": "Started.", "job_key": key}
+
 _BLD_ACTIONS: dict[str, Callable[[dict], dict]] = {
+    "finish": _bld_act_finish,
     "install_apt": _bld_act_install_apt,
     "install_suite": _bld_act_install_suite,
     "run_rest": _bld_act_run_rest,

@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_111_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_112_20261224.py`. Newest entries first.
+
+## 0.1.112 (2026-12-24)
+
+**Finish** card on the ASL3, DVSwitch, SVXLink and M17 tabs, for adding one system without the Travel Node or Magic Box tab.
+
+- It runs four things in order: the wiring fixes 44helper can make by itself, the ports, a restart, and the final check of every tab. What it cannot fix is listed.
+- The ports follow the tunnel the node has now, not the build form. As in the build's ports step, ports of systems that are not installed are closed.
+- It restarts only ASL3 and that system. A service you turned off stays off.
+- **Preview** shows the changes first. It needs the system to be installed, and does not start while another job runs.
+- It does not set a node number, callsign or password.
 
 ## 0.1.111 (2026-12-24)
 
