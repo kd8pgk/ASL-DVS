@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_20_20261224.py`.
+Current file: `piper_dashboard_v0_9_21_20261224.py`.
+
+## 0.9.21 (2026-12-24)
+
+- **Lag Time** beside Save text: how far the incoming text is behind the audio. It counts up while a block is being read, then holds the last block's figure.
 
 ## 0.9.20 (2026-12-24)
 

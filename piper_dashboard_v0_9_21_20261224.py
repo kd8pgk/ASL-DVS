@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.20"
+VERSION = "0.9.21"
 
 import argparse
 import configparser
@@ -865,7 +865,7 @@ class Listener:
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
-            return {"available": True, "reason": self.note,
+            return {"available": True, "reason": self.note, "now": time.time(),
                     "items": [dict(i) for i in self.items if i["id"] >= after]}
 
     def run(self):
@@ -1564,6 +1564,7 @@ a { color: var(--blue); }
 .talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
 .savebar{display:flex;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
+.savebar #lag{margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
@@ -1726,7 +1727,7 @@ a { color: var(--blue); }
 <div class="talkhead"><span>Incoming</span></div>
 <div id="rxlist" class="msgs"></div>
 <div class="talkfoot">
-<div class="savebar"><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
@@ -2771,6 +2772,8 @@ $('rxclear').onclick = () => {
   store('piperRxFloor', rxFloor);
   rxRows.clear();
   $('rxlist').textContent = '';
+  lagLast = null;
+  showLag(null);
 };
 function netShow() { $('rxlist').classList.toggle('net', $('rxnet').checked); }
 $('rxnet').checked = stored('piperNet', false) === true;
@@ -2804,6 +2807,11 @@ $('talksave').onclick = async () => {
     $('savemsg').textContent = 'Downloaded, but not saved on the node: ' + e.message;
   }
 };
+function showLag(sec) {
+  const n = Math.max(0, Math.round(sec));
+  $('lag').textContent = 'Lag Time ' + (sec === null ? '--' : Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'));
+}
+let lagLast = null;
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
@@ -2829,6 +2837,10 @@ async function rxPoll() {
       if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
     }
     rxPrimed = true;
+    const waiting = j.items.filter(i => i.state === 'waiting' && i.id >= rxFloor);
+    const read = j.items.filter(i => i.state !== 'waiting' && i.id >= rxFloor);
+    if (read.length) lagLast = read[read.length - 1].late;
+    showLag(waiting.length ? j.now - (waiting[0].time + waiting[0].secs) : lagLast);
   } catch (e) {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
@@ -4166,6 +4178,7 @@ def run_selftests():
                 self.assertFalse(M.LISTENER.step())
                 self.assertEqual(self.call("GET", "/api/rx", auth=False)[0], 401)
                 c, j, _ = self.call("GET", "/api/rx?after=0")
+                self.assertIn("now", j)
                 self.assertEqual((c, j["items"][0]["text"], j["items"][0]["secs"]), (200, "kilo delta eight", 2.0), j)
                 self.assertEqual(self.call("GET", "/api/rx?after=0&quiet=99")[0], 200)
                 self.assertEqual(M.LISTENER.quiet, 50)
