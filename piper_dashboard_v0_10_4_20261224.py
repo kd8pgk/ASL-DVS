@@ -1724,6 +1724,7 @@ a { color: var(--blue); }
 .qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
 .qsobank input,.qsobank select{width:100%}
 .qsobank select{margin-top:.35rem}
+.qsobank .quickrow button{grid-column:1/-1}
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
 .quickcol .quickrow,.quickcol .phgrid{grid-template-columns:minmax(0,1fr)}
 .quickcol.wide .quickrow,.quickcol.wide .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1860,7 +1861,7 @@ a { color: var(--blue); }
 </div>
 <div class="qsobank">
 <label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
-<div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button><button id="their-clear" class="sec" type="button">Clear call sign</button></div>
+<div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button></div>
 <select id="qcodes" aria-label="Q codes"><option value="">Q codes...</option></select>
 </div>
 <div class="phscroll">
@@ -1875,7 +1876,7 @@ a { color: var(--blue); }
 <div class="talkfoot">
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
-<div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
+<div class="row"><div><button id="talksend">Send</button></div><div><button id="talkwipe" class="sec">Clear message</button></div></div>
 <div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
@@ -2801,8 +2802,7 @@ try { $('lead').value = localStorage.getItem('piperLead') || '0.5'; } catch (e) 
 $('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').value); } catch (e) {} };
 const outQueue = [];
 let outRunning = false;
-let outGen = 0;
-const OUT_WAITING = ['queued', 'making speech', 'waiting for a clear channel, Stop cancels'];
+const OUT_WAITING = ['queued', 'making speech', 'waiting for a clear channel'];
 function follow(list, change) {
   const low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
   change();
@@ -2871,12 +2871,11 @@ const BUSY_TRIES = 60;
 async function outRun() {
   if (outRunning) return;
   outRunning = true;
-  const gen = outGen;
-  while (outQueue.length && gen === outGen) {
+  while (outQueue.length) {
     const m = outQueue.shift();
     let done = false;
-    for (let attempt = 0; !done && gen === outGen; attempt++) {
-      m.set(m.when, m.text, attempt ? 'waiting for a clear channel, Stop cancels' : 'making speech');
+    for (let attempt = 0; !done; attempt++) {
+      m.set(m.when, m.text, attempt ? 'waiting for a clear channel' : 'making speech');
       try {
         const body = reqBody();
         delete body.file;
@@ -2893,12 +2892,12 @@ async function outRun() {
         m.when = Date.now();
         m.set(m.when, m.text, 'on air');
         const end = m.when + (Number(j.seconds) || 0) * 1000 + 600;
-        while (gen === outGen && Date.now() < end) await new Promise(res => setTimeout(res, 200));
-        m.set(m.when, m.text, gen === outGen ? 'sent' : 'stopped');
+        while (Date.now() < end) await new Promise(res => setTimeout(res, 200));
+        m.set(m.when, m.text, 'sent');
         done = true;
       } catch (e) {
         if (attempt < BUSY_TRIES && BUSY_WORDS.some(w => e.message.includes(w))) {
-            m.set(m.when, m.text, 'waiting for a clear channel, Stop cancels');
+            m.set(m.when, m.text, 'waiting for a clear channel');
           await new Promise(res => setTimeout(res, 3000));
         } else {
           m.set(Date.now(), m.text, 'not sent: ' + e.message);
@@ -2907,7 +2906,6 @@ async function outRun() {
         }
       }
     }
-    if (!done) m.set(Date.now(), m.text, 'stopped');
   }
   outRunning = false;
   if (outQueue.length) outRun();
@@ -2921,6 +2919,7 @@ function outSend() {
   outRun();
 }
 $('talksend').onclick = outSend;
+$('talkwipe').onclick = () => { $('talktxt').value = ''; };
 function stored(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; }
 }
@@ -2957,7 +2956,7 @@ function findCalls(text) {
 let theirHeld = false;
 function holdTheir(held) {
   theirHeld = held;
-  $('their-label').textContent = held ? 'Their call sign (held; Clear call sign to follow incoming)' : 'Their call sign (fills from incoming text)';
+  $('their-label').textContent = held ? 'Their call sign (held; empty this box to follow incoming)' : 'Their call sign (fills from incoming text)';
 }
 $('qso-their').oninput = () => holdTheir(!!$('qso-their').value.trim());
 function heardCall(text) {
@@ -3081,11 +3080,6 @@ $('qcodes').onchange = () => {
   if (code) addPhrase(spelled(code) + '.');
 };
 $('their-call').onclick = () => addPhrase('{their}, this is {call}.');
-$('their-clear').onclick = () => {
-  $('qso-their').value = '';
-  holdTheir(false);
-  $('phnote').textContent = PHRASE_HELP;
-};
 $('ph-save').onclick = async () => {
   const phrases = [];
   for (let n = 0; n < PHRASE_SLOTS; n++) phrases.push($('ph' + n).value);
@@ -3178,11 +3172,6 @@ const showFloor = () => { $('rxfloorv').textContent = $('rxfloor').value; };
 $('rxfloor').value = stored('piperFloor', 750);
 showFloor();
 $('rxfloor').oninput = () => { showFloor(); store('piperFloor', Number($('rxfloor').value)); };
-$('talkstop').onclick = async () => {
-  outGen++;
-  outQueue.splice(0).forEach(m => m.set(Date.now(), m.text, 'stopped'));
-  try { await post('/api/cancel'); await post('/api/radio/tx/stop'); } catch (e) {}
-};
 const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
