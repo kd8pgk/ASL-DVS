@@ -1,5 +1,5 @@
 USED_BY = {
-    "stream_job": ("routerflasher",),
+    "stream_job": ("routerflasher", "noderecorder"),
     "svx_log_state": ("nodetalker", "nodemon", "nodecontrol", "noderecorder"),
     "zello_bridge_state": ("sysmon", "nodecontrol", "nodetalker", "noderecorder"),
     "atomic_write": ("termon", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "nodetalker", "amp_nodetalker", "44helper", "wifimon", "confputter", "pibrary", "noderecorder", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
@@ -89,7 +89,7 @@ USED_BY = {
     "auth_lock_ok": ("nodetalker", "nodemon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "lastheard"),
     "login_ui_html": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
     "login_ui_inject": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "lastheard"),
-    "login_focus_inject": ("lastheard", "nodetalker", "piper_dashboard", "instmon", "routerflasher", "wifimon"),
+    "login_focus_inject": ("lastheard", "nodetalker", "piper_dashboard", "instmon", "routerflasher", "wifimon", "noderecorder"),
     "tls_lan_ips": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_ensure_cert": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_node_dir": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "nodemon", "lastheard"),

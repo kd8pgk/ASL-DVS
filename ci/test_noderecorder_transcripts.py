@@ -435,21 +435,16 @@ class PipelineTests(Base):
         self.assertEqual([a["id"] for a in nr.transcripts_view()["apt"]], ["build", "opus"])
         ran = []
 
-        class P:
-            stdout = iter(["Setting up opus-tools\n"])
-
-            def wait(self):
-                return 0
-
-        def popen(cmd, **kw):
+        def job(cmd, line, status, *a, **k):
             ran.append(cmd)
-            return P()
+            line("Setting up opus-tools")
+            return 0
         with mock.patch.object(nr.os, "geteuid", return_value=0), \
                 mock.patch.object(nr, "tr_apt_ready", side_effect=[False, True]), \
-                mock.patch.object(nr.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(nr, "stream_job", side_effect=job), \
                 mock.patch.object(nr.threading, "Thread", side_effect=lambda target, args, **k: mock.Mock(start=lambda: target(*args))):
             self.assertTrue(nr.tr_apt_install({"pkg": "opus"})["ok"])
-        self.assertIn("apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 opus-tools", ran[0][2])
+        self.assertIn("apt-get -o APT::Status-Fd=1 install -y --no-install-recommends -o DPkg::Lock::Timeout=120 opus-tools", ran[0][2])
         self.assertFalse(nr._wh_job["running"])
         self.assertEqual(nr._wh_job["rc"], 0)
         self.assertIn("opusdec installed.", list(nr._wh_job["lines"]))
