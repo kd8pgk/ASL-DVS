@@ -1,6 +1,10 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_107_20261223.py`. Newest entries first.
+Current file: `44helper_v0_1_108_20261224.py`. Newest entries first.
+
+## 0.1.108 (2026-12-24)
+
+- **Nodes tab: a card to fix a missing `NODE=` in extensions.conf.** It appears when the line is missing, or names a node this box does not have. Type the node number (the local one is filled in) and save: the line goes under `[globals]`, a copy of the old file is kept, and the dialplan is reloaded.
 
 ## 0.1.107 (2026-12-23)
 

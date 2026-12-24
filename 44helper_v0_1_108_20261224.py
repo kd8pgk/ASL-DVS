@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.107"
+APP_VERSION = "0.1.108"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -24951,13 +24951,7 @@ def build_nodes_guardrails(box: dict, local_cards: list[dict], peer_cards: list[
             findings.append({
                 "level": "danger", "scope": f"local:{node}",
                 "msg": f"extensions.conf NODE={card['extensions_node']} doesn't match this box's only local node ({node}).",
-                "fix": (
-                    f"1. This tab doesn't edit extensions.conf yet — open /etc/asterisk/extensions.conf "
-                    f"directly (SSH in, or use another editor).\n"
-                    f"2. Find the line 'NODE = {card['extensions_node']}' and change it to: NODE = {node}\n"
-                    f"3. Save the file.\n"
-                    f"4. {restart_note}"
-                ),
+                "fix": "Use the extensions.conf NODE card at the top of this tab.",
             })
 
     if not local_cards:
@@ -24974,14 +24968,7 @@ def build_nodes_guardrails(box: dict, local_cards: list[dict], peer_cards: list[
         findings.append({
             "level": "warn", "scope": "box",
             "msg": "extensions.conf has no NODE= declaration — dialplan may not resolve correctly.",
-            "fix": (
-                f"1. This tab doesn't edit extensions.conf yet — open /etc/asterisk/extensions.conf "
-                f"directly (SSH in, or use another editor).\n"
-                f"2. Add a line near the top: NODE = {local_cards[0]['node']} "
-                f"(use your primary node's number).\n"
-                f"3. Save the file.\n"
-                f"4. {restart_note}"
-            ),
+            "fix": "Use the extensions.conf NODE card at the top of this tab.",
         })
 
     for card in peer_cards:
@@ -25138,6 +25125,7 @@ def build_nodes_tab_data(cfg: configparser.ConfigParser, probe_peers: bool = Fal
         "box": box,
         "local_nodes": local_cards,
         "peer_nodes": peer_cards,
+        "ext_node": ext_node_card(snapshot, local_cards),
         "guardrails": guardrails,
         "guardrail_level": _self_check_worst_level(guardrails),
         "snapshot": snapshot,
@@ -25294,6 +25282,48 @@ def _apply_targeted_conf_edit(path: str, line_no: int | None, new_text: str, sta
         "backup_path": backup_path,
         "diff": diff,
     }
+
+def ext_node_card(snapshot: dict, local_cards: list[dict]) -> dict:
+    ext = snapshot["extensions_conf"]
+    out = {"needed": False, "current": ext["node"], "suggest": "", "path": ext["path"]}
+    if not ext["exists"] or ext["unreadable"] or not local_cards:
+        return out
+    out["suggest"] = local_cards[0]["node"]
+    out["needed"] = not ext["node"] or (len(local_cards) == 1 and ext["node"] != local_cards[0]["node"])
+    return out
+
+def action_set_ext_node(cfg: configparser.ConfigParser, node: str) -> dict:
+    if not re.fullmatch(r"[0-9]{3,7}", node):
+        return {"success": False, "output": "A node number is 3 to 7 digits."}
+    found = parse_extensions_conf(cfg)
+    path = found["path"]
+    if not found["exists"] or found["unreadable"]:
+        return {"success": False, "output": f"Could not read {path}."}
+    try:
+        with open(path, "rb") as fh:
+            lines = fh.read().decode("latin-1").split("\n")
+        line = f"NODE = {node}"
+        if found["node"] is not None:
+            i = found["node_line_no"] - 1
+            comment = lines[i].partition(";")[2]
+            lines[i] = line + (f" ;{comment}" if comment else "")
+        else:
+            head = next((i for i, l in enumerate(lines) if l.strip().lower().startswith("[globals]")), None)
+            if head is None:
+                while lines and not lines[-1].strip():
+                    lines.pop()
+                lines += ["", "[globals]", line, ""]
+            else:
+                lines.insert(head + 1, line)
+        backup_path = f"{path}.bak.{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        shutil.copy2(path, backup_path)
+        atomic_write(path, "\n".join(lines).encode("latin-1"))
+    except OSError as e:
+        return {"success": False, "output": f"Could not change {path}: {e}"}
+    r = _run_argv(["asterisk", "-rx", "dialplan reload"], timeout=20)
+    log(f"Nodes tab: set NODE = {node} in {path} (backup: {backup_path})")
+    return {"success": True, "output": f"{line} is in {path}. The old file is {backup_path}.\nDialplan reload: "
+            + (r.get("output") or ("done" if r.get("success") else "failed"))}
 
 def action_save_node_snippet(cfg: configparser.ConfigParser, scope: str, text: str) -> dict:
     text = text.strip()
@@ -27084,6 +27114,17 @@ function renderNodes(data) {
     banner.textContent = wide.length ? wide.map(function(f) { return f.msg; }).join('  |  ') : 'No box/peer-wide issues found.';
   }
 
+  var ext = data.ext_node || {};
+  var extCard = document.getElementById('nd-extnode-card');
+  if (extCard) {
+    extCard.style.display = ext.needed ? '' : 'none';
+    document.getElementById('nd-extnode-why').textContent = ext.current
+      ? 'NODE is ' + ext.current + ' in extensions.conf, but the node on this box is ' + ext.suggest + '.'
+      : 'extensions.conf has no NODE= line. Check the number and save it. A copy of the old file is kept.';
+    var extIn = document.getElementById('nd-extnode');
+    if (!extIn.value) extIn.value = ext.suggest || '';
+  }
+
   var box = data.box;
   var boxBody = document.getElementById('nd-box-body');
   if (boxBody) {
@@ -27223,6 +27264,23 @@ function ndPeerRemove(node) {
     method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
     body: JSON.stringify({node: node})
   }).then(function(r) { return r.json(); }).then(function() { refreshNodes(); });
+}
+
+function ndSetExtNode() {
+  var btn = document.getElementById('nd-extnode-btn'), msg = document.getElementById('nd-extnode-msg');
+  btn.disabled = true;
+  fetch('/api/nodes/set_ext_node', {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({node: document.getElementById('nd-extnode').value.trim()})
+  }).then(function(r) { return r.json(); }).then(function(result) {
+    btn.disabled = false;
+    msg.textContent = result.output || result.message || '';
+    refreshNodes();
+    tabWarnSoon();
+  }).catch(function(e) {
+    btn.disabled = false;
+    msg.textContent = 'Not saved: ' + e.message;
+  });
 }
 
 function refreshNodes() {
@@ -34591,6 +34649,16 @@ def _render_nodes_panel() -> str:
 <div class="tab-panel hidden" id="panel-nodes">
   <div id="nd-banner" class="ov-banner lvl-info">Checking…</div>
 
+  <div class="step-card" id="nd-extnode-card" style="display:none">
+    <div class="step-head"><div class="step-title">extensions.conf NODE</div></div>
+    <div class="step-body">
+      <div id="nd-extnode-why"></div>
+      <div style="margin-top:.4rem"><label>Node #: <input type="text" id="nd-extnode" inputmode="numeric" maxlength="7" style="font-family:var(--sans);background:#0a1020;color:var(--text-bright);border:1px solid var(--border2);border-radius:4px;padding:.2rem .4rem;width:110px"></label>
+      <button class="btn-run" id="nd-extnode-btn" onclick="ndSetExtNode()">Save to extensions.conf</button></div>
+    </div>
+  </div>
+  <div id="nd-extnode-msg" role="status" style="white-space:pre-wrap"></div>
+
   <div class="step-card">
     <div class="step-head"><div class="step-title">This Box</div></div>
     <div class="step-body" id="nd-box-body">…</div>
@@ -38876,6 +38944,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/nodes/peer_add": _post_peer_upsert,
     "/api/nodes/peer_edit": _post_peer_upsert,
     "/api/nodes/peer_remove": lambda p, h: action_remove_peer(_cfg, str(p.get("node", "")).strip()),
+    "/api/nodes/set_ext_node": lambda p, h: action_set_ext_node(_cfg, str(p.get("node", "")).strip()),
     "/api/nodes/save_snippet": lambda p, h: action_save_node_snippet(_cfg, str(p.get("scope", "")).strip(), str(p.get("text", ""))),
     "/api/asl3/action": lambda p, h: _dispatch_asl3_action(p),
     "/api/dvswitch/action": lambda p, h: _dispatch_dvswitch_action(p),

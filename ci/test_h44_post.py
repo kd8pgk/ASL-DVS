@@ -27,7 +27,7 @@ h44._cfg = object()
 PATHS = {
     "/api/router/config", "/api/pi_install/action", "/api/router_install/action", "/api/firewall/action", "/api/build/action",
     "/api/config/action", "/api/system_opt/action", "/api/nodes/peer_add", "/api/nodes/peer_edit", "/api/nodes/peer_remove",
-    "/api/nodes/save_snippet", "/api/asl3/action", "/api/dvswitch/action", "/api/svxlink/action", "/api/m17/action", "/api/amp/action",
+    "/api/nodes/save_snippet", "/api/nodes/set_ext_node", "/api/asl3/action", "/api/dvswitch/action", "/api/svxlink/action", "/api/m17/action", "/api/amp/action",
     "/api/cr/action", "/api/cf/action", "/api/zello/settings", "/api/zello/account", "/api/zello/action", "/api/zello/node", "/api/update/action", "/api/repair/action", "/api/guard/action", "/api/quiet/action",
     "/api/update/lookup_installed", "/api/update/lookup_policy", "/api/appauth/action", "/api/bluetooth/action",
 }
@@ -112,6 +112,26 @@ class Dispatch(unittest.TestCase):
                 mock.patch.object(h44, "action_save_node_snippet", lambda cfg, scope, text: {"scope": scope, "text": text}):
             self.assertEqual(json.loads(post("/api/nodes/peer_remove", {"node": " 55 "})[0][2]), {"removed": "55"})
             self.assertEqual(json.loads(post("/api/nodes/save_snippet", {"scope": " a ", "text": " b "})[0][2]), {"scope": "a", "text": " b "})
+
+    def test_ext_node_is_added_under_globals_and_replaced(self):
+        import configparser
+        import tempfile
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "extensions.conf")
+        cfg = configparser.ConfigParser()
+        cfg.read_dict({"nodes": {"extensions_conf_path": path}})
+        for before, after in (("[general]\nstatic=yes\n\n[globals]\nX = 1\n", "[general]\nstatic=yes\n\n[globals]\nNODE = 63001\nX = 1\n"),
+                              ("[general]\n", "[general]\n\n[globals]\nNODE = 63001\n"),
+                              ("[globals]\nNODE = 1 ; old\n", "[globals]\nNODE = 63001 ; old\n")):
+            with open(path, "w") as fh:
+                fh.write(before)
+            with mock.patch.object(h44, "_run_argv", lambda *a, **k: {"success": True, "output": ""}), \
+                    mock.patch.object(h44, "log", lambda *a, **k: None):
+                self.assertTrue(h44.action_set_ext_node(cfg, "63001")["success"])
+            with open(path) as fh:
+                self.assertEqual(fh.read(), after)
+        for bad in ("", "12", "63001\n[x]", "abc"):
+            self.assertFalse(h44.action_set_ext_node(cfg, bad)["success"], bad)
 
     def test_router_config_defaults(self):
         got = {}
