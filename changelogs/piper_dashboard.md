@@ -7,6 +7,7 @@ Current file: `piper_dashboard_v0_9_25_20261224.py`.
 - Transcribing keeps running on the node when you leave the Talk tab, hide the window or close the browser. It starts when the Talk tab is first opened.
 - A **Pause transcribing** button under the Noise floor slider stops it and starts it again. Resume starts from now; what was said while paused is not transcribed.
 - The node keeps the last 600 pieces of text.
+- The save and listening messages moved to the bottom of the Incoming column.
 
 ## 0.9.24 (2026-12-24)
 

@@ -1748,8 +1748,6 @@ a { color: var(--blue); }
 <div id="rxlist" class="msgs"></div>
 <div class="talkfoot">
 <div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
-<div class="small" id="savemsg" role="status"></div>
-<div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
@@ -1761,6 +1759,8 @@ a { color: var(--blue); }
 <input id="rxfloor" type="range" min="50" max="3000" step="50" value="750">
 <div class="small">Right: splits more. Left: chops less.</div>
 <button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button>
+<div class="small" id="savemsg" role="status"></div>
+<div class="small" id="rxnote"></div>
 </div>
 </div>
 </div>
