@@ -1,6 +1,11 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_83_0_20261223.py`. Newest entries first.
+Current file: `lastheard_v0_83_1_20261224.py`. Newest entries first.
+
+## 0.83.1 (2026-12-24)
+
+- **The Favorites column on Overview shows only the last 5 minutes** (was the last hour). A favorite on air now is always listed. The Favorites page still lists them all.
+- **M17, YSF, P25, NXDN, D-STAR and FCS favorites no longer stay "on air" for good.** When a reflector's dashboard kept showing a station as transmitting, its row stayed green and its time kept counting up. After 5 minutes it now counts as heard, not on air.
 
 ## 0.83.0 (2026-12-23)
 
