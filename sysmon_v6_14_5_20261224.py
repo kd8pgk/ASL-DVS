@@ -41,7 +41,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.14.4"
+VERSION      = "6.14.5"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -14120,6 +14120,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -14127,7 +14149,7 @@ def login_ui_inject(html, input_id, nonce=""):
     return head + login_ui_html(input_id, nonce) + sep + tail
 
 
-_HTML_BYTES = login_ui_inject(_HTML_SRC, "login-pw").encode("utf-8")
+_HTML_BYTES = login_focus_inject(login_ui_inject(_HTML_SRC, "login-pw"), "login-pw").encode("utf-8")
 _HTML_GZIP  = gzip.compress(_HTML_BYTES, compresslevel=6)
 
 def _set_tls_note(note: str) -> None:
@@ -15421,6 +15443,15 @@ def net_job_status() -> dict:
     with _net_job_lock:
         j = dict(_net_job)
     j["lines"] = j["lines"][-_NET_JOB_LINE_KEEP:]
+    pct, moved = j.pop("pct", None), j.pop("moved_at", 0.0)
+    if j["status"] == "running" and j["action"] in _NET_INSTALL_ACTIONS:
+        parts = []
+        if pct is not None:
+            parts.append("\u2588" * (pct // 5) + "\u2591" * (20 - pct // 5) + " %d%%" % pct)
+        if moved and time.monotonic() - moved >= _NET_STALL_SEC:
+            parts.append("No data for %d s. It may have stalled." % (time.monotonic() - moved))
+        if parts:
+            j["lines"] = j["lines"] + ["  ".join(parts)]
     if j["status"] == "running" and j["started_at"]:
         j["elapsed"] = round(time.monotonic() - j["started_at"])
     elif j["finished_at"] and j["started_at"]:
@@ -20730,10 +20761,10 @@ _PM_REINSTALL_SCRIPT = r"""set -e
 UPD="$1"; shift
 if [ "$UPD" = "1" ]; then
   echo "Updating the package list..."
-  apt-get update
+  apt-get -o APT::Status-Fd=1 update
 fi
 echo "Reinstalling: $*"
-apt-get install --reinstall -y "$@"
+apt-get -o APT::Status-Fd=1 install --reinstall -y "$@"
 echo "Done. Press Re-check on the Autopatch modules card, then Activate."
 """
 
@@ -24083,7 +24114,7 @@ echo "Done."
 _NET_HOST_AVAHI_SCRIPT = r"""set -e
 if ! dpkg -s avahi-daemon >/dev/null 2>&1 || ! dpkg -s libnss-mdns >/dev/null 2>&1; then
   echo "Installing avahi-daemon and libnss-mdns..."
-  apt-get install -y avahi-daemon libnss-mdns
+  apt-get -o APT::Status-Fd=1 install -y avahi-daemon libnss-mdns
 else
   echo "avahi-daemon and libnss-mdns are already installed."
 fi
@@ -24278,7 +24309,7 @@ def _net_dispatch(action: str, target: str = "", mode: str = "", idx: str = "",
         if _net_mtr_installed():
             return {"ok": False, "message": "mtr is already installed"}
         return _net_start_job("install_mtr", "Installing mtr-tiny",
-                              ["apt-get", "install", "-y", "mtr-tiny"],
+                              ["apt-get", "-o", "APT::Status-Fd=1", "install", "-y", "mtr-tiny"],
                               _NET_INSTALL_TIMEOUT, env=_net_apt_env())
 
     if action == "ping_google":
@@ -28464,10 +28495,21 @@ _NET_INSTALL_TIMEOUT = 900
 
 _net_proc = None
 
+_NET_APT_STATUS_RE = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+_NET_INSTALL_ACTIONS = ("phone_reinstall", "host_avahi", "install_mtr")
+_NET_STALL_SEC = 20
+
 def _net_job_record(line: str) -> None:
     if line is None:
         return
+    found = _NET_APT_STATUS_RE.match(line)
     with _net_job_lock:
+        if found:
+            pct = min(100, int(found.group(1)))
+            if pct != _net_job.get("pct"):
+                _net_job.update(pct=pct, moved_at=time.monotonic())
+            return
+        _net_job["moved_at"] = time.monotonic()
         _net_job["lines"].append(line)
         if len(_net_job["lines"]) > _NET_JOB_LINE_CAP:
             _net_job["lines"] = _net_job["lines"][-_NET_JOB_LINE_CAP:]
@@ -28535,7 +28577,7 @@ def _net_start_job(action: str, label: str, cmd: list, timeout: int,
         _net_job.update(status="running", action=action, label=label,
                         cmd=" ".join(cmd), lines=[], success=None,
                         returncode=None, started_at=time.monotonic(),
-                        finished_at=0.0,
+                        finished_at=0.0, pct=None, moved_at=time.monotonic(),
                         finished_key=f"{action}-{time.monotonic():.3f}")
     threading.Thread(target=_net_job_worker, args=(action, cmd, timeout, env),
                      daemon=True).start()
