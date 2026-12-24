@@ -1373,6 +1373,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -2967,7 +2989,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path == "/":
-            return self.send_data(200, login_ui_inject(page_text(), "login-pw"), "text/html; charset=utf-8")
+            return self.send_data(200, login_focus_inject(login_ui_inject(page_text(), "login-pw"), "login-pw"), "text/html; charset=utf-8")
         if path in ("/healthz", "/api/ping"):
             return self.send_json(200, {"ok": True, "version": VERSION})
         name = GET_ROUTES.get(path)

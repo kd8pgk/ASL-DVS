@@ -642,6 +642,14 @@ class Transfers(unittest.TestCase):
         self.assertIn("Installing: &lt;b&gt;step 2", html)
         self.assertNotIn("<b>step", html)
 
+    def test_a_quiet_install_is_reported_as_stalled(self):
+        im._xfer_begin("sysmon", "sysmon.py", "installing", now=100.0)
+        html = im._xfer_bar_html(im._xfer_snapshot(now=110.0)["sysmon"])
+        self.assertIn("10 s", html)
+        self.assertNotIn("stalled", html)
+        html = im._xfer_bar_html(im._xfer_snapshot(now=145.0)["sysmon"])
+        self.assertIn("No data for 45 s. It may have stalled.", html)
+
     def test_a_failed_install_stays_visible_until_it_ages_out(self):
         im._xfer_begin("sysmon", "sysmon.py", "installing")
         im._xfer_finish("sysmon", False, "install exited 2", now=100.0)

@@ -61,7 +61,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_4_20261222.py` | `sysmon_pi02w_v6_13_113_20261222.py` | `instmon_v2_128_0_20261222.py` |
+| File name | `sysmon_v6_14_4_20261222.py` | `sysmon_pi02w_v6_13_113_20261222.py` | `instmon_v2_129_0_20261224.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -121,7 +121,7 @@ This downloads the installer and runs it. On a node with nothing installed, the 
 1. Copy the files you want onto the Pi, all in one folder.
 2. Install instmon first:
    ```
-   sudo python3 instmon_v2_128_0_20261222.py --install
+   sudo python3 instmon_v2_129_0_20261224.py --install
    ```
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
@@ -546,7 +546,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `nodecontrol_pi02w_v9_3_135_20261223.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_4_20261222.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_113_20261222.py` | SysMon, Pi Zero 2 W (current) |
-| `instmon_v2_128_0_20261222.py` | common |
+| `instmon_v2_129_0_20261224.py` | common |
 | `wifimon_v5_69_0_20261223.py` | common |
 | `44helper_v0_1_107_20261223.py` | common |
 | `nodetalker_v0_17_18_20261224.py` | common |

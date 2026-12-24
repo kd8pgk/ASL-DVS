@@ -1,6 +1,14 @@
 # instmon changelog
 
-Current file: `instmon_v2_128_0_20261222.py`.
+Current file: `instmon_v2_129_0_20261224.py`.
+
+## 2.129.0 (2026-12-24)
+
+Installs say when they stop moving. This is a release: new page logic.
+
+- A tool card's progress bar shows the seconds since its download or install began.
+- After 20 s with no new data or output it adds "No data for N s. It may have stalled." Nothing is stopped.
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 2.128.0 (2026-12-22)
 

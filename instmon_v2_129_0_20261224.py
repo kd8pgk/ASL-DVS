@@ -40,7 +40,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.128.0"
+VERSION ="2.129.0"
 DATE_STR ="2026-12-22"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -5882,10 +5882,12 @@ _xfer_local =threading .local ()
 XFER_WINDOW_SEC =5.0
 XFER_FAILED_KEEP_SEC =120.0
 XFER_LINE_MAX =120
+XFER_STALL_SEC =20
 
-def _xfer_begin (cat ,name ,phase ):
+def _xfer_begin (cat ,name ,phase ,now =None ):
+    now =time .monotonic ()if now is None else now
     with _xfer_lock :
-        _xfer [cat ]={"name":name ,"phase":phase ,"done":0 ,"total":0 ,"samples":[],"line":"","error":"","ended":None }
+        _xfer [cat ]={"started":now ,"moved":now ,"name":name ,"phase":phase ,"done":0 ,"total":0 ,"samples":[],"line":"","error":"","ended":None }
 
 def _xfer_bytes (done ,total ,now =None ):
     cat =getattr (_xfer_local ,"category",None )
@@ -5896,6 +5898,8 @@ def _xfer_bytes (done ,total ,now =None ):
         rec =_xfer .get (cat )
         if rec is None or rec ["phase"]!="downloading":
             return
+        if done !=rec ["done"]:
+            rec ["moved"]=now
         rec ["done"]=done
         if total :
             rec ["total"]=total
@@ -5911,6 +5915,7 @@ def _xfer_line (cat ,text ):
         rec =_xfer .get (cat )
         if rec is not None and rec ["phase"]=="installing":
             rec ["line"]=text [:XFER_LINE_MAX ]
+            rec ["moved"]=time .monotonic ()
 
 def _xfer_finish (cat ,ok ,error ="",now =None ):
     now =time .monotonic ()if now is None else now
@@ -5945,7 +5950,8 @@ def _xfer_snapshot (now =None ):
                 continue
             span =rec ["samples"][-1 ][0 ]-rec ["samples"][0 ][0 ]if len (rec ["samples"])>=2 else 0.0 
             out [cat ]={"name":rec ["name"],"phase":rec ["phase"],"done":rec ["done"],"total":rec ["total"],
-            "speed":_xfer_speed (rec ,now ),"steady":span >=3.0 ,"line":rec ["line"],"error":rec ["error"]}
+            "speed":_xfer_speed (rec ,now ),"steady":span >=3.0 ,"line":rec ["line"],"error":rec ["error"],
+            "elapsed":max (0 ,int (now -rec ["started"])),"idle":max (0 ,int (now -rec ["moved"]))}
     return out
 
 @contextlib .contextmanager
@@ -9900,8 +9906,13 @@ def _xfer_bar_html (rec ):
         cls =" xfer-indet"
     else :
         return f'<div class="xfer xfer-failed small"><span>Not finished: {esc (rec ["error"])}</span></div>'
+    wait =""
+    if rec .get ("elapsed")is not None :
+        text +=f" · {rec ['elapsed']} s"
+        if rec ["idle"]>=XFER_STALL_SEC :
+            wait =f'<div class="xfer-stall small">No data for {rec ["idle"]} s. It may have stalled.</div>'
     return (f'<div class="xfer xfer-{phase }{cls }"><div class="xfer-bar"><div class="xfer-fill"{fill }></div></div>'
-    f'<div class="xfer-text small">{esc (text )}</div></div>')
+    f'<div class="xfer-text small">{esc (text )}</div>{wait }</div>')
 
 def render_components_html (components ,library =None ,app =None ,cg =None ):
     cards =[]
@@ -10728,6 +10739,7 @@ _CSS_XFER = """
 @keyframes xfer-slide{0%{left:-35%}100%{left:100%}}
 .xfer-text{color:var(--muted);margin-top:.15rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .xfer-failed{color:var(--red)}
+.xfer-stall{color:var(--yel,#ffd040)}
 """
 
 _CSS = (
@@ -13942,6 +13954,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -13956,7 +13990,7 @@ def render_page (lite =False ):
     components_html =render_components_section (status )
     library_html =render_library_html (status ["library"])
     log_html ="-- System ready --\n"+f"instmon v{VERSION } ({DATE_STR }) backend online, {len (status ['components'])} component(s) tracked."
-    return login_ui_inject (HTML_TEMPLATE .format (
+    return login_focus_inject(login_ui_inject (HTML_TEMPLATE .format (
     version =VERSION ,
     date =DATE_STR ,
     port =PORT ,
@@ -13974,7 +14008,7 @@ def render_page (lite =False ):
     skip_manuals_checked =" checked"if skip_manuals_get ()["on"]else "",
     disk_html =disk_html (),
     log_html =log_html ,
-    ),"login-pw")
+    ),"login-pw"),"login-pw")
 
 _THEME_HEAD =r"""<style>
 html[data-theme="light"]{filter:invert(1) hue-rotate(180deg);--red:#ff7d8c;--red2:#ff7d8c;--red-line:#ff7d8c;--green:#44be99;--amber:#ce9e44;--blue:#59b9de;--teal:#44bcb0;--accent:#44bcb0;--fcs:#51c1af;--orange:#e89542;--cloudflare:#ed9647;--pink:#ff78d2;--purple:#d778ff;--lime:#9bab41}

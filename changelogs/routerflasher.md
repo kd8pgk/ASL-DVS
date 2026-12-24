@@ -9,6 +9,7 @@ Installing missing packages shows its progress. This is a release: how apt is ru
 - apt's lines appear in the Live log as they happen; before, nothing showed until it had finished.
 - A progress bar with apt's percentage, the seconds elapsed, and after 20 s of silence "No data for N s. It may have stalled." Nothing is stopped by the warning.
 - The job is read by the shared `stream_job` (`shared/confio.py`, new).
+- **Login:** the cursor goes to the password box whenever the login screen shows (`login_focus_inject`).
 
 ## 0.2.9 (2026-12-15)
 
