@@ -1,6 +1,16 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_110_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_111_20261224.py`. Newest entries first.
+
+## 0.1.111 (2026-12-24)
+
+Three optional tick boxes in the Travel Node and Magic Box form, under **Extras**, all off by default. Each is done by a new step before **Restart the services**, also in **Run the rest**. A step whose box is not ticked shows done and changes nothing.
+
+- **Write less to the SD card:** noatime on the root filesystem, and man-db.timer off.
+- **Keep logs in memory only:** the journal in memory and rsyslog off. No log survives a reboot, crash or power loss.
+- **Bluetooth audio:** the packages and the Bluetooth tab's Set up. Pairing stays on that tab. A node with no Bluetooth adapter gets a warning, and the later steps go on.
+
+Clearing a tick later undoes nothing; Revert is on the System Optimization tab.
 
 ## 0.1.110 (2026-12-24)
 

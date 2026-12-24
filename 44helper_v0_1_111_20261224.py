@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.110"
+APP_VERSION = "0.1.111"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -33224,6 +33224,10 @@ _BLD_PANEL_TMPL = """<div class="tab-panel hidden" id="panel-@TAB@">
         <tr><td>Frequency (MHz)</td><td><input type="text" class="asl3-cmd-input" id="@P@-el_freq" maxlength="9" autocomplete="off" oninput="@F@Dirty()"> <span class="cfg-hint" id="@P@-e-el_freq"></span></td></tr>
         <tr><td>CTCSS tone (Hz)</td><td><input type="text" class="asl3-cmd-input" id="@P@-el_tone" maxlength="5" autocomplete="off" oninput="@F@Dirty()"> <span class="cfg-hint" id="@P@-e-el_tone"></span></td></tr>
       </table></details></td></tr>
+      <tr><td colspan="2"><b>Extras</b> <span class="cfg-hint">(optional, off by default. Clearing a tick later undoes nothing: use Revert on the System Optimization tab.)</span></td></tr>
+      <tr><td>SD card</td><td><label class="cfg-chk"><input type="checkbox" id="@P@-opt_disk" onchange="@F@Dirty()"> Write less: no access times (noatime) and no man page rebuilds</label></td></tr>
+      <tr><td>Logs</td><td><label class="cfg-chk"><input type="checkbox" id="@P@-opt_ramlog" onchange="@F@Dirty()"> Keep logs in memory only: no log survives a reboot, crash or power loss</label></td></tr>
+      <tr><td>Bluetooth</td><td><label class="cfg-chk"><input type="checkbox" id="@P@-opt_bt" onchange="@F@Dirty()"> Install and set up Bluetooth audio. Pair the headset on the Bluetooth tab afterwards</label></td></tr>
       <tr><td>Suite build</td><td><select id="@P@-suite_build" onchange="@F@Dirty()"><option value="auto">Automatic (by the board)</option>
         <option value="pi02w">Pi Zero 2 W build</option><option value="full">Full build</option></select></td></tr>
       <tr><td>Suite channel</td><td><select id="@P@-suite_channel" onchange="@F@Dirty()"><option value="stable">Stable</option>
@@ -33277,14 +33281,14 @@ var _@P@Fields = @FIELDS@;
 var _@P@Data = null;
 var _@P@IsDirty = false;
 var _@P@Tabs = {
-  packages: '@TAB@', appauth: 'update', tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
+  sysopt: 'system_opt', bluetooth: 'bluetooth', packages: '@TAB@', appauth: 'update', tunnel: 'split_tunnel', asl3: 'asl3', dvs: 'dvswitch', m17: 'm17',
   iax_port: 'config', identity: 'config', restart: 'config', registration: 'asl3', stfu: 'dvswitch', stfu_setup: 'config', echolink: 'config', location: 'config', passwords: 'config', ready: '@TAB@', final: 'overview',
   half: 'split_tunnel', fullx: 'full_tunnel', ports: 'ports', preset: 'config', boot: 'split_tunnel', wiring: 'config',
   radio: 'config', save: 'config', reboot: 'boot', preflight: '@TAB@',
   svx: 'svxlink', svx_wire: 'svxlink', svx_reflector: 'svxlink', svx_checks: 'svxlink'
 };
 var _@P@StageNames = {
-  packages: 'this tab', appauth: 'Update tab, App Auth card', tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
+  sysopt: 'System Optimization tab', bluetooth: 'Bluetooth tab', packages: 'this tab', appauth: 'Update tab, App Auth card', tunnel: 'Tunnel', asl3: 'ASL3 tab', dvs: 'DVSwitch tab', m17: 'M17 tab', iax_port: 'Config tab', identity: 'Config tab',
   restart: 'Config tab', registration: 'ASL3 tab', stfu: 'DVSwitch tab', stfu_setup: 'Config tab', echolink: 'Config tab', location: 'Config tab, Identity card', passwords: 'Config tab, Identity card', ready: 'this tab', final: 'Overview tab', half: 'Split Tunnel tab', fullx: 'Full Tunnel tab', ports: 'Ports tab', preset: 'Config tab',
   boot: 'Split Tunnel tab, card 6b', wiring: 'Config tab', radio: 'Config tab', save: 'Config tab',
   reboot: 'Boot tab', preflight: 'this tab', svx: 'SVXLink tab', svx_wire: 'SVXLink tab, bridge node card', svx_reflector: 'SVXLink tab, step 11',
@@ -33312,7 +33316,8 @@ function @F@FillForm(d) {
   var f = d.form || {};
   _@P@Fields.forEach(function(k) {
     var el = document.getElementById('@P@-' + k);
-    if (el) { el.value = f[k] || ''; }
+    if (el && el.type === 'checkbox') { el.checked = f[k] === '1'; }
+    else if (el) { el.value = f[k] || ''; }
   });
   var mode = document.getElementById('@P@-mode');
   if (mode) { mode.value = f.mode || 'half'; }
@@ -33736,7 +33741,8 @@ function @F@Post(payload, outId, btn) {
 function @F@FormValues() {
   var v = {action: 'form_save', profile: '@PROFILE@', mode: document.getElementById('@P@-mode').value, usb: document.getElementById('@P@-usb').value};
   _@P@Fields.forEach(function(k) {
-    v[k] = document.getElementById('@P@-' + k).value;
+    var el = document.getElementById('@P@-' + k);
+    v[k] = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value;
   });
   return v;
 }
@@ -33865,7 +33871,8 @@ _BLD_LOCATION_FIELDS = ("sysop", "location", "qth", "lat", "lon")
 _BLD_SECRET_FIELDS = ("pw_node", "pw_bm", "pw_ami", "pw_allmon", "pw_el", "pw_tgif", "pw_reflector", "pw_ircddb", "pw_ircddb_remote", "pw_iax")
 _BLD_EL_FIELDS = ("el_enable", "el_owner", "el_call", "el_name", "el_qth", "el_email", "el_power", "el_height", "el_gain", "el_dir", "el_freq", "el_tone")
 _BLD_STFU_FIELDS = ("stfu_master", "stfu_other", "stfu_port", "stfu_tg", "stfu_log")
-_BLD_VALUE_FIELDS = _BLD_LOCATION_FIELDS + _BLD_SECRET_FIELDS + ("el_node", "ta") + _BLD_EL_FIELDS + _BLD_STFU_FIELDS
+_BLD_OPT_FIELDS = ("opt_disk", "opt_ramlog", "opt_bt")
+_BLD_VALUE_FIELDS = _BLD_LOCATION_FIELDS + _BLD_SECRET_FIELDS + ("el_node", "ta") + _BLD_EL_FIELDS + _BLD_STFU_FIELDS + _BLD_OPT_FIELDS
 _BLD_FIELDS_TRAVEL = ["callsign", "node", "iax_port", "dmr_id", "nxdn_id", "m17_node", "bypass", "suite_build", "suite_channel"] + [
     k for k in _BLD_VALUE_FIELDS if k != "pw_reflector"]
 _BLD_FIELDS_MAGIC = _BLD_FIELDS_TRAVEL + ["svx_use", "svx_suffix", "svx_host", "svx_port", "svx_tg", "svx_mon", "pw_reflector"]
@@ -36078,6 +36085,8 @@ def _bld_form_clean(payload: dict, base: dict | None = None) -> dict:
         form["svx_use"] = _BLD_DEFAULT["svx_use"]
     if form["suite_build"] not in _BLD_SUITE_BUILDS:
         form["suite_build"] = _BLD_DEFAULT["suite_build"]
+    for k in _BLD_OPT_FIELDS:
+        form[k] = "1" if form[k] == "1" else ""
     if form["suite_channel"] not in _BLD_SUITE_CHANNELS:
         form["suite_channel"] = _BLD_DEFAULT["suite_channel"]
     form["callsign"] = form["callsign"].upper()
@@ -36335,7 +36344,8 @@ def _bld_stage_defs(mode: str, profile: str = "travel") -> list[tuple[str, str]]
     tail = [("boot", "Boot order"), ("wiring", "Wiring checks")]
     if profile == "magic":
         tail.append(("svx_checks", "SvxLink checks"))
-    tail += [("radio", "Radio and Node Talker"), ("restart", "Restart the services"), ("registration", "AllStarLink registration"),
+    tail += [("radio", "Radio and Node Talker"), ("sysopt", "System Optimization (optional)"),
+             ("bluetooth", "Bluetooth (optional)"), ("restart", "Restart the services"), ("registration", "AllStarLink registration"),
              ("ready", "Ready to reboot"), ("final", "Final check"), ("save", "Restore point"), ("reboot", "Reboot test")]
     ports = ("ports", "Open the ports")
     if mode == "none":
@@ -36592,6 +36602,10 @@ def build_build_status(profile: str = "travel") -> dict:
             have = inst(_BLD_PRODUCT[sid])
             state = "done" if have else "todo"
             detail = "installed" if have else ("not installed" if installed.get(_BLD_PRODUCT[sid], "absent") == "absent" else installed[_BLD_PRODUCT[sid]])
+        elif sid == "sysopt":
+            state, detail = _bld_sysopt_state(form)
+        elif sid == "bluetooth":
+            state, detail = _bld_bt_state(form)
         elif sid == "packages":
             state, detail = _bld_packages_state(mode)
         elif sid == "appauth":
@@ -37790,9 +37804,9 @@ def _bld_run_preset(profile: str, preview: bool, iax_port: str = "") -> tuple[bo
              for ln in _bld_out(res)]
     return bool(res.get("success")), lines
 
-_BLD_RUNNABLE = frozenset({"packages", "appauth", "iax_port", "final", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
+_BLD_RUNNABLE = frozenset({"sysopt", "bluetooth", "packages", "appauth", "iax_port", "final", "identity", "location", "passwords", "stfu_setup", "echolink", "restart", "boot", "wiring", "svx_wire", "radio", "save",
                            "asl3", "dvs", "m17", "svx", "tunnel", "reboot", "ports", "preset"})
-_BLD_PREVIEWABLE = frozenset({"iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "wiring", "svx_wire", "radio", "ports", "preset"})
+_BLD_PREVIEWABLE = frozenset({"sysopt", "iax_port", "identity", "location", "passwords", "stfu_setup", "echolink", "wiring", "svx_wire", "radio", "ports", "preset"})
 _BLD_RUN_MAX_LINES = 120
 
 def _bld_out(res: dict) -> list[str]:
@@ -37917,6 +37931,8 @@ def _bld_act_run_stage(payload: dict) -> dict:
                 ok, lines = _bld_run_stfu(form, preview)
             elif sid == "echolink":
                 ok, lines = _bld_run_echolink(form, profile, preview)
+            elif sid == "sysopt":
+                ok, lines = _bld_run_sysopt(form, preview)
             elif sid == "restart":
                 ok, lines = _bld_run_restart()
             elif sid == "boot":
@@ -37957,7 +37973,7 @@ def _bld_act_run_stage(payload: dict) -> dict:
 
 _BLD_POLL = 2.0
 _BLD_JOB_PREFIX = "build_"
-_BLD_LONG = frozenset({"packages", "appauth", "asl3", "dvs", "m17", "svx", "tunnel"})
+_BLD_LONG = frozenset({"bluetooth", "packages", "appauth", "asl3", "dvs", "m17", "svx", "tunnel"})
 _BLD_SOFT = frozenset({"allmon3_delete_default"})
 _BLD_INSTALL_STEPS = {
     "asl3": ["prereqs", "fetch_repo", "install_repo", "apt_update", "install_asl3_core", "install_allmon3",
@@ -38154,6 +38170,8 @@ def _bld_long_prepare(sid: str, form: dict, payload: dict) -> tuple[str, Callabl
         return "", (lambda key: _bld_tunnel_worker(key, steps)), f"tunnel steps 1 to 6 ({len(steps)} actions)", []
     if sid == "packages":
         return "", (lambda key: _bld_packages_worker(key, form["mode"])), "install of the required system packages", []
+    if sid == "bluetooth":
+        return "", (lambda key: _bld_bt_worker(key, form)), "Bluetooth install and setup", []
     if sid == "appauth":
         return "", _bld_appauth_worker, "App Auth step (it updates the ASL3 packages first)", []
     plan = _bld_install_plan(sid, form)
@@ -38491,6 +38509,85 @@ def _bld_packages_worker(key: str, mode: str) -> dict:
 def _bld_job_text(key: str, text: str) -> str:
     _job_append_output(key, text + "\n")
     return _job_status(key).get("output", "")
+
+_BLD_SYSOPT_LABELS = {"fstab_noatime_apply": "noatime on the root filesystem", "mandb_timer_disable": "man-db.timer off",
+                      "journald_volatile_apply": "journald in memory", "rsyslog_disable": "rsyslog off"}
+
+def _bld_sysopt_plan(form: dict) -> tuple[list[str], list[str]]:
+    todo, notes = [], []
+    if form.get("opt_disk") == "1":
+        fstab = _sysopt_probe_fstab_noatime()
+        if "error" in fstab:
+            notes.append("noatime: " + fstab["error"])
+        elif not fstab["fstab_has_noatime"]:
+            todo.append("fstab_noatime_apply")
+        if _sysopt_probe_mandb().get("enabled") == "enabled":
+            todo.append("mandb_timer_disable")
+    if form.get("opt_ramlog") == "1":
+        if _sysopt_probe_journald()["storage"] != "volatile":
+            if os.path.isfile(_SYSOPT_JOURNALD_DROPIN_PATH):
+                notes.append("another file in /etc/systemd/journald.conf.d keeps the journal on disk")
+            else:
+                todo.append("journald_volatile_apply")
+        if _sysopt_probe_rsyslog().get("enabled") == "enabled":
+            todo.append("rsyslog_disable")
+    return todo, notes
+
+def _bld_sysopt_state(form: dict) -> tuple[str, str]:
+    if form.get("opt_disk") != "1" and form.get("opt_ramlog") != "1":
+        return "done", "Not ticked in the Preflight."
+    todo, notes = _bld_sysopt_plan(form)
+    if todo:
+        return "todo", "To do: " + ", ".join(_BLD_SYSOPT_LABELS[a] for a in todo) + "."
+    if notes:
+        return "warn", "; ".join(notes) + "."
+    return "done", "The ticked settings are in place."
+
+def _bld_run_sysopt(form: dict, preview: bool) -> tuple[bool, list[str]]:
+    todo, notes = _bld_sysopt_plan(form)
+    ok, lines = True, []
+    for a in todo:
+        if preview:
+            lines.append("Would set: " + _BLD_SYSOPT_LABELS[a])
+            continue
+        res = _dispatch_system_opt_action({"action": a})
+        ok = ok and bool(res.get("success"))
+        lines.append(f"{_BLD_SYSOPT_LABELS[a]}: {res.get('output', '')}")
+    if todo and not preview:
+        lines.append("Revert is on the System Optimization tab.")
+    return ok, lines + notes or ["Nothing to change."]
+
+def _bld_bt_state(form: dict) -> tuple[str, str]:
+    if form.get("opt_bt") != "1":
+        return "done", "Not ticked in the Preflight."
+    user = bt_user(_BT_STATE)
+    if not user:
+        return "warn", "This node has no ordinary login user to run the audio services. Add one, then press Run."
+    missing = [p for p in _BT_PKGS if not _sysopt_dpkg_installed(p)]
+    if missing:
+        return "todo", "Missing: " + ", ".join(missing) + "."
+    if not (os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA)) or _bt_masked() \
+            or not os.path.exists("/var/lib/systemd/linger/" + user):
+        return "todo", "Installed, not set up yet."
+    if not _bt_adapters():
+        return "warn", _bt_no_adapter_text()
+    if bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() != "active":
+        return "todo", "The Bluetooth service is not running."
+    return "done", "Set up. Pair a headset or speaker on the Bluetooth tab."
+
+def _bld_bt_worker(key: str, form: dict) -> dict:
+    for action in ("install", "setup"):
+        if action == "install" and all(_sysopt_dpkg_installed(p) for p in _BT_PKGS):
+            continue
+        res = _dispatch_bt_action({"action": action})
+        if not res.get("job_key"):
+            return {"success": False, "output": _bld_job_text(key, str(res.get("output", "The step did not start.")))}
+        done = _bld_wait_job(res["job_key"], key, 3600)
+        if action == "install" and not done.get("success"):
+            return {"success": False, "output": _bld_job_text(key, "The package install failed. Fix it, then press Run again.")}
+    ok = bool(done.get("success"))
+    state, detail = _bld_bt_state(form)
+    return {"success": ok or state == "warn", "output": _bld_job_text(key, "\n" + detail)}
 
 def _bld_appauth_state() -> tuple[str, str]:
     fc = _appauth_file_check()

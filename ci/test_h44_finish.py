@@ -52,7 +52,7 @@ class NoBundle(unittest.TestCase):
         for profile in ("travel", "magic"):
             ids = [i for i, _ in h44._bld_stage_defs("half", profile)]
             tail = ids[ids.index("radio"):]
-            self.assertEqual(tail, ["radio", "restart", "registration", "ready", "final", "save", "reboot"])
+            self.assertEqual(tail, ["radio", "sysopt", "bluetooth", "restart", "registration", "ready", "final", "save", "reboot"])
             self.assertLess(ids.index("identity"), ids.index("preset"))
             self.assertLess(ids.index("m17"), ids.index("identity"))
 
