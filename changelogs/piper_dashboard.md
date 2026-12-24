@@ -10,6 +10,7 @@ The Phrases side bar on the Talk tab can be resized.
 - **Button text size** slider for the side bar's buttons, up to 40% larger than normal.
 - Both are remembered in the browser.
 - The buttons are in a single stack.
+- **Pause transcribing** moved up beside the lag time, to the left of **Save text**.
 
 ## 0.10.1 (2026-12-24)
 

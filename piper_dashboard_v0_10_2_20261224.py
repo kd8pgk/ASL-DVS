@@ -1867,7 +1867,7 @@ a { color: var(--blue); }
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
-<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="sliders">
@@ -1881,7 +1881,6 @@ a { color: var(--blue); }
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 </div>
-<button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
 </div>
