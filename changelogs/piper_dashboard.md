@@ -5,7 +5,8 @@ Current file: `piper_dashboard_v0_9_18_20261224.py`.
 ## 0.9.18 (2026-12-24)
 
 - **Preload voice at start now takes effect.** It was loaded, then the Run and Talk tabs chose the first voice in the list and swapped it out. The preload voice is now the one selected, and saving it loads it at once.
-- **Voice storage.** On Settings, Voices, **Move other voices to storage** puts every voice except the preload voice in `voices/storage`. **Bring back** returns one.
+- **Net mode** check box under Incoming: Node Talker holds up to an hour of audio waiting to be read (needs Node Talker 0.17.18), each over is its own paragraph with its time in bold, and pieces of one over are joined.
+- **Voice storage.** On Run, Install engine / voices, **Move other voices to storage** puts every voice except the preload voice in `voices/storage`. **Bring back** returns one.
 
 ## 0.9.17 (2026-12-24)
 

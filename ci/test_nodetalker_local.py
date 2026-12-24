@@ -334,6 +334,21 @@ class Received(unittest.TestCase):
         self.assertEqual(self.rx.meter(1000.1), {"ok": True, "keyed": True, "level": 3000, "pause": 450})
         self.assertFalse(self.rx.meter(1001.0)["keyed"])
 
+    def test_net_mode_holds_far_more(self):
+        rx = self.rx
+        piece = bytes(nt.SPEAK_BYTES_PER_SEC)
+
+        def fill():
+            for i in range(nt.RXCLIP_KEEP + 20):
+                rx.started, rx.buf = 1000.0 + i, bytearray(piece)
+                rx._cut()
+
+        fill()
+        self.assertEqual(len(rx.clips), nt.RXCLIP_KEEP)
+        rx.set_net(True)
+        fill()
+        self.assertEqual(len(rx.clips), nt.RXCLIP_KEEP * 2 + 20)
+
     def test_a_lost_unkey_ends_after_a_gap(self):
         self.rx.next_after(0, 999.0)
         for n in range(60):

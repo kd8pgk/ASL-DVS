@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.17"
+VERSION = "0.17.18"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -8842,6 +8842,8 @@ def balance_keep(_body=None):
 
 
 RXCLIP_KEEP = 40
+RXCLIP_NET_SEC = 3600
+RXCLIP_NET_HOLD_SEC = 900.0
 RXCLIP_MIN_BYTES = SPEAK_BYTES_PER_SEC
 RXCLIP_TAIL_BYTES = SPEAK_BYTES_PER_SEC // 4
 RXCLIP_CUT_BYTES = 5 * SPEAK_BYTES_PER_SEC // 2
@@ -8857,7 +8859,8 @@ class RxClips:
     def __init__(self):
         self.lock = threading.Lock()
         self.buf = bytearray()
-        self.clips = deque(maxlen=RXCLIP_KEEP)
+        self.clips = deque()
+        self.net_until = 0.0
         self.last_id = 0
         self.last_voice = 0.0
         self.started = 0.0
@@ -8884,6 +8887,20 @@ class RxClips:
             peak = max(self.peak if self.buf else 0, talking)
             return {"ok": True, "keyed": bool(recent), "level": max(recent, default=0),
                     "pause": int(max(self.floor, peak * self.quiet_pct / 100))}
+
+    def set_net(self, on):
+        if on is True:
+            with self.lock:
+                self.net_until = time.monotonic() + RXCLIP_NET_HOLD_SEC
+
+    def _trim(self):
+        if time.monotonic() < self.net_until:
+            held = sum(len(c[2]) for c in self.clips)
+            while held > RXCLIP_NET_SEC * SPEAK_BYTES_PER_SEC:
+                held -= len(self.clips.popleft()[2])
+        else:
+            while len(self.clips) > RXCLIP_KEEP:
+                self.clips.popleft()
 
     def set_quiet(self, pct, floor=None):
         with self.lock:
@@ -8937,6 +8954,7 @@ class RxClips:
         if enough:
             self.last_id = max(self.last_id + 1, int(self.started * 1000))
             self.clips.append((self.last_id, self.started, bytes(self.buf)))
+            self._trim()
         self.buf = bytearray()
 
     def next_after(self, after, now=None):
@@ -15021,6 +15039,7 @@ class Handler(BaseHTTPRequestHandler):
             after = 0
         if isinstance(body, dict):
             RXCLIPS.set_quiet(body.get("quiet"), body.get("floor"))
+            RXCLIPS.set_net(body.get("net"))
         clip = RXCLIPS.next_after(after)
         if clip is None:
             self._json(200, {"ok": True, "clip": False})

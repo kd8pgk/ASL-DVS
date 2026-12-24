@@ -705,6 +705,8 @@ WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noder
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
+STT_NET_KEEP = 600
+STT_OVER_GAP_SEC = 1.5
 STT_BATCH_BYTES = 28 * 16000
 STT_WANTED_SEC = 90.0
 STT_POLL_SEC = 0.5
@@ -809,7 +811,7 @@ def talker_level(quiet, floor):
     return {"ok": True, "keyed": bool(d.get("keyed")), "level": int(d.get("level", 0)), "pause": int(d.get("pause", 0))}
 
 
-def talker_clip(after, quiet=3, floor=750):
+def talker_clip(after, quiet=3, floor=750, net=False):
     info = tool_ports(TOOLS_DIR).get("nodetalker")
     if not info:
         return None, "Node Talker is not running on this node."
@@ -818,7 +820,7 @@ def talker_clip(after, quiet=3, floor=750):
             key = f.read().strip()
         conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=20)
         try:
-            conn.request("POST", "/api/local/rx", json.dumps({"after": after, "quiet": quiet, "floor": floor}),
+            conn.request("POST", "/api/local/rx", json.dumps({"after": after, "quiet": quiet, "floor": floor, "net": net}),
                          {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
             resp = conn.getresponse()
             kind = resp.getheader("Content-Type", "")
@@ -850,6 +852,8 @@ class Listener:
         self.thread = None
         self.engine = None
         self.held = None
+        self.net = False
+        self.end = 0.0
 
     def view(self, after):
         engine, reason = stt_engine()
@@ -870,7 +874,8 @@ class Listener:
                 time.sleep(STT_POLL_SEC)
 
     def fetch(self, after):
-        clip, note = talker_clip(after, self.quiet, self.floor)
+        extra = {"net": True} if self.net else {}
+        clip, note = talker_clip(after, self.quiet, self.floor, **extra)
         with self.lock:
             self.note = note
         return clip
@@ -888,15 +893,17 @@ class Listener:
             more = self.fetch(last)
             if more is None:
                 break
-            if len(pcm) + len(more[2]) > STT_BATCH_BYTES:
+            if len(pcm) + len(more[2]) > STT_BATCH_BYTES or (self.net and more[1] - end > STT_OVER_GAP_SEC):
                 self.held = more
                 break
             last, end = more[0], more[1] + len(more[2]) / 16000.0
             pcm += more[2]
-        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting"}
+        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting",
+                "cont": when - self.end <= STT_OVER_GAP_SEC}
+        self.end = end
         with self.lock:
             self.after = last
-            self.items = (self.items + [item])[-STT_KEEP:]
+            self.items = (self.items + [item])[-(STT_NET_KEEP if self.net else STT_KEEP):]
         began = time.monotonic()
         try:
             text = run_stt(self.engine, pcm)
@@ -1534,6 +1541,7 @@ ul { padding-left: 1.1rem; }
 li { margin: .25rem 0; }
 a { color: var(--blue); }
 .vrow { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
+.vrow span { min-width: 0; overflow-wrap: anywhere; }
 .vrow button { width: auto; margin: 0; padding: .2rem .7rem; font-size: .77rem; color: var(--teal); border-color: var(--teal-dim); }
 #outs { list-style: none; padding: 0; }
 .orow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
@@ -1559,6 +1567,10 @@ a { color: var(--blue); }
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
 .msgs .live{font-size:1.45rem;line-height:1.35}
+.msgs.net>div{border-top:1px solid var(--border);padding-top:.4rem;font-size:1.1rem;line-height:1.45}
+.msgs.net>div>span{font-weight:bold}
+.msgs.net>div.cont{border-top:0;padding-top:0;margin-top:-.3rem!important}
+.msgs.net>div.cont>span{display:none}
 #talktxt{min-height:0;margin-top:0}
 .meterhead{display:flex;justify-content:space-between;font-size:.9rem;font-weight:bold;letter-spacing:.15em;margin-top:.5rem}
 .meterhead.on{color:var(--green)}
@@ -1606,7 +1618,7 @@ a { color: var(--blue); }
 </div>
 <div id="clist"></div>
 <button id="vstore" class="sec">Move other voices to storage</button>
-<div class="small">Keeps only the preload voice (set above the Voice catalog URL) in use. Stored voices can be brought back.</div>
+<div class="small">Keeps only the preload voice (chosen on the Settings tab) in use. Stored voices can be brought back.</div>
 <div class="small" id="vstoremsg"></div>
 <div id="vstored"></div>
 </fieldset>
@@ -1715,6 +1727,7 @@ a { color: var(--blue); }
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
+<label><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label for="rxquiet">Split level <span id="rxquietv"></span></label>
 <input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
@@ -2458,7 +2471,7 @@ function showTab(which) {
   $('pg-talk').hidden = which !== 'talk';
   $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
   if (which === 'talk') { fitTalk(); rxPoll(); meterPoll(); }
-  if (which === 'cfg') { loadConfig(); loadStored().catch(() => {}); }
+  if (which === 'cfg') loadConfig();
 }
 function cfgMsg(m, err) {
   $('cf-msg').textContent = m;
@@ -2750,6 +2763,10 @@ $('rxclear').onclick = () => {
   rxRows.clear();
   $('rxlist').textContent = '';
 };
+function netShow() { $('rxlist').classList.toggle('net', $('rxnet').checked); }
+$('rxnet').checked = stored('piperNet', false) === true;
+$('rxnet').onchange = () => { store('piperNet', $('rxnet').checked); netShow(); };
+netShow();
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
@@ -2757,7 +2774,7 @@ async function rxPoll() {
   try {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
     const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
-    const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last));
+    const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last) + ($('rxnet').checked ? '&net=1' : ''));
     $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears a piece at a time while the other station talks.' : '');
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
@@ -2771,6 +2788,7 @@ async function rxPoll() {
       if (row.state === 'done') continue;
       row.state = i.state;
       row.set(i.time * 1000, text, state);
+      row.set.body.parentElement.classList.toggle('cont', !!i.cont);
       if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
     }
     rxPrimed = true;
@@ -2787,6 +2805,7 @@ $('logout').onclick = async () => {
 (async () => {
   try {
     await loadVoices();
+    await loadStored();
     await loadFiles();
     await loadOutputs();
   } catch (e) {
@@ -2959,6 +2978,7 @@ class Handler(BaseHTTPRequestHandler):
             floor = query.get("floor", [""])[0]
             if floor.isdigit():
                 LISTENER.floor = min(3000, max(50, int(floor)))
+            LISTENER.net = "net=1" in urlparse(self.path).query.split("&")
             self._json(200, LISTENER.view(int(after) if after.isdigit() else 0))
         elif path == "/api/progress":
             self._json(200, prog_snapshot())
@@ -4093,6 +4113,22 @@ def run_selftests():
             finally:
                 M.LISTENER.wanted = -1e9
                 M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
+
+        def test_net_mode_keeps_overs_apart(self):
+            saved = (M.talker_clip, M.run_stt)
+            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1040.0, bytes(160000))}
+            runs = []
+            M.talker_clip = lambda after, quiet, floor, net=False: (clips.get(after), "")
+            M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
+            try:
+                ear = M.Listener()
+                ear.net = True
+                while ear.step():
+                    pass
+                self.assertEqual(runs, [320000, 160000])
+                self.assertEqual([i["cont"] for i in ear.items], [False, False])
+            finally:
+                M.talker_clip, M.run_stt = saved
 
         def test_waiting_pieces_are_read_in_one_run(self):
             saved = (M.talker_clip, M.run_stt)

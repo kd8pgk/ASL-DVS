@@ -1,6 +1,10 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_17_20261223.py`. Newest entries first.
+Current file: `nodetalker_v0_17_18_20261224.py`. Newest entries first.
+
+## 0.17.18 (2026-12-24)
+
+- **Net mode** for incoming audio, asked for by Pi-Piper: holds up to an hour of pieces waiting to be read, in place of 40 pieces. It stays on for 15 minutes after the last request that asks for it.
 
 ## 0.17.17 (2026-12-23)
 
