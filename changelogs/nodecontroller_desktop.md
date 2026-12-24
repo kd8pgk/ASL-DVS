@@ -1,6 +1,16 @@
 # Node Controller Desktop changelog
 
-Current version: `0.17.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.18.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.18.0 (2026-12-24)
+
+**Pi-Piper and Pibrary open in the app.** They no longer go to the web browser. This is a release: new behaviour.
+
+- Both are single full pages, like 44helper: they cannot go in the Left, Right or Lower slot.
+- Neither is slowed or muted when you switch away, so Pi-Piper keeps listening and Pibrary keeps playing.
+- A PDF or book opened from Pibrary is offered to save, then you open it with the computer's own reader.
+- Full-screen video is not available: the app denies that permission to every page.
+- The Windows exe gets the same (the page list is shared).
 
 ## 0.17.0 (2026-12-16)
 

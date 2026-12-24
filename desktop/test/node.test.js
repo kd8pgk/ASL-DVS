@@ -140,8 +140,8 @@ test('the hardwired pages and their default ports; which are single-only and whi
     ['h44', '44helper', 9997, false, true, false],
     ['instmon', 'Install Monitor', 8990, false, true, false],
     ['termon', 'Terminal Monitor', 7878, false, true, false],
-    ['piper', 'Pi-Piper', 8765, false, false, true],
-    ['pibrary', 'Pibrary', 9000, false, false, true],
+    ['piper', 'Pi-Piper', 8765, false, true, false],
+    ['pibrary', 'Pibrary', 9000, false, true, false],
   ]);
 });
 

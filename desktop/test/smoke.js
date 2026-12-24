@@ -176,7 +176,7 @@ async function main() {
   const LHN = `${LHU}#nc-name=Test%20Net`;
   const visible = async () => (await views(app)).filter((v) => v.visible);
   const view = () => win.locator('#views button.on').getAttribute('data-view');
-  const PG = ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Node Recorder', 'WifiMon', '44helper', 'Install Monitor', 'Terminal Monitor', 'Pi-Piper ↗', 'Pibrary ↗', 'Last Heard'];
+  const PG = ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Node Recorder', 'WifiMon', '44helper', 'Install Monitor', 'Terminal Monitor', 'Pi-Piper', 'Pibrary', 'Last Heard'];
   const pgEntry = (name) => (name === 'Install Monitor'
     ? win.locator('#side-foot .entry')
     : win.locator('#pages .entry').filter({ has: win.locator('.entry-main', { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }));
@@ -244,7 +244,7 @@ async function main() {
   assert.deepEqual(savedNodes[0].ports, P);
   assert.equal(await win.locator('#tabs, .tab').count(), 0);
   await waitFor(async () => (await pageNames()).length === 11, 'every running page is listed');
-  assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Last Heard', 'Node Recorder', 'WifiMon', '44helper', 'Terminal Monitor', 'Pi-Piper ↗', 'Pibrary ↗']);
+  assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Last Heard', 'Node Recorder', 'WifiMon', '44helper', 'Terminal Monitor', 'Pi-Piper', 'Pibrary']);
   assert.deepEqual(await win.locator('#side-foot .entry-main').allTextContents(), ['Install Monitor']);
 
   const exportFile = path.join(tmp, 'exported.json');
@@ -312,14 +312,14 @@ async function main() {
   await waitFor(async () => (await views(app)).length === 0, 'Last Heard closed');
 
   await page(9).locator('.entry-main').click();
-  await waitFor(() => fs.existsSync(extLog) && fs.readFileSync(extLog, 'utf8').includes(`http://127.0.0.1:${P.piper}/`), 'Pi-Piper opened in the browser');
-  await win.waitForFunction(() => /Pi-Piper on Stub opened in your web browser/.test(document.getElementById('notice').textContent));
+  await showing(U('piper'));
+  await page(9).locator('.x').click();
+  await waitFor(async () => (await views(app)).length === 0, 'Pi-Piper closed');
   await page(10).locator('.entry-main').click();
-  await waitFor(() => fs.readFileSync(extLog, 'utf8').includes(`http://127.0.0.1:${P.pibrary}/`), 'Pibrary opened in the browser');
-  await page(10).click({ button: 'right' });
-  assert.deepEqual(await win.locator('#menu .menu-item').allTextContents(), ['Open in web browser']);
-  await win.locator('#menu .menu-item').click();
-  await waitFor(() => fs.readFileSync(extLog, 'utf8').trim().split('\n').length === 3, 'the menu opens the browser too');
+  await showing(U('pibrary'));
+  await page(10).locator('.x').click();
+  await waitFor(async () => (await views(app)).length === 0, 'Pibrary closed');
+  assert.ok(!fs.existsSync(extLog), 'neither page goes to the web browser');
   assert.equal(await openCount(), 0);
   assert.equal((await views(app)).length, 0);
 

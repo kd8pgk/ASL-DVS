@@ -1768,7 +1768,7 @@ class FdmrHandler(SIOHandler):
             msg = self.server.out.get()
             if msg is None:
                 return
-            self.wfile.write(ws_frame(msg))
+            self.wfile.write(msg if isinstance(msg, bytes) else ws_frame(msg))
 
 
 def site_clock(off_h, ago=0):
