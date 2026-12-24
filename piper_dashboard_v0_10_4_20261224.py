@@ -1688,7 +1688,7 @@ a { color: var(--blue); }
 .quickcol fieldset{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
 .talkrow+.talkrow{margin-top:.5rem}.talkrow button{width:100%;height:100%;white-space:normal}
-@media (max-width:500px){.talkrow button{font-size:var(--fs-sm);letter-spacing:0;padding-left:.15rem;padding-right:.15rem}}
+@media (max-width:500px){.talkrow button{text-transform:none;font-size:var(--fs-sm);letter-spacing:0;padding-left:.15rem;padding-right:.15rem}}
 .savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.4rem;margin-top:.45rem}.savebar .clearbtn{margin:.15rem 0}
 .savebar #lag{white-space:nowrap;margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
@@ -1889,7 +1889,6 @@ a { color: var(--blue); }
 <div><label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
 <input id="rxfloor" type="range" min="50" max="3000" step="50" value="750"></div>
 </div>
-<div class="small">Right: splits more. Left: chops less. On the meter, white is the peak and yellow the pause line.</div>
 <div class="checks">
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
@@ -3242,7 +3241,7 @@ async function rxPoll() {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
     const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
     const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last) + ($('rxnet').checked ? '&net=1' : ''));
-    $('rxnote').textContent = j.reason || (j.available ? 'The node keeps transcribing until you pause it. Text appears a piece at a time while the other station talks.' : '');
+    $('rxnote').textContent = j.reason || '';
     rxShowPause(!!j.paused);
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
@@ -3277,7 +3276,6 @@ function rxShowPause(paused) {
   rxPaused = paused;
   $('rxpause').textContent = paused ? 'Resume transcribing' : 'Pause transcribing';
   if (paused) {
-    $('rxnote').textContent = 'PAUSED. Nothing is being transcribed. Resume starts from now.';
     lagLast = null;
   }
 }

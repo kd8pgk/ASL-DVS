@@ -10,6 +10,7 @@ Talk tab side bar. This is a release.
 - **The QSO step and Start over buttons are gone.** To let their call sign fill from incoming text again, empty its box.
 - **Clear message** button to the right of Stop on the Conversation card: it empties the message box and does nothing else.
 - **Pause transcribing, Save text and Clear log** (was Clear) are now a row of full-size buttons under Send and Stop.
+- The help text above and below the Flash and Net mode boxes is gone. A line still shows below them when something is wrong (for example the speech engine is missing).
 
 ## 0.10.3 (2026-12-24)
 
