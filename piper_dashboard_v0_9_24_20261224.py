@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.20"
+VERSION = "0.9.24"
 
 import argparse
 import configparser
@@ -21,6 +21,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import array
 import threading
 import time
 import urllib.error
@@ -70,9 +71,12 @@ def try_import_engine(venv=None):
             sys.path.insert(0, sp)
     importlib.invalidate_caches()
     try:
-        from piper import PiperVoice as pv, SynthesisConfig as sc
+        try:
+            from piper_tts import PiperVoice as pv, SynthesisConfig as sc
+        except ImportError:
+            from piper import PiperVoice as pv, SynthesisConfig as sc
     except Exception as e:
-        for k in [k for k in sys.modules if k == "piper" or k.startswith("piper.")]:
+        for k in [k for k in sys.modules if k.split(".")[0] in ("piper", "piper_tts")]:
             del sys.modules[k]
         ENGINE_ERR = "%s: %s" % (type(e).__name__, e)
         return False
@@ -705,6 +709,7 @@ WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noder
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
+STT_SILENCE_LEVEL = 200
 STT_NET_KEEP = 600
 STT_OVER_GAP_SEC = 1.5
 STT_BATCH_BYTES = 28 * 16000
@@ -746,6 +751,11 @@ def stt_engine():
     if not exe or not model:
         return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)."
     return (exe, model), ""
+
+
+def is_silent(pcm):
+    frames = array.array("h", pcm[:len(pcm) // 2 * 2])
+    return all(sum(map(abs, frames[i:i + 160])) < STT_SILENCE_LEVEL * 160 for i in range(0, len(frames), 160))
 
 
 def stt_audio_ctx(pcm_bytes):
@@ -865,7 +875,7 @@ class Listener:
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
-            return {"available": True, "reason": self.note,
+            return {"available": True, "reason": self.note, "now": time.time(),
                     "items": [dict(i) for i in self.items if i["id"] >= after]}
 
     def run(self):
@@ -906,7 +916,7 @@ class Listener:
             self.items = (self.items + [item])[-(STT_NET_KEEP if self.net else STT_KEEP):]
         began = time.monotonic()
         try:
-            text = run_stt(self.engine, pcm)
+            text = "(silence)" if is_silent(pcm) else run_stt(self.engine, pcm)
             state = "done"
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             text, state = str(e), "failed"
@@ -929,6 +939,8 @@ CAT = {"t": 0.0, "data": None}
 CAT_LOCK = threading.Lock()
 CAT_TTL = 3600
 MAX_CATALOG = 8 * 1024 * 1024
+MAX_VOICE_BYTES = 400 * 1024 * 1024
+PIPER_PIN = "piper-tts>=1.3,<2"
 VOICE_KEY = re.compile(r"^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_]+$")
 CAT_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 UA = {"User-Agent": "piper_dashboard/" + VERSION}
@@ -1165,7 +1177,7 @@ def install_engine():
         run_cmd([sys.executable, "-m", "venv", str(venv)], 300)
     job_set(msg="pip install piper-tts (large download, be patient)")
     run_cmd([str(py), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
-             "--only-binary", ":all:", "piper-tts"], 1800)
+             "--only-binary", ":all:", PIPER_PIN], 1800)
     if not try_import_engine(CFG["venv"]):
         raise RuntimeError("installed but import failed: %s" % ENGINE_ERR)
     job_set(msg="engine ready")
@@ -1248,6 +1260,8 @@ def install_voice(key):
                     b = r.read(65536)
                     if not b:
                         break
+                    if n + len(b) > (size or MAX_VOICE_BYTES) or n + len(b) > MAX_VOICE_BYTES:
+                        raise RuntimeError("%s is larger than it should be" % name)
                     f.write(b)
                     h.update(b)
                     n += len(b)
@@ -1564,10 +1578,16 @@ a { color: var(--blue); }
 .talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
 .savebar{display:flex;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
+.savebar #lag{margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
 .msgs .live{font-size:1.45rem;line-height:1.35}
+#alert{position:fixed;inset:0;z-index:200;pointer-events:none;border:12px solid var(--amber);animation:pulse 1s ease-in-out 3}
+#alert[hidden]{display:none}
+#alert span{position:absolute;bottom:0;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--amber);color:#000;font-weight:bold;letter-spacing:.2em;padding:.5rem 1rem .25rem;border-radius:8px 8px 0 0}
+@keyframes pulse{50%{border-color:transparent}}
+@media (prefers-reduced-motion:reduce){#alert{animation:none}}
 .checkline{display:flex;align-items:center;gap:.5rem}.checkline input{width:auto;margin:0;flex:none}
 .msgs.net>div{border-top:1px solid var(--border);padding-top:.4rem;font-size:1.1rem;line-height:1.45}
 .msgs.net>div>span{font-weight:bold}
@@ -1602,6 +1622,7 @@ a { color: var(--blue); }
   </div>
   <div class="hdr-right"><div class="hdr-ver">v__VERSION__</div><button id="logout" class="sec" hidden>Sign out</button></div>
 </header>
+<div id="alert" hidden><span>INCOMING SIGNAL</span></div>
 <div class="wrap">
 <div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-cfg" class="tab">Settings</button></div>
 <div id="pg-run">
@@ -1628,14 +1649,6 @@ a { color: var(--blue); }
 <div id="lictxt">Rough check of the installed engine and voices: local package data, PyPI, and each voice's model card. Not legal advice.</div>
 <button id="blic" class="sec">Check licenses</button>
 <div id="licout"></div>
-</fieldset>
-<fieldset id="updbox" hidden><legend>Self-update</legend>
-<label for="updfile">New piper_dashboard.py</label>
-<input id="updfile" type="file" accept=".py">
-<label for="updtok">Update token</label>
-<input id="updtok" type="password" autocomplete="off">
-<label><input id="updrs" type="checkbox" checked style="width:auto"> Restart service after staging</label>
-<button id="upd" class="sec">Stage update</button>
 </fieldset>
 <div id="jobtxt"></div>
 <progress id="jp" max="100" hidden></progress>
@@ -1726,12 +1739,13 @@ a { color: var(--blue); }
 <div class="talkhead"><span>Incoming</span></div>
 <div id="rxlist" class="msgs"></div>
 <div class="talkfoot">
-<div class="savebar"><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
+<label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label for="rxquiet">Split level <span id="rxquietv"></span></label>
 <input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
@@ -1819,7 +1833,6 @@ async function loadEngine() {
     radio = r;
     $('radiobox').hidden = !r.enabled;
     curVersion = s.version;
-    $('updbox').hidden = !(s.update && s.update.enabled);
     const ns = $('node');
     if (r.enabled && ns.options.length !== r.nodes.length) {
       ns.textContent = '';
@@ -2136,38 +2149,6 @@ $('bcat').onclick = async () => {
     showJob('Catalog failed: ' + e.message, true);
   }
   $('bcat').disabled = false;
-};
-
-async function waitRestart() {
-  for (let i = 0; i < 40; i++) {
-    await new Promise(r => setTimeout(r, 1500));
-    try {
-      const s = await getJSON('/api/status');
-      if (s.version !== curVersion) { location.reload(); return; }
-    } catch (e) { /* server restarting */ }
-  }
-  showJob('Restart not confirmed, check the service', true);
-}
-$('upd').onclick = async () => {
-  const f = $('updfile').files[0];
-  if (!f || !$('updtok').value) { showJob('Pick a .py file and enter the token', true); return; }
-  $('upd').disabled = true;
-  try {
-    const r = await fetch('/api/update', {
-      method: 'POST',
-      headers: { 'X-Update-Token': $('updtok').value, 'X-Restart': $('updrs').checked ? '1' : '0' },
-      body: f
-    });
-    if (r.status === 401) showLogin();
-  const j = await r.json();
-    if (!r.ok) throw new Error(j.message || j.error || r.statusText);
-    showJob('Staged ' + j.staged + (j.restarting ? ', restarting...' : ' (restart the service to apply)'));
-    if (j.restarting) waitRestart();
-  } catch (e) {
-    showJob('Update failed: ' + e.message, true);
-  }
-  $('updtok').value = '';
-  $('upd').disabled = false;
 };
 
 $('ieng').onclick = async () => {
@@ -2718,9 +2699,25 @@ let meterTimer = null;
 let meterBusy = false;
 let peakValue = 0;
 let peakAt = 0;
+const PAGE_TITLE = document.title;
+const ALERT_QUIET_MS = 3000;
+let heardAt = 0;
+function alertShow(on) {
+  $('alert').hidden = !on;
+  document.title = on ? '\u25cf SIGNAL - ' + PAGE_TITLE : PAGE_TITLE;
+}
+function alertFeed(keyed) {
+  const now = Date.now();
+  if (keyed) {
+    if (now - heardAt > ALERT_QUIET_MS && $('rxalert').checked) alertShow(true);
+    heardAt = now;
+  } else if (now - heardAt > ALERT_QUIET_MS && !$('alert').hidden) alertShow(false);
+}
+$('rxalert').checked = stored('piperAlert', true) !== false;
+$('rxalert').onchange = () => { store('piperAlert', $('rxalert').checked); if (!$('rxalert').checked) alertShow(false); };
 async function meterPoll() {
   clearTimeout(meterTimer);
-  if (meterBusy || $('pg-talk').hidden) return;
+  if (meterBusy || ($('pg-talk').hidden && !$('rxalert').checked)) return;
   meterBusy = true;
   let wait = 150;
   try {
@@ -2728,7 +2725,10 @@ async function meterPoll() {
     if (!j.ok) {
       $('mstate').textContent = j.reason;
       wait = 3000;
+      alertFeed(false);
     } else {
+      alertFeed(j.keyed);
+      if ($('pg-talk').hidden) wait = 500;
       const now = Date.now();
       if (j.level >= peakValue || now - peakAt > 2000) { peakValue = j.level; peakAt = now; }
       $('mfill').style.width = meterPos(j.level) + '%';
@@ -2771,6 +2771,8 @@ $('rxclear').onclick = () => {
   store('piperRxFloor', rxFloor);
   rxRows.clear();
   $('rxlist').textContent = '';
+  lagLast = null;
+  showLag(null);
 };
 function netShow() { $('rxlist').classList.toggle('net', $('rxnet').checked); }
 $('rxnet').checked = stored('piperNet', false) === true;
@@ -2804,6 +2806,11 @@ $('talksave').onclick = async () => {
     $('savemsg').textContent = 'Downloaded, but not saved on the node: ' + e.message;
   }
 };
+function showLag(sec) {
+  const n = Math.max(0, Math.round(sec));
+  $('lag').textContent = 'Lag Time ' + (sec === null ? '--' : Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'));
+}
+let lagLast = null;
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
@@ -2829,6 +2836,10 @@ async function rxPoll() {
       if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
     }
     rxPrimed = true;
+    const waiting = j.items.filter(i => i.state === 'waiting' && i.id >= rxFloor);
+    const read = j.items.filter(i => i.state !== 'waiting' && i.id >= rxFloor);
+    if (read.length) lagLast = read[read.length - 1].late;
+    showLag(waiting.length ? j.now - (waiting[0].time + waiting[0].secs) : lagLast);
   } catch (e) {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
@@ -3055,6 +3066,9 @@ class Handler(BaseHTTPRequestHandler):
         if length > limit:
             self.close_connection = True
             return self._json(413, {"error": "request too large"})
+        if path == "/api/upload" and not self.authed():
+            self.close_connection = True
+            return self._json(401, {"message": "login required", "login": True})
         raw = self.rfile.read(length)
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             return self._json(403, {"message": "forbidden"})
@@ -3158,7 +3172,13 @@ class Handler(BaseHTTPRequestHandler):
             raw.decode("utf-8")
         except UnicodeDecodeError:
             return self._json(400, {"error": "file must be UTF-8 text"})
-        (Path(CFG["workdir"]) / name).write_bytes(raw)
+        target = Path(CFG["workdir"]) / name
+        part = target.with_name(name + ".part")
+        try:
+            part.write_bytes(raw)
+            os.replace(part, target)
+        except OSError as e:
+            return self._json(500, {"message": "write failed: %s" % e})
         self._json(200, {"name": name})
 
     def handle_catalog(self):
@@ -3761,6 +3781,10 @@ def run_selftests():
                     M.CFG.update(saved)
                     M.configured_preload = keep
 
+        def test_keyed_silence_is_not_read(self):
+            self.assertTrue(M.is_silent(bytes(16000)))
+            self.assertFalse(M.is_silent(bytes(16000) + b"\x00\x10" * 160))
+
         def test_speech_model_defaults_to_base(self):
             good = M.default_values("0.0.0.0", 8765)
             self.assertEqual(good["stt_model"], "base.en")
@@ -3868,7 +3892,7 @@ def run_selftests():
             M.CFG.clear()
             M.CFG.update(voices=cls.tmp + "/v", workdir=cls.tmp + "/i", outdir=cls.tmp + "/o", venv=cls.tmp + "/nov",
                          voices_base="http://127.0.0.1:9", radio_nodes=[], radio_sounds="", radio_max_seconds=60,
-                         asterisk="false", update_token="", update_dir=cls.tmp + "/upd")
+                         asterisk="false")
             M.ENG = M.Engine(cls.tmp + "/v", False)
             cls.srv = M.ThreadingHTTPServer(("127.0.0.1", 0), M.Handler)
             cls.srv.daemon_threads = True
@@ -4155,7 +4179,7 @@ def run_selftests():
 
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
-            clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
+            clips = [((7, 1000.0, b"\x00\x10" * 16000), ""), (None, "")]
             M.talker_clip = lambda after, quiet, floor: clips.pop(0) if clips else (None, "")
             M.run_stt = lambda engine, pcm: "kilo delta eight"
             M.stt_engine = lambda: (("whisper-cli", "m.bin"), "")
@@ -4166,6 +4190,7 @@ def run_selftests():
                 self.assertFalse(M.LISTENER.step())
                 self.assertEqual(self.call("GET", "/api/rx", auth=False)[0], 401)
                 c, j, _ = self.call("GET", "/api/rx?after=0")
+                self.assertIn("now", j)
                 self.assertEqual((c, j["items"][0]["text"], j["items"][0]["secs"]), (200, "kilo delta eight", 2.0), j)
                 self.assertEqual(self.call("GET", "/api/rx?after=0&quiet=99")[0], 200)
                 self.assertEqual(M.LISTENER.quiet, 50)
@@ -4179,7 +4204,7 @@ def run_selftests():
 
         def test_net_mode_keeps_overs_apart(self):
             saved = (M.talker_clip, M.run_stt)
-            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1040.0, bytes(160000))}
+            clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1040.0, b"\x00\x10" * 80000)}
             runs = []
             M.talker_clip = lambda after, quiet, floor, net=False: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
@@ -4195,7 +4220,7 @@ def run_selftests():
 
         def test_waiting_pieces_are_read_in_one_run(self):
             saved = (M.talker_clip, M.run_stt)
-            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1020.0, bytes(160000))}
+            clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1020.0, b"\x00\x10" * 80000)}
             runs = []
             M.talker_clip = lambda after, quiet, floor: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
