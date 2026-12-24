@@ -1,6 +1,17 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_0_20261224.py`.
+Current file: `piper_dashboard_v0_10_1_20261224.py`.
+
+## 0.10.1 (2026-12-24)
+
+The Talk tab shows one conversation instead of an outgoing and an incoming card.
+
+- **One field, in time order.** Incoming has a blue bar and IN, outgoing a yellow bar and OUT. An outgoing message waits at the bottom and takes its place and time when it goes on air (it was stamped when Send was pressed). Incoming text that is read late goes in at the time it was spoken, above a later reply.
+- **Order below it:** Message, Send and Stop, Lag Time with Save text and Clear, the meter, the two sliders side by side, the check boxes, Pause transcribing. The Phrases side bar stays on the left, and below on a phone.
+- **One Clear button** empties the conversation, except a message still waiting or on air. The Message box is not touched.
+- The field follows new text only when it is at the bottom.
+- The reading time of an incoming block moved to a tooltip on its time.
+- Fixed: a message stopped while on air kept saying "on air" and could not be cleared. It now says "stopped".
 
 ## 0.10.0 (2026-12-24)
 

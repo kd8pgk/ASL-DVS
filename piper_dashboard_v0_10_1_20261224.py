@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 
 import argparse
 import configparser
@@ -1674,28 +1674,32 @@ a { color: var(--blue); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
 .tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
 .wrap:has(#pg-talk:not([hidden])){max-width:none}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(15rem,.7fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:44rem}
-.talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
-.quickcol{grid-row:span 3;display:flex;flex-direction:column;min-width:0;min-height:0}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(15rem,20rem) minmax(0,1fr);grid-template-rows:minmax(0,1fr);column-gap:.55rem}
+.talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
+.talkfoot{flex-shrink:0}
+.quickcol{display:flex;flex-direction:column;min-width:0;min-height:0}
 .quickcol fieldset{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
-.savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
+.savebar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.4rem;margin-top:.45rem}.savebar .clearbtn{margin:.15rem 0}
 .savebar #lag{white-space:nowrap;margin-right:auto;align-self:center;font-weight:bold;font-variant-numeric:tabular-nums}
 .clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
-.msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
-.msgs>*{flex-shrink:0}
+.msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere;padding-right:.3rem}
+.msgs>div{flex-shrink:0;margin:.35rem 0;padding:.3rem .6rem;border-left:4px solid var(--blue);font-size:1.1rem;line-height:1.4}
+.msgs>.out{border-left-color:var(--amber);background:var(--surface2)}
+.msgs .hd{display:block;font-size:.8rem}
+.msgs .hd b{letter-spacing:.12em;margin-right:.4rem;color:var(--blue)}.msgs .out .hd b{color:var(--amber)}
 .msgs .live{font-size:1.45rem;line-height:1.35}
+.sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 1rem}
+.checks{display:flex;flex-wrap:wrap;gap:0 1.5rem}
 #alert{position:fixed;inset:0;z-index:200;pointer-events:none;border:12px solid var(--amber);animation:pulse 1s ease-in-out 3}
 #alert[hidden]{display:none}
 #alert span{position:absolute;bottom:0;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--amber);color:#000;font-weight:bold;letter-spacing:.2em;padding:.5rem 1rem .25rem;border-radius:8px 8px 0 0}
 @keyframes pulse{50%{border-color:transparent}}
 @media (prefers-reduced-motion:reduce){#alert{animation:none}}
 .checkline{display:flex;align-items:center;gap:.5rem}.checkline input{width:auto;margin:0;flex:none}
-.msgs.net>div{border-top:1px solid var(--border);padding-top:.4rem;font-size:1.1rem;line-height:1.45}
-.msgs.net>div>span{font-weight:bold}
-.msgs.net>div.cont{border-top:0;padding-top:0;margin-top:-.3rem!important}
-.msgs.net>div.cont>span{display:none}
-#talktxt{min-height:0;margin-top:0}
+.msgs.net>.in+.in.cont{margin-top:-.35rem;padding-top:0}
+.msgs.net>.in+.in.cont>.hd{display:none}
+#talktxt{min-height:4.2rem;margin-top:0}
 .meterhead{display:flex;justify-content:space-between;font-size:.9rem;font-weight:bold;letter-spacing:.15em;margin-top:.5rem}
 .meterhead.on{color:var(--green)}
 #meter{position:relative;height:2rem;flex-shrink:0;background:var(--bg);border:2px solid var(--border2);border-radius:4px;overflow:hidden;margin:.2rem 0}
@@ -1715,7 +1719,7 @@ a { color: var(--blue); }
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
 .quickcol .quickrow,.quickcol .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .phscroll{flex:1;min-height:6rem;overflow-y:auto;padding-right:.2rem}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:1;grid-row:auto}.quickcol+.talkcol~.talkcol{order:2}.phscroll{max-height:14rem}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}.phscroll{max-height:14rem}.msgs{height:45vh;flex:none}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1851,30 +1855,26 @@ a { color: var(--blue); }
 </fieldset>
 </div>
 <div class="talkcol">
-<div class="talkhead"><span>Outgoing</span></div>
-<div id="outlist" class="msgs"></div>
+<div class="talkhead"><span>Conversation</span></div>
+<div id="talk" class="msgs"></div>
 <div class="talkfoot">
-<button id="outclear" class="sec clearbtn">Clear outgoing</button>
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
-</div>
-</div>
-<div class="talkcol">
-<div class="talkhead"><span>Incoming</span></div>
-<div id="rxlist" class="msgs"></div>
-<div class="talkfoot">
-<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><button id="talksave" class="sec clearbtn">Save text</button><button id="talkclear" class="sec clearbtn" title="Empties the conversation. A message still waiting or on air stays.">Clear</button></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
-<div class="small">White: peak. Yellow: pause line.</div>
+<div class="sliders">
+<div><label for="rxquiet">Split level <span id="rxquietv"></span></label>
+<input id="rxquiet" type="range" min="3" max="50" step="1" value="3"></div>
+<div><label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
+<input id="rxfloor" type="range" min="50" max="3000" step="50" value="750"></div>
+</div>
+<div class="small">Right: splits more. Left: chops less. On the meter, white is the peak and yellow the pause line.</div>
+<div class="checks">
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
-<label for="rxquiet">Split level <span id="rxquietv"></span></label>
-<input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
-<label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
-<input id="rxfloor" type="range" min="50" max="3000" step="50" value="750">
-<div class="small">Right: splits more. Left: chops less.</div>
+</div>
 <button id="rxpause" class="sec clearbtn" type="button">Pause transcribing</button>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
@@ -2785,24 +2785,48 @@ $('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').v
 const outQueue = [];
 let outRunning = false;
 let outGen = 0;
-function msgRow(list, when, text, state) {
+const OUT_WAITING = ['queued', 'making speech', 'waiting for a clear channel, Stop cancels'];
+function follow(list, change) {
+  const low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  change();
+  if (low) list.scrollTop = list.scrollHeight;
+}
+function msgPlace(list, d) {
+  let after = d.parentNode ? d.previousElementSibling : list.lastElementChild;
+  while (after && Number(after.dataset.key) > Number(d.dataset.key)) after = after.previousElementSibling;
+  let next = after ? after.nextElementSibling : list.firstElementChild;
+  while (next && (next === d || Number(next.dataset.key) <= Number(d.dataset.key))) next = next.nextElementSibling;
+  if (d.parentNode !== list || d.nextElementSibling !== next) list.insertBefore(d, next);
+}
+function msgRow(who, when, text, state) {
+  const list = $('talk');
   const d = document.createElement('div');
   const t = document.createElement('span');
-  t.className = 'small';
+  const tag = document.createElement('b');
+  const head = document.createElement('span');
   const b = document.createElement('div');
-  d.style.margin = '.4rem 0';
+  d.className = who;
+  t.className = 'hd';
+  tag.textContent = who === 'out' ? 'OUT' : 'IN';
+  t.append(tag, head);
   d.append(t, b);
-  const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-  list.append(d);
-  const set = (w, x, s) => {
-    d.dataset.when = new Date(w).getTime();
-    t.textContent = new Date(w).toLocaleTimeString() + (s ? ' - ' + s : '');
-    b.textContent = x;
-    d.dataset.busy = ['queued', 'making speech', 'waiting for the channel', 'on air'].includes(s) ? '1' : '';
+  let gone = false;
+  const set = (w, x, s, note) => {
+    if (gone) return;
+    const waiting = who === 'out' && OUT_WAITING.includes(s);
+    follow(list, () => {
+      d.dataset.key = waiting ? 'Infinity' : new Date(w).getTime();
+      d.dataset.state = s || '';
+      d.dataset.busy = who === 'out' && (waiting || s === 'on air') ? '1' : '';
+      head.textContent = (waiting ? '--:--:--' : new Date(w).toLocaleTimeString()) + (s ? ' - ' + s : '');
+      t.title = note || '';
+      b.textContent = x;
+      msgPlace(list, d);
+    });
   };
   set(when, text, state);
-  d.said = () => ({ when: Number(d.dataset.when), head: t.textContent, text: b.textContent });
-  if (low) list.scrollTop = list.scrollHeight;
+  d.said = () => ({ who: who, when: d.dataset.key === 'Infinity' ? Date.now() : Number(d.dataset.key), state: d.dataset.state, text: b.textContent });
+  d.drop = () => { gone = true; d.remove(); };
   set.body = b;
   return set;
 }
@@ -2813,10 +2837,10 @@ function typeIn(list, body, text) {
   let n = 0;
   let timer = null;
   const show = (part, live) => {
-    const low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-    body.className = live ? 'live' : '';
-    body.textContent = part;
-    if (low) list.scrollTop = list.scrollHeight;
+    follow(list, () => {
+      body.className = live ? 'live' : '';
+      body.textContent = part;
+    });
   };
   typingEnd = () => { clearTimeout(timer); typingEnd = null; show(text, false); };
   const step = () => {
@@ -2848,22 +2872,25 @@ async function outRun() {
         if (r.status === 401) showLogin();
         const j = await r.json();
         if (!r.ok) throw new Error(j.message || j.error);
-        if (j.cancelled) { m.set(m.when, m.text, 'cancelled'); done = true; break; }
+        if (j.cancelled) { m.set(Date.now(), m.text, 'cancelled'); done = true; break; }
+        m.when = Date.now();
         m.set(m.when, m.text, 'on air');
-        await new Promise(res => setTimeout(res, (Number(j.seconds) || 0) * 1000 + 600));
-        if (gen === outGen) m.set(m.when, m.text, 'sent');
+        const end = m.when + (Number(j.seconds) || 0) * 1000 + 600;
+        while (gen === outGen && Date.now() < end) await new Promise(res => setTimeout(res, 200));
+        m.set(m.when, m.text, gen === outGen ? 'sent' : 'stopped');
         done = true;
       } catch (e) {
         if (attempt < BUSY_TRIES && BUSY_WORDS.some(w => e.message.includes(w))) {
+            m.set(m.when, m.text, 'waiting for a clear channel, Stop cancels');
           await new Promise(res => setTimeout(res, 3000));
         } else {
-          m.set(m.when, m.text, 'not sent: ' + e.message);
+          m.set(Date.now(), m.text, 'not sent: ' + e.message);
           if (!$('talktxt').value.trim()) $('talktxt').value = m.text;
           done = true;
         }
       }
     }
-    if (!done) m.set(m.when, m.text, 'stopped');
+    if (!done) m.set(Date.now(), m.text, 'stopped');
   }
   outRunning = false;
   if (outQueue.length) outRun();
@@ -2873,11 +2900,10 @@ function outSend() {
   if (!text || !$('voice').value) return;
   $('talktxt').value = '';
   const when = Date.now();
-  outQueue.push({ text: text, when: when, set: msgRow($('outlist'), when, text, 'queued') });
+  outQueue.push({ text: text, when: when, set: msgRow('out', when, text, 'queued') });
   outRun();
 }
 $('talksend').onclick = outSend;
-$('outclear').onclick = () => [...$('outlist').children].forEach(d => { if (!d.dataset.busy) d.remove(); });
 function stored(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (e) { return fallback; }
 }
@@ -3036,9 +3062,10 @@ $('ph-save').onclick = async () => {
 function fitTalk() {
   const el = $('pg-talk');
   if (el.hidden) return;
-  el.style.height = Math.max(700, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
+  el.style.height = Math.max(document.querySelector('.talkfoot').offsetHeight + 280, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
+new ResizeObserver(fitTalk).observe(document.querySelector('.talkfoot'));
 const hdr = document.querySelector('header');
 new ResizeObserver(() => document.documentElement.style.setProperty('--hdrh', hdr.offsetHeight + 'px')).observe(hdr);
 const meterPos = v => Math.min(100, Math.sqrt(Math.max(0, v) / 16000) * 100);
@@ -3104,7 +3131,7 @@ showFloor();
 $('rxfloor').oninput = () => { showFloor(); store('piperFloor', Number($('rxfloor').value)); };
 $('talkstop').onclick = async () => {
   outGen++;
-  outQueue.splice(0).forEach(m => m.set(m.when, m.text, 'stopped'));
+  outQueue.splice(0).forEach(m => m.set(Date.now(), m.text, 'stopped'));
   try { await post('/api/cancel'); await post('/api/radio/tx/stop'); } catch (e) {}
 };
 const rxRows = new Map();
@@ -3112,16 +3139,17 @@ let rxTimer = null;
 let rxBusy = false;
 let rxPrimed = false;
 let rxFloor = Number(stored('piperRxFloor', 0)) || 0;
-$('rxclear').onclick = () => {
+$('talkclear').onclick = () => {
+  if (typingEnd) typingEnd();
+  [...$('talk').children].forEach(d => { if (!d.dataset.busy) d.drop(); });
   if (!rxRows.size) return;
   rxFloor = Math.max(...rxRows.keys()) + 1;
   store('piperRxFloor', rxFloor);
   rxRows.clear();
-  $('rxlist').textContent = '';
   lagLast = null;
   showLag(null);
 };
-function netShow() { $('rxlist').classList.toggle('net', $('rxnet').checked); }
+function netShow() { $('talk').classList.toggle('net', $('rxnet').checked); }
 $('rxnet').checked = stored('piperNet', false) === true;
 $('rxnet').onchange = () => { store('piperNet', $('rxnet').checked); netShow(); };
 netShow();
@@ -3130,14 +3158,13 @@ function talkText() {
   const stamp = w => { const d = new Date(w); const two = n => String(n).padStart(2, '0');
     return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); };
   const lines = [];
-  for (const [list, who] of [['outlist', 'OUT'], ['rxlist', 'IN ']])
-    for (const d of $(list).children) {
-      const said = d.said();
-      if (said.text === '...') continue;
-      const state = who === 'OUT' ? said.head.split(' - ').slice(1).join(' - ') : '';
-      lines.push({ when: said.when, line: stamp(said.when) + '  ' + who + '  ' + said.text + (state && state !== 'sent' ? ' (' + state + ')' : '') });
-    }
-  return lines.sort((a, b) => a.when - b.when).map(x => x.line).join('\n');
+  for (const d of $('talk').children) {
+    const said = d.said();
+    if (said.text === '...') continue;
+    const state = said.who === 'out' && said.state !== 'sent' ? ' (' + said.state + ')' : '';
+    lines.push(stamp(said.when) + '  ' + (said.who === 'out' ? 'OUT' : 'IN ') + '  ' + said.text + state);
+  }
+  return lines.join('\n');
 }
 $('talksave').onclick = async () => {
   const text = talkText();
@@ -3171,18 +3198,19 @@ async function rxPoll() {
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
-      const state = i.state === 'waiting' ? 'transcribing' : i.secs + ' s, read in ' + i.took + ' s' + (i.late >= 15 ? ', ' + i.late + ' s behind' : '');
+      const state = i.state === 'waiting' ? 'transcribing' : '';
+      const note = i.state === 'waiting' ? '' : i.secs + ' s, read in ' + i.took + ' s' + (i.late >= 15 ? ', ' + i.late + ' s behind' : '');
       let row = rxRows.get(i.id);
       if (!row) {
-        row = { set: msgRow($('rxlist'), i.time * 1000, text, state) };
+        row = { set: msgRow('in', i.time * 1000, text, state) };
         rxRows.set(i.id, row);
       }
       if (row.state === 'done') continue;
       row.state = i.state;
-      row.set(i.time * 1000, text, state);
+      row.set(i.time * 1000, text, state, note);
       row.set.body.parentElement.classList.toggle('cont', !!i.cont);
       if (i.state === 'done') heardCall(text);
-      if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
+      if (rxPrimed && i.state === 'done') typeIn($('talk'), row.set.body, text);
     }
     rxPrimed = true;
     const waiting = j.items.filter(i => i.state === 'waiting' && i.id >= rxFloor);
