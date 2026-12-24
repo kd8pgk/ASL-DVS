@@ -1,6 +1,11 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_14_20261223.py`.
+Current file: `piper_dashboard_v0_9_15_20261223.py`.
+
+## 0.9.15 (2026-12-23)
+
+- **Incoming text catches up.** Each run of the speech engine costs about the same for 2 seconds of speech as for 25, so reading one small piece at a time could fall minutes behind. Everything waiting is now read in one run, up to 28 seconds.
+- Each block shows how long it took to read, and how far behind it is when that is 15 seconds or more.
 
 ## 0.9.14 (2026-12-23)
 
