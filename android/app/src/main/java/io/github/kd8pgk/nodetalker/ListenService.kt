@@ -336,7 +336,7 @@ class ListenService : Service() {
         val backoff = Backoff(2000L)
         while (talkWanted && g == talkGen) {
             var upMs = 0L
-            val n = NodeRoute.pick(home)
+            val n = NodeRoute.pick(NodeStore.get(this, home.id) ?: home)
             val c = WsClient(n, CookieManager.getInstance().getCookie(n.origin))
             try {
                 c.connect()
@@ -646,7 +646,7 @@ class ListenService : Service() {
         val backoff = Backoff(1000L)
         while (live(g)) {
             var upMs = 0L
-            val n = NodeRoute.pick(home)
+            val n = NodeRoute.pick(NodeStore.get(this, home.id) ?: home)
             try {
                 val cookie = CookieManager.getInstance().getCookie(n.origin)
                 connectAt = SystemClock.elapsedRealtime()
@@ -755,7 +755,7 @@ class ListenService : Service() {
                 val beat = beats % STATS_BEAT_EVERY == 0
                 ListenLog.flush(this)
                 val snap = stats.take(beat, netInfo?.take().orEmpty()) ?: continue
-                val n = NodeRoute.pick(home)
+                val n = NodeRoute.pick(NodeStore.get(this, home.id) ?: home)
                 val cookie = CookieManager.getInstance().getCookie(n.origin)
                 val t0 = SystemClock.elapsedRealtime()
                 when (RxReport.send(n, cookie, snap)) {
