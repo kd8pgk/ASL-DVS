@@ -1,6 +1,10 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_21_20261224.py`.
+Current file: `piper_dashboard_v0_9_22_20261224.py`.
+
+## 0.9.22 (2026-12-24)
+
+- **Flash on incoming signal**, on by default: when a signal starts, an amber border labelled INCOMING SIGNAL pulses three times and stays until the signal stops, and the browser tab's title shows SIGNAL. It works on the other Pi-Piper tabs once Talk has been opened.
 
 ## 0.9.21 (2026-12-24)
 

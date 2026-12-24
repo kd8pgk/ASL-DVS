@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.21"
+VERSION = "0.9.22"
 
 import argparse
 import configparser
@@ -1569,6 +1569,11 @@ a { color: var(--blue); }
 .msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
 .msgs .live{font-size:1.45rem;line-height:1.35}
+#alert{position:fixed;inset:0;z-index:200;pointer-events:none;border:12px solid var(--amber);animation:pulse 1s ease-in-out 3}
+#alert[hidden]{display:none}
+#alert span{position:absolute;bottom:0;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--amber);color:#000;font-weight:bold;letter-spacing:.2em;padding:.5rem 1rem .25rem;border-radius:8px 8px 0 0}
+@keyframes pulse{50%{border-color:transparent}}
+@media (prefers-reduced-motion:reduce){#alert{animation:none}}
 .checkline{display:flex;align-items:center;gap:.5rem}.checkline input{width:auto;margin:0;flex:none}
 .msgs.net>div{border-top:1px solid var(--border);padding-top:.4rem;font-size:1.1rem;line-height:1.45}
 .msgs.net>div>span{font-weight:bold}
@@ -1603,6 +1608,7 @@ a { color: var(--blue); }
   </div>
   <div class="hdr-right"><div class="hdr-ver">v__VERSION__</div><button id="logout" class="sec" hidden>Sign out</button></div>
 </header>
+<div id="alert" hidden><span>INCOMING SIGNAL</span></div>
 <div class="wrap">
 <div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-cfg" class="tab">Settings</button></div>
 <div id="pg-run">
@@ -1733,6 +1739,7 @@ a { color: var(--blue); }
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
+<label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label for="rxquiet">Split level <span id="rxquietv"></span></label>
 <input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
@@ -2719,9 +2726,25 @@ let meterTimer = null;
 let meterBusy = false;
 let peakValue = 0;
 let peakAt = 0;
+const PAGE_TITLE = document.title;
+const ALERT_QUIET_MS = 3000;
+let heardAt = 0;
+function alertShow(on) {
+  $('alert').hidden = !on;
+  document.title = on ? '\u25cf SIGNAL - ' + PAGE_TITLE : PAGE_TITLE;
+}
+function alertFeed(keyed) {
+  const now = Date.now();
+  if (keyed) {
+    if (now - heardAt > ALERT_QUIET_MS && $('rxalert').checked) alertShow(true);
+    heardAt = now;
+  } else if (now - heardAt > ALERT_QUIET_MS && !$('alert').hidden) alertShow(false);
+}
+$('rxalert').checked = stored('piperAlert', true) !== false;
+$('rxalert').onchange = () => { store('piperAlert', $('rxalert').checked); if (!$('rxalert').checked) alertShow(false); };
 async function meterPoll() {
   clearTimeout(meterTimer);
-  if (meterBusy || $('pg-talk').hidden) return;
+  if (meterBusy || ($('pg-talk').hidden && !$('rxalert').checked)) return;
   meterBusy = true;
   let wait = 150;
   try {
@@ -2729,7 +2752,10 @@ async function meterPoll() {
     if (!j.ok) {
       $('mstate').textContent = j.reason;
       wait = 3000;
+      alertFeed(false);
     } else {
+      alertFeed(j.keyed);
+      if ($('pg-talk').hidden) wait = 500;
       const now = Date.now();
       if (j.level >= peakValue || now - peakAt > 2000) { peakValue = j.level; peakAt = now; }
       $('mfill').style.width = meterPos(j.level) + '%';
