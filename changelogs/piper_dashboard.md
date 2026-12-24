@@ -1,6 +1,12 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_24_20261224.py`.
+Current file: `piper_dashboard_v0_9_25_20261224.py`.
+
+## 0.9.25 (2026-12-24)
+
+- Transcribing keeps running on the node when you leave the Talk tab, hide the window or close the browser. It starts when the Talk tab is first opened.
+- A **Pause transcribing** button under the Noise floor slider stops it and starts it again. Resume starts from now; what was said while paused is not transcribed.
+- The node keeps the last 600 pieces of text.
 
 ## 0.9.24 (2026-12-24)
 
