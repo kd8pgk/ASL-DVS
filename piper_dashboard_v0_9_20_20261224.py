@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.9.15"
+VERSION = "0.9.20"
 
 import argparse
 import configparser
@@ -507,6 +507,23 @@ def list_voices(d):
     return out
 
 
+def stored_dir():
+    return Path(CFG["voices"]) / "storage"
+
+
+def configured_preload():
+    try:
+        return read_config().get("engine", "preload", fallback="")
+    except (OSError, ValueError, configparser.Error):
+        return ""
+
+
+def move_voice(name, src, dst):
+    dst.mkdir(mode=0o755, exist_ok=True)
+    for part in (name, name + ".json"):
+        os.replace(src / part, dst / part)
+
+
 def list_files(d, exts=None):
     items = []
     for p in Path(d).iterdir():
@@ -688,6 +705,8 @@ WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noder
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_KEEP = 50
+STT_NET_KEEP = 600
+STT_OVER_GAP_SEC = 1.5
 STT_BATCH_BYTES = 28 * 16000
 STT_WANTED_SEC = 90.0
 STT_POLL_SEC = 0.5
@@ -707,6 +726,14 @@ def mem_total_kb():
     return 0
 
 
+def stt_model_order():
+    try:
+        chosen = read_config().get("engine", "stt_model", fallback="")
+    except (OSError, ValueError, configparser.Error):
+        chosen = ""
+    return ("tiny.en", "base.en") if chosen == "tiny.en" else ("base.en", "tiny.en")
+
+
 def stt_engine():
     ram, cpus = mem_total_kb(), os.cpu_count() or 1
     if ram < STT_MIN_RAM_KB or cpus < STT_MIN_CPUS:
@@ -714,7 +741,7 @@ def stt_engine():
     exe = os.path.join(WHISPER_DIR, "whisper-cli")
     if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
         exe = shutil.which("whisper-cli") or ""
-    models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in ("tiny.en", "base.en")]
+    models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in stt_model_order()]
     model = next((m for m in models if os.path.isfile(m)), "")
     if not exe or not model:
         return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)."
@@ -723,6 +750,27 @@ def stt_engine():
 
 def stt_audio_ctx(pcm_bytes):
     return min(1500, max(768, pcm_bytes * 50 // 16000 + 128))
+
+
+def unloop(text, secs):
+    words = text.split()
+    keys = [w.lower().strip(".,!?") for w in words]
+    out, i = [], 0
+    while i < len(words):
+        for size in range(1, 13):
+            times = 1
+            while keys[i + times * size:i + (times + 1) * size] == keys[i:i + size]:
+                times += 1
+            if times >= (5 if size == 1 else 3):
+                out += words[i:i + size]
+                i += times * size
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    if len(out) < len(words) and len(words) > secs * 6 + 10:
+        return "(unclear audio)"
+    return " ".join(out)
 
 
 def run_stt(engine, pcm):
@@ -750,7 +798,7 @@ def run_stt(engine, pcm):
     if r.returncode != 0:
         raise RuntimeError("whisper-cli failed (exit %d)" % r.returncode)
     text = " ".join(r.stdout.decode("utf-8", "replace").split())
-    return re.sub(r"\[[^\]]*\]", "", text).strip()
+    return unloop(re.sub(r"\[[^\]]*\]", "", text).strip(), len(pcm) / 16000.0)
 
 
 def talker_level(quiet, floor):
@@ -763,7 +811,7 @@ def talker_level(quiet, floor):
     return {"ok": True, "keyed": bool(d.get("keyed")), "level": int(d.get("level", 0)), "pause": int(d.get("pause", 0))}
 
 
-def talker_clip(after, quiet=15, floor=400):
+def talker_clip(after, quiet=3, floor=750, net=False):
     info = tool_ports(TOOLS_DIR).get("nodetalker")
     if not info:
         return None, "Node Talker is not running on this node."
@@ -772,7 +820,7 @@ def talker_clip(after, quiet=15, floor=400):
             key = f.read().strip()
         conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=20)
         try:
-            conn.request("POST", "/api/local/rx", json.dumps({"after": after, "quiet": quiet, "floor": floor}),
+            conn.request("POST", "/api/local/rx", json.dumps({"after": after, "quiet": quiet, "floor": floor, "net": net}),
                          {"Content-Type": "application/json", "X-ASL-DVS-Local-Key": key})
             resp = conn.getresponse()
             kind = resp.getheader("Content-Type", "")
@@ -799,11 +847,13 @@ class Listener:
         self.wanted = 0.0
         self.after = 0
         self.note = ""
-        self.quiet = 15
-        self.floor = 400
+        self.quiet = 3
+        self.floor = 750
         self.thread = None
         self.engine = None
         self.held = None
+        self.net = False
+        self.end = 0.0
 
     def view(self, after):
         engine, reason = stt_engine()
@@ -824,7 +874,8 @@ class Listener:
                 time.sleep(STT_POLL_SEC)
 
     def fetch(self, after):
-        clip, note = talker_clip(after, self.quiet, self.floor)
+        extra = {"net": True} if self.net else {}
+        clip, note = talker_clip(after, self.quiet, self.floor, **extra)
         with self.lock:
             self.note = note
         return clip
@@ -842,15 +893,17 @@ class Listener:
             more = self.fetch(last)
             if more is None:
                 break
-            if len(pcm) + len(more[2]) > STT_BATCH_BYTES:
+            if len(pcm) + len(more[2]) > STT_BATCH_BYTES or (self.net and more[1] - end > STT_OVER_GAP_SEC):
                 self.held = more
                 break
             last, end = more[0], more[1] + len(more[2]) / 16000.0
             pcm += more[2]
-        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting"}
+        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting",
+                "cont": when - self.end <= STT_OVER_GAP_SEC}
+        self.end = end
         with self.lock:
             self.after = last
-            self.items = (self.items + [item])[-STT_KEEP:]
+            self.items = (self.items + [item])[-(STT_NET_KEEP if self.net else STT_KEEP):]
         began = time.monotonic()
         try:
             text = run_stt(self.engine, pcm)
@@ -1488,6 +1541,7 @@ ul { padding-left: 1.1rem; }
 li { margin: .25rem 0; }
 a { color: var(--blue); }
 .vrow { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
+.vrow span { min-width: 0; overflow-wrap: anywhere; }
 .vrow button { width: auto; margin: 0; padding: .2rem .7rem; font-size: .77rem; color: var(--teal); border-color: var(--teal-dim); }
 #outs { list-style: none; padding: 0; }
 .orow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
@@ -1505,14 +1559,20 @@ a { color: var(--blue); }
 .lv-restricted { color: var(--red); border-color: var(--red-dim); }
 .lv-unknown { color: var(--amber); border-color: var(--amber); }
 #logout{width:auto;margin:.2rem 0 0;padding:.15rem .6rem;font-size:.72rem}
-.tabs{display:flex;gap:.4rem}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
-#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.55rem;min-height:56rem}
-.talkcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
+.tabs{display:flex;gap:.4rem;position:sticky;top:var(--hdrh,3.5rem);z-index:99;background:var(--bg);padding:.35rem 0}.tab{flex:1;margin:0}.tab.on{color:var(--amber);border-color:var(--amber)}
+#pg-talk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(12rem,1fr) auto;column-gap:.55rem;min-height:56rem}
+.talkcol{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:.6rem .7rem .7rem}
 .talkhead{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:.72rem;letter-spacing:.28em;text-transform:uppercase}
-.talkhead button{width:auto;margin:0;padding:.15rem .6rem;font-size:.72rem}
-.msgs{flex:1;min-height:12rem;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
-.msgs>:first-child{margin-top:auto}
+.savebar{display:flex;justify-content:flex-end;gap:.4rem}.savebar .clearbtn{margin-left:0}
+.clearbtn{width:auto;align-self:flex-end;display:block;margin:.3rem 0 .3rem auto;padding:.15rem .6rem;font-size:.72rem}
+.msgs{min-height:0;overflow-y:auto;display:flex;flex-direction:column;overflow-wrap:anywhere}
 .msgs>*{flex-shrink:0}
+.msgs .live{font-size:1.45rem;line-height:1.35}
+.checkline{display:flex;align-items:center;gap:.5rem}.checkline input{width:auto;margin:0;flex:none}
+.msgs.net>div{border-top:1px solid var(--border);padding-top:.4rem;font-size:1.1rem;line-height:1.45}
+.msgs.net>div>span{font-weight:bold}
+.msgs.net>div.cont{border-top:0;padding-top:0;margin-top:-.3rem!important}
+.msgs.net>div.cont>span{display:none}
 #talktxt{min-height:0;margin-top:0}
 .meterhead{display:flex;justify-content:space-between;font-size:.9rem;font-weight:bold;letter-spacing:.15em;margin-top:.5rem}
 .meterhead.on{color:var(--green)}
@@ -1525,7 +1585,7 @@ a { color: var(--blue); }
 .phrow{display:flex;gap:.4rem;margin-top:.35rem}
 .phrow input{flex:1}
 .phrow button{width:auto;margin:0;padding:.25rem .7rem}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);height:auto!important}.msgs{flex:none;height:40vh}}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.talkcol{display:flex;flex-direction:column;grid-row:auto}.msgs{height:40vh}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1559,6 +1619,10 @@ a { color: var(--blue); }
 <div><label for="cq">Search</label><input id="cq" type="text" placeholder="lessac, medium..."></div>
 </div>
 <div id="clist"></div>
+<button id="vstore" class="sec">Move other voices to storage</button>
+<div class="small">Keeps only the preload voice (chosen on the Settings tab) in use. Stored voices can be brought back.</div>
+<div class="small" id="vstoremsg"></div>
+<div id="vstored"></div>
 </fieldset>
 <fieldset id="liccard"><legend>License check</legend>
 <div id="lictxt">Rough check of the installed engine and voices: local package data, PyPI, and each voice's model card. Not legal advice.</div>
@@ -1641,8 +1705,10 @@ a { color: var(--blue); }
 
 <div id="pg-talk" hidden>
 <div class="talkcol">
-<div class="talkhead"><span>Outgoing</span><button id="outclear" class="sec">Clear</button></div>
+<div class="talkhead"><span>Outgoing</span></div>
 <div id="outlist" class="msgs"></div>
+<div class="talkfoot">
+<button id="outclear" class="sec clearbtn">Clear outgoing</button>
 <label for="talktxt">Message (only Send transmits; voice from the Run tab)</label>
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div></div>
@@ -1655,18 +1721,24 @@ a { color: var(--blue); }
 <div class="phrow"><input id="ph4" type="text" maxlength="200" autocomplete="off" placeholder="Phrase 5"><button class="sec phadd" data-n="4">Add</button></div>
 </fieldset>
 </div>
+</div>
 <div class="talkcol">
-<div class="talkhead"><span>Incoming</span><button id="rxclear" class="sec">Clear</button></div>
-<div class="small" id="rxnote"></div>
+<div class="talkhead"><span>Incoming</span></div>
 <div id="rxlist" class="msgs"></div>
+<div class="talkfoot">
+<div class="savebar"><button id="talksave" class="sec clearbtn">Save text</button><button id="rxclear" class="sec clearbtn">Clear incoming</button></div>
+<div class="small" id="savemsg" role="status"></div>
+<div class="small" id="rxnote"></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="small">White: peak. Yellow: pause line.</div>
+<label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label for="rxquiet">Split level <span id="rxquietv"></span></label>
-<input id="rxquiet" type="range" min="3" max="50" step="1" value="15">
+<input id="rxquiet" type="range" min="3" max="50" step="1" value="3">
 <label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
-<input id="rxfloor" type="range" min="50" max="3000" step="50" value="400">
+<input id="rxfloor" type="range" min="50" max="3000" step="50" value="750">
 <div class="small">Right: splits more. Left: chops less.</div>
+</div>
 </div>
 </div>
 
@@ -1678,6 +1750,9 @@ a { color: var(--blue); }
 <fieldset><legend>Engine and voices</legend>
 <label><input id="cf-cuda" type="checkbox"> Use GPU (needs onnxruntime-gpu)</label>
 <label for="cf-preload">Preload voice at start</label><select id="cf-preload"></select>
+<label for="cf-stt">Speech to text model (incoming)</label>
+<select id="cf-stt"><option value="base.en">base.en - more accurate</option><option value="tiny.en">tiny.en - faster, many more mistakes</option></select>
+<div class="small">If the chosen model is not installed, the other is used. Install models on Node Recorder's Setup tab.</div>
 <label for="cf-vbase">Voice catalog URL</label><input id="cf-vbase" type="text" maxlength="300">
 </fieldset>
 <fieldset><legend>Save output to Pibrary</legend>
@@ -1773,9 +1848,38 @@ async function loadVoices() {
   sel.textContent = '';
   if (!voices.length) opt(sel, '', '(no voices found)');
   voices.forEach(v => opt(sel, v.name, v.name));
+  const keep = voices.find(v => v.preload);
   if (prev && voices.some(v => v.name === prev)) sel.value = prev;
+  else if (keep) sel.value = keep.name;
   updateSpeakers();
 }
+async function loadStored() {
+  const names = await getJSON('/api/voices/stored');
+  const box = $('vstored');
+  box.textContent = names.length ? 'In storage:' : '';
+  names.forEach(n => {
+    const d = document.createElement('div');
+    d.className = 'vrow';
+    const t = document.createElement('span');
+    t.textContent = n;
+    const b = document.createElement('button');
+    b.textContent = 'Bring back';
+    b.onclick = () => voiceMove('/api/voices/restore', { name: n });
+    d.append(t, b);
+    box.appendChild(d);
+  });
+}
+async function voiceMove(url, body) {
+  try {
+    $('vstoremsg').textContent = (await post(url, body)).message;
+    await loadVoices();
+    await loadStored();
+    if (cat.length) await loadCatalog(false);
+  } catch (e) {
+    $('vstoremsg').textContent = e.message;
+  }
+}
+$('vstore').onclick = () => voiceMove('/api/voices/store');
 async function loadFiles(selectName) {
   const files = await getJSON('/api/files');
   const sel = $('file');
@@ -2392,6 +2496,7 @@ function fillSettingLists(c) {
   const voices = [['', 'None']].concat(c.voices.map(n => [n, n]));
   if (c.preload && !c.voices.includes(c.preload)) voices.push([c.preload, c.preload + ' (not installed)']);
   fillSelect($('cf-preload'), voices, c.preload);
+  $('cf-stt').value = c.stt_model;
   const t = c.talker_node;
   const nodes = [['', 'Off'], [t, t + ' - Node Talker (recommended)' + (c.rpt_nodes.includes(t) ? '' : ', not set up yet')]];
   c.rpt_nodes.filter(n => n !== t).forEach(n => nodes.push([n, n]));
@@ -2438,7 +2543,7 @@ async function saveConfig(extra) {
     host: $('cf-host').value, port: $('cf-port').value, cuda: $('cf-cuda').checked,
     preload: $('cf-preload').value, voices_base: $('cf-vbase').value, nodes: $('cf-nodes').value,
     sounds_dir: $('cf-sounds').value, max_seconds: $('cf-maxs').value, asterisk_cmd: $('cf-ast').value,
-    pibrary_root: $('cf-pib').value
+    pibrary_root: $('cf-pib').value, stt_model: $('cf-stt').value
   };
   Object.assign(body, extra || {});
   const r = await fetch('/api/config', {
@@ -2459,7 +2564,11 @@ async function saveConfig(extra) {
 $('cf-save').onclick = async () => {
   try {
     const j = await saveConfig();
-    if (j) cfgMsg(j.message, false);
+    if (j) {
+      cfgMsg(j.message, false);
+      $('voice').value = $('cf-preload').value;
+      await loadVoices();
+    }
   } catch (e) {
     cfgMsg('Save failed: ' + e.message, true);
   }
@@ -2491,13 +2600,35 @@ function msgRow(list, when, text, state) {
   const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.append(d);
   const set = (w, x, s) => {
+    d.dataset.when = new Date(w).getTime();
     t.textContent = new Date(w).toLocaleTimeString() + (s ? ' - ' + s : '');
     b.textContent = x;
     d.dataset.busy = ['queued', 'making speech', 'waiting for the channel', 'on air'].includes(s) ? '1' : '';
   };
   set(when, text, state);
+  d.said = () => ({ when: Number(d.dataset.when), head: t.textContent, text: b.textContent });
   if (low) list.scrollTop = list.scrollHeight;
+  set.body = b;
   return set;
+}
+let typingEnd = null;
+function typeIn(list, body, text) {
+  if (typingEnd) typingEnd();
+  const words = text.split(' ');
+  let n = 0;
+  let timer = null;
+  const show = (part, live) => {
+    const low = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    body.className = live ? 'live' : '';
+    body.textContent = part;
+    if (low) list.scrollTop = list.scrollHeight;
+  };
+  typingEnd = () => { clearTimeout(timer); typingEnd = null; show(text, false); };
+  const step = () => {
+    show(words.slice(0, ++n).join(' '), true);
+    timer = setTimeout(n < words.length ? step : typingEnd, n < words.length ? 220 : 4000);
+  };
+  step();
 }
 const BUSY_WORDS = ['channel is busy', 'already transmitting', 'already being sent', 'engine busy'];
 async function outRun() {
@@ -2580,6 +2711,8 @@ function fitTalk() {
   el.style.height = Math.max(900, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
 }
 window.addEventListener('resize', fitTalk);
+const hdr = document.querySelector('header');
+new ResizeObserver(() => document.documentElement.style.setProperty('--hdrh', hdr.offsetHeight + 'px')).observe(hdr);
 const meterPos = v => Math.min(100, Math.sqrt(Math.max(0, v) / 16000) * 100);
 let meterTimer = null;
 let meterBusy = false;
@@ -2615,11 +2748,11 @@ async function meterPoll() {
   meterTimer = setTimeout(meterPoll, wait);
 }
 const showQuiet = () => { $('rxquietv').textContent = $('rxquiet').value + '%'; };
-$('rxquiet').value = stored('piperQuiet', 15);
+$('rxquiet').value = stored('piperQuiet', 3);
 showQuiet();
 $('rxquiet').oninput = () => { showQuiet(); store('piperQuiet', Number($('rxquiet').value)); };
 const showFloor = () => { $('rxfloorv').textContent = $('rxfloor').value; };
-$('rxfloor').value = stored('piperFloor', 400);
+$('rxfloor').value = stored('piperFloor', 750);
 showFloor();
 $('rxfloor').oninput = () => { showFloor(); store('piperFloor', Number($('rxfloor').value)); };
 $('talkstop').onclick = async () => {
@@ -2630,6 +2763,7 @@ $('talkstop').onclick = async () => {
 const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
+let rxPrimed = false;
 let rxFloor = Number(stored('piperRxFloor', 0)) || 0;
 $('rxclear').onclick = () => {
   if (!rxRows.size) return;
@@ -2638,6 +2772,38 @@ $('rxclear').onclick = () => {
   rxRows.clear();
   $('rxlist').textContent = '';
 };
+function netShow() { $('rxlist').classList.toggle('net', $('rxnet').checked); }
+$('rxnet').checked = stored('piperNet', false) === true;
+$('rxnet').onchange = () => { store('piperNet', $('rxnet').checked); netShow(); };
+netShow();
+function talkText() {
+  if (typingEnd) typingEnd();
+  const stamp = w => { const d = new Date(w); const two = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); };
+  const lines = [];
+  for (const [list, who] of [['outlist', 'OUT'], ['rxlist', 'IN ']])
+    for (const d of $(list).children) {
+      const said = d.said();
+      if (said.text === '...') continue;
+      const state = who === 'OUT' ? said.head.split(' - ').slice(1).join(' - ') : '';
+      lines.push({ when: said.when, line: stamp(said.when) + '  ' + who + '  ' + said.text + (state && state !== 'sent' ? ' (' + state + ')' : '') });
+    }
+  return lines.sort((a, b) => a.when - b.when).map(x => x.line).join('\n');
+}
+$('talksave').onclick = async () => {
+  const text = talkText();
+  if (!text) { $('savemsg').textContent = 'Nothing to save yet.'; return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'text/plain' }));
+  a.download = 'talk-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  try {
+    $('savemsg').textContent = (await post('/api/talk/save', { text: text + '\n' })).message;
+  } catch (e) {
+    $('savemsg').textContent = 'Downloaded, but not saved on the node: ' + e.message;
+  }
+};
 async function rxPoll() {
   clearTimeout(rxTimer);
   if (rxBusy || $('pg-talk').hidden) return;
@@ -2645,7 +2811,7 @@ async function rxPoll() {
   try {
     const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
     const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
-    const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last));
+    const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last) + ($('rxnet').checked ? '&net=1' : ''));
     $('rxnote').textContent = j.reason || (j.available ? 'Listening while this tab is open. Text appears a piece at a time while the other station talks.' : '');
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
@@ -2656,9 +2822,13 @@ async function rxPoll() {
         row = { set: msgRow($('rxlist'), i.time * 1000, text, state) };
         rxRows.set(i.id, row);
       }
+      if (row.state === 'done') continue;
       row.state = i.state;
       row.set(i.time * 1000, text, state);
+      row.set.body.parentElement.classList.toggle('cont', !!i.cont);
+      if (rxPrimed && i.state === 'done') typeIn($('rxlist'), row.set.body, text);
     }
+    rxPrimed = true;
   } catch (e) {
     $('rxnote').textContent = 'Could not check for incoming: ' + e.message;
   }
@@ -2672,6 +2842,7 @@ $('logout').onclick = async () => {
 (async () => {
   try {
     await loadVoices();
+    await loadStored();
     await loadFiles();
     await loadOutputs();
   } catch (e) {
@@ -2803,7 +2974,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION), "lg-pw"), "lg-pw"),
                        "text/html; charset=utf-8")
         elif path == "/api/voices":
-            self._json(200, list_voices(CFG["voices"]))
+            keep = configured_preload()
+            self._json(200, [dict(v, preload=v["name"] == keep) for v in list_voices(CFG["voices"])])
+        elif path == "/api/voices/stored":
+            self._json(200, [v["name"] for v in list_voices(stored_dir())])
         elif path == "/api/files":
             self._json(200, list_files(CFG["workdir"], TEXT_EXTS))
         elif path == "/api/outputs":
@@ -2841,6 +3015,7 @@ class Handler(BaseHTTPRequestHandler):
             floor = query.get("floor", [""])[0]
             if floor.isdigit():
                 LISTENER.floor = min(3000, max(50, int(floor)))
+            LISTENER.net = "net=1" in urlparse(self.path).query.split("&")
             self._json(200, LISTENER.view(int(after) if after.isdigit() else 0))
         elif path == "/api/progress":
             self._json(200, prog_snapshot())
@@ -2905,6 +3080,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_export(raw)
         if path == "/api/output/delete":
             return self.handle_output_delete(raw)
+        if path == "/api/talk/save":
+            return self.handle_talk_save(raw)
         if path == "/api/radio/tx":
             return self.handle_radio_tx(raw)
         if path == "/api/radio/tx/stop":
@@ -2919,6 +3096,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_install_engine()
         if path == "/api/install/voice":
             return self.handle_install_voice(raw)
+        if path == "/api/voices/store":
+            return self.handle_voices_store()
+        if path == "/api/voices/restore":
+            return self.handle_voice_restore(raw)
         self._json(404, {"error": "not found"})
 
     def handle_config_get(self):
@@ -2957,7 +3138,9 @@ class Handler(BaseHTTPRequestHandler):
             _atomic_write(CONFIG_PATH, config_text(vals, old), 0o644)
         except OSError as e:
             return self._json(500, {"message": "could not write %s: %s" % (CONFIG_PATH, e)})
-        self._json(200, {"ok": True, "message": "Saved. Restart the service to apply."})
+        if vals["preload"] and ENG is not None and ENGINE_ERR is None:
+            threading.Thread(target=preload_voice, args=(vals["preload"],), daemon=True).start()
+        self._json(200, {"ok": True, "message": "Saved. The preload voice is in use now; restart for server changes."})
 
     def handle_restart(self):
         if not os.environ.get("INVOCATION_ID"):
@@ -2984,7 +3167,7 @@ class Handler(BaseHTTPRequestHandler):
             data = fetch_catalog(force)
         except Exception as e:
             return self._json(502, {"error": "catalog fetch failed: %s: %s" % (type(e).__name__, e)})
-        have = {v["name"] for v in list_voices(CFG["voices"])}
+        have = {v["name"] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}
         out = [{"key": e["key"], "lang": e["lang"], "lang_name": e["lang_name"],
                 "name": e["name"], "quality": e["quality"], "speakers": e["speakers"],
                 "mb": round(sum(f[1] for f in e["files"]) / 1048576, 1),
@@ -3008,6 +3191,32 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(409, {"error": "another install is running"})
         self._json(202, {"ok": True})
 
+    def handle_voices_store(self):
+        keep = configured_preload()
+        names = [v["name"] for v in list_voices(CFG["voices"])]
+        if keep not in names:
+            return self._json(409, {"message": "Choose a voice under Preload voice at start and save first."})
+        others = [n for n in names if n != keep]
+        try:
+            for name in others:
+                move_voice(name, Path(CFG["voices"]), stored_dir())
+        except OSError as e:
+            return self._json(500, {"message": "could not move the voices: %s" % e})
+        self._json(200, {"ok": True, "message": "Moved %d to storage. Kept %s." % (len(others), keep)})
+
+    def handle_voice_restore(self, raw):
+        try:
+            name = str(json.loads(raw.decode("utf-8")).get("name", ""))
+        except (ValueError, AttributeError):
+            return self._json(400, {"message": "bad request"})
+        if name not in [v["name"] for v in list_voices(stored_dir())]:
+            return self._json(400, {"message": "that voice is not in storage"})
+        try:
+            move_voice(name, stored_dir(), Path(CFG["voices"]))
+        except OSError as e:
+            return self._json(500, {"message": "could not move the voice: %s" % e})
+        self._json(200, {"ok": True, "message": "Brought back " + name})
+
     def handle_install_voice(self, raw):
         try:
             key = str(json.loads(raw.decode("utf-8")).get("key", ""))
@@ -3015,7 +3224,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad request"})
         if (CAT["data"] or {}).get(key) is None:
             return self._json(400, {"error": "unknown voice (refresh the catalog)"})
-        if key in {v["name"][:-5] for v in list_voices(CFG["voices"])}:
+        if key in {v["name"][:-5] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}:
             return self._json(409, {"error": "already installed"})
         if not start_job("voice", key, install_voice, key):
             return self._json(409, {"error": "another install is running"})
@@ -3064,6 +3273,22 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json(500, {"error": "write failed: %s" % e})
         self._json(200, {"name": out_name, "bytes": len(data)})
+
+    def handle_talk_save(self, raw):
+        try:
+            text = str(json.loads(raw.decode("utf-8"))["text"])
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"message": "bad request"})
+        if not text.strip():
+            return self._json(400, {"message": "nothing to save"})
+        folder, note = talk_save_dir()
+        name = "talk-%s.txt" % time.strftime("%Y%m%d-%H%M%S")
+        try:
+            _atomic_write(os.path.join(folder, name), text, 0o644)
+        except (OSError, UnicodeError) as e:
+            return self._json(500, {"message": "could not save: %s" % e})
+        where = "Pibrary, Books, Talk" if not note else "%s. Saved on the node in %s" % (note, folder)
+        self._json(200, {"ok": True, "name": name, "message": "Saved %s: %s" % (name, where)})
 
     def handle_radio_play(self, raw):
         if not radio_enabled():
@@ -3512,6 +3737,43 @@ def run_selftests():
             ok = M.validate_config(dict(good, nodes="1234", sounds_dir="/var/lib/x", radio_confirm=True), cur)
             self.assertEqual(ok["nodes"], "1234")
 
+        def test_repeated_phrases_are_cut(self):
+            loop = "I'm still here. " * 40
+            self.assertEqual(M.unloop(loop, 2.5), "(unclear audio)")
+            self.assertEqual(M.unloop("go ahead go ahead go ahead over", 8), "go ahead over")
+            for said in ("CQ CQ CQ this is KD8PGK", "seven three, seven three"):
+                self.assertEqual(M.unloop(said, 4), said)
+
+        def test_unused_voices_go_to_storage(self):
+            saved, keep = dict(M.CFG), M.configured_preload
+            with tempfile.TemporaryDirectory() as d:
+                M.CFG["voices"] = d
+                for name in ("a.onnx", "b.onnx"):
+                    for part in (name, name + ".json"):
+                        Path(d, part).write_text("{}", encoding="utf-8")
+                try:
+                    M.configured_preload = lambda: "b.onnx"
+                    M.move_voice("a.onnx", Path(d), M.stored_dir())
+                    self.assertEqual([v["name"] for v in M.list_voices(d)], ["b.onnx"])
+                    self.assertEqual([v["name"] for v in M.list_voices(M.stored_dir())], ["a.onnx"])
+                finally:
+                    M.CFG.clear()
+                    M.CFG.update(saved)
+                    M.configured_preload = keep
+
+        def test_speech_model_defaults_to_base(self):
+            good = M.default_values("0.0.0.0", 8765)
+            self.assertEqual(good["stt_model"], "base.en")
+            self.assertIn("stt_model = tiny.en", M.config_text(dict(good, stt_model="tiny.en")))
+            with self.assertRaises(ValueError):
+                M.validate_config(dict(good, stt_model="large"), good)
+            saved = M.read_config
+            try:
+                M.read_config = lambda: M.configparser.ConfigParser()
+                self.assertEqual(M.stt_model_order()[0], "base.en")
+            finally:
+                M.read_config = saved
+
         def test_pibrary_output_falls_back_to_local(self):
             saved = dict(M.CFG)
             try:
@@ -3883,6 +4145,14 @@ def run_selftests():
             finally:
                 M.tool_ports, M.talker_call = saved
 
+        def test_talk_text_is_saved_on_the_node(self):
+            self.assertIn(self.call("POST", "/api/talk/save", {"text": "x"}, auth=False)[0], (401, 403))
+            self.assertEqual(self.call("POST", "/api/talk/save", {"text": " "})[0], 400)
+            c, j, _ = self.call("POST", "/api/talk/save", {"text": "2026-12-24 07:00:00  IN   hello\n"})
+            self.assertEqual(c, 200, j)
+            with open(os.path.join(M.CFG["outdir"], j["name"]), encoding="utf-8") as fh:
+                self.assertIn("hello", fh.read())
+
         def test_incoming_is_transcribed_once(self):
             saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, bytes(32000)), ""), (None, "")]
@@ -3906,6 +4176,22 @@ def run_selftests():
             finally:
                 M.LISTENER.wanted = -1e9
                 M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
+
+        def test_net_mode_keeps_overs_apart(self):
+            saved = (M.talker_clip, M.run_stt)
+            clips = {0: (1, 1000.0, bytes(160000)), 1: (2, 1010.0, bytes(160000)), 2: (3, 1040.0, bytes(160000))}
+            runs = []
+            M.talker_clip = lambda after, quiet, floor, net=False: (clips.get(after), "")
+            M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
+            try:
+                ear = M.Listener()
+                ear.net = True
+                while ear.step():
+                    pass
+                self.assertEqual(runs, [320000, 160000])
+                self.assertEqual([i["cont"] for i in ear.items], [False, False])
+            finally:
+                M.talker_clip, M.run_stt = saved
 
         def test_waiting_pieces_are_read_in_one_run(self):
             saved = (M.talker_clip, M.run_stt)
@@ -4149,7 +4435,8 @@ RE_ASTERISK = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
 
 def default_values(host, port):
     return {"host": host, "port": port, "cuda": False, "preload": "", "voices_base": VOICES_BASE,
-            "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": ""}
+            "nodes": "", "sounds_dir": "", "max_seconds": 60, "asterisk_cmd": "asterisk", "pibrary_root": "",
+            "stt_model": "base.en"}
 
 
 def read_config():
@@ -4187,6 +4474,7 @@ def config_values(cp):
         "port": cp.getint("server", "port", fallback=d["port"]),
         "cuda": cp.getboolean("engine", "cuda", fallback=d["cuda"]),
         "preload": cp.get("engine", "preload", fallback=d["preload"]),
+        "stt_model": cp.get("engine", "stt_model", fallback=d["stt_model"]),
         "voices_base": cp.get("catalog", "voices_base", fallback=d["voices_base"]),
         "nodes": cp.get("radio", "nodes", fallback=d["nodes"]),
         "sounds_dir": cp.get("radio", "sounds_dir", fallback=d["sounds_dir"]),
@@ -4200,7 +4488,8 @@ def config_text(v, text=""):
     sections = (("server", {"host": v["host"], "port": str(v["port"])}),
                 ("paths", {"voices": DATA_ROOT + "/voices", "workdir": DATA_ROOT + "/input",
                            "outdir": DATA_ROOT + "/output", "venv": DATA_ROOT + "/venv"}),
-                ("engine", {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"]}),
+                ("engine", {"cuda": "true" if v["cuda"] else "false", "preload": v["preload"],
+                            "stt_model": v["stt_model"]}),
                 ("catalog", {"voices_base": v["voices_base"]}),
                 ("radio", {"nodes": v["nodes"], "sounds_dir": v["sounds_dir"],
                            "max_seconds": str(v["max_seconds"]), "asterisk_cmd": v["asterisk_cmd"]}),
@@ -4229,6 +4518,9 @@ def validate_config(b, current):
     preload = str(b.get("preload", "")).strip()
     if not RE_PRELOAD.match(preload):
         raise ValueError("preload must be a voice .onnx file name, or blank")
+    stt = str(b.get("stt_model", "base.en")).strip()
+    if stt not in ("base.en", "tiny.en"):
+        raise ValueError("speech model must be base.en or tiny.en")
     vbase = str(b.get("voices_base", "")).strip().rstrip("/")
     if not re.match(r"^https?://[^\s]{1,300}$", vbase):
         raise ValueError("voice catalog must be an http or https URL")
@@ -4253,7 +4545,7 @@ def validate_config(b, current):
     pib = _clean_path(str(b.get("pibrary_root", "")).strip(), "Pibrary drive")
     return {"host": host, "port": port, "cuda": bool(b.get("cuda")), "preload": preload,
             "voices_base": vbase, "nodes": nodes, "sounds_dir": sounds, "max_seconds": maxs,
-            "asterisk_cmd": ast_cmd, "pibrary_root": pib}
+            "asterisk_cmd": ast_cmd, "pibrary_root": pib, "stt_model": stt}
 
 
 def pibrary_roots():
@@ -4284,6 +4576,27 @@ def pibrary_choices(current):
     if current and current not in [o["root"] for o in options]:
         options.append({"root": current, "label": current + " (not available now)"})
     return {"running": roots is not None, "options": options}
+
+
+def talk_save_dir():
+    try:
+        root = read_config().get("pibrary", "root", fallback="").strip()
+    except configparser.Error:
+        root = ""
+    note = "No Pibrary drive is chosen on Settings"
+    if root:
+        d = os.path.join(root, "books", "Talk")
+        if root in (pibrary_roots() or []) and os.path.isdir(root):
+            try:
+                os.makedirs(d, exist_ok=True)
+                if os.access(d, os.W_OK):
+                    return d, ""
+                note = d + " is not writable"
+            except OSError as e:
+                note = "cannot write to %s (%s)" % (d, e)
+        else:
+            note = "Pibrary or its drive is not available"
+    return CFG["outdir"], note
 
 
 def tts_output_dir():

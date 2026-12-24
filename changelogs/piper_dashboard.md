@@ -1,6 +1,34 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_9_15_20261223.py`.
+Current file: `piper_dashboard_v0_9_20_20261224.py`.
+
+## 0.9.20 (2026-12-24)
+
+- **Save text** beside Clear incoming puts both sides in one text file in time order, marked IN and OUT. It downloads to the computer and is saved in the Pibrary drive's `books/Talk` folder (on the node when no drive is chosen).
+
+## 0.9.19 (2026-12-24)
+
+- The **Run**, **Talk** and **Settings** tabs stay on screen while the page scrolls.
+- The **Clear** buttons are below the scrolling text.
+- Fixed: the sliders still started at 15% and 400; they now start at 3% and 750.
+- The **Net mode** box sits beside its label.
+
+## 0.9.18 (2026-12-24)
+
+- **Preload voice at start now takes effect.** It was loaded, then the Run and Talk tabs chose the first voice in the list and swapped it out. The preload voice is now the one selected, and saving it loads it at once.
+- **Net mode** check box under Incoming: Node Talker holds up to an hour of audio waiting to be read (needs Node Talker 0.17.18), each over is its own paragraph with its time in bold, and pieces of one over are joined.
+- **Voice storage.** On Run, Install engine / voices, **Move other voices to storage** puts every voice except the preload voice in `voices/storage`. **Bring back** returns one.
+
+## 0.9.17 (2026-12-24)
+
+- The incoming-audio sliders start at **Split level 3%** and **Noise floor 750**. A browser that has moved them keeps its own positions.
+- **Repeated phrases are cut.** The speech engine can loop on noise; a phrase repeated three or more times is shown once, and a block that is nothing but a loop says "(unclear audio)".
+
+## 0.9.16 (2026-12-23)
+
+- **Talk tab balanced.** Outgoing and Incoming text start at the same line at the top and scroll down to the same bottom line. The listening note moved below the incoming text.
+- **Incoming text arrives word by word** in large type, then settles into a normal block a few seconds later.
+- **Speech model choice** on Settings, Engine and voices. **base.en** is now used by default even when tiny.en is installed; tiny.en made too many mistakes.
 
 ## 0.9.15 (2026-12-23)
 
