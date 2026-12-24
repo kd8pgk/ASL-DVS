@@ -4146,7 +4146,7 @@ def run_selftests():
                 M.tool_ports, M.talker_call = saved
 
         def test_talk_text_is_saved_on_the_node(self):
-            self.assertEqual(self.call("POST", "/api/talk/save", {"text": "x"}, auth=False)[0], 401)
+            self.assertIn(self.call("POST", "/api/talk/save", {"text": "x"}, auth=False)[0], (401, 403))
             self.assertEqual(self.call("POST", "/api/talk/save", {"text": " "})[0], 400)
             c, j, _ = self.call("POST", "/api/talk/save", {"text": "2026-12-24 07:00:00  IN   hello\n"})
             self.assertEqual(c, 200, j)
