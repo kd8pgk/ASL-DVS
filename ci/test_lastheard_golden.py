@@ -327,10 +327,24 @@ const pw = require(process.env.PW_MODULE || 'playwright');
     r.act = await txt('#act .af');
     r.actLab = await txt('#act .lab');
     r.favs = await txt('#favl > *');
+    const rows = sel => p.evaluate(s => {
+      const f = [...document.querySelectorAll(s)], b = e => e.getBoundingClientRect(), q = (e, c) => e.querySelector(c), near = (x, y) => Math.abs(x - y) < 1.5;
+      return {text: f.map(e => e.textContent.replace(/\s+/g, ' ').trim()),
+        numberAtRightEdge: f.every(e => near(b(q(e, '.fn')).right, b(e).right - parseFloat(getComputedStyle(e).paddingRight))),
+        twoRows: f.every(e => b(q(e, '.fr')).top >= b(q(e, '.fl')).bottom - 1 && b(q(e, '.fl')).height < 1.6 * parseFloat(getComputedStyle(q(e, '.fl')).fontSize) &&
+          b(q(e, '.fr')).height < 2 * parseFloat(getComputedStyle(q(e, '.fr')).fontSize)),
+        callerAfterNetwork: f.every(e => !q(e, '.fw') || (near(b(q(e, '.fw')).top, b(q(e, '.fm')).top) && b(q(e, '.fw')).left > b(q(e, '.fm')).right)),
+        callerInFull: f.every(e => !q(e, '.fw') || q(e, '.fw').scrollWidth <= q(e, '.fw').clientWidth + 1)};
+    }, sel);
+    r.favCol = await rows('#favl .fv');
     await p.click('#act [data-actp]'); await p.waitForTimeout(150);
     r.paused = await txt('#act .lab');
     await p.click('#act [data-actp]'); await p.waitForTimeout(150);
     await p.click('#netsbtn'); r.menu = await txt('#menu [data-v]');
+    await p.click('#menu [data-v="p:favs"]'); await p.waitForTimeout(300);
+    r.favPage = await rows('#pgl .fv');
+    for (const nw of [320, w]) { await p.setViewportSize({width: nw, height: h}); await p.waitForTimeout(150); if (nw === 320) r.favPage320 = await rows('#pgl .fv'); }
+    await p.click('#netsbtn');
     await p.click('#menu [data-v="p:act"]'); await p.waitForTimeout(300);
     r.page = await txt('#pgl .af'); r.pgname = await txt('#pgname');
     await p.click('#pgtools [data-actp]'); await p.waitForTimeout(150);

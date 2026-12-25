@@ -3290,7 +3290,7 @@ class FavoritesCase(unittest.TestCase):
     def test_fit_from_averages(self):
         page = lh.PAGE
         for bit in ("function avgLen(", "function favFit(", "function actFit(",
-                    "grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start",
+                    ".fv{display:grid;grid-template-columns:minmax(0,1fr) auto;", "grid-row:1/3;justify-self:end;",
                     "--fit:clamp(13px,calc(100cqi / (var(--need,25) * .58)),18px)",
                     ".col.favcol{flex:1 1 0}", "#cols:empty{display:none}",
                     "#act{flex:1 1 0;min-width:0;container-type:inline-size;"):

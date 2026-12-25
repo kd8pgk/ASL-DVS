@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.83.1"
+VERSION = "0.83.2"
 DATE_STR = "2026-12-22"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -6954,16 +6954,18 @@ section.on{display:flex}
 @keyframes p{to{opacity:.55}}
 .col.favcol{flex:1 1 0}
 #cols:empty{display:none}
-#favl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));align-content:start;column-gap:12px}
-.fv{display:grid;grid-template-columns:fit-content(calc(var(--al,13) * 1ch + 1ch)) auto;justify-content:start;gap:2px 8px;align-items:center;padding:6px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
-.fv .fl{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;font-weight:700;line-height:1.25}
-.fv .fm{grid-column:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.75em;letter-spacing:.04em}
-.fv .fw{grid-column:1/-1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.75em}
-.fv .fn{grid-column:2;grid-row:1/3;justify-self:start;font-family:var(--mono);font-size:.82em;color:var(--cyan)}
-.fv .fn.tgb{min-height:30px;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#favl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));align-content:start;column-gap:12px}
+.fv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:6px 12px;border-bottom:1px solid #18283d;font-size:var(--fit)}
+.fv .fl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;line-height:1.25}
+.fv .fr{grid-column:1;display:flex;gap:.7em;min-width:0;color:var(--soft);font-size:.75em;white-space:nowrap}
+.fv .fm{flex:0 99999 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fv .fw{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.fv .fn{grid-column:2;grid-row:1/3;justify-self:end;font-family:var(--mono);font-size:.82em;color:var(--cyan)}
+.fv .fn.tgb{min-height:30px;max-width:9.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fv.live{background:rgba(0,255,176,.08);box-shadow:inset 4px 0 var(--green)}
 .fv.live .fn{color:var(--green);border-color:var(--green-dim)}
 .fv.live .fw{color:var(--green)}
+@container (max-width:340px){.favcol .fv .fn{grid-row:1}.favcol .fv .fr{grid-column:1/-1}.favcol .fv .fp{display:none}}
 .fv .fn.here{border-color:var(--green);color:var(--green)}
 @media (max-width:760px){#act,#act.w{flex:1 1 0;min-width:0;max-width:none;padding:0 6px 6px}#cols{flex:1 1 0}.col.favcol.w{flex:0 0 100%}#act .lab{margin:0 -6px;padding:12px 8px 10px}#cols{overflow-x:auto;scroll-snap-type:x mandatory}.col,.col.favcol{flex:0 0 100%;min-width:0;max-width:none;scroll-snap-align:start}}
 </style>
@@ -7103,13 +7105,13 @@ function favHtml(it,i,now){
   const h=favHeard(it),live=!!(h&&h.r.live),here=!!(S.favOn&&S.favOn.includes(i));
   const where=(FAVMODE[it.mode]||it.mode)+(it.net?' \u00b7 '+it.net:'');
   let w='';
-  if(live)w=(h.r.call||'on air')+' \u00b7 '+dfmt(Math.max(0,Math.round(now-h.r.t)));
-  else if(h)w='last '+(h.r.call?h.r.call+' ':'')+(h.r.tzq&&h.r.clock?h.r.clock:ago(Math.max(0,Math.round(now-(h.r.t||0)))));
-  const num=esc(favNum(it)),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+where+', '+favNum(it)+')';
+  if(live)w=(h.r.call||'on air')+' '+dfmt(Math.max(0,Math.round(now-h.r.t)));
+  else if(h)w=(h.r.call?h.r.call+' ':'')+(h.r.tzq&&h.r.clock?h.r.clock:ago(Math.max(0,Math.round(now-(h.r.t||0)))));
+  const num=esc(favNum(it)).replace(/^(?:TG|Node) /,'<span class="fp">$&</span>'),q=here?tunerName()+' is on '+it.label+' now':'Tune '+it.label+' ('+where+', '+favNum(it)+')';
   const btn=S.auth?'<button type="button" class="tgb fn'+(here?' here':'')+'" data-fav="'+i+'" title="'+esc(q)+
       '" aria-label="'+esc(q)+'">'+num+(here?' \u2713':'')+'</button>':'<span class="fn">'+num+'</span>';
-  return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fm">'+esc(where)+
-      '</span>'+(w?'<span class="fw">'+esc(w)+'</span>':'')+'</div>';
+  return '<div class="fv'+(live?' live':'')+'"><span class="fl" title="'+esc(it.label)+'">'+esc(it.label)+'</span>'+btn+'<span class="fr"><span class="fm" title="'+esc(where)+'">'+
+      esc(where)+'</span>'+(w?' <span class="fw">'+esc(w)+'</span>':'')+'</span></div>';
 }
 function paintFavs(){
   if(pageOf(S.tab)==='favs')paintPage();
@@ -7316,7 +7318,7 @@ function avgLen(a,def,lo,hi){
 function setFit(el,o){if(!el)return;for(const k in o){const v=String(o[k]);if(el.style.getPropertyValue('--'+k)!==v)el.style.setProperty('--'+k,v);}}
 function favFit(){
   const it=(S.favs&&S.favs.items)||[],al=avgLen(it.map(x=>x.label),13,6,20),an=avgLen(it.map(x=>favNum(x)),6,3,12)+1;
-  return {al,an,need:al+1+an+3};
+  return {an,need:al+1+an+3};
 }
 function actFit(F){
   const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;

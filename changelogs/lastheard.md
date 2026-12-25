@@ -1,6 +1,17 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_83_1_20261224.py`. Newest entries first.
+Current file: `lastheard_v0_83_2_20261225.py`. Newest entries first.
+
+## 0.83.2 (2026-12-25)
+
+Favorites take two rows instead of three, on the Favorites page and in the Favorites column on Overview.
+
+- **The talkgroup, room or node number is at the right edge**, across both rows. Tapping it still tunes it.
+- **The caller and the time follow the mode and network** on the second row, without the word "last". They are white, and green while the favorite is on air.
+- **Always two rows.** A long name is cut off with "...". When the second row is too long, the network is shortened, not the caller or the time.
+- Longer node numbers show in full, with their check mark.
+- **In the half-width column on a phone** the number stays on the first row, without the word TG or Node, so that the name, the caller and the time have room.
+- On a wide screen the Overview column shows two favorites side by side only when each has at least 350 px (was 260).
 
 ## 0.83.1 (2026-12-24)
 

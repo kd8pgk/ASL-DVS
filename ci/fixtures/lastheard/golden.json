@@ -2804,10 +2804,45 @@
    "actLab": [
     "Active nowPause"
    ],
+   "favCol": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage320": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
    "favs": [
-    "TG 91TG 91DMRlast KD8PGK 4m ago",
-    "TG 31665TG 31665DMRlast N8QRS 4m ago",
-    "TG 3100TG 3100DMRlast K8XYZ 4m ago",
+    "TG 91TG 91DMR KD8PGK 4m ago",
+    "TG 31665TG 31665DMR N8QRS 4m ago",
+    "TG 3100TG 3100DMR K8XYZ 4m ago",
     "1 more on the Favorites page"
    ],
    "menu": [
@@ -3114,10 +3149,45 @@
    "actLab": [
     "Active nowPause"
    ],
+   "favCol": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage320": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
    "favs": [
-    "TG 91TG 91DMRlast KD8PGK 4m ago",
-    "TG 31665TG 31665DMRlast N8QRS 4m ago",
-    "TG 3100TG 3100DMRlast K8XYZ 4m ago",
+    "TG 91TG 91DMR KD8PGK 4m ago",
+    "TG 31665TG 31665DMR N8QRS 4m ago",
+    "TG 3100TG 3100DMR K8XYZ 4m ago",
     "1 more on the Favorites page"
    ],
    "menu": [
