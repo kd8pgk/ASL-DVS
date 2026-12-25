@@ -164,13 +164,13 @@
    "version": "0.2.7"
   },
   "uninstall_all": {
-   "blob": "7acb546da9725e69afd694f25f4fa2401adfd92c",
-   "commit": "438ddc1a8240e2694a4c55ab30df84aa6857d79b",
-   "file": "uninstall_all_v1_11_0_20261116.sh",
-   "landed": "2026-11-16T13:59:56Z",
-   "promoted": "2026-11-30T13:59:56Z",
+   "blob": "5c9f23292d1bdc2991111b210fbbe63e2e21a663",
+   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
+   "file": "uninstall_all_v1_12_0_20261211.sh",
+   "landed": "2026-12-11T05:03:20Z",
+   "promoted": "2026-12-25T05:03:20Z",
    "reason": "age",
-   "version": "1.11.0"
+   "version": "1.12.0"
   },
   "wifi_menu": {
    "blob": "2db1975c837b94b80fa52dd7016b52c3ea943ad3",
