@@ -2560,8 +2560,34 @@ class FixedListCase(unittest.TestCase):
             lh.apply_settings(new)
         self.assertNotIn("tgif", lh.HUB.last)
 
+    def test_stale_on_air_row_ends(self):
+        out, since = [], {}
+        now = int(time.time())
+
+        class F(lh.M17Feed):
+            def __init__(f):
+                f.nid = "m17"
+
+            @classmethod
+            def board_row(cls, key, info, got, err=""):
+                return dict(got)
+
+        def run(**over):
+            row = dict({"k": "x", "call": "W1AW", "t": now, "live": True, "tzq": False, "clock": ""}, **over)
+            with unittest.mock.patch.object(lh.HUB, "set_board", lambda nid, rows: out.append(rows)):
+                F().publish([(("R", "A"), {})], {"R": row}, {}, since)
+            return out[-1][0]
+
+        self.assertTrue(run(t=now - 30)["live"])
+        since.clear()
+        self.assertFalse(run(t=now - lh.LIVE_SWEEP_SEC - 10)["live"])
+        since.clear()
+        self.assertTrue(run(t=now - 20000, tzq=True)["live"])
+        since["x"] = ("W1AW", now - lh.LIVE_SWEEP_SEC - 10)
+        self.assertFalse(run()["live"])
+
     def test_page_orders_favorites(self):
-        for bit in ("const FAV_RECENT=3600;", "now-(h.r.t||0)<=FAV_RECENT", "on the Favorites page</a>",
+        for bit in ("const FAV_RECENT=300;", "now-(h.r.t||0)<=FAV_RECENT", "on the Favorites page</a>",
                     "favOrder().map(i=>favHtml(items[i],i,now))",
                     "key:{n:(it.nets||[])[0]||'',mode:it.mode,num:it.num,net:it.net||'',module:it.module||''}",
                     "function favEditor(id,nd){", "data-favimp=", "data-favadd=", "data-favdel=", "data-favlinks=",
