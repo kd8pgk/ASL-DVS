@@ -2795,19 +2795,78 @@
  "page": {
   "1280": {
    "act": [
-    "17:57:05M17KB2OIEM17-USA A",
-    "17:56:25TGIFKD8PGKTG 91",
-    "17:56:05Ham UnitedN8QRSTG 31665",
-    "17:55:45STFUK8XYZTG 3100",
-    "17:55:25TGIFW8ABCTG 31665"
+    "17:57:05M17KB2OIEM17-USA AM17 \u00b7 M17 USA",
+    "17:56:25TGIFKD8PGKTG 91TGIF \u00b7 TG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665Ham United \u00b7 TG 31665",
+    "17:55:45STFUK8XYZTG 3100STFU \u00b7 TG 3100",
+    "17:55:25TGIFW8ABCTG 31665TGIF \u00b7 TG 31665"
    ],
+   "actCol": {
+    "callerInFull": true,
+    "nameOnRowTwo": true,
+    "networkOnRowTwo": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "numberAtRightEdge": true
+   },
    "actLab": [
     "Active nowPause"
    ],
+   "actPage": {
+    "callerInFull": true,
+    "nameOnRowTwo": true,
+    "networkOnRowTwo": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "numberAtRightEdge": true
+   },
+   "favCol": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage320": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
    "favs": [
-    "TG 91TG 91DMRlast KD8PGK 4m ago",
-    "TG 31665TG 31665DMRlast N8QRS 4m ago",
-    "TG 3100TG 3100DMRlast K8XYZ 4m ago",
+    "TG 91TG 91DMR KD8PGK 4m ago",
+    "TG 31665TG 31665DMR N8QRS 4m ago",
+    "TG 3100TG 3100DMR K8XYZ 4m ago",
     "1 more on the Favorites page"
    ],
    "menu": [
@@ -2826,11 +2885,11 @@
     "FCS"
    ],
    "page": [
-    "17:57:05M17KB2OIEM17-USA AM17 USA",
-    "17:56:25TGIFKD8PGKTG 91TG 91",
-    "17:56:05Ham UnitedN8QRSTG 31665TG 31665",
-    "17:55:45STFUK8XYZTG 3100TG 3100",
-    "17:55:25TGIFW8ABCTG 31665TG 31665"
+    "17:57:05M17KB2OIEM17-USA AM17 \u00b7 M17 USA",
+    "17:56:25TGIFKD8PGKTG 91TGIF \u00b7 TG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665Ham United \u00b7 TG 31665",
+    "17:55:45STFUK8XYZTG 3100STFU \u00b7 TG 3100",
+    "17:55:25TGIFW8ABCTG 31665TGIF \u00b7 TG 31665"
    ],
    "paused": [
     "Active nowResumepaused"
@@ -2928,7 +2987,7 @@
     "Text size",
     "1 row",
     "",
-    "From everything on one row to about three rows of text. Active now takes half of Overview, and all of its own page.",
+    "From normal to twice the size, as far as the time, the caller and the number still fit on one row. Active now takes half of Overview, and all of its own page.",
     "",
     "Column",
     "Hide the Favorites column on Overview",
@@ -3101,23 +3160,87 @@
     "View without login (Overview and network tabs only - Settings always need the password)",
     ""
    ],
-   "sw": true
+   "sw": true,
+   "tap": {
+    "justInside": true,
+    "notPressedThere": false,
+    "outside": false
+   }
   },
   "390": {
    "act": [
-    "17:57:05M17KB2OIEM17-USA A",
-    "17:56:25TGIFKD8PGKTG 91",
-    "17:56:05Ham UnitedN8QRSTG 31665",
-    "17:55:45STFUK8XYZTG 3100",
-    "17:55:25TGIFW8ABCTG 31665"
+    "17:57:05M17KB2OIEM17-USA AM17 \u00b7 M17 USA",
+    "17:56:25TGIFKD8PGKTG 91TGIF \u00b7 TG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665Ham United \u00b7 TG 31665",
+    "17:55:45STFUK8XYZTG 3100STFU \u00b7 TG 3100",
+    "17:55:25TGIFW8ABCTG 31665TGIF \u00b7 TG 31665"
    ],
+   "actCol": {
+    "callerInFull": true,
+    "nameOnRowTwo": true,
+    "networkOnRowTwo": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "numberAtRightEdge": true
+   },
    "actLab": [
     "Active nowPause"
    ],
+   "actPage": {
+    "callerInFull": true,
+    "nameOnRowTwo": true,
+    "networkOnRowTwo": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "numberAtRightEdge": true
+   },
+   "favCol": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
+   "favPage320": {
+    "callerAfterNetwork": true,
+    "callerInFull": true,
+    "numberAtRightEdge": true,
+    "text": [
+     "TG 91TG 91DMR KD8PGK 4m ago",
+     "TG 31665TG 31665DMR N8QRS 4m ago",
+     "TG 3100TG 3100DMR K8XYZ 4m ago",
+     "TG 31665TG 31665DMR W8ABC 5m ago"
+    ],
+    "twoRows": true
+   },
    "favs": [
-    "TG 91TG 91DMRlast KD8PGK 4m ago",
-    "TG 31665TG 31665DMRlast N8QRS 4m ago",
-    "TG 3100TG 3100DMRlast K8XYZ 4m ago",
+    "TG 91TG 91DMR KD8PGK 4m ago",
+    "TG 31665TG 31665DMR N8QRS 4m ago",
+    "TG 3100TG 3100DMR K8XYZ 4m ago",
     "1 more on the Favorites page"
    ],
    "menu": [
@@ -3135,12 +3258,33 @@
     "M17",
     "FCS"
    ],
+   "networkOpens": [
+    "M17 reflectors"
+   ],
+   "networkPage": [
+    [
+     "TGIF"
+    ],
+    [
+     "17:56:25TGIFKD8PGKTG 91TG 91 \u00b7 3s \u00b7 Op 3",
+     "17:55:25TGIFW8ABCTG 31665TG 31665 \u00b7 12s \u00b7 Op 0"
+    ],
+    {
+     "callerInFull": true,
+     "nameOnRowTwo": true,
+     "networkOnRowTwo": [
+      false,
+      false
+     ],
+     "numberAtRightEdge": true
+    }
+   ],
    "page": [
-    "17:57:05M17KB2OIEM17-USA AM17 USA",
-    "17:56:25TGIFKD8PGKTG 91TG 91",
-    "17:56:05Ham UnitedN8QRSTG 31665TG 31665",
-    "17:55:45STFUK8XYZTG 3100TG 3100",
-    "17:55:25TGIFW8ABCTG 31665TG 31665"
+    "17:57:05M17KB2OIEM17-USA AM17 \u00b7 M17 USA",
+    "17:56:25TGIFKD8PGKTG 91TGIF \u00b7 TG 91",
+    "17:56:05Ham UnitedN8QRSTG 31665Ham United \u00b7 TG 31665",
+    "17:55:45STFUK8XYZTG 3100STFU \u00b7 TG 3100",
+    "17:55:25TGIFW8ABCTG 31665TGIF \u00b7 TG 31665"
    ],
    "paused": [
     "Active nowResumepaused"
@@ -3157,13 +3301,31 @@
    "pgname": [
     "Active now"
    ],
+   "reflectorPage": [
+    [
+     "17:57:05M17KB2OIEM17-USA AM17 USA \u00b7 quiet \u00b7 Module A"
+    ],
+    {
+     "callerInFull": true,
+     "nameOnRowTwo": true,
+     "networkOnRowTwo": [
+      false
+     ],
+     "numberAtRightEdge": true
+    }
+   ],
    "resumedEverywhere": [
     "false",
     "false",
     "false",
     "false"
    ],
-   "sw": true
+   "sw": true,
+   "tap": {
+    "justInside": true,
+    "notPressedThere": false,
+    "outside": false
+   }
   },
   "errors": []
  },

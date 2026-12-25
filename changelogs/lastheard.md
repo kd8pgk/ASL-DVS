@@ -1,6 +1,35 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_83_1_20261224.py`. Newest entries first.
+Current file: `lastheard_v0_83_2_20261225.py`. Newest entries first.
+
+## 0.83.2 (2026-12-25)
+
+Favorites, Active now, and every network and reflector page use a two-row layout.
+
+Favorites (two rows instead of three):
+
+- **The talkgroup, room or node number is at the right edge**, across both rows. Tapping it still tunes it.
+- **The caller and the time follow the mode and network** on the second row, without the word "last". They are white, and green while the favorite is on air.
+- **Always two rows.** A long name is cut off with "...". When the second row is too long, the network is shortened, not the caller or the time.
+- Longer node numbers show in full, with their check mark.
+- **In the half-width column on a phone** the number stays on the first row, without the word TG or Node, so that the name, the caller and the time have room.
+- On a wide screen the Overview column shows two favorites side by side only when each has at least 350 px (was 260).
+
+Active now:
+
+- **Row one:** time, network, caller, and the talkgroup, room or node number at the right edge. **Row two:** the full name, now on Overview too.
+- **In the half-width column on a phone** the network moves to row two, before the name, and still opens its page when tapped. The time there is hours and minutes, and the number has no TG or Node in front.
+- When a row is too narrow the network is shortened, then a long reflector name, not the caller.
+- **Text size** in Settings goes from normal (the size of Favorites) to twice that. It stops growing where the time, the caller and the number no longer fit on one row. Large text on a wide screen is smaller than before.
+
+Network and reflector pages (the two rows of Active now instead of a table):
+
+- **Row one:** time, network, caller, and the talkgroup, room, reflector or node number at the right edge.
+- **Row two:** the full name, then what the other table columns had: on air or how long, the operator's name, the location or address, and via. A phone used to hide the names and via.
+- A call on the air has the green bar at the left, as in Active now.
+- **Text size** on a network's card (70 to 150%) still sizes its page. It stops growing where the time, the caller and the number no longer fit on one row.
+
+**The number is easier to tap.** A tap up to 12% of the box's width or height outside it also tunes, on every list that has one. The box looks the same. A tap on the caller, the network, the time or another row never tunes, and the press and the release have to be on the same number.
 
 ## 0.83.1 (2026-12-24)
 

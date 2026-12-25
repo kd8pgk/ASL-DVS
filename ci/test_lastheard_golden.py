@@ -327,18 +327,60 @@ const pw = require(process.env.PW_MODULE || 'playwright');
     r.act = await txt('#act .af');
     r.actLab = await txt('#act .lab');
     r.favs = await txt('#favl > *');
+    const rows = sel => p.evaluate(s => {
+      const f = [...document.querySelectorAll(s)], b = e => e.getBoundingClientRect(), q = (e, c) => e.querySelector(c), near = (x, y) => Math.abs(x - y) < 1.5;
+      return {text: f.map(e => e.textContent.replace(/\s+/g, ' ').trim()),
+        numberAtRightEdge: f.every(e => near(b(q(e, '.fn')).right, b(e).right - parseFloat(getComputedStyle(e).paddingRight))),
+        twoRows: f.every(e => b(q(e, '.fr')).top >= b(q(e, '.fl')).bottom - 1 && b(q(e, '.fl')).height < 1.6 * parseFloat(getComputedStyle(q(e, '.fl')).fontSize) &&
+          b(q(e, '.fr')).height < 2 * parseFloat(getComputedStyle(q(e, '.fr')).fontSize)),
+        callerAfterNetwork: f.every(e => !q(e, '.fw') || (near(b(q(e, '.fw')).top, b(q(e, '.fm')).top) && b(q(e, '.fw')).left > b(q(e, '.fm')).right)),
+        callerInFull: f.every(e => !q(e, '.fw') || q(e, '.fw').scrollWidth <= q(e, '.fw').clientWidth + 1)};
+    }, sel);
+    r.favCol = await rows('#favl .fv');
+    const act = sel => p.evaluate(s => {
+      const f = [...document.querySelectorAll(s)], b = e => e.getBoundingClientRect(), q = (e, c) => e.querySelector(c), near = (x, y) => Math.abs(x - y) < 1.5;
+      return {numberAtRightEdge: f.every(e => near(b(q(e, '.g')).right, b(e).right - parseFloat(getComputedStyle(e).paddingRight))),
+        nameOnRowTwo: f.every(e => b(q(e, '.anm')).top >= b(q(e, '.c')).bottom - 6),
+        callerInFull: f.every(e => q(e, '.c').scrollWidth <= q(e, '.c').clientWidth + 1 && b(q(e, '.c')).right <= b(q(e, '.g')).left + 1),
+        networkOnRowTwo: f.map(e => !q(e, '.r1 .afn').offsetWidth)};
+    }, sel);
+    r.actCol = await act('#act .af');
     await p.click('#act [data-actp]'); await p.waitForTimeout(150);
     r.paused = await txt('#act .lab');
     await p.click('#act [data-actp]'); await p.waitForTimeout(150);
     await p.click('#netsbtn'); r.menu = await txt('#menu [data-v]');
+    await p.click('#menu [data-v="p:favs"]'); await p.waitForTimeout(300);
+    r.favPage = await rows('#pgl .fv');
+    r.tap = await p.evaluate(() => {
+      const b = document.querySelector('#pgl .fv .tgb'), q = b.getBoundingClientRect(), y = q.top + q.height / 2, got = [], keep = window.fetch;
+      window.fetch = (u, o) => { got.push(String(u)); return new Promise(() => {}); };
+      const tap = (x, down) => {
+        const e = document.elementFromPoint(x, y); got.length = 0; b.classList.remove('busy');
+        const o = {bubbles: true, clientX: x, clientY: y, isPrimary: true};
+        if (down) e.dispatchEvent(new PointerEvent('pointerdown', o));
+        e.dispatchEvent(new MouseEvent('click', o)); return got.includes('api/tune') || b.classList.contains('busy');
+      };
+      const out = {outside: tap(q.left - q.width * .12 - 2, true), notPressedThere: tap(q.left - q.width * .12 + 1, false), justInside: tap(q.left - q.width * .12 + 1, true)};
+      window.fetch = keep; b.classList.remove('busy'); return out;
+    });
+    for (const nw of [320, w]) { await p.setViewportSize({width: nw, height: h}); await p.waitForTimeout(150); if (nw === 320) r.favPage320 = await rows('#pgl .fv'); }
+    await p.click('#netsbtn');
     await p.click('#menu [data-v="p:act"]'); await p.waitForTimeout(300);
-    r.page = await txt('#pgl .af'); r.pgname = await txt('#pgname');
+    r.actPage = await act('#pgl .af'); r.page = await txt('#pgl .af'); r.pgname = await txt('#pgname');
     await p.click('#pgtools [data-actp]'); await p.waitForTimeout(150);
     r.pausedEverywhere = await p.evaluate(() => [...document.querySelectorAll('button[data-actp],#pause')].map(b => b.getAttribute('aria-pressed') + ':' + b.textContent));
     r.pgTools = await txt('#pgtools');
     await p.click('#pause'); await p.waitForTimeout(150);
     r.resumedEverywhere = await p.evaluate(() => [...document.querySelectorAll('button[data-actp],#pause')].map(b => b.getAttribute('aria-pressed')));
     r.sw = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    if (w === 390) {
+      await p.evaluate(() => { location.hash = ''; }); await p.click('[data-tab="overview"]'); await p.waitForTimeout(200);
+      await p.click('#act .af .anm .afn'); await p.waitForTimeout(200); r.networkOpens = await txt('#soloname');
+      r.reflectorPage = [await txt('#solobody .af'), await act('#solobody .af')];
+      await p.click('[data-tab="overview"]'); await p.waitForTimeout(200);
+      await p.click('#act .af:nth-child(2) .anm .afn'); await p.waitForTimeout(200);
+      r.networkPage = [await txt('#soloname'), await txt('#solobody .af'), await act('#solobody .af')];
+    }
     if (w === 1280) {
       await p.click('[data-tab="settings"]');
       await p.waitForSelector('#set [data-f]', {state: 'attached', timeout: 15000}); await p.waitForTimeout(600);
