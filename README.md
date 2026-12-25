@@ -34,6 +34,7 @@ By KD8PGK, written with Claude (Anthropic).
 | Pi-Piper TTS | `piper_dashboard_v*.py` | 8765 | Text-to-speech dashboard for a Piper TTS install: pick a voice, run a file or pasted text, stream or save WAV, export 8 kHz audio, and optionally play on the node or store output in a Pibrary drive. Installs its own engine and voices from the Config tab. Stands alone. |
 | Terminal Monitor (termon) | `termon_v*.py` | 7878 | LAN-only web terminal and process monitor: top, htop or btop, and a root bash shell in the browser (xterm.js). HTTPS with a self-signed certificate, audit lines in the journal and syslog. The web page runs as an unprivileged user and asks a small root helper for terminals; the shell can run as a normal user with sudo instead of root (Setup card). Installs its own two services with `--install`; not yet managed by instmon or the installer. |
 | RouterFlasher | `routerflasher_v*.py` | 5555 | Run on a Debian 13 or Windows 11 PC, not on a node (on Windows: Python 3.10+ and the OpenSSH Client, start it from Terminal opened as administrator, sign in with the access code it prints; on Debian start it with `sudo`, sign in with the access code it prints or the root password, and **Check this PC** offers to `apt install` anything missing). Flashes new firmware (GL.iNet or OpenWrt) onto a GL.iNet GL-AR300M16 router as a checklist of tests: finds the router, looks up and checks the firmware, backs up the flash partitions, then flashes by ssh and sysupgrade or by U-Boot recovery mode, and verifies the result. Listens on 127.0.0.1 only. `sudo python3 routerlab/run.py` runs every step against a test router (network namespaces, busybox, dropbear, a U-Boot page); `routerlab/run.py ui` clicks through the page in Chromium. |
+| KindleFlasher | `kindleflasher_v*.py` | 5556 | Run on a Linux PC (Windows 11 is not tested yet), not on a node: `sudo python3 kindleflasher_v*.py`, then sign in with the access code it prints or the root password. Opens an out-of-support Amazon Kindle Keyboard (3rd generation, Wi-Fi only, D00901, serial B008) as a checklist of tests: copies your files, walks the Amazon updates in order to 3.4.3, installs the jailbreak and USBNetwork (pinned hashes), logs in over the USB cable, and copies the system partitions to the PC, each compared with the Kindle. Listens on 127.0.0.1 only. `sudo python3 kindlelab/run.py` clicks through every step against a test Kindle (needs dropbear, Node.js and Playwright). |
 
 Scripts:
 
@@ -568,6 +569,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `lastheard_v0_83_1_20261224.py` | common |
 | `piper_dashboard_v0_10_4_20261224.py` | common |
 | `routerflasher_v0_2_10_20261224.py` | PC only (not installed on a node) |
+| `kindleflasher_v0_1_0_20261225.py` | PC only (not installed on a node) |
 | `install_all_v7_11_0_20261224.sh` | common |
 | `uninstall_all_v1_12_0_20261211.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
@@ -609,6 +611,7 @@ per tool and build:
 | [`termon.md`](changelogs/termon.md) | `termon_v*.py` |
 | [`nodemon.md`](changelogs/nodemon.md) | `nodemon_v*.py` |
 | [`routerflasher.md`](changelogs/routerflasher.md) | `routerflasher_v*.py` |
+| [`kindleflasher.md`](changelogs/kindleflasher.md) | `kindleflasher_v*.py` |
 | [`lastheard.md`](changelogs/lastheard.md) | `lastheard_v*.py` |
 | [`nodetalker_android.md`](changelogs/nodetalker_android.md) | `android/` (Node Talker Mobile) |
 | [`nodecontroller_desktop.md`](changelogs/nodecontroller_desktop.md) | `desktop/` (Node Controller Desktop) |
