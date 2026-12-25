@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.114"
+APP_VERSION = "0.1.115"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -13326,13 +13326,68 @@ def action_boot_order_revert() -> dict:
     if not removed:
         return {"success": True, "verified": True, "output": "No boot-order settings from 44helper were present."}
     return {"success": rl["success"], "verified": True,
-            "output": "Removed:\n" + "\n".join(removed) + "\nThe tunnel stays enabled at boot; services start in their own order again."}
+            "output": "Removed:\n" + "\n".join(removed) + "\n"
+                      + ("The tunnel stays enabled at boot" if any(_sc_is_enabled(u) == "enabled" for u in _WG_UNITS)
+                         else "The tunnel does not start at boot") + "; services start in their own order again."}
+
+def action_purge_boot_order() -> dict:
+    boot = action_boot_order_revert()
+    if not boot["success"]:
+        return boot
+    net = action_netcheck_revert()
+    return {"success": net["success"], "verified": boot["verified"] and net["verified"],
+            "output": "\n".join([boot["output"], "netcheck: " + net["output"].strip()]
+                                + _purge_ast_bind_warning(_hl_read_conf()))}
 
 def _pi_purge_tolerant_ok(result: dict) -> bool:
     if result["success"]:
         return True
     low = result["output"].lower()
     return any(phrase in low for phrase in ("not loaded", "not found", "not exist", "no such", "invalid zone"))
+
+def _purge_take_down_wg0() -> list[str]:
+    lines = ["wg0 was still up without its service (started by hand), so it is taken down here."]
+    if os.path.exists(WG0_CONF_PATH):
+        r = _run_argv(["wg-quick", "down", "wg0"], timeout=60)
+        lines.append(f"[wg0] wg-quick down: {'ok' if r['success'] else 'FAILED'}")
+        if not r["success"]:
+            lines.append(r["output"].strip())
+    if _wg0_interface_present():
+        r = _run_argv(["ip", "link", "delete", "dev", "wg0"])
+        lines.append("[wg0] ip link delete: " + ("ok" if r["success"] else "FAILED: " + r["output"].strip()))
+        if r["success"] and shutil.which("nft"):
+            for fam in ("ip", "ip6"):
+                if _ov_q(["nft", "list", "table", fam, "wg-quick-wg0"])[0] == 0:
+                    _run_argv(["nft", "delete", "table", fam, "wg-quick-wg0"])
+        _wg_clear_stale_rules(lines)
+    return lines
+
+def _purge_fallback_unit() -> str:
+    path = _ARDC_FALLBACK_UNIT_PATH
+    try:
+        with open(path, "r", errors="replace") as f:
+            ours = f.read() == _ARDC_FALLBACK_UNIT_CONTENT
+    except OSError:
+        return ""
+    if not ours:
+        return f"{path} was changed by hand, so it is left as it is."
+    try:
+        os.remove(path)
+    except OSError as e:
+        return f"FAIL  could not remove {path}: {e}"
+    _daemon_reload()
+    return f"Removed {path}"
+
+def _purge_ast_bind_warning(text: str | None) -> list[str]:
+    binds = _ast_tunnel_binds(text)
+    if binds:
+        rc, shown = _ov_q(["ip", "-o", "addr", "show"])
+        here = set(re.findall(r"inet6? ([0-9A-Fa-f.:]+)", shown)) if rc == 0 else set()
+        binds = [b for b in binds if b not in here]
+    if not binds:
+        return []
+    return [f"WARN  Asterisk's iax.conf binds IAX to the tunnel address {', '.join(binds)}. Without the tunnel IAX cannot use it "
+            "and can fail to start. Set bindaddr=0.0.0.0 under [general] in iax.conf, then restart Asterisk."]
 
 def action_purge_disable_tunnel() -> dict:
     err = _require_root() or _hl_testing_refusal()
@@ -13354,11 +13409,12 @@ def action_purge_disable_tunnel() -> dict:
                 tag = "FAILED"
             text = r["output"].strip() or "(no output)"
             lines.append(f"[{unit}] systemctl {verb}: {tag} \u2014 {text}")
-    status = status_enable_tunnel()
-    verified = not status["done"]
-    lines.append("Result: tunnel confirmed down." if verified else
-                  "Result: tunnel still shows a handshake \u2014 check manually (wg show wg0).")
-    return {"success": all_ok, "verified": verified, "output": "\n".join(lines)}
+    if _wg0_interface_present():
+        lines += _purge_take_down_wg0()
+    down = not _wg0_interface_present()
+    lines.append("Result: tunnel confirmed down (no wg0)." if down else
+                  "Result: wg0 is still up. Something else may be starting it. Check with: wg show wg0")
+    return {"success": all_ok and down, "verified": down, "output": "\n".join(lines)}
 
 def _wg_conf_replace_refusal() -> dict | None:
     err = _hl_testing_refusal()
@@ -13381,6 +13437,7 @@ def action_purge_remove_wg0_conf() -> dict:
                 "output": ("Refused: the tunnel is still up. wg-quick needs wg0.conf to stop it, so run step 1 "
                            "(stop and disable) first.")}
     output_lines = []
+    live_content = None
     try:
         if os.path.exists(WG0_CONF_PATH):
             with open(WG0_CONF_PATH, "r") as f:
@@ -13397,6 +13454,9 @@ def action_purge_remove_wg0_conf() -> dict:
             output_lines.append(f"Removed {WG0_CONF_PATH}")
         else:
             output_lines.append(f"{WG0_CONF_PATH} was not present.")
+        if os.path.lexists(WG0_CONF_PATH + ".pre-replace"):
+            os.remove(WG0_CONF_PATH + ".pre-replace")
+            output_lines.append(f"Removed {WG0_CONF_PATH}.pre-replace (the config before the last replace, with its private key)")
     except OSError as e:
         return {"success": False, "verified": False, "output": f"Remove failed: {e}"}
     if "tunnels" in _cfg:
@@ -13404,8 +13464,12 @@ def action_purge_remove_wg0_conf() -> dict:
             _cfg["tunnels"].pop(key, None)
         save_config(_cfg)
         output_lines.append("Cleared tunnel.pi.* entries from this tool's own config store.")
+    unit = _purge_fallback_unit()
+    if unit:
+        output_lines.append(unit)
+    output_lines += _purge_ast_bind_warning(live_content)
     status = status_paste_config()
-    return {"success": True, "verified": not status["done"], "output": "\n".join(output_lines)}
+    return {"success": not unit.startswith("FAIL"), "verified": not status["done"], "output": "\n".join(output_lines)}
 
 def action_purge_delete_zone() -> dict:
     err = _require_root()
@@ -13593,7 +13657,7 @@ def _netcheck_script_info(exec_start: str) -> dict:
     path = mp.group(1)
     info["script_path"] = path
     try:
-        with open(path, "r") as f:
+        with open(path, "r", errors="replace") as f:
             text = f.read()
     except OSError:
         return info
@@ -26952,6 +27016,7 @@ function refreshPiInstall(kind) {
 function piFinishStep(stepId, result) {
   window._piState = window._piState || {};
   window._piState[stepId] = {status: result.success === false ? 'fail' : 'ok', output: result.output || ''};
+  _piWriteOutputBoth(stepId, 'asl3-console shown ' + window._piState[stepId].status, result.output || '(no output)');
   refreshPiInstall('full');
   refreshPiInstall('split');
   return result;
@@ -27055,18 +27120,20 @@ function piCopyStep(btn, kind, stepId) {
 var PI_PURGE_STEP_META = [
   {id: 'purge_disable_tunnel', title: 'Stop + disable the WireGuard tunnel',
    cmd: 'systemctl stop wg-quick@wg0; systemctl disable wg-quick@wg0  ' +
-        '(also tries the 44net-tunnel.service fallback unit, in case that was used instead \u2014 sec 1a.3)'},
+        '(also the 44net-tunnel.service fallback unit; a wg0 that is still up after that, for example started by hand, is taken down with wg-quick down)'},
   {id: 'purge_remove_wg0_conf', title: 'Remove wg0.conf',
-   cmd: 'rm -f /etc/wireguard/wg0.conf'},
+   cmd: 'rm -f /etc/wireguard/wg0.conf /etc/wireguard/wg0.conf.pre-replace  ' +
+        '(the second is the config before the last replace; it holds a private key and is not copied first. ' +
+        'Also removes the 44net-tunnel.service file if 44helper wrote it)'},
   {id: 'purge_delete_zone', title: 'Delete the 44NetConnect firewall zone',
    cmd: 'firewall-cmd --permanent --delete-zone=44NetConnect && firewall-cmd --reload  ' +
         '(this also drops the wg0 interface attachment and any services/ports added to this zone \u2014 no separate step needed for those)'},
   {id: 'purge_reflector_egress', title: 'Remove the outbound reflector rules',
    cmd: 'firewall-cmd --permanent --direct --remove-rule ipv4 filter OUTPUT 0 -o wg0 -p udp --dport <port> -j ACCEPT  ' +
         '(each rule the Outbound reflector ports card added; nothing happens if there are none)'},
-  {id: 'purge_boot_order', title: 'Remove the boot order',
+  {id: 'purge_boot_order', title: 'Remove the boot order and netcheck changes',
    cmd: 'rm the 44helper-netready unit and script, the clock wait, the network-change hook and the 44helper-boot.conf drop-ins; systemctl daemon-reload  ' +
-        '(same as Remove on the Boot order card; also turns net.ipv4.ip_nonlocal_bind back off if 44helper set it)'}
+        '(same as Remove on the Boot order card and Revert on the netcheck card: also turns net.ipv4.ip_nonlocal_bind and the wait-online service back off if 44helper turned them on, and puts back the netcheck script)'}
 ];
 
 function piPurgeCardHtml(meta, kind) {
@@ -27087,10 +27154,10 @@ function piPurgeCardHtml(meta, kind) {
 
 function renderPiPurgeStepList(kind) {
   var html = renderStepWarn('Each step below runs independently \u2014 click Run on the ones you want. ' +
-    'Together they stop/disable the tunnel, delete wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules and the boot order. Run them in order: ' +
+    'Together they stop/disable the tunnel, delete wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules, the boot order and the netcheck changes. Run them in order: ' +
     'wg0.conf can only be removed once the tunnel is stopped. wg0.conf is copied to the instmon library first, so ' +
     'step 4\\'s Load from instmon library can bring it back; the zone is not restored automatically. ' +
-    'firewalld/systemd-resolved themselves are deliberately left installed (they\\'re generic system packages).');
+    'The copies in the instmon library hold the private key too. firewalld, systemd-resolved and wireguard-tools stay installed, with 44helper\\'s DNS setting and the LAN ports opened in the firewall.');
   PI_PURGE_STEP_META.forEach(function(meta) { html += piPurgeCardHtml(meta, kind); });
   return html;
 }
@@ -27131,7 +27198,7 @@ function piTogglePurge(kind) {
     return;
   }
   if (!confirm('This will let you undo the tunnel steps: stop/disable the WireGuard tunnel, delete ' +
-    'wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules and the boot order. Continue?')) return;
+    'wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules, the boot order and the netcheck changes. Continue?')) return;
   if (!confirm('Are you sure? These steps are destructive; only wg0.conf can be loaded back (from the instmon library). Confirm again ' +
     'to show them.')) return;
   document.getElementById('pi-purge-steps-' + kind).innerHTML = renderPiPurgeStepList(kind);
@@ -39556,7 +39623,7 @@ _PI_INSTALL_SIMPLE_ACTIONS: dict[str, Callable[[dict], dict]] = {
     "load_wg_from_library": lambda p: action_load_wg_from_library(),
     "convert_current": lambda p: action_convert_current(p.get("target_kind", "")),
     "purge_reflector_egress": lambda p: action_wg_remove_reflector_egress(None),
-    "purge_boot_order": lambda p: action_boot_order_revert(),
+    "purge_boot_order": lambda p: action_purge_boot_order(),
     "set_dns": lambda p: action_wg_set_dns(p.get("dns_mode", ""), p.get("dns_servers", "")),
     "set_mtu": lambda p: action_wg_set_mtu(p.get("mtu", "")),
     "repair_allowed_ips": lambda p: _hl_recorded("repair_allowed_ips", lambda: action_wg_repair_allowed_ips()),
