@@ -14,6 +14,11 @@ The tunnel **Purge** can now put the node back as it was before the tunnel setup
   - It refuses while the tunnel is up or `wg0.conf` exists, and fails if names stop resolving.
 - **Step 7, Delete the saved copies of wg0.conf:** removes the copies in the instmon library, which hold the private key. Leave it out to be able to load the tunnel back.
 
+Config tab, USRP pair check:
+
+- **No false warning about node 1921.** The check said "no bridge listens on 34018 ... goes nowhere" for Node Talker's own transmit node. Node Talker (or Node Recorder, when Node Talker is not installed) listens there, so the node now counts as paired. If neither is installed, the warning says that instead.
+- **Verify with SysMon** no longer reports a disagreement over Node Talker's or Zello's node, which SysMon does not read.
+
 ## 0.1.115 (2026-12-25)
 
 **Purge** on the Full and Split Tunnel tabs now takes everything of the tunnel away.

@@ -1032,6 +1032,25 @@ class SvxWiring(SvxBase):
         clashes, _n = h44._cfgr_port_clashes()
         self.assertTrue(any("34000" in c and "SvxLink" in c for c in clashes), clashes)
 
+    def test_node_talkers_own_node_is_not_a_warning(self):
+        self.fs.files["/etc/asterisk/rpt.conf"] += "\n[1921](node-main)\nrxchannel = USRP/127.0.0.1:34018:32018\n"
+        for name in ("Node Talker", "Node Recorder"):
+            with mock.patch.object(h44, "_cfgr_nt_there", lambda: name):
+                ok, warn = h44._cfgr_usrp_pairs()
+                left = h44._cfgr_usrp_without_svx(h44._cfgr_usrp_scan())
+            self.assertIn(f"{name} \u2194 node 1921 (34018/32018)", ok)
+            self.assertEqual(warn, [])
+            self.assertIn(("1921", "no_bridge"), [(p["node"], p["state"]) for p in left["pairs"]])
+        with mock.patch.object(h44, "_cfgr_nt_there", lambda: ""):
+            ok, warn = h44._cfgr_usrp_pairs()
+        self.assertEqual(len(warn), 1)
+        self.assertIn("Node Talker is not installed", warn[0])
+
+    def test_node_talker_is_not_named_without_its_node(self):
+        with mock.patch.object(h44, "_cfgr_nt_there", lambda: "Node Talker"):
+            ok, warn = h44._cfgr_usrp_pairs()
+        self.assertEqual((ok, warn), (["SvxLink \u2194 node 1900 (34000/32000)"], []))
+
     def test_other_bridges_still_pair(self):
         self.fs.files["/etc/asterisk/rpt.conf"] += "\n[1999](node-main)\nrxchannel = USRP/127.0.0.1:34001:32001\n"
         self.fs.files[AB] = "[USRP]\naddress = 127.0.0.1\ntxPort = 32001\nrxPort = 34001\n"

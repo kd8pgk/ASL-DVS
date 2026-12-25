@@ -22106,6 +22106,14 @@ def _cfgr_svx_usrp(override: dict[str, bytes] | None = None) -> dict | None:
     out["other"] = copies[1] if len(copies) > 1 else None
     return out
 
+_NT_USRP = ("34018", "32018")
+
+def _cfgr_nt_there() -> str:
+    for name, path in (("Node Talker", _BLD_NODETALKER), ("Node Recorder", "/usr/local/bin/noderecorder.py")):
+        if os.path.exists(path):
+            return name
+    return ""
+
 def _cfgr_usrp_scan(override: dict[str, bytes] | None = None) -> dict:
     chans: list[dict] = []
     t = _cfgr_text(_CFGR_RPT, override)
@@ -22141,6 +22149,9 @@ def _cfgr_usrp_scan(override: dict[str, bytes] | None = None) -> dict:
     if zl is not None:
         bridges.append({"bridge": "Zello", "where": f"{zl['where']} USRP_RXPORT/USRP_TXPORT",
                         "listen": zl["listen"], "send": zl["send"]})
+    nt = _cfgr_nt_there() if any(c["a"] == _NT_USRP[0] for c in chans) else ""
+    if nt:
+        bridges.append({"bridge": nt, "where": f"{nt}'s fixed ports", "listen": _NT_USRP[0], "send": _NT_USRP[1]})
     bridges = [b for b in bridges if _CFGR_PORT_RE.match(b["listen"]) or _CFGR_PORT_RE.match(b["send"])]
     pairs: list[dict] = []
     used: set[str] = set()
@@ -22168,9 +22179,12 @@ def _cfgr_usrp_pairs(override: dict[str, bytes] | None = None) -> tuple[list[str
         elif p["state"] == "mismatch":
             warn.append(f"USRP pair: {rx} expects {p['bridge']} to send to {p['b']}, but it sends to {p['send'] or '(not set)'}. "
                         "Audio from the bridge would not reach Asterisk")
+        elif (p["a"], p["b"]) == _NT_USRP:
+            warn.append(f"USRP pair: {rx}: this is Node Talker's transmit node, but Node Talker is not installed. Install "
+                        "Node Talker, or remove the node. Nothing else on this machine uses it")
         else:
             warn.append(f"USRP pair: {rx}: no bridge listens on {p['a']} (Analog_Bridge [USRP] rxPort, "
-                        "USRP2M17 [USRP Network] LocalPort or SvxLink [UsrpLogic] USRP_RX_PORT). Audio from "
+                        "USRP2M17 [USRP Network] LocalPort, SvxLink [UsrpLogic] USRP_RX_PORT or Zello USRP_RXPORT). Audio from "
                         "Asterisk on this node goes nowhere")
     for b in d["unpaired"]:
         warn.append(f"USRP pair: {b['where']} {b['listen'] or '(not set)'}/{b['send'] or '(not set)'} has no rpt.conf node "
@@ -22195,17 +22209,19 @@ def _cfgr_usrp_key(d: dict) -> set[tuple]:
             for b in d.get("unpaired", []) if isinstance(b, dict)}
     return out
 
+_USRP_NOT_IN_SYSMON = ("SvxLink", "Zello", "Node Talker", "Node Recorder")
+
 def _cfgr_usrp_without_svx(d: dict) -> dict:
     pairs: list[dict] = []
     seen: set[str] = set()
-    others = {str(p["node"]) for p in d["pairs"] if p.get("bridge") not in ("SvxLink", "")}
+    others = {str(p["node"]) for p in d["pairs"] if p.get("bridge") not in _USRP_NOT_IN_SYSMON + ("",)}
     for p in d["pairs"]:
-        if p.get("bridge") != "SvxLink":
+        if p.get("bridge") not in _USRP_NOT_IN_SYSMON:
             pairs.append(p)
         elif str(p["node"]) not in others and str(p["node"]) not in seen:
             seen.add(str(p["node"]))
             pairs.append({"node": p["node"], "a": p["a"], "b": p["b"], "bridge": "", "state": "no_bridge"})
-    return {"pairs": pairs, "unpaired": [u for u in d["unpaired"] if u.get("bridge") != "SvxLink"]}
+    return {"pairs": pairs, "unpaired": [u for u in d["unpaired"] if u.get("bridge") not in _USRP_NOT_IN_SYSMON]}
 
 def _cfgr_usrp_describe(k: tuple) -> str:
     if k[0] == "pair":
@@ -22233,13 +22249,14 @@ def _cfgr_act_usrp_verify(payload: dict) -> dict:
         return {"success": False, "output": "\n".join(head + ["", "SysMon could not run the check. The SysMon on this "
                 "node may be older than the first versions with --usrp-pairs: 6.13.67.16-pi02w (Pi Zero 2 W build) "
                 "or 6.13.82 (full build).", "", out[-600:]])}
-    svx_nodes = sorted({str(p["node"]) for p in mine["pairs"] if p.get("bridge") == "SvxLink"})
-    has_svx = bool(svx_nodes) or any(u.get("bridge") == "SvxLink" for u in mine["unpaired"])
+    skipped = {name: sorted({str(p["node"]) for p in mine["pairs"] if p.get("bridge") == name})
+               for name in _USRP_NOT_IN_SYSMON
+               if any(x.get("bridge") == name for x in mine["pairs"] + mine["unpaired"])}
     a, b = _cfgr_usrp_key(_cfgr_usrp_without_svx(mine)), _cfgr_usrp_key(theirs)
     tail = ["", f"SysMon {theirs.get('version', '?')} checked the same files on its own."]
-    if has_svx:
-        tail.append("SysMon does not read SvxLink, so the SvxLink pair" +
-                    (f" (node {', '.join(svx_nodes)})" if svx_nodes else "") + " is checked by 44helper only.")
+    for name, nodes in skipped.items():
+        tail.append(f"SysMon does not read {name}, so the {name} pair" +
+                    (f" (node {', '.join(nodes)})" if nodes else "") + " is checked by 44helper only.")
     if a == b:
         tail.append("SysMon agrees: " + (f"{len(a)} item(s), same result." if a else "nothing to pair."))
         return {"success": True, "output": "\n".join(head + tail)}
