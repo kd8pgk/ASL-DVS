@@ -1,6 +1,17 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_19_20261225.py`. Newest entries first.
+Current file: `nodetalker_v0_17_20_20261225.py`. Newest entries first.
+
+## 0.17.20 (2026-12-25)
+
+- **Kerchunk log: key-ups after a quiet spell are logged.** After 20 s without audio Node Talker stops asking Asterisk who is keyed; the audio that woke it again belonged to a key-up it then threw away as incomplete. That key-up now counts from its first audio, with the node that keyed. One that ended before Asterisk could answer is logged from its audio alone, without a node. Audio with no key-up behind it (an ID or a courtesy tone) stays out.
+- **Short key-ups on a busy channel are caught.** New audio asks Asterisk at once instead of at the next quarter second.
+- Still not seen: a key-up with no audio at all when the channel has been quiet for 20 s. The Kerchunks card says so.
+- **Drop kerchunks from Listen: 0.1 to 0.5 s are gone.** They never dropped anything, because a kerchunk is known to be over only 0.6 s after its audio ends. A node set to one of them now uses 1.0 s, so Listen there lags by 1.0 s; a quiet time limits that to the first transmission after a pause.
+- **The Balancer never turns Listen on.** It started Listen for each measurement and left it on, so it could undo a Disconnect. It now measures only while you listen, and drops a measurement when you stop.
+- **The Balancer rests.** After three measurements in a row with nothing to change it waits 30 minutes, or until you connect to another node or change a setting. A minute without enough speech does not count. While it waits it does not check the Pi's load, hold the screen on or keep other phones from balancing.
+- **Reset on the Kerchunks card** says what it does: it clears the list and the labels. It named a backup file and a running test that no longer exist.
+- New tests: `ci/test_nodetalker_keyups.py`.
 
 ## 0.17.19 (2026-12-25)
 
