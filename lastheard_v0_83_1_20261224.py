@@ -28,7 +28,7 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.83.0"
+VERSION = "0.83.1"
 DATE_STR = "2026-12-22"
 APP_NAME = "Last Heard"
 PORT = 8992
@@ -4089,9 +4089,10 @@ class BoardFeed(Feed):
             if row["live"]:
                 start = since.get(k)
                 if not start or start[0] != row["call"]:
-                    since[k] = start = (row["call"], min(row["t"], now))
-                row["t"] = start[1]
-                row["dur"] = max(0, now - start[1])
+                    since[k] = start = (row["call"], now if row.get("tzq") else min(row["t"], now))
+                row["t"], row["tzq"], row["clock"] = start[1], False, ""
+                row["live"] = now - start[1] <= LIVE_SWEEP_SEC
+                row["dur"] = max(0, now - start[1]) if row["live"] else None
             else:
                 since.pop(k, None)
             board.append(row)
@@ -7077,7 +7078,7 @@ function canTune(n,r){
 }
 function isOn(n,num){return !!(S.on&&S.on[n]===String(num));}
 function tunerName(){return (S.favs&&S.favs.tuner)||'Node Controller';}
-const FAV_RECENT=3600;
+const FAV_RECENT=300;
 function favCols(){const f=S.favs;return !!(f&&f.column&&f.items&&f.items.length);}
 const FAVMODE={STFU:'STFU',DMR:'DMR',ASL:'AllStar',EchoLink:'EchoLink',SVX:'SvxLink',YSF:'YSF',P25:'P25',NXDN:'NXDN',DSTAR:'D-STAR',M17:'M17',ZELLO:'Zello',FCS:'FCS'};
 function favNum(it){
@@ -7114,7 +7115,7 @@ function paintFavs(){
   if(pageOf(S.tab)==='favs')paintPage();
   const l=$('favl');if(!l||!favCols())return;const now=Date.now()/1000,all=S.favs.items;
   const show=favOrder().filter(i=>{const h=favHeard(all[i]);return !!h&&(h.r.live||now-(h.r.t||0)<=FAV_RECENT);}),more=all.length-show.length;
-  l.innerHTML=show.map(i=>favHtml(all[i],i,now)).join('')+'<div class="note favmore">'+(show.length?'':'None of your favorites heard in the last hour. ')+
+  l.innerHTML=show.map(i=>favHtml(all[i],i,now)).join('')+'<div class="note favmore">'+(show.length?'':'None of your favorites heard in the last 5 minutes. ')+
       (more?'<a href="#page-favs">'+more+(show.length?' more':(more===1?' favorite':' favorites'))+' on the Favorites page</a>':'')+'</div>';
   const c=$('favc');if(c)c.textContent=show.length+' / '+all.length;
 }
