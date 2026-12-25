@@ -1,6 +1,18 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_114_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_115_20261225.py`. Newest entries first.
+
+## 0.1.115 (2026-12-25)
+
+**Purge** on the Full and Split Tunnel tabs now takes everything of the tunnel away.
+
+- **Step 1** also takes down a `wg0` that was started by hand. It says "down" only when `wg0` is really gone; before, a tunnel without a handshake counted as down, and step 2 then refused.
+- **Step 2** also removes `wg0.conf.pre-replace`, the config before the last replace, which holds a private key. It removes `44net-tunnel.service` when 44helper wrote it.
+- **Step 5** also puts back the netcheck changes and turns the wait-online service off again if 44helper had turned it on. The text no longer says that the tunnel stays enabled at boot when it does not.
+- Steps 2 and 5 warn when Asterisk's `iax.conf` binds IAX to the tunnel's address, which can keep IAX from starting without the tunnel. The file is not changed.
+- Each purge card turns green or red when its step ends. Before, a failed step looked the same as a finished one.
+- The page says what stays: the copies in the instmon library, firewalld, systemd-resolved, wireguard-tools, the DNS setting and the LAN ports.
+- **Enable tunnel** no longer stops with an error when `netcheck.service` runs a program instead of a text script.
 
 ## 0.1.114 (2026-12-24)
 
