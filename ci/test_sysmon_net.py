@@ -20,6 +20,11 @@ SM = importlib.util.module_from_spec(spec)
 sys.modules["sm_net_under_test"] = SM
 spec.loader.exec_module(SM)
 
+spec = importlib.util.spec_from_file_location("sm_net_full", newest("sysmon_v[0-9]*.py"))
+FULL = importlib.util.module_from_spec(spec)
+sys.modules["sm_net_full"] = FULL
+spec.loader.exec_module(FULL)
+
 ADDRS = json.dumps([
     {"ifname": "lo", "flags": ["LOOPBACK", "UP"], "addr_info": [{"family": "inet", "local": "127.0.0.1"}]},
     {"ifname": "wlan0", "flags": ["BROADCAST", "UP"], "addr_info": [{"family": "inet", "local": "192.168.0.20"}]},
@@ -100,6 +105,21 @@ class Net(unittest.TestCase):
             self.assertEqual(SM._net_announced("pocket"), "pocket-2.local")
         with mock.patch.object(SM, "_run", lambda *a, **k: "0"):
             self.assertEqual(SM._net_announced("pocket"), "pocket.local")
+
+    def test_the_full_build_opens_and_checks_the_firewall_the_same_way(self):
+        self.assertEqual(FULL._NET_HOST_AVAHI_SCRIPT, SM._NET_HOST_AVAHI_SCRIPT)
+
+        def fake(argv, timeout=5, **kw):
+            line = " ".join(argv)
+            return (ADDRS if line.startswith("ip ") else "public\n" if "--get-default-zone" in line else
+                    "public\n  interfaces: wlan0\n" if "--get-active-zones" in line else PUBLIC % ("", "") if "--list-all" in line else "")
+        started = []
+        with mock.patch.object(FULL, "_run", fake), mock.patch.object(FULL, "firewall_backend", lambda: "firewalld"), \
+                mock.patch.object(FULL.os, "geteuid", lambda: 0), \
+                mock.patch.object(FULL, "_net_start_job", lambda *a, **k: started.append(a) or {"ok": True}):
+            self.assertEqual(FULL._net_blocked(FULL._net_lan_devs()), ["wlan0"])
+            self.assertTrue(FULL._net_dispatch("host_avahi")["ok"])
+        self.assertEqual(started[0][2][4:], ["wlan0"])
 
 
 if __name__ == "__main__":

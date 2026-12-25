@@ -41,7 +41,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.14.5"
+VERSION      = "6.14.6"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -3608,6 +3608,7 @@ body.tab-edit #zone-content{
       <div class="net-host-warn" id="net-host-root" style="display:none">Sysmon
         isn't running as root, so Run is turned off. Use Copy and run the
         commands by hand over SSH.</div>
+      <div class="net-host-warn" id="net-host-blocked" style="display:none"></div>
       <div class="net-note">Lets this node be reached as
         <code id="net-host-example">name.local</code> as well as by its IP
         (the IP keeps working). You'll log in once per name on sysmon and
@@ -3635,7 +3636,8 @@ body.tab-edit #zone-content{
         <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">2.</span>Activate name announcer</div>
           <span class="net-step-pill" id="net-host-pill-host_avahi">Not run</span></div>
         <div class="net-step-body">Installs avahi-daemon (the name announcer)
-          if it's missing, turns it on at boot, and restarts it.</div>
+          if it's missing, turns it on at boot, restarts it, and allows local
+          name lookups (mDNS) in the firewall.</div>
         <div class="net-step-cmd" id="net-host-cmd-host_avahi"></div>
         <div class="net-step-actions">
           <button class="btn btn-blue btn-sm net-host-run" onclick="netHostRun('host_avahi')">Activate name announcer</button>
@@ -3648,7 +3650,8 @@ body.tab-edit #zone-content{
         <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">3.</span>Test</div>
           <span class="net-step-pill" id="net-host-pill-host_test">Not run</span></div>
         <div class="net-step-body">Checks that this node answers to its
-          <code>.local</code> name, from the node itself.</div>
+          <code>.local</code> name, from the node itself. To check your
+          network, open the name on your phone.</div>
         <div class="net-step-cmd" id="net-host-cmd-host_test"></div>
         <div class="net-step-actions">
           <button class="btn btn-blue btn-sm net-host-run" onclick="netHostRun('host_test')">Run</button>
@@ -10797,7 +10800,8 @@ function netHostCmd(action) {
   if (action === "host_avahi") {
     return "sudo apt install -y avahi-daemon libnss-mdns\n" +
            "sudo systemctl enable --now avahi-daemon\n" +
-           "sudo systemctl restart avahi-daemon";
+           "sudo systemctl restart avahi-daemon\n" +
+           "command -v firewall-cmd >/dev/null && sudo firewall-cmd --add-service=mdns && sudo firewall-cmd --permanent --add-service=mdns";
   }
   return "getent hosts " + cur + ".local\nping -c 2 " + cur + ".local";
 }
@@ -10821,6 +10825,12 @@ function netHostRender(h) {
   if (ex) ex.textContent = (_netHost.hostname || "name") + ".local";
   const warn = document.getElementById("net-host-root");
   if (warn) warn.style.display = _netHost.root ? "none" : "";
+  const blk = _netHost.avahi_blocked || [];
+  const bw = document.getElementById("net-host-blocked");
+  if (bw) {
+    bw.style.display = blk.length ? "" : "none";
+    bw.textContent = "The firewall blocks the announcer on " + blk.join(", ") + ", so phones can't look the name up. Run step 2 to open it.";
+  }
   const inp = document.getElementById("net-host-name");
   if (inp && (!netHostEdited || !inp.value)) inp.value = _netHost.hostname || "";
   netHostRenderCmds();
@@ -10838,6 +10848,7 @@ function netHostPills() {
       cls = j.success ? "done" : "danger"; label = j.success ? "OK" : "Failed";
     } else if (a === "host_set" && _netHost.hosts_ok) { cls = "done"; label = "OK"; }
     else if (a === "host_avahi" && _netHost.avahi_active) { cls = "done"; label = "OK"; }
+    if (a === "host_avahi" && j.status !== "running" && (_netHost.avahi_blocked || []).length) { cls = "danger"; label = "Firewall"; }
     el.className = "net-step-pill" + (cls ? " " + cls : "");
     el.textContent = label;
   });
@@ -24114,15 +24125,28 @@ echo "Done."
 _NET_HOST_AVAHI_SCRIPT = r"""set -e
 if ! dpkg -s avahi-daemon >/dev/null 2>&1 || ! dpkg -s libnss-mdns >/dev/null 2>&1; then
   echo "Installing avahi-daemon and libnss-mdns..."
+  apt-get update || echo "The package list could not be refreshed; trying with the one that is here."
   apt-get -o APT::Status-Fd=1 install -y avahi-daemon libnss-mdns
 else
   echo "avahi-daemon and libnss-mdns are already installed."
 fi
 echo "Turning on at boot and starting..."
-systemctl enable --now avahi-daemon
+systemctl enable avahi-daemon
 systemctl restart avahi-daemon
-echo "avahi-daemon: $(systemctl is-active avahi-daemon)"
-echo "Announcing as $(hostname).local"
+if [ "$(firewall-cmd --state 2>/dev/null)" = running ]; then
+  DEFAULT=$(firewall-cmd --get-default-zone)
+  for IF in "$@"; do
+    ZONE=$(firewall-cmd --get-zone-of-interface="$IF" 2>/dev/null) || ZONE=$DEFAULT
+    firewall-cmd -q --zone="$ZONE" --add-service=mdns >/dev/null
+    firewall-cmd -q --permanent --zone="$ZONE" --add-service=mdns >/dev/null
+    echo "firewalld: local name lookups (mdns) are allowed on $IF (zone $ZONE)"
+  done
+elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw allow in proto udp to 224.0.0.251 port 5353
+fi
+sleep 2
+systemctl is-active --quiet avahi-daemon || { echo "The name announcer did not stay running."; exit 1; }
+echo "The name announcer is running."
 """
 
 _NET_HOST_TEST_SCRIPT = r"""NAME="$(hostname)"
@@ -24137,6 +24161,32 @@ ping -c 2 -W 2 -- "$NAME.local"
 
 def _net_host_valid(name: str) -> bool:
     return bool(_NET_HOST_RE.match(name or ""))
+
+def _net_lan_devs() -> list:
+    try:
+        links = json.loads(_run(["ip", "-j", "-4", "addr", "show", "up"], timeout=4) or "[]")
+    except ValueError:
+        return []
+    return [ln["ifname"] for ln in links if ln.get("addr_info") and "POINTOPOINT" not in ln.get("flags", [])
+            and not ln.get("ifname", "lo").startswith(("lo", "docker", "br-", "veth", "virbr"))]
+
+def _net_blocked(devs: list) -> list:
+    if not devs or firewall_backend() != "firewalld":
+        return []
+    default = _run(["firewall-cmd", "--get-default-zone"], timeout=10).strip()
+    zones: dict = {}
+    zone = ""
+    for line in _run(["firewall-cmd", "--get-active-zones"], timeout=10).splitlines():
+        if line and not line[0].isspace():
+            zone = line.split()[0]
+        elif line.strip().startswith("interfaces:"):
+            zones.update({dev: zone for dev in line.split(":", 1)[1].split()})
+    allowed: dict = {}
+    for z in {zones.get(d, default) for d in devs}:
+        raw = _run(["firewall-cmd", "--zone=" + z, "--list-all"], timeout=10)
+        got = {k: v.split() for k, _c, v in (ln.strip().partition(":") for ln in raw.splitlines())}
+        allowed[z] = not raw.strip() or got.get("target") == ["ACCEPT"] or "mdns" in got.get("services", []) or "5353/udp" in got.get("ports", [])
+    return [d for d in devs if not allowed[zones.get(d, default)]]
 
 def _net_host_info() -> dict:
     name = ""
@@ -24162,11 +24212,13 @@ def _net_host_info() -> dict:
             return False
     installed = bool(shutil.which("avahi-daemon")) or \
         Path("/usr/sbin/avahi-daemon").exists()
+    active = _unit("is-active") if installed else False
     return {
         "hostname": name,
         "hosts_ok": hosts_ok,
         "avahi_installed": installed,
-        "avahi_active": _unit("is-active") if installed else False,
+        "avahi_active": active,
+        "avahi_blocked": _net_blocked(_net_lan_devs()) if active else [],
         "avahi_enabled": _unit("is-enabled") if installed else False,
         "root": os.geteuid() == 0,
     }
@@ -24299,7 +24351,7 @@ def _net_dispatch(action: str, target: str = "", mode: str = "", idx: str = "",
                                   _NET_HOST_SET_TIMEOUT)
         if action == "host_avahi":
             return _net_start_job("host_avahi", "Activate name announcer",
-                                  ["bash", "-c", _NET_HOST_AVAHI_SCRIPT, "host_avahi"],
+                                  ["bash", "-c", _NET_HOST_AVAHI_SCRIPT, "host_avahi", *_net_lan_devs()],
                                   _NET_INSTALL_TIMEOUT, env=_net_apt_env())
         return _net_start_job("host_test", "Test .local name",
                               ["bash", "-c", _NET_HOST_TEST_SCRIPT, "host_test"],

@@ -1,6 +1,15 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_5_20261224.py`. Newest entries first.
+Current file: `sysmon_v6_14_6_20261225.py`. Newest entries first.
+
+## 6.14.6 (2026-12-25)
+
+Net tab, **Hostname & name announcer**: `.local` names work with firewalld on. This is a release: the step does more.
+
+- **Step 2 allows mDNS in the firewall** (firewalld or ufw). firewalld's default zone blocks it, so phones could find the name only for a moment after the announcer started.
+- **A warning and a red "Firewall" mark** on a node whose announcer is on but blocked: run step 2 again.
+- Step 2 refreshes apt's package list before it installs, and says so if the announcer does not stay running.
+- The test's text says it only checks the node itself.
 
 ## 6.14.5 (2026-12-24)
 
