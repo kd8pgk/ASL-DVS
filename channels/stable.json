@@ -137,22 +137,22 @@
    "version": "0.2.6"
   },
   "sysmon": {
-   "blob": "94f51a53126fe9993dcd56e216f75cb4bd9cacd2",
-   "commit": "62d248028e9ece7a7f05b612536530eac2962520",
-   "file": "sysmon_v6_14_1_20261215.py",
-   "landed": "2026-12-15T08:35:53Z",
-   "promoted": "2026-12-24T15:39:32Z",
+   "blob": "c19389986dcceb88855fe224d3f6a8f6327d4b88",
+   "commit": "8d885be15b845e7ff35a0a4f6aae72c74c33be9b",
+   "file": "sysmon_v6_14_2_20261215.py",
+   "landed": "2026-12-15T20:01:47Z",
+   "promoted": "2026-12-25T13:29:45Z",
    "reason": "count",
-   "version": "6.14.1"
+   "version": "6.14.2"
   },
   "sysmon_pi02w": {
-   "blob": "04f8b2f16af036281e20710590741fc9ef27e322",
-   "commit": "8d885be15b845e7ff35a0a4f6aae72c74c33be9b",
-   "file": "sysmon_pi02w_v6_13_111_20261215.py",
-   "landed": "2026-12-15T20:01:47Z",
-   "promoted": "2026-12-24T17:55:12Z",
+   "blob": "2fca754477958888c3f7bce899a1cbe2789a5de5",
+   "commit": "7cb4555850b324235280b0a82162e434f83b731d",
+   "file": "sysmon_pi02w_v6_13_112_20261215.py",
+   "landed": "2026-12-15T22:05:02Z",
+   "promoted": "2026-12-25T13:29:45Z",
    "reason": "count",
-   "version": "6.13.111-pi02w"
+   "version": "6.13.112-pi02w"
   },
   "termon": {
    "blob": "523bec33aca92ccdac7f04fd62a5a7cdf70ee2e4",
