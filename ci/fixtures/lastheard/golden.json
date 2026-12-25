@@ -3160,7 +3160,12 @@
     "View without login (Overview and network tabs only - Settings always need the password)",
     ""
    ],
-   "sw": true
+   "sw": true,
+   "tap": {
+    "justInside": true,
+    "notPressedThere": false,
+    "outside": false
+   }
   },
   "390": {
    "act": [
@@ -3256,6 +3261,24 @@
    "networkOpens": [
     "M17 reflectors"
    ],
+   "networkPage": [
+    [
+     "TGIF"
+    ],
+    [
+     "17:56:25TGIFKD8PGKTG 91TG 91 \u00b7 3s \u00b7 Op 3",
+     "17:55:25TGIFW8ABCTG 31665TG 31665 \u00b7 12s \u00b7 Op 0"
+    ],
+    {
+     "callerInFull": true,
+     "nameOnRowTwo": true,
+     "networkOnRowTwo": [
+      false,
+      false
+     ],
+     "numberAtRightEdge": true
+    }
+   ],
    "page": [
     "17:57:05M17KB2OIEM17-USA AM17 \u00b7 M17 USA",
     "17:56:25TGIFKD8PGKTG 91TGIF \u00b7 TG 91",
@@ -3278,13 +3301,31 @@
    "pgname": [
     "Active now"
    ],
+   "reflectorPage": [
+    [
+     "17:57:05M17KB2OIEM17-USA AM17 USA \u00b7 quiet \u00b7 Module A"
+    ],
+    {
+     "callerInFull": true,
+     "nameOnRowTwo": true,
+     "networkOnRowTwo": [
+      false
+     ],
+     "numberAtRightEdge": true
+    }
+   ],
    "resumedEverywhere": [
     "false",
     "false",
     "false",
     "false"
    ],
-   "sw": true
+   "sw": true,
+   "tap": {
+    "justInside": true,
+    "notPressedThere": false,
+    "outside": false
+   }
   },
   "errors": []
  },

@@ -342,7 +342,7 @@ const pw = require(process.env.PW_MODULE || 'playwright');
       return {numberAtRightEdge: f.every(e => near(b(q(e, '.g')).right, b(e).right - parseFloat(getComputedStyle(e).paddingRight))),
         nameOnRowTwo: f.every(e => b(q(e, '.anm')).top >= b(q(e, '.c')).bottom - 6),
         callerInFull: f.every(e => q(e, '.c').scrollWidth <= q(e, '.c').clientWidth + 1 && b(q(e, '.c')).right <= b(q(e, '.g')).left + 1),
-        networkOnRowTwo: f.map(e => q(e, '.anm .afn').offsetWidth > 0 && !q(e, '.r1 .afn').offsetWidth)};
+        networkOnRowTwo: f.map(e => !q(e, '.r1 .afn').offsetWidth)};
     }, sel);
     r.actCol = await act('#act .af');
     await p.click('#act [data-actp]'); await p.waitForTimeout(150);
@@ -351,6 +351,18 @@ const pw = require(process.env.PW_MODULE || 'playwright');
     await p.click('#netsbtn'); r.menu = await txt('#menu [data-v]');
     await p.click('#menu [data-v="p:favs"]'); await p.waitForTimeout(300);
     r.favPage = await rows('#pgl .fv');
+    r.tap = await p.evaluate(() => {
+      const b = document.querySelector('#pgl .fv .tgb'), q = b.getBoundingClientRect(), y = q.top + q.height / 2, got = [], keep = window.fetch;
+      window.fetch = (u, o) => { got.push(String(u)); return new Promise(() => {}); };
+      const tap = (x, down) => {
+        const e = document.elementFromPoint(x, y); got.length = 0; b.classList.remove('busy');
+        const o = {bubbles: true, clientX: x, clientY: y, isPrimary: true};
+        if (down) e.dispatchEvent(new PointerEvent('pointerdown', o));
+        e.dispatchEvent(new MouseEvent('click', o)); return got.includes('api/tune') || b.classList.contains('busy');
+      };
+      const out = {outside: tap(q.left - q.width * .12 - 2, true), notPressedThere: tap(q.left - q.width * .12 + 1, false), justInside: tap(q.left - q.width * .12 + 1, true)};
+      window.fetch = keep; b.classList.remove('busy'); return out;
+    });
     for (const nw of [320, w]) { await p.setViewportSize({width: nw, height: h}); await p.waitForTimeout(150); if (nw === 320) r.favPage320 = await rows('#pgl .fv'); }
     await p.click('#netsbtn');
     await p.click('#menu [data-v="p:act"]'); await p.waitForTimeout(300);
@@ -364,6 +376,10 @@ const pw = require(process.env.PW_MODULE || 'playwright');
     if (w === 390) {
       await p.evaluate(() => { location.hash = ''; }); await p.click('[data-tab="overview"]'); await p.waitForTimeout(200);
       await p.click('#act .af .anm .afn'); await p.waitForTimeout(200); r.networkOpens = await txt('#soloname');
+      r.reflectorPage = [await txt('#solobody .af'), await act('#solobody .af')];
+      await p.click('[data-tab="overview"]'); await p.waitForTimeout(200);
+      await p.click('#act .af:nth-child(2) .anm .afn'); await p.waitForTimeout(200);
+      r.networkPage = [await txt('#soloname'), await txt('#solobody .af'), await act('#solobody .af')];
     }
     if (w === 1280) {
       await p.click('[data-tab="settings"]');

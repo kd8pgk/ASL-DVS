@@ -6975,14 +6975,7 @@ section.on{display:flex}
 <style>
 .solo{flex-direction:column}
 .solo .wrap{flex:1;overflow:auto}
-table{width:100%;border-collapse:collapse;font-size:var(--fs-md)}
-th{position:sticky;top:0;background:var(--panel);text-align:left;font-weight:700;font-size:var(--fs-xs);letter-spacing:.12em;text-transform:uppercase;color:var(--soft);padding:8px 10px;border-bottom:1px solid var(--line)}
-td{padding:6px 10px;border-bottom:1px solid #18283d;white-space:nowrap}
-td.c{font-weight:700}td.c a{color:inherit}
-td.g{color:var(--cyan);font-family:var(--mono)}
-td.t,td.d{font-family:var(--mono);color:var(--soft)}
-tr.live td{background:rgba(0,255,176,.08)}
-@media (max-width:760px){.solo .hide-s{display:none}}
+#solobody{container-type:inline-size;padding:6px 0}.af span.afn,.af span.afn:hover{cursor:default;text-decoration:none;color:var(--soft)}
 .pgl{container-type:inline-size;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px;padding:10px 0;align-content:start}
 #pg.act .pgl{display:block;padding:6px 0}#pg.favs .pgl{gap:0 12px}#pg.favs .pgl .fv{border:1px solid #18283d;border-width:0 0 1px}
 </style>
@@ -6995,7 +6988,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 <section id="solo" class="solo" role="tabpanel">
 <div class="colh"><span class="dot" id="solodot"></span><b id="soloname"></b><span class="actt"><button type="button" class="btn small actp" data-actp aria-pressed="false" title="Pause: stop new entries moving the lists" aria-label="Pause: stop new entries moving the lists">Pause</button><span class="actn" hidden></span></span><span class="n" id="solocount"></span></div>
 <div class="msg" id="solomsg"></div>
-<div class="wrap" id="solowrap"><table><thead><tr><th>Time</th><th>Callsign</th><th class="hide-s">Name</th><th id="th-tg">Talkgroup</th><th class="hide-s" id="th-tgn">TG name</th><th>Dur</th><th class="hide-s">Via</th></tr></thead><tbody id="solobody"></tbody></table></div>
+<div class="wrap" id="solowrap"><div id="solobody"></div></div>
 </section>
 
 <style>
@@ -7305,7 +7298,7 @@ function applyLook(){
   if(a2){a2.hidden=!!a.hide;actLook(a2,a);}
   const pl=$('pgl');if(pl)actLook(pl,a);
   lookOn(document.querySelector('.col.favcol'),st.favs||{});
-  const sn=soloIds()[0];if(sn&&$('solowrap'))soloSize(sn);
+  const sn=soloIds()[0];if(sn&&$('solobody'))soloSize(sn);
 }
 function ago(s){return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':'over a day ago';}
 function avgLen(a,def,lo,hi){
@@ -7363,12 +7356,16 @@ function togglePause(){
   }else{S.paused=true;S.newKeys=new Set();}
   syncPause();
 }
+function afRow(n,r,at,net1,line){
+  const tt=tCell(n,r);
+  return '<div class="af'+(r.live?' live':'')+'" '+at+' title="'+esc(rTitle(r))+'"><span class="r1"><span class="t" title="'+tt+'">'+
+      tt.split(' ').pop().replace(/^(\d+:\d\d)(:\d\d)$/,'$1<span class="sec">$2</span>')+'</span>'+net1+'<span class="c">'+cCell(n,r)+'</span></span><span class="g">'+
+      tgCell(n,r).replace(/(^|>)((?:TG|Node|EchoLink) )/,'$1<span class="fp">$2</span>')+'</span>'+line+'</div>';
+}
 function afHtml(x){
-  const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=fullName(n,r);
+  const n=x.n,r=x.r,nm=net(n).name||n,fn=fullName(n,r);
   const go='<button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button>';
-  return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="r1"><span class="t" title="'+tt+'">'+
-      tt.split(' ').pop().replace(/^(\d+:\d\d)(:\d\d)$/,'$1<span class="sec">$2</span>')+'</span>'+go+'<span class="c">'+cCell(n,r)+'</span></span><span class="g">'+
-      tgCell(n,r).replace(/(^|>)((?:TG|Node|EchoLink) )/,'$1<span class="fp">$2</span>')+'</span><span class="anm" title="'+esc(fn)+'">'+go+(fn?'<span class="nn"> \u00b7 </span>':'')+esc(fn)+'</span></div>';
+  return afRow(n,r,'data-f="'+esc(x.f)+'"',go,'<span class="anm" title="'+esc(fn)+'">'+go+(fn?'<span class="nn"> \u00b7 </span>':'')+esc(fn)+'</span>');
 }
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
 const DWELL=4000;
@@ -7455,26 +7452,23 @@ function pollTune(){
   }).catch(()=>{});
 }
 function soloHtml(n,r){
-  return '<tr class="'+(r.live?'live':'')+'" data-n="'+esc(n)+'" data-k="'+esc(r.k)+'"'+(isM17(n)?' title="'+esc(rTitle(r))+'"':'')+'><td class="t">'+tCell(n,r)+
-      '</td><td class="c">'+cCell(n,r)+'</td><td class="hide-s">'+esc(r.name)+'</td><td class="g">'+tgCell(n,r)+'</td><td class="hide-s">'+esc(r.tgname)+
-      '</td><td class="d">'+(r.live?'on air':isM17(n)?esc(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur))+'</td><td class="hide-s">'+esc(r.via)+'</td></tr>';
+  const m=isM17(n),st=r.live?'on air':m?(r.err?'no answer':r.t?'quiet':''):dfmt(r.dur);
+  const line=[fullName(n,r),st,r.name,r.tgname,r.via].map(x=>String(x==null?'':x).trim()).filter((x,i,a)=>x&&a.indexOf(x)===i).join(' \u00b7 ');
+  return afRow(n,r,'data-n="'+esc(n)+'" data-k="'+esc(r.k)+'"','<span class="afn">'+esc(net(n).name||n)+'</span>','<span class="anm" title="'+esc(line)+'">'+esc(line)+'</span>');
 }
 function soloSize(n){
-  const w=$('solowrap'),fs=Math.max(70,Math.min(150,+(net(n)||{}).fs||100));
-  [['xs',.66],['sm',.72],['base',.8],['md',.9]].forEach(a=>{if(fs===100)w.style.removeProperty('--fs-'+a[0]);else w.style.setProperty('--fs-'+a[0],(a[1]*fs/100).toFixed(3)+'rem');});
+  const rows=soloIds().flatMap(i=>(S.nets[i]?S.nets[i].rows:[]).map(r=>({n:i,r})));
+  setFit($('solobody'),Object.assign(actFit(rows),{big:Math.max(70,Math.min(150,+(net(n)||{}).fs||100))/100}));
 }
 function paintSoloBody(){
   const b=$('solobody');if(!b||!soloIds().length)return;
+  soloSize(soloIds()[0]);
   b.innerHTML=soloIds().map(n=>(S.nets[n]?S.nets[n].rows:[]).map(r=>soloHtml(n,r)).join('')).join('');
 }
 function buildSolo(){
   const ids=soloIds(),n=ids[0],t=modeOf(S.tab);
   if(!n&&!t)return;
   $('soloname').textContent=t?MODES[t]+' reflectors':net(n).name||n;
-  if(n)soloSize(n);
-  const typ=t||net(n).type,asl=typ==='aslnodes',m17=isM17T(typ),ysf=typ==='ysf';
-  $('th-tg').textContent=typ==='fcs'?'Room':m17?'Reflector':asl?'Node':'Talkgroup';
-  $('th-tgn').textContent=ysf?'Address':typ==='p25'||typ==='nxdn'||typ==='fcs'?'':m17?'Module':asl?'Location':'TG name';
   paintSoloBody();
   paintStatus(n);
 }
@@ -7891,15 +7885,15 @@ function apply(m){
   if(m.e==='upd'){
     const i=st.rows.findIndex(x=>x.k===r.k);if(i>=0)st.rows[i]=r;
     paintActive();
-    if(!S.bulk)document.querySelectorAll('tr[data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
+    if(!S.bulk)document.querySelectorAll('#solobody [data-k="'+CSS.escape(r.k)+'"]').forEach(el=>{
       if(el.dataset.n!==n)return;
-      const tmp=document.createElement('tbody');tmp.innerHTML=soloHtml(n,r);el.replaceWith(tmp.firstChild);
+      const tmp=document.createElement('div');tmp.innerHTML=soloHtml(n,r);el.replaceWith(tmp.firstChild);
     });
     return;
   }
   if(m.e==='add'){
     st.rows.unshift(r);const k=keep(n);if(st.rows.length>k)st.rows.length=k;
-    if(!S.bulk&&inSolo(n)){if(soloIds().length>1)paintSoloBody();else{const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();}}
+    if(!S.bulk&&inSolo(n)){if(soloIds().length>1)paintSoloBody();else{const b=$('solobody');b.insertAdjacentHTML('afterbegin',soloHtml(n,r));while(b.children.length>k)b.lastElementChild.remove();soloSize(n);}}
     paintStatus(n);paintActive();
   }
 }
@@ -8000,11 +7994,23 @@ $('tabs').addEventListener('click',e=>{
   const b=e.target.closest('button[data-tab]');
   if(b)show(b.dataset.tab);
 });
+const TAP_MORE=.12;
+let tapBtn=null;
+function nearTune(e){
+  const t=e.target;
+  if(!t||!t.closest||t.closest('a,button,input,select,textarea,.c,.afn,.t'))return null;
+  const row=t.closest('.af,.fv'),b=row&&row.querySelector('button.tgb');if(!b)return null;
+  const q=b.getBoundingClientRect(),x=q.width*TAP_MORE,y=q.height*TAP_MORE;
+  return e.clientX>=q.left-x&&e.clientX<=q.right+x&&e.clientY>=q.top-y&&e.clientY<=q.bottom+y?b:null;
+}
+document.addEventListener('pointerdown',e=>{tapBtn=e.isPrimary&&!e.button?nearTune(e):null;},true);
 document.addEventListener('click',e=>{
   if(e.target.closest('button[data-actp]')){e.preventDefault();togglePause();return;}
-  const f=e.target.closest('button[data-fav]');
+  const near=tapBtn;tapBtn=null;
+  const on=near&&near.isConnected&&nearTune(e)===near?near:e.target;
+  const f=on.closest('button[data-fav]');
   if(f){e.preventDefault();favTune(f,+f.dataset.fav);return;}
-  const b=e.target.closest('button[data-tune]');
+  const b=on.closest('button[data-tune]');
   if(b){e.preventDefault();openTune(b,b.dataset.tune,b.dataset.num,b.dataset.nm||'');}
 });
 ['act','pg'].forEach(id=>$(id).addEventListener('click',e=>{
