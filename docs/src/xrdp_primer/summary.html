@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Node Controller - xrdp Primer</title>
+<link rel="stylesheet" href="summary.css">
+</head>
+<body>
+
+<section class="cover">
+  <div class="band">
+    <div><div class="brand">NODE CONTROLLER</div><div class="brand-sub">PRIMER &middot; XRDP</div></div>
+    <div class="ed"><b>Remote Access tab</b><br>44helper 0.1.114</div>
+  </div>
+  <div class="body">
+    <h1>Your Pi's desktop on your <span>phone</span></h1>
+    <p class="lede">What xrdp is, how a connection works, how to set it up with 44helper, how to use it from an Android phone, and what to do when it does not work.</p>
+    <div class="chips"><span class="chip c1">HOW IT WORKS</span><span class="chip c2">SET UP</span><span class="chip c3">PHONE</span><span class="chip c4">SAFETY</span><span class="chip c5">TROUBLESHOOTING</span></div>
+    <div class="draft">NOT YET TRIED ON A PI 4B OR A REAL PHONE</div>
+  </div>
+  <div class="foot">Written 2026-12-24 from 44helper_v0_1_114_20261224.py. A real xrdp login was tested on Ubuntu 24.04 with a PC client. Later versions of 44helper may differ.</div>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Part 1 &middot; The idea</div>
+  <h1 class="ch">What xrdp is</h1>
+  <p class="ch-lede">xrdp is a server that lets another device open a Linux desktop over the network. It speaks RDP, the protocol Windows uses for Remote Desktop, so ordinary Remote Desktop apps can connect to it.</p>
+
+  <h2><span class="n">1.1</span>The parts</h2>
+  <table>
+    <tr><th>Part</th><th>What it does</th></tr>
+    <tr><td>The phone app</td><td>Shows the picture and sends your taps and typing.</td></tr>
+    <tr><td><code>xrdp</code></td><td>Listens on port 3389, encrypts the connection and shows the login box.</td></tr>
+    <tr><td><code>xrdp-sesman</code></td><td>The session manager. It checks your password and starts or finds your desktop.</td></tr>
+    <tr><td><code>xorgxrdp</code></td><td>Lets the graphics server draw to the network instead of to an HDMI screen.</td></tr>
+    <tr><td>XFCE</td><td>The desktop itself: panel, windows, files.</td></tr>
+  </table>
+
+  <h2><span class="n">1.2</span>What happens when you connect</h2>
+  <ol class="steps">
+    <li>The phone calls the Pi on port 3389, and the two agree on encryption.</li>
+    <li>You give a Pi user name and password. These are the same ones you use at the keyboard or over SSH.</li>
+    <li>If you left a desktop open earlier, you should get that one back. If not, a new XFCE desktop starts.</li>
+    <li>The Pi sends the picture, and the phone sends taps and keys.</li>
+  </ol>
+  <div class="call note"><span class="t">NOTE</span>The phone gets <b>a desktop of its own</b>. It is not a copy of the HDMI screen, so a window open there does not show on the phone. Files and settings are shared, because it is the same user.</div>
+
+  <h2><span class="n">1.3</span>Why not VNC?</h2>
+  <table>
+    <tr><th></th><th>xrdp (RDP)</th><th>TigerVNC</th></tr>
+    <tr><td>Login</td><td>Your normal Pi user and password</td><td>Usually a separate VNC password</td></tr>
+    <tr><td>Encryption</td><td>Built in; the tab makes it compulsory</td><td>Possible, but it depends on the setup and the app</td></tr>
+    <tr><td>Screen size</td><td>Made to fit the phone</td><td>Often a fixed size that you pan around</td></tr>
+    <tr><td>Best for</td><td>A separate desktop on a phone</td><td>With other tools, sharing the actual HDMI screen</td></tr>
+  </table>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Part 2 &middot; On the Pi</div>
+  <h1 class="ch">Setting it up</h1>
+  <p class="ch-lede">Open 44helper (port 9997), log in, and open the <strong>Remote Access</strong> tab. It needs 44helper 0.1.114 or later.</p>
+
+  <h2><span class="n">2.1</span>Preflight</h2>
+  <p>This card only looks. A red line has to be fixed first. If something is missing, <strong>Set up the dependencies</strong> runs step 1 for you.</p>
+  <ul>
+    <li>The user needs a password. If the card says there is none, run <code>sudo passwd NAME</code> in a terminal.</li>
+    <li>Under about 900 MB of memory you get a warning. A second desktop can slow the radio services, so this is meant for a Pi 4B, not a Pi Zero 2 W.</li>
+  </ul>
+
+  <h2><span class="n">2.2</span>The steps</h2>
+  <table>
+    <tr><th>Step</th><th>Name</th><th>What it does</th></tr>
+    <tr><td>1</td><td>Set up the dependencies</td><td>Installs dbus, openssl and python3, and a small XFCE if there is no desktop.</td></tr>
+    <tr><td>2</td><td>Local network only</td><td>Tests that the system can refuse outside addresses, then sets that limit. xrdp is not installed yet, so it is never open to the internet.</td></tr>
+    <tr><td>3</td><td>Install xrdp</td><td>Installs xrdp and xorgxrdp with apt.</td></tr>
+    <tr><td>4</td><td>Write the settings</td><td>Encryption only, no root login, XFCE, and a certificate made on this Pi.</td></tr>
+    <tr><td>5</td><td>Start it and open the port</td><td>Starts xrdp now and at every boot, and opens port 3389 in the firewall.</td></tr>
+    <tr><td>6</td><td>Turn off (optional)</td><td>Stops it, also at boot, and closes the port. Step 5 turns it on again.</td></tr>
+  </table>
+
+  <h2><span class="n">2.3</span>Test</h2>
+  <p>Press <strong>Run the test</strong> after step 5. It makes a real encrypted connection from the Pi to itself, and checks the services, login user, firewall and local-only limit. Each red line says which step to run.</p>
+  <div class="call care"><span class="t">CHECK THIS</span><b>Local network only</b> must be green, above all on a node with a public 44Net address. If it is red and steps 2 and 5 do not fix it, use Turn off.</div>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Part 3 &middot; On the phone</div>
+  <h1 class="ch">Connecting and using it</h1>
+  <ol class="steps">
+    <li>Install <b>Windows App</b> (Microsoft) from the Play Store. It needs Android 11 or newer. <b>aRDP</b> is another choice.</li>
+    <li>Put the phone on the same Wi-Fi as the Pi.</li>
+    <li>Add a PC. For the name, enter the address on the tab's <b>On the phone</b> card, for example <code>192.168.1.50</code>.</li>
+    <li>Sign in with your Pi user name and password. Root is refused.</li>
+    <li>Accept the certificate warning. It appears because the Pi made its own certificate.</li>
+  </ol>
+  <div class="call tip"><span class="t">TIP</span>Reserve the Pi's address in your router, so the saved connection keeps working.</div>
+
+  <h2><span class="n">3.1</span>Disconnect or log out?</h2>
+  <table>
+    <tr><th>You do this</th><th>What happens on the Pi</th></tr>
+    <tr><td>Close the app, or lose Wi-Fi</td><td>The desktop keeps running, with your programs open. Connect again to go on.</td></tr>
+    <tr><td>Log out in the XFCE menu</td><td>The desktop closes and its memory is free again. Save your work first.</td></tr>
+    <tr><td>Run step 5 or step 6 on the tab</td><td>An open phone desktop can close and lose unsaved work.</td></tr>
+  </table>
+  <p>Log out when you are done, so the desktop does not keep using memory that the radio services need.</p>
+
+  <h2><span class="n">3.2</span>Away from home</h2>
+  <p>It works only from a private address. From outside, the phone first needs a VPN into your home network, such as WireGuard, that gives it a private address.</p>
+  <div class="call care"><span class="t">DO NOT</span>Do not forward port 3389 on your router. Open Remote Desktop ports are a constant target for password guessing.</div>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Part 4 &middot; Safety</div>
+  <h1 class="ch">What protects it</h1>
+  <table>
+    <tr><th>Protection</th><th>What it means</th></tr>
+    <tr><td>Local addresses only</td><td>systemd drops traffic between xrdp and any address that is not private. This covers the internet and 44Net, even if the firewall port is open.</td></tr>
+    <tr><td>Encryption required</td><td>A client that cannot encrypt is refused.</td></tr>
+    <tr><td>No root login</td><td>Only ordinary users can sign in. They can still use <code>sudo</code> if you allow it.</td></tr>
+    <tr><td>Its own certificate</td><td>Made on this Pi, not shared with any other system.</td></tr>
+    <tr><td>Desktop only</td><td>xrdp's extra modes that connect onward to other computers are switched off.</td></tr>
+  </table>
+  <p>What is left is your password. Anyone on your network who knows it can sign in, so make it a good one, and keep guests on a guest Wi-Fi.</p>
+
+  <h2><span class="n">4.1</span>The files</h2>
+  <table>
+    <tr><th>File</th><th>Holds</th></tr>
+    <tr><td><code>/etc/xrdp/xrdp.ini</code></td><td>Port, encryption and certificate</td></tr>
+    <tr><td><code>/etc/xrdp/sesman.ini</code></td><td>Login rules and which desktop to start</td></tr>
+    <tr><td><code>/etc/xrdp/44helper-startwm.sh</code></td><td>The script that starts XFCE</td></tr>
+    <tr><td><code>/etc/xrdp/44helper-cert.pem</code>, <code>44helper-key.pem</code></td><td>The certificate and its private key</td></tr>
+    <tr><td><code>/etc/systemd/system/xrdp.service.d/<wbr>44helper-lan-only.conf</code></td><td>The local-only limit</td></tr>
+  </table>
+  <p>The first copy of each <code>.ini</code> file is kept beside it as <code>.44helper-orig</code>. <strong>Uninstall</strong> removes xrdp and these files. XFCE stays.</p>
+</section>
+
+<section class="chapter">
+  <div class="kicker">Part 5 &middot; Troubleshooting</div>
+  <h1 class="ch">When it does not work</h1>
+  <p class="ch-lede">Run the Test card first. If it is all green, the Pi side is probably fine, so look at the phone or the Wi-Fi.</p>
+  <table>
+    <tr><th>What you see</th><th>Likely cause</th><th>Try</th></tr>
+    <tr><td>Cannot reach the PC</td><td>Wrong address, or another network</td><td>Check the address on the tab. Turn mobile data off. A guest Wi-Fi often blocks devices from each other.</td></tr>
+    <tr><td>Fails with a VPN on</td><td>The phone has no private address</td><td>Turn the VPN off at home.</td></tr>
+    <tr><td>Login fails</td><td>Wrong password, or root</td><td>Test the same user over SSH. Set a new password with <code>sudo passwd NAME</code>.</td></tr>
+    <tr><td>Black screen, or it closes right after login</td><td>The desktop did not start</td><td>Run steps 4 and 5 again, then read the logs below.</td></tr>
+    <tr><td>Slow or jerky</td><td>Weak Wi-Fi or a busy Pi</td><td>Use 5 GHz Wi-Fi or a cable to the Pi. Close the browser on the Pi. Choose a lower resolution in the app.</td></tr>
+    <tr><td>Step 2 fails</td><td>The kernel or systemd cannot limit addresses</td><td>Stop there. Nothing was changed, and the later steps will not run.</td></tr>
+    <tr><td>Port 3389 is in use</td><td>Another remote desktop server</td><td>Stop that one first.</td></tr>
+  </table>
+
+  <h2><span class="n">5.1</span>Commands</h2>
+  <pre><span class="c"># are both services running?</span>
+systemctl status xrdp xrdp-sesman --no-pager
+
+<span class="c"># what went wrong?</span>
+journalctl -u xrdp -u xrdp-sesman -n 50 --no-pager
+sudo tail -n 40 /var/log/xrdp-sesman.log
+
+<span class="c"># is the local-only limit loaded?</span>
+systemctl show xrdp -p IPAddressDeny -p IPAddressAllow
+
+<span class="c"># this Pi's addresses</span>
+ip -4 -br addr</pre>
+
+  <h2><span class="n">5.2</span>Words</h2>
+  <table>
+    <tr><th>Word</th><th>Meaning</th></tr>
+    <tr><td>RDP</td><td>Remote Desktop Protocol, made by Microsoft</td></tr>
+    <tr><td>Session</td><td>One running desktop, with its open programs</td></tr>
+    <tr><td>Port 3389</td><td>The usual network port for RDP</td></tr>
+    <tr><td>TLS</td><td>The encryption that https websites also use</td></tr>
+  </table>
+</section>
+
+</body>
+</html>

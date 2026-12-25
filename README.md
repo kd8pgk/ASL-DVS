@@ -106,6 +106,10 @@ Last Heard manual (PDF, 10 pages): the Overview tab with Active now, the Favorit
 Null apps manual (PDF, 12 pages): Null Downloader, Null Browser, Null Reader and their Android versions: the queue and quarantine, release and remove all, checks and sign-ins, feeds and GitHub links, updates, background running, the private browser, reading and bookmarks, how the apps hand work to each other, and troubleshooting. The source is in `docs/src/null_apps_manual/`:
 [`docs/Node_Controller_Null_Apps_Manual.pdf`](docs/Node_Controller_Null_Apps_Manual.pdf)
 
+A short primer on xrdp and the 44helper Remote Access tab (an XFCE desktop on an
+Android phone):
+[`docs/Node_Controller_xrdp_Primer.pdf`](docs/Node_Controller_xrdp_Primer.pdf)
+
 To rebuild a PDF from its source: `cd docs/src/<folder> && node build.mjs` (needs Playwright with Chromium; set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` if they aren't found by default).
 
 **One line, on a new Pi:**
