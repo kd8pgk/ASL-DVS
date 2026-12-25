@@ -6910,18 +6910,19 @@ section.on{display:flex}
 #act:empty{display:none}
 .actdown{padding:4px 4px 0;font-size:var(--fs-sm,12px);color:var(--amber,#e0a030)}.actdown[hidden]{display:none}
 #act .lab{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:1;margin:0 -8px;padding:12px 12px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:var(--fs-xs);font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
-.af{display:grid;grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);justify-content:start;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px solid #18283d;font-size:var(--fit)}
-.af .t{min-width:0;overflow:hidden;white-space:nowrap;color:var(--soft);font-family:var(--mono);font-size:.82em}
+.af{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;align-items:baseline;padding:6px 10px;border-bottom:1px solid #18283d;font-size:clamp(12px,min(calc(18px * var(--big,1)),calc(100cqi * var(--big,1) / (var(--need,34) * .6)),calc(100cqi / (var(--min,26) * .6))),40px)}
+.af .r1{display:flex;gap:.6em;min-width:0;align-items:baseline;white-space:nowrap}
+.af .t{flex:none;color:var(--soft);font-family:var(--mono);font-size:.82em}
 .af .afn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:var(--soft);font:inherit;font-size:.82em;text-align:left;cursor:pointer}
 .af .afn:hover{color:var(--text);text-decoration:underline}.af .afn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.af .c{min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.af .c a{color:inherit;text-decoration:none}.af .c a:hover{text-decoration:underline}
-.af .g{min-width:0;overflow:hidden;color:var(--cyan);font-family:var(--mono);font-size:.82em;white-space:nowrap}
+.af .c{flex:0 1 auto;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.af .c a{color:inherit;text-decoration:none}.af .c a:hover{text-decoration:underline}
+.af .g{grid-column:2;grid-row:1;justify-self:end;min-width:0;max-width:min(16em,100%);overflow:hidden;text-overflow:ellipsis;color:var(--cyan);font-family:var(--mono);font-size:.82em;white-space:nowrap}.af .g .tgb{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .af.live{background:rgba(0,255,176,.08);box-shadow:inset 3px 0 var(--green)}.af.live .c{color:var(--green)}
 .actp{min-height:26px;padding:.1rem .55rem;letter-spacing:.06em}.actp[aria-pressed=true]{color:var(--amber);border-color:var(--amber)}.actn,.actt .actn{color:var(--amber);font-size:var(--fs-xs);letter-spacing:.04em;text-transform:none;white-space:nowrap}.actt{display:inline-flex;align-items:center;gap:8px}
-#pgl .af{grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content) minmax(0,1fr)}
-.af .anm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.85em}
-@container (max-width:560px){#pgl .af{grid-template-columns:4.6em minmax(0,calc(var(--an,6) * 1ch + 1ch)) minmax(0,calc(var(--ac,6) * 1ch + 3ch)) minmax(0,max-content);row-gap:0}#pgl .af .anm{grid-column:2/-1}#pgl .af .anm:empty{display:none}}
-@container (max-width:240px){.af{grid-template-columns:auto minmax(0,1fr) auto;row-gap:1px;align-items:center}.af .t{grid-column:1;grid-row:1}.af .afn{grid-column:2;grid-row:1}.af .c{grid-column:1/3;grid-row:2}.af .g{grid-column:3;grid-row:1/3}}
+.af .r1 .afn{flex:0 99999 auto}
+.af .anm{grid-column:1/-1;grid-row:2;contain:inline-size;min-width:0;min-height:1.4em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:.85em}.af .anm .afn{display:none;font-size:1em}.af .nn{display:none}
+@container (max-width:340px){#act .af{grid-template-columns:minmax(max-content,1fr) minmax(0,auto);padding:6px 8px;column-gap:6px;font-size:clamp(12px,min(calc(18px * var(--big,1)),calc(100cqi / (var(--minc,20) * .6))),40px)}#act .af .r1{gap:.45em;min-width:max-content}#act .af .r1 .afn,#act .af .sec,#act .af .fp{display:none}#act .af .anm .afn,#act .af .nn{display:inline}#act .af .c{flex:none;max-width:8em}#act .af .g{max-width:min(8.4em,100%)}}
+@container (max-width:180px){#act .af{padding:6px 2px 6px 6px;column-gap:4px;font-size:11px}#act .af .r1{gap:.3em}#act .af .g .tgb{padding:0 2px}}
 .colt{min-width:0;display:inline-flex;align-items:center;gap:6px;padding:2px 4px;margin:-2px -4px;background:none;border:0;border-radius:4px;color:var(--text);font:inherit;font-size:var(--fs-md);font-weight:700;letter-spacing:.06em;cursor:pointer;text-align:left}
 .colt span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .colt:hover,.colt[aria-expanded=true]{background:rgba(255,255,255,.07)}
@@ -7010,10 +7011,7 @@ tr.live td{background:rgba(0,255,176,.08)}
 .sl{display:flex;align-items:center;gap:10px;min-width:0}.sl input[type=range]{flex:1;min-width:0;min-height:32px;accent-color:var(--amber)}.sl output{flex:0 0 9em;color:var(--soft);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
 #act.w{flex:0 0 var(--w);min-width:0;max-width:none}
 #ov>#act{flex:0 0 50%;max-width:50%}#ov:has(>#cols:empty)>#act{flex:1 1 0;max-width:none}
-#act,#pg.act .pgl{--fit:clamp(12px,calc(100cqi * var(--rows,1) / (var(--need,25) * .6)),40px)}
-#act .af,#pg.act .af{display:flex;flex-wrap:wrap;column-gap:6px;row-gap:0;align-items:baseline}
-#act .af .t,#pg.act .af .t{flex:0 0 4.6em}#act .af .afn,#pg.act .af .afn{flex:0 0 calc(var(--an,6) * 1ch + 1ch)}
-#act .af .c,#pg.act .af .c{flex:0 0 calc(var(--ac,6) * 1ch + 3ch)}#act .af .g,#pg.act .af .g{flex:0 1 auto}#pg.act .af .anm{flex:1 1 8em}.col.favcol.w{flex:0 0 var(--w);min-width:0;max-width:none}
+.col.favcol.w{flex:0 0 var(--w);min-width:0;max-width:none}
 .lhh{grid-column:1/-1;margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--amber);letter-spacing:.06em}.lhh .note{font-weight:400;letter-spacing:0}.lhn{min-width:0;overflow-wrap:anywhere}.lhn small{display:block;color:var(--soft);font-size:var(--fs-xs)}
 .grid2 input[type=text],.grid2 input[type=number],.grid2 input[type=password],.grid2 select,.row input{width:100%;min-height:40px;padding:8px 10px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;font-size:16px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:40px}.chk input{width:20px;height:20px}
@@ -7300,7 +7298,7 @@ function lookOn(el,o){
 }
 function actLook(el,a){
   el.classList.remove('w');el.style.removeProperty('--w');el.style.zoom='';
-  setFit(el,{rows:Math.max(1,Math.min(3,+(a&&a.rows)||1))});
+  setFit(el,{big:.5+Math.max(1,Math.min(3,+(a&&a.rows)||1))/2});
 }
 function applyLook(){
   const st=S.settings||{},a=st.active||{},a2=$('act');
@@ -7322,7 +7320,8 @@ function favFit(){
 }
 function actFit(F){
   const an=avgLen(F.map(x=>net(x.n).name||x.n),6,3,10),ac=avgLen(F.map(x=>x.r.call),6,4,10),ag=avgLen(F.map(x=>tgText(x.n,x.r)),8,4,14)+1;
-  return {an,ac,ag,need:8+an+1+ac+2+ag+3};
+  const row=Math.max(8,...F.map(x=>String(x.r.call||'').length+String(tgText(x.n,x.r)||'').length));
+  return {need:8+an+1+ac+2+ag+3,min:14+Math.min(row,22),minc:5+ac+2+Math.min(ag,8)+2};
 }
 function shortR(r){return !r.live&&typeof r.dur==='number'&&r.dur<KERCHUNK;}
 function young(x){return x.r.live&&x.seen&&Date.now()-x.seen<KERCHUNK*1000;}
@@ -7364,11 +7363,12 @@ function togglePause(){
   }else{S.paused=true;S.newKeys=new Set();}
   syncPause();
 }
-function afHtml(x,full){
-  const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=full?fullName(n,r):'';
-  return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="t" title="'+tt+'">'+tt.split(' ').pop()+
-      '</span><button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button><span class="c">'+cCell(n,r)+
-      '</span><span class="g">'+tgCell(n,r)+'</span>'+(full?'<span class="anm" title="'+esc(fn)+'">'+esc(fn)+'</span>':'')+'</div>';
+function afHtml(x){
+  const n=x.n,r=x.r,nm=net(n).name||n,tt=tCell(n,r),fn=fullName(n,r);
+  const go='<button type="button" class="afn" data-go="'+esc(n)+'" title="'+esc('Open '+nm)+'">'+esc(nm)+'</button>';
+  return '<div class="af'+(r.live?' live':'')+'" data-f="'+esc(x.f)+'" title="'+esc(rTitle(r))+'"><span class="r1"><span class="t" title="'+tt+'">'+
+      tt.split(' ').pop().replace(/^(\d+:\d\d)(:\d\d)$/,'$1<span class="sec">$2</span>')+'</span>'+go+'<span class="c">'+cCell(n,r)+'</span></span><span class="g">'+
+      tgCell(n,r).replace(/(^|>)((?:TG|Node|EchoLink) )/,'$1<span class="fp">$2</span>')+'</span><span class="anm" title="'+esc(fn)+'">'+go+(fn?'<span class="nn"> \u00b7 </span>':'')+esc(fn)+'</span></div>';
 }
 function fitCols(){setFit(document.querySelector('.col.favcol'),favFit());}
 const DWELL=4000;
@@ -7429,10 +7429,9 @@ function paintPage(){
   const pk=pageOf(S.tab),l=$('pgl');if(!pk||!l)return;
   if(pk==='act'){
     if(S.menuBtn&&l.contains(S.menuBtn))return;
-    const F=actRows(),f=S.actFit||{need:18},nm=avgLen(F.map(x=>fullName(x.n,x.r)),10,0,24);
-    setFit(l,Object.assign({},f,{need:f.need+(nm?nm+2:0)}));
+    const F=actRows();setFit(l,S.actFit||{});
     $('pgname').textContent='Active now';
-    const h=F.map(x=>afHtml(x,true)).join('');
+    const h=F.map(x=>afHtml(x)).join('');
     if(S.pgLast!==h&&dwellPaint(l,h))S.pgLast=h;
     $('pgcount').textContent=(l.querySelectorAll('.af').length||'')+'';
     $('pgmsg').textContent=h?'Last heard on every network, newest first, up to 200. Tap a network name to open it, a number to tune it.':
@@ -7676,7 +7675,7 @@ function slider(id,k,v,label,attrs){
 }
 function lookRows(key,o){
   if(key==='active')return slider('lk-active-rows','rows',o.rows,'Text size','data-look="active" data-k="rows"')+
-      '<span></span><span class="note">From everything on one row to about three rows of text. Active now takes half of Overview, and all of its own page.</span>';
+      '<span></span><span class="note">From normal to twice the size, as far as the time, the caller and the number still fit on one row. Active now takes half of Overview, and all of its own page.</span>';
   return slider('lk-'+key+'-w','w',o.w,'Column width','data-look="'+key+'" data-k="w"')+
       slider('lk-'+key+'-fs','fs',o.fs,'Text size','data-look="'+key+'" data-k="fs"');
 }

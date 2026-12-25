@@ -4,7 +4,9 @@ Current file: `lastheard_v0_83_2_20261225.py`. Newest entries first.
 
 ## 0.83.2 (2026-12-25)
 
-Favorites take two rows instead of three, on the Favorites page and in the Favorites column on Overview.
+Favorites and Active now use the same two-row layout, on their own pages and on Overview.
+
+Favorites (two rows instead of three):
 
 - **The talkgroup, room or node number is at the right edge**, across both rows. Tapping it still tunes it.
 - **The caller and the time follow the mode and network** on the second row, without the word "last". They are white, and green while the favorite is on air.
@@ -12,6 +14,13 @@ Favorites take two rows instead of three, on the Favorites page and in the Favor
 - Longer node numbers show in full, with their check mark.
 - **In the half-width column on a phone** the number stays on the first row, without the word TG or Node, so that the name, the caller and the time have room.
 - On a wide screen the Overview column shows two favorites side by side only when each has at least 350 px (was 260).
+
+Active now:
+
+- **Row one:** time, network, caller, and the talkgroup, room or node number at the right edge. **Row two:** the full name, now on Overview too.
+- **In the half-width column on a phone** the network moves to row two, before the name, and still opens its page when tapped. The time there is hours and minutes, and the number has no TG or Node in front.
+- When a row is too narrow the network is shortened, then a long reflector name, not the caller.
+- **Text size** in Settings goes from normal (the size of Favorites) to twice that. It stops growing where the time, the caller and the number no longer fit on one row. Large text on a wide screen is smaller than before.
 
 ## 0.83.1 (2026-12-24)
 

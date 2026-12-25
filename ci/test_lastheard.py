@@ -2496,7 +2496,7 @@ class FeedCase(unittest.TestCase):
     def test_page_has_pause_and_full_names(self):
         for bit in ("function togglePause(){", "data-actp", "if(e.target.closest('button[data-actp]')){e.preventDefault();togglePause();return;}",
                     "const l=$('actl'),F=actRows();", "function fullName(n,r){",
-                    "afHtml(x,true)", 'id="pgtools"', "#pgl .af{grid-template-columns:"):
+                    "S.actHtml=F.map(x=>afHtml(x))", "const h=F.map(x=>afHtml(x))", 'id="pgtools"', "@container (max-width:340px){#act .af{"):
             self.assertIn(bit, lh.PAGE)
         node = shutil.which("node")
         if not node:
@@ -3284,7 +3284,7 @@ class FavoritesCase(unittest.TestCase):
         page = lh.PAGE
         for bit in ("function actLook(", "rows:[1,3,.25,", "#ov>#act{flex:0 0 50%;max-width:50%}",
                     "#ov:has(>#cols:empty)>#act{flex:1 1 0;max-width:none}",
-                    "100cqi * var(--rows,1)", "three rows of text"):
+                    "100cqi * var(--big,1)", "From normal to twice the size"):
             self.assertIn(bit, page)
 
     def test_fit_from_averages(self):
