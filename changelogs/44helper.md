@@ -19,6 +19,10 @@ Config tab, USRP pair check:
 - **No false warning about node 1921.** The check said "no bridge listens on 34018 ... goes nowhere" for Node Talker's own transmit node. Node Talker (or Node Recorder, when Node Talker is not installed) listens there, so the node now counts as paired. If neither is installed, the warning says that instead.
 - **Verify with SysMon** no longer reports a disagreement over Node Talker's or Zello's node, which SysMon does not read.
 
+Log:
+
+- **No traceback** when a caller hangs up before the reply is sent.
+
 ## 0.1.115 (2026-12-25)
 
 **Purge** on the Full and Split Tunnel tabs now takes everything of the tunnel away.

@@ -7,7 +7,7 @@ Current file: `nodetalker_v0_17_19_20261225.py`. Newest entries first.
 - **Quick buttons card** on the Setup tab, in the browser and in Node Talker Mobile. It is hidden at each start; **Show** opens it and **Hide** closes it.
 - The buttons sit in rows of three. Every tool page that answers on the node has one: Node Monitor, DVSwitch, Cockpit, M17, Node Controller, SysMon, Install Monitor, WiFiMon, 44helper, Last Heard, Node Recorder, Terminal Monitor, Pi-Piper and Pibrary. A tool that is stopped or not installed has no button.
 - Node Monitor, DVSwitch and Cockpit moved here from the System card.
-- Each button opens with the right one of http and https. Node Controller's own port setting is used; the other tools are looked for on their usual ports.
+- Each button opens on the port and with the scheme (http or https) the tool announces. A tool that announces nothing is looked for on its usual port; for Node Controller that is its own port setting.
 
 ## 0.17.18 (2026-12-24)
 

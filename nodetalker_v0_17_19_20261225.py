@@ -4616,9 +4616,14 @@ def tool_links():
         return _tool_links_cache["v"]
     pages = (("controller", dashboard_conf()["port"], "http"),) + TOOL_PAGES
     v = {"m17": page_answers("/m17/")}
+    known = tool_ports(TOOLS_RUN_DIR)
 
     def look(name, port, default):
-        v[name] = {"port": port, "scheme": page_scheme(port, default)} if port_open(port) else False
+        said = known.get(TOOL_NAMES.get(name, name))
+        if said and port_open(said["port"]):
+            v[name] = {"port": said["port"], "scheme": said["scheme"]}
+        else:
+            v[name] = {"port": port, "scheme": page_scheme(port, default)} if port_open(port) else False
 
     threads = [threading.Thread(target=look, args=p, daemon=True) for p in pages]
     for t in threads:
@@ -5000,6 +5005,7 @@ LINK_TTL_SEC = 30.0
 TOOL_PAGES = (("sysmon", 9999, "https"), ("instmon", 8990, "http"), ("wifimon", 8991, "http"), ("h44", 9997, "http"),
               ("lastheard", 8992, "https"), ("recorder", 8995, "https"), ("termon", 7878, "https"),
               ("piper", 8765, "http"), ("pibrary", 9000, "http"))
+TOOL_NAMES = {"controller": "nodecontrol", "h44": "44helper", "recorder": "noderecorder", "piper": "piper_dashboard"}
 SCHEME_TTL_SEC = 300.0
 POWER_CMDS = {"reboot": (["reboot"], "Rebooting…"), "shutdown": (["shutdown", "-h", "now"], "Shutting down…")}
 TX_BUSY_GRACE_SEC = 1.0

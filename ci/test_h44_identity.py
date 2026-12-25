@@ -1,6 +1,7 @@
 import glob
 import json
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -1662,6 +1663,26 @@ class SvxBridgeState(SvxBase):
         self.assertEqual(code, 200)
         self.assertFalse(d["wired"])
         self.assertEqual(d["message"], "boom")
+
+
+class HangUp(unittest.TestCase):
+    def shown(self, exc):
+        srv = h44._QuietThreadingHTTPServer(("127.0.0.1", 0), h44.BaseHTTPRequestHandler)
+        self.addCleanup(srv.server_close)
+        out = io.StringIO()
+        with mock.patch.object(sys, "stderr", out):
+            try:
+                raise exc
+            except type(exc):
+                srv.handle_error(None, ("127.0.0.1", 5))
+        return out.getvalue()
+
+    def test_a_caller_that_hangs_up_leaves_no_traceback(self):
+        for exc in (ConnectionResetError(104, "reset"), BrokenPipeError(32, "pipe")):
+            self.assertEqual(self.shown(exc), "")
+
+    def test_a_real_error_is_still_logged(self):
+        self.assertIn("ValueError: boom", self.shown(ValueError("boom")))
 
 
 if __name__ == "__main__":

@@ -40623,6 +40623,10 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            super().handle_error(request, client_address)
+
 _TERM_ASSETS_B64: dict[str, tuple[str, str, str]] = {
     "xterm.js": ("application/javascript", "98d0973151aff2991d335b1adbbdac2e14da26341abe329d677d4c0034402bdf", """
 H4sIAAAAAAACA+y963rbOLIo+iDnj6yd8Ue2KUXyJbYl0zqOk3R7JpdetnsyvTz+HFqCLU5kUkNSsT0y97PsZ9lPdqpwIwCClOR0

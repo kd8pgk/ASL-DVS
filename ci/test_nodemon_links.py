@@ -92,6 +92,7 @@ def make_case(key, pattern):
             self.mod._tool_links_cache.update(t=-1e9, v={})
             with mock.patch.object(self.mod, "port_open", lambda port, *a, **k: port in (9999, 9997, 8990)), \
                     mock.patch.object(self.mod, "page_answers", lambda path, *a, **k: False), \
+                    mock.patch.object(self.mod, "tool_ports", lambda *a: {}), \
                     mock.patch.object(self.mod, "page_scheme", lambda port, default: default), \
                     mock.patch.object(self.mod, "dashboard_conf", lambda: {"port": 8990}):
                 got = self.mod.tool_links()
@@ -99,6 +100,23 @@ def make_case(key, pattern):
             self.assertEqual({k: v for k, v in got.items() if v}, {
                 "controller": {"port": 8990, "scheme": "http"}, "instmon": {"port": 8990, "scheme": "http"},
                 "sysmon": {"port": 9999, "scheme": "https"}, "h44": {"port": 9997, "scheme": "http"}})
+
+        @unittest.skipUnless(key == "nodetalker", "Node Talker only")
+        def test_tool_links_does_not_probe_a_tool_that_announced_itself(self):
+            self.mod._tool_links_cache.update(t=-1e9, v={})
+            probed = []
+            with mock.patch.object(self.mod, "port_open", lambda port, *a, **k: port in (9997, 8990, 9443)), \
+                    mock.patch.object(self.mod, "page_answers", lambda path, *a, **k: False), \
+                    mock.patch.object(self.mod, "tool_ports", lambda *a: {"44helper": {"port": 9997, "scheme": "http"},
+                                                                          "sysmon": {"port": 9443, "scheme": "https"}}), \
+                    mock.patch.object(self.mod, "page_scheme", lambda port, default: probed.append(port) or default), \
+                    mock.patch.object(self.mod, "dashboard_conf", lambda: {"port": 8989}):
+                got = self.mod.tool_links()
+            self.mod._tool_links_cache.update(t=-1e9, v={})
+            self.assertEqual(probed, [8990])
+            self.assertEqual({k: v for k, v in got.items() if v}, {
+                "h44": {"port": 9997, "scheme": "http"}, "sysmon": {"port": 9443, "scheme": "https"},
+                "instmon": {"port": 8990, "scheme": "http"}})
 
         @unittest.skipUnless(key == "nodetalker", "Node Talker only")
         def test_page_scheme_tells_http_from_a_silent_port(self):
