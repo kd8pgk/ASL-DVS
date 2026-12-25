@@ -14,6 +14,7 @@ New **Remote Access** tab: this node's XFCE desktop on an Android phone, with xr
 - When the login screen shows, the cursor goes to the password box.
 - 3389/tcp is known on the Ports tab as a LAN-only port.
 - **Install uses less memory.** The installer gives back its memory before it starts the new service. Before, both were in memory at once, which could be too much for a 512 MB Pi.
+- **Remote Access, step 2 and the Test card:** when systemd is too slow to answer, the check tries again (three times at most) and then says so. It never counts as proof that the limit works.
 
 ## 0.1.113 (2026-12-24)
 

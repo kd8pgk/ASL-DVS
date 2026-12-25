@@ -102,7 +102,7 @@ class Steps(unittest.TestCase):
                 if limited:
                     os.makedirs(os.path.dirname(drop))
                     open(drop, "w").close()
-                stubs = {"sudo": 'exec "$@"', "python3": "exit %d" % (not enforced),
+                stubs = {"sudo": 'exec "$@"', "python3": "exit %d" % (0 if enforced else 3),
                          "systemctl": 'echo "$*" >> %s/log; [ "$1" != is-active ] || exit %d' % (d, 0 if running else 3)}
                 for name, body in stubs.items():
                     with open(os.path.join(bins, name), "w") as f:
@@ -114,6 +114,39 @@ class Steps(unittest.TestCase):
                 self.assertEqual(r.returncode, 0 if enforced else 1, r.stdout + r.stderr)
                 self.assertEqual("stop xrdp" in log, running and not limited and enforced)
                 self.assertEqual(os.path.exists(drop), limited or enforced)
+
+    def test_a_slow_systemd_is_never_taken_for_a_limit(self):
+        for plain, limited, want in ((0, 7, 0), (0, 0, 3), (0, 1, 4), (1, 1, 4), (7, 7, 4), (1, 7, 4)):
+            with self.subTest(plain=plain, limited=limited), tempfile.TemporaryDirectory() as d:
+                stub = os.path.join(d, "systemd-run")
+                with open(stub, "w") as f:
+                    f.write('#!/bin/sh\ncase "$*" in *IPAddressDeny=any*) exit %d;; esac\nexit %d\n' % (limited, plain))
+                os.chmod(stub, 0o755)
+                r = subprocess.run([sys.executable, "-c", h44._RA_FILTER_PY], env={"PATH": d + ":/usr/bin:/bin"},
+                                   capture_output=True, text=True, timeout=20)
+                self.assertEqual(r.returncode, want, r.stderr)
+
+    def test_one_slow_answer_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            stub = os.path.join(d, "systemd-run")
+            with open(stub, "w") as f:
+                f.write('#!/bin/sh\n[ -e %s/once ] || { touch %s/once; exit 1; }\ncase "$*" in *IPAddressDeny=any*) exit 7;; esac\n' % (d, d))
+            os.chmod(stub, 0o755)
+            r = subprocess.run([sys.executable, "-c", h44._RA_FILTER_PY], env={"PATH": d + ":/usr/bin:/bin"},
+                               capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_step_says_which_it_was(self):
+        for rc, word in ((3, "cannot limit"), (4, "did not answer in time"), (1, "did not answer in time")):
+            with self.subTest(rc=rc), tempfile.TemporaryDirectory() as d:
+                stub = os.path.join(d, "sudo")
+                with open(stub, "w") as f:
+                    f.write("#!/bin/sh\nexit %d\n" % rc)
+                os.chmod(stub, 0o755)
+                r = subprocess.run(["bash", "-c", h44._RA_LAN_CMD], env={"PATH": d + ":/usr/bin:/bin"},
+                                   capture_output=True, text=True, timeout=20)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(word, r.stdout)
 
     def test_apt_steps_run_as_system_jobs(self):
         for sid in ("ra_deps", "ra_install"):
@@ -240,9 +273,9 @@ class Checks(unittest.TestCase):
 
     def test_the_limit_must_be_loaded_and_enforced(self):
         good = "IPAddressDeny=::/0 0.0.0.0/0\nIPAddressAllow=127.0.0.0/8 192.168.0.0/16\nNeedDaemonReload=no"
-        for text, works, want in ((good, True, "ok"), (good, False, "fail"), (good.replace("=no", "=yes"), True, "fail"),
-                                  (good.replace("192.168.0.0/16", "0.0.0.0/0"), True, "fail"), ("IPAddressDeny=\nIPAddressAllow=", True, "fail")):
-            with mock.patch.multiple(h44, _half_q=lambda argv, t=text, **k: (0, t), _ra_filter_works=lambda w=works: w):
+        for text, works, want in ((good, 0, "ok"), (good, 3, "fail"), (good, 4, "fail"), (good, -1, "fail"), (good.replace("=no", "=yes"), 0, "fail"),
+                                  (good.replace("192.168.0.0/16", "0.0.0.0/0"), 0, "fail"), ("IPAddressDeny=\nIPAddressAllow=", 0, "fail")):
+            with mock.patch.multiple(h44, _half_q=lambda argv, t=text, **k: (0, t), _ra_filter_rc=lambda w=works: w):
                 self.assertEqual(h44._ra_test_lan()["status"], want, text)
 
     def test_users(self):

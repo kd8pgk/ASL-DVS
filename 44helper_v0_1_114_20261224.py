@@ -6940,11 +6940,13 @@ _RA_WARNING = """Opens this node's XFCE desktop on an Android phone, using <b>xr
   screen. Only local addresses can connect: never the internet or 44Net. Run the steps in order, then the
   <b>Test</b> card."""
 _RA_FILTER_PY = (
-    "import socket, subprocess, sys; l = socket.socket(); l.bind((\"127.0.0.1\", 0)); l.listen(4); "
+    "import socket, subprocess, sys; l = socket.socket(); l.bind((\"127.0.0.1\", 0)); l.listen(8); "
     "b = [\"systemd-run\", \"--wait\", \"--quiet\", \"--collect\"]; "
-    "c = [sys.executable, \"-c\", \"import socket; socket.create_connection((\\\"127.0.0.1\\\", %d), 3)\" % l.getsockname()[1]]; "
-    "sys.exit(0 if subprocess.run(b + c).returncode == 0 and "
-    "subprocess.run(b + [\"-p\", \"IPAddressDeny=any\"] + c, stderr=subprocess.DEVNULL).returncode == 1 else 1)"
+    "c = [sys.executable, \"-c\", \"import socket, sys; s = socket.socket(); s.settimeout(3); "
+    "sys.exit(7 if s.connect_ex((\\\"127.0.0.1\\\", %d)) else 0)\" % l.getsockname()[1]]; "
+    "t = lambda p: next((r for r in (subprocess.run(b + p + c, stderr=subprocess.DEVNULL).returncode for _ in range(3)) if r in (0, 7)), 1); "
+    "a = t([]); d = t([\"-p\", \"IPAddressDeny=any\"]) if a == 0 else 1; "
+    "sys.exit({7: 0, 0: 3}.get(d, 4))"
 )
 _RA_APT = ("sudo DEBIAN_FRONTEND=noninteractive apt install -y -o Dpkg::Options::=\"--force-confdef\" "
            "-o Dpkg::Options::=\"--force-confold\" ")
@@ -6957,8 +6959,11 @@ _RA_DEPS_CMD = (
 )
 
 _RA_LAN_CMD = (
-    f"sudo python3 -c '{_RA_FILTER_PY}' || {{ echo 'This system cannot limit a service to local addresses, so remote "
-    "access could be reached from the internet on a node with a public 44Net address. Nothing was changed.'; exit 1; }; "
+    f"sudo python3 -c '{_RA_FILTER_PY}'; case $? in 0) ;; "
+    "3) echo 'This system cannot limit a service to local addresses, so remote "
+    "access could be reached from the internet on a node with a public 44Net address. Nothing was changed.'; exit 1;; "
+    "*) echo 'Could not check the local-only limit: systemd did not answer in time. Nothing was changed. "
+    "Wait a minute and run this step again.'; exit 1;; esac; "
     f"if [ ! -f {_RA_DROPIN} ] && systemctl is-active --quiet xrdp; then sudo systemctl stop xrdp && "
     "echo 'xrdp was already running without the limit, so it was stopped. Step 5 starts it again.' || exit 1; fi; "
     f"sudo mkdir -p {os.path.dirname(_RA_DROPIN)} && printf '%s\\n' '[Unit]' 'ConditionPathExists={_RA_CERT}' '' '[Service]' "
@@ -7018,7 +7023,7 @@ def _ra_install_steps() -> list[dict]:
          "note": "Installs what the preflight lists as missing. If the node has no XFCE desktop, a small one is added "
                  "(xfce4 and its terminal), without a graphical login on the HDMI screen."},
         {"id": "ra_lan", "num": 2, "title": "Local network only",
-         "cmd": _RA_LAN_CMD, "timeout": 90,
+         "cmd": _RA_LAN_CMD, "timeout": 240,
          "confirm_text": "If xrdp is already running here without the local-only limit, this stops it, and a remote desktop that is open now can close and lose unsaved work. Go on?",
          "note": "Done before the install, so xrdp is never open to the internet. It first tests that this system can "
                  "refuse other addresses, then limits xrdp to private ones. An xrdp that already runs without the limit is "
@@ -36503,8 +36508,8 @@ def _ra_users() -> list[dict]:
 def _ra_listening() -> bool:
     return _local_port_listening(_RA_PORT, "tcp") or _local_port_listening(_RA_PORT, "tcp6")
 
-def _ra_filter_works() -> bool:
-    return bt_run([sys.executable, "-c", _RA_FILTER_PY], timeout=60)[0] == 0
+def _ra_filter_rc() -> int:
+    return bt_run([sys.executable, "-c", _RA_FILTER_PY], timeout=60)[0]
 
 def _ra_user_chk(users: list[dict]) -> dict:
     good = [u["name"] for u in users if u["password"]]
@@ -36571,8 +36576,11 @@ def _ra_test_lan() -> dict:
     allow = props.get("IPAddressAllow", "").split()
     if rc != 0 or not {"0.0.0.0/0", "::/0"} <= set(deny) or not allow or {"0.0.0.0/0", "::/0"} & set(allow) or props.get("NeedDaemonReload") == "yes":
         return _ra_chk("Local network only", "fail", "The limit is not in force. Run step 2, then step 5.")
-    if not _ra_filter_works():
+    rc = _ra_filter_rc()
+    if rc == 3:
         return _ra_chk("Local network only", "fail", "This system does not enforce the limit. Use Turn off (step 6).")
+    if rc != 0:
+        return _ra_chk("Local network only", "fail", "Could not check: systemd did not answer in time. Run the test again.")
     return _ra_chk("Local network only", "ok", "Other addresses are refused, 44Net and the internet included")
 
 def _ra_test_firewall() -> dict:

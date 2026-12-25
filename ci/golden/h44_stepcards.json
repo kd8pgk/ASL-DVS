@@ -216,12 +216,12 @@
   "length": 8028
  },
  "ra:install:xrdp": {
-  "sha256": "1477786166df6f23bef108f360f174648384726fc25b162eb8656b4d7e46a054",
-  "length": 13808
+  "sha256": "ad8301c057c17abc068f0c8a0318959b1b6c5d8d5faf6e36f1be2f51e435110e",
+  "length": 14102
  },
  "ra:install:xrdp (fresh)": {
-  "sha256": "cca79e916cdfb06d3faf95e45a89aba6f3fe9bf0306f76203e1d6b8e48eb22b6",
-  "length": 13791
+  "sha256": "acfdcc6aef43b0dec3bc20c11ed023bea9123bd4a2c01c433998e9c27e4a3e1f",
+  "length": 14085
  },
  "ra:purge:xrdp": {
   "sha256": "65d88b1ab2a8c0ce923a3039cdf518cee3ea0975dbcb8d1dfd9f3a74a0a2ffdf",
