@@ -30,7 +30,7 @@ TAB_REFRESH = {
     "nodes": ["refreshNodes"], "services": ["refreshServices"], "ports": ["refreshPorts"], "actions_log": ["refreshActionsLog"],
     "asl3": ["refreshAsl3"], "dvswitch": ["refreshDvswitch"], "svxlink": ["refreshSvxlink"], "m17": ["refreshM17"], "amp": ["refreshAmp"],
     "cloudflare": ["refreshCF"], "zello": ["refreshZello"], "claude-remote": ["refreshCr"], "update": ["refreshUpdate"], "system_opt": ["refreshSystemOpt"],
-    "config": ["refreshConfig"], "bluetooth": ["refreshBluetooth"],
+    "config": ["refreshConfig"], "bluetooth": ["refreshBluetooth"], "remote_access": ["refreshRemote"],
 }
 NAMES = sorted({x.split(":")[0] for v in TAB_REFRESH.values() for x in v})
 

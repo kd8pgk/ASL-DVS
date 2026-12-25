@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.113"
+APP_VERSION = "0.1.114"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -1138,6 +1138,23 @@ def _systemctl_step(args: list[str], timeout: int = 60, must: bool = True) -> No
         print("  See: journalctl -u 44helper -n 50")
         sys.exit(1)
 
+_INSTALL_RESTART_CODE = """import subprocess, sys
+try:
+    r = subprocess.run(["systemctl", "restart", "44helper.service"], capture_output=True, text=True, timeout=180)
+    why = "" if r.returncode == 0 else (r.stderr or r.stdout or "exit code %d" % r.returncode).strip()
+except FileNotFoundError:
+    why = "systemctl was not found"
+except subprocess.TimeoutExpired:
+    why = "no answer after 180 seconds"
+if why:
+    print("  [!] systemctl restart 44helper.service failed: " + why)
+    print("  See: journalctl -u 44helper -n 50")
+    sys.exit(1)
+print("  [+] Enabled and restarted 44helper.service")
+print("\\nInstallation complete! View logs anytime using:")
+print("  journalctl -u 44helper -f")
+"""
+
 def install_service() -> None:
     if os.geteuid() != 0:
         print("Error: Installation requires root privileges. Run with 'sudo'.")
@@ -1199,10 +1216,12 @@ def install_service() -> None:
     
     _systemctl_step(["daemon-reload"])
     _systemctl_step(["enable", "44helper.service"])
-    _systemctl_step(["restart", "44helper.service"], timeout=180)
-    print("  [+] Enabled and restarted 44helper.service")
-    print("\nInstallation complete! View logs anytime using:")
-    print("  journalctl -u 44helper -f")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execv(sys.executable, [sys.executable, "-c", _INSTALL_RESTART_CODE])
+    except OSError:
+        exec(_INSTALL_RESTART_CODE, {"__name__": "__main__"})
 
 def uninstall_service() -> None:
     if os.geteuid() != 0:
@@ -5955,6 +5974,7 @@ _GUARD_TAB_UNITS: dict[str, list[str]] = {
     "cf": ["cloudflared.service"],
     "zl": ["asl-zello-bridge.service"],
     "cr": ["claude-remote.service"],
+    "ra": ["xrdp.service", "xrdp-sesman.service"],
 }
 _GUARD_TAB_UNITS["update"] = sorted({u for units in _GUARD_TAB_UNITS.values() for u in units})
 _GUARD_LAST: dict[str, dict] = {}
@@ -6906,6 +6926,180 @@ def _render_cr_panel() -> str:
 </div>
 """.format(warning=_CR_WARNING)
 
+_RA_PORT = 3389
+_RA_XRDP_INI = "/etc/xrdp/xrdp.ini"
+_RA_SESMAN_INI = "/etc/xrdp/sesman.ini"
+_RA_WM = "/etc/xrdp/44helper-startwm.sh"
+_RA_CERT = "/etc/xrdp/44helper-cert.pem"
+_RA_KEY = "/etc/xrdp/44helper-key.pem"
+_RA_DROPIN = "/etc/systemd/system/xrdp.service.d/44helper-lan-only.conf"
+_RA_DEPS = ("dbus", "openssl", "python3")
+_RA_PKGS = ("xrdp", "xorgxrdp")
+_RA_WARNING = """Opens this node's XFCE desktop on an Android phone, using <b>xrdp</b> (RDP). It is encrypted, uses your normal
+  login and fits the desktop to the phone. The phone gets a desktop of its own, not a copy of the one on the HDMI
+  screen. Only local addresses can connect: never the internet or 44Net. Run the steps in order, then the
+  <b>Test</b> card."""
+_RA_FILTER_PY = (
+    "import socket, subprocess, sys; l = socket.socket(); l.bind((\"127.0.0.1\", 0)); l.listen(8); "
+    "b = [\"systemd-run\", \"--wait\", \"--quiet\", \"--collect\"]; "
+    "c = [sys.executable, \"-c\", \"import socket, sys; s = socket.socket(); s.settimeout(3); "
+    "sys.exit(7 if s.connect_ex((\\\"127.0.0.1\\\", %d)) else 0)\" % l.getsockname()[1]]; "
+    "t = lambda p: next((r for r in (subprocess.run(b + p + c, stderr=subprocess.DEVNULL).returncode for _ in range(3)) if r in (0, 7)), 1); "
+    "a = t([]); d = t([\"-p\", \"IPAddressDeny=any\"]) if a == 0 else 1; "
+    "sys.exit({7: 0, 0: 3}.get(d, 4))"
+)
+_RA_APT = ("sudo DEBIAN_FRONTEND=noninteractive apt install -y -o Dpkg::Options::=\"--force-confdef\" "
+           "-o Dpkg::Options::=\"--force-confold\" ")
+_RA_NEED_LAN = f"[ -f {_RA_DROPIN} ] || {{ echo 'Run step 2 (local network only) first. Nothing was changed.'; exit 1; }}; "
+
+_RA_DEPS_CMD = (
+    "sudo apt update && " + _RA_APT + " ".join(_RA_DEPS) + " && "
+    "if command -v startxfce4 >/dev/null; then echo 'XFCE desktop already here'; else " + _RA_APT
+    + "--no-install-recommends xfce4 xfce4-terminal; fi"
+)
+
+_RA_LAN_CMD = (
+    f"sudo python3 -c '{_RA_FILTER_PY}'; case $? in 0) ;; "
+    "3) echo 'This system cannot limit a service to local addresses, so remote "
+    "access could be reached from the internet on a node with a public 44Net address. Nothing was changed.'; exit 1;; "
+    "*) echo 'Could not check the local-only limit: systemd did not answer in time. Nothing was changed. "
+    "Wait a minute and run this step again.'; exit 1;; esac; "
+    f"if [ ! -f {_RA_DROPIN} ] && systemctl is-active --quiet xrdp; then sudo systemctl stop xrdp && "
+    "echo 'xrdp was already running without the limit, so it was stopped. Step 5 starts it again.' || exit 1; fi; "
+    f"sudo mkdir -p {os.path.dirname(_RA_DROPIN)} && printf '%s\\n' '[Unit]' 'ConditionPathExists={_RA_CERT}' '' '[Service]' "
+    "'IPAddressDeny=any' 'IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7' "
+    f"| sudo tee {_RA_DROPIN} >/dev/null && sudo systemctl daemon-reload && echo 'Local addresses only: checked and set'"
+)
+
+_RA_INSTALL_CMD = _RA_NEED_LAN + "sudo apt update && " + _RA_APT + " ".join(_RA_PKGS)
+
+_RA_SETTINGS_CMD = (
+    _RA_NEED_LAN +
+    f"[ -f {_RA_XRDP_INI} ] && [ -f {_RA_SESMAN_INI} ] || {{ echo 'xrdp is not installed. Run step 3 first.'; exit 1; }}; "
+    f"for f in {_RA_XRDP_INI} {_RA_SESMAN_INI}; do [ -f $f.44helper-orig ] || sudo cp -p $f $f.44helper-orig; done; "
+    "sudo sed -i -e '/^\\[Globals\\]/,/^\\[[^G]/{"
+    f"s|^port=.*|port={_RA_PORT}|;s|^security_layer=.*|security_layer=tls|;"
+    f"s|^certificate=.*|certificate={_RA_CERT}|;s|^key_file=.*|key_file={_RA_KEY}|}}' "
+    f"-e '/^\\[Xvnc\\]/,$ s/^[^#;]/#44helper# &/' {_RA_XRDP_INI} && "
+    f"sudo sed -i -e 's|^DefaultWindowManager=.*|DefaultWindowManager={_RA_WM}|' "
+    f"-e 's|^AllowRootLogin=.*|AllowRootLogin=false|' {_RA_SESMAN_INI} && "
+    f"for l in 'port={_RA_PORT}' security_layer=tls 'certificate={_RA_CERT}' 'key_file={_RA_KEY}' '[Xorg]'; do "
+    f"grep -qxF \"$l\" {_RA_XRDP_INI} || {{ echo \"FAIL  $l is not in {_RA_XRDP_INI}\"; exit 1; }}; done && "
+    f"for l in 'DefaultWindowManager={_RA_WM}' AllowRootLogin=false; do "
+    f"grep -qxF \"$l\" {_RA_SESMAN_INI} || {{ echo \"FAIL  $l is not in {_RA_SESMAN_INI}\"; exit 1; }}; done && "
+    "printf '%s\\n' '#!/bin/sh' '[ -r /etc/profile ] && . /etc/profile' '[ -r \"$HOME/.profile\" ] && . \"$HOME/.profile\"' "
+    "'unset DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER' "
+    "'export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE DESKTOP_SESSION=xfce' "
+    f"'exec dbus-run-session -- startxfce4' | sudo tee {_RA_WM} >/dev/null && sudo chmod 755 {_RA_WM} && "
+    f"if [ -f {_RA_CERT} ] && [ -f {_RA_KEY} ]; then echo 'Certificate already made'; else "
+    f"sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj \"/CN=$(uname -n)\" -keyout {_RA_KEY} "
+    f"-out {_RA_CERT}.new 2>/dev/null && sudo chown root:xrdp {_RA_KEY} && sudo chmod 640 {_RA_KEY} && "
+    f"sudo chmod 644 {_RA_CERT}.new && sudo mv {_RA_CERT}.new {_RA_CERT} && echo 'Certificate made'; fi && "
+    "echo 'Settings written: encrypted only, no root login, XFCE desktop'"
+)
+
+def _ra_fw_cmd(add: bool) -> str:
+    verb, ufw, word = ("add", "allow", "opened") if add else ("remove", "delete allow", "closed")
+    pp = f"{_RA_PORT}/tcp"
+    return ("if [ \"$(sudo firewall-cmd --state 2>/dev/null)\" = running ]; then z=$(sudo firewall-cmd --get-default-zone) && "
+            f"sudo firewall-cmd --permanent --zone=\"$z\" --{verb}-port={pp} >/dev/null && "
+            f"sudo firewall-cmd --zone=\"$z\" --{verb}-port={pp} >/dev/null && echo \"Port {pp} {word} in firewalld zone $z\"; "
+            f"elif sudo ufw status 2>/dev/null | grep -q 'Status: active'; then sudo ufw {ufw} {pp}; "
+            f"else echo 'No active firewall, so there is no port to {'open' if add else 'close'}'; fi")
+
+_RA_START_CMD = (
+    _RA_NEED_LAN +
+    f"[ -f {_RA_CERT} ] || {{ echo 'Run step 4 (settings) first. Nothing was changed.'; exit 1; }}; "
+    "sudo systemctl enable xrdp xrdp-sesman 2>&1 && sudo systemctl restart xrdp-sesman xrdp && sleep 2 && "
+    "for u in xrdp-sesman xrdp; do systemctl is-active --quiet $u || { echo \"$u did not start:\"; "
+    "journalctl -u $u -n 20 --no-pager; exit 1; }; done && echo 'Remote access is running' && " + _ra_fw_cmd(True)
+)
+_RA_STOP_CMD = "sudo systemctl disable --now xrdp xrdp-sesman 2>&1; " + _ra_fw_cmd(False)
+
+def _ra_install_steps() -> list[dict]:
+    return [
+        {"id": "ra_deps", "num": 1, "title": "Set up the dependencies",
+         "cmd": _RA_DEPS_CMD,
+         "note": "Installs what the preflight lists as missing. If the node has no XFCE desktop, a small one is added "
+                 "(xfce4 and its terminal), without a graphical login on the HDMI screen."},
+        {"id": "ra_lan", "num": 2, "title": "Local network only",
+         "cmd": _RA_LAN_CMD, "timeout": 240,
+         "confirm_text": "If xrdp is already running here without the local-only limit, this stops it, and a remote desktop that is open now can close and lose unsaved work. Go on?",
+         "note": "Done before the install, so xrdp is never open to the internet. It first tests that this system can "
+                 "refuse other addresses, then limits xrdp to private ones. An xrdp that already runs without the limit is "
+                 "stopped. It also keeps xrdp from starting until "
+                 "step 4 is done."},
+        {"id": "ra_install", "num": 3, "title": "Install xrdp",
+         "cmd": _RA_INSTALL_CMD,
+         "note": "xrdp and xorgxrdp from the system's own apt repository."},
+        {"id": "ra_settings", "num": 4, "title": "Write the settings",
+         "cmd": _RA_SETTINGS_CMD, "timeout": 180,
+         "note": "Encrypted connections only, no root login, the XFCE desktop, and a certificate made on this node. "
+                 "The first copy of each settings file is kept as .44helper-orig."},
+        {"id": "ra_start", "num": 5, "title": "Start it and open the port",
+         "cmd": _RA_START_CMD, "timeout": 180,
+         "confirm_text": "This restarts remote access. A phone desktop that is open now can close and lose unsaved work. Go on?",
+         "note": "Starts xrdp now and at boot, and opens port 3389 in the firewall. Run the Test card next."},
+        {"id": "ra_stop", "num": 6, "title": "Turn off (optional)",
+         "cmd": _RA_STOP_CMD, "timeout": 120,
+         "confirm_text": "This turns remote access off. A phone desktop that is open now can close and lose unsaved work. Go on?",
+         "note": "Stops xrdp, also at boot, and closes the port. Step 5 turns it on again."},
+    ]
+
+def _ra_purge_steps() -> list[dict]:
+    return [
+        {"id": "ra_purge_stop", "num": 1, "title": "Stop remote access and close the port", "cmd": _RA_STOP_CMD},
+        {"id": "ra_purge_pkgs", "num": 2, "title": "Remove xrdp", "cmd": _purge_installed_cmd(" ".join(_RA_PKGS)),
+         "note": "The XFCE desktop and the dependencies stay."},
+        {"id": "ra_purge_files", "num": 3, "title": "Remove 44helper's own files",
+         "cmd": f"sudo rm -f {_RA_WM} {_RA_CERT} {_RA_KEY} {_RA_XRDP_INI}.44helper-orig {_RA_SESMAN_INI}.44helper-orig {_RA_DROPIN}; "
+                f"sudo rmdir {os.path.dirname(_RA_DROPIN)} /etc/xrdp 2>/dev/null; sudo systemctl daemon-reload; true"},
+    ]
+
+_RA_SCRIPTS: dict[str, dict[str, list[dict]]] = {
+    "install": {"xrdp": _ra_install_steps()},
+    "purge": {"xrdp": _ra_purge_steps()},
+}
+
+def _render_remote_panel() -> str:
+    return """
+<div class="tab-panel hidden" id="panel-remote_access">
+  <div class="step-warn-box"><button type="button" class="step-warn-toggle" onclick="toggleStepWarn(this)" aria-expanded="false" title="Show note">&#9660;</button><div class="step-warn sw-hidden">{warning}</div></div>
+  <div class="asl3-topbar">
+    <button class="btn-purge" id="ra-purge-btn" onclick="raTogglePurge()">Uninstall (runs automatically)</button>
+  </div>
+  <div id="ra-purge-steps"></div>
+  <div class="step-card">
+    <div class="step-head"><div class="step-title">Preflight</div>
+      <span class="step-pill not_started" id="ra-pf-pill">Checking…</span></div>
+    <div class="ov-card-body" id="ra-pf-checks">…</div>
+    <div class="step-actions">
+      <button class="btn-recheck" onclick="refreshRaInfo()">Re-check</button>
+      <button class="btn-run" id="ra-deps-btn" onclick="raDeps()">Set up the dependencies</button>
+    </div>
+  </div>
+  <div id="ra-steps"></div>
+  <div class="step-card">
+    <div class="step-head"><div class="step-title">Test</div>
+      <span class="step-pill not_started" id="ra-test-pill">Not run</span></div>
+    <div class="step-body">Run this after step 5. It changes nothing.</div>
+    <div class="ov-card-body" id="ra-test-checks"></div>
+    <div class="step-actions"><button class="btn-run" id="ra-test-btn" onclick="raTest()">Run the test</button></div>
+  </div>
+  <div class="step-card">
+    <div class="step-head"><div class="step-title">On the phone</div></div>
+    <div class="step-body"><ol style="margin:0;padding-left:1.4rem">
+      <li>Install <b>Windows App</b> (Microsoft) from the Play Store. <b>aRDP</b> is another choice.</li>
+      <li>Put the phone on the same Wi-Fi as this node.</li>
+      <li>Add a PC with the address <code id="ra-addr">…</code></li>
+      <li>Sign in as <code id="ra-users">…</code> with that user's password. Root is refused.</li>
+      <li>Accept the certificate warning. This node makes its own certificate.</li>
+    </ol>
+    <p style="margin:.6rem 0 0">The desktop stays open when you disconnect. Log out in it to close it and free its memory.</p></div>
+  </div>
+</div>
+""".format(warning=_RA_WARNING)
+
 _PURGE_CLEANUP_SPEC: dict[str, tuple[str, list[str]]] = {
     "asl3": ("^(asl3|allmon3|asterisk)", ["/etc/asterisk", "/var/lib/asterisk", "/etc/allmon3"]),
     "dv": ("^(dvswitch|analog-bridge|analog-reflector|mmdvm-bridge|md380-emu|ircddbgateway)",
@@ -6916,6 +7110,7 @@ _PURGE_CLEANUP_SPEC: dict[str, tuple[str, list[str]]] = {
     "amp": ("^amp-", []),
     "cf": ("^cloudflared", ["/etc/cloudflared"]),
     "cr": ("^claude-remote", []),
+    "ra": ("^(xrdp|xorgxrdp)", ["/etc/xrdp"]),
 }
 
 def _purge_cleanup_steps(tab: str) -> list[dict]:
@@ -6963,7 +7158,7 @@ def _add_purge_cleanup() -> None:
     seen = set()
     for tab, catalog in (("asl3", _ASL3_SCRIPTS), ("dv", _DVSWITCH_SCRIPTS), ("svx", _SVXLINK_SCRIPTS),
                          ("m17", _M17_SCRIPTS), ("amp", _AMP_SCRIPTS), ("cf", _CF_SCRIPTS),
-                         ("cr", _CR_SCRIPTS)):
+                         ("cr", _CR_SCRIPTS), ("ra", _RA_SCRIPTS)):
         for distro, steps in catalog["purge"].items():
             if id(steps) in seen:
                 continue
@@ -14851,6 +15046,7 @@ _PORT_ROLES: dict[str, tuple[str, str]] = {
     "9999/tcp":         ("Dashboards",            "mgmt-LAN"),
     "8989/tcp":         ("Dashboards",            "mgmt-LAN"),
     "9090/tcp":         ("System management",     "mgmt-LAN"),
+    "3389/tcp":         ("Remote access",         "mgmt-LAN"),
     "8080/tcp":         ("Ampersand",             "mgmt-LAN"),
     "4568/udp":         ("Ampersand",             "peer-inbound"),
     "5200/tcp":         ("AllStarLink / SVXLink",  "peer-inbound"),
@@ -18207,6 +18403,7 @@ header {
 .tab.t-cloudflare{--mc:var(--cloudflare);--mc-rgb:243,128,32}
 .tab.t-zello{--mc:var(--orange);--mc-rgb:255,170,34}
 .tab.t-bluetooth{--mc:var(--blue);--mc-rgb:34,212,255}
+.tab.t-remote-access{--mc:var(--teal);--mc-rgb:0,255,229}
 .tab.t-update{--mc:var(--orange);--mc-rgb:255,170,34}
 .tab.t-boot{--mc:var(--amber);--mc-rgb:255,208,64}
 .tab.t-build{--mc:var(--teal);--mc-rgb:0,255,229}
@@ -24700,6 +24897,7 @@ TABS: list[tuple[str, str, str, str]] = [
     ("cloudflare", "Cloudflare", "t-cloudflare", "Stages 1-4 (cloudflared connector: token dashboard-managed + quick TryCloudflare; outbound-only, no inbound ports, WireGuard-coexistence pre-flight)"),
     ("zello", "Zello", "t-zello", "Zello bridge (asl-zello-bridge): preflight, account, install, ASL wiring"),
     ("bluetooth", "Bluetooth", "t-bluetooth", "Detect, install and set up Bluetooth headsets and speakers"),
+    ("remote_access", "Remote Access", "t-remote-access", "XFCE desktop on an Android phone with xrdp, local network only"),
     ("claude-remote", "Claude Remote", "t-claude-remote", "Node.js 22 and Claude Code on this node, sign-in, and claude remote-control as a systemd service (Debian 12 and 13, Debian or Armbian)"),
     ("update", "Update", "t-update", "apt maintenance — default flow + aggressive alts"),
     ("system_opt", "System Optimization", "t-system-opt", "Stage 4 (done) — SD-card wear reduction: journald, rsyslog, fstab noatime, mandb"),
@@ -25637,6 +25835,7 @@ var _TAB_FIRST = {
   zello: function() { refreshZello(); },
   'claude-remote': function() { refreshCr(); },
   bluetooth: function() { refreshBluetooth(); },
+  remote_access: function() { refreshRemote(); },
   update: function() { refreshUpdate(); },
   system_opt: function() { refreshSystemOpt(); },
   config: function() { refreshConfig(); }
@@ -30226,6 +30425,66 @@ function crTogglePurge() {
 
 """
 
+def _js_remote() -> str:
+    text = _JS_AMP[_JS_AMP.index("function crCurrentDistro()"):]
+    for old, new in (("'claude'", "'xrdp'"), ("a previous Ampersand install", "xrdp"), ("/api/cr/", "/api/remote/"),
+                     ("refreshCr(", "refreshRemote("), ("    crRender();\n", "    raRender();\n    refreshRaInfo();\n"),
+                     ("  if (btn) btn.disabled = false;\n", "  if (btn) btn.disabled = false;\n  raInfoSoon();\n")):
+        text = text.replace(old, new)
+    text = re.sub(r"\bcr(?=[A-Z])", "ra", text)
+    text = re.sub(r"\b_cr(?=[A-Z])", "_ra", text)
+    return re.sub(r"""(['"])cr(?=['_-])""", r"\1ra", text)
+
+_JS_REMOTE_INFO = """
+var _raInfoTimer = null;
+function raRows(id, checks) {
+  var box = document.getElementById(id);
+  if (!box) return;
+  box.textContent = '';
+  checks.forEach(function(c) {
+    box.appendChild(btRow(c.status === 'fail' ? 'danger' : c.status === 'warn' || c.status === 'deps' ? 'warn' : c.status === 'info' ? 'info' : 'ok', c.title + ': ' + c.detail));
+  });
+}
+function raPill(id, cls, text) {
+  var pill = document.getElementById(id);
+  pill.className = 'step-pill ' + cls;
+  pill.textContent = text;
+}
+function raInfoSoon() {
+  clearTimeout(_raInfoTimer);
+  _raInfoTimer = setTimeout(refreshRaInfo, 500);
+}
+function refreshRaInfo() {
+  fetch('/api/remote/status').then(function(r) { return r.json(); }).then(function(d) {
+    raRows('ra-pf-checks', d.checks);
+    var bad = d.checks.some(function(c) { return c.status === 'fail'; });
+    var deps = d.checks.some(function(c) { return c.status === 'deps'; });
+    raPill('ra-pf-pill', bad ? 'danger' : deps ? 'attempted_unconfirmed' : 'done', bad ? 'Fix first' : deps ? 'Needs dependencies' : 'Ready');
+    document.getElementById('ra-deps-btn').disabled = !deps;
+    document.getElementById('ra-addr').textContent = d.ips.join(' or ') || 'no LAN address found';
+    document.getElementById('ra-users').textContent = d.users.join(' or ') || 'none yet';
+  }).catch(function() { raPill('ra-pf-pill', 'danger', 'Check failed'); });
+}
+function raDeps() {
+  var btn = document.querySelector('#ra-steps .btn-run');
+  if (!btn || btn.disabled) return;
+  btn.scrollIntoView({block: 'center'});
+  raRunStep(btn, 'install', 'xrdp', 'ra_deps');
+}
+function raTest() {
+  var btn = document.getElementById('ra-test-btn');
+  btn.disabled = true;
+  raPill('ra-test-pill', 'attempted_unconfirmed', 'Testing\u2026');
+  fetch('/api/remote/test').then(function(r) { return r.json(); }).then(function(d) {
+    raRows('ra-test-checks', d.checks);
+    raPill('ra-test-pill', d.ok ? 'done' : 'danger', d.ok ? 'Passed' : 'Failed');
+    btn.disabled = false;
+  }).catch(function() { raPill('ra-test-pill', 'danger', 'Test did not run'); btn.disabled = false; });
+}
+"""
+
+_JS_REMOTE = _js_remote() + _JS_REMOTE_INFO
+
 _JS_CF = """
 // ── Cloudflare tab — same async-job engine shape as the sibling install
 // tabs. The "distro" slot holds the METHOD ('token' = persistent
@@ -32408,6 +32667,7 @@ var GUARD_TABS = {
   amp: {key: 'amp', panel: 'panel-amp', btn: 'amp-btn-install_'},
   cloudflare: {key: 'cf', panel: 'panel-cloudflare', btn: 'cf-btn-install_'},
   'claude-remote': {key: 'cr', panel: 'panel-claude-remote', btn: 'cr-btn-install_'},
+  remote_access: {key: 'ra', panel: 'panel-remote_access', btn: 'ra-btn-install_'},
   update: {key: 'update', panel: 'panel-update', btn: null}
 };
 window._guardState = window._guardState || {};
@@ -32630,7 +32890,8 @@ var JOBHELP_TABS = {
   amp: {tab: 'amp', label: 'Ampersand', guard: 'amp'},
   cf: {tab: 'cloudflare', label: 'Cloudflare', guard: 'cf'},
   zl: {tab: 'zello', label: 'Zello', guard: 'zl'},
-  cr: {tab: 'claude-remote', label: 'Claude Remote', guard: 'cr'}
+  cr: {tab: 'claude-remote', label: 'Claude Remote', guard: 'cr'},
+  ra: {tab: 'remote_access', label: 'Remote Access', guard: 'ra'}
 };
 function jobHelpSplitKey(stateKey) {
   var a = stateKey.indexOf('_'), b = stateKey.indexOf('_', a + 1);
@@ -34150,6 +34411,7 @@ _JS = (
     + _JS_UPDATE
     + _JS_APPAUTH
     + _JS_BLUETOOTH
+    + _JS_REMOTE
     + _JS_FINISH
     + _JS_SYSTEM_OPT
     + _JS_CONFIG
@@ -34986,6 +35248,7 @@ _PANEL_RENDERERS: dict[str, Callable[[], str]] = {
     "zello": _render_zello_panel,
     "claude-remote": _render_cr_panel,
     "bluetooth": _render_bluetooth_panel,
+    "remote_access": _render_remote_panel,
     "update": _render_update_panel,
     "system_opt": _render_system_opt_panel,
     "config": _render_config_panel,
@@ -35127,6 +35390,28 @@ def login_ui_html(input_id, nonce=""):
     return "<style%s>%s</style><script%s>%s</script>" % (attr, skin + css, attr, js)
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def login_ui_inject(html, input_id, nonce=""):
     head, sep, tail = html.rpartition("</body>")
     if not sep:
@@ -35135,7 +35420,7 @@ def login_ui_inject(html, input_id, nonce=""):
 
 
 def _route_index(query: dict) -> tuple[int, str, bytes]:
-    return 200, "text/html; charset=utf-8", login_ui_inject(render_page(_cfg), "login-pw").encode("utf-8")
+    return 200, "text/html; charset=utf-8", login_focus_inject(login_ui_inject(render_page(_cfg), "login-pw"), "login-pw").encode("utf-8")
 
 _PAGE_GZ: dict = {"tag": "", "data": b""}
 _PAGE_GZ_LOCK = threading.Lock()
@@ -35156,7 +35441,7 @@ def _etag_matches(header: str, tag: str) -> bool:
     return any(x.strip().removeprefix("W/") == tag for x in header.split(",")) or header.strip() == "*"
 
 def _index_response(accept_encoding: str, if_none_match: str) -> tuple[int, dict, bytes]:
-    raw = login_ui_inject(render_page(_cfg), "login-pw").encode("utf-8")
+    raw = login_focus_inject(login_ui_inject(render_page(_cfg), "login-pw"), "login-pw").encode("utf-8")
     tag = '"' + hashlib.md5(raw).hexdigest() + '"'
     headers = {"ETag": tag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
     if if_none_match and _etag_matches(if_none_match, tag):
@@ -35937,7 +36222,7 @@ def _tw_bluetooth() -> dict[str, list[str]]:
         return {"bluetooth": ["The Bluetooth service is not running."]}
     return {} if _bt_adapters() else {"bluetooth": [_bt_no_adapter_text()]}
 
-_TW_TAB_OF = {"dv": "dvswitch", "svx": "svxlink", "cf": "cloudflare", "zl": "zello", "cr": "claude-remote"}
+_TW_TAB_OF = {"dv": "dvswitch", "svx": "svxlink", "cf": "cloudflare", "zl": "zello", "cr": "claude-remote", "ra": "remote_access"}
 
 def _tw_units() -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
@@ -36198,6 +36483,155 @@ def _dispatch_cr_action(payload: dict) -> dict:
 
 def _route_cr_script(query: dict) -> tuple[int, str, bytes]:
     return 200, "application/json", json.dumps(_CR_SCRIPTS).encode("utf-8")
+
+def _ra_chk(title: str, status: str, detail: str) -> dict:
+    return {"title": title, "status": status, "detail": detail}
+
+def _ra_lan_ips() -> list[str]:
+    nets = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+    out = []
+    for line in _half_q(["ip", "-4", "-o", "addr", "show", "scope", "global"])[1].splitlines():
+        m = re.match(r"\d+:\s+(\S+)\s+inet\s+([\d.]+)", line)
+        if not m or m.group(1).startswith(("wg", "docker", "br-", "veth", "virbr", "tun", "tap")):
+            continue
+        if any(ipaddress.ip_address(m.group(2)) in net for net in nets):
+            out.append(m.group(2))
+    return out
+
+def _ra_users() -> list[dict]:
+    out = []
+    for name in bt_users():
+        toks = _half_q(["passwd", "-S", name])[1].split()
+        out.append({"name": name, "password": len(toks) > 1 and toks[1] in ("P", "PS")})
+    return out
+
+def _ra_listening() -> bool:
+    return _local_port_listening(_RA_PORT, "tcp") or _local_port_listening(_RA_PORT, "tcp6")
+
+def _ra_filter_rc() -> int:
+    return bt_run([sys.executable, "-c", _RA_FILTER_PY], timeout=60)[0]
+
+def _ra_user_chk(users: list[dict]) -> dict:
+    good = [u["name"] for u in users if u["password"]]
+    if good:
+        return _ra_chk("Login user", "ok", "Can sign in: " + ", ".join(good))
+    if users:
+        return _ra_chk("Login user", "fail", f"No login user has a password. In a terminal: sudo passwd {users[0]['name']}")
+    return _ra_chk("Login user", "fail", "Only root is here, and root cannot sign in. Add an ordinary user first.")
+
+def _ra_preflight(users: list[dict], ips: list[str]) -> list[dict]:
+    osd = _system()
+    known = osd.get("codename") in ("bookworm", "trixie")
+    checks = [_ra_chk("System", "ok" if known else "warn", _system_text() + ("" if known else ". Made for Debian 12 and 13 (Armbian included)."))]
+    desktop = bool(shutil.which("startxfce4"))
+    checks.append(_ra_chk("XFCE desktop", "ok" if desktop else "deps", "Found" if desktop else "Not here"))
+    missing = [p for p in _RA_DEPS if not _sysopt_dpkg_installed(p)]
+    checks.append(_ra_chk("Dependencies", "deps" if missing else "ok", "Missing: " + ", ".join(missing) if missing else "Installed"))
+    checks.append(_ra_user_chk(users))
+    checks.append(_ra_chk("Local address", "ok" if ips else "fail", ", ".join(ips) or "No private LAN address. Connect the node to your network first."))
+    free = shutil.disk_usage("/").free // (1 << 20)
+    need = 300 if desktop else 1500
+    checks.append(_ra_chk("Free disk space", "ok" if free >= need else "fail", f"{free} MB free, {need} MB needed"))
+    mem = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1 << 20)
+    checks.append(_ra_chk("Memory", "ok" if mem >= 900 else "warn", f"{mem} MB" + ("" if mem >= 900 else ". A second desktop will be slow and can starve the radio services.")))
+    if _ra_listening() and not _systemctl_is_active("xrdp.service"):
+        checks.append(_ra_chk("Port 3389", "fail", "Another program already uses it (for example another remote desktop server). Stop it first."))
+    return checks
+
+def action_ra_status() -> dict:
+    users, ips = _ra_users(), _ra_lan_ips()
+    checks = _ra_preflight(users, ips)
+    return {"checks": checks, "ips": ips, "users": [u["name"] for u in users if u["password"]]}
+
+def _ra_rdp_probe(host: str) -> tuple[bool, str]:
+    import socket
+    import ssl
+    try:
+        with open(_RA_CERT, encoding="ascii") as fh:
+            own = ssl.PEM_cert_to_DER_cert(fh.read())
+        with socket.create_connection((host, _RA_PORT), timeout=5) as sock:
+            sock.sendall(bytes.fromhex("030000130ee000000000000100080001000000"))
+            reply = b""
+            while len(reply) < 19:
+                part = sock.recv(19 - len(reply))
+                if not part:
+                    return False, "xrdp closed the connection. See: journalctl -u xrdp"
+                reply += part
+            if reply[11] != 2 or reply[15] != 1:
+                return False, "It answers, but did not agree to an encrypted connection. Run step 4, then step 5."
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            with ctx.wrap_socket(sock) as tls:
+                if tls.getpeercert(binary_form=True) != own:
+                    return False, "It answers with another certificate. Run step 4, then step 5."
+                return True, f"{host}:{_RA_PORT} answers, encrypted ({tls.version()}), with this node's certificate"
+    except (OSError, ValueError) as exc:
+        return False, f"No good answer on {host}:{_RA_PORT}: {exc}"
+
+def _ra_test_lan() -> dict:
+    rc, out = _half_q(["systemctl", "show", "xrdp.service", "-p", "IPAddressDeny", "-p", "IPAddressAllow", "-p", "NeedDaemonReload"])
+    props = dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
+    deny = props.get("IPAddressDeny", "").split()
+    allow = props.get("IPAddressAllow", "").split()
+    if rc != 0 or not {"0.0.0.0/0", "::/0"} <= set(deny) or not allow or {"0.0.0.0/0", "::/0"} & set(allow) or props.get("NeedDaemonReload") == "yes":
+        return _ra_chk("Local network only", "fail", "The limit is not in force. Run step 2, then step 5.")
+    rc = _ra_filter_rc()
+    if rc == 3:
+        return _ra_chk("Local network only", "fail", "This system does not enforce the limit. Use Turn off (step 6).")
+    if rc != 0:
+        return _ra_chk("Local network only", "fail", "Could not check: systemd did not answer in time. Run the test again.")
+    return _ra_chk("Local network only", "ok", "Other addresses are refused, 44Net and the internet included")
+
+def _ra_test_firewall() -> dict:
+    spec, backend = f"{_RA_PORT}/tcp", firewall_backend()
+    if backend == "firewalld":
+        zone = _fw_default_zone()
+        good = _half_q(["firewall-cmd", f"--zone={zone}", f"--query-port={spec}"])[1].strip() == "yes"
+        return _ra_chk("Firewall", "ok" if good else "fail", f"{spec} is {'open' if good else 'closed'} in firewalld zone {zone}" + ("" if good else ". Run step 5."))
+    if backend == "ufw":
+        good = re.search(rf"^{spec}\s+ALLOW", _half_q(["ufw", "status"])[1], re.M) is not None
+        return _ra_chk("Firewall", "ok" if good else "fail", f"{spec} is {'open' if good else 'closed'} in ufw" + ("" if good else ". Run step 5."))
+    return _ra_chk("Firewall", "ok", "No active firewall, so nothing blocks the port")
+
+def _ra_test_settings() -> dict:
+    try:
+        with open(_RA_SESMAN_INI, encoding="utf-8", errors="replace") as fh:
+            have = {ln.strip() for ln in fh}
+    except OSError:
+        have = set()
+    good = {f"DefaultWindowManager={_RA_WM}", "AllowRootLogin=false"} <= have and os.access(_RA_WM, os.X_OK) and bool(shutil.which("startxfce4"))
+    return _ra_chk("Desktop and login settings", "ok" if good else "fail", "XFCE desktop, root refused" if good else "Not as written by step 4. Run step 4, then step 5.")
+
+def action_ra_test() -> dict:
+    down = [u for u in ("xrdp", "xrdp-sesman") if not _systemctl_is_active(u + ".service")]
+    late = [u for u in ("xrdp", "xrdp-sesman") if bt_run(["systemctl", "is-enabled", u])[0] != 0]
+    checks = [_ra_chk("Services", "fail" if down or late else "ok",
+                      "Not running: " + ", ".join(down) + ". Run step 5." if down else
+                      "Not started at boot: " + ", ".join(late) + ". Run step 5." if late else "Running, and started at boot")]
+    ips = _ra_lan_ips()
+    good, text = _ra_rdp_probe(ips[0] if ips else "127.0.0.1")
+    checks += [_ra_chk("Connection", "ok" if good else "fail", text), _ra_test_settings(), _ra_user_chk(_ra_users()),
+               _ra_test_firewall(), _ra_test_lan()]
+    rc, out = _half_q(["pgrep", "-fc", "Xorg .*xrdp/xorg.conf"])
+    seen = int(out) if rc == 0 and out.isdigit() else 0
+    checks.append(_ra_chk("Phone desktop", "ok" if seen else "info", f"Open now: {seen}" if seen else "None open. Sign in from the phone, then run the test again to see it here."))
+    return {"ok": not any(c["status"] == "fail" for c in checks), "checks": checks}
+
+def _ra_lookup_step(mode: str, distro: str, step_id: str) -> dict | None:
+    return next((st for st in _RA_SCRIPTS.get(mode, {}).get(distro, []) if st["id"] == step_id), None)
+
+def _dispatch_ra_action(payload: dict) -> dict:
+    return _dispatch_tab_action(payload, _ra_lookup_step, "ra", valid_distros=("xrdp",))
+
+def _route_ra_script(query: dict) -> tuple[int, str, bytes]:
+    return 200, "application/json", json.dumps(_RA_SCRIPTS).encode("utf-8")
+
+def _route_ra_status(query: dict) -> tuple[int, str, bytes]:
+    return 200, "application/json", json.dumps(action_ra_status()).encode("utf-8")
+
+def _route_ra_test(query: dict) -> tuple[int, str, bytes]:
+    return 200, "application/json", json.dumps(action_ra_test()).encode("utf-8")
 
 def _route_amp_script(query: dict) -> tuple[int, str, bytes]:
     return 200, "application/json", json.dumps(_AMP_SCRIPTS).encode("utf-8")
@@ -39070,6 +39504,9 @@ _GET_ROUTES: dict[str, Callable[[dict], tuple[int, str, bytes]]] = {
     "/api/zello/script": _route_zello_script,
     "/api/zello/verify": _route_zello_verify,
     "/api/cr/script": _route_cr_script,
+    "/api/remote/script": _route_ra_script,
+    "/api/remote/status": _route_ra_status,
+    "/api/remote/test": _route_ra_test,
     "/api/update/script": _route_update_script,
     "/api/update/status": _route_update_status,
     "/api/appauth/status": _route_appauth_status,
@@ -39670,6 +40107,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/m17/action": lambda p, h: _dispatch_m17_action(p),
     "/api/amp/action": lambda p, h: _dispatch_amp_action(p),
     "/api/cr/action": lambda p, h: _dispatch_cr_action(p),
+    "/api/remote/action": lambda p, h: _dispatch_ra_action(p),
     "/api/cf/action": lambda p, h: _dispatch_cf_action(p),
     "/api/zello/settings": lambda p, h: _dispatch_zello_settings(p),
     "/api/zello/account": lambda p, h: _dispatch_zello_account(p),

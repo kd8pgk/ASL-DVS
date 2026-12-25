@@ -1,6 +1,20 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_113_20261224.py`. Newest entries first.
+Current file: `44helper_v0_1_114_20261224.py`. Newest entries first.
+
+## 0.1.114 (2026-12-24)
+
+New **Remote Access** tab: this node's XFCE desktop on an Android phone, with xrdp (RDP).
+
+- **Preflight** checks the system, XFCE, the dependencies, a login user with a password, the LAN address, disk space, memory and port 3389. **Set up the dependencies** installs what is missing, a small XFCE included.
+- **Install steps**, run like on the other tabs: dependencies, local network only, install, settings, start, turn off. **Uninstall** removes xrdp and 44helper's files; XFCE stays.
+- **Local network only** comes before the install. systemd refuses every address that is not private, so a public 44Net address does not expose it. If the system cannot enforce that, the later steps do not run. An xrdp that was already running without the limit is stopped.
+- Encrypted connections only, root refused, and a certificate made on the node. The phone gets its own desktop, also while the same user is logged in on the HDMI screen.
+- **Test** card for after the install: services, a real encrypted connection, settings, login user, firewall, and that the local-only limit is in force.
+- When the login screen shows, the cursor goes to the password box.
+- 3389/tcp is known on the Ports tab as a LAN-only port.
+- **Install uses less memory.** The installer gives back its memory before it starts the new service. Before, both were in memory at once, which could be too much for a 512 MB Pi.
+- **Remote Access, step 2 and the Test card:** when systemd is too slow to answer, the check tries again (three times at most) and then says so. It never counts as proof that the limit works.
 
 ## 0.1.113 (2026-12-24)
 
