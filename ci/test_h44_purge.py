@@ -156,5 +156,206 @@ class Purge(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines(), ["asl3-console shown fail|no", "asl3-console shown ok|(no output)"], r.stderr)
 
 
+HIST = """
+Start-Date: 2026-01-01  10:00:00
+Commandline: apt-get install -y %s firewalld
+Install: firewalld:arm64 (2.3.1), ipset:arm64 (7.22, automatic)
+End-Date: 2026-01-01  10:00:10
+
+Start-Date: 2026-01-02  10:00:00
+Commandline: apt install wireguard-tools
+Requested-By: pi (1000)
+Install: wireguard-tools:arm64 (1.0)
+End-Date: 2026-01-02  10:00:10
+""" % h44._APT_NI_OPTS
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.here = {"bash", "python3"}
+        self.needs = {}
+        self.active, self.calls, self.names = {"NetworkManager": False}, [], [True, True]
+        os.mkdir(self.path("apt"))
+        self.write("resolv.conf", "nameserver 192.168.1.1\n")
+        for n, v in dict(_require_root=lambda: None, _wg_conf_replace_refusal=lambda: None, _wg0_interface_present=lambda: False,
+                         WG0_CONF_PATH=self.path("wireguard/wg0.conf"), _TS_PATH=self.path("rec.json"),
+                         _APT_HISTORY_DIR=self.path("apt"), _RESOLV_CONF=self.path("resolv.conf"),
+                         _RESOLV_BAK=self.path("bak"), _RS_DNS_DROPIN=self.path("rd/44helper-dns.conf"),
+                         _wg_library_path=lambda: self.path("lib"), _half_lib_pre_path=lambda: self.path("lib-half"),
+                         _fx_lib_pre_path=lambda: self.path("lib-fx"), _purge_fw_leftovers=lambda lines: None,
+                         _ts_installed=lambda: set(self.here), _sc_is_enabled=lambda u: "disabled",
+                         _systemctl_is_active=lambda u: self.active.get(u, False), firewall_backend=lambda: "none",
+                         _name_lookup_ok=lambda: self.names.pop(0) if self.names else True, _ov_q=self.ov_q,
+                         _run_argv=self.run_argv, _run_pkg_unit=self.pkg).items():
+            p = mock.patch.object(h44, n, v, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(h44.shutil, "rmtree", lambda *a, **k: None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    path, write = Purge.path, Purge.write
+
+    def ov_q(self, argv, timeout=6):
+        if argv[:2] == ["apt-get", "-s"]:
+            gone, names = set(), [a for a in argv[argv.index("purge") + 1:] if not a.startswith("-")]
+            while names:
+                n = names.pop()
+                if n in self.here and n not in gone:
+                    gone.add(n)
+                    names += self.needs.get(n, [])
+            if "--autoremove" in argv:
+                gone |= {"ipset", "strangers-leftover"} & self.here
+            if "APT::AutoRemove::RecommendsImportant=false" in argv:
+                gone |= {"polkitd"} & self.here
+            return 0, "".join(f"Purg {g} [1.0]\n" for g in sorted(gone))
+        if argv[0] == "dpkg-query" and "desktop" in argv:
+            return 0, "polkitd (>= 1), other\n"
+        return 1, ""
+
+    def run_argv(self, argv, timeout=20):
+        self.calls.append(" ".join(argv))
+        return {"success": True, "output": ""}
+
+    def pkg(self, key, cmd):
+        self.calls.append(cmd)
+        self.here -= set(cmd.split())
+        return {"success": True, "output": ""}
+
+    def install(self, unit, *pkgs):
+        was = h44._ts_before(unit)
+        self.here |= set(pkgs)
+        h44._ts_record(was)
+
+    def test_what_was_installed_goes_and_the_rest_stays(self):
+        self.here |= {"strangers-leftover"}
+        self.install("firewalld", "firewalld", "ipset")
+        self.install("systemd-resolved", "wireguard-tools", "systemd-resolved")
+        res = h44.action_purge_setup()
+        self.assertTrue(res["success"] and res["verified"], res["output"])
+        self.assertEqual(self.here, {"bash", "python3", "strangers-leftover"})
+        self.assertFalse(os.path.exists(self.path("rec.json")))
+        self.assertIn("no active firewall", res["output"])
+
+    def test_packages_that_were_already_here_stay(self):
+        self.here |= {"firewalld", "wireguard-tools", "systemd-resolved"}
+        self.install("firewalld")
+        self.active["firewalld"] = True
+        res = h44.action_purge_setup()
+        self.assertTrue(res["success"], res["output"])
+        self.assertFalse([c for c in self.calls if "purge" in c])
+        self.assertIn("systemctl disable --now firewalld", self.calls)
+
+    def test_a_package_other_software_needs_stays(self):
+        self.install("firewalld", "firewalld", "ipset")
+        self.here.add("myfirewall")
+        self.needs["firewalld"] = ["myfirewall"]
+        res = h44.action_purge_setup()
+        self.assertIn("kept  firewalld: other software needs it now (myfirewall)", res["output"])
+        self.assertIn("firewalld", self.here)
+
+    def test_an_older_setup_is_found_in_the_apt_history(self):
+        self.write("apt/history.log", HIST)
+        self.here |= {"firewalld", "ipset", "wireguard-tools"}
+        res = h44.action_purge_setup()
+        self.assertEqual(self.here, {"bash", "python3", "wireguard-tools"}, res["output"])
+        self.assertIn("kept  wireguard-tools: no record", res["output"])
+
+    def test_a_later_install_by_the_owner_wins(self):
+        self.install("firewalld", "firewalld")
+        self.write("apt/history.log", "Commandline: apt install firewalld\nRequested-By: pi (1000)\nInstall: firewalld:arm64 (2.3.1)\n")
+        h44.action_purge_setup()
+        self.assertIn("firewalld", self.here)
+
+    def test_resolv_conf_comes_back(self):
+        stub = "/run/systemd/resolve/stub-resolv.conf"
+        self.write("nm.conf", "nameserver 10.1.1.1\n")
+        for before, want in (("text", "nameserver 192.168.1.1\n"), ("link", "nameserver 10.1.1.1\n"), ("none", "nameserver 9.9.9.9\n")):
+            with self.subTest(before=before):
+                self.here -= {"systemd-resolved"}
+                self.names = [True, True]
+                os.remove(self.path("resolv.conf"))
+                if before == "link":
+                    os.symlink("nm.conf", self.path("resolv.conf"))
+                else:
+                    self.write("resolv.conf", "nameserver 192.168.1.1\n")
+                self.install("systemd-resolved", "systemd-resolved")
+                if before == "none":
+                    rec = h44._ts_load()
+                    del rec["resolv"]
+                    self.write("rec.json", h44.json.dumps(rec))
+                    os.makedirs(self.path("rd"), exist_ok=True)
+                    self.write("rd/44helper-dns.conf", "[Resolve]\nDNS=9.9.9.9\n")
+                os.remove(self.path("resolv.conf"))
+                os.symlink(stub, self.path("resolv.conf"))
+                res = h44.action_purge_setup()
+                self.assertTrue(res["success"], res["output"])
+                with open(self.path("resolv.conf")) as f:
+                    self.assertEqual(f.read(), want)
+                self.assertEqual(os.path.islink(self.path("resolv.conf")), before == "link")
+                self.assertFalse(os.path.exists(self.path("rd")))
+
+    def test_a_merely_recommended_package_goes_unless_newer_software_wants_it(self):
+        for newer in (False, True):
+            with self.subTest(newer=newer):
+                self.here = {"bash", "desktop"} if newer else {"bash"}
+                self.write("apt/history.log", HIST + ("\nCommandline: apt install desktop\nInstall: desktop:arm64 (1)\n" if newer else ""))
+                self.names = [True, True]
+                self.install("firewalld", "firewalld", "polkitd")
+                res = h44.action_purge_setup()
+                self.assertEqual("polkitd" in self.here, newer, res["output"])
+
+    def test_the_file_resolved_leaves_behind_is_replaced(self):
+        for where in ("record", "bak"):
+            with self.subTest(where=where):
+                self.names = [True, True, True]
+                self.write("resolv.conf", "nameserver 192.168.1.1\n")
+                self.install("systemd-resolved", "systemd-resolved")
+                if where == "bak":
+                    os.replace(self.path("resolv.conf"), self.path("bak"))
+                    self.write("rec.json", h44.json.dumps({"pkgs": ["systemd-resolved"]}))
+                self.write("resolv.conf", "# managed by man:systemd-resolved(8)\nnameserver 9.9.9.9\n")
+                res = h44.action_purge_setup()
+                with open(self.path("resolv.conf")) as f:
+                    self.assertEqual(f.read(), "nameserver 192.168.1.1\n", res["output"])
+
+    def test_an_old_resolv_conf_that_stopped_working_is_not_kept(self):
+        self.install("systemd-resolved", "systemd-resolved")
+        self.write("resolv.conf", "# managed by man:systemd-resolved(8)\nnameserver 9.9.9.9\n")
+        self.names = [True, False, True]
+        self.assertTrue(h44.action_purge_setup()["success"])
+        with open(self.path("resolv.conf")) as f:
+            self.assertEqual(f.read(), "nameserver 9.9.9.9\n")
+
+    def test_names_that_stop_resolving_are_a_failure(self):
+        self.install("systemd-resolved", "systemd-resolved")
+        self.names = [True, False]
+        self.assertFalse(h44.action_purge_setup()["success"])
+
+    def test_refused_while_the_tunnel_is_here(self):
+        os.mkdir(self.path("wireguard"))
+        self.write("wireguard/wg0.conf", WG)
+        self.write("lib", WG)
+        self.install("firewalld", "firewalld")
+        self.assertFalse(h44.action_purge_setup()["success"])
+        self.assertFalse(h44.action_purge_saved_copies()["success"])
+        self.assertIn("firewalld", self.here)
+        self.assertTrue(os.path.exists(self.path("lib")))
+
+    def test_the_saved_copies_go(self):
+        for n in ("lib", "lib-half", "lib-fx"):
+            self.write(n, WG)
+        self.assertTrue(h44.action_purge_saved_copies()["success"])
+        self.assertFalse([n for n in os.listdir(self.d.name) if n.startswith("lib")])
+
+    def test_both_steps_are_on_the_page_and_run_as_jobs(self):
+        for step in ("purge_setup", "purge_saved_copies"):
+            self.assertIn(step, h44._PI_INSTALL_SIMPLE_ACTIONS)
+            self.assertIn(step, h44._PI_INSTALL_JOB_STEPS)
+            self.assertIn("id: '" + step + "'", h44._JS_PI_INSTALL)
+
+
 if __name__ == "__main__":
     unittest.main()

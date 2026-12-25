@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.115"
+APP_VERSION = "0.1.116"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -1288,7 +1288,6 @@ def log(msg: str) -> None:
 def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
     import collections
     import glob
-    import gzip
     import os
     import re
     import socket
@@ -11241,6 +11240,313 @@ def status_firewalld_prereq() -> dict:
     done = installed and active
     return {"done": done, "installed": installed, "active": active}
 
+_TS_PATH = STATE_DIR + "/tunnel_setup.json"
+_TS_MAINS = ("firewalld", "wireguard-tools", "systemd-resolved")
+_RESOLV_CONF = "/etc/resolv.conf"
+_RESOLV_BAK = "/etc/.resolv.conf.systemd-resolved.bak"
+_APT_HISTORY_DIR = "/var/log/apt"
+
+def _ts_load() -> dict:
+    try:
+        with open(_TS_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+def _ts_installed() -> set:
+    rc, out = _ov_q(["dpkg-query", "-W", "-f", "${db:Status-Status} ${Package}\\n"], timeout=20)
+    return {ln.split()[1] for ln in out.splitlines() if ln.startswith("installed ")} if rc == 0 else set()
+
+def _ts_resolv_now(path: str = "") -> dict:
+    path = path or _RESOLV_CONF
+    if os.path.realpath(path).startswith("/run/systemd/resolve/"):
+        return {}
+    try:
+        if os.path.islink(path):
+            return {"link": os.readlink(path)}
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return {"text": f.read()}
+    except OSError:
+        return {}
+
+def _ts_before(unit: str) -> dict:
+    return {"pkgs": _ts_installed(), "unit": unit, "enabled": _sc_is_enabled(unit), "active": _systemctl_is_active(unit),
+            "resolv": _ts_resolv_now()}
+
+def _ts_record(before: dict) -> None:
+    now = _ts_installed()
+    if not before["pkgs"] or not now:
+        return
+    d = _ts_load()
+    new = now - before["pkgs"]
+    d["pkgs"] = sorted(set(d.get("pkgs") or []) | new)
+    d.setdefault("units", {}).setdefault(before["unit"], {"enabled": before["enabled"], "active": before["active"]})
+    if before["resolv"]:
+        d.setdefault("resolv", before["resolv"])
+    try:
+        os.makedirs(os.path.dirname(_TS_PATH), mode=0o700, exist_ok=True)
+        atomic_write(_TS_PATH, json.dumps(d, indent=2, sort_keys=True), new_mode=0o600)
+    except OSError as e:
+        log(f"tunnel setup record not written: {e}")
+
+def _ts_history() -> tuple[set, set, set]:
+    def order(name: str) -> int:
+        m = re.search(r"\.(\d+)", name)
+        return -int(m.group(1)) if m else 0
+    ours: dict = {}
+    try:
+        names = sorted((n for n in os.listdir(_APT_HISTORY_DIR) if n.startswith("history.log")), key=order)
+    except OSError:
+        return set(), set(), set()
+    later: set = set()
+    for name in names:
+        path = os.path.join(_APT_HISTORY_DIR, name)
+        try:
+            with (gzip.open(path, "rt", errors="replace") if name.endswith(".gz") else open(path, errors="replace")) as f:
+                text = f.read()
+        except (OSError, EOFError):
+            continue
+        for block in text.split("\n\n"):
+            kv = dict(ln.split(": ", 1) for ln in block.splitlines() if ": " in ln)
+            added = {p.split(":", 1)[0].strip() for p in re.findall(r"([a-z0-9][a-z0-9+.-]*:[a-z0-9]+) \(", kv.get("Install", ""))}
+            cmd = " ".join(kv.get("Commandline", "").split())
+            mine = "Requested-By" not in kv and cmd in {
+                f"apt-get install -y {_APT_NI_OPTS} firewalld",
+                f"apt-get install -y {_APT_NI_OPTS} --no-install-recommends wireguard-tools",
+                f"apt-get install -y {_APT_NI_OPTS} systemd-resolved"}
+            if not mine and True in ours.values():
+                later |= added
+            for p in added:
+                ours[p] = mine
+    return {p for p, m in ours.items() if m}, {p for p, m in ours.items() if not m}, later
+
+def _ts_sim(args: list[str]) -> set | None:
+    rc, out = _ov_q(["apt-get", "-s"] + args, timeout=60)
+    if rc != 0:
+        return None
+    return {m.group(1).split(":", 1)[0] for m in re.finditer(r"(?m)^(?:Purg|Remv) (\S+)", out)}
+
+def _ts_wanted(pkgs: set, later: set) -> set:
+    if not pkgs or not later:
+        return set()
+    rc, text = _ov_q(["dpkg-query", "-W", "-f", "${Recommends}, ${Suggests}\\n"] + sorted(later), timeout=20)
+    asked = set(re.findall(r"[a-z0-9][a-z0-9+.-]+", text)) if rc == 0 else None
+    out = set()
+    for p in pkgs:
+        rc, gives = _ov_q(["dpkg-query", "-W", "-f", "${Provides}", p])
+        names = {p} | set(re.findall(r"(?:^|, )([a-z0-9][a-z0-9+.-]+)", gives if rc == 0 else ""))
+        if asked is None or names & asked:
+            out.add(p)
+    return out
+
+def _ts_plan(lines: list[str]) -> tuple[list[str], list[str]]:
+    here = _ts_installed()
+    ours, others, later = _ts_history()
+    mine = ((set(_ts_load().get("pkgs") or []) | ours) - others) & here
+    mains = []
+    for p in _TS_MAINS:
+        if p not in here:
+            continue
+        if p not in mine:
+            lines.append(f"kept  {p}: no record that 44helper installed it, so it is taken as yours")
+            continue
+        gone = _ts_sim(["purge", p])
+        if gone is None:
+            lines.append(f"FAIL  {p}: apt could not work out its removal, so it stays")
+        elif gone - mine:
+            lines.append(f"kept  {p}: other software needs it now ({', '.join(sorted(gone - mine)[:5])})")
+        else:
+            mains.append(p)
+    if not mains:
+        return [], []
+    more = (_ts_sim(["purge", "--autoremove"] + mains) or set()) & mine
+    loose = (_ts_sim(["-o", "APT::AutoRemove::RecommendsImportant=false", "-o", "APT::AutoRemove::SuggestsImportant=false",
+                      "purge", "--autoremove"] + mains) or set()) & mine
+    wanted = _ts_wanted(loose - more, (later & here) - mine)
+    if wanted:
+        lines.append(f"kept  {', '.join(sorted(wanted))}: recommended by software installed after the tunnel setup")
+    pkgs = sorted(more | (loose - wanted) | set(mains))
+    gone = _ts_sim(["purge"] + pkgs)
+    if gone is None or gone - set(pkgs):
+        pkgs = sorted(mains)
+    return mains, pkgs
+
+def _ts_known_dns() -> list[str]:
+    out = _resolv_conf_servers(_RESOLV_CONF)
+    for path in (_RESOLV_BAK, _RS_DNS_DROPIN):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                out += re.findall(r"(?m)^(?:nameserver\s+|DNS=)(.+)$", f.read())
+        except OSError:
+            pass
+    rc, live = _ov_q(["resolvectl", "dns"])
+    if rc == 0:
+        out += [ln.split(":", 1)[1] for ln in live.splitlines() if ": " in ln]
+    seen: list[str] = []
+    for word in " ".join(out).split():
+        try:
+            ip = ipaddress.ip_address(word.split("#", 1)[0].split("%", 1)[0])
+        except ValueError:
+            continue
+        if not ip.is_loopback and str(ip) not in seen:
+            seen.append(str(ip))
+    return seen[:3]
+
+def _ts_put_resolv(link: str = "", text: str = "") -> None:
+    tmp = _RESOLV_CONF + ".44helper-tmp"
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    if link:
+        os.symlink(link, tmp)
+    else:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+    os.replace(tmp, _RESOLV_CONF)
+
+def _ts_restore_resolv(saved: dict, servers: list[str], lines: list[str]) -> None:
+    now = _ts_resolv_now()
+    plain = "".join(f"nameserver {s}\n" for s in servers)
+    if (now.get("link") and os.path.exists(_RESOLV_CONF)) or (now.get("text", "").strip() and "systemd-resolved" not in now["text"]):
+        lines.append(f"ok    {_RESOLV_CONF} no longer uses systemd-resolved")
+    elif saved.get("link") and os.path.exists(os.path.join(os.path.dirname(_RESOLV_CONF), saved["link"])):
+        _ts_put_resolv(link=saved["link"])
+        lines.append(f"ok    {_RESOLV_CONF} points to {saved['link']} again, as before the setup")
+    elif saved.get("text", "").strip():
+        _ts_put_resolv(text=saved["text"])
+        if plain and not _name_lookup_ok():
+            _ts_put_resolv(text=plain)
+            lines.append(f"WARN  the old {_RESOLV_CONF} no longer resolves names, so it has the DNS servers in use: {', '.join(servers)}")
+        else:
+            lines.append(f"ok    {_RESOLV_CONF} is back as it was before the setup")
+    elif plain:
+        _ts_put_resolv(text=plain)
+        lines.append(f"ok    {_RESOLV_CONF} written with the DNS servers in use: {', '.join(servers)}")
+    else:
+        lines.append(f"FAIL  {_RESOLV_CONF} has no DNS servers and none are known. Add one: nameserver <your router's address>")
+    if _systemctl_is_active("NetworkManager"):
+        _run_argv(["systemctl", "reload", "NetworkManager"], timeout=30)
+        time.sleep(2)
+
+def _purge_fw_leftovers(lines: list[str]) -> None:
+    def text(path: str) -> str:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+    base = "/etc/firewalld"
+    direct = os.path.join(base, "direct.xml")
+    gone = [os.path.join(base, "zones", FIREWALLD_ZONE + ".xml.old")]
+    if text(direct) and not re.search(r"<(rule|chain|passthrough)\b", text(direct)):
+        gone.append(direct)
+        rules = re.findall(r"<rule\b.*?</rule>", text(direct + ".old"), re.S)
+        if rules and all("-o wg0" in x for x in rules):
+            gone.append(direct + ".old")
+    for path in gone:
+        if os.path.isfile(path):
+            os.remove(path)
+            lines.append(f"Removed {path}")
+
+def _purge_valid_mark(lines: list[str]) -> None:
+    rc, shown = _ov_q(["wg", "show", "interfaces"])
+    if (rc == 0 and shown.strip()) or _ov_q(["sysctl", "-n", "net.ipv4.conf.all.src_valid_mark"])[1].strip() != "1":
+        return
+    if _ov_q(["grep", "-rqs", "src_valid_mark", "/etc/sysctl.conf", "/etc/sysctl.d", "/usr/lib/sysctl.d", "/run/sysctl.d"])[0] == 0:
+        return
+    if _run_argv(["sysctl", "-q", "-w", "net.ipv4.conf.all.src_valid_mark=0"])["success"]:
+        lines.append("ok    net.ipv4.conf.all.src_valid_mark is 0 again (wg-quick had set it for the full tunnel)")
+
+def action_purge_setup() -> dict:
+    err = _require_root() or _wg_conf_replace_refusal()
+    if err:
+        return err
+    if _wg0_interface_present() or os.path.exists(WG0_CONF_PATH):
+        return {"success": False, "verified": False,
+                "output": "Refused: the tunnel is still here. Run step 1 (stop) and step 2 (remove wg0.conf) first."}
+    lines: list[str] = []
+    _purge_valid_mark(lines)
+    rec = _ts_load()
+    mains, pkgs = _ts_plan(lines)
+    units = rec.get("units") or {}
+    off = [u for u, st in units.items() if u not in mains and shutil.which("systemctl") and st.get("enabled") == "disabled"
+           and not st.get("active") and _systemctl_is_active(u)]
+    names_ok, servers = _name_lookup_ok(), _ts_known_dns()
+    old_resolv = rec.get("resolv") or _ts_resolv_now(_RESOLV_BAK)
+    drop_dns = "systemd-resolved" in mains or "systemd-resolved" in off or "systemd-resolved" in units
+    ok = not any(ln.startswith("FAIL") for ln in lines)
+    if pkgs:
+        r = _run_pkg_unit("pi_purge_setup_pkgs", f"apt-get purge -y {_APT_NI_OPTS} " + " ".join(pkgs))
+        lines.append(r["output"])
+        ok = ok and r["success"]
+        if not r["success"]:
+            lines.append("FAIL  the packages could not be removed, so the rest was left as it is. Run this step again.")
+            return {"success": False, "verified": False, "output": "\n".join(lines)}
+        lines.append(f"ok    removed what 44helper had installed for the tunnel ({len(pkgs)}): {', '.join(pkgs)}")
+    for u in off:
+        r = _run_argv(["systemctl", "disable", "--now", u], timeout=60)
+        ok = ok and r["success"]
+        lines.append(("ok    " if r["success"] else "FAIL  ") + f"{u} is off again, as before the setup")
+    if drop_dns and os.path.isfile(_RS_DNS_DROPIN):
+        os.remove(_RS_DNS_DROPIN)
+        lines.append(f"Removed {_RS_DNS_DROPIN}")
+        try:
+            os.rmdir(os.path.dirname(_RS_DNS_DROPIN))
+        except OSError:
+            pass
+        if "systemd-resolved" not in mains + off:
+            _run_argv(["systemctl", "restart", "systemd-resolved"], timeout=30)
+    if "systemd-resolved" in mains + off:
+        _ts_restore_resolv(old_resolv, servers, lines)
+    if "firewalld" in mains:
+        if os.path.isdir("/etc/firewalld"):
+            shutil.rmtree("/etc/firewalld", ignore_errors=True)
+            lines.append("Removed /etc/firewalld")
+    else:
+        _purge_fw_leftovers(lines)
+    if "wireguard-tools" in mains:
+        try:
+            os.rmdir(os.path.dirname(WG0_CONF_PATH))
+        except OSError:
+            pass
+    if names_ok and not _name_lookup_ok():
+        ok = False
+        lines.append(f"FAIL  names resolved before this step and don't now. Check {_RESOLV_CONF}, or reboot and look again.")
+    elif mains or off:
+        lines.append("ok    names still resolve" if names_ok else "names did not resolve before this step either")
+    if "firewalld" in mains + off and firewall_backend() == "none":
+        lines.append("WARN  this node has no active firewall now, as before the tunnel setup.")
+    left = _ts_installed() & set(mains)
+    if ok and not left:
+        try:
+            os.remove(_TS_PATH)
+        except OSError:
+            pass
+    if not lines:
+        lines.append("Nothing from the tunnel setup was left.")
+    return {"success": ok, "verified": not left, "output": "\n".join(lines)}
+
+def action_purge_saved_copies() -> dict:
+    err = _require_root() or _wg_conf_replace_refusal()
+    if err:
+        return err
+    if os.path.exists(WG0_CONF_PATH):
+        return {"success": False, "verified": False,
+                "output": "Refused: wg0.conf is still in use, and these are its only copies. Run step 2 first."}
+    out = []
+    for path in (_wg_library_path(), _half_lib_pre_path(), _fx_lib_pre_path()):
+        if os.path.lexists(path):
+            os.remove(path)
+            out.append(f"Removed {path}")
+    folder = os.path.dirname(_wg_library_path())
+    for path in (folder, os.path.dirname(folder)):
+        try:
+            os.rmdir(path)
+        except OSError:
+            break
+    return {"success": True, "verified": True, "output": "\n".join(out) or "There were no saved copies."}
+
 def _argv_install_firewalld() -> list[list[str]]:
     return [
         ["apt-get", "install", "-y", "firewalld"],
@@ -11257,8 +11563,10 @@ def action_install_firewalld() -> dict:
                           "use firewalld zones, and two firewalls on one machine fight over the rules. Switch ufw "
                           "off first (sudo ufw disable), then run this step again."}
     fresh = shutil.which("firewall-cmd") is None
+    was = _ts_before("firewalld")
     results = [_run_pkg_unit("pi_firewalld_prereq", f"apt-get install -y {_APT_NI_OPTS} firewalld")
                if a[0] == "apt-get" else _run_argv(a, timeout=20) for a in _argv_install_firewalld()]
+    _ts_record(was)
     ok = all(r["success"] for r in results)
     status = status_firewalld_prereq()
     lines = [r["output"] for r in results if r["output"]]
@@ -11366,9 +11674,11 @@ def action_install_resolved() -> dict:
     if err:
         return err
     before = _resolv_conf_servers()
+    was = _ts_before("systemd-resolved")
     results = [_run_pkg_unit("pi_resolved_prereq", f"apt-get install -y {_APT_NI_OPTS} --no-install-recommends wireguard-tools && "
                              f"apt-get install -y {_APT_NI_OPTS} systemd-resolved")
                if a[0] == "apt-get" else _run_argv(a, timeout=20) for a in _argv_install_resolved()]
+    _ts_record(was)
     ok = all(r["success"] for r in results)
     lines = [r["output"] for r in results if r["output"]]
     if before and _systemctl_is_active("systemd-resolved") and not _resolved_has_servers():
@@ -27133,7 +27443,13 @@ var PI_PURGE_STEP_META = [
         '(each rule the Outbound reflector ports card added; nothing happens if there are none)'},
   {id: 'purge_boot_order', title: 'Remove the boot order and netcheck changes',
    cmd: 'rm the 44helper-netready unit and script, the clock wait, the network-change hook and the 44helper-boot.conf drop-ins; systemctl daemon-reload  ' +
-        '(same as Remove on the Boot order card and Revert on the netcheck card: also turns net.ipv4.ip_nonlocal_bind and the wait-online service back off if 44helper turned them on, and puts back the netcheck script)'}
+        '(same as Remove on the Boot order card and Revert on the netcheck card: also turns net.ipv4.ip_nonlocal_bind and the wait-online service back off if 44helper turned them on, and puts back the netcheck script)'},
+  {id: 'purge_setup', title: 'Put the system back as it was before the setup',
+   cmd: 'apt-get purge the packages that 44helper itself installed in steps 1 and 1a (firewalld, wireguard-tools, systemd-resolved and what came with them); restore /etc/resolv.conf  ' +
+        '(a package that was already there, or that other software needs now, stays. If firewalld goes, all its rules and opened ports go too, and the node has no firewall unless you use another one)'},
+  {id: 'purge_saved_copies', title: 'Delete the saved copies of wg0.conf',
+   cmd: 'rm -f wg0.conf, wg0.conf.pre-halftunnel and wg0.conf.pre-fullx in the instmon library  ' +
+        '(they hold the private key. After this the tunnel can only be set up again with a config from the 44Net Connect portal. Skip this step if you want to load it back later)'}
 ];
 
 function piPurgeCardHtml(meta, kind) {
@@ -27155,9 +27471,10 @@ function piPurgeCardHtml(meta, kind) {
 function renderPiPurgeStepList(kind) {
   var html = renderStepWarn('Each step below runs independently \u2014 click Run on the ones you want. ' +
     'Together they stop/disable the tunnel, delete wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules, the boot order and the netcheck changes. Run them in order: ' +
-    'wg0.conf can only be removed once the tunnel is stopped. wg0.conf is copied to the instmon library first, so ' +
-    'step 4\\'s Load from instmon library can bring it back; the zone is not restored automatically. ' +
-    'The copies in the instmon library hold the private key too. firewalld, systemd-resolved and wireguard-tools stay installed, with 44helper\\'s DNS setting and the LAN ports opened in the firewall.');
+    'wg0.conf can only be removed once the tunnel is stopped. All seven steps put the node back as it was before the tunnel. ' +
+    'The last two are the ones to think about: one removes the packages that 44helper installed for the tunnel, firewalld included, ' +
+    'and the other deletes the copies of wg0.conf in the instmon library, which step 4\\'s Load from instmon library uses. ' +
+    'Both can be left out. A purged tunnel can need a reboot to clear the last firewall tables from memory.');
   PI_PURGE_STEP_META.forEach(function(meta) { html += piPurgeCardHtml(meta, kind); });
   return html;
 }
@@ -27198,8 +27515,8 @@ function piTogglePurge(kind) {
     return;
   }
   if (!confirm('This will let you undo the tunnel steps: stop/disable the WireGuard tunnel, delete ' +
-    'wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules, the boot order and the netcheck changes. Continue?')) return;
-  if (!confirm('Are you sure? These steps are destructive; only wg0.conf can be loaded back (from the instmon library). Confirm again ' +
+    'wg0.conf, delete the 44NetConnect firewall zone, and remove the outbound reflector rules, the boot order, the netcheck changes, the packages 44helper installed for the tunnel and the saved copies. Continue?')) return;
+  if (!confirm('Are you sure? These steps are destructive; only wg0.conf can be loaded back (from the instmon library, until the last step deletes it). Confirm again ' +
     'to show them.')) return;
   document.getElementById('pi-purge-steps-' + kind).innerHTML = renderPiPurgeStepList(kind);
   window._piPurgeShown[kind] = true;
@@ -39641,6 +39958,8 @@ _PI_INSTALL_SIMPLE_ACTIONS: dict[str, Callable[[dict], dict]] = {
     "purge_disable_tunnel": lambda p: action_purge_disable_tunnel(),
     "purge_remove_wg0_conf": lambda p: action_purge_remove_wg0_conf(),
     "purge_delete_zone": lambda p: action_purge_delete_zone(),
+    "purge_setup": lambda p: action_purge_setup(),
+    "purge_saved_copies": lambda p: action_purge_saved_copies(),
     "convert_prune": lambda p: action_pi_convert_prune(_cfg, p.get("target_kind", ""), p.get("confirmed_ids", [])),
 }
 _PI_INSTALL_SERVICE_PORTS_ACTIONS: dict[str, Callable[[dict], dict]] = {
@@ -39649,7 +39968,7 @@ _PI_INSTALL_SERVICE_PORTS_ACTIONS: dict[str, Callable[[dict], dict]] = {
 }
 _PI_INSTALL_JOB_STEPS = {"firewalld_prereq", "resolved_prereq", "create_zone", "attach_interface", "enable_tunnel",
                          "purge_disable_tunnel", "purge_remove_wg0_conf", "purge_delete_zone", "convert_prune",
-                         "purge_reflector_egress", "purge_boot_order"}
+                         "purge_reflector_egress", "purge_boot_order", "purge_setup", "purge_saved_copies"}
 
 def _dispatch_guarded(fn, payload: dict) -> dict:
     try:

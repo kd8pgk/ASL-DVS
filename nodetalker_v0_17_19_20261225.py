@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.18"
+VERSION = "0.17.19"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -4584,6 +4584,51 @@ def quick_links():
     return v
 
 
+_scheme_cache = {}
+
+
+def page_scheme(port, default):
+    now = time.monotonic()
+    hit = _scheme_cache.get(port)
+    if hit and now - hit[0] < SCHEME_TTL_SEC:
+        return hit[1]
+    got = default
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.8) as raw:
+            with ssl._create_unverified_context().wrap_socket(raw):
+                got = "https"
+    except TimeoutError:
+        got = default
+    except ssl.SSLError:
+        got = "http"
+    except OSError:
+        got = default
+    _scheme_cache[port] = (now, got)
+    return got
+
+
+_tool_links_cache = {"t": -1e9, "v": {}}
+
+
+def tool_links():
+    now = time.monotonic()
+    if now - _tool_links_cache["t"] < LINK_TTL_SEC:
+        return _tool_links_cache["v"]
+    pages = (("controller", dashboard_conf()["port"], "http"),) + TOOL_PAGES
+    v = {"m17": page_answers("/m17/")}
+
+    def look(name, port, default):
+        v[name] = {"port": port, "scheme": page_scheme(port, default)} if port_open(port) else False
+
+    threads = [threading.Thread(target=look, args=p, daemon=True) for p in pages]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(3)
+    _tool_links_cache.update(t=now, v=dict(v))
+    return _tool_links_cache["v"]
+
+
 def system_power(what):
     cmd, message = POWER_CMDS[what]
     if os.geteuid() != 0:
@@ -4952,6 +4997,10 @@ COCKPIT_PORT = 9090
 NODEMON_PORT = 7777
 WEB_PAGES = (("dvswitch", "/dvswitch/"),)
 LINK_TTL_SEC = 30.0
+TOOL_PAGES = (("sysmon", 9999, "https"), ("instmon", 8990, "http"), ("wifimon", 8991, "http"), ("h44", 9997, "http"),
+              ("lastheard", 8992, "https"), ("recorder", 8995, "https"), ("termon", 7878, "https"),
+              ("piper", 8765, "http"), ("pibrary", 9000, "http"))
+SCHEME_TTL_SEC = 300.0
 POWER_CMDS = {"reboot": (["reboot"], "Rebooting…"), "shutdown": (["shutdown", "-h", "now"], "Shutting down…")}
 TX_BUSY_GRACE_SEC = 1.0
 PTT_LOCK = {"on": False, "since": 0.0}
@@ -9200,7 +9249,10 @@ header .ver{color:var(--muted);font-size:12px}
 header .sp{flex:1}
 .pill{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;color:var(--text);text-decoration:none;background:transparent;cursor:pointer;font:inherit;font-size:10.53px;white-space:nowrap}
 .pill:hover{border-color:var(--accent)}
-.ql-row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 2px}
+.ql-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 2px}
+.ql-row .ql{display:flex;align-items:center;justify-content:center;min-height:44px;padding:4px;font-size:clamp(10px,3vw,12px);letter-spacing:0;text-align:center;overflow:hidden}
+.ql-row .ql.hidden{display:none}
+.ql-show{flex:none;border:1px solid var(--line2);border-radius:999px;padding:6px 14px;font-size:13px;font-weight:400}
 .ql{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;text-decoration:none;white-space:nowrap;color:var(--amber);border:1px solid rgba(244,192,78,.45);background:rgba(255,61,90,.15);text-shadow:0 0 8px rgba(255,208,64,.4);border-radius:4px;padding:8px 12px;cursor:pointer;transition:all .14s}
 .ql:hover{filter:brightness(1.5);box-shadow:0 0 10px currentColor}
 .ql:active{transform:scale(.95)}
@@ -10072,10 +10124,13 @@ function hostLinks(d) {
   document.querySelectorAll('.ql[data-ql]').forEach((q) => {
     q.href = q.dataset.qlPath ? base + q.dataset.qlPath : (q.dataset.qlPort === '7777' || q.dataset.qlPort === '9090' ? 'https://' : 'http://') + location.hostname + ':' + q.dataset.qlPort + '/';
     const on = !!L[q.dataset.ql];
+    const at = L[q.dataset.ql];
+    if (at && at.port) q.href = (at.scheme === 'https' ? 'https://' : 'http://') + location.hostname + ':' + at.port + '/';
     q.classList.toggle('hidden', !on);
     any = any || on;
   });
   $('ql-row').classList.toggle('hidden', !any);
+  $('ql-none').classList.toggle('hidden', any);
 }
 
 async function pollHostLinks() {
@@ -13683,6 +13738,11 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('pagehide', (e) => listenPage('page_unload', {code: e.persisted ? 1 : 0}, true));
   try { window.name = 'asl_dvs_listen'; } catch (e) {}
   $('dash-link').addEventListener('click', (ev) => { ev.preventDefault(); openNamedTab($('dash-link').href, $('dash-link').dataset.win || 'asl_dvs_dash'); });
+  $('ql-btn').addEventListener('click', () => {
+    const open = $('cb-ql').classList.toggle('hidden') === false;
+    $('ql-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+    $('ql-show').textContent = open ? 'Hide' : 'Show';
+  });
   $('sys-reboot').addEventListener('click', doReboot);
   $('sys-shutdown').addEventListener('click', doShutdown);
   setInterval(pollHostLinks, 30000);
@@ -13932,10 +13992,27 @@ html[data-theme="light"] *{text-shadow:none!important}
 <div class="row"><button id="sys-reboot" class="btn danger" type="button">Reboot</button>
 <button id="sys-shutdown" class="btn" type="button">Shutdown</button></div>
 <div id="sys-msg" class="msg"></div>
+</div>
+<div class="card" id="cd-ql">
+<h2><button id="ql-btn" class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-ql"><span class="fold-t">Quick buttons</span><span class="fold-sum"></span><span id="ql-show" class="ql-show">Show</span></button></h2>
+<div id="cb-ql" class="hidden">
 <div id="ql-row" class="ql-row hidden">
 <a class="ql hidden" data-ql="nodemon" data-ql-port="7777" href="#" target="_blank" rel="noopener">Node Mon</a>
 <a class="ql hidden" data-ql="dvswitch" data-ql-path="/dvswitch" href="#" target="_blank" rel="noopener">DVSwitch</a>
 <a class="ql hidden" data-ql="cockpit" data-ql-port="9090" href="#" target="_blank" rel="noopener">Cockpit</a>
+<a class="ql hidden" data-ql="m17" data-ql-path="/m17" href="#" target="_blank" rel="noopener">M17</a>
+<a class="ql hidden" data-ql="controller" href="#" target="_blank" rel="noopener">Node Ctrl</a>
+<a class="ql hidden" data-ql="sysmon" href="#" target="_blank" rel="noopener">SysMon</a>
+<a class="ql hidden" data-ql="instmon" href="#" target="_blank" rel="noopener">InstMon</a>
+<a class="ql hidden" data-ql="wifimon" href="#" target="_blank" rel="noopener">WiFiMon</a>
+<a class="ql hidden" data-ql="h44" href="#" target="_blank" rel="noopener">44helper</a>
+<a class="ql hidden" data-ql="lastheard" href="#" target="_blank" rel="noopener">Last Heard</a>
+<a class="ql hidden" data-ql="recorder" href="#" target="_blank" rel="noopener">Recorder</a>
+<a class="ql hidden" data-ql="termon" href="#" target="_blank" rel="noopener">Terminal</a>
+<a class="ql hidden" data-ql="piper" href="#" target="_blank" rel="noopener">Pi-Piper</a>
+<a class="ql hidden" data-ql="pibrary" href="#" target="_blank" rel="noopener">Pibrary</a>
+</div>
+<div id="ql-none" class="muted small">No other tool page answers on this node.</div>
 </div>
 </div>
 <div class="card" id="cd-links">
@@ -14797,7 +14874,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "backend": _root_backend_available(), "dash_port": dport,
                                  "dash_running": dash,
                                  "instmon_port": INSTMON_PORT if not dash and port_open_cached(INSTMON_PORT, ttl=5.0) else None,
-                                 "links": quick_links() if authed else {},
+                                 "links": dict(tool_links(), **quick_links()) if authed else {},
                                  "sysmon_port": SYSMON_PORT if authed and port_open_cached(SYSMON_PORT) else None})
             elif path == "/api/status":
                 WARM.asked()
