@@ -1,6 +1,24 @@
 # instmon changelog
 
-Current file: `instmon_v2_129_0_20261224.py`.
+Current file: `instmon_v2_130_0_20261225.py`.
+
+## 2.130.0 (2026-12-25)
+
+Full quieting before every install, and Update checks GitHub first. This is a release: 44helper would not install on a Pi Zero 2 W that was short of memory.
+
+- **Full quieting** runs before Install, Reinstall, Install selected (before each tool), Full Update (before each tool) and an `install_all` script run from the Scripts library. It stops every running service the node can do without: Asterisk, the bridges, Allmon3, the web tools, WifiMon, web servers, cron, printing and any other. It then clears the memory (instmon's own spare memory and the file cache) and logs the free memory before and after. Swap is never touched.
+- **What stays up:** instmon, SSH, the network and DNS, VPNs and tunnels, the firewall and fail2ban, time sync, a hardware watchdog, fan and UPS services, disks, containers, a package manager at work, and the desktop or remote desktop you may be using.
+- **The node is off the air until the install ends**, and links drop. The question before an install says so.
+- **Everything that was running starts again by itself**, also when the install fails, the file does not pass its check, or instmon or the node restarts in the middle. What you had stopped stays stopped. The list is written to disk before the first service stops.
+- **A large new tool is restarted once before the rest comes back.** 44helper holds about 100 MB right after its first start and about 35 MB when it starts from its compiled copy.
+- The free memory with everything running again is logged, with a warning when less than 40 MB is left.
+- The watch over a newly installed tool begins once everything is running again.
+- A service that will not stop is logged and does not block the install.
+- A **Quiet System** you started yourself stays on after the install. The button itself works as before (web tools only).
+- **Install without quiet** is gone. Restore is refused while an install runs. Two installs take turns.
+- **A download is checked later when memory is short:** the syntax check of a large tool needs more memory than a busy small node has, so it then runs at install time, after full quieting and before anything is changed. The download is still compared with GitHub's own checksum.
+- **Update** in the Tools tab checks GitHub first when the last check is more than 10 minutes old, then goes on with the result. It waits for a check that is already running. If the check fails, nothing is updated and the message says why.
+- Services get 90 seconds to start again (was 30) before they count as failed.
 
 ## 2.129.0 (2026-12-24)
 

@@ -61,7 +61,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_6_20261225.py` | `sysmon_pi02w_v6_13_116_20261225.py` | `instmon_v2_129_0_20261224.py` |
+| File name | `sysmon_v6_14_6_20261225.py` | `sysmon_pi02w_v6_13_116_20261225.py` | `instmon_v2_130_0_20261225.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -125,7 +125,7 @@ This downloads the installer and runs it. On a node with nothing installed, the 
 1. Copy the files you want onto the Pi, all in one folder.
 2. Install instmon first:
    ```
-   sudo python3 instmon_v2_129_0_20261224.py --install
+   sudo python3 instmon_v2_130_0_20261225.py --install
    ```
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
@@ -434,6 +434,9 @@ The **GitHub Updates** card in instmon reads this repo's file list directly.
 - **Quiet System / Restore:** pauses SysMon, the Dashboard, 44helper, Node Talker, Pibrary and any leftover Watchdog timer before a big upload or install on a small Pi.
   - Asterisk, the bridges, Allmon3, SSH and wifimon keep running.
   - Everything comes back automatically after 30 minutes.
+- **Full quieting:** runs by itself before every install. It stops every service the node can do without, Asterisk
+  and the bridges too, and clears the memory. The node is off the air until the install ends; then everything starts
+  again. The network, SSH, tunnels, the firewall and instmon stay up. Swap is not touched.
 
 To start using this on a node that has an older instmon, install the current
 instmon once by hand. From then on, instmon updates itself.
@@ -550,7 +553,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `nodecontrol_pi02w_v9_3_135_20261223.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_6_20261225.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_116_20261225.py` | SysMon, Pi Zero 2 W (current) |
-| `instmon_v2_129_0_20261224.py` | common |
+| `instmon_v2_130_0_20261225.py` | common |
 | `wifimon_v5_70_0_20261224.py` | common |
 | `44helper_v0_1_117_20261225.py` | common |
 | `nodetalker_v0_17_20_20261225.py` | common |

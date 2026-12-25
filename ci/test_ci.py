@@ -4639,7 +4639,8 @@ class InstmonSuiteInstallTests(unittest.TestCase):
             if self.cli_results.get(comp["category"], True):
                 self.installed[comp["category"]] = src
 
-        with mock.patch.object(m, "run_self_install_bg", install), mock.patch.object(m.threading, "Thread", Sync):
+        with mock.patch.object(m, "run_self_install_bg", install), mock.patch.object(m.threading, "Thread", Sync), \
+                mock.patch.object(m, "full_quiet_start", lambda: (True, "")), mock.patch.object(m, "full_quiet_end", lambda: True):
             m.InstmonHandler._action_install_suite(fake, body)
         return sent
 
@@ -4702,7 +4703,10 @@ class InstmonSuiteInstallTests(unittest.TestCase):
         self.assertEqual(sent[0][0], 400)
         self.assertEqual(self.ran, [])
         self.put("pibrary", "pibrary_v1_0_0_20261110.py", ok_syntax=False)
-        self.assertEqual(self.handler({"confirm": True, "items": self.items("wifimon", "pibrary")})[0][0], 400)
+        self.assertEqual(self.handler({"confirm": True, "items": self.items("wifimon", "pibrary")})[0][0], 200)
+        self.assertEqual(self.ran, [])
+        self.assertFalse(self.m.suite_status()["running"])
+        self.assertTrue(any("Nothing was installed" in msg and "failed its check" in msg for _l, msg in self.events))
         self.assertEqual(self.handler({"confirm": True, "items": [{"category": "wifimon", "name": "../x.py"}]})[0][0], 404)
         self.assertEqual(self.handler({"confirm": True, "items": [{"category": "wifimon", "name": "nothere.py"}]})[0][0], 404)
         self.assertEqual(self.ran, [])

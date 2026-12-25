@@ -530,7 +530,7 @@ class GroupUpdate(unittest.TestCase):
         self.entry["glob"] = im._gh_kind_for_name(self.NEW)[1]
         with im._gh_lock:
             self.saved = dict(im._gh_state)
-            im._gh_state.update(phase="done", checked_at="2026-11-21 10:00", busy=set(),
+            im._gh_state.update(phase="done", checked_at="2026-11-21 10:00", busy=set(), done_at=time.monotonic(),
                                 entries=[dict(self.entry)])
 
     def tearDown(self):
@@ -546,7 +546,7 @@ class GroupUpdate(unittest.TestCase):
     def test_refused_outside_github_groups_and_before_a_check(self):
         self.assertEqual(im.gh_start_group_update("config")[0], 400)
         with im._gh_lock:
-            im._gh_state.update(phase="idle", entries=[])
+            im._gh_state.update(entries=[])
         self.assertEqual(im.gh_start_group_update("wifimon")[0], 404)
 
     def test_refused_when_the_library_copy_is_newer(self):

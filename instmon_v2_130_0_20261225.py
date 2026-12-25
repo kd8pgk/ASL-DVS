@@ -4,8 +4,10 @@ import argparse
 import collections
 import configparser
 import contextlib
+import ctypes
 import fcntl
 import fnmatch
+import gc
 import glob
 import gzip
 import hashlib
@@ -40,8 +42,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.129.0"
-DATE_STR ="2026-12-22"
+VERSION ="2.130.0"
+DATE_STR ="2026-12-25"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -3739,6 +3741,8 @@ _QUIESCE_TIER2_EXTRA = [("SVXLink", "svxlink.service")]
 _QUIESCE_STATE_PATH = os.path.join(CONFIG_DIR, "instmon_quiesce_state.json")
 QUIESCE_STOP_TIMEOUT_SEC = int(os.environ.get("INSTMON_QUIESCE_STOP_TIMEOUT_SEC", "15"))
 
+QUIESCE_START_TIMEOUT_SEC = int(os.environ.get("INSTMON_QUIESCE_START_TIMEOUT_SEC", "90"))
+
 _QUIESCE_STOP_RECHECK_TRIES = 3
 _QUIESCE_STOP_RECHECK_DELAY = 2.0
 
@@ -3807,6 +3811,82 @@ def _quiesce_resolve_units(scope="diskimg"):
 
     return resolved
 
+_FULL_QUIET_KEEP = (
+    "instmon*", "systemd-*", "dbus*", "polkit*", "user@*", "user-runtime-dir@*", "getty@*", "serial-getty@*",
+    "autovt@*", "console-*", "rsyslog*", "syslog*", "auditd*",
+    "ssh*", "dropbear*",
+    "networkmanager*", "nm-*", "wpa_supplicant*", "iwd*", "dhcpcd*", "dhclient*", "networking*", "network-*", "ifup@*",
+    "ifplugd*", "connman*", "modemmanager*", "hostapd*", "dnsmasq*", "named*", "bind9*", "unbound*", "pihole*",
+    "stubby*", "dnscrypt*", "adguardhome*", "resolvconf*", "avahi-daemon*", "ppp*", "netplan*",
+    "wg-*", "wireguard*", "44net*", "44helper-*", "openvpn*", "tailscale*", "zerotier*", "cloudflared*", "netbird*",
+    "nebula*", "strongswan*", "ipsec*", "frpc*", "ngrok*", "autossh*", "*tunnel*", "*vpn*",
+    "firewalld*", "nftables*", "ufw*", "netfilter*", "fail2ban*", "crowdsec*", "sshguard*",
+    "chrony*", "ntp*",
+    "watchdog*", "wd_keepalive*", "*fan*", "nut-*", "upsd*", "upsmon*", "apcupsd*", "pisugar*",
+    "udisks2*", "rpc*", "nfs*", "autofs*", "blkmapd*", "iscsi*", "open-iscsi*", "multipath*", "lvm*", "dmeventd*",
+    "mdmonitor*", "mdadm*", "zfs*",
+    "docker*", "containerd*", "podman*", "libvirt*", "virt*", "lxc*", "qemu-guest-agent*",
+    "packagekit*", "unattended-upgrades*", "apt-*", "dpkg-*", "snapd*",
+    "lightdm*", "gdm*", "sddm*", "lxdm*", "xdm*", "nodm*", "greetd*", "display-manager*", "xrdp*", "*vnc*",
+    "rustdesk*", "nxserver*", "anydesk*", "accounts-daemon*", "rtkit*", "upower*",
+)
+_FULL_QUIET_TIMERS = ("apt-daily*.timer", "man-db.timer", "dpkg-db-backup.timer", "logrotate.timer", "fstrim.timer",
+                      "e2scrub_all.timer", "plocate-updatedb.timer", "mlocate.timer")
+
+def _active_service_units():
+    try:
+        r = subprocess.run(["systemctl", "list-units", "--type=service", "--state=active", "--plain", "--no-legend",
+                            "--no-pager"], capture_output=True, text=True, timeout=20)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        log_event(f"Full quieting: could not list the services: {exc}", "warn")
+        return {}
+    units = {}
+    for line in (r.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].endswith(".service"):
+            units[parts[0]] = parts[3]
+    return units
+
+def _transient_units(units):
+    if not units:
+        return set()
+    try:
+        r = subprocess.run(["systemctl", "show", "-p", "Id", "-p", "Transient", "-p", "RefuseManualStop", *sorted(units)],
+                           capture_output=True, text=True, timeout=20)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return set(units)
+    found = set()
+    for block in (r.stdout or "").split("\n\n"):
+        d = dict(ln.split("=", 1) for ln in block.splitlines() if "=" in ln)
+        if d.get("Id") and "yes" in (d.get("Transient"), d.get("RefuseManualStop")):
+            found.add(d["Id"])
+    return found
+
+def _full_quiet_keeps(unit):
+    name = unit.lower()
+    return any(fnmatch.fnmatchcase(name, pat) for pat in _FULL_QUIET_KEEP)
+
+def _full_quiet_plan():
+    active = _active_service_units()
+    plan = [(0, unit.rsplit(".", 1)[0], unit) for unit in _quiesce_list_timer_units("*")
+            if any(fnmatch.fnmatch(unit, pat) for pat in (_QUIESCE_TIER0_GLOB,) + _FULL_QUIET_TIMERS)]
+    named, last = {}, {}
+    for comp in COMPONENTS:
+        if comp["category"] != "instmon":
+            for name in [comp["service"]] + list(comp.get("legacy_services", ())):
+                named[name + ".service"] = comp["name"]
+    for label, unit in list(COMMS_RESTART_SERVICES) + _QUIESCE_TIER2_EXTRA:
+        last[unit] = label
+    if not active:
+        active = {u: "running" for u in list(named) + list(last) if systemctl_is_active(u) == "active"}
+    other = [u for u, sub in active.items()
+             if sub == "running" and u not in named and u not in last and not _full_quiet_keeps(u)]
+    skip = _transient_units(other)
+    plan += [(1, label, unit) for unit, label in named.items() if unit in active]
+    plan += [(2, unit.rsplit(".", 1)[0], unit) for unit in sorted(other) if unit not in skip]
+    plan += [(3, label, unit) for unit, label in last.items() if unit in active]
+    return plan, active
+
 def _quiesce_check_package_locks():
     for path in _QUIESCE_APT_LOCKS:
         if not os.path.exists(path):
@@ -3870,12 +3950,15 @@ def _quiesce_active_connections():
         return []
     return lines
 
-def _quiesce_state_write(job_id, stopped, started_at=None):
-    payload = json.dumps({
+def _quiesce_state_write(job_id, stopped, started_at=None, full=None):
+    state = {
         "job_id": job_id,
         "started_at": started_at or time.time(),
         "stopped": [[tier, label, unit] for tier, label, unit in stopped],
-    }, indent=2).encode("utf-8")
+    }
+    if full is not None:
+        state["full"] = full
+    payload = json.dumps(state, indent=2).encode("utf-8")
     try:
         ensure_dirs()
         compare_before_write(_QUIESCE_STATE_PATH, payload)
@@ -3987,7 +4070,7 @@ def _quiesce_services(job_id, console_job_id=None, scope="diskimg"):
         _console(f"Quiesce complete -- {len(stopped)} unit(s) stopped, buffers flushed.")
         return True, stopped, f"{len(stopped)} service(s) stopped."
 
-def _unquiesce_services(console_job_id=None, _already_locked=False):
+def _unquiesce_services(console_job_id=None, _already_locked=False, keep=None):
     def _console(text):
         if console_job_id:
             try:
@@ -4004,8 +4087,18 @@ def _unquiesce_services(console_job_id=None, _already_locked=False):
         if state is None:
             return True, []
         stopped = state.get("stopped") or []
+        held = [e for e in stopped if e[2] in keep] if keep is not None else []
+
+        def _done():
+            if keep is None:
+                _quiesce_state_clear()
+            else:
+                _quiesce_state_write(state.get("job_id"), held, started_at=state.get("started_at"))
+
+        if keep is not None:
+            stopped = [e for e in stopped if e[2] not in keep]
         if not stopped:
-            _quiesce_state_clear()
+            _done()
             return True, []
 
         _console(f"Unquiesce: restarting {len(stopped)} unit(s).")
@@ -4015,9 +4108,11 @@ def _unquiesce_services(console_job_id=None, _already_locked=False):
         for tier, label, unit in list(reversed(stopped)):
             try:
                 r = subprocess.run(["systemctl", "start", unit],
-                                   capture_output=True, text=True, timeout=30)
+                                   capture_output=True, text=True, timeout=QUIESCE_START_TIMEOUT_SEC)
                 start_ok = r.returncode == 0
-            except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+            except subprocess.TimeoutExpired:
+                start_ok = True
+            except (FileNotFoundError, OSError) as exc:
                 log_event(f"Unquiesce: {label} ({unit}) start errored: {exc}", "err")
                 results.append((label, unit, False, f"error: {exc}"))
                 _console(f"  [tier {tier}] {label} ({unit}): FAILED -- {exc}")
@@ -4033,7 +4128,7 @@ def _unquiesce_services(console_job_id=None, _already_locked=False):
 
         all_ok = all(ok for _l, _u, ok, _s in results)
         if all_ok:
-            _quiesce_state_clear()
+            _done()
             _console("Unquiesce complete -- all services restarted. Node is back on the air.")
         else:
             failed = ", ".join(f"{l} ({u})" for l, u, ok, _s in results if not ok)
@@ -4820,14 +4915,18 @@ _gh_state ={
 "gen":0 ,
 "started_at":None ,
 "progress_at":None ,
+"done_at":None ,
 }
 
+GH_FRESH_SEC =int (os .environ .get ("INSTMON_GH_FRESH_SEC","600"))
+_gh_waiting =set ()
 GH_CHECK_LIMIT_SEC =int (os .environ .get ("INSTMON_GH_CHECK_LIMIT_SEC","240"))
 GH_CHECK_MAX_SEC =int (os .environ .get ("INSTMON_GH_CHECK_MAX_SEC","3600"))
 
 _gh_version_cache ={}
 _GH_VERSION_CACHE_MAX =200 
 _gh_last_cands = []
+_gh_unchecked = set()
 
 def _gh_event (message ,level ):
     log_event (message ,level )
@@ -6085,6 +6184,7 @@ def _gh_check_bg (gen =None ,auto =False ):
             _gh_state ["error"]=None 
             _gh_state ["entries"]=entries 
             _gh_state ["skipped"]=skipped 
+            _gh_state ["done_at"]=time .monotonic ()
             _gh_state ["checked_at"]=datetime .now ().strftime ("%Y-%m-%d %H:%M")
     if stale :
         log_event ("An earlier GitHub check finished late -- its result was not used","info")
@@ -6362,7 +6462,7 @@ def gh_start_check (auto =False ):
         _gh_state ["error"]=None 
         _gh_state ["started_at"]=time .monotonic ()
         _gh_state ["progress_at"]=None 
-    log_event (f"GitHub check started ({_gh_source_label ()}{', daily, versions only' if auto else ''})","info")
+    log_event (f"GitHub check started ({_gh_source_label ()}{', daily, versions only' if auto is True else ', for Update' if auto else ''})","info")
     timer =threading .Timer (GH_CHECK_LIMIT_SEC ,_gh_check_timeout ,args =(gen ,))
     timer .daemon =True 
     timer .start ()
@@ -6404,7 +6504,13 @@ def _gh_verify_content (entry ,data ):
     try :
         with os .fdopen (fd ,"wb")as f :
             f .write (data )
-        err =check_script_syntax (tmp_path )
+        err =None 
+        need ,free =_install_need_mb (tmp_path ),_mem_free_mb ()
+        if entry ["category"]in INSTALLABLE_CATEGORIES and need and free is not None and free <need :
+            _gh_unchecked .add (entry ["blob"])
+            log_event (f"{entry ['name']}: checking it needs about {need } MB and {free } MB is free, so it is checked when it is installed, after full quieting","info")
+        else :
+            err =check_script_syntax (tmp_path )
     finally :
         try :
             os .unlink (tmp_path )
@@ -6459,9 +6565,71 @@ def _gh_update_bg (entry ):
         _gh_state ["entries"]=[refreshed if e ["name"]==name else e for e in _gh_state ["entries"]]
     _gh_event (msg ,level )
 
+def _gh_is_current ():
+    with _gh_lock :
+        done =_gh_state .get ("done_at")
+        return _gh_state ["phase"]=="done"and done is not None and time .monotonic ()-done <GH_FRESH_SEC 
+
+def _gh_check_then (key ,label ,go ):
+    with _gh_lock :
+        if key in _gh_waiting :
+            return 409 ,f"{label }: GitHub is being checked already -- the update follows by itself.","info"
+        checking =_gh_state ["phase"]=="checking"
+        if not checking and _gh_state ["busy"]:
+            return 409 ,"A GitHub download is running -- wait for it to finish.","warn"
+        _gh_waiting .add (key )
+    if not checking :
+        ok ,msg =gh_start_check (auto ="update")
+        if not ok :
+            with _gh_lock :
+                _gh_waiting .discard (key )
+            return 409 ,msg ,"warn"
+    threading .Thread (target =_gh_after_check ,args =(key ,label ,go ),daemon =True ).start ()
+    return 200 ,f"Checking GitHub first, then updating {label } -- the result shows in the log.","info"
+
+def _gh_after_check (key ,label ,go ):
+    try :
+        end =time .monotonic ()+_gh_check_cap ()+30
+        while True :
+            with _gh_lock :
+                phase ,err =_gh_state ["phase"],_gh_state ["error"]
+            if phase !="checking"or time .monotonic ()>end :
+                break 
+            time .sleep (0.5 )
+        if phase !="done":
+            _gh_event (f"{label } was not updated: "+(f"the GitHub check failed: {err }"if phase =="error"else "the GitHub check did not finish"),"err")
+            return 
+        code ,msg ,level =go ()
+        if code !=200 :
+            _gh_event (msg ,level )
+    finally :
+        with _gh_lock :
+            _gh_waiting .discard (key )
+
+def _gh_update_newest (name ,category ,allow_older ):
+    with _gh_lock :
+        there =any (e ["name"]==name for e in _gh_state ["entries"])
+    if there or category is None :
+        return _gh_start_update_now (name ,allow_older )
+    pick ,code ,msg ,level =_gh_group_pick (category )
+    return _gh_start_update_now (pick ["name"],allow_older )if pick else (code ,msg ,level )
+
 def gh_start_update (name ,allow_older =False ):
     if not isinstance (name ,str )or not name :
         return 400 ,"No file name given.","err"
+    if _gh_is_current ():
+        return _gh_start_update_now (name ,allow_older )
+    if full_update_running ():
+        return 409 ,"A Full Update is running -- wait for it to finish.","warn"
+    with _gh_lock :
+        category =next ((e ["category"]for e in _gh_state ["entries"]if e ["name"]==name ),None )
+    if category is None :
+        category =_gh_kind_for_name (name )[0 ]
+        if not _GH_NAME_RE .match (name )or category not in GH_CATEGORIES :
+            return 400 ,f"{name } is not a file instmon updates from GitHub.","err"
+    return _gh_check_then (name ,name ,lambda :_gh_update_newest (name ,category ,allow_older ))
+
+def _gh_start_update_now (name ,allow_older =False ):
     with _gh_lock :
         if _gh_state ["phase"]=="checking":
             return 409 ,"A GitHub check is running -- wait for it to finish.","warn"
@@ -6495,6 +6663,13 @@ def _gh_group_pick (category ):
 def gh_start_group_update (category ):
     if category not in GH_CATEGORIES :
         return 400 ,"This library has no GitHub source.","warn"
+    if full_update_running ():
+        return 409 ,"A Full Update is running -- wait for it to finish.","warn"
+    if _gh_is_current ():
+        return _gh_start_group_now (category )
+    return _gh_check_then (category ,f"the {category } library",lambda :_gh_start_group_now (category ))
+
+def _gh_start_group_now (category ):
     if full_update_running ():
         return 409 ,"A Full Update is running -- wait for it to finish.","warn"
     pick ,code ,msg ,level =_gh_group_pick (category )
@@ -6647,6 +6822,7 @@ def quiet_status():
     except (TypeError, ValueError, OSError):
         pass
     return {"on": mine, "other": not mine, "since": since,
+            "full": mine and state.get("full") is not None, "installing": _install_gate.locked(),
             "stopped": [label for _t, label, _u in state.get("stopped") or []],
             "auto_restore_min": QUIET_AUTO_RESTORE_SEC // 60}
 
@@ -6664,7 +6840,7 @@ def _quiet_arm_timer(delay):
 def _quiet_auto_restore():
     with _running_installs_lock:
         installing = bool(_running_installs)
-    if installing or full_update_running():
+    if installing or _install_gate.locked() or full_update_running():
         _quiet_arm_timer(60)
         return
     log_event(f"Quiet System: auto-restore after {QUIET_AUTO_RESTORE_SEC // 60} min", "warn")
@@ -6702,49 +6878,225 @@ def quiet_restore():
     log_event(f"Quiet System restored: {summary}", "ok" if ok else "err")
     return ok, f"Restored. {summary}", "ok" if ok else "err"
 
-def _quiet_for_install():
-    if quiet_status()["on"]:
-        return False, ""
-    ok, msg, _level = quiet_start()
-    return ok, "" if ok else msg
+_install_gate = threading.Lock()
+_DROP_CACHES_PATH = os.environ.get("INSTMON_DROP_CACHES_PATH", "/proc/sys/vm/drop_caches")
+_MEM_SETTLE_SEC = 6.0
 
-def _quiet_after_install(mine):
-    if mine and quiet_status()["on"]:
+def _mem_free_mb():
+    kb = SuiteCollector.mem_available_kb()
+    return None if kb is None else kb // 1024
+
+def clear_ram():
+    gc.collect()
+    try:
+        trim = ctypes.CDLL("libc.so.6").malloc_trim
+        trim.argtypes = [ctypes.c_size_t]
+        trim(0)
+    except (OSError, AttributeError):
+        pass
+    try:
+        subprocess.run(["sync"], capture_output=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        log_event(f"Full quieting: sync failed: {exc}", "warn")
+    try:
+        with open(_DROP_CACHES_PATH, "w") as fh:
+            fh.write("3\n")
+    except OSError as exc:
+        log_event(f"Full quieting: could not drop the file cache: {exc}", "warn")
+    end = time.monotonic() + _MEM_SETTLE_SEC
+    seen = _mem_free_mb()
+    while seen is not None and time.monotonic() < end:
+        time.sleep(0.5)
+        now = _mem_free_mb()
+        if now is None or now <= seen + 1:
+            break
+        seen = now
+
+def _install_need_mb(path):
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return 0
+    return 0 if path.lower().endswith(".sh") else 15 + size * 63 // 1048576
+
+def full_quiet_start():
+    job = _diskimg_job_snapshot()
+    if job and job.get("state") == "running":
+        return False, "A disk-image job is running -- wait for it to finish."
+    before = _mem_free_mb()
+    with _quiesce_lock:
+        state = _quiesce_state_read()
+        if state is not None and state.get("job_id") != QUIET_JOB_ID:
+            return False, "Services are paused by a disk-image job -- wait for it to finish."
+        stopped = list(state["stopped"]) if state else []
+        started_at = (state or {}).get("started_at") or time.time()
+        full = (state or {}).get("full")
+        if not isinstance(full, dict):
+            full = {"held": [u for _t, _l, u in stopped] if state else None}
+        plan, active = _full_quiet_plan()
+        new = {u for _t, _l, u in plan}
+        stopped = [e for e in stopped if e[2] not in new] + plan
+        _quiesce_state_write(QUIET_JOB_ID, stopped, started_at=started_at, full=full)
+        if plan:
+            log_event(f"Full quieting: stopping {len(plan)} service(s): " + ", ".join(label for _t, label, _u in plan), "warn")
+        failed = []
+        for _tier, label, unit in plan:
+            ok, detail = _quiesce_stop_one(unit)
+            if not ok:
+                failed.append(label)
+                log_event(f"Full quieting: {label} ({unit}) would not stop: {detail}", "warn")
+        gone = sorted(set(active) - set(_active_service_units()) - new) if plan else []
+        extra = []
+        for unit in gone:
+            if not _full_quiet_keeps(unit):
+                extra.append((2, unit.rsplit(".", 1)[0], unit))
+                continue
+            log_event(f"Full quieting: {unit} stopped along with another service -- starting it again", "warn")
+            try:
+                subprocess.run(["systemctl", "start", unit], capture_output=True, text=True, timeout=QUIESCE_START_TIMEOUT_SEC)
+            except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+                log_event(f"Full quieting: could not start {unit}: {exc}", "err")
+        if extra:
+            _quiesce_state_write(QUIET_JOB_ID, stopped + extra, started_at=started_at, full=full)
+    if full.get("held") is None:
+        _quiet_arm_timer(QUIET_AUTO_RESTORE_SEC)
+    clear_ram()
+    after = _mem_free_mb()
+    if before is not None and after is not None:
+        log_event(f"Full quieting: free memory {before} MB -> {after} MB"
+                  + (f" ({len(failed)} service(s) would not stop)" if failed else ""), "ok")
+    return True, ""
+
+def _unit_rss_mb(unit):
+    try:
+        r = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", unit], capture_output=True, text=True, timeout=10)
+        pid = int((r.stdout or "0").strip() or 0)
+        if pid <= 0:
+            return 0
+        with open(f"/proc/{pid}/status") as fh:
+            for ln in fh:
+                if ln.startswith("VmRSS:"):
+                    return int(ln.split()[1]) // 1024
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError, ValueError, IndexError):
+        pass
+    return 0
+
+LEAN_RESTART_MB = 60
+LOW_AFTER_MB = 40
+
+def _lean_restart():
+    for comp in COMPONENTS:
+        unit = unit_of(comp)
+        if comp["category"] == "instmon" or systemctl_is_active(unit) != "active":
+            continue
+        rss = _unit_rss_mb(unit)
+        if rss < LEAN_RESTART_MB:
+            continue
+        log_event(f"{comp['name']} holds {rss} MB after its first start; restarting it so it starts from its compiled copy", "info")
+        try:
+            r = subprocess.run(["systemctl", "restart", unit], capture_output=True, text=True, timeout=180)
+            if r.returncode != 0:
+                log_event(f"{comp['name']}: the restart failed: {(r.stderr or '').strip()[:200]}", "err")
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+            log_event(f"{comp['name']}: the restart failed: {exc}", "err")
+
+def _after_restore():
+    free = _mem_free_mb()
+    if free is None:
+        return
+    log_event(f"Free memory with everything running again: {free} MB", "info")
+    if free < LOW_AFTER_MB:
+        _gh_event(f"Only {free} MB of memory is free with everything running. Stop or uninstall a tool you do not use, "
+                  "or the system may end one by itself.", "warn")
+
+def full_quiet_end():
+    state = _quiesce_state_read()
+    if not state or state.get("job_id") != QUIET_JOB_ID or not isinstance(state.get("full"), dict):
+        return True
+    _lean_restart()
+    held = state["full"].get("held")
+    if held is None:
         ok, msg, _level = quiet_restore()
-        if not ok:
-            _gh_event("After the install: " + msg, "err")
+    else:
+        ok, results = _unquiesce_services(keep=set(held))
+        msg = _quiesce_format_results(results)
+        log_event(f"Full quieting over: {msg or 'nothing needed restarting.'} Quiet System stays on.", "ok" if ok else "err")
+    if not ok:
+        _gh_event("After the install: " + msg, "err")
+    _after_restore()
+    return ok
+
+def _full_quiet_ready(src, name):
+    ok, why = full_quiet_start()
+    if not ok:
+        return why
+    need, free = _install_need_mb(src), _mem_free_mb()
+    if need and free is not None and free < need:
+        log_event(f"{name} needs about {need} MB to install and {free} MB is free -- it may fail", "warn")
+    err = check_script_syntax(src)
+    return f"{name} failed its check: {err}" if err else ""
+
+@contextlib.contextmanager
+def _install_turn(name):
+    if not _install_gate.acquire(blocking=False):
+        log_event(f"{name}: waiting for the other install to finish", "info")
+        _install_gate.acquire()
+    try:
+        yield
+    finally:
+        try:
+            full_quiet_end()
+        finally:
+            _install_gate.release()
 
 def install_quietly(src, name, comp):
-    mine, why = False, ""
     started = False
     try:
-        mine, why = _quiet_for_install()
-        if not why:
-            err = check_script_syntax(src)
-            if err:
-                why = f"{name} failed its check: {err}"
-        if why:
-            _gh_event(f"Not installed: {why}", "err")
-            return
-        started = True
-        run_self_install_bg(src, name, comp)
+        with _install_turn(name):
+            why = _full_quiet_ready(src, name)
+            if why:
+                _gh_event(f"Not installed: {why}", "err")
+                return
+            started = True
+            run_self_install_bg(src, name, comp)
     finally:
         if not started:
             with _running_installs_lock:
                 _running_installs.discard(comp["service"])
-        _quiet_after_install(mine)
 
 def suite_quietly(plan):
-    mine, why = _quiet_for_install()
-    try:
+    with _install_turn("Install selected"):
+        why = ""
+        try:
+            ok, why = full_quiet_start()
+            for _comp, src, name in plan if ok else ():
+                err = check_script_syntax(src)
+                if err:
+                    why = f"{name} failed its check: {err}"
+                    break
+        except Exception as exc:
+            why = str(exc)
         if why:
             with _suite_lock:
                 _suite_state.update(running=False, current="", left=[])
-            _gh_event(f"Not installed: {why}", "err")
+            _gh_event(f"Nothing was installed: {why}", "err")
             return
         _suite_run(plan)
+
+def installer_quietly(target, name, env_overrides=None):
+    started = False
+    try:
+        with _install_turn(name):
+            ok, why = full_quiet_start()
+            if not ok:
+                _gh_event(f"{name} was not run: {why}", "err")
+                return
+            started = True
+            run_script_bg(target, name, env_overrides)
     finally:
-        _quiet_after_install(mine)
+        if not started:
+            with _running_scripts_lock:
+                _running_scripts.discard(name)
 
 _USER_STOPPED_PATH = os.path.join(CONFIG_DIR, "instmon_user_stopped.json")
 _user_stopped_lock = threading.Lock()
@@ -7091,7 +7443,7 @@ def quiet_forget(service):
                     names.update((n, n + ".service"))
         kept = [e for e in state.get("stopped") or [] if e[2] not in names]
         if len(kept) != len(state.get("stopped") or []):
-            _quiesce_state_write(QUIET_JOB_ID, kept, started_at=state.get("started_at"))
+            _quiesce_state_write(QUIET_JOB_ID, kept, started_at=state.get("started_at"), full=state.get("full"))
 
 _DT_MODEL_PATH = os.environ.get("INSTMON_DT_MODEL_PATH", "/proc/device-tree/model")
 _BUILD_PREF_PATH = os.path.join(CONFIG_DIR, "instmon_build.json")
@@ -8477,6 +8829,8 @@ def _watch_steady(comp, secs=None, stop_ev=None):
     return True, f"steady for {secs}s"
 
 def _post_install_watch(comp):
+    while _install_gate.locked():
+        time.sleep(1)
     ok, why = _watch_steady(comp)
     if ok:
         log_event(f"{comp['name']}: {why} after the install", "ok")
@@ -8501,11 +8855,24 @@ def _fu_keep_stopped(comp, was_enabled):
     log_event(f"Full Update: {comp['name']} was stopped by you, so it is left stopped"
               + ("" if was_enabled else " and disabled"), "info")
 
+def _late_check(row, path):
+    blob = (row.get("entry") or {}).get("blob")
+    if blob not in _gh_unchecked:
+        return ""
+    err = check_script_syntax(path)
+    if err:
+        return f"syntax check failed: {err}"
+    _gh_unchecked.discard(blob)
+    return ""
+
 def _fu_update_one(comp, row, new_path):
     name = comp["name"]
     target = resolve_installed_target(comp)
     if not script_has_self_uninstall(target):
         return "skipped", "installed file has no --uninstall -- left alone"
+    late = _late_check(row, new_path)
+    if late:
+        return "skipped", f"{os.path.basename(new_path)}: {late}"
     _staged, old_name, _note, stage_err = stage_installed_copy_if_missing(comp)
     if stage_err:
         return "skipped", f"couldn't save a copy of the installed version ({stage_err}) -- left alone"
@@ -8792,6 +9159,11 @@ def _fu_fetch_missing_step(entries):
                   "Available, not installed", "info")
     return got
 
+def _fu_quiet():
+    ok, why = full_quiet_start()
+    if not ok:
+        log_event(f"Full Update: {why} Updating without full quieting", "warn")
+
 def _fu_run():
     _fu_set(phase="checking", current="reading GitHub's file list")
     log_event(f"Full Update started ({_gh_source_label()})", "info")
@@ -8802,7 +9174,7 @@ def _fu_run():
         _fu_finish(f"couldn't read GitHub: {exc} -- nothing was changed")
         return
     with _gh_lock:
-        _gh_state.update(phase="done", error=None, entries=entries,
+        _gh_state.update(phase="done", error=None, entries=entries, done_at=time.monotonic(),
                          checked_at=datetime.now().strftime("%Y-%m-%d %H:%M"))
     scripts = [e for e in entries if e["category"] == "scripts" and e.get("status") in _GH_UPDATABLE]
     _fu_publish_plan(rows, scripts)
@@ -8853,12 +9225,8 @@ def _fu_run():
         return
     _fu_manuals_start()
 
-    already_quiet = quiet_status()["on"]
-    if not already_quiet:
-        _fu_set(phase="quieting", current="pausing the web tools and watchdog")
-        ok, msg, _lvl = quiet_start()
-        if not ok:
-            log_event(f"Full Update: {msg} -- updating without Quiet System", "warn")
+    _fu_set(phase="quieting", current="full quieting: stopping the services and clearing the memory")
+    _fu_quiet()
 
     updated, attention = [], []
     instmon_job = None
@@ -8871,6 +9239,9 @@ def _fu_run():
             skipped.append({"name": comp["name"], "note": "not updated: Full Update was stopped"})
             _fu_set(skipped=list(skipped))
             continue
+        if updated or skipped or attention:
+            _fu_set(phase="quieting", current="stopping what started again and clearing the memory")
+            _fu_quiet()
         _fu_set(phase="updating")
         with _running_installs_lock:
             _running_installs.add(comp["service"])
@@ -8887,7 +9258,9 @@ def _fu_run():
 
     if quiet_status()["on"]:
         _fu_set(phase="restoring", current="restarting what was paused")
+        _lean_restart()
         quiet_restore()
+        _after_restore()
 
     if instmon_job is None:
         _fu_finish()
@@ -8899,6 +9272,12 @@ def _fu_run():
         return
 
     comp, row, path = instmon_job
+    late = _late_check(row, path)
+    if late:
+        skipped.append({"name": "instmon", "note": f"{os.path.basename(path)}: {late}"})
+        _fu_set(skipped=list(skipped))
+        _fu_finish()
+        return
     _staged, old_name, _note, stage_err = stage_installed_copy_if_missing(comp)
     guard_ok, guard_err = (False, stage_err) if stage_err else \
         _fu_arm_instmon_guard(os.path.join(LIB_SUBDIRS["instmon"], old_name))
@@ -8968,6 +9347,8 @@ def full_update_start():
         busy += sorted(_running_scripts)
     if busy:
         return 409, f"Wait for {', '.join(busy)} to finish first.", "warn"
+    if _install_gate.locked():
+        return 409, "The last install is still starting the services again -- try again in a moment.", "warn"
     with _fu_lock:
         if _fu_state["running"]:
             return 409, "Full Update is already running.", "warn"
@@ -9860,10 +10241,20 @@ def _suite_run(plan):
                         _suite_state["failed"].append({"name": comp["name"], "note": "an install was already running"})
                     continue
                 _running_installs.add(comp["service"])
+            why = ""
             try:
-                run_self_install_bg(src, name, comp)
+                ok, why = full_quiet_start()
+                if ok:
+                    run_self_install_bg(src, name, comp)
             except Exception as exc:
-                log_event(f"Install selected: {comp['name']} failed: {exc}", "err")
+                why = str(exc)
+            if why:
+                with _running_installs_lock:
+                    _running_installs.discard(comp["service"])
+                log_event(f"Install selected: {comp['name']} was not installed: {why}", "err")
+                with _suite_lock:
+                    _suite_state["failed"].append({"name": comp["name"], "note": why})
+                continue
             installed = os.path.isfile(resolve_installed_target(comp))
             with _suite_lock:
                 (_suite_state["done"] if installed else _suite_state["failed"]).append(
@@ -10922,7 +11313,11 @@ function renderQuietFullUpdate(quiet, fu) {
   const running = !!(fu && fu.running);
   const banners = [];
   if (quiet && quiet.on) {
-    banners.push(`<div class="fu-banner"><span>System quiet since ${escHtml(quiet.since)}:
+    const inst = quiet.installing || running;
+    banners.push(quiet.full ? `<div class="fu-banner"><span>Full quieting since ${escHtml(quiet.since)}:
+      ${quiet.stopped.length} service(s) stopped (${escHtml(quiet.stopped.join(', '))}).
+      ${inst ? 'They start again by themselves when the install ends.' : 'Some did not start again. Press Restore, or reboot.'}</span>
+      ${inst ? '' : '<button data-action="restore">Restore</button>'}</div>` : `<div class="fu-banner"><span>System quiet since ${escHtml(quiet.since)}:
       ${quiet.stopped.length ? escHtml(quiet.stopped.join(', ')) + ' paused' : 'nothing was running'}.
       Auto-restore after ${quiet.auto_restore_min} min.</span>
       ${running ? '' : '<button data-action="restore">Restore</button>'}</div>`);
@@ -10959,7 +11354,7 @@ function renderQuietFullUpdate(quiet, fu) {
   const qb = document.getElementById('quiet-btn');
   if (qb) qb.disabled = running || !!(quiet && (quiet.on || quiet.other));
   const rb = document.getElementById('restore-btn');
-  if (rb) rb.disabled = running || !(quiet && quiet.on);
+  if (rb) rb.disabled = running || !(quiet && quiet.on) || !!quiet.installing;
   // While Full Update runs every other button waits (the server refuses
   // them anyway); only buttons disabled here are re-enabled afterwards.
   document.querySelectorAll('button[data-action], #diskimg-refresh-btn, #backup-btn').forEach(b => {
@@ -12056,15 +12451,14 @@ function askBox(title, text, choices) {
   });
 }
 
-async function askQuiet(title, text) {
-  if (_quietNow && _quietNow.on) {
-    return await askBox(title, text + '\\n\\nThe system is quiet already. It stays quiet until you press Restore.',
-      [['now', 'Install', 'b-start'], ['', 'Cancel', '']]);
-  }
-  return await askBox(title, text + '\\n\\nQuiet the system first? It frees memory, which a small node such as a Pi Zero 2 W needs for a large tool. ' +
-    'SysMon, Node Controller and the other web tools pause and start again when the install ends. ' +
-    'Asterisk, the radio, the bridges, SSH and WifiMon stay up.',
-    [['quiet', 'Quiet, then install', 'b-start'], ['now', 'Install without quiet', ''], ['', 'Cancel', '']]);
+async function askInstall(title, text) {
+  const after = _quietNow && _quietNow.on && !_quietNow.full
+    ? 'What was stopped starts again when it ends; the tools you paused with Quiet System stay paused.'
+    : 'Everything that was stopped starts again by itself when it ends.';
+  return await askBox(title, text + '\\n\\nFull quieting comes first: every service this node can do without is stopped and the memory is cleared. ' +
+    'Asterisk, the bridges and the other web tools stop too, so the node is off the air and links drop until the install ends. ' +
+    'The network, SSH, tunnels, the firewall and instmon stay up. ' + after,
+    [['go', 'Install', 'b-start'], ['', 'Cancel', '']]);
 }
 
 function dismissPopup() {
@@ -12673,9 +13067,9 @@ function wireButtons() {
       btn.disabled = true;
       try {
         if (action === 'install') {
-          const how = await askQuiet(`Install ${btn.dataset.name}?`, 'This restarts its service.');
+          const how = await askInstall(`Install ${btn.dataset.name}?`, 'This restarts its service.');
           if (!how) { btn.disabled = false; return; }
-          await postAction({action: 'install', category: btn.dataset.category, name: btn.dataset.name, confirm: true, quiet: how === 'quiet'});
+          await postAction({action: 'install', category: btn.dataset.category, name: btn.dataset.name, confirm: true});
         } else if (action === 'uninstall') {
           // Asks first (2.101.0). Stops and removes the service (unit,
           // symlink, and installed files); the library copies stay.
@@ -12695,10 +13089,10 @@ function wireButtons() {
           if (!ticked.length) { showPopup('Tick the tools to install first.', 'warn'); btn.disabled = false; return; }
           const rootShell = ticked.some(cb => cb.dataset.rootShell);
           const names = ticked.map(cb => cb.closest('.avail-row').querySelector('b').textContent).join(', ');
-          const how = await askQuiet('Install the selected tools?', `${names}, one after another. Each one restarts its own service.`);
+          const how = await askInstall('Install the selected tools?', `${names}, one after another. Each one restarts its own service.`);
           if (!how) { btn.disabled = false; return; }
           if (rootShell && !confirm('Terminal Monitor gives a root shell to anyone on your LAN who knows the password. Install it?')) { btn.disabled = false; return; }
-          await postAction({action: 'install_suite', confirm: true, root_shell_ok: rootShell, quiet: how === 'quiet',
+          await postAction({action: 'install_suite', confirm: true, root_shell_ok: rootShell,
             items: ticked.map(cb => ({category: cb.dataset.category, name: cb.dataset.name}))});
         } else if (action === 'go') {
           if (btn.dataset.path) {
@@ -12721,7 +13115,7 @@ function wireButtons() {
         } else if (action === 'fu_dismiss') {
           await postAction({action: 'fu_dismiss'});
         } else if (action === 'fu_stop') {
-          if (!confirm('Stop Full Update? The tool being updated now goes back to the version it had (from its library), the tools not reached yet are skipped, and the paused web tools are restarted. This can take a couple of minutes.')) { btn.disabled = false; return; }
+          if (!confirm('Stop Full Update? The tool being updated now goes back to the version it had (from its library), the tools not reached yet are skipped, and the stopped services are started again. This can take a couple of minutes.')) { btn.disabled = false; return; }
           await postAction({action: 'fu_stop', confirm: true});
         } else if (action === 'full_update') {
           const p = _fuState && _fuState.plan;
@@ -12731,7 +13125,7 @@ function wireButtons() {
           if (!confirm('Full Update from GitHub?\\n\\n' + (comps.length ? 'One at a time:\\n' + comps.join('\\n') + '\\n\\n' : '') +
                        (scr.length ? 'New scripts:\\n' + scr.join('\\n') + '\\n\\n' : '') +
                        (man.length ? 'Manuals:\\n' + man.join('\\n') + '\\n\\n' : '') +
-                       'GitHub is checked again first. The web tools are paused, each component is uninstalled and the new version installed; one that fails is put back and skipped. Then the manuals that are new or changed on GitHub are downloaded. instmon goes last -- this page reconnects after it restarts.')) { btn.disabled = false; return; }
+                       'GitHub is checked again first. Then full quieting: every service this node can do without is stopped, Asterisk and the bridges too, so the node is off the air until it ends. Each component is uninstalled and the new version installed; one that fails is put back and skipped. Then the manuals that are new or changed on GitHub are downloaded. instmon goes last -- this page reconnects after it restarts.')) { btn.disabled = false; return; }
           await postAction({action: 'full_update', confirm: true});
         } else if (action === 'gh_update') {
           if (btn.dataset.older === '1') {
@@ -12742,7 +13136,7 @@ function wireButtons() {
           await postAction({action: 'gh_update', name: btn.dataset.name, confirm: true});
           }
         } else if (action === 'gh_update_group') {
-          if (!confirm(`Update the ${btn.dataset.category} library from GitHub? The newest file on this node's channel is downloaded, even if the same version is already here, and the old library copy is deleted once the new one is saved. Nothing installs until you press Install.`)) { btn.disabled = false; return; }
+          if (!confirm(`Update the ${btn.dataset.category} library from GitHub? GitHub is checked first when the last check is more than 10 minutes old. The newest file on this node's channel is downloaded, even if the same version is already here, and the old library copy is deleted once the new one is saved. Nothing installs until you press Install.`)) { btn.disabled = false; return; }
           await postAction({action: 'gh_update_group', category: btn.dataset.category, confirm: true});
         } else if (action === 'run_script') {
           if (btn.dataset.uninstaller === '1') {
@@ -12753,7 +13147,7 @@ function wireButtons() {
             // Full-stack shell installer: same confirm bar as the
             // per-component Install/Reinstall buttons, since it can
             // restart both the Dashboard and SysMon services.
-            if (!confirm(`Run ${btn.dataset.name}? This installs/updates the Dashboard and SysMon services and may restart them. Runs non-interactively -- no terminal prompts.`)) { btn.disabled = false; return; }
+            if (!confirm(`Run ${btn.dataset.name}? This installs/updates the Dashboard and SysMon services and may restart them. Full quieting comes first: Asterisk, the bridges and every other service the node can do without stop until it ends. Runs non-interactively -- no terminal prompts.`)) { btn.disabled = false; return; }
             // Only needed for a bare node with no existing config and
             // no legacy dvswitch.conf to migrate -- leave blank for
             // an update or a migratable config and the script won't
@@ -14108,7 +14502,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
     <span class="small muted">About Full Update</span>
   </div>
   <div id="gh-notes" class="small muted" style="display:none;margin-top:.35rem">
-    Full Update: pauses the web tools, downloads and checks every newer file first, then uninstalls the old and
+    Full Update: downloads and checks every newer file first, then full quieting: it stops every service the node can
+    do without (Asterisk and the bridges too) and clears the memory. Then it uninstalls the old and
     installs the new one component at a time (instmon last). A component that fails is put back, skipped and
     listed at the end. New install scripts only go to the Scripts library -- they are never run for you.
     Stop Full Update puts the tool it is on back to the version it had and skips the rest.
@@ -14564,7 +14959,8 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
   </div>
   <div class="diskimg-help small muted">Before a big upload or install on a small Pi: pauses SysMon, the Dashboard, 44helper,
   Node Talker, Node Recorder, Pibrary and any watchdog timer. Radio, Asterisk, the bridges, Allmon3, SSH and wifimon
-  stay up. Restore starts them again.</div>
+  stay up. Restore starts them again. An install does more by itself: full quieting also stops Asterisk, the bridges
+  and every other service the node can do without, clears the memory, and starts it all again at the end.</div>
 </div>
 
 <div class="hdr">System &amp; Comms</div>
@@ -16269,36 +16665,11 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
             self ._send_json (400 ,{"error":msg ,"message":msg ,"level":"err"})
             return 
 
-        if body.get("quiet") is True:
-            threading.Thread(target=install_quietly, args=(src, name, comp), daemon=True).start()
-            self._send_json(200, {
-                "started": name,
-                "message": f"Quieting the system, then installing {name}. The paused tools are started again when it ends. Watch the log below.",
-                "level": "info",
-            })
-            return
-
-        syntax_err =check_script_syntax (src )
-        if syntax_err :
-            with _running_installs_lock :
-                _running_installs .discard (comp ["service"])
-            log_event (f"Install blocked: syntax error in {name }: {syntax_err }","err")
-            self ._send_json (400 ,{
-            "error":f"Syntax error in {name } -- install blocked",
-            "detail":syntax_err ,
-            "message":f"Install blocked: {name } has a syntax error. Nothing was run.",
-            "level":"err",
-            })
-            return 
-
-        thread =threading .Thread (
-        target =run_self_install_bg ,args =(src ,name ,comp ),daemon =True ,
-        )
-        thread .start ()
-        self ._send_json (200 ,{
-        "started":name ,
-        "message":f"Installing {name } -- {comp ['name']} will restart itself once its own --install finishes. Watch the log below for output.",
-        "level":"info",
+        threading.Thread(target=install_quietly, args=(src, name, comp), daemon=True).start()
+        self._send_json(200, {
+            "started": name,
+            "message": f"Full quieting, then installing {name}. Everything that was stopped is started again when it ends. Watch the log below.",
+            "level": "info",
         })
 
     def _action_install_suite (self ,body ):
@@ -16345,10 +16716,6 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
             if not script_has_self_install (src ):
                 self ._error_json (400 ,f"{name } doesn't support self-install -- nothing was run")
                 return 
-            syntax_err =check_script_syntax (src )
-            if syntax_err :
-                self ._error_json (400 ,f"Syntax error in {name } -- nothing was run")
-                return 
             plan .append ((comp ,src ,name ))
         if not plan :
             self ._send_json (200 ,{"started":0 ,"skipped":skipped ,"message":"Nothing to install: "+"; ".join (skipped ),"level":"info"})
@@ -16358,10 +16725,10 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
                 self ._send_json (409 ,{"error":"busy","message":"Install selected is already running -- wait for it to finish.","level":"warn"})
                 return 
             _suite_state .update (running =True ,total =len (plan ),done =[],failed =[],current ="",left =[c ["name"]for c ,_s ,_n in plan ])
-        threading .Thread (target =suite_quietly if body.get("quiet") is True else _suite_run ,args =(plan ,),daemon =True ).start ()
+        threading .Thread (target =suite_quietly ,args =(plan ,),daemon =True ).start ()
         self ._send_json (200 ,{
         "started":len (plan ),"skipped":skipped ,
-        "message":f"Installing {len (plan )} tool(s) one after another -- watch the log below.","level":"info",
+        "message":f"Full quieting, then installing {len (plan )} tool(s) one after another -- watch the log below.","level":"info",
         })
 
     def _action_uninstall (self ,body ):
@@ -16614,7 +16981,7 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
                 env_overrides [envvar ]=str (val )
 
         thread =threading .Thread (
-        target =run_script_bg ,args =(target ,name ,env_overrides or None ),daemon =True ,
+        target =installer_quietly if is_installer_script (name )else run_script_bg ,args =(target ,name ,env_overrides or None ),daemon =True ,
         )
         thread .start ()
         self ._send_json (200 ,{"started":name ,"message":f"Running {name } -- watch the log below for output.","level":"info"})
@@ -16761,6 +17128,9 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
         self._send_json(200 if ok else 409, {"message": msg, "level": level})
 
     def _action_restore(self, body):
+        if _install_gate.locked():
+            self._send_json(409, {"message": "An install is running -- the services start by themselves when it ends.", "level": "warn"})
+            return
         ok, msg, level = quiet_restore()
         self._send_json(200 if ok else 409, {"message": msg, "level": level})
 
