@@ -1288,6 +1288,7 @@ def log(msg: str) -> None:
 def log_collect(tool, title, sources, cap=20000000, limit_sec=60.0):
     import collections
     import glob
+    import gzip
     import os
     import re
     import socket
