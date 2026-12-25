@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.19"
+VERSION = "0.17.20"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -630,11 +630,14 @@ def _norm_kc_quiet(value):
     return v
 
 
+KC_DELAY_MIN_MS = 600
+
+
 def _norm_kc_delay(value):
     v = int(str(value).strip())
     if v != 0 and not 100 <= v <= 1000:
-        raise ValueError("kerchunk_delay_ms must be 0 (off) or 100-1000")
-    return v
+        raise ValueError("kerchunk_delay_ms must be 0 (off) or 600-1000")
+    return 1000 if 0 < v < KC_DELAY_MIN_MS else v
 
 
 PTT_GUARDS = (30, 60, 90, 120, 180)
@@ -2342,6 +2345,8 @@ AMI_PORT = 5038
 AMI_POLL_SEC = 0.25
 AMI_RETRY_SEC = 10.0
 AMI_IDLE_SEC = 20.0
+AMI_PRE_GAP_SEC = 0.6
+AMI_PRE_TAIL_SEC = 0.1
 AMI_REPLY_SEC = 5.0
 AMI_MAX_BYTES = 1000000
 KERCHUNK_KEYED_MAX_SEC = 3.0
@@ -2622,6 +2627,7 @@ class KeyedWatch:
     def __init__(self):
         self.lock = threading.Lock()
         self.wake_event = threading.Event()
+        self.poll_now = threading.Event()
         self.wake_at = -1e9
         self.ok = False
         self.error = "not started"
@@ -2635,6 +2641,7 @@ class KeyedWatch:
         self.audio_frames = 0
         self.audio_peak = -120.0
         self.own = False
+        self.pre = None
 
     def state(self):
         with self.lock:
@@ -2648,9 +2655,28 @@ class KeyedWatch:
     def _wanted(self, now):
         return self.keyed or now - self.wake_at < AMI_IDLE_SEC
 
+    def _note_pre(self, db, now):
+        with self.lock:
+            if not self.ok or self.keyed:
+                return False
+            pre = self.pre
+            new = pre is None or now - pre["last"] > AMI_PRE_GAP_SEC
+            if new:
+                pre = self.pre = {"at": now, "last": now, "frames": 0, "peak": -120.0, "own": False}
+            pre["last"] = now
+            pre["frames"] += 1
+            pre["peak"] = max(pre["peak"], db)
+            pre["own"] = pre["own"] or bool(TALKER.keyed)
+        if new:
+            self.poll_now.set()
+        return True
+
     def note_frame(self, db):
-        if not (self.ok and self.keyed):
+        if not self.ok:
             return
+        if not self.keyed:
+            if db <= ACTIVE_DB or self._note_pre(db, time.monotonic()):
+                return
         if db > ACTIVE_DB:
             self.audio_frames += 1
             self.audio_peak = max(self.audio_peak, db)
@@ -2659,20 +2685,40 @@ class KeyedWatch:
 
     def update(self, keyed, who, now):
         done = None
+        lone = None
         with self.lock:
             first, self.fresh = self.fresh, False
+            pre = self.pre
+            if pre is not None and now - pre["last"] > AMI_PRE_GAP_SEC and not first:
+                pre = self.pre = None
             if keyed and not self.keyed:
                 self.keyed, self.who, self.key_at = True, who, now
                 self.audio_frames, self.audio_peak = 0, -120.0
                 self.own = TALKER.keyed
-                self.partial = first
+                self.partial = first and pre is None
+                if pre is not None and (first or pre["at"] > self.unkey_at + AMI_PRE_TAIL_SEC):
+                    self.key_at = pre["at"]
+                    self.audio_frames, self.audio_peak = pre["frames"], pre["peak"]
+                    self.own = self.own or pre["own"]
+                self.pre = None
             elif not keyed and self.keyed:
                 self.keyed, self.unkey_at = False, now
                 if not self.partial:
                     done = (now - self.key_at, self.audio_frames * FRAME_SEC, self.audio_peak, self.who, self.own)
                 self.partial = False
+            elif first and not keyed and pre is not None:
+                if now - pre["last"] > AMI_PRE_TAIL_SEC:
+                    lone = pre
+                self.pre = None
         if done:
             self._finish(*done)
+        if lone:
+            self._finish_audio(lone)
+
+    def _finish_audio(self, pre):
+        secs = pre["last"] - pre["at"] + FRAME_SEC
+        if not pre["own"] and secs >= KERCHUNK_MIN_SEC:
+            _kc_add(secs, pre["peak"])
 
     def _finish(self, keyed_secs, audio_secs, peak, who, own):
         if own or TALKER.keyed:
@@ -2684,6 +2730,9 @@ class KeyedWatch:
         with self.lock:
             was = self.ok
             self.ok, self.error, self.keyed, self.partial = False, error, False, False
+            pre, self.pre = self.pre, None
+        if was and pre is not None and time.monotonic() - pre["last"] > ACTIVE_HOLD_SEC:
+            self._finish_audio(pre)
         if was:
             log_event(f"Key-up state from Asterisk lost ({error}); kerchunks and busy use audio again", "warn")
 
@@ -2720,7 +2769,8 @@ class KeyedWatch:
                 self.update(keyed, who, time.monotonic())
                 if not self._wanted(time.monotonic()):
                     return
-                time.sleep(AMI_POLL_SEC)
+                self.poll_now.wait(AMI_POLL_SEC)
+                self.poll_now.clear()
         finally:
             sock.close()
 
@@ -9861,7 +9911,7 @@ async function kcRefresh() {
   kcList(d.bursts);
 }
 async function kcReset() {
-  if (!confirm('Reset the kerchunk log?\n\nThe current log is kept as a backup file. The cut-off goes back to 0.4 s, and a running test stops.')) return;
+  if (!confirm('Reset the kerchunk log?\n\nThis clears the list and your labels, and the cut-off goes back to 0.4 s.')) return;
   const d = await post('/api/kerchunks/reset', {});
   $('kc-state').textContent = d.ok ? d.message : (d.error || 'Could not reset the log.');
   kcRefresh();
@@ -10292,6 +10342,7 @@ async function pollStatus() {
     const f = favs.find((x) => x.target === l.node);
     return [l.node + (l.node === tx.node ? ' (TX)' : ''), f ? f.label : '', l.dir, l.time, l.state];
   });
+  balSeeLinks(links.map((l) => String(l.node)).concat(d.tuned_now ? ['tuned ' + d.tuned_now] : []));
   const linkSig = JSON.stringify(linkRows);
   if (linkSig !== linksSig) {
     linksSig = linkSig;
@@ -10648,7 +10699,7 @@ function chkTick() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (autoRun && document.visibilityState === 'visible' && !(autoRun.lock && !autoRun.lock.released)) autoWake(autoRun);
+  if (autoRun && autoRun.window && document.visibilityState === 'visible' && !(autoRun.lock && !autoRun.lock.released)) autoWake(autoRun);
   if (document.visibilityState === 'visible') specKick();
 });
 
@@ -10658,7 +10709,6 @@ function chkStart(mins) {
   api('/api/node/counters').then((d) => { if (chk) chk.nodeStart = d; });
   chkSave(); chkTick();
   appStats(true);
-  if (!playing) startListen('system', 'balancer');
 }
 
 function chkSummary(c) {
@@ -10893,6 +10943,7 @@ function autoOn(side) { return !balOff; }
 function autoWanted() { return authed && !balOff; }
 function autoKeys(side) { return side === 'rx' ? BAL_RX_KEYS : BAL_TX_KEYS; }
 function autoAwakeNote() {
+  if (!autoRun || !autoRun.window) return '';
   if (autoRun && autoRun.lock && !autoRun.lock.released) return '';
   const a = appInfo();
   if (a && a.keepScreenOn) return '';
@@ -10912,6 +10963,7 @@ function pollEvery(fn, fast, slow) {
 
 function autoBlock() {
   if (!authed) return 'log in to Node Talker';
+  if (!playing) return 'Listen is off. The balancer measures only while you listen';
   if (keyed || talking) return 'you are transmitting';
   if (appAudio() && !appStatsOk()) return 'this app version cannot report its audio: update Node Talker Mobile, or switch the app to Page audio';
   if (chk && chk.running && !(autoRun && autoRun.window)) return 'a check is running';
@@ -10925,6 +10977,8 @@ function autoPauseLoad(run, why) {
 }
 
 async function autoWatchTick(run) {
+  if (run.window && !playing) { run.cut = true; if (chk && chk.running) chkStop(); return; }
+  if (!run.window && !run.pause && (run.rest || !playing)) return;
   if (autoSettled() && !run.window && Date.now() - (run.lastWatch || 0) < AUTO_WATCH_SLOW_MS) return;
   run.lastWatch = Date.now();
   const d = await api('/api/load');
@@ -10939,18 +10993,68 @@ async function autoWatchTick(run) {
   }
 }
 
-function autoWake(run) {
+async function autoWake(run) {
+  if (run.lock && !run.lock.released) return;
   try {
     if ('wakeLock' in navigator && document.visibilityState === 'visible') {
-      navigator.wakeLock.request('screen').then((l) => { if (autoRun === run) run.lock = l; else l.release(); }).catch(() => {});
+      const l = await navigator.wakeLock.request('screen');
+      if (autoRun === run && run.window) run.lock = l; else l.release();
     }
   } catch (e) {}
+}
+
+function autoUnwake(run) {
+  try { if (run.lock) run.lock.release(); } catch (e) {}
+  run.lock = null;
+}
+
+function autoRelease(run) {
+  if (!run.leased) return;
+  run.leased = false;
+  post('/api/balance/lease', {id: BAL_ID, release: true});
+}
+
+const AUTO_IDLE_MAX = 3, AUTO_REST_MS = 1800000;
+const balSeen = {links: null, cfg: null};
+function autoNudge() {
+  if (!autoRun) return;
+  autoRun.idle = 0;
+  autoRun.rest = false;
+}
+
+function balSeeLinks(nodes) {
+  const old = balSeen.links;
+  if (old && nodes.every((n) => old.includes(n))) return;
+  balSeen.links = nodes.slice();
+  if (old) autoNudge();
+}
+
+function balSeeCfg(cfg) {
+  const sig = JSON.stringify(BAL_RX_KEYS.concat(BAL_TX_KEYS, ['tune_enabled']).map((k) => cfg[k]));
+  const old = balSeen.cfg;
+  balSeen.cfg = sig;
+  if (old !== null && old !== sig) autoNudge();
+}
+
+function autoCount(run, got) {
+  if (got.includes('change')) run.idle = 0;
+  else if (got.includes('none')) run.idle++;
+  return run.idle >= AUTO_IDLE_MAX;
+}
+
+async function autoRest(run) {
+  run.rest = true;
+  const end = Date.now() + AUTO_REST_MS;
+  while (autoRun === run && run.rest && Date.now() < end) await sleep(1000);
+  run.rest = false;
 }
 
 function autoWindow(run) {
   return new Promise((resolve) => {
     run.wait = resolve;
     run.window = true;
+    run.cut = false;
+    autoWake(run).then(() => { if (autoRun === run && run.window) autoStatus('Measuring for ' + AUTO_WINDOW_MIN + ' min...'); });
     chkStart(AUTO_WINDOW_MIN);
     if (chk) chk.guide = false;
     if (!chk || !chk.running) { run.window = false; run.wait = null; resolve(null); }
@@ -10968,7 +11072,7 @@ function autoSigOf(change) {
 async function autoStep(side, r, cfg) {
   const msg = side + '-auto-msg';
   const act = side === 'rx' ? r.rx.actSecs : r.tx.actSecs;
-  if (!(act >= CHK_MIN_SPEECH)) { note(msg, '', 'Not enough ' + (side === 'rx' ? 'received' : 'transmitted') + ' speech this minute to judge.'); return; }
+  if (!(act >= CHK_MIN_SPEECH)) { note(msg, '', 'Not enough ' + (side === 'rx' ? 'received' : 'transmitted') + ' speech this minute to judge.'); return 'nodata'; }
   const score = side === 'rx' ? balRxScore(r) : balTxScore(r, cfg);
   if (autoUndo[side]) {
     if (score > autoPre[side] + AUTO_WORSE) {
@@ -10977,39 +11081,47 @@ async function autoStep(side, r, cfg) {
       note(msg, 'warn', 'The last change made it worse, so it was put back. It is not tried again for 30 min.');
     } else note(msg, 'ok', 'The last change is kept.');
     autoUndo[side] = null;
-    return;
+    return 'change';
   }
   const hit = balPick(r, cfg, autoKeys(side), autoRejected[side]);
-  if (!hit) { note(msg, '', 'Nothing to change this minute.'); return; }
-  if (!(await balQuiet())) return;
+  if (!hit) { note(msg, '', 'Nothing to change this minute.'); return 'none'; }
+  if (!(await balQuiet())) return 'change';
   await balEnsureSnap(autoRun);
   const res = await balApply(hit.change);
-  if (!res.ok) { note(msg, 'err', res.error || 'Could not save.'); return; }
+  if (!res.ok) { note(msg, 'err', res.error || 'Could not save.'); return 'change'; }
   balRefreshSnap();
-  if (balIsGain(hit.change)) { note(msg, 'ok', new Date().toLocaleTimeString() + ': ' + hit.text + ' Applied; a gain change is not put on trial.'); return; }
+  if (balIsGain(hit.change)) { note(msg, 'ok', new Date().toLocaleTimeString() + ': ' + hit.text + ' Applied; a gain change is not put on trial.'); return 'change'; }
   autoUndo[side] = res.undo;
   autoPre[side] = score;
   autoSig[side] = autoSigOf(hit.change);
   note(msg, '', new Date().toLocaleTimeString() + ': ' + hit.text + ' On trial until the next check.');
+  return 'change';
 }
 
 async function autoLoop(run) {
   while (autoRun === run && autoWanted()) {
     if (run.pause) { autoStatus('Paused: ' + run.pause + '. It resumes when the Pi settles.'); await autoSleep(run, 5000); continue; }
     const why = autoBlock();
-    if (why) { autoStatus('Waiting: ' + why + '.'); await autoSleep(run, 3000); continue; }
+    if (why) { if (!playing) autoRelease(run); autoStatus('Waiting: ' + why + '.'); await autoSleep(run, 3000); continue; }
     const lease = await post('/api/balance/lease', {id: BAL_ID});
     if (autoRun !== run) return;
     if (lease.ok && !lease.owner) { autoStatus('Waiting: another phone is balancing this node.'); await autoSleep(run, 10000); continue; }
-    autoStatus('Measuring for ' + AUTO_WINDOW_MIN + ' min...');
+    run.leased = !!lease.owner;
     const r = await autoWindow(run);
-    if (autoRun !== run || !r || run.pause) continue;
+    autoUnwake(run);
+    if (autoRun !== run || !r || run.pause || run.cut) continue;
     const cur = await api('/api/config');
     if (!cur.config) { autoStatus('Could not read the settings. Trying again.'); await autoSleep(run, 5000); continue; }
     if (cur.config.balancer_off) { balOff = true; autoStop(); return; }
-    if (autoOn('rx')) await autoStep('rx', r, cur.config);
-    if (autoOn('tx') && autoRun === run) await autoStep('tx', r, cur.config);
-    if (autoRun === run && autoSettled()) {
+    const got = [];
+    if (autoOn('rx')) got.push(await autoStep('rx', r, cur.config));
+    if (autoOn('tx') && autoRun === run) got.push(await autoStep('tx', r, cur.config));
+    if (autoRun !== run) continue;
+    if (autoCount(run, got)) {
+      autoRelease(run);
+      autoStatus('Nothing to change in ' + AUTO_IDLE_MAX + ' checks: resting for ' + (AUTO_REST_MS / 60000) + ' min, or until you connect to another node or change a setting.');
+      await autoRest(run);
+    } else if (autoSettled()) {
       autoStatus('Settled: checking every ' + (AUTO_GAP_MS / 60000 + AUTO_WINDOW_MIN) + ' min.');
       await autoSleep(run, AUTO_GAP_MS);
     }
@@ -11019,10 +11131,9 @@ async function autoLoop(run) {
 
 function autoStart() {
   if (autoRun) return;
-  const run = {started: Date.now(), stop: false, wait: null, window: false, hot: 0, pause: null, lock: null, watch: null};
+  const run = {started: Date.now(), stop: false, wait: null, window: false, hot: 0, pause: null, lock: null, watch: null, idle: 0, rest: false, cut: false, leased: false};
   autoRun = run;
   run.watch = setInterval(() => autoWatchTick(run), BAL_WATCH_MS);
-  autoWake(run);
   autoStatus('Starting...');
   balEnsureSnap(run);
   autoLoop(run);
@@ -11044,7 +11155,7 @@ async function autoBootCheck() {
   balBoot = true;
   try {
     const d = await api('/api/config');
-    if (d.config) { balOff = !!d.config.balancer_off; autoSync(); }
+    if (d.config) { balOff = !!d.config.balancer_off; balSeeCfg(d.config); autoSync(); }
   } finally { balBoot = false; }
 }
 
@@ -11079,7 +11190,7 @@ function autoStop() {
   if (!run) return;
   autoRun = null;
   clearInterval(run.watch);
-  try { if (run.lock) run.lock.release(); } catch (e) {}
+  autoUnwake(run);
   if (run.window && chk && chk.running) chkStop();
   if (run.wait) { const w = run.wait; run.wait = null; w(null); }
   post('/api/balance/lease', {id: BAL_ID, release: true});
@@ -13541,6 +13652,7 @@ async function loadConfig() {
   $('rx-notch').value = String(d.config.rx_notch_hz || 0);
   $('rx-notch-auto').checked = !!d.config.rx_notch_auto;
   balOff = !!d.config.balancer_off;
+  balSeeCfg(d.config);
   autoSync();
   tuneUi();
   $('tune-sysmon').classList.toggle('hidden', !sysmonPort);
@@ -13572,7 +13684,9 @@ async function saveTune(msgId = 'tune-msg') {
   AUDIO_NUM.forEach((k) => { body[k] = $('cfg-' + k).value; });
   AUDIO_BOOL.forEach((k) => { body[k] = $('cfg-' + k).checked; });
   AUDIO_TXT.forEach((k) => { body[k] = $('cfg-' + k).value.trim(); });
-  setMsg(msgId, await post('/api/config', body));
+  const d = await post('/api/config', body);
+  setMsg(msgId, d);
+  if (d.ok) autoBootCheck();
 }
 
 function tuneReset() {
@@ -14047,7 +14161,7 @@ html[data-theme="light"] *{text-shadow:none!important}
 <div class="row"><label><input type="checkbox" id="cfg-https"> HTTPS (needed for the microphone)</label></div>
 <div class="row"><label><input type="checkbox" id="cfg-public_listen"> Listen without logging in</label></div>
 <div class="row"><label><input type="checkbox" id="cfg-balancer_off"> Turn off the balancer</label></div>
-<p class="muted small">The balancer runs by itself while a logged-in Node Talker page is open and the screen is on, and keeps the RX and TX levels right. Tick this to stop it on every phone.</p>
+<p class="muted small">The balancer runs by itself while Listen is on in a logged-in Node Talker page and the screen is on, and keeps the RX and TX levels right. Tick this to stop it on every phone.</p>
 <p class="muted small">HTTPS uses a certificate made on this Pi, so the browser shows a warning: accept it to continue. Changing a port or HTTPS restarts Node Talker.</p>
 <h3 style="margin:14px 0 4px">Internet access</h3>
 <div class="row"><label><input type="checkbox" id="cfg-allow_wan"> Allow logins from the internet (through a tunnel)</label></div>
@@ -14149,9 +14263,9 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 </div>
 <h3 style="margin:14px 0 4px">Listen</h3>
 <div class="row"><label>Max listeners <input type="number" id="cfg-max_listeners" min="1" max="10"></label>
-<label>Drop kerchunks from Listen <select id="cfg-kerchunk_delay_ms"><option value="0">Off</option><option value="100">0.1 s</option><option value="200">0.2 s</option><option value="300">0.3 s</option><option value="400">0.4 s</option><option value="500">0.5 s</option><option value="600">0.6 s</option><option value="700">0.7 s</option><option value="800">0.8 s</option><option value="900">0.9 s</option><option value="1000">1.0 s</option></select></label>
+<label>Drop kerchunks from Listen <select id="cfg-kerchunk_delay_ms"><option value="0">Off</option><option value="600">0.6 s</option><option value="700">0.7 s</option><option value="800">0.8 s</option><option value="900">0.9 s</option><option value="1000">1.0 s</option></select></label>
 <label>Only after the channel has been quiet for <select id="cfg-kerchunk_quiet_sec"><option value="0">Always</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="300">5 min</option></select></label></div>
-<p class="muted small">Listen waits this long before it plays audio, so every delay adds the same lag to Listen. A kerchunk is dropped only if it has ended before its audio would play. A kerchunk needs its length plus 0.6 s to be known to be over, so a short wait drops only the shortest kerchunks. Off plays everything. With a quiet time set, only the first transmission after that much silence waits and is checked; a reply that follows quickly plays at once, with no added lag.</p>
+<p class="muted small">Listen waits this long before it plays audio, so every delay adds the same lag to Listen. A kerchunk is dropped only if it has ended before its audio would play. A kerchunk needs its length plus 0.6 s to be known to be over, so 1.0 s drops those up to 0.4 s and a shorter wait drops only shorter ones. Off plays everything. With a quiet time set, only the first transmission after that much silence waits and is checked; a reply that follows quickly plays at once, with no added lag.</p>
 <div class="row"><label><input type="checkbox" id="cfg-jitter_adapt"> Adapt the Listen buffer to the connection</label></div>
 <p class="muted small">The Listen buffer (set under Tuning) is the most it will grow to. It starts there, then settles lower when the connection is steady and rises again when it is not, only between transmissions so nothing is cut. Off keeps it fixed.</p>
 <div class="row"><label><input type="checkbox" id="cfg-rx_plc"> Fill short gaps in Listen audio</label></div>
@@ -14306,7 +14420,7 @@ mic volume, so the gain here is applied in the page.</p>
 <div class="card fold" id="cd-chk">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-chk"><span class="fold-t">Balancer</span><span class="fold-sum" id="sum-chk"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-chk">
-<p class="muted small">The balancer runs by itself: every few minutes it measures a minute of audio and changes one setting if that helps (gains and buffers, the 300 Hz cut, Automatic level, the squelch-tail gate). Gain changes are kept; any other change is put back if the audio gets worse. It runs while a logged-in Node Talker page is open and the screen is on, one phone at a time, and pauses while the Pi's CPU is high or you transmit. Turn it off under Setup.</p>
+<p class="muted small">The balancer runs by itself while Listen is on, and never turns Listen on: every few minutes it measures a minute of audio and changes one setting if that helps (gains and buffers, the 300 Hz cut, Automatic level, the squelch-tail gate). Gain changes are kept; any other change is put back if the audio gets worse. After three measurements in a row with nothing to change it rests for 30 minutes, or until you connect to another node or change a setting. It runs while a logged-in Node Talker page is open and the screen is on, one phone at a time, and pauses while the Pi's CPU is high or you transmit. Turn it off under Setup.</p>
 <h3 style="margin:10px 0 4px">Receive</h3>
 <p class="muted small">RX gain, cleanup and the receive buffer.</p>
 <div id="rx-auto-msg" class="msg"></div>
@@ -14346,7 +14460,7 @@ mic volume, so the gain here is applied in the page.</p>
 <button class="btn" type="button" id="kc-reset">Reset</button>
 </div>
 <canvas id="kc-graph" class="kc-graph" role="img" aria-label="Recent bursts of audio from the node. Height is how long each lasted; the dashed line is the cut-off."></canvas>
-<p class="muted small">Each bar is one key-up (when Asterisk reports key-ups) or one burst of audio (when it doesn't), and its height is how long it lasted. Amber bars are kerchunks. With key-ups, a kerchunk is a key-up under 3 s with less audio than the cut-off. With audio only, bars below the dashed cut-off are kerchunks. Label a few (Kerchunk or Real). Once there are six of each kind, the cut-off is learned from them.</p>
+<p class="muted small">Each bar is one key-up (when Asterisk reports key-ups) or one burst of audio (when it doesn't), and its height is how long it lasted. Amber bars are kerchunks. With key-ups, a kerchunk is a key-up under 3 s with less audio than the cut-off. A key-up with no audio at all is seen only within 20 s of other audio. With audio only, bars below the dashed cut-off are kerchunks. Label a few (Kerchunk or Real). Once there are six of each kind, the cut-off is learned from them.</p>
 <div class="kc-sub">
 <div class="kc-sub-head"><span>Bursts (<span id="kc-count">0</span>)</span><button class="btn" type="button" id="kc-show" aria-expanded="false" aria-controls="kc-list">Show</button></div>
 <div id="kc-list" class="hidden"></div>

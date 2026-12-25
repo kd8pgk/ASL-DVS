@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -232,6 +233,158 @@ class SysMonCard(unittest.TestCase):
     def test_pi02w_build(self):
         self.check(self.load("sysmon_pi02w_v[0-9]*.py", "sysmon_pi02w_bt_under_test"))
 
+
+CONFIG = """# For more options see the docs
+dtparam=audio=on
+dtoverlay=disable-bt
+#dtoverlay=disable-bt
+[pi4]
+dtoverlay=disable-bt
+[pi02]
+dtoverlay = pi3-disable-bt
+[all]
+enable_uart=1
+"""
+ZERO2 = "Raspberry Pi Zero 2 W Rev 1.0"
+
+
+class BootSwitch(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory(dir=os.environ.get("BT_TEST_DIR") or None)
+        self.addCleanup(self.d.cleanup)
+        self.cfg = os.path.join(self.d.name, "config.txt")
+        self.write(CONFIG)
+        self.boot, self.users, self.chip, self.calls = "boot1", [], "enabled", []
+        real_on, real_undo = h44._bt_disabled_in_boot, h44._bt_undo_in_boot
+        for name, v in dict(_bt_model=lambda: ZERO2, _bt_boot_id=lambda: self.boot, _bt_serial_users=lambda: self.users,
+                            _BT_BOOT_STATE=os.path.join(self.d.name, "state.json"), STATE_DIR=self.d.name,
+                            _bt_disabled_in_boot=lambda: real_on((self.cfg,)), _bt_undo_in_boot=lambda: real_undo((self.cfg,)),
+                            bt_run=self.run_cmd, _require_root=lambda: None).items():
+            p = mock.patch.object(h44, name, v)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self, text):
+        with open(self.cfg, "w", newline="") as f:
+            f.write(text)
+
+    def read(self, path=""):
+        with open(path or self.cfg, newline="") as f:
+            return f.read()
+
+    def run_cmd(self, argv, timeout=8):
+        self.calls.append(" ".join(argv))
+        if argv[1] == "is-enabled":
+            return (0 if self.chip == "enabled" else 1), self.chip
+        if argv[1] in ("enable", "disable"):
+            self.chip = argv[1] + "d"
+        return 0, ""
+
+    def act(self, action, **kw):
+        return h44._dispatch_bt_action(dict(kw, action=action))
+
+    def test_on_and_back_off_is_the_same_file(self):
+        res = self.act("boot_on")
+        self.assertTrue(res["success"], res["output"])
+        rows = self.read().splitlines()
+        self.assertEqual([n for n, ln in enumerate(rows) if ln.startswith(h44._BT_MARK)], [2, 7])
+        self.assertEqual(rows[5], "dtoverlay=disable-bt")
+        self.assertEqual(self.read(self.cfg + ".44helper-bt.bak"), CONFIG)
+        self.assertEqual((h44._bt_disabled_in_boot(), h44._bt_boot_pending()), ("", "on"))
+        self.boot = "boot2"
+        self.assertEqual(h44._bt_boot_pending(), "")
+        self.assertTrue(self.act("boot_off")["success"])
+        self.assertEqual(self.read(), CONFIG)
+        self.assertEqual(h44._bt_boot_pending(), "off")
+        self.assertFalse(self.act("boot_off")["success"])
+
+    def test_undo_before_the_reboot_needs_no_reboot(self):
+        self.act("boot_on")
+        self.assertIn("No reboot is needed", self.act("boot_off")["output"])
+        self.assertEqual(h44._bt_boot_pending(), "")
+
+    def test_a_line_for_another_model_is_not_the_cause(self):
+        self.write("[pi4]\ndtoverlay=disable-bt\n[all]\nenable_uart=1\n")
+        self.assertEqual(h44._bt_disabled_in_boot(), "")
+        self.assertFalse(self.act("boot_on")["success"])
+        with mock.patch.object(h44, "_bt_model", lambda: "Raspberry Pi 4 Model B Rev 1.5"):
+            self.assertEqual(h44._bt_disabled_in_boot(), self.cfg)
+
+    def test_windows_line_ends_and_odd_bytes_survive(self):
+        raw = b"# caf\xe9\r\ndtoverlay=disable-bt\r\nlast=1"
+        with open(self.cfg, "wb") as f:
+            f.write(raw)
+        self.act("boot_on")
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), raw.replace(b"dtoverlay", h44._BT_MARK.encode() + b"dtoverlay"))
+        self.act("boot_off")
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), raw)
+
+    def test_a_board_on_the_serial_port_is_named_and_asked_about(self):
+        self.users = ["MMDVM_Bridge (running)"]
+        res = self.act("boot_on")
+        self.assertFalse(res["success"])
+        self.assertIn("MMDVM_Bridge (running)", res["output"])
+        self.assertEqual(self.read(), CONFIG)
+        self.assertTrue(self.act("boot_on", serial_ok=True)["success"])
+
+    def test_the_chip_service_is_put_back_too(self):
+        self.chip = "disabled"
+        self.act("boot_on")
+        self.assertEqual(self.chip, "enabled")
+        self.boot = "boot2"
+        self.act("boot_off")
+        self.assertEqual(self.chip, "disabled")
+
+    def test_a_chip_service_that_was_on_is_left_alone(self):
+        self.act("boot_on")
+        self.act("boot_off")
+        self.assertFalse([c for c in self.calls if "is-enabled" not in c])
+
+    def test_a_failed_write_changes_nothing(self):
+        with mock.patch.object(h44, "atomic_write", side_effect=OSError("read-only")):
+            res = self.act("boot_on")
+        self.assertFalse(res["success"])
+        self.assertEqual(self.read(), CONFIG)
+
+    def test_reboot_needs_a_yes(self):
+        with mock.patch.object(h44, "_run_argv", lambda *a, **k: self.fail("rebooted")):
+            self.assertFalse(self.act("reboot")["success"])
+
+
+class Firmware(unittest.TestCase):
+    def pkgs(self, model, armbian, have=(), offers=("bluez-firmware", "pi-bluetooth", "armbian-firmware")):
+        real = os.path.exists
+        with mock.patch.object(h44, "_bt_model", lambda: model), \
+                mock.patch.object(h44, "_sysopt_dpkg_installed", lambda p: p in have), \
+                mock.patch.object(h44.os.path, "exists", lambda p: armbian if p == "/etc/armbian-release" else real(p)), \
+                mock.patch.object(h44, "_half_q", lambda argv, timeout=8: (0, f"{argv[2]}:\n  Installed: (none)\n  Candidate: "
+                                                                          f"{'1.2' if argv[2] in offers else '(none)'}\n")):
+            return h44._bt_fw_pkgs()
+
+    def test_only_what_apt_offers_and_is_missing(self):
+        self.assertEqual(self.pkgs(ZERO2, False), ["bluez-firmware", "pi-bluetooth"])
+        self.assertEqual(self.pkgs(ZERO2, False, have=("bluez-firmware",), offers=("bluez-firmware",)), [])
+        self.assertEqual(self.pkgs(ZERO2, True), ["armbian-firmware"])
+        self.assertEqual(self.pkgs(ZERO2, True, have=("armbian-firmware-full",)), [])
+        self.assertEqual(self.pkgs("Some PC", False), [])
+
+    def test_the_kernel_log_is_read(self):
+        for line, want in (("Bluetooth: hci0: BCM: firmware Patch file not found, tried:", True),
+                           ("bluetooth hci0: firmware: failed to load brcm/BCM4345C0.hcd (-2)", True),
+                           ("Bluetooth: hci0: BCM43430A1 'brcm/BCM43430A1.hcd' Patch", False)):
+            with mock.patch.object(h44, "_half_q", lambda argv, timeout=8: (0, line)):
+                self.assertEqual(h44._bt_fw_missing(), want, line)
+
+    def test_serial_settings_are_found_but_not_comments(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("a.ini", "; address = /dev/ttyAMA0\n"), ("b.ini", "address = /dev/ttyAMA0 ; AMBE\n"),
+                               ("c.ini", "address = /dev/ttyUSB0\n")):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(text)
+            with mock.patch.object(h44, "_BT_SERIAL_CONFS", (d + "/*.ini",)):
+                self.assertEqual([x for x in h44._bt_serial_users() if x.startswith(d)], [os.path.join(d, "b.ini")])
 
 if __name__ == "__main__":
     unittest.main()

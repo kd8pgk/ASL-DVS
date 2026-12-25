@@ -1,6 +1,18 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_116_20261225.py`. Newest entries first.
+Current file: `44helper_v0_1_117_20261225.py`. Newest entries first.
+
+## 0.1.117 (2026-12-25)
+
+Bluetooth tab: turn the board's own Bluetooth on from the page.
+
+- **One cause at a time.** With `dtoverlay=disable-bt` in `config.txt` the chip is hidden, so the tab names only that line and no longer also asks for a driver and firmware. Lines in a section for another Pi model are ignored.
+- **Turn Bluetooth on** comments the line out and keeps a copy of the file beside it (`config.txt.44helper-bt.bak`). If the chip's service (`hciuart`) was switched off, it is switched on.
+- **Serial port check.** The line is often there for a radio, AMBE or GPS board on the GPIO pins. The tab names what uses that serial port and asks first.
+- **Reboot now** warns that links drop, waits for the node and checks for the adapter again.
+- **Install Bluetooth firmware** shows only when the adapter is still missing, or the kernel log says the chip has no firmware, and only for packages apt offers (`bluez-firmware`, `pi-bluetooth`; `armbian-firmware` on Armbian).
+- **Turn Bluetooth off again** puts the line back.
+- Not yet tried on a real Pi.
 
 ## 0.1.116 (2026-12-25)
 

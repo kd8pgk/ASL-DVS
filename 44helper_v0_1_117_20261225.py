@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.116"
+APP_VERSION = "0.1.117"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -10444,16 +10444,162 @@ def _bt_rfkill(base: str = "/sys/class/rfkill") -> dict:
             continue
     return out
 
-def _bt_disabled_in_boot(paths=_BT_BOOT_CONFIGS) -> str:
+_BT_OFF_RE = re.compile(r"\s*dtoverlay\s*=\s*(?:pi3-)?disable-bt\b")
+_BT_MARK = "#44helper-bt# "
+_BT_BOOT_STATE = STATE_DIR + "/bt_boot.json"
+_BT_MODELS = {"pi0": r"Zero", "pi0w": r"Zero (2 )?W", "pi02": r"Zero 2", "pi1": r"Pi Model [AB]|Compute Module Rev", "pi2": r"Pi 2",
+              "pi3": r"Pi 3|Compute Module 3", "pi3+": r"Pi 3 Model . Plus", "pi4": r"Pi 4|Compute Module 4",
+              "pi400": r"Pi 400", "cm4": r"Compute Module 4", "pi5": r"Pi 5|Compute Module 5", "pi500": r"Pi 500",
+              "cm5": r"Compute Module 5"}
+_BT_SERIAL_RE = re.compile(r"/dev/(?:ttyAMA0|ttyS0|serial0)\b")
+_BT_SERIAL_CONFS = ("/opt/Analog_Bridge/*.ini", "/opt/MMDVM_Bridge/*.ini", "/opt/USRP2M17/*.ini", "/etc/default/gpsd",
+                    "/etc/svxlink/*.conf", "/etc/svxlink/svxlink.d/*.conf", "/etc/mmdvmhost", "/etc/MMDVM.ini")
+
+def _bt_model() -> str:
+    try:
+        with open("/proc/device-tree/model", errors="replace") as fh:
+            return fh.read().strip("\0\n ")
+    except OSError:
+        return ""
+
+def _bt_boot_hits(text: str, model: str) -> list[int]:
+    hits, here = [], True
+    for n, line in enumerate(text.splitlines(keepends=True)):
+        m = re.match(r"\s*\[([^\]]*)\]", line)
+        if m:
+            name = m.group(1).strip().lower()
+            here = name != "none" and not (model and name in _BT_MODELS and not re.search(_BT_MODELS[name], model))
+        elif here and _BT_OFF_RE.match(line):
+            hits.append(n)
+    return hits
+
+def _bt_boot_find(want, paths=_BT_BOOT_CONFIGS) -> str:
     for path in paths:
         try:
-            with open(path, "r", errors="replace") as fh:
-                for line in fh:
-                    if re.match(r"\s*dtoverlay\s*=\s*(?:pi3-)?disable-bt\b", line):
-                        return path
+            with open(path, "r", errors="surrogateescape") as fh:
+                if want(fh.read()):
+                    return path
         except OSError:
             continue
     return ""
+
+def _bt_disabled_in_boot(paths=_BT_BOOT_CONFIGS) -> str:
+    model = _bt_model()
+    return _bt_boot_find(lambda text: _bt_boot_hits(text, model), paths)
+
+def _bt_undo_in_boot(paths=_BT_BOOT_CONFIGS) -> str:
+    return _bt_boot_find(lambda text: any(ln.startswith(_BT_MARK) for ln in text.splitlines()), paths)
+
+def _bt_boot_state() -> dict:
+    try:
+        with open(_BT_BOOT_STATE, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+def _bt_boot_pending() -> str:
+    d = _bt_boot_state()
+    return str(d.get("what", "")) if d.get("boot_id") and d["boot_id"] == _bt_boot_id() else ""
+
+def _bt_serial_users() -> list[str]:
+    found = []
+    devs = {os.path.realpath(p) for p in ("/dev/ttyAMA0", "/dev/ttyS0", "/dev/serial0") if os.path.exists(p)}
+    for fd in glob.glob("/proc/[0-9]*/fd/*") if devs else []:
+        try:
+            if os.readlink(fd) in devs:
+                with open(fd.rsplit("/fd/", 1)[0] + "/comm") as fh:
+                    name = fh.read().strip()
+                found.append("the serial login console" if name == "agetty" else f"{name} (running)")
+        except OSError:
+            continue
+    for path in sorted(p for pat in _BT_SERIAL_CONFS for p in glob.glob(pat)):
+        try:
+            with open(path, errors="replace") as fh:
+                if any(_BT_SERIAL_RE.search(re.split(r"[#;]", ln, maxsplit=1)[0]) for ln in fh):
+                    found.append(path)
+        except OSError:
+            continue
+    return sorted(set(found))
+
+def _bt_boot_write(path: str, new: str) -> None:
+    path = os.path.realpath(path)
+    with open(path, "rb") as fh:
+        old = fh.read()
+    data = new.encode("utf-8", "surrogateescape")
+    atomic_write(path + ".44helper-bt.bak", old, new_mode=0o644)
+    atomic_write(path, data)
+    with open(path, "rb") as fh:
+        if fh.read() != data:
+            atomic_write(path, old)
+            raise OSError(f"{path} did not read back as written; the old file was put back")
+
+def _bt_boot_switch(on: bool, serial_ok: bool = False) -> dict:
+    path = _bt_disabled_in_boot() if on else _bt_undo_in_boot()
+    if not path:
+        return _bt_fail("config.txt does not turn Bluetooth off, so there is nothing to change." if on else
+                        "44helper did not change config.txt for Bluetooth, so there is nothing to put back.")
+    if on and not serial_ok:
+        users = _bt_serial_users()
+        if users:
+            return _bt_fail("Not changed: the serial port on the GPIO pins is in use by " + ", ".join(users) + ". Turning Bluetooth on "
+                            "takes that port away from it. With such a board, use a USB Bluetooth adapter instead.")
+    try:
+        with open(path, "rb") as fh:
+            rows = fh.read().decode("utf-8", "surrogateescape").splitlines(keepends=True)
+        if on:
+            for n in _bt_boot_hits("".join(rows), _bt_model()):
+                rows[n] = _BT_MARK + rows[n]
+        else:
+            rows = [ln[len(_BT_MARK):] if ln.startswith(_BT_MARK) else ln for ln in rows]
+        _bt_boot_write(path, "".join(rows))
+    except OSError as exc:
+        return _bt_fail(f"{path} could not be changed: {exc}")
+    lines = [f"OK    {path}: " + ("dtoverlay=disable-bt is commented out" if on else "dtoverlay=disable-bt is back"),
+             f"OK    The file as it was is in {os.path.realpath(path)}.44helper-bt.bak"]
+    was = _bt_boot_state()
+    chip = "hciuart.service"
+    ours = bool(was.get("hciuart"))
+    if on and bt_run(["systemctl", "is-enabled", chip])[1].strip() == "disabled":
+        ours = bt_step(lines, "Let the Bluetooth chip's service start at boot", ["systemctl", "enable", chip], 60)
+    elif not on and ours:
+        bt_step(lines, "Turn the Bluetooth chip's service off again", ["systemctl", "disable", chip], 60)
+        ours = False
+    now = _bt_boot_id()
+    back = was.get("boot_id") == now and was.get("what") and was.get("what") != ("on" if on else "off")
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        atomic_write(_BT_BOOT_STATE, json.dumps({"boot_id": "" if back else now, "what": "on" if on else "off", "hciuart": ours}) + "\n",
+                     new_mode=0o600)
+    except OSError as exc:
+        lines.append(f"WARN  Could not note that a reboot is due: {exc}")
+    lines.append("No reboot is needed: this is how the node started." if back else "Reboot the node to finish. Until then nothing changes.")
+    return {"success": True, "output": "\n".join(lines)}
+
+def _bt_fw_missing() -> bool:
+    rc, out = _half_q(["journalctl", "-k", "-b", "-o", "cat", "--no-pager"], timeout=10)
+    return rc == 0 and re.search(r"BCM: firmware Patch file not found|BCM\S*\.hcd\b.*(?:failed|not found)|failed to load brcm/BCM\S*\.hcd", out) is not None
+
+def _bt_fw_pkgs() -> list[str]:
+    if os.path.exists("/etc/armbian-release"):
+        names = ("armbian-firmware",)
+    elif "Raspberry Pi" in _bt_model():
+        names = ("bluez-firmware", "pi-bluetooth")
+    else:
+        return []
+    out = []
+    for name in names:
+        if _sysopt_dpkg_installed(name) or _sysopt_dpkg_installed(name + "-full"):
+            continue
+        rc, text = _half_q(["apt-cache", "policy", name], timeout=20)
+        m = re.search(r"(?m)^\s*Candidate:\s*(\S+)", text)
+        if rc == 0 and m and m.group(1) != "(none)":
+            out.append(name)
+    return out
+
+def _bt_pkg_cmd(pkgs) -> str:
+    return ("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "
+            "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " + " ".join(pkgs))
 
 def _bt_adapters(wait: int = 0) -> list[str]:
     end = time.time() + wait
@@ -10464,13 +10610,15 @@ def _bt_adapters(wait: int = 0) -> list[str]:
         time.sleep(0.5)
 
 def _bt_no_adapter_text() -> str:
+    if _bt_boot_pending() == "on":
+        return "Bluetooth is turned on in config.txt, but the node has not been rebooted since. Reboot, then run Set up again."
     path = _bt_disabled_in_boot()
     if path:
-        return (f"Bluetooth is turned off in {path}. Put a # in front of the line dtoverlay=disable-bt, reboot, and run "
-                "Set up again. That line is often there on purpose, to give the serial port to a radio or GPS board on "
-                "the GPIO pins. With such a board, leave the line and use a USB Bluetooth adapter.")
-    return ("This node shows no Bluetooth adapter. If you changed config.txt, reboot first. Otherwise plug in a USB "
-            "Bluetooth adapter and run Set up again.")
+        return (f"Bluetooth is turned off in {path}. Press Turn Bluetooth on, reboot, and run Set up again. That line is "
+                "often there on purpose, to give the serial port to a radio or GPS board on the GPIO pins. With such a "
+                "board, leave it and use a USB Bluetooth adapter.")
+    return ("This node shows no Bluetooth adapter. If you changed config.txt, reboot first. Otherwise install the Bluetooth "
+            "firmware if this tab offers it, or plug in a USB Bluetooth adapter, and run Set up again.")
 
 def action_bt_status() -> dict:
     missing = [p for p in _BT_PKGS if not _sysopt_dpkg_installed(p)]
@@ -10479,9 +10627,16 @@ def action_bt_status() -> dict:
     adapters = _bt_adapters()
     service = bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() == "active"
     d = {"missing": missing, "install_cmd": _bt_install_cmd(), "masked": [u for u, _s in _bt_masked()], "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
+         "boot_undo": _bt_undo_in_boot(), "boot_pending": _bt_boot_pending(), "boot_id": _bt_boot_id(), "serial_users": [], "fw_missing": False, "fw_pkgs": [],
          "service": service, "powered": False, "user": user, "users": bt_users(), "linger": False,
          "units": {}, "headless": os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA),
          "devices": [], "audio_note": ""}
+    if d["boot_disabled"]:
+        d["serial_users"] = _bt_serial_users()
+    elif not d["boot_pending"]:
+        d["fw_missing"] = _bt_fw_missing()
+        if d["fw_missing"] or not adapters:
+            d["fw_pkgs"] = _bt_fw_pkgs()
     if user:
         d["linger"] = os.path.exists("/var/lib/systemd/linger/" + user)
         for unit in _BT_UNITS:
@@ -10495,8 +10650,7 @@ def action_bt_status() -> dict:
     return d
 
 def _bt_install_cmd() -> str:
-    return ("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "
-            "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " + " ".join(_BT_PKGS))
+    return _bt_pkg_cmd(_BT_PKGS)
 
 def _bt_wireplumber_conf(lines: list) -> bool:
     rc, ver = _half_q(["dpkg-query", "-W", "-f=${Version}", "wireplumber"])
@@ -10553,14 +10707,23 @@ def _bt_fail(msg: str) -> dict:
 
 def _dispatch_bt_action(payload: dict) -> dict:
     action = str(payload.get("action", "")).strip()
-    if action not in ("install", "setup", "scan", "pair", "connect", "disconnect", "remove", "profile", "user", "power_off"):
+    if action not in ("install", "setup", "scan", "pair", "connect", "disconnect", "remove", "profile", "user", "power_off",
+                      "boot_on", "boot_off", "reboot", "firmware"):
         return _bt_fail(f"Unknown action: {action}")
     err = _require_root()
     if err:
         err["message"] = err["output"]
         return err
-    if action == "install":
-        cmd = _bt_install_cmd()
+    if action in ("boot_on", "boot_off"):
+        with _BT_LOCK:
+            return _bt_boot_switch(action == "boot_on", payload.get("serial_ok") is True)
+    if action == "reboot":
+        return _dispatch_quiet_action({"action": "reboot", "confirm": payload.get("confirm")})
+    if action in ("install", "firmware"):
+        pkgs = _BT_PKGS if action == "install" else _bt_fw_pkgs()
+        if not pkgs:
+            return _bt_fail("apt on this node offers no Bluetooth firmware package that is not installed already.")
+        cmd = _bt_pkg_cmd(pkgs)
         gate = _pkg_health_gate(cmd)
         if gate:
             return gate
@@ -32093,6 +32256,8 @@ function finRun(product, preview, btn) {
 _JS_BLUETOOTH = """
 var _btPolling = false;
 var _btBusy = false;
+var _btStatus = null;
+function btShow(id, on) { var b = document.getElementById(id); b.style.display = on ? '' : 'none'; b.disabled = _btBusy; }
 function btEl(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function btOut(text, ok) {
   var out = document.getElementById('bt-out');
@@ -32107,8 +32272,18 @@ function btRender(d) {
   if (!box) return;
   box.textContent = '';
   var audio = Object.keys(d.units || {}).length > 0 && Object.keys(d.units).every(function(k) { return d.units[k]; });
-  if (d.boot_disabled) box.appendChild(btRow('danger', 'Bluetooth is turned off in ' + d.boot_disabled + ' (dtoverlay=disable-bt). Remove that line and reboot.'));
-  box.appendChild(btRow(d.adapters.length ? 'ok' : 'danger', d.adapters.length ? 'Adapter found: ' + d.adapters.join(', ') : 'No Bluetooth adapter found. The board needs its Bluetooth driver and firmware from the OS image.'));
+  _btStatus = d;
+  var wait = d.boot_pending === 'on' || d.boot_pending === 'off';
+  if (wait) box.appendChild(btRow('warn', 'Bluetooth is turned ' + d.boot_pending + ' in config.txt. Reboot the node to finish.'));
+  else if (d.boot_disabled) box.appendChild(btRow('danger', 'Bluetooth is turned off in ' + d.boot_disabled + ' (dtoverlay=disable-bt), so the adapter does not show. Press Turn Bluetooth on, then reboot.'));
+  if (d.boot_disabled && d.serial_users.length) box.appendChild(btRow('warn', 'The serial port on the GPIO pins is in use by ' + d.serial_users.join(', ') + '. Turning Bluetooth on takes that port away.'));
+  if (d.fw_missing) box.appendChild(btRow('danger', 'The kernel log says the Bluetooth chip has no firmware file.'));
+  if (d.adapters.length) box.appendChild(btRow('ok', 'Adapter found: ' + d.adapters.join(', ')));
+  else if (!wait && !d.boot_disabled) box.appendChild(btRow('danger', 'No Bluetooth adapter found. ' + (d.fw_pkgs.length ? 'Install the Bluetooth firmware (' + d.fw_pkgs.join(', ') + '), then reboot.' : 'Reboot if you have not since the last change. If it is still missing, use a USB Bluetooth adapter.')));
+  btShow('bt-on-btn', !!d.boot_disabled);
+  btShow('bt-off-btn', !!d.boot_undo);
+  btShow('bt-fw-btn', !!d.fw_pkgs.length);
+  btShow('bt-reboot-btn', wait || (!d.adapters.length && !d.boot_disabled) || d.fw_missing);
   if (d.rfkill.hard) box.appendChild(btRow('danger', 'The radio is blocked by a hardware switch.'));
   else if (d.rfkill.soft) box.appendChild(btRow('warn', 'The radio is blocked (rfkill). Set up unblocks it.'));
   box.appendChild(btRow(d.missing.length ? 'warn' : 'ok', d.missing.length ? 'Packages to install: ' + d.missing.join(', ') : 'Packages installed.'));
@@ -32196,6 +32371,53 @@ function btAct(action, mac, profile) {
     if (res.job_key) { btPoll(res.job_key); return; }
     btOut(res.output || res.message, res.success);
     refreshBluetooth();
+  }).catch(function(e) { btOut('Request failed: ' + e, false); });
+}
+function btSend(body) {
+  btOut('Working\u2026');
+  btPost(body).then(function(res) {
+    if (res.job_key) { btPoll(res.job_key); return; }
+    btOut(res.output || res.message, res.success);
+    refreshBluetooth();
+  }).catch(function(e) { btOut('Request failed: ' + e, false); });
+}
+function btBootOn() {
+  var users = _btStatus ? _btStatus.serial_users : [];
+  var text = 'Turn Bluetooth on? This comments out dtoverlay=disable-bt in config.txt and keeps a copy of the file. It takes effect at the next reboot.\\n\\n';
+  text += users.length ? 'WARNING: the serial port on the GPIO pins is in use by ' + users.join(', ') + '. It will stop working there. With such a board, press Cancel and use a USB Bluetooth adapter.' :
+    'If a radio, AMBE or GPS board sits on the GPIO pins, press Cancel: it may need this line.';
+  if (confirm(text)) btSend({action: 'boot_on', serial_ok: users.length > 0});
+}
+function btBootOff() {
+  if (confirm('Put dtoverlay=disable-bt back in config.txt? Bluetooth is off again after the next reboot.')) btSend({action: 'boot_off'});
+}
+function btFirmware() {
+  if (confirm('Install the Bluetooth firmware (' + _btStatus.fw_pkgs.join(', ') + ')? apt will not remove any other package. Reboot afterwards.')) btSend({action: 'firmware'});
+}
+function btReboot() {
+  if (!confirm('Reboot the node now? All links drop, and it is off the air until it is back.')) return;
+  var old = _btStatus ? _btStatus.boot_id : '';
+  btPost({action: 'reboot', confirm: true}).then(function(res) {
+    btOut(res.output || res.message, res.success);
+    if (!res.success) return;
+    _btBusy = true;
+    ['bt-on-btn', 'bt-off-btn', 'bt-fw-btn', 'bt-reboot-btn'].forEach(function(id) { document.getElementById(id).disabled = true; });
+    var tries = 0;
+    var timer = setInterval(function() {
+      fetch('/api/bluetooth/status').then(function(r) {
+        if (r.status === 401 || r.status === 403) return {login: true};
+        return r.json();
+      }).then(function(d) {
+        if (!d.login && (!d.boot_id || d.boot_id === old)) return;
+        clearInterval(timer);
+        _btBusy = false;
+        if (d.login) { btOut('The node is back. Reload this page and log in.'); return; }
+        btOut('The node is back.', true);
+        btRender(d);
+      }).catch(function() {});
+      tries += 1;
+      if (tries > 120) { clearInterval(timer); _btBusy = false; btOut('The node has not answered for 10 minutes. Reload this page, or check it by hand.', false); }
+    }, 5000);
   }).catch(function(e) { btOut('Request failed: ' + e, false); });
 }
 function btInstall() {
@@ -35226,6 +35448,12 @@ def _render_bluetooth_panel() -> str:
       key the transmitter. The onboard Bluetooth and Wi-Fi share one antenna, so heavy Wi-Fi traffic can make
       audio stutter.</div>
     <div class="ov-card-body" id="bt-checks">…</div>
+    <div class="step-actions">
+      <button class="btn-run" id="bt-on-btn" style="display:none" onclick="btBootOn()">Turn Bluetooth on</button>
+      <button class="btn-run" id="bt-fw-btn" style="display:none" onclick="btFirmware()">Install Bluetooth firmware</button>
+      <button class="btn-run" id="bt-reboot-btn" style="display:none" onclick="btReboot()">Reboot now</button>
+      <button class="btn-purge" id="bt-off-btn" style="display:none" onclick="btBootOff()">Turn Bluetooth off again</button>
+    </div>
     <div class="step-actions">
       <button class="btn-recheck" onclick="refreshBluetooth()">Refresh</button>
       <button class="btn-run" id="bt-install-btn" onclick="btInstall()">1. Install packages</button>

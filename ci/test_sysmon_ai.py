@@ -615,7 +615,9 @@ class RealHttp(AiFileCase):
 
 class BuildTabs(unittest.TestCase):
     def test_send_buttons_match_the_build(self):
-        dropped = {"net", "zello", "svx"}
+        dropped = {"zello", "svx"}
+        self.assertIn("net", SM._AI_TABS)
+        self.assertIn("net", SM._ALL_TABS)
         if BUILD == "pi02w":
             self.assertFalse(dropped & set(SM._AI_TABS))
             self.assertFalse(dropped & set(SM._ALL_TABS))
