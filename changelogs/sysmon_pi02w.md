@@ -1,6 +1,18 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_115_20261224.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_116_20261225.py`. Newest entries first.
+
+## 6.13.116-pi02w (2026-12-25)
+
+Net tab with one card, **Hostname & name announcer** (the full build's Net tab without ping, trace and Wi-Fi details). This is a release: a new tab and routes.
+
+- **Links** to each tool that runs, by name (`name.local`) and by each address the node has now.
+- **Set hostname**, and **Activate name announcer** (avahi). It also allows mDNS in firewalld or ufw: firewalld's default zone blocks it, and then no phone can find the name.
+- **Test from this device:** the phone or computer opens the name itself, and SysMon sees whether it arrived. The full build's test only asks the node about itself.
+- A warning when the firewall blocks the announcer, or when another device already has the name.
+- The tab shows after the update; hide it on Edit, Visible Tabs. The firewall is only read when the tab opens.
+- New routes `GET /api/net`, `GET /api/net/seen` and `POST /api/net/run` (login required; changes need root).
+- Not yet tried on a real Pi or phone.
 
 ## 6.13.115-pi02w (2026-12-24)
 

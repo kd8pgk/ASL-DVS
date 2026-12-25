@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.115-pi02w"
+VERSION      = "6.13.116-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -110,7 +110,7 @@ _DEFAULT_CONFIG = {
     },
     "ui": {
 
-        "enabled_tabs": "overview,services,ports,firewall,journal,asldvs,reg,phone,tune,hardware,stfu,m17,sdcard,ai,edit",
+        "enabled_tabs": "overview,services,ports,firewall,journal,asldvs,reg,net,phone,tune,hardware,stfu,m17,sdcard,ai,edit",
     },
 }
 
@@ -2943,6 +2943,38 @@ body.tab-edit #zone-content{
   vertical-align:middle}
 .hw-usb-badge.ambe{color:var(--green);border-color:var(--green-dim)}
 .hw-usb-badge.ftdi{color:var(--amber);border-color:var(--amber-dim)}
+.net-console{margin:.5rem .9rem .9rem;background:#0a1020;color:#ffffff;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base);line-height:1.5;
+  white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto;
+  padding:.6rem .7rem;border-radius:6px;border:1px solid var(--border)}
+.net-step{border:1px solid var(--border2);border-radius:6px;background:var(--surface2);
+  padding:.7rem .85rem;margin:.6rem .9rem}
+.net-step-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.net-step-title{font-family:var(--sans);font-size:var(--fs-md);color:var(--text-bright)}
+.net-step-num{color:var(--blue);margin-right:.4rem}
+.net-step-pill{font-family:var(--sans);font-size:var(--fs-xs);letter-spacing:.1em;
+  text-transform:uppercase;padding:.18rem .55rem;border-radius:999px;border:1px solid var(--border2);color:#ffffff}
+.net-step-pill.done{color:var(--green);border-color:var(--green);background:rgba(0,255,176,.10)}
+.net-step-pill.running{color:var(--amber);border-color:var(--amber);background:rgba(255,208,64,.10)}
+.net-step-pill.danger{color:var(--red);border-color:var(--red);background:rgba(255,61,90,.10)}
+.net-step-body{font-size:var(--fs-base);color:var(--text);margin-top:.45rem;line-height:1.55}
+.net-step-body code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base)}
+.net-step-actions{margin-top:.5rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.net-step-cmd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-sm);color:var(--amber);
+  background:#0a1020;border:1px solid var(--border2);border-radius:4px;padding:.4rem .6rem;
+  margin-top:.45rem;white-space:pre-wrap;word-break:break-all}
+.net-step-input{width:100%;max-width:320px;box-sizing:border-box;padding:.35rem .5rem;border-radius:6px;
+  border:1px solid var(--border2);background:#0a1020;color:var(--text-bright);
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-md);margin-top:.45rem}
+.net-step .net-console{margin:.5rem 0 0}
+.net-note{margin:.5rem .9rem;color:var(--text-dim);font-size:var(--fs-md);line-height:1.5}
+.net-note code,.net-links code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-base);word-break:break-all}
+.net-warn{margin:.5rem .9rem;padding:.45rem .65rem;border:1px solid var(--amber);border-radius:4px;
+  background:rgba(255,208,64,.10);color:var(--amber);font-size:var(--fs-base);line-height:1.5}
+.net-links{margin:.6rem .9rem}
+.net-links div{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.35rem}
+.net-links a{padding:.3rem .6rem;border:1px solid var(--border2);border-radius:6px;color:var(--text-bright);
+  background:var(--surface2);text-decoration:none;font-size:var(--fs-base)}
 
 .ast-toggle.on{color:var(--text-bright);border-color:var(--teal)}
 
@@ -3035,6 +3067,8 @@ body.tab-edit #zone-content{
     onclick="switchTab('asldvs','255,61,90')">ASL-DVS</button>
   <button class="tab-btn"        id="tbtn-reg"
     onclick="switchTab('reg','120,180,255')">Reg</button>
+  <button class="tab-btn"        id="tbtn-net"
+    onclick="switchTab('net','120,220,255')">Net</button>
   <button class="tab-btn"        id="tbtn-phone"
     onclick="switchTab('phone','0,255,176')">Phone</button>
   <button class="tab-btn"        id="tbtn-tune"
@@ -3464,6 +3498,53 @@ body.tab-edit #zone-content{
       </div>
       <div id="reg-iax-body">
         <div class="stub-panel" style="min-height:60px">Loading…</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div id="panel-net" class="tab-panel">
+
+    <div class="s3-card" id="net-host-card">
+      <div class="s3-card-hdr">
+        <span class="s3-card-title">Hostname &amp; name announcer</span>
+        <span class="s3-card-meta" id="net-meta">&mdash;</span>
+      </div>
+      <div class="net-warn" id="net-root" style="display:none">SysMon isn't running as root, so steps 1 and 2 are turned off.</div>
+      <div class="net-warn" id="net-warn" style="display:none"></div>
+      <div class="net-note">Lets phones and computers on the same network open this node as <code id="net-name">name.local</code>,
+        whatever address it has there. The addresses keep working. AllStar and DVSwitch settings aren't touched; no reboot needed.</div>
+
+      <div id="net-links"></div>
+      <div class="net-step">
+        <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">1.</span>Set hostname</div>
+          <span class="net-step-pill" id="net-pill-host_set">Not run</span></div>
+        <div class="net-step-body">Letters, numbers and dashes only; no dash at the start or end; 63 characters max. You log in once more on the new name.</div>
+        <input type="text" class="net-step-input" id="net-host-name" maxlength="63" aria-label="Hostname"
+               autocomplete="off" autocapitalize="off" spellcheck="false" oninput="_netEdited=true">
+        <div class="net-step-actions">
+          <button class="btn btn-blue btn-sm net-root-btn" onclick="netRun('host_set')">Set hostname</button>
+        </div>
+        <pre class="net-console" id="net-console-host_set">(not run yet)</pre>
+      </div>
+      <div class="net-step">
+        <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">2.</span>Activate name announcer</div>
+          <span class="net-step-pill" id="net-pill-host_avahi">Not run</span></div>
+        <div class="net-step-body">Installs avahi-daemon (the name announcer) if it's missing, turns it on at boot, and lets its announcements through the firewall.</div>
+        <div class="net-step-actions">
+          <button class="btn btn-blue btn-sm net-root-btn" onclick="netRun('host_avahi')">Activate name announcer</button>
+        </div>
+        <pre class="net-console" id="net-console-host_avahi">(not run yet)</pre>
+      </div>
+      <div class="net-step">
+        <div class="net-step-head"><div class="net-step-title"><span class="net-step-num">3.</span>Test</div>
+          <span class="net-step-pill" id="net-pill-host_test">Not run</span></div>
+        <div class="net-step-body"><b>Test from this device</b> has the phone or computer you're using open the name. Run it again on each network.</div>
+        <div class="net-step-actions">
+          <button class="btn btn-blue btn-sm net-btn" onclick="netProbe()">Test from this device</button>
+          <button class="btn btn-muted btn-sm net-btn" onclick="netRun('host_test')">Test on the node</button>
+        </div>
+        <pre class="net-console" id="net-console-host_test">(not run yet)</pre>
       </div>
     </div>
 
@@ -4102,6 +4183,8 @@ body.tab-edit #zone-content{
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-reg" value="reg" onchange="edTabVisChanged()">Reg</label>
         <label class="tab-vis-lbl">
+          <input type="checkbox" id="tabchk-net" value="net" onchange="edTabVisChanged()">Net</label>
+        <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-phone" value="phone" onchange="edTabVisChanged()">Phone</label>
         <label class="tab-vis-lbl">
           <input type="checkbox" id="tabchk-tune" value="tune" onchange="edTabVisChanged()">Tune</label>
@@ -4633,7 +4716,7 @@ function doLogout() {
 }
 
 
-const TABS = ["overview","services","ports","firewall","journal","asldvs","reg","phone","tune","hardware","stfu","m17","sdcard","ai","edit"];
+const TABS = ["overview","services","ports","firewall","journal","asldvs","reg","net","phone","tune","hardware","stfu","m17","sdcard","ai","edit"];
 
 let _enabledTabSet = new Set(TABS);
 
@@ -5280,7 +5363,7 @@ let _dpActiveView = "";
 let _dpOriginTab  = "";
 const TAB_RGB = {
   overview:"0,255,229", services:"0,255,229", ports:"34,212,255",
-  firewall:"255,170,34", journal:"212,102,255", asldvs:"255,61,90", reg:"120,180,255", phone:"0,255,176",
+  firewall:"255,170,34", journal:"212,102,255", asldvs:"255,61,90", reg:"120,180,255", net:"120,220,255", phone:"0,255,176",
   tune:"255,68,204", hardware:"0,200,120",
   stfu:"0,191,255", m17:"124,255,60", sdcard:"180,140,255", edit:"255,208,64"
 };
@@ -6548,6 +6631,136 @@ const PM_ASK = {
   "live:start":  m => `Start (load) ${m} now?`,
   "live:stop":   m => `Stop (unload) ${m} now?\n\nAnything using it stops working until it is started again.`,
 };
+
+let _netHost = {};
+let _netJobTimer = null;
+let _netSeenKey = "";
+let _netEdited = false;
+let _netBusy = false;
+let _netProbed = null;
+
+window.loadTab_net = async function() {
+  if (!_enabledTabSet.has("net")) return;
+  await netRefresh();
+  netJobPoll();
+};
+
+function netEl(id) { return document.getElementById(id); }
+
+async function netRefresh() {
+  const d = await api("/api/net");
+  if (!d || !d.ok) return;
+  _netHost = d;
+  netEl("net-meta").textContent = d.hostname + " \u00b7 " + (!d.installed ? "announcer not installed" : d.active ? "announcer on" : "announcer off");
+  netEl("net-name").textContent = d.name;
+  netEl("net-root").style.display = d.root ? "none" : "";
+  const inp = netEl("net-host-name");
+  if (!_netEdited || !inp.value) inp.value = d.hostname;
+  const w = [];
+  if (d.active && d.name !== d.hostname + ".local") w.push("Another device already uses " + d.hostname + ".local, so this node is announced as " + d.name + ". Give each node its own hostname.");
+  if (d.active && d.blocked.length) w.push("The firewall blocks the announcer on " + d.blocked.join(", ") + ". Run step 2 again to open it.");
+  netEl("net-warn").textContent = w.join(" ");
+  netEl("net-warn").style.display = w.length ? "" : "none";
+  netLinks(d);
+  netButtons();
+}
+
+function netLinks(d) {
+  const row = function(title, host) {
+    return '<div class="net-links"><b>' + _esc(title) + "</b> <code>" + _esc(host) + "</code><div>" + d.tools.map(function(t) {
+      return '<a target="_blank" rel="noopener" href="' + _esc(t.scheme + "://" + host + ":" + t.port + "/") + '">' + _esc(t.label) + "</a>";
+    }).join("") + "</div></div>";
+  };
+  let h = d.active ? row("By name", d.name) : "";
+  d.addrs.forEach(function(a) { h += row(a.label, a.ip); });
+  netEl("net-links").innerHTML = h;
+}
+
+function netPill(step, cls, text) {
+  const el = netEl("net-pill-" + step);
+  el.className = "net-step-pill" + (cls ? " " + cls : "");
+  el.textContent = text;
+}
+
+function netButtons(job) {
+  document.querySelectorAll("#panel-net .net-btn").forEach(function(b) { b.disabled = _netBusy; });
+  document.querySelectorAll("#panel-net .net-root-btn").forEach(function(b) { b.disabled = _netBusy || !_netHost.root; });
+  netPill("host_set", _netHost.hosts_ok ? "done" : "", _netHost.hosts_ok ? "OK" : "Not run");
+  if (_netHost.active) netPill("host_avahi", _netHost.blocked.length ? "danger" : "done", _netHost.blocked.length ? "Firewall" : "OK");
+  else netPill("host_avahi", "", _netHost.installed ? "Off" : "Not run");
+  netPill("host_test", _netProbed === null ? "" : _netProbed ? "done" : "danger", _netProbed === null ? "Not run" : _netProbed ? "OK" : "Failed");
+  if (job && job.status === "running") netPill(job.action, "running", "Running\u2026");
+  else if (job && job.status === "done" && !job.success) netPill(job.action, "danger", "Failed");
+}
+
+async function netRun(action) {
+  const body = {action: action};
+  if (action === "host_set") {
+    body.name = netEl("net-host-name").value.trim().toLowerCase();
+    if (!/^(?!-)[a-z0-9-]{1,63}$/.test(body.name) || body.name.endsWith("-")) {
+      toast("Name must be letters, numbers and dashes, 1\u201363 characters, no dash at either end", "err");
+      return;
+    }
+    if (!await confirm("Set this node's name to \u201c" + body.name + "\u201d?\n\nLinks and bookmarks with the old name stop working. The addresses keep working.")) return;
+  }
+  if (action === "host_avahi" && !await confirm("Activate the name announcer?\n\nInstalls avahi-daemon and libnss-mdns if missing, turns the announcer on at boot, and allows local name lookups (mDNS) in the firewall.")) return;
+  if (action === "host_test") _netProbed = null;
+  const d = await api("/api/net/run", "POST", body);
+  if (!d || !d.ok) { toast((d && d.message) || "Could not start", "err"); return; }
+  netJobPoll();
+}
+
+async function netJobPoll() {
+  if (_netJobTimer) { clearTimeout(_netJobTimer); _netJobTimer = null; }
+  const j = await api("/api/net/job");
+  if (!j || ["host_set", "host_avahi", "host_test"].indexOf(j.action) < 0) return;
+  _netBusy = j.status === "running";
+  const con = netEl("net-console-" + j.action);
+  if (j.action !== "host_test" || _netProbed === null) {
+    con.textContent = (j.lines || []).filter(function(l) { return !l.startsWith("$ bash -c "); }).join("\n") || (_netBusy ? "\u2026" : "(no output)");
+    con.scrollTop = con.scrollHeight;
+  }
+  netButtons(j);
+  if (_netBusy) {
+    if (netEl("panel-net").classList.contains("active")) _netJobTimer = setTimeout(netJobPoll, 1500);
+    return;
+  }
+  if (j.finished_key === _netSeenKey) return;
+  _netSeenKey = j.finished_key;
+  if (j.action === "host_set") _netEdited = false;
+  await netRefresh();
+  netButtons(j);
+}
+
+async function netProbe() {
+  const con = netEl("net-console-host_test");
+  if (!_netHost.active) { con.textContent = "The announcer is off. Run step 2 first."; return; }
+  const name = _netHost.name;
+  _netBusy = true;
+  netButtons();
+  con.textContent = "Opening " + name + " from this device\u2026";
+  let ok = location.hostname.toLowerCase() === name;
+  const before = ok ? null : await api("/api/net/seen");
+  if (before && before.ok) {
+    const stop = new AbortController();
+    const timer = setTimeout(function() { stop.abort(); }, 10000);
+    try {
+      await fetch(location.protocol + "//" + name + (location.port ? ":" + location.port : "") + "/api/ping?t=" + Date.now(),
+                  {mode: "no-cors", cache: "no-store", credentials: "omit", signal: stop.signal});
+      ok = true;
+    } catch (e) {
+      const after = await api("/api/net/seen");
+      ok = !!(after && after.ok && after.seen > before.seen);
+    }
+    clearTimeout(timer);
+  }
+  _netBusy = false;
+  _netProbed = ok;
+  con.textContent = ok ? "OK: this device reached the node as " + name + "." :
+    "This device could not reach " + name + " on this network. Use a link by address above.\n" +
+    "Usual reasons: a VPN is on, the phone is on mobile data, Android is older than 12, or the Wi-Fi or hotspot keeps its devices apart.";
+  netButtons();
+}
 
 window.loadTab_phone = async function() {
   if (!_enabledTabSet.has("phone")) return;
@@ -11299,6 +11512,7 @@ async function edSave() {
   payload["ui.enabled_tabs"] = visTabs.join(",");
   payload["ui.firewall_tab"] = "1";
   payload["ui.ai_tab"] = "1";
+  payload["ui.net_tab"] = "1";
 
   const d = await api("/api/config", "POST", payload);
   if (btn) btn.disabled = false;
@@ -23443,7 +23657,7 @@ def unpin_service(unit: str) -> bool:
     return ok
 
 _ALL_TABS = ("overview", "services", "ports", "firewall", "journal",
-             "asldvs", "reg", "phone", "tune", "hardware", "stfu", "m17", "sdcard",
+             "asldvs", "reg", "net", "phone", "tune", "hardware", "stfu", "m17", "sdcard",
              "ai", "edit")
 
 _LOCKED_TABS = ("overview", "edit")
@@ -23467,6 +23681,8 @@ def _get_enabled_tabs() -> list:
         tabs = [t for t in _ALL_TABS if t in set(tabs) | {"firewall"}]
     if _cfg.get("ui", "ai_tab", fallback="") != "1" and "ai" not in tabs:
         tabs = [t for t in _ALL_TABS if t in set(tabs) | {"ai"}]
+    if _cfg.get("ui", "net_tab", fallback="") != "1" and "net" not in tabs:
+        tabs = [t for t in _ALL_TABS if t in set(tabs) | {"net"}]
     return tabs
 
 def validate_config(updates: dict) -> list:
@@ -23863,6 +24079,196 @@ def _net_apt_env() -> dict:
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
     return env
+
+_NET_HOST_RE = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
+
+_NET_SKIP_IF = ("lo", "docker", "br-", "veth", "virbr")
+
+_NET_TOOLS = (("sysmon", "SysMon", 9999, "https"), ("nodecontrol", "Node Controller", 8989, "http"),
+              ("nodetalker", "Node Talker", 8993, "https"), ("nodemon", "Node Monitor", 7777, "https"),
+              ("noderecorder", "Node Recorder", 8995, "https"), ("lastheard", "Last Heard", 8992, "https"),
+              ("wifimon", "WifiMon", 8991, "http"), ("44helper", "44helper", 9997, "http"),
+              ("instmon", "Install Monitor", 8990, "http"), ("termon", "Terminal Monitor", 7878, "https"),
+              ("piper_dashboard", "Pi-Piper", 8765, "http"), ("pibrary", "Pibrary", 9000, "http"),
+              ("cockpit", "Cockpit", 9090, "https"))
+
+_NET_HOST_SET_SCRIPT = r"""set -e
+NAME="$1"
+echo "Backing up /etc/hosts to /etc/hosts.sysmon-bak"
+cp -p /etc/hosts /etc/hosts.sysmon-bak
+echo "Setting hostname to $NAME"
+hostnamectl set-hostname "$NAME"
+if grep -q '^127\.0\.1\.1' /etc/hosts; then
+  sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$NAME/" /etc/hosts
+else
+  printf '127.0.1.1\t%s\n' "$NAME" >> /etc/hosts
+fi
+echo "hostname is now: $(hostname)"
+if systemctl is-active --quiet avahi-daemon; then
+  echo "Restarting the name announcer"
+  systemctl restart avahi-daemon
+else
+  echo "The name announcer is not running yet: run step 2 next."
+fi
+echo "Done."
+"""
+
+_NET_HOST_AVAHI_SCRIPT = r"""set -e
+if ! dpkg -s avahi-daemon >/dev/null 2>&1 || ! dpkg -s libnss-mdns >/dev/null 2>&1; then
+  echo "Installing avahi-daemon and libnss-mdns..."
+  apt-get update || echo "The package list could not be refreshed; trying with the one that is here."
+  apt-get -o APT::Status-Fd=1 install -y avahi-daemon libnss-mdns
+else
+  echo "avahi-daemon and libnss-mdns are already installed."
+fi
+echo "Turning on at boot and starting..."
+systemctl enable avahi-daemon
+systemctl restart avahi-daemon
+if [ "$(firewall-cmd --state 2>/dev/null)" = running ]; then
+  DEFAULT=$(firewall-cmd --get-default-zone)
+  for IF in "$@"; do
+    ZONE=$(firewall-cmd --get-zone-of-interface="$IF" 2>/dev/null) || ZONE=$DEFAULT
+    firewall-cmd -q --zone="$ZONE" --add-service=mdns >/dev/null
+    firewall-cmd -q --permanent --zone="$ZONE" --add-service=mdns >/dev/null
+    echo "firewalld: local name lookups (mdns) are allowed on $IF (zone $ZONE)"
+  done
+elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw allow in proto udp to 224.0.0.251 port 5353
+fi
+sleep 2
+systemctl is-active --quiet avahi-daemon || { echo "The name announcer did not stay running."; exit 1; }
+echo "The name announcer is running."
+"""
+
+_NET_HOST_TEST_SCRIPT = r"""NAME="$1"
+echo "Looking up $NAME on the node..."
+if ! getent hosts "$NAME"; then
+  echo "Could not look up $NAME. Run step 2 (Activate name announcer), then test again."
+  exit 1
+fi
+ping -c 2 -W 2 -- "$NAME"
+echo "This only shows that the node answers itself. Use Test from this device to check your network."
+"""
+
+_net_seen_lock = threading.Lock()
+_net_seen: dict = {}
+
+def _net_note_name(sock, name, ctx) -> None:
+    try:
+        if name and name.lower().endswith(".local"):
+            ip = sock.getpeername()[0]
+            with _net_seen_lock:
+                if ip in _net_seen or len(_net_seen) < 64:
+                    _net_seen[ip] = _net_seen.get(ip, 0) + 1
+    except (OSError, AttributeError, TypeError):
+        pass
+
+def _net_addrs() -> list:
+    try:
+        links = json.loads(_run(["ip", "-j", "-4", "addr", "show", "up"], timeout=4) or "[]")
+    except ValueError:
+        return []
+    out = []
+    for ln in links:
+        dev = ln.get("ifname", "")
+        if not dev or dev.startswith(_NET_SKIP_IF):
+            continue
+        for a in ln.get("addr_info", []):
+            if a.get("family") == "inet" and a.get("local"):
+                out.append({"dev": dev, "ip": a["local"], "lan": "POINTOPOINT" not in ln.get("flags", [])})
+                break
+    ssid = _run(["iwgetid", "-r"], timeout=3).strip() if any(a["dev"].startswith("wl") for a in out) and shutil.which("iwgetid") else ""
+    for a in out:
+        kind = "Wi-Fi" if a["dev"].startswith("wl") else "Ethernet" if a["dev"].startswith(("eth", "en")) else "Network" if a["lan"] else "Tunnel"
+        a["label"] = f"{kind} ({ssid})" if ssid and kind == "Wi-Fi" else f"{kind} ({a['dev']})"
+    return out
+
+def _net_blocked(devs: list) -> list:
+    if not devs or firewall_backend() != "firewalld":
+        return []
+    default = _run(["firewall-cmd", "--get-default-zone"], timeout=10).strip()
+    zones: dict = {}
+    zone = ""
+    for line in _run(["firewall-cmd", "--get-active-zones"], timeout=10).splitlines():
+        if line and not line[0].isspace():
+            zone = line.split()[0]
+        elif line.strip().startswith("interfaces:"):
+            zones.update({dev: zone for dev in line.split(":", 1)[1].split()})
+    allowed: dict = {}
+    for z in {zones.get(d, default) for d in devs}:
+        raw = _run(["firewall-cmd", "--zone=" + z, "--list-all"], timeout=10)
+        got = {k: v.split() for k, _c, v in (ln.strip().partition(":") for ln in raw.splitlines())}
+        allowed[z] = not raw.strip() or got.get("target") == ["ACCEPT"] or "mdns" in got.get("services", []) or "5353/udp" in got.get("ports", [])
+    return [d for d in devs if not allowed[zones.get(d, default)]]
+
+def _net_announced(host: str) -> str:
+    pid = _run(["systemctl", "show", "-p", "MainPID", "--value", "avahi-daemon"], timeout=5).strip()
+    try:
+        text = Path(f"/proc/{int(pid)}/cmdline").read_text(errors="replace")
+    except (OSError, ValueError):
+        text = ""
+    m = re.search(r"\[([A-Za-z0-9-]+\.local)\]", text)
+    return m.group(1).lower() if m else host + ".local"
+
+def _net_open(port: int) -> bool:
+    try:
+        with _socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+def _net_tools() -> list:
+    known = action_tools().get("tools") or {}
+    out = []
+    for key, label, port, scheme in _NET_TOOLS:
+        t = known.get(key) or {}
+        port, scheme = t.get("port") or port, t.get("scheme") or scheme
+        if _net_open(port):
+            out.append({"label": label, "port": port, "scheme": scheme})
+    return out
+
+def _net_info() -> dict:
+    host = _socket.gethostname().split(".")[0].lower()
+    try:
+        rows = [ln.split("#", 1)[0].split() for ln in Path("/etc/hosts").read_text(errors="replace").splitlines()]
+    except OSError:
+        rows = []
+    installed = Path("/usr/sbin/avahi-daemon").exists()
+    active = installed and _run(["systemctl", "is-active", "avahi-daemon"], timeout=5).strip() == "active"
+    addrs = _net_addrs()
+    return {"ok": True, "hostname": host, "name": _net_announced(host) if active else host + ".local",
+            "hosts_ok": any(r and r[0] == "127.0.1.1" and host in [x.lower() for x in r[1:]] for r in rows),
+            "installed": installed, "active": active, "root": os.geteuid() == 0, "addrs": addrs, "tools": _net_tools(),
+            "blocked": _net_blocked([a["dev"] for a in addrs if a["lan"]]) if active else []}
+
+def _route_net_get(h: "Handler") -> None:
+    h.send_json(_net_info())
+
+def _route_net_seen_get(h: "Handler") -> None:
+    with _net_seen_lock:
+        h.send_json({"ok": True, "seen": _net_seen.get(h.client_address[0], 0)})
+
+def _net_dispatch(action: str, name: str = "") -> dict:
+    if action not in ("host_set", "host_avahi", "host_test"):
+        return {"ok": False, "message": f"Unknown action '{action}'"}
+    if action == "host_test":
+        info = _socket.gethostname().split(".")[0].lower()
+        return _net_start_job(action, "Test the name on the node",
+                              ["bash", "-c", _NET_HOST_TEST_SCRIPT, action, _net_announced(info)], 30)
+    if os.geteuid() != 0:
+        return {"ok": False, "message": "SysMon is not running as root"}
+    if action == "host_set":
+        name = name.strip().lower()
+        if not _NET_HOST_RE.fullmatch(name):
+            return {"ok": False, "message": "Name must be letters, numbers and dashes, 1-63 characters, no dash at either end"}
+        return _net_start_job(action, f"Set hostname to {name}", ["bash", "-c", _NET_HOST_SET_SCRIPT, action, name], 60)
+    devs = [a["dev"] for a in _net_addrs() if a["lan"]]
+    return _net_start_job(action, "Activate name announcer", ["bash", "-c", _NET_HOST_AVAHI_SCRIPT, action, *devs],
+                          _NET_INSTALL_TIMEOUT, env=_net_apt_env())
+
+def _route_net_run_post(h: "Handler", data: dict) -> None:
+    res = _net_dispatch(str(data.get("action", "")), str(data.get("name", "")))
+    h.send_json(res, 200 if res.get("ok") else 409)
 
 def _ph_signin_choice() -> "tuple[str, str]":
     try:
@@ -26449,7 +26855,9 @@ _GET_ROUTES = {
     "/api/nodelisten":         _route_nodelisten_get,
     "/api/sdcard":             _route_sdcard_get,
     "/api/sdcard/test":        _route_sdcard_test_get,
+    "/api/net":                _route_net_get,
     "/api/net/job":            _route_net_job_get,
+    "/api/net/seen":           _route_net_seen_get,
     "/api/ai/config":          _route_ai_config_get,
     "/api/ai/snapshot":        _route_ai_snapshot_get,
     "/api/ai/models":          _route_ai_models_get,
@@ -26473,6 +26881,7 @@ _POST_ROUTES = {
     "/api/pinned":          _route_pinned_post,
     "/api/hardware":        _route_hardware_post,
     "/api/bluetooth":       _route_bt_post,
+    "/api/net/run":         _route_net_run_post,
     "/api/stfu":            _route_stfu_post,
     "/api/m17":             _route_m17_post,
     "/api/dstar-gw":        _route_dstar_gw_post,
@@ -26908,6 +27317,8 @@ def main() -> None:
     tls_note = tls_start(server, _https_wanted(), _tls_dir, "sysmon", _tls_log)
     _set_tls_note(tls_note)
     scheme = "https" if server.ssl_ctx is not None else "http"
+    if server.ssl_ctx is not None:
+        server.ssl_ctx.sni_callback = _net_note_name
     tool_announce("sysmon", port, scheme, VERSION)
 
     def _sigterm(sig, frame):

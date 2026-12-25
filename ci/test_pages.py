@@ -15,7 +15,7 @@ PLAYWRIGHT_MODULE = os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or None
 SYSMON_FULL_TABS = {"ai", "asldvs", "edit", "firewall", "hardware", "journal", "m17",
                     "net", "overview", "phone", "ports", "reg", "sdcard", "services",
                     "stfu", "svx", "tune", "zello"}
-SYSMON_PI02W_TABS = {"ai", "asldvs", "edit", "firewall", "hardware", "journal", "m17", "overview", "phone",
+SYSMON_PI02W_TABS = {"ai", "asldvs", "edit", "firewall", "hardware", "journal", "m17", "net", "overview", "phone",
                      "ports", "reg", "sdcard", "services", "stfu", "tune"}
 
 NC_PI02W_TABS = {"tab-asl", "tab-dmr", "tab-dstar", "tab-echo", "tab-edit", "tab-fcs", "tab-m17",
@@ -27,7 +27,7 @@ NM_TABS = {"tab-ov", "tab-main", "tab-linked", "tab-priv", "tab-log"}
 
 PAGE_CASES = {
     "sysmon": {"title": "System Monitor", "tabs": SYSMON_FULL_TABS,
-               "click": ["overview", "services", "ports", "hardware", "journal", "stfu"]},
+               "click": ["overview", "services", "ports", "net", "hardware", "journal", "stfu"]},
     "sysmon_pi02w": {"title": "System Monitor", "tabs": SYSMON_PI02W_TABS,
                      "click": ["overview", "services", "ports", "hardware", "journal", "stfu"]},
     "nodecontrol": {"title": "Node Controller", "tabs": None, "click": []},

@@ -213,6 +213,8 @@ jobs:
         run: python3 ci/test_nodetalker_slowlink.py
       - name: SysMon slow-link tests (keep-alive, revalidation, shared cookie, light page, polling)
         run: python3 ci/test_sysmon_slowlink.py
+      - name: SysMon Net tab tests (addresses, firewall check, names, tab switch)
+        run: python3 ci/test_sysmon_net.py
       - name: instmon download tests (gzip, resume, header peek, slow-line rules)
         run: python3 ci/test_instmon_downloads.py
       - name: instmon page layout tests (tabs, docked log)
