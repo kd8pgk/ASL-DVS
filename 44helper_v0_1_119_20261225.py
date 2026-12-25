@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.118"
+APP_VERSION = "0.1.119"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -10580,15 +10580,25 @@ def _bt_fw_missing() -> bool:
     rc, out = _half_q(["journalctl", "-k", "-b", "-o", "cat", "--no-pager"], timeout=10)
     return rc == 0 and re.search(r"BCM: firmware Patch file not found|BCM\S*\.hcd\b.*(?:failed|not found)|failed to load brcm/BCM\S*\.hcd", out) is not None
 
-def _bt_fw_pkgs() -> list[str]:
+def _bt_fw_names() -> tuple:
     if os.path.exists("/etc/armbian-release"):
-        names = ("armbian-firmware",)
-    elif "Raspberry Pi" in _bt_model():
-        names = ("bluez-firmware", "pi-bluetooth")
-    else:
-        return []
+        return ("armbian-firmware",)
+    return ("bluez-firmware", "pi-bluetooth") if "Raspberry Pi" in _bt_model() else ()
+
+def _bt_fw_new(info: str = "/var/lib/dpkg/info") -> bool:
+    boot = _bt_btime()
+    for name in _bt_fw_names():
+        for pkg in (name, name + "-full"):
+            try:
+                if boot and os.path.getmtime(os.path.join(info, pkg + ".list")) > boot:
+                    return True
+            except OSError:
+                continue
+    return False
+
+def _bt_fw_pkgs() -> list[str]:
     out = []
-    for name in names:
+    for name in _bt_fw_names():
         if _sysopt_dpkg_installed(name) or _sysopt_dpkg_installed(name + "-full"):
             continue
         rc, text = _half_q(["apt-cache", "policy", name], timeout=20)
@@ -10627,7 +10637,7 @@ def action_bt_status() -> dict:
     adapters = _bt_adapters()
     service = bt_run(["systemctl", "is-active", "bluetooth"])[1].strip() == "active"
     d = {"missing": missing, "install_cmd": _bt_install_cmd(), "masked": [u for u, _s in _bt_masked()], "rfkill": rfkill, "adapters": adapters, "boot_disabled": _bt_disabled_in_boot(),
-         "boot_undo": _bt_undo_in_boot(), "boot_pending": _bt_boot_pending(), "boot_id": _bt_boot_id(), "serial_users": [], "fw_missing": False, "fw_pkgs": [],
+         "boot_undo": _bt_undo_in_boot(), "boot_pending": _bt_boot_pending(), "boot_id": _bt_boot_id(), "serial_users": [], "fw_missing": False, "fw_new": False, "fw_pkgs": [],
          "service": service, "powered": False, "user": user, "users": bt_users(), "linger": False,
          "units": {}, "headless": os.path.isfile(_BT_WP_CONF) or os.path.isfile(_BT_WP_LUA),
          "devices": [], "audio_note": ""}
@@ -10637,6 +10647,7 @@ def action_bt_status() -> dict:
         d["fw_missing"] = _bt_fw_missing()
         if d["fw_missing"] or not adapters:
             d["fw_pkgs"] = _bt_fw_pkgs()
+            d["fw_new"] = not d["fw_pkgs"] and _bt_fw_new()
     if user:
         d["linger"] = os.path.exists("/var/lib/systemd/linger/" + user)
         for unit in _BT_UNITS:
@@ -19338,6 +19349,9 @@ _CSS_ASL3 = """
   border: 1px solid var(--red); color: var(--red); background: transparent; cursor: pointer;
 }
 .btn-purge:hover { background: rgba(255,61,90,.12); }
+.btn-reboot, .btn-reboot:hover { background: #c62840; border-color: #c62840; color: #fff; }
+.btn-reboot:hover { background: #a81f35; }
+.btn-reboot:disabled { opacity: .4; cursor: not-allowed; }
 .asl3-cmd-input {
   width: 100%; box-sizing: border-box; font-family: var(--mono); font-size:var(--fs-base);
   background: #0a1020; color: var(--amber); border: 1px solid var(--border2);
@@ -32302,13 +32316,14 @@ function btRender(d) {
   if (wait) box.appendChild(btRow('warn', 'Bluetooth is turned ' + d.boot_pending + ' in config.txt. Reboot the node to finish.'));
   else if (d.boot_disabled) box.appendChild(btRow('danger', 'Bluetooth is turned off in ' + d.boot_disabled + ' (dtoverlay=disable-bt), so the adapter does not show. Press Turn Bluetooth on, then reboot.'));
   if (d.boot_disabled && d.serial_users.length) box.appendChild(btRow('warn', 'The serial port on the GPIO pins is in use by ' + d.serial_users.join(', ') + '. Turning Bluetooth on takes that port away.'));
-  if (d.fw_missing) box.appendChild(btRow('danger', 'The kernel log says the Bluetooth chip has no firmware file.'));
+  if (d.fw_new) box.appendChild(btRow('warn', 'The Bluetooth firmware is installed. Reboot the node to load it.'));
+  else if (d.fw_missing) box.appendChild(btRow('danger', 'The kernel log says the Bluetooth chip has no firmware file.'));
   if (d.adapters.length) box.appendChild(btRow('ok', 'Adapter found: ' + d.adapters.join(', ')));
-  else if (!wait && !d.boot_disabled) box.appendChild(btRow('danger', 'No Bluetooth adapter found. ' + (d.fw_pkgs.length ? 'Install the Bluetooth firmware (' + d.fw_pkgs.join(', ') + '), then reboot.' : 'Reboot if you have not since the last change. If it is still missing, use a USB Bluetooth adapter.')));
+  else if (!wait && !d.boot_disabled && !d.fw_new) box.appendChild(btRow('danger', 'No Bluetooth adapter found. ' + (d.fw_pkgs.length ? 'Install the Bluetooth firmware (' + d.fw_pkgs.join(', ') + '), then reboot.' : 'Reboot if you have not since the last change. If it is still missing, use a USB Bluetooth adapter.')));
   btShow('bt-on-btn', !!d.boot_disabled);
   btShow('bt-off-btn', !!d.boot_undo);
   btShow('bt-fw-btn', !!d.fw_pkgs.length);
-  btShow('bt-reboot-btn', wait || (!d.adapters.length && !d.boot_disabled) || d.fw_missing);
+  btShow('bt-reboot-btn', wait || d.fw_new || (!d.adapters.length && !d.boot_disabled && !d.fw_pkgs.length));
   if (d.rfkill.hard) box.appendChild(btRow('danger', 'The radio is blocked by a hardware switch.'));
   else if (d.rfkill.soft) box.appendChild(btRow('warn', 'The radio is blocked (rfkill). Set up unblocks it.'));
   box.appendChild(btRow(d.missing.length ? 'warn' : 'ok', d.missing.length ? 'Packages to install: ' + d.missing.join(', ') : 'Packages installed.'));
@@ -35476,13 +35491,13 @@ def _render_bluetooth_panel() -> str:
     <div class="step-actions">
       <button class="btn-run" id="bt-on-btn" style="display:none" onclick="btBootOn()">Turn Bluetooth on</button>
       <button class="btn-run" id="bt-fw-btn" style="display:none" onclick="btFirmware()">Install Bluetooth firmware</button>
-      <button class="btn-run" id="bt-reboot-btn" style="display:none" onclick="btReboot()">Reboot now</button>
       <button class="btn-purge" id="bt-off-btn" style="display:none" onclick="btBootOff()">Turn Bluetooth off again</button>
     </div>
     <div class="step-actions">
       <button class="btn-recheck" onclick="refreshBluetooth()">Refresh</button>
       <button class="btn-run" id="bt-install-btn" onclick="btInstall()">1. Install packages</button>
       <button class="btn-copy btn-cmd" id="bt-cmd-btn" disabled title="Copies only the install command, ready to paste into Terminal Monitor or any terminal on this node" onclick="copyTextToClipboard(pasteCmd(this._cmd), this)">Copy install command</button>
+      <button class="btn-purge btn-reboot" id="bt-reboot-btn" style="display:none" onclick="btReboot()">Reboot now</button>
       <button class="btn-run" id="bt-setup-btn" onclick="btAct('setup')">2. Set up</button>
       <label class="term-label">Audio user <select id="bt-user" onchange="btUser()"></select></label>
     </div>
