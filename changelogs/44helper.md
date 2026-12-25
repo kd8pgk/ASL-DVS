@@ -1,6 +1,13 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_118_20261225.py`. Newest entries first.
+Current file: `44helper_v0_1_119_20261225.py`. Newest entries first.
+
+## 0.1.119 (2026-12-25)
+
+Bluetooth tab: a red **Reboot now** button in the steps when a reboot is due.
+
+- It sits between **1. Install packages** and **2. Set up**, in place of the blue one above. It shows after Bluetooth is turned on or off in `config.txt`, after the firmware is installed, and when no adapter shows and nothing else explains it.
+- After the firmware is installed, the card says to reboot to load it. Before that, the button no longer shows while there is firmware to install first.
 
 ## 0.1.118 (2026-12-25)
 

@@ -370,6 +370,16 @@ class Firmware(unittest.TestCase):
         self.assertEqual(self.pkgs(ZERO2, True, have=("armbian-firmware-full",)), [])
         self.assertEqual(self.pkgs("Some PC", False), [])
 
+    def test_firmware_installed_since_the_start_needs_a_reboot(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(h44, "_bt_model", lambda: ZERO2), \
+                mock.patch.object(h44, "_bt_fw_names", lambda: ("bluez-firmware",)):
+            self.assertFalse(h44._bt_fw_new(d))
+            path = os.path.join(d, "bluez-firmware.list")
+            open(path, "w").close()
+            for boot, want in ((time.time() - 600, True), (time.time() + 600, False), (0, False)):
+                with mock.patch.object(h44, "_bt_btime", lambda b=boot: b):
+                    self.assertEqual(h44._bt_fw_new(d), want)
+
     def test_the_kernel_log_is_read(self):
         for line, want in (("Bluetooth: hci0: BCM: firmware Patch file not found, tried:", True),
                            ("bluetooth hci0: firmware: failed to load brcm/BCM4345C0.hcd (-2)", True),
