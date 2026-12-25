@@ -110,6 +110,9 @@ A short primer on xrdp and the 44helper Remote Access tab (an XFCE desktop on an
 Android phone):
 [`docs/Node_Controller_xrdp_Primer.pdf`](docs/Node_Controller_xrdp_Primer.pdf)
 
+CIDR primer (PDF, 8 pages): IP addresses, the slash, masks, CGNAT, 44Net and the slashes in a tunnel config, in plain language, with practice questions. The source is in `docs/src/cidr_primer/`. It is an independent rewrite based on the "CIDR Addressing: Reference Guide" by Thomas A. Salzer at [EtherHam](https://etherham.com/), which has the original and an [interactive calculator](https://github.com/EtherHamRadio/etherham-cidr-calculator):
+[`docs/Node_Controller_CIDR_Primer.pdf`](docs/Node_Controller_CIDR_Primer.pdf)
+
 To rebuild a PDF from its source: `cd docs/src/<folder> && node build.mjs` (needs Playwright with Chromium; set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` if they aren't found by default).
 
 **One line, on a new Pi:**
