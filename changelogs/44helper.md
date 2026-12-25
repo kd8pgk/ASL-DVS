@@ -1,6 +1,27 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_115_20261225.py`. Newest entries first.
+Current file: `44helper_v0_1_116_20261225.py`. Newest entries first.
+
+## 0.1.116 (2026-12-25)
+
+The tunnel **Purge** can now put the node back as it was before the tunnel setup. Two new steps:
+
+- **Step 6, Put the system back as it was before the setup:** removes the packages that 44helper itself installed in steps 1 and 1a (firewalld, wireguard-tools, systemd-resolved and what came with them), their settings, the DNS setting and the opened ports, and restores `/etc/resolv.conf`. firewalld or systemd-resolved that was already installed but off is turned off again.
+  - A package that was already there, that was installed by hand later, or that other software needs now stays, and the output says why.
+  - `/etc/resolv.conf` gets its old content back. If that no longer resolves names, it gets the DNS servers in use.
+  - The system users that polkitd and systemd-resolved made stay, as Debian leaves them.
+  - The setup now records what it installs (`tunnel_setup.json` in 44helper's state folder). For a tunnel set up with an older version, the step reads apt's history instead.
+  - It refuses while the tunnel is up or `wg0.conf` exists, and fails if names stop resolving.
+- **Step 7, Delete the saved copies of wg0.conf:** removes the copies in the instmon library, which hold the private key. Leave it out to be able to load the tunnel back.
+
+Config tab, USRP pair check:
+
+- **No false warning about node 1921.** The check said "no bridge listens on 34018 ... goes nowhere" for Node Talker's own transmit node. Node Talker (or Node Recorder, when Node Talker is not installed) listens there, so the node now counts as paired. If neither is installed, the warning says that instead.
+- **Verify with SysMon** no longer reports a disagreement over Node Talker's or Zello's node, which SysMon does not read.
+
+Log:
+
+- **No traceback** when a caller hangs up before the reply is sent.
 
 ## 0.1.115 (2026-12-25)
 

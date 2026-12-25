@@ -2,7 +2,9 @@ import glob
 import importlib.util
 import os
 import re
+import socket
 import sys
+import threading
 import tempfile
 import unittest
 from unittest import mock
@@ -61,7 +63,9 @@ def make_case(key, pattern):
         def test_the_button_is_first_in_the_row_and_the_others_stay(self):
             row = self.src.split('<div id="ql-row" class="ql-row hidden">', 1)[1].split("</div>", 1)[0]
             tags = re.findall(r'data-ql="(\w+)"', row)
-            self.assertEqual(tags, ["nodemon", "dvswitch", "cockpit"])
+            self.assertEqual(tags[:3], ["nodemon", "dvswitch", "cockpit"])
+            more = ["m17", "controller"] + [n for n, _p, _s in self.mod.TOOL_PAGES] if key == "nodetalker" else []
+            self.assertEqual(tags[3:], more)
 
         def test_the_web_page_list_no_longer_probes_allmon3(self):
             self.assertEqual([n for n, _p in self.mod.WEB_PAGES], ["dvswitch"])
@@ -82,6 +86,64 @@ def make_case(key, pattern):
         def test_the_page_shows_a_link_by_port_when_the_reply_says_it_answers(self):
             self.assertIn("q.dataset.qlPath ? base + q.dataset.qlPath : (q.dataset.qlPort === '7777' || q.dataset.qlPort === '9090' ? 'https://' : 'http://') + location.hostname + ':' + q.dataset.qlPort + '/'", self.src)
             self.assertIn("const on = !!L[q.dataset.ql];", self.src)
+
+        @unittest.skipUnless(key == "nodetalker", "Node Talker only")
+        def test_tool_links_gives_port_and_scheme_of_what_answers(self):
+            self.mod._tool_links_cache.update(t=-1e9, v={})
+            with mock.patch.object(self.mod, "port_open", lambda port, *a, **k: port in (9999, 9997, 8990)), \
+                    mock.patch.object(self.mod, "page_answers", lambda path, *a, **k: False), \
+                    mock.patch.object(self.mod, "tool_ports", lambda *a: {}), \
+                    mock.patch.object(self.mod, "page_scheme", lambda port, default: default), \
+                    mock.patch.object(self.mod, "dashboard_conf", lambda: {"port": 8990}):
+                got = self.mod.tool_links()
+            self.mod._tool_links_cache.update(t=-1e9, v={})
+            self.assertEqual({k: v for k, v in got.items() if v}, {
+                "controller": {"port": 8990, "scheme": "http"}, "instmon": {"port": 8990, "scheme": "http"},
+                "sysmon": {"port": 9999, "scheme": "https"}, "h44": {"port": 9997, "scheme": "http"}})
+
+        @unittest.skipUnless(key == "nodetalker", "Node Talker only")
+        def test_tool_links_does_not_probe_a_tool_that_announced_itself(self):
+            self.mod._tool_links_cache.update(t=-1e9, v={})
+            probed = []
+            with mock.patch.object(self.mod, "port_open", lambda port, *a, **k: port in (9997, 8990, 9443)), \
+                    mock.patch.object(self.mod, "page_answers", lambda path, *a, **k: False), \
+                    mock.patch.object(self.mod, "tool_ports", lambda *a: {"44helper": {"port": 9997, "scheme": "http"},
+                                                                          "sysmon": {"port": 9443, "scheme": "https"}}), \
+                    mock.patch.object(self.mod, "page_scheme", lambda port, default: probed.append(port) or default), \
+                    mock.patch.object(self.mod, "dashboard_conf", lambda: {"port": 8989}):
+                got = self.mod.tool_links()
+            self.mod._tool_links_cache.update(t=-1e9, v={})
+            self.assertEqual(probed, [8990])
+            self.assertEqual({k: v for k, v in got.items() if v}, {
+                "h44": {"port": 9997, "scheme": "http"}, "sysmon": {"port": 9443, "scheme": "https"},
+                "instmon": {"port": 8990, "scheme": "http"}})
+
+        @unittest.skipUnless(key == "nodetalker", "Node Talker only")
+        def test_page_scheme_tells_http_from_a_silent_port(self):
+            for answer, default, want in ((b"HTTP/1.0 400 Bad\r\n\r\n", "https", "http"), (None, "https", "https"), (None, "http", "http")):
+                srv = socket.create_server(("127.0.0.1", 0))
+                port = srv.getsockname()[1]
+
+                def serve():
+                    conn = srv.accept()[0]
+                    if answer:
+                        conn.recv(4096)
+                        conn.sendall(answer)
+                    held.append(conn)
+
+                held = []
+                t = threading.Thread(target=serve, daemon=True)
+                t.start()
+                self.assertEqual(self.mod.page_scheme(port, default), want)
+                t.join(2)
+                for conn in held:
+                    conn.close()
+                srv.close()
+
+        @unittest.skipUnless(key == "nodetalker", "Node Talker only")
+        def test_the_card_is_hidden_until_show_is_pressed(self):
+            self.assertIn('<div id="cb-ql" class="hidden">', self.src)
+            self.assertIn('class="ql-show">Show</span>', self.src)
 
     QuickLinkCase.__name__ = f"QuickLinks_{key}"
     QuickLinkCase.__qualname__ = f"QuickLinks_{key}"
