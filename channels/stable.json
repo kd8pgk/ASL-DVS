@@ -56,13 +56,13 @@
    "version": "2.125.0"
   },
   "lastheard": {
-   "blob": "8edd5d84f3cb3f218d74c1dc006eee1694aeef3c",
-   "commit": "9f4e22bd81716a5906ab2acebeb36ac7074d0774",
-   "file": "lastheard_v0_76_0_20261221.py",
-   "landed": "2026-12-21T22:16:11Z",
-   "promoted": "2026-12-24T22:16:11Z",
+   "blob": "c48f50054c6bc53bab2518aef3634c44329df384",
+   "commit": "666ea601f41af4a8630f3e4043100043bdf4cb91",
+   "file": "lastheard_v0_79_0_20261222.py",
+   "landed": "2026-12-22T13:05:38Z",
+   "promoted": "2026-12-25T13:05:38Z",
    "reason": "count",
-   "version": "0.76.0"
+   "version": "0.79.0"
   },
   "nodecontrol": {
    "blob": "8a90b4e4d34c218668cd49f230c049972f91f9ad",
