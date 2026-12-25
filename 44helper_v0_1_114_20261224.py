@@ -1138,6 +1138,23 @@ def _systemctl_step(args: list[str], timeout: int = 60, must: bool = True) -> No
         print("  See: journalctl -u 44helper -n 50")
         sys.exit(1)
 
+_INSTALL_RESTART_CODE = """import subprocess, sys
+try:
+    r = subprocess.run(["systemctl", "restart", "44helper.service"], capture_output=True, text=True, timeout=180)
+    why = "" if r.returncode == 0 else (r.stderr or r.stdout or "exit code %d" % r.returncode).strip()
+except FileNotFoundError:
+    why = "systemctl was not found"
+except subprocess.TimeoutExpired:
+    why = "no answer after 180 seconds"
+if why:
+    print("  [!] systemctl restart 44helper.service failed: " + why)
+    print("  See: journalctl -u 44helper -n 50")
+    sys.exit(1)
+print("  [+] Enabled and restarted 44helper.service")
+print("\\nInstallation complete! View logs anytime using:")
+print("  journalctl -u 44helper -f")
+"""
+
 def install_service() -> None:
     if os.geteuid() != 0:
         print("Error: Installation requires root privileges. Run with 'sudo'.")
@@ -1199,10 +1216,12 @@ def install_service() -> None:
     
     _systemctl_step(["daemon-reload"])
     _systemctl_step(["enable", "44helper.service"])
-    _systemctl_step(["restart", "44helper.service"], timeout=180)
-    print("  [+] Enabled and restarted 44helper.service")
-    print("\nInstallation complete! View logs anytime using:")
-    print("  journalctl -u 44helper -f")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execv(sys.executable, [sys.executable, "-c", _INSTALL_RESTART_CODE])
+    except OSError:
+        exec(_INSTALL_RESTART_CODE, {"__name__": "__main__"})
 
 def uninstall_service() -> None:
     if os.geteuid() != 0:

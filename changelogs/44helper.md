@@ -13,6 +13,7 @@ New **Remote Access** tab: this node's XFCE desktop on an Android phone, with xr
 - **Test** card for after the install: services, a real encrypted connection, settings, login user, firewall, and that the local-only limit is in force.
 - When the login screen shows, the cursor goes to the password box.
 - 3389/tcp is known on the Ports tab as a LAN-only port.
+- **Install uses less memory.** The installer gives back its memory before it starts the new service. Before, both were in memory at once, which could be too much for a 512 MB Pi.
 
 ## 0.1.113 (2026-12-24)
 

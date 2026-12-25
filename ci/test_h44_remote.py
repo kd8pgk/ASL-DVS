@@ -267,5 +267,27 @@ class Page(unittest.TestCase):
             self.assertIn(f'id="{i}"', html)
 
 
+class InstallerMemory(unittest.TestCase):
+    def test_the_installer_is_gone_before_the_service_starts(self):
+        for rc, want in ((0, "Installation complete!"), (1, "failed: no luck")):
+            with self.subTest(rc=rc), tempfile.TemporaryDirectory() as d:
+                stub = os.path.join(d, "systemctl")
+                with open(stub, "w") as f:
+                    f.write("#!/bin/sh\necho \"$*\" > %s/args\ngrep VmRSS /proc/$PPID/status > %s/mem\necho no luck >&2\nexit %d\n" % (d, d, rc))
+                os.chmod(stub, 0o755)
+                r = subprocess.run([sys.executable, "-c", h44._INSTALL_RESTART_CODE],
+                                   env={"PATH": d + ":/usr/bin:/bin"}, capture_output=True, text=True, timeout=20)
+                self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+                self.assertIn(want, r.stdout)
+                self.assertEqual(open(os.path.join(d, "args")).read().strip(), "restart 44helper.service")
+                self.assertLess(int(open(os.path.join(d, "mem")).read().split()[1]), 40000)
+
+    def test_the_last_thing_the_installer_does_is_replace_itself(self):
+        import inspect
+        body = inspect.getsource(h44.install_service)
+        self.assertNotIn('"restart"', body)
+        self.assertLess(body.index('"enable"'), body.index("os.execv("))
+
+
 if __name__ == "__main__":
     unittest.main()
