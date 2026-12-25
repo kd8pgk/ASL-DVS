@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.117"
+APP_VERSION = "0.1.118"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -11711,6 +11711,30 @@ def action_purge_saved_copies() -> dict:
             break
     return {"success": True, "verified": True, "output": "\n".join(out) or "There were no saved copies."}
 
+_TS_LISTS_FAIL = "44helper: the package lists could not be refreshed (apt-get update failed)."
+_TS_LISTS_FRESH_SEC = 3600
+_TS_LISTS = {"at": None}
+
+def _ts_install(job_key: str, pkgs: tuple, installs: str, here: set) -> tuple[dict, list[str]]:
+    at = _TS_LISTS["at"]
+    refresh = not set(pkgs) <= here and (at is None or time.monotonic() - at > _TS_LISTS_FRESH_SEC)
+    cmd = (f"apt-get -o APT::Update::Error-Mode=any update || echo '{_TS_LISTS_FAIL}'; " if refresh else "") + installs
+    res = _run_pkg_unit(job_key, cmd)
+    failed = refresh and any(ln.strip() == _TS_LISTS_FAIL for ln in res["output"].splitlines())
+    if refresh and not failed and res["success"]:
+        _TS_LISTS["at"] = time.monotonic()
+    if not failed:
+        return res, []
+    why = "Check that this node reaches the internet, that names resolve, and that its clock is right (date)."
+    if "is not valid yet" in res["output"]:
+        why = "This node's clock is behind. Let it set its time (timedatectl), then run this step again."
+    names = " and ".join(pkgs)
+    if res["success"]:
+        return res, [f"WARN  The package lists could not be refreshed, so {names} came from the lists already on this node. "
+                     "The lines starting with E: or W: above name the source that failed."]
+    return res, [f"FAIL  The package lists could not be refreshed, and {names} could not be installed. {why} "
+                 "The lines starting with E: or W: above name the source that failed."]
+
 def _argv_install_firewalld() -> list[list[str]]:
     return [
         ["apt-get", "install", "-y", "firewalld"],
@@ -11728,12 +11752,12 @@ def action_install_firewalld() -> dict:
                           "off first (sudo ufw disable), then run this step again."}
     fresh = shutil.which("firewall-cmd") is None
     was = _ts_before("firewalld")
-    results = [_run_pkg_unit("pi_firewalld_prereq", f"apt-get install -y {_APT_NI_OPTS} firewalld")
-               if a[0] == "apt-get" else _run_argv(a, timeout=20) for a in _argv_install_firewalld()]
+    first, notes = _ts_install("pi_firewalld_prereq", ("firewalld",), f"apt-get install -y {_APT_NI_OPTS} firewalld", was["pkgs"])
+    results = [first if a[0] == "apt-get" else _run_argv(a, timeout=20) for a in _argv_install_firewalld()]
     _ts_record(was)
     ok = all(r["success"] for r in results)
     status = status_firewalld_prereq()
-    lines = [r["output"] for r in results if r["output"]]
+    lines = [r["output"] for r in results if r["output"]] + notes
     if fresh and status["done"]:
         lines += _firewalld_keep_lan_ports()
     return {"success": ok, "verified": status["done"], "output": "\n".join(lines)}
@@ -11839,12 +11863,13 @@ def action_install_resolved() -> dict:
         return err
     before = _resolv_conf_servers()
     was = _ts_before("systemd-resolved")
-    results = [_run_pkg_unit("pi_resolved_prereq", f"apt-get install -y {_APT_NI_OPTS} --no-install-recommends wireguard-tools && "
-                             f"apt-get install -y {_APT_NI_OPTS} systemd-resolved")
-               if a[0] == "apt-get" else _run_argv(a, timeout=20) for a in _argv_install_resolved()]
+    first, notes = _ts_install("pi_resolved_prereq", ("wireguard-tools", "systemd-resolved"),
+                               f"apt-get install -y {_APT_NI_OPTS} --no-install-recommends wireguard-tools && "
+                               f"apt-get install -y {_APT_NI_OPTS} systemd-resolved", was["pkgs"])
+    results = [first if a[0] == "apt-get" else _run_argv(a, timeout=20) for a in _argv_install_resolved()]
     _ts_record(was)
     ok = all(r["success"] for r in results)
-    lines = [r["output"] for r in results if r["output"]]
+    lines = [r["output"] for r in results if r["output"]] + notes
     if before and _systemctl_is_active("systemd-resolved") and not _resolved_has_servers():
         try:
             os.makedirs(os.path.dirname(_RS_DNS_DROPIN), mode=0o755, exist_ok=True)
@@ -26838,9 +26863,9 @@ var MODEL_B_SERVICES = {
 
 var PI_STEP_META = [
   {id: 'firewalld_prereq', num: 1, title: 'Firewall prereq (firewalld)',
-   cmd: 'apt-get install -y firewalld && systemctl enable --now firewalld'},
+   cmd: 'apt-get update; apt-get install -y firewalld && systemctl enable --now firewalld'},
   {id: 'resolved_prereq', num: '1a', title: 'systemd-resolved prereq (ARDC guide, sec 1a.1)',
-   cmd: 'apt-get install -y --no-install-recommends wireguard-tools && apt-get install -y systemd-resolved && systemctl enable --now systemd-resolved'},
+   cmd: 'apt-get update; apt-get install -y --no-install-recommends wireguard-tools && apt-get install -y systemd-resolved && systemctl enable --now systemd-resolved'},
   {id: 'create_zone', num: 2, title: 'Create 44NetConnect firewall zone',
    cmd: 'firewall-cmd --permanent --new-zone=44NetConnect && firewall-cmd --reload'},
   {id: 'service_ports', num: 3, title: 'Add inbound services/ports', checklist: true},

@@ -1,6 +1,13 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_117_20261225.py`. Newest entries first.
+Current file: `44helper_v0_1_118_20261225.py`. Newest entries first.
+
+## 0.1.118 (2026-12-25)
+
+Tunnel setup refreshes the package lists before it installs. On a fresh image, which has no lists yet, steps 1 and 1a failed with "Unable to locate package".
+
+- **Steps 1 and 1a** run `apt-get update` first. It is skipped when the packages are already installed, or when the lists were refreshed by one of these steps in the last hour.
+- **If the refresh fails, the page says so.** The install is still tried with the lists already on the node, because one dead package source should not stop it. If that works, the page shows a warning; if not, it says what to check: internet, names, and the node's clock.
 
 ## 0.1.117 (2026-12-25)
 

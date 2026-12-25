@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -228,6 +229,55 @@ class Setup(unittest.TestCase):
         was = h44._ts_before(unit)
         self.here |= set(pkgs)
         h44._ts_record(was)
+
+    def setup_step(self, update_ok=True, install_ok=True, extra="", step="firewalld", fresh=None):
+        h44._TS_LISTS["at"] = fresh
+        self.addCleanup(h44._TS_LISTS.update, at=None)
+        cmds = []
+
+        def pkg(key, cmd):
+            cmds.append(cmd)
+            out = [f"$ {cmd}", extra]
+            if "update" in cmd and not update_ok:
+                out.append(h44._TS_LISTS_FAIL)
+            return {"success": install_ok, "returncode": 0 if install_ok else 100, "output": "\n".join(out)}
+        done = {"done": install_ok, "active": install_ok, "answers": install_ok, "installed": install_ok, "why": ""}
+        with mock.patch.object(h44, "_run_pkg_unit", pkg), mock.patch.object(h44, "status_firewalld_prereq", lambda: done), \
+                mock.patch.object(h44, "status_resolved_prereq", lambda force=False: done), \
+                mock.patch.object(h44, "_firewalld_keep_lan_ports", lambda: []), mock.patch.object(h44, "_resolved_has_servers", lambda: True):
+            res = h44.action_install_firewalld() if step == "firewalld" else h44.action_install_resolved()
+        return cmds, res
+
+    def test_the_package_lists_are_refreshed_before_the_setup_installs(self):
+        for step in ("firewalld", "resolved"):
+            cmds, res = self.setup_step(step=step)
+            self.assertEqual(len(cmds), 1)
+            self.assertLess(cmds[0].index("Error-Mode=any update"), cmds[0].index("apt-get install"))
+            self.assertTrue(res["success"], res["output"])
+            self.assertNotIn("WARN", res["output"])
+            self.assertNotIn("FAIL", res["output"])
+
+    def test_no_refresh_when_it_is_recent_or_all_is_installed(self):
+        cmds, _res = self.setup_step(fresh=time.monotonic())
+        self.assertNotIn("update", cmds[0])
+        cmds, _res = self.setup_step(fresh=time.monotonic() - h44._TS_LISTS_FRESH_SEC - 5)
+        self.assertIn("update", cmds[0])
+        self.here.add("firewalld")
+        cmds, _res = self.setup_step()
+        self.assertNotIn("update", cmds[0])
+
+    def test_a_failed_refresh_is_said_plainly(self):
+        _cmds, res = self.setup_step(update_ok=False, install_ok=False)
+        self.assertFalse(res["success"])
+        self.assertIn("FAIL  The package lists could not be refreshed, and firewalld could not be installed", res["output"])
+        self.assertIsNone(h44._TS_LISTS["at"])
+        _cmds, res = self.setup_step(update_ok=False, install_ok=False, extra="E: Release file is not valid yet", step="resolved")
+        self.assertIn("clock is behind", res["output"])
+        self.assertIn("wireguard-tools and systemd-resolved", res["output"])
+        _cmds, res = self.setup_step(update_ok=False)
+        self.assertTrue(res["success"])
+        self.assertIn("WARN  The package lists could not be refreshed", res["output"])
+        self.assertIsNone(h44._TS_LISTS["at"])
 
     def test_what_was_installed_goes_and_the_rest_stays(self):
         self.here |= {"strangers-leftover"}
