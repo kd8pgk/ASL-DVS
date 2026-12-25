@@ -11,6 +11,7 @@ Net tab with one card, **Hostname & name announcer** (the full build's Net tab w
 - **Test from this device:** the phone or computer opens the name itself, and SysMon sees whether it arrived. The full build's test only asks the node about itself.
 - A warning when the firewall blocks the announcer, or when another device already has the name.
 - The tab shows after the update; hide it on Edit, Visible Tabs. The firewall is only read when the tab opens.
+- The AI tab can send the Net tab, as it does every other tab.
 - New routes `GET /api/net`, `GET /api/net/seen` and `POST /api/net/run` (login required; changes need root).
 - Not yet tried on a real Pi or phone.
 

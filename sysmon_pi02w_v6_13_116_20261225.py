@@ -25997,6 +25997,7 @@ _AI_TABS = {
     "journal":  ("Journal",  ()),
     "asldvs":   ("ASL-DVS",  ("/api/asterisk/files", "/api/dvswitch/files", "/api/dstar-gw", "/api/nodelisten")),
     "reg":      ("Reg",      ("/api/reg/http", "/api/reg/iax")),
+    "net":      ("Net",      ("/api/net",)),
     "phone":    ("Phone",    ("/api/phone",)),
     "tune":     ("Tune",     ("/api/radio/driver", "/api/radio/stack_status", "/api/simpleusb/tune",
                               "/api/rpt/nodesettings")),
