@@ -13354,7 +13354,7 @@ def _purge_take_down_wg0() -> list[str]:
             lines.append(r["output"].strip())
     if _wg0_interface_present():
         r = _run_argv(["ip", "link", "delete", "dev", "wg0"])
-        lines.append(f"[wg0] ip link delete: {'ok' if r['success'] else 'FAILED \u2014 ' + r['output'].strip()}")
+        lines.append("[wg0] ip link delete: " + ("ok" if r["success"] else "FAILED: " + r["output"].strip()))
         if r["success"] and shutil.which("nft"):
             for fam in ("ip", "ip6"):
                 if _ov_q(["nft", "list", "table", fam, "wg-quick-wg0"])[0] == 0:
