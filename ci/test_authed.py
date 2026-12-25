@@ -585,7 +585,7 @@ class SharedLogin(unittest.TestCase):
                 self.assertFalse(self.authed(key, cookie))
 
 
-LOGOUT_ENDS_EVERY_SESSION = ("nodetalker", "noderecorder", "instmon", "pibrary", "wifimon", "44helper", "nodecontrol_pi02w", "sysmon_pi02w", "nodecontrol", "sysmon", "termon", "nodemon", "piper_dashboard", "routerflasher", "lastheard")
+LOGOUT_ENDS_EVERY_SESSION = ("nodetalker", "noderecorder", "instmon", "pibrary", "wifimon", "44helper", "nodecontrol_pi02w", "sysmon_pi02w", "nodecontrol", "sysmon", "termon", "nodemon", "piper_dashboard", "routerflasher", "kindleflasher", "lastheard")
 NT_KEYS = ("nodetalker", "amp_nodetalker", "noderecorder")
 
 for _key in ts.SERVERS:

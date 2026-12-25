@@ -35,6 +35,8 @@ EXPECT = {
                  "after_login": ("/api/logout", "xhr"), "terminal_proxy": True},
     "routerflasher": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
                       "after_login": ("/api/logout", "xhr")},
+    "kindleflasher": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
+                      "after_login": ("/api/logout", "xhr")},
     "termon": {"xfo": "DENY", "referrer": "same-origin", "csp": True, "login_guard": "xhr",
                "after_login": ("/api/term/ticket", "xhr")},
     "piper_dashboard": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
