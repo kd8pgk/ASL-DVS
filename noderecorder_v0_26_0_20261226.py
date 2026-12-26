@@ -41,7 +41,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 DATE_STR = "2026-12-26"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -6631,6 +6631,47 @@ def encode_file(wav, key, kbps):
     return True, os.path.basename(out)
 
 
+BUSY_PATH = os.environ.get("NODERECORDER_BUSY", "/run/asl_dvs/noderecorder_busy.json")
+_busy_lock = threading.Lock()
+_busy_said = {"on": False, "files": None}
+
+
+def busy_files():
+    with _enc_lock:
+        out = {p: "converting" if os.path.basename(p) == _enc["current"] else "waiting" for p in _enc["pending"]}
+    closing, a = ENGINE.closing, ENGINE.a
+    if closing is not None and closing.is_alive():
+        out[ENGINE.closing_path] = "saving"
+    if a is not None:
+        out[a["path"]] = "recording"
+    return [{"path": p, "state": out[p]} for p in sorted(out)]
+
+
+def busy_note():
+    if not _busy_said["on"]:
+        return
+    with _busy_lock:
+        files = busy_files()
+        if files == _busy_said["files"] and os.path.exists(BUSY_PATH):
+            return
+        try:
+            with open("/proc/self/stat", encoding="ascii", errors="replace") as fh:
+                started = fh.read().rsplit(")", 1)[1].split()[19]
+            _atomic_write(BUSY_PATH, json.dumps({"pid": os.getpid(), "started": started, "files": files}) + "\n")
+            _busy_said["files"] = files
+        except (OSError, IndexError) as exc:
+            if _busy_said["files"] is None:
+                log_event(f"Pibrary cannot see which recordings are in progress: {exc}", "warn")
+            _busy_said["files"] = []
+
+
+def busy_loop():
+    _busy_said["on"] = True
+    while True:
+        busy_note()
+        time.sleep(20)
+
+
 _enc = {"q": queue.Queue(), "pending": set(), "current": "", "done": 0, "failed": 0, "last": "", "thread": None}
 _enc_lock = threading.Lock()
 
@@ -6640,6 +6681,7 @@ def _enc_worker():
         wav = _enc["q"].get()
         with _enc_lock:
             _enc["current"] = os.path.basename(wav)
+        busy_note()
         try:
             if _cfg_get("record_convert") and os.path.isfile(wav):
                 ok, msg = encode_file(wav, _cfg_get("record_encoder"), _cfg_get("record_kbps"))
@@ -6665,6 +6707,7 @@ def _enc_worker():
             with _enc_lock:
                 _enc["pending"].discard(wav)
                 _enc["current"] = ""
+            busy_note()
 
 
 def enc_enqueue(wav):
@@ -6677,6 +6720,7 @@ def enc_enqueue(wav):
         if _enc["thread"] is None or not _enc["thread"].is_alive():
             _enc["thread"] = threading.Thread(target=_enc_worker, name="enc-worker", daemon=True)
             _enc["thread"].start()
+    busy_note()
     _enc["q"].put(wav)
     return True
 
@@ -6851,6 +6895,7 @@ class RecordingEngine:
         self.lock = threading.Lock()
         self.a = None
         self.closing = None
+        self.closing_path = ""
         self.saved = None
 
     def feed(self, pcm):
@@ -6923,6 +6968,7 @@ class RecordingEngine:
             self.a = a
             a["thread"].start()
             HUB.recorder = self
+        busy_note()
         if pick.get("notice"):
             log_event(pick["notice"], "warn")
         log_event(f"Recording started: {path} ({'u-law' if fmt == 'ulaw' else 'PCM'})", "ok")
@@ -6983,10 +7029,10 @@ class RecordingEngine:
             if HUB.recorder is self:
                 HUB.recorder = None
             a["stop"].set()
+            self.closing, self.closing_path = a["thread"], a["path"]
+            busy_note()
             a["thread"].join(RECORD_CLOSE_SEC)
             alive = a["thread"].is_alive()
-            if alive:
-                self.closing = a["thread"]
         secs = a["samples"] / 8000.0
         self.saved = {"path": a["path"], "secs": round(secs), "error": a["error"]}
         if alive:
@@ -6997,11 +7043,13 @@ class RecordingEngine:
         removed = retention_enforce(a["dir"], 0)
         note = f", {a['dropped']} frames dropped" if a["dropped"] else ""
         if a["error"]:
+            busy_note()
             return False, f"{a['error']} (kept {a['name']}, {round(secs)} s)", None
         log_event(f"Recording saved: {a['path']} ({round(secs)} s, {a['bytes'] / 1048576:.1f} MB{note})", "ok")
         enc_enqueue(a["path"])
         if _cfg_get("transcribe_auto"):
             tr_enqueue(os.path.basename(a["path"]).rsplit(".", 1)[0])
+        busy_note()
         return True, f"saved {a['name']} ({round(secs)} s, {a['bytes'] / 1048576:.1f} MB{note})" + (f"; removed {removed} old" if removed else ""), None
 
 
@@ -12378,6 +12426,7 @@ def run_server():
     threading.Thread(target=usrp_loop, args=(FWD_PORT, None), name="usrp-fwd", daemon=True).start()
     threading.Thread(target=usrp_loop, args=(REC_USRP_IN, talker_idle), name="usrp-node", daemon=True).start()
     threading.Thread(target=link_keeper_loop, name="link-keeper", daemon=True).start()
+    threading.Thread(target=busy_loop, name="busy-list", daemon=True).start()
     threading.Thread(target=guard_loop, name="link-guard", daemon=True).start()
     threading.Thread(target=_sd_watchdog_loop, args=(port, httpd.ssl_ctx is not None), name="watchdog", daemon=True).start()
     scheme = "https" if httpd.ssl_ctx is not None else "http"

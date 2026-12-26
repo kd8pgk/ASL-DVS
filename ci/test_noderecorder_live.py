@@ -34,6 +34,10 @@ spec = importlib.util.spec_from_file_location("nr_live_under_test", newest("node
 nr = importlib.util.module_from_spec(spec)
 sys.modules["nr_live_under_test"] = nr
 spec.loader.exec_module(nr)
+spec = importlib.util.spec_from_file_location("pp_live_under_test", newest("piper_dashboard_v[0-9]*.py"))
+pp = importlib.util.module_from_spec(spec)
+sys.modules["pp_live_under_test"] = pp
+spec.loader.exec_module(pp)
 
 
 def packet(level, keyup=1):
@@ -90,6 +94,54 @@ class LocalRoutes(unittest.TestCase):
         d = json.loads(self.post("/api/local/keyups", {"since": now - 60})[1])
         self.assertEqual([(k["node"], k["kind"], round(k["end"] - k["start"])) for k in d["keyups"]], [("51234", "asl", 3), ("1999", "digital", 4)])
         self.assertEqual((d["ok"], d["ready"]), (True, nr.KEYED.ok))
+
+
+class TranscriptsLink(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.join(WORK, "recs")
+        os.makedirs(self.dir, exist_ok=True)
+        now = nr.datetime.now().replace(microsecond=0)
+        self.name = now.strftime("%Y%m%d-%H%M%S") + "_Net.wav"
+        self.body = bytes(range(256)) * 700
+        with open(os.path.join(self.dir, self.name), "wb") as fh:
+            fh.write(self.body)
+        row = {"ts": now.strftime("%Y-%m-%dT%H:%M:%S"), "block": 0, "keyed_secs": 5.0, "audio_secs": 5.0, "peak": 50.0,
+               "mode": "DMR", "talkgroup": "3126", "tag": "TG 3126", "who": "N8FAL"}
+        log = nr.KeyupLog()
+        log.day, log.rows = now.strftime("%Y%m%d"), [row]
+        log.roll = lambda: None
+        for p in (mock.patch.object(nr, "KEYUPS", log), mock.patch.object(nr, "recording_dirs", lambda: [self.dir]), mock.patch.object(nr, "log_event", lambda *a: None),
+                  mock.patch.object(nr.Handler, "_wan_refused", lambda self: False), mock.patch.object(nr, "_verify_root_password", lambda p: p == "right")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.srv = nr.Server(("127.0.0.1", 0), nr.Handler)
+        self.assertEqual(nr.tls_start(self.srv, True, os.path.join(WORK, "tls"), "noderecorder"), "")
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.now = now.timestamp()
+        self.address = "https://127.0.0.1:%d" % self.srv.server_address[1]
+
+    def test_pi_piper_reads_recordings_from_a_pi(self):
+        link = pp.PiLink(self.address)
+        with self.assertRaisesRegex(ValueError, "Log in to 127.0.0.1 again"):
+            link.recordings()
+        with self.assertRaisesRegex(ValueError, "Wrong password"):
+            link.login("wrong")
+        link.login("right")
+        self.assertEqual((link.recordings(), link.total), ({self.name: (self.dir, len(self.body))}, 1))
+        dest = os.path.join(WORK, "got.wav")
+        steps = []
+        link.fetch(self.name, dest, lambda **kw: steps.append(kw), threading.Event())
+        with open(dest, "rb") as fh:
+            self.assertEqual(fh.read(), self.body)
+        self.assertEqual(steps[-1], {"done": len(self.body) >> 10, "total": len(self.body) >> 10})
+        with self.assertRaisesRegex(ValueError, "not on 127.0.0.1 any more"):
+            link.fetch("20200101-000000_Net.wav", dest, lambda **kw: None, threading.Event())
+        self.assertEqual(link.keyups(self.now - 2, self.now + 60), [(self.now, self.now + 5.0, "N8FAL", "")])
+        self.assertEqual(link.keyups(self.now + 60, self.now + 90), [])
+        with self.assertRaisesRegex(ValueError, "certificate of 127.0.0.1 has changed"):
+            pp.PiLink(self.address, "0" * 64).login("right")
 
 
 class AudioLink(unittest.TestCase):

@@ -1,6 +1,10 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_25_0_20261226.py`. Newest entries first.
+Current file: `noderecorder_v0_26_0_20261226.py`. Newest entries first.
+
+## 0.26.0 (2026-12-26)
+
+- **Says which recordings are in progress.** Node Recorder writes `/run/asl_dvs/noderecorder_busy.json`: the recordings it is recording, saving, waiting to convert or converting, with its process number and start time, so a list left by a crash is ignored. Pibrary 0.19.0 reads it and does not delete, move or rename those files. The list is written when something changes and is checked every 20 seconds.
 
 ## 0.25.0 (2026-12-26)
 

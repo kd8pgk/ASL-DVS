@@ -1269,6 +1269,9 @@
 
 ## Workflow
 
+- **A request for a go is in bold** (the owner's rule, 2026-12-26). When work
+  waits for the owner's go, the line that asks for it is bold, so it is not
+  missed.
 - **Environment updates wait for the owner.** If the work needs a change to the
   cloud environment (allowed hosts, variables, the setup script, a credential),
   say what is needed and why, and change nothing until the owner confirms.
