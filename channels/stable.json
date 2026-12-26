@@ -101,13 +101,13 @@
    "version": "0.23.2"
   },
   "nodetalker": {
-   "blob": "984a3fddc8ada27289a4c919e7d69f01843fe3d1",
-   "commit": "b2a435c6c2153150ab5107d29ca4585cb9e20f86",
-   "file": "nodetalker_v0_17_16_20261223.py",
-   "landed": "2026-12-23T22:26:11Z",
-   "promoted": "2026-12-26T22:26:11Z",
+   "blob": "d48a3d53a99a6a0302aabc2a380cab96d11dd70a",
+   "commit": "060afdcc1de3b42750874b624012d9a5a0e6d215",
+   "file": "nodetalker_v0_17_17_20261223.py",
+   "landed": "2026-12-23T22:59:52Z",
+   "promoted": "2026-12-26T22:59:52Z",
    "reason": "count",
-   "version": "0.17.16"
+   "version": "0.17.17"
   },
   "pibrary": {
    "blob": "50a98f0a52f329672ce44f82cf6d3af315d35785",
@@ -119,13 +119,13 @@
    "version": "0.18.3"
   },
   "piper_dashboard": {
-   "blob": "a4734d68317824f4fc1f9191fd2b0df7922a310b",
-   "commit": "b2a435c6c2153150ab5107d29ca4585cb9e20f86",
-   "file": "piper_dashboard_v0_9_13_20261223.py",
-   "landed": "2026-12-23T22:26:11Z",
-   "promoted": "2026-12-26T22:26:11Z",
+   "blob": "a3a16fe6bde54daeba10902b2fbfb1aaa102ad29",
+   "commit": "060afdcc1de3b42750874b624012d9a5a0e6d215",
+   "file": "piper_dashboard_v0_9_14_20261223.py",
+   "landed": "2026-12-23T22:59:52Z",
+   "promoted": "2026-12-26T22:59:52Z",
    "reason": "count",
-   "version": "0.9.13"
+   "version": "0.9.14"
   },
   "routerflasher": {
    "blob": "2f86d5da8ae16be6505b3f798db65cfbf7fba682",
