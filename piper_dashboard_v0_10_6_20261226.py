@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.5"
+VERSION = "0.10.6"
 
 import argparse
 import configparser
@@ -796,6 +796,197 @@ def sound_secs(pcm, floor):
     return sum(1 for v in levels if v >= bar) * 0.02
 
 
+ASTDB_PATH = os.environ.get("PIPER_ASTDB", "/var/lib/asterisk/astdb.txt")
+ASTDB_CHECK_SEC = 600
+CALL_RULE = re.compile(r"(?:[BFGIKMNRW]|[A-PR-Z][A-Z]|[2-9][A-Z])[0-9][A-Z]{1,3}")
+CALL_NOT_SUFFIX = re.compile(r"AM|PM|TH|ST|ND|RD|[KMG]?HZ|[KM]?W|[KMG]B|[CKM]?M|FM|DB|WD|FT|LB|KG|HR|MIN|PSI|VDC|VAC|Q[R-T][A-Z]")
+CALL_LETTERS = {w: w[0].upper() for w in (
+    "alfa alpha bravo charlie delta echo foxtrot golf hotel india juliett juliet kilo lima mike november oscar papa "
+    "quebec romeo sierra tango uniform victor whiskey whisky xray yankee zulu").split()}
+CALL_LETTERS.update({w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine".split())}, niner="9", fife="5")
+CALL_SOUNDS = {k: tuple(v) for k, v in (
+    ("a", "AK"), ("hey", "AK"), ("jay", "JK"), ("kay", "K"), ("okay", "K"), ("ok", "K"), ("bee", "B"), ("be", "B"),
+    ("see", "C"), ("sea", "C"), ("dee", "D"), ("eff", "F"), ("gee", "G"), ("i", "I"), ("eye", "I"), ("el", "L"),
+    ("ell", "L"), ("em", "M"), ("am", "M"), ("an", "N"), ("en", "N"), ("and", "N"), ("in", "N"), ("end", "N"),
+    ("oh", "O"), ("pea", "P"), ("pee", "P"), ("cue", "Q"), ("queue", "Q"), ("are", "R"), ("our", "R"), ("ess", "S"),
+    ("tea", "T"), ("tee", "T"), ("you", "U"), ("we", "V"), ("vee", "V"), ("ex", "X"), ("why", "Y"), ("zee", "Z"),
+    ("zed", "Z"), ("won", "1"), ("to", "2"), ("too", "2"), ("tree", "3"), ("free", "3"), ("for", "4"), ("fore", "4"),
+    ("ate", "8"), ("nein", "9"))}
+CALL_FREE_SOUNDS = ("an", "en", "and", "in", "end", "kay", "okay", "ok", "gee", "double you")
+CALL_ALIKE = ("BCDEGPTVZ3", "AHJK8", "MN", "FSX", "IY59", "QU")
+
+Q_CODES = frozenset((
+    "QRA QRB QRG QRH QRI QRK QRL QRM QRN QRO QRP QRQ QRS QRT QRU QRV QRW QRX QRZ QSA "
+    "QSB QSD QSG QSK QSL QSM QSN QSO QSP QSU QSW QSX QSY QSZ QTA QTB QTC QTH QTR QTU "
+    "QTX").split())
+Q_STARTS = {"q": ("Q", 0), "quebec": ("Q", 0), "cue": ("Q", 1), "queue": ("Q", 1), "que": ("Q", 1), "kyu": ("Q", 1),
+            "cute": ("QT", 1), "cutie": ("QT", 1), "cure": ("QR", 1)}
+Q_SOUNDS = {"aitch": "H", "age": "H", "ache": "H", "so": "SO", "owe": "O", "sell": "SL", "arm": "RM", "art": "RT"}
+Q_PLAIN = {"a", "i", "am", "an", "and", "in", "to", "too", "you", "we", "our", "be", "end", "for", "so", "sell"}
+Q_NOT_AFTER = {"the", "this", "that", "my", "your", "our", "his", "her", "no", "so", "very", "is", "are", "in"}
+WORD_RE = re.compile(r"\bdouble[- ](?:you|u)\b|\bx[- ]ray\b|[A-Za-z0-9]+", re.I)
+
+
+class CallBook:
+    def __init__(self):
+        self.calls = frozenset()
+        self.tails = {}
+        self.stamp = None
+        self.checked = None
+
+    def refresh(self, now):
+        if self.checked is not None and now - self.checked < ASTDB_CHECK_SEC:
+            return
+        self.checked = now
+        try:
+            info = os.stat(ASTDB_PATH)
+            if (info.st_mtime, info.st_size) == self.stamp:
+                return
+            calls = set()
+            with open(ASTDB_PATH, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    parts = line.split("|", 2)
+                    m = CALL_RULE.match(parts[1].strip().upper()) if len(parts) > 1 else None
+                    if m:
+                        calls.add(m.group())
+        except OSError:
+            return
+        tails = {}
+        for call in calls:
+            tail = re.search(r"[0-9][A-Z]+$", call).group()
+            tails[tail] = "" if tail in tails else call
+        self.calls, self.tails, self.stamp = frozenset(calls), tails, (info.st_mtime, info.st_size)
+
+
+class CallFinder:
+    def __init__(self):
+        self.book = CallBook()
+        self.heard = {}
+
+    def pieces(self, words, n):
+        word, low = words[n], words[n].lower()
+        if low in CALL_LETTERS:
+            return ((CALL_LETTERS[low], 0),)
+        if low in CALL_SOUNDS and not (word in ("A", "I") and self.spelled(words, n)):
+            return tuple((v, 1) for v in CALL_SOUNDS[low])
+        if len(word) == 1 or (len(word) <= 5 and word.isupper() and word.isalnum()):
+            return ((word.upper(), 0),)
+        return ()
+
+    @staticmethod
+    def spelled(words, n):
+        near = words[max(0, n - 1):n] + words[n + 1:n + 2]
+        return any(len(w) == 1 and w not in ("A", "I", "a") for w in near)
+
+    @staticmethod
+    def whole(call, least=1):
+        m = CALL_RULE.fullmatch(call)
+        tail = re.search(r"[A-Z]+$", call)
+        return bool(m and tail and not re.match("MP[34]", call) and len(tail.group()) >= least and not CALL_NOT_SUFFIX.fullmatch(tail.group()))
+
+    def candidates(self, text, spans, words):
+        found = []
+        for i in range(len(words)):
+            if self.whole(words[i].upper()) and any(c.isupper() for c in words[i]):
+                continue
+            paths = [("", 0)]
+            for j in range(i, min(len(words), i + 7)):
+                if j > i:
+                    gap = text[spans[j - 1][1]:spans[j][0]]
+                    short = len(words[j - 1]) == 1 or len(words[j]) == 1
+                    if not re.fullmatch(r"[ -]{1,3}" if not short else r"[ .,-]{1,3}", gap) or self.whole(words[j].upper()):
+                        break
+                paths = [(a + b, x + y) for a, x in paths for b, y in self.pieces(words, j) if len(a + b) <= 6]
+                if not paths:
+                    break
+                for call, weak in paths:
+                    if not self.whole(call, 2 if j > i else 1):
+                        continue
+                    known = call in self.book.calls or call in self.heard
+                    free = weak == 1 and words[i].lower() in CALL_FREE_SOUNDS and len(re.search(r"[A-Z]+$", call).group()) >= 2
+                    if weak and not known and not free or weak > 1 and weak * 2 >= j - i + 1:
+                        continue
+                    rank = (0 if weak == 0 and known else 1 if known else 2 if weak == 0 else 3)
+                    found.append((rank, weak, -(j - i), -len(call), i, j, call, weak > 0 and not known))
+        plain = [f for f in found if f[1] == 0]
+        return sorted(f for f in found if f[1] or not any(
+            o is not f and o[4] <= f[4] and o[5] >= f[5] and (o[5] - o[4]) > (f[5] - f[4]) for o in plain))
+
+    def alike(self, call):
+        if call in self.book.calls or call in self.heard:
+            return ""
+        near = [c for c, times in self.heard.items() if times >= 2 and len(c) == len(call)
+                and sum(a != b for a, b in zip(c, call)) == 1
+                and all(a == b or any(a in g and b in g for g in CALL_ALIKE) for a, b in zip(c, call))]
+        return near[0] if len(near) == 1 else ""
+
+    def q_codes(self, text, spans, words, used):
+        found = []
+        for i, first in enumerate(words):
+            if i in used:
+                continue
+            if first.upper() in Q_CODES:
+                found.append((i, i, first.upper(), False))
+                continue
+            code, weak = Q_STARTS.get(first.lower(), ("", 0))
+            before = words[i - 1].lower() if i else ""
+            if not code or (weak and before in ("a", "an")):
+                continue
+            strict = weak and (len(code) > 1 or before in Q_NOT_AFTER)
+            paths = [(code, weak)]
+            for j in range(i + 1, min(len(words), i + 3)):
+                gap = r"[ ,.-]{1,2}" if len(words[j]) == 1 or len(words[j - 1]) == 1 else r"[ -]"
+                low = words[j].lower()
+                if j in used or not re.fullmatch(gap, text[spans[j - 1][1]:spans[j][0]]) or (strict and low in Q_PLAIN):
+                    break
+                more = list(self.pieces(words, j))
+                if low in Q_SOUNDS:
+                    more.append((Q_SOUNDS[low], 1))
+                paths = [(c + m, w + x) for c, w in paths for m, x in more if len(c + m) <= 3]
+                hits = sorted((w, c) for c, w in paths if c in Q_CODES)
+                if hits:
+                    found.append((i, j, hits[0][1], hits[0][0] > 0))
+                    break
+        return found
+
+    def fix(self, text, now):
+        self.book.refresh(now)
+        spans = [m.span() for m in WORD_RE.finditer(text)]
+        words = [text[a:b] for a, b in spans]
+        words = ["W" if re.match("double[- ]", w, re.I) else "xray" if re.match("x[- ]", w, re.I) else w for w in words]
+        used, changes = set(), []
+        for _r, _w, _n, _l, i, j, call, guess in self.candidates(text, spans, words):
+            if used.isdisjoint(range(i, j + 1)):
+                used.update(range(i, j + 1))
+                changes.append((spans[i][0], spans[j][1], call, guess))
+        for n, word in enumerate(words):
+            if n in used:
+                continue
+            if any(c.isupper() for c in word) and self.whole(word.upper()):
+                used.add(n)
+                changes.append((*spans[n], word.upper(), False))
+            elif re.fullmatch(r"[0-9][A-Z]{2,3}", word) and not CALL_NOT_SUFFIX.fullmatch(word[1:]) and self.book.tails.get(word):
+                used.add(n)
+                changes.append((*spans[n], self.book.tails[word], True))
+        for i, j, code, guess in self.q_codes(text, spans, words, used):
+            changes.append((spans[i][0], spans[j][1], code, guess))
+        notes = []
+        for a, b, call, guess in sorted(changes, reverse=True):
+            was = text[a:b]
+            if guess:
+                text = text[:b] + " (%s?)" % call + text[b:]
+                continue
+            near = "" if call in Q_CODES else self.alike(call)
+            if not near and call not in Q_CODES:
+                self.heard[call] = self.heard.pop(call, 0) + 1
+                while len(self.heard) > 200:
+                    del self.heard[next(iter(self.heard))]
+            if was != call:
+                notes.append("%s was heard as: %s" % (call, was))
+            text = text[:a] + call + (" (%s?)" % near if near else "") + text[b:]
+        return text, "; ".join(reversed(notes))
+
+
 class RepeatFilter:
     def __init__(self):
         self.last = ""
@@ -932,6 +1123,8 @@ class Listener:
         self.passed = 0
         self.before = (0.0, 0.0)
         self.filter = RepeatFilter()
+        self.calls = True
+        self.finder = CallFinder()
         self.skipped = {"kerchunks": 0, "repeats": 0, "last": ""}
 
     def view(self, after):
@@ -1016,6 +1209,8 @@ class Listener:
         try:
             text = "(silence)" if is_silent(pcm) else run_stt(self.engine, pcm)
             state = "done"
+            if self.calls and not text.startswith("("):
+                text, item["note"] = self.finder.fix(text, time.monotonic())
             if self.filter.drop(text, item["secs"], when) and self.repeats:
                 state = "dropped"
                 with self.lock:
@@ -1965,6 +2160,7 @@ a { color: var(--blue); }
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
+<label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Saved on the node."><input id="rxcalls" type="checkbox" checked> Fix call signs and Q codes</label>
 </div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
@@ -3039,7 +3235,9 @@ function holdTheir(held) {
 $('qso-their').oninput = () => holdTheir(!!$('qso-their').value.trim());
 function heardCall(text) {
   if (theirHeld) return;
-  const other = findCalls(text).filter(c => c !== phData.call);
+  const guess = / \([A-Z0-9]+\?\)/g;
+  const sure = findCalls(text.replace(guess, '')).filter(c => c !== phData.call);
+  const other = sure.length ? sure : (text.match(guess) || []).flatMap(findCalls).filter(c => c !== phData.call);
   if (other.length) $('qso-their').value = other[other.length - 1];
 }
 function addPhrase(text) {
@@ -3311,10 +3509,10 @@ let rxPrimed = false;
 const showTalk = () => { const v = Number($('rxtalk').value); $('rxtalkv').textContent = v ? v.toFixed(1) + ' s' : 'Off'; };
 let listenMoved = false;
 $('rxtalk').oninput = () => { listenMoved = true; showTalk(); };
-$('rxtalk').onchange = $('rxrep').onchange = async () => {
+$('rxtalk').onchange = $('rxrep').onchange = $('rxcalls').onchange = async () => {
   listenMoved = true;
   try {
-    await post('/api/listen', { talk: Number($('rxtalk').value), repeats: $('rxrep').checked });
+    await post('/api/listen', { talk: Number($('rxtalk').value), repeats: $('rxrep').checked, calls: $('rxcalls').checked });
     $('savemsg').textContent = '';
   } catch (e) {
     $('savemsg').textContent = 'Noise filter setting: ' + e.message;
@@ -3325,6 +3523,7 @@ async function loadListen() {
   if (listenMoved) return;
   $('rxtalk').value = j.talk;
   $('rxrep').checked = j.repeats;
+  $('rxcalls').checked = j.calls;
   showTalk();
 }
 showTalk();
@@ -3396,7 +3595,7 @@ async function rxPoll() {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
       const state = i.state === 'waiting' ? 'transcribing' : '';
-      const note = i.state === 'waiting' ? '' : i.secs + ' s, read in ' + i.took + ' s' + (i.late >= 15 ? ', ' + i.late + ' s behind' : '');
+      const note = i.state === 'waiting' ? '' : i.secs + ' s, read in ' + i.took + ' s' + (i.late >= 15 ? ', ' + i.late + ' s behind' : '') + (i.note ? '. ' + i.note : '');
       let row = rxRows.get(i.id);
       if (i.state === 'dropped') {
         if (row && row.state !== 'done') row.set.body.parentElement.drop();
@@ -3621,7 +3820,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/layout":
             self._json(200, read_layout())
         elif path == "/api/listen":
-            self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats})
+            self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls})
         elif path == "/api/level":
             query = parse_qs(urlparse(self.path).query)
             quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
@@ -3724,7 +3923,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = clean_listen(json.loads(raw.decode("utf-8")))
             except ValueError as e:
                 return self._json(400, {"message": str(e)})
-            LISTENER.talk, LISTENER.repeats = data["talk"], data["repeats"]
+            LISTENER.talk, LISTENER.repeats, LISTENER.calls = data["talk"], data["repeats"], data["calls"]
             try:
                 _atomic_write(listen_path(), json.dumps(data), 0o644)
             except OSError as e:
@@ -5014,13 +5213,61 @@ def run_selftests():
             finally:
                 M.talker_clip, M.run_stt = saved
 
+        def test_call_signs_are_put_together(self):
+            saved = M.ASTDB_PATH
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+                fh.write("1|KB2XYZ|a|b\n2|W9QRS|a|b\n3|G4ABC|a|b\n4|VE3AAA/R|a|b\n5|K8AAB|x|y\nbad line\n")
+            M.ASTDB_PATH = fh.name
+            try:
+                for said, want in (
+                        ("This is an 8FAL, good evening.", "This is an 8FAL (N8FAL?), good evening."),
+                        ("and 8 F A L mobile", "and 8 F A L (N8FAL?) mobile"),
+                        ("N-8-F-A-L", "N8FAL"), ("N8 FAL back to you", "N8FAL back to you"),
+                        ("Kilo Delta Eight Papa Golf Kilo, over", "KD8PGK, over"),
+                        ("november eight foxtrot alpha lima", "N8FAL"), ("K D 8 P G K listening", "KD8PGK listening"),
+                        ("double you 8 ABC here", "W8ABC here"), ("an N8FAL and KD8PGK", "an N8FAL and KD8PGK"),
+                        ("KB to XYZ checking in", "KB2XYZ checking in"), ("a 8AAB is here", "K8AAB is here"),
+                        ("the 4ABC station", "the 4ABC (G4ABC?) station"), ("Delta Lima 1 X Y Z", "DL1XYZ"),
+                        ("2 E 0 A B C", "2E0ABC"), ("okay 8FAL go ahead", "okay 8FAL (K8FAL?) go ahead")):
+                    self.assertEqual(M.CallFinder().fix(said, 0)[0], want, said)
+                for said in ("meet in 8 minutes", "I am in 3 AM traffic", "a 2 meter radio", "in 4WD", "at 7 PM and 8 PM",
+                             "an 8 foot antenna", "I have two for you to see", "running 5 W into a dipole", "an 80 meter net",
+                             "go ahead for one", "and 9QSL", "see you at 8", "an 8GB card", "we are 5 9 plus", "TG 91 on DMR",
+                             "it is an 8", "you are 4 by 4", "in to see you and for a tea", "end to end in", "an MP3 AAC file", "in 1999 we met", "K8AAB I copy you", "KD8PGK QSL 73"):
+                    self.assertEqual(M.CallFinder().fix(said, 0), (said, ""), said)
+                for said, want in (
+                        ("Q S L on that", "QSL on that"), ("Q-R-M tonight", "QRM tonight"), ("quebec sierra oscar", "QSO"),
+                        ("qsl, copy", "QSL, copy"), ("cue ess el, thanks", "cue ess el (QSL?), thanks"),
+                        ("some cue are em", "some cue are em (QRM?)"), ("Q so with Bob", "Q so (QSO?) with Bob"),
+                        ("my cute H is Dayton", "my cute H (QTH?) is Dayton"), ("queue tea age Dayton", "queue tea age (QTH?) Dayton"),
+                        ("KD8PGK Q S L", "KD8PGK QSL"), ("an 8FAL cue ess el", "an 8FAL (N8FAL?) cue ess el (QSL?)")):
+                    self.assertEqual(M.CallFinder().fix(said, 0)[0], want, said)
+                for said in ("in the queue are you", "a cute age", "there is no cure in sight", "I will double you up",
+                             "a Q and A", "the cue to go", "cute and small", "an x-ray of it", "cure a cold"):
+                    self.assertEqual(M.CallFinder().fix(said, 0), (said, ""), said)
+                block = M.HTML[M.HTML.rindex("const ", 0, M.HTML.index("['QSL', 'I ack")):]
+                self.assertEqual(M.Q_CODES, frozenset(re.findall(r"\['(Q[A-Z]{2})'", block[:block.index("];")])))
+                ear = M.CallFinder()
+                for _ in range(2):
+                    ear.fix("N8FAL", 0)
+                self.assertEqual(ear.fix("N8SAL again", 0), ("N8SAL (N8FAL?) again", ""))
+                self.assertEqual(ear.fix("an 8FAL", 0)[0], "N8FAL")
+                full = M.CallFinder()
+                full.book.calls, full.book.checked = frozenset(("N2CU", "N4AT", "N2NN")), 0
+                self.assertEqual(full.fix("in to see you and for a tea end to end in", 0)[1], "")
+                M.ASTDB_PATH = "/nonexistent"
+                self.assertEqual(M.CallFinder().fix("an 8FAL", 0), ("an 8FAL (N8FAL?)", ""))
+            finally:
+                M.ASTDB_PATH = saved
+                os.unlink(fh.name)
+
         def test_noise_filter_settings_are_saved_on_the_node(self):
             saved = (M.CONFIG_PATH, M.LISTENER)
             M.CONFIG_PATH, M.LISTENER = os.path.join(tempfile.mkdtemp(), "piper_dashboard.conf"), M.Listener()
             try:
                 self.assertEqual(self.call("GET", "/api/listen", auth=False)[0], 401)
-                self.assertEqual(self.call("GET", "/api/listen")[1], {"talk": 0.6, "repeats": True})
-                for bad in ({"talk": 3, "repeats": True}, {"talk": True, "repeats": True}, {"talk": 1}, [], {}):
+                self.assertEqual(self.call("GET", "/api/listen")[1], {"talk": 0.6, "repeats": True, "calls": True})
+                for bad in ({"talk": 3, "repeats": True}, {"talk": True, "repeats": True}, {"talk": 1}, {"talk": 1, "repeats": True, "calls": 1}, [], {}):
                     self.assertEqual(self.call("POST", "/api/listen", bad)[0], 400, bad)
                 self.assertEqual(self.call("POST", "/api/listen", {"talk": 1.2, "repeats": False})[0], 200)
                 M.LISTENER = M.Listener()
@@ -5457,7 +5704,9 @@ def clean_listen(data):
         raise ValueError("the shortest talk is 0 (off) to 2 seconds")
     if type(data.get("repeats")) is not bool:
         raise ValueError("skip repeated text is on or off")
-    return {"talk": round(talk, 1), "repeats": data["repeats"]}
+    if type(data.get("calls", True)) is not bool:
+        raise ValueError("fix call signs is on or off")
+    return {"talk": round(talk, 1), "repeats": data["repeats"], "calls": data.get("calls", True)}
 
 
 def load_listen():
@@ -5466,7 +5715,7 @@ def load_listen():
             data = clean_listen(json.load(fh))
     except (OSError, ValueError):
         return
-    LISTENER.talk, LISTENER.repeats = data["talk"], data["repeats"]
+    LISTENER.talk, LISTENER.repeats, LISTENER.calls = data["talk"], data["repeats"], data["calls"]
 
 
 def config_text(v, text=""):

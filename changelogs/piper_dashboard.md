@@ -1,6 +1,19 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_5_20261226.py`.
+Current file: `piper_dashboard_v0_10_6_20261226.py`.
+
+## 0.10.6 (2026-12-26)
+
+Call signs and Q codes in incoming text. This is a release.
+
+- **Call signs are put back together.** Letters, phonetics, digits and sound-alike words that form a call sign are joined: `Kilo Delta Eight Papa Golf Kilo` becomes `KD8PGK`, `KB to XYZ` becomes `KB2XYZ`. Overseas forms count too (`G4ABC`, `DL1XYZ`, `2E0ABC`). A call sign always has a digit.
+- **A guess never replaces the text.** It follows in parentheses: `an 8FAL (N8FAL?)`. Only what is certain is written straight in.
+- **Q codes work the same way,** from the list on the Talk tab: `Q S L` becomes `QSL`; `cue are em` becomes `cue are em (QRM?)`.
+- **Checked against known calls:** the node's AllStarLink list (`/var/lib/asterisk/astdb.txt`, read again only when it changes) and calls already heard since Pi-Piper started. A match counts as certain; without one, a joined sound-alike is a guess.
+- A call with its first letters missing (`4ABC`) is guessed (`4ABC (G4ABC?)`) when exactly one call on the list ends that way.
+- A call one sound-alike letter away from one heard twice or more shows both: `N8SAL (N8FAL?)`. The heard text is never replaced by it.
+- Point at a line to see what was heard before a change. **Fix call signs and Q codes** (on at first) on the Incoming card turns it off; it is saved on the node.
+- Ordinary words are left alone: a run made mostly of sound-alike words is never joined, nor are sizes, times and Q codes (`an 8 foot`, `5 W`, `3 AM`, `QSL`).
 
 ## 0.10.5 (2026-12-26)
 
