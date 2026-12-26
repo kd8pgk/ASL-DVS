@@ -271,6 +271,7 @@ jobs:
           FULL: ${{ github.event_name == 'schedule' && '--all' || '' }}
         run: |
           case "$BASE_SHA" in 0000000000000000000000000000000000000000) BASE_SHA=origin/main ;; esac
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then BASE_SHA=$(git rev-parse HEAD^1); fi
           python ci/check_repo.py --base "$BASE_SHA" $FULL
       - name: Install Playwright and Chromium
         run: |
