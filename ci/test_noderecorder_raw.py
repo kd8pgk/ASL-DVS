@@ -4,6 +4,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -404,6 +405,101 @@ class RecordingFiles(unittest.TestCase):
         for header, want in (("bytes=0-", (0, 9)), ("bytes=2-4", (2, 4)), ("bytes=-3", (7, 9)), ("bytes=5-99", (5, 9)),
                              ("bytes=10-", ()), ("bytes=4-2", ()), ("", None), (None, None), ("bytes=-", None), ("bytes=0-1,3-4", None)):
             self.assertEqual(nr.byte_range(header, 10), want, header)
+
+
+POPUP_JS = r"""
+const {chromium} = require(process.argv[2]);
+(async () => {
+  const b = await chromium.launch(), out = [];
+  for (const [ask, press, ok] of [[false, '', true], [true, 'pib-start', true], [true, 'pib-start', false], [true, 'pib-skip', true], [true, 'pib-cancel', true]]) {
+    const pg = await b.newPage({viewport: {width: 320, height: 480}}), posts = [];
+    await pg.route('**/api/**', (r) => {
+      const path = new URL(r.request().url()).pathname.replace(/^.*(?=\/api\/)/, '');
+      if (r.request().method() === 'POST') posts.push(path);
+      const body = {'/api/pibrary': {ok: true, ask: ask}, '/api/pibrary/start': {ok: ok, error: 'masked'},
+        '/api/recording/start': {ok: true, message: 'Recording.'}}[path] || {ok: false};
+      r.fulfill({status: 200, contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: JSON.stringify(body)});
+    });
+    await pg.route('http://nr.test/', (r) => r.fulfill({path: process.argv[3], contentType: 'text/html'}));
+    await pg.goto('http://nr.test/');
+    await pg.waitForTimeout(200);
+    await pg.evaluate(() => recStart());
+    let box = null;
+    if (press) {
+      box = await pg.evaluate(() => { const r = document.getElementById('pib-dlg').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; });
+      await pg.click('#' + press);
+    }
+    await pg.waitForTimeout(300);
+    out.push(Object.assign({posts: posts, box: box}, await pg.evaluate(() => ({open: document.getElementById('pib-dlg').open, msg: document.getElementById('pib-msg').textContent}))));
+    await pg.close();
+  }
+  await b.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+class PibraryQuestion(unittest.TestCase):
+    def check(self, state, own="", root="/srv/pibrary/media"):
+        with mock.patch.object(nr, "service_states", lambda units: {u: state for u in units}), \
+                mock.patch.object(nr, "pibrary_storage", lambda: {"root": root, "usb_uuid": ""}), \
+                mock.patch.object(nr, "_cfg_get", lambda k: own if k == "record_path" else nr.DEFAULT_CONFIG.get(k)):
+            return nr.pibrary_check()["ask"]
+
+    def test_when_it_asks(self):
+        self.assertTrue(self.check("inactive"))
+        self.assertTrue(self.check("failed"))
+        self.assertTrue(self.check("inactive", own="/srv/pibrary/media/audio/recordings"))
+        for state in ("active", "missing", "unknown"):
+            self.assertFalse(self.check(state), state)
+        self.assertFalse(self.check("inactive", own="/home/op/rec"))
+
+    def test_start(self):
+        calls = []
+
+        def fake(rc, state):
+            return (mock.patch.object(nr, "_systemctl", lambda *a, **k: calls.append(a) or nr.subprocess.CompletedProcess(a, rc, "", "masked")),
+                    mock.patch.object(nr, "service_states", lambda units: {u: state for u in units}))
+
+        for rc, state, ok in ((0, "active", True), (1, "inactive", False), (0, "failed", False)):
+            a, b = fake(rc, state)
+            with a, b, mock.patch.object(nr, "pibrary_storage", lambda: {"root": "/srv/pibrary/media", "usb_uuid": ""}):
+                self.assertEqual(nr.pibrary_start()["ok"], ok)
+        self.assertEqual(calls, [("start", "pibrary.service")] * 3)
+
+    def test_start_waits_for_the_library_drive(self):
+        states = [("/mnt/pibrary-usb", "")] * 2 + [("", "")] * 3
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(nr, "_systemctl", lambda *a, **k: nr.subprocess.CompletedProcess(a, 0, "", "")), \
+                mock.patch.object(nr, "service_states", lambda units: {u: "active" for u in units}), \
+                mock.patch.object(nr, "pibrary_storage", lambda: {"root": "/mnt/pibrary-usb/pibrary", "usb_uuid": "AA"}), \
+                mock.patch.object(nr, "DEV_BY_UUID", d), \
+                mock.patch.object(nr, "library_drive", lambda pib: states.pop(0)):
+            open(os.path.join(d, "AA"), "w").close()
+            self.assertEqual(nr.pibrary_start()["message"], "Pibrary is running.")
+
+    def test_popup(self):
+        module = os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE", "playwright")
+        if not shutil.which("node") or subprocess.run(["node", "-e", "require(process.argv[1])", module], capture_output=True).returncode:
+            self.skipTest("playwright is not installed")
+        html = nr.render_page(False, False)
+        with tempfile.TemporaryDirectory() as t:
+            with open(os.path.join(t, "p.html"), "wb") as fh:
+                fh.write(html if isinstance(html, bytes) else html.encode())
+            with open(os.path.join(t, "t.js"), "w") as fh:
+                fh.write(POPUP_JS)
+            r = subprocess.run(["node", os.path.join(t, "t.js"), module, os.path.join(t, "p.html")],
+                               capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = nr.json.loads(r.stdout)
+        start, pib = "/api/recording/start", "/api/pibrary/start"
+        self.assertEqual([x["posts"] for x in rows], [[start], [pib, start], [pib], [start], []])
+        self.assertEqual([x["open"] for x in rows], [False, False, True, False, False])
+        self.assertIn("masked", rows[2]["msg"])
+        for x in rows[1:]:
+            self.assertGreaterEqual(min(x["box"][:2]), 7.5)
+            self.assertLessEqual(x["box"][2], 312.5)
+            self.assertLessEqual(x["box"][3], 472.5)
 
 
 class RecordNowSays(unittest.TestCase):

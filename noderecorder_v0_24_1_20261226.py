@@ -8792,6 +8792,32 @@ def recorder_status():
             "elapsed": cur.get("elapsed", 0), "file": cur.get("file", "")}
 
 
+PIBRARY_SERVICE = "pibrary.service"
+PIBRARY_START_SEC = 70
+PIBRARY_DRIVE_SEC = 20
+
+
+def pibrary_check():
+    state = service_states([PIBRARY_SERVICE])[PIBRARY_SERVICE]
+    own, root = _cfg_get("record_path"), pibrary_storage()["root"] or RECORD_DEFAULT_ROOT
+    used = not own or _inside(own, os.path.normpath(root))
+    return {"ok": True, "state": state, "ask": used and state in ("inactive", "failed", "activating", "deactivating")}
+
+
+def pibrary_start(body=None):
+    r = _systemctl("start", PIBRARY_SERVICE, timeout=PIBRARY_START_SEC)
+    if r.returncode != 0 or service_states([PIBRARY_SERVICE])[PIBRARY_SERVICE] != "active":
+        why = (r.stderr or r.stdout or "it is not running").strip()[:200]
+        log_event(f"Pibrary could not be started: {why}", "err")
+        return {"ok": False, "error": f"Pibrary did not start: {why}"}
+    pib = pibrary_storage()
+    end = time.monotonic() + PIBRARY_DRIVE_SEC
+    while library_drive(pib)[0] and os.path.exists(os.path.join(DEV_BY_UUID, pib["usb_uuid"])) and time.monotonic() < end:
+        time.sleep(0.5)
+    log_event("Pibrary started from Node Recorder", "ok")
+    return {"ok": True, "message": "Pibrary is running." + (" " + storage_pick()["notice"] if library_drive(pib)[0] else "")}
+
+
 MANUAL_MAX_SEC = 4 * 3600
 
 
@@ -8983,7 +9009,8 @@ code{background:var(--card2);border:1px solid var(--line);border-radius:4px;padd
 .tr-row{border-top:1px solid var(--line);padding:8px 0}.tr-row .row{margin:6px 0 0}
 .tr-top{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}.tr-name{font-weight:700;overflow-wrap:anywhere}
 .tr-row p{margin:3px 0}.tr-calls{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}.tr-heard{margin:4px 0;width:auto}.tr-heard td{padding:1px 12px 1px 0}
-dialog.setup-dlg{box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto}
+dialog.setup-dlg::backdrop{background:rgba(0,0,0,.6)}
+dialog.setup-dlg{box-sizing:border-box;width:560px;background:var(--card);color:var(--text);border:1px solid var(--accent);border-radius:12px;padding:16px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto}
 #conv-term,#trs-term{max-height:260px;overflow:auto;margin:6px 0;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#05080f;color:#c8f7c5;border:1px solid var(--line);border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-all}
 #log .err{color:var(--red)}#log .warn{color:var(--amber)}#log .ok{color:var(--accent)}
 .hidden{display:none !important}
@@ -10846,6 +10873,24 @@ async function loadRecordings() {
 }
 async function recStart() {
   $('rec-start').disabled = true;
+  const p = await api('/api/pibrary');
+  if (!p.ok || !p.ask) { recGo(); return; }
+  $('pib-start').disabled = $('pib-skip').disabled = $('pib-cancel').disabled = false;
+  note('pib-msg', '', '');
+  if (!$('pib-dlg').open) $('pib-dlg').showModal();
+  $('rec-start').disabled = false;
+}
+async function pibStart() {
+  $('pib-start').disabled = $('pib-skip').disabled = $('pib-cancel').disabled = true;
+  note('pib-msg', '', 'Starting Pibrary. This can take up to a minute...');
+  const d = await post('/api/pibrary/start', {});
+  $('pib-start').disabled = $('pib-skip').disabled = $('pib-cancel').disabled = false;
+  if (!d.ok) { note('pib-msg', 'err', d.error || 'Pibrary did not start.'); return; }
+  $('pib-dlg').close();
+  recGo();
+}
+async function recGo() {
+  $('rec-start').disabled = true;
   const e = schedFormEntry();
   setMsg('rec-msg', await post('/api/recording/start', {entry: {name: e.name, target: e.target, format: e.format}}));
   loadSchedule();
@@ -10941,6 +10986,10 @@ function initPage() {
   $('sc-special').addEventListener('change', schedKindShow);
   $('sc-record').addEventListener('change', schedRecordUi);
   $('rec-stop').addEventListener('click', recStop);
+  $('pib-start').addEventListener('click', pibStart);
+  $('pib-skip').addEventListener('click', () => { $('pib-dlg').close(); recGo(); });
+  $('pib-cancel').addEventListener('click', () => $('pib-dlg').close());
+  $('pib-dlg').addEventListener('cancel', (ev) => { if ($('pib-cancel').disabled) ev.preventDefault(); });
   $('rn-remove').addEventListener('click', recNodeDisable);
   $('rn-old-remove').addEventListener('click', oldNodesRemove);
   $('nw-add').addEventListener('click', nwAdd);
@@ -11434,6 +11483,12 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <button id="nav-setup" type="button">__ICON_SETUP__Setup</button>
 </nav>
 <script>__JS__</script>
+<dialog id="pib-dlg" class="setup-dlg" aria-labelledby="pib-title">
+<h2 id="pib-title">Pibrary is not running</h2>
+<p>Pibrary keeps the recordings library. While it is stopped its library drive may not be mounted, and you cannot play recordings there. Nothing is being recorded yet.</p>
+<div class="row"><button id="pib-start" class="btn primary" type="button">Start Pibrary and record</button><button id="pib-skip" class="btn" type="button">Record without it</button><button id="pib-cancel" class="btn" type="button">Cancel</button></div>
+<div id="pib-msg" class="msg"></div>
+</dialog>
 <dialog id="setup-dlg" class="setup-dlg" aria-labelledby="setup-title">
 <h2 id="setup-title">Set up Node Recorder</h2>
 <p>Node Recorder needs this change to <code>rpt.conf</code> before it can record through this node:</p>
@@ -11591,6 +11646,7 @@ _POST_ACTIONS = {
     "/api/schedule/remove": (schedule_remove, ()),
     "/api/recording/start": (recording_start, (ValueError,)),
     "/api/recording/stop": (lambda b: recording_stop(), ()),
+    "/api/pibrary/start": (pibrary_start, ()),
     "/api/schedule/dryrun": (schedule_dry_run, (ValueError,)),
     "/api/recnode/disable": (lambda b: rec_node_disable(), (OSError,)),
     "/api/oldnodes/remove": (old_private_remove, (OSError,)),
@@ -11842,6 +11898,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, disconnect_all_status())
             elif path == "/api/storage":
                 self._json(200, storage_view())
+            elif path == "/api/pibrary":
+                self._json(200, pibrary_check())
             elif path == "/api/recordings":
                 self._json(200, recordings_view())
             elif path == "/api/recordings/file":
