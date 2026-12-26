@@ -109,6 +109,13 @@
   to the left near an edge, and scrolls when still too tall; each app's smoke
   or page test checks it at its smallest window. Node Controller Desktop has it
   since 0.16.0; every other app and tool gets it in its next release.
+- **Install cards have a Reset button** (the owner's rule, 2026-12-26). Every
+  install card in the suite gets a **Reset** button for a failed or stopped
+  install. It asks first, removes what that install left behind and sets the
+  steps back to Not run; it never touches a working install or the user's own
+  files. There is no separate round for this: whenever a component is worked
+  on, look for an install card in it and add the button in that release.
+  Pi-Piper has it since 0.15.0.
 - **Login focus** (the owner's rule, 2026-12-23). Whenever a login screen
   shows, the cursor goes to its password box. Each app with a login takes
   `login_focus_inject` from `shared/confio.py` (and its `USED_BY` entry) in

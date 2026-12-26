@@ -1,6 +1,22 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_14_0_20261226.py`.
+Current file: `piper_dashboard_v0_15_0_20261226.py`.
+
+## 0.15.0 (2026-12-26)
+
+The install card from 0.14.0 now covers every install in Pi-Piper.
+
+- **Piper engine (Run tab):** Install piper-tts opens the card with five steps: check, Python tools, Python folder, piper-tts, try it. A piper-tts that is already on the computer is still found and used.
+- **Voices (Run tab):** Install starts the download at once and shows it in the card. A dropped line carries on where it was, and the file's checksum is checked at the end. Before, a drop threw the file away.
+- **Learning tab models** (small.en, large-v3-turbo, medium.en) use the card too. The Whisper engine is installed with them when it is missing. The Learning tab still opens only on the PC itself.
+- **The card opens where you pressed Install,** and opens again after a page reload while an install runs.
+- **pip installs** (piper-tts and sherpa-onnx) try again up to three times when the line drops, keep the files that finished, and show the percentage where pip can report it.
+- **Reset** (was Start over) clears a failed or stopped install. It asks first, deletes what that install downloaded, and sets every step back to Not run. The Piper folder is deleted only if Pi-Piper made it.
+- An install whose last step, Try it, failed now shows Failed, not Installed, so it can be continued or reset.
+- When a repeated install starts, the steps still to come show Not run.
+- The voice list says why it did not download.
+- The Run tab's old job log and Copy last 200 are gone: the card has both. Download log stays.
+- Removed routes: `/api/install/engine`, `/api/install/voice` and `/api/learn/model`. The page uses `/api/speech/install` for all of them.
 
 ## 0.14.0 (2026-12-26)
 
