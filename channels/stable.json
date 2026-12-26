@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "e694dd8baae29c1508607ae079d87735b983b7b6",
-   "commit": "8246bda09ad5df78ed7cb18593de8e1225386abe",
-   "file": "44helper_v0_1_100_20261222.py",
-   "landed": "2026-12-22T14:03:26Z",
-   "promoted": "2026-12-25T14:03:26Z",
+   "blob": "a16dcac45d80da60fefbcaff93d34042b44bebaa",
+   "commit": "8bc7aa3e55adf4f715246c8b1f2ec54e155b313b",
+   "file": "44helper_v0_1_106_20261222.py",
+   "landed": "2026-12-23T00:27:43Z",
+   "promoted": "2026-12-26T00:27:43Z",
    "reason": "count",
-   "version": "0.1.100"
+   "version": "0.1.106"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -56,13 +56,13 @@
    "version": "2.126.0"
   },
   "lastheard": {
-   "blob": "479559eefe5bd20526503de14cd57e963ae20afc",
-   "commit": "cbbe070e43723479d2a0628cb714dde9e5bef41f",
-   "file": "lastheard_v0_80_0_20261222.py",
-   "landed": "2026-12-22T18:01:07Z",
-   "promoted": "2026-12-25T18:01:07Z",
+   "blob": "1dfd3277ee27a9ef537514f0c3297d7e927df288",
+   "commit": "0514bbaec6463c53e6cae9d7010a43635d222dbc",
+   "file": "lastheard_v0_81_0_20261222.py",
+   "landed": "2026-12-22T23:38:37Z",
+   "promoted": "2026-12-25T23:38:37Z",
    "reason": "count",
-   "version": "0.80.0"
+   "version": "0.81.0"
   },
   "nodecontrol": {
    "blob": "8a90b4e4d34c218668cd49f230c049972f91f9ad",
