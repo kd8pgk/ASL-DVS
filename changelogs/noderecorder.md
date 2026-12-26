@@ -1,6 +1,13 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_24_1_20261226.py`. Newest entries first.
+Current file: `noderecorder_v0_25_0_20261226.py`. Newest entries first.
+
+## 0.25.0 (2026-12-26)
+
+- **Live audio for Pi-Piper.** Pi-Piper 0.17.0 can write incoming text from Node Recorder when Node Talker is not running. New local routes `/api/local/rx` (received audio in short clips), `/api/local/level` (the level, and what is missing when there is no audio) and `/api/local/keyups` (who keyed up). They answer only on this computer and only with the suite's local key. Clips are kept in memory, and only while Pi-Piper asks for them.
+- **Node 1921 stays linked while Node Talker is stopped.** Node Talker unlinks the audio node when it stops, and Node Recorder left it alone when Node Talker had added it, so recordings had no audio until Node Talker ran again. Node Recorder now links it within about 20 seconds. It still leaves the link to Node Talker while that runs, and never touches a node 1921 that neither tool added.
+- **Reset install** on the two install cards (speech engine and recording encoders) on the Setup tab. It shows after a failed install, or when an install was cut off and left files behind. It asks first, removes the unfinished downloads and build files, clears the output, and leaves an installed engine, its models, the encoders and the recordings alone. New routes `POST /api/convert/reset` and `POST /api/transcripts/reset` (login required).
+- `RxClips`, `KeyLog`, `keyup_kind`, `echolink_call` and `local_keyups` are exact copies of Node Talker 0.17.21's (`PY_COPIES`).
 
 ## 0.24.1 (2026-12-26)
 

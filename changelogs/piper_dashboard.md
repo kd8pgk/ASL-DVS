@@ -1,6 +1,18 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_16_0_20261226.py`.
+Current file: `piper_dashboard_v0_17_0_20261226.py`.
+
+## 0.17.0 (2026-12-26)
+
+**Live text without Node Talker.** The Talk tab needs Node Talker or Node Recorder now, not Node Talker only.
+
+- **Incoming audio** comes from Node Talker when it runs, else from Node Recorder 0.25.0. When one stops and the other runs, Pi-Piper changes over by itself. With neither, the Talk tab says to start one of them; with an older Node Recorder it says to update it.
+- **Who keyed up** comes from the same tool. Last Heard adds DMR callers and stations behind a hub, as before.
+- **Send without Node Talker.** The message is made into a clip and played on the node picked under **Play on node** on the Settings tab, the way the Run tab plays a clip. With no node picked, it says so and puts the text back. The on-air limit of the Run tab applies.
+- **It waits for a clear channel** when Node Recorder runs, as it does with Node Talker. With neither tool running it cannot tell, and sends at once.
+- **Stop** ends a message that is playing (app_rpt's `cop 24`, which also ends any other announcement on that node).
+- **Its own voice is not incoming text.** A clip Pi-Piper plays on the node comes back in the received audio. That part is cut out, does not flash as a signal, and is left out on the Learning tab. This also covers clips played from the Run tab.
+- With Node Talker running, sending works as before.
 
 ## 0.16.0 (2026-12-26)
 

@@ -179,6 +179,8 @@ jobs:
         run: python3 ci/test_noderecorder_zello.py
       - name: Key-up tracking tests (Node Recorder)
         run: python3 ci/test_noderecorder_keyups.py
+      - name: Received audio and key-ups for Pi-Piper (Node Recorder)
+        run: python3 ci/test_noderecorder_live.py
       - name: Slow link tests (Pibrary)
         run: python3 ci/test_pibrary_slowlink.py
       - name: Login session and lockout rules (shared code)

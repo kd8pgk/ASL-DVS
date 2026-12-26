@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 
 import argparse
 import configparser
@@ -723,6 +723,63 @@ def talker_call(path, body, ctype, timeout=20):
     return tool_call("nodetalker", "Node Talker", path, body, ctype, timeout)
 
 
+AUDIO_TOOLS = (("nodetalker", "Node Talker"), ("noderecorder", "Node Recorder"))
+NO_AUDIO = "Start Node Talker or Node Recorder to get incoming audio."
+
+
+def audio_tool():
+    running = tool_ports(TOOLS_DIR)
+    return next((t for t in AUDIO_TOOLS if t[0] in running), None)
+
+
+OWN_TAIL_SEC = 1.5
+OWN_LEAST_BYTES = 8000
+
+
+class OwnVoice:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.spans = []
+        self.node = ""
+
+    def start(self, node, began, end):
+        with self.lock:
+            self.node = node
+            self.spans = self.spans[-20:] + [[began, end]]
+
+    def stop(self, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            if self.spans:
+                self.spans[-1][1] = min(self.spans[-1][1], now)
+
+    def sending(self, now=None, tail=0.0):
+        now = time.time() if now is None else now
+        with self.lock:
+            return bool(self.spans) and self.spans[-1][0] <= now < self.spans[-1][1] + tail
+
+    def cut(self, clip):
+        cid, when, pcm = clip
+        with self.lock:
+            spans = [(a, b + OWN_TAIL_SEC) for a, b in self.spans]
+        for a, b in spans:
+            end = when + len(pcm) / 16000.0
+            if end <= a or when >= b:
+                continue
+            head = pcm[:max(0, int((a - when) * 8000)) * 2]
+            tail = pcm[max(0, int((b - when) * 8000)) * 2:]
+            if len(tail) > len(head):
+                when, pcm = max(when, b), tail
+            else:
+                pcm = head
+        if len(pcm) == len(clip[2]):
+            return clip
+        return (cid, when, pcm) if len(pcm) >= OWN_LEAST_BYTES else None
+
+
+OWN = OwnVoice()
+
+
 RADIO_TX_PEAK = 16384.0
 
 
@@ -1313,20 +1370,23 @@ def run_stt(engine, pcm, careful=False):
     return unloop(re.sub(r"\[[^\]]*\]", "", text).strip(), len(pcm) / 16000.0)
 
 
-def talker_level(quiet, floor):
-    info = tool_ports(TOOLS_DIR).get("nodetalker")
-    if not info:
-        return {"ok": False, "reason": "Node Talker is not running on this node."}
-    ok, d = talker_call("/api/local/level", json.dumps({"quiet": quiet, "floor": floor}), "application/json", timeout=3)
-    if not ok:
-        return {"ok": False, "reason": d["error"]}
-    return {"ok": True, "keyed": bool(d.get("keyed")), "level": int(d.get("level", 0)), "pause": int(d.get("pause", 0))}
+def radio_level(quiet, floor):
+    tool = audio_tool()
+    if tool is None:
+        return {"ok": False, "reason": NO_AUDIO}
+    ok, d = tool_call(*tool, "/api/local/level", json.dumps({"quiet": quiet, "floor": floor}), "application/json", timeout=3)
+    if not ok or d.get("problem"):
+        return {"ok": False, "reason": d["error"] if not ok else str(d["problem"])[:200]}
+    return {"ok": True, "keyed": bool(d.get("keyed")) and not OWN.sending(tail=OWN_TAIL_SEC), "level": int(d.get("level", 0)),
+            "pause": int(d.get("pause", 0))}
 
 
-def talker_clip(after, quiet=3, floor=750, net=False):
-    info = tool_ports(TOOLS_DIR).get("nodetalker")
+def radio_clip(after, quiet=3, floor=750, net=False):
+    tool = audio_tool()
+    info = tool_ports(TOOLS_DIR).get(tool[0]) if tool else None
     if not info:
-        return None, "Node Talker is not running on this node."
+        return None, NO_AUDIO
+    name = tool[1]
     try:
         with open(LOCAL_KEY_PATH, "r", encoding="ascii") as f:
             key = f.read().strip()
@@ -1343,13 +1403,13 @@ def talker_clip(after, quiet=3, floor=750, net=False):
             conn.close()
         if resp.status != 200:
             if resp.status == 404 or b"X-Requested-With" in raw:
-                return None, "Update Node Talker: this version does not hand over received audio."
-            return None, "Node Talker answered HTTP %d" % resp.status
+                return None, "Update %s: this version does not hand over received audio." % name
+            return None, "%s answered HTTP %d" % (name, resp.status)
         if not kind.startswith("application/octet-stream"):
             return None, ""
         return (int(cid), float(when), raw), ""
     except (OSError, UnicodeDecodeError, ValueError, http.client.HTTPException) as e:
-        return None, "Node Talker did not answer: %s" % e
+        return None, "%s did not answer: %s" % (name, e)
 
 
 CALLER_KEEP_SEC = 150
@@ -1388,7 +1448,8 @@ class WhoKeyed:
         self.keyups = []
         self.rows = []
         self.nodes = {}
-        self.notes = {"nodetalker": "off", "lastheard": "off"}
+        self.source = AUDIO_TOOLS[0]
+        self.notes = {"nodetalker": "off", "noderecorder": "off", "lastheard": "off"}
         self.not_before = {}
         self.cards = {}
 
@@ -1414,7 +1475,8 @@ class WhoKeyed:
         if not self.on:
             return
         since = time.time() - CALLER_KEEP_SEC
-        d = self.ask("nodetalker", "Node Talker", "/api/local/keyups", {"since": since})
+        self.source = audio_tool() or AUDIO_TOOLS[0]
+        d = self.ask(*self.source, "/api/local/keyups", {"since": since})
         if d is not None:
             now = time.time()
             with self.lock:
@@ -1422,7 +1484,7 @@ class WhoKeyed:
                 self.nodes.update({k["node"]: k["end"] or now for k in self.keyups if k["kind"] in ("asl", "echolink")})
                 self.nodes = {n: t for n, t in self.nodes.items() if now - t < CALLER_HUB_SEC}
             if d.get("ready") is False:
-                self.notes["nodetalker"] = str(d.get("reason") or "Asterisk does not answer")[:200]
+                self.notes[self.source[0]] = str(d.get("reason") or "Asterisk does not answer")[:200]
         if heard:
             d = self.ask("lastheard", "Last Heard", "/api/local/callers", {"since": since, "nodes": sorted(self.nodes)})
             if d is not None:
@@ -1434,19 +1496,20 @@ class WhoKeyed:
             return any(not k["end"] or time.time() - k["end"] < 40 for k in self.keyups)
 
     def works(self):
-        return self.on and not (self.notes["nodetalker"] and self.notes["lastheard"])
+        return self.on and not (self.notes[self.source[0]] and self.notes["lastheard"])
 
     def note(self):
-        talker, heard = self.notes["nodetalker"], self.notes["lastheard"]
+        name = self.source[1]
+        keys, heard = self.notes[self.source[0]], self.notes["lastheard"]
         if not self.on:
             return ""
         out = []
-        if not talker or not heard:
+        if not keys or not heard:
             out.append("Who keyed up comes from %s." % " and ".join(
-                n for n, bad in (("Node Talker", talker), ("Last Heard", heard)) if not bad))
-        if talker and talker != "off":
-            out.append("Update Node Talker to see which linked node keyed up." if talker == "old"
-                       else "Node Talker cannot see key-ups: %s." % talker.rstrip("."))
+                n for n, bad in ((name, keys), ("Last Heard", heard)) if not bad))
+        if keys and keys != "off":
+            out.append("Update %s to see which linked node keyed up." % name if keys == "old"
+                       else "%s cannot see key-ups: %s." % (name, keys.rstrip(".")))
         if heard:
             out.append({"old": "Update Last Heard for DMR callers and stations behind a hub.",
                         "off": "Start Last Heard for DMR callers and stations behind a hub."}.get(heard, heard.rstrip(".") + "."))
@@ -1512,16 +1575,16 @@ class WhoKeyed:
         if key is None:
             return None
         if key["kind"] == "local":
-            return {"call": "", "name": "", "tag": "local radio", "tip": "A radio on this node. From Node Talker.", "rank": 1}
+            return {"call": "", "name": "", "tag": "local radio", "tip": "A radio on this node. From %s." % self.source[1], "rank": 1}
         if key["kind"] == "echolink":
             num = str(int(key["node"][1:])) if key["node"].isdigit() else key["node"]
-            return {"call": key["call"], "name": "", "tag": "EchoLink " + num, "tip": "From Node Talker.", "rank": 1}
+            return {"call": key["call"], "name": "", "tag": "EchoLink " + num, "tip": "From %s." % self.source[1], "rank": 1}
         if key["kind"] == "private":
-            return {"call": "", "name": "", "tag": "node " + key["node"], "tip": "A private node. From Node Talker.", "rank": 1}
+            return {"call": "", "name": "", "tag": "node " + key["node"], "tip": "A private node. From %s." % self.source[1], "rank": 1}
         if key["kind"] == "asl":
             call, where = self.card(key["node"])
             return {"call": call, "name": "", "tag": "node " + key["node"], "rank": 1,
-                    "tip": "The linked node that keyed up%s. From Node Talker." % (": " + where if where else "")}
+                    "tip": "The linked node that keyed up%s. From %s." % (": " + where if where else "", self.source[1])}
         return None
 
 
@@ -1624,11 +1687,16 @@ class Listener:
     def fetch(self, after):
         extra = {"net": True} if self.net else {}
         while True:
-            clip, note = talker_clip(max(after, self.passed), self.quiet, self.floor, **extra)
+            clip, note = radio_clip(max(after, self.passed), self.quiet, self.floor, **extra)
             with self.lock:
                 self.note = note
-            if clip is None or not self.kerchunk(clip):
-                return clip
+            if clip is None:
+                return None
+            said = OWN.cut(clip)
+            if said is None:
+                self.journal(clip[1], clip[1] + len(clip[2]) / 16000.0, "", "", "own")
+            elif not self.kerchunk(said):
+                return said
             self.passed = clip[0]
 
     def kerchunk(self, clip):
@@ -3353,7 +3421,8 @@ class Learn:
         if not sure:
             shift = 0.0
         spans = [(a + shift, b + shift) for a, b in spans]
-        todo = [(a, b, d) for (a, b), d in zip(spans, lines) if b > 0.2 and a < secs - 0.2]
+        todo = [(a, b, d) for (a, b), d in zip(spans, lines)
+                if b > 0.2 and a < secs - 0.2 and d["why"] != "own"]
         if sure:
             todo += [(a, b, {"raw": "", "text": "", "why": "missed"}) for a, b in learn_gaps(levels, spans, floor)[:300]]
         if not todo:
@@ -3479,6 +3548,47 @@ LEARN = Learn()
 
 def radio_enabled():
     return bool(CFG.get("radio_nodes")) and bool(CFG.get("radio_sounds"))
+
+
+def asterisk_says(command):
+    try:
+        r = subprocess.run([CFG["asterisk"], "-rx", command], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise RuntimeError("%s: %s" % (type(e).__name__, e)) from e
+    if r.returncode != 0:
+        raise RuntimeError("asterisk failed: " + (r.stderr or r.stdout).strip()[-200:])
+    if "No such command" in r.stdout + r.stderr:
+        raise RuntimeError("Nothing was played: Asterisk does not have app_rpt loaded (it answered 'No such command').")
+    return r.stdout.strip()[-200:]
+
+
+def play_on_node(node, ext, data, secs):
+    sd = Path(CFG["radio_sounds"])
+    with RADIO_LOCK:
+        for old in sd.glob(RADIO_BASE + ".*"):
+            old.unlink()
+        tmp = sd / (RADIO_BASE + ".part")
+        tmp.write_bytes(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, sd / (RADIO_BASE + ext))
+        began = time.time()
+        said = asterisk_says("rpt playback %s %s" % (node, sd / RADIO_BASE))
+        OWN.start(node, began, time.time() + secs)
+    return said
+
+
+def node_direct():
+    return "nodetalker" not in tool_ports(TOOLS_DIR)
+
+
+def direct_refused():
+    if not radio_enabled():
+        return 403, "Start Node Talker, or pick a node under Play on node on the Settings tab to send without it."
+    if OWN.sending():
+        return 409, "A message is already being sent."
+    if radio_level(None, None).get("keyed"):
+        return 409, "The channel is busy."
+    return None
 
 
 JOB_LOCK = threading.Lock()
@@ -4453,7 +4563,7 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <div class="checks">
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
-<label class="checkline" title="Shows the call sign beside the time. Node Talker knows the linked node, Last Heard adds DMR callers and stations behind a hub. AllStarLink names the node, not the person, so the node number shows too. Saved on the node."><input id="rxwho" type="checkbox" checked> Show who keyed up</label>
+<label class="checkline" title="Shows the call sign beside the time. Node Talker or Node Recorder knows the linked node, Last Heard adds DMR callers and stations behind a hub. AllStarLink names the node, not the person, so the node number shows too. Saved on the node."><input id="rxwho" type="checkbox" checked> Show who keyed up</label>
 <label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Turn it off if the text falls behind. Saved on the node."><input id="rxcalls" type="checkbox" checked> Sound-alikes (call signs and Q codes)</label>
 <label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
 <label class="checkline" title="Shows [?] in place of words that do not belong on the air. Set the list on Settings. Saved on the node."><input id="rxmask" type="checkbox" checked> Hide out-of-place words</label>
@@ -4587,7 +4697,7 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 </fieldset>
 <fieldset><legend>Play on node (transmits)</legend>
 <label for="cf-nodes">Node to play on</label><select id="cf-nodes"></select>
-<div class="small">A clip played on a node may only be heard on that node. Node Talker's node has no radio of its own: try one clip, and pick your main node if you hear nothing.</div>
+<div class="small">Send on the Talk tab uses this node too when Node Talker is not running. A clip played on a node may only be heard on that node. Node Talker's node has no radio of its own: try one clip, and pick your main node if you hear nothing.</div>
 <label for="cf-sounds-pick">Folder Asterisk plays clips from</label><select id="cf-sounds-pick"></select>
 <input id="cf-sounds" type="text" maxlength="300" hidden>
 <label for="cf-maxs">Longest clip on air (seconds)</label><input id="cf-maxs" type="number" min="1" max="600">
@@ -5066,7 +5176,8 @@ function reqBody() {
     length_scale: parseFloat($('ls').value),
     noise_scale: parseFloat($('ns').value),
     noise_w_scale: parseFloat($('nw').value),
-    lead: parseFloat($('lead').value)
+    lead: parseFloat($('lead').value),
+    node: $('node').value
   };
   if ($('src').value === 'text') b.text = $('txt').value;
   else b.file = $('file').value;
@@ -6825,7 +6936,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/level":
             query = parse_qs(urlparse(self.path).query)
             quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
-            self._json(200, talker_level(int(quiet) if quiet.isdigit() else None,
+            self._json(200, radio_level(int(quiet) if quiet.isdigit() else None,
                                          int(floor) if floor.isdigit() else None))
         elif path == "/api/rx":
             query = parse_qs(urlparse(self.path).query)
@@ -7341,26 +7452,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "export to ulaw, sln or 8k wav first"})
         if secs > CFG["radio_max_seconds"]:
             return self._json(400, {"error": "%.0f s exceeds the %d s on-air limit" % (secs, CFG["radio_max_seconds"])})
-        sd = Path(CFG["radio_sounds"])
-        with RADIO_LOCK:
-            try:
-                for old in sd.glob(RADIO_BASE + ".*"):
-                    old.unlink()
-                dst = sd / (RADIO_BASE + src.suffix.lower())
-                tmp = sd / (RADIO_BASE + ".part")
-                shutil.copyfile(src, tmp)
-                os.chmod(tmp, 0o644)
-                os.replace(tmp, dst)
-                r = subprocess.run([CFG["asterisk"], "-rx", "rpt playback %s %s" % (node, sd / RADIO_BASE)],
-                                   capture_output=True, text=True, timeout=15)
-            except (OSError, subprocess.SubprocessError) as e:
-                return self._json(500, {"error": "%s: %s" % (type(e).__name__, e)})
-        if r.returncode != 0:
-            return self._json(500, {"error": "asterisk failed: " + (r.stderr or r.stdout).strip()[-200:]})
-        if "No such command" in r.stdout + r.stderr:
-            return self._json(500, {"error": "Nothing was played: Asterisk does not have app_rpt loaded "
-                                             "(it answered 'No such command')."})
-        self._json(200, {"ok": True, "seconds": round(secs, 1), "output": r.stdout.strip()[-200:]})
+        try:
+            said = play_on_node(node, src.suffix.lower(), src.read_bytes(), secs)
+        except (OSError, RuntimeError) as e:
+            return self._json(500, {"error": str(e)})
+        self._json(200, {"ok": True, "seconds": round(secs, 1), "output": said})
 
     def handle_voice_download(self):
         try:
@@ -7558,6 +7654,10 @@ class Handler(BaseHTTPRequestHandler):
         np = _numpy()
         if np is None:
             return self._json(500, {"error": "numpy is missing"})
+        direct = node_direct()
+        no = direct_refused() if direct else None
+        if no:
+            return self._json(no[0], {"error": no[1]})
         if not ENG.lock.acquire(timeout=5):
             return self._json(409, {"error": "engine busy"})
         audio = []
@@ -7580,14 +7680,39 @@ class Handler(BaseHTTPRequestHandler):
             ENG.lock.release()
         if cancelled:
             return self._json(200, {"cancelled": True})
-        lead = clamp_float(json.loads(raw.decode("utf-8")).get("lead"), 0.0, 5.0, 0.0)
-        ok, d = talker_call("/api/local/speak", bytes(int(lead * 8000) * 2) + radio_pcm(np, b"".join(audio), rate),
-                            "application/octet-stream")
+        req = json.loads(raw.decode("utf-8"))
+        lead = clamp_float(req.get("lead"), 0.0, 5.0, 0.0)
+        pcm = bytes(int(lead * 8000) * 2) + radio_pcm(np, b"".join(audio), rate)
+        if direct:
+            return self.send_direct(np, pcm, str(req.get("node") or ""))
+        ok, d = talker_call("/api/local/speak", pcm, "application/octet-stream")
         if not ok:
             return self._json(502, {"error": d["error"]})
         self._json(200, {"message": str(d.get("message", "")), "seconds": d.get("seconds", 0)})
 
+    def send_direct(self, np, pcm, node):
+        node = node if node in CFG["radio_nodes"] else CFG["radio_nodes"][0]
+        secs = len(pcm) / 16000.0
+        if secs > CFG["radio_max_seconds"]:
+            return self._json(400, {"error": "%.0f s exceeds the %d s on-air limit" % (secs, CFG["radio_max_seconds"])})
+        no = direct_refused()
+        if no:
+            return self._json(no[0], {"error": no[1]})
+        try:
+            play_on_node(node, ".ulaw", ulaw_encode(np, np.frombuffer(pcm, dtype="<i2")).tobytes(), secs)
+        except (OSError, RuntimeError) as e:
+            return self._json(502, {"error": str(e)})
+        self._json(200, {"message": "Playing on node %s (%.0f s)." % (node, secs), "seconds": round(secs, 1)})
+
     def handle_radio_tx_stop(self):
+        if node_direct():
+            if OWN.sending():
+                try:
+                    asterisk_says("rpt cmd %s cop 24 x" % OWN.node)
+                except RuntimeError as e:
+                    return self._json(502, {"error": str(e)})
+                OWN.stop()
+            return self._json(200, {"ok": True})
         ok, d = talker_call("/api/local/action", json.dumps({"action": "speak-stop"}), "application/json")
         if not ok:
             return self._json(502, {"error": d["error"]})
@@ -8266,12 +8391,13 @@ def run_selftests():
 
         def test_lead_silence_goes_ahead_of_the_voice(self):
             got = []
-            saved = M.talker_call
+            saved = (M.talker_call, M.tool_ports)
+            M.tool_ports = lambda run_dir=None: {"nodetalker": {"port": 1, "scheme": "https"}}
             M.talker_call = lambda path, body, ctype, timeout=20: (got.append(body), (True, {"seconds": 1.2}))[1]
             try:
                 c, j, _ = self.call("POST", "/api/radio/tx", {"voice": "a.onnx", "file": "t.txt", "lead": 1})
             finally:
-                M.talker_call = saved
+                M.talker_call, M.tool_ports = saved
             self.assertEqual((c, len(got[0]), got[0][:16000]), (200, 19200, bytes(16000)), j)
             self.assertEqual(M.stt_audio_ctx(5 * 16000), 768)
             self.assertEqual(M.stt_audio_ctx(20 * 16000), 1128)
@@ -8286,15 +8412,15 @@ def run_selftests():
             self.assertIn("ReadWritePaths=-" + os.path.dirname(M.CONFIG_PATH) + "\n", unit)
 
         def test_level_meter_goes_through_node_talker(self):
-            saved = (M.tool_ports, M.talker_call)
+            saved = (M.tool_ports, M.tool_call)
             M.tool_ports = lambda run_dir=None: {"nodetalker": {"port": 1, "scheme": "https"}}
-            M.talker_call = lambda path, body, ctype, timeout=20: (True, {"keyed": True, "level": 900, "pause": 400})
+            M.tool_call = lambda tool, name, path, body, ctype, timeout=20: (True, {"keyed": True, "level": 900, "pause": 400})
             try:
                 self.assertEqual(self.call("GET", "/api/level", auth=False)[0], 401)
                 c, j, _ = self.call("GET", "/api/level?quiet=15&floor=400")
                 self.assertEqual((c, j["level"], j["pause"], j["keyed"]), (200, 900, 400, True), j)
             finally:
-                M.tool_ports, M.talker_call = saved
+                M.tool_ports, M.tool_call = saved
 
         def test_talk_text_is_saved_on_the_node(self):
             self.assertIn(self.call("POST", "/api/talk/save", {"text": "x"}, auth=False)[0], (401, 403))
@@ -8305,9 +8431,9 @@ def run_selftests():
                 self.assertIn("hello", fh.read())
 
         def test_incoming_is_transcribed_once(self):
-            saved = (M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER)
+            saved = (M.radio_clip, M.run_stt, M.stt_engine, M.LISTENER)
             clips = [((7, 1000.0, b"\x00\x10" * 16000), ""), (None, "")]
-            M.talker_clip = lambda after, quiet, floor: clips.pop(0) if clips else (None, "")
+            M.radio_clip = lambda after, quiet, floor: clips.pop(0) if clips else (None, "")
             M.run_stt = lambda engine, pcm: "kilo delta eight"
             M.stt_engine = lambda: (("whisper-cli", "m.bin"), "")
             M.LISTENER = M.Listener()
@@ -8327,11 +8453,11 @@ def run_selftests():
                 self.assertEqual(self.call("GET", "/api/rx")[1]["available"], False)
             finally:
                 M.LISTENER.paused = True
-                M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
+                M.radio_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
 
         def test_sound_guess_follows_the_line(self):
-            saved = (M.talker_clip, M.run_stt)
-            M.talker_clip = lambda after, quiet, floor: (None, "")
+            saved = (M.radio_clip, M.run_stt)
+            M.radio_clip = lambda after, quiet, floor: (None, "")
             M.run_stt = lambda engine, data: "Net up fail"
             try:
                 ear, seen = M.Listener(), []
@@ -8354,7 +8480,7 @@ def run_selftests():
                 ear.step()
                 self.assertEqual((len(seen), ear.items[-1]["text"], ear.items[-1]["more"]), (6, "Net up fail", False))
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_learning_reads_both_text_kinds(self):
             text = ('{"t": 200.0, "e": 204.0, "raw": "hello", "text": "hello", "why": ""}\n{"t": 100, "e": 101, "why": "kerchunk"}\nnot json\n{"t": "x"}\n'
@@ -8458,8 +8584,8 @@ def run_selftests():
             self.assertEqual(m.hide("crotch"), "crotch")
             m.set({"on": True, "words": []})
             self.assertEqual(m.hide("crotch"), "crotch")
-            saved = (M.talker_clip, M.run_stt)
-            M.talker_clip, M.run_stt = lambda after, quiet, floor: (None, ""), lambda engine, data: "N8FAL on the crotch repeater"
+            saved = (M.radio_clip, M.run_stt)
+            M.radio_clip, M.run_stt = lambda after, quiet, floor: (None, ""), lambda engine, data: "N8FAL on the crotch repeater"
             try:
                 ear, kept, seen = M.Listener(), [], []
                 ear.journal, ear.held = lambda *a: kept.append(a[2:4]), (1, 100.0, b"\x00\x10" * 16000)
@@ -8469,18 +8595,18 @@ def run_selftests():
                 self.assertEqual((seen, ear.items[-1]["text"]), (["N8FAL on the [?] repeater"], "N8FAL on the [?] repeater"))
                 self.assertEqual(kept, [("N8FAL on the crotch repeater",) * 2])
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_kerchunks_are_not_transcribed(self):
             loud, hush = b"\x00\x10" * 160, b"\x10\x00" * 160
             pcm = lambda sound, secs: loud * round(sound * 50) + hush * round((secs - sound) * 50)
             self.assertAlmostEqual(M.sound_secs(pcm(0.4, 1.4), 750), 0.4)
             self.assertAlmostEqual(M.sound_secs(b"\x2c\x01" * 16000, 750), 2.0)
-            saved = (M.talker_clip, M.run_stt)
+            saved = (M.radio_clip, M.run_stt)
             feed = [(1, 100.0, pcm(0.2, 1.4)), (2, 110.0, pcm(1.0, 1.5)), (3, 120.0, pcm(0.4, 1.4)),
                     (4, 130.0, pcm(0.1, 6)), (5, 140.0, pcm(0.4, 6)), (6, 146.1, pcm(0.3, 1.0)), (7, 160.0, pcm(0.3, 1.0))]
             runs = []
-            M.talker_clip = lambda after, quiet, floor: (next((c for c in feed if c[0] > after), None), "")
+            M.radio_clip = lambda after, quiet, floor: (next((c for c in feed if c[0] > after), None), "")
             M.run_stt = lambda engine, data: runs.append(len(data) / 16000.0) or "words"
             try:
                 ear = M.Listener()
@@ -8495,7 +8621,7 @@ def run_selftests():
                     pass
                 self.assertEqual((round(sum(runs), 1), ear.skipped["kerchunks"]), (18.3, 0))
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_repeated_noise_words_are_dropped(self):
             f = M.RepeatFilter()
@@ -8508,8 +8634,8 @@ def run_selftests():
             self.assertFalse(f.drop("Go ahead.", 2, 0))
             self.assertFalse(any(f.drop("KD8PGK", 2, 0) for _ in range(5)))
             self.assertFalse(any(f.drop("(silence)", 2, 0) for _ in range(5)))
-            saved = (M.talker_clip, M.run_stt)
-            M.talker_clip = lambda after, quiet, floor: ((after + 1, 100.0 + after * 40, b"\x00\x10" * 16000) if after < 4 else None, "")
+            saved = (M.radio_clip, M.run_stt)
+            M.radio_clip = lambda after, quiet, floor: ((after + 1, 100.0 + after * 40, b"\x00\x10" * 16000) if after < 4 else None, "")
             M.run_stt = lambda engine, data: "I'm going."
             try:
                 for on, want in ((True, ["done", "done"] + ["dropped"] * 2), (False, ["done"] * 4)):
@@ -8523,7 +8649,7 @@ def run_selftests():
                     self.assertEqual([i["state"] for i in ear.items], want)
                     self.assertEqual(ear.skipped["repeats"], want.count("dropped"))
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_call_signs_follow_the_us_and_overseas_formats(self):
             good = ("K1A W1AW N8FAL KD8PGK AA1A AL7BB NH6AB KH6ABC WP4AAA KL7AA G4ABC M0ABC 2E0ABC GM3ABC VE3AB VA7ABC VK2AB VK3FABC "
@@ -9315,10 +9441,10 @@ def run_selftests():
                 M.CONFIG_PATH, M.LISTENER = saved
 
         def test_net_mode_keeps_overs_apart(self):
-            saved = (M.talker_clip, M.run_stt)
+            saved = (M.radio_clip, M.run_stt)
             clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1040.0, b"\x00\x10" * 80000)}
             runs = []
-            M.talker_clip = lambda after, quiet, floor, net=False: (clips.get(after), "")
+            M.radio_clip = lambda after, quiet, floor, net=False: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
             try:
                 ear = M.Listener()
@@ -9328,13 +9454,13 @@ def run_selftests():
                 self.assertEqual(runs, [320000, 160000])
                 self.assertEqual([i["cont"] for i in ear.items], [False, False])
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_waiting_pieces_are_read_in_one_run(self):
-            saved = (M.talker_clip, M.run_stt)
+            saved = (M.radio_clip, M.run_stt)
             clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1020.0, b"\x00\x10" * 80000)}
             runs = []
-            M.talker_clip = lambda after, quiet, floor: (clips.get(after), "")
+            M.radio_clip = lambda after, quiet, floor: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
             try:
                 ear = M.Listener()
@@ -9345,7 +9471,7 @@ def run_selftests():
                 self.assertEqual([i["id"] for i in ear.items], [1, 3])
                 self.assertGreater(ear.items[0]["late"], 15)
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_the_line_gets_the_caller_that_keyed_up(self):
             def key(node, kind, start, end, call=""):
@@ -9379,7 +9505,7 @@ def run_selftests():
             self.assertIsNone(show(121, 129))
 
         def test_a_new_caller_starts_a_new_line(self):
-            saved = (M.talker_clip, M.run_stt, M.tool_call)
+            saved = (M.radio_clip, M.run_stt, M.tool_call)
             now, runs, asked = time.time() - 60, [], []
             loud = b"\x00\x10" * 16000
             feed = [(1, now, loud), (2, now + 2.4, loud), (3, now + 5, loud), (4, now + 7.2, loud)]
@@ -9392,7 +9518,7 @@ def run_selftests():
                 asked.append((tool, json.loads(body)))
                 return (True, answers[tool]) if answers[tool] else (False, {"error": "x", "old": True})
             M.tool_call = tool_call
-            M.talker_clip = lambda after, quiet, floor: (next((c for c in feed if c[0] > after), None), "")
+            M.radio_clip = lambda after, quiet, floor: (next((c for c in feed if c[0] > after), None), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or ("this is an 8FAL" if len(runs) == 1 else "Net up fail")
             try:
                 ear = M.Listener()
@@ -9428,7 +9554,7 @@ def run_selftests():
                 ear.settle()
                 self.assertEqual(ear.items[2]["by"]["tip"], "Nobody identified")
             finally:
-                M.talker_clip, M.run_stt, M.tool_call = saved
+                M.radio_clip, M.run_stt, M.tool_call = saved
 
         def test_saved_text_with_a_caller_is_read_back(self):
             lines = M.learn_text_lines("2026-12-26 10:00:00  IN   <N8FAL John> hello there\n2026-12-26 10:00:20  IN   [?] copy\n")
@@ -9436,11 +9562,11 @@ def run_selftests():
             self.assertEqual(M.learn_words("an 8FAL (N8FAL) here"), ["an", "8fal", "here"])
 
         def test_pause_skips_what_was_said_meanwhile(self):
-            saved = (M.talker_clip, M.run_stt)
+            saved = (M.radio_clip, M.run_stt)
             now = time.time()
             clips = {0: (1, now - 100, b"\x00\x10" * 80000), 1: (2, now + 5, b"\x00\x10" * 80000)}
             runs = []
-            M.talker_clip = lambda after, quiet, floor: (clips.get(after), "")
+            M.radio_clip = lambda after, quiet, floor: (clips.get(after), "")
             M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or "ok"
             try:
                 ear = M.Listener()
@@ -9452,7 +9578,7 @@ def run_selftests():
                 self.assertTrue(ear.step())
                 self.assertEqual([i["id"] for i in ear.items], [2])
             finally:
-                M.talker_clip, M.run_stt = saved
+                M.radio_clip, M.run_stt = saved
 
         def test_small_nodes_get_no_speech_to_text(self):
             saved = M.mem_total_kb
@@ -9500,7 +9626,8 @@ def run_selftests():
 
         def test_radio_tx_goes_to_node_talker(self):
             got = []
-            saved = M.talker_call
+            saved = (M.talker_call, M.tool_ports)
+            M.tool_ports = lambda run_dir=None: {"nodetalker": {"port": 1, "scheme": "https"}, "noderecorder": {"port": 2, "scheme": "https"}}
             M.talker_call = lambda path, body, ctype, timeout=20: (got.append((path, len(body))),
                                                                   (True, {"message": "sent", "seconds": 0.2}))[1]
             try:
@@ -9512,7 +9639,104 @@ def run_selftests():
                 c, j, _ = self.call("POST", "/api/radio/tx", {"voice": "a.onnx", "file": "t.txt"})
                 self.assertEqual((c, j["error"]), (502, "PTT is locked on Node Talker."))
             finally:
-                M.talker_call = saved
+                M.talker_call, M.tool_ports = saved
+
+        @need_np
+        def test_radio_tx_without_node_talker_plays_on_the_node(self):
+            snd, log = self.tmp + "/snd", self.tmp + "/direct.log"
+            script = self.tmp + "/directast.sh"
+            with open(script, "w") as fh:
+                fh.write('#!/bin/bash\necho "$@" >> %s\n' % log)
+            os.chmod(script, 0o755)
+            keyed = [False]
+            saved = (M.tool_ports, M.tool_call, M.OWN)
+            M.OWN = M.OwnVoice()
+            M.tool_ports = lambda run_dir=None: {"noderecorder": {"port": 2, "scheme": "https"}}
+            M.tool_call = lambda tool, name, path, body, ctype, timeout=20: (True, {"keyed": keyed[0], "level": 900, "pause": 400})
+            ask = {"voice": "a.onnx", "file": "t.txt", "lead": 1, "node": "652701"}
+            try:
+                c, j, _ = self.call("POST", "/api/radio/tx", ask)
+                self.assertEqual(c, 403, j)
+                self.assertIn("Play on node", j["error"])
+                M.CFG.update(radio_nodes=["1921", "652701"], radio_sounds=snd, asterisk=script, radio_max_seconds=60)
+                keyed[0] = True
+                c, j, _ = self.call("POST", "/api/radio/tx", ask)
+                self.assertEqual((c, j["error"]), (409, "The channel is busy."))
+                self.assertFalse(os.path.exists(log))
+                keyed[0] = False
+                c, j, _ = self.call("POST", "/api/radio/tx", ask)
+                self.assertEqual((c, j["seconds"], j["message"]), (200, 1.2, "Playing on node 652701 (1 s)."), j)
+                with open(snd + "/pipertts.ulaw", "rb") as fh:
+                    self.assertEqual(len(fh.read()), 9600)
+                c, j, _ = self.call("POST", "/api/radio/tx", ask)
+                self.assertEqual((c, j["error"]), (409, "A message is already being sent."))
+                self.assertEqual(self.call("POST", "/api/radio/tx/stop", {})[0], 200)
+                self.assertEqual(self.call("POST", "/api/radio/tx/stop", {})[0], 200)
+                self.assertFalse(M.OWN.sending())
+                with open(log) as fh:
+                    self.assertEqual(fh.read().splitlines(), ["-rx rpt playback 652701 " + snd + "/pipertts", "-rx rpt cmd 652701 cop 24 x"])
+                self.assertEqual(self.call("POST", "/api/radio/tx", dict(ask, node="999"))[1]["message"], "Playing on node 1921 (1 s).")
+                M.OWN.stop()
+                M.CFG["radio_max_seconds"] = 1
+                self.assertIn("on-air limit", self.call("POST", "/api/radio/tx", ask)[1]["error"])
+                M.CFG.update(radio_max_seconds=60, asterisk="false")
+                self.assertEqual(self.call("POST", "/api/radio/tx", ask)[0], 502)
+                self.assertFalse(M.OWN.sending())
+            finally:
+                M.tool_ports, M.tool_call, M.OWN = saved
+                M.CFG.update(radio_nodes=[], radio_sounds="", asterisk="false")
+
+        def test_own_voice_is_not_incoming_text(self):
+            own = M.OwnVoice()
+            own.start("1921", 100.0, 104.0)
+            second = b"\x01\x00" * 8000
+            self.assertEqual((own.sending(103.9), own.sending(104.5), own.sending(104.5, 1.5)), (True, False, True))
+            self.assertIsNone(own.cut((1, 100.6, second * 4)))
+            self.assertIsNone(own.cut((1, 104.2, second)))
+            for clip in ((1, 90.0, second), (2, 95.0, second * 5), (3, 105.5, second * 2)):
+                self.assertIs(own.cut(clip), clip)
+            self.assertEqual(own.cut((4, 98.0, second * 4)), (4, 98.0, second * 2))
+            self.assertEqual(own.cut((5, 103.5, second * 5)), (5, 105.5, second * 3))
+            own.stop(101.0)
+            self.assertEqual(own.cut((6, 102.0, second * 2)), (6, 102.5, (second * 2)[8000:]))
+            self.assertEqual(M.learn_text_lines('{"t": 100, "e": 104, "why": "own"}')[0]["why"], "own")
+            saved = (M.radio_clip, M.OWN)
+            clips = [(1, 100.6, second * 4), (2, 107.0, second * 2)]
+            M.radio_clip = lambda after, quiet, floor: (next((c for c in clips if c[0] > after), None), "")
+            M.OWN = M.OwnVoice()
+            M.OWN.start("1921", 100.0, 104.0)
+            try:
+                ear = M.Listener()
+                ear.since, ear.talk = 0.0, 0.0
+                ear.journal = lambda *said: noted.append(said)
+                noted = []
+                self.assertEqual(ear.fetch(0)[0], 2)
+                self.assertEqual(noted, [(100.6, 104.6, "", "", "own")])
+            finally:
+                M.radio_clip, M.OWN = saved
+
+        def test_incoming_audio_comes_from_the_tool_that_runs(self):
+            saved = (M.tool_ports, M.tool_call)
+            running, asked, reply = {}, [], {"keyed": True, "level": 900, "pause": 400}
+            M.tool_ports = lambda run_dir=None: running
+            M.tool_call = lambda tool, name, path, body, ctype, timeout=20: (asked.append((tool, name, path)), (True, dict(reply)))[1]
+            try:
+                self.assertEqual(M.radio_level(3, 750), {"ok": False, "reason": M.NO_AUDIO})
+                self.assertEqual(M.radio_clip(0), (None, M.NO_AUDIO))
+                running["noderecorder"] = {"port": 1, "scheme": "https"}
+                self.assertEqual(M.radio_level(3, 750)["level"], 900)
+                who = M.WhoKeyed()
+                reply.update(ready=True, keyups=[{"node": "local", "kind": "local", "start": 100, "end": 105}])
+                who.poll()
+                self.assertEqual(who.note()[:41], "Who keyed up comes from Node Recorder. St")
+                self.assertIn("From Node Recorder.", who.who(100, 105)["tip"])
+                reply["problem"] = "Node 1921 is not linked."
+                self.assertEqual(M.radio_level(3, 750), {"ok": False, "reason": "Node 1921 is not linked."})
+                running["nodetalker"] = {"port": 2, "scheme": "https"}
+                who.poll()
+                self.assertEqual([a[0] for a in asked], ["noderecorder"] * 3 + ["nodetalker"])
+            finally:
+                M.tool_ports, M.tool_call = saved
 
         def test_stream_headers_and_length(self):
             c, b, h = self.call("POST", "/api/stream", {"voice": "a.onnx", "file": "t.txt"}, raw=True)
