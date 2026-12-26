@@ -12,7 +12,7 @@ Call signs and Q codes in incoming text. This is a release.
 - **Checked against known calls:** the node's AllStarLink list (`/var/lib/asterisk/astdb.txt`, read again only when it changes) and calls already heard since Pi-Piper started. A match counts as certain; without one, a joined sound-alike is a guess.
 - A call with its first letters missing (`4ABC`) is guessed (`4ABC (G4ABC?)`) when exactly one call on the list ends that way.
 - A call one sound-alike letter away from one heard twice or more shows both: `N8SAL (N8FAL?)`. The heard text is never replaced by it.
-- Point at a line to see what was heard before a change. **Fix call signs and Q codes** (on at first) on the Incoming card turns it off; it is saved on the node.
+- Point at a line to see what was heard before a change. The **Sound-alikes** box beside Net mode (on at first) turns all of this off; it is saved on the node.
 - Ordinary words are left alone: a run made mostly of sound-alike words is never joined, nor are sizes, times and Q codes (`an 8 foot`, `5 W`, `3 AM`, `QSL`).
 
 ## 0.10.5 (2026-12-26)

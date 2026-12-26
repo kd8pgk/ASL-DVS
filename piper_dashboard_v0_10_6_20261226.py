@@ -2159,8 +2159,8 @@ a { color: var(--blue); }
 <div class="checks">
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
+<label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Turn it off if the text falls behind. Saved on the node."><input id="rxcalls" type="checkbox" checked> Sound-alikes (call signs and Q codes)</label>
 <label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
-<label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Saved on the node."><input id="rxcalls" type="checkbox" checked> Fix call signs and Q codes</label>
 </div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
@@ -3515,7 +3515,7 @@ $('rxtalk').onchange = $('rxrep').onchange = $('rxcalls').onchange = async () =>
     await post('/api/listen', { talk: Number($('rxtalk').value), repeats: $('rxrep').checked, calls: $('rxcalls').checked });
     $('savemsg').textContent = '';
   } catch (e) {
-    $('savemsg').textContent = 'Noise filter setting: ' + e.message;
+    $('savemsg').textContent = 'Incoming text setting: ' + e.message;
   }
 };
 async function loadListen() {
