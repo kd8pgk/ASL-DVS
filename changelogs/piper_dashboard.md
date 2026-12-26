@@ -1,6 +1,25 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_17_0_20261226.py`.
+Current file: `piper_dashboard_v0_18_0_20261226.py`.
+
+## 0.18.0 (2026-12-26)
+
+**Transcripts tab.** Turns Node Recorder's recordings into text and a PDF. This is the work Node Recorder does today, moved to Pi-Piper; Node Recorder's own transcripts stay as they are for now.
+
+- **Recordings on this computer, or on a Pi.** "This computer" lists what Node Recorder saved here or in Pibrary. **Add a Pi...** takes the address of another node and its Node Recorder password, lists its newest 30 recordings and fetches the one you pick. The listening is done on this computer. Only addresses on your own network (and 44.x) are used. The Pi's certificate is remembered and a changed one is refused. The password is not saved: log in again after Pi-Piper restarts. The fetched recording is removed once it has been read. Finished transcripts stay readable here with the Pi off, not logged in, or removed from the list.
+- **Speech engine:** the best one installed, or one you pick (Whisper or Parakeet). Each transmission is a line with its time in the recording.
+- **Who keyed up** is shown on each line, from Node Recorder's key-up log (its key-up tracking has to be on) and, on a PC, from the text log of the Learning tab. When the station changes a new line starts. Without either, the transcript says what to turn on.
+- **The same filters as the Talk tab:** noise read as words, repeats, sound-alike call signs and Q codes, and hidden words.
+- **Clean up with Claude** (optional, with your own Anthropic API key): fixes misheard words, adds punctuation and writes a short summary. Claude is told which station keyed up. Only the text is sent, never the audio. A word changed on a guess is marked `[?]`. The key is kept in a file only root can read; **Use Node Recorder's key** copies the one saved there. If Claude cannot be used, the plain text is kept and the reason is shown.
+- **The PDF** goes to `pdf/Transcripts` on the Pibrary drive the recording is on, else on the drive chosen on Settings, else to `Transcripts` in the output folder. It never replaces a PDF that Pi-Piper did not make. It can hold the whole text or only the call signs heard.
+- **Read, copy, download, make again, delete.** Deleting a transcript keeps the recording and the saved PDF.
+- **Call signs heard:** one list from all the transcripts, with a download.
+- **Make one after each new recording on this computer:** off at first. It takes recordings made after it was turned on, two minutes after they are finished.
+- One recording at a time, with progress and **Stop**. A recording can be 6 hours at most. The text of the newest 1000 transcripts is kept.
+- **MP3, Opus and FLAC** need ffmpeg. When it is missing, the tab offers an install card with the steps, output, copy buttons and **Reset**.
+- The tab needs the same computer as the Talk tab's incoming text, so it is not shown on a Pi Zero 2 W. It works on a phone screen.
+- The Talk tab's text log notes who keyed up on each line, for the Transcripts tab.
+- Credits lists FFmpeg.
 
 ## 0.17.0 (2026-12-26)
 
