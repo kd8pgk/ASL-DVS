@@ -1,6 +1,18 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_12_0_20261226.py`.
+Current file: `piper_dashboard_v0_13_0_20261226.py`.
+
+## 0.13.0 (2026-12-26)
+
+Pi-Piper has its own Whisper, so live text no longer needs Node Recorder's. This is a release.
+
+- **Settings, Speech engine: Install and Remove for Whisper base.en and tiny.en,** beside small.en and Parakeet. They are kept in `/srv/piper_dashboard/speech/whisper/`.
+- **When Node Recorder's Whisper is on the computer, Pi-Piper copies it** (the engine and the model, the model checked against its SHA-1), so nothing is built or downloaded. Node Recorder's files are left as they are. Until Install is pressed Pi-Piper uses Node Recorder's copy, as before.
+- **When it is not,** Pi-Piper builds whisper.cpp 1.9.6 (the version Node Recorder uses, its commit checked) once on this computer, with a progress bar, and downloads the model. If build-essential, cmake or git is missing it installs them with apt, in a unit of its own because Pi-Piper's service cannot write to the system folders.
+- **small.en and the Learning tab** use the same engine; installing small.en installs the engine too.
+- **On a Pi 4** the card now shows base.en and tiny.en with their buttons (it was empty). A computer too small for live text only says so.
+- Removing Pi-Piper's last Whisper model also removes the engine. Removing Parakeet no longer clears the whole speech folder.
+- An install that is still running shows its progress again when Settings is opened.
 
 ## 0.12.0 (2026-12-26)
 
