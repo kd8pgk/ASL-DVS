@@ -736,6 +736,7 @@ async function main() {
   await win.waitForFunction(() => !document.getElementById('dlg').open);
   await page(3).locator('.entry-main').click();
   await waitFor(async () => (await visible()).some((v) => v.url === `https://127.0.0.1:${tlsPort2}/`), 'a TLS page on an http node is learned as https and the trusted certificate is accepted');
+  await win.waitForSelector('#title .dot.ok');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes[0].schemes.nodemon, 'https');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes[0].schemes.sysmon, 'http');
   resetTls2 = 50;

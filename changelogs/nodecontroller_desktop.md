@@ -11,6 +11,7 @@ Current version: `0.19.0`. The app is in `desktop/`; its version is `version` in
 - The badge says how many pages are hidden (**7 hidden**); with no page open it says the total, as before.
 - The Last Heard group is unchanged: its panels are all open, so its button still hides all of them.
 - The Windows exe gets the same (the sidebar is shared).
+- Tests: open pages stay listed and slot pages do not. The connection reset check now waits until the page has finished loading; it could run too early and fail.
 
 ## 0.18.0 (2026-12-24)
 
