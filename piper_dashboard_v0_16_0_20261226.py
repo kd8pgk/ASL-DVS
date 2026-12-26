@@ -1530,6 +1530,11 @@ def said_by(by):
     return m.group() if m else ""
 
 
+def settled(text, by):
+    call = said_by(by)
+    return text.replace("(%s?)" % call, "(%s)" % call) if call else text
+
+
 class Listener:
     def __init__(self):
         self.lock = threading.Lock()
@@ -1613,9 +1618,8 @@ class Listener:
                 if by is None or by == old or old and by["rank"] < old["rank"]:
                     continue
                 item["by"] = by
-                call = said_by(by)
-                if call and item["state"] == "done" and not item["more"]:
-                    item["text"] = item["text"].replace("(%s?)" % call, "(%s)" % call)
+                if item["state"] == "done" and not item["more"]:
+                    item["text"] = settled(item["text"], by)
 
     def fetch(self, after):
         extra = {"net": True} if self.net else {}
@@ -1725,7 +1729,7 @@ class Listener:
                 text = self.finder.follow_up(text)
             finally:
                 with self.lock:
-                    item.update(text=MASK.hide(text), more=False, note=MASK.hide(note))
+                    item.update(text=settled(MASK.hide(text), item["by"]), more=False, note=MASK.hide(note))
         if state != "failed":
             self.journal(when, end, raw, text if raw else "", "repeat" if state == "dropped" else "")
         return True
@@ -9410,6 +9414,10 @@ def run_selftests():
                 ear.who.rows = []
                 ear.settle()
                 self.assertEqual(ear.items[2]["by"]["call"], "N8FAL")
+                ear.finder.follow_up = lambda text: ear.items[-1].update(by={"call": "N8FAL", "rank": 2}) or "Net up fail (N8FAL?)"
+                ear.held = (9, now + 20, loud)
+                ear.step()
+                self.assertEqual(ear.items.pop()["text"], "Net up fail (N8FAL)")
                 answers["nodetalker"] = None
                 ear.who.poll()
                 self.assertIn("Update Node Talker", ear.who.note())
