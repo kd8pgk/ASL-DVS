@@ -105,7 +105,7 @@ PY_COPIES = (
         "_zello_set_channel", "_zello_link_bridge", "zello_connect", "zello_release", "_svx_link_bridge", "svx_release", "svx_text", "svx_now",
         "_bridge_tune", "_default_tune_mode", "tuned_now", "_has_line", "Server", "_write_launcher",
         "_remove_launcher_if_unused", "_systemctl", "_replace_link", "setup_pending", "setup_mark",
-        "_print_digital")),
+        "_print_digital", "KeyLog", "keyup_kind", "echolink_call", "local_keyups", "RxClips")),
     ("sysmon", "44helper", (
         "_cfgr_managed_mask", "_cfgr_id_parse", "_cfgr_id_render", "_cfgr_setcall_new", "_cfgr_setcall_file",
         "_cfgr_set_callsign_value")),

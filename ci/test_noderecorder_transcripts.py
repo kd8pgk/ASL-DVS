@@ -652,5 +652,51 @@ class WhisperInstall(unittest.TestCase):
         self.assertIn("--install-whisper", r.stdout)
 
 
+class ResetInstall(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.src = os.path.join(self.tmp.name, "src")
+        for name, val in (("WHISPER_DIR", os.path.join(self.tmp.name, "whisper")), ("WHISPER_SRC", self.src),
+                          ("WHISPER_LOCK", os.path.join(self.tmp.name, "lock")), ("log_event", lambda *a: None)):
+            p = unittest.mock.patch.object(nr, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+        self.model = nr.whisper_model_path("base.en")
+        os.makedirs(os.path.dirname(self.model))
+        os.makedirs(os.path.join(self.src, "build"))
+        for path in (self.model, nr.whisper_model_path("tiny.en") + ".part"):
+            with open(path, "w") as fh:
+                fh.write("x")
+        self.addCleanup(nr._wh_job.update, running=False, rc=None)
+        self.addCleanup(nr._enc_job.update, running=False, rc=None)
+
+    def test_speech_engine(self):
+        nr._wh_job.update(running=True, rc=None)
+        self.assertFalse(nr.whisper_reset()["ok"])
+        self.assertFalse(nr.transcripts_view()["job"]["reset"])
+        self.assertTrue(os.path.isdir(self.src))
+        nr._wh_job.update(running=False, rc=1)
+        nr._wh_job["lines"].append("The install did not finish (exit 1).")
+        self.assertTrue(nr.transcripts_view()["job"]["reset"])
+        held, _busy = nr._wh_lock_take()
+        self.assertIn("Another speech engine install", nr.whisper_reset()["error"])
+        held.close()
+        self.assertTrue(nr.whisper_reset()["ok"])
+        self.assertEqual((os.path.exists(self.src), os.listdir(os.path.dirname(self.model))), (False, ["ggml-base.en.bin"]))
+        job = nr.transcripts_view()["job"]
+        self.assertEqual((job["reset"], job["lines"], job["rc"]), (False, [], None))
+        os.makedirs(self.src)
+        self.assertTrue(nr.transcripts_view()["job"]["reset"])
+
+    def test_encoder(self):
+        nr._enc_job.update(running=True, rc=None)
+        self.assertFalse(nr.encoder_reset()["ok"])
+        nr._enc_job.update(running=False, rc=100)
+        self.assertTrue(nr.encoder_view()["job"]["reset"])
+        self.assertTrue(nr.encoder_reset()["ok"])
+        self.assertFalse(nr.encoder_view()["job"]["reset"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

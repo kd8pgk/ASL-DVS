@@ -13,19 +13,21 @@ PW = os.environ.get("ASL_TEST_ROOT_PASSWORD", "")
 
 EXPECT = {
     "nodecontrol": {"xfo": "DENY", "referrer": "", "csp": True, "login_guard": "json",
-                    "local_api": True, "after_login": ("/api/action", "json")},
+                    "local_api": ("/api/local/action",), "after_login": ("/api/action", "json")},
     "nodecontrol_pi02w": {"xfo": "DENY", "referrer": "", "csp": True, "login_guard": "json",
-                          "local_api": True, "after_login": ("/api/action", "json")},
+                          "local_api": ("/api/local/action",), "after_login": ("/api/action", "json")},
     "sysmon": {"xfo": "", "referrer": "", "csp": False, "login_guard": "json",
                "after_login": ("/api/config", "json")},
     "sysmon_pi02w": {"xfo": "", "referrer": "", "csp": False, "login_guard": "json",
                      "after_login": ("/api/config", "json")},
     "nodetalker": {"xfo": "SAMEORIGIN", "referrer": "", "csp": False, "login_guard": "xhr",
-                   "proxy_loopback": True, "local_api": True, "after_login": ("/api/logout", "xhr")},
+                   "proxy_loopback": True,
+                   "local_api": ("/api/local/action", "/api/local/speak", "/api/local/level", "/api/local/rx", "/api/local/keyups"), "after_login": ("/api/logout", "xhr")},
     "amp_nodetalker": {"xfo": "SAMEORIGIN", "referrer": "", "csp": False, "login_guard": "xhr",
                        "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
     "noderecorder": {"xfo": "SAMEORIGIN", "referrer": "", "csp": False, "login_guard": "xhr",
-                     "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
+                     "proxy_loopback": True, "local_api": ("/api/local/level", "/api/local/rx", "/api/local/keyups"),
+                     "after_login": ("/api/logout", "xhr")},
     "pibrary": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr"},
     "instmon": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
                 "after_login": ("/api/action", "xhr")},
@@ -44,7 +46,7 @@ EXPECT = {
     "nodemon": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
                 "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
     "lastheard": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
-                  "proxy_loopback": True, "after_login": ("/api/settings", "xhr")},
+                  "proxy_loopback": True, "local_api": ("/api/local/callers",), "after_login": ("/api/settings", "xhr")},
 }
 
 KNOWN_GAPS = {}
@@ -126,11 +128,11 @@ def make_case(key):
                 self.skipTest("no local API in this tool")
             hdr = {"Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest"}
             body = json.dumps({"action": "status"})
-            st, _, _ = raw(self.server, "POST", "/api/local/action", body, hdr)
-            self.assertEqual(st, 403)
-            st, _, _ = raw(self.server, "POST", "/api/local/action", body,
-                           dict(hdr, **{"X-ASL-DVS-Local-Key": "0" * 64}))
-            self.assertEqual(st, 403)
+            for path in want["local_api"]:
+                st, _, _ = raw(self.server, "POST", path, body, hdr)
+                self.assertEqual(st, 403, path)
+                st, _, _ = raw(self.server, "POST", path, body, dict(hdr, **{"X-ASL-DVS-Local-Key": "0" * 64}))
+                self.assertEqual(st, 403, path)
 
         def _cookie(self):
             if not PW:

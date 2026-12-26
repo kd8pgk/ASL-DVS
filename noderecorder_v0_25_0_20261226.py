@@ -41,8 +41,8 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.24.1"
-DATE_STR = "2026-12-14"
+VERSION = "0.25.0"
+DATE_STR = "2026-12-26"
 APP_NAME = "Node Recorder"
 PORT = 8995
 
@@ -1906,6 +1906,33 @@ def _ami_parse_keyed(lines):
     return rx or bool(links), ("local" if rx else (links[0] if links else ""))
 
 
+KEYLOG_KEEP = 200
+
+
+class KeyLog:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = deque(maxlen=KEYLOG_KEEP)
+
+    def note(self, keyed, node, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            last = self.items[-1] if self.items else None
+            if last is not None and not last["end"]:
+                if keyed and last["node"] == node:
+                    return
+                last["end"] = now
+            if keyed:
+                self.items.append({"start": now, "end": 0.0, "node": node})
+
+    def since(self, when):
+        with self.lock:
+            return [dict(k) for k in self.items if not k["end"] or k["end"] >= when]
+
+
+KEYLOG = KeyLog()
+
+
 class KeyedWatch:
     def __init__(self):
         self.lock = threading.Lock()
@@ -1960,6 +1987,7 @@ class KeyedWatch:
         with self.lock:
             was = self.ok
             self.ok, self.error, self.keyed, self.partial = False, error, False, False
+        KEYLOG.note(False, "")
         if was:
             log_event(f"Key-up state from Asterisk lost ({error}); activity uses audio again", "warn")
 
@@ -1994,6 +2022,7 @@ class KeyedWatch:
                 if first:
                     log_event(f"Key-up state from Asterisk (AMI {AMI_HOST}:{AMI_PORT}): activity follows key-ups", "ok")
                 self.update(keyed, who, time.monotonic())
+                KEYLOG.note(keyed, who)
                 if not self._wanted(time.monotonic()):
                     return
                 time.sleep(KEYUP_POLL_SEC if _cfg_get("keyups_track") else AMI_POLL_SEC)
@@ -5396,6 +5425,33 @@ class KeyupLog:
 KEYUPS = KeyupLog()
 
 
+def keyup_kind(node, bridges):
+    if node == "local":
+        return "local"
+    for kind in ("digital", "m17", "svx", "zello"):
+        if node and node == bridges.get(kind):
+            return kind
+    if len(node) == 7 and node.startswith("3"):
+        return "echolink"
+    return "private" if is_private(node) else "asl"
+
+
+def echolink_call(node):
+    num = str(int(node[1:]))
+    return next((text.split(" \u00b7 ", 1)[1] for n, text, _ in _echodb_rows()[0] if n == num and " \u00b7 " in text), "")
+
+
+def local_keyups(since):
+    bridges = bridge_nodes()
+    keyups = KEYLOG.since(since)
+    for k in keyups:
+        k["kind"] = keyup_kind(k["node"], bridges)
+        k["call"] = echolink_call(k["node"]) if k["kind"] == "echolink" else ""
+        k["start"], k["end"] = round(k["start"], 2), round(k["end"], 2)
+    state = KEYED.state()
+    return {"ok": True, "ready": state["ok"], "reason": state["error"], "keyups": keyups}
+
+
 def tls_lan_ips():
     import re
     import socket
@@ -5613,6 +5669,145 @@ def usrp_payload(data):
     return pcm, bool(fields[3])
 
 
+SPEAK_BYTES_PER_SEC = 16000
+RXCLIP_KEEP = 40
+RXCLIP_NET_SEC = 3600
+RXCLIP_NET_HOLD_SEC = 900.0
+RXCLIP_MIN_BYTES = SPEAK_BYTES_PER_SEC
+RXCLIP_TAIL_BYTES = SPEAK_BYTES_PER_SEC // 4
+RXCLIP_CUT_BYTES = 5 * SPEAK_BYTES_PER_SEC // 2
+RXCLIP_MAX_BYTES = 8 * SPEAK_BYTES_PER_SEC
+RXCLIP_QUIET_LEVEL = 400
+RXCLIP_QUIET_PCT = 15
+RXCLIP_QUIET_FRAMES = 15
+RXCLIP_GAP_SEC = 1.0
+RXCLIP_WANTED_SEC = 90.0
+
+
+class NoTalker:
+    keyed = False
+
+
+TALKER = NoTalker()
+
+
+class RxClips:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.buf = bytearray()
+        self.clips = deque()
+        self.net_until = 0.0
+        self.last_id = 0
+        self.last_voice = 0.0
+        self.started = 0.0
+        self.wanted = 0.0
+        self.peak = 0
+        self.quiet = 0
+        self.cont = False
+        self.quiet_pct = RXCLIP_QUIET_PCT
+        self.floor = RXCLIP_QUIET_LEVEL
+        self.levels = deque(maxlen=20)
+
+    def _meter(self, data, now):
+        if len(data) != USRP_HEADER.size + FRAME_BYTES:
+            return
+        magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
+        if magic == b"USRP" and kind == 0 and keyup and not TALKER.keyed:
+            self.levels.append((now, sum(map(abs, array.array("h", data[USRP_HEADER.size:]))) // (FRAME_BYTES // 2)))
+
+    def meter(self, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            recent = [v for t, v in self.levels if now - t <= 0.3]
+            talking = max((v for t, v in self.levels if now - t <= 2.0), default=0)
+            peak = max(self.peak if self.buf else 0, talking)
+            return {"ok": True, "keyed": bool(recent), "level": max(recent, default=0),
+                    "pause": int(max(self.floor, peak * self.quiet_pct / 100))}
+
+    def set_net(self, on):
+        if on is True:
+            with self.lock:
+                self.net_until = time.monotonic() + RXCLIP_NET_HOLD_SEC
+
+    def _trim(self):
+        if time.monotonic() < self.net_until:
+            held = sum(len(c[2]) for c in self.clips)
+            while held > RXCLIP_NET_SEC * SPEAK_BYTES_PER_SEC:
+                held -= len(self.clips.popleft()[2])
+        else:
+            while len(self.clips) > RXCLIP_KEEP:
+                self.clips.popleft()
+
+    def set_quiet(self, pct, floor=None):
+        with self.lock:
+            if type(pct) is int:
+                self.quiet_pct = min(50, max(3, pct))
+            if type(floor) is int:
+                self.floor = min(3000, max(50, floor))
+
+    def packet(self, data, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            self._meter(data, now)
+            if now - self.wanted > RXCLIP_WANTED_SEC:
+                self.buf = bytearray()
+                self.cont = False
+                return
+            if len(data) < USRP_HEADER.size:
+                return
+            magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
+            if magic != b"USRP" or kind != 0:
+                return
+            if (self.buf or self.cont) and now - self.last_voice > RXCLIP_GAP_SEC:
+                self._end()
+            payload = data[USRP_HEADER.size:]
+            if keyup and len(payload) == FRAME_BYTES and not TALKER.keyed:
+                if not self.buf:
+                    self.started = time.time()
+                    self.peak = self.quiet = 0
+                self.buf += payload
+                self.last_voice = now
+                level = sum(map(abs, array.array("h", payload))) // (FRAME_BYTES // 2)
+                self.peak = max(self.peak, level)
+                low = level < max(self.floor, self.peak * self.quiet_pct / 100)
+                self.quiet = self.quiet + 1 if low else 0
+                paused = (self.quiet >= RXCLIP_QUIET_FRAMES and self.peak >= RXCLIP_QUIET_LEVEL
+                          and len(self.buf) >= RXCLIP_CUT_BYTES)
+                if paused or len(self.buf) >= RXCLIP_MAX_BYTES:
+                    self._cut()
+                    self.cont = True
+            elif not keyup:
+                self._end()
+
+    def _end(self):
+        self._cut()
+        self.cont = False
+
+    def _cut(self):
+        enough = len(self.buf) >= RXCLIP_MIN_BYTES
+        if self.cont:
+            enough = len(self.buf) >= RXCLIP_TAIL_BYTES and self.peak >= RXCLIP_QUIET_LEVEL
+        if enough:
+            self.last_id = max(self.last_id + 1, int(self.started * 1000))
+            self.clips.append((self.last_id, self.started, bytes(self.buf)))
+            self._trim()
+        self.buf = bytearray()
+
+    def next_after(self, after, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            self.wanted = now
+            if (self.buf or self.cont) and now - self.last_voice > RXCLIP_GAP_SEC:
+                self._end()
+            for clip in self.clips:
+                if clip[0] > after:
+                    return clip
+        return None
+
+
+RXCLIPS = RxClips()
+
+
 _talker_cache = {"t": 0.0, "active": False}
 
 
@@ -5656,6 +5851,7 @@ def usrp_loop(port, gate):
                     data = sock.recv(8192)
                 except socket.timeout:
                     continue
+                RXCLIPS.packet(data)
                 pcm, keyed = usrp_payload(data)
                 if keyed is not None:
                     HUB.note_usrp(keyed)
@@ -5860,6 +6056,19 @@ def rec_node_disable():
                     + allmon_follow([], [REC_NODE]))
 
 
+_rx_problem = {"text": ""}
+
+
+def rx_problem(st):
+    if not st["main"]:
+        return "Node Recorder does not know the node number yet. Set it on its Setup tab."
+    if not st["ready"]:
+        return f"Node Recorder gets no audio from the node yet. Finish its Setup tab (node {REC_NODE})."
+    if st["linked"] is None:
+        return "Asterisk does not answer Node Recorder."
+    return "" if st["linked"] else f"Node {REC_NODE} is not linked to node {st['main']}, so there is no audio yet."
+
+
 def link_keeper_loop():
     last = None
     while True:
@@ -5867,9 +6076,11 @@ def link_keeper_loop():
         try:
             if talker_active():
                 last = None
+                _rx_problem["text"] = ""
                 continue
             st = rec_node_state()
-            if not st["ready"] or st["linked"] is None or st["owner"] != "recorder":
+            _rx_problem["text"] = rx_problem(st)
+            if not st["ready"] or st["linked"] is None or not st["owner"]:
                 continue
             if st["linked"]:
                 if last is False:
@@ -6613,9 +6824,19 @@ def encoder_install(body):
     return {"ok": True, "message": f"Installing {ENCODERS[key]['pkgs']}..."}
 
 
+def encoder_reset(_body=None):
+    with _enc_job_lock:
+        if _enc_job["running"]:
+            return {"ok": False, "error": "An install is running. Reset it when it has ended."}
+        _enc_job.update(rc=None, key="", bar="")
+        _enc_job["lines"].clear()
+    return {"ok": True, "message": "Reset. Install can be started again."}
+
+
 def encoder_view():
     with _enc_job_lock:
         job = {"running": _enc_job["running"], "key": _enc_job["key"], "rc": _enc_job["rc"], "lines": list(_enc_job["lines"]), "bar": _enc_job["bar"]}
+    job["reset"] = not job["running"] and bool(job["rc"])
     with _enc_lock:
         st = {"queued": len(_enc["pending"]), "current": _enc["current"], "done": _enc["done"],
               "failed": _enc["failed"], "last": _enc["last"]}
@@ -7821,6 +8042,33 @@ def _wh_install_run(model, lock=None):
               "ok" if ok else "err")
 
 
+def whisper_leftovers():
+    parts = glob.glob(os.path.join(os.path.dirname(whisper_model_path("base.en")), "*.part"))
+    return ([WHISPER_SRC] if os.path.isdir(WHISPER_SRC) else []) + parts
+
+
+def whisper_reset(_body=None):
+    with _wh_job_lock:
+        if _wh_job["running"]:
+            return {"ok": False, "error": "An install is running. Reset it when it has ended."}
+        lock, busy = _wh_lock_take()
+        if busy:
+            return {"ok": False, "error": busy}
+        try:
+            for path in whisper_leftovers():
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                else:
+                    os.unlink(path)
+        finally:
+            if lock is not None:
+                lock.close()
+        _wh_job.update(rc=None, model="", bar="", moved=0.0)
+        _wh_job["lines"].clear()
+    log_event("Speech engine install reset: its leftovers are removed", "ok")
+    return {"ok": True, "message": "Reset. Install can be started again."}
+
+
 def whisper_install(body):
     model = str((body or {}).get("model", "")).strip() or _cfg_get("transcribe_model")
     if model not in WHISPER_MODELS:
@@ -7919,6 +8167,7 @@ def transcripts_view():
         if bar and idle >= 20:
             bar += "  No data for %d s. It may have stalled." % idle
         job = {"running": _wh_job["running"], "rc": _wh_job["rc"], "lines": list(_wh_job["lines"]), "bar": bar}
+    job["reset"] = not job["running"] and bool(job["rc"] or whisper_leftovers())
     models = [{"id": k, "label": v["label"], "note": v["note"], "installed": os.path.isfile(whisper_model_path(k))}
               for k, v in WHISPER_MODELS.items()]
     return {"ok": True, "items": rows, "queue": q, "job": job, "engine": bool(whisper_path()), "models": models,
@@ -10173,6 +10422,7 @@ async function loadConv() {
     btn.disabled = run;
   });
   convSum();
+  $('conv-reset').classList.toggle('hidden', !d.job.reset);
   const c = d.convert;
   $('conv-stat').textContent = (c.current ? 'Converting ' + c.current + '. ' : '') + (c.queued ? c.queued + ' waiting or running. ' : '') +
     (c.done || c.failed ? c.done + ' converted, ' + c.failed + ' failed since Node Recorder started.' : '') + (c.last ? ' Last: ' + c.last : '');
@@ -10198,6 +10448,11 @@ async function saveConv() {
 async function installEncoder(id) {
   note('conv-msg', '', 'Starting...');
   setMsg('conv-msg', await post('/api/convert/install', {encoder: id}));
+  loadConv();
+}
+async function resetEncoder() {
+  if (!confirm('Reset the failed install? This clears its output. Encoders that are installed stay.')) return;
+  setMsg('conv-msg', await post('/api/convert/reset', {}));
   loadConv();
 }
 async function saveStore() {
@@ -10508,6 +10763,7 @@ async function loadTrs() {
   $('trs-install').textContent = d.engine ? 'Download model' : 'Install speech engine';
   $('trs-install').classList.toggle('hidden', !!ready);
   $('trs-install').disabled = run;
+  $('trs-reset').classList.toggle('hidden', !d.job.reset);
   put('trs-key-st', d.claude.key ? 'An API key is saved on this Pi.' : 'No API key is saved: transcripts are speech-to-text only.');
   $('trs-key-test').disabled = !d.claude.key;
   $('trs-key-del').disabled = !d.claude.key;
@@ -10532,6 +10788,11 @@ async function saveTrs() {
 async function trsInstall() {
   note('trs-msg', '', 'Starting...');
   setMsg('trs-msg', await post('/api/transcripts/install', {model: trsPicked()}));
+  loadTrs();
+}
+async function trsReset() {
+  if (!confirm('Reset the speech engine install? This deletes its unfinished downloads and build files and clears the output. An installed engine, its models and your recordings stay.')) return;
+  setMsg('trs-msg', await post('/api/transcripts/reset', {}));
   loadTrs();
 }
 async function trsKey(remove) {
@@ -11009,6 +11270,8 @@ function initPage() {
   $('cs-reset').addEventListener('click', csReset);
   $('trs-save').addEventListener('click', saveTrs);
   $('trs-install').addEventListener('click', trsInstall);
+  $('trs-reset').addEventListener('click', trsReset);
+  $('conv-reset').addEventListener('click', resetEncoder);
   $('trs-models').addEventListener('change', loadTrs);
   $('trs-key-save').addEventListener('click', () => trsKey(false));
   $('trs-key-del').addEventListener('click', () => trsKey(true));
@@ -11392,7 +11655,7 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div class="row"><label><input type="checkbox" id="cfg-record_convert"> Convert recordings and delete the WAV</label>
 <label>Quality <select id="cfg-record_kbps"></select></label></div>
 <div id="conv-list"></div>
-<div class="row"><button id="conv-save" class="btn primary" type="button">Save</button></div>
+<div class="row"><button id="conv-save" class="btn primary" type="button">Save</button><button id="conv-reset" class="btn hidden" type="button">Reset install</button></div>
 <div id="conv-msg" class="msg"></div>
 <pre id="conv-term" class="hidden" aria-live="polite"></pre>
 <p id="conv-stat" class="muted small"></p>
@@ -11428,7 +11691,7 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <p id="trs-engine" class="small">-</p>
 <div id="trs-models"></div>
 <div id="trs-apt"></div>
-<div class="row"><button id="trs-install" class="btn primary hidden" type="button">Install speech engine</button></div>
+<div class="row"><button id="trs-install" class="btn primary hidden" type="button">Install speech engine</button><button id="trs-reset" class="btn hidden" type="button">Reset install</button></div>
 <pre id="trs-term" class="hidden" aria-live="polite"></pre>
 <p class="muted small">The speech engine is built on this Pi, once. That can take an hour or more on a Pi Zero 2 W and needs about 500 MB free on the SD card; recordings keep working meanwhile. Transcripts run at the lowest priority, one at a time, and never while a recording is running.</p>
 <h3 style="margin:14px 0 4px">2. Claude cleanup</h3>
@@ -11635,10 +11898,12 @@ _POST_ACTIONS = {
     "/api/recnode/enable": (lambda b: rec_node_enable(), (OSError,)),
     "/api/setup/apply": (lambda b: setup_apply(), (OSError,)),
     "/api/convert/install": (encoder_install, ()),
+    "/api/convert/reset": (encoder_reset, ()),
     "/api/transcripts/start": (transcribe_start, ()),
     "/api/transcripts/cancel": (transcribe_cancel, ()),
     "/api/transcripts/apt": (tr_apt_install, ()),
     "/api/transcripts/install": (whisper_install, ()),
+    "/api/transcripts/reset": (whisper_reset, (OSError,)),
     "/api/claude/key": (claude_key_set, ()),
     "/api/claude/test": (claude_test, ()),
     "/api/callsigns/reset": (CALLSIGNS.reset, ()),
@@ -11974,10 +12239,50 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _local_allowed(self):
+        sent = self.headers.get("X-ASL-DVS-Local-Key", "")
+        key = _read_local_key()
+        if not self._local_peer() or len(key) < 32 or not sent \
+                or not secrets.compare_digest(sent.encode("utf-8", "replace"), key.encode("ascii", "replace")):
+            log_event(f"Local API: refused a request from {self._ip()}", "warn")
+            self._json(403, {"ok": False, "error": "Forbidden", "message": "Forbidden"})
+            return False
+        return True
+
+    def _local_level(self, body):
+        RXCLIPS.set_quiet(body.get("quiet"), body.get("floor"))
+        self._json(200, dict(RXCLIPS.meter(), problem=_rx_problem["text"]))
+
+    def _local_rx(self, body):
+        after = body.get("after", 0)
+        RXCLIPS.set_quiet(body.get("quiet"), body.get("floor"))
+        RXCLIPS.set_net(body.get("net"))
+        clip = RXCLIPS.next_after(after if type(after) is int else 0)
+        if clip is None:
+            self._json(200, {"ok": True, "clip": False})
+            return
+        self._send(200, clip[2], "application/octet-stream",
+                   {"X-Clip-Id": str(clip[0]), "X-Clip-Time": "%.1f" % clip[1]})
+
+    def _local_keyups(self, body):
+        since = body.get("since", 0)
+        self._json(200, local_keyups(since if type(since) in (int, float) else 0))
+
     def do_POST(self):
         if self._wan_refused():
             return
         path = urllib.parse.urlsplit(self.path).path
+        if path in ("/api/local/level", "/api/local/rx", "/api/local/keyups"):
+            body = self._read_json() or {}
+            if not self._local_allowed():
+                return
+            if path == "/api/local/level":
+                self._local_level(body)
+            elif path == "/api/local/rx":
+                self._local_rx(body)
+            else:
+                self._local_keyups(body)
+            return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self.close_connection = True
             self._json(403, {"ok": False, "error": "Missing X-Requested-With header."})
