@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.7"
+VERSION = "0.11.0"
 
 import argparse
 import configparser
+import datetime
+import difflib
 import gc
 import hashlib
 import http.client
@@ -792,6 +794,56 @@ def stt_engine():
     return (exe, model), ""
 
 
+MASK_WORDS = ("anal", "anus", "arse", "ass", "asshole", "bitch", "blowjob", "boner", "boob", "bullshit", "clitoris", "cock", "condom",
+              "crotch", "cunt", "dildo", "fuck", "fucked", "fucker", "fucking", "genital", "groin", "horny", "masturbate", "naked",
+              "nude", "orgasm", "panties", "penis", "porn", "prostitute", "pussy", "scrotum", "sex", "sexual", "sexy", "shit",
+              "slut", "testicle", "tits", "vagina", "whore")
+MASK_SHOWN = "[?]"
+MASK_MAX = 300
+
+
+def clean_mask(data):
+    if not isinstance(data, dict) or type(data.get("on")) is not bool or not isinstance(data.get("words"), list):
+        raise ValueError("bad word list")
+    words = []
+    for w in data["words"]:
+        w = " ".join(re.findall(r"[^\W_]+(?:'[^\W_]+)?", str(w).lower()))
+        if len(w) > 40:
+            raise ValueError("a word or phrase is 40 letters at most")
+        if w and w not in words:
+            words.append(w)
+    if len(words) > MASK_MAX:
+        raise ValueError("the word list holds %d at most" % MASK_MAX)
+    return {"on": data["on"], "words": sorted(words)}
+
+
+class WordMask:
+    def __init__(self):
+        self.set({"on": True, "words": list(MASK_WORDS)})
+
+    def set(self, data):
+        self.on, self.words = data["on"], data["words"]
+        parts = [r"[\s,-]+".join(map(re.escape, w.split())) for w in sorted(self.words, key=len, reverse=True)]
+        self.rule = re.compile(r"(?<![\w'])(?:%s)(?:e?s|'s)?(?![\w'])" % "|".join(parts), re.I) if parts else None
+
+    def hide(self, text):
+        return self.rule.sub(MASK_SHOWN, text) if self.on and self.rule and text else text
+
+    def load(self):
+        try:
+            with open(mask_path(), encoding="utf-8") as fh:
+                self.set(clean_mask(json.load(fh)))
+        except (OSError, ValueError):
+            return
+
+
+MASK = WordMask()
+
+
+def mask_path():
+    return os.path.join(os.path.dirname(CONFIG_PATH), "piper_mask.json")
+
+
 def is_silent(pcm):
     frames = array.array("h", pcm[:len(pcm) // 2 * 2])
     return all(sum(map(abs, frames[i:i + 160])) < STT_SILENCE_LEVEL * 160 for i in range(0, len(frames), 160))
@@ -958,6 +1010,7 @@ class CallFinder:
         self.book = CallBook()
         self.world = WorldList()
         self.heard = {}
+        self.learned = {}
 
     def pieces(self, words, n):
         word, low = words[n], words[n].lower()
@@ -1062,6 +1115,9 @@ class CallFinder:
         return found
 
     def follow_up(self, text):
+        for phrase, call in self.learned.items():
+            said = r"\b" + r"[\s,.;:!?-]+".join(map(re.escape, phrase.split())) + r"\b(?! \([A-Z0-9]+\?\))"
+            text = re.sub(said, lambda m, c=call: "%s (%s?)" % (m.group(), c), text, flags=re.I)
         for _a, b, call, _g in reversed(self.sound_like(text)):
             text = text[:b] + " (%s?)" % call + text[b:]
         return text
@@ -1173,7 +1229,7 @@ def unloop(text, secs):
     return " ".join(out)
 
 
-def run_stt(engine, pcm):
+def run_stt(engine, pcm, careful=False):
     exe, model = engine
     fd, path = tempfile.mkstemp(suffix=".wav")
     try:
@@ -1186,6 +1242,9 @@ def run_stt(engine, pcm):
         cmd = [exe, "-m", model, "-f", path, "-l", "en", "-t", str(threads), "-nt", "-np", "-sns",
                "-bs", "1", "-bo", "1", "-nf", "-ac", str(stt_audio_ctx(len(pcm), stt_fast())),
                "--prompt", STT_PROMPT]
+        if careful:
+            threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+            cmd = [exe, "-m", model, "-f", path, "-l", "en", "-t", str(threads), "-nt", "-np", "-sns", "-bs", "5", "-bo", "5"]
         nice = shutil.which("nice")
         if nice:
             cmd = [nice, "-n", "19"] + cmd
@@ -1313,10 +1372,15 @@ class Listener:
         sound = sound_secs(pcm, self.floor)
         if sound >= (self.talk if secs < TALK_SHORT_SEC else min(self.talk, TALK_LONG_MIN_SEC)):
             return False
+        self.journal(when, when + secs, "", "", "kerchunk")
         with self.lock:
             self.skipped["kerchunks"] += 1
             self.skipped["last"] = "%.1f s key-up with %.1f s of sound" % (secs, sound)
         return True
+
+    def journal(self, start, end, raw, text, why):
+        if self is LISTENER and learn_ok():
+            LEARN.note(start, end, raw, text, why)
 
     def step(self):
         while ENG is not None and ENG.lock.locked():
@@ -1354,12 +1418,13 @@ class Listener:
                 state = "dropped"
                 with self.lock:
                     self.skipped["repeats"] += 1
-                    self.skipped["last"] = text[:80]
+                    self.skipped["last"] = MASK.hide(text[:80])
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             text, state = str(e), "failed"
+        raw = "" if text.startswith("(") else text
         more = bool(self.calls and state == "done" and text and not text.startswith("("))
         with self.lock:
-            item.update(more=more, text=text or "(no words heard)", state=state, took=round(time.monotonic() - began),
+            item.update(more=more, text=MASK.hide(text) or "(no words heard)", state=state, took=round(time.monotonic() - began),
                         late=max(0, round(time.time() - end)))
         if more:
             note = ""
@@ -1368,11 +1433,834 @@ class Listener:
                 text = self.finder.follow_up(text)
             finally:
                 with self.lock:
-                    item.update(text=text, more=False, note=note)
+                    item.update(text=MASK.hide(text), more=False, note=MASK.hide(note))
+        if state != "failed":
+            self.journal(when, end, raw, text if raw else "", "repeat" if state == "dropped" else "")
         return True
 
 
 LISTENER = Listener()
+
+
+LEARN_MODELS = {
+    "small.en": {"label": "small.en (466 MB)", "sha1": "db8a495a91d927739e50b3fc1cc4c6b8f6c2d022", "mb": 466},
+    "large-v3-turbo-q5_0": {"label": "large-v3-turbo (547 MB, best with accents)", "sha1": "e050f7970618a659205450ad97eb95a18d69c9ee", "mb": 547},
+    "medium.en": {"label": "medium.en (1.5 GB, slow)", "sha1": "8c30f0e44ce9560643ebd10bbe50cd20eafd3723", "mb": 1534},
+}
+LEARN_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-%s.bin"
+LEARN_AUDIO_MAX = 6 * 3600 * 16000
+LEARN_JOURNAL_MAX = 5 * 1024 * 1024
+LEARN_LINES_MAX = 5000
+LEARN_TESTS_MAX = 10
+LEARN_TESTS_BYTES = 2 << 30
+LEARN_AUTO_DAYS = 14
+LEARN_AUTO_SEC = 60
+LEARN_SETTLE_SEC = 120
+LEARN_SEEK_SEC = 120
+LEARN_PAD_SEC = 0.3
+LEARN_FLOORS = (300, 500, 750, 1000, 1500, 2000)
+LEARN_HISS = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0)
+LEARN_ALIKES_MAX = 200
+LEARN_PC_ONLY = "Learning runs on a PC, not on a Pi."
+LEARN_LOCAL = "Learning opens only on this PC itself, at 127.0.0.1."
+LEARN_NO_PHONE = "Learning is not for a phone. Open Pi-Piper in a computer's browser."
+PHONE_AGENT = re.compile(r"Android|iPhone|iPad|iPod|Mobile", re.I)
+RECORDER_CONF = os.environ.get("PIPER_RECORDER_CONF", "/etc/asl_dvs/noderecorder/noderecorder.conf")
+RECORDER_ROOT = "/srv/pibrary/media"
+RECORDING_NAME = re.compile(r"^(\d{8}-\d{6})_[A-Za-z0-9._-]{1,48}\.(wav|mp3|opus|flac)$")
+SAVED_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(IN|OUT)\s+(.*)$")
+
+
+def learn_ok():
+    forced = os.environ.get("PIPER_LEARNING", "")
+    if forced in ("0", "1"):
+        return forced == "1"
+    return os.uname().machine == "x86_64" and not os.path.exists("/proc/device-tree/model")
+
+
+def learn_start(text):
+    try:
+        when = datetime.datetime.fromisoformat(str(text or ""))
+        if when.tzinfo is None and when.year >= 2000:
+            return when.timestamp()
+    except (ValueError, OverflowError, OSError):
+        pass
+    raise ValueError("set the time the recording started")
+
+
+def learn_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(CFG.get("workdir") or DATA_ROOT + "/input")), "learning")
+
+
+def learn_words(text):
+    return re.findall(r"[a-z0-9']+", re.sub(r" \([A-Z0-9]+\?\)", "", text or "").lower())
+
+
+def learn_said(text):
+    words = learn_words("" if (text or "").startswith("(") else text)
+    key = " ".join(words)
+    return "" if key in PHANTOM_ALWAYS or key in PHANTOM_REPEATED or key == "" else key
+
+
+def learn_calls(text):
+    return {m.group().upper() for m in CALL_SAID_RE.finditer(re.sub(r" \([A-Z0-9]+\?\)", "", text or "")) if m.group() != m.group().lower()}
+
+
+def learn_phrase(live, right):
+    a, b = learn_words(live), learn_words(right)
+    calls = {c.lower() for c in learn_calls(right) - learn_calls(live)}
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        found = [w for w in b[j1:j2] if w in calls]
+        if tag == "replace" and len(found) == 1 and 1 <= i2 - i1 <= 5 and (i2 - i1 > 1 or len(a[i1]) >= 6):
+            return {"phrase": " ".join(a[i1:i2]), "call": found[0].upper()}
+    return None
+
+
+def learn_kind(why, live, second):
+    one, two = learn_said(live), learn_said(second)
+    if why == "missed":
+        return "missed" if two else ""
+    if why:
+        return "strict" if two else "quiet"
+    if not one:
+        return "missed" if two else "quiet"
+    if not two:
+        return "noise"
+    if learn_calls(second) - learn_calls(live):
+        return "call"
+    return "same" if difflib.SequenceMatcher(None, one.split(), two.split(), autojunk=False).ratio() >= 0.75 else "differ"
+
+
+def learn_levels(pcm):
+    frames = array.array("h", pcm[:len(pcm) // 2 * 2])
+    return [sum(map(abs, frames[i:i + 160])) // 160 for i in range(0, len(frames) - 159, 160)]
+
+
+def learn_measure(levels):
+    top = max(levels, default=0)
+    sound = {}
+    for floor in LEARN_FLOORS:
+        bar = max(STT_SILENCE_LEVEL, min(floor, top * 3 // 10))
+        sound[str(floor)] = round(sum(1 for v in levels if v >= bar) * 0.02, 2)
+    loud = [20 * math.log10(v) for v in levels if v >= max(20, top // 30)]
+    mean = sum(loud) / len(loud) if loud else 0.0
+    return {"sound": sound, "swing": round(math.sqrt(sum((v - mean) ** 2 for v in loud) / len(loud)), 2) if loud else 0.0}
+
+
+def learn_bits(spans, bins):
+    bits = 0
+    for a, b in spans:
+        a, b = max(0, int(a * 10)), min(bins, int(b * 10) + 1)
+        if b > a:
+            bits |= ((1 << (b - a)) - 1) << a
+    return bits
+
+
+def learn_heard(levels, floor):
+    bins = len(levels) // 5
+    return int("".join("1" if sum(v >= floor for v in levels[n * 5:n * 5 + 5]) >= 2 else "0" for n in reversed(range(bins))) or "0", 2), bins
+
+
+def learn_line_up(levels, spans, floor):
+    heard, bins = learn_heard(levels, floor)
+    pad = LEARN_SEEK_SEC * 10
+    for _n in range(10):
+        heard |= heard << 1
+    for _n in range(10):
+        heard &= heard >> 1
+    text = learn_bits([(a + LEARN_SEEK_SEC, b + LEARN_SEEK_SEC) for a, b in spans], bins + 2 * pad)
+    size, loud = bins + 2 * pad, heard.bit_count()
+    said = text.bit_count()
+    if not said or not loud:
+        return 0.0, False
+    scale = math.sqrt(loud * said * (size - loud) * (size - said))
+    match = {n: (size * ((heard << (pad - n)) & text).bit_count() - loud * said) / scale for n in range(-pad, pad + 1)}
+    best = max(match, key=lambda n: (round(match[n], 3), -abs(n)))
+    other = max(v for n, v in match.items() if abs(n - best) > 30)
+    return best / 10.0, match[best] >= 0.4 and match[best] - other >= 0.1
+
+
+def learn_gaps(levels, spans, floor):
+    bins = len(levels) // 5
+    covered = learn_bits([(a - 1, b + 1) for a, b in spans], bins)
+    out, start, quiet = [], None, 0
+    for n in range(bins + 11):
+        on = n < bins and sum(v >= floor for v in levels[n * 5:n * 5 + 5]) >= 2 and not covered >> n & 1
+        if on:
+            start, quiet = n if start is None else start, 0
+        elif start is not None:
+            quiet += 1
+            if quiet > 10:
+                if n - quiet - start >= 9:
+                    out.append((start / 10.0, (n - quiet + 1) / 10.0))
+                start = None
+    return out
+
+
+def learn_text_lines(text, since=0.0, until=1e12):
+    out = []
+    for line in text.splitlines():
+        if line.startswith("{"):
+            try:
+                d = json.loads(line)
+                out.append({"t": float(d["t"]), "e": float(d["e"]), "raw": str(d.get("raw") or "")[:2000],
+                            "text": str(d.get("text") or "")[:2000], "why": str(d.get("why") or "")[:20]})
+            except (ValueError, KeyError, TypeError):
+                continue
+        else:
+            m = SAVED_LINE.match(line)
+            if m and m.group(2) == "IN":
+                try:
+                    when = datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+                except (ValueError, OverflowError, OSError):
+                    continue
+                said = m.group(3).strip()[:2000]
+                out.append({"t": when, "e": 0.0, "raw": said, "text": said, "why": ""})
+    out.sort(key=lambda d: d["t"])
+    for n, d in enumerate(out):
+        if d["e"] <= d["t"]:
+            after = out[n + 1]["t"] if n + 1 < len(out) else d["t"] + 28
+            d["e"] = min(max(d["t"] + 0.5, after), d["t"] + 1.5 + len(d["raw"].split()) * 0.45)
+    return [d for d in out if d["e"] - d["t"] <= 120 and d["e"] > since and d["t"] < until][:LEARN_LINES_MAX]
+
+
+def learn_drops(s, floor, talk, swing):
+    if swing and s["swing"] < swing:
+        return True
+    return talk > 0 and s["sound"][str(floor)] < (talk if s["secs"] < TALK_SHORT_SEC else min(talk, TALK_LONG_MIN_SEC))
+
+
+def learn_score(samples, floor, talk, swing):
+    gone = [s["talk"] for s in samples if learn_drops(s, floor, talk, swing)]
+    return {"floor": floor, "talk": talk, "swing": swing, "caught": gone.count(False), "lost": gone.count(True)}
+
+
+def learn_best(samples, floor, talk, swings):
+    tries = [learn_score(samples, f, t / 10.0, w) for f in LEARN_FLOORS for t in range(0, 21) for w in swings]
+    return min(tries, key=lambda r: (r["lost"], -r["caught"], abs(r["talk"] - talk), abs(r["floor"] - floor), r["swing"]))
+
+
+def learn_test(samples, floor, talk):
+    floor = min(LEARN_FLOORS, key=lambda f: abs(f - floor))
+    study, aside = [s for n, s in enumerate(samples) if n % 3 != 2], [s for n, s in enumerate(samples) if n % 3 == 2]
+    out = {"noise": sum(not s["talk"] for s in samples), "talk": sum(s["talk"] for s in samples),
+           "checked": sum(s["user"] for s in samples), "aside": len(aside), "now": learn_score(samples, floor, talk, 0)}
+    out["enough"] = out["noise"] >= 10 and out["talk"] >= 20
+    for name, swings in (("best", (0,)), ("hiss", (0,) + LEARN_HISS)):
+        pick = learn_best(study, floor, talk, swings)
+        out[name] = learn_score(samples, pick["floor"], pick["talk"], pick["swing"])
+        check = learn_score(aside, pick["floor"], pick["talk"], pick["swing"])
+        out[name].update(aside_caught=check["caught"], aside_lost=check["lost"])
+    out["aside_noise"] = sum(not s["talk"] for s in aside)
+    return out
+
+
+def recording_dirs():
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(RECORDER_CONF)
+    except (configparser.Error, UnicodeDecodeError):
+        cp = configparser.ConfigParser(interpolation=None)
+    own = cp.get("noderecorder", "record_path", fallback="").strip()
+    try:
+        roots = pibrary_roots() or []
+    except (OSError, ValueError, configparser.Error, subprocess.SubprocessError):
+        roots = []
+    dirs = [own] + [os.path.join(r, "audio", "recordings") for r in roots + [RECORDER_ROOT]]
+    return [d for d in dict.fromkeys(dirs) if d and os.path.isabs(d) and os.path.isdir(d)]
+
+
+def recording_files():
+    out = {}
+    for d in recording_dirs():
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            if RECORDING_NAME.match(n) and n not in out and os.path.isfile(p) and not os.path.islink(p):
+                out[n] = p
+    return out
+
+
+def ulaw_tables():
+    values = []
+    for n in range(256):
+        u = ~n & 255
+        v = ((((u & 15) << 3) + 132) << (u >> 4 & 7)) - 132
+        values.append((-v if u & 128 else v) & 0xffff)
+    return bytes(v & 255 for v in values), bytes(v >> 8 for v in values)
+
+
+def wav_pcm(path):
+    with open(path, "rb") as fh:
+        head = fh.read(12)
+        if head[:4] != b"RIFF" or head[8:] != b"WAVE":
+            return None
+        kind = None
+        left = os.fstat(fh.fileno()).st_size
+        while True:
+            chunk = fh.read(8)
+            if len(chunk) < 8:
+                return None
+            size = int.from_bytes(chunk[4:], "little")
+            if chunk[:4] == b"data":
+                break
+            body = fh.read(size + size % 2)
+            if chunk[:4] == b"fmt ":
+                kind = tuple(int.from_bytes(body[a:b], "little") for a, b in ((0, 2), (2, 4), (4, 8), (14, 16)))
+        size = left - fh.tell() if size in (0, 0xffffffff) else min(size, left - fh.tell())
+        if kind not in ((1, 1, 8000, 16), (7, 1, 8000, 8)):
+            return None
+        if size * (2 if kind[0] == 7 else 1) > LEARN_AUDIO_MAX:
+            raise ValueError("the recording is longer than 6 hours")
+        data = fh.read(size)
+    if kind[0] == 1:
+        return data[:len(data) // 2 * 2]
+    low, high = ulaw_tables()
+    out = bytearray(len(data) * 2)
+    out[0::2], out[1::2] = data.translate(low), data.translate(high)
+    return bytes(out)
+
+
+def recording_pcm(path):
+    pcm = wav_pcm(path) if path.endswith(".wav") else None
+    if pcm is None:
+        exe = shutil.which("ffmpeg")
+        if not exe:
+            raise ValueError("needs ffmpeg to read this kind of file; load it by hand instead")
+        with tempfile.TemporaryFile() as out:
+            done = subprocess.run([exe, "-v", "error", "-nostdin", "-i", "file:" + path, "-t", str(LEARN_AUDIO_MAX // 16000), "-ac", "1", "-ar", "8000",
+                                   "-f", "s16le", "pipe:1"], stdout=out, stderr=subprocess.DEVNULL, timeout=1800)
+            if done.returncode:
+                raise ValueError("ffmpeg could not read it")
+            out.seek(0)
+            pcm = out.read()
+    if len(pcm) < 16000:
+        raise ValueError("the recording is empty")
+    return pcm
+
+
+def alikes_path():
+    return os.path.join(os.path.dirname(CONFIG_PATH), "piper_alikes.json")
+
+
+def clean_alike(phrase, call):
+    words, call = learn_words(str(phrase or "")), str(call or "").strip().upper()
+    if not 1 <= len(words) <= 5 or (len(words) == 1 and len(words[0]) < 6) or len(" ".join(words)) > 60:
+        raise ValueError("a sound-alike is 2 to 5 words, or one word of 6 letters or more")
+    if not CallFinder.whole(call):
+        raise ValueError("%s is not a call sign" % (call[:12] or "that"))
+    return " ".join(words), call
+
+
+def load_alikes():
+    try:
+        with open(alikes_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        out = {}
+        for phrase, call in list(data.items())[:LEARN_ALIKES_MAX]:
+            try:
+                phrase, call = clean_alike(phrase, call)
+            except ValueError:
+                continue
+            out[phrase] = call
+        return out
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+class Learn:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.test, self.tests = "", {}
+        self.meta, self.rows, self.labels = {}, [], {}
+        self.journal_on, self.auto_on, self.loaded = True, True, False
+        self.seen, self.auto_msg = {}, ""
+        self.job = {"what": "", "running": False, "done": 0, "total": 0, "msg": "", "err": False}
+        self.cancel = threading.Event()
+
+    def path(self, name):
+        return os.path.join(learn_dir(), name)
+
+    def test_path(self, test, name):
+        return os.path.join(learn_dir(), "tests", test, name)
+
+    @staticmethod
+    def read(path, kind):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return kind()
+        return data if isinstance(data, kind) else kind()
+
+    def load(self):
+        with self.lock:
+            if self.loaded:
+                return
+            self.loaded = True
+            self.labels, self.seen = self.read(self.path("labels.json"), dict), self.read(self.path("seen.json"), dict)
+            kept = self.read(self.path("settings.json"), dict)
+            self.journal_on, self.auto_on = kept.get("journal") is not False, kept.get("auto") is not False
+            try:
+                names = os.listdir(os.path.join(learn_dir(), "tests"))
+            except OSError:
+                names = []
+            for test in names:
+                data = self.read(self.test_path(test, "compare.json"), dict)
+                if data.get("meta") and os.path.isfile(self.test_path(test, "audio.pcm")):
+                    self.count(test, data["meta"], data.get("rows") or [])
+            if self.tests:
+                self.open(max(self.tests, key=lambda t: (self.tests[t]["left"] > 0, self.tests[t]["start"])))
+
+    def count(self, test, meta, rows):
+        self.tests[test] = {"id": test, "name": meta["name"], "start": meta["start"], "rows": len(rows), "compared": "model" in meta,
+                            "left": sum(not r["verdict"] and r["kind"] not in ("same", "quiet") for r in rows)}
+
+    def open(self, test):
+        with self.lock:
+            if test not in self.tests:
+                raise ValueError("that recording is gone")
+            data = self.read(self.test_path(test, "compare.json"), dict)
+            self.test, self.meta, self.rows = test, data.get("meta") or {}, data.get("rows") or []
+
+    def keep(self, test, meta, rows):
+        with self.lock:
+            self.count(test, meta, rows)
+            _atomic_write(self.test_path(test, "compare.json"), json.dumps({"meta": meta, "rows": rows}), 0o600)
+            if test == self.test:
+                self.meta, self.rows = meta, rows
+
+    def drop(self, test):
+        with self.lock:
+            shutil.rmtree(self.test_path(test, ""), ignore_errors=True)
+            self.tests.pop(test, None)
+            if test == self.test:
+                self.test, self.meta, self.rows = "", {}, []
+
+    def room(self, length, test):
+        with self.lock:
+            while True:
+                size = sum(os.path.getsize(self.test_path(t, "audio.pcm")) for t in self.tests if t != test and os.path.exists(self.test_path(t, "audio.pcm")))
+                old = [t for t in self.tests if t not in (test, self.test)]
+                if not old or (len(old) + 2 <= LEARN_TESTS_MAX and size + length <= LEARN_TESTS_BYTES):
+                    break
+                self.drop(min(old, key=lambda t: (self.tests[t]["left"] > 0, self.tests[t]["start"])))
+        if shutil.disk_usage(learn_dir()).free < length + (200 << 20):
+            raise ValueError("not enough free space")
+
+    @staticmethod
+    def test_id(name):
+        return re.sub(r"[^A-Za-z0-9_-]", "_", os.path.splitext(name)[0])[:80] or "recording"
+
+    def save(self, name, data):
+        os.makedirs(learn_dir(), mode=0o700, exist_ok=True)
+        _atomic_write(self.path(name), json.dumps(data), 0o600)
+
+    def note(self, t, e, raw, text, why):
+        self.load()
+        if not self.journal_on:
+            return
+        line = json.dumps({"t": round(t, 2), "e": round(e, 2), "raw": raw, "text": text, "why": why}) + "\n"
+        path = self.path("journal.jsonl")
+        try:
+            with self.lock:
+                os.makedirs(learn_dir(), mode=0o700, exist_ok=True)
+                if os.path.exists(path) and os.path.getsize(path) > LEARN_JOURNAL_MAX:
+                    os.replace(path, self.path("journal.old.jsonl"))
+                with open(path, "a", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
+                    fh.write(line)
+        except OSError:
+            return
+
+    def journal_text(self):
+        text = ""
+        for name in ("journal.old.jsonl", "journal.jsonl"):
+            try:
+                with open(self.path(name), encoding="utf-8", errors="replace") as fh:
+                    text += fh.read()
+            except OSError:
+                continue
+        return text
+
+    def kept_lines(self, since, until):
+        lines = learn_text_lines(self.journal_text(), since, until)
+        if sum(bool(learn_words(d["raw"])) for d in lines) >= 3:
+            return lines
+        folder = talk_save_dir()[0] or ""
+        try:
+            names = sorted((n for n in os.listdir(folder) if re.match(r"^talk-\d{8}-\d{6}\.txt$", n)), reverse=True)[:100]
+        except OSError:
+            names = []
+        best = lines
+        for n in names:
+            try:
+                with open(os.path.join(folder, n), encoding="utf-8", errors="replace") as fh:
+                    found = learn_text_lines(fh.read(4 << 20), since, until)
+            except OSError:
+                continue
+            if len(found) > len(best):
+                best = found
+        return best
+
+    def auto_model(self):
+        have = dict(self.models())
+        return next((m for m in ("small.en", "large-v3-turbo-q5_0", "medium.en") if m in have), "")
+
+    def auto_find(self, now):
+        for name, path in sorted(recording_files().items(), reverse=True):
+            stem = os.path.splitext(name)[0]
+            try:
+                start, end = datetime.datetime.strptime(name[:15], "%Y%m%d-%H%M%S").timestamp(), os.path.getmtime(path)
+            except (ValueError, OSError):
+                continue
+            if stem in self.seen or self.test_id(name) in self.tests or now - start > LEARN_AUTO_DAYS * 86400:
+                continue
+            if now - end < LEARN_SETTLE_SEC:
+                continue
+            lines = self.kept_lines(start, min(end, start + LEARN_AUDIO_MAX / 16000) if end > start else start + 3600)
+            if sum(bool(learn_words(d["raw"])) for d in lines) >= 3:
+                return name, path, start
+        return None
+
+    def auto_step(self, now):
+        with self.lock:
+            self.load()
+            if not self.auto_on:
+                self.auto_msg = "Off."
+                return False
+            busy = self.job["running"]
+        if not self.exe():
+            self.auto_msg = "Waiting: install the speech engine on Node Recorder's Setup tab."
+            return False
+        if not recording_dirs():
+            self.auto_msg = "Waiting: no Node Recorder recordings on this PC."
+            return False
+        LISTENER.view(0)
+        model = self.auto_model()
+        if not model:
+            self.auto_msg = "Waiting: download small.en under Journal and speech models."
+            return False
+        if busy:
+            return False
+        found = self.auto_find(now)
+        if not found:
+            self.auto_msg = "On. Waiting for a finished recording that has Pi-Piper text."
+            return False
+        self.auto_msg = "Working on %s" % found[0]
+        self.begin("comparing " + found[0], self.auto_run, *found, model)
+        return True
+
+    def auto_run(self, name, path, start, model):
+        note = "stopped"
+        try:
+            pcm = recording_pcm(path)
+            test = self.test_id(name)
+            self.room(len(pcm), test)
+            os.makedirs(self.test_path(test, ""), mode=0o700, exist_ok=True)
+            with open(self.test_path(test, "audio.pcm"), "wb", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
+                fh.write(pcm)
+            meta = {"name": name, "start": start, "secs": round(len(pcm) / 16000.0, 1)}
+            try:
+                self.compare(test, meta, None, model, LISTENER.floor)
+            except Exception:
+                self.drop(test)
+                raise
+            with self.lock:
+                if not self.test or not self.tests.get(self.test, {}).get("left"):
+                    self.open(test)
+                left = self.tests[test]["left"]
+            note = "%d lines to check" % left
+            return "%s: %s" % (name, note)
+        except Exception as e:
+            note = str(e) or type(e).__name__
+            raise ValueError("%s: %s" % (name, note)) from e
+        finally:
+            with self.lock:
+                self.seen[os.path.splitext(name)[0]] = note[:200]
+                while len(self.seen) > 1000:
+                    del self.seen[next(iter(self.seen))]
+                self.save("seen.json", self.seen)
+
+    def auto_loop(self):
+        while True:
+            try:
+                self.auto_step(time.time())
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                self.auto_msg = "Trouble: %s" % e
+            time.sleep(LEARN_AUTO_SEC)
+
+    def auto_set(self, on):
+        with self.lock:
+            self.load()
+            self.auto_on = on
+            self.save("settings.json", {"journal": self.journal_on, "auto": on})
+            self.auto_msg = "On. Looking within a minute." if on else "Off."
+
+    def journal_set(self, on, clear):
+        with self.lock:
+            self.load()
+            self.journal_on = on
+            self.save("settings.json", {"journal": on, "auto": self.auto_on})
+            if clear:
+                for name in ("journal.old.jsonl", "journal.jsonl"):
+                    if os.path.exists(self.path(name)):
+                        os.unlink(self.path(name))
+
+    def models(self):
+        out = []
+        for folder in (self.path("models"), os.path.join(WHISPER_DIR, "models")):
+            for name in ("large-v3-turbo-q5_0", "medium.en", "small.en", "base.en", "tiny.en"):
+                p = os.path.join(folder, "ggml-%s.bin" % name)
+                if os.path.isfile(p) and name not in [m[0] for m in out]:
+                    out.append((name, p))
+        return out
+
+    def exe(self):
+        own = os.path.join(WHISPER_DIR, "whisper-cli")
+        return own if os.path.isfile(own) and os.access(own, os.X_OK) else shutil.which("whisper-cli") or ""
+
+    def view(self):
+        with self.lock:
+            self.load()
+            have = [m[0] for m in self.models()]
+            size = sum(os.path.getsize(self.path(n)) for n in ("journal.old.jsonl", "journal.jsonl") if os.path.exists(self.path(n)))
+            return {"meta": self.meta, "test": self.test, "auto": self.auto_on, "auto_msg": self.auto_msg,
+                    "tests": sorted(self.tests.values(), key=lambda t: -t["start"]), "job": dict(self.job), "journal": self.journal_on, "journal_kb": (size + 1023) // 1024,
+                    "engine": bool(self.exe()), "models": have, "labels": len(self.labels), "rows": len(self.rows),
+                    "more": [{"id": k, "label": v["label"]} for k, v in LEARN_MODELS.items() if k not in have],
+                    "alikes": [{"phrase": p, "call": c} for p, c in sorted(LISTENER.finder.learned.items())]}
+
+    def begin(self, what, fn, *args):
+        with self.lock:
+            if self.job["running"]:
+                raise ValueError("already working: %s" % self.job["what"])
+            self.cancel.clear()
+            self.job = {"what": what, "running": True, "done": 0, "total": 0, "msg": "", "err": False}
+        threading.Thread(target=self.work, args=(fn, args), daemon=True).start()
+
+    def work(self, fn, args):
+        try:
+            msg, err = fn(*args), False
+        except Exception as e:
+            msg, err = str(e) or type(e).__name__, True
+        with self.lock:
+            self.job.update(running=False, msg=msg, err=err)
+
+    def step(self, **kw):
+        with self.lock:
+            self.job.update(kw)
+
+    def audio_in(self, name, start, take, length):
+        if not 0 < length <= LEARN_AUDIO_MAX or length % 2:
+            raise ValueError("the recording is empty or longer than 6 hours")
+        with self.lock:
+            self.load()
+        test = self.test_id(name)
+        os.makedirs(learn_dir(), mode=0o700, exist_ok=True)
+        self.room(length, test)
+        part = self.path("audio.%d.part" % threading.get_ident())
+        try:
+            with open(part, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
+                left = length
+                while left:
+                    chunk = take(min(65536, left))
+                    if not chunk:
+                        raise ValueError("the upload stopped early")
+                    fh.write(chunk)
+                    left -= len(chunk)
+            with self.lock:
+                if self.job["running"]:
+                    raise ValueError("already working: %s" % self.job["what"])
+                os.makedirs(self.test_path(test, ""), mode=0o700, exist_ok=True)
+                os.replace(part, self.test_path(test, "audio.pcm"))
+                self.test = test
+                self.keep(test, {"name": name, "start": start, "secs": round(length / 16000.0, 1)}, [])
+        finally:
+            if os.path.exists(part):
+                os.unlink(part)
+
+    def restart_at(self, start):
+        with self.lock:
+            self.load()
+            if self.job["running"]:
+                raise ValueError("already working: %s" % self.job["what"])
+            if not self.meta:
+                raise ValueError("load a recording first")
+            self.meta["start"] = start
+            return self.test, {k: self.meta[k] for k in ("name", "start", "secs")}
+
+    def compare(self, test, meta, text, model, floor):
+        path = dict(self.models()).get(model)
+        if not self.exe() or not path:
+            raise ValueError("Install the speech engine on Node Recorder's Setup tab, then a model here.")
+        with open(self.test_path(test, "audio.pcm"), "rb") as fh:
+            pcm = fh.read()
+        start, secs = meta["start"], len(pcm) / 16000.0
+        since, until = start - LEARN_SEEK_SEC, start + secs + LEARN_SEEK_SEC
+        lines = self.kept_lines(since, until) if text is None else learn_text_lines(text, since, until)
+        if not lines:
+            raise ValueError("There is no Pi-Piper text from the time of this recording. Check the start time.")
+        self.step(msg="Lining up the text and the recording")
+        levels = learn_levels(pcm)
+        spans = [(d["t"] - start, d["e"] - start) for d in lines]
+        shift, sure = learn_line_up(levels, [x for x, d in zip(spans, lines) if learn_words(d["raw"])], floor)
+        if not sure:
+            shift = 0.0
+        spans = [(a + shift, b + shift) for a, b in spans]
+        todo = [(a, b, d) for (a, b), d in zip(spans, lines) if b > 0.2 and a < secs - 0.2]
+        if sure:
+            todo += [(a, b, {"raw": "", "text": "", "why": "missed"}) for a, b in learn_gaps(levels, spans, floor)[:300]]
+        if not todo:
+            raise ValueError("None of the text falls inside this recording. Check the start time.")
+        todo.sort(key=lambda x: x[0])
+        finder = CallFinder()
+        finder.book, finder.world, finder.learned = LISTENER.finder.book, LISTENER.finder.world, {}
+        rows = []
+        self.step(total=len(todo), msg="Listening again")
+        for n, (a, b, d) in enumerate(todo):
+            if self.cancel.is_set():
+                break
+            a, b = max(0.0, a), min(secs, b)
+            clip = pcm[int(max(0.0, a - LEARN_PAD_SEC) * 8000) * 2:int(min(secs, b + LEARN_PAD_SEC) * 8000) * 2]
+            second = "" if is_silent(clip) else run_stt((self.exe(), path), clip, careful=True)
+            second = re.sub(r"\([^)]*\)|\*[^*]*\*|[\u2669-\u266f]", "", second).strip()
+            second = finder.fix(second, time.monotonic())[0] if second else ""
+            kind = learn_kind(d["why"], d["text"] or d["raw"], second)
+            self.step(done=n + 1)
+            if not kind:
+                continue
+            row = {"id": len(rows), "at": round(a, 2), "end": round(b, 2), "secs": round(b - a, 2), "live": d["text"] or d["raw"],
+                   "raw": d["raw"], "why": d["why"], "second": second, "kind": kind, "verdict": "", "right": ""}
+            row.update(learn_measure(levels[int(a * 50):max(int(a * 50) + 1, int(b * 50))]))
+            old = self.labels.get(self.key(meta, row))
+            if old:
+                row.update(verdict=old["verdict"], right=old["right"])
+            rows.append(row)
+        meta.update(shift=shift, sure=sure, model=model, stopped=self.cancel.is_set())
+        self.keep(test, meta, rows)
+        return "%s: %d lines" % ("Stopped" if meta["stopped"] else "Done", len(rows))
+
+    @staticmethod
+    def key(meta, row):
+        return "%s@%.1f" % (meta["name"], row["at"])
+
+    def lines(self):
+        with self.lock:
+            self.load()
+            return [dict(r, learn=self.teach(r)) for r in self.rows]
+
+    @staticmethod
+    def teach(row):
+        right = {"noise": "", "live": "", "second": row["second"], "typed": row["right"]}.get(row["verdict"], row["second"] if row["kind"] == "call" else "")
+        return learn_phrase(row["raw"], right) if right and row["raw"] else None
+
+    def verdict(self, rid, verdict, right):
+        if verdict not in ("", "noise", "live", "second", "typed") or (verdict == "typed" and not right):
+            raise ValueError("bad answer")
+        with self.lock:
+            row = next((r for r in self.rows if r["id"] == rid), None)
+            if row is None:
+                raise ValueError("that line is gone; load the tab again")
+            row.update(verdict=verdict, right=right if verdict == "typed" else "")
+            key = self.key(self.meta, row)
+            self.labels.pop(key, None)
+            if verdict:
+                self.labels[key] = {k: row[k] for k in ("verdict", "right", "secs", "sound", "swing")}
+                while len(self.labels) > LEARN_LINES_MAX:
+                    del self.labels[next(iter(self.labels))]
+            self.save("labels.json", self.labels)
+            self.keep(self.test, self.meta, self.rows)
+            return dict(row, learn=self.teach(row))
+
+    def samples(self):
+        with self.lock:
+            self.load()
+            here, out = set(), []
+            for test in sorted(self.tests):
+                data = self.read(self.test_path(test, "compare.json"), dict)
+                for r in data.get("rows") or []:
+                    here.add(self.key(data["meta"], r))
+                    out.append({"secs": r["secs"], "sound": r["sound"], "swing": r["swing"], "user": bool(r["verdict"]),
+                                "talk": r["verdict"] != "noise" if r["verdict"] else r["kind"] not in ("noise", "quiet")})
+            return out + [{"secs": v["secs"], "sound": v["sound"], "swing": v["swing"], "user": True, "talk": v["verdict"] != "noise"}
+                          for k, v in self.labels.items() if k not in here]
+
+    def clip(self, rid):
+        with self.lock:
+            row, path = next((r for r in self.rows if r["id"] == rid), None), self.test_path(self.test, "audio.pcm")
+        if row is None:
+            return None
+        a = int(max(0.0, row["at"] - LEARN_PAD_SEC) * 8000) * 2
+        with open(path, "rb") as fh:
+            fh.seek(a)
+            pcm = fh.read(int((row["end"] + LEARN_PAD_SEC) * 8000) * 2 - a)
+        out = io.BytesIO()
+        with wave.open(out, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(pcm)
+        return out.getvalue()
+
+    def clear(self):
+        with self.lock:
+            if self.job["running"]:
+                raise ValueError("already working: %s" % self.job["what"])
+            if not self.test:
+                return
+            self.seen[os.path.splitext(self.meta["name"])[0]] = "cleared"
+            self.save("seen.json", self.seen)
+            self.drop(self.test)
+            if self.tests:
+                self.open(max(self.tests, key=lambda t: (self.tests[t]["left"] > 0, self.tests[t]["start"])))
+
+    def alike(self, phrase, call):
+        with self.lock:
+            learned = dict(LISTENER.finder.learned)
+            if call:
+                phrase, call = clean_alike(phrase, call)
+                if len(learned) >= LEARN_ALIKES_MAX and phrase not in learned:
+                    raise ValueError("the list is full (%d)" % LEARN_ALIKES_MAX)
+                learned[phrase] = call
+            else:
+                learned.pop(phrase, None)
+            _atomic_write(alikes_path(), json.dumps(learned, indent=1, sort_keys=True), 0o644)
+            LISTENER.finder.learned = learned
+
+    def fetch_model(self, model):
+        spec = LEARN_MODELS[model]
+        folder = self.path("models")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        dest = os.path.join(folder, "ggml-%s.bin" % model)
+        if shutil.disk_usage(folder).free < (spec["mb"] + 300) << 20:
+            raise ValueError("not enough free space for %s" % spec["label"])
+        digest, got, part = hashlib.sha1(usedforsecurity=False), 0, dest + ".part"
+        self.step(total=spec["mb"], msg="Downloading %s" % spec["label"])
+        try:
+            with urllib.request.urlopen(urllib.request.Request(LEARN_MODEL_URL % model, headers=UA), timeout=60) as r, open(part, "wb") as fh:
+                while True:
+                    chunk = r.read(262144)
+                    if not chunk:
+                        break
+                    if self.cancel.is_set():
+                        raise ValueError("Download stopped")
+                    fh.write(chunk)
+                    digest.update(chunk)
+                    got += len(chunk)
+                    self.step(done=min(spec["mb"], got >> 20))
+            if digest.hexdigest() != spec["sha1"]:
+                raise ValueError("the download did not match its checksum and was removed")
+            os.replace(part, dest)
+        finally:
+            if os.path.exists(part):
+                os.unlink(part)
+        return "Installed %s" % spec["label"]
+
+
+LEARN = Learn()
 
 
 def radio_enabled():
@@ -2144,6 +3032,20 @@ a { color: var(--blue); }
 .quickcol .quickrow,.quickcol .phgrid{grid-template-columns:repeat(var(--phcols,2),minmax(0,1fr));gap:.28rem .35rem;margin-top:.28rem}
 .quickcol .quickrow button,.quickcol .phgrid button{font-size:var(--phfont,15px);line-height:1.15;padding:.3em;letter-spacing:0;text-transform:none;overflow-wrap:normal;transition:filter .14s,box-shadow .14s}
 .quickcol.brk .phscroll button{overflow-wrap:anywhere}
+.lnchips{display:flex;flex-wrap:wrap;gap:.35rem;margin:.3rem 0 .5rem}
+.lnchips button,.lnbtns button{width:auto;margin:0;padding:.25rem .6rem;font-size:.8rem;text-transform:none;letter-spacing:0;color:#fff;border-color:var(--border2)}
+.lnchips button.on,.lnbtns button.on{color:var(--amber);border-color:var(--amber)}
+#ln-rows{max-height:60vh;overflow:auto}
+.lnrow{border:1px solid var(--border);border-left:4px solid var(--border2);border-radius:4px;padding:.45rem .6rem;margin:.4rem 0;overflow-wrap:anywhere}
+.lnrow.ask{border-left-color:var(--amber)}.lnrow.done{border-left-color:var(--green)}
+.lnhead{display:flex;flex-wrap:wrap;gap:.2rem .8rem;font-size:.8rem}
+.lnpair{display:grid;grid-template-columns:7.5rem minmax(0,1fr);gap:.1rem .5rem;margin:.3rem 0;font-size:1rem}
+.lnpair b{font-size:.8rem;color:var(--blue);align-self:center;font-weight:normal}
+.lnbtns{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+.lnbtns input{width:14rem;max-width:100%;margin:0;padding:.2rem .4rem}
+.lntab{width:100%;border-collapse:collapse;font-size:.9rem;margin:.5rem 0}.lntab th,.lntab td{text-align:left;padding:.3rem .4rem;border-bottom:1px solid var(--border);vertical-align:top}
+#ln-out{overflow-x:auto}#pg-learn fieldset{min-width:0}#pg-learn select,#pg-learn input{max-width:100%;min-width:0}#pg-learn .row{flex-wrap:wrap}#pg-learn .row+.row{margin-top:.5rem}#ln-msg,#ln-amsg{margin-top:.4rem}@media (max-width:500px){.tab{min-width:0;padding-left:.2rem;padding-right:.2rem;font-size:var(--fs-sm);letter-spacing:0}}#pg-learn .row>div{flex:1 1 11rem}#pg-learn details{margin-top:.6rem}#pg-learn summary{cursor:pointer;font-size:.9rem}
+@media (max-width:600px){.lnpair{grid-template-columns:minmax(0,1fr)}}
 #phnote{font-size:.8rem}.qsobank{margin-top:0}.qsobank label{margin-top:0}
 .barctl{flex:none;margin-top:.45rem;padding-top:.4rem;border-top:1px solid var(--border)}.barctl label{margin:.4rem 0 .1rem}.barctl input{width:100%;margin:0;padding:0}
 .phscroll{flex:1;min-height:0;overflow-y:hidden}.quickcol.over .phscroll{overflow-y:auto;padding-right:.2rem}
@@ -2166,7 +3068,7 @@ a { color: var(--blue); }
 </header>
 <div id="alert" hidden><span>INCOMING SIGNAL</span></div>
 <div class="wrap">
-<div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-cfg" class="tab">Settings</button></div>
+<div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-learn" class="tab" hidden>Learning</button><button id="tab-cfg" class="tab">Settings</button></div>
 <div id="pg-run">
 <div id="eng"></div>
 
@@ -2309,6 +3211,7 @@ a { color: var(--blue); }
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
 <label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Turn it off if the text falls behind. Saved on the node."><input id="rxcalls" type="checkbox" checked> Sound-alikes (call signs and Q codes)</label>
 <label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
+<label class="checkline" title="Shows [?] in place of words that do not belong on the air. Set the list on Settings. Saved on the node."><input id="rxmask" type="checkbox" checked> Hide out-of-place words</label>
 </div>
 <div class="small" id="callslist"></div>
 <div class="small" id="savemsg" role="status"></div>
@@ -2317,7 +3220,56 @@ a { color: var(--blue); }
 </div>
 </div>
 
+<div id="pg-learn" hidden>
+<fieldset><legend>1. Recording and text</legend>
+<div class="small">Compares what Pi-Piper wrote with a Node Recorder recording of the same time, using a slower and more careful listen. Nothing changes until you press a button to use it.</div>
+<label class="checkline"><input id="ln-auto" type="checkbox"> Do this automatically</label>
+<div class="small" id="ln-autonote"></div>
+<div class="small">Listens and keeps the text all the time, compares each finished Node Recorder recording by itself and tests the filters. You only answer the doubtful lines.</div>
+<label for="ln-tests">Compared recordings</label><select id="ln-tests"></select>
+<details id="ln-hand"><summary>Load one by hand</summary>
+<div class="row"><div><label for="ln-rec">Recording on this PC</label><select id="ln-rec"></select></div>
+<div><label for="ln-file">Or a file</label><input id="ln-file" type="file" accept=".wav,.mp3,.opus,.flac,.ogg,audio/*"></div></div>
+<button id="ln-load" class="sec" type="button">Load recording</button>
+<div class="small" id="ln-meta"></div>
+<div class="row"><div><label for="ln-start">Recording started</label><input id="ln-start" type="datetime-local" step="1"></div>
+<div><label for="ln-src">Pi-Piper text</label><select id="ln-src"><option value="journal">Kept on this PC</option><option value="file">A saved text or journal file</option></select>
+<input id="ln-text" type="file" accept=".txt,.jsonl" aria-label="Saved text file" hidden></div>
+<div><label for="ln-model">Careful listen with</label><select id="ln-model"></select></div></div>
+<div class="row"><div><button id="ln-go" type="button">Compare</button></div><div><button id="ln-stop" class="sec" type="button" disabled>Stop</button></div><div><button id="ln-clear" class="sec" type="button" title="Deletes the loaded recording and its lines. Your answers are kept for the filter test.">Clear this test</button></div></div>
+</details>
+<progress id="ln-bar" max="100" value="0" hidden></progress>
+<div id="ln-msg" role="status"></div>
+<details><summary>Journal and speech models</summary>
+<label class="checkline"><input id="ln-jon" type="checkbox"> Keep a journal of incoming text on this PC</label>
+<div class="small" id="ln-jnote"></div>
+<div class="row"><div><button id="ln-jclear" class="sec" type="button">Delete the journal</button></div></div>
+<label for="ln-more">Better model for the careful listen</label>
+<div class="row"><div><select id="ln-more"></select></div><div><button id="ln-get" class="sec" type="button">Download</button></div></div>
+</details>
+</fieldset>
+<fieldset id="ln-res" hidden><legend>2. Check the lines</legend>
+<div class="lnchips" id="ln-chips"></div>
+<div id="ln-rows"></div>
+<audio id="ln-audio" preload="none" hidden></audio>
+</fieldset>
+<fieldset><legend>3. Test the filters</legend>
+<div class="small">Tries every Noise floor and Shortest talk setting on the compared lines and the ones you answered before.</div>
+<button id="ln-test" type="button">Test filters</button>
+<div id="ln-out"></div>
+</fieldset>
+<fieldset><legend>4. Learned sound-alikes</legend>
+<div class="small">When one of these comes in, the call sign is added as a guess, like: net up fail (N8FAL?)</div>
+<div id="ln-alikes"></div>
+<div class="row"><div><label for="ln-ph">Heard as</label><input id="ln-ph" type="text" maxlength="60" autocomplete="off"></div>
+<div><label for="ln-call">Call sign</label><input id="ln-call" type="text" maxlength="8" autocomplete="off"></div></div>
+<button id="ln-add" class="sec" type="button">Add</button>
+<div id="ln-amsg" role="status"></div>
+</fieldset>
+</div>
+
 <div id="pg-cfg" hidden>
+<div class="small" id="ln-where" hidden></div>
 <fieldset><legend>Phrases and call sign</legend>
 <label for="cf-call">My call sign</label><input id="cf-call" type="text" maxlength="12" autocomplete="off">
 <label for="cf-name">My name</label><input id="cf-name" type="text" maxlength="40" autocomplete="off">
@@ -2338,6 +3290,12 @@ a { color: var(--blue); }
 </div>
 <button id="ph-save" type="button">Save phrases</button>
 <div id="ph-msg" role="status"></div>
+</fieldset>
+<fieldset><legend>Out-of-place words</legend>
+<div class="small">Words the speech engine makes up that nobody says on the air. Incoming text shows [?] in their place. Separate them with commas; a phrase works too.</div>
+<textarea id="mk-words" rows="4" maxlength="13000" aria-label="Out-of-place words"></textarea>
+<div class="row"><div><button id="mk-save" type="button">Save words</button></div><div><button id="mk-usual" class="sec" type="button">Back to the usual list</button></div></div>
+<div id="mk-msg" role="status"></div>
 </fieldset>
 <fieldset><legend>Server</legend>
 <label for="cf-host">Bind address (0.0.0.0 serves the LAN)</label><input id="cf-host" type="text" maxlength="255">
@@ -2403,6 +3361,9 @@ async function loadEngine() {
     const s = await getJSON('/api/status');
     $('logout').hidden = !s.auth;
     if (!s.auth) { $('eng').textContent = ''; return; }
+    $('tab-learn').hidden = !s.learning || matchMedia('(hover: none) and (pointer: coarse)').matches;
+    $('ln-where').hidden = !s.learning_here;
+    $('ln-where').textContent = 'The Learning tab opens only on the PC that runs Pi-Piper, at http://127.0.0.1' + (location.port ? ':' + location.port : '') + '/';
     const parts = [s.engine_ok ? 'engine ok' : 'engine MISSING: ' + s.engine_error];
     parts.push(s.loaded ? 'loaded: ' + s.loaded : 'no voice loaded');
     parts.push(s.busy ? 'busy' : 'idle');
@@ -3108,6 +4069,9 @@ function showTab(which) {
   $('pg-talk').hidden = which !== 'talk';
   $('tab-talk').className = 'tab' + (which === 'talk' ? ' on' : '');
   if (which === 'talk') { fitTalk(); rxPoll(); meterPoll(); }
+  $('pg-learn').hidden = which !== 'learn';
+  $('tab-learn').className = 'tab' + (which === 'learn' ? ' on' : '');
+  if (which === 'learn') lnOpen();
   if (which === 'cfg') loadConfig();
 }
 function cfgMsg(m, err) {
@@ -3218,6 +4182,7 @@ $('cf-restart').onclick = async () => {
 $('tab-run').onclick = () => showTab('run');
 $('tab-cfg').onclick = () => showTab('cfg');
 $('tab-talk').onclick = () => showTab('talk');
+$('tab-learn').onclick = () => showTab('learn');
 try { $('lead').value = localStorage.getItem('piperLead') || '0.5'; } catch (e) { $('lead').value = '0.5'; }
 $('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').value); } catch (e) {} };
 const outQueue = [];
@@ -3680,7 +4645,29 @@ $('rxtalk').onchange = $('rxrep').onchange = $('rxcalls').onchange = async () =>
     $('savemsg').textContent = 'Incoming text setting: ' + e.message;
   }
 };
+let maskUsual = [];
+async function saveMask(body, where, done) {
+  try {
+    const j = await post('/api/mask', body);
+    if (body.words) $('mk-words').value = j.words.join(', ');
+    $(where).textContent = done;
+    $(where).classList.remove('err');
+  } catch (e) {
+    $(where).textContent = 'Out-of-place words: ' + e.message;
+    $(where).classList.add('err');
+  }
+}
+async function loadMask() {
+  const j = await getJSON('/api/mask');
+  $('rxmask').checked = j.on;
+  maskUsual = j.usual;
+  if (document.activeElement !== $('mk-words')) $('mk-words').value = j.words.join(', ');
+}
+$('rxmask').onchange = () => saveMask({ on: $('rxmask').checked }, 'savemsg', '');
+$('mk-save').onclick = () => saveMask({ words: $('mk-words').value.split(/[,\n]/) }, 'mk-msg', 'Saved. New text uses it now.');
+$('mk-usual').onclick = () => { $('mk-words').value = maskUsual.join(', '); $('mk-msg').textContent = 'Press Save words to use it.'; };
 async function loadListen() {
+  loadMask().catch(e => { $('savemsg').textContent = 'Out-of-place words: ' + e.message; });
   const j = await getJSON('/api/listen');
   if (listenMoved) return;
   $('rxtalk').value = j.talk;
@@ -3835,6 +4822,309 @@ $('logout').onclick = async () => {
   loadEngine();
   if (await tickJob()) pollJob();
 })();
+const LN_KINDS = { noise: 'Maybe noise', strict: 'Maybe dropped by mistake', call: 'Call sign differs', differ: 'Words differ', missed: 'Never shown', same: 'Same words', quiet: 'Dropped, nothing there' };
+let lnState = null;
+let lnRows = [];
+let lnShow = 'ask';
+let lnTimer = null;
+let lnBusy = false;
+let lnWas = false;
+let lnSeen = null;
+function lnMsg(text, err) {
+  $('ln-msg').textContent = text;
+  $('ln-msg').className = err ? 'err' : '';
+}
+function lnLocal(sec) {
+  const d = new Date(sec * 1000);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}
+function lnBtn(text, on, fn) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  b.className = on ? 'on' : '';
+  b.onclick = fn;
+  return b;
+}
+function lnEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+async function lnPoll() {
+  clearTimeout(lnTimer);
+  try {
+    const s = lnState = await getJSON('/api/learn');
+    const job = s.job;
+    $('ln-bar').hidden = !job.running || !job.total;
+    $('ln-bar').max = job.total || 1;
+    $('ln-bar').value = job.done;
+    $('ln-stop').disabled = !job.running;
+    ['ln-go', 'ln-load', 'ln-clear', 'ln-get'].forEach(id => { $(id).disabled = job.running || lnBusy; });
+    if (job.running) lnMsg(job.msg + (job.total ? ': ' + job.done + ' of ' + job.total : ''));
+    else if (lnWas) lnMsg(job.msg, job.err);
+    const moved = lnSeen !== s.test;
+    if ((lnWas && !job.running) || moved) {
+      lnSeen = s.test;
+      if (moved) $('ln-start').value = s.meta.start ? lnLocal(s.meta.start) : '';
+      await lnLoadRows();
+      if (s.tests.some(t => t.rows)) await lnTest();
+    }
+    lnWas = job.running;
+    lnFill(s);
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+  if (!$('pg-learn').hidden) lnTimer = setTimeout(lnPoll, lnWas ? 1000 : 10000);
+}
+function lnFill(s) {
+  const m = s.meta;
+  $('ln-meta').textContent = m.name ? 'Loaded: ' + m.name + ', ' + Math.round(m.secs / 6) / 10 + ' minutes' + (m.model ? '. Compared with ' + m.model + (m.sure ? ', lined up (' + (m.shift >= 0 ? '+' : '') + m.shift.toFixed(1) + ' s)' : '. It could not be lined up by sound, so check the start time') : '') : 'No recording loaded.';
+  $('ln-auto').checked = s.auto;
+  $('ln-autonote').textContent = s.auto_msg;
+  fillSelect($('ln-tests'), s.tests.length ? s.tests.map(t => [t.id, t.name + (t.compared ? ': ' + (t.left ? t.left + ' to check' : 'all checked') : ': not compared yet')]) : [['', 'None yet']], s.test);
+  const pick = $('ln-model').value;
+  fillSelect($('ln-model'), s.models.length ? s.models.map(x => [x, x]) : [['', 'None installed']], s.models.includes(pick) ? pick : s.models[0] || '');
+  const more = $('ln-more').value;
+  fillSelect($('ln-more'), s.more.length ? s.more.map(x => [x.id, x.label]) : [['', 'All installed']], s.more.some(x => x.id === more) ? more : (s.more[0] || { id: '' }).id);
+  $('ln-jon').checked = s.journal;
+  $('ln-jnote').textContent = 'Times and text of everything heard on the Talk tab, dropped lines included; no audio. Now ' + s.journal_kb + ' KB, never over 10 MB.' + (s.engine ? '' : ' The speech engine is missing: install it on Node Recorder\'s Setup tab.');
+  const box = $('ln-alikes');
+  box.textContent = '';
+  if (!s.alikes.length) box.append(lnEl('div', 'small', 'None yet.'));
+  for (const a of s.alikes) {
+    const row = lnEl('div', 'vrow');
+    row.append(lnEl('span', '', a.phrase + ' \u2192 ' + a.call), lnBtn('Remove', false, () => lnAlike(a.phrase, '')));
+    box.append(row);
+  }
+}
+async function lnAlike(phrase, call) {
+  try {
+    await post('/api/learn/alike', { phrase, call });
+    $('ln-amsg').textContent = call ? 'Learned: ' + phrase + ' \u2192 ' + call.toUpperCase() : 'Removed.';
+    $('ln-amsg').className = '';
+    await lnPoll();
+    lnDraw();
+    return true;
+  } catch (e) {
+    $('ln-amsg').textContent = e.message;
+    $('ln-amsg').className = 'err';
+    return false;
+  }
+}
+async function lnLoadRows() {
+  lnRows = (await getJSON('/api/learn/rows')).rows;
+  lnDraw();
+}
+const lnAsk = r => !r.verdict && r.kind !== 'same' && r.kind !== 'quiet';
+function lnDraw() {
+  $('ln-res').hidden = !lnRows.length;
+  const chips = $('ln-chips');
+  chips.textContent = '';
+  const add = (key, text, n) => { if (n || key === 'ask') chips.append(lnBtn(text + ' ' + n, lnShow === key, () => { lnShow = key; lnDraw(); })); };
+  add('ask', 'To check', lnRows.filter(lnAsk).length);
+  for (const k of Object.keys(LN_KINDS)) add(k, LN_KINDS[k], lnRows.filter(r => r.kind === k).length);
+  add('done', 'Answered', lnRows.filter(r => r.verdict).length);
+  const box = $('ln-rows');
+  box.textContent = '';
+  const list = lnRows.filter(r => lnShow === 'ask' ? lnAsk(r) : lnShow === 'done' ? r.verdict : r.kind === lnShow);
+  if (!list.length) box.append(lnEl('div', 'small', 'Nothing here.'));
+  list.forEach(r => box.append(lnRow(r)));
+}
+function lnRow(r) {
+  const d = lnEl('div', 'lnrow' + (r.verdict ? ' done' : lnAsk(r) ? ' ask' : ''));
+  const head = lnEl('div', 'lnhead');
+  const when = lnState && lnState.meta.start ? new Date((lnState.meta.start + r.at) * 1000).toLocaleTimeString() : '';
+  head.append(lnEl('b', '', LN_KINDS[r.kind]), lnEl('span', '', when + ', ' + r.secs.toFixed(1) + ' s' + (r.why && r.why !== 'missed' ? ', dropped as ' + r.why : '')));
+  const pair = lnEl('div', 'lnpair');
+  pair.append(lnEl('b', '', 'Pi-Piper'), lnEl('span', '', r.live || '(nothing)'), lnEl('b', '', 'Careful listen'), lnEl('span', '', r.second || '(nothing)'));
+  if (r.verdict === 'typed') pair.append(lnEl('b', '', 'You'), lnEl('span', '', r.right));
+  const btns = lnEl('div', 'lnbtns');
+  const say = (verdict, right) => lnAnswer(r, d, verdict === r.verdict && verdict !== 'typed' ? '' : verdict, right || '');
+  btns.append(lnBtn('\u25b6 Play', false, () => { const a = $('ln-audio'); a.src = '/api/learn/clip?id=' + r.id + '&v=' + Date.now(); a.play().catch(e => lnMsg('Could not play it: ' + e.message, true)); }));
+  btns.append(lnBtn('Noise', r.verdict === 'noise', () => say('noise')));
+  if (r.live) btns.append(lnBtn('Pi-Piper is right', r.verdict === 'live', () => say('live')));
+  if (r.second && r.kind !== 'same') btns.append(lnBtn('Careful listen is right', r.verdict === 'second', () => say('second')));
+  btns.append(lnBtn('Type it', r.verdict === 'typed', () => {
+    const old = btns.querySelector('input');
+    if (old) { old.focus(); return; }
+    const box = document.createElement('input');
+    box.type = 'text';
+    box.maxLength = 500;
+    box.value = r.right || r.second || r.live;
+    box.setAttribute('aria-label', 'What was really said');
+    const save = () => { if (box.value.trim()) say('typed', box.value.trim()); };
+    box.onkeydown = e => { if (e.key === 'Enter') save(); };
+    btns.append(box, lnBtn('Save', false, save));
+    box.focus();
+  }));
+  const known = r.learn && lnState && lnState.alikes.some(a => a.phrase === r.learn.phrase && a.call === r.learn.call);
+  if (known) btns.append(lnEl('span', 'small', 'Learned: ' + r.learn.phrase + ' \u2192 ' + r.learn.call));
+  else if (r.learn) btns.append(lnBtn('Learn: ' + r.learn.phrase + ' \u2192 ' + r.learn.call, false, async () => { if (!await lnAlike(r.learn.phrase, r.learn.call)) lnMsg($('ln-amsg').textContent, true); }));
+  d.append(head, pair, btns);
+  return d;
+}
+async function lnAnswer(r, d, verdict, right) {
+  try {
+    const row = (await post('/api/learn/verdict', { id: r.id, verdict, right })).row;
+    lnRows[lnRows.findIndex(x => x.id === r.id)] = row;
+    d.replaceWith(lnRow(row));
+    const top = $('ln-rows').scrollTop;
+    const keep = [...$('ln-rows').children];
+    lnDraw();
+    if (lnShow === 'ask' || lnShow === 'done') $('ln-rows').replaceChildren(...keep);
+    $('ln-rows').scrollTop = top;
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+}
+async function lnOpen() {
+  try {
+    const list = (await getJSON('/api/learn/recordings')).recordings;
+    const pick = $('ln-rec').value;
+    fillSelect($('ln-rec'), [['', list.length ? 'Pick a recording' : 'None found on this PC']].concat(list.map(x => [x.name, x.name + ' (' + (x.bytes / 1048576).toFixed(1) + ' MB)'])), list.some(x => x.name === pick) ? pick : '');
+    lnSeen = null;
+    await lnPoll();
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+}
+$('ln-load').onclick = async () => {
+  const file = $('ln-file').files[0];
+  const name = file ? file.name : $('ln-rec').value;
+  if (!name) { lnMsg('Pick a recording first.', true); return; }
+  lnBusy = true;
+  $('ln-load').disabled = $('ln-go').disabled = true;
+  try {
+    lnMsg('Reading ' + name);
+    let raw = file;
+    if (!file) {
+      const r = await fetch('/api/learn/recording?name=' + encodeURIComponent(name));
+      if (!r.ok) throw new Error((await r.json()).message || r.statusText);
+      raw = r;
+    }
+    const bytes = await raw.arrayBuffer();
+    const audio = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(bytes).catch(() => { throw new Error('This browser cannot read ' + name + '. Try a WAV file.'); });
+    if (audio.duration > 21600) throw new Error('That recording is longer than 6 hours.');
+    const chans = Array.from({ length: audio.numberOfChannels }, (_, n) => audio.getChannelData(n));
+    const pcm = new Int16Array(audio.length);
+    for (let i = 0; i < pcm.length; i++) {
+      let v = 0;
+      for (const c of chans) v += c[i];
+      pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v / chans.length * 32767)));
+    }
+    const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)_/.exec(name);
+    const start = m ? m.slice(1, 4).join('-') + 'T' + m.slice(4, 7).join(':') : lnLocal((file ? file.lastModified : Date.now()) / 1000 - audio.duration);
+    lnMsg('Loading ' + name);
+    const r = await fetch('/api/learn/audio?name=' + encodeURIComponent(name) + '&start=' + encodeURIComponent(start), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Requested-With': 'XMLHttpRequest' }, body: pcm });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.message || r.statusText);
+    $('ln-start').value = start;
+    $('ln-file').value = '';
+    lnRows = [];
+    lnDraw();
+    lnMsg('Loaded. ' + (m ? 'The start time comes from its name.' : 'The start time is a guess from the file date: check it.'));
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+  lnBusy = false;
+  await lnPoll();
+};
+$('ln-src').onchange = () => { $('ln-text').hidden = $('ln-src').value !== 'file'; };
+$('ln-go').onclick = async () => {
+  try {
+    const body = { start: $('ln-start').value, model: $('ln-model').value, floor: Number($('rxfloor').value) };
+    if ($('ln-src').value === 'file') {
+      const f = $('ln-text').files[0];
+      if (!f) throw new Error('Pick the saved text file first.');
+      if (f.size > 4000000) throw new Error('That text file is too large (4 MB at most).');
+      body.text = await f.text();
+    }
+    await post('/api/learn/compare', body);
+    lnWas = true;
+    lnShow = 'ask';
+    await lnPoll();
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+};
+$('ln-stop').onclick = () => post('/api/learn/stop').catch(e => lnMsg(e.message, true));
+$('ln-clear').onclick = async () => {
+  if (!confirm('Delete the loaded recording and its lines here? The original recording and your answers are kept.')) return;
+  try {
+    await post('/api/learn/clear');
+    lnMsg('Cleared.');
+    $('ln-out').textContent = '';
+    lnSeen = null;
+    await lnPoll();
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+};
+async function lnJournal(on, clear) {
+  try {
+    await post('/api/learn/journal', { on, clear });
+    lnMsg(clear ? 'Journal deleted.' : on ? 'Journal on.' : 'Journal off.');
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+  await lnPoll();
+}
+$('ln-jon').onchange = () => lnJournal($('ln-jon').checked, false);
+$('ln-jclear').onclick = () => { if (confirm('Delete the journal of incoming text?')) lnJournal($('ln-jon').checked, true); };
+$('ln-get').onclick = async () => {
+  if (!$('ln-more').value) return;
+  try {
+    await post('/api/learn/model', { model: $('ln-more').value });
+    lnWas = true;
+    await lnPoll();
+  } catch (e) {
+    lnMsg(e.message, true);
+  }
+};
+$('ln-add').onclick = async () => { if (await lnAlike($('ln-ph').value, $('ln-call').value || '-')) $('ln-ph').value = $('ln-call').value = ''; };
+$('ln-auto').onchange = async () => {
+  try { await post('/api/learn/auto', { on: $('ln-auto').checked }); } catch (e) { lnMsg(e.message, true); }
+  await lnPoll();
+};
+$('ln-tests').onchange = async () => {
+  try { await post('/api/learn/open', { id: $('ln-tests').value }); } catch (e) { lnMsg(e.message, true); }
+  await lnPoll();
+};
+async function lnTest() {
+  const out = $('ln-out');
+  out.textContent = '';
+  try {
+    const t = await post('/api/learn/test', { floor: Number($('rxfloor').value), talk: Number($('rxtalk').value) });
+    const table = lnEl('table', 'lntab');
+    const line = (cells, tag) => { const tr = document.createElement('tr'); cells.forEach(c => tr.append(lnEl(tag || 'td', '', c))); table.append(tr); };
+    line(['', 'Noise floor', 'Shortest talk', 'Hiss check', 'Noise stopped', 'Real talk lost'], 'th');
+    const talk = v => v ? v.toFixed(1) + ' s' : 'Off';
+    const row = (name, r) => line([name, String(r.floor), talk(r.talk), r.swing ? r.swing + ' dB' : 'Off', r.caught + ' of ' + t.noise, r.lost + ' of ' + t.talk]);
+    row('Now', t.now);
+    row('Best settings', t.best);
+    row('With a hiss check', t.hiss);
+    const say = lnEl('div', 'small', t.noise + ' noise and ' + t.talk + ' talk lines, ' + t.checked + ' of them answered by you. On the ' + t.aside + ' lines kept aside, the best settings stopped ' + t.best.aside_caught + ' of ' + t.aside_noise + ' noise lines and lost ' + t.best.aside_lost + ' of real talk; with the hiss check, ' + t.hiss.aside_caught + ' and ' + t.hiss.aside_lost + '. The hiss check is only tested here; it is not in the live filter.');
+    out.append(table, say);
+    if (!t.enough) out.append(lnEl('div', 'err', 'Too few lines to trust yet: aim for at least 10 noise and 20 talk lines.'));
+    const better = t.best.lost < t.now.lost || (t.best.lost === t.now.lost && t.best.caught > t.now.caught);
+    if (!better) out.append(lnEl('div', 'small', 'Your settings now are as good as any tried.'));
+    else {
+      const use = lnBtn('Use the best settings', false, () => {
+        $('rxfloor').value = t.best.floor;
+        $('rxtalk').value = t.best.talk;
+        for (const id of ['rxfloor', 'rxtalk']) for (const ev of ['input', 'change']) $(id).dispatchEvent(new Event(ev));
+        use.disabled = true;
+        use.textContent = 'In use on the Talk tab';
+      });
+      out.append(use);
+    }
+  } catch (e) {
+    out.append(lnEl('div', 'err', e.message));
+  }
+}
+$('ln-test').onclick = lnTest;
 </script>
 </body></html>
 """
@@ -3952,7 +5242,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path not in ("/", "/api/status") and not self.authed(touch=path not in ("/api/rx", "/api/level")):
+        if path not in ("/", "/api/status") and not self.authed(touch=path not in ("/api/rx", "/api/level", "/api/learn")):
             return self._json(401, {"message": "login required", "login": True})
         if path == "/":
             self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION).replace("__CALL_FORMAT__", CALL_FORMAT), "lg-pw"), "lg-pw"),
@@ -3983,6 +5273,8 @@ class Handler(BaseHTTPRequestHandler):
                 "busy": ENG.lock.locked(),
                 "rss_mb": None if kb is None else round(kb / 1024),
                 "platform": sysconfig.get_platform(),
+                "learning": self.learn_refusal() == "",
+                "learning_here": self.learn_refusal() == LEARN_LOCAL,
                 "venv": CFG["venv"],
                 "legacy_cli": find_legacy_cli(),
                 "radio": {"enabled": radio_enabled(), "nodes": CFG.get("radio_nodes", [])},
@@ -3993,6 +5285,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, read_phrases())
         elif path == "/api/layout":
             self._json(200, read_layout())
+        elif path == "/api/mask":
+            self._json(200, {"on": MASK.on, "words": MASK.words, "usual": sorted(MASK_WORDS)})
         elif path == "/api/listen":
             self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls})
         elif path == "/api/level":
@@ -4011,6 +5305,8 @@ class Handler(BaseHTTPRequestHandler):
                 LISTENER.floor = min(3000, max(50, int(floor)))
             LISTENER.net = "net=1" in urlparse(self.path).query.split("&")
             self._json(200, LISTENER.view(int(after) if after.isdigit() else 0))
+        elif path.startswith("/api/learn"):
+            self.handle_learn_get(path)
         elif path == "/api/progress":
             self._json(200, prog_snapshot())
         elif path == "/api/job":
@@ -4047,11 +5343,13 @@ class Handler(BaseHTTPRequestHandler):
             length = 0
         if path == "/api/voices/upload":
             return self.handle_voice_upload(length)
-        limit = MAX_UPLOAD if path == "/api/upload" else MAX_JSON
+        if path == "/api/learn/audio":
+            return self.handle_learn_audio(length)
+        limit = MAX_UPLOAD if path in ("/api/upload", "/api/learn/compare") else MAX_JSON
         if length > limit:
             self.close_connection = True
             return self._json(413, {"error": "request too large"})
-        if path == "/api/upload" and not self.authed():
+        if path in ("/api/upload", "/api/learn/compare") and not self.authed():
             self.close_connection = True
             return self._json(401, {"message": "login required", "login": True})
         raw = self.rfile.read(length)
@@ -4092,6 +5390,18 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json(500, {"message": "could not save the side bar size: %s" % e})
             return self._json(200, dict(data, ok=True))
+        if path == "/api/mask":
+            try:
+                body = json.loads(raw.decode("utf-8"))
+                data = clean_mask(dict({"on": MASK.on, "words": MASK.words}, **body) if isinstance(body, dict) else body)
+            except ValueError as e:
+                return self._json(400, {"message": str(e)})
+            MASK.set(data)
+            try:
+                _atomic_write(mask_path(), json.dumps(data), 0o644)
+            except OSError as e:
+                return self._json(500, {"message": "in use now, but could not be saved: %s" % e})
+            return self._json(200, dict(data, ok=True))
         if path == "/api/listen":
             try:
                 data = clean_listen(json.loads(raw.decode("utf-8")))
@@ -4103,6 +5413,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json(500, {"message": "in use now, but could not be saved: %s" % e})
             return self._json(200, dict(data, ok=True))
+        if path.startswith("/api/learn/"):
+            return self.handle_learn_post(path, raw)
         if path == "/api/rx/pause":
             try:
                 paused = bool(json.loads(raw or b"{}").get("paused"))
@@ -4139,6 +5451,132 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/voices/restore":
             return self.handle_voice_restore(raw)
         self._json(404, {"error": "not found"})
+
+    def learn_refusal(self):
+        if not learn_ok():
+            return LEARN_PC_ONLY
+        host = re.sub(r":\d+$", "", self.headers.get("Host") or "")
+        if not self.client_address[0].startswith("127.") or host not in ("127.0.0.1", "localhost") or self.headers.get("X-Forwarded-For"):
+            return LEARN_LOCAL
+        return LEARN_NO_PHONE if PHONE_AGENT.search(self.headers.get("User-Agent") or "") else ""
+
+    def handle_learn_get(self, path):
+        if self.learn_refusal():
+            return self._json(403, {"message": self.learn_refusal()})
+        query = parse_qs(urlparse(self.path).query)
+        if path == "/api/learn":
+            return self._json(200, LEARN.view())
+        if path == "/api/learn/rows":
+            return self._json(200, {"rows": LEARN.lines()})
+        if path == "/api/learn/recordings":
+            files = sorted(recording_files().items(), reverse=True)[:500]
+            return self._json(200, {"recordings": [{"name": n, "bytes": os.path.getsize(p)} for n, p in files if os.path.exists(p)]})
+        if path == "/api/learn/clip":
+            rid = query.get("id", [""])[0]
+            try:
+                data = LEARN.clip(int(rid)) if rid.isdigit() else None
+            except OSError:
+                data = None
+            if data is None:
+                return self._json(404, {"message": "that clip is gone"})
+            return self._send(200, data, "audio/wav")
+        if path == "/api/learn/recording":
+            found = recording_files().get(query.get("name", [""])[0])
+            if not found:
+                return self._json(404, {"message": "that recording is gone"})
+            try:
+                with open(found, "rb") as fh:
+                    size = os.fstat(fh.fileno()).st_size
+                    self.send_response(200)
+                    for k, v in dict(self._sec_headers(), **{"Content-Type": "application/octet-stream", "Content-Length": str(size),
+                                                              "Cache-Control": "no-store"}).items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    while size > 0:
+                        chunk = fh.read(min(262144, size))
+                        if not chunk:
+                            self.close_connection = True
+                            break
+                        self.wfile.write(chunk)
+                        size -= len(chunk)
+            except OSError:
+                self.close_connection = True
+            return None
+        return self._json(404, {"message": "not found"})
+
+    def handle_learn_audio(self, length):
+        def refuse(code, message, **extra):
+            self.close_connection = True
+            self.drain(left)
+            self._json(code, dict(extra, message=message))
+
+        def take(size):
+            nonlocal left
+            chunk = self.rfile.read(size)
+            left = left - len(chunk) if chunk else 0
+            return chunk
+
+        left = max(0, length)
+        if self.headers.get("X-Requested-With") != "XMLHttpRequest":
+            return refuse(403, "forbidden")
+        if not self.authed():
+            return refuse(401, "login required", login=True)
+        if self.learn_refusal():
+            return refuse(403, self.learn_refusal())
+        query = parse_qs(urlparse(self.path).query)
+        try:
+            name = clean_line(query.get("name", [""])[0], 120) or "recording"
+            LEARN.audio_in(name, learn_start(query.get("start", [""])[0]), take, length)
+        except ValueError as e:
+            return refuse(400, str(e))
+        except OSError as e:
+            return refuse(500, "could not save the recording: %s" % e)
+        return self._json(200, {"ok": True})
+
+    def handle_learn_post(self, path, raw):
+        if self.learn_refusal():
+            return self._json(403, {"message": self.learn_refusal()})
+        extra = {}
+        try:
+            b = json.loads(raw.decode("utf-8") or "{}")
+            if not isinstance(b, dict):
+                raise ValueError("bad request")
+            if path == "/api/learn/compare":
+                text, model = b.get("text"), str(b.get("model") or "")
+                if text is not None and not isinstance(text, str):
+                    raise ValueError("bad request")
+                LEARN.begin("comparing", LEARN.compare, *LEARN.restart_at(learn_start(b.get("start"))), text, model, min(3000, max(50, int(b.get("floor") or 750))))
+            elif path == "/api/learn/stop":
+                LEARN.cancel.set()
+            elif path == "/api/learn/clear":
+                LEARN.clear()
+            elif path == "/api/learn/open":
+                LEARN.load()
+                LEARN.open(str(b.get("id") or ""))
+            elif path == "/api/learn/auto":
+                LEARN.auto_set(b.get("on") is True)
+            elif path == "/api/learn/journal":
+                LEARN.journal_set(b.get("on") is True, b.get("clear") is True)
+            elif path == "/api/learn/verdict":
+                extra["row"] = LEARN.verdict(b.get("id"), str(b.get("verdict") or ""), clean_line(b.get("right"), 500))
+            elif path == "/api/learn/alike":
+                LEARN.alike(str(b.get("phrase") or ""), str(b.get("call") or ""))
+            elif path == "/api/learn/model":
+                if b.get("model") not in LEARN_MODELS:
+                    raise ValueError("pick a model from the list")
+                LEARN.begin("downloading a model", LEARN.fetch_model, b["model"])
+            elif path == "/api/learn/test":
+                samples = LEARN.samples()
+                if not any(s["talk"] for s in samples) and not any(not s["talk"] for s in samples):
+                    raise ValueError("Compare a recording first.")
+                extra = learn_test(samples, int(b.get("floor") or 750), min(2.0, max(0.0, float(b.get("talk") or 0))))
+            else:
+                return self._json(404, {"message": "not found"})
+        except (ValueError, TypeError, OverflowError) as e:
+            return self._json(400, {"message": str(e)})
+        except OSError as e:
+            return self._json(500, {"message": "could not save: %s" % e})
+        return self._json(200, dict(extra, ok=True))
 
     def handle_config_get(self):
         try:
@@ -4403,11 +5841,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(404, {"message": "no such voice file"})
 
+    def drain(self, length):
+        left = min(length, 64 << 20 if self.authed(touch=False) else 1 << 20)
+        while left > 0:
+            chunk = self.rfile.read(min(65536, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+
     def handle_voice_upload(self, length):
         def refuse(code, message, **extra):
             self.close_connection = True
+            if left:
+                self.drain(left)
             self._json(code, dict(extra, message=message))
 
+        left = max(0, length)
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             return refuse(403, "forbidden")
         if not self.authed():
@@ -4424,11 +5873,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if shutil.disk_usage(d).free < length + (20 << 20):
                 return refuse(507, "not enough free space on the node")
-            left = length
             with open(part, "wb") as fh:
                 while left:
                     chunk = self.rfile.read(min(65536, left))
                     if not chunk:
+                        left = 0
                         return refuse(400, "the upload stopped early")
                     fh.write(chunk)
                     left -= len(chunk)
@@ -5360,6 +6809,121 @@ def run_selftests():
             finally:
                 M.talker_clip, M.run_stt = saved
 
+        def test_learning_reads_both_text_kinds(self):
+            text = ('{"t": 200.0, "e": 204.0, "raw": "hello", "text": "hello", "why": ""}\n{"t": 100, "e": 101, "why": "kerchunk"}\nnot json\n{"t": "x"}\n'
+                    "2026-12-26 10:00:00  IN   an 8FAL (N8FAL?)\n2026-12-26 10:00:04  OUT  hi\n2026-12-26 10:00:20  IN   copy that\n")
+            rows = M.learn_text_lines(text)
+            self.assertEqual([(d["raw"], d["why"]) for d in rows], [("", "kerchunk"), ("hello", ""), ("an 8FAL (N8FAL?)", ""), ("copy that", "")])
+            self.assertTrue(all(0 < d["e"] - d["t"] <= 30 for d in rows))
+
+        def test_learning_sorts_the_lines(self):
+            for why, live, second, kind in (
+                    ("", "Good morning all", "good morning, all.", "same"), ("", "thank you", "", "quiet"), ("", "Mister trail", "", "noise"),
+                    ("", "Mister trail", "Thank you.", "noise"), ("kerchunk", "", "", "quiet"), ("kerchunk", "", "Yes, go ahead", "strict"),
+                    ("repeat", "go ahead", "go ahead", "strict"), ("", "Net up fail (N8FAL?)", "N8FAL", "call"), ("", "red blue", "one two three", "differ"),
+                    ("missed", "", "hello there", "missed"), ("missed", "", "", ""), ("", "(no words heard)", "hello there", "missed")):
+                self.assertEqual(M.learn_kind(why, live, second), kind, (why, live, second))
+
+        def test_learning_reads_recordings(self):
+            d = tempfile.mkdtemp()
+            head = lambda kind, bits, size: (b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0" + struct.pack("<HHIIHH", kind, 1, 8000, 8000 * bits // 8, bits // 8, bits)
+                                             + b"data" + struct.pack("<I", size))
+            for n, (kind, bits, size, body, want) in enumerate(((1, 16, 0, b"\1\2" * 8000, b"\1\2" * 8000),
+                                                               (7, 8, 8000, b"\xff\x00\x80\x7f" * 2000, struct.pack("<hhhh", 0, -32124, 32124, 0) * 2000))):
+                path = os.path.join(d, "%d.wav" % n)
+                with open(path, "wb") as fh:
+                    fh.write(head(kind, bits, size) + body)
+                self.assertEqual(M.recording_pcm(path), want)
+            with open(path, "wb") as fh:
+                fh.write(b"not audio")
+            with mock.patch.object(M.shutil, "which", lambda n: None), self.assertRaises(ValueError):
+                M.recording_pcm(path)
+
+        def test_learning_uses_saved_text_without_a_journal(self):
+            saved, d = dict(M.CFG), tempfile.mkdtemp()
+            os.makedirs(d + "/out")
+            try:
+                M.CFG.update(workdir=d + "/in", outdir=d + "/out")
+                with open(d + "/out/talk-20261226-101500.txt", "w") as fh:
+                    fh.write("".join("2026-12-26 10:00:%02d  IN   line %d\n" % (n * 9, n) for n in range(5)))
+                t = M.learn_start("2026-12-26T10:00:00")
+                with mock.patch.object(M, "talk_save_dir", lambda: (d + "/out", "")):
+                    self.assertEqual(len(M.Learn().kept_lines(t - 5, t + 60)), 5)
+                    self.assertEqual(M.Learn().kept_lines(t + 600, t + 660), [])
+            finally:
+                M.CFG.clear()
+                M.CFG.update(saved)
+
+        def test_learning_finds_the_misheard_words(self):
+            self.assertEqual(M.learn_phrase("good morning net up fail here", "Good morning, N8FAL here"), {"phrase": "net up fail", "call": "N8FAL"})
+            for live, right in (("N8FAL here", "N8FAL here"), ("on here", "N8FAL here"), ("red blue", "green"), ("", "N8FAL")):
+                self.assertIsNone(M.learn_phrase(live, right), (live, right))
+
+        def test_learning_lines_up_text_and_sound(self):
+            overs = [(5, 9), (14, 15.5), (21, 30), (47, 49), (70, 81), (95, 97)]
+            levels = [2000 if any(a <= n / 50.0 < b for a, b in overs) else 20 for n in range(110 * 50)]
+            for late in (-37.0, 0.0, 4.4):
+                shift, sure = M.learn_line_up(levels, [(a - late, b - late) for a, b in overs], 750)
+                self.assertTrue(sure)
+                self.assertAlmostEqual(shift, late, delta=0.21)
+            self.assertFalse(M.learn_line_up([20] * 5000, overs, 750)[1])
+            gaps = M.learn_gaps(levels, [o for o in overs if o[0] != 47], 750)
+            self.assertEqual(len(gaps), 1)
+            self.assertAlmostEqual(gaps[0][0], 47, delta=0.2)
+            self.assertAlmostEqual(gaps[0][1], 49, delta=0.2)
+
+        def test_learning_test_never_trades_talk_for_noise(self):
+            def line(talk, sound, swing):
+                return {"secs": 1.5, "talk": talk, "user": True, "swing": swing, "sound": {str(f): sound for f in M.LEARN_FLOORS}}
+            samples = [line(True, 1.2, 6.0)] * 24 + [line(False, 0.8, 1.0)] * 12
+            out = M.learn_test(samples, 750, 0.6)
+            self.assertEqual((out["now"]["caught"], out["best"]["caught"], out["best"]["lost"], out["enough"]), (0, 12, 0, True))
+            self.assertEqual(out["best"]["talk"], 0.9)
+            steady = [line(True, 1.2, 6.0)] * 24 + [line(False, 1.4, 1.0)] * 12
+            out = M.learn_test(steady, 750, 0.6)
+            self.assertEqual((out["best"]["caught"], out["best"]["lost"], out["hiss"]["caught"], out["hiss"]["lost"]), (0, 0, 12, 0))
+
+        def test_learned_sound_alikes(self):
+            finder = M.CallFinder()
+            finder.learned = {"net up fail": "N8FAL"}
+            self.assertEqual(finder.follow_up("Good morning, Net up, fail here"), "Good morning, Net up, fail (N8FAL?) here")
+            self.assertEqual(finder.follow_up("net up fail (N8FAL?)"), "net up fail (N8FAL?)")
+            self.assertEqual(finder.follow_up("the internet up failed"), "the internet up failed")
+            for phrase, call in (("on", "N8FAL"), ("net up fail", "HELLO"), ("", "N8FAL"), ("a b c d e f", "N8FAL")):
+                with self.assertRaises(ValueError):
+                    M.clean_alike(phrase, call)
+
+        def test_learning_is_for_a_pc_only(self):
+            with mock.patch.dict(os.environ, {"PIPER_LEARNING": ""}):
+                for machine, tree, ok in (("x86_64", False, True), ("aarch64", True, False), ("aarch64", False, False), ("x86_64", True, False)):
+                    with mock.patch.object(M.os, "uname", lambda m=machine: types.SimpleNamespace(machine=m)), \
+                            mock.patch.object(M.os.path, "exists", lambda p, t=tree: t):
+                        self.assertEqual(M.learn_ok(), ok)
+
+        def test_out_of_place_words(self):
+            m = M.WordMask()
+            self.assertEqual(m.hide("The crotch is up, Crotches too"), "The [?] is up, [?] too")
+            for fine in ("pass the class, assist Essex", "Dick in Sussex, WB9ASS1", "crutch", "cocktail", ""):
+                self.assertEqual(m.hide(fine), fine)
+            m.set(M.clean_mask({"on": True, "words": ["Two  Way love", "", "two way love"]}))
+            self.assertEqual((m.words, m.hide("a two-way love song")), (["two way love"], "a [?] song"))
+            m.set({"on": False, "words": ["crotch"]})
+            self.assertEqual(m.hide("crotch"), "crotch")
+            m.set({"on": True, "words": []})
+            self.assertEqual(m.hide("crotch"), "crotch")
+            saved = (M.talker_clip, M.run_stt)
+            M.talker_clip, M.run_stt = lambda after, quiet, floor: (None, ""), lambda engine, data: "N8FAL on the crotch repeater"
+            try:
+                ear, kept, seen = M.Listener(), [], []
+                ear.journal, ear.held = lambda *a: kept.append(a[2:4]), (1, 100.0, b"\x00\x10" * 16000)
+                after = ear.finder.follow_up
+                ear.finder.follow_up = lambda text: seen.append(ear.items[-1]["text"]) or after(text)
+                ear.step()
+                self.assertEqual((seen, ear.items[-1]["text"]), (["N8FAL on the [?] repeater"], "N8FAL on the [?] repeater"))
+                self.assertEqual(kept, [("N8FAL on the crotch repeater",) * 2])
+            finally:
+                M.talker_clip, M.run_stt = saved
+
         def test_kerchunks_are_not_transcribed(self):
             loud, hush = b"\x00\x10" * 160, b"\x10\x00" * 160
             pcm = lambda sound, secs: loud * round(sound * 50) + hush * round((secs - sound) * 50)
@@ -5509,6 +7073,135 @@ def run_selftests():
             finally:
                 M.ASTDB_PATH = saved
                 os.unlink(fh.name)
+
+        def test_learning_tab(self):
+            saved = (M.CONFIG_PATH, M.LISTENER, M.LEARN, M.run_stt, M.WHISPER_DIR, M.RECORDER_CONF, M.pibrary_roots, dict(M.CFG))
+            root = tempfile.mkdtemp()
+            recs = os.path.join(root, "recs")
+            os.makedirs(recs)
+            os.makedirs(os.path.join(root, "wh", "models"))
+            for f in ("wh/whisper-cli", "wh/models/ggml-base.en.bin"):
+                open(os.path.join(root, f), "w").close()
+            os.chmod(os.path.join(root, "wh", "whisper-cli"), 0o755)
+            with open(os.path.join(root, "nr.conf"), "w") as fh:
+                fh.write("[noderecorder]\nrecord_path = %s\n" % recs)
+            with open(os.path.join(recs, "20261226-100000_net.wav"), "wb") as fh:
+                fh.write(b"RIFFxxxx")
+            M.CONFIG_PATH, M.LISTENER, M.LEARN = os.path.join(root, "piper_dashboard.conf"), M.Listener(), M.Learn()
+            M.WHISPER_DIR, M.RECORDER_CONF, M.pibrary_roots = os.path.join(root, "wh"), os.path.join(root, "nr.conf"), lambda: None
+            M.CFG.update(workdir=os.path.join(root, "input"), outdir=os.path.join(root, "out"))
+            os.makedirs(M.CFG["outdir"])
+            M.LISTENER.view = lambda after: None
+            start = M.learn_start("2026-12-26T10:00:00")
+            overs = [(5, 9, "Good morning all"), (14, 17, "net up fail here"), (25, 27, "Mister trail"), (40, 48, "ragchew about the weather")]
+            loud, hush = b"\x00\x10", b"\x05\x00"
+            pcm = b"".join((loud if any(a <= n / 10.0 < b for a, b, _t in overs) or 30 <= n / 10.0 < 32 else hush) * 800 for n in range(600))
+            heard = {4.0: "Good morning, all.", 3.0: "N8FAL here", 8.0: "ragchew about the weather"}
+            M.run_stt = lambda engine, data, careful=False: next((t for s, t in heard.items() if abs(len(data) / 16000.0 - 0.6 - s) < 0.5), "")
+            def upload(when, body):
+                return self.call("POST", "/api/learn/audio?name=net.wav&start=" + when, body)[0]
+            try:
+                with mock.patch.dict(os.environ, {"PIPER_LEARNING": "0"}):
+                    self.assertFalse(self.call("GET", "/api/status")[1]["learning"])
+                    self.assertEqual(self.call("GET", "/api/learn")[0], 403)
+                    self.assertIn("PC", self.call("POST", "/api/learn/test", {})[1]["message"])
+                    self.assertEqual(upload("2026-12-26T10:00:00", pcm), 403)
+                with mock.patch.dict(os.environ, {"PIPER_LEARNING": "1"}):
+                    self.assertTrue(self.call("GET", "/api/status")[1]["learning"])
+                    self.assertEqual(self.call("GET", "/api/learn", auth=False)[0], 401)
+                    for away in ({"Host": "192.168.1.9:8765"}, {"Host": "127.0.0.1.evil.test"}, {"X-Forwarded-For": "192.168.1.5"}):
+                        view = self.call("GET", "/api/status", headers=away)[1]
+                        self.assertEqual((view["learning"], view["learning_here"]), (False, True), away)
+                        self.assertEqual(self.call("GET", "/api/learn/rows", headers=away)[0], 403, away)
+                        self.assertEqual(self.call("POST", "/api/learn/clear", {}, headers=away)[0], 403, away)
+                    with mock.patch.object(M.Handler, "client_address", ("192.168.1.5", 1), create=True), \
+                            mock.patch.object(M.Handler, "setup", lambda h, old=M.Handler.setup: (setattr(h, "client_address", ("192.168.1.5", 1)), old(h))):
+                        self.assertEqual(self.call("GET", "/api/learn")[0], 403)
+                    phone = {"User-Agent": "Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile Safari/537.36"}
+                    self.assertFalse(self.call("GET", "/api/status", headers=phone)[1]["learning"])
+                    self.assertIn("phone", self.call("GET", "/api/learn", headers=phone)[1]["message"])
+                    self.assertEqual(self.call("POST", "/api/learn/audio?name=a&start=2026-12-26T10:00:00", pcm, headers=phone)[0], 403)
+                    self.assertEqual([r["name"] for r in self.call("GET", "/api/learn/recordings")[1]["recordings"]], ["20261226-100000_net.wav"])
+                    self.assertEqual(self.call("GET", "/api/learn/recording?name=../nr.conf")[0], 404)
+                    self.assertEqual(self.call("POST", "/api/learn/test", {})[0], 400)
+                    self.assertEqual(upload("soon", pcm), 400)
+                    self.assertEqual(upload("2026-12-26T10:00:00", pcm), 200)
+                    body = {"start": "2026-12-26T10:00:00", "model": "base.en", "floor": 750}
+                    for a, b, said in overs:
+                        M.LEARN.note(start + a - 3, start + b - 3, said, said, "")
+                    self.assertEqual(self.call("POST", "/api/learn/compare", body)[0], 200)
+                    for _n in range(100):
+                        view = self.call("GET", "/api/learn")[1]
+                        if not view["job"]["running"]:
+                            break
+                        time.sleep(0.05)
+                    self.assertFalse(view["job"]["err"], view["job"])
+                    self.assertTrue(view["meta"]["sure"])
+                    self.assertAlmostEqual(view["meta"]["shift"], 3.0, delta=0.2)
+                    rows = self.call("GET", "/api/learn/rows")[1]["rows"]
+                    self.assertEqual([r["kind"] for r in rows], ["same", "call", "noise", "same"])
+                    self.assertEqual(rows[1]["learn"], {"phrase": "net up fail", "call": "N8FAL"})
+                    c, row, _h = self.call("POST", "/api/learn/verdict", {"id": 2, "verdict": "noise"})
+                    self.assertEqual((c, row["row"]["verdict"]), (200, "noise"))
+                    self.assertEqual(self.call("POST", "/api/learn/verdict", {"id": 99, "verdict": "noise"})[0], 400)
+                    self.assertEqual(self.call("POST", "/api/learn/verdict", {"id": 1, "verdict": "typed"})[0], 400)
+                    out = self.call("POST", "/api/learn/test", {"floor": 750, "talk": 0.6})[1]
+                    self.assertEqual((out["noise"], out["talk"], out["checked"], out["enough"]), (1, 3, 1, False))
+                    self.assertEqual(self.call("POST", "/api/learn/alike", {"phrase": "Net up fail", "call": "n8fal"})[0], 200)
+                    self.assertEqual(M.load_alikes(), {"net up fail": "N8FAL"})
+                    self.assertEqual(M.LISTENER.finder.follow_up("net up fail"), "net up fail (N8FAL?)")
+                    self.assertEqual(self.call("POST", "/api/learn/alike", {"phrase": "net up fail", "call": ""})[0], 200)
+                    self.assertEqual(M.load_alikes(), {})
+                    M.LEARN = M.Learn()
+                    self.assertEqual(M.LEARN.view()["rows"], 4)
+                    self.assertEqual(self.call("POST", "/api/learn/clear", {})[0], 200)
+                    self.assertEqual(len(M.LEARN.samples()), 1)
+                    now = start + 3600
+                    stem = os.path.join(recs, "20261226-100000_net.wav")
+                    with wave.open(stem, "wb") as w:
+                        w.setparams((1, 2, 8000, 0, "NONE", ""))
+                        w.writeframes(pcm)
+                    self.assertFalse(M.LEARN.auto_step(now))
+                    self.assertIn("small.en", M.LEARN.auto_msg)
+                    open(os.path.join(root, "wh", "models", "ggml-small.en.bin"), "w").close()
+                    os.utime(stem, (now - 5, now - 5))
+                    self.assertFalse(M.LEARN.auto_step(now))
+                    os.utime(stem, (start + 60, start + 60))
+                    self.assertTrue(M.LEARN.auto_step(now))
+                    for _n in range(100):
+                        if not M.LEARN.job["running"]:
+                            break
+                        time.sleep(0.05)
+                    view = self.call("GET", "/api/learn")[1]
+                    self.assertEqual((view["job"]["err"], view["test"], [t["left"] for t in view["tests"]]), (False, "20261226-100000_net", [2]), view["job"])
+                    self.assertFalse(M.LEARN.auto_step(now))
+                    self.assertEqual(self.call("POST", "/api/learn/open", {"id": "../x"})[0], 400)
+                    self.assertEqual(self.call("POST", "/api/learn/auto", {"on": False})[0], 200)
+                    self.assertFalse(M.Learn().view()["auto"])
+                    self.assertEqual(self.call("POST", "/api/learn/clear", {})[0], 200)
+                    self.assertEqual(self.call("POST", "/api/learn/journal", {"on": False, "clear": True})[0], 200)
+                    M.LEARN.note(1, 2, "a", "a", "")
+                    self.assertEqual((M.LEARN.journal_text(), M.Learn().view()["journal"]), ("", False))
+            finally:
+                M.CONFIG_PATH, M.LISTENER, M.LEARN, M.run_stt, M.WHISPER_DIR, M.RECORDER_CONF, M.pibrary_roots = saved[:7]
+                M.CFG.clear()
+                M.CFG.update(saved[7])
+
+        def test_word_list_is_saved_on_the_node(self):
+            saved = (M.CONFIG_PATH, M.MASK)
+            M.CONFIG_PATH, M.MASK = os.path.join(tempfile.mkdtemp(), "piper_dashboard.conf"), M.WordMask()
+            try:
+                self.assertEqual(self.call("GET", "/api/mask", auth=False)[0], 401)
+                self.assertIn("crotch", self.call("GET", "/api/mask")[1]["words"])
+                for bad in ([], {"on": 1}, {"words": "x"}, {"words": ["x" * 41]}, {"words": [str(n) for n in range(301)]}):
+                    self.assertEqual(self.call("POST", "/api/mask", bad)[0], 400, bad)
+                self.assertEqual(self.call("POST", "/api/mask", {"words": ["Crotch", "moist"]})[1]["words"], ["crotch", "moist"])
+                self.assertEqual(self.call("POST", "/api/mask", {"on": False})[0], 200)
+                M.MASK = M.WordMask()
+                M.MASK.load()
+                self.assertEqual((M.MASK.on, M.MASK.words), (False, ["crotch", "moist"]))
+            finally:
+                M.CONFIG_PATH, M.MASK = saved
 
         def test_noise_filter_settings_are_saved_on_the_node(self):
             saved = (M.CONFIG_PATH, M.LISTENER)
@@ -5791,6 +7484,8 @@ def main():
         print("warning: play-on-node disabled: sounds dir missing: %r" % a.radio_sounds, file=sys.stderr)
         nodes = []
     load_listen()
+    LISTENER.finder.learned = load_alikes()
+    MASK.load()
     CFG.update(voices=a.voices, workdir=a.workdir, outdir=a.outdir,
                venv=a.venv, voices_base=a.voices_base, radio_nodes=nodes,
                radio_sounds=a.radio_sounds, radio_max_seconds=max(1, a.radio_max_seconds),
@@ -5804,6 +7499,9 @@ def main():
         else:
             print("warning: piper engine unavailable: %s (install from the UI)" % ENGINE_ERR, file=sys.stderr)
     ENG = Engine(a.voices, a.cuda)
+
+    if learn_ok():
+        threading.Thread(target=LEARN.auto_loop, daemon=True).start()
 
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     srv.daemon_threads = True
