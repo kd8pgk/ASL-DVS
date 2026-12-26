@@ -30,8 +30,8 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.18.6"
-DATE_STR = "2026-11-13"
+VERSION = "0.19.0"
+DATE_STR = "2026-12-26"
 APP_NAME = "Pibrary"
 
 INSTALL_BIN_PATH = "/usr/local/bin/pibrary.py"
@@ -1626,6 +1626,74 @@ def _rel_of(base, full):
     return os.path.relpath(full, os.path.realpath(base)).replace(os.sep, "/")
 
 
+BUSY_PATH = os.environ.get("PIBRARY_BUSY", "/run/asl_dvs/noderecorder_busy.json")
+BUSY_WORDS = {"recording": "is still recording", "saving": "is still being saved",
+              "waiting": "is waiting to be converted", "converting": "is being converted"}
+
+
+def recorder_busy():
+    try:
+        with open(BUSY_PATH, encoding="utf-8") as fh:
+            said = json.load(fh)
+        with open("/proc/%d/stat" % int(said["pid"]), encoding="ascii", errors="replace") as fh:
+            if fh.read().rsplit(")", 1)[1].split()[19] != said["started"]:
+                return {}
+        return {os.path.realpath(f["path"]): f["state"] for f in said["files"] if f["state"] in BUSY_WORDS}
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return {}
+
+
+def files_being_written(folder):
+    out = set()
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            fds = os.listdir("/proc/%s/fd" % pid)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                path = os.readlink("/proc/%s/fd/%s" % (pid, fd))
+                if not path.startswith(folder + os.sep):
+                    continue
+                with open("/proc/%s/fdinfo/%s" % (pid, fd), encoding="ascii") as fh:
+                    flags = re.search(r"^flags:\s*([0-7]+)", fh.read(), re.M)
+            except (OSError, ValueError):
+                continue
+            if flags and int(flags.group(1), 8) & os.O_ACCMODE != os.O_RDONLY:
+                out.add(path)
+    return out
+
+
+def files_in_use():
+    out = dict.fromkeys(files_being_written(os.path.realpath(_cfg_get("library_root"))), "is still being written")
+    out.update((path, BUSY_WORDS[state]) for path, state in recorder_busy().items())
+    return out
+
+
+def in_use_why(in_use, full):
+    full = os.path.realpath(full)
+    if full in in_use:
+        return "it %s; try again when that is done" % in_use[full]
+    for path in sorted(in_use):
+        if path.startswith(full + os.sep):
+            return "%s in it %s; try again when that is done" % (os.path.basename(path), in_use[path])
+    return ""
+
+
+def lib_busy(kind):
+    out = {}
+    for path, state in recorder_busy().items():
+        for idx, root in enumerate(_media_roots()):
+            base = os.path.realpath(os.path.join(root, MEDIA_TYPES[kind]["dir"]))
+            if path.startswith(base + os.sep):
+                out[_make_id(idx, os.path.relpath(path, base))] = state
+    return out
+
+
 def lib_mkdir(kind, parent, name):
     status, err, base = _fileop_gate(kind)
     if status != 200:
@@ -1670,6 +1738,9 @@ def lib_rename(kind, rel, name):
     if target == full:
         return 200, {"ok": True, "moved": []}
     with _fileop_lock:
+        why = in_use_why(files_in_use(), full)
+        if why:
+            return 409, {"error": f"'{os.path.basename(full)}' was not renamed: {why}"}
         if os.path.lexists(target) and os.path.normcase(target) != os.path.normcase(full):
             return 409, {"error": f"'{name}' already exists in this folder"}
         try:
@@ -1696,6 +1767,7 @@ def lib_move(kind, items, dest):
         return 404, {"error": "The destination folder does not exist"}
     moved, problems = [], []
     with _fileop_lock:
+        in_use = files_in_use()
         for rel in items:
             full = _lib_path(base, rel)
             if full is None or not os.path.lexists(full) or os.path.islink(full):
@@ -1710,6 +1782,10 @@ def lib_move(kind, items, dest):
                 continue
             if os.path.lexists(target):
                 problems.append(f"{rel}: '{os.path.basename(full)}' already exists there")
+                continue
+            why = in_use_why(in_use, full)
+            if why:
+                problems.append(f"{rel}: {why}")
                 continue
             try:
                 os.rename(full, target)
@@ -1778,10 +1854,15 @@ def lib_trash(kind, items):
         return 400, {"error": f"Select at most {FILEOP_MAX_ITEMS} items at a time"}
     trashed, removed, problems = 0, 0, []
     with _fileop_lock:
+        in_use = files_in_use()
         for rel in items:
             full = _lib_path(base, rel)
             if full is None or not os.path.lexists(full) or os.path.islink(full):
                 problems.append(f"{rel}: not found")
+                continue
+            why = in_use_why(in_use, full)
+            if why:
+                problems.append(f"{rel}: {why}")
                 continue
             is_dir = os.path.isdir(full)
             try:
@@ -1860,15 +1941,20 @@ def trash_empty(kind, ids=None):
     if status != 200:
         return status, {"error": err}
     want = None if ids is None else {str(i) for i in ids}
-    n = 0
+    n, problems = 0, []
     with _fileop_lock:
+        in_use = files_in_use()
         for e in _trash_entries():
             if e["kind"] == kind and (want is None or e["id"] in want):
+                why = in_use_why(in_use, e["_item"])
+                if why:
+                    problems.append(f"{e['rel']}: {why}")
+                    continue
                 shutil.rmtree(e["_path"], ignore_errors=True)
                 n += 1
     if n:
         log_event(f"Trash: permanently deleted {n} item(s) from {kind}", "warn")
-    return 200, {"ok": True, "deleted": n}
+    return 200, {"ok": True, "deleted": n, "problems": problems[:20]}
 
 
 def _trash_sweep():
@@ -1877,8 +1963,10 @@ def _trash_sweep():
     cutoff = time.time() - TRASH_DAYS * 86400
     n = 0
     with _fileop_lock:
-        for e in _trash_entries():
-            if e["ts"] and e["ts"] < cutoff:
+        old = [e for e in _trash_entries() if e["ts"] and e["ts"] < cutoff]
+        in_use = files_in_use() if old else {}
+        for e in old:
+            if not in_use_why(in_use, e["_item"]):
                 shutil.rmtree(e["_path"], ignore_errors=True)
                 n += 1
     if n:
@@ -5373,6 +5461,8 @@ input:focus,textarea:focus,select:focus{border-color:var(--amber)}
 .improw .nm{flex:1;min-width:0;word-break:break-all}
 .improw .sz{color:var(--muted);font-size:var(--fs-base);white-space:nowrap}
 .warnb.ok{color:var(--green);border-color:var(--green-dim)}
+[id^="upinfo-"]{overflow-wrap:anywhere}
+.warnb.busyb{color:var(--red);border-color:var(--red-dim)}
 .ptitle{flex:1;min-width:0;font-size:var(--fs-md);color:var(--amber);word-break:break-all}
 video{width:100%;max-height:60vh;background:#000;border-radius:4px}
 audio{width:100%}
@@ -5386,7 +5476,7 @@ audio{width:100%}
 #popup-overlay.open{display:flex}
 .popup-box{background:var(--popbg);border:1px solid var(--border2);border-radius:8px;
   padding:1rem 1.6rem;font-size:var(--fs-md);line-height:1.4;box-shadow:0 8px 40px rgba(0,0,0,.8);
-  max-width:80vw;text-align:center}
+  max-width:min(80vw,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;overflow-wrap:anywhere;text-align:center}
 .popup-ok{border-color:var(--green-dim);color:var(--green)}
 .popup-warn{border-color:var(--amber-dim);color:var(--amber)}
 .popup-err{border-color:var(--red-dim);color:var(--red)}
@@ -5423,7 +5513,7 @@ html[data-mview="grid"] .listbox>.item{flex-direction:column;align-items:flex-st
 html[data-mview="grid"] .listbox .ext{display:flex;align-items:center;justify-content:center;width:100%;height:3.2rem;border-radius:4px;background:var(--amber-dim);color:var(--amber);font-weight:700;letter-spacing:.1em}
 html[data-mview="grid"] .listbox>.item .nm{font-size:var(--fs-base)}
 #toasts{position:fixed;bottom:1rem;right:1rem;display:flex;flex-direction:column;gap:.4rem;z-index:1300}
-.toast{background:var(--popbg);border:1px solid var(--border2);border-radius:6px;padding:.5rem .9rem;font-size:var(--fs-md);box-shadow:0 4px 18px rgba(0,0,0,.5);max-width:85vw}
+.toast{background:var(--popbg);border:1px solid var(--border2);border-radius:6px;padding:.5rem .9rem;font-size:var(--fs-md);box-shadow:0 4px 18px rgba(0,0,0,.5);max-width:min(85vw,calc(100vw - 2rem));overflow-wrap:anywhere}
 .toast.ok{border-color:var(--green-dim);color:var(--green)}
 .toast.warn{border-color:var(--amber-dim);color:var(--amber)}
 .toast.info{border-color:var(--blue-dim);color:var(--blue)}
@@ -5474,7 +5564,7 @@ html[data-mview="grid"] .listbox>.item input.selcb{position:absolute}
 html[data-mview="grid"] .listbox>.item{position:relative}
 .trashbox{border-color:var(--amber-dim)}
 .pickov{position:fixed;inset:0;z-index:1250;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
-.pickbox{background:var(--popbg);border:1px solid var(--border2);border-radius:8px;padding:.8rem 1rem;width:min(32rem,calc(100vw - 1.5rem));max-height:75vh;display:flex;flex-direction:column;gap:.5rem;box-shadow:0 8px 40px rgba(0,0,0,.8)}
+.pickbox{background:var(--popbg);border:1px solid var(--border2);border-radius:8px;padding:.8rem 1rem;width:min(32rem,calc(100vw - 1.5rem));max-height:min(75vh,calc(100vh - 16px));overflow:auto;display:flex;flex-direction:column;gap:.5rem;box-shadow:0 8px 40px rgba(0,0,0,.8)}
 .pklist{overflow:auto;min-height:0}
 .pkrow{padding:.35rem .5rem;border-bottom:1px solid var(--border);cursor:pointer;word-break:break-all;font-size:var(--fs-md)}
 .pkrow:hover{background:var(--surface2);color:var(--amber)}
@@ -5697,8 +5787,9 @@ function popup(msg, level) {
   box.className = 'popup-box popup-' + level;
   box.textContent = msg;
   ov.classList.add('open');
+  ov.onclick = function() { ov.classList.remove('open'); };
   if (_popupTimer) clearTimeout(_popupTimer);
-  _popupTimer = setTimeout(function() { ov.classList.remove('open'); }, 2600);
+  _popupTimer = setTimeout(function() { ov.classList.remove('open'); }, Math.min(12000, Math.max(2600, String(msg).length * 60)));
 }
 
 function fmtBytes(n) {
@@ -6210,6 +6301,20 @@ function loadList(kind, refresh) {
   return st.loading;
 }
 
+const BUSY_TEXT = {recording: 'recording', saving: 'saving', waiting: 'waiting to convert', converting: 'converting'};
+async function pollBusy(kind) {
+  const st = _M[kind];
+  if (!st || !st.meta || st.loading || !Object.keys(st.meta.busy || {}).length) return;
+  try {
+    const r = await fetch('/api/lib/busy?type=' + kind);
+    if (!r.ok) return;
+    const now = (await r.json()).busy || {};
+    if (JSON.stringify(now) === JSON.stringify(st.meta.busy)) return;
+    if (st.meta.busy && Object.keys(st.meta.busy).some(function(k) { return !now[k]; })) await loadList(kind, true);
+    else { st.meta.busy = now; renderList(kind); }
+  } catch (e) {}
+}
+
 function setDir(kind, path) {
   const st = _M[kind];
   st.dir = path || '';
@@ -6398,6 +6503,14 @@ function renderList(kind) {
       w.className = 'warnb';
       w.textContent = 'may not play';
       row.appendChild(w);
+    }
+    const bz = BUSY_TEXT[((st.meta && st.meta.busy) || {})[it.id]];
+    if (bz) {
+      const bb = document.createElement('span');
+      bb.className = 'warnb busyb';
+      bb.textContent = bz;
+      bb.title = 'Node Recorder is not done with this file: it cannot be deleted, moved or renamed yet';
+      row.appendChild(bb);
     }
     const ps = posState(kind, it);
     if (ps) {
@@ -8249,6 +8362,7 @@ function toggleQueue() {
   p.style.display = open ? '' : 'none';
   if (!open) return;
   renderQueue();
+  fitWindow();
   const cur = $('qp-list').querySelector('.qrow.cur');
   if (cur) cur.scrollIntoView({block: 'nearest'});
 }
@@ -8436,10 +8550,11 @@ function remapAfterMove(kind, pairs) {
     }
   });
 }
-function edReport(res, okText) {
+function edReport(res, okText, none) {
   const p = (res.data && res.data.problems) || [];
   if (!res.ok) { popup(errText(res), 'err'); return; }
-  if (p.length) popup(okText + ' Problems: ' + p.slice(0, 4).join('; ') + (p.length > 4 ? ' ...' : ''), 'warn');
+  if (p.length && none) popup(p.slice(0, 4).join('; ') + (p.length > 4 ? ' ...' : ''), 'err');
+  else if (p.length) popup(okText + ' Problems: ' + p.slice(0, 4).join('; ') + (p.length > 4 ? ' ...' : ''), 'warn');
   else toast(okText, 'ok');
 }
 async function edAfter(kind) {
@@ -8477,7 +8592,7 @@ function edMove(kind) {
     const res = await apiPost('/api/lib/move', {type: kind, items: rels, dest: dest});
     if (res.ok) remapAfterMove(kind, res.data.moved);
     edReport(res, 'Moved ' + ((res.data && res.data.moved) || []).length + ' item(s) to ' +
-                  tabLabel(kind) + (dest ? '/' + dest : ''));
+                  tabLabel(kind) + (dest ? '/' + dest : ''), !((res.data && res.data.moved) || []).length);
     if (res.ok) await edAfter(kind);
   });
 }
@@ -8489,7 +8604,8 @@ async function edDelete(kind) {
                ' days. Empty folders are simply removed.')) return;
   const res = await apiPost('/api/lib/trash', {type: kind, items: rels});
   edReport(res, 'Moved ' + ((res.data && res.data.trashed) || 0) + ' item(s) to the trash' +
-                ((res.data && res.data.removed) ? ', removed ' + res.data.removed + ' empty folder(s)' : '') + '.');
+                ((res.data && res.data.removed) ? ', removed ' + res.data.removed + ' empty folder(s)' : '') + '.',
+           !(res.data && (res.data.trashed || res.data.removed)));
   if (res.ok) await edAfter(kind);
 }
 
@@ -8503,7 +8619,7 @@ async function edDeleteFolder(kind, rel, count, size) {
   if (!confirm(msg)) return;
   const res = await apiPost('/api/lib/trash', {type: kind, items: [rel]});
   const d = res.data || {};
-  edReport(res, d.removed ? 'Empty folder removed.' : 'Folder "' + rel + '" moved to the trash.');
+  edReport(res, d.removed ? 'Empty folder removed.' : 'Folder "' + rel + '" moved to the trash.', !(d.trashed || d.removed));
   if (res.ok) await edAfter(kind);
 }
 
@@ -8695,11 +8811,11 @@ async function trashAct(kind, act, id) {
   } else if (act === 'purge') {
     if (!confirm('Permanently delete this item? This cannot be undone.')) return;
     res = await apiPost('/api/lib/trash/empty', {type: kind, ids: [id]});
-    edReport(res, 'Deleted permanently.');
+    edReport(res, 'Deleted permanently.', !(res.data && res.data.deleted));
   } else if (act === 'emptyall') {
     if (!confirm('Permanently delete everything in the ' + tabLabel(kind) + ' trash? This cannot be undone.')) return;
     res = await apiPost('/api/lib/trash/empty', {type: kind, all: true});
-    edReport(res, 'Trash emptied (' + ((res.data && res.data.deleted) || 0) + ' item(s)).');
+    edReport(res, 'Trash emptied (' + ((res.data && res.data.deleted) || 0) + ' item(s)).', !(res.data && res.data.deleted));
   } else return;
   loadTrash(kind);
   if (act === 'restore') loadList(kind, true);
@@ -8733,6 +8849,19 @@ const GS_MAX_AGE_MS = 60000;
 let _gsSeq = 0;
 let _gsTimer = null;
 let _gsFirst = null;
+const POPUP_EDGE = 8;
+function fitWindow() {
+  ['viewpanel', 'gs-results', 'queuepanel'].forEach(function(id) {
+    const el = $(id);
+    if (!el || !el.getClientRects().length) return;
+    el.style.maxHeight = '';
+    el.style.overflow = 'auto';
+    const r = el.getBoundingClientRect();
+    const room = id === 'queuepanel' ? r.bottom - POPUP_EDGE : window.innerHeight - POPUP_EDGE - Math.max(POPUP_EDGE, r.top);
+    if (r.height > room) el.style.maxHeight = Math.max(80, room) + 'px';
+  });
+}
+window.addEventListener('resize', fitWindow);
 function gsHide() { $('gs-results').style.display = 'none'; }
 function gsSchedule() {
   if (_gsTimer) clearTimeout(_gsTimer);
@@ -8799,6 +8928,7 @@ async function gsRun() {
   _gsFirst = first;
   box.replaceChildren(frag);
   box.style.display = '';
+  fitWindow();
 }
 async function gsOpen(kind, id) {
   gsHide();
@@ -8818,6 +8948,7 @@ function _startApp() {
   _tabActivated(_curTab);
   setInterval(function() { if (!NET.gate('st', 5000)) pollStatus(); }, 5000);
   setInterval(function() { if (!NET.gate('rc', 60000)) loadRecent(); }, 60000);
+  setInterval(function() { if (!NET.gate('bz', 15000)) pollBusy(_curTab); }, 15000);
   pollAlerts();
   setInterval(function() { if (!NET.gate('al', 30000)) pollAlerts(); }, 30000);
   pollKeep();
@@ -8930,6 +9061,7 @@ $('fmt-cancel').addEventListener('click', fmtClose);
 $('view-btn').addEventListener('click', function() {
   const p = $('viewpanel');
   p.style.display = p.style.display === 'none' ? '' : 'none';
+  fitWindow();
 });
 $('vp-close').addEventListener('click', function() { $('viewpanel').style.display = 'none'; });
 $('vp-foldmem').checked = lsGet('foldmem') === '1';
@@ -9466,6 +9598,28 @@ def login_ui_inject(html, input_id, nonce=""):
     return head + login_ui_html(input_id, nonce) + sep + tail
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def render_page(lite=False, packed=False):
     global _page
     if _page is None:
@@ -9475,7 +9629,7 @@ def render_page(lite=False, packed=False):
                  .replace("%%VERSION%%", VERSION)
                  .replace("%%DATE%%", DATE_STR)
                  .replace("%%PORT%%", str(PORT)))
-        _page = login_ui_inject(_page, "login-pw").encode("utf-8")
+        _page = login_focus_inject(login_ui_inject(_page, "login-pw"), "login-pw").encode("utf-8")
     key = (bool(lite), bool(packed))
     body = _page_variants.get(key)
     if body is None:
@@ -9871,7 +10025,15 @@ class PibraryHandler(http.server.BaseHTTPRequestHandler):
             "free": _lib_space()[0], "total": _lib_space()[1],
             "upload_dir": os.path.join(_cfg_get("library_root"), spec["dir"]),
             "exts": list(spec["exts"]), "max_upload_mb": _effective_max_upload_mb(),
+            "busy": lib_busy(kind),
         })
+
+    def _route_lib_busy(self):
+        kind = self._query().get("type", [""])[0]
+        if kind not in MEDIA_TYPES:
+            self._error_json(400, "Unknown media type")
+            return
+        self._send_json(200, {"ok": True, "busy": lib_busy(kind)})
 
     def _route_lib_precheck(self):
         q = self._query()
@@ -10050,6 +10212,10 @@ class PibraryHandler(http.server.BaseHTTPRequestHandler):
         target, final = ctx
         if not force and os.path.lexists(final):
             self._send_json(409, {"error": "File exists", "exists": True})
+            return
+        why = in_use_why(files_in_use(), final) if os.path.lexists(final) else ""
+        if why:
+            self._error_json(409, f"'{name}' was not replaced: {why}")
             return
         if not _upload_lock.acquire(blocking=False):
             self._error_json(503, "Another upload is in progress")
@@ -10684,6 +10850,7 @@ _GET_ROUTES = {
     "/api/log/file": PibraryHandler._route_log_file,
     "/api/log/download": PibraryHandler._route_log_download,
     "/api/lib/file": PibraryHandler._route_lib_file,
+    "/api/lib/busy": PibraryHandler._route_lib_busy,
     "/api/self/list": PibraryHandler._route_self_list,
     "/api/streams": PibraryHandler._route_streams,
     "/api/storage/list": PibraryHandler._route_storage_list,

@@ -1,6 +1,21 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_18_6_20261215.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_19_0_20261226.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.19.0 (2026-12-26)
+
+**A recording that is not finished cannot be deleted.** Deleting one moved it to the trash while Node Recorder was still writing it, and emptying the trash then lost it. Moving or renaming one meant it was never converted.
+
+- **Locked** while Node Recorder 0.26.0 is recording, saving, waiting to convert or converting it. Delete, move, rename and replacing it with an upload are refused with the reason, for the file and for a folder that holds it. The other selected items still go.
+- **Marked in the list:** recording, saving, waiting to convert or converting. While something is marked, the open tab asks every 15 seconds (`GET /api/lib/busy`, login required) and takes the mark off when it is done.
+- **Any file a program is still writing is locked too.** This covers an older Node Recorder while it records, and other tools. With an older Node Recorder, a recording that waits to be converted is not locked.
+- **Trash:** a file in the trash that is still being written is kept, both by **Empty trash** and by the 30-day clean-up.
+- Node Recorder's list is ignored once that Node Recorder has stopped, so nothing stays locked after a crash.
+- When nothing was deleted or moved, the message says only why. Messages with a reason stay up longer, and a click closes them.
+- **Login focus.** The cursor goes to the password box whenever the login screen shows (shared `login_focus_inject`).
+- **Popups stay on screen.** The View panel, search results, audio queue, folder picker, keyboard help and messages stay 8 px inside the window and scroll when too tall.
+- A long library path in the "Uploads to" line wraps, so the page is not wider than a phone.
+- Tests: new `ci/test_pibrary_busy.py`, with a real recording from Node Recorder and the page at 1000 by 800, 320 by 480 and 480 by 320.
 
 ## 0.18.6 (2026-12-15)
 
