@@ -826,6 +826,43 @@ Q_PLAIN = {"a", "i", "am", "an", "and", "in", "to", "too", "you", "we", "our", "
 Q_NOT_AFTER = {"the", "this", "that", "my", "your", "our", "his", "her", "no", "so", "very", "is", "are", "in"}
 WORD_RE = re.compile(r"\bdouble[- ](?:you|u)\b|\bx[- ]ray\b|[A-Za-z0-9]+", re.I)
 
+CHAR_SOUNDS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", (
+    "E PE SE TE E EF JE EJ E JE KE EL EN EN E PE KE ER ES TE E FE TEPELE EKS E SE "
+    "SERE EN TE TRE FER FEF SEKS SEFEN ET NEN").split()))
+WORD_SOUNDS = tuple((re.compile(a), b) for a, b in (
+    ("^kn", "n"), ("^wr", "r"), ("ght", "t"), ("igh", "i"), ("ph", "f"), ("tch|ch|sh|dge", "j"), ("th", "t"),
+    ("ck|qu|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"), ("(?<=[^aeiou])e$", ""), ("mb$", "m"), ("[hw]", ""),
+    ("[aeiouy]+", "E"), ("b", "p"), ("d", "t"), ("g", "k"), ("v", "f"), ("z", "s"), ("m", "n")))
+SOUND_FAR = 1.45
+SOUND_CALLS = 60
+
+
+def sounds(text):
+    out = []
+    for word in re.findall(r"[A-Za-z0-9]+", text):
+        if word.isdigit() or len(word) == 1 or (word.isupper() and len(word) <= 3) or CALL_RULE.fullmatch(word):
+            out += [CHAR_SOUNDS[c] for c in word.upper()]
+            continue
+        word = word.lower()
+        for rule, to in WORD_SOUNDS:
+            word = rule.sub(to, word)
+        out.append(word.upper())
+    return re.sub(r"(.)\1+", r"\1", "".join(out))
+
+
+def sound_gap(a, b):
+    cost = [0.4 if c == "E" else 1 for c in b]
+    row = [0]
+    for c in cost:
+        row.append(row[-1] + c)
+    for x in a:
+        drop = 0.4 if x == "E" else 1
+        new = [row[0] + drop]
+        for n, y in enumerate(b):
+            new.append(min(row[n] + (x != y), row[n + 1] + drop, new[n] + cost[n]))
+        row = new
+    return row[-1]
+
 
 class CallBook:
     def __init__(self):
@@ -947,6 +984,27 @@ class CallFinder:
                 if hits:
                     found.append((i, j, hits[0][1], hits[0][0] > 0))
                     break
+        return found
+
+    def follow_up(self, text):
+        for _a, b, call, _g in reversed(self.sound_like(text)):
+            text = text[:b] + " (%s?)" % call + text[b:]
+        return text
+
+    def sound_like(self, text):
+        taken = [m.span() for m in WORD_RE.finditer(text) if self.whole(m.group().upper()) or m.group().upper() in Q_CODES]
+        known = [(c, sounds(c)) for c in list(self.heard)[-SOUND_CALLS:]]
+        known = [(c, k) for c, k in known if len(k.replace("E", "")) >= 4]
+        found = []
+        for m in re.finditer(r"[^.,;:!?()]+", text) if known else ():
+            lead = re.match(r"\s*(?:.*\b(?:this is|from)\s+)?", m.group(), re.I).end()
+            a, b = m.start() + lead, m.start() + len(m.group().rstrip())
+            if any(a < y and x < b for x, y in taken) or text[b:b + 2] == " (" or not 2 <= len(text[a:b].split()) <= 5:
+                continue
+            said = sounds(text[a:b])
+            near = sorted((sound_gap(k, said), c) for c, k in known if abs(len(k) - len(said)) <= 4 and k.strip("E")[-1:] == said.strip("E")[-1:])
+            if near and near[0][0] <= SOUND_FAR and (len(near) == 1 or near[1][0] - near[0][0] > 0.3):
+                found.append((a, b, near[0][1], True))
         return found
 
     def fix(self, text, now):
@@ -1218,9 +1276,14 @@ class Listener:
                     self.skipped["last"] = text[:80]
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             text, state = str(e), "failed"
+        more = bool(self.calls and state == "done" and text and not text.startswith("("))
         with self.lock:
-            item.update(text=text or "(no words heard)", state=state, took=round(time.monotonic() - began),
+            item.update(more=more, text=text or "(no words heard)", state=state, took=round(time.monotonic() - began),
                         late=max(0, round(time.time() - end)))
+        if more:
+            text = self.finder.follow_up(text)
+            with self.lock:
+                item.update(text=text, more=False)
         return True
 
 
@@ -3120,9 +3183,10 @@ function msgRow(who, when, text, state) {
   return set;
 }
 let typingEnd = null;
+let typingAdd = () => false;
 function typeIn(list, body, text) {
   if (typingEnd) typingEnd();
-  const words = text.split(' ');
+  let words = text.split(' ');
   let n = 0;
   let timer = null;
   const show = (part, live) => {
@@ -3131,10 +3195,17 @@ function typeIn(list, body, text) {
       body.textContent = part;
     });
   };
+  typingAdd = (other, longer) => {
+    if (other !== body || !typingEnd) return false;
+    text = longer;
+    words = text.split(' ');
+    if (n >= words.length) show(text, true);
+    return true;
+  };
   typingEnd = () => { clearTimeout(timer); typingEnd = null; show(text, false); };
   const step = () => {
     show(words.slice(0, ++n).join(' '), true);
-    timer = setTimeout(n < words.length ? step : typingEnd, n < words.length ? 220 : 4000);
+    timer = setTimeout(() => (n < words.length ? step : typingEnd)(), n < words.length ? 220 : 4000);
   };
   step();
 }
@@ -3585,7 +3656,7 @@ async function rxPoll() {
   if (rxBusy) return;
   rxBusy = true;
   try {
-    const open = [...rxRows].filter(x => x[1].state === 'waiting').map(x => x[0]);
+    const open = [...rxRows].filter(x => x[1].state === 'waiting' || x[1].more).map(x => x[0]);
     const last = rxRows.size ? Math.max(...rxRows.keys()) + 1 : rxFloor;
     const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last) + ($('rxnet').checked ? '&net=1' : ''));
     $('rxnote').textContent = j.reason || '';
@@ -3606,7 +3677,17 @@ async function rxPoll() {
         row = { set: msgRow('in', i.time * 1000, text, state) };
         rxRows.set(i.id, row);
       }
+      if (row.more && !i.more) {
+        row.more = false;
+        if (row.text !== text) {
+          row.text = text;
+          if (!typingAdd(row.set.body, text)) row.set(i.time * 1000, text, state, note);
+          heardCall(text);
+        }
+      }
       if (row.state === 'done') continue;
+      row.more = !!i.more;
+      row.text = text;
       row.state = i.state;
       row.set(i.time * 1000, text, state, note);
       row.set.body.parentElement.classList.toggle('cont', !!i.cont);
@@ -5159,6 +5240,25 @@ def run_selftests():
                 M.LISTENER.paused = True
                 M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
 
+        def test_sound_guess_follows_the_line(self):
+            saved = (M.talker_clip, M.run_stt)
+            M.talker_clip = lambda after, quiet, floor: (None, "")
+            M.run_stt = lambda engine, data: "Net up fail"
+            try:
+                ear, seen = M.Listener(), []
+                ear.finder.fix("N8FAL", 0)
+                after = ear.finder.follow_up
+                ear.finder.follow_up = lambda text: seen.append(dict(ear.items[-1])) or after(text)
+                ear.held = (1, 100.0, b"\x00\x10" * 16000)
+                ear.step()
+                self.assertEqual([(i["text"], i["state"], i["more"]) for i in (*seen, *ear.items)],
+                                 [("Net up fail", "done", True), ("Net up fail (N8FAL?)", "done", False)])
+                ear.calls, ear.held = False, (2, 200.0, b"\x00\x10" * 16000)
+                ear.step()
+                self.assertEqual((len(seen), ear.items[-1]["text"], ear.items[-1]["more"]), (1, "Net up fail", False))
+            finally:
+                M.talker_clip, M.run_stt = saved
+
         def test_kerchunks_are_not_transcribed(self):
             loud, hush = b"\x00\x10" * 160, b"\x10\x00" * 160
             pcm = lambda sound, secs: loud * round(sound * 50) + hush * round((secs - sound) * 50)
@@ -5252,6 +5352,16 @@ def run_selftests():
                     ear.fix("N8FAL", 0)
                 self.assertEqual(ear.fix("N8SAL again", 0), ("N8SAL (N8FAL?) again", ""))
                 self.assertEqual(ear.fix("an 8FAL", 0)[0], "N8FAL")
+                ear = M.CallFinder()
+                self.assertEqual(ear.follow_up("Net up fail"), "Net up fail")
+                ear.fix("N8FAL and KD8PGK and N8LIY", 0)
+                for said, want in (("Net up fail.", "Net up fail (N8FAL?)."), ("This is neat awful, mobile", "This is neat awful (N8FAL?), mobile"),
+                                   ("Katie ate piggy K", "Katie ate piggy K (KD8PGK?)")):
+                    self.assertEqual(ear.follow_up(said), want, said)
+                for said in ("not today", "and a half", "net is now open", "net up and running", "not a failure", "go ahead please",
+                             "nothing for the net", "back to net control", "need it for Al", "net at eight", "it fell off", "an 8FAL (N8FAL?)", "N8FAL and KD8PGK", "cue ess el (QSL?)"):
+                    self.assertEqual(ear.follow_up(said), said)
+                self.assertEqual(sorted(ear.heard), ["KD8PGK", "N8FAL", "N8LIY"])
                 full = M.CallFinder()
                 full.book.calls, full.book.checked = frozenset(("N2CU", "N4AT", "N2NN")), 0
                 self.assertEqual(full.fix("in to see you and for a tea end to end in", 0)[1], "")
