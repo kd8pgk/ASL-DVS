@@ -179,6 +179,7 @@ class Kindle:
             "mount --bind $F/partitions /proc/partitions",
             "D=$(mktemp -d)", "mount -t tmpfs none $D",
             "for n in null zero random urandom tty; do touch $D/$n; mount --bind /dev/$n $D/$n; done",
+            "mkdir $D/pts", "mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 none $D/pts", "ln -s pts/ptmx $D/ptmx",
             "cp $F/disk/* $D/", "mount --rbind $D /dev",
             "mkdir /run/kf-etc 2>/dev/null || true", "mount -t tmpfs none /run/kf-etc", "cp $F/prettyversion.txt /run/kf-etc/",
             "cp -a /etc /run/kf-etc/etc", "cp $F/prettyversion.txt /run/kf-etc/etc/", "sed -i 's|^root:.*|root:x:0:0:root:/root:/bin/sh|' /run/kf-etc/etc/passwd",

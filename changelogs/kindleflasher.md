@@ -1,6 +1,20 @@
 # KindleFlasher changelog
 
-Current file: `kindleflasher_v0_1_1_20261226.py`. Newest entries first.
+Current file: `kindleflasher_v0_2_0_20261226.py`. Newest entries first.
+
+## 0.2.0 (2026-12-26)
+
+An SSH tab: the steps that get ssh running, and a terminal to the Kindle. This is a release: new routes and page logic.
+
+- **SSH tab:** Jailbreak, Install USB network and Connect over USB, the same step cards as on the Steps tab, so both always agree. Above them it lists the steps that come first, with their state, and says what is next.
+- **Kindle terminal:** a root shell on the Kindle over ssh, with the login key this tool made. It opens once Connect over USB has passed. **Fill the window** makes it as large as the browser window, **Copy** takes the selection or the last 200 lines, and a reloaded page picks up the open terminal again.
+- The page says when there is no system backup yet, and that nothing should be changed before it passes.
+- ssh's own `~` escape is off, so Kindle commands that start with `~` arrive as typed.
+- One terminal at a time. It closes when you log out, disconnect, start over or stop the tool, after 2 hours without typing, and after 10 minutes with no page showing it. Waiting for output does not extend the login. What is typed and shown is not written to the log.
+- An open terminal holds off the 6 hour limit on the temporary address.
+- Uses xterm.js 5.3.0 and its fit add-on, the same embedded copies as Terminal Monitor.
+- **Start over** is refused until this PC's network is back, as in RouterFlasher 0.2.11.
+- **Windows** gets the terminal without live resizing; not tested.
 
 ## 0.1.1 (2026-12-26)
 

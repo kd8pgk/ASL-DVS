@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import contextlib
 import glob
 import hashlib
@@ -497,6 +498,110 @@ class Audit(Base):
             self.assertIn(want, text)
 
 
+TERM_STUB = """#!/bin/sh
+echo "$@" >> "$KF_ROOT/term.args"
+exec env PS1='kf> ' ENV= sh -i
+"""
+
+
+class Terminal(Base):
+    def setUp(self):
+        super().setUp()
+        bin_dir = os.path.join(self.tmp, "bin")
+        os.makedirs(bin_dir)
+        os.chmod(write(os.path.join(bin_dir, "ssh"), TERM_STUB), 0o755)
+        os.environ.update(KF_ROOT=self.tmp, PATH=bin_dir + ":" + os.environ["PATH"])
+        self.m.net_hold = lambda: (True, "stub")
+        self.addCleanup(self.m.term_close, "the test ended")
+
+    def until(self, t, want, pos=0):
+        out = b""
+        end = time.monotonic() + 10
+        while want not in out and time.monotonic() < end:
+            j = t.read(pos, 1)
+            pos = j["pos"]
+            out += base64.b64decode(j["data"])
+            if not j["alive"]:
+                break
+        self.assertIn(want, out)
+        return pos
+
+    def gone(self, t):
+        end = time.monotonic() + 10
+        while t.alive and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertFalse(t.alive)
+
+    def test_shell_size_and_close(self):
+        t = self.m.term_get(self.m.term_open(30, 100))
+        t.write(b"echo kf-$((40+2)); stty size\n")
+        pos = self.until(t, b"kf-42")
+        self.until(t, b"30 100")
+        t.resize(20, 60)
+        t.write(b"stty size\n")
+        self.until(t, b"20 60", pos)
+        t.write(b"~.\n")
+        t.write(b"echo still-$((1+1))\n")
+        self.until(t, b"still-2", pos)
+        with open(os.path.join(self.tmp, "term.args")) as fh:
+            self.assertIn("-tt -e none", fh.read())
+        t.close("you closed it")
+        self.gone(t)
+        self.assertEqual((t.read(10 ** 9, 0)["alive"], t.read(10 ** 9, 0)["why"]), (False, "you closed it"))
+        with self.assertRaises(ValueError):
+            t.write(b"x")
+        with open(os.path.join(self.tmp, "data", "kindleflasher.log")) as fh:
+            self.assertNotIn("still-", fh.read())
+
+    def test_exit_and_one_at_a_time(self):
+        first = self.m.term_get(self.m.term_open(24, 80))
+        second = self.m.term_get(self.m.term_open(24, 80))
+        self.gone(first)
+        with self.assertRaises(ValueError):
+            self.m.term_get(first.id)
+        second.write(b"exit\n")
+        self.gone(second)
+        self.assertFalse(self.m.term_alive())
+
+    def test_a_lost_kindle_is_named(self):
+        t = self.m.term_get(self.m.term_open(24, 80))
+        t.write(b"exit 255\n")
+        self.gone(t)
+        self.assertIn("ssh lost the Kindle", t.why)
+
+    def test_old_output_is_dropped(self):
+        self.m.TERM_KEEP = 2000
+        t = self.m.term_get(self.m.term_open(24, 80))
+        t.write(b"i=0; while [ $i -lt 400 ]; do echo line-$i; i=$((i+1)); done; echo en''d-all\n")
+        self.until(t, b"end-all")
+        self.assertLessEqual(len(t.buf), 2000)
+        self.assertGreater(t.base, 0)
+
+    def test_it_closes_with_the_link_and_when_alone(self):
+        t = self.m.term_get(self.m.term_open(24, 80))
+        self.m.net_restore()
+        self.gone(t)
+        self.m.TERM_ALONE_SEC = 0
+        t = self.m.term_get(self.m.term_open(24, 80))
+        self.gone(t)
+        self.assertEqual(t.why, "no page was showing it")
+
+    def test_refused_without_the_link(self):
+        self.m.net_hold = lambda: (False, "run Connect over USB first")
+        with self.assertRaises(ValueError):
+            self.m.term_open(24, 80)
+        with self.assertRaises(ValueError):
+            self.m.term_size("x", 1)
+        self.assertEqual(self.m.term_size(1, 99999), (5, 400))
+
+    def test_timer_waits_for_an_open_terminal(self):
+        self.m.term_open(24, 80)
+        armed = []
+        self.m.net_arm_timer = lambda *a: armed.append(a)
+        self.m.net_timer_fire()
+        self.assertEqual(armed, [(self.m.NET_BUSY_SEC,)])
+
+
 class Web(Base):
     def setUp(self):
         super().setUp()
@@ -551,6 +656,21 @@ class Web(Base):
         self.assertEqual(self.m.gate("jailbreak"), "")
         self.assertEqual(self.req("POST", "/api/settings", {"version": "3.4 (2004500001)"})[0], 200)
         self.assertNotEqual(self.m.gate("jailbreak"), "")
+
+    def test_terminal_routes(self):
+        for path in ("/api/term/open", "/api/term/input", "/api/term/resize", "/api/term/close"):
+            self.assertEqual(self.req("POST", path, {})[0], 401, path)
+        self.req("POST", "/api/login", {"password": "ABCD-EFGH-JKLM"})
+        code, js = self.req("GET", "/static/xterm.js")
+        self.assertEqual((code, b"Terminal" in js), (200, True))
+        self.assertEqual(self.req("POST", "/api/term/open", {"rows": 24, "cols": 80})[0], 400)
+        self.assertEqual(self.req("GET", "/api/term/read?id=x&after=0")[0], 400)
+        self.assertEqual(self.req("POST", "/api/term/input", {"id": "x", "data": 5})[0], 400)
+        rec = next(iter(self.m.SESS_STORE.values()))
+        rec["idle"] -= 600
+        idle = rec["idle"]
+        self.req("GET", "/api/term/read?id=x&after=0")
+        self.assertEqual(rec["idle"], idle)
 
     def test_bad_requests(self):
         port = self.srv.server_port
