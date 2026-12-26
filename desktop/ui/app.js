@@ -283,8 +283,10 @@
         openDialog(nodes.find((x) => x.id === n.id) || n);
       });
       const ul = el('ul', 'entries');
+      const id = `node:${n.id}`;
+      const closed = lay ? lay.collapsed.includes(id) : false;
       let count = 0;
-      let held = false;
+      let kept = 0;
       for (const p of pages) {
         if (p.id === 'instmon') continue;
         const key = `${n.id}:${p.id}`;
@@ -293,16 +295,15 @@
         const down = Boolean(lay && lay.down.includes(key));
         if (!tab && down) continue;
         count += 1;
-        if (tab && tab.shown) held = true;
+        if (closed && !tab) continue;
+        kept += 1;
         const close = tab ? smallButton('×', 'Close this page', () => window.nc.closeTab(tab.key)) : null;
         ul.append(entry({ nodeId: n.id, pageId: p.id }, p.label, entryClasses(tab, down, p), close, !p.single, key));
       }
       if (!count) ul.append(el('li', 'hint', 'Nothing is running on this node.'));
-      const id = `node:${n.id}`;
-      const closed = lay.collapsed.includes(id);
       grp.classList.toggle('closed', closed);
-      grp.append(cardHead(id, nodeLabel(n), 'group-name', countText(count, 'page', 'pages'), held, edit));
-      if (!closed) grp.append(ul);
+      grp.append(cardHead(id, nodeLabel(n), 'group-name', kept ? `${count - kept} hidden` : countText(count, 'page', 'pages'), false, edit));
+      if (!closed || kept) grp.append(ul);
       box.append(grp);
     }
     const lhs = lay ? lay.tabs.filter((t) => t.kind === 'lh' && !t.slot) : [];

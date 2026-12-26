@@ -368,6 +368,21 @@ async function main() {
   assert.ok(await state(U('controller')), 'the controller page stays where it was');
   assert.equal(await openCount(), 2);
 
+  const nodeTog = win.locator('#pages .group').first().locator('.tog');
+  const nodeBadge = win.locator('#pages .group').first().locator('.count');
+  const allPages = await pageNames();
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 1, 'the node list is hidden');
+  assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker'], 'open pages stay listed');
+  assert.equal(await nodeBadge.textContent(), `${allPages.length - 2} hidden`);
+  await page(0).locator('.entry-main').click();
+  await showing(U('controller'));
+  await page(1).locator('.entry-main').click();
+  await showing(U('talker'));
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 0, 'the node list is shown');
+  assert.deepEqual(await pageNames(), allPages);
+
   let [W, H] = await size();
   const g = L.grid(W, H);
   same((await visible())[0].bounds, g.area, 'one page fills the 12 units');
@@ -391,6 +406,11 @@ async function main() {
   assert.equal(await win.locator('.slot[data-slot="left"].focus').count(), 1);
   assert.ok(!(await pageNames()).includes('Node Controller'));
   await showing(U('controller'));
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 1, 'the node list is hidden again');
+  assert.deepEqual(await pageNames(), ['Node Talker'], 'a page in a slot is not listed');
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 0, 'the node list is shown again');
   same((await visible())[0].bounds, g.area, 'a lone left slot is a one page view');
   assert.equal(await win.locator('.pane-strip').count(), 0);
   assert.equal(await win.locator('#views button[data-view="slots"]').isDisabled(), false);

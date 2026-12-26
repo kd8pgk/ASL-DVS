@@ -227,7 +227,8 @@
   Recorder, WifiMon, 44helper, Install Monitor and Terminal Monitor, and the
   Last Heard tiles (public last-heard pages); Pi-Piper and Pibrary open in the app (since 0.18.0). There are no title bar tabs: the sidebar lists
   every page of every node as a single page by default, hides a page whose
-  tool is stopped (unless it is open), and keeps Install Monitor at the bottom,
+  tool is stopped (unless it is open), keeps a node's open pages listed when its
+  list is hidden (since 0.19.0; a page in a slot is listed only there), and keeps Install Monitor at the bottom,
   always shown and never hideable. Every page opens as a single page first. The sidebar has three slots, Left, Right and Lower, each a
   stacked list of pages (any page in any slot, one selected per slot); the
   slots decide what the page area shows: one slot is one page, Left and Right

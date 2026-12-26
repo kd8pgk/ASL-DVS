@@ -1,6 +1,16 @@
 # Node Controller Desktop changelog
 
-Current version: `0.18.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.19.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.19.0 (2026-12-26)
+
+**Hiding a node's Single pages keeps its open pages listed.** With the list hidden, an open page such as Pi-Piper had no entry to go back to. This is a release: new behaviour.
+
+- With a node's list hidden, every page of it that is open (on screen or in the background) stays listed under the node's name; **×** closes it and takes it off the list.
+- A page in the Left, Right or Lower slot is still listed only in its slot.
+- The badge says how many pages are hidden (**7 hidden**); with no page open it says the total, as before.
+- The Last Heard group is unchanged: its panels are all open, so its button still hides all of them.
+- The Windows exe gets the same (the sidebar is shared).
 
 ## 0.18.0 (2026-12-24)
 
