@@ -1,6 +1,16 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_22_20261226.py`. Newest entries first.
+Current file: `nodetalker_v0_17_23_20261226.py`. Newest entries first.
+
+## 0.17.23 (2026-12-26)
+
+- **Listen from**, a new choice on the RX card of the Setup tab: **Main feed (as now)** or **Node 1921**, the way Pi-Piper and Node Recorder get their audio. The main feed stays the usual one, and nothing changes until you pick node 1921. It is one setting for the node, saved in its config as `listen_from`, and it applies without a restart.
+- **It changes over at a pause**, not in the middle of a transmission, and only once node 1921 is linked.
+- **It goes back to the main feed by itself** when node 1921 is not linked or not set up, or after 2 seconds of a keyed station that is heard on the main feed only (15 seconds when the key-up state from Asterisk is missing). It returns to node 1921 once audio has come through it again. After 3 such silences within an hour it stays on the main feed until the hour is over. Your own transmissions, IDs and announcements do not count as a fault.
+- The card says which feed is playing, why it went back, how often and when last. The feed light in the header says **node 1921** or **main feed**, and turns yellow after going back.
+- If the main feed stops arriving, node 1921 carries on alone.
+- `rpt.conf` is not changed and the main feed keeps arriving, so **Compare feeds** works with either choice.
+- New tests: `ci/test_nodetalker_listenfrom.py`.
 
 ## 0.17.22 (2026-12-26)
 

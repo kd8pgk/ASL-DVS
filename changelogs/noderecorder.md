@@ -1,6 +1,19 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_26_0_20261226.py`. Newest entries first.
+Current file: `noderecorder_v0_27_0_20261226.py`. Newest entries first.
+
+## 0.27.0 (2026-12-26)
+
+**Node Recorder only records.** Turning recordings into text is Pi-Piper's job now (its Transcripts tab), so the text work is taken out here. This frees memory and disk on a Pi Zero 2 W, where it was slow and not accurate.
+
+- **Removed:** the Transcripts, Callsigns heard and Transcript settings cards, the speech engine install, the clean-up with Claude, the AI website button, their routes (`/api/transcripts*`, `/api/claude/*`, `/api/callsigns*`), their settings and `--install-whisper`. **Transcribe every new recording** is gone with them: Pi-Piper has **Make one after each new recording on this computer**.
+- **Kept:** every recording, every PDF in Pibrary, the schedule, the MP3 conversion, key-up tracking and the live audio for Pi-Piper.
+- **Old text files**, a card on the Setup tab that shows only while something is left from before: the speech engine and its models, the old transcripts with the list of call signs heard, and the Anthropic API key. Each has its size and a **Remove** button that asks first. Nothing is deleted by itself.
+- **Download** on that card saves the old transcripts and the call sign list as one zip file.
+- When Pi-Piper on the same computer still has no copy of its own of the speech engine or a model, the card names those files and says how to copy them before removing.
+- The Recordings card says where to turn a recording into text.
+- New routes `GET /api/oldtext`, `GET /api/oldtext/file` and `POST /api/oldtext/remove` (login required).
+- Tests: `ci/test_noderecorder_oldtext.py` replaces `ci/test_noderecorder_transcripts.py`. The manual key check `ci/test_ai_keys_live.py` checks Pi-Piper's use of the Claude key instead.
 
 ## 0.26.0 (2026-12-26)
 

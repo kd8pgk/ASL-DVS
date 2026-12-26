@@ -81,7 +81,7 @@ class Lock(Base):
 
         real = nr._cfg_get
         with mock.patch.object(nr, "encode_file", encode), mock.patch.object(nr, "encoder_path", lambda *a: "/bin/true"), \
-                mock.patch.object(nr, "_cfg_get", lambda k: {"record_convert": True, "transcribe_auto": False}.get(k, real(k))):
+                mock.patch.object(nr, "_cfg_get", lambda k: {"record_convert": True}.get(k, real(k))):
             ok, msg, name = nr.ENGINE.start({"name": "Net", "format": "ulaw"}, None)
             self.assertTrue(ok, msg)
             rel = "Recordings/" + name

@@ -3,15 +3,11 @@ import importlib.util
 import os
 import re
 import sys
-import tempfile
+import threading
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORK = tempfile.mkdtemp(prefix="ai_keys_live_")
-os.environ.setdefault("NODERECORDER_CONFIG_DIR", os.path.join(WORK, "nr"))
-os.environ.setdefault("NODERECORDER_WHISPER_DIR", os.path.join(WORK, "whisper"))
-os.makedirs(os.environ["NODERECORDER_CONFIG_DIR"], exist_ok=True)
 
 KEYS = {
     "anthropic": os.environ.get("ANTHROPIC_API_KEY", "").strip(),
@@ -42,50 +38,34 @@ def note(text):
     print(f"\n    {text}", flush=True)
 
 
-@unittest.skipUnless(KEYS["anthropic"], "set ANTHROPIC_API_KEY to check the Claude key Node Recorder uses")
-class NodeRecorderClaudeKey(unittest.TestCase):
+@unittest.skipUnless(KEYS["anthropic"], "set ANTHROPIC_API_KEY to check the Claude key Pi-Piper uses")
+class PiPiperClaudeKey(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.nr = load("nr_keys_live", "noderecorder_v[0-9]*.py")
+        cls.pp = load("pp_keys_live", "piper_dashboard_v[0-9]*.py")
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        p = mock.patch.object(self.nr, "CLAUDE_KEY_PATH", os.path.join(self.tmp.name, "anthropic.key"))
-        p.start()
-        self.addCleanup(p.stop)
-        p = mock.patch.object(self.nr, "CLAUDE_RETRY_SEC", ())
+        p = mock.patch.object(self.pp, "CLAUDE_WAITS", ())
         p.start()
         self.addCleanup(p.stop)
 
-    def test_key_saved_and_tested_for_free(self):
-        nr = self.nr
-        res = nr.claude_key_set({"key": KEYS["anthropic"]})
-        if not KEYS["anthropic"].startswith("sk-ant-"):
-            self.assertFalse(res["ok"])
-            self.skipTest("the key does not start with sk-ant- (a proxy may add the real one); save step skipped")
-        self.assertTrue(res["ok"], res)
-        self.assertNotIn(KEYS["anthropic"], str(res))
-        for model in nr.CLAUDE_MODELS:
-            with mock.patch.object(nr, "_cfg_get", side_effect=lambda k, m=model: m if k == "claude_model" else nr.DEFAULT_CONFIG.get(k)):
-                res = nr.claude_test()
-            self.assertTrue(res.get("ok"), f"{model}: {res.get('error')}")
-            note(f"Node Recorder Test key, {model}: {res['message'][:60]}...")
+    def test_key_works_for_every_model(self):
+        for model in self.pp.CLAUDE_MODELS:
+            self.assertTrue(self.pp.claude_ask(KEYS["anthropic"], "/models/" + model, None, model, threading.Event(), 30))
+            note(f"Pi-Piper Test key, {model}: works")
 
     def test_cleanup_call(self):
         if not SEND:
             self.skipTest("set ASL_TEST_AI_SEND=1 to send one short cleanup (free with no credit, under a cent with credit)")
-        nr = self.nr
-        turns = [{"ms": 0, "text": "this is kilo delta eight papa golf kilo checking in"}]
-        cleaned, calls, _summary, errors = nr.claude_clean(turns, "Key test", KEYS["anthropic"], "claude-haiku-5-5", False)
-        if errors:
-            self.assertIn("no credit yet", errors[0], errors[0])
-            self.assertEqual(cleaned[0]["text"], turns[0]["text"])
-            note("Node Recorder cleanup: the key is accepted; the account has no credit yet, so the speech-to-text text is kept.")
+        lines = [{"call": "", "tag": "", "at": 0, "said": "this is kilo delta eight papa golf kilo checking in"}]
+        better, _summary, trouble = self.pp.claude_clean(lines, "Key test", KEYS["anthropic"], "claude-haiku-5-5", False,
+                                                         threading.Event(), lambda **kw: None)
+        if trouble:
+            self.assertRegex(trouble, NO_CREDIT_RE)
+            note("Pi-Piper cleanup: the key is accepted; the account has no credit yet, so the speech-to-text text is kept.")
         else:
-            self.assertTrue(cleaned[0]["fixed"])
-            self.assertIn("KD8PGK", calls)
-            note(f"Node Recorder cleanup: {cleaned[0]['text']}")
+            self.assertIn("KD8PGK", better[0][1])
+            note(f"Pi-Piper cleanup: {better[0][1]}")
 
 
 class SysmonKeys(unittest.TestCase):

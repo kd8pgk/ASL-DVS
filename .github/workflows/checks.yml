@@ -40,8 +40,8 @@ jobs:
         run: python3 ci/test_talker_tx_baseline.py
       - name: Node Recorder raw baseline tests
         run: python3 ci/test_noderecorder_raw.py
-      - name: Node Recorder transcript tests
-        run: python3 ci/test_noderecorder_transcripts.py
+      - name: Node Recorder old text files, popup and encoder reset tests
+        run: python3 ci/test_noderecorder_oldtext.py
       - name: Recording popup tests (Node Controller, Node Talker)
         run: python3 ci/test_recording_popups.py
       - name: Shared rpt.conf number tests (Node Controller, 44helper)
@@ -254,6 +254,8 @@ jobs:
         run: python3 ci/test_nodetalker_keyups.py
       - name: Node Talker feed comparison tests
         run: python3 ci/test_nodetalker_feedcheck.py
+      - name: Node Talker listen from tests
+        run: python3 ci/test_nodetalker_listenfrom.py
       - name: Node Talker internet access tests
         run: python3 ci/test_nodetalker_internet.py
       - name: SysMon SVX tab tests
