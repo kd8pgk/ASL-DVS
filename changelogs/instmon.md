@@ -1,6 +1,17 @@
 # instmon changelog
 
-Current file: `instmon_v2_130_0_20261225.py`.
+Current file: `instmon_v2_131_0_20261226.py`.
+
+## 2.131.0 (2026-12-26)
+
+Node Talker Mobile: Check GitHub shows the download, and always finds the newest app. This is a release.
+
+- **Check GitHub on the Node Talker Mobile card** looks for a newer app and, when there is one, downloads it to the library, as before. The card now says so: CHECKING GITHUB, then GETTING with the version, a progress bar, the amount, the speed and the time left. After 20 s without data it says the download may have stalled.
+- **A popup at the end** says that the version is in the library, that it was already the newest, or why it was not downloaded.
+- While a download runs, **Download APK** still gives the version already in the library.
+- **It could miss a new app:** only GitHub's 15 newest releases were read, and all the apps share that list. It now goes on to older pages (150 releases at most) until it finds a Node Talker Mobile release.
+- No Full Update is needed, and nothing on the node stops.
+- Tests: 5 more in `ci/test_instmon_downloads.py`.
 
 ## 2.130.0 (2026-12-25)
 

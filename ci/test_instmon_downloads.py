@@ -1,11 +1,15 @@
 import glob
 import gzip
+import hashlib
 import importlib.util
+import io
+import json
 import os
 import re
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -542,6 +546,104 @@ class Dialup(unittest.TestCase):
             im._fu_manuals_join()
         skipped = fu_set.call_args.kwargs["skipped"]
         self.assertEqual([s["name"] for s in skipped], ["a", "Manuals"])
+
+
+def release(tag, name, data, **more):
+    return {"tag_name": tag, "draft": False, "prerelease": True,
+            "assets": [{"name": name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}], **more}
+
+
+def apk(version):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr("AndroidManifest.xml", "io.github.kd8pgk.nodetalker " + version)
+        zf.writestr("classes.dex", "x" * 5000)
+    return out.getvalue()
+
+
+class AppCheckGitHub(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(dir=WORK)
+        self.old, self.new = apk("0.17.12"), apk("0.17.20")
+        with open(os.path.join(self.dir, "NodeTalker-0.17.12.apk"), "wb") as fh:
+            fh.write(self.old)
+        self.pages = [[release("android-v0.17.20", "NodeTalker-0.17.20.apk", self.new),
+                       release("android-v0.17.19", "NodeTalker-0.17.19.apk", self.old)]]
+        self.asked, self.during, self.body = [], [], self.new
+        for p in (mock.patch.object(im, "APP_DIR", self.dir), mock.patch.object(im, "_gh_fetch_impl", self.fetch),
+                  mock.patch.object(im, "_APP_FETCHED_PATH", os.path.join(self.dir, "fetched"))):
+            p.start()
+            self.addCleanup(p.stop)
+        im._app_state.update(phase="idle", error=None, msg="", checked_at=None, latest=None, getting=None)
+
+    def fetch(self, url, max_bytes, head=None):
+        self.asked.append(url)
+        if "/releases?" in url:
+            self.during.append(self.card())
+            m = re.search(r"[?&]page=(\d+)", url)
+            n = int(m.group(1)) if m else 1
+            return json.dumps(self.pages[n - 1] if n <= len(self.pages) else []).encode()
+        im._xfer_begin("app", im._xfer_local.name, "downloading")
+        im._xfer_bytes(len(self.body) // 2, len(self.body))
+        self.during.append(self.card())
+        im._xfer_finish("app", True)
+        return self.body
+
+    def card(self):
+        return im.render_app_card_html(im.app_status())
+
+    def check(self):
+        seq = im._gh_state["event_seq"]
+        self.assertTrue(im._app_claim())
+        rel = im._app_fetch_bg(True)
+        self.assertEqual(im._gh_state["event_seq"], seq + 1)
+        return rel
+
+    def test_a_newer_version_is_downloaded_into_the_library(self):
+        self.assertIsNotNone(self.check())
+        self.assertEqual([f["name"] for f in im.app_list()], ["NodeTalker-0.17.20.apk"])
+        with open(im.app_path("NodeTalker-0.17.20.apk"), "rb") as fh:
+            self.assertEqual(fh.read(), self.new)
+        self.assertIn("Version 0.17.20 is in the library", im._gh_state["event_msg"])
+        self.assertIn("name=NodeTalker-0.17.20.apk", self.card())
+
+    def test_the_card_says_checking_then_downloading(self):
+        self.check()
+        self.assertIn("CHECKING GITHUB", self.during[0])
+        self.assertNotIn("xfer-bar", self.during[0])
+        self.assertIn("GETTING 0.17.20", self.during[1])
+        self.assertRegex(self.during[1], r'style="width:(49|50)%"')
+        self.assertIn("Downloading v0.17.20", self.during[1])
+        self.assertIn("Download APK gives version 0.17.12", self.during[1])
+        self.assertNotIn("xfer-bar", self.card())
+
+    def test_nothing_is_downloaded_when_it_is_the_newest(self):
+        self.pages = [[release("android-v0.17.12", "NodeTalker-0.17.12.apk", self.old)]]
+        self.check()
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("already in the library", im._gh_state["event_msg"])
+
+    def test_it_looks_past_other_apps_releases(self):
+        other = [release(f"nullreader-v0.{n}.0", "x.AppImage", b"x") for n in range(15)]
+        self.pages = [other, other] + self.pages
+        self.check()
+        self.assertEqual([f["version"] for f in im.app_list()], ["0.17.20"])
+        self.asked.clear()
+        self.pages = [other]
+        self.assertIsNone(self.check())
+        self.assertEqual(len(self.asked), 2)
+        self.pages = [other] * 50
+        self.asked.clear()
+        self.assertIsNone(self.check())
+        self.assertEqual(len(self.asked), im.APP_LIST_PAGES)
+
+    def test_a_bad_download_keeps_the_old_file_and_says_so(self):
+        self.body = b"y" * len(self.new)
+        self.assertIsNone(self.check())
+        self.assertEqual([f["version"] for f in im.app_list()], ["0.17.12"])
+        self.assertIn("checksum", im._gh_state["event_msg"])
+        self.assertIn("Last fetch failed", self.card())
+        self.assertIsNone(im._app_state["getting"])
 
 
 if __name__ == "__main__":
