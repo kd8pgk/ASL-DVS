@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.6"
+VERSION = "0.10.7"
 
 import argparse
 import configparser
@@ -22,6 +22,7 @@ import sys
 import sysconfig
 import tempfile
 import array
+import bisect
 import threading
 import time
 import urllib.error
@@ -738,7 +739,14 @@ REPEAT_SHORT_SEC = 4.0
 REPEAT_WINDOW_SEC = 600
 PHANTOM_ALWAYS = ("you", "thanks for watching", "thank you for watching", "please subscribe", "subtitles by the amara.org community")
 PHANTOM_REPEATED = ("thank you", "thank you very much", "thank you so much", "thanks", "bye", "bye bye", "okay", "ok", "so", "oh", "the", "i")
-CALL_SAID_RE = re.compile(r"\b[A-Z]{1,2}[0-9][A-Z]{1,3}\b", re.I)
+CALL_US = (r"(?:[KW][A-Z][0-9](?!Q[R-U]|SOS)[A-WYZ][A-Z]{2}|(?:A[A-L]|[KNW][A-Z])[0-9][A-Z]{1,2}"
+           r"|[KNW][0-9](?:(?!Q[R-U]|SOS)[A-Z]{3}|[A-Z]{1,2}))")
+CALL_DX = (r"(?:VK[0-9][A-Z]{4}|3DA0[A-Z]{2,3}|(?:C[56]|D2)[A-Z]{2,3}|[BFGIMR][0-9][A-Z]{2,3}"
+           r"|(?:1A|[2-9][A-Z]|A[M-Z]|B[ADGHIJL-QT-Z]|[CDEFGILMOPRSTUX][A-Z]|H[A-LN-Z]|J[ADE-Y]|V[A-GI-LO-RT-Z]"
+           r"|Y[A-Y]|Z[A-DFGK-MPR-Z]|[ADHPVY][2-9]|C[2-689]|E[2-7]|J[2-8]|L[1-9]|S[02-9]|T[2-8]|Z[2368])[0-9][A-Z]{1,3})")
+CALL_FORMAT = "(?:%s|%s)" % (CALL_US, CALL_DX)
+CALL_LOOSE = r"(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,3}"
+CALL_SAID_RE = re.compile(r"\b%s\b" % CALL_FORMAT, re.I)
 STT_JOB_SEC = 600
 STT_PROMPT = ("Amateur radio net on an AllStarLink node. Stations give callsigns, often in phonetics, "
               "like Kilo Delta Eight Papa Golf Kilo. This is net control, go ahead, over, seventy-three.")
@@ -798,7 +806,7 @@ def sound_secs(pcm, floor):
 
 ASTDB_PATH = os.environ.get("PIPER_ASTDB", "/var/lib/asterisk/astdb.txt")
 ASTDB_CHECK_SEC = 600
-CALL_RULE = re.compile(r"(?:[BFGIKMNRW]|[A-PR-Z][A-Z]|[2-9][A-Z])[0-9][A-Z]{1,3}")
+CALL_RULE = re.compile(CALL_FORMAT + "(?![A-Z0-9])")
 CALL_NOT_SUFFIX = re.compile(r"AM|PM|TH|ST|ND|RD|[KMG]?HZ|[KM]?W|[KMG]B|[CKM]?M|FM|DB|WD|FT|LB|KG|HR|MIN|PSI|VDC|VAC|Q[R-T][A-Z]")
 CALL_LETTERS = {w: w[0].upper() for w in (
     "alfa alpha bravo charlie delta echo foxtrot golf hotel india juliett juliet kilo lima mike november oscar papa "
@@ -895,9 +903,60 @@ class CallBook:
         self.calls, self.tails, self.stamp = frozenset(calls), tails, (info.st_mtime, info.st_size)
 
 
+DMR_ID_PATHS = tuple(os.environ.get("PIPER_DMR_IDS", "/var/lib/mmdvm/DMRIds.dat:/var/lib/dvswitch/subscriber_ids.csv").split(":"))
+DMR_ID_LINE = re.compile(rb'"?[0-9]{4,9}"?[,;\t ]+"?([A-Z0-9]{3,7})(?![A-Z0-9])')
+DMR_ID_MAX = 1000000
+
+
+class WorldList:
+    def __init__(self):
+        self.codes = array.array("Q")
+        self.stamp = None
+        self.checked = None
+        self.busy = threading.Lock()
+
+    def refresh(self, now):
+        if self.checked is not None and now - self.checked < ASTDB_CHECK_SEC:
+            return
+        self.checked = now
+        threading.Thread(target=self.load, daemon=True).start()
+
+    def load(self):
+        if not self.busy.acquire(blocking=False):
+            return
+        try:
+            for path in DMR_ID_PATHS:
+                try:
+                    info = os.stat(path)
+                    stamp = (path, info.st_mtime, info.st_size)
+                    if stamp == self.stamp:
+                        return
+                    codes = array.array("Q")
+                    with open(path, "rb") as fh:
+                        for n, line in enumerate(fh):
+                            m = DMR_ID_LINE.match(line)
+                            if m and len(codes) < DMR_ID_MAX:
+                                codes.append(int(m.group(1), 36))
+                            if n % 2000 == 1999:
+                                time.sleep(0.002)
+                except OSError:
+                    continue
+                if codes:
+                    self.codes, self.stamp = array.array("Q", sorted(codes)), stamp
+                    return
+        finally:
+            self.busy.release()
+
+    def __contains__(self, call):
+        codes, code = self.codes, int(call, 36)
+        n = bisect.bisect_left(codes, code)
+        return n < len(codes) and codes[n] == code
+
+
 class CallFinder:
     def __init__(self):
         self.book = CallBook()
+        self.world = WorldList()
         self.heard = {}
 
     def pieces(self, words, n):
@@ -916,17 +975,18 @@ class CallFinder:
         return any(len(w) == 1 and w not in ("A", "I", "a") for w in near)
 
     @staticmethod
-    def whole(call, least=1):
-        m = CALL_RULE.fullmatch(call)
-        tail = re.search(r"[A-Z]+$", call)
-        return bool(m and tail and not re.match("MP[34]", call) and len(tail.group()) >= least and not CALL_NOT_SUFFIX.fullmatch(tail.group()))
+    def whole(call, joined=False):
+        if not CALL_RULE.fullmatch(call) or re.match("MP[34]|P25", call):
+            return False
+        tail = re.search(r"[A-Z]+$", call).group()
+        return not joined or (len(tail) > 1 and not CALL_NOT_SUFFIX.fullmatch(tail))
 
     def candidates(self, text, spans, words):
         found = []
         for i in range(len(words)):
             if self.whole(words[i].upper()) and any(c.isupper() for c in words[i]):
                 continue
-            paths = [("", 0)]
+            paths, cut = [("", 0)], len(found)
             for j in range(i, min(len(words), i + 7)):
                 if j > i:
                     gap = text[spans[j - 1][1]:spans[j][0]]
@@ -937,13 +997,17 @@ class CallFinder:
                 if not paths:
                     break
                 for call, weak in paths:
-                    if not self.whole(call, 2 if j > i else 1):
+                    if not self.whole(call, j > i):
+                        if not weak and j > i and re.fullmatch(CALL_LOOSE, call) and not CALL_RULE.fullmatch(call):
+                            del found[cut:]
                         continue
                     known = call in self.book.calls or call in self.heard
                     free = weak == 1 and words[i].lower() in CALL_FREE_SOUNDS and len(re.search(r"[A-Z]+$", call).group()) >= 2
-                    if weak and not known and not free or weak > 1 and weak * 2 >= j - i + 1:
+                    listed = weak == 1 and j - i > 1 and not known and call in self.world
+                    share = 2 if re.match("[AKNW]", call) else 3
+                    if weak and not known and not free and not listed or weak > 1 and weak * share >= j - i + 1:
                         continue
-                    rank = (0 if weak == 0 and known else 1 if known else 2 if weak == 0 else 3)
+                    rank = (0 if weak == 0 and known else 1 if known else 2 if weak == 0 else 3 if listed else 4)
                     found.append((rank, weak, -(j - i), -len(call), i, j, call, weak > 0 and not known))
         plain = [f for f in found if f[1] == 0]
         return sorted(f for f in found if f[1] or not any(
@@ -956,6 +1020,17 @@ class CallFinder:
                 and sum(a != b for a, b in zip(c, call)) == 1
                 and all(a == b or any(a in g and b in g for g in CALL_ALIKE) for a, b in zip(c, call))]
         return near[0] if len(near) == 1 else ""
+
+    def misheard(self, word):
+        if not re.fullmatch(CALL_LOOSE, word) or CALL_RULE.fullmatch(word):
+            return ""
+        near = {word[:n] + c + word[n + 1:] for n, was in enumerate(word) for g in CALL_ALIKE if was in g for c in g if c != was}
+        near = {c for c in near if self.whole(c)}
+        for known in (self.heard, self.book.calls, self.world):
+            hits = [c for c in near if c in known]
+            if hits:
+                return hits[0] if len(hits) == 1 else ""
+        return ""
 
     def q_codes(self, text, spans, words, used):
         found = []
@@ -1009,6 +1084,7 @@ class CallFinder:
 
     def fix(self, text, now):
         self.book.refresh(now)
+        self.world.refresh(now)
         spans = [m.span() for m in WORD_RE.finditer(text)]
         words = [text[a:b] for a, b in spans]
         words = ["W" if re.match("double[- ]", w, re.I) else "xray" if re.match("x[- ]", w, re.I) else w for w in words]
@@ -1026,6 +1102,9 @@ class CallFinder:
             elif re.fullmatch(r"[0-9][A-Z]{2,3}", word) and not CALL_NOT_SUFFIX.fullmatch(word[1:]) and self.book.tails.get(word):
                 used.add(n)
                 changes.append((*spans[n], self.book.tails[word], True))
+            elif word.isupper() and self.misheard(word):
+                used.add(n)
+                changes.append((*spans[n], self.misheard(word), True))
         for i, j, code, guess in self.q_codes(text, spans, words, used):
             changes.append((spans[i][0], spans[j][1], code, guess))
         notes = []
@@ -1195,7 +1274,7 @@ class Listener:
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
             return {"available": True, "reason": self.note, "now": time.time(), "paused": self.paused,
-                    "skipped": dict(self.skipped), "items": [dict(i) for i in self.items if i["id"] >= after]}
+                    "skipped": dict(self.skipped), "calls": {"node": len(self.finder.book.calls), "dmr": len(self.finder.world.codes)}, "items": [dict(i) for i in self.items if i["id"] >= after]}
 
     def pause(self, paused):
         with self.lock:
@@ -1205,6 +1284,9 @@ class Listener:
             self.paused = paused
 
     def run(self):
+        if self.calls:
+            self.finder.book.refresh(time.monotonic())
+            self.finder.world.refresh(time.monotonic())
         while not self.paused:
             if not self.step():
                 time.sleep(STT_POLL_SEC)
@@ -1267,9 +1349,8 @@ class Listener:
         try:
             text = "(silence)" if is_silent(pcm) else run_stt(self.engine, pcm)
             state = "done"
-            if self.calls and not text.startswith("("):
-                text, item["note"] = self.finder.fix(text, time.monotonic())
-            if self.filter.drop(text, item["secs"], when) and self.repeats:
+            if self.filter.drop(text, item["secs"], when) and self.repeats and not (
+                    self.calls and CALL_SAID_RE.search(self.finder.fix(text, time.monotonic())[0])):
                 state = "dropped"
                 with self.lock:
                     self.skipped["repeats"] += 1
@@ -1281,9 +1362,13 @@ class Listener:
             item.update(more=more, text=text or "(no words heard)", state=state, took=round(time.monotonic() - began),
                         late=max(0, round(time.time() - end)))
         if more:
-            text = self.finder.follow_up(text)
-            with self.lock:
-                item.update(text=text, more=False)
+            note = ""
+            try:
+                text, note = self.finder.fix(text, time.monotonic())
+                text = self.finder.follow_up(text)
+            finally:
+                with self.lock:
+                    item.update(text=text, more=False, note=note)
         return True
 
 
@@ -2225,6 +2310,7 @@ a { color: var(--blue); }
 <label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Turn it off if the text falls behind. Saved on the node."><input id="rxcalls" type="checkbox" checked> Sound-alikes (call signs and Q codes)</label>
 <label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
 </div>
+<div class="small" id="callslist"></div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
 </div>
@@ -3283,9 +3369,14 @@ const SPOKEN = {};
   .split(' ').forEach(w => { SPOKEN[w] = w[0].toUpperCase(); });
 Object.assign(SPOKEN, { alpha: 'A', juliet: 'J', whisky: 'W', niner: '9' });
 'zero one two three four five six seven eight nine'.split(' ').forEach((w, n) => { SPOKEN[w] = String(n); });
+const CALL_WHOLE = new RegExp('^__CALL_FORMAT__$');
 function findCalls(text) {
   const runs = [''];
   for (const word of text.replace(/x[- ]ray/gi, 'xray').split(/[^A-Za-z0-9]+/)) {
+    if (/[A-Z]/.test(word) && CALL_WHOLE.test(word.toUpperCase())) {
+      runs.push(word.toUpperCase(), '');
+      continue;
+    }
     const low = word.toLowerCase();
     const run = runs[runs.length - 1];
     let piece = '';
@@ -3296,7 +3387,7 @@ function findCalls(text) {
     if (piece) runs[runs.length - 1] = run + piece;
     else if (run) runs.push('');
   }
-  return runs.flatMap(run => run.match(/(?:[A-Z]{1,2}|[0-9][A-Z])[0-9][A-Z]{1,3}/g) || []);
+  return runs.flatMap(run => CALL_WHOLE.test(run) ? [run] : (run.match(/(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,3}/g) || []).filter(c => CALL_WHOLE.test(c)));
 }
 let theirHeld = false;
 function holdTheir(held) {
@@ -3662,6 +3753,7 @@ async function rxPoll() {
     $('rxnote').textContent = j.reason || '';
     rxShowPause(!!j.paused);
     if (j.skipped) showSkips(j.skipped);
+    if (j.calls) $('callslist').textContent = 'Known calls: ' + j.calls.node.toLocaleString() + ' AllStarLink, ' + j.calls.dmr.toLocaleString() + ' DMR';
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
@@ -3681,7 +3773,8 @@ async function rxPoll() {
         row.more = false;
         if (row.text !== text) {
           row.text = text;
-          if (!typingAdd(row.set.body, text)) row.set(i.time * 1000, text, state, note);
+          if (typingAdd(row.set.body, text)) row.set.body.previousSibling.title = note;
+          else row.set(i.time * 1000, text, state, note);
           heardCall(text);
         }
       }
@@ -3862,7 +3955,7 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/", "/api/status") and not self.authed(touch=path not in ("/api/rx", "/api/level")):
             return self._json(401, {"message": "login required", "login": True})
         if path == "/":
-            self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION), "lg-pw"), "lg-pw"),
+            self._send(200, login_focus_inject(login_ui_inject(HTML.replace("__VERSION__", VERSION).replace("__CALL_FORMAT__", CALL_FORMAT), "lg-pw"), "lg-pw"),
                        "text/html; charset=utf-8")
         elif path == "/api/voices":
             keep = configured_preload()
@@ -5253,9 +5346,17 @@ def run_selftests():
                 ear.step()
                 self.assertEqual([(i["text"], i["state"], i["more"]) for i in (*seen, *ear.items)],
                                  [("Net up fail", "done", True), ("Net up fail (N8FAL?)", "done", False)])
-                ear.calls, ear.held = False, (2, 200.0, b"\x00\x10" * 16000)
+                M.run_stt = lambda engine, data: "K D 8 P G K"
+                for n in range(2, 7):
+                    ear.held = (n, n * 100.0, b"\x00\x10" * 16000)
+                    ear.step()
+                self.assertEqual([(i["text"], i["state"], i["more"]) for i in (seen[-1], ear.items[-1])],
+                                 [("K D 8 P G K", "done", True), ("KD8PGK", "done", False)])
+                self.assertEqual(ear.items[-1]["note"], "KD8PGK was heard as: K D 8 P G K")
+                M.run_stt = lambda engine, data: "Net up fail"
+                ear.calls, ear.held = False, (9, 1000.0, b"\x00\x10" * 16000)
                 ear.step()
-                self.assertEqual((len(seen), ear.items[-1]["text"], ear.items[-1]["more"]), (1, "Net up fail", False))
+                self.assertEqual((len(seen), ear.items[-1]["text"], ear.items[-1]["more"]), (6, "Net up fail", False))
             finally:
                 M.talker_clip, M.run_stt = saved
 
@@ -5313,10 +5414,48 @@ def run_selftests():
             finally:
                 M.talker_clip, M.run_stt = saved
 
+        def test_call_signs_follow_the_us_and_overseas_formats(self):
+            good = ("K1A W1AW N8FAL KD8PGK AA1A AL7BB NH6AB KH6ABC WP4AAA KL7AA G4ABC M0ABC 2E0ABC GM3ABC VE3AB VA7ABC VK2AB VK3FABC "
+                    "ZL1AB DL1XYZ JA1ABC F5AB I2ABC R3ABC UA9ABC 9A1AA 4X1AB E71AB S51AB A61AB C6AGU 3DA0AB HB2QRP EA5AM KD8AM").split()
+            bad = ("K1ABCD AA1ABC AK4ABC NE8FAL ND8PGK KD8XYZ KD8QRM K8SOS QA1AB XA QRM VS6AB BB1AA 0A1AA 1B1AA O11AB ZN1AB "
+                   "B2B M2M F2F I2C MP3S 8FAL KD88PG K8").split()
+            self.assertEqual([c for c in good if not M.CallFinder.whole(c)], [])
+            self.assertEqual([c for c in bad if M.CallFinder.whole(c)], [])
+            f = M.CallFinder()
+            f.book.calls, f.book.checked = frozenset(("KD8PGK", "MD8PGK")), 0
+            for said, want in (("NE8FAL here", "NE8FAL here"), ("AK4ABC", "AK4ABC"), ("A A 1 A B C", "A A 1 A B C"),
+                               ("Sierra Five One Alpha Bravo", "S51AB"), ("echo seven one alpha bravo", "E71AB"), ("C 6 A G U", "C6AGU"),
+                               ("Victor Kilo two Alpha Bravo", "VK2AB"), ("KD8PGK", "KD8PGK"), ("AD8PGK", "AD8PGK (KD8PGK?)"),
+                               ("KD8BGK", "KD8BGK"), ("HD8PGK here", "HD8PGK here")):
+                self.assertEqual(f.fix(said, 0)[0], want, said)
+            r = M.RepeatFilter()
+            self.assertTrue(any(r.drop("B2B", 2, 0) for _ in range(5)))
+            self.assertFalse(any(r.drop("S51AB", 2, 0) for _ in range(5)))
+
+        def test_dmr_id_list_on_the_node_supports_guesses(self):
+            saved, here = M.DMR_ID_PATHS, tempfile.mkdtemp()
+            M.DMR_ID_PATHS = (os.path.join(here, "none"), os.path.join(here, "ids"))
+            try:
+                for text in ("3100001 K8FAL Bob\n2620001\tDL1ABC\tEva\nbad\n", "RADIO_ID,CALLSIGN,NAME\n3100001,K8FAL,Bob\n2620001,DL1ABC,Eva\n",
+                             '"3100001","K8FAL","Bob"\r\n"2620001","DL1ABC","Eva"\r\n'):
+                    with open(M.DMR_ID_PATHS[1], "w", encoding="utf-8") as fh:
+                        fh.write(text)
+                    f = M.CallFinder()
+                    f.book.checked = f.world.checked = 0
+                    self.assertEqual(f.fix("D el 1 ABC", 0)[0], "D el 1 ABC")
+                    f.world.load()
+                    self.assertEqual([c in f.world for c in ("K8FAL", "DL1ABC", "W8FAL", "ZZ9ZZZ")], [True, True, False, False])
+                    self.assertEqual(len(f.world.codes), 2)
+                    self.assertEqual(f.fix("D el 1 ABC", 0)[0], "D el 1 ABC (DL1ABC?)")
+                    self.assertEqual(f.fix("AK8FAL here", 0)[0], "AK8FAL here")
+                    self.assertEqual(f.fix("P25 TG 10200", 0)[0], "P25 TG 10200")
+            finally:
+                M.DMR_ID_PATHS = saved
+
         def test_call_signs_are_put_together(self):
             saved = M.ASTDB_PATH
             with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
-                fh.write("1|KB2XYZ|a|b\n2|W9QRS|a|b\n3|G4ABC|a|b\n4|VE3AAA/R|a|b\n5|K8AAB|x|y\nbad line\n")
+                fh.write("1|KB2TYZ|a|b\n2|W9QRS|a|b\n3|G4ABC|a|b\n4|VE3AAA/R|a|b\n5|K8AAB|x|y\nbad line\n")
             M.ASTDB_PATH = fh.name
             try:
                 for said, want in (
@@ -5326,7 +5465,7 @@ def run_selftests():
                         ("Kilo Delta Eight Papa Golf Kilo, over", "KD8PGK, over"),
                         ("november eight foxtrot alpha lima", "N8FAL"), ("K D 8 P G K listening", "KD8PGK listening"),
                         ("double you 8 ABC here", "W8ABC here"), ("an N8FAL and KD8PGK", "an N8FAL and KD8PGK"),
-                        ("KB to XYZ checking in", "KB2XYZ checking in"), ("a 8AAB is here", "K8AAB is here"),
+                        ("KB to TYZ checking in", "KB2TYZ checking in"), ("a 8AAB is here", "K8AAB is here"),
                         ("the 4ABC station", "the 4ABC (G4ABC?) station"), ("Delta Lima 1 X Y Z", "DL1XYZ"),
                         ("2 E 0 A B C", "2E0ABC"), ("okay 8FAL go ahead", "okay 8FAL (K8FAL?) go ahead")):
                     self.assertEqual(M.CallFinder().fix(said, 0)[0], want, said)

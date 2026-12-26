@@ -1,6 +1,18 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_6_20261226.py`.
+Current file: `piper_dashboard_v0_10_7_20261226.py`.
+
+## 0.10.7 (2026-12-26)
+
+Incoming text knows the call sign formats. This is a release.
+
+- **US calls follow the FCC formats:** K, N or W with 1 to 3 letters after the digit; two-letter prefixes AA-AL, KA-KZ, NA-NZ and WA-WZ with 1 or 2 letters; three letters only after a K or W pair, never starting with X. Endings QRA-QUZ and SOS are never issued. So `NE8FAL` or `KD8XYZ` is not taken for a real call.
+- **Overseas calls follow the ITU formats** (one digit after the prefix) with only the prefixes in amateur use, from the AD1C country file. New: prefixes that end in a digit (`S51AB`, `E71AB`, `A61AB`), `C6AGU`, `3DA0AB` and Australia's four-letter calls (`VK3FABC`).
+- **The line posts as heard first;** call signs, Q codes and guesses are put in right after, so matching never holds up the live text.
+- **An impossible call is compared with known ones:** `AD8PGK` shows as `AD8PGK (KD8PGK?)` when exactly one call heard, or on the node's AllStarLink list, is one sound-alike letter away.
+- **The DMR ID list DVSwitch keeps on the node** is used when it is there (`/var/lib/mmdvm/DMRIds.dat`, else `/var/lib/dvswitch/subscriber_ids.csv`): calls worldwide, read in the background, nothing is downloaded. It is so large that a match can be chance, so it only adds or supports a guess in ( ). A line under the boxes shows how many calls each list gave.
+- **A spelled call that breaks the format is left as heard,** not cut short to one that fits.
+- The repeat filter and the **Their call sign** box use the same formats, so `B2B` or `I2C` no longer counts as a call sign. Real calls that end like a unit or a time (`KD8AM`) now do.
 
 ## 0.10.6 (2026-12-26)
 
