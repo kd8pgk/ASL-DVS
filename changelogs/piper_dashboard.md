@@ -1,6 +1,23 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_7_20261226.py`.
+Current file: `piper_dashboard_v0_11_0_20261226.py`.
+
+## 0.11.0 (2026-12-26)
+
+A **Learning** tab, on a PC only, that checks the incoming text against Node Recorder's recordings, and a filter for out-of-place words. This is a release.
+
+- **PC only.** The tab shows on a 64-bit Intel or AMD computer. On a Pi (or any ARM board) it is hidden and its routes answer "Learning runs on a PC, not on a Pi." It is not for a phone or tablet either: a phone's browser does not get the tab.
+- **On that PC itself only.** The tab opens at `http://127.0.0.1:8765/`; every other address is refused. The other tabs stay reachable over the network. Settings says where to find it.
+- **Out-of-place words:** words nobody says on the air (`crotch`) show as `[?]` in incoming text. **Hide out-of-place words** on the Talk tab turns it off; the list is on Settings (`/etc/asl_dvs/piper_mask.json`). The Learning journal keeps what was really written.
+- **It runs by itself.** With **Do this automatically** on (the default), Pi-Piper on that PC listens and keeps the text even with the page closed, picks up each finished Node Recorder recording from the last 14 days that has Pi-Piper text, compares it and tests the filters. It needs one of the larger speech models and waits, saying so, until it is downloaded. **Pause transcribing** still pauses it. The last 10 recordings are kept (2 GB at most), answered ones dropped first.
+- **By hand:** pick one from Node Recorder on the same PC, or open a file (WAV, MP3, Opus, FLAC; 6 hours at most). The browser converts it. Node Recorder itself is not changed.
+- **Text:** Pi-Piper on a PC now keeps a journal of incoming text (time, length, heard and final text, and why a line was dropped; no audio; 10 MB at most; only while Pi-Piper is listening). It can be turned off or deleted on the tab. Without a journal for that time, text saved with **Save text** on that PC is found and used; a file from elsewhere can be loaded.
+- **Compare** lines the two up by their sound (up to 2 minutes apart), listens again with a careful setting and a larger model, and sorts the lines: maybe noise, maybe dropped by mistake, call sign differs, words differ, never shown, same.
+- **You decide the doubtful ones:** Play, Noise, Pi-Piper is right, Careful listen is right, or Type it. Answers are kept for later tests.
+- **Test filters** tries every Noise floor and Shortest talk setting on those lines, never trading real talk for noise, with a third of the lines kept aside as a check. It also tries a hiss check that is not in the live filter. Nothing changes until **Use the best settings** is pressed.
+- **Learned sound-alikes:** a misheard phrase can be tied to a call sign (`net up fail` to `N8FAL`), and is then marked as a guess in incoming text. Kept in `/etc/asl_dvs/piper_alikes.json`.
+- Larger speech models (small.en, medium.en, large-v3-turbo) can be downloaded for the careful listen, checked against their published checksums. The live text does not use them.
+- Fixed: a refused voice upload could show a connection error instead of the reason.
 
 ## 0.10.7 (2026-12-26)
 
