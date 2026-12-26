@@ -92,13 +92,13 @@
    "version": "0.11.3"
   },
   "noderecorder": {
-   "blob": "c19fe6519631915ea520db38efbdcdce7eb1cdaa",
-   "commit": "075173b7cc2c485f9cfea56415ff212e4eaf4d77",
-   "file": "noderecorder_v0_22_9_20261211.py",
-   "landed": "2026-12-11T18:59:37Z",
-   "promoted": "2026-12-24T15:39:32Z",
+   "blob": "1144fef20cab74675040139c3505a6856c1fd890",
+   "commit": "0cf625b5b57520d3d5da2608f5e9ff240e7f7215",
+   "file": "noderecorder_v0_23_0_20261214.py",
+   "landed": "2026-12-14T12:10:23Z",
+   "promoted": "2026-12-26T16:17:47Z",
    "reason": "count",
-   "version": "0.22.9"
+   "version": "0.23.0"
   },
   "nodetalker": {
    "blob": "98baaa3e8d15e4f8dc63b55ff28eb66ba702912f",
