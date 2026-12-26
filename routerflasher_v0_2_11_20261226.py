@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.2.10"
+VERSION = "0.2.11"
 
 import argparse
 import atexit
@@ -136,6 +136,9 @@ JOB = {"id": 0, "step": "", "kind": "", "state": "idle", "log": [], "progress": 
 CANCEL = threading.Event()
 LOOKUP_CACHE = {"t": 0.0, "items": [], "errors": {}, "offline": ""}
 NET_TIMER = {"timer": None}
+NET_KEEP_SEC = 1800
+NET_BUSY_SEC = 300
+PARTIAL = ".incomplete"
 
 
 def now():
@@ -1532,15 +1535,18 @@ def allowed_url(url):
     return p.scheme == "https" and any(host == s or host.endswith("." + s) for s in ALLOWED_SUFFIXES)
 
 
+class CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed_url(newurl):
+            raise ValueError("the server redirected to a host that is not allowed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def open_url(url, timeout=25):
     if not allowed_url(url):
         raise ValueError("this host is not allowed: %s" % (urllib.parse.urlsplit(url).hostname or url))
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    resp = urllib.request.urlopen(req, timeout=timeout)
-    if not allowed_url(resp.geturl()):
-        resp.close()
-        raise ValueError("the server redirected to a host that is not allowed")
-    return resp
+    return urllib.request.build_opener(CheckedRedirect()).open(req, timeout=timeout)
 
 
 def fetch_bytes(url, limit=MAX_PAGE, timeout=25):
@@ -1881,8 +1887,10 @@ def net_pending_save(net):
     try:
         ensure_dirs()
         save_file(NET_PENDING, json.dumps(net))
+        return True
     except OSError as exc:
         jlog("could not note the network change: %s" % exc)
+        return False
 
 
 def net_pending_load():
@@ -1914,12 +1922,16 @@ def net_restore(quick=False):
         return tests
     nic = net["nic"]
     done, out = addr_del(nic, net["added"], net.get("rec"))
-    if "Address not found" in out or (not done and net["added"] not in net_before(nic)):
+    if WINDOWS:
+        known = done or (nic_info(nic) is not None and not (net.get("rec") or {}).get("dhcp_was_on"))
+    else:
+        known = nic_info(nic) is not None or not os.path.exists("/sys/class/net/" + nic)
+    if "Address not found" in out or (not done and known and net["added"] not in net_before(nic)):
         done, out = True, "it was already gone"
     tadd(tests, "Temporary address %s removed from %s" % (net["added"], nic), done,
          out.strip() or ("and the port is set to get its address automatically again" if (net.get("rec") or {}).get("dhcp_was_on") else ""))
     now_addrs = net_before(nic)
-    tadd(tests, "Temporary address is gone", net["added"] not in now_addrs, ", ".join(now_addrs) or "no addresses")
+    tadd(tests, "Temporary address is gone", known and net["added"] not in now_addrs, (", ".join(now_addrs) or "no addresses") if known else "the port could not be checked; press Restore this PC's network now again")
     if quick:
         if tests_ok(tests):
             with STATE_LOCK:
@@ -1954,14 +1966,22 @@ def net_restore_quiet():
         net_restore(quick=True)
 
 
-def net_arm_timer():
+def net_timer_fire():
+    with JOB_LOCK:
+        busy = JOB["state"] == "running"
+    if busy:
+        return net_arm_timer(NET_BUSY_SEC)
+    return net_restore_quiet()
+
+
+def net_arm_timer(seconds=NET_KEEP_SEC):
     t = NET_TIMER.get("timer")
     if t:
         t.cancel()
-    t = threading.Timer(1800, net_restore_quiet)
+    t = threading.Timer(seconds, net_timer_fire)
     t.daemon = True
-    t.start()
     NET_TIMER["timer"] = t
+    t.start()
 
 
 def ssh_failure_hint(out):
@@ -2348,22 +2368,48 @@ def step_network():
         return tests
     added = "%s/%d" % (prof["pc_ip"], prof["pc_prefix"])
     before = net_before(nic["name"])
-    rec = {}
+    with STATE_LOCK:
+        old = dict(STATE["net"])
+    same = old if old.get("nic") == nic["name"] and old.get("added") == added else {}
+    if old.get("added") and not same:
+        tests += net_restore(quick=True)
+        if not tests_ok(tests):
+            return tests
+    net = {"nic": nic["name"], "added": added, "before": same.get("before") or [a for a in before if a != added], "at": now(),
+           "rec": same.get("rec") or {"index": nic.get("index"), "dhcp_was_on": bool(nic.get("dhcp")) and added not in before}}
+    if not tadd(tests, "The change is noted, so it can be undone after a crash", net_pending_save(net), NET_PENDING):
+        return tests
+    with STATE_LOCK:
+        STATE["net"] = net
     if added in before:
         tadd(tests, "Temporary address %s" % added, None, "already on %s; it will be removed at the end" % nic["name"])
     else:
-        done, out, rec = addr_add(nic["name"], added)
+        done, out, _rec = addr_add(nic["name"], added)
         if not tadd(tests, "Temporary address %s added to %s" % (added, nic["name"]), done,
-                    out.strip() or ("automatic address (DHCP) is off on this port until the network is restored" if rec.get("dhcp_was_on") else "")):
-            return tests
+                    out.strip() or ("automatic address (DHCP) is off on this port until the network is restored" if net["rec"]["dhcp_was_on"] else "")):
+            return tests + net_restore(quick=True)
     after = net_before(nic["name"])
-    tadd(tests, "Address is on the port", added in after, ", ".join(after))
-    with STATE_LOCK:
-        STATE["net"] = {"nic": nic["name"], "added": added, "before": [a for a in before if a != added], "at": now(), "rec": rec}
-        net_pending_save(STATE["net"])
+    if not tadd(tests, "Address is on the port", added in after, ", ".join(after)):
+        return tests + net_restore(quick=True)
     net_arm_timer()
     jlog("Network will be restored automatically after 30 minutes if you forget")
     return tests
+
+
+def new_folder(name):
+    base = os.path.join(BACKUP_DIR, name)
+    path, n = base, 1
+    while os.path.exists(path) or os.path.exists(path + PARTIAL):
+        n += 1
+        path = "%s-%d" % (base, n)
+    os.makedirs(path + PARTIAL, mode=0o700)
+    return path + PARTIAL
+
+
+def keep_folder(path):
+    done = path[: -len(PARTIAL)]
+    os.rename(path, done)
+    return done
 
 
 def step_backup():
@@ -2384,8 +2430,7 @@ def step_backup():
     if not tests_ok(tests):
         return tests
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    folder = os.path.join(BACKUP_DIR, "%s-%s" % (stamp, ip))
-    os.makedirs(folder, mode=0o700, exist_ok=True)
+    folder = new_folder("%s-%s" % (stamp, ip))
     manifest = {"router": ip, "when": stamp, "files": {}}
     for p in parts:
         if CANCEL.is_set():
@@ -2419,6 +2464,7 @@ def step_backup():
         tadd(tests, "Settings saved (sysupgrade -b)", None, "could not save the settings; the partition backups are complete")
     ensure_dirs()
     save_file(os.path.join(folder, "manifest.json"), json.dumps(manifest, indent=1, sort_keys=True))
+    folder = keep_folder(folder)
     with STATE_LOCK:
         STATE["backup"] = {"folder": folder, "files": manifest["files"], "at": now()}
     tadd(tests, "Backup written", True, folder)
@@ -2765,11 +2811,24 @@ def step_report():
     return tests
 
 
+def report_notes(snap):
+    out = []
+    for d in STEP_DEFS:
+        stp = snap["steps"][d["id"]]
+        if d["id"] == "report":
+            continue
+        if stp["state"] in ("skip", "fail"):
+            out.append("%s: %s" % (d["title"], "skipped" if stp["state"] == "skip" else "failed"))
+        out += ["%s: %s%s" % (d["title"], t["name"], (" - " + t["detail"]) if t["detail"] else "") for t in stp["tests"] if t["level"] == "warn"]
+    return out
+
+
 def report_text(snap):
     lines = ["RouterFlasher %s report, %s" % (snap.get("version", VERSION), snap.get("finished", "")), ""]
     s = snap["settings"]
     lines += ["Router: %s" % profile()["title"], "Method: %s" % (s.get("method") or "-"), "Router address: %s" % (s.get("router_ip") or "-"),
               "Firmware: %s" % (s.get("fw") or "-"), ""]
+    lines += ["Look at these first:"] + (["  - " + x for x in report_notes(snap)] or ["  - nothing: no step failed, was skipped or gave a warning"]) + [""]
     for d in STEP_DEFS:
         stp = snap["steps"][d["id"]]
         lines.append("[%s] %s" % (stp["state"].upper(), d["title"]))
@@ -2834,6 +2893,8 @@ def job_main(kind, step, fn):
     except Exception as exc:
         tests = [{"name": "Unexpected error", "level": "fail", "detail": "%s: %s" % (type(exc).__name__, str(exc)[:300])}]
         jlog("ERROR: %s: %s" % (type(exc).__name__, exc))
+    if not tests:
+        tadd(tests, "The job reported a result", False, "it ended without checking anything")
     ok = tests_ok(tests)
     flog("=== end %s %s: %s in %.1f s" % (kind, step, "passed" if ok else "FAILED", now() - t0))
     with STATE_LOCK:
@@ -2949,8 +3010,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         origin = self.headers.get("Origin")
         if origin:
-            oh = urllib.parse.urlsplit(origin).hostname or ""
-            return oh in ("127.0.0.1", "localhost", "::1")
+            return origin.lower() == "http://" + (self.headers.get("Host") or "").lower()
         return True
 
     def sec_headers(self):
@@ -3009,7 +3069,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            length = 0
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            return self.send_json(400, {"message": "bad length"})
         if length > MAX_JSON:
             self.close_connection = True
             return self.send_json(413, {"message": "request too large"})
@@ -3229,8 +3292,8 @@ class Handler(BaseHTTPRequestHandler):
             busy = JOB["state"] == "running"
         if busy:
             return self.send_json(409, {"message": "a job is running; cancel it first"})
-        if STATE["net"].get("added"):
-            net_restore()
+        if STATE["net"].get("added") and not tests_ok(net_restore()):
+            return self.send_json(409, {"message": "this PC's network is not back yet; press Restore this PC's network now first"})
         state_reset()
         with JOB_LOCK:
             JOB.update(state="idle", log=[], progress=None, step="", kind="", tests=[])
