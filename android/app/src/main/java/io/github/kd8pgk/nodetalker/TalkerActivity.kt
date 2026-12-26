@@ -13,9 +13,6 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.Message
-import android.text.Spannable
-import android.text.SpannableStringBuilder
-import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.view.WindowManager
 import android.os.Build
@@ -33,7 +30,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.IOException
@@ -52,10 +48,6 @@ class TalkerActivity : Activity() {
     private var certDialog: AlertDialog? = null
     private var learnAt = 0L
     private var popup: WebView? = null
-    private var liveText: LiveText? = null
-    private val liveLines = LiveLines()
-    private val liveCalls = HeardCalls()
-    private var livePartial = ""
     private val pushState: () -> Unit = { runOnUiThread { sendState() } }
     private val pushTalk: (String) -> Unit = { ev -> runOnUiThread { sendTalk(ev) } }
     private val pushStats: (String) -> Unit = { json ->
@@ -92,7 +84,6 @@ class TalkerActivity : Activity() {
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         setup()
         lh = LastHeardPane(this, findViewById<FrameLayout>(R.id.lh_box), { node }, ::lhShown)
-        liveSetup()
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) load()
     }
 
@@ -364,95 +355,6 @@ class TalkerActivity : Activity() {
         }
     }
 
-    private fun liveSetup() {
-        val panel = findViewById<View>(R.id.live)
-        if (!NodeStore.liveText(this)) {
-            panel.visibility = View.GONE
-            return
-        }
-        panel.visibility = View.VISIBLE
-        val stateView = findViewById<TextView>(R.id.live_state)
-        val toggle = findViewById<Button>(R.id.live_toggle)
-        stateView.text = getString(R.string.live_idle)
-        fun mark() = toggle.setText(if (liveText?.on == true) R.string.live_stop else R.string.live_start)
-        liveText = LiveText(this, object : LiveText.Ui {
-            override fun line(text: String) {
-                val now = System.currentTimeMillis()
-                liveLines.add(now, text)
-                liveCalls.add(now, text)
-                liveDraw()
-            }
-
-            override fun partial(text: String) {
-                livePartial = LiveLines.clean(text)
-                liveDraw()
-            }
-
-            override fun state(text: String) {
-                stateView.text = text
-                mark()
-            }
-        })
-        toggle.setOnClickListener {
-            val l = liveText ?: return@setOnClickListener
-            if (l.on) l.stop() else l.start()
-            mark()
-        }
-        findViewById<Button>(R.id.live_copy).setOnClickListener {
-            val text = liveReport()
-            if (text.isEmpty()) {
-                Toast.makeText(this, R.string.live_empty, Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            try {
-                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-                Toast.makeText(this, R.string.live_copied, Toast.LENGTH_SHORT).show()
-            } catch (e: RuntimeException) {
-                Toast.makeText(this, getString(R.string.save_failed, e.message ?: "clipboard"), Toast.LENGTH_LONG).show()
-            }
-        }
-        findViewById<Button>(R.id.live_save).setOnClickListener {
-            val text = liveReport()
-            if (text.isEmpty()) {
-                Toast.makeText(this, R.string.live_empty, Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
-            askSave("live-text-$stamp.txt", "text/plain", text + "\n")
-        }
-        findViewById<Button>(R.id.live_clear).setOnClickListener {
-            liveLines.clear()
-            liveCalls.clear()
-            livePartial = ""
-            liveDraw()
-        }
-    }
-
-    private fun liveReport(): String {
-        val lines = liveLines.text()
-        if (lines.isEmpty()) return ""
-        val calls = liveCalls.report()
-        return if (calls.isEmpty()) lines else calls + "\n\n" + lines
-    }
-
-    private fun liveDraw() {
-        val calls = findViewById<TextView>(R.id.live_calls)
-        calls.visibility = if (liveCalls.size > 0) View.VISIBLE else View.GONE
-        calls.text = getString(R.string.live_heard, liveCalls.summary())
-        val tv = findViewById<TextView>(R.id.live_lines)
-        val sc = findViewById<ScrollView>(R.id.live_scroll)
-        val atEnd = !sc.canScrollVertically(1)
-        val sb = SpannableStringBuilder(liveLines.text())
-        if (livePartial.isNotEmpty()) {
-            if (sb.isNotEmpty()) sb.append('\n')
-            val st = sb.length
-            sb.append(livePartial)
-            sb.setSpan(ForegroundColorSpan(getColor(R.color.muted)), st, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        tv.text = sb
-        if (atEnd) sc.post { sc.fullScroll(View.FOCUS_DOWN) }
-    }
-
     private fun askNotifications() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
@@ -465,7 +367,6 @@ class TalkerActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (liveText?.on == true) liveText?.stop()
         certDialog?.dismiss()
         dropPopup()
         if (::lh.isInitialized) lh.destroy()
