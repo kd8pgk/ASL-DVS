@@ -9,9 +9,10 @@ Recordings no longer end up where they cannot be found, and **Record now** says 
 - **Library drive not mounted.** Pibrary mounts its USB library drive, so with Pibrary off a recording was written into the empty mount folder on the computer's own disk, and hidden as soon as the drive was mounted. Node Recorder now looks for the drive by its ID: mounted somewhere else (by the desktop, for example), the library on it is used there; not mounted, recordings go to `/srv/pibrary/media/audio/recordings` (a Pi with its system on an SD card and another USB drive plugged in uses that drive), with a notice on the Storage card, in the Record now message and in the log. Files hidden by an earlier version are not moved.
 - **A USB stick in a laptop.** Any mounted USB drive used to take the recordings whenever the library was not on USB. That is now done only to spare an SD card.
 - **Record now** shows the file it is saving to, and after the recording its full path and length, or why it was not saved. A recording that got no audio says it is empty.
+- **Recordings card (Record tab).** The newest 30 recordings with **Play** and **Download**, the other folders included. Until now the page offered a recording's transcript text and PDF but not the audio itself. New routes `GET /api/recordings` and `GET /api/recordings/file` (login required).
 - **Record now always records.** With **Dry run** on in the schedule it said "Recording" and saved nothing. Dry run now covers the schedule only.
 - The Storage card lists other folders that hold recordings. The log line for a saved recording has the full path.
-- Tests: `ci/test_noderecorder_raw.py` covers the folder choice and what Record now reports.
+- Tests: `ci/test_noderecorder_raw.py` covers the folder choice, the recordings list and what Record now reports.
 
 ## 0.24.0 (2026-12-24)
 

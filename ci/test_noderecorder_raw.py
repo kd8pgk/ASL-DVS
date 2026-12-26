@@ -383,6 +383,29 @@ class RecordingFolder(unittest.TestCase):
                 self.assertEqual(nr.recordings_elsewhere({"path": other, "pibrary_path": "", "usb_mounts": []}), [])
 
 
+class RecordingFiles(unittest.TestCase):
+    def test_list_and_open(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as other:
+            for folder, n in ((d, "20261226-140000_A.wav"), (other, "20261226-150000_B.mp3"), (d, "notes.txt")):
+                with open(os.path.join(folder, n), "wb") as fh:
+                    fh.write(b"abc")
+            os.symlink("/etc/passwd", os.path.join(d, "20261226-160000_C.wav"))
+            os.mkfifo(os.path.join(d, "20261226-170000_D.wav"))
+            with mock.patch.object(nr, "recording_dirs", lambda: [d, other]):
+                got = nr.recordings_view()
+                self.assertEqual([f["name"] for f in got["files"]], ["20261226-150000_B.mp3", "20261226-140000_A.wav"])
+                with nr.recording_open(d, "20261226-140000_A.wav") as fh:
+                    self.assertEqual(fh.read(), b"abc")
+                for folder, n in ((d, "notes.txt"), (d, "20261226-160000_C.wav"), (d, "20261226-170000_D.wav"),
+                                  ("/etc", "20261226-140000_A.wav"), (d, "../20261226-140000_A.wav"), (d, "20261226-140000_A.wav\n")):
+                    self.assertIsNone(nr.recording_open(folder, n))
+
+    def test_byte_range(self):
+        for header, want in (("bytes=0-", (0, 9)), ("bytes=2-4", (2, 4)), ("bytes=-3", (7, 9)), ("bytes=5-99", (5, 9)),
+                             ("bytes=10-", ()), ("bytes=4-2", ()), ("", None), (None, None), ("bytes=-", None), ("bytes=0-1,3-4", None)):
+            self.assertEqual(nr.byte_range(header, 10), want, header)
+
+
 class RecordNowSays(unittest.TestCase):
     def run_now(self, pick, dry):
         cfg = {"schedule_dry_run": dry, "record_convert": False, "transcribe_auto": False}
@@ -421,6 +444,9 @@ class RecordNowSays(unittest.TestCase):
             os.rename(path, path[:-4] + ".mp3")
             self.assertIn(".mp3", nr.SCHED.status()["last_recording"]["text"])
             os.remove(path[:-4] + ".mp3")
+            self.assertIn("not there any more", nr.SCHED.status()["last_recording"]["text"])
+            nr.SCHED.last_rec["secs"] = 0
+            self.assertIn("was empty and was deleted", nr.SCHED.status()["last_recording"]["text"])
             self.assertFalse(nr.SCHED.status()["last_recording"]["ok"])
 
     def test_a_recording_that_did_not_start(self):

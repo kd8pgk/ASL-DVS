@@ -19,6 +19,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -6100,6 +6101,48 @@ def retention_enforce(d, need):
     return removed
 
 
+REC_LIST_MAX = 30
+REC_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".opus": "audio/ogg", ".flac": "audio/flac"}
+
+
+def recording_dirs():
+    pick = storage_pick()
+    return [pick["path"]] + [x["path"] for x in recordings_elsewhere(pick)]
+
+
+def recordings_view():
+    dirs = recording_dirs()
+    a = ENGINE.a
+    rows = [{"name": n, "dir": d, "size": size} for d in dirs for n, size in recordings_list(d)
+            if not (a and a["path"] == os.path.join(d, n))]
+    rows.sort(key=lambda r: r["name"], reverse=True)
+    return {"ok": True, "path": dirs[0], "total": len(rows), "files": rows[:REC_LIST_MAX]}
+
+
+def recording_open(folder, name):
+    if not _REC_NAME_RE.fullmatch(name) or folder not in recording_dirs():
+        return None
+    try:
+        fd = os.open(os.path.join(folder, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return os.fdopen(fd, "rb")
+
+
+def byte_range(header, size):
+    m = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", (header or "").strip())
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    if not m.group(1):
+        start, end = max(0, size - int(m.group(2))), size - 1
+    else:
+        start, end = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+    return (start, end) if start <= end else ()
+
+
 def storage_view():
     pick = storage_pick()
     path = pick["path"]
@@ -6758,6 +6801,8 @@ def last_recording_view(last):
     if not last.get("path"):
         return {"ok": False, "text": f"The last recording ({last['name']}) was not saved: {last['detail'] or 'it did not start'}."}
     now = saved_path(last["path"])
+    if not now and not last["secs"]:
+        return {"ok": False, "text": "The last recording was empty and was deleted: no audio came in from the node while it recorded."}
     if not now:
         return {"ok": False, "text": f"The last recording, {last['path']}, is not there any more."}
     if not last["secs"] and not last.get("error"):
@@ -8913,6 +8958,7 @@ label{color:var(--soft)}
 .muted{color:var(--muted)}
 .small{font-size:13px}
 .brk{overflow-wrap:anywhere}
+a.btn{display:inline-flex;align-items:center;color:inherit;text-decoration:none}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
 .big-num{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px;font-weight:700}
 .meter{position:relative;height:12px;flex:1;min-width:140px;background:#1b2530;border-radius:6px;overflow:hidden}
@@ -9731,7 +9777,7 @@ function showTab(name) {
     if (t === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   if (name === 'connect') { loadTuneInfo(); connectTabEnter(); loadSchedSources(); loadSchedule(); }
-  if (name === 'record') { loadSchedule(); loadKeyups(); }
+  if (name === 'record') { loadSchedule(); loadKeyups(); loadRecordings(); }
   if (name === 'setup') { loadStorage(); loadRecNode(); loadConfig(); loadDigital(); loadConv(); loadTrans(); loadCalls(); loadTrs(); }
   document.querySelector('main').classList.toggle('fit', name === 'record' || name === 'connect');
 }
@@ -10760,6 +10806,44 @@ function schedFormEntry() {
     end: hmGet('sc-end'), target: target, format: $('sc-format').value, kind: sp ? 'special' : 'regular', date: sp ? $('sc-date').value : '',
     record: $('sc-record').checked, return_target: schedReturnValue()};
 }
+let recsKey = '';
+function recsUrl(f, save) {
+  return '/api/recordings/file?dir=' + encodeURIComponent(f.dir) + '&name=' + encodeURIComponent(f.name) + (save ? '&save=1' : '');
+}
+function recsPlay(f) {
+  const a = $('recs-audio');
+  a.classList.remove('hidden');
+  a.src = recsUrl(f, false);
+  const p = a.play();
+  if (p) p.catch(() => {});
+}
+async function loadRecordings() {
+  if (!authed) return;
+  const d = await api('/api/recordings');
+  if (!d.ok) return;
+  const key = JSON.stringify(d);
+  if (key === recsKey) return;
+  recsKey = key;
+  $('recs-dir').textContent = 'Saved in ' + d.path + (d.total > d.files.length ? '. The newest ' + d.files.length + ' of ' + d.total + ':' : '');
+  const box = $('recs-list');
+  box.innerHTML = '';
+  if (!d.files.length) { box.textContent = 'No recordings yet.'; return; }
+  d.files.forEach((f) => {
+    const row = document.createElement('div');
+    row.style.marginTop = '10px';
+    const t = document.createElement('div');
+    t.className = 'small brk';
+    t.textContent = f.name + ' (' + (f.size < 1048576 ? Math.round(f.size / 1024) + ' KB' : fmtBytes(f.size)) + ')' + (f.dir === d.path ? '' : ' in ' + f.dir);
+    const btns = document.createElement('div');
+    btns.className = 'row';
+    btns.appendChild(trBtn('Play', 'btn', () => recsPlay(f)));
+    const save = document.createElement('a');
+    save.className = 'btn'; save.textContent = 'Download'; save.href = recsUrl(f, true); save.setAttribute('download', f.name);
+    btns.appendChild(save);
+    row.append(t, btns);
+    box.appendChild(row);
+  });
+}
 async function recStart() {
   $('rec-start').disabled = true;
   const e = schedFormEntry();
@@ -10909,6 +10993,7 @@ function initPage() {
   pollEvery(pollStatus, 1000);
   pollEvery(pollLog, 3000);
   pollEvery(() => (tab === 'record' ? loadSchedule() : null), 4000);
+  pollEvery(() => (tab === 'record' ? loadRecordings() : null), 15000);
   pollEvery(() => (tab === 'record' ? loadKeyups() : null), 15000);
   nuSchedule();
   pollEvery(() => (tab === 'record' ? loadStorage() : null), 15000);
@@ -11114,6 +11199,12 @@ html[data-theme="light"] *{text-shadow:none!important}
 <div id="rec-file" class="muted small brk"></div>
 <div id="rec-msg" class="msg brk"></div>
 <div id="rec-last" class="msg brk"></div>
+</div>
+<div class="card" id="cd-recs">
+<h2>Recordings</h2>
+<div id="recs-dir" class="muted small brk"></div>
+<audio id="recs-audio" class="hidden" controls preload="none" style="width:100%;margin-top:8px"></audio>
+<div id="recs-list"></div>
 </div>
 <div class="card fold" id="cd-ku">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-ku"><span class="fold-t">Key-ups, 24 h</span><span class="fold-sum" id="sum-ku"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
@@ -11626,6 +11717,37 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _send_recording(self, query):
+        name = query.get("name", [""])[0]
+        fh = recording_open(query.get("dir", [""])[0], name)
+        if fh is None:
+            self._json(404, {"ok": False, "error": "That recording is not there."})
+            return
+        with fh:
+            size = os.fstat(fh.fileno()).st_size
+            headers = {"Accept-Ranges": "bytes",
+                       "Content-Disposition": ("attachment" if query.get("save") else "inline") + f'; filename="{name}"'}
+            part = byte_range(self.headers.get("Range"), size)
+            if part == ():
+                self._head(416, "text/plain", dict(headers, **{"Content-Range": f"bytes */{size}", "Content-Length": "0"}))
+                return
+            start, end = part or (0, size - 1)
+            if part:
+                headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            left = end - start + 1
+            headers["Content-Length"] = str(left)
+            self._head(206 if part else 200, REC_TYPES[os.path.splitext(name)[1]], headers)
+            if self.command == "HEAD":
+                return
+            fh.seek(start)
+            while left > 0:
+                chunk = fh.read(min(65536, left))
+                if not chunk:
+                    self.close_connection = True
+                    return
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
     def _send_page(self):
         lite = self._wants_lite()
         packed = self._accepts_gzip()
@@ -11720,6 +11842,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, disconnect_all_status())
             elif path == "/api/storage":
                 self._json(200, storage_view())
+            elif path == "/api/recordings":
+                self._json(200, recordings_view())
+            elif path == "/api/recordings/file":
+                self._send_recording(query)
             elif path == "/api/convert":
                 self._json(200, encoder_view())
             elif path == "/api/transcripts":
