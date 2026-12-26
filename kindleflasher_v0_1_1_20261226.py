@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 import argparse
 import atexit
@@ -89,6 +89,8 @@ MAX_FW_DOWNLOAD = 64 * 1024 * 1024
 WAIT_NET_SEC = 180
 STALL_SEC = 90
 POLL_SEC = 2
+NET_KEEP_SEC = 6 * 3600
+NET_BUSY_SEC = 900
 
 MODEL = {
     "title": "Kindle Keyboard (3rd generation), Wi-Fi only, D00901",
@@ -102,6 +104,7 @@ MODEL = {
     "disk": "mmcblk0",
     "store_part": 4,
 }
+PARTIAL = ".incomplete"
 LAST_VERSION = (3, 4, 3)
 FIRST_JB_VERSION = (3, 3)
 UPDATE_ORDER = ("3.1", "3.3", "3.4", "3.4.2", "3.4.3")
@@ -137,7 +140,7 @@ STEP_DEFS = [
     {"id": "usbnet", "title": "Install USB network"},
     {"id": "connect", "title": "Connect over USB"},
     {"id": "inside", "title": "Look inside"},
-    {"id": "backup", "title": "Full backup"},
+    {"id": "backup", "title": "System backup"},
     {"id": "finish", "title": "Disconnect"},
     {"id": "report", "title": "Report"},
 ]
@@ -191,11 +194,21 @@ def state_save():
 def state_load():
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as fh:
-            snap = json.load(fh)
-    except (OSError, ValueError):
+            return state_take(json.load(fh))
+    except OSError:
         return False
+    except (ValueError, TypeError, AttributeError):
+        try:
+            os.replace(STATE_FILE, STATE_FILE + ".damaged")
+        except OSError:
+            pass
+        flog("the saved progress was damaged; it was set aside and the steps start again")
+        return False
+
+
+def state_take(snap):
     if not isinstance(snap, dict):
-        return False
+        raise ValueError("not a saved state")
     fresh = fresh_state()
     old = snap.get("settings") if isinstance(snap.get("settings"), dict) else {}
     for key, val in fresh["settings"].items():
@@ -211,8 +224,10 @@ def state_load():
         if fresh["steps"][sid]["state"] == "pass" and fresh["steps"]["backup"]["state"] != "pass":
             fresh["steps"][sid].update(state="todo", tests=[])
     for key in SAVED_KEYS:
-        if isinstance(snap.get(key), dict):
+        if isinstance(snap.get(key), dict) and all(isinstance(snap[key].get(k, ""), str) for k in ("folder", "host", "kindle", "txt", "name", "kind", "version")):
             fresh[key] = snap[key]
+    if fresh["usbnet"] and not link_ok(fresh["usbnet"].get("host", ""), fresh["usbnet"].get("kindle", "")):
+        fresh["usbnet"] = {}
     with STATE_LOCK:
         STATE.clear()
         STATE.update(fresh)
@@ -789,8 +804,10 @@ def net_pending_save(net):
     try:
         ensure_dirs()
         save_file(NET_PENDING, json.dumps(net))
+        return True
     except OSError as exc:
         jlog("could not note the network change: %s" % exc)
+        return False
 
 
 def net_pending_load():
@@ -1280,15 +1297,18 @@ def allowed_url(url):
     return p.scheme == "https" and any(host == s or host.endswith("." + s) for s in ALLOWED_SUFFIXES)
 
 
+class CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed_url(newurl):
+            raise ValueError("the server redirected to a host that is not allowed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def open_url(url, timeout=25):
     if not allowed_url(url):
         raise ValueError("this host is not allowed: %s" % (urllib.parse.urlsplit(url).hostname or url))
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    resp = urllib.request.urlopen(req, timeout=timeout)
-    if not allowed_url(resp.geturl()):
-        resp.close()
-        raise ValueError("the server redirected to a host that is not allowed")
-    return resp
+    return urllib.request.build_opener(CheckedRedirect()).open(req, timeout=timeout)
 
 
 def legacy_needed(text):
@@ -1313,7 +1333,7 @@ def ota_info(data):
     if len(data) < 128 or data[:4] != b"FC02":
         return None
     low, high, device = struct.unpack("<IIH", data[4:14])
-    want = data[16:48].translate(UNMUNGE).decode("ascii", "replace")
+    want = data[16:48].translate(UNMUNGE).decode("ascii", "replace").lower()
     body = data[64:].translate(UNMUNGE)
     return {"low": low, "high": high, "device": device, "gzip": body[:2] == b"\x1f\x8b",
             "md5_ok": hashlib.md5(body).hexdigest() == want}
@@ -1717,6 +1737,31 @@ def conf_set(text, key, value):
     return new if n else text.rstrip("\n") + "\n" + line + "\n"
 
 
+def link_ok(host, kindle):
+    try:
+        a, b = ipaddress.IPv4Address(host), ipaddress.IPv4Address(kindle)
+    except ValueError:
+        return False
+    return a != b and a.is_private and b.is_private and b in ipaddress.ip_network(host + "/24", strict=False)
+
+
+def replace_text(path, text):
+    tmp = path + ".kf"
+    data = text.encode("utf-8", "surrogateescape")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        fsync_path(tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    fsync_path(path)
+    with open(path, "rb") as fh:
+        if fh.read() != data:
+            raise OSError("%s does not read back as written" % os.path.basename(path))
+
+
 def subnet_clash(ip, skip=""):
     net = ipaddress.ip_network(ip + "/24", strict=False)
     for n in nic_list():
@@ -1841,10 +1886,22 @@ def ssh_to_file(command, path, size, done, total):
     return why, h.hexdigest(), sha.hexdigest()
 
 
-def net_drop(net):
-    if WINDOWS or not net.get("unmanaged"):
-        return
-    run(["nmcli", "device", "set", net["nic"], "managed", "yes"], 10)
+def nm_manages(nic):
+    if WINDOWS or not have("nmcli"):
+        return False
+    rc, out = run(["nmcli", "-g", "GENERAL.STATE", "device", "show", nic], 10)
+    return rc == 0 and bool(out.strip()) and "unmanaged" not in out
+
+
+def port_take(net):
+    if not WINDOWS:
+        if net.get("unmanaged"):
+            run(["nmcli", "device", "set", net["nic"], "managed", "no"], 10)
+        run(["ip", "link", "set", net["nic"], "up"], 8)
+    if net["added"] in net_before(net["nic"]):
+        return True, ""
+    ok, out, _rec = addr_add(net["nic"], net["added"])
+    return ok, out.strip()[:200]
 
 
 def net_restore(quick=False):
@@ -1858,13 +1915,18 @@ def net_restore(quick=False):
     if not net.get("added"):
         tadd(tests, "No network change to undo", True, "this PC's network settings are as they were")
         return tests
-    if nic_info(net["nic"]) is None and not WINDOWS:
+    nic = net["nic"]
+    if not WINDOWS and not os.path.exists("/sys/class/net/" + nic):
         tadd(tests, "Temporary address removed", True, "the Kindle's port is gone, and the address with it")
     else:
-        done, out = addr_del(net["nic"], net["added"], net.get("rec"))
-        gone = done or net["added"] not in net_before(net["nic"])
-        tadd(tests, "Temporary address %s removed from %s" % (net["added"], net["nic"]), gone, "" if gone else out.strip()[:200])
-        net_drop(net)
+        done, out = addr_del(nic, net["added"], net.get("rec"))
+        seen = nic_info(nic) is not None
+        gone = net["added"] not in net_before(nic) and (done or seen) and (done or not WINDOWS)
+        tadd(tests, "Temporary address %s removed from %s" % (net["added"], nic), gone,
+             "" if gone else (out.strip()[:200] or "it is still there") + "; unplug the Kindle, and press Restore this PC's network now")
+        if net.get("unmanaged"):
+            back = run(["nmcli", "device", "set", nic, "managed", "yes"], 10)[0] == 0
+            tadd(tests, "NetworkManager has the port back", True if back else None, nic if back else "it takes it back when the Kindle is plugged in again")
     if tests_ok(tests):
         with STATE_LOCK:
             STATE["net"] = {}
@@ -1879,14 +1941,22 @@ def net_restore_quiet():
         net_restore(quick=True)
 
 
-def net_arm_timer():
+def net_timer_fire():
+    with JOB_LOCK:
+        busy = JOB["state"] == "running"
+    if busy:
+        return net_arm_timer(NET_BUSY_SEC)
+    return net_restore_quiet()
+
+
+def net_arm_timer(seconds=NET_KEEP_SEC):
     t = NET_TIMER.get("timer")
     if t:
         t.cancel()
-    t = threading.Timer(6 * 3600, net_restore_quiet)
+    t = threading.Timer(seconds, net_timer_fire)
     t.daemon = True
-    t.start()
     NET_TIMER["timer"] = t
+    t.start()
 
 
 def net_hold():
@@ -1898,10 +1968,10 @@ def net_hold():
     if n is None:
         return False, "the Kindle's network port is gone; plug it in, type ~usbNetwork on it if needed and run Connect over USB again"
     if net["added"] not in n["addrs"]:
-        ok, out, _rec = addr_add(net["nic"], net["added"])
-        jlog("put %s back on %s" % (net["added"], net["nic"]))
+        jlog("putting %s back on %s" % (net["added"], net["nic"]))
+        ok, why = port_take(net)
         if not ok:
-            return False, out.strip()[:200]
+            return False, why
     return True, "%s on %s" % (net["added"], net["nic"])
 
 
@@ -1990,8 +2060,8 @@ def step_kindle():
     st = cur_settings()
     seen, typed = drive_view(drive)["prefix"], st["prefix"]
     got = seen or typed
-    tadd(tests, "Serial number starts with %s (Kindle Keyboard, Wi-Fi)" % MODEL["prefix"], got == MODEL["prefix"],
-         ("%s, read over USB" % seen if seen else "%s, as you typed it" % typed) if got else
+    tadd(tests, "Serial number starts with %s (Kindle Keyboard, Wi-Fi)" % MODEL["prefix"], (True if seen else None) if got == MODEL["prefix"] else False,
+         ("%s, read over USB" % seen if seen else "%s, as you typed it; it could not be read over USB" % typed) if got else
          "type the first four characters from the label on the back or the Settings page")
     ver, build = parse_version(st["version"])
     if tadd(tests, "The version line is entered", bool(ver and build), "%s, build %d" % (ver, build) if ver and build else
@@ -2005,11 +2075,17 @@ def step_kindle():
 def new_folder(kind):
     base = os.path.join(BACKUP_DIR, kind + time.strftime("-%Y%m%d-%H%M%S"))
     path, n = base, 1
-    while os.path.exists(path):
+    while os.path.exists(path) or os.path.exists(path + PARTIAL):
         n += 1
         path = "%s-%d" % (base, n)
-    os.makedirs(path, mode=0o700)
-    return path
+    os.makedirs(path + PARTIAL, mode=0o700)
+    return path + PARTIAL
+
+
+def keep_folder(path):
+    done = path[: -len(PARTIAL)]
+    os.rename(path, done)
+    return done
 
 
 def step_files():
@@ -2062,6 +2138,7 @@ def step_files():
         manifest[rel] = {"size": size, "sha256": h.hexdigest()}
     if not tadd(tests, "Every file was copied and its hash matches", not wrong, "%d files" % len(todo) if not wrong else "problems with: " + ", ".join(wrong)[:400]):
         return tests
+    dest = keep_folder(dest)
     save_file(dest + ".json", json.dumps(manifest, indent=1, sort_keys=True))
     with STATE_LOCK:
         STATE["files"] = {"folder": dest, "count": len(todo), "bytes": total, "at": now()}
@@ -2102,7 +2179,7 @@ def step_jailbreak():
         return tests
     still_waiting(tests, name)
     tadd(tests, "The Kindle said the update was successful", cur_settings()["jb_ok"],
-         "as you ticked" if cur_settings()["jb_ok"] else "tick the box when it did. Error U007 means the Kindle refused the file: check that it has 3.4.3")
+         "as you ticked. The proof is the next step: USBNetwork installs only on a jailbroken Kindle" if cur_settings()["jb_ok"] else "tick the box when it did. Error U007 means the Kindle refused the file: check that it has 3.4.3")
     return tests
 
 
@@ -2127,7 +2204,7 @@ def step_usbnet():
         text = fh.read(200000).decode("utf-8", "surrogateescape")
     host, kindle = conf_get(text, "HOST_IP") or MODEL["host_ip"], conf_get(text, "KINDLE_IP") or MODEL["kindle_ip"]
     new = text.replace("\r\n", "\n")
-    clash = subnet_clash(kindle)
+    clash = subnet_clash(kindle) if link_ok(host, kindle) else "the addresses in usbnet/etc/config cannot be used"
     if clash:
         host, kindle = MODEL["alt_host_ip"], MODEL["alt_kindle_ip"]
         again = subnet_clash(kindle)
@@ -2145,15 +2222,11 @@ def step_usbnet():
             with open(keys, "r", encoding="utf-8", errors="surrogateescape") as fh:
                 have_keys = fh.read(200000).replace("\r\n", "\n")
         if pub not in have_keys.split("\n"):
-            with open(keys, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as fh:
-                fh.write((have_keys.rstrip("\n") + "\n" if have_keys.strip() else "") + pub + "\n")
-            fsync_path(keys)
+            replace_text(keys, (have_keys.rstrip("\n") + "\n" if have_keys.strip() else "") + pub + "\n")
         if new != text:
-            tmp = conf + ".kf"
-            with open(tmp, "wb") as fh:
-                fh.write(new.encode("utf-8", "surrogateescape"))
-            os.replace(tmp, conf)
-            fsync_path(conf)
+            if not os.path.exists(conf + ".orig"):
+                replace_text(conf + ".orig", text)
+            replace_text(conf, new)
         with open(keys, "r", encoding="utf-8", errors="surrogateescape") as fh:
             tadd(tests, "The login key is on the Kindle", pub in fh.read().split("\n"), "usbnet/etc/authorized_keys")
     except OSError as exc:
@@ -2174,6 +2247,16 @@ def usb_nic():
 
 
 def step_connect():
+    tests = connect_kindle()
+    if not tests_ok(tests):
+        with STATE_LOCK:
+            pending = bool(STATE["net"].get("added"))
+        if pending:
+            tests += net_restore()
+    return tests
+
+
+def connect_kindle():
     tests = []
     with STATE_LOCK:
         link = dict(STATE["usbnet"])
@@ -2184,10 +2267,10 @@ def step_connect():
     if n is None:
         jlog("Waiting for the Kindle's network port. On the Kindle's Home page type ;debugOn and Enter, then ~usbNetwork and Enter, then plug the cable in.")
     while n is None and now() < end and not CANCEL.is_set():
-        JOB["status"] = "Waiting for the Kindle's network port, %d s left" % (end - now())
+        jstatus("Waiting for the Kindle's network port, %d s left" % (end - now()), None)
         time.sleep(POLL_SEC)
         n = usb_nic()
-    JOB["status"] = ""
+    jstatus("", None)
     drive_there = n is None and any(d["path"] or d["dev"] for d in kindle_drives())
     if not tadd(tests, "The Kindle's network port appeared", n is not None, "%s (%s)" % (n["name"], n["mac"]) if n else
                 ("cancelled" if CANCEL.is_set() else "the Kindle is still a USB drive: eject it, unplug it, type ;debugOn then ~usbNetwork, and plug it in" if drive_there else
@@ -2199,26 +2282,22 @@ def step_connect():
     clash = subnet_clash(kindle, n["name"])
     if not tadd(tests, "No other port uses the same network", not clash, clash + "; unplug that network while you work, or run Install USB network again to move the Kindle to another address" if clash else kindle):
         return tests
-    if old.get("added") and old.get("nic") != n["name"]:
-        net_restore(quick=True)
-    cidr = host + "/24"
-    unmanaged = False
-    rec = {}
-    if not WINDOWS:
-        if have("nmcli"):
-            unmanaged = run(["nmcli", "device", "set", n["name"], "managed", "no"], 10)[0] == 0
-        run(["ip", "link", "set", n["name"], "up"], 8)
-    if cidr not in net_before(n["name"]):
-        ok, out, rec = addr_add(n["name"], cidr)
-        if not tadd(tests, "This PC took the address %s" % host, ok, out.strip()[:200] or n["name"]):
+    if old.get("added") and (old.get("nic") != n["name"] or old["added"] != host + "/24"):
+        tests += net_restore(quick=True)
+        if not tests_ok(tests):
             return tests
-    else:
-        rec = old.get("rec") or {}
-        tadd(tests, "This PC has the address %s" % host, True, n["name"])
-    net = {"nic": n["name"], "added": cidr, "rec": rec, "unmanaged": unmanaged, "kindle": kindle, "host": host}
+        old = {}
+    same = old if old.get("nic") == n["name"] else {}
+    net = {"nic": n["name"], "added": host + "/24", "kindle": kindle, "host": host,
+           "rec": same.get("rec") or {"index": n.get("index"), "dhcp_was_on": bool(n.get("dhcp"))},
+           "unmanaged": bool(same.get("unmanaged")) or nm_manages(n["name"])}
+    if not tadd(tests, "The change is noted, so it can be undone after a crash", net_pending_save(net), NET_PENDING):
+        return tests
     with STATE_LOCK:
         STATE["net"] = net
-    net_pending_save(net)
+    ok, why = port_take(net)
+    if not tadd(tests, "This PC took the address %s" % host, ok, why or n["name"]):
+        return tests
     net_arm_timer()
     end = now() + min(60, WAIT_NET_SEC)
     up = False
@@ -2308,7 +2387,8 @@ def step_inside():
     tadd(tests, "It is the right Kindle", (prefix == MODEL["prefix"]) if prefix else None, prefix or "the serial number could not be read")
     ver, build = parse_version(got.get("version", ""))
     want = parse_version(cur_settings()["version"])
-    tadd(tests, "Version", True if ver and ver == want[0] else None, got.get("version") or "could not be read")
+    tadd(tests, "Version", True if ver and ver == want[0] else None, (got.get("version") or "could not be read") + ("" if ver and ver == want[0] else
+         "; you entered %s. If that is wrong, correct it under This Kindle" % (cur_settings()["version"] or "nothing")))
     tadd(tests, "Kernel", True, got.get("kernel", "") or "unknown")
     pct = re.search(r"(\d+)\s*%?", got.get("battery", ""))
     tadd(tests, "Battery is above 30%", None if not pct else True if int(pct.group(1)) >= 30 else None, "%s%%" % pct.group(1) if pct else "could not be read")
@@ -2372,7 +2452,9 @@ def step_backup():
     if not tadd(tests, "There is room on this PC", free > total + 200 * 1024 * 1024, "%d MB needed, %d MB free" % (total >> 20, free >> 20)):
         return tests
     folder = new_folder("system")
-    manifest = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "version": got.get("version", ""), "files": {}}
+    manifest = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": VERSION, "version": got.get("version", ""), "serial_prefix": got.get("serial", "")[:4],
+                "disk_bytes": parts[0], "partitions": {"p%d" % k: v for k, v in parts.items() if k}, "files": {}, "differs": [],
+                "left_out": ["p%d" % k for k in sorted(parts) if k and "p%d" % k not in [x[0] for x in plan]], "restore_tested": False}
     done = 0
     for name, command, size, moving in plan:
         path = os.path.join(folder, name + ".img")
@@ -2385,9 +2467,9 @@ def step_backup():
                     break
                 net_hold()
                 continue
-            JOB["status"] = "Checking %s on the Kindle" % name
+            jstatus("Checking %s on the Kindle" % name, None)
             matched = remote_md5(command) == md5
-            JOB["status"] = ""
+            jstatus("", None)
             if matched or CANCEL.is_set():
                 break
         done += size
@@ -2397,14 +2479,17 @@ def step_backup():
         if not tadd(tests, "%s copied, and its hash matches the Kindle's" % name, True if matched else (None if moving else False),
                     "%d MB" % (size >> 20) if matched else "the Kindle writes to this one while it runs, so the two readings differ" if moving else "the two readings differ; run the backup again"):
             return tests
+        if not matched:
+            manifest["differs"].append(name)
         manifest["files"][name + ".img"] = {"size": size, "sha256": sha, "md5": md5, "matched": matched}
     with open(os.path.join(folder, "p1.img"), "rb") as fh:
         fh.seek(1080)
         tadd(tests, "The system partition is a real file system", fh.read(2) == b"\x53\xef", "ext3 mark found")
-    save_file(os.path.join(folder, "manifest.json"), json.dumps(manifest, indent=1, sort_keys=True))
     if tests_ok(tests):
+        save_file(os.path.join(folder, "manifest.json"), json.dumps(manifest, indent=1, sort_keys=True))
+        folder = keep_folder(folder)
         with STATE_LOCK:
-            STATE["backup"] = {"folder": folder, "at": now(), "bytes": total}
+            STATE["backup"] = {"folder": folder, "at": now(), "bytes": total, "differs": manifest["differs"], "left_out": manifest["left_out"]}
         tadd(tests, "The backup is in", True, "%s. It can hold your Wi-Fi password and Amazon login: keep it private" % folder)
     return tests
 
@@ -2429,11 +2514,31 @@ def step_report():
     return tests
 
 
+def report_notes(snap):
+    out = []
+    for d in STEP_DEFS:
+        stp = snap["steps"][d["id"]]
+        if d["id"] == "report":
+            continue
+        if stp["state"] != "pass":
+            out.append("%s: %s" % (d["title"], {"skip": "skipped by you", "fail": "failed"}.get(stp["state"], "not done")))
+        out += ["%s: %s%s" % (d["title"], t["name"], (" - " + t["detail"]) if t["detail"] else "") for t in stp["tests"] if t["level"] == "warn"]
+    if snap["settings"].get("unverified_ok"):
+        out.append("Amazon's update files: no published hash; you accepted the source")
+    if snap["settings"].get("jb_ok"):
+        out.append("Jailbreak: its success message was confirmed by you, not read by the tool")
+    if snap["backup"].get("folder"):
+        out.append("System backup: putting it back has not been tested%s" % (
+            "; left out: " + ", ".join(snap["backup"].get("left_out") or []) if snap["backup"].get("left_out") else ""))
+    return out
+
+
 def report_text(snap):
     s = snap["settings"]
     lines = ["KindleFlasher %s report, %s" % (VERSION, snap.get("finished", "")), "", "Kindle: %s" % MODEL["title"],
              "Version: %s" % (s.get("version") or "-"), "Your files: %s" % (snap["files"].get("folder") or "-"),
              "System backup: %s" % (snap["backup"].get("folder") or "-"), ""]
+    lines += ["Look at these first:"] + (["  - " + x for x in report_notes(snap)] or ["  - nothing: every step passed without a warning"]) + [""]
     for d in STEP_DEFS:
         stp = snap["steps"][d["id"]]
         lines.append("[%s] %s" % (stp["state"].upper(), d["title"]))
@@ -2484,6 +2589,8 @@ def job_main(kind, step, fn):
     except Exception as exc:
         tests = [{"name": "Unexpected error", "level": "fail", "detail": "%s: %s" % (type(exc).__name__, str(exc)[:300])}]
         jlog("ERROR: %s: %s" % (type(exc).__name__, exc))
+    if not tests:
+        tadd(tests, "The job reported a result", False, "it ended without checking anything")
     ok = tests_ok(tests)
     flog("=== end %s %s: %s in %.1f s" % (kind, step, "passed" if ok else "FAILED", now() - t0))
     with STATE_LOCK:
@@ -2595,8 +2702,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         origin = self.headers.get("Origin")
         if origin:
-            oh = urllib.parse.urlsplit(origin).hostname or ""
-            return oh in ("127.0.0.1", "localhost", "::1")
+            return origin.lower() == "http://" + (self.headers.get("Host") or "").lower()
         return True
 
     def sec_headers(self):
@@ -2655,7 +2761,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            length = 0
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            return self.send_json(400, {"message": "bad length"})
         if length > MAX_JSON:
             self.close_connection = True
             return self.send_json(413, {"message": "request too large"})
@@ -2776,9 +2885,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.idle():
             return
         sid = str(body.get("step", ""))
-        why = gate(sid)
-        if sid != "firmware":
-            why = "only the firmware update can be skipped"
+        why = gate(sid) if sid == "firmware" else "only the firmware update can be skipped"
         ver = parse_version(cur_settings()["version"])[0]
         if not why and not (ver and FIRST_JB_VERSION <= version_tuple(ver) <= LAST_VERSION):
             why = "the jailbreak needs version 3.3 or newer"
@@ -3100,7 +3207,7 @@ jailbreak:'Lets the Kindle accept files that Amazon did not make. Your books and
 usbnet:'Adds SSH over the USB cable. After it is installed, plug the Kindle in again and run this step: it puts this PC\'s login key on the Kindle and closes the drive.',
 connect:'Press Run, then on the Kindle Home page: type ;debugOn and press Enter, type ~usbNetwork and press Enter, then plug the cable in. The step waits 3 minutes for it.',
 inside:'Logs in and reads the version, battery and storage, and gives the Kindle its own host keys instead of the ones every copy of USBNetwork shares.',
-backup:'Reads the start-up area and the system partitions over the cable and compares each copy with the Kindle. This can take an hour. Keep the Kindle awake and do not unplug it. Nothing else should be installed before this passes.',
+backup:'Reads the start-up area and the system partitions over the cable and compares each copy with the Kindle. This can take an hour. Keep the Kindle awake and do not unplug it. Nothing else should be installed before this passes. It is a checked copy; putting it back onto a Kindle is not part of this tool and has not been tested.',
 finish:'Removes the temporary address from this PC. Then on the Kindle type ~usbNetwork to go back to USB drive mode, and ;debugOff.',
 report:'Saves a report with every test and its result.'};
 var CHIP={todo:'To do',running:'Running',pass:'Passed',fail:'Failed',skip:'Skipped'};

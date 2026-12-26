@@ -72,7 +72,7 @@ const [, , CODE, BASE, SHOTS, KINDLE] = process.argv;
   await kindle('toggle');
   await step('report', 'pass');
   const rep = await page.evaluate(async () => (await fetch('/api/report')).text());
-  if (!rep.includes('[PASS] Full backup')) throw new Error('the report does not name the backup');
+  if (!rep.includes('[PASS] System backup')) throw new Error('the report does not name the backup');
   for (const [w, h] of [[1280, 900], [390, 780], [320, 560]]) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(300);
