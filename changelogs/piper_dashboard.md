@@ -1,6 +1,32 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_12_0_20261226.py`.
+Current file: `piper_dashboard_v0_14_0_20261226.py`.
+
+## 0.14.0 (2026-12-26)
+
+An install card for the speech engines, and downloads that survive a slow or broken line. This is a release: installing Parakeet failed on a slow connection.
+
+- **Settings, Speech engine: Install opens a card** with the install in steps, like 44helper's: check, tools, engine, model, try it. Each step shows Not run, Running, OK, Failed or Stopped, the time it took, its command with **Copy command**, and its live output with **Copy output**.
+- **Install all** runs the steps in order and stops at the first that fails. **Continue** carries on from there. **Run** does one step. **Copy everything** gives the system, every command and all the output in one block.
+- **The output is kept** in `speech/setup.json`, so it is still there after a page reload or a restart. **Details** shows it for an installed engine. **Start over** deletes an unfinished install.
+- **A download carries on after a dropped connection.** It tries again by itself, waiting 2 to 60 s, and gives up only after 15 tries in a row that bring nothing. What was downloaded is kept, also after **Stop** or a restart. Before, a drop threw the file away and was reported as a wrong checksum. The checksum is still checked at the end.
+- **The progress shows** the amount, the speed and the time left.
+- **python3-venv is installed** when it is missing.
+- When Parakeet cannot start, the message says why if it can: a missing processor instruction or not enough memory.
+- The Learning tab's model downloads also try again after a drop.
+- The card shows output only. It is not a terminal you can type in.
+
+## 0.13.0 (2026-12-26)
+
+Pi-Piper has its own Whisper, so live text no longer needs Node Recorder's. This is a release.
+
+- **Settings, Speech engine: Install and Remove for Whisper base.en and tiny.en,** beside small.en and Parakeet. They are kept in `/srv/piper_dashboard/speech/whisper/`.
+- **When Node Recorder's Whisper is on the computer, Pi-Piper copies it** (the engine and the model, the model checked against its SHA-1), so nothing is built or downloaded. Node Recorder's files are left as they are. Until Install is pressed Pi-Piper uses Node Recorder's copy, as before.
+- **When it is not,** Pi-Piper builds whisper.cpp 1.9.6 (the version Node Recorder uses, its commit checked) once on this computer, with a progress bar, and downloads the model. If build-essential, cmake or git is missing it installs them with apt, in a unit of its own because Pi-Piper's service cannot write to the system folders.
+- **small.en and the Learning tab** use the same engine; installing small.en installs the engine too.
+- **On a Pi 4** the card now shows base.en and tiny.en with their buttons (it was empty). A computer too small for live text only says so.
+- Removing Pi-Piper's last Whisper model also removes the engine. Removing Parakeet no longer clears the whole speech folder.
+- An install that is still running shows its progress again when Settings is opened.
 
 ## 0.12.0 (2026-12-26)
 

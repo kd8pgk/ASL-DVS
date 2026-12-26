@@ -42,8 +42,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.130.0"
-DATE_STR ="2026-12-25"
+VERSION ="2.131.0"
+DATE_STR ="2026-12-26"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -5646,13 +5646,14 @@ def docs_status():
     return state
 
 GITHUB_API_RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=15"
+APP_LIST_PAGES = 10
 APP_MAX_BYTES = 32 * 1024 * 1024
 APP_LIST_MAX_BYTES = 2 * 1024 * 1024
 APP_PACKAGE = "io.github.kd8pgk.nodetalker"
 _APP_TAG_RE = re.compile(r'^android-v(\d{1,3})\.(\d{1,3})\.(\d{1,4})$')
 _APP_NAME_RE = re.compile(r'^NodeTalker-(\d{1,3}\.\d{1,3}\.\d{1,4})(-debug)?\.apk$')
 _app_lock = threading.Lock()
-_app_state = {"phase": "idle", "error": None, "msg": "", "checked_at": None, "latest": None}
+_app_state = {"phase": "idle", "error": None, "msg": "", "checked_at": None, "latest": None, "getting": None}
 _APP_FETCHED_PATH = os.path.join(STATE_DIR, "instmon_app_fetched")
 _APP_FIRST_FETCH_DELAYS = (20, 90, 180, 360)
 
@@ -5693,6 +5694,15 @@ def _app_parse_releases(raw):
                         "url": f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/{urllib.parse.quote(name)}"}
             break
     return best
+
+def _app_newest():
+    for page in range(1, APP_LIST_PAGES + 1):
+        url = GITHUB_API_RELEASES_URL + (f"&page={page}" if page > 1 else "")
+        raw = _gh_fetch_impl(url, APP_LIST_MAX_BYTES)
+        rel = _app_parse_releases(raw)
+        if rel is not None or raw.strip() == b"[]":
+            return rel
+    return None
 
 def _app_check_apk(data):
     if not data.startswith(b"PK\x03\x04"):
@@ -5741,7 +5751,7 @@ def _app_mark_fetched():
         log_event(f"Node Talker Mobile: could not write {_APP_FETCHED_PATH}: {exc}", "warn")
 
 def _app_fetch(say=log_event):
-    rel = _app_parse_releases(_gh_fetch_impl(GITHUB_API_RELEASES_URL, APP_LIST_MAX_BYTES))
+    rel = _app_newest()
     with _app_lock:
         _app_state["latest"] = None if rel is None else {"version": rel["version"], "name": rel["name"]}
     if rel is None:
@@ -5753,7 +5763,11 @@ def _app_fetch(say=log_event):
     if os.path.isfile(dest) and os.path.getsize(dest) == rel["size"]:
         _app_mark_fetched()
         return rel, False
-    data = _gh_fetch_impl(rel["url"], APP_MAX_BYTES)
+    with _app_lock:
+        _app_state["getting"] = {"version": rel["version"], "size": rel["size"]}
+    say(f"Node Talker Mobile: downloading {rel['name']} ({human_size(rel['size'])})", "info")
+    with _xfer_for("app", "v" + rel["version"]):
+        data = _gh_fetch_impl(rel["url"], APP_MAX_BYTES)
     if len(data) != rel["size"]:
         raise GhRejected("the download does not match GitHub's release size")
     if rel["sha256"] and hashlib.sha256(data).hexdigest() != rel["sha256"]:
@@ -5778,32 +5792,33 @@ def _app_claim():
     with _app_lock:
         if _app_state["phase"] == "fetching":
             return False
-        _app_state.update(phase="fetching", error=None, msg="")
+        _app_state.update(phase="fetching", error=None, msg="", getting=None)
         return True
 
-def _app_fetch_bg():
+def _app_fetch_bg(tell=False):
     try:
         rel, got = _app_fetch()
     except Exception as exc:
         msg = str(exc) if isinstance(exc, GhRejected) else f"unexpected error: {exc}"
         with _app_lock:
-            _app_state.update(phase="error", error=msg, msg="",
+            _app_state.update(phase="error", error=msg, msg="", getting=None,
                               checked_at=datetime.now().strftime("%Y-%m-%d %H:%M"))
-        log_event(f"Node Talker Mobile: GitHub fetch failed: {msg}", "err")
+        (_gh_event if tell else log_event)(f"Node Talker Mobile: GitHub fetch failed: {msg}", "err")
         return None
-    msg = (f"Downloaded {rel['name']}." if got else f"{rel['name']} is already the newest.")
+    msg = (f"Version {rel['version']} is in the library. Tap Download APK on the phone." if got
+           else f"Version {rel['version']} is the newest, and it is already in the library.")
     with _app_lock:
-        _app_state.update(phase="done", error=None, msg=msg,
+        _app_state.update(phase="done", error=None, msg=msg, getting=None,
                           checked_at=datetime.now().strftime("%Y-%m-%d %H:%M"))
-    log_event("Node Talker Mobile: " + msg, "ok")
+    (_gh_event if tell else log_event)("Node Talker Mobile: " + msg, "ok")
     return rel
 
 def app_start_fetch():
     if not _app_claim():
         return False, "Node Talker Mobile is already being fetched."
     log_event(f"Node Talker Mobile: checking {_gh_source_label()} for the newest release", "info")
-    threading.Thread(target=_app_fetch_bg, daemon=True).start()
-    return True, "Getting Node Talker Mobile from GitHub..."
+    threading.Thread(target=_app_fetch_bg, args=(True,), daemon=True).start()
+    return True, "Looking on GitHub for a newer Node Talker Mobile. A new version downloads to the library by itself."
 
 def app_delete(name):
     full = app_path(name)
@@ -10038,14 +10053,26 @@ def render_app_card_html (app ):
     latest =app .get ("latest")or {}
     cur =files [0 ]if files else None 
     busy =app .get ("phase")=="fetching"
-    if cur is None :
+    getting =(app .get ("getting")or {})if busy else {}
+    bar =""
+    if getting :
+        badge ,bcls ="GETTING "+getting ["version"],"b-inst"
+    elif busy :
+        badge ,bcls ="CHECKING GITHUB","b-src"
+    elif cur is None :
         badge ,bcls ="NOT DOWNLOADED","b-src"
     elif latest .get ("version")and _app_vkey (latest ["version"])>_app_vkey (cur ["version"]):
         badge ,bcls =f"NEWER ON GITHUB: {latest ['version']}","b-src"
     else :
         badge ,bcls ="IN LIBRARY","b-inst"
-    if busy :
-        note ="Getting Node Talker Mobile from GitHub..."
+    if getting :
+        rec =_xfer_snapshot ().get ("app")
+        bar =_xfer_bar_html (rec )if rec and rec ["phase"]=="downloading"else ""
+        note =f"Downloading version {getting ['version']} from GitHub to the library. You can leave this page."
+        if cur :
+            note +=f" Until it is done, Download APK gives version {cur ['version']}."
+    elif busy :
+        note ="Looking on GitHub for a newer version..."
     elif app .get ("phase")=="error":
         note ="Last fetch failed: "+str (app .get ("error")or "?")
     elif app .get ("msg"):
@@ -10077,6 +10104,7 @@ def render_app_card_html (app ):
       <button data-action="app_fetch"{dis }>Check GitHub</button>
       {del_btn }
     </div>
+    {bar }
     <div class="small muted">{esc (note )}</div>
     <div class="small muted">On the phone: open this page, log in and tap Download APK. Android asks once to allow
     installs from the browser, then installs the app. Updates install over the old one.</div>

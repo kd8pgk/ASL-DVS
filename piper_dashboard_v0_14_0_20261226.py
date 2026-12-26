@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.12.0"
+VERSION = "0.14.0"
 
 import argparse
 import configparser
 import datetime
 import difflib
+import errno
 import gc
 import hashlib
 import http.client
@@ -17,9 +18,11 @@ import math
 import os
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -729,6 +732,16 @@ def radio_pcm(np, data, sr):
 
 
 WHISPER_DIR = os.environ.get("NODERECORDER_WHISPER_DIR", "/var/lib/asl_dvs/noderecorder/whisper")
+WHISPER_REPO = "https://github.com/ggml-org/whisper.cpp"
+WHISPER_TAG = "v1.9.6"
+WHISPER_COMMIT = "96ec4d9823e9d0211944172da35f9f29134af990"
+WHISPER_MODELS = {
+    "base.en": {"sha1": "137c40403d78fd54d454da0f9bd998f78703390c", "mb": 142},
+    "tiny.en": {"sha1": "c78c86eb1a8faa21b369bcd33207cc90d64ae9df", "mb": 75},
+}
+WHISPER_BUILD_SEC = 4 * 3600
+WHISPER_TOOLS = ("cc", "c++", "make", "cmake", "git")
+WHISPER_PKGS = ("build-essential", "cmake", "git", "ca-certificates")
 STT_MIN_RAM_KB = 1700000
 STT_MIN_CPUS = 4
 STT_SILENCE_LEVEL = 200
@@ -782,21 +795,41 @@ def stt_fast():
         return False
 
 
+def stt_refusal():
+    if mem_total_kb() < STT_MIN_RAM_KB or (os.cpu_count() or 1) < STT_MIN_CPUS:
+        return "Speech to text needs a Pi 4 with 2 GB or more, or a laptop."
+    return ""
+
+
+def own_whisper():
+    return os.path.join(speech_dir(), "whisper")
+
+
+def whisper_exe(own=False):
+    for folder in (own_whisper(),) if own else (own_whisper(), WHISPER_DIR):
+        exe = os.path.join(folder, "whisper-cli")
+        if os.path.isfile(exe) and os.access(exe, os.X_OK):
+            return exe
+    return shutil.which("whisper-cli") or ""
+
+
+def whisper_model(name, own=False):
+    for folder in (own_whisper(),) if own else (own_whisper(), WHISPER_DIR):
+        path = os.path.join(folder, "models", "ggml-%s.bin" % name)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
 def stt_engine():
-    ram, cpus = mem_total_kb(), os.cpu_count() or 1
-    if ram < STT_MIN_RAM_KB or cpus < STT_MIN_CPUS:
-        return None, "Speech to text needs a Pi 4 with 2 GB or more, or a laptop."
+    if stt_refusal():
+        return None, stt_refusal()
     picked = SPEECH.picked()
     if picked:
         return picked, ""
-    exe = os.path.join(WHISPER_DIR, "whisper-cli")
-    if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
-        exe = shutil.which("whisper-cli") or ""
-    models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in stt_model_order()]
-    model = next((m for m in models if os.path.isfile(m)), "")
+    exe, model = whisper_exe(), next(filter(None, map(whisper_model, stt_model_order())), "")
     if not exe or not model:
-        return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)%s." % (
-            ", or pick one on Pi-Piper's Settings tab" if not speech_refusal() else "")
+        return None, "Install a speech engine on Pi-Piper's Settings tab."
     return (exe, model), ""
 
 
@@ -1563,41 +1596,229 @@ def speech_dir():
     return os.path.join(os.path.dirname(os.path.abspath(CFG.get("workdir") or DATA_ROOT + "/input")), "speech")
 
 
-def fetch_checked(url, dest, digest, size, moved, cancel=None):
+class Stopped(ValueError):
+    pass
+
+
+def size_of(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def file_digest(path, digest):
+    check = hashlib.sha256() if len(digest) == 64 else hashlib.sha1(usedforsecurity=False)
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            check.update(chunk)
+    return check.hexdigest()
+
+
+def fetch_piece(url, part, size, moved, cancel):
+    have = size_of(part)
+    req = urllib.request.Request(url, headers=dict(UA, Range="bytes=%d-" % have) if have else UA)
+    try:
+        r = urllib.request.urlopen(req, timeout=FETCH_TIMEOUT)
+    except urllib.error.HTTPError as e:
+        if e.code == 416 and have:
+            return
+        raise
+    with r, open(part, "ab") as fh:
+        if have and getattr(r, "status", 200) != 206:
+            fh.truncate(0)
+            moved(-have)
+            have = 0
+        length = str(r.headers.get("Content-Length") or "") if hasattr(r, "headers") else ""
+        want = have + int(length) if length.isdigit() else 0
+        while chunk := r.read1(FETCH_PIECE):
+            if cancel.is_set():
+                raise Stopped("Download stopped")
+            fh.write(chunk)
+            have += len(chunk)
+            moved(len(chunk))
+            if have > size:
+                return
+        if have < want:
+            raise ConnectionError("the connection dropped")
+
+
+def fetch_why(e):
+    if isinstance(e, urllib.error.HTTPError):
+        return "Hugging Face is limiting downloads right now" if e.code == 429 else "the server answered HTTP %d" % e.code
+    reason = getattr(e, "reason", None) or e
+    if isinstance(reason, TimeoutError):
+        return "nothing arrived for %d s" % FETCH_TIMEOUT
+    if isinstance(reason, socket.gaierror):
+        return "the internet address was not found (no internet?)"
+    return getattr(reason, "strerror", None) or str(reason) or type(reason).__name__
+
+
+def fetch_final(e):
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code != 429 and e.code < 500
+    return isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError) or getattr(e, "errno", None) in FETCH_DISK_ERRORS
+
+
+def fetch_checked(url, dest, digest, size, moved, cancel=None, keep=False, note=None):
     if not FETCH_LOCK.acquire(blocking=False):
         raise ValueError("another speech model is downloading")
-    check, part = hashlib.sha256() if len(digest) == 64 else hashlib.sha1(usedforsecurity=False), dest + ".part"
+    part, name = dest + ".part", os.path.basename(dest)
+    cancel, note = cancel or threading.Event(), note or (lambda text: None)
+    done, idle = False, 0
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(part, "wb") as fh:
-            got = 0
-            while True:
-                chunk = r.read(262144)
-                if not chunk:
-                    break
-                if cancel is not None and cancel.is_set():
-                    raise ValueError("Download stopped")
-                got += len(chunk)
-                if got > size:
-                    break
-                fh.write(chunk)
-                check.update(chunk)
-                moved(len(chunk))
-        if check.hexdigest() != digest:
-            raise ValueError("the download did not match its checksum and was removed")
-        os.replace(part, dest)
-    except urllib.error.HTTPError as e:
-        if e.code == 429:
-            raise ValueError("Hugging Face is limiting downloads right now. Try again in a few minutes.") from e
-        raise
+        had = size_of(part)
+        if had:
+            note("%s: carrying on from %d MB" % (name, had >> 20))
+            moved(had)
+        while True:
+            before = size_of(part)
+            try:
+                fetch_piece(url, part, size, moved, cancel)
+            except (OSError, http.client.HTTPException) as e:
+                if fetch_final(e):
+                    raise
+                have, why = size_of(part), fetch_why(e)
+                idle = 0 if have > before else idle + 1
+                if idle >= FETCH_TRIES:
+                    raise ValueError("%s. Try again in a few minutes%s." % (
+                        why[0].upper() + why[1:], "; it carries on from %d MB" % (have >> 20) if keep and have else "")) from e
+                wait = FETCH_WAITS[min(idle, len(FETCH_WAITS) - 1)]
+                note("%s: %s at %d MB; trying again in %d s" % (name, why, have >> 20, wait))
+                if cancel.wait(wait):
+                    raise Stopped("Download stopped") from e
+                continue
+            if size_of(part) <= size and file_digest(part, digest) == digest:
+                os.replace(part, dest)
+                done = True
+                return
+            moved(-size_of(part))
+            os.unlink(part)
+            if not had:
+                raise ValueError("the download did not match its checksum and was removed")
+            had = 0
+            note("%s: the parts did not match the checksum; downloading it again" % name)
     finally:
         try:
-            if os.path.exists(part):
+            if not done and not keep and os.path.exists(part):
                 os.unlink(part)
         finally:
             FETCH_LOCK.release()
 
 
+FETCH_TIMEOUT = 60
+FETCH_PIECE = 65536
+FETCH_TRIES = 15
+FETCH_WAITS = (2, 5, 10, 20, 30, 60)
+FETCH_DISK_ERRORS = (errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM, errno.ENOENT, errno.EIO)
 FETCH_LOCK = threading.Lock()
+
+
+def copy_checked(src, dest, digest, moved):
+    check, part = hashlib.sha1(usedforsecurity=False), dest + ".part"
+    try:
+        with open(src, "rb") as fh, open(part, "wb") as out:
+            while chunk := fh.read(1 << 20):
+                out.write(chunk)
+                check.update(chunk)
+                moved(len(chunk))
+        if check.hexdigest() != digest:
+            return False
+        os.replace(part, dest)
+        return True
+    except OSError:
+        return False
+    finally:
+        if os.path.exists(part):
+            os.unlink(part)
+
+
+def runs(exe):
+    try:
+        return subprocess.run([exe, "--help"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def apt_install(pkgs):
+    cmd = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-q", "-o", "APT::Status-Fd=1", "-o", "DPkg::Lock::Timeout=120"]
+    if not os.access("/usr/bin", os.W_OK) and shutil.which("systemd-run"):
+        cmd = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect"] + cmd
+    run_cmd(cmd + ["update"], 3600)
+    run_cmd(cmd + ["install", "-y", "--no-install-recommends", *pkgs], 4 * 3600)
+
+
+def whisper_tools():
+    missing = [t for t in WHISPER_TOOLS if not shutil.which(t)]
+    if not missing:
+        return
+    if not shutil.which("apt-get"):
+        raise RuntimeError("building Whisper needs %s; install them first" % ", ".join(missing))
+    job_set(msg="installing the build tools")
+    apt_install(WHISPER_PKGS)
+    missing = [t for t in WHISPER_TOOLS if not shutil.which(t)]
+    if missing:
+        raise RuntimeError("still missing after the install: " + ", ".join(missing))
+
+
+def whisper_cmds(src):
+    build = os.path.join(src, "build")
+    jobs = min(os.cpu_count() or 1, max(1, mem_total_kb() // 1500000))
+    return (["git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", WHISPER_TAG, WHISPER_REPO, src],
+            ["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_TESTS=OFF",
+             "-DWHISPER_BUILD_SERVER=OFF", "-DWHISPER_SDL2=OFF", "-DWHISPER_CURL=OFF"],
+            ["nice", "-n", "10", "cmake", "--build", build, "-j", str(jobs), "--target", "whisper-cli"])
+
+
+def whisper_build(folder):
+    whisper_tools()
+    src, exe = os.path.join(folder, "src"), os.path.join(folder, "whisper-cli")
+    shutil.rmtree(src, ignore_errors=True)
+    if shutil.disk_usage(folder).free < 500 << 20:
+        raise RuntimeError("not enough free space: building Whisper needs about 500 MB")
+    try:
+        job_set(msg="downloading whisper.cpp " + WHISPER_TAG)
+        clone, configure, compile_it = whisper_cmds(src)
+        run_cmd(clone, 4 * 3600)
+        head = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()
+        if head != WHISPER_COMMIT:
+            raise RuntimeError("the whisper.cpp download is not the expected version")
+        job_set(msg="building Whisper for this computer (once)")
+        run_cmd(configure, 1800)
+        run_cmd(compile_it, WHISPER_BUILD_SEC, re.compile(r"\[\s*(\d{1,3})%\]"), 300)
+        shutil.copyfile(os.path.join(src, "build", "bin", "whisper-cli"), exe + ".part")
+        os.chmod(exe + ".part", 0o755)
+        os.replace(exe + ".part", exe)
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    if not runs(exe):
+        os.unlink(exe)
+        raise RuntimeError("Whisper was built but does not run on this computer")
+
+
+def whisper_ready():
+    if whisper_exe(True):
+        return
+    folder, theirs = own_whisper(), os.path.join(WHISPER_DIR, "whisper-cli")
+    os.makedirs(folder, mode=0o755, exist_ok=True)
+    if os.path.isfile(theirs):
+        job_set(msg="copying Whisper from Node Recorder")
+        exe = os.path.join(folder, "whisper-cli")
+        shutil.copyfile(theirs, exe + ".part")
+        os.chmod(exe + ".part", 0o755)
+        if runs(exe + ".part"):
+            os.replace(exe + ".part", exe)
+            return
+        os.unlink(exe + ".part")
+    whisper_build(folder)
+
+
+def ended(proc):
+    try:
+        code = proc.wait(5)
+    except subprocess.TimeoutExpired:
+        return ""
+    return {-4: " (this processor lacks an instruction it needs)", -9: " (the computer ran out of memory?)"}.get(code, " (exit %d)" % code)
 
 
 class SpeechReader:
@@ -1622,7 +1843,7 @@ class SpeechReader:
                 raise RuntimeError("Parakeet did not answer")
             more = os.read(self.proc.stdout.fileno(), 65536)
             if not more:
-                raise RuntimeError("Parakeet stopped")
+                raise RuntimeError("Parakeet stopped" + ended(self.proc))
             self.pending += more
         line, _, self.pending = self.pending.partition(b"\n")
         data = json.loads(line.decode("utf-8", "replace"))
@@ -1712,6 +1933,12 @@ class Speech:
         path, exe = dict(LEARN.models()).get("small.en"), LEARN.exe()
         return (exe, path) if exe and path else None
 
+    def installed(self, what):
+        if what == PARAKEET:
+            return self.parakeet_ready()
+        own = os.path.isfile(os.path.join(LEARN.path("models"), "ggml-small.en.bin")) if what == "small.en" else whisper_model(what, True)
+        return bool(own and whisper_exe(True))
+
     def ready(self, engine):
         return self.parakeet_ready() if engine == PARAKEET else bool(self.small())
 
@@ -1726,41 +1953,58 @@ class Speech:
     def view(self):
         why = speech_refusal()
         system = speech_system()
-        have = {} if why else {"small.en": "small.en" in dict(LEARN.models()), PARAKEET: self.parakeet_ready()}
-        picked = None if why else self.picked()
-        return {"why": why, "system": system["name"], "known": system["known"], "engine": self.engine, "check": self.check, "have": have,
-                "whisper": bool(LEARN.exe()), "using": self.engine if picked else "usual"}
+        basic = stt_refusal()
+        names = () if basic else (*WHISPER_MODELS, *(() if why else ("small.en", PARAKEET)))
+        have = {n: self.installed(n) for n in names}
+        exe = whisper_exe()
+        shared = [n for n in names if n != PARAKEET and not have[n] and exe and (self.small() if n == "small.en" else whisper_model(n))]
+        engine = stt_engine()[0]
+        using = "" if engine is None else engine[0] if engine[0] == PARAKEET else os.path.basename(engine[1])[5:-4]
+        return {"why": why, "basic": basic, "system": system["name"], "known": system["known"], "engine": self.engine, "check": self.check,
+                "have": have, "shared": shared, "using": using,
+                "kept": [n for n in names if SETUP.kept.get(n)], "running": SETUP.running(),
+                "whisper": "" if whisper_exe(True) else "copy" if os.path.isfile(os.path.join(WHISPER_DIR, "whisper-cli")) else "build"}
 
-    def install(self, what):
-        folder = os.path.join(speech_dir(), PARAKEET) if what == PARAKEET else LEARN.path("models")
+    def get_whisper_model(self, what):
+        if self.installed(what):
+            return job_log("already there")
+        spec = WHISPER_MODELS.get(what) or LEARN_MODELS[what]
+        dest = self.whisper_file(what)
+        os.makedirs(os.path.dirname(dest), mode=0o755, exist_ok=True)
+        theirs = os.path.join(WHISPER_DIR, "models", os.path.basename(dest))
+        if os.path.isfile(theirs):
+            job_set(msg="copying the model from Node Recorder", total=spec["mb"] << 20, done=0)
+            if copy_checked(theirs, dest, spec["sha1"], job_add):
+                return job_log("copied from Node Recorder")
+        job_set(msg="downloading the model", total=spec["mb"] << 20, done=0, samples=[])
+        fetch_checked(LEARN_MODEL_URL % what, dest, spec["sha1"], (spec["mb"] + 50) << 20, job_add, SETUP.stop, True, job_log)
+        job_log("downloaded, and its checksum is right")
+
+    @staticmethod
+    def whisper_file(what):
+        return os.path.join(LEARN.path("models") if what == "small.en" else os.path.join(own_whisper(), "models"), "ggml-%s.bin" % what)
+
+    @staticmethod
+    def get_parakeet():
+        folder = os.path.join(speech_dir(), PARAKEET)
         os.makedirs(folder, mode=0o755, exist_ok=True)
-        need = 1100 if what == PARAKEET else LEARN_MODELS[what]["mb"] + 300
-        if shutil.disk_usage(folder).free < need << 20:
-            raise RuntimeError("not enough free space: needs about %d MB" % need)
-        if what != PARAKEET:
-            job_set(msg="downloading", total=LEARN_MODELS[what]["mb"] << 20)
-            LEARN.get_model(what, job_add)
-            return job_set(msg="installed. Pick it under Speech engine and press Use this engine.")
-        venv = os.path.join(speech_dir(), "venv")
-        if not (venv_site(venv) / "pip").is_dir() or not os.path.isfile(speech_python()):
-            job_set(msg="creating venv")
-            run_cmd([sys.executable, "-m", "venv", "--clear", venv], 300)
-        job_set(msg="installing sherpa-onnx")
-        run_cmd([speech_python(), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
-                 "--only-binary", ":all:", *SPEECH_PIP], 1800)
-        job_set(msg="downloading Parakeet", total=sum(size for size, _d in PARAKEET_FILES.values()))
+        job_set(msg="downloading Parakeet", total=sum(size for size, _d in PARAKEET_FILES.values()), done=0)
         for name, (size, digest) in PARAKEET_FILES.items():
             dest = os.path.join(folder, name)
-            if os.path.isfile(dest) and os.path.getsize(dest) == size:
+            if size_of(dest) == size:
                 job_add(size)
+                job_log("%s: already there" % name)
                 continue
-            fetch_checked(PARAKEET_URL % name, dest, digest, size, job_add)
-            job_log("ok " + name)
+            job_set(samples=[])
+            fetch_checked(PARAKEET_URL % name, dest, digest, size, job_add, SETUP.stop, True, job_log)
+            job_log("%s: downloaded, and its checksum is right" % name)
         hints = sorted(w for w, v in CALL_LETTERS.items() if v.isalpha())
         _atomic_write(os.path.join(folder, "hints.txt"), "".join("%s\n%s\n" % (w, w.capitalize()) for w in hints), 0o644)
-        job_set(msg="trying it")
-        READER.text(folder, bytes(16000))
-        job_set(msg="installed. Pick it under Speech engine and press Use this engine.")
+
+    def install(self, what, step=None):
+        SETUP.run(what, step)
+        job_set(msg="installed. " + ("Ready to use." if what in WHISPER_MODELS else
+                                     "Pick it under Speech engine and press Use this engine.") if self.installed(what) else "step done")
 
     def remove(self, what):
         if JOB["state"] == "running" or LEARN.job["running"]:
@@ -1770,15 +2014,274 @@ class Speech:
         if what == PARAKEET:
             with READER.lock:
                 READER.stop()
-                shutil.rmtree(speech_dir(), ignore_errors=True)
-            return
-        own = os.path.join(LEARN.path("models"), "ggml-%s.bin" % what)
+                for name in (PARAKEET, "venv"):
+                    shutil.rmtree(os.path.join(speech_dir(), name), ignore_errors=True)
+            return SETUP.forget(what)
+        folders = (os.path.join(own_whisper(), "models"), LEARN.path("models"))
+        own = self.whisper_file(what)
         if not os.path.isfile(own):
             raise ValueError("that model belongs to Node Recorder; remove it there")
         os.unlink(own)
+        SETUP.forget(what)
+        if not any(model for f in folders for model in Path(f).glob("ggml-*.bin")):
+            shutil.rmtree(own_whisper(), ignore_errors=True)
 
 
 SPEECH = Speech()
+
+
+def shown(*cmds):
+    return " && \\\n".join("sudo " + shlex.join(c) for c in cmds)
+
+
+def shown_fetch(folder, url, names):
+    return ("sudo mkdir -p %s && \\\nfor f in %s; do \\\n  sudo curl -fL -C - --retry 20 --retry-delay 10 -o %s/$f.part \\\n  %s/$f || break; \\\ndone"
+            % (shlex.quote(folder), " ".join(names), shlex.quote(folder), url))
+
+
+class Setup:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.stop = threading.Event()
+        self.kept = {}
+        self.out = None
+
+    @staticmethod
+    def path():
+        return os.path.join(speech_dir(), "setup.json")
+
+    def load(self):
+        try:
+            with open(self.path(), encoding="utf-8") as fh:
+                data = json.load(fh)
+            for what in SETUP_ALL:
+                kept = {}
+                for step, rec in (data.get(what) or {}).items():
+                    state, out = str(rec["state"]), [str(x)[:SETUP_WIDTH] for x in rec["out"]][-SETUP_LINES:]
+                    if state == "running":
+                        state = "stopped"
+                        out.append("Pi-Piper restarted during this step. Press Continue.")
+                    kept[str(step)] = {"state": state if state in SETUP_STATES else "", "out": out, "secs": int(rec["secs"])}
+                if kept:
+                    self.kept[what] = kept
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+    def save(self):
+        with self.lock:
+            try:
+                os.makedirs(speech_dir(), mode=0o755, exist_ok=True)
+                _atomic_write(self.path(), json.dumps(self.kept), 0o644)
+            except OSError as e:
+                print("could not save the install output: %s" % e)
+
+    def forget(self, what):
+        with self.lock:
+            if self.kept.pop(what, None):
+                self.save()
+
+    @staticmethod
+    def running():
+        with JOB_LOCK:
+            return JOB["name"] if JOB["state"] == "running" and JOB["kind"] == "speech engine" else ""
+
+    def tap(self, line):
+        with self.lock:
+            if self.out is not None:
+                self.out.append(line.rstrip()[:SETUP_WIDTH])
+                del self.out[:-SETUP_LINES]
+
+    def steps(self, what):
+        base = speech_dir()
+        look = "df -h %s; free -h; uname -m; python3 --version" % shlex.quote(base)
+        if what == PARAKEET:
+            venv, folder = os.path.join(base, "venv"), os.path.join(base, PARAKEET)
+            test = [speech_python(), "-I", "-c", "import sherpa_onnx as s; print(s.__version__)"]
+            return [
+                ("check", "Check this computer", "Free space, memory, Python and the internet.", look, lambda: self.look(what, look)),
+                ("tools", "Python tools", "Installs python3-venv if it is missing.", shown(["apt-get", "update"], ["apt-get", "install", "-y", "python3-venv"]), self.python_tools),
+                ("venv", "Python folder", "Makes Parakeet's own Python folder.", shown([sys.executable, "-m", "venv", "--clear", venv]), lambda: self.make_venv(venv)),
+                ("sherpa", "sherpa-onnx", "Installs the program that runs Parakeet (about 17 MB).", shown(self.pip()), lambda: run_cmd(self.pip(), 4 * 3600)),
+                ("model", "Parakeet model", "Downloads 661 MB. If the line drops it tries again and carries on where it was. The command by hand fills the same files; press Run "
+                 "afterwards and Pi-Piper checks them.", shown_fetch(folder, PARAKEET_URL.rsplit("/", 1)[0], PARAKEET_FILES), SPEECH.get_parakeet),
+                ("try", "Try it", "Loads Parakeet and gives it a second of silence.", shown(test), lambda: self.try_parakeet(test))]
+        folder, dest = own_whisper(), SPEECH.whisper_file(what)
+        theirs = os.path.join(WHISPER_DIR, "whisper-cli")
+        copies = not whisper_exe(True) and os.path.isfile(theirs)
+        model = os.path.join(WHISPER_DIR, "models", os.path.basename(dest))
+        src, exe = os.path.join(folder, "src"), os.path.join(folder, "whisper-cli")
+        mb = (WHISPER_MODELS.get(what) or LEARN_MODELS[what])["mb"]
+        return [
+            ("check", "Check this computer", "Free space, memory, Python and the internet.", look, lambda: self.look(what, look)),
+            ("tools", "Build tools", "Installs the compiler, cmake and git if Whisper has to be built here and they are missing.",
+             shown(["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", *WHISPER_PKGS]), lambda: self.build_tools(theirs)),
+            ("engine", "Whisper engine", "Copies Node Recorder's." if copies else "Builds whisper.cpp %s on this computer, once." % WHISPER_TAG,
+             shown(["cp", theirs, exe]) if copies else shown(*whisper_cmds(src), ["cp", os.path.join(src, "build", "bin", "whisper-cli"), exe]), self.engine),
+            ("model", "Whisper %s model" % what, "Copies Node Recorder's." if os.path.isfile(model) else
+             "Downloads %d MB. If the line drops it tries again and carries on where it was. The command by hand fills the same file; press Run "
+             "afterwards and Pi-Piper checks it." % round(mb * 1.048576),
+             shown(["mkdir", "-p", os.path.dirname(dest)], ["cp", model, dest]) if os.path.isfile(model) else
+             shown_fetch(os.path.dirname(dest), LEARN_MODEL_URL.rsplit("/", 1)[0], [os.path.basename(dest)]), lambda: SPEECH.get_whisper_model(what)),
+            ("try", "Try it", "Gives Whisper a second of silence.", shown([exe, "--help"]), lambda: self.try_whisper(exe, dest))]
+
+    @staticmethod
+    def pip():
+        return [speech_python(), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", "--retries", "15", "--timeout", "60",
+                "--progress-bar", "off", "--only-binary", ":all:", *SPEECH_PIP]
+
+    @staticmethod
+    def look(what, cmd):
+        why = stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
+        if why:
+            raise RuntimeError(why)
+        os.makedirs(speech_dir(), mode=0o755, exist_ok=True)
+        run_cmd(["sh", "-c", cmd], 60)
+        if what == PARAKEET:
+            folder = os.path.join(speech_dir(), PARAKEET)
+            here = sum(size_of(os.path.join(folder, n)) + size_of(os.path.join(folder, n + ".part")) for n in PARAKEET_FILES)
+            need = 1100
+        else:
+            here = size_of(SPEECH.whisper_file(what) + ".part")
+            need = (WHISPER_MODELS.get(what) or LEARN_MODELS[what])["mb"] + 300
+        need, free = max(100, need - (here >> 20)), shutil.disk_usage(speech_dir()).free >> 20
+        if free < need:
+            raise RuntimeError("not enough free space: needs about %d MB, and %d MB is free" % (need, free))
+        job_log("ok: %d MB free, about %d MB needed" % (free, need))
+        for host in ("huggingface.co", "pypi.org" if what == PARAKEET else "github.com"):
+            try:
+                urllib.request.urlopen(urllib.request.Request("https://%s/" % host, headers=UA, method="HEAD"), timeout=20).close()
+            except urllib.error.HTTPError:
+                pass
+            except OSError as e:
+                job_log("warning: no answer from %s: %s" % (host, fetch_why(e) if not isinstance(getattr(e, "reason", e), TimeoutError) else "nothing arrived for 20 s"))
+                continue
+            job_log("ok: %s answers" % host)
+
+    @staticmethod
+    def python_tools():
+        def there():
+            return subprocess.run([sys.executable, "-c", "import ensurepip, venv"], capture_output=True, timeout=60).returncode == 0
+        if there():
+            return job_log("python3-venv: already there")
+        if not shutil.which("apt-get"):
+            raise RuntimeError("python3-venv is missing; install it first")
+        job_set(msg="installing python3-venv")
+        apt_install(("python3-venv",))
+        if not there():
+            raise RuntimeError("python3-venv is still missing after the install")
+
+    @staticmethod
+    def make_venv(venv):
+        if (venv_site(venv) / "pip").is_dir() and os.path.isfile(speech_python()):
+            return job_log("already there")
+        run_cmd([sys.executable, "-m", "venv", "--clear", venv], 900)
+        job_log("made " + venv)
+
+    @staticmethod
+    def build_tools(theirs):
+        if whisper_exe(True) or runs(theirs):
+            return job_log("not needed: nothing has to be built")
+        whisper_tools()
+        job_log("the build tools are here")
+
+    @staticmethod
+    def engine():
+        if whisper_exe(True):
+            return job_log("already there")
+        whisper_ready()
+        job_log("ready: " + str(whisper_exe(True)))
+
+    @staticmethod
+    def try_parakeet(test):
+        run_cmd(test, 300)
+        t = time.monotonic()
+        with READER.lock:
+            READER.stop()
+        READER.text(os.path.join(speech_dir(), PARAKEET), bytes(16000))
+        job_log("Parakeet loaded and answered in %.1f s" % (time.monotonic() - t))
+
+    @staticmethod
+    def try_whisper(exe, model):
+        t = time.monotonic()
+        run_stt((exe, model), bytes(16000))
+        job_log("Whisper answered in %.1f s" % (time.monotonic() - t))
+
+    def check_step(self, what, step):
+        ids = [s[0] for s in self.steps(what)]
+        if step not in ids:
+            raise ValueError("no such step")
+        kept = self.kept.get(what, {})
+        for n, i in enumerate(ids[:ids.index(step)], 1):
+            if kept.get(i, {}).get("state") != "ok":
+                raise ValueError("Run step %d first." % n)
+
+    def run(self, what, step=None):
+        steps = self.steps(what)
+        with self.lock:
+            kept = self.kept.setdefault(what, {})
+            todo = [n for n, s in enumerate(steps) if (s[0] == step if step else kept.get(s[0], {}).get("state") != "ok")]
+            if not step:
+                todo = list(range(todo[0] if todo else 0, len(steps)))
+        for n in todo:
+            sid, title, go = steps[n][0], steps[n][1], steps[n][4]
+            if self.stop.is_set():
+                raise Stopped("Stopped before step %d, %s. Continue carries on from there." % (n + 1, title))
+            rec, began = {"state": "running", "out": [], "secs": 0}, time.monotonic()
+            with self.lock:
+                kept[sid], self.out = rec, rec["out"]
+            self.save()
+            job_set(msg="step %d of %d, %s" % (n + 1, len(steps), title), bar="", done=0, total=0, samples=[], moved=0.0)
+            JOB_TAP[0] = self.tap
+            try:
+                go()
+                rec["state"] = "ok"
+            except Stopped:
+                rec["state"] = "stopped"
+                job_log("Stopped. Continue carries on from here.")
+                raise Stopped("Stopped at step %d, %s. Continue carries on from there." % (n + 1, title)) from None
+            except Exception as e:
+                rec["state"] = "fail"
+                why = str(e) if isinstance(e, (RuntimeError, ValueError)) and str(e) else "%s: %s" % (type(e).__name__, e)
+                job_log("Failed: " + why)
+                raise RuntimeError("Step %d, %s, failed: %s" % (n + 1, title, why)) from e
+            finally:
+                JOB_TAP[0] = None
+                with self.lock:
+                    rec["secs"], self.out = int(time.monotonic() - began), None
+                self.save()
+
+    def clear(self, what):
+        if JOB["state"] == "running" or LEARN.job["running"]:
+            raise ValueError("wait until the running job is done")
+        if SPEECH.installed(what):
+            raise ValueError("it is installed; use Remove")
+        if what == PARAKEET:
+            for name in (PARAKEET, "venv"):
+                shutil.rmtree(os.path.join(speech_dir(), name), ignore_errors=True)
+        else:
+            part = SPEECH.whisper_file(what) + ".part"
+            if os.path.exists(part):
+                os.unlink(part)
+        self.forget(what)
+
+    def view(self, what):
+        now = self.running()
+        with self.lock:
+            kept = self.kept.get(what, {})
+            steps = [{"id": s[0], "title": s[1], "note": s[2], "cmd": s[3], "state": kept.get(s[0], {}).get("state", ""),
+                      "secs": kept.get(s[0], {}).get("secs", 0), "out": list(kept.get(s[0], {}).get("out", ()))} for s in self.steps(what)]
+        job = job_snapshot()
+        mine = job["kind"] == "speech engine" and job["name"] == what
+        return {"what": what, "running": now == what, "busy": job["state"] == "running" and now != what, "stopping": self.stop.is_set() and now == what,
+                "installed": SPEECH.installed(what), "steps": steps, "msg": job["msg"] if mine else "", "failed": mine and job["state"] == "error",
+                "bar": job.get("bar", "") if mine else "", "system": speech_system()["name"]}
+
+
+SETUP_ALL = (*WHISPER_MODELS, "small.en", PARAKEET)
+SETUP_STATES = ("running", "ok", "fail", "stopped")
+SETUP_LINES = 400
+SETUP_WIDTH = 1000
+SETUP = Setup()
 
 
 LEARN_MODELS = {
@@ -2272,7 +2775,7 @@ class Learn:
                 return False
             busy = self.job["running"]
         if not self.exe():
-            self.auto_msg = "Waiting: install the speech engine on Node Recorder's Setup tab."
+            self.auto_msg = "Waiting: install a Whisper engine on the Settings tab."
             return False
         if not recording_dirs():
             self.auto_msg = "Waiting: no Node Recorder recordings on this PC."
@@ -2350,7 +2853,7 @@ class Learn:
 
     def models(self):
         out = []
-        for folder in (self.path("models"), os.path.join(WHISPER_DIR, "models")):
+        for folder in (self.path("models"), os.path.join(own_whisper(), "models"), os.path.join(WHISPER_DIR, "models")):
             for name in ("large-v3-turbo-q5_0", "medium.en", "small.en", "base.en", "tiny.en"):
                 p = os.path.join(folder, "ggml-%s.bin" % name)
                 if os.path.isfile(p) and name not in [m[0] for m in out]:
@@ -2360,8 +2863,7 @@ class Learn:
         return out
 
     def exe(self):
-        own = os.path.join(WHISPER_DIR, "whisper-cli")
-        return own if os.path.isfile(own) and os.access(own, os.X_OK) else shutil.which("whisper-cli") or ""
+        return whisper_exe()
 
     def view(self):
         with self.lock:
@@ -2437,7 +2939,7 @@ class Learn:
         path = dict(self.models()).get(model)
         exe = PARAKEET if model == PARAKEET else self.exe()
         if not exe or not path:
-            raise ValueError("Install the speech engine on Node Recorder's Setup tab, then a model here.")
+            raise ValueError("Install a Whisper engine on the Settings tab first.")
         with open(self.test_path(test, "audio.pcm"), "rb") as fh:
             pcm = fh.read()
         start, secs = meta["start"], len(pcm) / 16000.0
@@ -2740,15 +3242,37 @@ def job_log(line):
     with JOB_LOCK:
         JOB["log"].append(line.rstrip()[:300])
         del JOB["log"][:-180]
+    if JOB_TAP[0]:
+        JOB_TAP[0](line)
+
+
+JOB_TAP = [None]
+
+
+def amount_text(done, total, rate):
+    text = "%d of %d MB" % (done // 1000000, total // 1000000)
+    if rate >= 1:
+        left = max(0, total - done) / rate
+        text += ", %s, about %s left" % ("%.1f MB/s" % (rate / 1e6) if rate >= 1e6 else "%d KB/s" % max(1, rate / 1000),
+                                         "%d s" % left if left < 90 else "%d min" % round(left / 60) if left < 5400 else
+                                         "%d h %d min" % divmod(round(left / 60), 60))
+    return text
 
 
 def job_add(n):
     with JOB_LOCK:
+        now = JOB["moved"] = time.monotonic()
         JOB["done"] += n
-        JOB["moved"] = time.monotonic()
-        if JOB["total"]:
-            pct = min(100, JOB["done"] * 100 // JOB["total"])
-            JOB["bar"] = "\u25b6 " + "\u2588" * (pct // 5) + "\u2591" * (20 - pct // 5) + " %d%%" % pct
+        done, total, seen = JOB["done"], JOB["total"], [] if n < 0 else JOB.setdefault("samples", [])
+        JOB["samples"] = seen
+        if not seen or now - seen[-1][0] >= 0.5:
+            seen.append((now, done))
+            while now - seen[0][0] > 20 and len(seen) > 2:
+                seen.pop(0)
+        if total:
+            span = seen[-1][0] - seen[0][0]
+            JOB["bar"] = bar_text(max(0, min(100, done * 100 // total))) + "  " + amount_text(
+                done, total, (seen[-1][1] - seen[0][1]) / span if span >= 2 else 0)
 
 
 def job_snapshot():
@@ -2756,6 +3280,7 @@ def job_snapshot():
         j = dict(JOB)
         j["log"] = list(JOB["log"])
     moved = j.pop("moved", 0.0)
+    j.pop("samples", None)
     if j["state"] != "running":
         j["bar"] = ""
     elif moved and time.monotonic() - moved >= 20:
@@ -2767,7 +3292,7 @@ def start_job(kind, name, fn, *args):
     with JOB_LOCK:
         if JOB["state"] == "running":
             return False
-        JOB.update(kind=kind, name=name, state="running", msg="starting", done=0, total=0, log=[], bar="", moved=0.0)
+        JOB.update(kind=kind, name=name, state="running", msg="starting", done=0, total=0, log=[], bar="", moved=0.0, samples=[])
     threading.Thread(target=run_job, args=(fn, args), daemon=True).start()
     return True
 
@@ -2777,7 +3302,10 @@ def run_job(fn, args):
         fn(*args)
         job_set(state="done")
     except Exception as e:
-        job_set(state="error", msg="%s: %s" % (type(e).__name__, e))
+        msg = str(e) if isinstance(e, (RuntimeError, ValueError)) and str(e) else "%s: %s" % (type(e).__name__, e)
+        if not JOB["log"] or not JOB["log"][-1].startswith(("Failed: ", "Stopped. ")):
+            job_log("Failed: " + msg)
+        job_set(state="error", msg=msg)
 
 
 def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
@@ -2849,18 +3377,26 @@ def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
     return rc
 
 
-def run_cmd(cmd, timeout):
+def bar_text(pct):
+    return "\u25b6 " + "\u2588" * (pct // 5) + "\u2591" * (20 - pct // 5) + " %d%%" % pct
+
+
+def run_cmd(cmd, timeout, percent=None, stall=120):
     tail = []
+    seen = [None]
 
     def line(text):
+        found = percent and percent.match(text)
+        if found:
+            seen[0] = min(100, int(found.group(1)))
         job_log(text)
         tail.append(text + "\n")
         del tail[:-20]
 
     def status(text, pct):
-        job_set(bar=text, moved=0.0)
+        job_set(bar=bar_text(seen[0]) + "  " + text[2:] if text and seen[0] is not None else text, moved=0.0)
 
-    rc = stream_job(cmd, line, status, timeout, stall=120)
+    rc = stream_job(cmd, line, status, timeout, stall=stall)
     if rc != 0:
         out = "".join(tail)
         hint = ""
@@ -3296,6 +3832,29 @@ li { margin: .25rem 0; }
 a { color: var(--blue); }
 .vrow { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
 .vrow span { min-width: 0; overflow-wrap: anywhere; }
+.vrow .acts { display: flex; gap: .4rem; flex-shrink: 0; }
+/* ── Install card ── */
+#su { margin-top: .8rem; border: 1px solid var(--border2); border-radius: 6px; padding: .6rem .7rem; background: var(--surface2); }
+.su-head, .su-step > summary { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.su-head b { flex: 1; min-width: 0; }
+.su-acts { display: flex; flex-wrap: wrap; gap: .4rem; margin: .45rem 0; }
+#su .su-acts button { width: auto; margin: 0; padding: .3rem .8rem; font-size: .8rem; }
+.su-step { border-top: 1px solid var(--border2); }
+.su-step > summary { letter-spacing: .04em; text-transform: none; font-size: .9rem; color: #ffffff; padding: .45rem 0; }
+.su-step > summary > span:first-child { flex: 1; min-width: 0; }
+.pill { font-size: .7rem; font-weight: bold; letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--border2); border-radius: 3px; padding: .1rem .45rem; color: var(--muted); white-space: nowrap; }
+.pill:empty { display: none; }
+.pill.ok { color: var(--green); border-color: var(--green-dim); }
+.pill.fail, .pill.stopped { color: var(--red); border-color: var(--red-dim); }
+.pill.running { color: var(--amber); border-color: var(--amber); }
+#su pre { font-family: var(--mono); margin: .35rem 0; overflow-wrap: anywhere; user-select: text; }
+#su .su-out { background: #000; max-height: 16rem; min-height: 2.4rem; }
+#su .su-out.fail { border-color: var(--red-dim); }
+#su .su-cmd { max-height: 9rem; }
+.su-bar { font-family: var(--mono); font-size: .78rem; color: var(--amber); overflow-wrap: anywhere; }
+.su-bar:empty { display: none; }
+#su-stop { color: var(--red); border-color: var(--red-dim); }
+#su button[hidden] { display: none; }
 .vrow button { width: auto; margin: 0; padding: .2rem .7rem; font-size: .77rem; color: var(--teal); border-color: var(--teal-dim); }
 #outs { list-style: none; padding: 0; }
 .orow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
@@ -3633,12 +4192,21 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <fieldset id="sp-card"><legend>Speech engine (incoming text)</legend>
 <div class="small" id="sp-sys"></div>
 <div id="sp-body">
+<div id="sp-pick">
 <label for="sp-engine">Turn incoming audio into text with</label>
 <select id="sp-engine"><option value="usual">Whisper base.en or tiny.en (as set below)</option><option value="small.en">Whisper small.en: more accurate, slower</option><option value="parakeet">Parakeet: accurate and fast, English</option></select>
 <label class="checkline"><input id="sp-check" type="checkbox"> Check call sign lines again with small.en (with Parakeet)</label>
 <div class="small">The line shows at once. If small.en hears a call sign Parakeet missed, the line changes a few seconds later. It is skipped when the text is running late.</div>
 <button id="sp-use" type="button">Use this engine</button>
+</div>
 <div id="sp-list"></div>
+<div class="small" id="sp-how"></div>
+<div id="su" hidden>
+<div class="su-head"><b id="su-title"></b><span class="pill" id="su-pill"></span></div>
+<div class="small" id="su-msg" role="status"></div>
+<div class="su-acts"><button id="su-all" type="button">Install all</button><button id="su-stop" type="button" hidden>Stop</button><button id="su-copy" class="sec" type="button">Copy everything</button><button id="su-clear" class="sec" type="button">Start over</button><button id="su-close" class="sec" type="button">Close</button></div>
+<div id="su-steps"></div>
+</div>
 </div>
 <div id="sp-msg" role="status"></div>
 </fieldset>
@@ -3651,7 +4219,7 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <label for="cf-preload">Preload voice at start</label><select id="cf-preload"></select>
 <label for="cf-stt">Speech to text model (incoming)</label>
 <select id="cf-stt"><option value="base.en">base.en - more accurate</option><option value="tiny.en">tiny.en - faster, many more mistakes</option></select>
-<div class="small">If the chosen model is not installed, the other is used. Install models on Node Recorder's Setup tab.</div>
+<div class="small">If the chosen model is not installed, the other is used. Install them above, under Speech engine.</div>
 <label class="checkline"><input id="cf-sttfast" type="checkbox"> Faster text on short overs</label>
 <div class="small">Reads less audio for overs under about 12 seconds, so the text comes sooner. It may get more words wrong. Takes effect after Save.</div>
 <label for="cf-vbase">Voice catalog URL</label><input id="cf-vbase" type="text" maxlength="300">
@@ -4045,21 +4613,24 @@ async function tickJob() {
   }
   return run;
 }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
 async function copyJobLog() {
   const lines = $('joblog').textContent.split('\n').filter(Boolean).slice(-200);
   const note = $('joblognote');
   if (!lines.length) { note.textContent = 'The log is empty.'; return; }
   const text = '== Pi-Piper __VERSION__ · job log · ' + location.hostname + ' · last ' + lines.length + (lines.length === 1 ? ' line' : ' lines') + ' · copied ' + new Date().toLocaleString() + ' ==\n' + lines.join('\n') + '\n';
-  let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
-    ta.remove();
-  }
-  note.textContent = ok ? 'Copied ' + lines.length + ' lines.' : 'Could not copy: use Download log.';
+  note.textContent = await copyText(text) ? 'Copied ' + lines.length + ' lines.' : 'Could not copy: use Download log.';
 }
 $('joblogcopy').onclick = copyJobLog;
 function pollJob() {
@@ -4450,18 +5021,20 @@ function showTab(which) {
   if (which === 'learn') lnOpen();
   $('pg-cred').hidden = which !== 'cred';
   $('tab-cred').className = 'tab' + (which === 'cred' ? ' on' : '');
-  if (which === 'cfg') { loadConfig(); spLoad(); }
+  if (which === 'cfg') { loadConfig(); spLoad(); suLoad(); }
 }
-const SP_NAMES = { 'small.en': 'Whisper small.en (488 MB)', parakeet: 'Parakeet (661 MB, and about 1 GB of memory while in use)' };
+const SP_NAMES = { 'base.en': 'Whisper base.en (148 MB)', 'tiny.en': 'Whisper tiny.en (78 MB)', 'small.en': 'Whisper small.en (488 MB)', parakeet: 'Parakeet (661 MB, and about 1 GB of memory while in use)' };
 let spShown = false;
 function spMsg(text, err) {
   $('sp-msg').textContent = text;
   $('sp-msg').className = err ? 'err' : '';
 }
 function spDraw(s, keep) {
-  $('sp-sys').textContent = s.why ? s.why : 'This computer: ' + s.system + (s.known ? '' : '. Made for Debian 12 and 13; other systems are untested.');
-  $('sp-body').hidden = !!s.why;
-  if (s.why) return;
+  $('sp-sys').textContent = s.basic || 'This computer: ' + s.system + (s.known ? '' : '. Made for Debian 12 and 13; other systems are untested.')
+    + (s.why ? (s.known ? '. ' : ' ') + 'small.en and Parakeet: ' + s.why : '');
+  $('sp-body').hidden = !!s.basic;
+  if (s.basic) return;
+  $('sp-pick').hidden = !!s.why;
   if (!keep || !spShown) {
     $('sp-engine').value = s.engine;
     $('sp-check').checked = s.check;
@@ -4469,21 +5042,37 @@ function spDraw(s, keep) {
   }
   const box = $('sp-list');
   box.textContent = '';
-  Object.keys(SP_NAMES).forEach(id => {
+  Object.keys(SP_NAMES).filter(id => id in s.have).forEach(id => {
     const row = document.createElement('div');
     row.className = 'vrow';
     const name = document.createElement('span');
-    const state = s.have[id] ? (s.using === id ? 'in use' : 'installed') : 'not installed';
-    name.textContent = SP_NAMES[id] + ': ' + state + (id === 'small.en' && s.have[id] && !s.whisper ? '. It also needs the speech engine on Node Recorder\'s Setup tab' : '');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sec';
-    b.textContent = s.have[id] ? 'Remove' : 'Install';
-    b.setAttribute('aria-label', b.textContent + ' ' + id);
-    b.onclick = () => s.have[id] ? spRemove(id) : spInstall(id);
-    row.append(name, b);
+    const theirs = s.shared.includes(id);
+    name.textContent = SP_NAMES[id] + ': ' + (s.have[id] || theirs ? (s.using === id ? 'in use' : 'installed') : 'not installed')
+      + (theirs ? ', from Node Recorder. Install gives Pi-Piper its own copy' : '');
+    const kept = s.kept.includes(id);
+    if (kept && !s.have[id] && !theirs) name.textContent = SP_NAMES[id] + (s.running === id ? ': installing' : ': not finished');
+    const acts = document.createElement('div');
+    acts.className = 'acts';
+    const add = (label, go) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sec';
+      b.textContent = label;
+      b.setAttribute('aria-label', label + ' ' + id);
+      b.onclick = go;
+      acts.append(b);
+    };
+    if (!s.have[id]) add(s.running === id ? 'Show' : kept ? 'Continue' : 'Install', () => suOpen(id));
+    else {
+      if (kept) add('Details', () => suOpen(id));
+      add('Remove', () => spRemove(id));
+    }
+    row.append(name, acts);
     box.append(row);
   });
+  if (s.running && !suWhat) suOpen(s.running, true);
+  $('sp-how').textContent = s.whisper === 'copy' ? 'The first Whisper install copies the engine from Node Recorder, so Pi-Piper no longer needs it.'
+    : s.whisper === 'build' ? 'The first Whisper install builds the engine on this computer, once. If the build tools (build-essential, cmake, git) are missing, it installs them too. It can take a while.' : '';
 }
 async function spLoad(keep) {
   try { spDraw(await getJSON('/api/speech'), keep); } catch (e) { spMsg('Load failed: ' + e.message, true); }
@@ -4492,27 +5081,165 @@ async function spRemove(id) {
   if (!confirm('Remove ' + SP_NAMES[id] + ' from this computer?')) return;
   try {
     spDraw(await post('/api/speech/remove', { what: id }));
+    if (suWhat === id) suClose();
     spMsg('Removed.');
   } catch (e) { spMsg(e.message, true); }
 }
-async function spInstall(id) {
-  try {
-    await post('/api/speech/install', { what: id });
-    spMsg('Starting...');
-    spWatch();
-  } catch (e) { spMsg(e.message, true); }
+const SU_PILL = { '': 'Not run', running: 'Running', ok: 'OK', fail: 'Failed', stopped: 'Stopped' };
+let suWhat = '', suTimer = null, suData = null;
+function suClose() {
+  clearTimeout(suTimer);
+  suWhat = '';
+  suData = null;
+  $('su').hidden = true;
+  $('su-steps').textContent = '';
 }
-let spTimer = null;
-async function spWatch() {
-  clearTimeout(spTimer);
-  try {
-    const j = await getJSON('/api/job');
-    if (j.kind !== 'speech engine') return;
-    spMsg(j.name + ': ' + j.msg + (j.bar ? '  ' + j.bar : ''), j.state === 'error');
-    if (j.state !== 'running') { spLoad(true); return; }
-  } catch (e) { spMsg('Could not check the install: ' + e.message, true); }
-  spTimer = setTimeout(spWatch, 1000);
+async function suOpen(id, quiet) {
+  if (suWhat !== id) { suClose(); suWhat = id; }
+  spMsg('');
+  await suLoad();
+  if (!quiet && !$('su').hidden) $('su').scrollIntoView({ block: 'nearest' });
 }
+async function suLoad() {
+  clearTimeout(suTimer);
+  const what = suWhat;
+  if (!what) return;
+  const was = suData && suData.running;
+  try {
+    const d = await getJSON('/api/speech/setup?what=' + what);
+    if (what !== suWhat) return;
+    suDraw(d);
+    if (was && !d.running) spLoad(true);
+    if (d.running) suTimer = setTimeout(suLoad, 1000);
+  } catch (e) {
+    if (what !== suWhat) return;
+    $('su-msg').textContent = 'Could not check the install: ' + e.message;
+    $('su-msg').className = 'small err';
+    if (was) suTimer = setTimeout(suLoad, 3000);
+  }
+}
+function suTime(n) {
+  return n < 60 ? n + ' s' : n < 3600 ? Math.floor(n / 60) + ' min ' + n % 60 + ' s' : Math.floor(n / 3600) + ' h ' + Math.floor(n % 3600 / 60) + ' min';
+}
+function suButton(box, label, cls, go) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.className = cls;
+  b.onclick = () => go(b);
+  box.append(b);
+  return b;
+}
+async function suCopy(b, text) {
+  const label = b.dataset.label || b.textContent;
+  b.dataset.label = label;
+  b.textContent = await copyText(text) ? 'Copied' : 'Could not copy';
+  setTimeout(() => { b.textContent = label; }, 1500);
+}
+function suStep(s, n) {
+  const make = (tag, cls) => { const e = document.createElement(tag); e.className = cls; return e; };
+  const box = make('details', 'su-step');
+  box.dataset.state = '-';
+  const head = document.createElement('summary');
+  const name = document.createElement('span');
+  name.textContent = (n + 1) + '. ' + s.title;
+  const secs = make('span', 'small'), pill = make('span', 'pill');
+  head.append(name, secs, pill);
+  const note = make('div', 'small');
+  note.textContent = s.note;
+  const cmd = make('pre', 'su-cmd'), bar = make('div', 'su-bar'), out = make('pre', 'su-out');
+  const top = make('div', 'su-acts'), low = make('div', 'su-acts');
+  const run = suButton(top, 'Run', 'su-run', () => suStart(s.id));
+  run.setAttribute('aria-label', 'Run step ' + (n + 1));
+  suButton(top, 'Copy command', 'sec', b => suCopy(b, cmd.textContent));
+  suButton(low, 'Copy output', 'sec', b => suCopy(b, out.textContent));
+  box.append(head, note, cmd, top, bar, out, low);
+  box.parts = { secs, pill, note, cmd, bar, out, run };
+  return box;
+}
+function suDraw(d) {
+  suData = d;
+  $('su').hidden = false;
+  $('su-title').textContent = SP_NAMES[d.what].replace(/ \(.*/, '') + ' install';
+  const busy = d.running || d.busy;
+  const states = d.steps.map(s => s.state);
+  const next = states.findIndex(x => x !== 'ok');
+  const all = d.running ? 'running' : d.installed ? 'ok' : states.includes('fail') ? 'fail' : states.includes('stopped') ? 'stopped' : '';
+  $('su-pill').className = 'pill ' + all;
+  $('su-pill').textContent = d.installed && !d.running ? 'Installed' : SU_PILL[all];
+  $('su-msg').className = 'small' + (d.failed ? ' err' : '');
+  $('su-msg').textContent = d.busy ? 'Another install is running. Wait until it is done.' : d.stopping ? 'Stopping. A command that is running finishes first.' : d.msg;
+  $('su-all').hidden = d.running || d.installed;
+  $('su-all').disabled = d.busy;
+  $('su-all').textContent = next > 0 || all ? 'Continue' : 'Install all';
+  $('su-stop').hidden = !d.running;
+  $('su-stop').disabled = d.stopping;
+  $('su-clear').hidden = busy || d.installed || !states.some(Boolean);
+  const box = $('su-steps');
+  if (box.children.length !== d.steps.length) {
+    box.textContent = '';
+    d.steps.forEach((s, n) => box.append(suStep(s, n)));
+  }
+  d.steps.forEach((s, n) => {
+    const e = box.children[n], p = e.parts;
+    p.pill.className = 'pill ' + s.state;
+    p.pill.textContent = SU_PILL[s.state];
+    p.secs.textContent = s.secs && s.state !== 'running' ? suTime(s.secs) : '';
+    p.note.textContent = s.note;
+    if (p.cmd.textContent !== s.cmd) p.cmd.textContent = s.cmd;
+    p.bar.textContent = s.state === 'running' ? d.bar : '';
+    const text = s.out.join('\n') || (s.state === 'running' ? '' : s.state ? '(no output)' : '(not run yet)');
+    if (p.out.textContent !== text) {
+      const low = p.out.scrollHeight - p.out.scrollTop - p.out.clientHeight < 30;
+      p.out.textContent = text;
+      if (low) p.out.scrollTop = p.out.scrollHeight;
+    }
+    p.out.className = 'su-out ' + s.state;
+    p.run.disabled = busy || (next >= 0 && n > next);
+    if (e.dataset.state !== s.state) {
+      const first = e.dataset.state === '-';
+      if (first) e.open = n === (next < 0 ? -1 : next);
+      else if (s.state === 'ok') e.open = false;
+      else if (s.state) e.open = true;
+      e.dataset.state = s.state;
+      if (e.open) p.out.scrollTop = p.out.scrollHeight;
+    }
+  });
+}
+async function suStart(step) {
+  const what = suWhat;
+  try {
+    await post('/api/speech/install', step ? { what: what, step: step } : { what: what });
+    if (suData) suData.running = true;
+    spMsg('');
+    suLoad();
+    spLoad(true);
+  } catch (e) { $('su-msg').textContent = e.message; $('su-msg').className = 'small err'; }
+}
+$('su-all').onclick = () => suStart();
+$('su-stop').onclick = async () => {
+  try { suDraw(await post('/api/speech/stop', { what: suWhat })); } catch (e) { $('su-msg').textContent = e.message; }
+};
+$('su-clear').onclick = async () => {
+  if (!confirm('Delete what was downloaded so far for ' + SP_NAMES[suWhat].replace(/ \(.*/, '') + ' and clear the output?')) return;
+  try {
+    const d = await post('/api/speech/clear', { what: suWhat });
+    $('su-steps').textContent = '';
+    suDraw(d);
+    spLoad(true);
+  } catch (e) { $('su-msg').textContent = e.message; $('su-msg').className = 'small err'; }
+};
+$('su-close').onclick = suClose;
+$('su-copy').onclick = () => {
+  if (!suData) return;
+  const lines = ['== Pi-Piper __VERSION__ · ' + $('su-title').textContent + ' · ' + suData.system + ' · copied ' + new Date().toLocaleString() + ' =='];
+  suData.steps.forEach((s, n) => {
+    lines.push('', '[' + (n + 1) + '. ' + s.title + ': ' + SU_PILL[s.state] + (s.secs ? ', ' + suTime(s.secs) : '') + ']', s.cmd);
+    if (s.out.length) lines.push('---', ...s.out);
+  });
+  if (suData.msg) lines.push('', suData.msg);
+  suCopy($('su-copy'), lines.join('\n') + '\n');
+};
 $('sp-use').onclick = async () => {
   try {
     spDraw(await post('/api/speech', { engine: $('sp-engine').value, check: $('sp-check').checked }));
@@ -5337,7 +6064,7 @@ function lnFill(s) {
   const more = $('ln-more').value;
   fillSelect($('ln-more'), s.more.length ? s.more.map(x => [x.id, x.label]) : [['', 'All installed']], s.more.some(x => x.id === more) ? more : (s.more[0] || { id: '' }).id);
   $('ln-jon').checked = s.journal;
-  $('ln-jnote').textContent = 'Times and text of everything heard on the Talk tab, dropped lines included; no audio. Now ' + s.journal_kb + ' KB, never over 10 MB.' + (s.engine ? '' : ' The speech engine is missing: install it on Node Recorder\'s Setup tab.');
+  $('ln-jnote').textContent = 'Times and text of everything heard on the Talk tab, dropped lines included; no audio. Now ' + s.journal_kb + ' KB, never over 10 MB.' + (s.engine ? '' : ' Whisper is missing: install it on the Settings tab.');
   const box = $('ln-alikes');
   box.textContent = '';
   if (!s.alikes.length) box.append(lnEl('div', 'small', 'None yet.'));
@@ -5737,6 +6464,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"on": MASK.on, "words": MASK.words, "usual": sorted(MASK_WORDS)})
         elif path == "/api/listen":
             self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls})
+        elif path == "/api/speech/setup":
+            what = parse_qs(urlparse(self.path).query).get("what", [""])[0]
+            if what not in SETUP_ALL:
+                return self._json(400, {"message": "pick an engine from the list"})
+            self._json(200, SETUP.view(what))
         elif path == "/api/speech":
             self._json(200, SPEECH.view())
         elif path == "/api/level":
@@ -5863,7 +6595,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json(500, {"message": "in use now, but could not be saved: %s" % e})
             return self._json(200, dict(data, ok=True))
-        if path in ("/api/speech", "/api/speech/install", "/api/speech/remove"):
+        if path in ("/api/speech", "/api/speech/install", "/api/speech/remove", "/api/speech/stop", "/api/speech/clear"):
             return self.handle_speech(path, raw)
         if path.startswith("/api/learn/"):
             return self.handle_learn_post(path, raw)
@@ -6125,18 +6857,31 @@ class Handler(BaseHTTPRequestHandler):
                 SPEECH.save(b)
                 return self._json(200, dict(SPEECH.view(), ok=True))
             what = b.get("what") if isinstance(b, dict) else None
-            if what not in ("small.en", PARAKEET):
+            if what not in SETUP_ALL:
                 raise ValueError("pick an engine from the list")
+            if path == "/api/speech/stop":
+                if SETUP.running() == what:
+                    SETUP.stop.set()
+                return self._json(200, dict(SETUP.view(what), ok=True))
+            if path == "/api/speech/clear":
+                SETUP.clear(what)
+                return self._json(200, dict(SETUP.view(what), ok=True))
             if path == "/api/speech/remove":
                 SPEECH.remove(what)
                 return self._json(200, dict(SPEECH.view(), ok=True))
-            if speech_refusal():
-                raise ValueError(speech_refusal())
+            why = stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
+            if why:
+                raise ValueError(why)
+            step = b.get("step")
+            if step is not None:
+                SETUP.check_step(what, step)
         except ValueError as e:
             return self._json(400, {"message": str(e)})
         except OSError as e:
             return self._json(500, {"message": "could not save: %s" % e})
-        if not start_job("speech engine", what, SPEECH.install, what):
+        if JOB["state"] != "running":
+            SETUP.stop.clear()
+        if not start_job("speech engine", what, SPEECH.install, what, step):
             return self._json(409, {"message": "another install is running"})
         return self._json(202, {"ok": True})
 
@@ -7578,7 +8323,7 @@ def run_selftests():
                 for n in (*M.PARAKEET_FILES, "hints.txt"):
                     open(os.path.join(folder, n), "w").close()
                 c, j, _ = self.call("POST", "/api/speech", {"engine": M.PARAKEET, "check": True})
-                self.assertEqual((c, j["using"], j["have"]), (200, M.PARAKEET, {"small.en": False, M.PARAKEET: True}))
+                self.assertEqual((c, j["using"], j["have"]), (200, M.PARAKEET, {"base.en": False, "tiny.en": False, "small.en": False, M.PARAKEET: True}))
                 again = M.Speech()
                 again.load()
                 self.assertEqual((again.engine, again.check), (M.PARAKEET, True))
@@ -7621,8 +8366,10 @@ def run_selftests():
                 self.assertEqual(self.call("POST", "/api/speech/install", {"what": M.PARAKEET})[0], 202)
                 self.assertEqual(started, [M.PARAKEET])
                 self.assertEqual(self.call("POST", "/api/speech/remove", {"what": "small.en"})[0], 400)
+                os.makedirs(M.own_whisper())
                 c, j, _ = self.call("POST", "/api/speech/remove", {"what": M.PARAKEET})
                 self.assertEqual((c, j["engine"], j["have"][M.PARAKEET]), (200, "usual", False))
+                self.assertEqual(os.listdir(M.speech_dir()), ["whisper"])
                 self.assertIsNone(M.READER.proc)
                 M.speech_refusal = lambda: "no"
                 self.assertEqual(self.call("GET", "/api/speech")[1]["why"], "no")
@@ -7636,11 +8383,117 @@ def run_selftests():
                 M.CFG.update(saved[9])
                 shutil.rmtree(root)
 
+        def test_own_whisper(self):
+            saved = (M.CONFIG_PATH, M.SPEECH, M.LEARN, M.WHISPER_DIR, M.WHISPER_MODELS, M.speech_refusal, M.stt_refusal, M.whisper_build,
+                     M.fetch_checked, M.shutil.which, M.SETUP, M.urllib.request.urlopen, dict(M.CFG))
+            root = tempfile.mkdtemp()
+            theirs = os.path.join(root, "nr")
+            built, fetched = [], []
+
+            def program(path, code=0):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as fh:
+                    fh.write("#!/bin/sh\nexit %d\n" % code)
+                os.chmod(path, 0o755)
+
+            def model(folder, name, data):
+                os.makedirs(os.path.join(folder, "models"), exist_ok=True)
+                with open(os.path.join(folder, "models", "ggml-%s.bin" % name), "wb") as fh:
+                    fh.write(data)
+
+            def fetch(url, dest, digest, size, moved, *more):
+                fetched.append(url.rsplit("/", 1)[1])
+                with open(dest, "wb") as fh:
+                    fh.write(b"good")
+            try:
+                M.CONFIG_PATH, M.SPEECH, M.LEARN, M.WHISPER_DIR = os.path.join(root, "piper_dashboard.conf"), M.Speech(), M.Learn(), theirs
+                M.speech_refusal = M.stt_refusal = lambda: ""
+                M.whisper_build = lambda folder: built.append(folder) or program(os.path.join(folder, "whisper-cli"))
+                M.fetch_checked, M.SETUP = fetch, M.Setup()
+                M.urllib.request.urlopen = lambda req, timeout=0: io.BytesIO(b"")
+                M.shutil.which = lambda n: None if n == "whisper-cli" else saved[9](n)
+                good = M.hashlib.sha1(b"good").hexdigest()
+                M.WHISPER_MODELS = {"base.en": {"sha1": good, "mb": 0}, "tiny.en": {"sha1": good, "mb": 0}}
+                M.CFG.update(workdir=os.path.join(root, "input"))
+                self.assertEqual(M.stt_engine(), (None, "Install a speech engine on Pi-Piper's Settings tab."))
+                self.assertEqual((M.SPEECH.view()["whisper"], M.SPEECH.view()["shared"]), ("build", []))
+                program(os.path.join(theirs, "whisper-cli"))
+                model(theirs, "base.en", b"good")
+                model(theirs, "tiny.en", b"damaged")
+                v = M.SPEECH.view()
+                self.assertEqual((v["whisper"], v["shared"], v["have"]["base.en"], v["using"]), ("copy", ["base.en", "tiny.en"], False, "base.en"))
+                self.assertEqual(self.call("POST", "/api/speech/remove", {"what": "base.en"})[0], 400)
+                M.SPEECH.install("base.en")
+                self.assertEqual((built, fetched), ([], []))
+                M.SPEECH.install("tiny.en")
+                self.assertEqual((built, fetched), ([], ["ggml-tiny.en.bin"]))
+                shutil.rmtree(theirs)
+                own = os.path.join(root, "speech", "whisper")
+                self.assertEqual(M.stt_engine(), ((os.path.join(own, "whisper-cli"), os.path.join(own, "models", "ggml-base.en.bin")), ""))
+                self.assertEqual(sorted(os.listdir(os.path.join(own, "models"))), ["ggml-base.en.bin", "ggml-tiny.en.bin"])
+                v = M.SPEECH.view()
+                self.assertEqual((v["whisper"], v["shared"], v["have"]["base.en"], v["have"]["tiny.en"], v["using"]), ("", [], True, True, "base.en"))
+                self.assertEqual(M.LEARN.exe(), os.path.join(own, "whisper-cli"))
+                self.assertEqual([m[0] for m in M.LEARN.models()], ["base.en", "tiny.en"])
+                self.assertEqual(self.call("POST", "/api/speech/remove", {"what": "base.en"})[0], 200)
+                self.assertEqual(M.SPEECH.view()["using"], "tiny.en")
+                self.assertEqual(self.call("POST", "/api/speech/remove", {"what": "tiny.en"})[0], 200)
+                self.assertFalse(os.path.exists(own))
+                program(os.path.join(theirs, "whisper-cli"), 1)
+                M.SPEECH.install("base.en")
+                self.assertEqual((built, sorted(os.listdir(own))), ([own], ["models", "whisper-cli"]))
+                M.speech_refusal = lambda: "PC only"
+                v = M.SPEECH.view()
+                self.assertEqual((v["why"], sorted(v["have"])), ("PC only", ["base.en", "tiny.en"]))
+                self.assertEqual(self.call("POST", "/api/speech/install", {"what": "small.en"})[0], 400)
+                M.stt_refusal = lambda: "too small"
+                v = M.SPEECH.view()
+                self.assertEqual((v["basic"], v["have"], v["using"]), ("too small", {}, ""))
+                self.assertEqual(self.call("POST", "/api/speech/install", {"what": "base.en"})[0], 400)
+            finally:
+                (M.CONFIG_PATH, M.SPEECH, M.LEARN, M.WHISPER_DIR, M.WHISPER_MODELS, M.speech_refusal, M.stt_refusal, M.whisper_build,
+                 M.fetch_checked, M.shutil.which, M.SETUP, M.urllib.request.urlopen) = saved[:12]
+                M.CFG.clear()
+                M.CFG.update(saved[12])
+                shutil.rmtree(root)
+
+        def test_whisper_build_tools(self):
+            saved = (M.shutil.which, M.run_cmd, M.os.access)
+            have, runs = set(), []
+            try:
+                M.shutil.which = lambda n: "/usr/bin/" + n if n in have else None
+                M.run_cmd = lambda cmd, timeout, percent=None, stall=120: runs.append(cmd)
+                with self.assertRaisesRegex(RuntimeError, "install them first"):
+                    M.whisper_tools()
+                have.update(("apt-get", "systemd-run"))
+                for writable, first in ((True, "env"), (False, "systemd-run")):
+                    M.os.access = lambda path, mode, writable=writable: writable
+                    with self.assertRaisesRegex(RuntimeError, "still missing"):
+                        M.whisper_tools()
+                    self.assertEqual([c[0] for c in runs], [first, first])
+                    self.assertEqual((runs[0][-1], runs[1][-4:]), ("update", ["build-essential", "cmake", "git", "ca-certificates"]))
+                    runs.clear()
+                have.update(M.WHISPER_TOOLS)
+                M.whisper_tools()
+                self.assertEqual(runs, [])
+            finally:
+                M.shutil.which, M.run_cmd, M.os.access = saved
+
+        def test_build_progress_shows_percent(self):
+            seen, saved = [], M.job_set
+            try:
+                M.job_set = lambda **kw: seen.append(kw.get("bar", ""))
+                M.run_cmd(["sh", "-c", "echo '[ 40%] Building'; sleep 1.3; echo '[100%] Built'"], 20, re.compile(r"\[\s*(\d{1,3})%\]"))
+            finally:
+                M.job_set = saved
+            self.assertTrue(any(" 40%" in b for b in seen), seen)
+
         def test_speech_download(self):
             root = tempfile.mkdtemp()
-            saved = M.urllib.request.urlopen
+            saved, waits = M.urllib.request.urlopen, M.FETCH_WAITS
             dest = os.path.join(root, "model")
             moved = []
+            M.FETCH_WAITS = (0,)
             try:
                 M.urllib.request.urlopen = lambda req, timeout=0: io.BytesIO(b"model")
                 M.fetch_checked("http://x.test/", dest, M.hashlib.sha256(b"model").hexdigest(), 5, moved.append)
@@ -7657,7 +8510,171 @@ def run_selftests():
                 self.assertEqual(os.listdir(root), ["model"])
                 self.assertFalse(M.FETCH_LOCK.locked())
             finally:
-                M.urllib.request.urlopen = saved
+                M.urllib.request.urlopen, M.FETCH_WAITS = saved, waits
+                shutil.rmtree(root)
+
+        def test_a_dropped_download_carries_on(self):
+            root = tempfile.mkdtemp()
+            saved = (M.urllib.request.urlopen, M.FETCH_WAITS, M.FETCH_PIECE, M.FETCH_TRIES)
+            dest, data = os.path.join(root, "m"), bytes(range(200)) * 5
+            good = M.hashlib.sha256(data).hexdigest()
+            asked, notes, moved, plan = [], [], [], []
+
+            class Reply(io.BytesIO):
+                def __init__(self, body, status, length):
+                    super().__init__(body)
+                    self.status, self.headers = status, {"Content-Length": str(length)}
+
+            def server(req, timeout=0):
+                have = int((req.get_header("Range") or "bytes=0-")[6:-1])
+                asked.append(have)
+                kind = plan.pop(0) if plan else "rest"
+                if kind == "down":
+                    raise urllib.error.URLError(OSError(101, "Network is unreachable"))
+                if kind == "whole":
+                    return Reply(data, 200, len(data))
+                if have >= len(data):
+                    raise urllib.error.HTTPError("http://x.test/", 416, "range", {}, io.BytesIO(b""))
+                body = data[have:have + kind] if isinstance(kind, int) else data[have:]
+                return Reply(body, 206 if have else 200, len(data) - have)
+
+            def get(**kw):
+                M.fetch_checked("http://x.test/m", dest, good, len(data), moved.append, None, kw.pop("keep", True), notes.append)
+            try:
+                M.urllib.request.urlopen, M.FETCH_WAITS, M.FETCH_PIECE, M.FETCH_TRIES = server, (0,), 64, 3
+                plan[:] = [300, "down", "down", 200]
+                get()
+                self.assertEqual((asked, sum(moved)), ([0, 300, 300, 300, 500], len(data)))
+                self.assertIn("the connection dropped at 0 MB; trying again", notes[0])
+                with open(dest, "rb") as fh:
+                    self.assertEqual(fh.read(), data)
+                os.unlink(dest)
+                for left, tries in ((b"", ["down"] * 3), (data[:100], ["down"] * 3)):
+                    with open(dest + ".part", "wb") as fh:
+                        fh.write(left)
+                    plan[:] = tries
+                    with self.assertRaisesRegex(ValueError, "Network is unreachable"):
+                        get()
+                    self.assertEqual(os.path.getsize(dest + ".part"), len(left))
+                asked.clear()
+                moved.clear()
+                get()
+                self.assertEqual((asked, sum(moved)), ([100], len(data)))
+                for left, first, want in ((data[:100], "whole", [100]), (data, "rest", [1000]), (b"x" * 100, "rest", [100, 0])):
+                    os.unlink(dest)
+                    with open(dest + ".part", "wb") as fh:
+                        fh.write(left)
+                    asked.clear()
+                    moved.clear()
+                    plan[:] = [first]
+                    get()
+                    self.assertEqual((asked, sum(moved), os.listdir(root)), (want, len(data), ["m"]))
+                os.unlink(dest)
+                halt = threading.Event()
+                for keep in (True, False):
+                    halt.clear()
+                    with self.assertRaises(M.Stopped):
+                        M.fetch_checked("http://x.test/m", dest, good, len(data), lambda n: halt.set(), halt, keep)
+                    self.assertEqual(os.listdir(root), ["m.part"] if keep else [])
+                full = OSError(M.errno.ENOSPC, "No space left on device")
+                M.urllib.request.urlopen = lambda req, timeout=0: (_ for _ in ()).throw(full)
+                with self.assertRaisesRegex(OSError, "No space"):
+                    get()
+            finally:
+                M.urllib.request.urlopen, M.FETCH_WAITS, M.FETCH_PIECE, M.FETCH_TRIES = saved
+                shutil.rmtree(root)
+
+        def test_kept_output_loads_after_the_data_folder_is_known(self):
+            with open(M.__file__, encoding="utf-8") as fh:
+                text = fh.read()
+            start = text[text.index("\ndef main("):]
+            self.assertLess(start.index("CFG.update(voices=a.voices"), start.index("SETUP.load()"))
+
+        def test_download_progress_text(self):
+            self.assertEqual(M.amount_text(271e6, 661e6, 0), "271 of 661 MB")
+            self.assertEqual(M.amount_text(271e6, 661e6, 45000), "271 of 661 MB, 45 KB/s, about 2 h 24 min left")
+            self.assertEqual(M.amount_text(600e6, 661e6, 2.5e6), "600 of 661 MB, 2.5 MB/s, about 24 s left")
+            self.assertEqual(M.amount_text(0, 661e6, 200000), "0 of 661 MB, 200 KB/s, about 55 min left")
+
+        def test_install_card(self):
+            saved = (M.SETUP, M.speech_refusal, M.stt_refusal, M.start_job, M.Setup.steps, dict(M.CFG), dict(M.JOB))
+            root = tempfile.mkdtemp()
+            did, broken = [], set()
+
+            def go(name):
+                M.job_log("doing " + name)
+                did.append(name)
+                if name in broken:
+                    raise RuntimeError(name + " broke")
+            fake = [(n, n.title(), "note", "sudo " + n, lambda n=n: go(n)) for n in ("one", "two", "three")]
+            try:
+                M.CFG.update(workdir=os.path.join(root, "input"))
+                M.speech_refusal = M.stt_refusal = lambda: ""
+                M.SETUP = M.Setup()
+                for what in M.SETUP_ALL:
+                    c, j, _ = self.call("GET", "/api/speech/setup?what=" + what)
+                    self.assertEqual((c, j["running"], j["installed"], {s["state"] for s in j["steps"]}), (200, False, False, {""}))
+                    for step in j["steps"]:
+                        self.assertEqual(subprocess.run(["bash", "-n", "-c", step["cmd"]], capture_output=True).returncode, 0, step["cmd"])
+                self.assertIn("python3-venv", M.SETUP.view(M.PARAKEET)["steps"][1]["cmd"])
+                self.assertIn("-C - ", M.SETUP.view(M.PARAKEET)["steps"][4]["cmd"])
+                self.assertEqual(self.call("GET", "/api/speech/setup?what=x")[0], 400)
+                self.assertEqual(self.call("GET", "/api/speech/setup?what=parakeet", auth=False)[0], 401)
+                M.Setup.steps = lambda me, what: fake
+                broken.add("two")
+                with self.assertRaisesRegex(RuntimeError, "Step 2, Two, failed: two broke"):
+                    M.SPEECH.install(M.PARAKEET)
+                v = M.SETUP.view(M.PARAKEET)
+                self.assertEqual([s["state"] for s in v["steps"]], ["ok", "fail", ""])
+                self.assertEqual(v["steps"][1]["out"], ["doing two", "Failed: two broke"])
+                for step, code in (("three", 400), ("two", 202), ("nine", 400), ([], 400)):
+                    M.start_job = lambda *a: True
+                    self.assertEqual(self.call("POST", "/api/speech/install", {"what": M.PARAKEET, "step": step})[0], code, step)
+                again = M.Setup()
+                again.load()
+                self.assertEqual(again.kept, M.SETUP.kept)
+                again.kept[M.PARAKEET]["two"]["state"] = "running"
+                again.save()
+                again.kept = {}
+                again.load()
+                self.assertEqual(again.kept[M.PARAKEET]["two"]["state"], "stopped")
+                self.assertIn("restarted", again.kept[M.PARAKEET]["two"]["out"][-1])
+                broken.clear()
+                did.clear()
+                M.SETUP.stop.set()
+                with self.assertRaisesRegex(M.Stopped, "Stopped before step 2"):
+                    M.SETUP.run(M.PARAKEET)
+                M.SETUP.stop.clear()
+                M.SETUP.run(M.PARAKEET)
+                self.assertEqual(did, ["two", "three"])
+                self.assertEqual([s["state"] for s in M.SETUP.view(M.PARAKEET)["steps"]], ["ok"] * 3)
+                M.SETUP.run(M.PARAKEET, "one")
+                self.assertEqual(did, ["two", "three", "one"])
+                fake[0] = ("one", "One", "", "", lambda: [M.job_log("line %d" % n) for n in range(M.SETUP_LINES + 50)])
+                M.SETUP.run(M.PARAKEET, "one")
+                out = M.SETUP.view(M.PARAKEET)["steps"][0]["out"]
+                self.assertEqual((len(out), out[-1]), (M.SETUP_LINES, "line %d" % (M.SETUP_LINES + 49)))
+                M.JOB.update(kind="speech engine", name=M.PARAKEET, state="running")
+                self.assertEqual(self.call("GET", "/api/speech")[1]["running"], M.PARAKEET)
+                c, j, _ = self.call("POST", "/api/speech/stop", {"what": M.PARAKEET})
+                self.assertEqual((c, j["stopping"], M.SETUP.stop.is_set()), (200, True, True))
+                self.assertEqual(self.call("POST", "/api/speech/clear", {"what": M.PARAKEET})[0], 400)
+                M.JOB.update(state="idle")
+                part = os.path.join(M.speech_dir(), M.PARAKEET)
+                os.makedirs(part)
+                c, j, _ = self.call("POST", "/api/speech/clear", {"what": M.PARAKEET})
+                self.assertEqual((c, {s["state"] for s in j["steps"]}, os.path.exists(part)), (200, {""}, False))
+                with open(M.SETUP.path(), "w") as fh:
+                    fh.write('{"parakeet": {"one": {"state": "ok"}}, "tiny.en": 5}')
+                again = M.Setup()
+                again.load()
+                self.assertEqual(again.kept, {})
+            finally:
+                M.SETUP, M.speech_refusal, M.stt_refusal, M.start_job, M.Setup.steps = saved[:5]
+                M.CFG.clear()
+                M.CFG.update(saved[5])
+                M.JOB.clear()
+                M.JOB.update(saved[6])
                 shutil.rmtree(root)
 
         def test_credits(self):
@@ -8081,6 +9098,7 @@ def main():
                venv=a.venv, voices_base=a.voices_base, radio_nodes=nodes,
                radio_sounds=a.radio_sounds, radio_max_seconds=max(1, a.radio_max_seconds),
                asterisk=a.asterisk)
+    SETUP.load()
     if not try_import_engine(a.venv):
         for v in find_legacy_venvs():
             if try_import_engine(v):

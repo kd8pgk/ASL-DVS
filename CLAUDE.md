@@ -10,6 +10,22 @@
   the uninstaller) serve both builds. When a pi02w change needs one of them,
   say so before changing it.
 
+## App groups
+
+- All the apps work together, but they fall into groups (the owner's division,
+  2026-12-26). Split work along these lines:
+  - **Node control:** Node Controller, SysMon, Node Monitor.
+  - **Talk:** Node Talker, Last Heard. A light node may have only this group.
+  - **Record and text:** Node Recorder, Pi-Piper, with Pibrary for storage. Each
+    must also work alone; the usual set-up is this group plus Node Talker or
+    Last Heard.
+- A link to a tool in another group is an extra. When that tool is missing or
+  stopped, the feature uses another source or says what it needs; the rest of
+  the tool keeps working.
+- **Node Recorder records; Pi-Piper does the text** (the owner's choice,
+  2026-12-26). New speech-to-text and transcript work goes into Pi-Piper. Node
+  Recorder's own is removed once Pi-Piper has it.
+
 ## Archived: Node Talker for AMP
 
 - **`amp_nodetalker_v*.py` is archived (2026-11-13).** No development until the
