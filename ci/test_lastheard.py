@@ -3897,6 +3897,104 @@ class PauseCase(unittest.TestCase):
             self.assertIn(bit, page)
 
 
+class LocalCallers(unittest.TestCase):
+    def setUp(self):
+        self.s = lh.default_settings()
+        for nid, nd in self.s["networks"].items():
+            nd["enabled"] = nid in ("tgif", "aslfav")
+        self.s["networks"]["aslfav"]["tgs"] = "45192, 51234, 3012345"
+        self.who = lh.Callers()
+        self.keyp = os.path.join(TMP, "callers.key")
+        with open(self.keyp, "w") as fh:
+            fh.write("k" * 64)
+        for name, fake in (("CALLERS", self.who), ("NC_KEY_PATH", self.keyp)):
+            p = unittest.mock.patch.object(lh, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("settings", self.s), ("views", {}), ("leaving", {})):
+            p = unittest.mock.patch.object(lh.HUB, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_only_what_is_connected_is_wanted(self):
+        fav = {"lists": {"ASL": ["45192"]}, "servers": []}
+        with unittest.mock.patch.object(lh, "tune_now", lambda s, f, st: {"tgif": "31665"} if st else {}):
+            self.assertEqual(lh.callers_want(self.s, fav, {"links": ["45192", "9999"]}, ["51234", "9999"]),
+                             {"tgif": {"31665"}, "aslfav": {"51234"}})
+            self.assertEqual(lh.callers_want(self.s, fav, {}, []), {})
+            self.s["networks"]["aslfav"]["enabled"] = False
+            self.assertEqual(lh.callers_want(self.s, fav, {}, ["51234"]), {})
+
+    def test_rows_of_the_wanted_group_are_kept(self):
+        self.who.set_want({"tgif": {"31665"}})
+        row = {"k": "a", "t": 1000, "call": "n8fal", "name": "John", "tg": "31665", "dur": None, "live": True}
+        self.who.note("tgif", row)
+        self.who.note("tgif", dict(row, k="b", tg="91"))
+        self.who.note("aslfav", dict(row, k="c"))
+        self.assertEqual(self.who.since(1001), [{"n": "tgif", "tg": "31665", "call": "N8FAL", "name": "John", "start": 1000, "end": 0, "src": ""}])
+        self.who.note("tgif", dict(row, live=False, dur=12, name=""))
+        self.assertEqual([(r["end"], r["name"]) for r in self.who.since(1001)], [(1012, "John")])
+        self.assertEqual(self.who.since(1013), [])
+        for n in range(lh.CALLERS_KEEP + 5):
+            self.who.note("tgif", dict(row, k=str(n)))
+        self.assertEqual(len(self.who.rows), lh.CALLERS_KEEP)
+
+    def test_feeds_run_for_the_asker_and_stop_after(self):
+        started = []
+
+        class Fake(lh.Feed):
+            def run(self):
+                started.append((self.nid, self.nd["tgs"], self.nd["poll"]))
+                self.stopping.wait(30)
+        types = {nd["type"] for nd in self.s["networks"].values()}
+        old = dict(lh.FEEDS)
+        lh.FEEDS.clear()
+        try:
+            with unittest.mock.patch.dict(lh.FEED_CLASSES, {t: Fake for t in types}), \
+                    unittest.mock.patch.object(lh, "cached_status", lambda: {"mode": "ASL", "links": []}), \
+                    unittest.mock.patch.object(lh, "fav_nc", lambda s=None: None), \
+                    unittest.mock.patch.object(lh, "views_changed", lh.start_feeds):
+                lh.start_feeds()
+                self.assertEqual(lh.FEEDS, {})
+                self.who.ask(["51234", "x", 5, "9" * 8])
+                lh.callers_step()
+                lh.callers_step()
+                self.assertTrue(wait_for(lambda: started == [("aslfav", "51234", 5)]), started)
+                q = lh.HUB.add_client(("nets", ("aslfav",)))
+                lh.start_feeds()
+                self.assertTrue(wait_for(lambda: started[1:] == [("aslfav", "45192, 51234, 3012345", 5)]), started)
+                lh.HUB.drop_client(q)
+                lh.HUB.leaving.clear()
+                self.who.until = -1e9
+                lh.callers_step()
+                self.assertEqual((lh.FEEDS, self.who.nets()), ({}, set()))
+        finally:
+            for f in list(lh.FEEDS.values()):
+                f.stop()
+            lh.FEEDS.clear()
+            lh.FEEDS.update(old)
+
+    def test_the_route_needs_the_key(self):
+        srv = lh.Server(("127.0.0.1", 0), lh.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.who.set_want({"tgif": {"31665"}})
+        self.who.note("tgif", {"k": "a", "t": 1000, "call": "N8FAL", "name": "John", "tg": "31665", "dur": 5, "live": False})
+        for headers, code in (({}, 403), ({"X-ASL-DVS-Local-Key": "x" * 64}, 403), ({"X-Requested-With": "XMLHttpRequest"}, 403),
+                              ({"X-ASL-DVS-Local-Key": "k" * 64, "X-Forwarded-For": "192.0.2.1"}, 403),
+                              ({"X-ASL-DVS-Local-Key": "k" * 64}, 200)):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("POST", "/api/local/callers", json.dumps({"since": 900, "nodes": ["51234"]}), headers)
+            r = c.getresponse()
+            body = json.loads(r.read())
+            c.close()
+            self.assertEqual(r.status, code, headers)
+            self.assertEqual(self.who.on(), code == 200)
+        self.assertEqual(body["callers"], [{"tg": "31665", "call": "N8FAL", "name": "John", "start": 1000, "end": 1005, "src": "",
+                                            "net": "TGIF", "type": "tgif"}])
+
+
 class AuditFixes(unittest.TestCase):
     def test_a_damaged_settings_file_is_kept(self):
         for text in ('{"networks": {"tgif": ', "[1, 2]", "null"):

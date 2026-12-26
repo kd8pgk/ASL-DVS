@@ -28,8 +28,8 @@ from collections import OrderedDict, deque
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.83.2"
-DATE_STR = "2026-12-22"
+VERSION = "0.84.0"
+DATE_STR = "2026-12-26"
 APP_NAME = "Last Heard"
 PORT = 8992
 
@@ -1930,6 +1930,71 @@ class ActiveFeed:
         return out
 
 
+CALLERS_ASK_SEC = 45
+CALLERS_STEP_SEC = 3
+CALLERS_KEEP = 200
+CALLERS_NODES = 50
+
+
+class Callers:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = OrderedDict()
+        self.want = {}
+        self.nodes = frozenset()
+        self.until = -1e9
+        self.asked = threading.Event()
+
+    def on(self, now=None):
+        return (time.monotonic() if now is None else now) < self.until
+
+    def ask(self, nodes, now=None):
+        nodes = nodes if isinstance(nodes, list) else []
+        nodes = frozenset(n for n in nodes[:CALLERS_NODES] if isinstance(n, str) and n.isdigit() and len(n) <= 7)
+        was = self.on(now)
+        self.until = (time.monotonic() if now is None else now) + CALLERS_ASK_SEC
+        if not was or nodes != self.nodes:
+            self.nodes = nodes
+            self.asked.set()
+
+    def set_want(self, want):
+        with self.lock:
+            changed, self.want = want != self.want, want
+        return changed
+
+    def nets(self):
+        with self.lock:
+            return set(self.want)
+
+    def feed(self, nid, nd, shown):
+        with self.lock:
+            nodes = self.want.get(nid)
+        if not nodes or nd.get("type") != "aslnodes":
+            return nd
+        return dict(nd, poll=ASL_KEYED_EVERY, tgs=nd.get("tgs") if shown else ", ".join(sorted(nodes)))
+
+    def note(self, nid, row):
+        call, tg = str(row.get("call") or "").strip().upper(), str(row.get("tg", "")).strip().upper()
+        with self.lock:
+            if not call or not row.get("t") or row.get("wait") or tg not in self.want.get(nid, ()):
+                return
+            key = (nid, row.get("k"))
+            old = self.rows.get(key, {})
+            live, dur = bool(row.get("live")), row.get("dur")
+            end = row["t"] + dur if dur is not None else 0 if live else old.get("end") or (time.time() if old else row["t"])
+            self.rows[key] = {"n": nid, "tg": tg, "call": call, "name": str(row.get("name") or "") or old.get("name", ""),
+                              "start": row["t"], "end": 0 if live else end, "src": str(row.get("src") or "")}
+            while len(self.rows) > CALLERS_KEEP:
+                self.rows.popitem(last=False)
+
+    def since(self, when):
+        with self.lock:
+            return [dict(r) for r in self.rows.values() if (r["end"] or r["start"] + LIVE_SWEEP_SEC) >= when]
+
+
+CALLERS = Callers()
+
+
 class Hub:
     def __init__(self):
         self.lock = threading.RLock()
@@ -1977,6 +2042,7 @@ class Hub:
         return dict(row)
 
     def ingest(self, nid, row):
+        CALLERS.note(nid, row)
         if not row.get("tgname"):
             n = self.tgnames.get(nid, {}).get(str(row.get("tg", "")))
             if n:
@@ -2083,6 +2149,8 @@ class Hub:
         self.broadcast({"e": "st", "n": nid, "s": st})
 
     def set_board(self, nid, rows):
+        for r in rows:
+            CALLERS.note(nid, r)
         with self.lock:
             for r in rows:
                 if r.get("live"):
@@ -5004,6 +5072,9 @@ def start_feeds():
             wanted = list(OrderedDict.fromkeys(wanted))
             nets = {nid: dict(s["networks"].get(nid, {})) for nid in wanted}
             dem = HUB.demand()
+        nets = {nid: CALLERS.feed(nid, nd, dem is None or nid in dem) for nid, nd in nets.items()}
+        if dem is not None:
+            dem = dem | CALLERS.nets()
         for nid in list(FEEDS):
             if nid not in wanted or FEEDS[nid].nd != nets.get(nid) or (dem is not None and nid not in dem):
                 FEEDS.pop(nid).stop()
@@ -5067,6 +5138,43 @@ def housekeeping_loop():
             HUB.sweep_live()
         except Exception as e:
             log("sweep: %s", e)
+
+
+def callers_want(settings, fav, status, nodes=()):
+    out = {nid: {tg.upper()} for nid, tg in tune_now(settings, fav, status).items()}
+    for nid, nd in settings["networks"].items():
+        if nd.get("type") == "aslnodes" and nd.get("enabled"):
+            hit = {n for n in split_list(nd.get("tgs")) if n in nodes}
+            if hit:
+                out[nid] = hit
+    return out
+
+
+def callers_step():
+    want = {}
+    if CALLERS.on():
+        with HUB.lock:
+            settings = _deepcopy(HUB.settings)
+        status = cached_status()
+        want = callers_want(settings, fav_nc(settings), status, CALLERS.nodes)
+        if not status and not want:
+            return
+    if CALLERS.set_want(want):
+        views_changed()
+
+
+def callers_loop():
+    while True:
+        CALLERS.asked.wait()
+        while True:
+            CALLERS.asked.clear()
+            try:
+                callers_step()
+            except Exception as e:
+                log("callers: %s", e)
+            if not CALLERS.on() and not CALLERS.nets():
+                break
+            CALLERS.asked.wait(CALLERS_STEP_SEC)
 
 
 NC_SKIP_TGS = {"4000"}
@@ -6692,6 +6800,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urllib.parse.urlsplit(self.path).path
         body = self._read_json()
+        if path == "/api/local/callers":
+            self.local_callers(body or {})
+            return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self._json(403, {"ok": False, "error": "Missing X-Requested-With header."})
             return
@@ -6701,6 +6812,31 @@ class Handler(BaseHTTPRequestHandler):
         need, name = POST_ROUTES.get(path, ("auth", ""))
         if self._guard(need):
             getattr(self, name)(body) if name else self._json(404, {"ok": False, "error": "Not found."})
+
+    def _local_allowed(self):
+        peer = _parse_ip(self._peer())
+        sent = self.headers.get("X-ASL-DVS-Local-Key", "")
+        key = _read_nc_key()
+        if peer is None or not peer.is_loopback or self._proxied() or len(key) < 32 or not sent \
+                or not secrets.compare_digest(sent.encode("utf-8", "replace"), key.encode("ascii", "replace")):
+            log_event("Local API: refused a request from %s" % self._ip(), "warn")
+            self._json(403, {"ok": False, "error": "Forbidden"})
+            return False
+        return True
+
+    def local_callers(self, body):
+        if not self._local_allowed():
+            return
+        since = body.get("since")
+        CALLERS.ask(body.get("nodes"))
+        with HUB.lock:
+            nets = {nid: nd.get("name") or nid for nid, nd in HUB.settings["networks"].items()}
+            types = {nid: nd.get("type") for nid, nd in HUB.settings["networks"].items()}
+        rows = CALLERS.since(since if type(since) in (int, float) else 0)
+        for r in rows:
+            nid = r.pop("n")
+            r.update(net=nets.get(nid, nid), type=types.get(nid) or "")
+        self._json(200, {"ok": True, "watching": sorted(nets.get(n, n) for n in CALLERS.nets()), "callers": rows})
 
     def post_login(self, body):
         ip = self._ip()
@@ -8189,6 +8325,7 @@ def run_server(port):
     threading.Thread(target=tgnames_loop, daemon=True, name="tgnames").start()
     threading.Thread(target=nc_sync_loop, daemon=True, name="ncsync").start()
     threading.Thread(target=follow_loop, daemon=True, name="follow").start()
+    threading.Thread(target=callers_loop, daemon=True, name="callers").start()
     threading.Thread(target=housekeeping_loop, daemon=True, name="housekeeping").start()
     log_event("%s v%s on %s port %d" % (APP_NAME, VERSION, scheme, port), "ok")
     sd_notify("READY=1")

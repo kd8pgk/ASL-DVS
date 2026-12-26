@@ -1,6 +1,13 @@
 # Last Heard changelog
 
-Current file: `lastheard_v0_83_2_20261225.py`. Newest entries first.
+Current file: `lastheard_v0_84_0_20261226.py`. Newest entries first.
+
+## 0.84.0 (2026-12-26)
+
+- **Callers for Pi-Piper.** A new local route, `/api/local/callers`, tells Pi-Piper 0.16.0 who has been talking on what this node is connected to: the tuned talkgroup, and the stations behind a linked AllStarLink favorite. It answers only on this computer and only with the suite's local key.
+- **Feeds run while Pi-Piper asks,** also with no Last Heard page open, and only for what is connected. They pause again 45 seconds after it stops asking.
+- **AllStarLink stats are read only for a linked favorite that keyed up in the last 10 minutes,** every 5 seconds (less often with Low bandwidth on). A quiet channel loads nothing.
+- Without Pi-Piper nothing changes.
 
 ## 0.83.2 (2026-12-25)
 

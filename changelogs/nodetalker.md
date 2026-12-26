@@ -1,6 +1,11 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_20_20261225.py`. Newest entries first.
+Current file: `nodetalker_v0_17_21_20261226.py`. Newest entries first.
+
+## 0.17.21 (2026-12-26)
+
+- **Who keyed up, for Pi-Piper.** A new local route, `/api/local/keyups`, lists the last key-ups with their start, end and node, and says whether it was a linked node, EchoLink, a bridge or a radio on this node. EchoLink stations come with their call sign. It answers only on this computer and only with the suite's local key.
+- It uses the key-up state Node Talker already reads from Asterisk, so it adds no work when nobody asks.
 
 ## 0.17.20 (2026-12-25)
 

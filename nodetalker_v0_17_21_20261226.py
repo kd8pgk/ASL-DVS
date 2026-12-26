@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.20"
+VERSION = "0.17.21"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -2623,6 +2623,33 @@ def _ami_parse_keyed(lines):
     return rx or bool(links), ("local" if rx else (links[0] if links else ""))
 
 
+KEYLOG_KEEP = 200
+
+
+class KeyLog:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = deque(maxlen=KEYLOG_KEEP)
+
+    def note(self, keyed, node, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            last = self.items[-1] if self.items else None
+            if last is not None and not last["end"]:
+                if keyed and last["node"] == node:
+                    return
+                last["end"] = now
+            if keyed:
+                self.items.append({"start": now, "end": 0.0, "node": node})
+
+    def since(self, when):
+        with self.lock:
+            return [dict(k) for k in self.items if not k["end"] or k["end"] >= when]
+
+
+KEYLOG = KeyLog()
+
+
 class KeyedWatch:
     def __init__(self):
         self.lock = threading.Lock()
@@ -2731,6 +2758,7 @@ class KeyedWatch:
             was = self.ok
             self.ok, self.error, self.keyed, self.partial = False, error, False, False
             pre, self.pre = self.pre, None
+        KEYLOG.note(False, "")
         if was and pre is not None and time.monotonic() - pre["last"] > ACTIVE_HOLD_SEC:
             self._finish_audio(pre)
         if was:
@@ -2767,6 +2795,7 @@ class KeyedWatch:
                 if first:
                     log_event(f"Key-up state from Asterisk (AMI {AMI_HOST}:{AMI_PORT}): kerchunks and busy follow key-ups", "ok")
                 self.update(keyed, who, time.monotonic())
+                KEYLOG.note(keyed, who)
                 if not self._wanted(time.monotonic()):
                     return
                 self.poll_now.wait(AMI_POLL_SEC)
@@ -7345,6 +7374,33 @@ def local_tune(b):
         return fav_connect(i)
     log_event(f"Local tool asks to tune {str(b.get('mode'))[:10]} {str(b.get('num'))[:20]}", "info")
     return tune_connect({k: b.get(k) for k in ("mode", "num", "net", "label", "module")})
+
+
+def keyup_kind(node, bridges):
+    if node == "local":
+        return "local"
+    for kind in ("digital", "m17", "svx", "zello"):
+        if node and node == bridges.get(kind):
+            return kind
+    if len(node) == 7 and node.startswith("3"):
+        return "echolink"
+    return "private" if is_private(node) else "asl"
+
+
+def echolink_call(node):
+    num = str(int(node[1:]))
+    return next((text.split(" \u00b7 ", 1)[1] for n, text, _ in _echodb_rows()[0] if n == num and " \u00b7 " in text), "")
+
+
+def local_keyups(since):
+    bridges = bridge_nodes()
+    keyups = KEYLOG.since(since)
+    for k in keyups:
+        k["kind"] = keyup_kind(k["node"], bridges)
+        k["call"] = echolink_call(k["node"]) if k["kind"] == "echolink" else ""
+        k["start"], k["end"] = round(k["start"], 2), round(k["end"], 2)
+    state = KEYED.state()
+    return {"ok": True, "ready": state["ok"], "reason": state["error"], "keyups": keyups}
 
 
 def local_tune_status():
@@ -15244,6 +15300,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, clip[2], "application/octet-stream",
                    {"X-Clip-Id": str(clip[0]), "X-Clip-Time": "%.1f" % clip[1]})
 
+    def _local_keyups(self):
+        if not self._local_allowed():
+            return
+        body = self._read_json()
+        since = body.get("since", 0) if isinstance(body, dict) else 0
+        self._json(200, local_keyups(since if type(since) in (int, float) else 0))
+
     def _local_action(self):
         if not self._local_allowed():
             return
@@ -15276,6 +15339,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/local/rx":
             self._local_rx()
+            return
+        if path == "/api/local/keyups":
+            self._local_keyups()
             return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self.close_connection = True

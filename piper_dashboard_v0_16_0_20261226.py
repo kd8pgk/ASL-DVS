@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 
 import argparse
 import configparser
@@ -686,25 +686,25 @@ TOOLS_DIR = os.environ.get("NODETALKER_TOOLS_DIR", "/run/asl_dvs/tools")
 LOCAL_KEY_PATH = os.environ.get("NODETALKER_LOCAL_KEY", "/etc/asl_dvs/local_api.key")
 
 
-def talker_call(path, body, ctype, timeout=20):
-    info = tool_ports(TOOLS_DIR).get("nodetalker")
+def tool_call(tool, name, path, body, ctype, timeout=20):
+    info = tool_ports(TOOLS_DIR).get(tool)
     if not info:
-        return False, {"error": "Node Talker is not running on this node."}
+        return False, {"error": "%s is not running on this node." % name, "off": True}
     try:
         with open(LOCAL_KEY_PATH, "r", encoding="ascii") as f:
             key = f.read().strip()
     except (OSError, UnicodeDecodeError):
-        return False, {"error": "No local key yet: open Node Talker once, then try again."}
+        return False, {"error": "No local key yet: open %s once, then try again." % name}
     try:
         conn = http.client.HTTPConnection("127.0.0.1", info["port"], timeout=timeout)
         try:
             conn.request("POST", path, body, {"Content-Type": ctype, "X-ASL-DVS-Local-Key": key})
             resp = conn.getresponse()
-            raw = resp.read(65536)
+            raw = resp.read(262144)
         finally:
             conn.close()
     except (OSError, http.client.HTTPException) as e:
-        return False, {"error": "Node Talker did not answer: %s" % e}
+        return False, {"error": "%s did not answer: %s" % (name, e)}
     try:
         d = json.loads(raw.decode("utf-8"))
         d = d if isinstance(d, dict) else {}
@@ -712,11 +712,15 @@ def talker_call(path, body, ctype, timeout=20):
         d = {}
     msg = str(d.get("message") or d.get("error") or "")
     if resp.status == 404 or "X-Requested-With" in msg:
-        return False, {"error": "Update Node Talker: this version cannot take audio."}
+        return False, {"error": "Update %s: this version cannot do that." % name, "old": True}
     ok = resp.status == 200 and bool(d.get("ok"))
     if not ok:
-        d["error"] = msg or "Node Talker answered HTTP %d" % resp.status
+        d["error"] = msg or "%s answered HTTP %d" % (name, resp.status)
     return ok, d
+
+
+def talker_call(path, body, ctype, timeout=20):
+    return tool_call("nodetalker", "Node Talker", path, body, ctype, timeout)
 
 
 RADIO_TX_PEAK = 16384.0
@@ -1050,6 +1054,7 @@ class CallFinder:
         self.world = WorldList()
         self.heard = {}
         self.learned = {}
+        self.by = ""
 
     def pieces(self, words, n):
         word, low = words[n], words[n].lower()
@@ -1156,10 +1161,13 @@ class CallFinder:
     def follow_up(self, text):
         for phrase, call in self.learned.items():
             said = r"\b" + r"[\s,.;:!?-]+".join(map(re.escape, phrase.split())) + r"\b(?! \([A-Z0-9]+\?\))"
-            text = re.sub(said, lambda m, c=call: "%s (%s?)" % (m.group(), c), text, flags=re.I)
+            text = re.sub(said, lambda m, c=call: "%s (%s%s)" % (m.group(), c, self.mark(c)), text, flags=re.I)
         for _a, b, call, _g in reversed(self.sound_like(text)):
-            text = text[:b] + " (%s?)" % call + text[b:]
+            text = text[:b] + " (%s%s)" % (call, self.mark(call)) + text[b:]
         return text
+
+    def mark(self, call):
+        return "" if call == self.by else "?"
 
     def sound_like(self, text):
         taken = [m.span() for m in WORD_RE.finditer(text) if self.whole(m.group().upper()) or m.group().upper() in Q_CODES]
@@ -1177,9 +1185,12 @@ class CallFinder:
                 found.append((a, b, near[0][1], True))
         return found
 
-    def fix(self, text, now):
+    def fix(self, text, now, by=""):
         self.book.refresh(now)
         self.world.refresh(now)
+        self.by = by
+        if by:
+            self.heard[by] = max(2, self.heard.pop(by, 0))
         spans = [m.span() for m in WORD_RE.finditer(text)]
         words = [text[a:b] for a, b in spans]
         words = ["W" if re.match("double[- ]", w, re.I) else "xray" if re.match("x[- ]", w, re.I) else w for w in words]
@@ -1194,9 +1205,10 @@ class CallFinder:
             if any(c.isupper() for c in word) and self.whole(word.upper()):
                 used.add(n)
                 changes.append((*spans[n], word.upper(), False))
-            elif re.fullmatch(r"[0-9][A-Z]{2,3}", word) and not CALL_NOT_SUFFIX.fullmatch(word[1:]) and self.book.tails.get(word):
+            elif re.fullmatch(r"[0-9][A-Z]{2,3}", word) and not CALL_NOT_SUFFIX.fullmatch(word[1:]) and (
+                    by.endswith(word) or self.book.tails.get(word)):
                 used.add(n)
-                changes.append((*spans[n], self.book.tails[word], True))
+                changes.append((*spans[n], by if by.endswith(word) else self.book.tails[word], True))
             elif word.isupper() and self.misheard(word):
                 used.add(n)
                 changes.append((*spans[n], self.misheard(word), True))
@@ -1205,7 +1217,7 @@ class CallFinder:
         notes = []
         for a, b, call, guess in sorted(changes, reverse=True):
             was = text[a:b]
-            if guess:
+            if guess and call != by:
                 text = text[:b] + " (%s?)" % call + text[b:]
                 continue
             near = "" if call in Q_CODES else self.alike(call)
@@ -1340,6 +1352,189 @@ def talker_clip(after, quiet=3, floor=750, net=False):
         return None, "Node Talker did not answer: %s" % e
 
 
+CALLER_KEEP_SEC = 150
+CALLER_JOIN_SEC = 1.0
+CALLER_LATE_SEC = 20
+CALLER_HUB_SEC = 600
+CALLER_ASK_EVERY = 10
+CALLER_BRIDGES = ("digital", "m17", "svx", "zello")
+CALLER_NOBODY = {"call": "", "name": "", "tag": "", "tip": "Nobody identified", "rank": 0}
+
+
+def astdb_card(node):
+    try:
+        with open(ASTDB_PATH, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith(node + "|"):
+                    parts = [" ".join(p.split())[:60] for p in line.split("|")] + ["", "", ""]
+                    return parts[1].upper()[:16], ", ".join(p for p in parts[2:4] if p)
+    except OSError:
+        pass
+    return "", ""
+
+
+def seconds(value):
+    return float(value) if type(value) in (int, float) and math.isfinite(value) else 0.0
+
+
+def overlap(a, b, start, end):
+    return min(b or end, end) - max(a, start)
+
+
+class WhoKeyed:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.on = True
+        self.keyups = []
+        self.rows = []
+        self.nodes = {}
+        self.notes = {"nodetalker": "off", "lastheard": "off"}
+        self.not_before = {}
+        self.cards = {}
+
+    def ask(self, tool, name, path, body):
+        now = time.monotonic()
+        if now < self.not_before.get(tool, 0):
+            return None
+        ok, d = tool_call(tool, name, path, json.dumps(body), "application/json", timeout=5)
+        self.notes[tool] = "" if ok else "old" if d.get("old") else "off" if d.get("off") else d["error"]
+        self.not_before[tool] = now + (0 if ok else 60 if d.get("old") else 10)
+        return d if ok else None
+
+    @staticmethod
+    def clean(items, words):
+        out = []
+        for d in items if isinstance(items, list) else []:
+            if isinstance(d, dict) and seconds(d.get("start")) > 0:
+                out.append(dict({w: " ".join(str(d.get(w) or "").split())[:60] for w in words},
+                                start=seconds(d["start"]), end=seconds(d.get("end"))))
+        return sorted(out, key=lambda k: k["start"])
+
+    def poll(self, heard=False):
+        if not self.on:
+            return
+        since = time.time() - CALLER_KEEP_SEC
+        d = self.ask("nodetalker", "Node Talker", "/api/local/keyups", {"since": since})
+        if d is not None:
+            now = time.time()
+            with self.lock:
+                self.keyups = self.clean(d.get("keyups"), ("node", "kind", "call"))
+                self.nodes.update({k["node"]: k["end"] or now for k in self.keyups if k["kind"] in ("asl", "echolink")})
+                self.nodes = {n: t for n, t in self.nodes.items() if now - t < CALLER_HUB_SEC}
+            if d.get("ready") is False:
+                self.notes["nodetalker"] = str(d.get("reason") or "Asterisk does not answer")[:200]
+        if heard:
+            d = self.ask("lastheard", "Last Heard", "/api/local/callers", {"since": since, "nodes": sorted(self.nodes)})
+            if d is not None:
+                with self.lock:
+                    self.rows = self.clean(d.get("callers"), ("net", "type", "tg", "call", "name", "src"))
+
+    def busy(self):
+        with self.lock:
+            return any(not k["end"] or time.time() - k["end"] < 40 for k in self.keyups)
+
+    def works(self):
+        return self.on and not (self.notes["nodetalker"] and self.notes["lastheard"])
+
+    def note(self):
+        talker, heard = self.notes["nodetalker"], self.notes["lastheard"]
+        if not self.on:
+            return ""
+        out = []
+        if not talker or not heard:
+            out.append("Who keyed up comes from %s." % " and ".join(
+                n for n, bad in (("Node Talker", talker), ("Last Heard", heard)) if not bad))
+        if talker and talker != "off":
+            out.append("Update Node Talker to see which linked node keyed up." if talker == "old"
+                       else "Node Talker cannot see key-ups: %s." % talker.rstrip("."))
+        if heard:
+            out.append({"old": "Update Last Heard for DMR callers and stations behind a hub.",
+                        "off": "Start Last Heard for DMR callers and stations behind a hub."}.get(heard, heard.rstrip(".") + "."))
+        return " ".join(out)
+
+    def card(self, node):
+        if node not in self.cards:
+            if len(self.cards) > 500:
+                self.cards.clear()
+            self.cards[node] = astdb_card(node)
+        return self.cards[node]
+
+    def keyup(self, start, end):
+        with self.lock:
+            best = max(self.keyups, key=lambda k: overlap(k["start"], k["end"], start, end), default=None)
+        return best if best and overlap(best["start"], best["end"], start, end) > -0.5 else None
+
+    def apart(self, end, start):
+        a, b = self.keyup(end - 1.0, end), self.keyup(start, start + 1.0)
+        if a is None or b is None or a["start"] == b["start"]:
+            return False
+        return a["node"] != b["node"] or b["kind"] in CALLER_BRIDGES or b["start"] - a["end"] >= CALLER_JOIN_SEC
+
+    def caller(self, key, start, end):
+        with self.lock:
+            rows, keyups = list(self.rows), list(self.keyups)
+        hub = key is not None and key["kind"] in ("asl", "echolink")
+        if hub:
+            rows = [r for r in rows if r["type"] == "aslnodes" and r["tg"] == key["node"] and r["src"] not in ("", key["node"])]
+        elif key is not None:
+            rows = [r for r in rows if r["type"] != "aslnodes"] if key["kind"] != "local" else []
+        found = {}
+        for n, r in enumerate(rows):
+            a, b = r["start"], r["end"]
+            if r["type"] == "aslnodes":
+                a, b = a - 4, b and max(a + 1, b - 3)
+            else:
+                if not b:
+                    ends = [x["start"] for x in rows[n + 1:] if x["tg"] == r["tg"] and x["start"] > a]
+                    ends += [k["end"] + 2 for k in keyups if k["kind"] in CALLER_BRIDGES and k["end"] >= a - 1 and k["start"] <= a + 5]
+                    b = min(ends, default=0)
+                a, b = a - 1, b and b + 2
+            same = overlap(a, b, start, end)
+            if same > found.get(r["call"], (0, None))[0]:
+                found[r["call"]] = (same, r)
+        best = sorted(found.values(), key=lambda f: -f[0])
+        if not best or best[0][0] < min(1.0, (end - start) * 0.3) or len(best) > 1 and best[1][0] > best[0][0] * 0.7:
+            return None
+        return best[0][1]
+
+    def who(self, start, end):
+        if not self.on:
+            return None
+        key = self.keyup(start, end)
+        row = self.caller(key, start, end)
+        if row and row["type"] == "aslnodes":
+            tip = "AllStarLink node %s through node %s%s. From Last Heard." % (
+                row["src"] or row["tg"], row["tg"], ", " + row["name"] if row["name"] else "")
+            return {"call": row["call"], "name": "", "tag": "node " + (row["src"] or row["tg"]), "tip": tip, "rank": 2}
+        if row:
+            return {"call": row["call"], "name": row["name"], "tag": "", "rank": 2,
+                    "tip": "Talkgroup %s on %s. From Last Heard." % (row["tg"], row["net"])}
+        if key is None:
+            return None
+        if key["kind"] == "local":
+            return {"call": "", "name": "", "tag": "local radio", "tip": "A radio on this node. From Node Talker.", "rank": 1}
+        if key["kind"] == "echolink":
+            num = str(int(key["node"][1:])) if key["node"].isdigit() else key["node"]
+            return {"call": key["call"], "name": "", "tag": "EchoLink " + num, "tip": "From Node Talker.", "rank": 1}
+        if key["kind"] == "private":
+            return {"call": "", "name": "", "tag": "node " + key["node"], "tip": "A private node. From Node Talker.", "rank": 1}
+        if key["kind"] == "asl":
+            call, where = self.card(key["node"])
+            return {"call": call, "name": "", "tag": "node " + key["node"], "rank": 1,
+                    "tip": "The linked node that keyed up%s. From Node Talker." % (": " + where if where else "")}
+        return None
+
+
+def said_by(by):
+    m = CALL_RULE.match(by["call"].lstrip("*")) if by else None
+    return m.group() if m else ""
+
+
+def settled(text, by):
+    call = said_by(by)
+    return text.replace("(%s?)" % call, "(%s)" % call) if call else text
+
+
 class Listener:
     def __init__(self):
         self.lock = threading.Lock()
@@ -1362,6 +1557,8 @@ class Listener:
         self.filter = RepeatFilter()
         self.calls = True
         self.finder = CallFinder()
+        self.who = WhoKeyed()
+        self.watcher = None
         self.skipped = {"kerchunks": 0, "repeats": 0, "last": ""}
 
     def view(self, after):
@@ -1373,8 +1570,17 @@ class Listener:
             if not self.paused and (self.thread is None or not self.thread.is_alive()):
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
-            return {"available": True, "reason": self.note, "now": time.time(), "paused": self.paused,
+            if self.who.on and not self.paused and (self.watcher is None or not self.watcher.is_alive()):
+                self.watcher = threading.Thread(target=self.watch, daemon=True)
+                self.watcher.start()
+            fresh = time.time() - CALLER_KEEP_SEC
+            return {"available": True, "reason": self.note, "now": time.time(), "paused": self.paused, "who": self.who.note(),
+                    "late": [{k: i[k] for k in ("id", "by", "cont", "text", "note")} for i in self.items
+                             if i["end"] > fresh and i["state"] == "done" and not i["more"]],
                     "skipped": dict(self.skipped), "calls": {"node": len(self.finder.book.calls), "dmr": len(self.finder.world.codes)}, "items": [dict(i) for i in self.items if i["id"] >= after]}
+
+    def set(self, data):
+        self.talk, self.repeats, self.calls, self.who.on = data["talk"], data["repeats"], data["calls"], data["who"]
 
     def pause(self, paused):
         with self.lock:
@@ -1390,6 +1596,30 @@ class Listener:
         while not self.paused:
             if not self.step():
                 time.sleep(STT_POLL_SEC)
+
+    def watch(self):
+        turn = 0
+        while not self.paused and self.who.on:
+            self.who.poll(heard=turn % CALLER_ASK_EVERY == 0 or self.who.busy())
+            self.settle()
+            turn += 1
+            time.sleep(2)
+
+    def settle(self):
+        now = time.time()
+        with self.lock:
+            items = [i for i in self.items if now - i["end"] < CALLER_KEEP_SEC - 30]
+        for item in items:
+            by = self.who.who(item["time"], item["end"])
+            with self.lock:
+                old = item["by"]
+                if by is None and old is None and now - item["end"] > CALLER_LATE_SEC and self.who.works():
+                    by = CALLER_NOBODY
+                if by is None or by == old or old and by["rank"] < old["rank"]:
+                    continue
+                item["by"] = by
+                if item["state"] == "done" and not item["more"]:
+                    item["text"] = settled(item["text"], by)
 
     def fetch(self, after):
         extra = {"net": True} if self.net else {}
@@ -1429,7 +1659,7 @@ class Listener:
             return text, note
         if second.startswith("("):
             return text, note
-        fixed, why = self.finder.fix(second, time.monotonic())
+        fixed, why = self.finder.fix(second, time.monotonic(), self.finder.by)
         had = learn_calls(text)
         new = sorted(learn_calls(fixed) - had)
         if not new or any("(%s?)" % c in text for c in new):
@@ -1454,17 +1684,21 @@ class Listener:
         if end < self.since:
             self.after = cid
             return True
+        self.who.poll()
         while len(pcm) < STT_BATCH_BYTES:
             more = self.fetch(last)
             if more is None:
                 break
-            if len(pcm) + len(more[2]) > STT_BATCH_BYTES or (self.net and more[1] - end > STT_OVER_GAP_SEC):
+            self.who.poll()
+            if len(pcm) + len(more[2]) > STT_BATCH_BYTES or (self.net and more[1] - end > STT_OVER_GAP_SEC) or (
+                    self.who.on and self.who.apart(end, more[1])):
                 self.held = more
                 break
             last, end = more[0], more[1] + len(more[2]) / 16000.0
             pcm += more[2]
-        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting",
-                "cont": when - self.end <= STT_OVER_GAP_SEC}
+        item = {"id": cid, "time": when, "secs": round(len(pcm) / 16000.0, 1), "text": "", "state": "waiting", "end": round(end, 2),
+                "more": False, "note": "", "by": self.who.who(when, end),
+                "cont": when - self.end <= STT_OVER_GAP_SEC and not (self.who.on and self.who.apart(self.end, when))}
         self.end = end
         with self.lock:
             self.after = last
@@ -1489,13 +1723,13 @@ class Listener:
         if more:
             note = ""
             try:
-                text, note = self.finder.fix(text, time.monotonic())
+                text, note = self.finder.fix(text, time.monotonic(), said_by(item["by"]))
                 if time.time() - end < SPEECH_LATE_SEC:
                     text, note = self.second_look(pcm, raw, text, note)
                 text = self.finder.follow_up(text)
             finally:
                 with self.lock:
-                    item.update(text=MASK.hide(text), more=False, note=MASK.hide(note))
+                    item.update(text=settled(MASK.hide(text), item["by"]), more=False, note=MASK.hide(note))
         if state != "failed":
             self.journal(when, end, raw, text if raw else "", "repeat" if state == "dropped" else "")
         return True
@@ -2475,7 +2709,7 @@ PHONE_AGENT = re.compile(r"Android|iPhone|iPad|iPod|Mobile", re.I)
 RECORDER_CONF = os.environ.get("PIPER_RECORDER_CONF", "/etc/asl_dvs/noderecorder/noderecorder.conf")
 RECORDER_ROOT = "/srv/pibrary/media"
 RECORDING_NAME = re.compile(r"^(\d{8}-\d{6})_[A-Za-z0-9._-]{1,48}\.(wav|mp3|opus|flac)$")
-SAVED_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(IN|OUT)\s+(.*)$")
+SAVED_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(IN|OUT)\s+(?:<[^<>]{1,80}>\s+)?(.*)$")
 
 
 def learn_ok():
@@ -2500,7 +2734,7 @@ def learn_dir():
 
 
 def learn_words(text):
-    return re.findall(r"[a-z0-9']+", re.sub(r" \([A-Z0-9]+\?\)", "", text or "").lower())
+    return re.findall(r"[a-z0-9']+", re.sub(r" \([A-Z0-9]+\??\)", "", text or "").lower())
 
 
 def learn_said(text):
@@ -4008,6 +4242,7 @@ a { color: var(--blue); }
 .msgs>.out{border-left-color:var(--amber);background:var(--surface2)}
 .msgs .hd{display:block;font-size:.8rem}
 .msgs .hd b{letter-spacing:.12em;margin-right:.4rem;color:var(--blue)}.msgs .out .hd b{color:var(--amber)}
+.msgs .by{margin-left:.7rem;font-size:.95rem;color:#fff;font-weight:700}.msgs .by i{font-style:normal;font-weight:400;color:var(--text)}.msgs .by .more{margin-left:.5rem}
 .msgs .live{font-size:1.45rem;line-height:1.35}
 .sliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 1rem}
 fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-wrap:wrap}.tab{flex:1 1 28%}.wrap button{white-space:normal;overflow-wrap:normal}.vrow button{flex-shrink:0}}.cred{margin:.4rem 0 0}.cred dt{color:var(--amber);font-weight:700;margin-top:.6rem}.cred dd{margin:.1rem 0 0;font-size:.88rem;line-height:1.5;overflow-wrap:anywhere}.checks{display:flex;flex-wrap:wrap;gap:0 1.5rem}
@@ -4218,10 +4453,12 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <div class="checks">
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
+<label class="checkline" title="Shows the call sign beside the time. Node Talker knows the linked node, Last Heard adds DMR callers and stations behind a hub. AllStarLink names the node, not the person, so the node number shows too. Saved on the node."><input id="rxwho" type="checkbox" checked> Show who keyed up</label>
 <label class="checkline" title="Puts call signs and Q codes together from letters, phonetics and sound-alike words. A guess goes in ( ) after what was heard. Turn it off if the text falls behind. Saved on the node."><input id="rxcalls" type="checkbox" checked> Sound-alikes (call signs and Q codes)</label>
 <label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
 <label class="checkline" title="Shows [?] in place of words that do not belong on the air. Set the list on Settings. Saved on the node."><input id="rxmask" type="checkbox" checked> Hide out-of-place words</label>
 </div>
+<div class="small" id="whonote"></div>
 <div class="small" id="callslist"></div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
@@ -5473,11 +5710,14 @@ function msgRow(who, when, text, state) {
   const t = document.createElement('span');
   const tag = document.createElement('b');
   const head = document.createElement('span');
+  const by = document.createElement('span');
+  const more = document.createElement('span');
   const b = document.createElement('div');
+  by.className = 'by';
   d.className = who;
   t.className = 'hd';
   tag.textContent = who === 'out' ? 'OUT' : 'IN';
-  t.append(tag, head);
+  t.append(tag, head, by, more);
   d.append(t, b);
   let gone = false;
   const set = (w, x, s, note) => {
@@ -5487,14 +5727,26 @@ function msgRow(who, when, text, state) {
       d.dataset.key = waiting ? 'Infinity' : new Date(w).getTime();
       d.dataset.state = s || '';
       d.dataset.busy = who === 'out' && (waiting || s === 'on air') ? '1' : '';
-      head.textContent = (waiting ? '--:--:--' : new Date(w).toLocaleTimeString()) + (s ? ' - ' + s : '');
+      head.textContent = waiting ? '--:--:--' : new Date(w).toLocaleTimeString();
+      more.textContent = s ? ' - ' + s : '';
       t.title = note || '';
       b.textContent = x;
       msgPlace(list, d);
     });
   };
   set(when, text, state);
-  d.said = () => ({ who: who, when: d.dataset.key === 'Infinity' ? Date.now() : Number(d.dataset.key), state: d.dataset.state, text: b.textContent });
+  set.by = w => {
+    if (!w) return;
+    const extra = [w.name, w.tag].filter(Boolean).join(' ');
+    by.textContent = w.call || (extra ? '' : '-');
+    by.title = w.tip || '';
+    if (!extra) return;
+    const i = document.createElement('i');
+    i.textContent = extra;
+    if (w.call) i.className = 'more';
+    by.append(w.call ? ' ' : '', i);
+  };
+  d.said = () => ({ who: who, by: by.textContent.replace(/[<>]/g, '').split(/\s+/).filter(x => x && x !== '-').join(' '), when: d.dataset.key === 'Infinity' ? Date.now() : Number(d.dataset.key), state: d.dataset.state, text: b.textContent });
   d.drop = () => { gone = true; d.remove(); };
   set.body = b;
   return set;
@@ -5902,10 +6154,10 @@ let rxPrimed = false;
 const showTalk = () => { const v = Number($('rxtalk').value); $('rxtalkv').textContent = v ? v.toFixed(1) + ' s' : 'Off'; };
 let listenMoved = false;
 $('rxtalk').oninput = () => { listenMoved = true; showTalk(); };
-$('rxtalk').onchange = $('rxrep').onchange = $('rxcalls').onchange = async () => {
+$('rxtalk').onchange = $('rxrep').onchange = $('rxcalls').onchange = $('rxwho').onchange = async () => {
   listenMoved = true;
   try {
-    await post('/api/listen', { talk: Number($('rxtalk').value), repeats: $('rxrep').checked, calls: $('rxcalls').checked });
+    await post('/api/listen', { talk: Number($('rxtalk').value), repeats: $('rxrep').checked, calls: $('rxcalls').checked, who: $('rxwho').checked });
     $('savemsg').textContent = '';
   } catch (e) {
     $('savemsg').textContent = 'Incoming text setting: ' + e.message;
@@ -5939,6 +6191,7 @@ async function loadListen() {
   $('rxtalk').value = j.talk;
   $('rxrep').checked = j.repeats;
   $('rxcalls').checked = j.calls;
+  $('rxwho').checked = j.who;
   showTalk();
 }
 showTalk();
@@ -5972,7 +6225,7 @@ function talkText() {
     const said = d.said();
     if (said.text === '...') continue;
     const state = said.who === 'out' && said.state !== 'sent' ? ' (' + said.state + ')' : '';
-    lines.push(stamp(said.when) + '  ' + (said.who === 'out' ? 'OUT' : 'IN ') + '  ' + said.text + state);
+    lines.push(stamp(said.when) + '  ' + (said.who === 'out' ? 'OUT' : 'IN ') + '  ' + (said.by ? '<' + said.by + '> ' : '') + said.text + state);
   }
   return lines.join('\n');
 }
@@ -6006,6 +6259,7 @@ async function rxPoll() {
     $('rxnote').textContent = j.reason || '';
     rxShowPause(!!j.paused);
     if (j.skipped) showSkips(j.skipped);
+    $('whonote').textContent = j.who || '';
     if (j.calls) $('callslist').textContent = 'Known calls: ' + j.calls.node.toLocaleString() + ' AllStarLink, ' + j.calls.dmr.toLocaleString() + ' DMR';
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
@@ -6032,6 +6286,7 @@ async function rxPoll() {
         }
       }
       if (row.state === 'done') continue;
+      row.set.by(i.by);
       row.more = !!i.more;
       row.text = text;
       row.state = i.state;
@@ -6039,6 +6294,16 @@ async function rxPoll() {
       row.set.body.parentElement.classList.toggle('cont', !!i.cont);
       if (i.state === 'done') heardCall(text);
       if (rxPrimed && i.state === 'done') typeIn($('talk'), row.set.body, text);
+    }
+    for (const i of j.late || []) {
+      const row = rxRows.get(i.id);
+      if (!row || row.state !== 'done' || row.more || !row.set) continue;
+      row.set.by(i.by);
+      row.set.body.parentElement.classList.toggle('cont', !!i.cont);
+      if (row.text === i.text) continue;
+      row.text = i.text;
+      if (!typingAdd(row.set.body, i.text)) row.set.body.textContent = i.text;
+      heardCall(i.text);
     }
     rxPrimed = true;
     const waiting = j.items.filter(i => i.state === 'waiting' && i.id >= rxFloor);
@@ -6547,7 +6812,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/mask":
             self._json(200, {"on": MASK.on, "words": MASK.words, "usual": sorted(MASK_WORDS)})
         elif path == "/api/listen":
-            self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls})
+            self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls, "who": LISTENER.who.on})
         elif path == "/api/speech/setup":
             what = parse_qs(urlparse(self.path).query).get("what", [""])[0]
             if what in SETUP_LEARN and self.learn_refusal():
@@ -6675,7 +6940,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = clean_listen(json.loads(raw.decode("utf-8")))
             except ValueError as e:
                 return self._json(400, {"message": str(e)})
-            LISTENER.talk, LISTENER.repeats, LISTENER.calls = data["talk"], data["repeats"], data["calls"]
+            LISTENER.set(data)
             try:
                 _atomic_write(listen_path(), json.dumps(data), 0o644)
             except OSError as e:
@@ -9038,13 +9303,14 @@ def run_selftests():
             M.CONFIG_PATH, M.LISTENER = os.path.join(tempfile.mkdtemp(), "piper_dashboard.conf"), M.Listener()
             try:
                 self.assertEqual(self.call("GET", "/api/listen", auth=False)[0], 401)
-                self.assertEqual(self.call("GET", "/api/listen")[1], {"talk": 0.6, "repeats": True, "calls": True})
-                for bad in ({"talk": 3, "repeats": True}, {"talk": True, "repeats": True}, {"talk": 1}, {"talk": 1, "repeats": True, "calls": 1}, [], {}):
+                self.assertEqual(self.call("GET", "/api/listen")[1], {"talk": 0.6, "repeats": True, "calls": True, "who": True})
+                for bad in ({"talk": 3, "repeats": True}, {"talk": True, "repeats": True}, {"talk": 1}, {"talk": 1, "repeats": True, "calls": 1},
+                            {"talk": 1, "repeats": True, "who": 1}, [], {}):
                     self.assertEqual(self.call("POST", "/api/listen", bad)[0], 400, bad)
-                self.assertEqual(self.call("POST", "/api/listen", {"talk": 1.2, "repeats": False})[0], 200)
+                self.assertEqual(self.call("POST", "/api/listen", {"talk": 1.2, "repeats": False, "who": False})[0], 200)
                 M.LISTENER = M.Listener()
                 M.load_listen()
-                self.assertEqual((M.LISTENER.talk, M.LISTENER.repeats), (1.2, False))
+                self.assertEqual((M.LISTENER.talk, M.LISTENER.repeats, M.LISTENER.who.on), (1.2, False, False))
             finally:
                 M.CONFIG_PATH, M.LISTENER = saved
 
@@ -9080,6 +9346,94 @@ def run_selftests():
                 self.assertGreater(ear.items[0]["late"], 15)
             finally:
                 M.talker_clip, M.run_stt = saved
+
+        def test_the_line_gets_the_caller_that_keyed_up(self):
+            def key(node, kind, start, end, call=""):
+                return {"node": node, "kind": kind, "call": call, "start": start, "end": end}
+
+            def row(call, start, end, kind="tgif", tg="31665", src="", name=""):
+                return {"net": "TGIF", "type": kind, "tg": tg, "call": call, "name": name, "src": src, "start": start, "end": end}
+            who = M.WhoKeyed()
+            who.cards = {"51234": ("W8ABC", "Hub, Detroit"), "40000": ("", "")}
+            who.keyups = [key("51234", "asl", 100, 110), key("1999", "digital", 120, 130), key("1999", "digital", 131, 140),
+                          key("local", "local", 150, 155), key("3012345", "echolink", 160, 165, "KD8PGK-L"), key("1500", "private", 170, 0)]
+            show = lambda a, b: (lambda w: w and (w["call"], w["name"], w["tag"]))(who.who(a, b))
+            self.assertEqual(show(100.3, 109), ("W8ABC", "", "node 51234"))
+            self.assertIsNone(show(121, 129))
+            self.assertIsNone(show(141, 149))
+            self.assertEqual(show(150.2, 154), ("", "", "local radio"))
+            self.assertEqual(show(160, 164), ("KD8PGK-L", "", "EchoLink 12345"))
+            self.assertEqual(show(171, 174), ("", "", "node 1500"))
+            who.rows = [row("N8FAL", 104, 114, "aslnodes", "51234", "40000"), row("K8DV", 104, 114, "aslnodes", "99999", "40001"),
+                        row("VK3XYZ", 119, 0, name="Bruce"), row("G4ABC", 132, 139, name="Tom")]
+            self.assertEqual(show(100.3, 109), ("N8FAL", "", "node 40000"))
+            self.assertEqual(show(121, 129), ("VK3XYZ", "Bruce", ""))
+            self.assertEqual(show(131.2, 139.5), ("G4ABC", "Tom", ""))
+            who.rows = [row("VK3XYZ", 121, 126), row("G4ABC", 121, 126)]
+            self.assertIsNone(show(121, 129))
+            who.rows = [row("VK3XYZ", 119, 0)]
+            self.assertEqual((show(121, 129)[0], show(134, 139)), ("VK3XYZ", None))
+            who.keyups = []
+            self.assertEqual(show(121, 129)[0], "VK3XYZ")
+            who.on = False
+            self.assertIsNone(show(121, 129))
+
+        def test_a_new_caller_starts_a_new_line(self):
+            saved = (M.talker_clip, M.run_stt, M.tool_call)
+            now, runs, asked = time.time() - 60, [], []
+            loud = b"\x00\x10" * 16000
+            feed = [(1, now, loud), (2, now + 2.4, loud), (3, now + 5, loud), (4, now + 7.2, loud)]
+            keys = [("51234", "asl", now, now + 2), ("51234", "asl", now + 2.3, now + 4.4), ("40000", "asl", now + 4.9, now + 7),
+                    ("1999", "digital", now + 7.1, now + 9.2)]
+            answers = {"nodetalker": {"ready": True, "keyups": [
+                {"node": n, "kind": k, "call": "", "start": a, "end": b} for n, k, a, b in keys]}, "lastheard": {"callers": []}}
+
+            def tool_call(tool, name, path, body, ctype, timeout=20):
+                asked.append((tool, json.loads(body)))
+                return (True, answers[tool]) if answers[tool] else (False, {"error": "x", "old": True})
+            M.tool_call = tool_call
+            M.talker_clip = lambda after, quiet, floor: (next((c for c in feed if c[0] > after), None), "")
+            M.run_stt = lambda engine, pcm: runs.append(len(pcm)) or ("this is an 8FAL" if len(runs) == 1 else "Net up fail")
+            try:
+                ear = M.Listener()
+                ear.who.cards = {"51234": ("N8FAL/R", ""), "40000": ("W8ABC", "")}
+                while ear.step():
+                    pass
+                self.assertEqual(runs, [64000, 32000, 32000])
+                self.assertEqual([(i["by"] or {}).get("call") for i in ear.items], ["N8FAL/R", "W8ABC", None])
+                self.assertEqual([i["cont"] for i in ear.items], [False, False, False])
+                self.assertEqual([i["text"] for i in ear.items], ["this is N8FAL", "Net up fail (N8FAL?)", "Net up fail (N8FAL?)"])
+                answers["lastheard"]["callers"] = [{"net": "TGIF", "type": "tgif", "tg": "31665", "call": "N8FAL", "name": "John",
+                                                    "start": now + 7, "end": now + 9, "src": ""}]
+                ear.who.poll(heard=True)
+                self.assertEqual(asked[-1], ("lastheard", {"since": asked[-1][1]["since"], "nodes": ["40000", "51234"]}))
+                ear.settle()
+                self.assertEqual((ear.items[2]["by"]["call"], ear.items[2]["by"]["name"]), ("N8FAL", "John"))
+                self.assertEqual([i["text"] for i in ear.items[1:]], ["Net up fail (N8FAL?)", "Net up fail (N8FAL)"])
+                self.assertEqual(ear.who.note(), "Who keyed up comes from Node Talker and Last Heard.")
+                ear.who.rows = []
+                ear.settle()
+                self.assertEqual(ear.items[2]["by"]["call"], "N8FAL")
+                ear.finder.follow_up = lambda text: ear.items[-1].update(by={"call": "N8FAL", "rank": 2}) or "Net up fail (N8FAL?)"
+                ear.repeats, ear.held = False, (9, now + 20, loud)
+                ear.step()
+                self.assertEqual(ear.items.pop()["text"], "Net up fail (N8FAL)")
+                answers["nodetalker"] = None
+                ear.who.poll()
+                self.assertIn("Update Node Talker", ear.who.note())
+                before = len(asked)
+                ear.who.poll()
+                self.assertEqual(len(asked), before)
+                ear.items[2]["by"] = None
+                ear.settle()
+                self.assertEqual(ear.items[2]["by"]["tip"], "Nobody identified")
+            finally:
+                M.talker_clip, M.run_stt, M.tool_call = saved
+
+        def test_saved_text_with_a_caller_is_read_back(self):
+            lines = M.learn_text_lines("2026-12-26 10:00:00  IN   <N8FAL John> hello there\n2026-12-26 10:00:20  IN   [?] copy\n")
+            self.assertEqual([d["text"] for d in lines], ["hello there", "[?] copy"])
+            self.assertEqual(M.learn_words("an 8FAL (N8FAL) here"), ["an", "8fal", "here"])
 
         def test_pause_skips_what_was_said_meanwhile(self):
             saved = (M.talker_clip, M.run_stt)
@@ -9485,7 +9839,9 @@ def clean_listen(data):
         raise ValueError("skip repeated text is on or off")
     if type(data.get("calls", True)) is not bool:
         raise ValueError("fix call signs is on or off")
-    return {"talk": round(talk, 1), "repeats": data["repeats"], "calls": data.get("calls", True)}
+    if type(data.get("who", True)) is not bool:
+        raise ValueError("show who keyed up is on or off")
+    return {"talk": round(talk, 1), "repeats": data["repeats"], "calls": data.get("calls", True), "who": data.get("who", True)}
 
 
 def load_listen():
@@ -9494,7 +9850,7 @@ def load_listen():
             data = clean_listen(json.load(fh))
     except (OSError, ValueError):
         return
-    LISTENER.talk, LISTENER.repeats, LISTENER.calls = data["talk"], data["repeats"], data["calls"]
+    LISTENER.set(data)
 
 
 def config_text(v, text=""):
