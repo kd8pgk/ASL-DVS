@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 
 import argparse
 import configparser
@@ -1600,6 +1600,10 @@ class Stopped(ValueError):
     pass
 
 
+class Dropped(RuntimeError):
+    pass
+
+
 def size_of(path):
     try:
         return os.path.getsize(path)
@@ -1608,7 +1612,7 @@ def size_of(path):
 
 
 def file_digest(path, digest):
-    check = hashlib.sha256() if len(digest) == 64 else hashlib.sha1(usedforsecurity=False)
+    check = hashlib.new({64: "sha256", 32: "md5"}.get(len(digest), "sha1"), usedforsecurity=False)
     with open(path, "rb") as fh:
         while chunk := fh.read(1 << 20):
             check.update(chunk)
@@ -1662,7 +1666,7 @@ def fetch_final(e):
 
 def fetch_checked(url, dest, digest, size, moved, cancel=None, keep=False, note=None):
     if not FETCH_LOCK.acquire(blocking=False):
-        raise ValueError("another speech model is downloading")
+        raise ValueError("another download is running")
     part, name = dest + ".part", os.path.basename(dest)
     cancel, note = cancel or threading.Event(), note or (lambda text: None)
     done, idle = False, 0
@@ -1688,7 +1692,7 @@ def fetch_checked(url, dest, digest, size, moved, cancel=None, keep=False, note=
                 if cancel.wait(wait):
                     raise Stopped("Download stopped") from e
                 continue
-            if size_of(part) <= size and file_digest(part, digest) == digest:
+            if size_of(part) <= size and (not digest or file_digest(part, digest) == digest):
                 os.replace(part, dest)
                 done = True
                 return
@@ -1936,7 +1940,7 @@ class Speech:
     def installed(self, what):
         if what == PARAKEET:
             return self.parakeet_ready()
-        own = os.path.isfile(os.path.join(LEARN.path("models"), "ggml-small.en.bin")) if what == "small.en" else whisper_model(what, True)
+        own = os.path.isfile(self.whisper_file(what)) if what in LEARN_MODELS else whisper_model(what, True)
         return bool(own and whisper_exe(True))
 
     def ready(self, engine):
@@ -1962,7 +1966,7 @@ class Speech:
         using = "" if engine is None else engine[0] if engine[0] == PARAKEET else os.path.basename(engine[1])[5:-4]
         return {"why": why, "basic": basic, "system": system["name"], "known": system["known"], "engine": self.engine, "check": self.check,
                 "have": have, "shared": shared, "using": using,
-                "kept": [n for n in names if SETUP.kept.get(n)], "running": SETUP.running(),
+                "kept": [n for n in names if SETUP.kept.get(n)], "running": SETUP.running() if SETUP.running() in names else "",
                 "whisper": "" if whisper_exe(True) else "copy" if os.path.isfile(os.path.join(WHISPER_DIR, "whisper-cli")) else "build"}
 
     def get_whisper_model(self, what):
@@ -1970,6 +1974,8 @@ class Speech:
             return job_log("already there")
         spec = WHISPER_MODELS.get(what) or LEARN_MODELS[what]
         dest = self.whisper_file(what)
+        if what in LEARN_MODELS:
+            os.makedirs(learn_dir(), mode=0o700, exist_ok=True)
         os.makedirs(os.path.dirname(dest), mode=0o755, exist_ok=True)
         theirs = os.path.join(WHISPER_DIR, "models", os.path.basename(dest))
         if os.path.isfile(theirs):
@@ -1982,7 +1988,7 @@ class Speech:
 
     @staticmethod
     def whisper_file(what):
-        return os.path.join(LEARN.path("models") if what == "small.en" else os.path.join(own_whisper(), "models"), "ggml-%s.bin" % what)
+        return os.path.join(LEARN.path("models") if what in LEARN_MODELS else os.path.join(own_whisper(), "models"), "ggml-%s.bin" % what)
 
     @staticmethod
     def get_parakeet():
@@ -2003,8 +2009,7 @@ class Speech:
 
     def install(self, what, step=None):
         SETUP.run(what, step)
-        job_set(msg="installed. " + ("Ready to use." if what in WHISPER_MODELS else
-                                     "Pick it under Speech engine and press Use this engine.") if self.installed(what) else "step done")
+        job_set(msg="installed. " + SETUP.ready_text(what) if SETUP.installed(what) else "step done")
 
     def remove(self, what):
         if JOB["state"] == "running" or LEARN.job["running"]:
@@ -2054,9 +2059,9 @@ class Setup:
         try:
             with open(self.path(), encoding="utf-8") as fh:
                 data = json.load(fh)
-            for what in SETUP_ALL:
+            for what, steps in data.items():
                 kept = {}
-                for step, rec in (data.get(what) or {}).items():
+                for step, rec in steps.items() if setup_known(what) else ():
                     state, out = str(rec["state"]), [str(x)[:SETUP_WIDTH] for x in rec["out"]][-SETUP_LINES:]
                     if state == "running":
                         state = "stopped"
@@ -2083,7 +2088,7 @@ class Setup:
     @staticmethod
     def running():
         with JOB_LOCK:
-            return JOB["name"] if JOB["state"] == "running" and JOB["kind"] == "speech engine" else ""
+            return JOB["name"] if JOB["state"] == "running" else ""
 
     def tap(self, line):
         with self.lock:
@@ -2093,7 +2098,29 @@ class Setup:
 
     def steps(self, what):
         base = speech_dir()
-        look = "df -h %s; free -h; uname -m; python3 --version" % shlex.quote(base)
+        look = "df -h %s; free -h; uname -m; python3 --version" % shlex.quote(self.needs(what)[0])
+        if what == PIPER:
+            py = os.path.join(CFG["venv"], "bin", "python")
+            test = [py, "-W", "ignore", "-c", "import piper"]
+            return [
+                ("check", "Check this computer", "Free space, memory, Python and the internet. Also looks for a piper-tts that is already installed.", look, lambda: self.look(what, look)),
+                ("tools", "Python tools", "Installs python3-venv if it is missing.", shown(["apt-get", "update"], ["apt-get", "install", "-y", "python3-venv"]),
+                 lambda: self.unless_piper(self.python_tools)),
+                ("venv", "Python folder", "Makes Piper's own Python folder.", shown([sys.executable, "-m", "venv", CFG["venv"]]), lambda: self.unless_piper(self.piper_venv)),
+                ("pip", "piper-tts", "Installs the program that speaks (about 80 MB). If the line drops it tries again.", shown(pip_cmd(py, [PIPER_PIN])),
+                 lambda: self.unless_piper(lambda: pip_install(py, [PIPER_PIN]))),
+                ("try", "Try it", "Loads Piper.", shown(test), lambda: self.try_piper(test))]
+        if what.startswith(VOICE):
+            key, base = what[len(VOICE):], CFG["voices"]
+            files = [f[0] for f in ((CAT["data"] or {}).get(key) or parse_voice(key, {}))["files"]]
+            names = [f.rsplit("/", 1)[-1] for f in files]
+            test = ["ls", "-l", *(os.path.join(base, n) for n in names)]
+            return [
+                ("check", "Check this computer", "Free space, memory and the internet.", look, lambda: self.look(what, look)),
+                ("files", "Voice files", "Downloads the voice and its settings. If the line drops it tries again and carries on where it was. The command by hand fills the "
+                 "same files; press Run afterwards and Pi-Piper checks them.",
+                 shown_fetch(base, CFG["voices_base"].rstrip("/") + "/" + files[0].rsplit("/", 1)[0], names), lambda: get_voice(key)),
+                ("try", "Check the voice", "Reads its settings and looks for it in the Voice list.", shown(test), lambda: self.try_voice(key, test))]
         if what == PARAKEET:
             venv, folder = os.path.join(base, "venv"), os.path.join(base, PARAKEET)
             test = [speech_python(), "-I", "-c", "import sherpa_onnx as s; print(s.__version__)"]
@@ -2101,7 +2128,8 @@ class Setup:
                 ("check", "Check this computer", "Free space, memory, Python and the internet.", look, lambda: self.look(what, look)),
                 ("tools", "Python tools", "Installs python3-venv if it is missing.", shown(["apt-get", "update"], ["apt-get", "install", "-y", "python3-venv"]), self.python_tools),
                 ("venv", "Python folder", "Makes Parakeet's own Python folder.", shown([sys.executable, "-m", "venv", "--clear", venv]), lambda: self.make_venv(venv)),
-                ("sherpa", "sherpa-onnx", "Installs the program that runs Parakeet (about 17 MB).", shown(self.pip()), lambda: run_cmd(self.pip(), 4 * 3600)),
+                ("sherpa", "sherpa-onnx", "Installs the program that runs Parakeet (about 17 MB). If the line drops it tries again.",
+                 shown(pip_cmd(speech_python(), SPEECH_PIP)), lambda: pip_install(speech_python(), SPEECH_PIP)),
                 ("model", "Parakeet model", "Downloads 661 MB. If the line drops it tries again and carries on where it was. The command by hand fills the same files; press Run "
                  "afterwards and Pi-Piper checks them.", shown_fetch(folder, PARAKEET_URL.rsplit("/", 1)[0], PARAKEET_FILES), SPEECH.get_parakeet),
                 ("try", "Try it", "Loads Parakeet and gives it a second of silence.", shown(test), lambda: self.try_parakeet(test))]
@@ -2125,29 +2153,58 @@ class Setup:
             ("try", "Try it", "Gives Whisper a second of silence.", shown([exe, "--help"]), lambda: self.try_whisper(exe, dest))]
 
     @staticmethod
-    def pip():
-        return [speech_python(), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", "--retries", "15", "--timeout", "60",
-                "--progress-bar", "off", "--only-binary", ":all:", *SPEECH_PIP]
+    def title(what):
+        return ("Piper engine" if what == PIPER else "Voice " + what[len(VOICE):] if what.startswith(VOICE) else
+                "Parakeet" if what == PARAKEET else "Whisper " + what)
 
     @staticmethod
-    def look(what, cmd):
-        why = stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
-        if why:
-            raise RuntimeError(why)
-        os.makedirs(speech_dir(), mode=0o755, exist_ok=True)
-        run_cmd(["sh", "-c", cmd], 60)
+    def ready_text(what):
+        if what == PIPER:
+            return "Ready to use." if list_voices(CFG["voices"]) else "Now install a voice, below."
+        if what.startswith(VOICE):
+            return "It is in the Voice list."
+        return ("Ready to use." if what in WHISPER_MODELS else "Pick it at Careful listen with." if what in SETUP_LEARN else
+                "Pick it under Speech engine and press Use this engine.")
+
+    @staticmethod
+    def installed(what):
+        if what == PIPER:
+            return ENGINE_ERR is None
+        if what.startswith(VOICE):
+            return what[len(VOICE):] + ".onnx" in {v["name"] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}
+        return SPEECH.installed(what)
+
+    @staticmethod
+    def needs(what):
+        if what == PIPER:
+            return os.path.dirname(os.path.abspath(CFG["venv"])), PIPER_MB, ("pypi.org", "files.pythonhosted.org")
+        if what.startswith(VOICE):
+            files = ((CAT["data"] or {}).get(what[len(VOICE):]) or {"files": []})["files"]
+            here = sum(size_of(part_of(CFG["voices"], f[0])) for f in files)
+            return CFG["voices"], (max(0, sum(f[1] for f in files) - here) >> 20) + 20, (urlparse(CFG["voices_base"]).hostname or "huggingface.co",)
         if what == PARAKEET:
             folder = os.path.join(speech_dir(), PARAKEET)
-            here = sum(size_of(os.path.join(folder, n)) + size_of(os.path.join(folder, n + ".part")) for n in PARAKEET_FILES)
-            need = 1100
-        else:
-            here = size_of(SPEECH.whisper_file(what) + ".part")
-            need = (WHISPER_MODELS.get(what) or LEARN_MODELS[what])["mb"] + 300
-        need, free = max(100, need - (here >> 20)), shutil.disk_usage(speech_dir()).free >> 20
+            here = sum(size_of(os.path.join(folder, n)) + size_of(part_of(folder, n)) for n in PARAKEET_FILES)
+            return speech_dir(), max(100, 1100 - (here >> 20)), ("huggingface.co", "pypi.org")
+        here = size_of(SPEECH.whisper_file(what) + ".part")
+        return speech_dir(), max(100, (WHISPER_MODELS.get(what) or LEARN_MODELS[what])["mb"] + 300 - (here >> 20)), ("huggingface.co", "github.com")
+
+    def look(self, what, cmd):
+        why = "" if what not in SETUP_ALL else stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
+        if not why and what == PIPER and sysconfig.get_platform() not in ("linux-x86_64", "linux-aarch64"):
+            why = "there is no piper-tts for %s (it needs 64-bit Linux, x86_64 or aarch64)" % sysconfig.get_platform()
+        if why:
+            raise RuntimeError(why)
+        folder, need, hosts = self.needs(what)
+        os.makedirs(folder, mode=0o755, exist_ok=True)
+        run_cmd(["sh", "-c", cmd], 60)
+        if what == PIPER and self.piper_here():
+            return job_log("piper-tts already works from %s, so there is nothing to install" % CFG["venv"])
+        free = shutil.disk_usage(folder).free >> 20
         if free < need:
             raise RuntimeError("not enough free space: needs about %d MB, and %d MB is free" % (need, free))
         job_log("ok: %d MB free, about %d MB needed" % (free, need))
-        for host in ("huggingface.co", "pypi.org" if what == PARAKEET else "github.com"):
+        for host in hosts:
             try:
                 urllib.request.urlopen(urllib.request.Request("https://%s/" % host, headers=UA, method="HEAD"), timeout=20).close()
             except urllib.error.HTTPError:
@@ -2156,6 +2213,51 @@ class Setup:
                 job_log("warning: no answer from %s: %s" % (host, fetch_why(e) if not isinstance(getattr(e, "reason", e), TimeoutError) else "nothing arrived for 20 s"))
                 continue
             job_log("ok: %s answers" % host)
+
+    @staticmethod
+    def piper_here():
+        if ENGINE_ERR is None:
+            return True
+        for v in find_legacy_venvs():
+            if try_import_engine(v):
+                CFG["venv"] = v
+                return True
+        return False
+
+    @staticmethod
+    def unless_piper(go):
+        if ENGINE_ERR is None:
+            return job_log("not needed: piper-tts already works")
+        go()
+
+    @staticmethod
+    def piper_venv():
+        venv = CFG["venv"]
+        if os.path.isfile(os.path.join(venv, "bin", "python")) and (venv_site(venv) / "pip").is_dir():
+            return job_log("already there")
+        fresh = not os.path.isdir(venv) or not os.listdir(venv)
+        if fresh:
+            os.makedirs(venv, mode=0o755, exist_ok=True)
+            Path(venv, PIPER_MARK).touch()
+        run_cmd([sys.executable, "-m", "venv", venv], 900)
+        job_log(("made " if fresh else "repaired ") + venv)
+
+    @staticmethod
+    def try_piper(test):
+        if ENGINE_ERR is not None:
+            run_cmd(test, 300)
+            if not try_import_engine(CFG["venv"]):
+                raise RuntimeError("piper-tts is installed but does not load: %s" % ENGINE_ERR)
+        job_log("Piper loads. Version %s" % ((lic_engine_local() or {}).get("version") or "unknown"))
+
+    @staticmethod
+    def try_voice(key, test):
+        run_cmd(test, 60)
+        with open(os.path.join(CFG["voices"], key + ".onnx.json"), encoding="utf-8") as fh:
+            rate = (json.load(fh).get("audio") or {}).get("sample_rate")
+        if key + ".onnx" not in {v["name"] for v in list_voices(CFG["voices"])}:
+            raise RuntimeError("Pi-Piper does not see the voice in " + str(CFG["voices"]))
+        job_log("the settings are good (%s Hz), and the voice is in the Voice list" % rate)
 
     @staticmethod
     def python_tools():
@@ -2219,9 +2321,13 @@ class Setup:
         steps = self.steps(what)
         with self.lock:
             kept = self.kept.setdefault(what, {})
+            for old in [k for k in self.kept if k.startswith(VOICE) and k != what][:-SETUP_VOICES]:
+                del self.kept[old]
             todo = [n for n, s in enumerate(steps) if (s[0] == step if step else kept.get(s[0], {}).get("state") != "ok")]
             if not step:
                 todo = list(range(todo[0] if todo else 0, len(steps)))
+                for n in todo[1:]:
+                    kept.pop(steps[n][0], None)
         for n in todo:
             sid, title, go = steps[n][0], steps[n][1], steps[n][4]
             if self.stop.is_set():
@@ -2253,16 +2359,33 @@ class Setup:
     def clear(self, what):
         if JOB["state"] == "running" or LEARN.job["running"]:
             raise ValueError("wait until the running job is done")
-        if SPEECH.installed(what):
-            raise ValueError("it is installed; use Remove")
-        if what == PARAKEET:
+        if self.installed(what):
+            if not self.broken(what):
+                raise ValueError("it is installed")
+            if what in SETUP_ALL:
+                SPEECH.remove(what)
+        shutil.rmtree(pip_cache(), ignore_errors=True)
+        if what == PIPER:
+            if os.path.isfile(os.path.join(CFG["venv"], PIPER_MARK)):
+                shutil.rmtree(CFG["venv"], ignore_errors=True)
+        elif what.startswith(VOICE):
+            for name in (what[len(VOICE):] + ".onnx", what[len(VOICE):] + ".onnx.json"):
+                for path in (part_of(CFG["voices"], name), os.path.join(CFG["voices"], name)):
+                    if os.path.isfile(path):
+                        os.unlink(path)
+        elif what == PARAKEET:
             for name in (PARAKEET, "venv"):
                 shutil.rmtree(os.path.join(speech_dir(), name), ignore_errors=True)
         else:
-            part = SPEECH.whisper_file(what) + ".part"
-            if os.path.exists(part):
-                os.unlink(part)
+            for path in (SPEECH.whisper_file(what) + ".part", *((SPEECH.whisper_file(what),) if self.broken(what) and what in SETUP_LEARN else ())):
+                if os.path.exists(path):
+                    os.unlink(path)
         self.forget(what)
+        if JOB["name"] == what:
+            job_set(state="idle", msg="", log=[])
+
+    def broken(self, what):
+        return self.kept.get(what, {}).get("try", {}).get("state") == "fail"
 
     def view(self, what):
         now = self.running()
@@ -2271,13 +2394,54 @@ class Setup:
             steps = [{"id": s[0], "title": s[1], "note": s[2], "cmd": s[3], "state": kept.get(s[0], {}).get("state", ""),
                       "secs": kept.get(s[0], {}).get("secs", 0), "out": list(kept.get(s[0], {}).get("out", ()))} for s in self.steps(what)]
         job = job_snapshot()
-        mine = job["kind"] == "speech engine" and job["name"] == what
-        return {"what": what, "running": now == what, "busy": job["state"] == "running" and now != what, "stopping": self.stop.is_set() and now == what,
-                "installed": SPEECH.installed(what), "steps": steps, "msg": job["msg"] if mine else "", "failed": mine and job["state"] == "error",
+        mine = job["name"] == what
+        return {"what": what, "title": self.title(what), "running": now == what, "busy": job["state"] == "running" and now != what, "stopping": self.stop.is_set() and now == what,
+                "installed": self.installed(what) and not self.broken(what), "steps": steps, "msg": job["msg"] if mine else "", "failed": mine and job["state"] == "error",
                 "bar": job.get("bar", "") if mine else "", "system": speech_system()["name"]}
 
 
+def setup_known(what):
+    return isinstance(what, str) and (what in SETUP_ALL or what in SETUP_LEARN or what == PIPER
+                                      or what.startswith(VOICE) and bool(VOICE_KEY.fullmatch(what[len(VOICE):])))
+
+
+def part_of(folder, name):
+    return os.path.join(folder, name.rsplit("/", 1)[-1] + ".part")
+
+
+def pip_cache():
+    return os.path.join(speech_dir(), "pip-cache")
+
+
+def pip_cmd(py, pkgs):
+    found = [re.match(r"pip-(\d+)\.(\d+)", p.name) for p in venv_site(os.path.dirname(os.path.dirname(py))).glob("pip-*.dist-info")]
+    ver = max(((int(m[1]), int(m[2])) for m in found if m), default=(0, 0))
+    return [py, "-m", "pip", "install", "--cache-dir", pip_cache(), "--disable-pip-version-check", "--retries", "5", "--timeout", "60",
+            *(("--resume-retries", "15") if ver >= (25, 1) else ()), "--progress-bar", "raw" if ver >= (24, 1) else "off",
+            "--only-binary", ":all:", *pkgs]
+
+
+def pip_install(py, pkgs):
+    for wait in (10, 30, 60, 0):
+        try:
+            run_cmd(pip_cmd(py, pkgs), 4 * 3600, PIP_PROGRESS, 600)
+            break
+        except Dropped:
+            if not wait:
+                raise
+            job_log("The line dropped. The files that finished are kept; trying again in %d s" % wait)
+            if SETUP.stop.wait(wait):
+                raise Stopped("Download stopped") from None
+    shutil.rmtree(pip_cache(), ignore_errors=True)
+
+
+PIP_PROGRESS = re.compile(r"Progress (\d+) of (\d+)$")
+PIPER = "piper"
+PIPER_MB = 400
+PIPER_MARK = ".made-by-pi-piper"
+VOICE = "voice:"
 SETUP_ALL = (*WHISPER_MODELS, "small.en", PARAKEET)
+SETUP_VOICES = 10
 SETUP_STATES = ("running", "ok", "fail", "stopped")
 SETUP_LINES = 400
 SETUP_WIDTH = 1000
@@ -2289,6 +2453,7 @@ LEARN_MODELS = {
     "large-v3-turbo-q5_0": {"label": "large-v3-turbo (547 MB, best with accents)", "sha1": "e050f7970618a659205450ad97eb95a18d69c9ee", "mb": 547},
     "medium.en": {"label": "medium.en (1.5 GB, slow)", "sha1": "8c30f0e44ce9560643ebd10bbe50cd20eafd3723", "mb": 1534},
 }
+SETUP_LEARN = tuple(m for m in LEARN_MODELS if m not in SETUP_ALL)
 LEARN_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-%s.bin"
 LEARN_AUDIO_MAX = 6 * 3600 * 16000
 LEARN_JOURNAL_MAX = 5 * 1024 * 1024
@@ -3074,26 +3239,6 @@ class Learn:
             _atomic_write(alikes_path(), json.dumps(learned, indent=1, sort_keys=True), 0o644)
             LISTENER.finder.learned = learned
 
-    def get_model(self, model, moved, cancel=None):
-        fetch_checked(LEARN_MODEL_URL % model, os.path.join(self.path("models"), "ggml-%s.bin" % model), LEARN_MODELS[model]["sha1"],
-                      (LEARN_MODELS[model]["mb"] + 50) << 20, moved, cancel)
-
-    def fetch_model(self, model):
-        spec = LEARN_MODELS[model]
-        folder = self.path("models")
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        if shutil.disk_usage(folder).free < (spec["mb"] + 300) << 20:
-            raise ValueError("not enough free space for %s" % spec["label"])
-        self.step(total=spec["mb"], msg="Downloading %s" % spec["label"])
-        got = 0
-
-        def moved(size):
-            nonlocal got
-            got += size
-            self.step(done=min(spec["mb"], got >> 20))
-        self.get_model(model, moved, self.cancel)
-        return "Installed %s" % spec["label"]
-
 
 LEARN = Learn()
 
@@ -3388,7 +3533,9 @@ def run_cmd(cmd, timeout, percent=None, stall=120):
     def line(text):
         found = percent and percent.match(text)
         if found:
-            seen[0] = min(100, int(found.group(1)))
+            seen[0] = min(100, int(found.group(1)) * 100 // max(1, int(found.group(2))) if percent is PIP_PROGRESS else int(found.group(1)))
+            if percent is PIP_PROGRESS:
+                return
         job_log(text)
         tail.append(text + "\n")
         del tail[:-20]
@@ -3402,6 +3549,8 @@ def run_cmd(cmd, timeout, percent=None, stall=120):
         hint = ""
         if "ensurepip" in out or "python3-venv" in out:
             hint = " (try: sudo apt install python3-venv)"
+        elif LINE_DROPS.search(out):
+            raise Dropped("the connection dropped, or there is no internet (exit %d)" % rc)
         elif "No matching distribution" in out:
             hint = " (needs 64-bit Python on x86_64 or aarch64)"
         elif rc < 0 or rc == 124:
@@ -3409,6 +3558,8 @@ def run_cmd(cmd, timeout, percent=None, stall=120):
         raise RuntimeError("command failed, exit %d%s" % (rc, hint))
 
 
+LINE_DROPS = re.compile(r"(?i)timed out|connection (?:reset|aborted|broken|refused|error)|IncompleteRead|incomplete-download|temporary failure|could not resolve"
+                        r"|RemoteDisconnected|Max retries|DO NOT MATCH THE HASHES|early EOF|failed to fetch")
 LEGACY_VENV_GLOBS = ("/root/piper/venv", "/home/*/piper/venv", "/home/*/piper-tts/venv",
                      "/opt/piper/venv", "/usr/local/piper/venv", "/srv/piper_dashboard/venv")
 LEGACY_CLI_PATHS = ("/usr/local/bin/piper", "/usr/bin/piper")
@@ -3435,28 +3586,6 @@ def find_legacy_cli():
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return None
-
-
-def install_engine():
-    for v in find_legacy_venvs():
-        if try_import_engine(v):
-            CFG["venv"] = v
-            job_set(msg="found an existing piper-tts install at %s: not reinstalling" % v)
-            return
-    plat = sysconfig.get_platform()
-    if plat not in ("linux-x86_64", "linux-aarch64"):
-        raise RuntimeError("no piper-tts wheel for %s (needs 64-bit Linux, x86_64 or aarch64)" % plat)
-    venv = Path(CFG["venv"])
-    py = venv / "bin" / "python"
-    if not py.is_file():
-        job_set(msg="creating venv")
-        run_cmd([sys.executable, "-m", "venv", str(venv)], 300)
-    job_set(msg="pip install piper-tts (large download, be patient)")
-    run_cmd([str(py), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
-             "--only-binary", ":all:", PIPER_PIN], 1800)
-    if not try_import_engine(CFG["venv"]):
-        raise RuntimeError("installed but import failed: %s" % ENGINE_ERR)
-    job_set(msg="engine ready")
 
 
 def parse_voice(key, v):
@@ -3511,49 +3640,39 @@ def fetch_catalog(force=False):
         return data
 
 
-def install_voice(key):
-    ent = (CAT["data"] or {}).get(key)
-    if ent is None:
-        raise RuntimeError("unknown voice (refresh the catalog)")
-    d = Path(CFG["voices"])
-    total = sum(f[1] for f in ent["files"])
-    free = shutil.disk_usage(d).free
-    if total and free < total * 1.1 + (1 << 20):
-        raise RuntimeError("not enough free space: need %d MB, have %d MB"
-                           % (total >> 20, free >> 20))
-    job_set(total=total, msg="downloading")
-    base_url = CFG["voices_base"].rstrip("/")
-    for path, size, md5 in ent["files"]:
-        name = path.rsplit("/", 1)[-1]
-        tmp = d / (name + ".part")
-        h = hashlib.md5()
-        n = 0
+def voice_entry(key):
+    for wait in (*FETCH_WAITS[:4], 0):
         try:
-            req = urllib.request.Request(
-                base_url + "/" + urllib.parse.quote(path) + "?download=true", headers=UA)
-            with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-                while True:
-                    b = r.read(65536)
-                    if not b:
-                        break
-                    if n + len(b) > (size or MAX_VOICE_BYTES) or n + len(b) > MAX_VOICE_BYTES:
-                        raise RuntimeError("%s is larger than it should be" % name)
-                    f.write(b)
-                    h.update(b)
-                    n += len(b)
-                    job_add(len(b))
-            if size and n != size:
-                raise RuntimeError("size mismatch for %s" % name)
-            if md5 and h.hexdigest() != md5:
-                raise RuntimeError("md5 mismatch for %s" % name)
-            os.replace(tmp, d / name)
-            job_log("ok " + name)
-        finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    job_set(msg="installed " + key)
+            found = (CAT["data"] or fetch_catalog()).get(key)
+        except (OSError, http.client.HTTPException) as e:
+            if not wait:
+                raise RuntimeError("the voice list did not download: " + fetch_why(e)) from e
+            job_log("voice list: %s; trying again in %d s" % (fetch_why(e), wait))
+            if SETUP.stop.wait(wait):
+                raise Stopped("Download stopped") from e
+            continue
+        if found is None:
+            raise RuntimeError("that voice is not in the voice list")
+        return found
+
+
+def get_voice(key):
+    files, folder = voice_entry(key)["files"], CFG["voices"]
+    need, free = Setup.needs(VOICE + key)[1], shutil.disk_usage(folder).free >> 20
+    if free < need:
+        raise RuntimeError("not enough free space: needs about %d MB, and %d MB is free" % (need, free))
+    job_set(total=sum(f[1] for f in files), done=0, msg="downloading " + key)
+    for path, size, digest in files:
+        name = path.rsplit("/", 1)[-1]
+        dest = os.path.join(folder, name)
+        if size and size_of(dest) == size and (not digest or file_digest(dest, digest) == digest):
+            job_add(size)
+            job_log("%s: already there" % name)
+            continue
+        job_set(samples=[])
+        fetch_checked("%s/%s?download=true" % (CFG["voices_base"].rstrip("/"), urllib.parse.quote(path)), dest, digest,
+                      min(size, MAX_VOICE_BYTES) or MAX_VOICE_BYTES, job_add, SETUP.stop, True, job_log)
+        job_log("%s: downloaded%s" % (name, ", and its checksum is right" if digest else ""))
 
 
 PYPI_URL = "https://pypi.org/pypi/piper-tts/json"
@@ -3803,7 +3922,6 @@ textarea { resize: vertical; min-height: 7rem; margin-top: .6rem; }
 #txtcount { font-size: .7rem; color: var(--muted); text-align: right; margin-top: .2rem; }
 input[type=file] { padding: .25rem .4rem; }
 .row { display: flex; gap: .5rem; }
-#joblogbar[hidden] { display: none; }
 .row > div { flex: 1; min-width: 0; }
 /* ── Buttons ── */
 button {
@@ -3967,8 +4085,9 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <details id="inst"><summary>Install engine / voices</summary>
 <fieldset id="engcard"><legend>Engine</legend>
 <div id="engtxt"></div>
-<button id="ieng" class="sec">Install piper-tts (venv + pip)</button>
+<button id="ieng" class="sec">Install piper-tts</button>
 </fieldset>
+<div id="su-run"></div>
 <fieldset><legend>Voices</legend>
 <button id="bcat" class="sec">Browse voice catalog</button>
 <div class="row">
@@ -3996,10 +4115,8 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <button id="blic" class="sec">Check licenses</button>
 <div id="licout"></div>
 </fieldset>
-<div id="jobtxt"></div>
-<progress id="jp" max="100" hidden></progress>
-<pre id="joblog" hidden></pre>
-<div id="joblogbar" class="row" hidden><a href="/api/log/download" download style="color:var(--blue);align-self:center">Download log</a><button id="joblogcopy" class="sec" type="button">Copy last 200</button><span id="joblognote" style="align-self:center"></span></div>
+<div id="jobtxt" role="status"></div>
+<a href="/api/log/download" download style="color:var(--blue)">Download log</a>
 </details>
 
 <fieldset><legend>1. Voice</legend>
@@ -4137,7 +4254,8 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <div class="small" id="ln-jnote"></div>
 <div class="row"><div><button id="ln-jclear" class="sec" type="button">Delete the journal</button></div></div>
 <label for="ln-more">Better model for the careful listen</label>
-<div class="row"><div><select id="ln-more"></select></div><div><button id="ln-get" class="sec" type="button">Download</button></div></div>
+<div class="row"><div><select id="ln-more"></select></div><div><button id="ln-get" class="sec" type="button">Install</button></div></div>
+<div id="su-learn"></div>
 </details>
 </fieldset>
 <fieldset id="ln-res" hidden><legend>2. Check the lines</legend>
@@ -4201,11 +4319,13 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 </div>
 <div id="sp-list"></div>
 <div class="small" id="sp-how"></div>
+<div id="su-set">
 <div id="su" hidden>
 <div class="su-head"><b id="su-title"></b><span class="pill" id="su-pill"></span></div>
 <div class="small" id="su-msg" role="status"></div>
-<div class="su-acts"><button id="su-all" type="button">Install all</button><button id="su-stop" type="button" hidden>Stop</button><button id="su-copy" class="sec" type="button">Copy everything</button><button id="su-clear" class="sec" type="button">Start over</button><button id="su-close" class="sec" type="button">Close</button></div>
+<div class="su-acts"><button id="su-all" type="button">Install all</button><button id="su-stop" type="button" hidden>Stop</button><button id="su-copy" class="sec" type="button">Copy everything</button><button id="su-clear" class="sec" type="button">Reset</button><button id="su-close" class="sec" type="button">Close</button></div>
 <div id="su-steps"></div>
+</div>
 </div>
 </div>
 <div id="sp-msg" role="status"></div>
@@ -4276,7 +4396,6 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 const $ = id => document.getElementById(id);
 let voices = [];
 let cat = [];
-let polling = null;
 let sc = null;
 let radio = { enabled: false, nodes: [] };
 let curVersion = null;
@@ -4559,9 +4678,9 @@ function renderCat() {
     t.textContent = c.key + ' - ' + c.mb + ' MB' + (c.speakers > 1 ? ' - ' + c.speakers + ' speakers' : '');
     d.appendChild(t);
     const b = document.createElement('button');
-    b.textContent = c.installed ? 'Installed' : 'Install';
-    b.disabled = c.installed;
-    b.onclick = () => installVoice(c.key);
+    b.textContent = c.running ? 'Show' : c.installed ? 'Installed' : c.kept ? 'Continue' : 'Install';
+    b.disabled = c.installed && !c.kept;
+    b.onclick = () => suOpen('voice:' + c.key, false, true);
     d.appendChild(b);
     box.appendChild(d);
   });
@@ -4583,36 +4702,6 @@ async function loadCatalog(refresh) {
   sel.value = prev || (langs.has('en_US') ? 'en_US' : '');
   renderCat();
 }
-async function installVoice(key) {
-  try {
-    await post('/api/install/voice', { key: key });
-    pollJob();
-  } catch (e) {
-    showJob('Install failed: ' + e.message, true);
-  }
-}
-async function tickJob() {
-  let j;
-  try { j = await getJSON('/api/job'); } catch (e) { return false; }
-  const run = j.state === 'running';
-  showJob(j.state === 'idle' ? '' : j.kind + ' ' + j.name + ': ' + j.state + ' - ' + j.msg + (j.bar ? '  ' + j.bar : ''), j.state === 'error');
-  const p = $('jp');
-  p.hidden = !run;
-  if (j.total > 0) { p.max = j.total; p.value = j.done; } else { p.removeAttribute('value'); }
-  const lg = $('joblog');
-  lg.hidden = !j.log.length;
-  $('joblogbar').hidden = !j.log.length;
-  lg.textContent = j.log.join('\n');
-  lg.scrollTop = lg.scrollHeight;
-  if (!run && polling) {
-    clearInterval(polling);
-    polling = null;
-    loadEngine();
-    loadVoices();
-    if (cat.length) loadCatalog(false).catch(() => {});
-  }
-  return run;
-}
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch (e) {
     const ta = document.createElement('textarea');
@@ -4625,19 +4714,6 @@ async function copyText(text) {
     return ok;
   }
 }
-async function copyJobLog() {
-  const lines = $('joblog').textContent.split('\n').filter(Boolean).slice(-200);
-  const note = $('joblognote');
-  if (!lines.length) { note.textContent = 'The log is empty.'; return; }
-  const text = '== Pi-Piper __VERSION__ · job log · ' + location.hostname + ' · last ' + lines.length + (lines.length === 1 ? ' line' : ' lines') + ' · copied ' + new Date().toLocaleString() + ' ==\n' + lines.join('\n') + '\n';
-  note.textContent = await copyText(text) ? 'Copied ' + lines.length + ' lines.' : 'Could not copy: use Download log.';
-}
-$('joblogcopy').onclick = copyJobLog;
-function pollJob() {
-  if (!polling) polling = setInterval(tickJob, 1000);
-  tickJob();
-}
-
 $('voice').onchange = updateSpeakers;
 $('src').onchange = () => {
   const t = $('src').value === 'text';
@@ -4710,14 +4786,7 @@ $('bcat').onclick = async () => {
   $('bcat').disabled = false;
 };
 
-$('ieng').onclick = async () => {
-  try {
-    await post('/api/install/engine');
-    pollJob();
-  } catch (e) {
-    showJob('Install failed: ' + e.message, true);
-  }
-};
+$('ieng').onclick = () => suOpen('piper');
 
 $('unload').onclick = async () => {
   try {
@@ -5094,11 +5163,34 @@ function suClose() {
   $('su').hidden = true;
   $('su-steps').textContent = '';
 }
-async function suOpen(id, quiet) {
+function suPlace(id) {
+  return id === 'piper' || id.startsWith('voice:') ? 'run' : id in SP_NAMES ? 'set' : 'learn';
+}
+function suSay(id, text, err) {
+  ({ run: showJob, set: spMsg, learn: lnMsg })[suPlace(id)](text, err);
+}
+async function suOpen(id, quiet, go) {
   if (suWhat !== id) { suClose(); suWhat = id; }
-  spMsg('');
+  suSay(id, '');
+  $('su-' + suPlace(id)).append($('su'));
   await suLoad();
-  if (!quiet && !$('su').hidden) $('su').scrollIntoView({ block: 'nearest' });
+  if (suWhat !== id || !suData) return;
+  if (go && !suData.running && !suData.busy && !suData.installed) await suStart();
+  if (!quiet) $('su').scrollIntoView({ block: 'nearest' });
+}
+async function suResume() {
+  let j;
+  try { j = await getJSON('/api/job'); } catch (e) { return; }
+  if (j.state !== 'running' || suWhat || (suPlace(j.name) === 'learn' && $('tab-learn').hidden)) return;
+  if (suPlace(j.name) === 'run') $('inst').open = true;
+  await suOpen(j.name, true);
+}
+function suAfter(id) {
+  if (suPlace(id) === 'set') return spLoad(true);
+  if (suPlace(id) === 'learn') return lnPoll();
+  loadEngine();
+  loadVoices();
+  if (cat.length) loadCatalog(false).catch(() => {});
 }
 async function suLoad() {
   clearTimeout(suTimer);
@@ -5106,13 +5198,14 @@ async function suLoad() {
   if (!what) return;
   const was = suData && suData.running;
   try {
-    const d = await getJSON('/api/speech/setup?what=' + what);
+    const d = await getJSON('/api/speech/setup?what=' + encodeURIComponent(what));
     if (what !== suWhat) return;
     suDraw(d);
-    if (was && !d.running) spLoad(true);
+    if (was && !d.running) suAfter(what);
     if (d.running) suTimer = setTimeout(suLoad, 1000);
   } catch (e) {
     if (what !== suWhat) return;
+    if (!suData) { suClose(); return suSay(what, 'Could not open the install: ' + e.message, true); }
     $('su-msg').textContent = 'Could not check the install: ' + e.message;
     $('su-msg').className = 'small err';
     if (was) suTimer = setTimeout(suLoad, 3000);
@@ -5160,7 +5253,7 @@ function suStep(s, n) {
 function suDraw(d) {
   suData = d;
   $('su').hidden = false;
-  $('su-title').textContent = SP_NAMES[d.what].replace(/ \(.*/, '') + ' install';
+  $('su-title').textContent = d.title + ' install';
   const busy = d.running || d.busy;
   const states = d.steps.map(s => s.state);
   const next = states.findIndex(x => x !== 'ok');
@@ -5211,9 +5304,9 @@ async function suStart(step) {
   try {
     await post('/api/speech/install', step ? { what: what, step: step } : { what: what });
     if (suData) suData.running = true;
-    spMsg('');
+    suSay(what, '');
     suLoad();
-    spLoad(true);
+    suAfter(what);
   } catch (e) { $('su-msg').textContent = e.message; $('su-msg').className = 'small err'; }
 }
 $('su-all').onclick = () => suStart();
@@ -5221,12 +5314,12 @@ $('su-stop').onclick = async () => {
   try { suDraw(await post('/api/speech/stop', { what: suWhat })); } catch (e) { $('su-msg').textContent = e.message; }
 };
 $('su-clear').onclick = async () => {
-  if (!confirm('Delete what was downloaded so far for ' + SP_NAMES[suWhat].replace(/ \(.*/, '') + ' and clear the output?')) return;
+  if (!confirm('Reset the ' + suData.title + ' install? This deletes what it downloaded and clears the output.')) return;
   try {
     const d = await post('/api/speech/clear', { what: suWhat });
     $('su-steps').textContent = '';
     suDraw(d);
-    spLoad(true);
+    suAfter(d.what);
   } catch (e) { $('su-msg').textContent = e.message; $('su-msg').className = 'small err'; }
 };
 $('su-close').onclick = suClose;
@@ -5995,7 +6088,7 @@ $('logout').onclick = async () => {
   if ($('lg').hidden && !$('pg-talk').hidden) showTab('talk');
   await loadEngine();
   if (/^engine MISSING/.test($('eng').textContent) && !$('pg-talk').hidden) showTab('run');
-  if (await tickJob()) pollJob();
+  await suResume();
 })();
 const LN_KINDS = { noise: 'Maybe noise', strict: 'Maybe dropped by mistake', call: 'Call sign differs', differ: 'Words differ', missed: 'Never shown', same: 'Same words', quiet: 'Dropped, nothing there' };
 let lnState = null;
@@ -6248,16 +6341,7 @@ async function lnJournal(on, clear) {
 }
 $('ln-jon').onchange = () => lnJournal($('ln-jon').checked, false);
 $('ln-jclear').onclick = () => { if (confirm('Delete the journal of incoming text?')) lnJournal($('ln-jon').checked, true); };
-$('ln-get').onclick = async () => {
-  if (!$('ln-more').value) return;
-  try {
-    await post('/api/learn/model', { model: $('ln-more').value });
-    lnWas = true;
-    await lnPoll();
-  } catch (e) {
-    lnMsg(e.message, true);
-  }
-};
+$('ln-get').onclick = () => { if ($('ln-more').value) suOpen($('ln-more').value); };
 $('ln-add').onclick = async () => { if (await lnAlike($('ln-ph').value, $('ln-call').value || '-')) $('ln-ph').value = $('ln-call').value = ''; };
 $('ln-auto').onchange = async () => {
   try { await post('/api/learn/auto', { on: $('ln-auto').checked }); } catch (e) { lnMsg(e.message, true); }
@@ -6466,8 +6550,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls})
         elif path == "/api/speech/setup":
             what = parse_qs(urlparse(self.path).query).get("what", [""])[0]
-            if what not in SETUP_ALL:
-                return self._json(400, {"message": "pick an engine from the list"})
+            if what in SETUP_LEARN and self.learn_refusal():
+                return self._json(403, {"message": self.learn_refusal()})
+            if not setup_known(what):
+                return self._json(400, {"message": "pick an install from the list"})
             self._json(200, SETUP.view(what))
         elif path == "/api/speech":
             self._json(200, SPEECH.view())
@@ -6626,10 +6712,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.handle_config_save(raw)
         if path == "/api/restart":
             return self.handle_restart()
-        if path == "/api/install/engine":
-            return self.handle_install_engine()
-        if path == "/api/install/voice":
-            return self.handle_install_voice(raw)
         if path == "/api/voices/store":
             return self.handle_voices_store()
         if path == "/api/voices/restore":
@@ -6745,10 +6827,6 @@ class Handler(BaseHTTPRequestHandler):
                 extra["row"] = LEARN.verdict(b.get("id"), str(b.get("verdict") or ""), clean_line(b.get("right"), 500))
             elif path == "/api/learn/alike":
                 LEARN.alike(str(b.get("phrase") or ""), str(b.get("call") or ""))
-            elif path == "/api/learn/model":
-                if b.get("model") not in LEARN_MODELS:
-                    raise ValueError("pick a model from the list")
-                LEARN.begin("downloading a model", LEARN.fetch_model, b["model"])
             elif path == "/api/learn/test":
                 samples = LEARN.samples()
                 if not any(s["talk"] for s in samples) and not any(not s["talk"] for s in samples):
@@ -6832,9 +6910,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = fetch_catalog(force)
         except Exception as e:
-            return self._json(502, {"error": "catalog fetch failed: %s: %s" % (type(e).__name__, e)})
+            why = fetch_why(e) if isinstance(e, OSError) else "%s: %s" % (type(e).__name__, e)
+            return self._json(502, {"error": "the voice list did not download: " + why, "message": "the voice list did not download: " + why})
         have = {v["name"] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}
-        out = [{"key": e["key"], "lang": e["lang"], "lang_name": e["lang_name"],
+        running = SETUP.running()
+        out = [{"key": e["key"], "kept": VOICE + e["key"] in SETUP.kept, "running": running == VOICE + e["key"], "lang": e["lang"], "lang_name": e["lang_name"],
                 "name": e["name"], "quality": e["quality"], "speakers": e["speakers"],
                 "mb": round(sum(f[1] for f in e["files"]) / 1048576, 1),
                 "installed": (e["key"] + ".onnx") in have} for e in data.values()]
@@ -6857,8 +6937,10 @@ class Handler(BaseHTTPRequestHandler):
                 SPEECH.save(b)
                 return self._json(200, dict(SPEECH.view(), ok=True))
             what = b.get("what") if isinstance(b, dict) else None
-            if what not in SETUP_ALL:
-                raise ValueError("pick an engine from the list")
+            if not setup_known(what):
+                raise ValueError("pick an install from the list")
+            if what in SETUP_LEARN and self.learn_refusal():
+                return self._json(403, {"message": self.learn_refusal()})
             if path == "/api/speech/stop":
                 if SETUP.running() == what:
                     SETUP.stop.set()
@@ -6867,9 +6949,11 @@ class Handler(BaseHTTPRequestHandler):
                 SETUP.clear(what)
                 return self._json(200, dict(SETUP.view(what), ok=True))
             if path == "/api/speech/remove":
+                if what not in SETUP_ALL:
+                    raise ValueError("that cannot be removed here")
                 SPEECH.remove(what)
                 return self._json(200, dict(SPEECH.view(), ok=True))
-            why = stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
+            why = "" if what not in SETUP_ALL else stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
             if why:
                 raise ValueError(why)
             step = b.get("step")
@@ -6881,16 +6965,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"message": "could not save: %s" % e})
         if JOB["state"] != "running":
             SETUP.stop.clear()
-        if not start_job("speech engine", what, SPEECH.install, what, step):
+        if not start_job("install", what, SPEECH.install, what, step):
             return self._json(409, {"message": "another install is running"})
         return self._json(202, {"ok": True})
-
-    def handle_install_engine(self):
-        if ENGINE_ERR is None:
-            return self._json(409, {"error": "engine already installed"})
-        if not start_job("engine", "piper-tts", install_engine):
-            return self._json(409, {"error": "another install is running"})
-        self._json(202, {"ok": True})
 
     def handle_voices_store(self):
         keep = configured_preload()
@@ -6917,20 +6994,6 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             return self._json(500, {"message": "could not move the voice: %s" % e})
         self._json(200, {"ok": True, "message": "Brought back " + name})
-
-    def handle_install_voice(self, raw):
-        try:
-            key = str(json.loads(raw.decode("utf-8")).get("key", ""))
-        except (ValueError, AttributeError):
-            return self._json(400, {"error": "bad request"})
-        if (CAT["data"] or {}).get(key) is None:
-            return self._json(400, {"error": "unknown voice (refresh the catalog)"})
-        if key in {v["name"][:-5] for d in (CFG["voices"], stored_dir()) for v in list_voices(d)}:
-            return self._json(409, {"error": "already installed"})
-        if not start_job("voice", key, install_voice, key):
-            return self._json(409, {"error": "another install is running"})
-        self._json(202, {"ok": True})
-
 
     def handle_output_delete(self, raw):
         try:
@@ -8584,6 +8647,162 @@ def run_selftests():
                 M.urllib.request.urlopen, M.FETCH_WAITS, M.FETCH_PIECE, M.FETCH_TRIES = saved
                 shutil.rmtree(root)
 
+        def test_piper_voice_and_model_installs(self):
+            saved = (M.SETUP, M.fetch_catalog, M.urllib.request.urlopen, M.ENGINE_ERR, M.run_cmd, M.FETCH_WAITS, M.find_legacy_venvs, M.pip_install, M.try_import_engine,
+                     M.start_job, dict(M.CFG), dict(M.JOB), dict(M.CAT))
+            root, key = tempfile.mkdtemp(), "en_US-test-low"
+            settings, model = b'{"audio": {"sample_rate": 16000}, "num_speakers": 1}', bytes(range(256)) * 800
+            sums = {n: hashlib.md5(b).hexdigest() for n, b in ((".onnx.json", settings), (".onnx", model))}
+            path = "en/en_US/test/low/" + key
+            entry = {"key": key, "files": [(path + ".onnx.json", len(settings), sums[".onnx.json"]), (path + ".onnx", len(model), sums[".onnx"])]}
+            asked, cuts = [], [1]
+
+            class Reply(io.BytesIO):
+                status = 206
+
+                def __init__(self, data, cut):
+                    self.headers = {"Content-Length": str(len(data))}
+                    super().__init__(data[:cut] if cut else data)
+
+            def opened(req, timeout=None):
+                if req.get_method() == "HEAD":
+                    return Reply(b"", 0)
+                start = int((req.get_header("Range") or "bytes=0-")[6:-1])
+                asked.append((req.full_url.rsplit("/", 1)[-1].split("?")[0], start))
+                data = settings if ".json" in req.full_url else model
+                return Reply(data[start:], 70000 if ".json" not in req.full_url and cuts and cuts.pop() else 0)
+            try:
+                M.CFG.update(workdir=os.path.join(root, "input"), voices=os.path.join(root, "voices"), venv=os.path.join(root, "venv"), voices_base="https://huggingface.co/x")
+                os.makedirs(M.CFG["voices"])
+                M.SETUP, M.FETCH_WAITS = M.Setup(), (0,) * 6
+                M.urllib.request.urlopen, M.fetch_catalog = opened, lambda force=False: {key: entry}
+                M.CAT["data"], what = None, M.VOICE + key
+                self.assertEqual(self.call("GET", "/api/speech/setup?what=voice:../x-y-z")[0], 400)
+                self.assertEqual(self.call("GET", "/api/speech/setup?what=voice:en_US-test-low%0A")[0], 400)
+                c, j, _ = self.call("GET", "/api/speech/setup?what=" + what)
+                self.assertEqual((c, j["title"], j["installed"], [x["id"] for x in j["steps"]]), (200, "Voice " + key, False, ["check", "files", "try"]))
+                self.assertIn("https://huggingface.co/x/" + path.rsplit("/", 1)[0], j["steps"][1]["cmd"])
+                M.SPEECH.install(what)
+                self.assertEqual(asked, [(key + ".onnx.json", 0), (key + ".onnx", 0), (key + ".onnx", 70000)])
+                self.assertEqual((M.SETUP.installed(what), sorted(os.listdir(M.CFG["voices"]))), (True, [key + ".onnx", key + ".onnx.json"]))
+                self.assertIn("16000 Hz", M.SETUP.view(what)["steps"][2]["out"][-1])
+                M.CAT["data"] = {key: dict(entry, files=[(path + ".onnx", 1 << 60, "")])}
+                with self.assertRaisesRegex(RuntimeError, "not enough free space"):
+                    M.get_voice(key)
+                M.CAT["data"] = None
+                with self.assertRaisesRegex(RuntimeError, "not in the voice list"):
+                    M.SPEECH.install("voice:en_US-other-low")
+                again = M.Setup()
+                again.load()
+                self.assertEqual(set(again.kept), {what, "voice:en_US-other-low"})
+                M.start_job = lambda *a: True
+                self.assertEqual(self.call("POST", "/api/speech/clear", {"what": what})[0], 400)
+                self.assertEqual(self.call("POST", "/api/speech/remove", {"what": what})[0], 400)
+                self.assertEqual(self.call("POST", "/api/speech/install", {"what": what})[0], 202)
+                for n in range(15):
+                    with self.assertRaises(RuntimeError):
+                        M.SETUP.run("voice:en_US-v%d-low" % n)
+                self.assertEqual(len(M.SETUP.kept), M.SETUP_VOICES + 1)
+
+                ran = []
+                M.ENGINE_ERR, M.find_legacy_venvs = "missing", lambda: []
+                M.run_cmd = lambda cmd, *a: ran.append(cmd)
+                M.pip_install = lambda py, pkgs: ran.append([py, *pkgs])
+
+                def imported(venv=None):
+                    M.ENGINE_ERR = None
+                    return True
+                M.try_import_engine = imported
+                M.PIPER_MB, mb = 0, M.PIPER_MB
+                M.SPEECH.install(M.PIPER)
+                M.PIPER_MB = mb
+                self.assertTrue(M.SETUP.installed(M.PIPER))
+                self.assertIn([os.path.join(root, "venv", "bin", "python"), M.PIPER_PIN], ran)
+                self.assertTrue(os.path.isfile(os.path.join(root, "venv", M.PIPER_MARK)))
+                M.ENGINE_ERR = "missing"
+                M.SETUP.clear(M.PIPER)
+                self.assertFalse(os.path.exists(os.path.join(root, "venv")))
+                os.makedirs(os.path.join(root, "venv", "mine"))
+                M.SETUP.clear(M.PIPER)
+                self.assertTrue(os.path.isdir(os.path.join(root, "venv", "mine")))
+                M.find_legacy_venvs = lambda: ["/old/venv"]
+                ran.clear()
+                M.SPEECH.install(M.PIPER)
+                self.assertEqual((M.CFG["venv"], len(ran), [x["state"] for x in M.SETUP.view(M.PIPER)["steps"]]), ("/old/venv", 1, ["ok"] * 5))
+
+                M.ENGINE_ERR = None
+                M.SETUP.kept[what] = {"try": {"state": "fail", "out": [], "secs": 0}, "files": {"state": "ok", "out": [], "secs": 0}}
+                self.assertEqual((M.SETUP.installed(what), M.SETUP.view(what)["installed"]), (True, False))
+                self.assertEqual(self.call("POST", "/api/speech/clear", {"what": what})[0], 200)
+                self.assertEqual((M.SETUP.installed(what), os.listdir(M.CFG["voices"]), what in M.SETUP.kept), (False, [], False))
+                big = M.SPEECH.whisper_file("medium.en")
+                os.makedirs(os.path.dirname(big))
+                Path(big).touch()
+                M.SETUP.clear("medium.en")
+                self.assertTrue(os.path.exists(big))
+                M.SETUP.kept["medium.en"] = {"try": {"state": "fail", "out": [], "secs": 0}}
+                M.SETUP.clear("medium.en")
+                self.assertFalse(os.path.exists(big))
+
+                self.assertEqual(M.SETUP_LEARN, ("large-v3-turbo-q5_0", "medium.en"))
+                away = lambda me: "only on this PC"
+                here, M.Handler.learn_refusal = M.Handler.learn_refusal, away
+                try:
+                    self.assertEqual(self.call("GET", "/api/speech/setup?what=medium.en")[0], 403)
+                    self.assertEqual(self.call("POST", "/api/speech/install", {"what": "medium.en"})[0], 403)
+                    M.Handler.learn_refusal = lambda me: ""
+                    c, j, _ = self.call("GET", "/api/speech/setup?what=medium.en")
+                    self.assertEqual((c, j["title"], len(j["steps"])), (200, "Whisper medium.en", 5))
+                    self.assertIn("/learning/models", j["steps"][3]["cmd"])
+                finally:
+                    M.Handler.learn_refusal = here
+            finally:
+                (M.SETUP, M.fetch_catalog, M.urllib.request.urlopen, M.ENGINE_ERR, M.run_cmd, M.FETCH_WAITS, M.find_legacy_venvs, M.pip_install, M.try_import_engine,
+                 M.start_job) = saved[:10]
+                for kept, now in zip(saved[10:], (M.CFG, M.JOB, M.CAT)):
+                    now.clear()
+                    now.update(kept)
+                shutil.rmtree(root, ignore_errors=True)
+
+        def test_pip_tries_again_when_the_line_drops(self):
+            saved = (M.run_cmd, M.SETUP, dict(M.CFG))
+            root = tempfile.mkdtemp()
+            falls, ran = [M.Dropped("drop")] * 2, []
+
+            def run(cmd, *a):
+                ran.append(cmd)
+                if falls:
+                    raise falls.pop()
+            try:
+                M.CFG.update(workdir=os.path.join(root, "input"))
+                M.SETUP, py = M.Setup(), os.path.join(root, "v", "bin", "python")
+                M.SETUP.stop = mock.Mock(wait=lambda n: False)
+                site = M.venv_site(os.path.join(root, "v"))
+                os.makedirs(site / "pip-23.0.1.dist-info")
+                M.run_cmd = run
+                os.makedirs(M.pip_cache())
+                M.pip_install(py, ["x"])
+                self.assertEqual((len(ran), os.path.exists(M.pip_cache()), "--resume-retries" in ran[0]), (3, False, False))
+                os.rename(site / "pip-23.0.1.dist-info", site / "pip-25.1.1.dist-info")
+                self.assertIn("--resume-retries", M.pip_cmd(py, ["x"]))
+                falls[:] = [M.Dropped("drop")] * 9
+                self.assertRaises(M.Dropped, M.pip_install, py, ["x"])
+                falls[:] = [RuntimeError("bad")]
+                ran.clear()
+                self.assertRaisesRegex(RuntimeError, "bad", M.pip_install, py, ["x"])
+                self.assertEqual(len(ran), 1)
+                M.run_cmd = saved[0]
+                with mock.patch.object(M, "job_set") as told:
+                    M.run_cmd(["sh", "-c", "echo 'Progress 5 of 10'; sleep 1.2; echo done"], 9, M.PIP_PROGRESS)
+                self.assertNotIn("Progress 5 of 10", M.JOB["log"])
+                self.assertTrue(any("50%" in str(c.kwargs.get("bar")) for c in told.call_args_list))
+                self.assertRaises(M.Dropped, M.run_cmd, ["sh", "-c", "echo 'ReadTimeoutError: Read timed out.'; exit 2"], 9)
+            finally:
+                M.run_cmd, M.SETUP = saved[:2]
+                M.CFG.clear()
+                M.CFG.update(saved[2])
+                shutil.rmtree(root, ignore_errors=True)
+
         def test_kept_output_loads_after_the_data_folder_is_known(self):
             with open(M.__file__, encoding="utf-8") as fh:
                 text = fh.read()
@@ -8639,6 +8858,10 @@ def run_selftests():
                 again.load()
                 self.assertEqual(again.kept[M.PARAKEET]["two"]["state"], "stopped")
                 self.assertIn("restarted", again.kept[M.PARAKEET]["two"]["out"][-1])
+                M.SETUP.kept[M.PARAKEET]["three"] = {"state": "ok", "out": [], "secs": 0}
+                with self.assertRaises(RuntimeError):
+                    M.SETUP.run(M.PARAKEET)
+                self.assertEqual([s["state"] for s in M.SETUP.view(M.PARAKEET)["steps"]], ["ok", "fail", ""])
                 broken.clear()
                 did.clear()
                 M.SETUP.stop.set()
@@ -8654,7 +8877,7 @@ def run_selftests():
                 M.SETUP.run(M.PARAKEET, "one")
                 out = M.SETUP.view(M.PARAKEET)["steps"][0]["out"]
                 self.assertEqual((len(out), out[-1]), (M.SETUP_LINES, "line %d" % (M.SETUP_LINES + 49)))
-                M.JOB.update(kind="speech engine", name=M.PARAKEET, state="running")
+                M.JOB.update(kind="install", name=M.PARAKEET, state="running")
                 self.assertEqual(self.call("GET", "/api/speech")[1]["running"], M.PARAKEET)
                 c, j, _ = self.call("POST", "/api/speech/stop", {"what": M.PARAKEET})
                 self.assertEqual((c, j["stopping"], M.SETUP.stop.is_set()), (200, True, True))
@@ -8663,7 +8886,7 @@ def run_selftests():
                 part = os.path.join(M.speech_dir(), M.PARAKEET)
                 os.makedirs(part)
                 c, j, _ = self.call("POST", "/api/speech/clear", {"what": M.PARAKEET})
-                self.assertEqual((c, {s["state"] for s in j["steps"]}, os.path.exists(part)), (200, {""}, False))
+                self.assertEqual((c, {s["state"] for s in j["steps"]}, os.path.exists(part), j["msg"]), (200, {""}, False, ""))
                 with open(M.SETUP.path(), "w") as fh:
                     fh.write('{"parakeet": {"one": {"state": "ok"}}, "tiny.en": 5}')
                 again = M.Setup()
