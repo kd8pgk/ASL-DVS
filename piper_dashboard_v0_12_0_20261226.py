@@ -3401,8 +3401,8 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 </header>
 <div id="alert" hidden><span>INCOMING SIGNAL</span></div>
 <div class="wrap">
-<div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-learn" class="tab" hidden>Learning</button><button id="tab-cfg" class="tab">Settings</button><button id="tab-cred" class="tab">Credits</button></div>
-<div id="pg-run">
+<div class="tabs"><button id="tab-run" class="tab">Run</button><button id="tab-talk" class="tab on">Talk</button><button id="tab-learn" class="tab" hidden>Learning</button><button id="tab-cfg" class="tab">Settings</button><button id="tab-cred" class="tab">Credits</button></div>
+<div id="pg-run" hidden>
 <div id="eng"></div>
 
 <details id="inst"><summary>Install engine / voices</summary>
@@ -3503,7 +3503,7 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 </fieldset>
 </div>
 
-<div id="pg-talk" hidden>
+<div id="pg-talk">
 <div class="quickcol">
 <fieldset><legend>Phrases</legend>
 <div class="qsobank">
@@ -5265,7 +5265,9 @@ $('logout').onclick = async () => {
   } catch (e) {
     setStatus('Load failed: ' + e.message, true);
   }
-  loadEngine();
+  if ($('lg').hidden && !$('pg-talk').hidden) showTab('talk');
+  await loadEngine();
+  if (/^engine MISSING/.test($('eng').textContent) && !$('pg-talk').hidden) showTab('run');
   if (await tickJob()) pollJob();
 })();
 const LN_KINDS = { noise: 'Maybe noise', strict: 'Maybe dropped by mistake', call: 'Call sign differs', differ: 'Words differ', missed: 'Never shown', same: 'Same words', quiet: 'Dropped, nothing there' };

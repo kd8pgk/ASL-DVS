@@ -11,6 +11,7 @@ Two better speech engines for incoming text on a PC, and a Credits tab. This is 
 - **small.en** uses the whisper.cpp engine from Node Recorder's Setup tab and shares its download with the Learning tab.
 - **Call sign lines are checked again** (with Parakeet, when small.en is installed; can be turned off): the line shows at once, and when small.en hears a call sign Parakeet missed, the line is corrected a few seconds later. If both heard a call sign and they differ, the second is added as a guess in ( ). Skipped when the text is more than 20 seconds late.
 - **For** 64-bit Debian 12 and 13 systems (Debian, Armbian, MX Linux, Peppermint) with 4 GB of memory and 4 processor threads, Intel, AMD or ARM. A Raspberry Pi keeps base.en and tiny.en. The Learning tab still needs an Intel or AMD PC; it can use Parakeet for the careful listen.
+- **Pi-Piper opens on the Talk tab** (it was Run). While the Piper engine is not installed yet it opens on Run, where the install button is.
 - **Credits tab:** Claude AI, Piper and eSpeak NG, the Piper voices, Whisper, whisper.cpp, Parakeet, sherpa-onnx, ONNX Runtime and Readex Pro, each with its license.
 - **Install** says so when the system was not started with systemd (MX Linux can start either way) instead of failing at the last step, and warns when root has no password, which Pi-Piper's sign-in needs.
 - A model download that Hugging Face refuses for too many requests now says to try again in a few minutes.
