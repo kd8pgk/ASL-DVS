@@ -43,7 +43,7 @@ SERVERS = {
                  "error_keys": ("message",)},
     "routerflasher": {"file": "routerflasher_v0_2_10_20261224.py", "port": 5555, "scheme": "http",
                       "no_launcher": True, "dirs_env": {"ROUTERFLASHER_DIR": "data"}, "error_keys": ("message",)},
-    "kindleflasher": {"file": "kindleflasher_v0_1_0_20261225.py", "port": 5556, "scheme": "http",
+    "kindleflasher": {"file": "kindleflasher_v0_1_1_20261226.py", "port": 5556, "scheme": "http",
                       "no_launcher": True, "dirs_env": {"KINDLEFLASHER_DIR": "data"}, "error_keys": ("message",)},
     "termon": {"file": "termon_v0_2_11_20261224.py", "port": 7878, "scheme": "https", "health": "/api/health",
                "no_launcher": True,

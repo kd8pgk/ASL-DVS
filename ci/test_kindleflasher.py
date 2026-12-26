@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = sorted(glob.glob(os.path.join(ROOT, "kindleflasher_v*.py")))[-1]
@@ -315,6 +316,9 @@ class Steps(Base):
         self.assertEqual([t for t in self.m.step_backup() if t["level"] != "pass"], [])
         folder = self.m.STATE["backup"]["folder"]
         self.assertEqual(sorted(os.listdir(folder)), ["boot-area.img", "manifest.json", "p1.img", "p2.img", "p3.img"])
+        with open(os.path.join(folder, "manifest.json")) as fh:
+            man = json.load(fh)
+        self.assertEqual((man["differs"], man["left_out"], man["restore_tested"], man["serial_prefix"]), ([], ["p4"], False, "B008"))
         for num in (1, 2, 3):
             with open(os.path.join(folder, "p%d.img" % num), "rb") as a, open(os.path.join(self.kindle.disk, "mmcblk0p%d" % num), "rb") as b:
                 self.assertEqual(a.read(), b.read())
@@ -358,6 +362,139 @@ class Steps(Base):
         data = {"v": {"L": "E"}, "p": [{"InstanceId": "USB\\VID_1949&PID_0004\\B008000000000TST"}, {"InstanceId": "USB\\VID_1949&PID_0004\\7&1a&0&1"}]}
         self.assertEqual(self.m.drives_windows(data), [{"path": "E:\\", "dev": "", "serial": "B008000000000TST", "name": "Kindle"}])
         self.assertEqual(self.m.drives_windows(None), [])
+
+
+class Audit(Base):
+    def port(self, **kw):
+        port = dict({"name": "kfusb0", "mac": "ee:49:00:00:00:00", "addrs": [], "default_route": False, "wireless": False}, **kw)
+        self.m.nic_list = lambda: [port]
+        self.m.have = lambda tool: True
+        self.calls = []
+
+        def run(argv, timeout=0):
+            self.calls.append(" ".join(argv))
+            if "GENERAL.STATE" in argv:
+                return 0, "100 (connected)"
+            return 0, ""
+        self.m.run = run
+        return port
+
+    def test_failed_connect_gives_the_port_back(self):
+        self.port()
+        seen = []
+
+        def refuse(nic, cidr):
+            seen.append(self.m.net_pending_load())
+            return False, "refused", {}
+        self.m.addr_add = refuse
+        with unittest.mock.patch.object(self.m.os.path, "exists", lambda p: True):
+            tests = self.m.step_connect()
+        self.assertEqual(self.level(tests, "This PC took the address"), "fail")
+        self.assertEqual(seen[0]["added"], "192.168.2.1/24")
+        self.assertIn("nmcli device set kfusb0 managed yes", self.calls)
+        self.assertEqual(self.m.STATE["net"], {})
+        self.assertEqual(self.m.net_pending_load(), {})
+
+    def test_no_change_without_a_note(self):
+        self.port()
+        self.m.net_pending_save = lambda net: False
+        self.m.addr_add = lambda *a: self.fail("the address was added")
+        self.assertEqual(self.level(self.m.step_connect(), "The change is noted"), "fail")
+        self.assertFalse([c for c in self.calls if "managed no" in c])
+
+    def test_port_that_was_unmanaged_stays_so(self):
+        self.port()
+        self.m.run = lambda argv, timeout=0: (0, "10 (unmanaged)")
+        self.assertFalse(self.m.nm_manages("kfusb0"))
+
+    def test_restore_does_not_guess(self):
+        net = {"nic": "kfusb0", "added": "192.168.2.1/24"}
+        self.m.STATE["net"] = dict(net)
+        self.m.nic_list = lambda: []
+        self.m.addr_del = lambda *a: (False, "ip did not answer")
+        with unittest.mock.patch.object(self.m.os.path, "exists", lambda p: True):
+            self.assertFalse(self.m.tests_ok(self.m.net_restore()))
+        self.assertEqual(self.m.STATE["net"], net)
+        self.port(addrs=["192.168.2.1/24"])
+        self.m.addr_del = lambda *a: (True, "")
+        with unittest.mock.patch.object(self.m.os.path, "exists", lambda p: True):
+            self.assertFalse(self.m.tests_ok(self.m.net_restore()))
+
+    def test_timer_waits_for_a_running_job(self):
+        armed, undone = [], []
+        self.m.net_arm_timer = lambda *a: armed.append(a)
+        self.m.net_restore_quiet = lambda: undone.append(1)
+        self.m.JOB["state"] = "running"
+        self.m.net_timer_fire()
+        self.assertEqual((armed, undone), ([(self.m.NET_BUSY_SEC,)], []))
+        self.m.JOB["state"] = "done"
+        self.m.net_timer_fire()
+        self.assertEqual(undone, [1])
+
+    def test_unfinished_copy_is_marked(self):
+        self.m.CANCEL.set()
+        self.assertFalse(self.m.tests_ok(self.m.step_files()))
+        self.m.CANCEL.clear()
+        self.assertTrue(all(n.endswith(".incomplete") for n in os.listdir(self.m.BACKUP_DIR)))
+        self.assertEqual(self.m.STATE["files"], {})
+        self.assertTrue(self.m.tests_ok(self.m.step_files()))
+        self.assertFalse(self.m.STATE["files"]["folder"].endswith(".incomplete"))
+
+    def test_empty_result_fails(self):
+        self.m.job_main("step", "kindle", lambda: [])
+        self.assertEqual(self.m.STATE["steps"]["kindle"]["state"], "fail")
+
+    def test_damaged_state(self):
+        for text in ('{"steps": {"kindle": {"state": "pass", "tests": [], "at": "soon"}}}', "[]", "{", '{"steps": {"kindle": {"state": "pass", "tests": [], "at": [1]}}}'):
+            write(self.m.STATE_FILE, text)
+            self.assertFalse(self.m.state_load())
+            self.assertFalse(os.path.exists(self.m.STATE_FILE))
+            self.assertTrue(os.path.exists(self.m.STATE_FILE + ".damaged"))
+        write(self.m.STATE_FILE, '{"usbnet": {"host": "-oProxyCommand=x", "kindle": "y"}}')
+        self.assertTrue(self.m.state_load())
+        self.assertEqual(self.m.STATE["usbnet"], {})
+
+    def test_config_is_kept_and_bad_addresses_replaced(self):
+        etc = os.path.join(self.kindle.drive, "usbnet", "etc")
+        os.makedirs(etc)
+        bad = "HOST_IP=8.8.8.8\nKINDLE_IP=-oProxyCommand=x\n"
+        write(os.path.join(etc, "config"), bad)
+        self.m.nic_list = lambda: []
+        self.m.ssh_keygen_key = lambda: (write(self.m.KEY_FILE + ".pub", "ssh-x AAAA kindleflasher\n") and True, "stub")
+        self.assertTrue(self.m.tests_ok(self.m.step_usbnet()))
+        self.assertEqual(self.m.STATE["usbnet"]["kindle"], "192.168.115.2")
+        with open(os.path.join(etc, "config.orig")) as fh:
+            self.assertEqual(fh.read(), bad)
+        self.assertEqual([n for n in os.listdir(etc) if n.endswith(".kf")], [])
+
+    def test_redirect_is_checked_before_it_is_followed(self):
+        hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(302)
+                self.send_header("Location", "http://localhost:%d/other" % self.server.server_port)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        with self.assertRaises(ValueError):
+            self.m.open_url("http://127.0.0.1:%d/first" % srv.server_port)
+        self.assertEqual(hits, ["/first"])
+
+    def test_report_names_what_was_not_verified(self):
+        self.m.STATE["steps"]["firmware"].update(state="skip", tests=[])
+        self.settings(unverified_ok=True, jb_ok=True)
+        text = "\n".join(self.m.report_notes(self.m.STATE))
+        for want in ("Update to 3.4.3: skipped by you", "no published hash", "confirmed by you", "System backup: not done"):
+            self.assertIn(want, text)
 
 
 class Web(Base):
@@ -414,6 +551,17 @@ class Web(Base):
         self.assertEqual(self.m.gate("jailbreak"), "")
         self.assertEqual(self.req("POST", "/api/settings", {"version": "3.4 (2004500001)"})[0], 200)
         self.assertNotEqual(self.m.gate("jailbreak"), "")
+
+    def test_bad_requests(self):
+        port = self.srv.server_port
+        for extra, want in ((("Content-Length", "-1"), 400), (("Content-Length", "x"), 400), (("Origin", "http://127.0.0.1:1"), 400),
+                            (("Origin", "https://127.0.0.1:%d" % port), 400), (("Origin", "http://127.0.0.1:%d" % port), 401)):
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as c:
+                c.putrequest("POST", "/api/reset")
+                c.putheader("X-Requested-With", "XMLHttpRequest")
+                c.putheader(*extra)
+                c.endheaders()
+                self.assertEqual(c.getresponse().status, want, extra)
 
     def test_page_script(self):
         page = self.m.page_text()
