@@ -504,7 +504,7 @@ class PibraryQuestion(unittest.TestCase):
 
 class RecordNowSays(unittest.TestCase):
     def run_now(self, pick, dry):
-        cfg = {"schedule_dry_run": dry, "record_convert": False, "transcribe_auto": False}
+        cfg = {"schedule_dry_run": dry, "record_convert": False}
         for p in (mock.patch.object(nr, "storage_pick", lambda: pick),
                   mock.patch.object(nr, "current_link_name", lambda: ""),
                   mock.patch.object(nr, "SCHED", nr.Scheduler()),

@@ -24,7 +24,8 @@
   the tool keeps working.
 - **Node Recorder records; Pi-Piper does the text** (the owner's choice,
   2026-12-26). New speech-to-text and transcript work goes into Pi-Piper. Node
-  Recorder's own is removed once Pi-Piper has it.
+  Recorder's own was removed in 0.27.0; what it left on a node is listed on its
+  **Old text files** card and deleted only when the user presses Remove.
 
 ## Archived: Node Talker for AMP
 
