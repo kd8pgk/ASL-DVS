@@ -18,6 +18,7 @@ const { buildPayload } = require('./payload');
 const { createSessions } = require('./sessions');
 const { registerIpc } = require('./ipc');
 const PW = require('./power');
+const TB = require('./titlebar');
 
 const S = { ls: null, nodes: [], splits: [], win: null, overlay: false };
 
@@ -227,10 +228,12 @@ function sync() {
     const i = vis.indexOf(key);
     const tab = S.ls.tabs.find((t) => t.key === key);
     setIdle(e, i < 0 && !(tab && P.neverIdle(tab.pageId)));
+    if (e.bar) e.bar.set(L.barHidden(S.ls, key));
     if (i >= 0 && r.panes[i]) {
       const p = L.viewRect(S.ls, r.panes[i]);
       e.view.setBounds({ x: p.x, y: p.y, width: p.w, height: p.h });
       e.zoom = L.zoomFor(S.ls, key, p.w, p.h);
+      e.rect = p;
       applyScale(e, p);
       e.view.setVisible(!S.overlay && e.status !== 'failed');
     } else {
@@ -347,6 +350,11 @@ function makeView(key, e, ses, { via, nodeId, onOk }) {
   const wc = view.webContents;
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   wc.on('before-input-event', onKey);
+  wc.on('did-navigate', () => {
+    if (e.bar) e.bar.loaded();
+    e.emu = '';
+    if (e.rect) applyScale(e, e.rect);
+  });
   const focused = () => {
     const next = L.focusKey(S.ls, key);
     if (next !== S.ls) {
@@ -429,6 +437,7 @@ async function ensureView(key) {
       confirmed.add(`${key} ${originOf(target)}`);
     },
   });
+  e.bar = TB.createBar(wc, TB.barCss(page.id));
   wc.setWindowOpenHandler(({ url, frameName }) => {
     if (P.isLastHeardWindow(page.id, frameName)) openLastHeard(node.id, url);
     else if (P.isLibraryFile(page.id, url, e.origin)) wc.downloadURL(url);

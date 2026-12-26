@@ -7,6 +7,7 @@
   let editing = null;
   let noticeTimer = 0;
   let drag = null;
+  let sizing = false;
   let menuOpen = false;
   let paneSig = '';
   let sideSig = '';
@@ -423,36 +424,43 @@
     return box;
   }
 
-  function startDivider(ev, divider) {
+  function dividerValue(axis, m) {
+    const first = lay.panes[0].rect;
+    if (axis === 'x') {
+      const total = first.w + GAP + lay.panes[1].rect.w;
+      return (m.clientX - first.x - GAP / 2) / (total - GAP);
+    }
+    const low = lay.panes[lay.panes.length - 1].rect;
+    const bottom = low.y + low.h;
+    return (bottom - m.clientY - GAP / 2) / (bottom - first.y - GAP);
+  }
+
+  function startDivider(ev, divider, axis) {
     ev.preventDefault();
-    const p0 = lay.panes[0].rect;
-    const p1 = lay.panes[1].rect;
-    const start = p0.x;
-    const total = p0.w + GAP + p1.w;
+    const send = axis === 'x' ? window.nc.setRatio : window.nc.setLow;
     divider.classList.add('drag');
     divider.setPointerCapture(ev.pointerId);
+    sizing = true;
     let queued = null;
     const flush = () => {
       if (queued === null) return;
-      window.nc.setRatio(queued);
+      send(queued);
       queued = null;
     };
     const move = (m) => {
-      const pos = m.clientX - start - GAP / 2;
-      const ratio = pos / (total - GAP);
       if (queued === null) requestAnimationFrame(flush);
-      queued = ratio;
+      queued = dividerValue(axis, m);
     };
     const stop = () => {
       divider.removeEventListener('pointermove', move);
-      divider.removeEventListener('pointerup', stop);
-      divider.removeEventListener('pointercancel', stop);
+      divider.removeEventListener('lostpointercapture', stop);
       divider.classList.remove('drag');
       flush();
+      sizing = false;
+      renderPanes();
     };
     divider.addEventListener('pointermove', move);
-    divider.addEventListener('pointerup', stop);
-    divider.addEventListener('pointercancel', stop);
+    divider.addEventListener('lostpointercapture', stop);
   }
 
   function strip(pane, i) {
@@ -501,7 +509,7 @@
     s.append(zoom);
     const alone = el('button', '', 'Alone');
     alone.type = 'button';
-    alone.title = 'Show this page by itself';
+    alone.title = 'Show this page by itself, with its own title bar (Log Out and the version are there)';
     alone.addEventListener('click', (ev) => {
       ev.stopPropagation();
       window.nc.showAlone({ key: pane.key });
@@ -562,6 +570,11 @@
 
   function renderPanes() {
     const sig = sigOf();
+    if (sizing && !drag && lay.dividers.length === $('panes').querySelectorAll('.divider').length) {
+      positionPanes();
+      return;
+    }
+    sizing = false;
     if (sig === paneSig) {
       positionPanes();
       return;
@@ -578,7 +591,7 @@
       const a = lay.zones;
       const m = el('div', 'pane-msg');
       placeRect(m, { x: a[0].rect.x, y: a[0].rect.y, w: a[2].rect.w, h: a[0].rect.h + a[2].rect.h });
-      m.append(el('p', '', 'Add a node, then open a page from the list. Drag a page into the Left, Right or Lower slot, or onto this area, to show pages together.'));
+      m.append(el('p', '', 'Add a node with the button at the bottom left, then open a page from the list. Drag a page into the Left, Right or Lower slot, or onto this area, to show pages together.'));
       m.dataset.empty = '1';
       box.append(m);
     }
@@ -597,13 +610,15 @@
       box.append(m);
     });
     lay.dividers.forEach((dv, i) => {
-      const d = el('div', dv.drag ? 'divider cols' : 'divider gapline');
+      const cols = dv.axis === 'x';
+      const d = el('div', cols ? 'divider cols' : 'divider rows');
       placeRect(d, dv.rect);
       d.dataset.divider = String(i);
-      if (dv.drag) {
-        d.addEventListener('pointerdown', (ev) => startDivider(ev, d));
-        d.addEventListener('dblclick', () => window.nc.setRatio(0.5));
-      }
+      d.title = cols ? 'Drag to set the width of the Left and Right slots. Double-click for equal halves.' : 'Drag to set the height of the Lower slot. Double-click for half and half.';
+      d.addEventListener('pointerdown', (ev) => {
+        if (ev.button === 0) startDivider(ev, d, dv.axis);
+      });
+      d.addEventListener('dblclick', () => (cols ? window.nc.setRatio(0.5) : window.nc.setLow(0.5)));
       box.append(d);
     });
   }

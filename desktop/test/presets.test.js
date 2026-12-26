@@ -62,6 +62,8 @@ test('saving takes the slots with their stacks, selections and divider position'
   assert.deepEqual(r.preset.slots.lower, [it('b', 'sysmon')]);
   assert.deepEqual(r.preset.sel.left, it('a', 'controller'));
   assert.equal(r.preset.ratio, 0.4);
+  assert.equal(r.preset.low, 0.5);
+  assert.equal(P.fromState(L.setLow(built(), 0.3), 'Low').preset.low, 0.3);
   assert.equal(P.count(r.preset), 4);
   const alone = L.showAlone(built(), 'a:talker');
   assert.equal(P.fromState(alone, 'Back').preset.slots.left.length, 2);
@@ -113,6 +115,8 @@ test('applying opens the missing pages and shows the slots as saved', () => {
   assert.deepEqual(r.state.slots.left, ['a:controller', 'b:nodemon']);
   assert.deepEqual(L.shown(r.state), ['a:controller', 'a:talker', 'b:sysmon']);
   assert.equal(r.state.ratio, 0.4);
+  assert.equal(P.apply(L.emptyState(), { ...preset, low: 0.3 }, NODES, PAGES).state.low, 0.3);
+  assert.equal(P.apply(L.setLow(L.emptyState(), 0.3), P.normalizePreset({ ...preset, low: undefined }), NODES, PAGES).state.low, 0.5, 'a split saved by an older version has equal rows');
   assert.equal(r.state.tabs.length, 4);
 });
 

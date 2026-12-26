@@ -252,10 +252,16 @@
   every page of every node as a single page by default, hides a page whose
   tool is stopped (unless it is open), keeps a node's open pages listed when its
   list is hidden (since 0.19.0; a page in a slot is listed only there), and keeps Install Monitor at the bottom,
-  always shown and never hideable. Every page opens as a single page first. The sidebar has three slots, Left, Right and Lower, each a
+  always shown and never hideable, with Add node, Import, Export and the menu button below it and
+  the version and Power last (since 0.20.0; the lists above scroll, so these are always in view). Every page opens as a single page first. The sidebar has three slots, Left, Right and Lower, each a
   stacked list of pages (any page in any slot, one selected per slot); the
   slots decide what the page area shows: one slot is one page, Left and Right
-  are 6 and 6, adding Lower puts a full-width third under them (equal rows).
+  are 6 and 6, adding Lower puts a full-width third under them, a quarter to a half of the height, set by
+  dragging the line above it (since 0.20.0; half at first, kept in the layout and in a saved split).
+  A node page in a slot is shown without its own title bar, and has it again when shown alone
+  (since 0.20.0, `src/titlebar.js`: one CSS rule per page, added by the app; the bar stays while it holds
+  something needed, such as Node Talker's Log In). A slot page needs one top `<header>` for this; a unit
+  test checks the tools here.
   Never more than three panes (no quarters). Clicking a page in a slot selects
   it and shows all the slots with focus on it; a page in no slot shows alone.
   44helper, Install Monitor, Terminal Monitor, Pi-Piper and Pibrary are always

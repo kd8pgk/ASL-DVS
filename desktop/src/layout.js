@@ -18,6 +18,8 @@ const UNITS = 15;
 const SIDEBAR_UNITS = 2.25;
 const HEADER = 44;
 const SIDEBAR_MIN = 176;
+const LOW_MIN = 0.25;
+const LOW_MAX = 0.5;
 
 function grid(w, h) {
   const sidebar = Math.min(w, Math.max(SIDEBAR_MIN, Math.round((w * SIDEBAR_UNITS) / UNITS)));
@@ -51,6 +53,7 @@ function emptyState() {
     view: 'single',
     focus: 'left',
     ratio: 0.5,
+    low: LOW_MAX,
     zooms: {},
     collapsed: [],
   };
@@ -257,6 +260,21 @@ function setRatio(s, r) {
   return { ...s, ratio: Math.min(0.9, Math.max(0.1, n)) };
 }
 
+function cleanLow(v) {
+  return Number.isFinite(v) ? Math.min(LOW_MAX, Math.max(LOW_MIN, v)) : LOW_MAX;
+}
+
+function setLow(s, v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return s;
+  return { ...s, low: cleanLow(n) };
+}
+
+function barHidden(s, key) {
+  const pane = paneList(s).find((p) => p.key === key);
+  return pane ? Boolean(pane.slot) : Boolean(slotOf(s, key));
+}
+
 function focusSlot(s, slot) {
   if (!SLOTS.includes(slot) || !s.sel[slot]) return s;
   return { ...s, focus: slot };
@@ -268,7 +286,7 @@ function focusKey(s, key) {
   return { ...s, focus: sl };
 }
 
-function applyArrangement(s, spec, selSpec, ratio) {
+function applyArrangement(s, spec, selSpec, ratio, low) {
   const all = SLOTS.flatMap((sl) => (spec[sl] || []));
   if (!all.length || all.length > MAX_SAVED_PAGES || new Set(all).size !== all.length) return s;
   if (all.some((k) => !hasTab(s, k) || isSingleOnly(s, k))) return s;
@@ -280,7 +298,7 @@ function applyArrangement(s, spec, selSpec, ratio) {
   }
   const r = Number.isFinite(ratio) ? Math.min(0.9, Math.max(0.1, ratio)) : s.ratio;
   const first = SLOTS.find((sl) => slots[sl].length);
-  return settle({ ...s, slots, sel, ratio: r, view: 'slots', focus: first });
+  return settle({ ...s, slots, sel, ratio: r, low: cleanLow(Number.isFinite(low) ? low : s.low), view: 'slots', focus: first });
 }
 
 function round2(n) {
@@ -327,7 +345,7 @@ function rects(s, area) {
   if (list.length <= 1) return { panes: list.map(() => f), dividers: [] };
   const top = list.filter((p) => p.slot === 'left' || p.slot === 'right');
   const low = list.find((p) => p.slot === 'lower');
-  const rowH = low && top.length ? Math.floor((f.h - GAP) / 2) : f.h;
+  const rowH = low && top.length ? Math.floor(Math.max(0, f.h - GAP) * (1 - cleanLow(s.low))) : f.h;
   const rect = {};
   const dividers = [];
   if (top.length === 2) {
@@ -335,14 +353,14 @@ function rects(s, area) {
     const a = Math.floor(usable * clampRatio(s.ratio, f.w));
     rect[top[0].slot] = { x: f.x, y: f.y, w: a, h: rowH };
     rect[top[1].slot] = { x: f.x + a + GAP, y: f.y, w: Math.max(0, usable - a), h: rowH };
-    dividers.push({ rect: { x: f.x + a, y: f.y, w: GAP, h: rowH }, axis: 'x', drag: true });
+    dividers.push({ rect: { x: f.x + a, y: f.y, w: GAP, h: rowH }, axis: 'x' });
   } else if (top.length === 1) {
     rect[top[0].slot] = { x: f.x, y: f.y, w: f.w, h: rowH };
   }
   if (low) {
     if (top.length) {
       rect.lower = { x: f.x, y: f.y + rowH + GAP, w: f.w, h: Math.max(0, f.h - GAP - rowH) };
-      dividers.push({ rect: { x: f.x, y: f.y + rowH, w: f.w, h: GAP }, axis: 'y', drag: false });
+      dividers.push({ rect: { x: f.x, y: f.y + rowH, w: f.w, h: GAP }, axis: 'y' });
     } else {
       rect.lower = f;
     }
@@ -386,6 +404,7 @@ function serialize(s) {
     view: s.view,
     focus: s.focus,
     ratio: s.ratio,
+    low: s.low,
     collapsed: (s.collapsed || []).filter((id) => cardOk(id)),
   };
 }
@@ -439,6 +458,7 @@ function restore(saved, nodes, pages) {
     view: src.view === 'slots' ? 'slots' : 'single',
     focus: src.focus,
     ratio: Number.isFinite(src.ratio) ? Math.min(0.9, Math.max(0.1, src.ratio)) : 0.5,
+    low: cleanLow(src.low),
     collapsed: Array.isArray(src.collapsed) ? [...new Set(src.collapsed.filter((id) => cardOk(id, nodes)))] : [],
   });
 }
@@ -492,6 +512,11 @@ module.exports = {
   closeTab,
   closeNode,
   setRatio,
+  LOW_MIN,
+  LOW_MAX,
+  cleanLow,
+  setLow,
+  barHidden,
   focusSlot,
   focusKey,
   applyArrangement,
