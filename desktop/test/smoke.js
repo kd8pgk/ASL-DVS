@@ -92,14 +92,21 @@ async function waitFor(fn, what, ms = 8000) {
   }
 }
 
-async function dragTo(win, source, target) {
-  await source.scrollIntoViewIfNeeded();
-  const sb = await source.boundingBox();
-  const cx = sb.x + sb.width / 2;
-  const cy = sb.y + sb.height / 2;
-  await win.mouse.move(cx, cy);
-  await win.mouse.down();
-  await win.mouse.move(cx + 10, cy + 10, { steps: 4 });
+async function dragTo(win, source, target, starts = true) {
+  for (let tries = 1; ; tries += 1) {
+    await source.scrollIntoViewIfNeeded();
+    const sb = await source.boundingBox();
+    const cx = sb.x + sb.width / 2;
+    const cy = sb.y + sb.height / 2;
+    await win.mouse.move(cx, cy);
+    await win.mouse.down();
+    await win.mouse.move(cx + 10, cy + 10, { steps: 4 });
+    if (!starts) break;
+    const started = await win.waitForSelector('.zone', { timeout: 4000 }).then(() => true, () => false);
+    if (started) break;
+    await win.mouse.up();
+    if (tries === 3) throw new Error('the drag did not start');
+  }
   await target.waitFor({ timeout: 8000 });
   await target.scrollIntoViewIfNeeded();
   const tb = await target.boundingBox();
@@ -368,6 +375,21 @@ async function main() {
   assert.ok(await state(U('controller')), 'the controller page stays where it was');
   assert.equal(await openCount(), 2);
 
+  const nodeTog = win.locator('#pages .group').first().locator('.tog');
+  const nodeBadge = win.locator('#pages .group').first().locator('.count');
+  const allPages = await pageNames();
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 1, 'the node list is hidden');
+  assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker'], 'open pages stay listed');
+  assert.equal(await nodeBadge.textContent(), `${allPages.length - 2} hidden`);
+  await page(0).locator('.entry-main').click();
+  await showing(U('controller'));
+  await page(1).locator('.entry-main').click();
+  await showing(U('talker'));
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 0, 'the node list is shown');
+  assert.deepEqual(await pageNames(), allPages);
+
   let [W, H] = await size();
   const g = L.grid(W, H);
   same((await visible())[0].bounds, g.area, 'one page fills the 12 units');
@@ -391,6 +413,11 @@ async function main() {
   assert.equal(await win.locator('.slot[data-slot="left"].focus').count(), 1);
   assert.ok(!(await pageNames()).includes('Node Controller'));
   await showing(U('controller'));
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 1, 'the node list is hidden again');
+  assert.deepEqual(await pageNames(), ['Node Talker'], 'a page in a slot is not listed');
+  await nodeTog.click();
+  await waitFor(async () => (await nodeBadge.count()) === 0, 'the node list is shown again');
   same((await visible())[0].bounds, g.area, 'a lone left slot is a one page view');
   assert.equal(await win.locator('.pane-strip').count(), 0);
   assert.equal(await win.locator('#views button[data-view="slots"]').isDisabled(), false);
@@ -512,7 +539,7 @@ async function main() {
   assert.equal(await view(), 'single');
   assert.deepEqual(await slotEntries('left'), [Lb('Node Controller'), Lb('SysMon')]);
   assert.equal(await page(6).getAttribute('draggable'), 'false');
-  await dragTo(win, page(6), win.locator('.slot[data-slot="lower"]'));
+  await dragTo(win, page(6), win.locator('.slot[data-slot="lower"]'), false);
   assert.deepEqual(await slotEntries('lower'), [Lb('Node Monitor')]);
   assert.equal(await view(), 'single');
   await win.click('#views button[data-view="slots"]');
@@ -716,6 +743,7 @@ async function main() {
   await win.waitForFunction(() => !document.getElementById('dlg').open);
   await page(3).locator('.entry-main').click();
   await waitFor(async () => (await visible()).some((v) => v.url === `https://127.0.0.1:${tlsPort2}/`), 'a TLS page on an http node is learned as https and the trusted certificate is accepted');
+  await win.waitForSelector('#title .dot.ok');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes[0].schemes.nodemon, 'https');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes[0].schemes.sysmon, 'http');
   resetTls2 = 50;
@@ -831,6 +859,9 @@ async function main() {
     await win.click('#p-cancel');
   }
 
+  const clickToClose = () => win.click('#p-go').catch((e) => {
+    if (!/has been closed/.test(e.message)) throw e;
+  });
   const sigPid = app.process().pid;
   process.kill(sigPid, 'SIGTERM');
   await gone(app);
@@ -846,7 +877,7 @@ async function main() {
     for (const [label, member] of [['Restart computer', 'Reboot'], ['Log out', 'Terminate']]) {
       bus.answers.push({});
       await powerPick(label);
-      await win.click('#p-go');
+      await clickToClose();
       await gone(app);
       assert.equal(bus.calls.shift().member, member);
       assert.equal(fs.existsSync(running), false, `${label} closes cleanly first`);
@@ -858,7 +889,7 @@ async function main() {
     }
   }
   await powerPick('Close Node Controller');
-  await win.click('#p-go');
+  await clickToClose();
   await gone(app);
   assert.equal(fs.existsSync(running), false, 'Close Node Controller is a clean exit');
   assert.equal(bus.calls.length, 0, 'Close asks the system nothing');

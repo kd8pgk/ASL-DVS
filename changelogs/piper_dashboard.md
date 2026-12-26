@@ -1,6 +1,19 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_4_20261224.py`.
+Current file: `piper_dashboard_v0_10_5_20261226.py`.
+
+## 0.10.5 (2026-12-26)
+
+Talk tab: a noise filter for incoming text, and the Phrases side bar. This is a release.
+
+- **The help text and the Side bar size slider moved to the bottom** of the Phrases card.
+- **The side bar size is saved on the node** (`piper_layout.json`, beside the phrases), so every browser and address shows the same size. Until it is first saved there, the size the browser remembers is used.
+- **The phrase buttons fit without a scroll bar.** The page picks the largest text (18 down to 11 px) and one to three columns that fit the card. A scroll bar comes back only when they do not fit even at 11 px. On a phone the card shows at full height.
+- **Call them** sits beside the call sign box, to make room.
+- **Kerchunks are not transcribed.** The speech engine made words up from short noise. A **Shortest talk** slider (Off to 2 s, 0.6 s at first) sets how much sound a key-up under 2.5 s needs; a longer one needs 0.3 s. The rest of a long transmission is never dropped. What counts as sound follows the Noise floor slider, and is lower for a weak signal.
+- **Skip repeated text** (on at first) drops, on blocks of 4 s or less: phrases the engine is known to make up from noise, "Thank you" and the like when it comes back within 10 minutes, and any text that comes three times in a row. Text with a call sign is always kept.
+- **Skipped: 3 kerchunks, 1 repeat** shows beside the lag time, counted since Pi-Piper started; point at it to see the last one. Both settings are saved on the node (`piper_listen.json`).
+- Next, only if noise still gets through: a check for steady hiss (tuned on real samples), then the speech engine's own confidence.
 
 ## 0.10.4 (2026-12-24)
 
