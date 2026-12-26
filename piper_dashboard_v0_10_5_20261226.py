@@ -731,6 +731,14 @@ STT_NET_KEEP = 600
 STT_OVER_GAP_SEC = 1.5
 STT_BATCH_BYTES = 28 * 16000
 STT_POLL_SEC = 0.5
+TALK_MIN_SEC = 0.6
+TALK_SHORT_SEC = 2.5
+TALK_LONG_MIN_SEC = 0.3
+REPEAT_SHORT_SEC = 4.0
+REPEAT_WINDOW_SEC = 600
+PHANTOM_ALWAYS = ("you", "thanks for watching", "thank you for watching", "please subscribe", "subtitles by the amara.org community")
+PHANTOM_REPEATED = ("thank you", "thank you very much", "thank you so much", "thanks", "bye", "bye bye", "okay", "ok", "so", "oh", "the", "i")
+CALL_SAID_RE = re.compile(r"\b[A-Z]{1,2}[0-9][A-Z]{1,3}\b", re.I)
 STT_JOB_SEC = 600
 STT_PROMPT = ("Amateur radio net on an AllStarLink node. Stations give callsigns, often in phonetics, "
               "like Kilo Delta Eight Papa Golf Kilo. This is net control, go ahead, over, seventy-three.")
@@ -779,6 +787,37 @@ def stt_engine():
 def is_silent(pcm):
     frames = array.array("h", pcm[:len(pcm) // 2 * 2])
     return all(sum(map(abs, frames[i:i + 160])) < STT_SILENCE_LEVEL * 160 for i in range(0, len(frames), 160))
+
+
+def sound_secs(pcm, floor):
+    frames = array.array("h", pcm[:len(pcm) // 2 * 2])
+    levels = [sum(map(abs, frames[i:i + 160])) // 160 for i in range(0, len(frames) - 159, 160)]
+    bar = max(STT_SILENCE_LEVEL, min(floor, max(levels, default=0) * 3 // 10))
+    return sum(1 for v in levels if v >= bar) * 0.02
+
+
+class RepeatFilter:
+    def __init__(self):
+        self.last = ""
+        self.times = 0
+        self.seen = {}
+
+    def drop(self, text, secs, now):
+        key = " ".join(w for w in (re.sub(r"[^a-z0-9.']", "", w).strip(".'") for w in text.lower().split()) if w)
+        if not key or text.startswith("("):
+            return False
+        same = key == self.last
+        self.times = self.times + 1 if same else 1
+        self.last = key
+        if secs > REPEAT_SHORT_SEC or CALL_SAID_RE.search(text):
+            return False
+        prompt = STT_PROMPT.lower().split("this is net")[0]
+        if key in PHANTOM_ALWAYS or (key.count(" ") >= 3 and key in re.sub(r"[^a-z0-9 ]", "", prompt)):
+            return True
+        if key in PHANTOM_REPEATED:
+            before, self.seen[key] = self.seen.get(key), now
+            return before is not None and now - before <= REPEAT_WINDOW_SEC
+        return self.times >= 3
 
 
 def stt_audio_ctx(pcm_bytes, fast=False):
@@ -888,6 +927,12 @@ class Listener:
         self.held = None
         self.net = False
         self.end = 0.0
+        self.talk = TALK_MIN_SEC
+        self.repeats = True
+        self.passed = 0
+        self.before = (0.0, 0.0)
+        self.filter = RepeatFilter()
+        self.skipped = {"kerchunks": 0, "repeats": 0, "last": ""}
 
     def view(self, after):
         engine, reason = stt_engine()
@@ -899,7 +944,7 @@ class Listener:
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
             return {"available": True, "reason": self.note, "now": time.time(), "paused": self.paused,
-                    "items": [dict(i) for i in self.items if i["id"] >= after]}
+                    "skipped": dict(self.skipped), "items": [dict(i) for i in self.items if i["id"] >= after]}
 
     def pause(self, paused):
         with self.lock:
@@ -915,10 +960,30 @@ class Listener:
 
     def fetch(self, after):
         extra = {"net": True} if self.net else {}
-        clip, note = talker_clip(after, self.quiet, self.floor, **extra)
+        while True:
+            clip, note = talker_clip(max(after, self.passed), self.quiet, self.floor, **extra)
+            with self.lock:
+                self.note = note
+            if clip is None or not self.kerchunk(clip):
+                return clip
+            self.passed = clip[0]
+
+    def kerchunk(self, clip):
+        _cid, when, pcm = clip
+        secs = len(pcm) / 16000.0
+        end, length = self.before
+        self.before = (when + secs, secs)
+        if self.talk <= 0 or when + secs < self.since:
+            return False
+        if length >= TALK_SHORT_SEC and when - end <= 0.5:
+            return False
+        sound = sound_secs(pcm, self.floor)
+        if sound >= (self.talk if secs < TALK_SHORT_SEC else min(self.talk, TALK_LONG_MIN_SEC)):
+            return False
         with self.lock:
-            self.note = note
-        return clip
+            self.skipped["kerchunks"] += 1
+            self.skipped["last"] = "%.1f s key-up with %.1f s of sound" % (secs, sound)
+        return True
 
     def step(self):
         while ENG is not None and ENG.lock.locked():
@@ -951,6 +1016,11 @@ class Listener:
         try:
             text = "(silence)" if is_silent(pcm) else run_stt(self.engine, pcm)
             state = "done"
+            if self.filter.drop(text, item["secs"], when) and self.repeats:
+                state = "dropped"
+                with self.lock:
+                    self.skipped["repeats"] += 1
+                    self.skipped["last"] = text[:80]
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             text, state = str(e), "failed"
         with self.lock:
@@ -1698,7 +1768,7 @@ a { color: var(--blue); }
 .msgs .hd{display:block;font-size:.8rem}
 .msgs .hd b{letter-spacing:.12em;margin-right:.4rem;color:var(--blue)}.msgs .out .hd b{color:var(--amber)}
 .msgs .live{font-size:1.45rem;line-height:1.35}
-.sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 1rem}
+.sliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 1rem}
 .checks{display:flex;flex-wrap:wrap;gap:0 1.5rem}
 #alert{position:fixed;inset:0;z-index:200;pointer-events:none;border:12px solid var(--amber);animation:pulse 1s ease-in-out 3}
 #alert[hidden]{display:none}
@@ -1880,7 +1950,7 @@ a { color: var(--blue); }
 <textarea id="talktxt" rows="3" maxlength="500"></textarea>
 <div class="row talkrow"><div><button id="talksend">Send</button></div><div><button id="talkstop" class="sec">Stop</button></div><div><button id="talkwipe" class="sec">Clear message</button></div></div>
 <div class="row talkrow"><div><button id="rxpause" class="sec" type="button">Pause transcribing</button></div><div><button id="talksave" class="sec">Save text</button></div><div><button id="talkclear" class="sec" title="Empties the conversation. A message still waiting or on air stays.">Clear log</button></div></div>
-<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span></div>
+<div class="savebar"><span id="lag" title="How far the incoming text is behind the audio">Lag Time --</span><span id="skips" class="small"></span></div>
 <div class="meterhead"><span id="mstate">QUIET</span><span id="mnum"></span></div>
 <div id="meter" role="img" aria-label="Incoming audio level"><div id="mfill"></div><div id="mpeak"></div><div id="mpause"></div></div>
 <div class="sliders">
@@ -1888,10 +1958,13 @@ a { color: var(--blue); }
 <input id="rxquiet" type="range" min="3" max="50" step="1" value="3"></div>
 <div><label for="rxfloor">Noise floor <span id="rxfloorv"></span></label>
 <input id="rxfloor" type="range" min="50" max="3000" step="50" value="750"></div>
+<div title="A key-up with less sound than this is not transcribed. Saved on the node."><label for="rxtalk">Shortest talk <span id="rxtalkv"></span></label>
+<input id="rxtalk" type="range" min="0" max="2" step="0.1" value="0.6"></div>
 </div>
 <div class="checks">
 <label class="checkline"><input id="rxalert" type="checkbox"> Flash on incoming signal</label>
 <label class="checkline"><input id="rxnet" type="checkbox"> Net mode (holds up to an hour, one paragraph per over)</label>
+<label class="checkline" title="Leaves out words the speech engine often makes up from noise, on short key-ups only. Saved on the node."><input id="rxrep" type="checkbox" checked> Skip repeated text</label>
 </div>
 <div class="small" id="savemsg" role="status"></div>
 <div class="small" id="rxnote"></div>
@@ -3235,6 +3308,32 @@ const rxRows = new Map();
 let rxTimer = null;
 let rxBusy = false;
 let rxPrimed = false;
+const showTalk = () => { const v = Number($('rxtalk').value); $('rxtalkv').textContent = v ? v.toFixed(1) + ' s' : 'Off'; };
+let listenMoved = false;
+$('rxtalk').oninput = () => { listenMoved = true; showTalk(); };
+$('rxtalk').onchange = $('rxrep').onchange = async () => {
+  listenMoved = true;
+  try {
+    await post('/api/listen', { talk: Number($('rxtalk').value), repeats: $('rxrep').checked });
+    $('savemsg').textContent = '';
+  } catch (e) {
+    $('savemsg').textContent = 'Noise filter setting: ' + e.message;
+  }
+};
+async function loadListen() {
+  const j = await getJSON('/api/listen');
+  if (listenMoved) return;
+  $('rxtalk').value = j.talk;
+  $('rxrep').checked = j.repeats;
+  showTalk();
+}
+showTalk();
+function showSkips(s) {
+  const part = (n, one, many) => n ? [n + ' ' + (n === 1 ? one : many)] : [];
+  const list = part(s.kerchunks, 'kerchunk', 'kerchunks').concat(part(s.repeats, 'repeat', 'repeats'));
+  $('skips').textContent = list.length ? 'Skipped: ' + list.join(', ') : '';
+  $('skips').title = s.last ? 'Since Pi-Piper started. Last one: ' + s.last : '';
+}
 let rxFloor = Number(stored('piperRxFloor', 0)) || 0;
 $('talkclear').onclick = () => {
   if (typingEnd) typingEnd();
@@ -3292,12 +3391,18 @@ async function rxPoll() {
     const j = await getJSON('/api/rx?quiet=' + $('rxquiet').value + '&floor=' + $('rxfloor').value + '&after=' + (open.length ? Math.min(...open) : last) + ($('rxnet').checked ? '&net=1' : ''));
     $('rxnote').textContent = j.reason || '';
     rxShowPause(!!j.paused);
+    if (j.skipped) showSkips(j.skipped);
     for (const i of j.items) {
       if (i.id < rxFloor) continue;
       const text = i.state === 'waiting' ? '...' : i.text;
       const state = i.state === 'waiting' ? 'transcribing' : '';
       const note = i.state === 'waiting' ? '' : i.secs + ' s, read in ' + i.took + ' s' + (i.late >= 15 ? ', ' + i.late + ' s behind' : '');
       let row = rxRows.get(i.id);
+      if (i.state === 'dropped') {
+        if (row && row.state !== 'done') row.set.body.parentElement.drop();
+        rxRows.set(i.id, { state: 'done' });
+        continue;
+      }
       if (!row) {
         row = { set: msgRow('in', i.time * 1000, text, state) };
         rxRows.set(i.id, row);
@@ -3350,6 +3455,7 @@ $('logout').onclick = async () => {
     await loadOutputs();
     await loadPhrases();
     await loadLayout();
+    await loadListen();
   } catch (e) {
     setStatus('Load failed: ' + e.message, true);
   }
@@ -3514,6 +3620,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, read_phrases())
         elif path == "/api/layout":
             self._json(200, read_layout())
+        elif path == "/api/listen":
+            self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats})
         elif path == "/api/level":
             query = parse_qs(urlparse(self.path).query)
             quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
@@ -3610,6 +3718,17 @@ class Handler(BaseHTTPRequestHandler):
                 _atomic_write(layout_path(), json.dumps(data), 0o644)
             except OSError as e:
                 return self._json(500, {"message": "could not save the side bar size: %s" % e})
+            return self._json(200, dict(data, ok=True))
+        if path == "/api/listen":
+            try:
+                data = clean_listen(json.loads(raw.decode("utf-8")))
+            except ValueError as e:
+                return self._json(400, {"message": str(e)})
+            LISTENER.talk, LISTENER.repeats = data["talk"], data["repeats"]
+            try:
+                _atomic_write(listen_path(), json.dumps(data), 0o644)
+            except OSError as e:
+                return self._json(500, {"message": "in use now, but could not be saved: %s" % e})
             return self._json(200, dict(data, ok=True))
         if path == "/api/rx/pause":
             try:
@@ -4841,6 +4960,75 @@ def run_selftests():
                 M.LISTENER.paused = True
                 M.talker_clip, M.run_stt, M.stt_engine, M.LISTENER = saved
 
+        def test_kerchunks_are_not_transcribed(self):
+            loud, hush = b"\x00\x10" * 160, b"\x10\x00" * 160
+            pcm = lambda sound, secs: loud * round(sound * 50) + hush * round((secs - sound) * 50)
+            self.assertAlmostEqual(M.sound_secs(pcm(0.4, 1.4), 750), 0.4)
+            self.assertAlmostEqual(M.sound_secs(b"\x2c\x01" * 16000, 750), 2.0)
+            saved = (M.talker_clip, M.run_stt)
+            feed = [(1, 100.0, pcm(0.2, 1.4)), (2, 110.0, pcm(1.0, 1.5)), (3, 120.0, pcm(0.4, 1.4)),
+                    (4, 130.0, pcm(0.1, 6)), (5, 140.0, pcm(0.4, 6)), (6, 146.1, pcm(0.3, 1.0)), (7, 160.0, pcm(0.3, 1.0))]
+            runs = []
+            M.talker_clip = lambda after, quiet, floor: (next((c for c in feed if c[0] > after), None), "")
+            M.run_stt = lambda engine, data: runs.append(len(data) / 16000.0) or "words"
+            try:
+                ear = M.Listener()
+                while ear.step():
+                    pass
+                self.assertFalse(ear.step())
+                self.assertEqual((runs, ear.skipped["kerchunks"]), ([8.5], 4))
+                self.assertEqual(ear.skipped["last"], "1.0 s key-up with 0.3 s of sound")
+                ear, runs[:] = M.Listener(), []
+                ear.talk = 0
+                while ear.step():
+                    pass
+                self.assertEqual((round(sum(runs), 1), ear.skipped["kerchunks"]), (18.3, 0))
+            finally:
+                M.talker_clip, M.run_stt = saved
+
+        def test_repeated_noise_words_are_dropped(self):
+            f = M.RepeatFilter()
+            self.assertTrue(f.drop("Thanks for watching!", 2, 0))
+            self.assertTrue(f.drop("Stations give callsigns, often in phonetics.", 2, 0))
+            self.assertEqual([f.drop("Thank you.", 2, t) for t in (10, 20, 2000)], [False, True, False])
+            self.assertFalse(f.drop("Thank you.", 9, 2010))
+            self.assertEqual([f.drop("Go ahead.", 2, 0) for _ in range(4)], [False, False, True, True])
+            self.assertFalse(f.drop("This is net control, go ahead, over.", 3, 0))
+            self.assertFalse(f.drop("Go ahead.", 2, 0))
+            self.assertFalse(any(f.drop("KD8PGK", 2, 0) for _ in range(5)))
+            self.assertFalse(any(f.drop("(silence)", 2, 0) for _ in range(5)))
+            saved = (M.talker_clip, M.run_stt)
+            M.talker_clip = lambda after, quiet, floor: ((after + 1, 100.0 + after * 40, b"\x00\x10" * 16000) if after < 4 else None, "")
+            M.run_stt = lambda engine, data: "I'm going."
+            try:
+                for on, want in ((True, ["done", "done"] + ["dropped"] * 2), (False, ["done"] * 4)):
+                    ear = M.Listener()
+                    ear.repeats = on
+                    feed = [ear.fetch(n) for n in range(4)]
+                    ear.fetch = lambda after: None
+                    for clip in feed:
+                        ear.held = clip
+                        ear.step()
+                    self.assertEqual([i["state"] for i in ear.items], want)
+                    self.assertEqual(ear.skipped["repeats"], want.count("dropped"))
+            finally:
+                M.talker_clip, M.run_stt = saved
+
+        def test_noise_filter_settings_are_saved_on_the_node(self):
+            saved = (M.CONFIG_PATH, M.LISTENER)
+            M.CONFIG_PATH, M.LISTENER = os.path.join(tempfile.mkdtemp(), "piper_dashboard.conf"), M.Listener()
+            try:
+                self.assertEqual(self.call("GET", "/api/listen", auth=False)[0], 401)
+                self.assertEqual(self.call("GET", "/api/listen")[1], {"talk": 0.6, "repeats": True})
+                for bad in ({"talk": 3, "repeats": True}, {"talk": True, "repeats": True}, {"talk": 1}, [], {}):
+                    self.assertEqual(self.call("POST", "/api/listen", bad)[0], 400, bad)
+                self.assertEqual(self.call("POST", "/api/listen", {"talk": 1.2, "repeats": False})[0], 200)
+                M.LISTENER = M.Listener()
+                M.load_listen()
+                self.assertEqual((M.LISTENER.talk, M.LISTENER.repeats), (1.2, False))
+            finally:
+                M.CONFIG_PATH, M.LISTENER = saved
+
         def test_net_mode_keeps_overs_apart(self):
             saved = (M.talker_clip, M.run_stt)
             clips = {0: (1, 1000.0, b"\x00\x10" * 80000), 1: (2, 1010.0, b"\x00\x10" * 80000), 2: (3, 1040.0, b"\x00\x10" * 80000)}
@@ -5106,6 +5294,7 @@ def main():
     if nodes and not (a.radio_sounds and os.path.isdir(a.radio_sounds)):
         print("warning: play-on-node disabled: sounds dir missing: %r" % a.radio_sounds, file=sys.stderr)
         nodes = []
+    load_listen()
     CFG.update(voices=a.voices, workdir=a.workdir, outdir=a.outdir,
                venv=a.venv, voices_base=a.voices_base, radio_nodes=nodes,
                radio_sounds=a.radio_sounds, radio_max_seconds=max(1, a.radio_max_seconds),
@@ -5256,6 +5445,28 @@ def read_layout():
             return clean_layout(json.load(fh))
     except (OSError, ValueError):
         return {"bar": None}
+
+
+def listen_path():
+    return os.path.join(os.path.dirname(CONFIG_PATH), "piper_listen.json")
+
+
+def clean_listen(data):
+    talk = data.get("talk") if isinstance(data, dict) else None
+    if type(talk) not in (int, float) or not 0 <= talk <= 2:
+        raise ValueError("the shortest talk is 0 (off) to 2 seconds")
+    if type(data.get("repeats")) is not bool:
+        raise ValueError("skip repeated text is on or off")
+    return {"talk": round(talk, 1), "repeats": data["repeats"]}
+
+
+def load_listen():
+    try:
+        with open(listen_path(), encoding="utf-8") as fh:
+            data = clean_listen(json.load(fh))
+    except (OSError, ValueError):
+        return
+    LISTENER.talk, LISTENER.repeats = data["talk"], data["repeats"]
 
 
 def config_text(v, text=""):

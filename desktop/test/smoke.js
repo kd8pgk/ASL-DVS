@@ -92,14 +92,21 @@ async function waitFor(fn, what, ms = 8000) {
   }
 }
 
-async function dragTo(win, source, target) {
-  await source.scrollIntoViewIfNeeded();
-  const sb = await source.boundingBox();
-  const cx = sb.x + sb.width / 2;
-  const cy = sb.y + sb.height / 2;
-  await win.mouse.move(cx, cy);
-  await win.mouse.down();
-  await win.mouse.move(cx + 10, cy + 10, { steps: 4 });
+async function dragTo(win, source, target, starts = true) {
+  for (let tries = 1; ; tries += 1) {
+    await source.scrollIntoViewIfNeeded();
+    const sb = await source.boundingBox();
+    const cx = sb.x + sb.width / 2;
+    const cy = sb.y + sb.height / 2;
+    await win.mouse.move(cx, cy);
+    await win.mouse.down();
+    await win.mouse.move(cx + 10, cy + 10, { steps: 4 });
+    if (!starts) break;
+    const started = await win.waitForSelector('.zone', { timeout: 4000 }).then(() => true, () => false);
+    if (started) break;
+    await win.mouse.up();
+    if (tries === 3) throw new Error('the drag did not start');
+  }
   await target.waitFor({ timeout: 8000 });
   await target.scrollIntoViewIfNeeded();
   const tb = await target.boundingBox();
@@ -532,7 +539,7 @@ async function main() {
   assert.equal(await view(), 'single');
   assert.deepEqual(await slotEntries('left'), [Lb('Node Controller'), Lb('SysMon')]);
   assert.equal(await page(6).getAttribute('draggable'), 'false');
-  await dragTo(win, page(6), win.locator('.slot[data-slot="lower"]'));
+  await dragTo(win, page(6), win.locator('.slot[data-slot="lower"]'), false);
   assert.deepEqual(await slotEntries('lower'), [Lb('Node Monitor')]);
   assert.equal(await view(), 'single');
   await win.click('#views button[data-view="slots"]');
@@ -852,6 +859,9 @@ async function main() {
     await win.click('#p-cancel');
   }
 
+  const clickToClose = () => win.click('#p-go').catch((e) => {
+    if (!/has been closed/.test(e.message)) throw e;
+  });
   const sigPid = app.process().pid;
   process.kill(sigPid, 'SIGTERM');
   await gone(app);
@@ -867,7 +877,7 @@ async function main() {
     for (const [label, member] of [['Restart computer', 'Reboot'], ['Log out', 'Terminate']]) {
       bus.answers.push({});
       await powerPick(label);
-      await win.click('#p-go');
+      await clickToClose();
       await gone(app);
       assert.equal(bus.calls.shift().member, member);
       assert.equal(fs.existsSync(running), false, `${label} closes cleanly first`);
@@ -879,7 +889,7 @@ async function main() {
     }
   }
   await powerPick('Close Node Controller');
-  await win.click('#p-go');
+  await clickToClose();
   await gone(app);
   assert.equal(fs.existsSync(running), false, 'Close Node Controller is a clean exit');
   assert.equal(bus.calls.length, 0, 'Close asks the system nothing');
