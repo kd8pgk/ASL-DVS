@@ -1,6 +1,20 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_18_0_20261226.py`.
+Current file: `piper_dashboard_v0_19_0_20261226.py`.
+
+## 0.19.0 (2026-12-26)
+
+**Kokoro reading voices, on a PC.** A more natural voice for listening to text files and proofreading them.
+
+- **Six voices:** Heart (the usual pick), Bella, Michael and Fenrir (American), Emma and George (British). They are in the **Voice** list under "Kokoro, for reading", and work with **Stream** and **Run**.
+- **Install** is a card on the Run tab, under **Install engine / voices**: a 329 MB download that carries on where it was after a dropped line, with the steps, the output, copy buttons and **Reset**, like the other install cards. It uses the parts Piper already has, so nothing else is installed; Piper has to be installed first.
+- **For listening only.** Piper stays the radio voice. **Send to radio** is off while a Kokoro voice is picked, and the Talk tab keeps using the last Piper voice you picked. Piper itself has not changed.
+- **Reads the way the file is laid out:** a short pause after a paragraph, a heading and each list item, and the Markdown marks (`#`, `*`, backticks) are not read out.
+- **Length scale** sets the speed (0.5 to 2). The speaker and the Advanced settings are Piper's and are not used.
+- It speaks about 3 to 4 times faster than real time on 4 processor threads and uses up to 800 MB of memory, given back by **Unload voice** or after 15 minutes without use.
+- **Needs** a 64-bit PC with 4 GB of memory and 4 processor threads. The card is not shown on a Pi.
+- Known: some words come out a little wrong ("coax" sounds like "Cokes"). Piper does the same.
+- Credits lists Kokoro.
 
 ## 0.18.0 (2026-12-26)
 

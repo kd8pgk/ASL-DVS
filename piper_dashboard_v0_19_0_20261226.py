@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 
 import argparse
 import configparser
@@ -34,6 +34,7 @@ import array
 import bisect
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -484,11 +485,16 @@ class Engine:
         if self.voice is not None and self.name == name:
             return self.voice
         self.drop()
-        self.voice = PiperVoice.load(str(Path(self.voices_dir) / name), use_cuda=self.cuda)
+        if is_kokoro(name):
+            self.voice = KokoroVoice(name)
+        else:
+            self.voice = PiperVoice.load(str(Path(self.voices_dir) / name), use_cuda=self.cuda)
         self.name = name
         return self.voice
 
     def drop(self):
+        if isinstance(self.voice, KokoroVoice):
+            self.voice.close()
         self.voice = None
         self.name = None
         gc.collect()
@@ -2132,6 +2138,9 @@ def ended(proc):
 
 
 class SpeechReader:
+    name = PARAKEET.capitalize()
+    nice = "19"
+
     def __init__(self):
         self.lock = threading.Lock()
         self.proc = None
@@ -2150,46 +2159,264 @@ class SpeechReader:
         while b"\n" not in self.pending:
             left = end - time.monotonic()
             if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
-                raise RuntimeError("Parakeet did not answer")
+                raise RuntimeError(self.name + " did not answer")
             more = os.read(self.proc.stdout.fileno(), 65536)
             if not more:
-                raise RuntimeError("Parakeet stopped" + ended(self.proc))
+                raise RuntimeError(self.name + " stopped" + ended(self.proc))
             self.pending += more
         line, _, self.pending = self.pending.partition(b"\n")
         data = json.loads(line.decode("utf-8", "replace"))
         if "error" in data:
-            raise RuntimeError("Parakeet: " + str(data["error"])[:300])
+            raise RuntimeError("%s: %s" % (self.name, str(data["error"])[:300]))
         return data
+
+    @staticmethod
+    def command():
+        return [speech_python(), "-I", "-c", SPEECH_WORKER]
 
     def start(self, folder):
         self.stop()
         self.pending = b""
         threads = str(max(1, min(4, (os.cpu_count() or 2) - 1)))
-        cmd = [speech_python(), "-I", "-c", SPEECH_WORKER, folder, threads, str(SPEECH_IDLE_SEC)]
+        cmd = [*self.command(), folder, threads, str(SPEECH_IDLE_SEC)]
         nice = shutil.which("nice")
-        self.proc = subprocess.Popen(([nice, "-n", "19"] if nice else []) + cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen(([nice, "-n", self.nice] if nice else []) + cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, bufsize=0)
         self.answer(SPEECH_START_SEC)
 
-    def text(self, folder, pcm):
+    def ask(self, folder, question):
         with self.lock:
             for again in (True, False):
                 fresh = self.proc is None or self.proc.poll() is not None
                 try:
                     if fresh:
                         self.start(folder)
-                    data = memoryview(struct.pack("<I", len(pcm)) + pcm)
+                    data = memoryview(question)
                     while data:
                         data = data[self.proc.stdin.write(data):]
-                    return str(self.answer(SPEECH_PIECE_SEC).get("text") or "")
+                    return self.answer(SPEECH_PIECE_SEC)
                 except (OSError, ValueError, RuntimeError):
                     self.stop()
                     if fresh or not again:
                         raise
-        return ""
+        return {}
+
+    def text(self, folder, pcm):
+        return str(self.ask(folder, struct.pack("<I", len(pcm)) + pcm).get("text") or "")
 
 
 READER = SpeechReader()
+
+
+KOKORO = "kokoro"
+KOKORO_MB = 329
+KOKORO_RATE = 24000
+KOKORO_URL = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/"
+KOKORO_VOICES = {
+    "af_heart": ("Heart, American woman", "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b"),
+    "af_bella": ("Bella, American woman", "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b"),
+    "am_michael": ("Michael, American man", "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1"),
+    "am_fenrir": ("Fenrir, American man", "c27989f741f7ee34d273a39d8a595cc0837d35f5ced9a29b7cc162614616df43"),
+    "bf_emma": ("Emma, British woman", "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73"),
+    "bm_george": ("George, British man", "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc"),
+}
+KOKORO_FILES = {
+    "model.onnx": ("onnx/", 325532232, "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"),
+    **{name + ".bin": ("voices/", 522240, digest) for name, (_label, digest) in KOKORO_VOICES.items()},
+}
+KOKORO_PC_ONLY = "Kokoro is for a PC, not for a Pi."
+KOKORO_NOT_ON_AIR = "Kokoro is for listening on this computer. Pick a Piper voice to send to the radio."
+KOKORO_FIRST_CHARS = 60
+KOKORO_PIECE_CHARS = 300
+KOKORO_LONG_CHARS = 450
+KOKORO_PAUSE_SEC = 0.35
+KOKORO_PARTS = """import numpy, onnxruntime
+try:
+    from piper_tts.phonemize_espeak import EspeakPhonemizer
+except ImportError:
+    from piper.phonemize_espeak import EspeakPhonemizer
+print("Piper has the parts")"""
+KOKORO_WORKER = r"""
+import json, os, re, select, sys
+out = os.dup(1)
+os.dup2(2, 1)
+folder, threads, idle = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+LETTERS = {1: ";:,.!?", 9: '—…"()“” ', 17: "\u0303ʣʥʦʨᵝꭧAI", 31: "O", 33: "Q", 35: "ST", 39: "W", 41: "Yᵊabcdef",
+           50: "hijklmnopqrstuvwxyzɑɐɒæ", 75: "βɔɕç", 80: "ɖðʤə", 85: "ɚɛɜ", 90: "ɟ", 92: "ɡ", 99: "ɥ", 101: "ɨɪʝ",
+           110: "ɯɰŋɳɲɴø", 118: "ɸθœ", 123: "ɹ", 125: "ɾɻ", 128: "ʁɽʂʃʈʧ", 135: "ʊʋ", 138: "ʌɣɤ", 142: "χʎ", 147: "ʒʔ",
+           156: "ˈˌː", 162: "ʰ", 164: "ʲ", 169: "↓", 171: "→↗↘", 177: "ᵻ"}
+IDS = {c: start + n for start, chars in LETTERS.items() for n, c in enumerate(chars)}
+BOTH = (("ʔˌn\u0329", "tᵊn"), ("ʔn\u0329", "tᵊn"), ("ʔn", "tᵊn"), ("ʔ", "t"), ("aɪ", "I"), ("aʊ", "W"), ("dʒ", "ʤ"), ("eɪ", "A"),
+        ("tʃ", "ʧ"), ("ɔɪ", "Y"), ("ʲ", ""), ("ɚ", "əɹ"), ("r", "ɹ"), ("x", "k"), ("ç", "k"), ("ɐ", "ə"), ("ɬ", "l"), ("\u0303", ""))
+US = (("oʊ", "O"), ("ɜːɹ", "ɜɹ"), ("ɜː", "ɜɹ"), ("ɪə", "iə"), ("ː", ""), ("ɹɹ", "ɹ"))
+GB = (("eə", "ɛː"), ("iə", "ɪə"), ("əʊ", "Q"), ("æ", "a"))
+def put(data):
+    while data:
+        data = data[os.write(out, data):]
+def say(**kw):
+    put(json.dumps(kw).encode() + b"\n")
+def sounds(text, british):
+    p = " ".join("".join(s).strip() for s in speak.phonemize("en-gb-x-rp" if british else "en-us", text))
+    for a, b in BOTH + (GB if british else US):
+        p = p.replace(a, b)
+    p = re.sub(r"(\S)\u0329", "ᵊ" + r"\1", p)
+    p = re.sub(r"(?<=[bdfkpstvzɡɾʃʤʧ])əl(?![ˈˌaeiouɑɒæɔəɛɜɪʊʌᵻAIOQWY])", "ᵊl", p)
+    return "".join(c for c in p if c in IDS)
+def runs(p):
+    while len(p) > 500:
+        at = max(p.rfind(c, 250, 500) for c in ",;:.") + 1 or p.rfind(" ", 1, 500)
+        at = at if at > 0 else 500
+        yield p[:at]
+        p = p[at:]
+    if p.strip(" ;:,.!?"):
+        yield p
+def read():
+    data = b""
+    while not data.endswith(b"\n"):
+        more = os.read(0, 65536)
+        if not more:
+            sys.exit(0)
+        data += more
+    return json.loads(data)
+try:
+    import numpy, onnxruntime
+    try:
+        from piper_tts.phonemize_espeak import EspeakPhonemizer
+    except ImportError:
+        from piper.phonemize_espeak import EspeakPhonemizer
+    speak = EspeakPhonemizer()
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = threads
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    model = onnxruntime.InferenceSession(os.path.join(folder, "model.onnx"), options, providers=["CPUExecutionProvider"])
+except Exception as e:
+    say(error="%s: %s" % (type(e).__name__, e))
+    sys.exit(1)
+say(ready=True)
+while select.select([0], [], [], idle)[0]:
+    job = read()
+    try:
+        style = numpy.fromfile(os.path.join(folder, job["voice"] + ".bin"), dtype="<f4").reshape(-1, 1, 256)
+        sound = b""
+        for p in runs(sounds(job["text"], job["voice"][0] == "b")):
+            ids = [IDS[c] for c in p]
+            wave = model.run(None, {"input_ids": numpy.array([[0, *ids, 0]], dtype=numpy.int64), "style": style[min(len(ids), len(style) - 1)],
+                                    "speed": numpy.array([job["speed"]], dtype=numpy.float32)})[0]
+            sound += (numpy.clip(wave.reshape(-1), -1, 1) * 32767).astype("<i2").tobytes()
+        say(bytes=len(sound))
+        put(sound)
+    except Exception as e:
+        say(error="%s: %s" % (type(e).__name__, e))
+"""
+
+
+def is_kokoro(name):
+    return name.startswith(KOKORO + "-") and name[len(KOKORO) + 1:] in KOKORO_VOICES
+
+
+def piper_python():
+    own = os.path.join(str(CFG.get("venv") or ""), "bin", "python")
+    return own if os.path.isfile(own) else sys.executable
+
+
+def kokoro_dir():
+    return os.path.join(speech_dir(), KOKORO)
+
+
+def kokoro_refusal():
+    if not speech_refusal():
+        return ""
+    return "Kokoro needs a 64-bit PC with 4 GB of memory and a processor with 4 threads." if learn_ok() else KOKORO_PC_ONLY
+
+
+def kokoro_ready():
+    return all(size_of(os.path.join(kokoro_dir(), name)) == size for name, (_where, size, _digest) in KOKORO_FILES.items())
+
+
+def kokoro_voices():
+    if ENGINE_ERR is not None or kokoro_refusal() or not kokoro_ready():
+        return []
+    return [{"name": "%s-%s" % (KOKORO, name), "label": label, "speakers": 1, "reading": True} for name, (label, _digest) in KOKORO_VOICES.items()]
+
+
+class KokoroReader(SpeechReader):
+    name = KOKORO.capitalize()
+    nice = "5"
+
+    @staticmethod
+    def command():
+        return [piper_python(), "-W", "ignore", "-I", "-c", KOKORO_WORKER.encode("ascii", "backslashreplace").decode("ascii")]
+
+    def answer(self, limit):
+        data = super().answer(limit)
+        end = time.monotonic() + limit
+        while len(self.pending) < int(data.get("bytes") or 0):
+            left = end - time.monotonic()
+            more = os.read(self.proc.stdout.fileno(), 1 << 20) if left > 0 and select.select([self.proc.stdout], [], [], left)[0] else b""
+            if not more:
+                raise RuntimeError(self.name + " stopped in the middle of a sentence")
+            self.pending += more
+        size = int(data.get("bytes") or 0)
+        data["sound"], self.pending = self.pending[:size], self.pending[size:]
+        return data
+
+    def ready(self):
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                try:
+                    self.start(kokoro_dir())
+                except (OSError, ValueError, RuntimeError):
+                    self.stop()
+                    raise
+
+    def sound(self, voice, text, speed):
+        return self.ask(kokoro_dir(), json.dumps({"voice": voice, "text": text, "speed": speed}).encode("ascii") + b"\n")["sound"]
+
+
+KOKORO_READER = KokoroReader()
+
+
+def kokoro_text(text):
+    parts = re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+>\u2022]|#{1,6}|\d{1,3}[.)])[ \t])", text.replace("\r\n", "\n"))
+    parts = [re.sub(r"^\s*(?:[-*+>\u2022]|#{1,6})\s+", "", part) for part in parts]
+    return "\n".join(filter(None, (" ".join(re.sub(r"[*`]+", "", part).split()) for part in parts)))
+
+
+def kokoro_pieces(text):
+    first = True
+    for part in text.split("\n"):
+        part = re.sub(r"\b(Mr|Mrs|Ms|Dr)\.(?=\s)", r"\1", part)
+        piece, count = "", 0
+        for sentence in re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"')\]\u2019\u201d]))(?<!\b[A-Z]\.)\s+(?=[\"'(\[\u2018\u201c]?[A-Z0-9])", part):
+            for bit in textwrap.wrap(sentence, KOKORO_LONG_CHARS, break_on_hyphens=False):
+                if piece and (len(piece) + len(bit) >= KOKORO_PIECE_CHARS or first and len(piece) >= KOKORO_FIRST_CHARS):
+                    yield piece, count, False
+                    piece, count, first = "", 0, False
+                piece, count = (piece + " " + bit).strip(), count + 1
+        if piece:
+            yield piece, count, True
+            first = False
+
+
+class KokoroVoice:
+    def __init__(self, name):
+        self.voice = name[len(KOKORO) + 1:]
+        self.config = types.SimpleNamespace(sample_rate=KOKORO_RATE)
+        KOKORO_READER.ready()
+
+    def synthesize(self, text, syn_config=None):
+        speed = min(2.0, max(0.5, 1 / (getattr(syn_config, "length_scale", None) or 1)))
+        for piece, count, last in kokoro_pieces(text):
+            sound = KOKORO_READER.sound(self.voice, piece, speed)
+            yield types.SimpleNamespace(audio_int16_bytes=sound + bytes(2 * int(KOKORO_PAUSE_SEC * KOKORO_RATE)) * last)
+            for _ in range(count - 1):
+                yield types.SimpleNamespace(audio_int16_bytes=b"")
+
+    @staticmethod
+    def close():
+        with KOKORO_READER.lock:
+            KOKORO_READER.stop()
 
 
 def speech_python():
@@ -2244,6 +2471,8 @@ class Speech:
         return (exe, path) if exe and path else None
 
     def installed(self, what):
+        if what == KOKORO:
+            return kokoro_ready()
         if what == PARAKEET:
             return self.parakeet_ready()
         own = os.path.isfile(self.whisper_file(what)) if what in LEARN_MODELS else whisper_model(what, True)
@@ -2297,19 +2526,25 @@ class Speech:
         return os.path.join(LEARN.path("models") if what in LEARN_MODELS else os.path.join(own_whisper(), "models"), "ggml-%s.bin" % what)
 
     @staticmethod
-    def get_parakeet():
-        folder = os.path.join(speech_dir(), PARAKEET)
+    def get_files(title, folder, files):
         os.makedirs(folder, mode=0o755, exist_ok=True)
-        job_set(msg="downloading Parakeet", total=sum(size for size, _d in PARAKEET_FILES.values()), done=0)
-        for name, (size, digest) in PARAKEET_FILES.items():
+        job_set(msg="downloading " + title, total=sum(size for _u, size, _d in files.values()), done=0)
+        for name, (url, size, digest) in files.items():
             dest = os.path.join(folder, name)
             if size_of(dest) == size:
                 job_add(size)
                 job_log("%s: already there" % name)
                 continue
             job_set(samples=[])
-            fetch_checked(PARAKEET_URL % name, dest, digest, size, job_add, SETUP.stop, True, job_log)
+            fetch_checked(url, dest, digest, size, job_add, SETUP.stop, True, job_log)
             job_log("%s: downloaded, and its checksum is right" % name)
+
+    def get_kokoro(self):
+        self.get_files("Kokoro", kokoro_dir(), {name: (KOKORO_URL + where + name, size, digest) for name, (where, size, digest) in KOKORO_FILES.items()})
+
+    def get_parakeet(self):
+        folder = os.path.join(speech_dir(), PARAKEET)
+        self.get_files("Parakeet", folder, {name: (PARAKEET_URL % name, size, digest) for name, (size, digest) in PARAKEET_FILES.items()})
         hints = sorted(w for w, v in CALL_LETTERS.items() if v.isalpha())
         _atomic_write(os.path.join(folder, "hints.txt"), "".join("%s\n%s\n" % (w, w.capitalize()) for w in hints), 0o644)
 
@@ -2322,6 +2557,16 @@ class Speech:
             raise ValueError("wait until the running job is done")
         if self.engine == what:
             self.save({"engine": "usual", "check": self.check})
+        if what == KOKORO:
+            if not ENG.lock.acquire(blocking=False):
+                raise ValueError("wait until it has finished speaking")
+            try:
+                if isinstance(ENG.voice, KokoroVoice):
+                    ENG.drop()
+                shutil.rmtree(kokoro_dir(), ignore_errors=True)
+            finally:
+                ENG.lock.release()
+            return SETUP.forget(what)
         if what == PARAKEET:
             with READER.lock:
                 READER.stop()
@@ -2433,6 +2678,18 @@ class Setup:
                 ("tools", "ffmpeg", "Installs ffmpeg from this system's own packages.", shown(["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", FFMPEG]),
                  self.get_ffmpeg),
                 ("try", "Try it", "Asks ffmpeg for its version.", shown([FFMPEG, "-version"]), lambda: run_cmd([FFMPEG, "-version"], 60))]
+        if what == KOKORO:
+            folder = kokoro_dir()
+            parts = [piper_python(), "-W", "ignore", "-I", "-c", KOKORO_PARTS]
+            test = ["ls", "-l", folder]
+            return [
+                ("check", "Check this computer", "Free space, memory and the internet.", look, lambda: self.look(what, look)),
+                ("piper", "Piper's parts", "Kokoro runs on parts that Piper already has. Nothing is installed here.", shown(parts), lambda: self.piper_parts(parts)),
+                ("model", "Kokoro model and voices", "Downloads %d MB. If the line drops it tries again and carries on where it was. The command by hand fills the same files; "
+                 "press Run afterwards and Pi-Piper checks them." % KOKORO_MB,
+                 " && \\\n".join(shown_fetch(folder, KOKORO_URL + where.rstrip("/"), [n for n, f in KOKORO_FILES.items() if f[0] == where]) for where in ("onnx/", "voices/")),
+                 SPEECH.get_kokoro),
+                ("try", "Try it", "Makes a short sentence, without playing it.", shown(test), lambda: self.try_kokoro(test))]
         if what == PARAKEET:
             venv, folder = os.path.join(base, "venv"), os.path.join(base, PARAKEET)
             test = [speech_python(), "-I", "-c", "import sherpa_onnx as s; print(s.__version__)"]
@@ -2467,7 +2724,7 @@ class Setup:
     @staticmethod
     def title(what):
         return ("Piper engine" if what == PIPER else "Voice " + what[len(VOICE):] if what.startswith(VOICE) else
-                "Parakeet" if what == PARAKEET else FFMPEG if what == FFMPEG else "Whisper " + what)
+                what.capitalize() if what in (PARAKEET, KOKORO) else FFMPEG if what == FFMPEG else "Whisper " + what)
 
     @staticmethod
     def ready_text(what):
@@ -2477,6 +2734,8 @@ class Setup:
             return "It is in the Voice list."
         if what == FFMPEG:
             return "MP3, Opus and FLAC recordings can be read now."
+        if what == KOKORO:
+            return "Pick a Kokoro voice under Voice, then press Stream."
         return ("Ready to use." if what in WHISPER_MODELS else "Pick it at Careful listen with." if what in SETUP_LEARN else
                 "Pick it under Speech engine and press Use this engine.")
 
@@ -2498,15 +2757,17 @@ class Setup:
             files = ((CAT["data"] or {}).get(what[len(VOICE):]) or {"files": []})["files"]
             here = sum(size_of(part_of(CFG["voices"], f[0])) for f in files)
             return CFG["voices"], (max(0, sum(f[1] for f in files) - here) >> 20) + 20, (urlparse(CFG["voices_base"]).hostname or "huggingface.co",)
-        if what == PARAKEET:
-            folder = os.path.join(speech_dir(), PARAKEET)
-            here = sum(size_of(os.path.join(folder, n)) + size_of(part_of(folder, n)) for n in PARAKEET_FILES)
+        if what in (PARAKEET, KOKORO):
+            folder, files = os.path.join(speech_dir(), what), PARAKEET_FILES if what == PARAKEET else KOKORO_FILES
+            here = sum(size_of(os.path.join(folder, n)) + size_of(part_of(folder, n)) for n in files)
+            if what == KOKORO:
+                return speech_dir(), max(50, KOKORO_MB + 50 - (here >> 20)), ("huggingface.co",)
             return speech_dir(), max(100, 1100 - (here >> 20)), ("huggingface.co", "pypi.org")
         here = size_of(SPEECH.whisper_file(what) + ".part")
         return speech_dir(), max(100, (WHISPER_MODELS.get(what) or LEARN_MODELS[what])["mb"] + 300 - (here >> 20)), ("huggingface.co", "github.com")
 
     def look(self, what, cmd):
-        why = "" if what not in SETUP_ALL else stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
+        why = setup_refusal(what)
         if not why and what == PIPER and sysconfig.get_platform() not in ("linux-x86_64", "linux-aarch64"):
             why = "there is no piper-tts for %s (it needs 64-bit Linux, x86_64 or aarch64)" % sysconfig.get_platform()
         if why:
@@ -2629,6 +2890,27 @@ class Setup:
         job_log("Parakeet loaded and answered in %.1f s" % (time.monotonic() - t))
 
     @staticmethod
+    def piper_parts(test):
+        if ENGINE_ERR is not None:
+            raise RuntimeError("Piper is not working yet. Install the Piper engine first, on the Run tab.")
+        try:
+            run_cmd(test, 300)
+        except RuntimeError as e:
+            raise RuntimeError("Piper is too old for this, or a part of it is missing (it needs piper-tts 1.3 or later)") from e
+
+    @staticmethod
+    def try_kokoro(test):
+        run_cmd(test, 60)
+        t = time.monotonic()
+        with KOKORO_READER.lock:
+            KOKORO_READER.stop()
+        sound = KOKORO_READER.sound(next(iter(KOKORO_VOICES)), "This is a short test of the voice.", 1.0)
+        secs = len(sound) / 2 / KOKORO_RATE
+        if secs < 1:
+            raise RuntimeError("Kokoro loaded but made no sound")
+        job_log("Kokoro loaded and made %.1f s of speech in %.1f s" % (secs, time.monotonic() - t))
+
+    @staticmethod
     def try_whisper(exe, model):
         t = time.monotonic()
         run_stt((exe, model), bytes(16000))
@@ -2699,8 +2981,8 @@ class Setup:
                 for path in (part_of(CFG["voices"], name), os.path.join(CFG["voices"], name)):
                     if os.path.isfile(path):
                         os.unlink(path)
-        elif what == PARAKEET:
-            for name in (PARAKEET, "venv"):
+        elif what in (PARAKEET, KOKORO):
+            for name in (PARAKEET, "venv") if what == PARAKEET else (KOKORO,):
                 shutil.rmtree(os.path.join(speech_dir(), name), ignore_errors=True)
         elif what != FFMPEG:
             for path in (SPEECH.whisper_file(what) + ".part", *((SPEECH.whisper_file(what),) if self.broken(what) and what in SETUP_LEARN else ())):
@@ -2724,6 +3006,12 @@ class Setup:
         return {"what": what, "title": self.title(what), "running": now == what, "busy": job["state"] == "running" and now != what, "stopping": self.stop.is_set() and now == what,
                 "installed": self.installed(what) and not self.broken(what), "steps": steps, "msg": job["msg"] if mine else "", "failed": mine and job["state"] == "error",
                 "bar": job.get("bar", "") if mine else "", "system": speech_system()["name"]}
+
+
+def setup_refusal(what):
+    if what == KOKORO:
+        return kokoro_refusal()
+    return "" if what not in SETUP_ALL else stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
 
 
 def setup_known(what):
@@ -2766,7 +3054,7 @@ PIPER = "piper"
 PIPER_MB = 400
 PIPER_MARK = ".made-by-pi-piper"
 VOICE = "voice:"
-SETUP_ALL = (*WHISPER_MODELS, "small.en", PARAKEET)
+SETUP_ALL = (*WHISPER_MODELS, "small.en", PARAKEET, KOKORO)
 SETUP_VOICES = 10
 SETUP_STATES = ("running", "ok", "fail", "stopped")
 SETUP_LINES = 400
@@ -5369,6 +5657,12 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <div class="small" id="vstoremsg"></div>
 <div id="vstored"></div>
 </fieldset>
+<fieldset id="kkcard" hidden><legend>Kokoro reading voices</legend>
+<div class="small">A more natural voice for listening and proofreading on a PC. It is not sent to the radio: Piper stays the radio voice. A 329 MB download, and up to 800 MB of memory while it speaks.</div>
+<div id="kktxt"></div>
+<button id="kkget" class="sec" type="button">Install</button>
+<button id="kkdrop" class="sec" type="button" hidden>Remove</button>
+</fieldset>
 <fieldset id="vdlcard"><legend>Download voices</legend>
 <div class="small">Each voice is two files: the model and its settings. Keep both.</div>
 <div id="vdl"></div>
@@ -5389,7 +5683,8 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 </details>
 
 <fieldset><legend>1. Voice</legend>
-<select id="voice"></select>
+<select id="voice" aria-label="Voice"></select>
+<div class="small" id="kknote" role="status" hidden></div>
 <label for="speaker">Speaker</label>
 <select id="speaker"><option value="0">0</option></select>
 <label for="ls">Length scale (lower = faster, higher = slower)</label>
@@ -5687,6 +5982,7 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <fieldset><legend>Speaking</legend>
 <dl class="cred">
 <dt>Piper</dt><dd>The text-to-speech engine, by Michael Hansen and the <a href="https://github.com/OHF-Voice/piper1-gpl" target="_blank" rel="noopener noreferrer">Open Home Foundation</a>. GPL 3.0 or later. It uses <a href="https://github.com/espeak-ng/espeak-ng" target="_blank" rel="noopener noreferrer">eSpeak NG</a> (GPL 3.0 or later) to work out how words sound.</dd>
+<dt>Kokoro</dt><dd>The reading voices, from <a href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noopener noreferrer">Kokoro-82M</a>, a speech model by hexgrad. Apache 2.0. Used in the <a href="https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX" target="_blank" rel="noopener noreferrer">ONNX form</a> made by the ONNX Community. eSpeak NG works out how the words sound here too.</dd>
 <dt>Piper voices</dt><dd>From the <a href="https://huggingface.co/rhasspy/piper-voices" target="_blank" rel="noopener noreferrer">piper-voices</a> collection. Each voice has its own license: see License check on the Run tab.</dd>
 </dl>
 </fieldset>
@@ -5701,7 +5997,7 @@ fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-
 <fieldset><legend>Also used</legend>
 <dl class="cred">
 <dt>FFmpeg</dt><dd>Reads MP3, Opus and FLAC recordings for the Transcripts tab, when it is installed, by the <a href="https://ffmpeg.org/" target="_blank" rel="noopener noreferrer">FFmpeg project</a>. LGPL 2.1 or later, with parts under the GPL 2 or later.</dd>
-<dt>ONNX Runtime</dt><dd>Runs the Piper voices and Parakeet, by <a href="https://github.com/microsoft/onnxruntime" target="_blank" rel="noopener noreferrer">Microsoft</a>. MIT.</dd>
+<dt>ONNX Runtime</dt><dd>Runs the Piper and Kokoro voices and Parakeet, by <a href="https://github.com/microsoft/onnxruntime" target="_blank" rel="noopener noreferrer">Microsoft</a>. MIT.</dd>
 <dt>Readex Pro</dt><dd>The typeface of these pages, by <a href="https://github.com/ThomasJockin/readexpro" target="_blank" rel="noopener noreferrer">Thomas Jockin and others</a>. SIL Open Font License 1.1.</dd>
 </dl>
 <div class="small">Pi-Piper downloads the engines and models from their own makers when you press Install. None of them is part of the Pi-Piper file.</div>
@@ -5753,6 +6049,7 @@ async function loadEngine() {
     $('unload').disabled = !s.loaded;
     $('ieng').disabled = s.engine_ok;
     $('engcard').hidden = !!s.engine_ok;
+    kkDraw(s.kokoro);
     const r = s.radio || { enabled: false, nodes: [] };
     const changed = r.enabled !== radio.enabled;
     radio = r;
@@ -5771,6 +6068,24 @@ async function loadEngine() {
     $('eng').className = 'err';
   }
 }
+function kkDraw(k) {
+  $('kkcard').hidden = !k.offer;
+  $('kktxt').textContent = k.have ? 'Installed. Pick a Kokoro voice under Voice, below.' : k.why || (k.kept ? 'Not finished.' : 'Not installed.');
+  $('kkget').hidden = !k.have && !!k.why;
+  $('kkget').textContent = k.have ? 'Details' : k.kept ? 'Continue' : 'Install';
+  $('kkdrop').hidden = !k.have;
+}
+$('kkget').onclick = () => suOpen('kokoro');
+$('kkdrop').onclick = async () => {
+  if (!confirm('Remove Kokoro and its voices from this computer?')) return;
+  try {
+    await post('/api/speech/remove', { what: 'kokoro' });
+    if (suWhat === 'kokoro') suClose();
+    showJob('Kokoro removed.');
+  } catch (e) { showJob(e.message, true); }
+  loadEngine();
+  loadVoices();
+};
 function updateSpeakers() {
   const v = voices.find(x => x.name === $('voice').value);
   const n = v ? v.speakers : 1;
@@ -5779,17 +6094,45 @@ function updateSpeakers() {
   for (let i = 0; i < n; i++) opt(sp, i, String(i));
   sp.disabled = n <= 1;
 }
+const air = { voice: '', speaker: 0 };
+const reading = () => voices.some(v => v.reading && v.name === $('voice').value);
+const radioVoice = () => reading() ? air.voice : $('voice').value;
+function airKeep() {
+  if (reading()) return;
+  air.voice = $('voice').value;
+  air.speaker = parseInt($('speaker').value || '0', 10);
+}
+function voicePicked() {
+  updateSpeakers();
+  airKeep();
+  const kk = reading();
+  $('kknote').hidden = !kk;
+  $('kknote').textContent = kk ? 'Kokoro is for listening and proofreading: use Stream or Run. '
+    + (air.voice ? 'The Talk tab keeps using ' + air.voice + '.' : 'The Talk tab needs a Piper voice.') : '';
+  setBusy(runHeld);
+}
 async function loadVoices() {
   voices = await getJSON('/api/voices');
   const sel = $('voice');
   const prev = sel.value;
   sel.textContent = '';
-  if (!voices.length) opt(sel, '', '(no voices found)');
-  voices.forEach(v => opt(sel, v.name, v.name));
+  const piper = voices.filter(v => !v.reading), kokoro = voices.filter(v => v.reading);
+  if (!piper.length) opt(sel, '', '(no voices found)');
+  piper.forEach(v => opt(sel, v.name, v.name));
+  if (kokoro.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Kokoro, for reading';
+    kokoro.forEach(v => opt(group, v.name, v.label));
+    sel.append(group);
+  }
+  if (!piper.some(v => v.name === air.voice)) {
+    air.voice = (piper.find(v => v.preload) || piper[0] || { name: '' }).name;
+    air.speaker = 0;
+  }
   const keep = voices.find(v => v.preload);
   if (prev && voices.some(v => v.name === prev)) sel.value = prev;
   else if (keep) sel.value = keep.name;
-  updateSpeakers();
+  voicePicked();
 }
 async function loadStored() {
   const names = await getJSON('/api/voices/stored');
@@ -6031,7 +6374,8 @@ async function copyText(text) {
     return ok;
   }
 }
-$('voice').onchange = updateSpeakers;
+$('voice').onchange = voicePicked;
+$('speaker').onchange = airKeep;
 $('src').onchange = () => {
   const t = $('src').value === 'text';
   $('srcfile').hidden = t;
@@ -6179,10 +6523,12 @@ function trackProgress() {
     } catch (e) {}
   }, 400);
 }
+let runHeld = false;
 function setBusy(b) {
+  runHeld = b;
   $('run').disabled = b;
   $('stream').disabled = b;
-  $('onair').disabled = b;
+  $('onair').disabled = b || reading();
 }
 function pcmFloats(u8, carry) {
   let b = u8;
@@ -6485,7 +6831,7 @@ function suClose() {
   $('su-steps').textContent = '';
 }
 function suPlace(id) {
-  return id === 'ffmpeg' ? 'tr' : id === 'piper' || id.startsWith('voice:') ? 'run' : id in SP_NAMES ? 'set' : 'learn';
+  return id === 'ffmpeg' ? 'tr' : id === 'piper' || id === 'kokoro' || id.startsWith('voice:') ? 'run' : id in SP_NAMES ? 'set' : 'learn';
 }
 function suSay(id, text, err) {
   ({ run: showJob, set: spMsg, learn: lnMsg, tr: trMsg })[suPlace(id)](text, err);
@@ -6879,6 +7225,7 @@ async function outRun() {
         const body = reqBody();
         delete body.file;
         body.text = m.text;
+        if (reading()) Object.assign(body, air);
         const r = await fetch('/api/radio/tx', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -6912,7 +7259,7 @@ async function outRun() {
 }
 function outSend() {
   const text = $('talktxt').value.trim();
-  if (!text || !$('voice').value) return;
+  if (!text || !radioVoice()) return;
   $('talktxt').value = '';
   const when = Date.now();
   outQueue.push({ text: text, when: when, set: msgRow('out', when, text, 'queued') });
@@ -8076,7 +8423,7 @@ class Handler(BaseHTTPRequestHandler):
                        "text/html; charset=utf-8")
         elif path == "/api/voices":
             keep = configured_preload()
-            self._json(200, [dict(v, preload=v["name"] == keep) for v in list_voices(CFG["voices"])])
+            self._json(200, [dict(v, preload=v["name"] == keep) for v in list_voices(CFG["voices"])] + kokoro_voices())
         elif path == "/api/voices/files":
             self._json(200, voice_files())
         elif path == "/api/voices/download":
@@ -8106,6 +8453,7 @@ class Handler(BaseHTTPRequestHandler):
                 "venv": CFG["venv"],
                 "legacy_cli": find_legacy_cli(),
                 "radio": {"enabled": radio_enabled(), "nodes": CFG.get("radio_nodes", [])},
+                "kokoro": {"offer": learn_ok(), "why": kokoro_refusal(), "have": kokoro_ready(), "kept": bool(SETUP.kept.get(KOKORO))},
             })
         elif path == "/api/config":
             self.handle_config_get()
@@ -8579,7 +8927,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("that cannot be removed here")
                 SPEECH.remove(what)
                 return self._json(200, dict(SPEECH.view(), ok=True))
-            why = "" if what not in SETUP_ALL else stt_refusal() or ("" if what in WHISPER_MODELS else speech_refusal())
+            why = setup_refusal(what)
             if why:
                 raise ValueError(why)
             step = b.get("step")
@@ -8822,7 +9170,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "bad request"})
             return None
 
-        voice_info = {v["name"]: v for v in list_voices(CFG["voices"])}
+        voice_info = {v["name"]: v for v in list_voices(CFG["voices"]) + (kokoro_voices() if is_kokoro(voice) else [])}
         if voice not in voice_info:
             self._json(400, {"error": "unknown voice"})
             return None
@@ -8831,16 +9179,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "speaker out of range for this voice"})
             return None
 
+        tidy = kokoro_text if voice_info[voice].get("reading") else lambda t: " ".join(t.split())
         if isinstance(pasted, str):
             stem = "text"
-            text = " ".join(pasted.split())
+            text = tidy(pasted)
         else:
             src = safe_join(CFG["workdir"], fname)
             if src is None:
                 self._json(400, {"error": "unknown file"})
                 return None
             stem = src.stem
-            text = " ".join(src.read_text(encoding="utf-8", errors="replace").split())
+            text = tidy(src.read_text(encoding="utf-8", errors="replace"))
         if not text:
             self._json(400, {"error": "text is empty"})
             return None
@@ -8901,6 +9250,8 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return
         voice, _stem, text, cfg = r
+        if is_kokoro(voice):
+            return self._json(400, {"error": KOKORO_NOT_ON_AIR})
         np = _numpy()
         if np is None:
             return self._json(500, {"error": "numpy is missing"})
@@ -9115,6 +9466,69 @@ def run_selftests():
             return fn(*a)
 
     class PureTests(unittest.TestCase):
+        def test_kokoro_text(self):
+            said = M.kokoro_text("# Net notes\n\nMr. Smith came\nin. He said\n\n- the **first** `item`\n- well-known\n2. Two\n\n\n---\nKD8PGK, 5-9")
+            self.assertEqual(said, "Net notes\nMr. Smith came in. He said\nthe first item\nwell-known\n2. Two\n--- KD8PGK, 5-9")
+            self.assertEqual(M.kokoro_text(" \n\n \r\n"), "")
+            self.assertEqual([(p, n, end) for p, n, end in M.kokoro_pieces("Mr. J. Doe left. He is back.\nGo.")],
+                             [("Mr J. Doe left. He is back.", 2, True), ("Go.", 1, True)])
+            text = " ".join("Sentence number %d is here to be read." % n for n in range(40)) + "\n" + "word " * 300
+            pieces = list(M.kokoro_pieces(text))
+            self.assertEqual(" ".join(p for p, _n, _end in pieces).split(), text.split())
+            self.assertLess(len(pieces[0][0]), 2 * M.KOKORO_FIRST_CHARS)
+            self.assertLessEqual(max(len(p) for p, _n, _end in pieces), M.KOKORO_LONG_CHARS)
+            self.assertEqual(sum(end for _p, _n, end in pieces), 2)
+            self.assertEqual(sum(n for _p, n, _end in pieces[:-4]), 40)
+            self.assertEqual([M.is_kokoro(n) for n in ("kokoro-af_heart", "kokoro-x", "kokoro.onnx", "a.onnx")], [True, False, False, False])
+
+        def test_kokoro_worker(self):
+            code = M.KokoroReader.command()[-1]
+            self.assertTrue(code.isascii())
+            root = tempfile.mkdtemp()
+            fakes = {"onnxruntime.py": "class SessionOptions:\n    def add_session_config_entry(self, *a): pass\n"
+                                       "class InferenceSession:\n    def __init__(self, *a, **k): pass\n"
+                                       "    def run(self, _n, given):\n        return [given]\n",
+                     "numpy.py": "int64 = float32 = 0\ndef array(value, dtype=0): return value\n"
+                                 "class fromfile:\n    def __init__(self, path, dtype): self.path = path\n    def reshape(self, *a): return self\n"
+                                 "    def __len__(self): return 510\n    def __getitem__(self, n): return n\n"
+                                 "class clip:\n    def __init__(self, given, a, b): self.given = given\n    def __mul__(self, n): return self\n"
+                                 "    def astype(self, kind): return self\n"
+                                 "    def tobytes(self):\n        import json\n        return (json.dumps(self.given) + '|').encode()\n",
+                     "piper.py": ""}
+            phones = ("class EspeakPhonemizer:\n    def phonemize(self, voice, text):\n        return [[voice + ' '] if text == 'which' else "
+                      "['h', 'ə', 'l', 'ˈ', 'o', 'ʊ', ',', ' '] * (200 if text == 'long' else 1), ['t', 'ʃ', 'ˈ', 'ɜ', 'ː', 'ɹ', 't', 'ə', 'l', '.', '%']]\n")
+            try:
+                os.makedirs(os.path.join(root, "piper_tts"))
+                for n, body in {**fakes, "piper_tts/__init__.py": "", "piper_tts/phonemize_espeak.py": phones}.items():
+                    with open(os.path.join(root, n), "w", encoding="utf-8") as fh:
+                        fh.write(body)
+                code = "import sys\nsys.path.insert(0, %r)\n" % root + code.replace("wave.reshape(-1)", "wave")
+                asks = [{"voice": "af_heart", "text": "hello", "speed": 1.5}, {"voice": "bf_emma", "text": "hello", "speed": 1.0},
+                        {"voice": "af_heart", "text": "long", "speed": 1.0}, {"voice": "af_heart", "speed": 1.0}]
+                with subprocess.Popen([sys.executable, "-I", "-c", code, root, "2", "5"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as r:
+                    answers = [(json.loads(r.stdout.readline()), [])]
+                    for a in asks:
+                        r.stdin.write(json.dumps(a).encode() + b"\n")
+                        r.stdin.flush()
+                        head = json.loads(r.stdout.readline())
+                        answers.append((head, [json.loads(x) for x in r.stdout.read(head.get("bytes", 0)).split(b"|")[:-1]]))
+                    r.stdin.close()
+                    self.assertEqual(r.wait(20), 0)
+                self.assertEqual(answers[0][0], {"ready": True})
+                table = {}
+                exec(re.search(r"^LETTERS = \{.*?^IDS = .*?$", M.KOKORO_WORKER, re.M | re.S).group(0), table)
+                letters = {v: k for k, v in table["IDS"].items()}
+                self.assertEqual((len(letters), letters[16], letters[43], letters[156], letters[177]), (114, " ", "a", "ˈ", "ᵻ"))
+                heard = [["".join(letters[i] for i in g["input_ids"][0][1:-1]) for g in given] for _head, given in answers[1:4]]
+                self.assertEqual(heard[0], ["həlˈO, ʧˈɜɹtᵊl."])
+                self.assertEqual(heard[1][0][-7:], "ɜːɹtᵊl.")
+                self.assertEqual("".join(heard[2]), "həlˈO, " * 199 + "həlˈO, ʧˈɜɹtᵊl.")
+                self.assertLessEqual(max(len(p) for p in heard[2]), 500)
+                self.assertEqual((answers[1][1][0]["style"], answers[1][1][0]["speed"], answers[1][1][0]["input_ids"][0][0]), (len(heard[0][0]), [1.5], 0))
+                self.assertIn("KeyError", answers[4][0]["error"])
+            finally:
+                shutil.rmtree(root)
+
         def test_license_verdicts(self):
             self.assertEqual(M.lic_verdict("MIT"), "open")
             self.assertEqual(M.lic_verdict("CC BY 4.0"), "open")
@@ -11212,6 +11626,80 @@ def run_selftests():
                 self.assertEqual([a[0] for a in asked], ["noderecorder"] * 3 + ["nodetalker"])
             finally:
                 M.tool_ports, M.tool_call = saved
+
+        def test_kokoro_voices(self):
+            saved = (M.speech_refusal, M.learn_ok, M.KOKORO_FILES, M.KOKORO_READER, M.SETUP, M.piper_python, M.talker_call, dict(M.CFG))
+            root = tempfile.mkdtemp()
+            sent = []
+            try:
+                M.speech_refusal, M.SETUP, M.KOKORO_READER = lambda: "", M.Setup(), M.KokoroReader()
+                M.KOKORO_FILES = {n: (where, 3, digest) for n, (where, _size, digest) in M.KOKORO_FILES.items()}
+                M.CFG.update(workdir=os.path.join(root, "input"))
+                os.makedirs(M.CFG["workdir"])
+                M.talker_call = lambda *a, **k: sent.append(a) or (True, {})
+                worker = os.path.join(root, "worker")
+                with open(worker, "w") as fh:
+                    fh.write("#!%s\n" % sys.executable + "import json, os, sys\nprint(json.dumps({'ready': True}), flush=True)\n"
+                             "for line in sys.stdin:\n    job = json.loads(line)\n"
+                             "    open(%r, 'a').write(line)\n" % os.path.join(root, "asked") +
+                             "    if 'break' in job['text']:\n        os._exit(3)\n"
+                             "    print(json.dumps({'bytes': 200000}), flush=True)\n    sys.stdout.buffer.write(bytes(200000))\n    sys.stdout.buffer.flush()\n")
+                os.chmod(worker, 0o755)
+                M.piper_python = lambda: worker
+
+                def names():
+                    return [v["name"] for v in self.call("GET", "/api/voices")[1]]
+                heart = {"voice": "kokoro-af_heart", "text": "# One\n\nMr. Two is here. Three."}
+                self.assertNotIn("kokoro-af_heart", names())
+                self.assertEqual(self.call("POST", "/api/run", heart)[0], 400)
+                os.makedirs(M.kokoro_dir())
+                for n in M.KOKORO_FILES:
+                    with open(os.path.join(M.kokoro_dir(), n), "w") as fh:
+                        fh.write("abc")
+                self.assertEqual(names()[-6:], ["kokoro-" + n for n in M.KOKORO_VOICES])
+                self.assertTrue(self.call("GET", "/api/status")[1]["kokoro"]["have"])
+                c, b, h = self.call("POST", "/api/stream", dict(heart, length_scale=0.8), raw=True)
+                self.assertEqual((c, h["X-Audio-Sample-Rate"]), (200, "24000"), b[:200])
+                self.assertEqual(len(b), 2 * (200000 + 2 * int(M.KOKORO_PAUSE_SEC * 24000)))
+                with open(os.path.join(root, "asked")) as fh:
+                    self.assertEqual([json.loads(x) for x in fh], [{"voice": "af_heart", "text": t, "speed": 1.25} for t in ("One", "Mr Two is here. Three.")])
+                self.assertEqual(self.call("GET", "/api/status")[1]["loaded"], "kokoro-af_heart")
+                c, j, _ = self.call("POST", "/api/run", heart)
+                self.assertEqual(c, 200, j)
+                with wave.open(os.path.join(self.tmp, "o", j["audio"])) as wf:
+                    self.assertEqual((wf.getframerate(), wf.getnchannels()), (24000, 1))
+                c, j, _ = self.call("POST", "/api/radio/tx", heart)
+                self.assertEqual((c, j["error"], sent), (400, M.KOKORO_NOT_ON_AIR, []))
+                self.assertIsNotNone(M.KOKORO_READER.proc)
+                self.assertEqual(self.call("POST", "/api/unload", {})[0], 200)
+                self.assertIsNone(M.KOKORO_READER.proc)
+                self.assertEqual(self.call("POST", "/api/run", dict(heart, text="break it"))[0], 500)
+                self.assertEqual(self.call("POST", "/api/unload", {})[0], 200)
+                M.piper_python = lambda: "/bin/false"
+                c, j, _ = self.call("POST", "/api/stream", heart)
+                self.assertEqual((c, "Kokoro stopped" in j["error"], M.KOKORO_READER.proc), (500, True, None))
+                M.piper_python = lambda: worker
+                self.assertEqual([s[0] for s in M.SETUP.steps(M.KOKORO)], ["check", "piper", "model", "try"])
+                M.SETUP.steps(M.KOKORO)[3][4]()
+                with M.ENG.lock:
+                    self.assertEqual(self.call("POST", "/api/speech/remove", {"what": M.KOKORO})[0], 400)
+                self.assertEqual(self.call("POST", "/api/run", heart)[0], 200)
+                self.assertEqual(self.call("POST", "/api/speech/remove", {"what": M.KOKORO})[0], 200)
+                self.assertEqual((M.KOKORO_READER.proc, M.ENG.name, os.path.exists(M.kokoro_dir())), (None, None, False))
+                self.assertNotIn("kokoro-af_heart", names())
+                M.speech_refusal = lambda: "no"
+                for learn, why in ((lambda: False, M.KOKORO_PC_ONLY), (lambda: True, "Kokoro needs a 64-bit PC")):
+                    M.learn_ok = learn
+                    k = self.call("GET", "/api/status")[1]["kokoro"]
+                    self.assertEqual((k["offer"], k["why"].startswith(why)), (learn(), True))
+                    self.assertEqual(self.call("POST", "/api/speech/install", {"what": M.KOKORO})[0], 400)
+            finally:
+                M.ENG.drop()
+                M.KOKORO_READER.stop()
+                M.speech_refusal, M.learn_ok, M.KOKORO_FILES, M.KOKORO_READER, M.SETUP, M.piper_python, M.talker_call = saved[:7]
+                M.CFG.clear()
+                M.CFG.update(saved[7])
+                shutil.rmtree(root)
 
         def test_stream_headers_and_length(self):
             c, b, h = self.call("POST", "/api/stream", {"voice": "a.onnx", "file": "t.txt"}, raw=True)

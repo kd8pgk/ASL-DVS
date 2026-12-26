@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.21"
+VERSION = "0.17.22"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -3702,6 +3702,8 @@ class Hub:
                 over += 1
         RXH.note_packet(now)
         RXH.note_drops(over, 0)
+        if FEEDCHECK.on:
+            FEEDCHECK.main(data, now)
 
     def add_listener(self, ip, pcm=False):
         with self.lock:
@@ -9133,6 +9135,579 @@ class RxClips:
 RXCLIPS = RxClips()
 
 
+FEED_MINUTES = (5, 15, 60)
+FEED_ROLL_SEC = 0.5
+FEED_SKIP_SEC = 0.3
+FEED_QUIET_SEC = 1.2
+FEED_SPAN_SEC = 60.0
+FEED_STEP_SEC = 0.25
+FEED_LINK_SEC = 20.0
+FEED_POINT = 40
+FEED_POINT_SEC = FEED_POINT / 8000.0
+FEED_LAG_POINTS = 160
+FEED_WINDOW_POINTS = 1600
+FEED_EDGE_POINTS = 40
+FEED_CHUNK = 4000
+FEED_PROBE = 2000
+FEED_NEAR = 200
+FEED_HOLE_FRAMES = 2
+FEED_TAIL_FRAMES = 10
+FEED_LOUD_DB = -45.0
+FEED_SILENT_DB = -55.0
+FEED_ONLY_MS = 100
+FEED_SAME_CORR = 0.6
+FEED_ROWS = 200
+FEED_SHOWN = 50
+FEED_CLIPS = 8
+FEED_CLIP_SEC = 10
+FEED_CLIP_KEEP_SEC = 3600.0
+FEED_NAMES = {"digital": "the DVSwitch bridge", "m17": "the M17 bridge", "svx": "the SvxLink bridge", "zello": "the Zello bridge",
+              "local": "a radio on this node"}
+
+
+def _feed_mid(values):
+    return sorted(values)[len(values) // 2] if values else None
+
+
+def feed_grid(frames):
+    low = [0.0] * len(frames)
+    m = float("inf")
+    for i in range(len(frames) - 1, -1, -1):
+        m = min(m, frames[i][0] - i * FRAME_SEC)
+        low[i] = m
+    tail = max(0, len(frames) - FEED_TAIL_FRAMES)
+    for i in range(tail, len(frames)):
+        if low[i] - low[tail] < FEED_TAIL_FRAMES * FRAME_SEC:
+            low[i] = low[tail]
+    slots, gaps, shift, base = [], [], 0, (low[0] if low else 0.0)
+    for i, frame in enumerate(frames):
+        step = int((low[i] - base) / FRAME_SEC + 0.5)
+        if step >= FEED_HOLE_FRAMES:
+            if not frame[2]:
+                gaps.append(int(round(step * FRAME_SEC * 1000)))
+            shift, base = shift + step, base + step * FRAME_SEC
+        slots.append(i + shift)
+    return (low[0] if low else 0.0), slots, gaps
+
+
+def feed_track(frames, slots):
+    track = bytearray((slots[-1] + 1) * FRAME_BYTES if slots else 0)
+    for (_t, pcm, _first), slot in zip(frames, slots):
+        track[slot * FRAME_BYTES:(slot + 1) * FRAME_BYTES] = pcm
+    return _samples(bytes(track))
+
+
+def feed_points(samples, rest=0.0):
+    out = []
+    top = FEED_POINT * 32768.0 * 32768.0
+    for i in range(0, len(samples), FEED_POINT):
+        part = samples[i:i + FEED_POINT]
+        e = sum(map(operator.mul, part, part))
+        out.append(max(-120.0, 10.0 * math.log10(e / top)) if e else -120.0)
+        if rest and i % (FEED_POINT * 256) == 0:
+            time.sleep(rest)
+    return out
+
+
+def _feed_corr(x, y):
+    n = len(x)
+    sx, sy = sum(x), sum(y)
+    vx = sum(map(operator.mul, x, x)) - sx * sx / n
+    vy = sum(map(operator.mul, y, y)) - sy * sy / n
+    if vx <= 1e-6 or vy <= 1e-6:
+        return 0.0
+    return (sum(map(operator.mul, x, y)) - sx * sy / n) / math.sqrt(vx * vy)
+
+
+def feed_lag(main, node, skew, missing, rest=0.0):
+    heard = [i for i, v in enumerate(node) if v > ACTIVE_DB]
+    if not heard or max(main, default=-120.0) <= ACTIVE_DB:
+        return None, 0.0
+    start = heard[0] - FEED_EDGE_POINTS
+    count = min(FEED_WINDOW_POINTS, heard[-1] + FEED_EDGE_POINTS - start)
+    pick = operator.itemgetter(*[n for n in range(count) if (start + n) // 4 not in missing])
+    known = pick([max(0.0, node[i] + 60.0) if 0 <= i < len(node) else 0.0 for i in range(start, start + count)])
+    pad = [0.0] * (FEED_LAG_POINTS + FEED_EDGE_POINTS + 8 + abs(skew) + count)
+    y = pad + [max(0.0, v + 60.0) for v in main] + pad
+
+    def score(k):
+        if rest:
+            time.sleep(rest)
+        at = len(pad) + start + skew - k
+        part = y[at:at + count] if at >= 0 else []
+        return _feed_corr(known, pick(part)) if len(part) == count else 0.0
+
+    best = max((score(k), -abs(k), k) for k in range(-FEED_LAG_POINTS, FEED_LAG_POINTS + 1, 4))
+    best = max([best] + [(score(k), -abs(k), k) for k in range(best[2] - 3, best[2] + 4) if k != best[2]])
+    return best[2], best[0]
+
+
+def _feed_match_at(a, b, at, rest):
+    probe = a[FEED_CHUNK // 4:FEED_CHUNK // 4 + FEED_PROBE]
+    found = []
+    for s in range(-FEED_NEAR, FEED_NEAR + 1):
+        i = at + s
+        if i < 0 or i + len(a) > len(b):
+            continue
+        i += FEED_CHUNK // 4
+        found.append((sum(map(operator.mul, probe, b[i:i + FEED_PROBE])), at + s))
+        if rest and s % 16 == 0:
+            time.sleep(rest)
+    ea, best = sum(map(operator.mul, a, a)), None
+    for _dot, i in sorted(found, reverse=True)[:6]:
+        part = b[i:i + len(a)]
+        dot, eb = sum(map(operator.mul, a, part)), sum(map(operator.mul, part, part))
+        left = ea - dot * dot / eb if eb and dot > 0 else ea
+        db = 60.0 if left <= ea * 1e-6 else 10.0 * math.log10(ea / left)
+        best = db if best is None else max(best, db)
+    return best
+
+
+def feed_match(main, node, shift, points, rest=0.0):
+    step = FEED_CHUNK // FEED_POINT
+    chunks = []
+    for i in range(0, len(points) - step + 1, step):
+        part = points[i:i + step]
+        chunks.append((sum(1 for v in part if v > FEED_LOUD_DB), max(part), i * FEED_POINT))
+    chunks = [c for c in sorted(chunks, reverse=True)[:3] if c[0] >= step // 4]
+    got = [_feed_match_at(main[at:at + FEED_CHUNK], node, at + shift, rest) for _n, _peak, at in chunks]
+    return _feed_mid([db for db in got if db is not None])
+
+
+def _feed_only(mine, other, shift, span):
+    runs = []
+    for i in range(0, len(mine) - 3, 4):
+        at = i + shift
+        if at < span[0] or at + 4 > span[1] or max(mine[i:i + 4]) <= FEED_LOUD_DB:
+            continue
+        if max(other[max(0, at - 4):max(0, at + 8)], default=-120.0) >= FEED_SILENT_DB:
+            continue
+        if runs and i - runs[-1][1] <= 20:
+            runs[-1][1] = i + 4
+            runs[-1][2] += 20
+        else:
+            runs.append([i, i + 4, 20])
+    return [r for r in runs if r[2] >= FEED_ONLY_MS]
+
+
+def _feed_where(runs, mine, other, shift):
+    heard = [i for i, v in enumerate(other) if v > ACTIVE_DB]
+    if not runs or not heard:
+        return ""
+    first, last = heard[0] - shift, heard[-1] - shift
+    spots = {"start" if r[1] <= first + 8 else "end" if r[0] >= last - 8 else "middle" for r in runs}
+    return spots.pop() if len(spots) == 1 else "several"
+
+
+def _feed_wav(samples):
+    data = samples.tobytes()
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+            + b"data" + struct.pack("<I", len(data)) + data)
+
+
+def _feed_cut(samples, at, count):
+    out = array.array("h", bytes(2 * count))
+    lo, hi = max(0, at), min(len(samples), at + count)
+    if hi > lo:
+        out[lo - at:hi - at] = samples[lo:hi]
+    return out
+
+
+def feed_compare(main, node, span, usual=None, rest=0.0):
+    ta, sa, gaps_a = feed_grid(main)
+    tb, sb, gaps_b = feed_grid(node)
+    a, b = feed_track(main, sa), feed_track(node, sb)
+    pa, pb = feed_points(a, rest), feed_points(b, rest)
+    skew = int(round((tb - ta) / FEED_POINT_SEC)) if main and node else 0
+    missing = {v for i in range(1, len(sb)) if not node[i][2] for v in range(sb[i - 1] + 1, sb[i])}
+    lag, corr = feed_lag(pa, pb, skew, missing, rest) if main and node else (None, 0.0)
+    same = lag is not None and corr >= FEED_SAME_CORR
+    if not same:
+        lag = int(round((usual or 0.0) / 1000.0 / FEED_POINT_SEC))
+    shift = lag - skew
+    out = {"main_ms": 5 * sum(1 for v in pa if v > ACTIVE_DB), "node_ms": 5 * sum(1 for v in pb if v > ACTIVE_DB),
+           "delay_ms": int(round(lag * FEED_POINT_SEC * 1000)) if same else None, "level_db": None, "match_db": None,
+           "gaps_main": gaps_a, "gaps_node": gaps_b}
+    t0, t1 = span
+    in_b = (int(math.ceil((t0 - tb) / FEED_POINT_SEC)), int((t1 - tb) / FEED_POINT_SEC)) if node else (-10 ** 9, 10 ** 9)
+    in_a = (int(math.ceil((t0 - ta) / FEED_POINT_SEC)), int((t1 - ta) / FEED_POINT_SEC)) if main else (-10 ** 9, 10 ** 9)
+    only_a, only_b = _feed_only(pa, pb, shift, in_b), _feed_only(pb, pa, -shift, in_a)
+    out["only_main_ms"], out["only_node_ms"] = sum(r[2] for r in only_a), sum(r[2] for r in only_b)
+    out["only_main_at"], out["only_node_at"] = _feed_where(only_a, pa, pb, shift), _feed_where(only_b, pb, pa, -shift)
+    if same:
+        diffs = sorted(pb[i + shift] - v for i, v in enumerate(pa)
+                       if v > FEED_LOUD_DB and 0 <= i + shift < len(pb) and pb[i + shift] > FEED_LOUD_DB)
+        if len(diffs) >= 20:
+            out["level_db"] = round(diffs[len(diffs) // 2], 1)
+        db = feed_match(a, b, shift * FEED_POINT, pa, rest)
+        out["match_db"] = None if db is None else round(db, 1)
+    loud = [i for i, v in enumerate(pa) if v > ACTIVE_DB]
+    loud_b = [i - shift for i, v in enumerate(pb) if v > ACTIVE_DB]
+    first, last = min(loud[:1] + loud_b[:1], default=0), max(loud[-1:] + loud_b[-1:], default=0)
+    at = (first - 40) * FEED_POINT
+    count = min(FEED_CLIP_SEC * 8000, (last - first + 80) * FEED_POINT)
+    clip = {"main": _feed_wav(_feed_cut(a, at, count)), "node": _feed_wav(_feed_cut(b, at + shift * FEED_POINT, count))}
+    return out, clip
+
+
+def feed_who(start, end, own):
+    if own:
+        return {"kind": "own", "who": "Your own transmission"}
+    got = local_keyups(start)
+    if not got["ready"]:
+        return {"kind": "unknown", "who": "Who keyed is not known (no key-up state from Asterisk)"}
+    best = None
+    for k in got["keyups"]:
+        over = min(k["end"] or end, end) - max(k["start"], start)
+        if k["start"] < end + 0.5 and (not k["end"] or k["end"] > start) and (best is None or over > best[0]):
+            best = (over, k)
+    if best is None:
+        return {"kind": "none", "who": "No key-up (an ID, tone or announcement)"}
+    k = best[1]
+    who = FEED_NAMES.get(k["kind"]) or ("EchoLink " + (k["call"] or k["node"]) if k["kind"] == "echolink" else f"node {k['node']}")
+    return {"kind": "key", "who": who[0].upper() + who[1:]}
+
+
+def _feed_ms(ms):
+    return f"{ms} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+
+
+def _feed_sound(db):
+    return "same sound" if db >= 25 else "small difference in sound" if db >= 12 else "different sound"
+
+
+def _feed_level(db):
+    return "same level" if abs(db) < 0.5 else f"{abs(db):.1f} dB {'louder' if db > 0 else 'quieter'}"
+
+
+def _feed_delay(ms):
+    return "no delay" if abs(ms) < 10 else f"{abs(ms)} ms {'later' if ms > 0 else 'earlier'}"
+
+
+def _feed_gaps(gaps):
+    return f"{len(gaps)} gap{'' if len(gaps) == 1 else 's'} ({_feed_ms(sum(gaps))})"
+
+
+FEED_AT = {"start": " at the start", "end": " at the end", "middle": " in the middle", "several": "", "": ""}
+
+
+def feed_row_text(r):
+    if r["unlinked"]:
+        return f"Node {TX_NODE} was not linked. Not counted."
+    if not r["node_ms"]:
+        return "Only on the main feed."
+    if not r["main_ms"]:
+        return f"Only on node {TX_NODE}."
+    bits = []
+    if r["delay_ms"] is not None:
+        bits.append(_feed_delay(r["delay_ms"]))
+    if r["level_db"] is not None:
+        bits.append(_feed_level(r["level_db"]))
+    if r["match_db"] is not None:
+        bits.append(_feed_sound(r["match_db"]))
+    text = "On both" + (f". Node {TX_NODE}: " + ", ".join(bits) if bits else ", but they could not be lined up") + "."
+    if r["only_main_ms"]:
+        text += f" {_feed_ms(r['only_main_ms'])}{FEED_AT[r['only_main_at']]} only on the main feed."
+    if r["only_node_ms"]:
+        text += f" {_feed_ms(r['only_node_ms'])}{FEED_AT[r['only_node_at']]} only on node {TX_NODE}."
+    if r["gaps_main"]:
+        text += f" Main feed: {_feed_gaps(r['gaps_main'])}."
+    if r["gaps_node"]:
+        text += f" Node {TX_NODE}: {_feed_gaps(r['gaps_node'])}."
+    return text
+
+
+def _feed_kinds(rows):
+    names = (("own", "of your own"), ("none", "without a key-up (an ID, tone or announcement)"),
+             ("key", "from other stations"), ("unknown", "where who keyed is not known"))
+    return ", ".join(f"{sum(1 for r in rows if r['kind'] == k)} {name}" for k, name in names if any(r["kind"] == k for r in rows))
+
+
+def feed_verdict(rows):
+    rows = [r for r in rows if not r["unlinked"]]
+    todo = []
+    if not any(r["kind"] == "key" for r in rows):
+        todo.append("another station talking")
+    if not any(r["kind"] == "own" for r in rows):
+        todo.append("a transmission of your own (Talk button)")
+    if not any(r["kind"] == "none" for r in rows):
+        todo.append("an ID or announcement from your node")
+    if not rows:
+        return {"cls": "", "head": "Nothing heard yet.", "lines": [], "todo": todo}
+    only_a = [r for r in rows if not r["node_ms"]]
+    only_b = [r for r in rows if not r["main_ms"]]
+    both = [r for r in rows if r["node_ms"] and r["main_ms"]]
+    part_a = [r for r in both if r["only_main_ms"]]
+    part_b = [r for r in both if r["only_node_ms"]]
+    lines = [f"On both feeds: {len(both)} of {len(rows)}."]
+    if only_a:
+        lines.append(f"Only on the main feed: {len(only_a)}, of which {_feed_kinds(only_a)}.")
+    if part_a:
+        lines.append(f"Partly missing on node {TX_NODE}: {len(part_a)} ({_feed_ms(sum(r['only_main_ms'] for r in part_a))} in all).")
+    if only_b:
+        lines.append(f"Only on node {TX_NODE}: {len(only_b)}, of which {_feed_kinds(only_b)}.")
+    if part_b:
+        lines.append(f"Partly missing on the main feed: {len(part_b)} ({_feed_ms(sum(r['only_node_ms'] for r in part_b))} in all).")
+    delays = [r["delay_ms"] for r in both if r["delay_ms"] is not None]
+    if delays:
+        spread = f" ({min(delays)} to {max(delays)} ms)" if max(delays) - min(delays) >= 10 else ""
+        lines.append(f"Delay: node {TX_NODE} is {_feed_delay(_feed_mid(delays))}{spread}.".replace("is no delay", "has no delay"))
+    levels = [r["level_db"] for r in both if r["level_db"] is not None]
+    if levels:
+        lines.append(f"Level: node {TX_NODE} is {_feed_level(_feed_mid(levels)).replace('same level', 'at the same level')}.")
+    match = _feed_mid([r["match_db"] for r in both if r["match_db"] is not None])
+    if match is not None:
+        lines.append(f"Sound: {_feed_sound(match)} (match {match:.0f} dB).")
+    for name, key in (("Main feed", "gaps_main"), (f"Node {TX_NODE}", "gaps_node")):
+        gaps = [g for r in rows for g in r[key]]
+        lines.append(f"{name}: {_feed_gaps(gaps) if gaps else 'no gaps'}.")
+    if only_a or part_a:
+        cls, head = "warn", f"Node {TX_NODE} misses some of the audio."
+    elif match is not None and match < 12:
+        cls, head = "warn", f"Node {TX_NODE} has all of the audio, but it sounds different."
+    elif not both:
+        cls, head = "warn", f"Only node {TX_NODE} was heard; the main feed was silent."
+    elif not delays:
+        cls, head = "warn", "The two feeds could not be lined up."
+    else:
+        cls, head = "ok", f"Node {TX_NODE} has all of the audio so far."
+    return {"cls": cls, "head": head, "lines": lines, "todo": todo}
+
+
+class FeedCheck:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.run_lock = threading.Lock()
+        self.on = False
+        self.wake = threading.Event()
+        self.rows = deque(maxlen=FEED_ROWS)
+        self.clips = {}
+        self.minutes = 0
+        self.began = 0.0
+        self.ends = 0.0
+        self.ended = ""
+        self.linked = None
+        self.last_id = 0
+        self.run = 0
+        self._clear()
+
+    def _clear(self):
+        self.q = (deque(), deque())
+        self.part = bytearray()
+        self.unkeyed = True
+        self.open = None
+        self.cut_at = None
+        self.last = 0.0
+        self.loud = self.own = 0
+        self.heard = [0.0, 0.0]
+        self.skip = 0.0
+
+    def main(self, data, now):
+        with self.lock:
+            if not self.on:
+                return
+            self.part += data
+            while len(self.part) >= FRAME_BYTES:
+                self._add(0, now, bytes(self.part[:FRAME_BYTES]), False)
+                del self.part[:FRAME_BYTES]
+
+    def node(self, data, now):
+        if len(data) < USRP_HEADER.size:
+            return
+        magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
+        if magic != b"USRP" or kind != 0:
+            return
+        with self.lock:
+            if not self.on:
+                return
+            if keyup and len(data) == USRP_HEADER.size + FRAME_BYTES:
+                self._add(1, now, data[USRP_HEADER.size:], self.unkeyed)
+                self.unkeyed = False
+            elif not keyup:
+                self.unkeyed = True
+
+    def _add(self, which, now, pcm, first):
+        q = self.q[which]
+        q.append((now, pcm, first))
+        self.heard[which] = now
+        if frame_db(pcm) > ACTIVE_DB:
+            if self.open is None:
+                self.open = now
+            self.last = now
+            self.loud += 1
+            if now < self.skip:
+                self.skip = float("inf")
+            if TALKER.keyed or now - TALKER.last_unkey < TX_BUSY_GRACE_SEC:
+                self.own += 1
+            KEYED.wake(now)
+        elif self.open is None:
+            for old in self.q:
+                while old and now - old[0][0] > FEED_ROLL_SEC:
+                    old.popleft()
+
+    def _cut(self, now, force=False):
+        with self.lock:
+            if self.open is None:
+                return None
+            quiet = now - self.last > FEED_QUIET_SEC
+            if not quiet and not force and now - self.open < FEED_SPAN_SEC:
+                return None
+            t0 = self.open - (0.0 if self.cut_at == self.open else FEED_ROLL_SEC)
+            t1 = self.last + FEED_ROLL_SEC if quiet else now
+            parts = [[f for f in q if t0 <= f[0] <= t1] for q in self.q]
+            for q in self.q:
+                while q and q[0][0] <= t1:
+                    q.popleft()
+            job = {"main": parts[0], "node": parts[1], "span": (t0, t1), "start": self.open, "end": self.last,
+                   "own": self.own * 2 >= self.loud, "cont": self.cut_at == self.open}
+            self.open = self.cut_at = None if quiet or force else now
+            if self.open is not None:
+                self.last = now
+            self.loud = self.own = 0
+            skip, self.skip = self.skip, 0.0
+        if skip == float("inf"):
+            return None
+        if job["cont"] and not any(frame_db(f[1]) > ACTIVE_DB for p in parts for f in p):
+            return None
+        return job
+
+    def _row(self, job, rest):
+        off = time.time() - time.monotonic()
+        usual = _feed_mid([r["delay_ms"] for r in self.rows if r["delay_ms"] is not None])
+        got, clip = feed_compare(job["main"], job["node"], job["span"], usual, rest)
+        who = feed_who(job["start"] + off, job["end"] + off, job["own"])
+        row = dict(got, **who, at=round(job["start"] + off, 1), secs=round(job["end"] - job["start"] + FRAME_SEC, 1),
+                   cont=job["cont"], unlinked=self.linked is False)
+        with self.lock:
+            self.last_id += 1
+            row["id"] = self.last_id
+            row["text"] = feed_row_text(row)
+            self.rows.append(row)
+            self.clips[row["id"]] = clip
+            while len(self.clips) > FEED_CLIPS:
+                self.clips.pop(next(iter(self.clips)))
+        return row
+
+    def start(self, minutes):
+        if minutes not in FEED_MINUTES:
+            return {"ok": False, "error": "Choose 5, 15 or 60 minutes."}
+        st = tx_state()
+        if not st["ready"]:
+            return {"ok": False, "error": f"Node {TX_NODE} is not set up yet. Add it on the TX card first."}
+        if st["linked"] is False:
+            return {"ok": False, "error": f"Node {TX_NODE} is not linked to node {st['main']}. Node Talker links it within 20 s; then try again."}
+        if not HUB.last_rx or time.monotonic() - HUB.last_rx > 3.0:
+            return {"ok": False, "error": "No audio is arriving on the main feed. Check the RX card first."}
+        with self.run_lock:
+            if self.on:
+                return {"ok": False, "error": "A comparison is already running."}
+            with self.lock:
+                self._clear()
+                self.rows.clear()
+                self.clips.clear()
+                self.minutes, self.ended, self.linked = minutes, "", st["linked"]
+                self.began = time.time()
+                self.ends = time.monotonic() + minutes * 60
+                self.skip = time.monotonic() + FEED_SKIP_SEC
+                self.run += 1
+                run = self.run
+                self.wake = threading.Event()
+                self.on = True
+            threading.Thread(target=self._loop, args=(run, self.wake), name="feed-check", daemon=True).start()
+        log_event(f"Feed comparison started for {minutes} min (main feed and node {TX_NODE})", "ok")
+        return dict(self.status(), message=f"Comparing for {minutes} minutes.")
+
+    def stop(self):
+        with self.run_lock:
+            if not self.on:
+                return {"ok": False, "error": "No comparison is running."}
+            self.ended = "stopped"
+            self.wake.set()
+        return {"ok": True, "message": "Stopping."}
+
+    def _loop(self, run, wake):
+        link_at = time.monotonic() + FEED_LINK_SEC
+        while not wake.wait(FEED_STEP_SEC) and time.monotonic() < self.ends:
+            try:
+                now = time.monotonic()
+                if now >= link_at:
+                    link_at = now + FEED_LINK_SEC
+                    self.linked = tx_state(shared=True)["linked"]
+                job = self._cut(now)
+                if job:
+                    self._row(job, 0.001)
+            except Exception as exc:
+                log_event(f"Feed comparison error: {exc}", "err")
+        try:
+            job = self._cut(time.monotonic(), force=True)
+            if job:
+                self._row(job, 0.001)
+        except Exception as exc:
+            log_event(f"Feed comparison error: {exc}", "err")
+        with self.lock:
+            self.on = False
+            self._clear()
+            self.ended = self.ended or "done"
+            rows = list(self.rows)
+        v = feed_verdict(rows)
+        log_event(f"Feed comparison ended: {len(rows)} transmission(s). {v['head']}", "ok" if v["cls"] != "warn" else "warn")
+        t = threading.Timer(FEED_CLIP_KEEP_SEC, self._drop_clips, args=(run,))
+        t.daemon = True
+        t.start()
+
+    def _drop_clips(self, run):
+        with self.lock:
+            if self.run == run and not self.on:
+                self.clips.clear()
+
+    def clip(self, rid, feed):
+        with self.lock:
+            return (self.clips.get(rid) or {}).get(feed)
+
+    def report(self, rows, v):
+        if not self.began:
+            return ""
+        out = [f"Node Talker {VERSION} feed comparison, {datetime.fromtimestamp(self.began).strftime('%Y-%m-%d %H:%M')}, "
+               f"{self.minutes} min{' (still running)' if self.on else ' (stopped early)' if self.ended == 'stopped' else ''}", v["head"]]
+        out += v["lines"]
+        if v["todo"]:
+            out.append("Not heard: " + "; ".join(v["todo"]) + ".")
+        out.append("")
+        for r in rows:
+            out.append(f"{datetime.fromtimestamp(r['at']).strftime('%H:%M:%S')}  {r['secs']:.1f} s  {r['who']}"
+                       f"{' (continued)' if r['cont'] else ''}. {r['text']}"
+                       + (f" (match {r['match_db']:.0f} dB)" if r["match_db"] is not None else ""))
+        return "\n".join(out) + "\n"
+
+    def status(self):
+        now = time.monotonic()
+        with self.lock:
+            rows = [dict(r, clip=r["id"] in self.clips) for r in self.rows]
+            on = self.on
+            silent = [on and now - (h or self.ends - self.minutes * 60) > 5.0 for h in self.heard]
+        v = feed_verdict(rows)
+        note = ""
+        if silent[0]:
+            note = "The main feed has stopped arriving."
+        elif on and self.linked is False:
+            note = f"Node {TX_NODE} is not linked right now. Node Talker links it again within 20 s."
+        return {"ok": True, "on": on, "minutes": self.minutes, "left": max(0, int(self.ends - now)) if on else 0,
+                "ended": self.ended, "began": round(self.began, 1), "note": note, "node": TX_NODE, "verdict": v,
+                "count": len(rows), "rows": rows[-FEED_SHOWN:][::-1], "report": self.report(rows, v)}
+
+
+FEEDCHECK = FeedCheck()
+
+
+def feed_action(body):
+    if body.get("op") == "stop":
+        return FEEDCHECK.stop()
+    if body.get("op") == "start":
+        minutes = body.get("minutes")
+        return FEEDCHECK.start(minutes if type(minutes) is int else 0)
+    return {"ok": False, "error": "Unknown request."}
+
+
 def usrp_drain_loop():
     fwd = udp_socket()
     dest = ("127.0.0.1", RECORDER_FWD_PORT)
@@ -9147,6 +9722,8 @@ def usrp_drain_loop():
             while True:
                 data = s.recv(4096)
                 RXCLIPS.packet(data)
+                if FEEDCHECK.on:
+                    FEEDCHECK.node(data, time.monotonic())
                 try:
                     fwd.sendto(data, dest)
                 except OSError:
@@ -9380,6 +9957,12 @@ main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;paddin
 .kc-graph{width:100%;height:120px;display:block;margin:8px 0}
 .kc-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 0;border-top:1px solid var(--line)}
 .kc-row span{flex:1;min-width:200px}
+.fc-row{padding:8px 0;border-top:1px solid var(--line)}
+.fc-row b{font-weight:600}
+.fc-row .row{margin:6px 0 0}
+.fc-row .btn{min-height:40px}
+.fc-row .btn.on{border-color:var(--accent);color:var(--accent)}
+#fc-lines{margin:6px 0;padding-left:20px}
 .kc-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .kc-sub{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px}
 .kc-sub-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
@@ -10088,7 +10671,7 @@ function sendOp(op) {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({op: op}));
 }
 
-const FOLDS = ['svc', 'setup', 'fav', 'dig', 'rx', 'tx', 'chk', 'data', 'phone', 'kc', 'log'];
+const FOLDS = ['svc', 'setup', 'fav', 'dig', 'rx', 'tx', 'chk', 'fc', 'data', 'phone', 'kc', 'log'];
 
 function foldOpen(k) { return !$('cb-' + k).classList.contains('hidden'); }
 
@@ -10103,6 +10686,7 @@ function foldSet(k, open) {
   if (k === 'log') pollLog();
   if (k === 'hs') hsDevices();
   if (k === 'svc') svcPoll();
+  if (k === 'fc') fcPoll();
 }
 
 function sum(k, text) { const el = $('sum-' + k); if (el) el.textContent = text; }
@@ -13787,11 +14371,7 @@ async function loadInternet() {
   (d.warnings || []).forEach((w) => add(w, 'st-warn'));
 }
 
-async function logCopy() {
-  const lines = Array.from($('log').childNodes).map((n) => n.textContent).slice(-200);
-  if (!lines.length) { setMsg('log-copy-msg', {ok: true, warn: true, message: 'The log is empty.'}); return; }
-  const count = lines.length + (lines.length === 1 ? ' line' : ' lines');
-  const text = '== Node Talker __VERSION__ · ' + location.hostname + ' · last ' + count + ' · copied ' + new Date().toLocaleString() + ' ==\n' + lines.join('\n') + '\n';
+async function copyOut(text) {
   const viaApp = !!(window.NodeTalkerApp && typeof NodeTalkerApp.copyText === 'function');
   let ok = false;
   try {
@@ -13808,9 +14388,133 @@ async function logCopy() {
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
     ta.remove();
   }
-  if (ok) { setMsg('log-copy-msg', {ok: true, message: 'Copied ' + count + '.'}); return; }
-  setMsg('log-copy-msg', {ok: false, error: viaApp ? 'The app could not copy the log.'
-    : window.NodeTalkerApp ? 'Could not copy. Update Node Talker Mobile.' : 'Could not copy: the browser blocked the clipboard.'});
+  return ok ? '' : viaApp ? 'The app could not copy it.'
+    : window.NodeTalkerApp ? 'Could not copy. Update Node Talker Mobile.' : 'Could not copy: the browser blocked the clipboard.';
+}
+
+async function logCopy() {
+  const lines = Array.from($('log').childNodes).map((n) => n.textContent).slice(-200);
+  if (!lines.length) { setMsg('log-copy-msg', {ok: true, warn: true, message: 'The log is empty.'}); return; }
+  const count = lines.length + (lines.length === 1 ? ' line' : ' lines');
+  const err = await copyOut('== Node Talker __VERSION__ · ' + location.hostname + ' · last ' + count + ' · copied ' + new Date().toLocaleString() + ' ==\n' + lines.join('\n') + '\n');
+  setMsg('log-copy-msg', err ? {ok: false, error: err} : {ok: true, message: 'Copied ' + count + '.'});
+}
+
+let fcLast = null, fcBusy = false, fcAudio = null, fcPlaying = '', fcShown = '';
+function fcTick() {
+  if (!authed || tab !== 'setup' || document.visibilityState !== 'visible' || !foldOpen('fc')) return;
+  if (!fcLast || !fcLast.on || NET.gate('fc', 5000)) return;
+  fcPoll();
+}
+async function fcPoll() {
+  if (fcBusy || !authed) return;
+  fcBusy = true;
+  try { fcRender(await api('/api/feedcheck')); } finally { fcBusy = false; }
+}
+function fcLeft(s) { return s >= 60 ? Math.ceil(s / 60) + ' min left' : s + ' s left'; }
+function fcRender(d) {
+  if (!d || !d.ok) { note('fc-head', 'err', (d && d.error) || 'Could not read the comparison.'); return; }
+  fcLast = d;
+  const v = d.verdict;
+  $('fc-go').textContent = d.on ? 'Stop' : 'Start';
+  $('fc-go').className = d.on ? 'btn' : 'btn primary';
+  $('fc-min').disabled = d.on;
+  $('fc-copy').disabled = !d.count;
+  sum('fc', d.on ? 'Running, ' + fcLeft(d.left) : d.count ? d.count + ' heard' : '');
+  note('fc-state', d.note ? 'warn' : '', d.note || (d.on ? 'Listening to both feeds, ' + fcLeft(d.left) + '. ' + d.count + ' heard.'
+    : d.ended ? (d.ended === 'stopped' ? 'Stopped. ' : 'Finished. ') + d.count + ' heard.' : ''));
+  note('fc-head', d.ended || d.on ? v.cls : '', d.ended || d.on ? v.head : '');
+  const ul = $('fc-lines');
+  ul.textContent = '';
+  v.lines.forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+  $('fc-todo').textContent = (d.on || d.ended) && v.todo.length ? 'Not heard yet: ' + v.todo.join('; ') + '.' : '';
+  fcRows(d.rows);
+}
+function fcRows(rows) {
+  const sig = fcPlaying + '|' + rows.map((r) => r.id + (r.clip ? 'c' : '') + r.at).join();
+  if (sig === fcShown) return;
+  fcShown = sig;
+  const box = $('fc-list');
+  box.textContent = '';
+  rows.forEach((r) => {
+    const row = document.createElement('div');
+    row.className = 'fc-row';
+    const b = document.createElement('b');
+    b.textContent = new Date(r.at * 1000).toLocaleTimeString() + '  ' + r.who + (r.cont ? ' (continued)' : '') + ', ' + r.secs.toFixed(1) + '\u00a0s';
+    const t = document.createElement('div');
+    t.className = 'small muted';
+    t.textContent = r.text;
+    row.append(b, t);
+    if (r.clip) {
+      const bs = document.createElement('div');
+      bs.className = 'row';
+      [['main', 'Main feed'], ['node', 'Node 1921']].filter((f) => r[f[0] + '_ms']).forEach((f) => {
+        const key = r.id + ':' + f[0], p = document.createElement('button');
+        p.type = 'button';
+        p.dataset.fc = key;
+        p.className = 'btn' + (fcPlaying === key ? ' on' : '');
+        p.textContent = (fcPlaying === key ? '\u25a0 ' : '\u25b6 ') + f[1];
+        p.addEventListener('click', () => fcPlay(r.id, f[0]));
+        bs.appendChild(p);
+      });
+      row.appendChild(bs);
+    }
+    box.appendChild(row);
+  });
+}
+function fcMark(key) {
+  fcPlaying = key;
+  if (fcLast) fcRows(fcLast.rows);
+}
+function fcSilence() {
+  if (!fcAudio) return;
+  const a = fcAudio;
+  fcAudio = null;
+  a.onended = null;
+  a.pause();
+  URL.revokeObjectURL(a.src);
+}
+async function fcPlay(id, feed) {
+  const key = id + ':' + feed, was = fcPlaying;
+  fcSilence();
+  fcMark('');
+  if (was === key) return;
+  const a = new Audio();
+  fcAudio = a;
+  fcMark(key);
+  let why = '';
+  try {
+    const r = await fetch('/api/feedcheck/audio?id=' + id + '&feed=' + feed, {headers: {'X-Requested-With': 'XMLHttpRequest'}});
+    if (!r.ok) why = r.status === 404 ? 'That clip is no longer kept.' : 'Could not load the clip.';
+    else {
+      const blob = await r.blob();
+      if (fcAudio !== a) return;
+      a.src = URL.createObjectURL(blob);
+      a.onended = () => { if (fcAudio === a) { fcSilence(); fcMark(''); } };
+      if (canSink() && hs.out) await a.setSinkId(hs.out).catch(() => {});
+      await a.play();
+    }
+  } catch (e) { why = 'Could not play the clip.'; }
+  if (!why || fcAudio !== a) return;
+  fcSilence();
+  fcMark('');
+  setMsg('fc-msg', {ok: false, error: why});
+}
+async function fcGo() {
+  $('fc-go').disabled = true;
+  try {
+    const on = !!(fcLast && fcLast.on);
+    const d = await post('/api/feedcheck', on ? {op: 'stop'} : {op: 'start', minutes: Number($('fc-min').value)});
+    setMsg('fc-msg', d);
+    if (d.ok && on) await new Promise((done) => setTimeout(done, 1200));
+    fcRender(await api('/api/feedcheck'));
+  } finally { $('fc-go').disabled = false; }
+}
+async function fcCopy() {
+  const d = await api('/api/feedcheck');
+  if (!d.ok || !d.report) { setMsg('fc-msg', {ok: false, error: d.error || 'There is no result yet.'}); return; }
+  const err = await copyOut(d.report);
+  setMsg('fc-msg', err ? {ok: false, error: err} : {ok: true, message: 'Result copied.'});
 }
 
 async function pollLog() {
@@ -13954,6 +14658,9 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(gapTick, 100);
   pollEvery(pollLog, 3000, 10000);
   setInterval(() => { if (authed && foldOpen('kc') && !NET.gate('kc', 10000)) kcRefresh(); }, 10000);
+  setInterval(fcTick, 3000);
+  $('fc-go').addEventListener('click', fcGo);
+  $('fc-copy').addEventListener('click', fcCopy);
   $('kc-reset').addEventListener('click', kcReset);
   $('kc-show').addEventListener('click', kcToggleList);
 });
@@ -14489,6 +15196,23 @@ mic volume, so the gain here is applied in the page.</p>
 </div>
 </div>
 
+<div class="card fold" id="cd-fc">
+<h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-fc"><span class="fold-t">Compare feeds</span><span class="fold-sum" id="sum-fc"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
+<div class="fold-body hidden" id="cb-fc">
+<p class="muted small">Node audio reaches this Pi twice: on the main feed, which Listen plays, and through node 1921, which Pi-Piper and Node Recorder use. This compares the two for each transmission. It only measures: Listen, Talk and recording go on as usual.</p>
+<div class="row"><label>Run for <select id="fc-min"><option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="60">1 hour</option></select></label>
+<button id="fc-go" class="btn primary" type="button">Start</button>
+<button id="fc-copy" class="btn" type="button" disabled>&#9112; Copy result</button></div>
+<div id="fc-msg" class="msg"></div>
+<div id="fc-state" class="msg"></div>
+<div id="fc-head" class="msg"></div>
+<ul id="fc-lines" class="small"></ul>
+<p id="fc-todo" class="muted small"></p>
+<div id="fc-list"></div>
+<p class="muted small">The last 8 transmissions can be played (10 s at most, kept for an hour in memory only). Both clips start at the same moment, before the RX cleanup, so you can hear the difference.</p>
+</div>
+</div>
+
 <div class="card fold" id="cd-data">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-data"><span class="fold-t">Data</span><span class="fold-sum" id="sum-data"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-data">
@@ -14728,6 +15452,7 @@ _POST_ACTIONS = {
     "/api/balance/restore": (balance_restore, ()),
     "/api/balance/keep": (balance_keep, ()),
     "/api/balance/lease": (balance_lease, (ValueError,)),
+    "/api/feedcheck": (feed_action, (OSError,)),
     "/api/kerchunks/label": (kerchunk_label, ()),
     "/api/kerchunks/reset": (kerchunk_reset, ()),
 }
@@ -15082,6 +15807,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, disconnect_all_status())
             elif path == "/api/services":
                 self._json(200, svc_status())
+            elif path == "/api/feedcheck":
+                self._json(200, FEEDCHECK.status())
+            elif path == "/api/feedcheck/audio":
+                self._feed_audio((query.get("id") or [""])[0], (query.get("feed") or [""])[0])
             elif path == "/api/kerchunks":
                 self._json(200, kerchunk_status())
             elif path == "/api/load":
@@ -15299,6 +16028,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(200, clip[2], "application/octet-stream",
                    {"X-Clip-Id": str(clip[0]), "X-Clip-Time": "%.1f" % clip[1]})
+
+    def _feed_audio(self, rid, feed):
+        clip = FEEDCHECK.clip(int(rid), feed) if re.fullmatch(r"\d{1,9}", rid) else None
+        if clip is None:
+            self._json(404, {"ok": False, "error": "That clip is no longer kept."})
+            return
+        self._send(200, clip, "audio/wav", {"Cache-Control": "no-store"})
 
     def _local_keyups(self):
         if not self._local_allowed():

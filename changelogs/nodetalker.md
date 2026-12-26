@@ -1,6 +1,15 @@
 # Node Talker changelog
 
-Current file: `nodetalker_v0_17_21_20261226.py`. Newest entries first.
+Current file: `nodetalker_v0_17_22_20261226.py`. Newest entries first.
+
+## 0.17.22 (2026-12-26)
+
+- **Compare feeds**, a new card on the Setup tab. Node audio reaches the Pi twice: on the main feed (`outstreamcmd`), which Listen plays, and through node 1921, which Pi-Piper and Node Recorder use. The card listens to both for 5, 15 or 60 minutes and shows whether node 1921 could replace the main feed. It only measures: Listen, Talk, recording and `rpt.conf` are not touched.
+- For each transmission it shows who keyed (your own, a node, EchoLink, a bridge, or no key-up for an ID or tone), the delay, the difference in level and sound, gaps, and anything heard on only one feed.
+- The last 8 transmissions can be played from either feed, starting at the same moment, before the RX cleanup. The clips are at most 10 s, need a login, and are held in memory only until an hour after the run.
+- The result says what was not heard yet (another station, your own transmission, an ID). **Copy result** copies it as text.
+- Nothing runs and nothing is kept while no comparison is on.
+- New tests: `ci/test_nodetalker_feedcheck.py`.
 
 ## 0.17.21 (2026-12-26)
 
