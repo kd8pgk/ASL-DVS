@@ -1,6 +1,19 @@
 # Node Recorder changelog
 
-Current file: `noderecorder_v0_24_0_20261224.py`. Newest entries first.
+Current file: `noderecorder_v0_24_1_20261226.py`. Newest entries first.
+
+## 0.24.1 (2026-12-26)
+
+Recordings no longer end up where they cannot be found, and **Record now** says where its file is. This is a release: the choice of folder changed.
+
+- **Library drive not mounted.** Pibrary mounts its USB library drive, so with Pibrary off a recording was written into the empty mount folder on the computer's own disk, and hidden as soon as the drive was mounted. Node Recorder now looks for the drive by its ID: mounted somewhere else (by the desktop, for example), the library on it is used there; not mounted, recordings go to `/srv/pibrary/media/audio/recordings` (a Pi with its system on an SD card and another USB drive plugged in uses that drive), with a notice on the Storage card, in the Record now message and in the log. Files hidden by an earlier version are not moved.
+- **A USB stick in a laptop.** Any mounted USB drive used to take the recordings whenever the library was not on USB. That is now done only to spare an SD card.
+- **Pibrary not running.** **Record now** checks for it first and, when it is installed but stopped, asks: **Start Pibrary and record** (waits for it and its library drive), **Record without it** or **Cancel**. It does not ask when Pibrary is not installed, or when the Recordings folder is outside the Pibrary library. Scheduled recordings do not ask. The page's popups are dark like the rest of it. New routes `GET /api/pibrary` and `POST /api/pibrary/start` (login required).
+- **Record now** shows the file it is saving to, and after the recording its full path and length, or why it was not saved. A recording that got no audio says it is empty.
+- **Recordings card (Record tab).** The newest 30 recordings with **Play** and **Download**, the other folders included. Until now the page offered a recording's transcript text and PDF but not the audio itself. New routes `GET /api/recordings` and `GET /api/recordings/file` (login required).
+- **Record now always records.** With **Dry run** on in the schedule it said "Recording" and saved nothing. Dry run now covers the schedule only.
+- The Storage card lists other folders that hold recordings. The log line for a saved recording has the full path.
+- Tests: `ci/test_noderecorder_raw.py` covers the folder choice, the recordings list, the Pibrary question (its popup also at 320 by 480) and what Record now reports.
 
 ## 0.24.0 (2026-12-24)
 

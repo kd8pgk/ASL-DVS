@@ -1,6 +1,12 @@
 # Node Talker Mobile changelog
 
-Current version: `0.17.19`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+Current version: `0.17.20`. The app is in `android/`; its version is `appVersion` in `android/app/build.gradle.kts`. Newest entries first.
+
+## 0.17.20 (2026-12-26)
+
+- **Live text is removed.** The speech to text panel under the node page, its Start, Copy, Save and Clear buttons, the list of call signs heard, and the **Show live text** box on the Nodes screen are gone. Pi-Piper turns incoming audio into text now.
+- The app no longer looks for the phone's speech recognition service.
+- Listening, Talk, the headset button and everything else are unchanged. The microphone permission stays: Talk needs it.
 
 ## 0.17.19 (2026-12-24)
 

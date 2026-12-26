@@ -852,7 +852,6 @@ class ListenService : Service() {
                 }
                 if (!concealed && !talking) rxGap.heard(raw, SystemClock.elapsedRealtime())
                 val f = chain?.process(raw) ?: raw
-                LiveFeed.sink?.invoke(f)
                 val statsSink = Listen.statsSink
                 if (statsSink != null && Listen.statsOn && !concealed && !(Listen.muted || focusLost)) {
                     val r = fstats.of(raw)

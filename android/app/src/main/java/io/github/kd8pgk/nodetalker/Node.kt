@@ -174,7 +174,6 @@ object NodeStore {
     private const val KEY_BT_PTT = "bt_headset_ptt"
     private const val KEY_BT_NO_PHONE_MIC = "bt_no_phone_mic"
     private const val KEY_LAST_NODE = "last_node"
-    private const val KEY_LIVE_TEXT = "live_text"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -237,10 +236,6 @@ object NodeStore {
     fun setLastNode(c: Context, id: String) = prefs(c).edit().putString(KEY_LAST_NODE, id).apply()
 
     fun setKeepScreenOn(c: Context, on: Boolean) = prefs(c).edit().putBoolean(KEY_KEEP_ON, on).apply()
-
-    fun liveText(c: Context) = prefs(c).getBoolean(KEY_LIVE_TEXT, false)
-
-    fun setLiveText(c: Context, on: Boolean) = prefs(c).edit().putBoolean(KEY_LIVE_TEXT, on).apply()
 }
 
 object Certs {

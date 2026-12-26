@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 
 import argparse
 import configparser
@@ -16,9 +16,11 @@ import json
 import math
 import os
 import re
+import select
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import sysconfig
@@ -784,13 +786,17 @@ def stt_engine():
     ram, cpus = mem_total_kb(), os.cpu_count() or 1
     if ram < STT_MIN_RAM_KB or cpus < STT_MIN_CPUS:
         return None, "Speech to text needs a Pi 4 with 2 GB or more, or a laptop."
+    picked = SPEECH.picked()
+    if picked:
+        return picked, ""
     exe = os.path.join(WHISPER_DIR, "whisper-cli")
     if not (os.path.isfile(exe) and os.access(exe, os.X_OK)):
         exe = shutil.which("whisper-cli") or ""
     models = [os.path.join(WHISPER_DIR, "models", "ggml-%s.bin" % m) for m in stt_model_order()]
     model = next((m for m in models if os.path.isfile(m)), "")
     if not exe or not model:
-        return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)."
+        return None, "Install the speech engine on Node Recorder's Setup tab (Transcript settings)%s." % (
+            ", or pick one on Pi-Piper's Settings tab" if not speech_refusal() else "")
     return (exe, model), ""
 
 
@@ -1231,6 +1237,8 @@ def unloop(text, secs):
 
 def run_stt(engine, pcm, careful=False):
     exe, model = engine
+    if exe == PARAKEET:
+        return unloop(" ".join(READER.text(model, pcm).split()), len(pcm) / 16000.0)
     fd, path = tempfile.mkstemp(suffix=".wav")
     try:
         with os.fdopen(fd, "wb") as fh, wave.open(fh, "wb") as w:
@@ -1378,6 +1386,25 @@ class Listener:
             self.skipped["last"] = "%.1f s key-up with %.1f s of sound" % (secs, sound)
         return True
 
+    def second_look(self, pcm, raw, text, note):
+        engine = SPEECH.checker() if self.engine and self.engine[0] == PARAKEET else None
+        if engine is None or not (learn_calls(text) or SPOKEN_LETTER.search(text)):
+            return text, note
+        try:
+            second = run_stt(engine, pcm, careful=True)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            return text, note
+        if second.startswith("("):
+            return text, note
+        fixed, why = self.finder.fix(second, time.monotonic())
+        had = learn_calls(text)
+        new = sorted(learn_calls(fixed) - had)
+        if not new or any("(%s?)" % c in text for c in new):
+            return text, note
+        if had:
+            return "%s (%s?)" % (text, "?) (".join(new)), note
+        return fixed, "; ".join(x for x in (why, "small.en checked this line. First heard as: " + raw) if x)
+
     def journal(self, start, end, raw, text, why):
         if self is LISTENER and learn_ok():
             LEARN.note(start, end, raw, text, why)
@@ -1430,6 +1457,8 @@ class Listener:
             note = ""
             try:
                 text, note = self.finder.fix(text, time.monotonic())
+                if time.time() - end < SPEECH_LATE_SEC:
+                    text, note = self.second_look(pcm, raw, text, note)
                 text = self.finder.follow_up(text)
             finally:
                 with self.lock:
@@ -1440,6 +1469,316 @@ class Listener:
 
 
 LISTENER = Listener()
+
+
+PARAKEET = "parakeet"
+SPEECH_ENGINES = ("usual", "small.en", PARAKEET)
+SPEECH_LATE_SEC = 20
+SPEECH_PIP = ("sherpa-onnx==2.0.4", "sherpa-onnx-core==2.0.4")
+SPEECH_MIN_RAM_KB = 3500000
+SPEECH_IDLE_SEC = 900
+SPEECH_START_SEC = 120
+SPEECH_PIECE_SEC = 120
+SPOKEN_LETTER = re.compile(r"\b(?:%s)\b" % "|".join(sorted(w for w, v in CALL_LETTERS.items() if v.isalpha())), re.I)
+PARAKEET_URL = ("https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/"
+                "c71fb9dd741f3f98f5149db796c59affd29341f3/%s")
+PARAKEET_FILES = {
+    "tokens.txt": (9384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
+    "bpe.vocab": (12441, "23286427234a08393da0a6511bbccaf8edab3dc77378279d8b129137a235dbbb"),
+    "joiner.int8.onnx": (1739080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428"),
+    "decoder.int8.onnx": (7257753, "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41"),
+    "encoder.int8.onnx": (652282309, "928beda4b0aeebed5f577a60d7047a798228073fc3d32782ed3e7526f5760353"),
+}
+SPEECH_WORKER = """
+import array, json, os, select, struct, sys
+out = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+folder, threads, idle = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+def say(**kw):
+    out.write(json.dumps(kw) + "\\n")
+    out.flush()
+def take(size):
+    data = b""
+    while len(data) < size:
+        more = os.read(0, size - len(data))
+        if not more:
+            sys.exit(0)
+        data += more
+    return data
+try:
+    import sherpa_onnx
+    at = lambda name: os.path.join(folder, name)
+    reader = sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=at("encoder.int8.onnx"), decoder=at("decoder.int8.onnx"), joiner=at("joiner.int8.onnx"),
+        tokens=at("tokens.txt"), num_threads=threads, model_type="nemo_transducer", decoding_method="modified_beam_search",
+        hotwords_file=at("hints.txt"), hotwords_score=1.0, modeling_unit="bpe", bpe_vocab=at("bpe.vocab"))
+except Exception as e:
+    say(error="%s: %s" % (type(e).__name__, e))
+    sys.exit(1)
+say(ready=True)
+while select.select([0], [], [], idle)[0]:
+    size = struct.unpack("<I", take(4))[0]
+    sound = array.array("h", take(size))
+    try:
+        stream = reader.create_stream()
+        stream.accept_waveform(8000, [v / 32768.0 for v in sound])
+        reader.decode_stream(stream)
+        say(text=stream.result.text)
+    except Exception as e:
+        say(error="%s: %s" % (type(e).__name__, e))
+"""
+
+
+def speech_refusal():
+    machine = os.uname().machine
+    if machine not in ("x86_64", "aarch64") or sys.maxsize <= 2 ** 32:
+        return "These engines need a 64-bit system."
+    try:
+        with open("/proc/device-tree/model", encoding="utf-8", errors="replace") as fh:
+            if "raspberry pi" in fh.read().lower():
+                return "These engines are for a PC. A Pi keeps base.en and tiny.en."
+    except OSError:
+        pass
+    if mem_total_kb() < SPEECH_MIN_RAM_KB or (os.cpu_count() or 1) < STT_MIN_CPUS:
+        return "These engines need 4 GB of memory and a processor with 4 threads."
+    return ""
+
+
+def speech_system():
+    name, debian = "Linux", ""
+    try:
+        with open("/etc/os-release", encoding="utf-8", errors="replace") as fh:
+            m = re.search(r'(?m)^PRETTY_NAME="?([^"\n]{1,80})', fh.read())
+            name = m.group(1) if m else name
+        with open("/etc/debian_version", encoding="utf-8", errors="replace") as fh:
+            debian = re.sub(r"[^\w./-]", "", fh.read(40))
+    except OSError:
+        pass
+    if debian and "debian" not in name.lower():
+        name += ", on Debian " + debian
+    return {"name": "%s, %s" % (name, os.uname().machine), "known": debian.split(".")[0] in ("12", "13")}
+
+
+def speech_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(CFG.get("workdir") or DATA_ROOT + "/input")), "speech")
+
+
+def fetch_checked(url, dest, digest, size, moved, cancel=None):
+    if not FETCH_LOCK.acquire(blocking=False):
+        raise ValueError("another speech model is downloading")
+    check, part = hashlib.sha256() if len(digest) == 64 else hashlib.sha1(usedforsecurity=False), dest + ".part"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(part, "wb") as fh:
+            got = 0
+            while True:
+                chunk = r.read(262144)
+                if not chunk:
+                    break
+                if cancel is not None and cancel.is_set():
+                    raise ValueError("Download stopped")
+                got += len(chunk)
+                if got > size:
+                    break
+                fh.write(chunk)
+                check.update(chunk)
+                moved(len(chunk))
+        if check.hexdigest() != digest:
+            raise ValueError("the download did not match its checksum and was removed")
+        os.replace(part, dest)
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise ValueError("Hugging Face is limiting downloads right now. Try again in a few minutes.") from e
+        raise
+    finally:
+        try:
+            if os.path.exists(part):
+                os.unlink(part)
+        finally:
+            FETCH_LOCK.release()
+
+
+FETCH_LOCK = threading.Lock()
+
+
+class SpeechReader:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = None
+        self.pending = b""
+
+    def stop(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            proc.kill()
+            proc.wait()
+            proc.stdin.close()
+            proc.stdout.close()
+
+    def answer(self, limit):
+        end = time.monotonic() + limit
+        while b"\n" not in self.pending:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
+                raise RuntimeError("Parakeet did not answer")
+            more = os.read(self.proc.stdout.fileno(), 65536)
+            if not more:
+                raise RuntimeError("Parakeet stopped")
+            self.pending += more
+        line, _, self.pending = self.pending.partition(b"\n")
+        data = json.loads(line.decode("utf-8", "replace"))
+        if "error" in data:
+            raise RuntimeError("Parakeet: " + str(data["error"])[:300])
+        return data
+
+    def start(self, folder):
+        self.stop()
+        self.pending = b""
+        threads = str(max(1, min(4, (os.cpu_count() or 2) - 1)))
+        cmd = [speech_python(), "-I", "-c", SPEECH_WORKER, folder, threads, str(SPEECH_IDLE_SEC)]
+        nice = shutil.which("nice")
+        self.proc = subprocess.Popen(([nice, "-n", "19"] if nice else []) + cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, bufsize=0)
+        self.answer(SPEECH_START_SEC)
+
+    def text(self, folder, pcm):
+        with self.lock:
+            for again in (True, False):
+                fresh = self.proc is None or self.proc.poll() is not None
+                try:
+                    if fresh:
+                        self.start(folder)
+                    data = memoryview(struct.pack("<I", len(pcm)) + pcm)
+                    while data:
+                        data = data[self.proc.stdin.write(data):]
+                    return str(self.answer(SPEECH_PIECE_SEC).get("text") or "")
+                except (OSError, ValueError, RuntimeError):
+                    self.stop()
+                    if fresh or not again:
+                        raise
+        return ""
+
+
+READER = SpeechReader()
+
+
+def speech_python():
+    return os.path.join(speech_dir(), "venv", "bin", "python")
+
+
+class Speech:
+    def __init__(self):
+        self.engine = "usual"
+        self.check = True
+
+    @staticmethod
+    def path():
+        return os.path.join(os.path.dirname(CONFIG_PATH), "piper_speech.json")
+
+    @staticmethod
+    def clean(data):
+        if not isinstance(data, dict) or data.get("engine") not in SPEECH_ENGINES or type(data.get("check")) is not bool:
+            raise ValueError("bad speech engine setting")
+        return {"engine": data["engine"], "check": data["check"]}
+
+    def load(self):
+        try:
+            with open(self.path(), encoding="utf-8") as fh:
+                data = self.clean(json.load(fh))
+        except (OSError, ValueError):
+            return
+        self.engine, self.check = data["engine"], data["check"]
+
+    def save(self, data):
+        data = self.clean(data)
+        if data["engine"] != "usual":
+            if speech_refusal():
+                raise ValueError(speech_refusal())
+            if not self.ready(data["engine"]):
+                raise ValueError("Install %s first." % data["engine"])
+        self.engine, self.check = data["engine"], data["check"]
+        if self.engine != PARAKEET:
+            with READER.lock:
+                READER.stop()
+        _atomic_write(self.path(), json.dumps(data), 0o644)
+
+    @staticmethod
+    def parakeet_ready():
+        folder = os.path.join(speech_dir(), PARAKEET)
+        site = venv_site(os.path.join(speech_dir(), "venv"))
+        return (os.path.isfile(speech_python()) and (site / "sherpa_onnx" / "__init__.py").is_file()
+                and all(os.path.isfile(os.path.join(folder, n)) for n in (*PARAKEET_FILES, "hints.txt")))
+
+    def small(self):
+        path, exe = dict(LEARN.models()).get("small.en"), LEARN.exe()
+        return (exe, path) if exe and path else None
+
+    def ready(self, engine):
+        return self.parakeet_ready() if engine == PARAKEET else bool(self.small())
+
+    def picked(self):
+        if self.engine == "usual" or speech_refusal() or not self.ready(self.engine):
+            return None
+        return (PARAKEET, os.path.join(speech_dir(), PARAKEET)) if self.engine == PARAKEET else self.small()
+
+    def checker(self):
+        return self.small() if self.check else None
+
+    def view(self):
+        why = speech_refusal()
+        system = speech_system()
+        have = {} if why else {"small.en": "small.en" in dict(LEARN.models()), PARAKEET: self.parakeet_ready()}
+        picked = None if why else self.picked()
+        return {"why": why, "system": system["name"], "known": system["known"], "engine": self.engine, "check": self.check, "have": have,
+                "whisper": bool(LEARN.exe()), "using": self.engine if picked else "usual"}
+
+    def install(self, what):
+        folder = os.path.join(speech_dir(), PARAKEET) if what == PARAKEET else LEARN.path("models")
+        os.makedirs(folder, mode=0o755, exist_ok=True)
+        need = 1100 if what == PARAKEET else LEARN_MODELS[what]["mb"] + 300
+        if shutil.disk_usage(folder).free < need << 20:
+            raise RuntimeError("not enough free space: needs about %d MB" % need)
+        if what != PARAKEET:
+            job_set(msg="downloading", total=LEARN_MODELS[what]["mb"] << 20)
+            LEARN.get_model(what, job_add)
+            return job_set(msg="installed. Pick it under Speech engine and press Use this engine.")
+        venv = os.path.join(speech_dir(), "venv")
+        if not (venv_site(venv) / "pip").is_dir() or not os.path.isfile(speech_python()):
+            job_set(msg="creating venv")
+            run_cmd([sys.executable, "-m", "venv", "--clear", venv], 300)
+        job_set(msg="installing sherpa-onnx")
+        run_cmd([speech_python(), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
+                 "--only-binary", ":all:", *SPEECH_PIP], 1800)
+        job_set(msg="downloading Parakeet", total=sum(size for size, _d in PARAKEET_FILES.values()))
+        for name, (size, digest) in PARAKEET_FILES.items():
+            dest = os.path.join(folder, name)
+            if os.path.isfile(dest) and os.path.getsize(dest) == size:
+                job_add(size)
+                continue
+            fetch_checked(PARAKEET_URL % name, dest, digest, size, job_add)
+            job_log("ok " + name)
+        hints = sorted(w for w, v in CALL_LETTERS.items() if v.isalpha())
+        _atomic_write(os.path.join(folder, "hints.txt"), "".join("%s\n%s\n" % (w, w.capitalize()) for w in hints), 0o644)
+        job_set(msg="trying it")
+        READER.text(folder, bytes(16000))
+        job_set(msg="installed. Pick it under Speech engine and press Use this engine.")
+
+    def remove(self, what):
+        if JOB["state"] == "running" or LEARN.job["running"]:
+            raise ValueError("wait until the running job is done")
+        if self.engine == what:
+            self.save({"engine": "usual", "check": self.check})
+        if what == PARAKEET:
+            with READER.lock:
+                READER.stop()
+                shutil.rmtree(speech_dir(), ignore_errors=True)
+            return
+        own = os.path.join(LEARN.path("models"), "ggml-%s.bin" % what)
+        if not os.path.isfile(own):
+            raise ValueError("that model belongs to Node Recorder; remove it there")
+        os.unlink(own)
+
+
+SPEECH = Speech()
 
 
 LEARN_MODELS = {
@@ -2016,6 +2355,8 @@ class Learn:
                 p = os.path.join(folder, "ggml-%s.bin" % name)
                 if os.path.isfile(p) and name not in [m[0] for m in out]:
                     out.append((name, p))
+        if SPEECH.parakeet_ready():
+            out.append((PARAKEET, os.path.join(speech_dir(), PARAKEET)))
         return out
 
     def exe(self):
@@ -2094,7 +2435,8 @@ class Learn:
 
     def compare(self, test, meta, text, model, floor):
         path = dict(self.models()).get(model)
-        if not self.exe() or not path:
+        exe = PARAKEET if model == PARAKEET else self.exe()
+        if not exe or not path:
             raise ValueError("Install the speech engine on Node Recorder's Setup tab, then a model here.")
         with open(self.test_path(test, "audio.pcm"), "rb") as fh:
             pcm = fh.read()
@@ -2125,7 +2467,7 @@ class Learn:
                 break
             a, b = max(0.0, a), min(secs, b)
             clip = pcm[int(max(0.0, a - LEARN_PAD_SEC) * 8000) * 2:int(min(secs, b + LEARN_PAD_SEC) * 8000) * 2]
-            second = "" if is_silent(clip) else run_stt((self.exe(), path), clip, careful=True)
+            second = "" if is_silent(clip) else run_stt((exe, path), clip, careful=True)
             second = re.sub(r"\([^)]*\)|\*[^*]*\*|[\u2669-\u266f]", "", second).strip()
             second = finder.fix(second, time.monotonic())[0] if second else ""
             kind = learn_kind(d["why"], d["text"] or d["raw"], second)
@@ -2230,33 +2572,24 @@ class Learn:
             _atomic_write(alikes_path(), json.dumps(learned, indent=1, sort_keys=True), 0o644)
             LISTENER.finder.learned = learned
 
+    def get_model(self, model, moved, cancel=None):
+        fetch_checked(LEARN_MODEL_URL % model, os.path.join(self.path("models"), "ggml-%s.bin" % model), LEARN_MODELS[model]["sha1"],
+                      (LEARN_MODELS[model]["mb"] + 50) << 20, moved, cancel)
+
     def fetch_model(self, model):
         spec = LEARN_MODELS[model]
         folder = self.path("models")
         os.makedirs(folder, mode=0o700, exist_ok=True)
-        dest = os.path.join(folder, "ggml-%s.bin" % model)
         if shutil.disk_usage(folder).free < (spec["mb"] + 300) << 20:
             raise ValueError("not enough free space for %s" % spec["label"])
-        digest, got, part = hashlib.sha1(usedforsecurity=False), 0, dest + ".part"
         self.step(total=spec["mb"], msg="Downloading %s" % spec["label"])
-        try:
-            with urllib.request.urlopen(urllib.request.Request(LEARN_MODEL_URL % model, headers=UA), timeout=60) as r, open(part, "wb") as fh:
-                while True:
-                    chunk = r.read(262144)
-                    if not chunk:
-                        break
-                    if self.cancel.is_set():
-                        raise ValueError("Download stopped")
-                    fh.write(chunk)
-                    digest.update(chunk)
-                    got += len(chunk)
-                    self.step(done=min(spec["mb"], got >> 20))
-            if digest.hexdigest() != spec["sha1"]:
-                raise ValueError("the download did not match its checksum and was removed")
-            os.replace(part, dest)
-        finally:
-            if os.path.exists(part):
-                os.unlink(part)
+        got = 0
+
+        def moved(size):
+            nonlocal got
+            got += size
+            self.step(done=min(spec["mb"], got >> 20))
+        self.get_model(model, moved, self.cancel)
         return "Installed %s" % spec["label"]
 
 
@@ -3000,7 +3333,7 @@ a { color: var(--blue); }
 .msgs .hd b{letter-spacing:.12em;margin-right:.4rem;color:var(--blue)}.msgs .out .hd b{color:var(--amber)}
 .msgs .live{font-size:1.45rem;line-height:1.35}
 .sliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 1rem}
-.checks{display:flex;flex-wrap:wrap;gap:0 1.5rem}
+fieldset{min-width:0;overflow-wrap:anywhere}@media (max-width:480px){.tabs{flex-wrap:wrap}.tab{flex:1 1 28%}.wrap button{white-space:normal;overflow-wrap:normal}.vrow button{flex-shrink:0}}.cred{margin:.4rem 0 0}.cred dt{color:var(--amber);font-weight:700;margin-top:.6rem}.cred dd{margin:.1rem 0 0;font-size:.88rem;line-height:1.5;overflow-wrap:anywhere}.checks{display:flex;flex-wrap:wrap;gap:0 1.5rem}
 #alert{position:fixed;inset:0;z-index:200;pointer-events:none;border:12px solid var(--amber);animation:pulse 1s ease-in-out 3}
 #alert[hidden]{display:none}
 #alert span{position:absolute;bottom:0;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--amber);color:#000;font-weight:bold;letter-spacing:.2em;padding:.5rem 1rem .25rem;border-radius:8px 8px 0 0}
@@ -3068,8 +3401,8 @@ a { color: var(--blue); }
 </header>
 <div id="alert" hidden><span>INCOMING SIGNAL</span></div>
 <div class="wrap">
-<div class="tabs"><button id="tab-run" class="tab on">Run</button><button id="tab-talk" class="tab">Talk</button><button id="tab-learn" class="tab" hidden>Learning</button><button id="tab-cfg" class="tab">Settings</button></div>
-<div id="pg-run">
+<div class="tabs"><button id="tab-run" class="tab">Run</button><button id="tab-talk" class="tab on">Talk</button><button id="tab-learn" class="tab" hidden>Learning</button><button id="tab-cfg" class="tab">Settings</button><button id="tab-cred" class="tab">Credits</button></div>
+<div id="pg-run" hidden>
 <div id="eng"></div>
 
 <details id="inst"><summary>Install engine / voices</summary>
@@ -3170,7 +3503,7 @@ a { color: var(--blue); }
 </fieldset>
 </div>
 
-<div id="pg-talk" hidden>
+<div id="pg-talk">
 <div class="quickcol">
 <fieldset><legend>Phrases</legend>
 <div class="qsobank">
@@ -3297,6 +3630,18 @@ a { color: var(--blue); }
 <div class="row"><div><button id="mk-save" type="button">Save words</button></div><div><button id="mk-usual" class="sec" type="button">Back to the usual list</button></div></div>
 <div id="mk-msg" role="status"></div>
 </fieldset>
+<fieldset id="sp-card"><legend>Speech engine (incoming text)</legend>
+<div class="small" id="sp-sys"></div>
+<div id="sp-body">
+<label for="sp-engine">Turn incoming audio into text with</label>
+<select id="sp-engine"><option value="usual">Whisper base.en or tiny.en (as set below)</option><option value="small.en">Whisper small.en: more accurate, slower</option><option value="parakeet">Parakeet: accurate and fast, English</option></select>
+<label class="checkline"><input id="sp-check" type="checkbox"> Check call sign lines again with small.en (with Parakeet)</label>
+<div class="small">The line shows at once. If small.en hears a call sign Parakeet missed, the line changes a few seconds later. It is skipped when the text is running late.</div>
+<button id="sp-use" type="button">Use this engine</button>
+<div id="sp-list"></div>
+</div>
+<div id="sp-msg" role="status"></div>
+</fieldset>
 <fieldset><legend>Server</legend>
 <label for="cf-host">Bind address (0.0.0.0 serves the LAN)</label><input id="cf-host" type="text" maxlength="255">
 <label for="cf-port">Port</label><input id="cf-port" type="number" min="1" max="65535">
@@ -3326,6 +3671,37 @@ a { color: var(--blue); }
 <button id="cf-save">Save settings</button>
 <button id="cf-restart" class="sec">Restart service to apply</button>
 <div id="cf-msg"></div>
+</div>
+
+<div id="pg-cred" hidden>
+<fieldset><legend>Credits</legend>
+<div class="small">Pi-Piper is free and made by KD8PGK. It stands on the work of the people below. Each part keeps its own license.</div>
+<dl class="cred">
+<dt>Pi-Piper</dt><dd>&copy; 2026 KD8PGK. Free for non-commercial use, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC 4.0</a>.</dd>
+<dt>Claude AI</dt><dd>Pi-Piper's code was written with <a href="https://claude.ai/" target="_blank" rel="noopener noreferrer">Claude</a>, the AI assistant by Anthropic.</dd>
+</dl>
+</fieldset>
+<fieldset><legend>Speaking</legend>
+<dl class="cred">
+<dt>Piper</dt><dd>The text-to-speech engine, by Michael Hansen and the <a href="https://github.com/OHF-Voice/piper1-gpl" target="_blank" rel="noopener noreferrer">Open Home Foundation</a>. GPL 3.0 or later. It uses <a href="https://github.com/espeak-ng/espeak-ng" target="_blank" rel="noopener noreferrer">eSpeak NG</a> (GPL 3.0 or later) to work out how words sound.</dd>
+<dt>Piper voices</dt><dd>From the <a href="https://huggingface.co/rhasspy/piper-voices" target="_blank" rel="noopener noreferrer">piper-voices</a> collection. Each voice has its own license: see License check on the Run tab.</dd>
+</dl>
+</fieldset>
+<fieldset><legend>Listening</legend>
+<dl class="cred">
+<dt>Whisper</dt><dd>The tiny.en, base.en, small.en, medium.en and large-v3-turbo speech models, by <a href="https://github.com/openai/whisper" target="_blank" rel="noopener noreferrer">OpenAI</a>. MIT.</dd>
+<dt>whisper.cpp</dt><dd>Runs the Whisper models, by Georgi Gerganov and <a href="https://github.com/ggml-org/whisper.cpp" target="_blank" rel="noopener noreferrer">the ggml authors</a>. MIT.</dd>
+<dt>Parakeet</dt><dd><a href="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2" target="_blank" rel="noopener noreferrer">Parakeet TDT 0.6B v2</a>, a speech model by NVIDIA. <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Changed from the original: <a href="https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8" target="_blank" rel="noopener noreferrer">converted to ONNX and made smaller (int8)</a> by the sherpa-onnx project. NVIDIA does not endorse Pi-Piper.</dd>
+<dt>sherpa-onnx</dt><dd>Runs Parakeet, by the <a href="https://github.com/k2-fsa/sherpa-onnx" target="_blank" rel="noopener noreferrer">k2-fsa project</a>. Apache 2.0.</dd>
+</dl>
+</fieldset>
+<fieldset><legend>Also used</legend>
+<dl class="cred">
+<dt>ONNX Runtime</dt><dd>Runs the Piper voices and Parakeet, by <a href="https://github.com/microsoft/onnxruntime" target="_blank" rel="noopener noreferrer">Microsoft</a>. MIT.</dd>
+<dt>Readex Pro</dt><dd>The typeface of these pages, by <a href="https://github.com/ThomasJockin/readexpro" target="_blank" rel="noopener noreferrer">Thomas Jockin and others</a>. SIL Open Font License 1.1.</dd>
+</dl>
+<div class="small">Pi-Piper downloads the engines and models from their own makers when you press Install. None of them is part of the Pi-Piper file.</div>
+</fieldset>
 </div>
 </div>
 <script>
@@ -4072,8 +4448,77 @@ function showTab(which) {
   $('pg-learn').hidden = which !== 'learn';
   $('tab-learn').className = 'tab' + (which === 'learn' ? ' on' : '');
   if (which === 'learn') lnOpen();
-  if (which === 'cfg') loadConfig();
+  $('pg-cred').hidden = which !== 'cred';
+  $('tab-cred').className = 'tab' + (which === 'cred' ? ' on' : '');
+  if (which === 'cfg') { loadConfig(); spLoad(); }
 }
+const SP_NAMES = { 'small.en': 'Whisper small.en (488 MB)', parakeet: 'Parakeet (661 MB, and about 1 GB of memory while in use)' };
+let spShown = false;
+function spMsg(text, err) {
+  $('sp-msg').textContent = text;
+  $('sp-msg').className = err ? 'err' : '';
+}
+function spDraw(s, keep) {
+  $('sp-sys').textContent = s.why ? s.why : 'This computer: ' + s.system + (s.known ? '' : '. Made for Debian 12 and 13; other systems are untested.');
+  $('sp-body').hidden = !!s.why;
+  if (s.why) return;
+  if (!keep || !spShown) {
+    $('sp-engine').value = s.engine;
+    $('sp-check').checked = s.check;
+    spShown = true;
+  }
+  const box = $('sp-list');
+  box.textContent = '';
+  Object.keys(SP_NAMES).forEach(id => {
+    const row = document.createElement('div');
+    row.className = 'vrow';
+    const name = document.createElement('span');
+    const state = s.have[id] ? (s.using === id ? 'in use' : 'installed') : 'not installed';
+    name.textContent = SP_NAMES[id] + ': ' + state + (id === 'small.en' && s.have[id] && !s.whisper ? '. It also needs the speech engine on Node Recorder\'s Setup tab' : '');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sec';
+    b.textContent = s.have[id] ? 'Remove' : 'Install';
+    b.setAttribute('aria-label', b.textContent + ' ' + id);
+    b.onclick = () => s.have[id] ? spRemove(id) : spInstall(id);
+    row.append(name, b);
+    box.append(row);
+  });
+}
+async function spLoad(keep) {
+  try { spDraw(await getJSON('/api/speech'), keep); } catch (e) { spMsg('Load failed: ' + e.message, true); }
+}
+async function spRemove(id) {
+  if (!confirm('Remove ' + SP_NAMES[id] + ' from this computer?')) return;
+  try {
+    spDraw(await post('/api/speech/remove', { what: id }));
+    spMsg('Removed.');
+  } catch (e) { spMsg(e.message, true); }
+}
+async function spInstall(id) {
+  try {
+    await post('/api/speech/install', { what: id });
+    spMsg('Starting...');
+    spWatch();
+  } catch (e) { spMsg(e.message, true); }
+}
+let spTimer = null;
+async function spWatch() {
+  clearTimeout(spTimer);
+  try {
+    const j = await getJSON('/api/job');
+    if (j.kind !== 'speech engine') return;
+    spMsg(j.name + ': ' + j.msg + (j.bar ? '  ' + j.bar : ''), j.state === 'error');
+    if (j.state !== 'running') { spLoad(true); return; }
+  } catch (e) { spMsg('Could not check the install: ' + e.message, true); }
+  spTimer = setTimeout(spWatch, 1000);
+}
+$('sp-use').onclick = async () => {
+  try {
+    spDraw(await post('/api/speech', { engine: $('sp-engine').value, check: $('sp-check').checked }));
+    spMsg('Saved. The next incoming audio uses it.');
+  } catch (e) { spMsg(e.message, true); }
+};
 function cfgMsg(m, err) {
   $('cf-msg').textContent = m;
   $('cf-msg').className = err ? 'err' : '';
@@ -4183,6 +4628,7 @@ $('tab-run').onclick = () => showTab('run');
 $('tab-cfg').onclick = () => showTab('cfg');
 $('tab-talk').onclick = () => showTab('talk');
 $('tab-learn').onclick = () => showTab('learn');
+$('tab-cred').onclick = () => showTab('cred');
 try { $('lead').value = localStorage.getItem('piperLead') || '0.5'; } catch (e) { $('lead').value = '0.5'; }
 $('lead').onchange = () => { try { localStorage.setItem('piperLead', $('lead').value); } catch (e) {} };
 const outQueue = [];
@@ -4819,7 +5265,9 @@ $('logout').onclick = async () => {
   } catch (e) {
     setStatus('Load failed: ' + e.message, true);
   }
-  loadEngine();
+  if ($('lg').hidden && !$('pg-talk').hidden) showTab('talk');
+  await loadEngine();
+  if (/^engine MISSING/.test($('eng').textContent) && !$('pg-talk').hidden) showTab('run');
   if (await tickJob()) pollJob();
 })();
 const LN_KINDS = { noise: 'Maybe noise', strict: 'Maybe dropped by mistake', call: 'Call sign differs', differ: 'Words differ', missed: 'Never shown', same: 'Same words', quiet: 'Dropped, nothing there' };
@@ -5289,6 +5737,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"on": MASK.on, "words": MASK.words, "usual": sorted(MASK_WORDS)})
         elif path == "/api/listen":
             self._json(200, {"talk": LISTENER.talk, "repeats": LISTENER.repeats, "calls": LISTENER.calls})
+        elif path == "/api/speech":
+            self._json(200, SPEECH.view())
         elif path == "/api/level":
             query = parse_qs(urlparse(self.path).query)
             quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
@@ -5413,6 +5863,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json(500, {"message": "in use now, but could not be saved: %s" % e})
             return self._json(200, dict(data, ok=True))
+        if path in ("/api/speech", "/api/speech/install", "/api/speech/remove"):
+            return self.handle_speech(path, raw)
         if path.startswith("/api/learn/"):
             return self.handle_learn_post(path, raw)
         if path == "/api/rx/pause":
@@ -5665,6 +6117,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"error": "license check failed: %s: %s" % (type(e).__name__, e),
                                     "message": "license check failed: %s" % type(e).__name__})
         self._json(200, data)
+
+    def handle_speech(self, path, raw):
+        try:
+            b = json.loads(raw.decode("utf-8") or "{}")
+            if path == "/api/speech":
+                SPEECH.save(b)
+                return self._json(200, dict(SPEECH.view(), ok=True))
+            what = b.get("what") if isinstance(b, dict) else None
+            if what not in ("small.en", PARAKEET):
+                raise ValueError("pick an engine from the list")
+            if path == "/api/speech/remove":
+                SPEECH.remove(what)
+                return self._json(200, dict(SPEECH.view(), ok=True))
+            if speech_refusal():
+                raise ValueError(speech_refusal())
+        except ValueError as e:
+            return self._json(400, {"message": str(e)})
+        except OSError as e:
+            return self._json(500, {"message": "could not save: %s" % e})
+        if not start_job("speech engine", what, SPEECH.install, what):
+            return self._json(409, {"message": "another install is running"})
+        return self._json(202, {"ok": True})
 
     def handle_install_engine(self):
         if ENGINE_ERR is None:
@@ -7074,6 +7548,122 @@ def run_selftests():
                 M.ASTDB_PATH = saved
                 os.unlink(fh.name)
 
+        def test_speech_engines(self):
+            saved = (M.CONFIG_PATH, M.SPEECH, M.LEARN, M.READER, M.WHISPER_DIR, M.LISTENER, M.run_stt, M.speech_refusal, M.start_job, dict(M.CFG))
+            root = tempfile.mkdtemp()
+            try:
+                M.CONFIG_PATH, M.SPEECH, M.LEARN, M.READER = os.path.join(root, "piper_dashboard.conf"), M.Speech(), M.Learn(), M.SpeechReader()
+                M.WHISPER_DIR, M.speech_refusal = os.path.join(root, "wh"), lambda: ""
+                M.CFG.update(workdir=os.path.join(root, "input"))
+                self.assertEqual(self.call("GET", "/api/speech", auth=False)[0], 401)
+                for bad in ({}, [], {"engine": "x", "check": True}, {"engine": "usual", "check": 1}, {"engine": M.PARAKEET, "check": True}, {"engine": "small.en", "check": True}):
+                    self.assertEqual(self.call("POST", "/api/speech", bad)[0], 400, bad)
+                self.assertIsNone(M.SPEECH.picked())
+                worker = os.path.join(root, "worker")
+                with open(worker, "w") as fh:
+                    fh.write("#!%s\n" % sys.executable + "import json, os, struct, sys\nprint(json.dumps({'ready': True}), flush=True)\n"
+                             "while True:\n    head = sys.stdin.buffer.read(4)\n    if len(head) < 4:\n        break\n"
+                             "    size = struct.unpack('<I', head)[0]\n    sys.stdin.buffer.read(size)\n"
+                             "    if size == 6:\n        os._exit(3)\n"
+                             "    print(json.dumps({'error': 'bad'} if size == 8 else {'text': 'heard %d' % size}), flush=True)\n")
+                os.chmod(worker, 0o755)
+                site = M.venv_site(os.path.join(M.speech_dir(), "venv")) / "sherpa_onnx"
+                os.makedirs(site)
+                (site / "__init__.py").touch()
+                os.makedirs(os.path.dirname(M.speech_python()))
+                os.symlink(worker, M.speech_python())
+                folder = os.path.join(M.speech_dir(), M.PARAKEET)
+                os.makedirs(folder)
+                self.assertFalse(M.SPEECH.parakeet_ready())
+                for n in (*M.PARAKEET_FILES, "hints.txt"):
+                    open(os.path.join(folder, n), "w").close()
+                c, j, _ = self.call("POST", "/api/speech", {"engine": M.PARAKEET, "check": True})
+                self.assertEqual((c, j["using"], j["have"]), (200, M.PARAKEET, {"small.en": False, M.PARAKEET: True}))
+                again = M.Speech()
+                again.load()
+                self.assertEqual((again.engine, again.check), (M.PARAKEET, True))
+                self.assertEqual(M.SPEECH.picked(), (M.PARAKEET, folder))
+                self.assertIn((M.PARAKEET, folder), M.LEARN.models())
+                self.assertEqual(M.run_stt(M.SPEECH.picked(), bytes(200000)), "heard 200000")
+                first = M.READER.proc.pid
+                with self.assertRaisesRegex(RuntimeError, "Parakeet: bad"):
+                    M.READER.text(folder, bytes(8))
+                with self.assertRaisesRegex(RuntimeError, "stopped"):
+                    M.READER.text(folder, bytes(6))
+                self.assertEqual(M.READER.text(folder, bytes(4)), "heard 4")
+                self.assertNotEqual(M.READER.proc.pid, first)
+                M.READER.proc.kill()
+                self.assertEqual(M.READER.text(folder, bytes(4)), "heard 4")
+                os.makedirs(os.path.join(root, "wh", "models"))
+                for f in ("whisper-cli", "models/ggml-small.en.bin"):
+                    open(os.path.join(root, "wh", f), "w").close()
+                os.chmod(os.path.join(root, "wh", "whisper-cli"), 0o755)
+                ear = M.Listener()
+                ear.engine = M.SPEECH.picked()
+                ear.finder.book.refresh = ear.finder.world.refresh = lambda now: None
+                heard = []
+                M.run_stt = lambda engine, pcm, careful=False: heard.append(careful) or "Kilo Delta Eight Papa Golf Kilo in Ohio"
+                text, note = ear.second_look(b"", "below delta H of our gorn", "below delta H of our gorn", "")
+                self.assertEqual(text, "KD8PGK in Ohio")
+                self.assertIn("First heard as: below delta", note)
+                self.assertEqual(ear.second_look(b"", "x", "N8FAL here", "")[0], "N8FAL here (KD8PGK?)")
+                self.assertEqual(ear.second_look(b"", "x", "KD8PGK here", "")[0], "KD8PGK here")
+                self.assertEqual(ear.second_look(b"", "x", "delta (KD8PGK?)", "")[0], "delta (KD8PGK?)")
+                self.assertEqual(heard, [True] * 4)
+                self.assertEqual(ear.second_look(b"", "x", "good morning all", "")[0], "good morning all")
+                M.SPEECH.check = False
+                ear.second_look(b"", "x", "delta", "")
+                self.assertEqual(len(heard), 4)
+                M.run_stt = saved[6]
+                started = []
+                M.start_job = lambda *a: started.append(a[1]) or True
+                self.assertEqual(self.call("POST", "/api/speech/install", {"what": "tiny"})[0], 400)
+                self.assertEqual(self.call("POST", "/api/speech/install", {"what": M.PARAKEET})[0], 202)
+                self.assertEqual(started, [M.PARAKEET])
+                self.assertEqual(self.call("POST", "/api/speech/remove", {"what": "small.en"})[0], 400)
+                c, j, _ = self.call("POST", "/api/speech/remove", {"what": M.PARAKEET})
+                self.assertEqual((c, j["engine"], j["have"][M.PARAKEET]), (200, "usual", False))
+                self.assertIsNone(M.READER.proc)
+                M.speech_refusal = lambda: "no"
+                self.assertEqual(self.call("GET", "/api/speech")[1]["why"], "no")
+                self.assertEqual(self.call("POST", "/api/speech/install", {"what": M.PARAKEET})[0], 400)
+                M.SPEECH.engine = "small.en"
+                self.assertIsNone(M.SPEECH.picked())
+            finally:
+                M.READER.stop()
+                M.CONFIG_PATH, M.SPEECH, M.LEARN, M.READER, M.WHISPER_DIR, M.LISTENER, M.run_stt, M.speech_refusal, M.start_job = saved[:9]
+                M.CFG.clear()
+                M.CFG.update(saved[9])
+                shutil.rmtree(root)
+
+        def test_speech_download(self):
+            root = tempfile.mkdtemp()
+            saved = M.urllib.request.urlopen
+            dest = os.path.join(root, "model")
+            moved = []
+            try:
+                M.urllib.request.urlopen = lambda req, timeout=0: io.BytesIO(b"model")
+                M.fetch_checked("http://x.test/", dest, M.hashlib.sha256(b"model").hexdigest(), 5, moved.append)
+                self.assertEqual((moved, sorted(os.listdir(root))), ([5], ["model"]))
+                for digest, size in ((M.hashlib.sha256(b"other").hexdigest(), 5), (M.hashlib.sha256(b"model").hexdigest(), 4)):
+                    with self.assertRaisesRegex(ValueError, "checksum"):
+                        M.fetch_checked("http://x.test/", dest + "2", digest, size, moved.append)
+
+                def busy(req, timeout=0):
+                    raise urllib.error.HTTPError("http://x.test/", 429, "busy", {}, io.BytesIO(b""))
+                M.urllib.request.urlopen = busy
+                with self.assertRaisesRegex(ValueError, "few minutes"):
+                    M.fetch_checked("http://x.test/", dest + "2", "0" * 64, 5, moved.append)
+                self.assertEqual(os.listdir(root), ["model"])
+                self.assertFalse(M.FETCH_LOCK.locked())
+            finally:
+                M.urllib.request.urlopen = saved
+                shutil.rmtree(root)
+
+        def test_credits(self):
+            for name in ("Claude", "Anthropic", "Piper", "eSpeak NG", "OpenAI", "ggml", "NVIDIA", "CC BY 4.0", "sherpa-onnx", "ONNX Runtime", "Readex Pro"):
+                self.assertIn(name, M.HTML[M.HTML.index('id="pg-cred"'):M.HTML.index("<script>", M.HTML.index('id="pg-cred"'))])
+
         def test_learning_tab(self):
             saved = (M.CONFIG_PATH, M.LISTENER, M.LEARN, M.run_stt, M.WHISPER_DIR, M.RECORDER_CONF, M.pibrary_roots, dict(M.CFG))
             root = tempfile.mkdtemp()
@@ -7486,6 +8076,7 @@ def main():
     load_listen()
     LISTENER.finder.learned = load_alikes()
     MASK.load()
+    SPEECH.load()
     CFG.update(voices=a.voices, workdir=a.workdir, outdir=a.outdir,
                venv=a.venv, voices_base=a.voices_base, radio_nodes=nodes,
                radio_sounds=a.radio_sounds, radio_max_seconds=max(1, a.radio_max_seconds),
@@ -7887,8 +8478,9 @@ def install_service(a):
     if os.geteuid() != 0:
         print("Error: installing needs root. Run with sudo.")
         return 1
-    if not shutil.which("systemctl"):
-        print("Error: systemd is required (systemctl not found).")
+    if not shutil.which("systemctl") or not os.path.isdir("/run/systemd/system"):
+        print("Error: this system was not started with systemd, which Pi-Piper's service needs.")
+        print("On MX Linux, restart and pick the systemd entry in the boot menu (Advanced options), or install MX's systemd edition.")
         return 1
     current = os.path.realpath(__file__)
     print("Installing %s v%s..." % (APP, VERSION))
@@ -7928,6 +8520,8 @@ def install_service(a):
         return 1
     print("  [+] %s enabled and started" % SERVICE_NAME)
     print("Open http://<node-address>:%d and sign in with the root password." % port)
+    if (_read_shadow_hash("root") or "!")[0] in "!*":
+        print("  [!] The root account has no password on this system, so nobody can sign in. Set one with: sudo passwd root")
     return 0
 
 

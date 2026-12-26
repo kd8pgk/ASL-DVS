@@ -1,6 +1,20 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_11_0_20261226.py`.
+Current file: `piper_dashboard_v0_12_0_20261226.py`.
+
+## 0.12.0 (2026-12-26)
+
+Two better speech engines for incoming text on a PC, and a Credits tab. This is a release.
+
+- **Settings has a Speech engine card.** It installs and picks what turns incoming audio into text: Whisper base.en or tiny.en (as before, and still the default), **Whisper small.en**, or **Parakeet** (NVIDIA Parakeet TDT 0.6B v2). Nothing changes until **Use this engine** is pressed. The choice is kept in `/etc/asl_dvs/piper_speech.json`.
+- **Parakeet** needs nothing from Node Recorder. **Install** makes its own Python environment (sherpa-onnx 2.0.4) and downloads the model (661 MB) at a fixed version, each file checked against its SHA-256, into `/srv/piper_dashboard/speech/`. It runs as a separate low-priority process, uses about 1 GB of memory, closes after 15 minutes without audio and restarts by itself if it stops. It is given the phonetic alphabet as a hint.
+- **small.en** uses the whisper.cpp engine from Node Recorder's Setup tab and shares its download with the Learning tab.
+- **Call sign lines are checked again** (with Parakeet, when small.en is installed; can be turned off): the line shows at once, and when small.en hears a call sign Parakeet missed, the line is corrected a few seconds later. If both heard a call sign and they differ, the second is added as a guess in ( ). Skipped when the text is more than 20 seconds late.
+- **For** 64-bit Debian 12 and 13 systems (Debian, Armbian, MX Linux, Peppermint) with 4 GB of memory and 4 processor threads, Intel, AMD or ARM. A Raspberry Pi keeps base.en and tiny.en. The Learning tab still needs an Intel or AMD PC; it can use Parakeet for the careful listen.
+- **Pi-Piper opens on the Talk tab** (it was Run). While the Piper engine is not installed yet it opens on Run, where the install button is.
+- **Credits tab:** Claude AI, Piper and eSpeak NG, the Piper voices, Whisper, whisper.cpp, Parakeet, sherpa-onnx, ONNX Runtime and Readex Pro, each with its license.
+- **Install** says so when the system was not started with systemd (MX Linux can start either way) instead of failing at the last step, and warns when root has no password, which Pi-Piper's sign-in needs.
+- A model download that Hugging Face refuses for too many requests now says to try again in a few minutes.
 
 ## 0.11.0 (2026-12-26)
 
