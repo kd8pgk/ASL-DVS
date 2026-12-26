@@ -1,6 +1,22 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_15_0_20261226.py`.
+Current file: `piper_dashboard_v0_16_0_20261226.py`.
+
+## 0.16.0 (2026-12-26)
+
+**Call sign beside the time stamp.** Each incoming line on the Talk tab shows who keyed up.
+
+- **Linked AllStarLink node:** its call sign and node number, from Node Talker 0.17.21 and the node list on this computer. No internet is needed. AllStarLink names the node, not the person talking, so the node number is always shown.
+- **EchoLink:** the station's call and number. **A radio on this node** shows as local radio.
+- **A station behind a hub, and DMR, TGIF, STFU and SvxLink callers:** from Last Heard 0.84.0. These can fill in a few seconds later. DMR callers show their name when the network gives one.
+- A line shows `-` when nobody could be identified. When two stations fit the same line about equally, none is shown.
+- **A new caller starts a new line.** Pieces from two stations are no longer read as one.
+- **The call sign helps the text.** When N8FAL keyed up, "8FAL" becomes N8FAL without a question mark, and a sound-alike guess that matches loses its question mark, also when the caller is known only afterwards.
+- **Save text** writes the caller as `<N8FAL John>` before the text. The Learning tab reads both the old and the new files.
+- **Show who keyed up** on the Talk tab turns it off. It is on at first and saved on the node. A line under the checkboxes says where the call signs come from and what is missing.
+- Neither tool is required. With an older Node Talker or Last Heard, or with Last Heard stopped, Pi-Piper works as before and says what to update or start.
+- While it transcribes, Pi-Piper asks Last Heard to keep watching what this node is connected to, page open or not. Pause transcribing stops that within a minute.
+- Not yet: YSF, D-STAR, P25, NXDN, M17 and Zello callers.
 
 ## 0.15.0 (2026-12-26)
 

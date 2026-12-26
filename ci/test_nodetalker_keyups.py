@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 import glob
+import http.client
 import importlib.util
 import json
 import os
@@ -149,7 +150,8 @@ class Manager(socketserver.StreamRequestHandler):
                 time.sleep(self.server.login_sec)
             body = "Response: Success\r\nActionID: %s\r\n" % q.get("ActionID", "")
             if q.get("Action") == "RptStatus":
-                body += "Var: RPT_RXKEYED=%d\r\nVar: RPT_ALINKS=1,2000TU\r\n" % self.server.keyed
+                links = self.server.links or "1,2000TU"
+                body += "Var: RPT_RXKEYED=%d\r\nVar: RPT_ALINKS=%s\r\n" % (self.server.keyed, links)
             try:
                 self.wfile.write((body + "\r\n").encode())
             except OSError:
@@ -160,6 +162,7 @@ class Manager(socketserver.StreamRequestHandler):
 class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     keyed = 0
+    links = ""
     login_sec = 0.0
 
 
@@ -178,6 +181,7 @@ class Live(unittest.TestCase):
             self.addCleanup(p.stop)
         w = nt.KeyedWatch()
         threading.Thread(target=w.loop, daemon=True).start()
+        self.addCleanup(setattr, w, "_wanted", lambda now: False)
         end = time.monotonic() + 10
         while not w.ok and time.monotonic() < end:
             time.sleep(0.02)
@@ -196,6 +200,81 @@ class Live(unittest.TestCase):
             time.sleep(0.9)
             self.assertEqual(len(rows) - before, 1, (login, secs, rows))
             self.assertEqual(rows[-1].get("source"), None if login else "keyed")
+
+
+class WhoKeyedUp(unittest.TestCase):
+    def setUp(self):
+        self.log = nt.KeyLog()
+        bridges = {"digital": "1999", "m17": "1998", "svx": "1997", "zello": "1996"}
+        for name, fake in (("KEYLOG", self.log), ("bridge_nodes", lambda: bridges), ("main_node", lambda: "1000"),
+                           ("_echodb_rows", lambda: ([("12345", "12345 \u00b7 KD8PGK-L", "")], True))):
+            p = mock.patch.object(nt, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_each_node_gets_its_own_key_up(self):
+        for t, keyed, node in ((100, True, "51234"), (100.3, True, "51234"), (104, True, "1999"), (109, False, ""),
+                               (109.3, False, ""), (120, True, "local")):
+            self.log.note(keyed, node, t)
+        self.assertEqual([(k["node"], k["start"], k["end"]) for k in self.log.since(0)],
+                         [("51234", 100, 104), ("1999", 104, 109), ("local", 120, 0.0)])
+        self.assertEqual([k["node"] for k in self.log.since(105)], ["1999", "local"])
+
+    def test_the_answer_names_the_kind_of_node(self):
+        for n, node in enumerate(("local", "1999", "1998", "1997", "1996", "3012345", "1500", "51234")):
+            self.log.note(True, node, 100 + n)
+        r = nt.local_keyups(0)
+        self.assertEqual([k["kind"] for k in r["keyups"]],
+                         ["local", "digital", "m17", "svx", "zello", "echolink", "private", "asl"])
+        self.assertEqual([k["call"] for k in r["keyups"]], [""] * 5 + ["KD8PGK-L", "", ""])
+        self.assertEqual((r["ok"], r["ready"]), (True, nt.KEYED.ok))
+
+    def test_asterisk_going_away_ends_the_key_up(self):
+        self.log.note(True, "51234", 100)
+        w = nt.KeyedWatch()
+        w.ok = w.keyed = True
+        w._down("gone")
+        self.assertGreater(self.log.since(0)[0]["end"], 100)
+
+    def test_the_watch_fills_the_list(self):
+        srv = Server(("127.0.0.1", 0), Manager)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        for p in (mock.patch.object(nt, "AMI_PORT", srv.server_address[1]),
+                  mock.patch.object(nt, "ami_credentials", lambda *a: ("u", "s")),
+                  mock.patch.object(nt, "_kc_add", lambda *a, **k: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        w = nt.KeyedWatch()
+        w.wake(time.monotonic())
+        threading.Thread(target=w.loop, daemon=True).start()
+        self.addCleanup(setattr, w, "_wanted", lambda now: False)
+        for links in ("2,51234TK,1999TU", "2,51234TU,1999TK", "2,51234TU,1999TU"):
+            time.sleep(0.7)
+            srv.links = links
+        time.sleep(0.7)
+        self.assertEqual([(k["node"], k["end"] > k["start"]) for k in self.log.since(0)], [("51234", True), ("1999", True)])
+
+
+class LocalRoute(unittest.TestCase):
+    def test_the_key_is_needed(self):
+        key = "k" * 64
+        with mock.patch.object(nt, "_read_local_key", lambda: key), mock.patch.object(nt, "local_keyups", lambda since: {"ok": True, "since": since}):
+            srv = nt.ThreadingHTTPServer(("127.0.0.1", 0), nt.Handler)
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            for headers, code in (({}, 403), ({"X-ASL-DVS-Local-Key": "x" * 64}, 403),
+                                  ({"X-ASL-DVS-Local-Key": key, "X-Forwarded-For": "192.0.2.1"}, 403),
+                                  ({"X-ASL-DVS-Local-Key": key}, 200)):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+                c.request("POST", "/api/local/keyups", json.dumps({"since": 12.5}), headers)
+                r = c.getresponse()
+                body = json.loads(r.read())
+                c.close()
+                self.assertEqual(r.status, code, headers)
+            self.assertEqual(body["since"], 12.5)
 
 
 class Settings(unittest.TestCase):
