@@ -21,7 +21,7 @@ function pageServer(name, extra = '') {
   const handler = (req, res) => {
     hits.push(req.url);
     res.setHeader('content-type', 'text/html');
-    res.end(`<!doctype html><title>${name}</title><body><h1>${name}</h1><a id="out" target="_blank" href="https://example.invalid/">out</a>${extra}</body>`);
+    res.end(`<!doctype html><title>${name}</title><body><header>${name}<button id="login-open" class="hidden">Log In</button></header><h1>${name}</h1><a id="out" target="_blank" href="https://example.invalid/">out</a>${extra}</body>`);
   };
   return { hits, handler };
 }
@@ -115,9 +115,9 @@ async function dragTo(win, source, target, starts = true) {
   await win.waitForFunction(() => document.querySelectorAll('.zone').length === 0);
 }
 
-function geo(sel, W, H, ratio = 0.5) {
+function geo(sel, W, H, low = 0.5) {
   const g = L.grid(W, H);
-  const st = { view: 'slots', single: null, ratio, sel: { left: sel.left || null, right: sel.right || null, lower: sel.lower || null } };
+  const st = { view: 'slots', single: null, ratio: 0.5, low, sel: { left: sel.left || null, right: sel.right || null, lower: sel.lower || null } };
   const r = L.rects(st, g.area);
   return { g, rects: r.panes, views: r.panes.map((p) => L.viewRect(st, p)) };
 }
@@ -454,8 +454,82 @@ async function main() {
   same((await state(U('nodemon'))).bounds, ex.views[2], 'lower');
   assert.equal(ex.rects[2].w, W - g.sidebar);
   assert.equal(await win.locator('.pane-strip').count(), 3);
-  assert.equal(await win.locator('.divider.gapline').count(), 1);
+  assert.equal(await win.locator('.divider.rows').count(), 1);
   assert.equal(await win.locator('.divider.cols').count(), 1);
+  {
+    const at = async (u) => (await state(u)).bounds;
+    const low = async () => (await win.evaluate(() => window.nc.getLayout())).low;
+    const pull = async (sel, dx, dy) => {
+      const b = await win.locator(sel).boundingBox();
+      const x = b.x + b.width / 2 + (dy ? 60 : 0);
+      const y = b.y + b.height / 2 + (dx ? 60 : 0);
+      await win.mouse.move(x, y);
+      await win.mouse.down();
+      await win.mouse.move(x + dx, y + dy, { steps: 25 });
+      await win.mouse.up();
+      await win.waitForFunction(() => document.querySelectorAll('.divider.drag').length === 0);
+    };
+    await pull('.divider.rows', 0, 100);
+    await waitFor(async () => Math.abs((await at(U('nodemon'))).height - (ex.views[2].h - 100)) <= 2, 'the Lower slot follows the line all the way');
+    let share = await low();
+    assert.ok(share > 0.25 && share < 0.5, `between a quarter and a half: ${share}`);
+    let now = geo({ left: 'x', right: 'y', lower: 'z' }, W, H, share);
+    same(await at(U('sysmon')), now.views[0], 'left grows');
+    same(await at(U('talker')), now.views[1], 'right grows');
+    same(await at(U('nodemon')), now.views[2], 'lower shrinks');
+    await pull('.divider.rows', 0, 600);
+    await waitFor(async () => (await low()) === 0.25, 'never under a quarter');
+    await pull('.divider.rows', 0, -600);
+    await waitFor(async () => (await low()) === 0.5, 'never over a half');
+    await pull('.divider.rows', 0, 80);
+    await waitFor(async () => (await low()) < 0.5, 'smaller again');
+    await win.locator('.divider.rows').dblclick({ position: { x: 30, y: 3 } });
+    await waitFor(async () => (await low()) === 0.5, 'a double-click makes the rows equal');
+    {
+      const b = await win.locator('.divider.rows').boundingBox();
+      await win.mouse.move(b.x + 60, b.y + 3);
+      await win.mouse.down();
+      await win.mouse.move(b.x + 60, b.y + 40, { steps: 5 });
+      const nid = (await win.evaluate(() => window.nc.getLayout())).tabs[0].nodeId;
+      await win.evaluate((id) => window.nc.showAlone({ key: `${id}:nodemon` }), nid);
+      await showing(U('nodemon'));
+      await win.mouse.up();
+      await win.click('#views button[data-view="slots"]');
+      await showing(U('sysmon'), U('talker'), U('nodemon'));
+      assert.equal(await win.locator('.pane-strip').count(), 3, 'a view change during a drag does not stop the panes from being drawn');
+      await win.evaluate(() => window.nc.setLow(0.5));
+    }
+    await pull('.divider.cols', 150, 0);
+    await waitFor(async () => Math.abs((await at(U('sysmon'))).width - (ex.views[0].w + 150)) <= 2, 'the line between Left and Right follows all the way too');
+    await win.locator('.divider.cols').dblclick({ position: { x: 3, y: 30 } });
+    await waitFor(async () => (await at(U('sysmon'))).width === ex.views[0].w, 'and goes back to equal halves');
+    same(await at(U('nodemon')), ex.views[2], 'lower is back to half');
+
+    const bar = (u) => inPage(app, u.replace('http://', ''), "getComputedStyle(document.querySelector('header')).display");
+    const barIs = (u, want, what) => waitFor(async () => ((await bar(u).catch(() => '')) === 'none') === want, what);
+    for (const n of ['sysmon', 'talker', 'nodemon', 'controller']) await barIs(U(n), true, `${n} has no title bar in a slot`);
+    await win.locator('.pane-strip').nth(1).locator('button', { hasText: 'Alone' }).click();
+    await showing(U('talker'));
+    await barIs(U('talker'), false, 'a page shown alone has its title bar');
+    await chord(app, 'r');
+    await showing(U('talker'));
+    await barIs(U('talker'), false, 'also after a reload');
+    await win.click('#views button[data-view="slots"]');
+    await showing(U('sysmon'), U('talker'), U('nodemon'));
+    await barIs(U('talker'), true, 'back in its slot the title bar is gone');
+    await chord(app, 'r');
+    await showing(U('sysmon'), U('talker'), U('nodemon'));
+    await barIs(U('talker'), true, 'also after a reload in the slot');
+    await inPage(app, U('talker').replace('http://', ''), "location.reload(); 1");
+    await new Promise((r) => setTimeout(r, 500));
+    await barIs(U('talker'), true, 'also when the page reloads itself');
+    await inPage(app, U('talker').replace('http://', ''), "document.getElementById('login-open').classList.remove('hidden'); 1");
+    await barIs(U('talker'), false, 'Node Talker keeps its bar while Log In is on it');
+    await inPage(app, U('talker').replace('http://', ''), "document.getElementById('login-open').classList.add('hidden'); 1");
+    await barIs(U('talker'), true, 'and loses it after the login');
+    await entryIn('left', 'SysMon').locator('.entry-main').click();
+    await waitFor(async () => (await classes(win.locator('.slot[data-slot="left"]'))).includes('focus'), 'the focus is back on the left slot');
+  }
   {
     const vsz = async (u) => JSON.parse(await inPage(app, u.replace('http://', '').replace(/\/$/, '') + '/', 'JSON.stringify([innerWidth, innerHeight, Math.round(devicePixelRatio * 100) / 100])'));
     const checks = [['sysmon', ex.views[0]], ['talker', ex.views[1]], ['nodemon', ex.views[2]]];
@@ -588,6 +662,8 @@ async function main() {
   await showing(U('sysmon'), U('talker'), LHU);
   assert.deepEqual(await slotEntries('lower'), [Lb('Node Monitor'), 'Test Net']);
 
+  assert.notEqual(await inPage(app, `:${lp}/`, "getComputedStyle(document.querySelector('header')).display"), 'none', 'a Last Heard tile is left as it is');
+  await win.evaluate(() => window.nc.setLow(0.3));
   await win.click('#save-split');
   await win.fill('#n-name', 'Desk');
   await win.click('#form-name button[type="submit"]');
@@ -601,12 +677,15 @@ async function main() {
   assert.deepEqual(sp1[0].slots.lower.map((i) => i.kind || i.pageId), ['nodemon', 'lh']);
   assert.deepEqual(sp1[0].slots.lower[1], { kind: 'lh', nodeId: sp1[0].slots.lower[1].nodeId, name: 'Test Net', url: LHU });
   assert.equal(sp1[0].sel.left.pageId, 'sysmon');
+  assert.equal(sp1[0].low, 0.3);
+  await win.evaluate(() => window.nc.setLow(0.5));
 
   await win.locator('.slot[data-slot="right"] .entry', { hasText: 'Node Recorder' }).locator('.x').click();
   assert.deepEqual(await slotEntries('right'), [Lb('Node Talker'), Lb('WifiMon')]);
   assert.ok((await pageNames()).includes('Node Recorder'));
   await win.click('.split-name');
   await waitFor(async () => (await slotEntries('right')).length === 3, 'saved split applied');
+  assert.equal((await win.evaluate(() => window.nc.getLayout())).low, 0.3, 'with the height of its Lower slot');
   assert.deepEqual(await slotEntries('right'), [Lb('Node Talker'), Lb('Node Recorder'), Lb('WifiMon')]);
   assert.equal(await view(), 'slots');
 
@@ -616,6 +695,7 @@ async function main() {
   win = await app.firstWindow();
   await win.waitForLoadState('domcontentloaded');
   await waitFor(async () => (await visible()).length === 3, 'restored slots');
+  assert.equal((await win.evaluate(() => window.nc.getLayout())).low, 0.3, 'the height of the Lower slot is kept');
   assert.equal(await win.locator('#notice:not([hidden])').count(), 0);
   assert.equal(await view(), 'slots');
   assert.deepEqual(await slotEntries('left'), [Lb('Node Controller'), Lb('SysMon')]);
@@ -624,6 +704,29 @@ async function main() {
   assert.deepEqual(await win.locator('.split-name').allTextContents(), ['Desk']);
   assert.equal((await views(app)).length, 3);
   assert.equal(await openCount(), 10);
+
+  {
+    assert.deepEqual(await win.locator('#side > *').evaluateAll((l) => l.map((e) => e.id || e.className)), ['brand', 'side-top', 'side-mid', 'splits-box', 'side-foot', 'notice', 'restart', 'bar', 'ver']);
+    const was = await contentSize(app);
+    const resize = (w, h) => app.evaluate(({ BrowserWindow }, s) => {
+      const b = BrowserWindow.getAllWindows()[0];
+      b.unmaximize();
+      b.setContentSize(s[0], s[1]);
+    }, [w, h]);
+    for (let i = 0; i < 8; i += 1) await win.evaluate((n) => window.nc.saveSplit(n), `Extra ${i}`);
+    await resize(900, 560);
+    await waitFor(async () => (await contentSize(app))[1] === 560, 'the smallest window');
+    await win.waitForFunction(() => window.innerHeight === 560);
+    await win.evaluate(() => { document.getElementById('restart').hidden = false; });
+    for (const id of ['#add', '#import', '#export', '#launcher', '#power', '#side-foot .entry']) assert.ok(await fits(win, id), `${id} is on screen at the smallest window`);
+    await win.evaluate(() => { document.getElementById('restart').hidden = true; });
+    const tops = await win.evaluate(() => ['side-foot', 'add', 'launcher', 'power'].map((id) => document.getElementById(id).getBoundingClientRect().top));
+    assert.deepEqual([...tops].sort((a, b) => a - b), tops, 'Install Monitor, then the buttons, then Power');
+    assert.ok((await win.locator('#side-mid').boundingBox()).height >= 90, 'the page list keeps room');
+    for (const p of (await win.evaluate(() => window.nc.getLayout())).splits) if (/^Extra/.test(p.name)) await win.evaluate((id) => window.nc.removeSplit(id), p.id);
+    await resize(was[0], was[1]);
+    await waitFor(async () => (await contentSize(app))[1] === was[1], 'the window is back to its size');
+  }
 
   await closeAll();
   await waitFor(async () => (await views(app)).length === 0, 'all tabs closed');

@@ -251,7 +251,7 @@ test('rects: left and right are 6 and 6, with a gap and a drag handle', () => {
   assert.equal(r.panes[0].w + L.GAP + r.panes[1].w, 1024);
   assert.equal(r.panes[0].w, 509);
   assert.deepEqual(r.panes.map((p) => p.h), [715, 715]);
-  assert.deepEqual(r.dividers, [{ rect: { x: 256 + 509, y: 85, w: L.GAP, h: 715 }, axis: 'x', drag: true }]);
+  assert.deepEqual(r.dividers, [{ rect: { x: 256 + 509, y: 85, w: L.GAP, h: 715 }, axis: 'x' }]);
 });
 
 test('rects: left, right and lower are two over one with equal rows', () => {
@@ -263,7 +263,39 @@ test('rects: left, right and lower are two over one with equal rows', () => {
   assert.equal(c.y, a.y + a.h + L.GAP);
   assert.ok(Math.abs(c.h - a.h) <= 1);
   assert.equal(a.h + L.GAP + c.h, AREA.h);
-  assert.deepEqual(r.dividers.map((d) => [d.axis, d.drag]), [['x', true], ['y', false]]);
+  assert.deepEqual(r.dividers.map((d) => d.axis), ['x', 'y']);
+});
+
+test('the Lower slot takes from a quarter to a half of the page area', () => {
+  const s = example();
+  assert.equal(L.emptyState().low, 0.5);
+  assert.equal(L.setLow(s, 0.9).low, 0.5);
+  assert.equal(L.setLow(s, 0).low, 0.25);
+  assert.equal(L.setLow(s, 0.3).low, 0.3);
+  assert.equal(L.setLow(s, 'x'), s);
+  assert.equal(L.setLow(s, NaN), s);
+  for (const [low, want] of [[0.25, 0.25], [0.4, 0.4], [0.5, 0.5]]) {
+    for (const h of [516, 715, 1000]) {
+      const r = L.rects(L.setLow(s, low), { ...AREA, h });
+      const [a, b, c] = r.panes;
+      assert.equal(a.h, b.h);
+      assert.equal(a.h + L.GAP + c.h, h);
+      assert.ok(Math.abs(c.h - (h - L.GAP) * want) <= 1, `${low} of ${h}: ${c.h}`);
+      assert.deepEqual(r.dividers[1], { rect: { x: AREA.x, y: a.y + a.h, w: AREA.w, h: L.GAP }, axis: 'y' });
+    }
+  }
+  assert.deepEqual(L.rects({ ...s, low: undefined }, AREA), L.rects(s, AREA), 'a layout without the value gives equal rows');
+  assert.ok(L.rects(s, { x: 0, y: 0, w: 10, h: 2 }).panes.every((p) => p.h >= 0));
+});
+
+test('the height of the Lower slot is kept across a restart', () => {
+  const s = L.setLow(example(), 0.33);
+  const saved = L.serialize(s);
+  assert.equal(saved.low, 0.33);
+  assert.equal(L.restore(JSON.parse(JSON.stringify(saved)), NODES, PAGES).low, 0.33);
+  for (const [low, want] of [[undefined, 0.5], ['0.3', 0.5], [3, 0.5], [0.01, 0.25], [null, 0.5]]) {
+    assert.equal(L.restore({ ...saved, low }, NODES, PAGES).low, want, String(low));
+  }
 });
 
 test('rects: any mix of slots fills the area: one over one when only one of left or right and lower are used', () => {

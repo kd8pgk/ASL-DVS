@@ -1,6 +1,20 @@
 # Node Controller Desktop changelog
 
-Current version: `0.19.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.20.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.20.0 (2026-12-26)
+
+**More room for the pages: no page title bars in the slots, a Lower slot you can size, and the node buttons at the bottom of the sidebar.** This is a release: new behaviour.
+
+- **Page title bars.** A node page in the Left, Right or Lower slot is shown without its own title bar; the strip above it already names it. Shown alone (**Alone** on its strip, **Single** at the top, or as a single page) it has its title bar as before, with **Log Out**, the version and Last Heard's **Pause**. The app's own title bar is unchanged, and so are the pages in a web browser: nothing changes on the node.
+- The title bar stays in a slot while it is needed: Node Talker's while **Log In** is on it, Last Heard's while it is paused, WifiMon's while it says **Lost contact**. The offline and permanent link notes of Node Controller and SysMon now sit above the page instead of over it.
+- A public Last Heard tile is left as it is. A tool whose page has no such title bar is shown unchanged.
+- **Lower slot height.** Drag the line above the Lower slot to give it from a quarter to a half of the page area; double-click the line for half and half. The height is kept across a restart and saved with a split (a split saved before this version opens half and half).
+- **Sidebar.** **Add node**, **Import**, **Export** and the menu button (**Add to menu**, **Update menu copy** or **Remove from menu**) are now below **Install Monitor**, above the version and **Power**. They are always in view, and their messages show just above them. With many nodes or saved splits the lists scroll, so the buttons and **Power** are never pushed off the window.
+- Fixed: dragging the line between Left and Right let go after a few pixels, because the panes were drawn again during the drag.
+- Fixed: a page in a slot that reloaded itself (after an update of its tool, for example) was no longer scaled to fit its pane.
+- The Windows exe gets the same.
+- Tests: the title bars in slots, alone and after a reload; the rules against the tools in this repository; both lines dragged all the way; the limits, restart and saved splits; the sidebar at 900 by 560.
 
 ## 0.19.0 (2026-12-26)
 

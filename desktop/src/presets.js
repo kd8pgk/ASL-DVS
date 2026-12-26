@@ -56,7 +56,7 @@ function normalizePreset(raw) {
     sel[sl] = hit || slots[sl][0] || null;
   }
   const ratio = Number.isFinite(raw.ratio) ? Math.min(0.9, Math.max(0.1, raw.ratio)) : 0.5;
-  return { id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(), name, slots, sel, ratio };
+  return { id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(), name, slots, sel, ratio, low: L.cleanLow(raw.low) };
 }
 
 function count(preset) {
@@ -111,7 +111,7 @@ function fromState(s, name) {
     const st = s.sel[sl] && tab(s.sel[sl]);
     sel[sl] = st ? itemOf(st) : null;
   }
-  const preset = normalizePreset({ name, slots, sel, ratio: s.ratio });
+  const preset = normalizePreset({ name, slots, sel, ratio: s.ratio, low: s.low });
   if (!preset) return { error: s.tabs.length && String(name || '').trim() ? 'That split has too many pages to save.' : 'Give the split a name.' };
   return { preset };
 }
@@ -143,7 +143,7 @@ function apply(s, preset, nodes, pages, lhOk) {
     keys[sl] = preset.slots[sl].map((it) => L.itemKey(it));
     sel[sl] = preset.sel[sl] ? L.itemKey(preset.sel[sl]) : null;
   }
-  const done = L.applyArrangement(next, keys, sel, preset.ratio);
+  const done = L.applyArrangement(next, keys, sel, preset.ratio, preset.low);
   if (done === next) return { error: 'That split could not be shown.' };
   return { state: done };
 }

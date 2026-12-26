@@ -31,6 +31,7 @@ function buildPayload({ ls, nodes, splits, rt, grid: g, down, overlay, restart }
     grid: { sidebar: g.sidebar, header: g.header, strip: g.strip },
     view: ls.view,
     ratio: ls.ratio,
+    low: ls.low,
     focus: ls.focus,
     collapsed: ls.collapsed || [],
     down,

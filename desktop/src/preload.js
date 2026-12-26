@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('nc', {
   applySplit: (id) => ipcRenderer.invoke('splits:apply', id),
   removeSplit: (id) => ipcRenderer.invoke('splits:remove', id),
   setRatio: (ratio) => ipcRenderer.invoke('tabs:ratio', ratio),
+  setLow: (low) => ipcRenderer.invoke('tabs:low', low),
   focusSlot: (slot) => ipcRenderer.invoke('tabs:focus', slot),
   overlay: (on) => ipcRenderer.invoke('ui:overlay', on),
   trustCert: (nodeId, fingerprint) => ipcRenderer.invoke('cert:trust', nodeId, fingerprint),

@@ -224,6 +224,10 @@ function registerIpc(ctx) {
     if (fromShell(e)) update(L.setRatio(S.ls, ratio));
     return { ok: true };
   });
+  ipcMain.handle('tabs:low', (e, low) => {
+    if (fromShell(e)) update(L.setLow(S.ls, low));
+    return { ok: true };
+  });
   ipcMain.handle('tabs:focus', (e, slot) => {
     if (fromShell(e) && str(slot)) {
       update(L.focusSlot(S.ls, slot));
