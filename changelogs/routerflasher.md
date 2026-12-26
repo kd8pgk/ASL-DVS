@@ -1,6 +1,18 @@
 # RouterFlasher changelog
 
-Current file: `routerflasher_v0_2_10_20261224.py`. Newest entries first.
+Current file: `routerflasher_v0_2_11_20261226.py`. Newest entries first.
+
+## 0.2.11 (2026-12-26)
+
+The fixes KindleFlasher 0.1.1 got after an outside review, where RouterFlasher has the same code. This is a release: behaviour changed.
+
+- **Network:** the temporary address is noted on disk before the port is touched, and nothing is changed if it cannot be noted. If the address cannot be set, the port is put back at once (automatic address on Windows included). Restoring no longer reports success when the port could not be checked, or when Windows did not turn the automatic address back on. **Start over** is refused until the network is back.
+- **The 30 minute limit** on the temporary address waits while a job runs, so it cannot cut a flash or a wait for the router.
+- **Backups** are in a folder that ends in `.incomplete` until every partition is checked.
+- **Downloads:** a redirect is checked before it is followed.
+- **Requests** with a negative or unreadable length are refused, and `Origin` must match the page's own address and port.
+- A job that returns no result fails. The report starts with what failed, was skipped or gave a warning.
+- **Tests:** `ci/test_routerflasher.py` now runs in the `checks` workflow. Three of its tests had gone stale since 0.2.9 and 0.2.10; two of those ran the real `apt-get`.
 
 ## 0.2.10 (2026-12-24)
 

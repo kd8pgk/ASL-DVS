@@ -17,6 +17,7 @@ import threading
 import time
 import types
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = sorted(glob.glob(os.path.join(ROOT, "routerflasher_v*.py")))[-1]
@@ -946,7 +947,7 @@ class Web(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(any("hello from the test" in l for l in body["lines"]))
         st, page = r.api.call("GET", "/")
-        self.assertIn(b"Copy the full log", page)
+        self.assertIn(b"Copy last 200", page)
 
     def test_only_this_pc_can_talk_to_it(self):
         api = Api(self.rig.api.port)
@@ -988,6 +989,134 @@ class Web(unittest.TestCase):
         for body in ({"nic": "eth0; reboot"}, {"router_ip": "8.8.8.8"}, {"router_ip": "127.0.0.1"}, {"method": "C"},
                      {"fw": "../../etc/passwd"}, {"password": "a\nb"}):
             self.assertEqual(r.api.call("POST", "/api/settings", body)[0], 400, body)
+
+
+class NetSafety(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="rfnet-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.m = m = load({"ROUTERFLASHER_DIR": self.tmp})
+        m.WINDOWS = False
+        m.state_reset()
+        self.nic = {"name": "eno2", "addrs": [], "carrier": True, "wireless": False, "default_route": False, "gateways": [], "mac": ""}
+        m.nic_list = lambda: [self.nic]
+        m.is_admin = lambda: True
+        m.renew_dhcp = lambda nic: "stub"
+        m.time = types.SimpleNamespace(sleep=lambda s: None, time=m.time.time, strftime=m.time.strftime)
+        m.STATE["settings"].update(method="B", nic="eno2")
+        m.addr_del = lambda nic, cidr, rec=None: (True, "")
+        real = m.os.path.exists
+        patch = unittest.mock.patch.object(m.os.path, "exists", lambda p: True if p == "/sys/class/net/eno2" else real(p))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def step(self):
+        fn = self.m.STEP_FUNCS["network"]
+        return fn()
+
+    def test_noted_first_and_undone_when_it_fails(self):
+        seen = []
+
+        def refuse(nic, cidr, metric=0):
+            seen.append(self.m.net_pending_load())
+            return False, "refused", {}
+        self.m.addr_add = refuse
+        tests = self.step()
+        self.assertFalse(self.m.tests_ok(tests))
+        self.assertEqual(seen[0]["nic"], "eno2", tests)
+        self.assertEqual((self.m.STATE["net"], self.m.net_pending_load()), ({}, {}))
+
+    def test_nothing_changes_without_a_note(self):
+        self.m.net_pending_save = lambda net: False
+        self.m.addr_add = lambda *a: self.fail("the address was added")
+        self.assertFalse(self.m.tests_ok(self.step()))
+        self.assertEqual(self.m.STATE["net"], {})
+
+    def test_a_second_run_keeps_the_first_record(self):
+        def add(nic, cidr, metric=0):
+            self.nic["addrs"] = [cidr]
+            return True, "", {}
+        self.m.addr_add = add
+        self.assertTrue(self.m.tests_ok(self.step()))
+        self.m.STATE["net"]["rec"] = {"index": 7, "dhcp_was_on": True}
+        self.assertTrue(self.m.tests_ok(self.step()))
+        self.assertTrue(self.m.STATE["net"]["rec"]["dhcp_was_on"])
+        self.m.NET_TIMER["timer"].cancel()
+
+    def test_restore_does_not_guess(self):
+        net = {"nic": "eno2", "added": "192.168.1.2/24", "before": [], "rec": {}}
+        self.m.STATE["net"] = dict(net)
+        self.m.addr_del = lambda *a: (False, "ip did not answer")
+        self.m.nic_list = lambda: []
+        self.assertFalse(self.m.tests_ok(self.m.net_restore()))
+        self.assertEqual(self.m.STATE["net"], net)
+
+    def test_timer_waits_for_a_running_job(self):
+        armed, undone = [], []
+        self.m.net_arm_timer = lambda *a: armed.append(a)
+        self.m.net_restore_quiet = lambda: undone.append(1)
+        self.m.JOB["state"] = "running"
+        self.m.net_timer_fire()
+        self.m.JOB["state"] = "done"
+        self.m.net_timer_fire()
+        self.assertEqual((armed, undone), ([(self.m.NET_BUSY_SEC,)], [1]))
+
+    def test_empty_result_fails(self):
+        self.m.job_main("step", "locate", lambda: [])
+        self.assertEqual(self.m.STATE["steps"]["locate"]["state"], "fail")
+
+    def test_unfinished_backup_is_marked(self):
+        a = self.m.new_folder("x")
+        self.assertTrue(a.endswith("x.incomplete"))
+        self.assertTrue(self.m.new_folder("x").endswith("x-2.incomplete"))
+        self.assertTrue(os.path.isdir(self.m.keep_folder(a)))
+
+    def test_report_starts_with_warnings(self):
+        self.m.STATE["steps"]["backup"].update(state="skip", tests=[])
+        self.m.STATE["steps"]["locate"].update(state="pass", tests=[{"name": "odd", "level": "warn", "detail": "why"}])
+        text = self.m.report_text(self.m.STATE)
+        self.assertLess(text.index("odd - why"), text.index("[PASS]"))
+        self.assertIn(": skipped", text)
+
+    def test_redirect_is_checked_before_it_is_followed(self):
+        hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(302)
+                self.send_header("Location", "http://localhost:%d/other" % self.server.server_port)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.m.OVERRIDE_HOSTS.clear()
+        self.m.OVERRIDE_HOSTS.add("127.0.0.1")
+        with self.assertRaises(ValueError):
+            self.m.open_url("http://127.0.0.1:%d/first" % srv.server_port)
+        self.assertEqual(hits, ["/first"])
+
+    def test_bad_requests(self):
+        srv = self.m.Server(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        port = srv.server_port
+        for extra, want in ((("Content-Length", "-1"), 400), (("Content-Length", "x"), 400), (("Origin", "http://127.0.0.1:1"), 400),
+                            (("Origin", "http://127.0.0.1:%d" % port), 401)):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.putrequest("POST", "/api/reset")
+            c.putheader("X-Requested-With", "XMLHttpRequest")
+            c.putheader(*extra)
+            c.endheaders()
+            self.assertEqual(c.getresponse().status, want, extra)
+            c.close()
 
 
 class Script(unittest.TestCase):
@@ -1183,6 +1312,7 @@ class LinuxParts(unittest.TestCase):
                     return 0, "Setting up iputils-ping ..."
                 return 0, ""
             m.run = fake_run
+            m.japt = lambda argv, env: fake_run(argv, env=env)
             m.nic_list = lambda: []
             self.assertEqual(m.missing_packages(), ["openssh-client", "iputils-ping", "dhcpcd-base"])
             tests = []
@@ -1322,6 +1452,7 @@ class LinuxParts(unittest.TestCase):
                     present.add("ping")
                 return 0, "OpenSSH_9.2p1"
             m.run = fake_run
+            m.japt = lambda argv, env: fake_run(argv, env=env)
             m.nic_list = lambda: []
             out = m.job_install_deps()
             self.assertEqual([c for c in calls if c[0] == "apt-get"],
