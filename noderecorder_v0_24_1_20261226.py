@@ -40,7 +40,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.24.0"
+VERSION = "0.24.1"
 DATE_STR = "2026-12-14"
 APP_NAME = "Node Recorder"
 PORT = 8995
@@ -5888,6 +5888,7 @@ PIBRARY_CONF = os.environ.get("NODERECORDER_PIBRARY_CONF", "/etc/asl_dvs/pibrary
 PIBRARY_CONF_OLD = "" if "NODERECORDER_PIBRARY_CONF" in os.environ else "/etc/pibrary/pibrary.conf"
 PROC_MOUNTS = os.environ.get("NODERECORDER_PROC_MOUNTS", "/proc/mounts")
 SYS_BLOCK = os.environ.get("NODERECORDER_SYS_BLOCK", "/sys/class/block")
+DEV_BY_UUID = os.environ.get("NODERECORDER_DEV_BY_UUID", "/dev/disk/by-uuid")
 RECORD_DEFAULT_ROOT = "/srv/pibrary/media"
 RECORD_SUBDIR = os.path.join("audio", "recordings")
 RECORD_RESERVE_BYTES = 50 * 1024 * 1024
@@ -5968,22 +5969,63 @@ def usb_mounts():
     return out
 
 
+def _mounted_at(path):
+    want = os.path.normpath(path)
+    return any(os.path.normpath(mp) == want for _dev, mp, _fs in _mount_table())
+
+
+def library_drive(pib):
+    top = os.path.dirname(os.path.normpath(pib["root"])) if pib["root"] else ""
+    if not pib["usb_uuid"] or top in ("", "/") or _mounted_at(top) or _mounted_at(pib["root"]):
+        return "", ""
+    try:
+        want = os.path.realpath(os.path.join(DEV_BY_UUID, pib["usb_uuid"]), strict=True)
+    except OSError:
+        return top, ""
+    for dev, mp, _fs in _mount_table():
+        if dev.startswith("/dev/") and os.path.realpath(dev) == want:
+            return top, mp
+    return top, ""
+
+
+def _inside(path, top):
+    path = os.path.normpath(path)
+    return path == top or path.startswith(top.rstrip("/") + "/")
+
+
 def storage_pick():
     pib = pibrary_storage()
     pib_root = pib["root"]
     usb = usb_mounts()
     own = _cfg_get("record_path")
+    off_top, moved_to = library_drive(pib)
     out = {"recorder_path": own, "pibrary_root": pib_root,
            "pibrary_path": os.path.join(pib_root, RECORD_SUBDIR) if pib_root else "",
-           "usb_mounts": usb, "path": "", "source": "", "kind": "", "mount": "", "ok": False, "reason": "", "conflict": False}
-    if own:
+           "usb_mounts": usb, "path": "", "source": "", "kind": "", "mount": "", "ok": False, "reason": "", "conflict": False,
+           "notice": ""}
+    if off_top and (_inside(own, off_top) if own else _inside(pib_root, off_top)):
+        planned = own or out["pibrary_path"]
+        out["pibrary_root"] = ""
+        if moved_to:
+            path = os.path.join(moved_to, os.path.relpath(planned, off_top))
+            source = f"the Pibrary library drive, mounted at {moved_to}"
+            if not own:
+                out["pibrary_root"] = os.path.join(moved_to, os.path.relpath(pib_root, off_top))
+        else:
+            path, source = os.path.join(RECORD_DEFAULT_ROOT, RECORD_SUBDIR), "the default folder, because the library drive is not mounted"
+            if usb and fs_kind(path)[0] == "sd":
+                path, source = os.path.join(usb[0], "pibrary", RECORD_SUBDIR), f"the USB drive at {usb[0]}, because the library drive is not mounted"
+            out["notice"] = (f"The Pibrary library drive is not mounted (Pibrary mounts it when it runs), so recordings are not saved in {planned}. "
+                             f"They go to {path} until it is.")
+    elif own:
         path, source = own, "the Recordings folder setting"
         out["conflict"] = bool(out["pibrary_path"]) and os.path.normpath(out["pibrary_path"]) != os.path.normpath(own)
     else:
         base = pib_root or RECORD_DEFAULT_ROOT
-        if fs_kind(base)[0] == "usb":
+        base_kind = fs_kind(base)[0]
+        if base_kind == "usb":
             path, source = os.path.join(base, RECORD_SUBDIR), "the Pibrary library on a USB drive"
-        elif usb:
+        elif usb and base_kind == "sd":
             path, source = os.path.join(usb[0], "pibrary", RECORD_SUBDIR), f"the USB drive at {usb[0]}"
         else:
             path = os.path.join(base, RECORD_SUBDIR)
@@ -5995,6 +6037,22 @@ def storage_pick():
                          "when a USB drive is available. Point the Recordings folder at the USB drive, or leave it empty.")
         return out
     out["ok"] = True
+    return out
+
+
+def recordings_elsewhere(pick):
+    here = os.path.realpath(pick["path"])
+    dirs = [pick["pibrary_path"], os.path.join(RECORD_DEFAULT_ROOT, RECORD_SUBDIR)]
+    dirs += [os.path.join(mp, "pibrary", RECORD_SUBDIR) for mp in pick["usb_mounts"]]
+    out, seen = [], {here}
+    for d in dirs:
+        real = os.path.realpath(d) if d else ""
+        if not d or real in seen:
+            continue
+        seen.add(real)
+        files = recordings_list(d)
+        if files:
+            out.append({"path": d, "files": len(files), "newest": files[-1][0]})
     return out
 
 
@@ -6055,6 +6113,7 @@ def storage_view():
         pass
     files = recordings_list(path)
     out["files"], out["bytes"] = len(files), sum(f[1] for f in files)
+    out["elsewhere"] = recordings_elsewhere(pick)
     return out
 
 
@@ -6528,6 +6587,7 @@ class RecordingEngine:
         self.lock = threading.Lock()
         self.a = None
         self.closing = None
+        self.saved = None
 
     def feed(self, pcm):
         a = self.a
@@ -6585,6 +6645,7 @@ class RecordingEngine:
                 n += 1
                 name = f"{stamp}_{slug}-{n}.wav"
             path = os.path.join(d, name)
+            self.saved = {"path": path, "secs": 0, "error": ""}
             try:
                 fh = open(path, "xb", buffering=65536)
                 fh.write(wav_header(fmt, 0, 0))
@@ -6598,6 +6659,8 @@ class RecordingEngine:
             self.a = a
             a["thread"].start()
             HUB.recorder = self
+        if pick.get("notice"):
+            log_event(pick["notice"], "warn")
         log_event(f"Recording started: {path} ({'u-law' if fmt == 'ulaw' else 'PCM'})", "ok")
         return True, f"recording to {path}", name
 
@@ -6661,6 +6724,7 @@ class RecordingEngine:
             if alive:
                 self.closing = a["thread"]
         secs = a["samples"] / 8000.0
+        self.saved = {"path": a["path"], "secs": round(secs), "error": a["error"]}
         if alive:
             msg = (f"{a['name']} did not close within {int(RECORD_CLOSE_SEC)} s; the drive is slow. "
                    "It is kept, still closing in the background, and converted at the next window")
@@ -6670,7 +6734,7 @@ class RecordingEngine:
         note = f", {a['dropped']} frames dropped" if a["dropped"] else ""
         if a["error"]:
             return False, f"{a['error']} (kept {a['name']}, {round(secs)} s)", None
-        log_event(f"Recording saved: {a['name']} ({round(secs)} s, {a['bytes'] / 1048576:.1f} MB{note})", "ok")
+        log_event(f"Recording saved: {a['path']} ({round(secs)} s, {a['bytes'] / 1048576:.1f} MB{note})", "ok")
         enc_enqueue(a["path"])
         if _cfg_get("transcribe_auto"):
             tr_enqueue(os.path.basename(a["path"]).rsplit(".", 1)[0])
@@ -6678,6 +6742,31 @@ class RecordingEngine:
 
 
 ENGINE = RecordingEngine()
+
+
+def saved_path(path):
+    base = path.rsplit(".", 1)[0]
+    for ext in (".wav", ".mp3", ".opus", ".flac"):
+        if os.path.isfile(base + ext):
+            return base + ext
+    return ""
+
+
+def last_recording_view(last):
+    if not last:
+        return None
+    if not last.get("path"):
+        return {"ok": False, "text": f"The last recording ({last['name']}) was not saved: {last['detail'] or 'it did not start'}."}
+    now = saved_path(last["path"])
+    if not now:
+        return {"ok": False, "text": f"The last recording, {last['path']}, is not there any more."}
+    if not last["secs"] and not last.get("error"):
+        return {"ok": False, "text": f"Saved: {now}, but it is empty: no audio came in from the node while it recorded."}
+    mins, secs = divmod(int(last["secs"]), 60)
+    text = f"Saved: {now} ({mins} min {secs} s)."
+    if last.get("error"):
+        text += f" It was cut short: {last['error']}."
+    return {"ok": not last.get("error"), "text": text}
 
 
 WHISPER_OLD_DIR = os.path.join(INSTALL_DIR, "whisper")
@@ -8349,6 +8438,7 @@ class Scheduler:
         self.retry_after = 0.0
         self.active = None
         self.booted = False
+        self.last_rec = None
 
     def _state_load(self):
         try:
@@ -8394,7 +8484,12 @@ class Scheduler:
             cur = dict(self.cur) if self.cur else None
             if cur:
                 cur["elapsed"] = int(self.clock() - cur["started"])
-            return {"state": self.state, "current": cur, "results": list(self.results)}
+                saving = ENGINE.a if self.state == "recording" and not cur["dry_run"] else None
+                cur["path"] = saving["path"] if saving else ""
+            out = {"state": self.state, "current": cur, "results": list(self.results)}
+            last = self.last_rec
+        out["last_recording"] = last_recording_view(last)
+        return out
 
     def _set_state(self, state, file=None):
         with self.lock:
@@ -8523,7 +8618,7 @@ class Scheduler:
         end_at = self.clock() + (window[1] - now).total_seconds() - edge
         start_at = self.clock() + max(0.0, (window[0] - now).total_seconds() + edge)
         s_iso = window[0].isoformat(timespec="minutes")
-        dry = self._dry()
+        dry = self._dry() and not manual
         prior = self.parts.get(entry["id"])
         if not manual and prior and prior.get("start") == s_iso and prior.get("began", 0) > 0:
             entry = dict(entry, part=prior["began"] + 1)
@@ -8587,6 +8682,9 @@ class Scheduler:
                 if retrying:
                     res["detail"] = (res["detail"] or res["result"]) + f"; trying again in {RETRY_SEC} s for a part {p['began'] + 1}"
             self._note(entry, s_iso, res["result"], res["detail"], manual)
+            if entry.get("record", True) and self.cur is not None and not self.cur["dry_run"]:
+                started = any(s["step"] == "start" and s["ok"] for s in res["steps"])
+                self.last_rec = dict((ENGINE.saved or {}) if started else {}, name=entry["name"], detail=res["detail"])
             if not manual:
                 if retrying:
                     self.retry_after = self.clock() + RETRY_SEC
@@ -8676,7 +8774,9 @@ def recording_start(body):
     ok, msg = SCHED.start_manual(entry, (now, now + timedelta(seconds=MANUAL_MAX_SEC)))
     if not ok:
         return {"ok": False, "error": msg}
-    return {"ok": True, "message": f"Recording {entry['name']}. Press Stop recording to end it (it stops by itself after 4 hours)."}
+    pick = storage_pick()
+    where = f" {pick['notice']}" if pick.get("notice") else ""
+    return {"ok": True, "message": f"Recording {entry['name']}.{where} Press Stop recording to end it (it stops by itself after 4 hours)."}
 
 
 def recording_stop():
@@ -8812,6 +8912,7 @@ input[type=checkbox]{accent-color:var(--accent);width:20px;height:20px;min-heigh
 label{color:var(--soft)}
 .muted{color:var(--muted)}
 .small{font-size:13px}
+.brk{overflow-wrap:anywhere}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
 .big-num{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px;font-weight:700}
 .meter{position:relative;height:12px;flex:1;min-width:140px;background:#1b2530;border-radius:6px;overflow:hidden}
@@ -9875,6 +9976,10 @@ async function loadSchedule() {
   renderNextUp(d);
   const st = d.status || {}, cur = st.current;
   $('rec-state').textContent = (STATE_TXT[st.state] || st.state) + (cur ? ' ' + cur.name + ' until ' + cur.end.slice(11) + (cur.dry_run ? ' (dry run)' : '') : '');
+  $('rec-file').textContent = cur && cur.path ? 'Saving to ' + cur.path : '';
+  const lr = cur ? null : st.last_recording;
+  $('rec-last').textContent = lr ? lr.text : '';
+  $('rec-last').className = 'msg brk' + (lr ? (lr.ok ? ' ok' : ' warn') : '');
   $('rec-start').disabled = st.state !== 'idle';
   $('rec-stop').disabled = st.state !== 'connecting' && st.state !== 'recording' && st.state !== 'linked';
   $('sch-note').textContent = 'Times are ' + (d.tz_label || 'the Pi\'s clock') + ' (now ' + d.now + ').' + (d.dry_run ? ' Dry run: windows are walked through without connecting or recording.' : '');
@@ -9929,6 +10034,10 @@ async function loadStorage() {
   $('rs-conflict').textContent = d.conflict
     ? 'Two folders are set. Node Recorder uses ' + d.path + ' (the Recordings folder setting). Pibrary\'s library is at ' + d.pibrary_path + ', so Pibrary will not list these recordings.' : '';
   $('rs-conflict').classList.toggle('hidden', !d.conflict);
+  $('rs-notice').textContent = d.notice || '';
+  $('rs-notice').classList.toggle('hidden', !d.notice);
+  const el = d.elsewhere || [];
+  $('rs-else').textContent = el.length ? 'Recordings are also in: ' + el.map((x) => x.path + ' (' + x.files + ', newest ' + x.newest + ')').join('; ') : '';
   sum('store', d.path);
 }
 let convTimer = null, convBuilt = false;
@@ -11002,7 +11111,9 @@ html[data-theme="light"] *{text-shadow:none!important}
 <div id="rec-state" class="muted" style="margin-top:8px">Idle.</div>
 <div class="row"><button id="rec-start" class="btn primary" type="button">Record now</button><button id="rec-stop" class="btn danger" type="button" disabled>Stop recording</button></div>
 <p class="muted small">Record now records the link that is up now, as it is, and keeps going through link changes until you press Stop. It stops by itself after 4 hours. It is not available while a scheduled recording is running.</p>
-<div id="rec-msg" class="msg"></div>
+<div id="rec-file" class="muted small brk"></div>
+<div id="rec-msg" class="msg brk"></div>
+<div id="rec-last" class="msg brk"></div>
 </div>
 <div class="card fold" id="cd-ku">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-ku"><span class="fold-t">Key-ups, 24 h</span><span class="fold-sum" id="sum-ku"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
@@ -11053,6 +11164,8 @@ html[data-theme="light"] *{text-shadow:none!important}
 </table>
 <div id="rs-block" class="msg err hidden"></div>
 <div id="rs-conflict" class="msg warn hidden"></div>
+<div id="rs-notice" class="msg warn hidden brk"></div>
+<div id="rs-else" class="muted small brk"></div>
 </div>
 <div class="card fold" id="cd-setup">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-setup"><span class="fold-t">Setup</span><span class="fold-sum" id="sum-cfg"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
@@ -11124,7 +11237,7 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <div class="card fold" id="cd-store">
 <h2><button class="fold-btn" type="button" aria-expanded="false" aria-controls="cb-store"><span class="fold-t">Storage</span><span class="fold-sum" id="sum-store"></span><span class="fold-i" aria-hidden="true">▸</span></button></h2>
 <div class="fold-body hidden" id="cb-store">
-<p class="muted small">Recordings are written as u-law WAV files (about 29 MB an hour) or PCM WAV (about 58 MB an hour), then turned into MP3 if the MP3 card is on. Leave the folder empty to use the Pibrary library (or a USB drive) automatically, so Pibrary lists and plays them. Recordings never go to the SD card while a USB drive is mounted.</p>
+<p class="muted small">Recordings are written as u-law WAV files (about 29 MB an hour) or PCM WAV (about 58 MB an hour), then turned into MP3 if the MP3 card is on. Leave the folder empty to use the Pibrary library automatically, so Pibrary lists and plays them; on a Pi whose library is on the SD card, a USB drive is used instead. Recordings never go to the SD card while a USB drive is mounted.</p>
 <div class="row"><label>Recordings folder <input type="text" id="cfg-record_path" maxlength="200" placeholder="automatic" style="width:260px"></label></div>
 <div class="row"><label>Keep at most <input type="number" id="cfg-record_max_mb" min="100" max="2000000" style="width:110px"> MB (the oldest recordings go first)</label></div>
 <div class="row"><button id="store-save" class="btn primary" type="button">Save</button></div>

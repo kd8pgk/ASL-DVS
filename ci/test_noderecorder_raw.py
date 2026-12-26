@@ -314,6 +314,121 @@ class SecondPart(unittest.TestCase):
         self.assertIn("Net-part-2", name)
 
 
+class RecordingFolder(unittest.TestCase):
+    LIB = "/mnt/pibrary-usb/pibrary"
+    DEFAULT = "/srv/pibrary/media/audio/recordings"
+
+    def pick(self, mounts, root="", uuid="", own="", kinds=None):
+        d = tempfile.mkdtemp(prefix="nr_pick_")
+        self.addCleanup(shutil.rmtree, d, True)
+        cfg = {"record_path": own}
+        with mock.patch.object(nr, "pibrary_storage", lambda: {"root": root, "usb_uuid": uuid}), \
+                mock.patch.object(nr, "_mount_table", lambda: mounts), \
+                mock.patch.object(nr, "_existing_ancestor", os.path.normpath), \
+                mock.patch.object(nr, "_dev_kind", lambda dev: (kinds or {}).get(dev, "other")), \
+                mock.patch.object(nr, "DEV_BY_UUID", d), \
+                mock.patch.object(nr, "_cfg_get", lambda k: cfg.get(k, nr.DEFAULT_CONFIG.get(k))):
+            return nr.storage_pick()
+
+    def test_library_drive_mounted(self):
+        got = self.pick([("/dev/nvme0n1p2", "/", "ext4"), ("/dev/sda1", "/mnt/pibrary-usb", "ext4")], self.LIB, "AA", kinds={"/dev/sda1": "usb"})
+        self.assertEqual((got["path"], got["notice"], got["ok"]), (self.LIB + "/audio/recordings", "", True))
+
+    def test_library_drive_not_mounted(self):
+        for root_dev, kind in (("/dev/nvme0n1p2", "other"), ("/dev/mmcblk0p2", "sd")):
+            got = self.pick([(root_dev, "/", "ext4")], self.LIB, "AA", kinds={root_dev: kind})
+            self.assertEqual((got["path"], got["ok"], got["pibrary_root"]), (self.DEFAULT, True, ""))
+            self.assertIn("not mounted", got["notice"])
+
+    def test_library_drive_mounted_by_the_desktop(self):
+        dev = "/dev/sda1"
+        with mock.patch.object(nr, "library_drive", lambda pib: ("/mnt/pibrary-usb", "/media/op/LIB")):
+            got = self.pick([("/dev/nvme0n1p2", "/", "ext4"), (dev, "/media/op/LIB", "ext4")], self.LIB, "AA", kinds={dev: "usb"})
+        self.assertEqual((got["path"], got["pibrary_root"], got["notice"]),
+                         ("/media/op/LIB/pibrary/audio/recordings", "/media/op/LIB/pibrary", ""))
+
+    def test_the_drive_is_found_by_its_id(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.symlink("/dev/null", os.path.join(d, "AA"))
+            rows = [("/dev/nvme0n1p2", "/", "ext4"), ("/dev/null", "/media/op/LIB", "ext4")]
+            with mock.patch.object(nr, "DEV_BY_UUID", d), mock.patch.object(nr, "_mount_table", lambda: rows):
+                self.assertEqual(nr.library_drive({"root": self.LIB, "usb_uuid": "AA"}), ("/mnt/pibrary-usb", "/media/op/LIB"))
+                self.assertEqual(nr.library_drive({"root": self.LIB, "usb_uuid": "BB"}), ("/mnt/pibrary-usb", ""))
+                self.assertEqual(nr.library_drive({"root": "/srv/pibrary/media", "usb_uuid": ""}), ("", ""))
+
+    def test_a_usb_stick_takes_recordings_only_from_an_sd_card(self):
+        mounts = [("/dev/root", "/", "ext4"), ("/dev/sdb1", "/media/op/STICK", "vfat")]
+        laptop = self.pick(mounts, "/srv/pibrary/media", kinds={"/dev/sdb1": "usb"})
+        self.assertEqual((laptop["path"], laptop["ok"]), (self.DEFAULT, True))
+        pi = self.pick(mounts, "/srv/pibrary/media", kinds={"/dev/sdb1": "usb", "/dev/root": "sd"})
+        self.assertEqual((pi["path"], pi["ok"]), ("/media/op/STICK/pibrary/audio/recordings", True))
+
+    def test_own_folder_on_the_missing_library_drive(self):
+        rows = [("/dev/nvme0n1p2", "/", "ext4")]
+        got = self.pick(rows, self.LIB, "AA", own="/mnt/pibrary-usb/mine")
+        self.assertEqual(got["path"], self.DEFAULT)
+        self.assertIn("/mnt/pibrary-usb/mine", got["notice"])
+        self.assertEqual(self.pick(rows, self.LIB, "AA", own="/home/op/rec")["path"], "/home/op/rec")
+
+    def test_elsewhere_lists_other_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            other = os.path.join(d, "audio", "recordings")
+            os.makedirs(other)
+            for n in ("20261226-140000_A.wav", "20261226-150000_B.mp3"):
+                with open(os.path.join(other, n), "wb") as fh:
+                    fh.write(b"x")
+            with mock.patch.object(nr, "RECORD_DEFAULT_ROOT", d):
+                got = nr.recordings_elsewhere({"path": "/none", "pibrary_path": other, "usb_mounts": []})
+                self.assertEqual(got, [{"path": other, "files": 2, "newest": "20261226-150000_B.mp3"}])
+                self.assertEqual(nr.recordings_elsewhere({"path": other, "pibrary_path": "", "usb_mounts": []}), [])
+
+
+class RecordNowSays(unittest.TestCase):
+    def run_now(self, pick, dry):
+        cfg = {"schedule_dry_run": dry, "record_convert": False, "transcribe_auto": False}
+        for p in (mock.patch.object(nr, "storage_pick", lambda: pick),
+                  mock.patch.object(nr, "current_link_name", lambda: ""),
+                  mock.patch.object(nr, "SCHED", nr.Scheduler()),
+                  mock.patch.object(nr, "_cfg_get", lambda k: cfg.get(k, nr.DEFAULT_CONFIG.get(k)))):
+            p.start()
+            self.addCleanup(p.stop)
+        got = nr.recording_start({"entry": {"format": "pcm"}})
+        self.assertTrue(got["ok"])
+        end = nr.time.monotonic() + 5
+        while nr.SCHED.status()["state"] == "connecting" and nr.time.monotonic() < end:
+            nr.time.sleep(0.02)
+        during = nr.SCHED.status()
+        nr.recording_stop()
+        nr.SCHED.thread.join(10)
+        return got["message"], during, nr.SCHED.status()
+
+    def test_the_file_is_named_even_with_dry_run_on(self):
+        for dry in (False, True):
+            d = tempfile.mkdtemp(prefix="nr_now_")
+            self.addCleanup(shutil.rmtree, d, True)
+            msg, during, after = self.run_now({"ok": True, "path": d, "notice": "Drive away."}, dry)
+            files = os.listdir(d)
+            self.assertEqual(len(files), 1)
+            path = os.path.join(d, files[0])
+            self.assertIn("Drive away.", msg)
+            self.assertEqual(during["current"]["path"], path)
+            self.assertFalse(after["last_recording"]["ok"])
+            self.assertIn("it is empty", after["last_recording"]["text"])
+            self.assertIn(path, after["last_recording"]["text"])
+            nr.SCHED.last_rec["secs"] = 75
+            self.assertTrue(nr.SCHED.status()["last_recording"]["ok"])
+            self.assertIn("1 min 15 s", nr.SCHED.status()["last_recording"]["text"])
+            os.rename(path, path[:-4] + ".mp3")
+            self.assertIn(".mp3", nr.SCHED.status()["last_recording"]["text"])
+            os.remove(path[:-4] + ".mp3")
+            self.assertFalse(nr.SCHED.status()["last_recording"]["ok"])
+
+    def test_a_recording_that_did_not_start(self):
+        _m, _d, after = self.run_now({"ok": False, "path": "/x", "reason": "no room"}, False)
+        self.assertFalse(after["last_recording"]["ok"])
+        self.assertIn("no room", after["last_recording"]["text"])
+
+
 class OldPrivateNodes(unittest.TestCase):
     BASE = ("[general]\nx=1\n\n[nodes]\n1234 = radio@127.0.0.1/1234,NONE\n1921 = radio@127.0.0.1/1921,NONE\n"
             "1050 = radio@127.0.0.1/1050,NONE\n1051 = radio@127.0.0.1/1051,NONE\n\n[node-main]\nduplex = 1\n\n"
