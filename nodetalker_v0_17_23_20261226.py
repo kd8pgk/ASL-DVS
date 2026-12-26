@@ -33,7 +33,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.17.22"
+VERSION = "0.17.23"
 DATE_STR = "2026-11-23"
 APP_NAME = "Node Talker"
 
@@ -585,6 +585,7 @@ DEFAULT_CONFIG = {
     "phone_open": "*99",
     "phone_close": "#",
     "phone_lead_ms": 500,
+    "listen_from": "main",
 }
 
 
@@ -657,6 +658,13 @@ def _norm_ptt_guard(value):
     return v
 
 
+def _norm_listen_from(value):
+    v = str(value).strip().lower()
+    if v not in ("main", "node"):
+        raise ValueError("listen_from must be main or node")
+    return v
+
+
 def _norm_phone_code(value):
     v = str(value).strip()
     if not re.fullmatch(r"[0-9*#]{1,8}", v):
@@ -726,6 +734,7 @@ _NORMALIZERS = {
     "rx_notch_hz": _norm_notch,
     "rx_notch_auto": _parse_bool,
     "balancer_off": _parse_bool,
+    "listen_from": _norm_listen_from,
 }
 
 _config = dict(DEFAULT_CONFIG)
@@ -926,6 +935,8 @@ def config_update(body):
         _config.update(cfg)
     restart = any(cfg[k] != old[k] for k in ("port", "udp_port", "https"))
     msg = "Saved."
+    if cfg["listen_from"] != old["listen_from"]:
+        msg += " " + LISTEN.picked(cfg["listen_from"])
     if cfg["udp_port"] != old["udp_port"]:
         try:
             st = rpt_state()
@@ -3069,11 +3080,11 @@ class RxHealth:
             pass
         threading.Thread(target=_rxh_write, args=(out,), name="rxh-write", daemon=True).start()
 
-    def note_packet(self, now):
+    def note_packet(self, now, first=False):
         with self.lock:
             b = self._bucket()
             b["pkts"] += 1
-            gap = now - self.last_pkt if self.last_pkt else 0.0
+            gap = now - self.last_pkt if self.last_pkt and not first else 0.0
             self.last_pkt = now
             if 0 < gap < RXH_BURST_SEC:
                 dev = int(abs(gap - FRAME_SEC) * 1000)
@@ -3687,10 +3698,26 @@ class Hub:
 
     def feed(self, data):
         now = time.monotonic()
-        over = 0
         with self.lock:
             self.packets += 1
             self.last_rx = now
+        if LISTEN.main(data, now):
+            self.play(data, now)
+        if FEEDCHECK.on:
+            FEEDCHECK.main(data, now)
+
+    def main_on(self, now):
+        return self.last_rx > 0 and now - self.last_rx < 3.0
+
+    def cut_over(self):
+        with self.lock:
+            self.inbuf = bytearray()
+
+    def play(self, data, now, first=False):
+        over = 0
+        with self.lock:
+            if first:
+                self.frames.extend((PCM_SILENCE,) * (LISTEN_PRIME - len(self.frames)))
             self.inbuf += data
             while len(self.inbuf) >= FRAME_BYTES:
                 self.frames.append(bytes(self.inbuf[:FRAME_BYTES]))
@@ -3700,10 +3727,8 @@ class Hub:
                 self.dropped += 1
                 self.dropped_over += 1
                 over += 1
-        RXH.note_packet(now)
+        RXH.note_packet(now, first)
         RXH.note_drops(over, 0)
-        if FEEDCHECK.on:
-            FEEDCHECK.main(data, now)
 
     def add_listener(self, ip, pcm=False):
         with self.lock:
@@ -3857,7 +3882,7 @@ class Hub:
             n = len(self.listeners)
             listeners = [{"ip": x.ip, "secs": int(time.time() - x.since)} for x in self.listeners]
         return {
-            "receiving": self.last_rx > 0 and now - self.last_rx < 3.0,
+            "receiving": self.main_on(now) or LISTEN.alone(now),
             "last_rx_age": round(now - self.last_rx, 1) if self.last_rx else None,
             "packets": self.packets,
             "packets_per_sec": self.rate_window[-1] if self.rate_window else 0,
@@ -3874,10 +3899,164 @@ class Hub:
             "udp_error": self.udp_error,
             "rx_load_pct": RXC.load_pct,
             "rx_notch_auto_hz": RXC.auto_hz,
+            "listen": LISTEN.state(),
         }
 
 
+LISTEN_PRIME = 3
+LISTEN_LATE_SEC = 0.5
+LISTEN_MISS_SEC = 2.0
+LISTEN_MISS_BLIND_SEC = 15.0
+LISTEN_PROOF_SEC = 1.0
+LISTEN_FALLS_MAX = 3
+LISTEN_FALLS_SEC = 3600.0
+LISTEN_BACK = {"link": "node 1921 is not linked", "setup": "node 1921 is not set up",
+               "silent": "node 1921 was silent while a station was keyed"}
+
+
+class ListenPick:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.using = "main"
+        self.hold = "start"
+        self.linked = None
+        self.unkeyed = True
+        self.node_loud = -1e9
+        self.main_loud = -1e9
+        self.miss = 0.0
+        self.proof = 0.0
+        self.falls = deque(maxlen=50)
+
+    def _use(self, which, hold, now):
+        moved = self.using != which
+        self.using, self.hold = which, hold
+        self.miss = self.proof = 0.0
+        self.unkeyed = True
+        if not moved:
+            return
+        HUB.cut_over()
+        if which == "node":
+            log_event(f"Listen plays node {TX_NODE} now", "ok")
+        elif hold in LISTEN_BACK:
+            self.falls.append((now, time.time(), hold))
+            log_event(f"Listen went back to the main feed: {LISTEN_BACK[hold]}", "warn")
+        else:
+            log_event("Listen plays the main feed now", "ok")
+
+    def picked(self, which):
+        with self.lock:
+            self._use("main", "start", time.monotonic())
+            self.falls.clear()
+            self.linked = None
+        if which != "node":
+            return "Listen plays the main feed."
+        threading.Thread(target=self._look, name="listen-pick", daemon=True).start()
+        return f"Listen moves to node {TX_NODE} at the next pause."
+
+    def _look(self):
+        try:
+            self.link(tx_state(shared=True))
+        except Exception as exc:
+            log_event(f"Listen from error: {exc}", "err")
+
+    def link(self, st):
+        if st["ready"] and st["linked"] is None:
+            return
+        now = time.monotonic()
+        with self.lock:
+            self.linked = bool(st["ready"] and st["linked"])
+            hold = "start" if self.linked else "link" if st["ready"] else "setup"
+            if self.using == "node":
+                if not self.linked and HUB.main_on(now):
+                    self._use("main", hold, now)
+            elif self.hold != "silent" or not self.linked:
+                self.hold = hold
+
+    def _tired(self, now):
+        return sum(1 for at, _t, hold in self.falls if hold == "silent" and now - at < LISTEN_FALLS_SEC) >= LISTEN_FALLS_MAX
+
+    def _fit(self, now):
+        if not self.linked or self._tired(now):
+            return False
+        return self.hold != "silent" or self.proof >= LISTEN_PROOF_SEC
+
+    def _missed(self, secs, now):
+        if (TALKER.keyed or now - TALKER.last_unkey < TX_BUSY_GRACE_SEC
+                or now - self.node_loud < LISTEN_LATE_SEC):
+            self.miss = 0.0
+            return
+        if KEYED.ok and not KEYED.keyed:
+            return
+        self.miss += secs
+        if self.miss >= (LISTEN_MISS_SEC if KEYED.ok else LISTEN_MISS_BLIND_SEC):
+            self._use("main", "silent", now)
+
+    def main(self, data, now):
+        if _cfg_get("listen_from") != "node":
+            return True
+        loud = frame_db(data[:len(data) & ~1]) > ACTIVE_DB
+        with self.lock:
+            if loud:
+                self.main_loud = now
+                KEYED.wake(now)
+            if self.using == "main":
+                if self._fit(now) and now - max(self.main_loud, self.node_loud) > ACTIVE_HOLD_SEC:
+                    self._use("node", "", now)
+            elif loud:
+                self._missed(len(data) / 16000.0, now)
+            return self.using == "main"
+
+    def node(self, data, now):
+        if _cfg_get("listen_from") != "node" or len(data) < USRP_HEADER.size:
+            return
+        magic, _seq, _mem, keyup, _tg, kind, _mpx, _res = USRP_HEADER.unpack(data[:USRP_HEADER.size])
+        if magic != b"USRP" or kind != 0:
+            return
+        pcm = data[USRP_HEADER.size:]
+        with self.lock:
+            if not keyup:
+                self.unkeyed = True
+                return
+            if len(pcm) != FRAME_BYTES:
+                return
+            if frame_db(pcm) > ACTIVE_DB:
+                self.node_loud = now
+                self.proof += FRAME_SEC
+            if self.using == "main" and not HUB.main_on(now):
+                self._use("node", "", now)
+            if self.using != "node":
+                return
+            first, self.unkeyed = self.unkeyed, False
+        HUB.play(pcm, now, first)
+
+    def alone(self, now):
+        return self.using == "node" and (bool(self.linked) or now - self.node_loud < 3.0)
+
+    def _note(self, now):
+        if self.using == "node":
+            return "" if self.linked is not False else f"Node {TX_NODE} is not linked, and no audio arrives on the main feed."
+        if self.hold == "link":
+            return f"Node {TX_NODE} is not linked. Listen plays the main feed until it is back."
+        if self.hold == "setup":
+            return f"Node {TX_NODE} is not set up (see the TX card). Listen plays the main feed."
+        if self._tired(now):
+            return f"Node {TX_NODE} went silent {LISTEN_FALLS_MAX} times within an hour. Listen stays on the main feed for now."
+        if self.hold == "silent":
+            return f"Node {TX_NODE} was silent while a station was keyed. Listen plays the main feed until audio comes through it again."
+        return f"Listen moves to node {TX_NODE} at the next pause."
+
+    def state(self):
+        now = time.monotonic()
+        if _cfg_get("listen_from") != "node":
+            return {"pick": "main", "using": "main", "note": "", "falls": 0, "last": None}
+        with self.lock:
+            last = self.falls[-1] if self.falls else None
+            return {"pick": "node", "using": self.using, "note": self._note(now), "falls": len(self.falls),
+                    "last": {"at": round(last[1]), "why": LISTEN_BACK[last[2]]} if last else None}
+
+
 HUB = Hub()
+LISTEN = ListenPick()
 
 
 def udp_loop(port):
@@ -5012,6 +5191,7 @@ def build_status(full):
     else:
         st.pop("listener_list", None)
         st.pop("udp_error", None)
+        st.pop("listen", None)
         st.pop("rx_load_pct", None)
         st.pop("rx_notch_auto_hz", None)
     return st
@@ -9722,6 +9902,7 @@ def usrp_drain_loop():
             while True:
                 data = s.recv(4096)
                 RXCLIPS.packet(data)
+                LISTEN.node(data, time.monotonic())
                 if FEEDCHECK.on:
                     FEEDCHECK.node(data, time.monotonic())
                 try:
@@ -9905,6 +10086,7 @@ def link_keeper_loop():
         time.sleep(20)
         try:
             st = tx_state()
+            LISTEN.link(st)
             if not st["ready"] or st["linked"] is None:
                 continue
             if st["linked"]:
@@ -10948,9 +11130,11 @@ async function pollStatus() {
   const feedCls = d.receiving ? 'on' : (d.packets ? 'warn' : 'err');
   const feedTxt = d.receiving ? ('receiving, ' + d.packets_per_sec + ' packets/s')
     : (d.last_rx_age != null ? 'no audio for ' + Math.round(d.last_rx_age) + ' s' : 'nothing received yet');
-  putCls('st-feed', 'dot ' + feedCls);
-  put('st-feed-t', d.receiving ? 'feed' : (d.last_rx_age != null ? 'no feed ' + Math.round(d.last_rx_age) + ' s' : 'no feed yet'));
-  $('st-feed-w').title = 'Feed from Asterisk: ' + feedTxt;
+  const lf = d.listen && d.listen.pick === 'node' ? d.listen : null;
+  putCls('st-feed', 'dot ' + (lf && lf.note && d.receiving ? 'warn' : feedCls));
+  put('st-feed-t', d.receiving ? (lf ? (lf.using === 'node' ? 'node 1921' : 'main feed') : 'feed')
+    : (d.last_rx_age != null ? 'no feed ' + Math.round(d.last_rx_age) + ' s' : 'no feed yet'));
+  $('st-feed-w').title = 'Feed from Asterisk: ' + feedTxt + (lf ? '. ' + (lf.note || 'Listen plays node 1921.') : '');
   putCls('st-active', 'dot ' + (d.audio_active ? 'rx' : ''));
   if (!talking) put('st-level', fmtDb(d.peak_db));
   if (d.jitter_ms) jitterSec = d.jitter_ms / 1000;
@@ -10959,6 +11143,7 @@ async function pollStatus() {
   if (!playing && !talking) $('meter-bar').style.width = dbPct(d.peak_db) + '%';
   if (chk && chk.running) chkPoll(d);
   if (!authed) return;
+  lfShow(d.listen);
   if (d.ptt_lock && !!d.ptt_lock.locked !== pttLocked) applyPttLock(d.ptt_lock.locked);
   const tx = d.tx || {};
   putCls('s-tx', 'dot ' + (tx.keyed ? 'tx' : ''));
@@ -13942,6 +14127,25 @@ async function loadNode() {
   sum('rx', !hooked ? 'Not set up' : hooked.ours_port_ok ? 'Node ' + hooked.node + ' sends audio here' : 'Node ' + hooked.node + ': wrong UDP port');
 }
 
+let lfBusy = false;
+function lfShow(l) {
+  if (!l || lfBusy) return;
+  if (document.activeElement !== $('lf-pick')) $('lf-pick').value = l.pick;
+  const last = l.last ? ' Went back to the main feed ' + l.falls + (l.falls === 1 ? ' time' : ' times') + ', last on '
+    + new Date(l.last.at * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + (l.note ? '' : ': ' + l.last.why) + '.' : '';
+  const text = l.pick !== 'node' ? '' : (l.note || 'Listen plays node 1921.') + last, cls = l.pick !== 'node' ? '' : l.note ? 'warn' : 'ok';
+  if ($('lf-state').textContent !== text || $('lf-state').className !== (cls ? 'msg ' + cls : 'msg')) note('lf-state', cls, text);
+}
+async function lfSet() {
+  const pick = $('lf-pick').value;
+  lfBusy = true;
+  $('lf-pick').disabled = true;
+  try { setMsg('lf-msg', await post('/api/config', {listen_from: pick})); }
+  finally { lfBusy = false; $('lf-pick').disabled = false; }
+  $('lf-pick').blur();
+  pollStatus();
+}
+
 async function nodeEnable() {
   const n = $('nd-select').value;
   if (!n) return;
@@ -14573,6 +14777,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('c-connect').addEventListener('click', favConnect);
   $('c-disc').addEventListener('click', () => linksDisconnect('c-msg'));
   $('nd-enable').addEventListener('click', nodeEnable);
+  $('lf-pick').addEventListener('change', lfSet);
   $('nd-disable').addEventListener('click', nodeDisable);
   $('nd-refresh').addEventListener('click', loadNode);
   $('tx-add').addEventListener('click', txEnable);
@@ -15009,6 +15214,10 @@ talkgroup, as Node Controller does. Leave a password empty to keep the saved one
 <button id="nd-disable" class="btn" type="button">Remove</button>
 <button id="nd-refresh" class="btn" type="button">Refresh</button></div>
 <div id="nd-msg" class="msg"></div>
+<div class="row"><label>Listen from <select id="lf-pick"><option value="main">Main feed (as now)</option><option value="node">Node 1921</option></select></label></div>
+<p class="muted small">Node 1921 is the way Pi-Piper and Node Recorder get their audio. You may not hear your own transmissions or some IDs through it; <b>Compare feeds</b>, below, shows what it carries. If node 1921 drops off or goes silent, Listen goes back to the main feed by itself.</p>
+<div id="lf-msg" class="msg"></div>
+<div id="lf-state" class="msg" role="status"></div>
 <table>
 <tr><th>Line added</th><td><code id="nd-line">-</code></td></tr>
 <tr><th>Feeder</th><td id="nd-feeder">-</td></tr>

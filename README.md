@@ -181,7 +181,7 @@ It is optional.
 - **On its own:**
 
   ```
-  sudo python3 nodetalker_v0_17_22_20261226.py --install
+  sudo python3 nodetalker_v0_17_23_20261226.py --install
   ```
 
 Then:
@@ -560,7 +560,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `instmon_v2_131_0_20261226.py` | common |
 | `wifimon_v5_70_0_20261224.py` | common |
 | `44helper_v0_1_119_20261225.py` | common |
-| `nodetalker_v0_17_22_20261226.py` | common |
+| `nodetalker_v0_17_23_20261226.py` | common |
 | `noderecorder_v0_26_0_20261226.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
 | `pibrary_v0_19_0_20261226.py` | common |

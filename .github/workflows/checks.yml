@@ -254,6 +254,8 @@ jobs:
         run: python3 ci/test_nodetalker_keyups.py
       - name: Node Talker feed comparison tests
         run: python3 ci/test_nodetalker_feedcheck.py
+      - name: Node Talker listen from tests
+        run: python3 ci/test_nodetalker_listenfrom.py
       - name: Node Talker internet access tests
         run: python3 ci/test_nodetalker_internet.py
       - name: SysMon SVX tab tests
