@@ -1,6 +1,15 @@
 # Pi-Piper TTS changelog
 
-Current file: `piper_dashboard_v0_10_4_20261224.py`.
+Current file: `piper_dashboard_v0_10_5_20261226.py`.
+
+## 0.10.5 (2026-12-26)
+
+Talk tab Phrases side bar. This is a release.
+
+- **The help text and the Side bar size slider moved to the bottom** of the Phrases card.
+- **The side bar size is saved on the node** (`piper_layout.json`, beside the phrases), so every browser and address shows the same size. Until it is first saved there, the size the browser remembers is used.
+- **The phrase buttons fit without a scroll bar.** The page picks the largest text (18 down to 11 px) and one to three columns that fit the card. A scroll bar comes back only when they do not fit even at 11 px. On a phone the card shows at full height.
+- **Call them** sits beside the call sign box, to make room.
 
 ## 0.10.4 (2026-12-24)
 

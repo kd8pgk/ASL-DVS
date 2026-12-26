@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-VERSION = "0.10.4"
+VERSION = "0.10.5"
 
 import argparse
 import configparser
@@ -1726,14 +1726,15 @@ a { color: var(--blue); }
 .qsobank{margin-top:.3rem;padding-bottom:.45rem;border-bottom:1px solid var(--border)}
 .qsobank input,.qsobank select{width:100%}
 .qsobank select{margin-top:.35rem}
-.qsobank .quickrow button{grid-column:1/-1}
+.theirrow{display:flex;gap:.4rem}.theirrow input{flex:1 1 0}.theirrow button{flex:none;width:auto;margin:0;padding:.3rem .6rem;font-size:.8rem;text-transform:none}
 .quickrow button{padding:.3rem .2rem;letter-spacing:0;overflow-wrap:normal;font-size:var(--fs-sm)}
-.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:minmax(0,1fr)}
-.quickcol.wide .quickrow,.quickcol.wide .phgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
-.quickcol .quickrow button,.quickcol .phgrid button{font-size:clamp(11px,4.4cqw,22px)}
-.barctl{display:grid;gap:.1rem;margin:.3rem 0}.barctl label{margin:.2rem 0 0}.barctl input{width:100%;margin:0}
-.phscroll{flex:1;min-height:6rem;overflow-y:auto;padding-right:.2rem}
-@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}#qs,label[for=qs]{display:none}.quickcol.wide .quickrow,.quickcol.wide .phgrid{grid-template-columns:minmax(0,1fr)}.phscroll{max-height:14rem}.msgs{height:45vh;flex:none}}
+.quickcol .quickrow,.quickcol .phgrid{grid-template-columns:repeat(var(--phcols,2),minmax(0,1fr));gap:.28rem .35rem;margin-top:.28rem}
+.quickcol .quickrow button,.quickcol .phgrid button{font-size:var(--phfont,15px);line-height:1.15;padding:.3em;letter-spacing:0;text-transform:none;overflow-wrap:normal;transition:filter .14s,box-shadow .14s}
+.quickcol.brk .phscroll button{overflow-wrap:anywhere}
+#phnote{font-size:.8rem}.qsobank{margin-top:0}.qsobank label{margin-top:0}
+.barctl{flex:none;margin-top:.45rem;padding-top:.4rem;border-top:1px solid var(--border)}.barctl label{margin:.4rem 0 .1rem}.barctl input{width:100%;margin:0;padding:0}
+.phscroll{flex:1;min-height:0;overflow-y:hidden}.quickcol.over .phscroll{overflow-y:auto;padding-right:.2rem}
+@media (max-width:700px){#pg-talk:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;row-gap:.55rem;height:auto!important}.quickcol{order:2}#qs,label[for=qs]{display:none}.phscroll{flex:none;overflow:visible}.msgs{height:45vh;flex:none}}
 </style></head><body>
 <div id="lg" class="lg-screen" hidden>
 <form class="lg-card" id="lgform">
@@ -1857,18 +1858,17 @@ a { color: var(--blue); }
 <div id="pg-talk" hidden>
 <div class="quickcol">
 <fieldset><legend>Phrases</legend>
-<div class="small" id="phnote">Buttons only fill the message box. Scroll for more; set them on Settings.</div>
-<div class="barctl">
-<label for="qs">Side bar size</label><input id="qs" type="range" min="40" max="100" step="1" value="75">
-</div>
 <div class="qsobank">
-<label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><input id="qso-their" type="text" maxlength="12" autocomplete="off">
-<div class="quickrow"><button id="their-call" class="sec" type="button">Call them</button></div>
+<label for="qso-their" id="their-label">Their call sign (fills from incoming text)</label><div class="theirrow"><input id="qso-their" type="text" maxlength="12" autocomplete="off"><button id="their-call" class="sec" type="button">Call them</button></div>
 <select id="qcodes" aria-label="Q codes"><option value="">Q codes...</option></select>
 </div>
 <div class="phscroll">
 <div id="quickbtns" class="quickrow"></div>
 <div id="phbtns" class="phgrid"></div>
+</div>
+<div class="barctl">
+<div class="small" id="phnote" role="status">Buttons only fill the message box. Set them on Settings.</div>
+<label for="qs">Side bar size</label><input id="qs" type="range" min="40" max="100" step="1" value="75">
 </div>
 </fieldset>
 </div>
@@ -3019,6 +3019,7 @@ function showPhrases() {
   $('cf-qth').value = phData.qth;
   $('cf-grid').value = phData.grid;
   for (let n = 0; n < PHRASE_SLOTS; n++) $('ph' + n).value = phData.phrases[n] || '';
+  fitPhrases();
 }
 async function loadPhrases() {
   const j = await getJSON('/api/phrases');
@@ -3101,18 +3102,66 @@ function fitTalk() {
   const el = $('pg-talk');
   if (el.hidden) return;
   el.style.height = Math.max(document.querySelector('.talkfoot').offsetHeight + 280, window.innerHeight - el.getBoundingClientRect().top - window.scrollY - 64) + 'px';
+  fitPhrases();
+}
+function fitPhrases() {
+  const col = document.querySelector('.quickcol');
+  const box = document.querySelector('.phscroll');
+  if ($('pg-talk').hidden) return;
+  col.classList.remove('over', 'brk');
+  const use = (cols, font) => {
+    col.style.setProperty('--phcols', cols);
+    col.style.setProperty('--phfont', font + 'px');
+  };
+  if (window.matchMedia('(max-width:700px)').matches) {
+    use(2, 15);
+    col.classList.add('brk');
+    return;
+  }
+  const buttons = [...box.querySelectorAll('button')];
+  for (const cut of [false, true]) {
+    col.classList.toggle('brk', cut);
+    for (let font = 18; font >= 11; font -= 0.5) {
+      for (const cols of [1, 2, 3]) {
+        use(cols, font);
+        if (box.scrollHeight <= box.clientHeight && (cut || buttons.every(b => b.scrollWidth <= b.clientWidth))) return;
+      }
+    }
+  }
+  use(2, 11);
+  col.classList.add('over');
 }
 window.addEventListener('resize', fitTalk);
+let sideMoved = false;
 function sideSize(value) {
-  $('pg-talk').style.setProperty('--qs', value / 100);
-  document.querySelector('.quickcol').classList.toggle('wide', value > 75);
+  $('qs').value = value;
+  $('pg-talk').style.setProperty('--qs', Number($('qs').value) / 100);
+  fitPhrases();
 }
-try { $('qs').value = localStorage.getItem('piperBarSize') || '75'; } catch (e) {}
-sideSize(Number($('qs').value));
-$('qs').oninput = () => {
-  sideSize(Number($('qs').value));
+try { sideSize(localStorage.getItem('piperBarSize') || '75'); } catch (e) { sideSize('75'); }
+function keepSide() {
   try { localStorage.setItem('piperBarSize', $('qs').value); } catch (e) {}
+}
+$('qs').oninput = () => {
+  sideMoved = true;
+  sideSize($('qs').value);
+  keepSide();
 };
+$('qs').onchange = async () => {
+  try {
+    await post('/api/layout', { bar: Number($('qs').value) });
+    $('phnote').textContent = PHRASE_HELP;
+  } catch (e) {
+    $('phnote').textContent = 'Side bar size not saved on the node: ' + e.message;
+  }
+};
+async function loadLayout() {
+  const j = await getJSON('/api/layout');
+  if (j.bar === null || sideMoved) return;
+  sideSize(j.bar);
+  keepSide();
+}
+new ResizeObserver(fitPhrases).observe(document.querySelector('.phscroll'));
 new ResizeObserver(fitTalk).observe(document.querySelector('.talkfoot'));
 const hdr = document.querySelector('header');
 new ResizeObserver(() => document.documentElement.style.setProperty('--hdrh', hdr.offsetHeight + 'px')).observe(hdr);
@@ -3300,6 +3349,7 @@ $('logout').onclick = async () => {
     await loadFiles();
     await loadOutputs();
     await loadPhrases();
+    await loadLayout();
   } catch (e) {
     setStatus('Load failed: ' + e.message, true);
   }
@@ -3462,6 +3512,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_config_get()
         elif path == "/api/phrases":
             self._json(200, read_phrases())
+        elif path == "/api/layout":
+            self._json(200, read_layout())
         elif path == "/api/level":
             query = parse_qs(urlparse(self.path).query)
             quiet, floor = query.get("quiet", [""])[0], query.get("floor", [""])[0]
@@ -3548,6 +3600,16 @@ class Handler(BaseHTTPRequestHandler):
                 _atomic_write(phrases_path(), json.dumps(data), 0o644)
             except OSError as e:
                 return self._json(500, {"message": "could not save the phrases: %s" % e})
+            return self._json(200, dict(data, ok=True))
+        if path == "/api/layout":
+            try:
+                data = clean_layout(json.loads(raw.decode("utf-8")))
+            except ValueError as e:
+                return self._json(400, {"message": str(e)})
+            try:
+                _atomic_write(layout_path(), json.dumps(data), 0o644)
+            except OSError as e:
+                return self._json(500, {"message": "could not save the side bar size: %s" % e})
             return self._json(200, dict(data, ok=True))
         if path == "/api/rx/pause":
             try:
@@ -4859,6 +4921,22 @@ def run_selftests():
             finally:
                 M.CONFIG_PATH = saved
 
+        def test_side_bar_size_is_saved_on_the_node(self):
+            saved = M.CONFIG_PATH
+            M.CONFIG_PATH = os.path.join(tempfile.mkdtemp(), "piper_dashboard.conf")
+            try:
+                self.assertEqual(self.call("GET", "/api/layout", auth=False)[0], 401)
+                self.assertIsNone(self.call("GET", "/api/layout")[1]["bar"])
+                for bad in ({"bar": 39}, {"bar": 101}, {"bar": "60"}, {"bar": True}, {}, []):
+                    self.assertEqual(self.call("POST", "/api/layout", bad)[0], 400, bad)
+                self.assertEqual(self.call("POST", "/api/layout", {"bar": 60})[0], 200)
+                self.assertEqual(self.call("GET", "/api/layout")[1]["bar"], 60)
+                with open(M.layout_path(), "w") as fh:
+                    fh.write("broken")
+                self.assertIsNone(self.call("GET", "/api/layout")[1]["bar"])
+            finally:
+                M.CONFIG_PATH = saved
+
         def test_radio_tx_goes_to_node_talker(self):
             got = []
             saved = M.talker_call
@@ -5159,6 +5237,25 @@ def read_phrases():
         return dict(clean_phrases(data.get("call"), data.get("phrases"), data.get("name"), data.get("qth"), data.get("grid")), saved=True)
     except (OSError, ValueError, AttributeError):
         return {"call": "", "name": "", "qth": "", "grid": "", "phrases": [], "saved": False}
+
+
+def layout_path():
+    return os.path.join(os.path.dirname(CONFIG_PATH), "piper_layout.json")
+
+
+def clean_layout(data):
+    bar = data.get("bar") if isinstance(data, dict) else None
+    if type(bar) is not int or not 40 <= bar <= 100:
+        raise ValueError("the side bar size is 40 to 100")
+    return {"bar": bar}
+
+
+def read_layout():
+    try:
+        with open(layout_path(), encoding="utf-8") as fh:
+            return clean_layout(json.load(fh))
+    except (OSError, ValueError):
+        return {"bar": None}
 
 
 def config_text(v, text=""):
