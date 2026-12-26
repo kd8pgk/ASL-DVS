@@ -6799,10 +6799,10 @@ class Handler(BaseHTTPRequestHandler):
         if self._wan_refused():
             return
         path = urllib.parse.urlsplit(self.path).path
-        if path == "/api/local/callers":
-            self.local_callers()
-            return
         body = self._read_json()
+        if path == "/api/local/callers":
+            self.local_callers(body or {})
+            return
         if self.headers.get("X-Requested-With") != "XMLHttpRequest":
             self._json(403, {"ok": False, "error": "Missing X-Requested-With header."})
             return
@@ -6819,16 +6819,14 @@ class Handler(BaseHTTPRequestHandler):
         key = _read_nc_key()
         if peer is None or not peer.is_loopback or self._proxied() or len(key) < 32 or not sent \
                 or not secrets.compare_digest(sent.encode("utf-8", "replace"), key.encode("ascii", "replace")):
-            self.close_connection = True
             log_event("Local API: refused a request from %s" % self._ip(), "warn")
             self._json(403, {"ok": False, "error": "Forbidden"})
             return False
         return True
 
-    def local_callers(self):
+    def local_callers(self, body):
         if not self._local_allowed():
             return
-        body = self._read_json() or {}
         since = body.get("since")
         CALLERS.ask(body.get("nodes"))
         with HUB.lock:

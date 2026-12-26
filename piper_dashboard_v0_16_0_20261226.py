@@ -9415,7 +9415,7 @@ def run_selftests():
                 ear.settle()
                 self.assertEqual(ear.items[2]["by"]["call"], "N8FAL")
                 ear.finder.follow_up = lambda text: ear.items[-1].update(by={"call": "N8FAL", "rank": 2}) or "Net up fail (N8FAL?)"
-                ear.held = (9, now + 20, loud)
+                ear.repeats, ear.held = False, (9, now + 20, loud)
                 ear.step()
                 self.assertEqual(ear.items.pop()["text"], "Net up fail (N8FAL)")
                 answers["nodetalker"] = None
