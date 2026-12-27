@@ -16,4 +16,4 @@ The first version: a page that turns a Baofeng DM-1701 with RadioFoundry firmwar
 - The hotspot programs run without root, and get their settings files from systemd.
 - Login, sessions, certificate, launcher and look are the suite's shared ones. Port 8988, https.
 - Not in this version: other networks, favorites, tuning from the page, and Last Heard.
-- **Not tested yet on a Pi or with a radio.** DMRGateway was built and signed in to a stand-in BrandMeister server, with calls passed both ways. MMDVMHost has not been run with this tool: its settings file and the log lines the page reads follow its published examples.
+- **Not tested yet on a Pi or with a radio.** DMRGateway was built by the Install card and signed in to a stand-in BrandMeister server, with calls passed both ways, and the services ran under systemd. MMDVMHost itself has not been run with this tool: a stand-in took its place, and its settings file and the log lines the page reads follow its published examples.

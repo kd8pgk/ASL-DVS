@@ -1649,6 +1649,8 @@ def job_steps(job, radio, units):
                 state = "ok"
             if state == "ok" and job["commits"].get(key):
                 note = "%s, version %s" % (note, job["commits"][key][:7])
+        elif key == "tools" and hotspot_complete() and state not in ("fail", "stop"):
+            state = "ok"
         elif key == "boot":
             on = [units.get(name, {}).get("enabled") for name in (HOST_UNIT, NET_UNIT)]
             if hotspot_complete() and all(on):
@@ -1711,14 +1713,21 @@ def job_start(action):
     return 200, "Resetting." if action == "reset" else "Started. This takes a while on a Pi Zero 2 W. You can close this page."
 
 
+def stop_text(action):
+    if action == "rebuild":
+        return "Stopped. The installed programs were left alone. Reset clears what the build left."
+    return "Stopped. Install carries on from the last finished step. Reset clears it."
+
+
 def job_stop():
-    if not job_now()["running"]:
+    job = job_now()
+    if not job["running"]:
         return 409, "Nothing is running."
     done = _systemctl("stop", JOB_UNIT + ".service", timeout=60)
     if done.returncode != 0:
         return 500, "It could not be stopped: " + (done.stderr or done.stdout).strip()[-300:]
     log_event("Hotspot programs: stopped from the page")
-    return 200, "Stopped. Install carries on from the last finished step. Reset clears it."
+    return 200, stop_text(job["action"])
 
 
 class JobError(Exception):
@@ -1884,7 +1893,7 @@ def step_build(job, key):
     if code != 0:
         job.log.flush()
         if re.search(r"\bKilled\b|out of memory|virtual memory exhausted", _tail(JOB_LOG, 6000)):
-            raise JobError("The Pi ran out of memory while building %s. Stop other programs, then press Install again." % prog["name"])
+            raise JobError("The Pi ran out of memory while building %s. Stop other programs, then try again." % prog["name"])
         raise JobError("%s did not build. The output says why." % prog["name"])
     made = os.path.join(src, prog["name"])
     if os.path.islink(made) or not os.path.isfile(made):
@@ -1931,7 +1940,7 @@ def hotspot_job(action):
     job = Job(action)
 
     def _on_stop(signum, frame):
-        raise JobStopped("Stopped. Install carries on from the last finished step. Reset clears it.")
+        raise JobStopped(stop_text(action))
 
     signal.signal(signal.SIGTERM, _on_stop)
     signal.signal(signal.SIGINT, _on_stop)
@@ -2300,17 +2309,17 @@ def service_action(unit, action):
         return 400, "That service can't do that."
     if unit == SERVICE_NAME:
         log_event("Restart of this page asked for")
-        done = _systemctl("--no-block", "restart", unit)
-    else:
-        if unit_owner(unit) != "ours":
-            return 409, "That service is not installed yet."
-        if action != "stop":
-            missing = settings_missing(settings_now())
-            if missing:
-                return 409, "Add %s first." % _spell(missing)
-            write_hotspot_files(settings_now())
-        done = _systemctl(action, unit)
-        log_event("%s: %s" % (unit, action))
+        threading.Timer(0.5, _systemctl, ("--no-block", "restart", unit)).start()
+        return 200, "This page is restarting."
+    if unit_owner(unit) != "ours":
+        return 409, "That service is not installed yet."
+    if action != "stop":
+        missing = settings_missing(settings_now())
+        if missing:
+            return 409, "Add %s first." % _spell(missing)
+        write_hotspot_files(settings_now())
+    done = _systemctl(action, unit)
+    log_event("%s: %s" % (unit, action))
     if done.returncode != 0:
         return 500, "systemctl %s failed: %s" % (action, (done.stderr or done.stdout).strip()[-200:])
     return 200, {"start": "Started.", "restart": "Restarting.", "stop": "Stopped."}[action]
@@ -2322,7 +2331,7 @@ def power_action(action):
         return 400, "Pick Restart or Shut down."
     log_event("The page asked for %s" % verb, "warn")
     done = _systemctl("--no-block", verb)
-    if done.returncode != 0:
+    if done.returncode > 0:
         return 500, "The Pi refused: %s" % (done.stderr or done.stdout).strip()[-200:]
     return 200, "The Pi is restarting." if verb == "reboot" else "The Pi is shutting down. Wait for its light to stop before you pull the plug."
 
@@ -2530,7 +2539,7 @@ def system_view():
             "mem": {"total": mem.get("MemTotal", 0), "used": max(0, mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)),
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
-            "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips()][:4],
+            "services": rows, "net": {"link": wifi_state(), "ips": [str(ip) for ip in tls_lan_ips() if not ipaddress.ip_address(str(ip)).is_loopback][:4],
                                       "reach": reach_state(settings["bm"]["server"])},
             "sd": sd_state()}
 
@@ -2568,7 +2577,7 @@ _TLS_NOTE = ""
 
 
 def _csp(nonce):
-    return ("default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; "
+    return ("default-src 'self'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; "
             "img-src 'self' data:; font-src data:; connect-src 'self'; frame-ancestors 'none'; "
             "base-uri 'none'; object-src 'none'; form-action 'self'")
 
@@ -2982,7 +2991,7 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .meter .bar{height:6px;margin:8px 0 6px;border-radius:3px;background:var(--bg);overflow:hidden}
 .meter .bar i{display:block;height:6px;border-radius:3px;background:var(--green)}
 .meter small{font-size:13px;color:var(--soft)}
-.svc{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(90px,1fr) minmax(90px,1fr) auto;gap:6px 12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
+.svc{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(80px,1fr) minmax(80px,1fr) 176px;gap:6px 12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
 .svc:last-child{border-bottom:0}
 .svc .acts{flex-wrap:nowrap}.svc .acts .btn{flex:1 1 auto}
 .svc b{display:block}.svc small{font-size:13px;color:var(--soft)}
@@ -3197,7 +3206,7 @@ $("bforget").addEventListener("click",async()=>{if(!await ask("Forget the passwo
 const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
 $("in-go").addEventListener("click",()=>job($("in-go"),"install"));
 $("in-check").addEventListener("click",()=>act($("in-check"),async()=>{drawStatus(await api("/api/status"));return{message:status.radio?"Checked. The radio is there.":"Checked. No radio found."};}));
-$("in-stop").addEventListener("click",async()=>{if(await ask("Stop the install?","The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
+$("in-stop").addEventListener("click",async()=>{const again=status&&status.install.action==="rebuild";if(await ask(again?"Stop the build?":"Stop the install?",again?"The programs that are installed now stay as they are.":"The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
 $("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It gets the newest MMDVMHost and builds both programs. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
 $("in-reset").addEventListener("click",async()=>{const whole=status&&status.install.complete;if(await ask("Reset the install?",whole?"It removes what the last build left behind. The installed programs and your settings stay.":"It removes the half-built programs and their services, and sets the steps back to Not run. Your settings stay.","Reset","red"))job($("in-reset"),"reset");});
 $("inout").addEventListener("toggle",()=>{outOpen=false;if($("inout").open)loadOut();});

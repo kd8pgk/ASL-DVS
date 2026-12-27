@@ -275,6 +275,13 @@ class Units(Base):
         self.assertEqual(self.m.service_action("mmdvmhost.service", "start"), (200, "Started."))
         self.assertEqual(self.calls, [("start", "mmdvmhost.service")])
         self.assertEqual(self.m.service_action("dmrgate.service", "stop")[0], 400)
+        self.calls.clear()
+        self.assertEqual(self.m.service_action("dmrgate.service", "restart"), (200, "This page is restarting."))
+        self.assertEqual(self.calls, [])
+        end = time.time() + 5
+        while time.time() < end and not self.calls:
+            time.sleep(0.05)
+        self.assertEqual(self.calls, [("--no-block", "restart", "dmrgate.service")])
         self.assertEqual(self.m.service_action("ssh.service", "restart")[0], 400)
         self.assertEqual(self.m.power_action("halt")[0], 400)
 
@@ -311,7 +318,7 @@ class Status(Base):
         self.installed()
         s = self.m.status_view()
         self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password to go on the air.")
-        self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "", "ok", "ok", "wait"])
+        self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "ok", "ok", "ok", "wait"])
         self.fill()
         self.assertIn("Plug the DM-1701 into the Pi", self.m.status_view()["next"])
         self.plug_in()
@@ -608,6 +615,7 @@ class Web(Base):
             code, reply = self.call("GET", path)
             self.assertEqual((code, reply["ok"]), (200, True), path)
         self.assertEqual(self.call("GET", "/api/log?which=zz")[0], 400)
+        self.assertFalse([ip for ip in self.call("GET", "/api/system")[1]["net"]["ips"] if ip.startswith("127.")])
 
     def test_settings_errors_have_a_message(self):
         code, reply = self.call("POST", "/api/settings", {"radio": {"freq": "1"}})
