@@ -26,6 +26,7 @@ TOOLS = [(ts.SERVERS[key]["file"], unit, f"/usr/local/bin/{unit}.py") for key, u
     ("pibrary", "pibrary"),
     ("nodemon", "nodemon"),
     ("lastheard", "lastheard"),
+    ("dmrgate", "dmrgate"),
     ("piper_dashboard", "piper_dashboard"),
 )]
 

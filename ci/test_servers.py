@@ -58,6 +58,10 @@ SERVERS = {
                   "plain_loopback": True, "error_keys": ("message",),
                   "dirs_env": {"LASTHEARD_CONFIG_DIR": "config", "LASTHEARD_RUN_DIR": "run", "LASTHEARD_ABINFO_DIR": "ab"},
                   "files_env": {"LASTHEARD_RPT_CONF": "run/rpt.conf", "LASTHEARD_AMI_CONF": "run/manager.conf"}},
+    "dmrgate": {"file": "dmrgate_v0_1_0_20261227.py", "port": 8988, "scheme": "https", "health": "/api/health",
+                "plain_loopback": True, "error_keys": ("message",),
+                "dirs_env": {"DMRGATE_CONFIG_DIR": "config", "DMRGATE_RUN_DIR": "run", "DMRGATE_STATE_DIR": "state",
+                             "DMRGATE_PROGRAM_DIR": "programs", "DMRGATE_UNIT_DIR": "units"}},
 }
 for _spec in SERVERS.values():
     _spec.setdefault("health", "/healthz")
@@ -85,6 +89,7 @@ PUBLIC_BY_DESIGN = {
     "piper_dashboard": {"/api/status"},
     "nodemon": {"/api/health", "/api/whoami"},
     "lastheard": {"/api/health", "/api/whoami"},
+    "dmrgate": {"/api/health", "/api/whoami"},
 }
 
 
