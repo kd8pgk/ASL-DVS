@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+from __future__ import annotations
 import argparse
+import base64
+import datetime as _dt
 import glob
+import hashlib
 import ipaddress
 import json
 import os
 import pwd
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -17,13 +22,15 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import zlib
 from collections import OrderedDict, deque
 from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 DATE_STR = "2026-12-27"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -44,7 +51,7 @@ PROGRAM_DIR = os.environ.get("DMRGATE_PROGRAM_DIR", "/usr/local/lib/asl_dvs/dmrg
 UNIT_DIR = os.environ.get("DMRGATE_UNIT_DIR", _SYSTEMD_UNIT_DIR)
 UNIT_DIRS = (UNIT_DIR, "/lib/systemd/system", "/usr/lib/systemd/system")
 JOB_PATH = os.path.join(STATE_DIR, "install.json")
-JOB_LOG = os.path.join(STATE_DIR, "install.log")
+PROGRESS_PATH = os.path.join(RUN_DIR, "install.progress")
 DVS_PATH = os.path.join(STATE_DIR, "dvswitch.json")
 DVS_UNITS = ("analog_bridge.service", "Analog_Bridge.service", "mmdvm_bridge.service", "MMDVM_Bridge.service",
              "md380-emu.service", "stfu.service", "STFU.service", "ysfgateway.service", "ysfparrot.service", "p25gateway.service",
@@ -72,8 +79,8 @@ HOST_UDP = 62052
 GATE_UDP = 62051
 BM_NAME = "BrandMeister"
 BM_SERVERS = ("3102.master.brandmeister.network", "3103.master.brandmeister.network", "3104.master.brandmeister.network")
-KNOWN_NETS = ((BM_NAME, BM_SERVERS[2]), ("TGIF", "tgif.network"), ("FreeDMR", ""), ("FreeSTAR", ""), ("ADN", ""), ("QuadNet", ""),
-              ("AmComm", ""), ("Ham United", ""))
+NET_HINTS = ((BM_NAME, BM_SERVERS[2]), ("TGIF", "tgif.network"), ("FreeDMR", ""), ("FreeSTAR", ""), ("ADN", ""), ("QuadNet", ""),
+             ("AmComm", ""), ("Ham United", ""))
 PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3)
 FAV_MAX = 60
 DMR_NET_MAX = 10
@@ -107,6 +114,7 @@ STEPS = OrderedDict([
     ("boot", ("Start at boot", "Both services on")),
 ])
 BUILD_FREE_MB = 500
+BUILD_STALL_SEC = 900
 RETRY_SEC = 10
 
 _LAUNCHER_PATH = "/usr/local/bin/asl_dvs_launch.py"
@@ -1557,7 +1565,7 @@ def _text(value, limit=200):
     return str(value).strip()[:limit]
 
 
-def _pick(value, allowed, what):
+def _choice(value, allowed, what):
     if isinstance(value, bool):
         raise SettingsError("Pick %s from the list." % what)
     try:
@@ -1588,13 +1596,13 @@ def check_radio(body, cur):
     if "freq" in body:
         new["freq"] = check_freq(body["freq"])
     if "cc" in body:
-        new["cc"] = _pick(body["cc"], range(16), "the color code")
+        new["cc"] = _choice(body["cc"], range(16), "the color code")
     if "power" in body:
-        new["power"] = _pick(body["power"], range(len(POWERS)), "the transmit power")
+        new["power"] = _choice(body["power"], range(len(POWERS)), "the transmit power")
     if "cwid" in body:
-        new["cwid"] = _pick(body["cwid"], CW_MINUTES, "how often the call sign is sent")
+        new["cwid"] = _choice(body["cwid"], CW_MINUTES, "how often the call sign is sent")
     if "limit" in body:
-        new["limit"] = _pick(body["limit"], LIMITS, "the longest transmission")
+        new["limit"] = _choice(body["limit"], LIMITS, "the longest transmission")
     if "call" in body:
         call = _text(body["call"], 20).upper()
         if not CALL_RE.match(call):
@@ -1649,7 +1657,7 @@ def put_net(nets, raw, was=""):
         net = _norm_net({"name": raw.get("name"), "address": address, "password": word or "-", "url": raw.get("url")})
     except ValueError as exc:
         raise SettingsError("%s." % exc)
-    net.update(password=word, prefix=_pick(raw.get("prefix", 0), range(10), "the prefix"), on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
+    net.update(password=word, prefix=_choice(raw.get("prefix", 0), range(10), "the prefix"), on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
     others = [n for n in nets if n is not old]
     if find_net(others, net["name"]):
         raise SettingsError("%s is already in the list." % net["name"])
@@ -2176,6 +2184,28 @@ def job_leftovers(job):
     return pieces or os.path.isdir(PROGRAM_DIR) or any(unit_owner(name) == "ours" for name in (HOST_UNIT, NET_UNIT))
 
 
+def step_log(key):
+    return os.path.join(STATE_DIR, "install-%s.log" % key)
+
+
+def step_stamp(key):
+    try:
+        st = os.stat(step_log(key))
+    except OSError:
+        return ""
+    return "%d.%d" % (st.st_mtime_ns, st.st_size) if st.st_size else ""
+
+
+def job_progress(job):
+    if not job["running"]:
+        return ""
+    try:
+        with open(PROGRESS_PATH, encoding="utf-8") as fh:
+            return fh.read(2000)
+    except OSError:
+        return ""
+
+
 def job_steps(job, radio, units):
     out = []
     for key, (name, note) in STEPS.items():
@@ -2199,7 +2229,7 @@ def job_steps(job, radio, units):
             elif hotspot_complete() and state not in ("fail", "stop"):
                 state = "wait"
                 note = "Starts when your settings are saved"
-        out.append({"key": key, "name": name, "note": note, "state": state})
+        out.append({"key": key, "name": name, "note": note, "state": state, "log": step_stamp(key)})
     return out
 
 
@@ -2227,6 +2257,7 @@ def job_spawn(action):
 
 
 _JOB_START = threading.Lock()
+NO_RESET = "There is nothing to reset. A working install is never touched."
 
 
 def job_start(action):
@@ -2236,7 +2267,7 @@ def job_start(action):
             return 409, "The install is running."
         if action == "reset":
             if not job_leftovers(job):
-                return 409, "There is nothing to reset. A working install is never touched."
+                return 409, NO_RESET
         else:
             why = other_hotspot()
             if why:
@@ -2279,6 +2310,232 @@ class JobStopped(JobError):
     pass
 
 
+def stream_job(argv, line_cb, status_cb, timeout=1800, env=None, stall=20):
+    import codecs
+    import os
+    import re
+    import select
+    import signal
+    import subprocess
+    import time
+    status_re = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
+    argv = list(argv)
+    if argv and os.path.basename(argv[0]) == "apt-get":
+        argv[1:1] = ["-o", "APT::Status-Fd=1"]
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    except OSError as exc:
+        line_cb("could not run %s: %s" % (argv[0], exc))
+        return 127
+    fd = proc.stdout.fileno()
+    decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+    start = moved = time.monotonic()
+    pending, pct, shown, timed_out = "", None, 0.0, False
+    while True:
+        ready = select.select([fd], [], [], 1.0)[0]
+        now = time.monotonic()
+        if ready:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            parts = re.split(r"[\r\n]", pending + decode(chunk))
+            pending = parts.pop()
+            for line in parts:
+                m = status_re.match(line)
+                if m:
+                    if int(m.group(1)) != pct:
+                        pct, moved = min(100, int(m.group(1))), now
+                elif line.strip():
+                    moved = now
+                    line_cb(line)
+        elif proc.poll() is not None:
+            break
+        if now - shown >= 1.0:
+            shown = now
+            text = "\u25b6 "
+            if pct is not None:
+                full = pct // 5
+                text += "\u2588" * full + "\u2591" * (20 - full) + " %d%%  " % pct
+            text += "%d s" % (now - start)
+            if now - moved >= stall:
+                text += "  No data for %d s. It may have stalled." % (now - moved)
+            status_cb(text, pct)
+        if now - start > timeout:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            break
+    if pending.strip() and not status_re.match(pending):
+        line_cb(pending)
+    proc.stdout.close()
+    rc = proc.wait()
+    status_cb("", None)
+    if timed_out:
+        line_cb("timed out after %d s and was stopped" % timeout)
+        return 124
+    return rc
+
+
+_APT_DIRS = ("/var/cache/apt/archives", "/var/cache/apt/archives/partial", "/var/lib/apt/lists/partial")
+_APT_NEED_RE = re.compile(r"^(?:Need to get|\s*Download size:)\s+([\d.,]+) ?([kMGT]?)B(?: ?/ ?[\d.,]+ ?[kMGT]?B)?(?: of archives.*)?$")
+_APT_COUNT_RE = re.compile(r"^(\d+) upgraded, (\d+) newly installed, (?:(\d+) reinstalled, )?(?:\d+ downgraded, )?\d+ to remove")
+_APT_GET_RE = re.compile(r"^(?:Get|Hit|Ign|Err):(\d+) ")
+_APT_STALL_SEC = 20
+_DPKG_PROGRESS_RE = re.compile(r"^\(Reading database \.\.\.\s*(?:\d+%)?\s*$")
+
+
+def _apt_bytes(num: str, unit: str) -> float:
+    try:
+        return float(num.replace(",", "")) * 1000 ** " kMGT".index(unit or " ")
+    except ValueError:
+        return 0.0
+
+
+def _apt_size_text(n: float) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} kB"
+
+
+def _apt_bar(share: float) -> str:
+    full = int(min(1.0, max(0.0, share)) * 20)
+    return "\u2588" * full + "\u2591" * (20 - full) + f" {int(min(1.0, max(0.0, share)) * 100)}%"
+
+
+class _AptProgress:
+    def __init__(self, dirs: tuple = _APT_DIRS, now: float | None = None):
+        self.dirs = dirs
+        self.phase = ""
+        self.need = self.base = 0.0
+        self.steps = self.done = self.item = 0
+        self.files: list[str] = []
+        self.sizes = (0.0, 0.0)
+        self.trail: deque = deque()
+        self.moved = time.time() if now is None else now
+        self._measure()
+
+    def _measure(self) -> None:
+        sizes, files = [], []
+        for d in self.dirs:
+            total = 0.0
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        if not e.is_file(follow_symlinks=False) or e.name == "lock":
+                            continue
+                        st = e.stat(follow_symlinks=False)
+                        total += st.st_size
+                        if d == self.dirs[1]:
+                            files.append((st.st_mtime, e.name.split("_", 1)[0]))
+            except OSError:
+                total += 0.0
+            sizes.append(total)
+        self.sizes = (sizes[0] + sizes[1], sizes[2])
+        self.files = [name for _t, name in sorted(files, reverse=True)[:2]]
+
+    def _start(self, phase: str, now: float) -> None:
+        self.phase = phase
+        self.moved = now
+        self.trail.clear()
+
+    def feed(self, line: str, now: float) -> None:
+        line = line.rstrip()
+        m = _APT_COUNT_RE.match(line)
+        if m:
+            self.steps, self.done = 2 * sum(int(x or 0) for x in m.groups()), 0
+            return
+        m = _APT_NEED_RE.match(line)
+        if m:
+            self.need, self.base = _apt_bytes(m.group(1), m.group(2)), self.sizes[0]
+            self._start("get" if self.need > 0 else "", now)
+            return
+        m = _APT_GET_RE.match(line)
+        if m:
+            if not self.phase or self.phase == "set":
+                self._start("lists", now)
+            self.item, self.moved = int(m.group(1)), now
+        elif line.startswith("Fetched ") or line.startswith("Reading package lists"):
+            self.phase = "" if self.phase in ("get", "lists") else self.phase
+        elif line.startswith(("Unpacking ", "Setting up ")):
+            self.phase = "set"
+            self.done += 1
+
+    def text(self, now: float) -> str:
+        before = self.sizes
+        self._measure()
+        if self.sizes != before:
+            self.moved = now
+        idle = int(now - self.moved)
+        wait = f"\nNo data for {idle} s. The connection may have stopped." if idle >= _APT_STALL_SEC else ""
+        if self.phase == "lists":
+            return f"\u25b6 Downloading package lists: item {self.item}" + wait
+        if self.phase == "set" and self.steps:
+            return f"\u25b6 Installing {_apt_bar(self.done / self.steps)}  step {min(self.done, self.steps)} of {self.steps}"
+        if self.phase != "get":
+            return ""
+        got = min(self.need, max(0.0, self.sizes[0] - self.base))
+        self.trail.append((now, got))
+        while len(self.trail) > 2 and now - self.trail[0][0] > 10:
+            self.trail.popleft()
+        t0, b0 = self.trail[0]
+        rate = max(0.0, got - b0) / (now - t0) if now > t0 else 0.0
+        out = f"\u25b6 Downloading {_apt_bar(got / self.need)}  {_apt_size_text(got)} of {_apt_size_text(self.need)}"
+        if rate >= 100 and not wait:
+            left = int((self.need - got) / rate)
+            out += f"  {_apt_size_text(rate)}/s  " + (f"{left // 60} min {left % 60} s left" if left >= 60 else f"{left} s left")
+        return out + ("\n" + ", ".join(self.files) if self.files else "") + wait
+
+
+def _proc_table():
+    table = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+                stat = fh.read()
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                argv = [a.decode("utf-8", "replace") for a in fh.read().split(b"\0") if a]
+        except (OSError, ValueError, IndexError):
+            continue
+        table[pid] = (ppid, argv)
+    return table
+
+
+GIT_RE = re.compile(r"^(?:remote: )?(\w+ \w+): +(\d+)% \(")
+
+
+class GitProgress:
+    def __init__(self):
+        self.now = None
+
+    def feed(self, line, now):
+        found = GIT_RE.match(line)
+        if found:
+            self.now = (found.group(1), int(found.group(2)))
+        return bool(found) and not line.rstrip().endswith("done.")
+
+    def text(self, now):
+        return "\u25b6 %s %s" % (self.now[0], _apt_bar(self.now[1] / 100)) if self.now else ""
+
+
+class MakeProgress:
+    def __init__(self, total):
+        self.total = total
+        self.at = 0
+
+    def feed(self, line, now):
+        self.at += " -c " in line
+        return False
+
+    def text(self, now):
+        at = min(self.at, self.total)
+        return "\u25b6 Building %s  file %d of %d" % (_apt_bar((at - 1) / self.total), at, self.total) if at else ""
+
+
 class Job:
     def __init__(self, action):
         old = job_load()
@@ -2286,69 +2543,114 @@ class Job:
                           commits=old["commits"], versions=old["versions"])
         os.makedirs(STATE_DIR, mode=0o711, exist_ok=True)
         os.chmod(STATE_DIR, 0o711)
-        self.child = None
-        self.log = open(JOB_LOG, "w", encoding="utf-8")
-        os.chmod(JOB_LOG, 0o600)
+        os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
+        for path in glob.glob(os.path.join(glob.escape(STATE_DIR), "install*.log")):
+            os.remove(path)
+        self.log = None
+        self.shown = None
+        self.progress("")
         self.save()
 
     def save(self):
         job_save(self.state)
 
-    def say(self, text):
-        self.log.write("== %s  %s\n" % (time.strftime("%H:%M:%S"), text))
+    def start(self, key):
+        self.close()
+        self.path = step_log(key)
+        self.log = open(self.path, "w", encoding="utf-8")
+        os.chmod(self.path, 0o600)
+
+    def begin(self, step):
+        self.start(step)
+        self.mark(step, "run")
+        self.say(STEPS[step][0])
+
+    def write(self, text):
+        self.log.write(text + "\n")
         self.log.flush()
+
+    def say(self, text):
+        self.write("== %s  %s" % (time.strftime("%H:%M:%S"), text))
 
     def mark(self, step, state):
         self.state["steps"][step] = state
         self.save()
 
-    def run(self, cmd, cwd=None, builder=False, timeout=3600, quiet=False):
-        self.log.write("$ %s\n" % " ".join(cmd))
-        self.log.flush()
+    def progress(self, text):
+        if text != self.shown:
+            self.shown = text
+            atomic_write(PROGRESS_PATH, text, mode=0o600)
+
+    def setup(self, cmd, builder):
         env = dict(os.environ, DEBIAN_FRONTEND="noninteractive", GIT_TERMINAL_PROMPT="0", LC_ALL="C.UTF-8")
-        extra = {}
         if builder:
             env["HOME"] = BUILD_DIR
             if os.geteuid() == 0:
                 who = pwd.getpwnam("nobody")
-                extra = {"user": who.pw_uid, "group": who.pw_gid, "extra_groups": []}
-        out = subprocess.PIPE if quiet else self.log
-        self.child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                      stderr=self.log if quiet else subprocess.STDOUT, text=True, start_new_session=True, **extra)
+                cmd = ["setpriv", "--reuid=%d" % who.pw_uid, "--regid=%d" % who.pw_gid, "--clear-groups", *cmd]
+        return list(cmd), env
+
+    def run(self, cmd, builder=False, timeout=3600, meter=None, stall=20):
+        name = os.path.basename(cmd[0])
+        cmd, env = self.setup(cmd, builder)
+        self.write("$ " + shlex.join(cmd))
+        apt = _AptProgress() if name == "apt-get" else None
+        meter = apt or meter
+
+        def line(text):
+            if _DPKG_PROGRESS_RE.match(text) or (meter and meter.feed(text, time.time())):
+                return
+            self.write(text)
+
+        def status(text, pct):
+            bar = meter.text(time.time()) if text and meter else ""
+            self.progress(bar if bar and apt else bar + "  " + text[2:] if bar else text)
+        code = stream_job(cmd, line, status, timeout, env, stall)
+        if code == 124:
+            raise JobError("%s took too long and was stopped." % name)
+        return code
+
+    def read(self, cmd, builder=False, cwd=None, timeout=60):
+        cmd, env = self.setup(cmd, builder)
         try:
-            said, _ = self.child.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self.kill()
-            raise JobError("%s took too long and was stopped." % os.path.basename(cmd[0]))
-        code = self.child.returncode
-        self.child = None
-        return code, said or ""
+            done = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                                  timeout=timeout, start_new_session=True)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return 127, "", str(exc)
+        return done.returncode, done.stdout, done.stderr
 
     def kill(self):
-        child = self.child
-        if child is None or child.poll() is not None:
-            return
+        kids = [pid for pid, (parent, _argv) in _proc_table().items() if parent == os.getpid()]
         for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(child.pid, sig)
-            except OSError:
-                return
-            try:
-                child.wait(5)
-                return
-            except subprocess.TimeoutExpired:
-                continue
+            for pid in kids:
+                try:
+                    os.killpg(pid, sig)
+                except OSError:
+                    pass
+            end = time.monotonic() + 5
+            while kids and time.monotonic() < end:
+                kids = [pid for pid in kids if _child_runs(pid)]
+                time.sleep(0.05)
 
     def close(self):
-        self.log.close()
+        if self.log:
+            self.log.close()
 
     def finish(self, ok, message, left="fail"):
         for key, state in self.state["steps"].items():
             if state == "run":
                 self.state["steps"][key] = "ok" if ok else left
         self.say(message)
+        self.progress("")
         self.state.update(running=False, ok=ok, ended=time.time(), message=message, pid=0)
         self.save()
+
+
+def _child_runs(pid):
+    try:
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    except ChildProcessError:
+        return False
 
 
 def _hc_meminfo() -> dict:
@@ -2370,7 +2672,7 @@ def build_jobs():
 
 
 def packages_missing(job):
-    code, out = job.run(["dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n", *PACKAGES], quiet=True)
+    out = job.read(["dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n", *PACKAGES])[1]
     have = {line.split()[0].split(":")[0] for line in out.splitlines() if line.endswith(" ii ") or line.rstrip().endswith(" ii")}
     return [name for name in PACKAGES if name not in have]
 
@@ -2378,7 +2680,7 @@ def packages_missing(job):
 def packages_mend(job):
     if not shutil.which("dpkg"):
         return
-    if job.run(["dpkg", "--audit"], quiet=True)[1].strip():
+    if job.read(["dpkg", "--audit"])[1].strip():
         job.say("An earlier package install was cut off. Finishing it.")
         job.run(["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"], timeout=1800)
 
@@ -2389,12 +2691,11 @@ def step_tools(job):
     if not missing:
         job.say("Every package is already here.")
         return
+    job.say("Not here yet: %s" % ", ".join(missing))
     lock = ["-o", "DPkg::Lock::Timeout=300"]
-    code, _ = job.run(["apt-get", *lock, "update"], timeout=1200)
-    if code != 0:
+    if job.run(["apt-get", *lock, "update"], timeout=1200) != 0:
         job.say("The package list could not be refreshed. Trying with the one that is here.")
-    code, _ = job.run(["apt-get", *lock, "install", "-y", "--no-install-recommends", *missing], timeout=3600)
-    if code != 0:
+    if job.run(["apt-get", *lock, "install", "-y", "--no-install-recommends", *missing], timeout=3600) != 0:
         raise JobError("The packages could not be installed. The output says why.")
 
 
@@ -2422,56 +2723,51 @@ def step_build(job, key):
     if job.state["action"] != "rebuild" and os.path.isfile(program_path(key)) and job.state["commits"].get(key):
         job.say("%s is already built." % prog["name"])
         return
-    os.makedirs(BUILD_DIR, mode=0o700, exist_ok=True)
+    owner = []
+    if os.geteuid() == 0:
+        who = pwd.getpwnam("nobody")
+        owner = ["-o", str(who.pw_uid), "-g", str(who.pw_gid)]
+    if job.run(["install", "-d", "-m", "700", *owner, BUILD_DIR]) != 0:
+        raise JobError("The build folder could not be made.")
     free = os.statvfs(BUILD_DIR)
     if free.f_bavail * free.f_frsize < BUILD_FREE_MB * 1048576:
         raise JobError("Building needs %d MB free on the SD card." % BUILD_FREE_MB)
     src = os.path.join(BUILD_DIR, prog["name"])
     shutil.rmtree(src, ignore_errors=True)
-    os.mkdir(src, 0o700)
-    if os.geteuid() == 0:
-        who = pwd.getpwnam("nobody")
-        for path in (BUILD_DIR, src):
-            os.chown(path, who.pw_uid, who.pw_gid)
-    for cmd in (["git", "init", "-q", "."], ["git", "remote", "add", "origin", prog["url"]]):
-        if job.run(cmd, cwd=src, builder=True)[0] != 0:
+    for cmd in (["git", "init", "-q", src], ["git", "-C", src, "remote", "add", "origin", prog["url"]]):
+        if job.run(cmd, builder=True) != 0:
             raise JobError("git could not make the build folder.")
     for tries in range(3):
-        code, _ = job.run(["git", "-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=90", "fetch", "-q", "--depth", "1",
-                           "origin", prog["commit"] or "HEAD"], cwd=src, builder=True, timeout=1800)
-        if code == 0:
+        if job.run(["git", "-C", src, "-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=90", "fetch", "--progress", "--depth", "1",
+                    "origin", prog["commit"] or "HEAD"], builder=True, timeout=1800, meter=GitProgress()) == 0:
             break
         time.sleep(RETRY_SEC * tries)
     else:
         raise JobError("%s could not be downloaded from GitHub. Check the internet connection." % prog["name"])
-    job.run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=src, builder=True)
-    commit = job.run(["git", "rev-parse", "HEAD"], cwd=src, builder=True, quiet=True)[1].strip()
+    job.run(["git", "-C", src, "checkout", "-q", "FETCH_HEAD"], builder=True)
+    commit = job.read(["git", "-C", src, "rev-parse", "HEAD"], builder=True)[1].strip()
     if not re.match(r"^[0-9a-f]{40}$", commit) or (prog["commit"] and commit != prog["commit"]):
         raise JobError("The download of %s is not the version that was asked for." % prog["name"])
     if "edits" in prog:
         edit_source(job, prog, src)
     jobs = build_jobs()
+    make = ["make", "-C", src, "--no-print-directory", "-j%d" % jobs, *prog["make"]]
+    files = job.read([*make, "-n"], builder=True)[1].count(" -c ")
     job.say("Building %s %s, %d at a time." % (prog["name"], commit[:7], jobs))
-    code, _ = job.run(["make", "-j%d" % jobs, *prog["make"]], cwd=src, builder=True, timeout=4 * 3600)
-    if code != 0:
-        job.log.flush()
-        if re.search(r"\bKilled\b|out of memory|virtual memory exhausted", _job_log(JOB_LOG)[-6000:]):
+    if job.run(make, builder=True, timeout=4 * 3600, meter=MakeProgress(files) if files else None, stall=BUILD_STALL_SEC) != 0:
+        if re.search(r"\bKilled\b|out of memory|virtual memory exhausted", _job_log(job.path)[-6000:]):
             raise JobError("The Pi ran out of memory while building %s. Stop other programs, then try again." % prog["name"])
         raise JobError("%s did not build. The output says why." % prog["name"])
     made = os.path.join(src, prog["name"])
     if os.path.islink(made) or not os.path.isfile(made):
         raise JobError("The build of %s made no program." % prog["name"])
-    code, said = job.run([made, "-v"], cwd=src, builder=True, timeout=30, quiet=True)
+    code, said, why = job.read([made, "-v"], builder=True, cwd=src)
     if code < 0 or code in (126, 127):
+        job.write(why.strip())
         raise JobError("%s was built but does not run on this Pi." % prog["name"])
-    folder = os.path.dirname(program_path(key))
-    os.makedirs(folder, mode=0o755, exist_ok=True)
-    os.chmod(PROGRAM_DIR, 0o755)
-    os.chmod(folder, 0o755)
-    tmp = program_path(key) + ".new"
-    shutil.copyfile(made, tmp)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, program_path(key))
+    path = program_path(key)
+    if job.run(["install", "-D", "-m", "755", made, path + ".new"]) != 0 or job.run(["mv", "-f", path + ".new", path]) != 0:
+        raise JobError("%s could not be put in its folder." % prog["name"])
     job.state["commits"][key] = commit
     job.state["versions"][key] = " ".join(said.split())[:120] if code == 0 else ""
     shutil.rmtree(src, ignore_errors=True)
@@ -2501,6 +2797,7 @@ def hotspot_job(action):
         print("Error: this needs root. Run with sudo.")
         return 1
     job = Job(action)
+    job.start("reset" if action == "reset" else "radio")
 
     def _on_stop(signum, frame):
         raise JobStopped(stop_text(action))
@@ -2515,8 +2812,7 @@ def hotspot_job(action):
         job.say("Radio: %s" % (radio["port"] if radio else "not found. It can be plugged in later."))
         for key, step in (("tools", step_tools), ("host", lambda j: step_build(j, "host")),
                           ("net", lambda j: step_build(j, "net")), ("boot", step_boot)):
-            job.mark(key, "run")
-            job.say(STEPS[key][0])
+            job.begin(key)
             step(job)
             if job.state["steps"][key] == "run":
                 job.mark(key, "ok")
@@ -2536,21 +2832,42 @@ def hotspot_job(action):
         job.close()
 
 
+def hotspot_pieces():
+    return ([name for name in (HOST_UNIT, NET_UNIT) if unit_owner(name) == "ours"],
+            [path for path in (PROGRAM_DIR, BUILD_DIR) if os.path.isdir(path)],
+            [path for path in (os.path.join(CONFIG_DIR, name) for name in (HOST_INI, NET_INI)) if os.path.exists(path)])
+
+
 def remove_hotspot(say):
-    ours = [name for name in (HOST_UNIT, NET_UNIT) if unit_owner(name) == "ours"]
+    ours, folders, _files = hotspot_pieces()
     if ours:
         _systemctl("disable", "--now", *ours)
         for name in ours:
             os.remove(os.path.join(UNIT_DIR, name))
             say("Removed %s" % os.path.join(UNIT_DIR, name))
         _systemctl("daemon-reload")
-    for path in (PROGRAM_DIR, BUILD_DIR):
-        if os.path.isdir(path):
-            shutil.rmtree(path)
-            say("Removed %s" % path)
+    for path in folders:
+        shutil.rmtree(path)
+        say("Removed %s" % path)
     for path in drop_hotspot_files():
         say("Removed %s" % path)
     dvs_back(say)
+
+
+def reset_plan():
+    job = job_now()
+    if not job_leftovers(job):
+        return {"ok": True, "remove": [], "keep": [], "message": "The install is running." if job["running"] else NO_RESET}
+    ours, folders, files = hotspot_pieces()
+    keep = ["Your settings, networks and favorites", "The Debian packages"]
+    if hotspot_complete():
+        ours, files = [], []
+        folders = [path for path in folders if path == BUILD_DIR]
+        keep.insert(0, "The installed programs and their services")
+    gone = [os.path.join(UNIT_DIR, name) for name in ours] + folders + files
+    if not hotspot_complete() and dvs_kept():
+        keep.append("DVSwitch. It is turned back on.")
+    return {"ok": True, "remove": gone + ["The results and output of the last install"], "keep": keep, "message": ""}
 
 
 def hotspot_reset(job):
@@ -2934,7 +3251,7 @@ def status_view():
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
                     "started": job["started"], "ended": job["ended"], "complete": complete, "reset": job_leftovers(job),
-                    "note": note,
+                    "note": note, "progress": job_progress(job), "output": step_stamp("reset"),
                     "steps": job_steps(job, radio, units)},
     }
 
@@ -2943,7 +3260,7 @@ def settings_view():
     settings = settings_now()
     return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
             "nets": [dict(shown, prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
-            "favs": settings["favs"], "known": [list(row) for row in KNOWN_NETS], "prefix": free_prefix(settings["nets"]),
+            "favs": settings["favs"], "known": [list(row) for row in NET_HINTS], "prefix": free_prefix(settings["nets"]),
             "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS),
             "installed": hotspot_complete()}
 
@@ -3554,6 +3871,1795 @@ def log_view(which):
     return text
 
 
+USER_AGENT = "dmrgate/" + VERSION
+HEARD_SHOWN = 80
+AIR_KEEP = 30
+FEED_MAX = 200
+FEED_MIN = 5
+KERCHUNK_SEC = 2
+LIVE_SWEEP_SEC = 300
+BOARD_TYPES = ("m17", "ysf", "dstar", "p25", "nxdn", "fcs")
+LOW_EVERY = {"timer": 30, "svx": 15, "asl": 15, "board": 60}
+ASL_KEYED_EVERY = 5
+CALLERS_ASK_SEC = 45
+CALLERS_KEEP = 200
+CALLERS_NODES = 50
+HTML_MIN_EVERY = 15
+HU_LIVE_SEC = 90
+FDMR_LOG_RE = re.compile(r"^\s*(\d\d):(\d\d):(\d\d)\s+VOICE\s+(START|END)\b.*?\bTGID:\s*(\d+)\s*(.*?)\s*"
+                         r"\bSUB:\s*(\d+)\s*;?\s*([^,]*?)\s*(?:,\s*(.*?))?\s*(?:Time:\s*(\d+)\s*s)?\s*$")
+FDMR_INFLATE_MAX = 2 * 1024 * 1024
+CALL_KEYS = ("sourcecall", "callsign", "call", "src_call", "source_call", "csign", "src_callsign", "user")
+TG_KEYS = ("destinationid", "talkgroup", "tg", "tgid", "tg_id", "dst", "dst_id", "destination", "dest", "group")
+TIME_KEYS = ("start", "timestamp", "time", "ts", "started", "start_time", "date", "datetime", "created_at",
+             "last_heard", "lastheard", "heard")
+NAME_KEYS = ("sourcename", "name", "fname", "first_name", "firstname", "src_name")
+ID_KEYS = ("sourceid", "dmrid", "dmr_id", "src_id", "radio_id", "radioid", "source_id", "subscriber_id", "rid")
+DUR_KEYS = ("duration", "dur", "tx_time", "txtime", "length", "seconds", "tx")
+STOP_KEYS = ("stop", "end", "stop_time", "end_time")
+VIA_KEYS = ("linkcall", "via", "repeater", "hotspot", "source_peer", "peer", "linkname", "rptr", "client")
+TGNAME_KEYS = ("destinationname", "tg_name", "talkgroup_name", "tgname", "tg_label")
+HEAD_MAP = (
+    (("tg name", "talkgroup name", "tg label"), "tgname"),
+    (("subscriber id", "sub id"), "dmrid"),
+    (("source server",), "server"),
+    (("callsign", "call sign", "call", "source call", "subscriber"), "callsign"),
+    (("talkgroup", "talk group", "tg", "destination", "dst"), "talkgroup"),
+    (("dmr id", "dmrid", "radio id", "source id"), "dmrid"),
+    (("name",), "name"),
+    (("duration", "dur", "tx (s)", "tx", "length", "seconds"), "duration"),
+    (("timestamp", "time", "heard", "last heard", "start"), "time"),
+    (("date",), "date"),
+    (("repeater", "hotspot", "source", "via", "peer"), "via"),
+)
+HU_WORDS = ("hamunited", "hams united", "ham united", "hamsunited")
+KNOWN_NETS = (
+    ("brandmeister", "BrandMeister", ("brandmeister",), "https://brandmeister.network/?page=lh"),
+    ("tgif", "TGIF", ("tgif",), "https://prime.tgif.network/lastheard-v3.php"),
+    ("freedmr", "FreeDMR", ("freedmr",), "https://freedmr.uk/global-last-heard/"),
+    ("dmrplus", "DMR+", ("dmr+", "dmrplus", "dmr-plus", "dmr_plus"), ""),
+    ("amcomm", "AmComm", ("amcomm",), "https://amcomm.network/dashboards"),
+    ("qrm", "QRM", ("qrm",), "https://kc3ol.net/last_heard"),
+    ("freestar", "FreeSTAR", ("freestar", "system x", "systemx"), "https://dmr.freestar.network/dashboard"),
+    ("quadnet", "QuadNet", ("quadnet", "openquad"), "https://openquad.net/last.php"),
+    ("hamunited", "Ham United", HU_WORDS, "http://hamunited.com/"),
+)
+GROUP_FEEDS = {"freestar": ("fdmr", "https://dmr.freestar.network/dashboard"),
+               "quadnet": ("fdmr", "https://%s/dashboard/"),
+               "amcomm": ("fdmr", "http://%s/"),
+               "adn": ("fdmr", "https://%s/ws"),
+               "freedmr": ("html", "https://freedmr-lh.gb7fr.org.uk/?limit=25")}
+DEFAULT_NETWORKS = OrderedDict([
+    ("brandmeister", {
+        "name": "STFU", "type": "bm", "enabled": True,
+        "url": "https://api.brandmeister.network", "path": "/lh",
+        "join": "everything",
+        "tg_names_url": "https://api.brandmeister.network/v2/talkgroup",
+        "tgs": "", "nc_lists": ["STFU"],
+    }),
+    ("tgif", {
+        "name": "TGIF", "type": "tgif", "enabled": True,
+        "url": "https://prime.tgif.network", "poll": 15, "utc": True,
+        "path": "/socket.io", "join": "", "event": "",
+        "tg_names_url": "https://api.tgif.network/dmr/talkgroups/json",
+        "tgs": "", "nc_lists": ["NET_TGIF", "DMR"],
+    }),
+    ("hamsunited", {
+        "name": "Ham United", "type": "hu", "enabled": True,
+        "url": "https://hamunited.com/pages/home_live_data.php", "poll": 10, "utc": True, "tz": "America/Chicago",
+        "path": "/socket.io", "join": "", "event": "", "tg_names_url": "",
+        "tgs": "",
+    }),
+])
+
+
+def _deepcopy(o):
+    return json.loads(json.dumps(o))
+
+
+def low_bw(nd):
+    return nd.get("low") is True
+
+
+def pace(nd, every, kind):
+    return max(every, LOW_EVERY[kind]) if low_bw(nd) else every
+
+
+def echo_node(num):
+    s = str(num or "").strip()
+    return "3%06d" % int(s) if s.isdigit() and 0 < int(s) < 1000000 else ""
+
+
+def own_tgs(nd):
+    if nd.get("type") in BOARD_TYPES:
+        return ""
+    out = []
+    for f in nd.get("favs") or []:
+        x = str(f.get("num") or "").strip().upper()
+        if f.get("mode") == "EchoLink":
+            x = echo_node(x)
+        if x and x not in out:
+            out.append(x)
+    return ", ".join(out)
+
+
+def split_list(text):
+    return [x.strip().upper() for x in str(text or "").replace(";", ",").split(",") if x.strip()]
+
+
+def kerchunk(row):
+    d = row.get("dur")
+    return not row.get("live") and isinstance(d, (int, float)) and d < KERCHUNK_SEC
+
+
+class ActiveFeed:
+    def __init__(self):
+        self.items = {}
+        self.prev = {}
+
+    def drop(self, gone):
+        for fk in [fk for fk, (n, r) in self.items.items() if gone(n)]:
+            del self.items[fk]
+            self.prev.pop(fk, None)
+
+    def put(self, nid, row):
+        call = str(row.get("call") or "").strip().upper()
+        if not call or not row.get("t") or row.get("wait"):
+            return None
+        fk = "|".join((nid, call, str(row.get("tg", "")).upper(), str(row.get("mod") or "")))
+        cur = self.items.get(fk)
+        if kerchunk(row):
+            if cur is None or cur[1].get("k") != row.get("k"):
+                return None
+            prev = self.prev.pop(fk, None)
+            if prev is None:
+                del self.items[fk]
+                return {"e": "fd", "n": nid, "f": fk, "r": None}
+            self.items[fk] = prev
+            return {"e": "fd", "n": nid, "f": fk, "r": dict(prev[1])}
+        if cur is not None:
+            old = cur[1]
+            if old.get("k") != row.get("k") and (row.get("t") or 0) < (old.get("t") or 0):
+                return None
+            if all(old.get(f) == row.get(f) for f in ("k", "t", "live", "dur", "name", "tgname")):
+                return None
+        if cur is not None and cur[1].get("k") != row.get("k"):
+            self.prev[fk] = cur
+        self.items[fk] = (nid, dict(row))
+        while len(self.items) > FEED_MAX:
+            self._evict()
+        if fk not in self.items:
+            return None
+        return {"e": "fd", "n": nid, "f": fk, "r": dict(row)}
+
+    def _evict(self):
+        count = {}
+        for n, r in self.items.values():
+            count[n] = count.get(n, 0) + 1
+        pool = [fk for fk, (n, r) in self.items.items() if count[n] > FEED_MIN] or list(self.items)
+        fk = min(pool, key=lambda x: self.items[x][1].get("t") or 0)
+        del self.items[fk]
+        self.prev.pop(fk, None)
+
+    def list(self):
+        return [{"n": n, "f": fk, "r": dict(r)} for fk, (n, r) in
+                sorted(self.items.items(), key=lambda x: x[1][1].get("t") or 0, reverse=True)]
+
+    def sweep(self, now, seen=None):
+        seen = seen or {}
+        out = []
+        for fk, (nid, r) in list(self.items.items()):
+            if r.get("live") and now - max(r.get("t", now), seen.get((nid, r.get("k")), 0)) > LIVE_SWEEP_SEC:
+                r["live"] = False
+                out.append({"e": "fd", "n": nid, "f": fk, "r": dict(r)})
+        return out
+
+
+class Callers:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = OrderedDict()
+        self.want = {}
+        self.nodes = frozenset()
+        self.until = -1e9
+        self.asked = threading.Event()
+
+    def on(self, now=None):
+        return (time.monotonic() if now is None else now) < self.until
+
+    def ask(self, nodes, now=None):
+        nodes = nodes if isinstance(nodes, list) else []
+        nodes = frozenset(n for n in nodes[:CALLERS_NODES] if isinstance(n, str) and n.isdigit() and len(n) <= 7)
+        was = self.on(now)
+        self.until = (time.monotonic() if now is None else now) + CALLERS_ASK_SEC
+        if not was or nodes != self.nodes:
+            self.nodes = nodes
+            self.asked.set()
+
+    def set_want(self, want):
+        with self.lock:
+            changed, self.want = want != self.want, want
+        return changed
+
+    def nets(self):
+        with self.lock:
+            return set(self.want)
+
+    def feed(self, nid, nd, shown):
+        with self.lock:
+            nodes = self.want.get(nid)
+        if not nodes or nd.get("type") != "aslnodes":
+            return nd
+        return dict(nd, poll=ASL_KEYED_EVERY, tgs=nd.get("tgs") if shown else ", ".join(sorted(nodes)))
+
+    def note(self, nid, row):
+        call, tg = str(row.get("call") or "").strip().upper(), str(row.get("tg", "")).strip().upper()
+        with self.lock:
+            if not call or not row.get("t") or row.get("wait") or tg not in self.want.get(nid, ()):
+                return
+            key = (nid, row.get("k"))
+            old = self.rows.get(key, {})
+            live, dur = bool(row.get("live")), row.get("dur")
+            end = row["t"] + dur if dur is not None else 0 if live else old.get("end") or (time.time() if old else row["t"])
+            self.rows[key] = {"n": nid, "tg": tg, "call": call, "name": str(row.get("name") or "") or old.get("name", ""),
+                              "start": row["t"], "end": 0 if live else end, "src": str(row.get("src") or "")}
+            while len(self.rows) > CALLERS_KEEP:
+                self.rows.popitem(last=False)
+
+    def since(self, when):
+        with self.lock:
+            return [dict(r) for r in self.rows.values() if (r["end"] or r["start"] + LIVE_SWEEP_SEC) >= when]
+
+
+CALLERS = Callers()
+
+
+class Hub:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.rows = {}
+        self.air = {}
+        self.last = {}
+        self.active = ActiveFeed()
+        self.seen = {}
+        self.status = {}
+        self.tgnames = {}
+        self.settings = {"slots": [], "networks": {}}
+
+    def _keep(self, nid):
+        try:
+            return max(5, min(1000, int(self.settings["networks"][nid].get("keep", 10))))
+        except Exception:
+            return 200
+
+    def _passes(self, nid, row):
+        nd = self.settings["networks"].get(nid, {})
+        if nd.get("type") in BOARD_TYPES or nd.get("type") == "aslnodes":
+            return True
+        return str(row.get("tg", "")).strip().upper() in split_list(own_tgs(nd))
+
+    def wants_air(self, nid):
+        act = self.settings.get("active") or {}
+        return act.get("all") is True and nid not in (act.get("off") or [])
+
+    def ingest_air(self, nid, row):
+        air = self.air.setdefault(nid, OrderedDict())
+        old = air.get(row["k"])
+        if old is not None:
+            if all(old.get(f) == row.get(f) for f in ("dur", "live", "name", "tgname")):
+                return None
+            old.update({f: row[f] for f in ("dur", "live", "name", "tgname", "via") if row.get(f) not in (None, "")})
+            old["live"] = bool(row.get("live"))
+            return dict(old)
+        air[row["k"]] = dict(row)
+        while len(air) > AIR_KEEP:
+            air.popitem(last=False)
+        return dict(row)
+
+    def ingest(self, nid, row):
+        CALLERS.note(nid, row)
+        if not row.get("tgname"):
+            n = self.tgnames.get(nid, {}).get(str(row.get("tg", "")))
+            if n:
+                row["tgname"] = n
+        with self.lock:
+            store = self.rows.setdefault(nid, OrderedDict())
+            key = row["k"]
+            self._mark(nid, row)
+            if key not in store and (key in self.air.get(nid, {}) or not self._passes(nid, row)):
+                out = self.ingest_air(nid, row) if self.wants_air(nid) else None
+                if out is None:
+                    return
+                fd = self.active.put(nid, out)
+                self.broadcast({"e": "air", "n": nid, "r": out})
+                if fd:
+                    self.broadcast(fd)
+                return
+            if key in store:
+                old = store[key]
+                changed = False
+                for f in ("dur", "live", "name", "tgname", "via"):
+                    v = row.get(f)
+                    if v not in (None, "") and old.get(f) != v:
+                        old[f] = v
+                        changed = True
+                if changed:
+                    fd = self.active.put(nid, old)
+                    self.broadcast({"e": "upd", "n": nid, "r": dict(old)})
+                    if fd:
+                        self.broadcast(fd)
+                return
+            if not self._passes(nid, row):
+                return
+            keep = self._keep(nid)
+            if len(store) >= keep and (row.get("t") or 0) < min((r.get("t") or 0) for r in store.values()):
+                return
+            store[key] = row
+            tg = str(row.get("tg", "")).upper()
+            if tg:
+                self.last.setdefault(nid, {})[tg] = row
+            while len(store) > keep:
+                store.popitem(last=False)
+            out = dict(row)
+            fd = self.active.put(nid, row)
+        self.broadcast({"e": "add", "n": nid, "r": out})
+        if fd:
+            self.broadcast(fd)
+
+    def ingest_many(self, nid, rows):
+        for r in sorted(rows, key=lambda r: r.get("t", 0)):
+            self.ingest(nid, r)
+
+    def _mark(self, nid, row):
+        if row.get("live"):
+            self.seen[(nid, row.get("k"))] = time.time()
+        else:
+            self.seen.pop((nid, row.get("k")), None)
+
+    def _stale(self, nid, r, now):
+        return now - max(r.get("t", now), self.seen.get((nid, r.get("k")), 0)) > LIVE_SWEEP_SEC
+
+    def sweep_live(self):
+        now = time.time()
+        stale = []
+        with self.lock:
+            for nid in set(self.rows) | set(self.last):
+                seen = set()
+                for r in list(self.rows.get(nid, {}).values()) + list(self.last.get(nid, {}).values()):
+                    if id(r) in seen:
+                        continue
+                    seen.add(id(r))
+                    if r.get("live") and self._stale(nid, r, now):
+                        r["live"] = False
+                        stale.append(("upd", nid, dict(r)))
+            for nid, air in self.air.items():
+                for r in air.values():
+                    if r.get("live") and self._stale(nid, r, now):
+                        r["live"] = False
+                        stale.append(("air", nid, dict(r)))
+            fds = [fd for fd in (self.active.put(nid, r) for _, nid, r in stale) if fd]
+            fds += self.active.sweep(now, self.seen)
+            for sk in [sk for sk, t in self.seen.items() if now - t > LIVE_SWEEP_SEC]:
+                del self.seen[sk]
+        for ev, nid, r in stale:
+            self.broadcast({"e": ev, "n": nid, "r": r})
+        for fd in fds:
+            self.broadcast(fd)
+
+    def set_status(self, nid, state, msg=""):
+        with self.lock:
+            cur = self.status.get(nid)
+            if cur and cur["state"] == state and cur["msg"] == msg:
+                return
+            now = int(time.time())
+            self.status[nid] = {"state": state, "msg": msg, "since": now}
+            if state in ("error", "connecting"):
+                self.status[nid]["down"] = (cur or {}).get("down") or now
+            st = dict(self.status[nid])
+        self.broadcast({"e": "st", "n": nid, "s": st})
+
+    def demand(self):
+        return None if CALLERS.on() else set()
+
+    def broadcast(self, msg):
+        pass
+
+
+HUB = Hub()
+_HTML_TROUBLE = set()
+FEEDS = {}
+FEEDS_LOCK = threading.Lock()
+
+
+def unzip_body(raw, limit):
+    z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = z.decompress(raw, limit)
+    if len(out) < limit and not z.unconsumed_tail:
+        out += z.flush()
+    return out[:limit]
+
+
+def http_get_text(url, accept, timeout=15, limit=4 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        charset = r.headers.get_content_charset() or "utf-8"
+        raw = r.read(limit)
+        if (r.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+            raw = unzip_body(raw, limit)
+    try:
+        return raw.decode(charset, "replace")
+    except LookupError:
+        return raw.decode("utf-8", "replace")
+
+
+class WSClosed(Exception):
+    pass
+
+
+class WSClient:
+    GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+    def __init__(self, url, timeout=30):
+        self.url = url
+        self.timeout = timeout
+        self.sock = None
+        self.buf = b""
+        self.send_lock = threading.Lock()
+
+    def connect(self):
+        u = urllib.parse.urlsplit(self.url)
+        secure = u.scheme in ("wss", "https")
+        host = u.hostname
+        port = u.port or (443 if secure else 80)
+        path = (u.path or "/") + ("?" + u.query if u.query else "")
+        raw = socket.create_connection((host, port), timeout=self.timeout)
+        if secure:
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        self.sock = raw
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n"
+               "Origin: https://%s\r\nUser-Agent: %s\r\n\r\n") % (path, host, key, host, USER_AGENT)
+        self.sock.sendall(req.encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise WSClosed("closed during handshake")
+            head += chunk
+            if len(head) > 65536:
+                raise WSClosed("handshake too large")
+        head, _, rest = head.partition(b"\r\n\r\n")
+        self.buf = rest
+        lines = head.decode("latin-1").split("\r\n")
+        if " 101 " not in lines[0] + " ":
+            raise WSClosed("handshake refused: " + lines[0][:80])
+        hdrs = {}
+        for ln in lines[1:]:
+            k, _, v = ln.partition(":")
+            hdrs[k.strip().lower()] = v.strip()
+        want = base64.b64encode(hashlib.sha1((key + self.GUID).encode()).digest()).decode()
+        if hdrs.get("sec-websocket-accept") != want:
+            raise WSClosed("bad handshake accept")
+
+    def _exact(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self.buf)))
+            if not chunk:
+                raise WSClosed("connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _frame(self, op, data):
+        hdr = bytearray([0x80 | op])
+        n = len(data)
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr.append(0x80 | 126)
+            hdr += n.to_bytes(2, "big")
+        else:
+            hdr.append(0x80 | 127)
+            hdr += n.to_bytes(8, "big")
+        mask = os.urandom(4)
+        hdr += mask
+        body = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        with self.send_lock:
+            self.sock.sendall(bytes(hdr) + body)
+
+    def send_text(self, text):
+        self._frame(0x1, text.encode("utf-8"))
+
+    def recv_text(self):
+        return self.recv_message()[1].decode("utf-8", "replace")
+
+    def recv_message(self):
+        parts = []
+        first = None
+        size = 0
+        while True:
+            b1, b2 = self._exact(2)
+            fin, op = b1 & 0x80, b1 & 0x0F
+            n = b2 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._exact(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._exact(8), "big")
+            size += n
+            if size > 8 * 1024 * 1024:
+                raise WSClosed("message too large")
+            mask = self._exact(4) if b2 & 0x80 else None
+            data = self._exact(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 0x9:
+                self._frame(0xA, data)
+                size -= n
+                continue
+            if op == 0xA:
+                size -= n
+                continue
+            if op == 0x8:
+                raise WSClosed("server closed")
+            if op in (0x1, 0x2, 0x0):
+                if first is None:
+                    first = op
+                parts.append(data)
+                if fin:
+                    return first, b"".join(parts)
+
+    def abort(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+
+    def close(self):
+        try:
+            self._frame(0x8, b"")
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class Feed(threading.Thread):
+    def __init__(self, nid, nd):
+        super().__init__(daemon=True, name="feed-" + nid)
+        self.nid = nid
+        self.nd = nd
+        self.stopping = threading.Event()
+        self.fails = 0
+        self.conn = None
+
+    def stop(self):
+        self.stopping.set()
+        conn = self.conn
+        if conn is not None:
+            try:
+                conn.abort() if hasattr(conn, "abort") else conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def status(self, state, msg=""):
+        if not self.stopping.is_set():
+            HUB.set_status(self.nid, state, msg)
+
+    def emit(self, row):
+        if not self.stopping.is_set():
+            HUB.ingest(self.nid, row)
+
+    def emit_many(self, rows):
+        if not self.stopping.is_set():
+            HUB.ingest_many(self.nid, rows)
+
+    def retry_wait(self):
+        self.fails += 1
+        self.stopping.wait(min(120, 10 * 2 ** min(6, max(0, self.fails - 1))))
+
+
+def _int(v, default=0):
+    try:
+        return int(float(v))
+    except Exception:
+        return default
+
+
+def _ct(p):
+    ct = p.get("CallTypes")
+    if isinstance(ct, list):
+        return [str(x).lower() for x in ct]
+    if isinstance(ct, str):
+        return [ct.lower()]
+    return []
+
+
+def bm_row(p):
+    ct = _ct(p)
+    if any(k in t for t in ct for k in ("data", "text", "sms", "message")):
+        return None
+    if ct and "group" not in ct:
+        return None
+    if not ct and _int(p.get("DataCount")) > 0:
+        return None
+    sid = p.get("SourceID")
+    tg = p.get("DestinationID")
+    if tg in (None, "") or not _int(tg):
+        return None
+    start = _int(p.get("Start")) or int(time.time())
+    stop = _int(p.get("Stop"))
+    call = str(p.get("SourceCall") or "").strip()
+    if not call and p.get("TalkerAlias"):
+        call = (str(p["TalkerAlias"]).split() or [""])[0]
+    if not call:
+        call = str(sid or "?")
+    live = not stop and p.get("Event") != "Session-Stop"
+    return {
+        "k": "%s:%s:%s" % (sid, tg, start),
+        "t": start,
+        "call": call.upper()[:16],
+        "name": str(p.get("SourceName") or "").strip()[:40],
+        "id": _int(sid) or None,
+        "tg": str(_int(tg)),
+        "tgname": str(p.get("DestinationName") or "").strip()[:60],
+        "dur": (stop - start) if stop and stop >= start else None,
+        "via": str(p.get("LinkCall") or p.get("LinkName") or "").strip()[:24],
+        "live": bool(live),
+    }
+
+
+def decode_payload(msg):
+    if isinstance(msg, (list, tuple)) and msg:
+        msg = msg[0]
+    payload = msg.get("payload", msg) if isinstance(msg, dict) else msg
+    if isinstance(payload, (bytes, bytearray)):
+        payload = payload.decode("utf-8", "replace")
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    return payload if isinstance(payload, dict) else None
+
+
+def _strip_tags(v):
+    out, depth = [], 0
+    for ch in str(v):
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and depth:
+            depth -= 1
+        elif not depth:
+            out.append(ch)
+    return "".join(out).strip()
+
+
+def _first_digits(s):
+    out = ""
+    for ch in str(s):
+        if ch.isdigit():
+            out += ch
+        elif out:
+            break
+    return out
+
+
+def _pick(low, keys):
+    for k in keys:
+        v = low.get(k)
+        if v not in (None, ""):
+            return v
+    return None
+
+
+def parse_time(v, utc=True):
+    if v in (None, "") or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().replace(".", "", 1).isdigit()):
+        x = float(v)
+        if x > 1e12:
+            x /= 1000.0
+        return int(x) if 1e9 <= x <= 4e9 else None
+    s = _strip_tags(v).replace("/", "-").strip()
+    hm = s.split(":")
+    if 2 <= len(hm) <= 3 and all(x.isdigit() and len(x) <= 2 for x in hm):
+        h, m = int(hm[0]), int(hm[1])
+        sec = int(hm[2]) if len(hm) == 3 else 0
+        if h > 23 or m > 59 or sec > 59:
+            return None
+        now = _dt.datetime.now(_dt.timezone.utc if utc else None)
+        d = now.replace(hour=h, minute=m, second=sec, microsecond=0)
+        if d > now + _dt.timedelta(minutes=5):
+            d -= _dt.timedelta(days=1)
+        return int(d.timestamp())
+    for cand in (s, s.replace(" ", "T", 1)):
+        try:
+            d = _dt.datetime.fromisoformat(cand.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if d.tzinfo is None:
+            if not utc:
+                return int(time.mktime(d.timetuple()))
+            d = d.replace(tzinfo=_dt.timezone.utc)
+        return int(d.timestamp())
+    for fmt in ("%m-%d-%Y %H:%M:%S", "%m-%d-%Y %H:%M", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"):
+        try:
+            d = _dt.datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+        if utc:
+            return int(d.replace(tzinfo=_dt.timezone.utc).timestamp())
+        return int(time.mktime(d.timetuple()))
+    return None
+
+
+def generic_row(rec, utc=True):
+    if not isinstance(rec, dict):
+        return None
+    low = {str(k).lower(): v for k, v in rec.items()}
+    call = _pick(low, CALL_KEYS)
+    tg = _pick(low, TG_KEYS)
+    if call is None or tg is None:
+        return None
+    words = _strip_tags(call).split()
+    call = words[0].upper()[:16] if words else ""
+    tg = _strip_tags(tg)
+    run = _first_digits(tg)
+    tg_rest = ""
+    if run:
+        if tg.strip().startswith(run):
+            tg_rest = tg.strip()[len(run):].strip(" #:-")
+        tg = run
+    if not call or not tg:
+        return None
+    t = parse_time(_pick(low, TIME_KEYS), utc) or int(time.time())
+    dur = _pick(low, DUR_KEYS)
+    if isinstance(dur, str):
+        dur = dur.strip().rstrip("sS").strip()
+    dur = _int(dur, None) if dur not in (None, "") else None
+    if dur is not None and not 0 <= dur <= 86400:
+        dur = None
+    stop = parse_time(_pick(low, STOP_KEYS), utc)
+    if dur is None and stop and stop >= t:
+        dur = stop - t
+    rid = _first_digits(_strip_tags(_pick(low, ID_KEYS) or ""))
+    return {
+        "k": "%s:%s:%s" % (rid or call, tg, t),
+        "t": t,
+        "call": call,
+        "name": _strip_tags(_pick(low, NAME_KEYS) or "")[:40],
+        "id": _int(rid) or None,
+        "tg": tg[:12],
+        "tgname": (_strip_tags(_pick(low, TGNAME_KEYS) or "") or tg_rest)[:60],
+        "dur": dur,
+        "via": _strip_tags(_pick(low, VIA_KEYS) or "")[:24],
+        "live": False,
+    }
+
+
+class SocketIOFeed(Feed):
+    EIO = 4
+
+    def ws_url(self):
+        base = self.nd.get("url", "").rstrip("/")
+        u = urllib.parse.urlsplit(base)
+        scheme = "wss" if u.scheme in ("https", "wss") else "ws"
+        path = (self.nd.get("path") or "/socket.io").rstrip("/") + "/"
+        return "%s://%s%s?EIO=%d&transport=websocket" % (scheme, u.netloc, path, self.EIO)
+
+    def rooms(self):
+        if self.nd.get("type") != "bm":
+            return [x.strip() for x in str(self.nd.get("join") or "").split(",") if x.strip()]
+        tgs = [t for t in split_list(self.nd.get("tgs")) if t.isdigit()]
+        if tgs:
+            return ["dst_" + t for t in tgs]
+        return [self.nd.get("join") or "everything"]
+
+    def to_row(self, p):
+        if self.nd.get("type") == "bm" or "DestinationID" in p:
+            return bm_row(p)
+        return generic_row(p, self.nd.get("utc", True))
+
+    def run(self):
+        if not self.nd.get("url"):
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        while not self.stopping.is_set():
+            ws = None
+            try:
+                self.status("connecting", "Connecting")
+                ws = WSClient(self.ws_url(), timeout=20)
+                self.conn = ws
+                ws.connect()
+                opened = ws.recv_text()
+                if not opened.startswith("0"):
+                    raise WSClosed("unexpected open packet")
+                info = json.loads(opened[1:] or "{}")
+                ping_every = (_int(info.get("pingInterval"), 25000) + _int(info.get("pingTimeout"), 20000)) / 1000.0
+                ws.sock.settimeout(ping_every + 10)
+                self.opened(ws, info)
+                self.session(ws)
+            except Exception as e:
+                if self.stopping.is_set():
+                    break
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+            finally:
+                self.conn = None
+                if ws:
+                    ws.close()
+            if not self.stopping.is_set():
+                self.retry_wait()
+
+    def opened(self, ws, info):
+        ws.send_text("40")
+
+    def session(self, ws):
+        history = []
+        in_history = False
+        while not self.stopping.is_set():
+            msg = ws.recv_text()
+            if msg == "2":
+                ws.send_text("3")
+                continue
+            if msg.startswith("40"):
+                self.fails = 0
+                self.status("live", "Live")
+                for room in self.rooms():
+                    ws.send_text("42" + json.dumps(["join", room]))
+                amount = _int(self.nd.get("history"), 0) if self.nd.get("type") == "bm" else 0
+                if amount > 0:
+                    in_history = True
+                    ws.send_text("42" + json.dumps(["searchHouse", {"query": None, "amount": min(amount, 500)}]))
+                continue
+            if msg.startswith("41"):
+                raise WSClosed("server disconnected")
+            if msg.startswith("44"):
+                raise WSClosed("server refused: " + msg[2:120])
+            if not msg.startswith("42"):
+                continue
+            try:
+                ev = json.loads(msg[2:])
+            except ValueError:
+                continue
+            if not isinstance(ev, list) or not ev:
+                continue
+            name, data = ev[0], (ev[1] if len(ev) > 1 else None)
+            if name == "searchHouseComplete":
+                self.emit_many([r for r in (bm_row(p) for p in history) if r])
+                history = []
+                in_history = False
+                continue
+            if name != (self.nd.get("event") or "mqtt"):
+                continue
+            try:
+                p = decode_payload(data)
+            except Exception:
+                continue
+            if not p:
+                continue
+            if isinstance(data, dict) and data.get("topic") == "LH-Startup":
+                if in_history and len(history) < 600:
+                    history.append(p)
+                continue
+            row = self.to_row(p)
+            if row:
+                self.emit(row)
+
+
+def no_unknown(name):
+    return "" if name.lower() == "unknown" else name
+
+
+def tgif_row(p, now=None):
+    if not isinstance(p, dict):
+        return None
+    tg = _int(p.get("talkgroup"))
+    sid = _int(p.get("streamid"), -1)
+    if tg <= 0 or sid < 0:
+        return None
+    rid = _int(p.get("radio_id")) or None
+    call = " ".join(str(p.get("callsign") or "").split()).upper()[:16] or str(rid or "?")
+    t = parse_time(p.get("timestamp"), True) or int(now or time.time())
+    return {
+        "k": "tgif:%d:%s:%d" % (sid, rid or call, t),
+        "t": t,
+        "call": call,
+        "name": no_unknown(" ".join(str(p.get("shortname") or p.get("name") or "").split()))[:40],
+        "id": rid,
+        "tg": str(tg),
+        "tgname": " ".join(str(p.get("talkgroup_name") or "").split())[:60],
+        "dur": None,
+        "via": " ".join(str(p.get("rptcallsign") or "").split()).upper()[:24],
+        "live": True,
+    }
+
+
+class TgifFeed(SocketIOFeed):
+    EIO = 3
+    MAX_STREAMS = 200
+
+    def opened(self, ws, info):
+        every = max(5.0, _int(info.get("pingInterval"), 25000) / 1000.0)
+        threading.Thread(target=self.pinger, args=(ws, every), daemon=True, name="ping-" + self.nid).start()
+
+    def pinger(self, ws, every):
+        while not self.stopping.wait(every):
+            if self.conn is not ws:
+                return
+            try:
+                ws.send_text("2")
+            except Exception:
+                ws.abort()
+                return
+
+    def end_stream(self, sid, t):
+        row = self.streams.pop(sid, None)
+        if row is None:
+            return
+        row = dict(row)
+        row["live"] = False
+        row["dur"] = max(0, min(86400, t - row["t"]))
+        self.emit(row)
+
+    def on_record(self, p):
+        if not isinstance(p, dict):
+            return
+        sid = _int(p.get("streamid"), -1)
+        if sid < 0:
+            return
+        if _int(p.get("repeater_id")) == 0:
+            self.end_stream(sid, parse_time(p.get("timestamp"), True) or int(time.time()))
+            return
+        row = tgif_row(p)
+        if row is None:
+            return
+        cur = self.streams.get(sid)
+        if cur is not None and (cur["id"], cur["call"]) != (row["id"], row["call"]):
+            self.end_stream(sid, row["t"])
+            cur = None
+        if cur is None:
+            if abs(row["t"] - time.time()) > 600:
+                row["t"] = int(time.time())
+                row["k"] = row["k"].rsplit(":", 1)[0] + ":%d" % row["t"]
+            self.streams[sid] = row
+            while len(self.streams) > self.MAX_STREAMS:
+                self.streams.pop(next(iter(self.streams)))
+        else:
+            row["t"], row["k"] = cur["t"], cur["k"]
+        self.emit(dict(row))
+
+    def session(self, ws):
+        self.streams = OrderedDict()
+        while not self.stopping.is_set():
+            msg = ws.recv_text()
+            if msg == "2":
+                ws.send_text("3")
+                continue
+            if msg.startswith("40"):
+                self.status("connecting", "Signing in")
+                ws.send_text("42" + json.dumps(["handshake", ""]))
+                continue
+            if msg.startswith("41"):
+                raise WSClosed("server disconnected")
+            if msg.startswith("44"):
+                raise WSClosed("server refused: " + msg[2:120])
+            if not msg.startswith("42"):
+                continue
+            try:
+                ev = json.loads(msg[2:])
+            except ValueError:
+                continue
+            if not isinstance(ev, list) or not ev:
+                continue
+            name, data = ev[0], (ev[1] if len(ev) > 1 else None)
+            if name == "status":
+                if data != 200:
+                    raise WSClosed("TGIF did not let us in (status %s)" % str(data)[:20])
+                self.fails = 0
+                self.status("live", "Live")
+                if _int(self.nd.get("history"), 10) > 0:
+                    ws.send_text("42" + json.dumps(["cli-state", {"scope": "*", "page": "lastheard",
+                                                                  "action": "lh-backlog"}]))
+            elif name == "lastheard_backlog" and isinstance(data, list):
+                amount = max(0, min(500, _int(self.nd.get("history"), 10)))
+                rows = []
+                for p in data[-amount:] if amount else []:
+                    if isinstance(p, dict) and _int(p.get("repeater_id")) != 0:
+                        r = tgif_row(p)
+                        if r:
+                            r["live"] = False
+                            rows.append(r)
+                self.emit_many(rows)
+            elif name == "lastheard":
+                self.on_record(data)
+
+
+class _Tables(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.row, self.cell, self.depth = [], None, None, 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.depth += 1
+            if self.depth == 1 and len(self.tables) < 50:
+                self.tables.append([])
+        elif self.depth == 1 and tag == "tr":
+            self._end_row()
+            self.row = []
+        elif self.depth == 1 and tag in ("td", "th") and self.row is not None:
+            self._end_cell()
+            self.cell = []
+        elif tag == "br" and self.cell is not None:
+            self.cell.append(" ")
+
+    def _end_cell(self):
+        if self.cell is not None and self.row is not None:
+            self.row.append(" ".join("".join(self.cell).split()))
+        self.cell = None
+
+    def _end_row(self):
+        self._end_cell()
+        if self.row and self.tables and len(self.tables[-1]) < 2000:
+            self.tables[-1].append(self.row)
+        self.row = None
+
+    def handle_endtag(self, tag):
+        if tag == "table":
+            if self.depth == 1:
+                self._end_row()
+            self.depth = max(0, self.depth - 1)
+        elif self.depth == 1 and tag in ("td", "th"):
+            self._end_cell()
+        elif self.depth == 1 and tag == "tr":
+            self._end_row()
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+
+def head_field(h):
+    h = " ".join(h.lower().replace("#", " ").split())
+    for words, field in HEAD_MAP:
+        for w in words:
+            if h == w or h.startswith(w + " ") or h.startswith(w + "(") or (len(w) > 4 and w in h):
+                return field
+    return None
+
+
+def parse_html(p, html):
+    try:
+        p.feed(html)
+        p.close()
+    except Exception as e:
+        what = "%s: %s" % (type(e).__name__, str(e)[:120])
+        if what not in _HTML_TROUBLE and len(_HTML_TROUBLE) < 20:
+            _HTML_TROUBLE.add(what)
+            log("A dashboard page could not be read to the end (%s)", what)
+    return p
+
+
+def table_records(html):
+    for tbl in parse_html(_Tables(), html).tables:
+        if len(tbl) < 2:
+            continue
+        for hi in range(min(3, len(tbl))):
+            fields = [head_field(h) for h in tbl[hi]]
+            if "callsign" in fields and "talkgroup" in fields:
+                recs = []
+                for row in tbl[hi + 1:]:
+                    rec = {}
+                    for f, v in zip(fields, row):
+                        if f and v and f not in rec:
+                            rec[f] = v
+                    tm = rec.get("time", "")
+                    if rec.get("date") and ":" in tm and not any(c in tm for c in "-./"):
+                        rec["time"] = rec["date"] + " " + tm
+                    recs.append(rec)
+                return recs
+    return None
+
+
+class HtmlTableFeed(Feed):
+    def run(self):
+        url = self.nd.get("url") or ""
+        if not url:
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        every = pace(self.nd, max(HTML_MIN_EVERY, _int(self.nd.get("poll"), 15)), "timer")
+        utc = self.nd.get("utc", True)
+        while not self.stopping.is_set():
+            try:
+                recs = table_records(http_get_text(url, "text/html", 15))
+                if recs is None:
+                    self.status("error", "Page read, but it has no Callsign / Talkgroup table "
+                                "(the site may build it in the browser) - try another address")
+                else:
+                    self.status("live", "Live (every %ds)" % every)
+                    self.emit_many([r for r in (generic_row(x, utc) for x in recs) if r])
+                    self.fails = 0
+            except Exception as e:
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+                continue
+            self.stopping.wait(every)
+
+
+class _Rows(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows, self.text, self.stack = [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.stack.append([None, []])
+        elif tag in ("td", "th") and self.stack:
+            self._end_cell()
+            self.stack[-1][0] = []
+        else:
+            self.handle_data(" ")
+
+    def _end_cell(self):
+        top = self.stack[-1]
+        if top[0] is not None:
+            top[1].append(" ".join("".join(top[0]).split()))
+            top[0] = None
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.stack:
+            self._end_cell()
+        elif tag == "tr" and self.stack:
+            self._end_cell()
+            cells = self.stack.pop()[1]
+            if cells and len(self.rows) < 2000:
+                self.rows.append(cells)
+        else:
+            self.handle_data(" ")
+
+    def handle_data(self, data):
+        self.text.append(data)
+        for top in self.stack:
+            if top[0] is not None:
+                top[0].append(data)
+
+
+def fdmr_parse(html):
+    p = parse_html(_Rows(), html[:4 * 1024 * 1024])
+    return p.rows, " ".join(" ".join(p.text).split())
+
+
+def _is_date(s):
+    return len(s) == 10 and s[4] == "-" and s[7] == "-" and s.replace("-", "").isdigit()
+
+
+def _is_clock(s):
+    hm = s.split(":")
+    return len(hm) == 3 and all(len(x) == 2 and x.isdigit() for x in hm)
+
+
+def fdmr_rows(cells_list):
+    out = []
+    for c in cells_list:
+        if len(c) < 6 or not _is_date(c[0]) or not _is_clock(c[1]):
+            continue
+        words = c[2].replace("(", " ").replace(")", " ").split()
+        if not words:
+            continue
+        call = words[0].upper()[:16]
+        rid = next((w for w in words[1:] if w.isdigit()), "") or (call if call.isdigit() else "")
+        tg = _first_digits(c[4])
+        if not tg:
+            continue
+        tx = c[6] if len(c) > 6 else ""
+        if tx.upper().startswith("DATA"):
+            continue
+        try:
+            naive = _dt.datetime.strptime(c[0] + " " + c[1], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        out.append({"naive": naive, "call": call, "id": _int(rid) or None, "name": c[3][:40],
+                    "tg": tg[:12], "tgname": c[5][:60], "dur": _int(tx, None) if tx.isdigit() else None})
+    return out
+
+
+def fdmr_active(text):
+    out = {}
+    words = text.split()
+    for i, w in enumerate(words):
+        call = tg = None
+        if w == "RX" and i + 4 < len(words) and words[i + 1] == "|" and words[i + 3] == "TG":
+            call, tg = words[i + 2], words[i + 4]
+        elif w == ">>" and i >= 3 and i + 2 < len(words) and words[i - 2] == ":" and words[i + 1] == "TG":
+            call, tg = words[i - 1], words[i + 2]
+        tg = _first_digits(tg or "")
+        if call and tg and len(out) < 100:
+            out[call.upper()[:16]] = tg[:12]
+    return out
+
+
+def fdmr_log_line(line):
+    m = FDMR_LOG_RE.match(line or "")
+    if not m:
+        return None
+    h, mi, se = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if h > 23 or mi > 59 or se > 59:
+        return None
+    words = (m.group(8) or "").split()
+    call = words[0].upper()[:16] if words else ""
+    sub = m.group(7)
+    sm = re.search(r"\bSYS:\s*(\S+)", line)
+    return {"sys": sm.group(1)[:32] if sm else "", "sec": h * 3600 + mi * 60 + se, "start": m.group(4) == "START", "tg": m.group(5)[:12],
+            "tgname": " ".join((m.group(6) or "").split())[:60], "sub": sub[:12], "call": call or sub[:12],
+            "name": " ".join((m.group(9) or "").split())[:40],
+            "dur": int(m.group(10)) if m.group(10) else None}
+
+
+def fdmr_inflate(data):
+    d = zlib.decompressobj()
+    out = d.decompress(data, FDMR_INFLATE_MAX)
+    if d.unconsumed_tail:
+        raise ValueError("compressed message too large")
+    return out.decode("utf-8", "replace")
+
+
+def fdmr_ws_urls(nd):
+    page = nd.get("url") or ""
+    u = urllib.parse.urlsplit(page)
+    if not u.hostname:
+        return []
+    secure = u.scheme in ("https", "wss")
+    ws = "wss" if secure else "ws"
+    host = u.hostname if ":" not in u.hostname else "[%s]" % u.hostname
+    if u.path in ("/ws", "/wss", "/wss/"):
+        hp = host + (":%d" % u.port if u.port else "")
+        return ["%s://%s%s" % (ws, hp, u.path + ("?z=1" if u.path == "/ws" else ""))]
+    if u.port and u.port not in (80, 443):
+        return ["%s://%s:%d/" % (ws, host, u.port)]
+    proxied = "%s://%s/wss/" % (ws, host)
+    direct = "%s://%s:9000/" % (ws, host)
+    return [proxied, direct] if secure else [direct, proxied]
+
+
+def zone_of(name):
+    try:
+        import zoneinfo
+        return zoneinfo.ZoneInfo(str(name or "UTC"))
+    except Exception:
+        return None
+
+
+class FdmrFeed(Feed):
+    SAME_SEC = 90
+    QUIET_SEC = 180
+    STALE_SEC = 300
+    DUP_SEC = 5
+    SUBSCRIBE = "conf,log"
+
+    def offset_of(self, naive):
+        tz = zone_of(self.nd.get("tz")) if self.nd.get("tz") else None
+        if tz is not None:
+            return int(naive.replace(tzinfo=tz).utcoffset().total_seconds())
+        return self.offset
+
+    def learn(self, naive, now):
+        off = round((naive.replace(tzinfo=_dt.timezone.utc).timestamp() - now) / 900.0) * 900
+        if abs(off) <= 14 * 3600:
+            self.offset = int(off)
+
+    def stamp(self, r):
+        return int(r["naive"].replace(tzinfo=_dt.timezone.utc).timestamp()) - self.offset_of(r["naive"])
+
+    def take_rows(self, rows, now):
+        fresh = [r for r in rows if (r["call"], r["tg"], r["naive"]) not in self.seen]
+        if not fresh:
+            return
+        newest = max(fresh, key=lambda r: r["naive"])
+        if not self.nd.get("tz") and (self.offset is None or not self.first):
+            self.learn(newest["naive"], now)
+        self.first = False
+        if self.offset is None:
+            self.offset = 0
+        out = []
+        for r in fresh:
+            self.seen.add((r["call"], r["tg"], r["naive"]))
+            t = self.stamp(r)
+            if t > now + 600:
+                continue
+            row = {"k": "fdmr:%s:%s:%s" % (r["id"] or r["call"], r["tg"], r["naive"].strftime("%Y%m%d%H%M%S")),
+                   "t": t, "call": r["call"], "name": r["name"], "id": r["id"], "tg": r["tg"],
+                   "tgname": r["tgname"], "dur": r["dur"], "via": "", "live": False}
+            for d in self.done:
+                if d["call"] == r["call"] and d["tg"] == r["tg"] and \
+                        d["t"] - self.SAME_SEC <= t <= d["t"] + (d.get("dur") or 0) + self.SAME_SEC:
+                    row.update(k=d["k"], t=d["t"])
+                    break
+            out.append(row)
+        if len(self.seen) > 4000:
+            self.seen = set(list(self.seen)[-2000:])
+        self.emit_many(out)
+
+    def take_active(self, talk, now):
+        for call, row in list(self.live.items()):
+            if talk.get(call) == row["tg"]:
+                continue
+            row = dict(row, live=False, dur=max(1, int(now - row["t"])))
+            self.emit(row)
+            self.done.append(row)
+            del self.live[call]
+        for call, tg in talk.items():
+            if call in self.live:
+                continue
+            row = {"k": "fdmr:live:%s:%s:%d" % (call, tg, int(now)), "t": int(now), "call": call,
+                   "name": "", "id": _int(call) if call.isdigit() else None, "tg": tg,
+                   "tgname": "", "dur": None, "via": "", "live": True}
+            self.live[call] = row
+            self.emit(row)
+        del self.done[:-200]
+
+    def end_live(self, now):
+        for call, row in list(self.live.items()):
+            self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
+        self.live = {}
+        for key, row in list(self.live_log.items()):
+            self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
+        self.live_log = {}
+
+    def server_secs(self, now):
+        tz = zone_of(self.nd.get("tz")) if self.nd.get("tz") else None
+        if tz is not None:
+            off = int(_dt.datetime.fromtimestamp(now, tz).utcoffset().total_seconds())
+        else:
+            off = self.offset or 0
+        return int(now + off) % 86400
+
+    def log_time(self, sec, now):
+        if not self.nd.get("tz") and self.offset is None:
+            utc_sec = int(now) % 86400
+            diff = (sec - utc_sec + 43200) % 86400 - 43200
+            off = int(round(diff / 900.0) * 900)
+            self.offset = off if abs(off) <= 14 * 3600 else 0
+        age = (self.server_secs(now) - sec) % 86400
+        if age > 86400 - 600:
+            age = 0
+        return int(now - age)
+
+    def take_log(self, r, now):
+        t = self.log_time(r["sec"], now)
+        key = (r["sub"], r["tg"])
+        self.got_log = True
+        if r["start"]:
+            if key in self.live_log:
+                return
+            row = {"k": "fdmr:%s:%s:%d" % (r["sub"], r["tg"], t), "t": t, "call": r["call"], "name": r["name"],
+                   "id": _int(r["sub"]) or None, "tg": r["tg"], "tgname": r["tgname"], "dur": None,
+                   "via": "", "live": True}
+            self.live_log[key] = row
+            self.live_sys[key] = r["sys"]
+            self.emit(row)
+            return
+        if key in self.live_log and self.live_sys.get(key) != r["sys"]:
+            return
+        row = self.live_log.pop(key, None)
+        self.live_sys.pop(key, None)
+        dur = r["dur"]
+        if row is None:
+            start = t - (dur or 0)
+            if self.seen_end(r, t):
+                return
+            row = {"k": "fdmr:%s:%s:%d" % (r["sub"], r["tg"], start), "t": start, "call": r["call"],
+                   "name": r["name"], "id": _int(r["sub"]) or None, "tg": r["tg"], "tgname": r["tgname"],
+                   "dur": None, "via": "", "live": False}
+        row = dict(row, live=False, dur=dur if dur else max(1, t - row["t"]))
+        if not row.get("tgname"):
+            row["tgname"] = r["tgname"]
+        self.emit(row)
+        self.done.append(row)
+        del self.done[:-200]
+
+    def seen_end(self, r, t):
+        sub = _int(r["sub"])
+        return any(d["id"] == sub and d["tg"] == r["tg"] and abs(d["t"] + (d.get("dur") or 0) - t) <= self.DUP_SEC
+                   for d in self.done[-50:])
+
+    def end_stale(self, now):
+        for key, row in list(self.live_log.items()):
+            if now - row["t"] > self.STALE_SEC:
+                del self.live_log[key]
+                self.emit(dict(row, live=False, dur=max(1, int(now - row["t"]))))
+
+    def handle(self, msg, now):
+        op, body = msg[:1], msg[1:]
+        if op == "v":
+            return True
+        if op == "l":
+            for line in body[:1024 * 1024].splitlines():
+                r = fdmr_log_line(line)
+                if r and r["tg"] and r["sub"]:
+                    self.take_log(r, now)
+            self.end_stale(now)
+            return True
+        if op not in ("i", "3", "4", "h") or "<" not in body:
+            return False
+        if op == "3":
+            text = " ".join(" ".join(x.split(">", 1)[-1] for x in body[:1024 * 1024].split("<")).split())
+            if text != self.last_active:
+                self.last_active = text
+                self.take_active(fdmr_active(text), now)
+            return True
+        cells, text = fdmr_parse(body)
+        if op == "i":
+            self.last_active = None
+            self.take_active(fdmr_active(text), now)
+        if op in ("i", "4", "h"):
+            rows = fdmr_rows(cells)
+            if rows:
+                self.take_rows(rows, now)
+        return True
+
+    def run(self):
+        urls = fdmr_ws_urls(self.nd)
+        if not urls:
+            self.status("setup", "Dashboard address needed - set it in Settings")
+            return
+        self.offset, self.seen, self.live, self.done, self.first = None, set(), {}, [], True
+        self.last_active = None
+        self.live_log, self.live_sys, self.got_log = {}, {}, False
+        pick = 0
+        while not self.stopping.is_set():
+            ws = None
+            worked = False
+            url = urls[pick % len(urls)]
+            try:
+                self.status("connecting", "Connecting")
+                ws = WSClient(url, timeout=20)
+                self.conn = ws
+                ws.connect()
+                ws.sock.settimeout(self.QUIET_SEC)
+                ws.send_text(self.SUBSCRIBE)
+                got = False
+                while not self.stopping.is_set():
+                    op, data = ws.recv_message()
+                    msg = fdmr_inflate(data) if op == 0x2 else data.decode("utf-8", "replace")
+                    if self.handle(msg, time.time()) and not got:
+                        got = worked = True
+                        self.fails = 0
+                        self.status("live", "Live")
+            except Exception as e:
+                if self.stopping.is_set():
+                    break
+                if not worked:
+                    pick += 1
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s: %s", self.nid, url, e)
+            finally:
+                self.conn = None
+                if ws:
+                    ws.close()
+                self.end_live(time.time())
+            if not self.stopping.is_set():
+                self.retry_wait()
+
+
+def hu_records(text, tz, now=None):
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("the reply is not a Ham United dashboard")
+    rows_html = data.get("lastheard")
+    if not isinstance(rows_html, str):
+        raise ValueError("the reply has no lastheard rows")
+    p = _Tables()
+    try:
+        p.feed("<table>" + rows_html[:2 * 1024 * 1024] + "</table>")
+        p.close()
+    except Exception:
+        pass
+    out = []
+    now = now or time.time()
+    for cells in (p.tables[0] if p.tables else []):
+        if len(cells) < 6:
+            continue
+        date, tm, call, name, tg, tgname = cells[:6]
+        tg = _first_digits(tg)
+        call = (call.split() or [""])[0].upper()[:16]
+        if not tg or not call:
+            continue
+        try:
+            d = _dt.datetime.strptime(date.strip() + " " + tm.strip(), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if tz is not None:
+            t = int(d.replace(tzinfo=tz).timestamp())
+        else:
+            t = int(time.mktime(d.timetuple()))
+        if t > now + 600:
+            continue
+        row = {
+            "k": "hu:%s:%s:%d" % (call, tg, t),
+            "t": t,
+            "call": call,
+            "name": no_unknown(name.strip())[:40],
+            "id": None,
+            "tg": tg[:12],
+            "tgname": tgname.strip()[:60],
+            "dur": None,
+            "via": "",
+            "live": False,
+        }
+        out.append((row, (cells[6].strip().upper() if len(cells) > 6 else "")))
+    rows, pending = [], {}
+    for row, ev in sorted(out, key=lambda x: (x[0]["t"], x[1] != "TX")):
+        pk = (row["call"], row["tg"])
+        if ev == "TX":
+            if pk in pending:
+                rows.append(pending[pk])
+            pending[pk] = row
+        elif ev == "RX" and pk in pending and pending[pk]["t"] <= row["t"]:
+            tx = pending.pop(pk)
+            tx["dur"] = row["t"] - tx["t"]
+            rows.append(tx)
+        else:
+            rows.append(row)
+    for row in pending.values():
+        if now - row["t"] <= HU_LIVE_SEC:
+            row["live"] = True
+        rows.append(row)
+    rows.sort(key=lambda r: -r["t"])
+    return rows
+
+
+class HamUnitedFeed(Feed):
+    def run(self):
+        url = self.nd.get("url") or ""
+        if not url:
+            self.status("setup", "Feed address needed - set it in Settings")
+            return
+        every = pace(self.nd, max(5, _int(self.nd.get("poll"), 10)), "timer")
+        tz = zone_of(self.nd.get("tz") or "America/Chicago")
+        note = "" if tz is not None else " - time zone not found, using this node's"
+        while not self.stopping.is_set():
+            try:
+                rows = hu_records(http_get_text(url, "application/json", 15), tz)
+                self.status("live", "Live (every %ds)%s" % (every, note))
+                self.emit_many(rows)
+                self.fails = 0
+            except Exception as e:
+                self.status("error", "Retrying: " + friendly(e))
+                log("%s: %s", self.nid, e)
+                self.retry_wait()
+                continue
+            self.stopping.wait(every)
+
+
+def friendly(e):
+    code = getattr(e, "code", None)
+    if isinstance(code, int):
+        return "The site answered %s%s" % (code, " (address not found)" if code == 404 else
+                                          " (refused)" if code in (401, 403) else
+                                          " (too many requests - slow down)" if code == 429 else "")
+    t = str(e)
+    low = t.lower()
+    if "refused" in low:
+        return "Can't reach the feed address (connection refused)"
+    if "timed out" in low or "timeout" in low:
+        return "No answer from the feed address"
+    if "name or service" in low or "nodename" in low or "getaddrinfo" in low or "name resolution" in low:
+        return "Unknown host name in the feed address"
+    if "certificate" in low:
+        return "The site's certificate is not valid"
+    if "expecting value" in low or "json" in low:
+        return "The reply is not JSON - check the address or feed type"
+    return t[:120]
+
+
+def _srv_host(address):
+    a = str(address or "").strip().lower()
+    if a.startswith("["):
+        return a[1:].split("]", 1)[0]
+    return a.rsplit(":", 1)[0] if a.count(":") == 1 else a
+
+
+def net_group(srv):
+    text = (srv.get("name", "") + " " + srv.get("address", "")).lower()
+    for gid, label, words, _url in KNOWN_NETS:
+        if any(w in text for w in words):
+            return gid, label
+    h = _srv_host(srv.get("address"))
+    try:
+        ipaddress.ip_address(h)
+        h = ""
+    except ValueError:
+        pass
+    if h and "." in h:
+        base = ".".join(h.split(".")[-2:])
+        gid = "".join(ch for ch in base.split(".")[0] if ch.isalnum())[:16]
+        if gid:
+            return gid, srv.get("name") or base
+    gid = "".join(ch for ch in srv.get("name", "").lower() if ch.isalnum())[:16]
+    return (gid or "dmr"), srv.get("name") or "DMR"
+
+
+def group_feed(g):
+    typ, url = GROUP_FEEDS.get(g["id"], ("", ""))
+    if "%s" in url:
+        host = next((h for h in (_srv_host(x.get("address")) for x in g.get("servers", []))
+                     if h and "." in h and all(ch.isalnum() or ch in ".-" for ch in h)), "")
+        url = url % host if host else ""
+    return (typ, url) if url else None
+
+
+def nc_network(g, base):
+    nd = _deepcopy(base)
+    nd.update({"name": g["label"][:24], "enabled": True, "auto": True, "nc_group": g["id"],
+               "nc_lists": ["NET_" + g["id"].upper()], "tgs": ""})
+    if g["id"] != "brandmeister":
+        nd.update({"type": "json", "url": "", "tg_names_url": ""})
+        feed = group_feed(g)
+        if feed:
+            nd.update({"type": feed[0], "url": feed[1]})
+    return nd
+
+
+def start_feeds():
+    with FEEDS_LOCK:
+        with HUB.lock:
+            s = HUB.settings
+            wanted = [x for x in s["slots"] if x]
+            for nid in s["networks"]:
+                if nid not in wanted:
+                    wanted.append(nid)
+            wanted = list(OrderedDict.fromkeys(wanted))
+            nets = {nid: dict(s["networks"].get(nid, {})) for nid in wanted}
+            dem = HUB.demand()
+        nets = {nid: CALLERS.feed(nid, nd, dem is None or nid in dem) for nid, nd in nets.items()}
+        if dem is not None:
+            dem = dem | CALLERS.nets()
+        for nid in list(FEEDS):
+            if nid not in wanted or FEEDS[nid].nd != nets.get(nid) or (dem is not None and nid not in dem):
+                FEEDS.pop(nid).stop()
+        for nid in wanted:
+            nd = nets[nid]
+            if nid in FEEDS:
+                continue
+            if not nd.get("enabled"):
+                HUB.set_status(nid, "off", "Turned off in Settings")
+                continue
+            if dem is not None and nid not in dem:
+                HUB.set_status(nid, "paused", "Paused - not on screen")
+                continue
+            cls = FEED_CLASSES.get(nd.get("type"))
+            if not cls:
+                HUB.set_status(nid, "setup", "Unknown feed type - pick one in Settings")
+                continue
+            f = cls(nid, dict(nd))
+            FEEDS[nid] = f
+            f.start()
+
+
+def apply_settings(new):
+    with HUB.lock:
+        old = HUB.settings
+        HUB.settings = new
+        for nid, nd in new["networks"].items():
+            od = old["networks"].get(nid, {})
+            store = HUB.rows.get(nid)
+            if any(od.get(k) != nd.get(k) for k in ("type", "url", "path", "event", "join", "node")):
+                HUB.rows.pop(nid, None)
+                HUB.last.pop(nid, None)
+                HUB.active.drop(lambda n: n == nid)
+                continue
+            last = HUB.last.get(nid)
+            if last and any(od.get(k) != nd.get(k) for k in ("tgs", "favs")):
+                for k in [k for k, r in last.items() if not HUB._passes(nid, r)]:
+                    del last[k]
+            if store and any(od.get(k) != nd.get(k) for k in ("tgs", "favs", "keep")):
+                for k in [k for k, r in store.items() if not HUB._passes(nid, r)]:
+                    del store[k]
+                keep = HUB._keep(nid)
+                while len(store) > keep:
+                    store.popitem(last=False)
+        for nid in list(HUB.rows):
+            if nid not in new["networks"]:
+                HUB.rows.pop(nid, None)
+        for nid in list(HUB.last):
+            if nid not in new["networks"]:
+                HUB.last.pop(nid, None)
+        HUB.active.drop(lambda n: n not in new["networks"])
+        for nid in list(HUB.air):
+            nd, od = new["networks"].get(nid), old["networks"].get(nid, {})
+            if not nd or not HUB.wants_air(nid) or any(od.get(k) != nd.get(k) for k in ("type", "url", "tgs")):
+                HUB.air.pop(nid, None)
+        for nid in list(HUB.status):
+            if nid not in new["networks"]:
+                HUB.status.pop(nid, None)
+        for nid in new["networks"]:
+            HUB.status.setdefault(nid, {"state": "off", "msg": "", "since": 0})
+    start_feeds()
+    HUB.broadcast({"e": "cfg"})
+
+
+FEED_CLASSES = {"bm": SocketIOFeed, "html": HtmlTableFeed, "fdmr": FdmrFeed, "tgif": TgifFeed, "hu": HamUnitedFeed}
+HEARD_LOCK = threading.Lock()
+HEARD_ALL = {"until": -1e9}
+
+
+def heard_net(net, nums, whole):
+    gid, label = net_group(net)
+    gid = "hamsunited" if gid == "hamunited" else gid
+    if gid in DEFAULT_NETWORKS:
+        nd = _deepcopy(DEFAULT_NETWORKS[gid])
+    else:
+        nd = nc_network({"id": gid, "label": label, "servers": [net]}, DEFAULT_NETWORKS["hamsunited"])
+        nd["tz"] = ""
+    nd.update(name=net["name"], favs=[{"num": num} for num in nums], tgs="" if whole else ", ".join(nums),
+              enabled=bool(nd["url"]) and (whole or bool(nums)), history=100, keep=50)
+    return nd
+
+
+def heard_settings(settings, whole):
+    tune = tune_now(settings)
+    mine = [(fav["net"], fav["num"]) for fav in settings["favs"]] + [(tune["net"], tune["tg"])]
+    nets = {}
+    for net in settings["nets"]:
+        if net["on"]:
+            nums = OrderedDict.fromkeys(num for name, num in mine if name == net["name"] and num.isdigit() and num != OFF_TG)
+            nets[net["name"]] = heard_net(net, list(nums), whole)
+    return {"slots": [], "networks": nets, "active": {"all": whole}}
+
+
+def heard_step():
+    with HEARD_LOCK:
+        new = heard_settings(settings_now(), time.monotonic() < HEARD_ALL["until"])
+        if new != HUB.settings:
+            apply_settings(new)
+        elif bool(FEEDS) != CALLERS.on():
+            start_feeds()
+
+
+def heard_loop():
+    while True:
+        CALLERS.asked.wait()
+        CALLERS.asked.clear()
+        try:
+            while CALLERS.on():
+                time.sleep(5)
+                HUB.sweep_live()
+            heard_step()
+            HUB.active.sweep(time.time() + 2 * LIVE_SWEEP_SEC)
+        except Exception as exc:
+            log_event("Last heard: %s: %s" % (type(exc).__name__, exc), "err")
+
+
+HEARD_TONES = {"live": "ok", "error": "bad"}
+
+
+def heard_view(whole):
+    if whole:
+        HEARD_ALL["until"] = time.monotonic() + CALLERS_ASK_SEC
+    CALLERS.ask([])
+    heard_step()
+    settings = settings_now()
+    used = [net["name"] for net in used_nets(settings)]
+    names = {(fav["net"], fav["num"]): fav["label"] for fav in settings["favs"]}
+    with HUB.lock:
+        nets = HUB.settings["networks"]
+        status = {nid: dict(HUB.status.get(nid) or {"state": "", "msg": ""}) for nid in nets}
+        rows = [(item["n"], item["r"]) for item in HUB.active.list() if whole or HUB._passes(item["n"], item["r"])][:HEARD_SHOWN]
+    shown = []
+    for nid, nd in nets.items():
+        state, text = HEARD_TONES.get(status[nid]["state"], "wait"), status[nid]["msg"]
+        if not nd["url"]:
+            state, text = "off", "This network has no public list this page can read."
+        elif not nd["enabled"]:
+            state, text = "off", "None of its talkgroups are in your favorites."
+        shown.append({"name": nid, "tone": state, "text": text or "Connecting"})
+    return {"ok": True, "nets": shown, "rows": [
+        {"net": nid, "at": r["t"], "from": r["call"], "who": r.get("name") or "", "tg": r["tg"], "secs": r.get("dur"), "live": bool(r.get("live")),
+         "name": names.get((nid, r["tg"])) or r.get("tgname") or "", "can": nid in used} for nid, r in rows]}
+
+
 _page_cache = {}
 _TLS_NOTE = ""
 
@@ -3629,7 +5735,8 @@ GET_ROUTES = {"/": ("open", "get_page"), "/index.html": ("open", "get_page"),
               "/api/health": ("open", "get_health"), "/api/ping": ("open", "get_health"),
               "/api/whoami": ("open", "get_whoami"), "/api/status": ("auth", "get_status"),
               "/api/settings": ("auth", "get_settings"), "/api/system": ("auth", "get_system"),
-              "/api/log": ("auth", "get_log"), "/api/install/log": ("auth", "get_install_log")}
+              "/api/log": ("auth", "get_log"), "/api/install/log": ("auth", "get_install_log"),
+              "/api/install/plan": ("auth", "get_install_plan"), "/api/heard": ("auth", "get_heard")}
 POST_ROUTES = {"/api/login": ("open", "post_login"), "/api/logout": ("open", "post_logout"),
                "/api/settings": ("auth", "post_settings"), "/api/net": ("auth", "post_net"), "/api/favs": ("auth", "post_favs"),
                "/api/favorites-file": ("auth", "post_favorites_file"), "/api/tune": ("auth", "post_tune"), "/api/install": ("auth", "post_install"),
@@ -3810,16 +5917,28 @@ class Handler(BaseHTTPRequestHandler):
     def get_system(self):
         self._json(200, system_view())
 
+    def _query(self, name):
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(name, [""])[0]
+
+    def get_heard(self):
+        self._json(200, heard_view(self._query("all") == "1"))
+
     def get_log(self):
-        which = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("which", [""])[0]
-        text = log_view(which)
+        text = log_view(self._query("which"))
         if text is None:
             self._say(400, "Pick Radio, Networks or This page.")
         else:
             self._json(200, {"ok": True, "text": text})
 
     def get_install_log(self):
-        self._json(200, {"ok": True, "text": _job_log(JOB_LOG)[-24000:]})
+        step = self._query("step")
+        if step not in STEPS and step != "reset":
+            self._say(400, "Pick a step.")
+        else:
+            self._json(200, {"ok": True, "text": _job_log(step_log(step))})
+
+    def get_install_plan(self):
+        self._json(200, reset_plan())
 
     def post_login(self, body):
         ip = self._ip()
@@ -3912,7 +6031,7 @@ PAGE = r"""<!DOCTYPE html>
   --green:#00ffb0;--green-dim:#005538;
   --red:#ff5c74;--red-dim:#8a1a30;
   --blue:#22d4ff;--blue-dim:#0f5a86;
-  --text:#ffffff;--soft:#a9bbd0;--head:#131c2d;
+  --text:#ffffff;--soft:#a9bbd0;--head:#131c2d;--text-bright:#ffffff;--muted:#a9bbd0;
   --sans:"Readex Pro",Arial,Helvetica,sans-serif;
   --mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;
   --fs-xs:.66rem;--fs-sm:.72rem;--fs-base:.8rem;--fs-md:.9rem;--fs-lg:1rem;--fs-logo:1.21rem;
@@ -3926,7 +6045,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);fon
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-button:focus-visible,input:focus-visible,select:focus-visible,pre:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible,pre:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 header{display:flex;align-items:center;gap:12px;padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));background:linear-gradient(90deg,#0f1a2e,#161e2e 50%,#0f1a2e);border-bottom:2px solid var(--amber)}
 header .id{flex:1 1 auto}
 header h1{margin:0;font-size:var(--fs-logo);font-weight:400;letter-spacing:.06em;white-space:nowrap;color:var(--amber);text-shadow:0 0 10px rgba(255,208,64,.6)}
@@ -3973,12 +6092,6 @@ dl>div{display:flex;justify-content:space-between;gap:12px;padding:9px 16px;bord
 dt{color:var(--soft);flex:none}
 dd{margin:0;text-align:right;overflow-wrap:anywhere}
 dl:last-child>div:last-child{border-bottom:0}
-ol{margin:0;padding:0;list-style:none}
-ol li{display:flex;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid var(--border)}
-ol .num{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;background:var(--surface2);border:1px solid var(--border2)}
-ol .what{flex:1 1 auto}
-ol .what small{display:block;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
-ol .st{flex:none;font-size:14px;white-space:nowrap}
 #next,.say{border:1px solid var(--amber-dim);border-radius:5px;padding:11px 14px;color:var(--amber);background:rgba(255,208,64,.07)}
 #next{margin-bottom:12px}
 .say.soft{color:var(--text);border-color:var(--border2);background:var(--surface2)}
@@ -4020,7 +6133,36 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
 pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;color:#e8f0fa;white-space:pre-wrap;overflow-wrap:anywhere}
 #logtext{min-height:176px;max-height:420px}
-#injob{max-height:320px;border-top:1px solid var(--border)}
+.step-card{border:1px solid var(--border2);border-radius:6px;background:var(--surface2);padding:.8rem .95rem;margin-bottom:.6rem}
+.step-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.step-title{font-size:16px;color:var(--text-bright)}
+.step-num{color:var(--blue);margin-right:.5rem}
+.step-pill{font-size:12px;letter-spacing:.1em;text-transform:uppercase;padding:.18rem .55rem;border-radius:999px;border:1px solid var(--border2)}
+.step-pill.not_started{color:var(--muted);border-color:var(--border2)}
+.step-pill.attempted_unconfirmed{color:var(--amber);border-color:var(--amber);background:rgba(255,208,64,.10)}
+.step-pill.done{color:var(--green);border-color:var(--green);background:rgba(0,255,176,.10)}
+.step-pill.danger{color:var(--red);border-color:var(--red);background:rgba(255,61,90,.10)}
+.step-body{font-size:14px;color:var(--soft);margin-top:.3rem;overflow-wrap:anywhere}
+.step-actions{margin-top:.55rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.steps-reset{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem}
+.steps-reset .hint{flex:1 1 200px}
+.asl3-console{font-size:13px;color:#ffffff;background:#05080f;border:1px solid var(--border2);border-radius:4px;padding:.5rem .6rem;margin-top:.5rem;white-space:pre-wrap;max-height:260px;overflow-y:auto}
+.asl3-console.placeholder{font-style:italic}
+#insteps{border:1px solid var(--border);border-radius:5px}
+#insteps summary{border-top:0}
+#steps{padding:0 12px 2px}
+.btn-copy,.btn-run{font-size:14px;font-weight:700;color:var(--text);background:transparent;border:1px solid var(--border2);border-radius:4px;padding:0 16px;min-height:44px;cursor:pointer}
+.btn.copied,.btn-copy.copied{color:var(--green);border-color:var(--green)}
+.ask-box{position:fixed;inset:0;margin:auto;width:min(34rem,calc(100vw - 16px));height:fit-content;max-width:none;max-height:calc(100vh - 16px);overflow:auto;padding:1rem 1.2rem;background:var(--surface);color:#fff;border:1px solid var(--border2);border-radius:8px;overflow-wrap:anywhere}
+.ask-text{white-space:pre-wrap;line-height:1.45}
+.ask-box textarea{display:block;width:100%;margin-top:.4rem;padding:.5rem;background:#05080f;color:#fff;border:1px solid var(--border2);border-radius:4px;font-size:13px}
+.ask-row{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:.5rem;margin-top:.9rem}
+#heard small{display:block;font-size:13px;font-weight:400;color:var(--soft);white-space:normal;overflow-wrap:anywhere}
+#heard tr.on small{color:inherit}
+#heard td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
+.ht th:nth-child(4),.ht td:nth-child(4){white-space:nowrap}
+.tgb{display:block;width:100%;min-height:44px;padding:0;text-align:left;font-size:inherit;color:var(--blue);background:transparent;border:0;cursor:pointer}
+.tgb:hover{text-decoration:underline}
 summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font-size:14px;color:var(--soft)}
 .meters{display:flex;flex-wrap:wrap;gap:12px}
 .meter{flex:1 1 200px;background:var(--surface2);border:1px solid var(--border2);border-radius:5px;padding:12px 14px}
@@ -4036,14 +6178,14 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 dialog{margin:auto;width:min(420px,calc(100vw - 16px));max-width:none;max-height:calc(100vh - 16px);overflow:auto;padding:20px;color:var(--text);background:var(--surface);border:1px solid var(--border2);border-radius:6px}
 dialog::backdrop{background:rgba(3,6,12,.72)}
 dialog h2{margin:0 0 8px;font-size:18px;color:var(--amber)}
-dialog p{margin:0 0 16px}
+dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 @media (max-width:620px){
   header{gap:8px;padding-left:12px;padding-right:12px}
   header h1{font-size:17px;letter-spacing:.02em}
   header .up{font-size:12px}
   main{padding:10px 8px 72px}
   .panel{padding:10px}
-  nav button{flex:1 1 auto;padding:0 4px;font-size:clamp(12px,3.7vw,15px);letter-spacing:.02em}
+  nav button{flex:1 1 auto;padding:0 4px;font-size:clamp(11px,3.1vw,15px);white-space:nowrap;letter-spacing:.02em}
   .stop{flex-basis:130px;padding:10px}.stop b{font-size:14px;gap:6px}
   #air{padding:10px 12px}#air b{font-size:26px}
   .line{padding:10px 12px}
@@ -4051,11 +6193,13 @@ dialog p{margin:0 0 16px}
   .fav{grid-template-columns:58px 9px minmax(0,1fr);gap:0 8px;padding:6px 12px}.fav small{grid-column:3}
   th,td{font-size:13px;padding:9px 4px}th:first-child,td:first-child{padding-left:12px}th:last-child,td:last-child{padding-right:12px}
   .item{padding-left:12px}
+  #incard .body{padding:10px}
+  #insteps{border:0}#insteps summary{padding:10px 0}#steps{padding:0}.step-card{padding:.7rem}
   .meters{gap:8px}.meter{flex:1 1 130px;padding:10px 12px}.meter b{font-size:22px}
   .svc{grid-template-columns:1fr auto}
   .svc .acts{grid-column:1/-1}
 }
-@media (max-width:360px){th,td{font-size:12px;padding:9px 2px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
+@media (max-width:360px){nav button{font-size:11px;letter-spacing:0}th,td{font-size:12px;padding:9px 2px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
 </style>
 </head>
 <body>
@@ -4064,7 +6208,7 @@ dialog p{margin:0 0 16px}
 <div id="login" class="lg-screen" hidden><div class="lg-card"><h2 class="lg-title">DMR_1701_Gateway</h2><form id="loginform" class="lg-form"><input class="lg-in" type="password" id="pw" placeholder="Root password" autocomplete="current-password" aria-label="Root password"><button class="lg-btn" type="submit" id="login-btn">Log in</button></form><div class="lg-msg" id="lerr" role="alert"></div><div class="lg-note">__TLS_NOTE__</div></div><div class="lg-license">DMR_1701_Gateway · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a></div></div>
 <main id="app" hidden>
 <div id="next" role="status" hidden></div>
-<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true">Gateway</button><button type="button" role="tab" id="tab-radio" aria-controls="p-radio" aria-selected="false" tabindex="-1">Radio</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1">Edit</button></nav>
+<nav role="tablist" aria-label="Pages"><button type="button" role="tab" id="tab-gateway" aria-controls="p-gateway" aria-selected="true">Gateway</button><button type="button" role="tab" id="tab-heard" aria-controls="p-heard" aria-selected="false" tabindex="-1">Last Heard</button><button type="button" role="tab" id="tab-radio" aria-controls="p-radio" aria-selected="false" tabindex="-1">Radio</button><button type="button" role="tab" id="tab-system" aria-controls="p-system" aria-selected="false" tabindex="-1">System</button><button type="button" role="tab" id="tab-edit" aria-controls="p-edit" aria-selected="false" tabindex="-1">Edit</button></nav>
 <div class="panel" id="p-gateway" role="tabpanel" aria-labelledby="tab-gateway">
 <section id="air" aria-label="On the air"><div><small id="airhead"></small><b id="airwho"></b></div><div id="airwhat"><div id="airtg"></div><div id="airnet"></div></div><div id="airtime"></div></section>
 <section id="path" aria-label="Signal path"></section>
@@ -4078,7 +6222,20 @@ dialog p{margin:0 0 16px}
 </div>
 <div class="acts"><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 </div>
+<div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
+<div class="cols">
+<section class="card col wide" style="gap:0"><div class="cardhead"><h2>Last heard</h2><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
+<table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></section>
+<section class="card col side" style="gap:0"><h2>Networks</h2><dl id="hnets"></dl>
+<p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
+</div></div>
 <div class="panel" id="p-radio" role="tabpanel" aria-labelledby="tab-radio" hidden>
+<section class="card" id="incard"><h2>Install</h2><div class="body">
+<div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
+<pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output" style="margin:0" hidden></pre>
+<p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
+<div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
+<details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
 <div class="cols">
 <div class="col wide">
 <section class="card"><h2>Hotspot settings</h2><form class="body" id="rform" autocomplete="off">
@@ -4096,8 +6253,6 @@ dialog p{margin:0 0 16px}
 </div>
 <div class="col side">
 <section class="card"><h2>DM-1701</h2><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></section>
-<section class="card"><h2>Install</h2><ol id="steps"></ol><div class="body"><p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p><div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn blue" type="button" id="in-check">Check again</button><button class="btn" type="button" id="in-again">Build again</button><button class="btn red" type="button" id="in-reset">Reset</button></div></div>
-<details id="inout"><summary>Output</summary><pre id="injob" tabindex="0" aria-label="Install output"></pre></details></section>
 </div></div></div>
 <div class="panel" id="p-system" role="tabpanel" aria-labelledby="tab-system" hidden>
 <p class="warn" id="supply" role="status" style="margin:0" hidden></p>
@@ -4105,7 +6260,7 @@ dialog p{margin:0 0 16px}
 <div class="cols">
 <div class="col wide">
 <section class="card"><h2>Services</h2><div id="svcs"></div></section>
-<section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div></div><pre id="logtext" tabindex="0" aria-label="Log lines"></pre></section>
+<section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div><button class="btn small" type="button" id="logcopy">Copy</button></div><pre id="logtext" tabindex="0" aria-label="Log lines"></pre></section>
 </div>
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
@@ -4139,10 +6294,96 @@ dialog p{margin:0 0 16px}
 (function(){
 "use strict";
 const $=(id)=>document.getElementById(id);
-let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",netKey="",first=true,status=null,timer=0,logWhich="radio",busy=false,outOpen=false,skew=0;
+let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",netKey="",first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
-let toastTimer=0;
+let toastTimer=0,_copyCmdOnly=false;
+function askText(text, opt) {
+  var box = document.createElement('dialog'), form = document.createElement('form'), said = null;
+  var p = document.createElement('div'), row = document.createElement('div'), inp;
+  box.className = 'ask-box';
+  p.className = 'ask-text'; p.textContent = text;
+  form.appendChild(p);
+  if (opt.show) {
+    inp = document.createElement('textarea');
+    inp.readOnly = true; inp.rows = 8; inp.value = opt.show;
+    inp.setAttribute('aria-label', 'Text to copy');
+    form.appendChild(inp);
+  } else {
+    var lab = document.createElement('label');
+    inp = document.createElement('input');
+    inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false;
+    lab.textContent = opt.label;
+    lab.appendChild(inp);
+    form.appendChild(lab);
+  }
+  row.className = 'ask-row';
+  var no = document.createElement('button');
+  no.type = 'button'; no.className = 'btn-copy'; no.textContent = opt.show ? 'Close' : 'Cancel';
+  no.onclick = function() { box.close(); };
+  row.appendChild(no);
+  if (!opt.show) {
+    var go = document.createElement('button');
+    go.type = 'submit'; go.className = 'btn-run'; go.textContent = opt.go;
+    row.appendChild(go);
+  }
+  form.onsubmit = function(e) { e.preventDefault(); if (!opt.show) said = inp.value; box.close(); };
+  form.appendChild(row);
+  box.appendChild(form);
+  document.body.appendChild(box);
+  return new Promise(function(done) {
+    box.onclose = function() { box.remove(); done(said); };
+    box.showModal();
+    inp.focus();
+    inp.select();
+  });
+}
+function copyTextToClipboard(text, btn) {
+  if (_copyCmdOnly) {
+    var nl = String.fromCharCode(10), at = text.indexOf(nl + '$ '), end = text.lastIndexOf(nl + nl + '--- output ---');
+    if (at < 0) return;
+    text = text.slice(at + 3, end > at ? end : text.length);
+    if (_copyCmdOnly !== 'raw') text = pasteCmd(text);
+  }
+  function flip(ok) {
+    if (!btn) return;
+    var original = btn.getAttribute('data-original-label') || btn.textContent;
+    btn.setAttribute('data-original-label', original);
+    btn.textContent = ok ? 'Copied!' : 'Copy failed';
+    btn.classList.toggle('copied', ok);
+    setTimeout(function() {
+      btn.textContent = original;
+      btn.classList.remove('copied');
+    }, 1200);
+  }
+  function fallbackCopy() {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    if (ok) { flip(true); } else {
+      askText('Copy failed automatically — copy manually:', {show: text});
+      flip(false);
+    }
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(function() { flip(true); }).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+function pasteCmd(cmd) {
+  var c = String(cmd || '').trim();
+  if (!c) return '';
+  if (c.indexOf('sudo ') === 0 && !/[;&|!<>(){}#\n]/.test(c)) return c;
+  return 'sudo sh -c ' + "'" + c.split("'").join("'" + '"' + "'" + '"' + "'") + "'";
+}
 function toast(text,bad){const t=$("toast");t.textContent=text;t.className=bad?"bad":"";t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},bad?9000:5000);}
 async function api(path,body){
   const opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},body:JSON.stringify(body)};
@@ -4161,6 +6402,7 @@ function ask(title,text,yes,cls){
 const pad=(n)=>String(n).padStart(2,"0");
 function span(s){s=Math.max(0,Math.floor(s));const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+" d "+pad(h)+":"+pad(m):h?h+" h "+m+" min":m?m+" min":s+" s";}
 function talk(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+" h "+m+" min":m?m+" min "+s%60+" s":s+" s";}
+function clock24(t){return new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});}
 function clock(t){return new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
 function facts(node,rows){put(node,rows.map(([k,v,c])=>{const d=el("div");d.append(el("dt","",k),el("dd",c||"",v));return d;}));}
 function fill(sel,rows){put(sel,rows.map(([v,t])=>{const o=el("option","",t);o.value=v;return o;}));}
@@ -4272,7 +6514,7 @@ function drawFavs(s){
 function drawCalls(s){
   const rows=(s.now?[Object.assign({live:true},s.now)]:[]).concat(s.calls);
   put($("calls"),rows.length?rows.map((c)=>{const r=el("tr",c.live?"on":c.way==="in"?"in":""),h=el("th","",c.from||"?");h.scope="row";
-    r.append(el("td","",new Date(c.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false})),h,el("td","",c.place.tg?c.place.tg.replace("#",""):"?"),el("td","",c.way==="in"?"Handheld":c.place.net||"Network"),el("td","",c.live?"Now":clip(c.secs)));return r;}):[(()=>{const r=el("tr"),d=el("td","off","No call yet.");d.colSpan=5;r.append(d);return r;})()]);
+    r.append(el("td","",clock24(c.at)),h,el("td","",c.place.tg?c.place.tg.replace("#",""):"?"),el("td","",c.way==="in"?"Handheld":c.place.net||"Network"),el("td","",c.live?"Now":clip(c.secs)));return r;}):[(()=>{const r=el("tr"),d=el("td","off","No call yet.");d.colSpan=5;r.append(d);return r;})()]);
 }
 function drawNets(s){
   const key=JSON.stringify([s.nets,saved.nets]);if(key===netKey)return;netKey=key;
@@ -4286,7 +6528,7 @@ function drawGate(s){
   drawAir(s);drawPath(s);drawFavs(s);drawCalls(s);drawNets(s);
   $("txoff").textContent=s.host.on?"Transmit off":"Transmit on";$("txoff").className="btn "+(s.host.on?"amber":"green");$("txoff").disabled=!s.install.complete;
 }
-const STEP={"":["Not run","off"],run:["Working","warn"],ok:["Done","ok"],fail:["Failed","bad"],stop:["Stopped","warn"],wait:["Waiting","warn"]};
+const STEP={"":["Not run","not_started"],run:["Running\u2026","attempted_unconfirmed"],ok:["OK","done"],fail:["Failed","danger"],stop:["Stopped","attempted_unconfirmed"],wait:["Waiting","attempted_unconfirmed"]};
 function drawStatus(s){
   status=s;skew=s.time-Date.now()/1000;
   $("who").textContent=s.call?s.call+(s.id?" · "+s.id.slice(0,7)+"-"+s.id.slice(7):""):"";
@@ -4303,18 +6545,59 @@ function drawStatus(s){
   rows.push(["Handheld error rate",s.today.ber===null?"No call yet today":s.today.ber+"%",s.today.ber===null?"off":s.today.ber<3?"ok":"warn"]);
   facts($("facts"),rows);
   drawInstall(s.install);drawGate(s);
-  if(first){first=false;if(!s.install.complete&&tab==="gateway")show("radio");}
+  if(first){first=false;if(s.install.complete)$("p-radio").append($("incard"));else{$("p-radio").prepend($("incard"));if(tab==="gateway")show("radio");}}
   if(saved&&saved.installed!==s.install.complete){saved.installed=s.install.complete;saveNames();}
 }
-function drawInstall(j){
-  put($("steps"),j.steps.map((x,i)=>{const li=el("li"),w=el("span","what",x.name),st=STEP[x.state]||STEP[""];w.append(el("small","",x.note));li.append(el("span","num",String(i+1)),w,el("span","st "+st[1],st[0]));return li;}));
-  const m=$("inmsg"),t=j.running?"Running for "+span(Date.now()/1000+skew-j.started)+".":j.message;
-  m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
-  $("in-go").hidden=j.running||j.complete;$("in-stop").hidden=!j.running||j.action==="reset";$("in-check").hidden=j.running;$("in-again").hidden=j.running||!j.complete;$("in-reset").hidden=!j.reset;
-  $("innote").textContent=j.note;$("innote").hidden=!j.note;
-  if($("inout").open)loadOut();
+const cards={},outs={};
+function box(p,text){const none=!text,end=p.scrollHeight-p.scrollTop-p.clientHeight<30;if(none)text="(not run yet)";p.classList.toggle("placeholder",none);if(p.textContent===text)return;p.textContent=text;if(end)p.scrollTop=p.scrollHeight;}
+function out(key){return outs[key]||(outs[key]={stamp:"",text:""});}
+async function loadOut(key,stamp,done){
+  const o=out(key);if(o.stamp===stamp)return;o.stamp=stamp;
+  if(!stamp){o.text="";return;}
+  try{o.text=(await api("/api/install/log?step="+key)).text;done();}catch(e){o.stamp="";}
 }
-async function loadOut(){try{const p=$("injob"),end=p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/install/log");p.textContent=d.text||"Nothing yet.";if(end||!outOpen)p.scrollTop=p.scrollHeight;outOpen=true;}catch(e){}}
+const commands=(text)=>text.split("\n").filter((l)=>l.startsWith("$ ")).map((l)=>l.slice(2)).join("\n");
+function stepCard(x,i){
+  const c=el("div","step-card"),h=el("div","step-head"),t=el("span","step-title"),a=el("div","step-actions"),n={pill:el("span","step-pill"),note:el("div","step-body"),pre:el("pre","asl3-console"),copy:el("button","btn small","Copy"),cmd:el("button","btn small","Copy command")};
+  t.id="step-"+x.key;t.append(el("span","step-num",String(i+1)),x.name);h.append(t,n.pill);n.pre.tabIndex=0;n.pre.setAttribute("aria-label","Output: "+x.name);
+  if(x.key==="radio"){const b=el("button","btn small blue","Check again");b.type="button";b.id="in-check";b.addEventListener("click",()=>act(b,async()=>{drawStatus(await api("/api/status"));return{message:status.radio?"Checked. The radio is there.":"Checked. No radio found."};}));a.append(b);}
+  for(const b of [n.copy,n.cmd]){b.type="button";b.setAttribute("aria-describedby",t.id);a.append(b);}
+  n.copy.title="Copies this step's commands and output";n.cmd.title="Copies only the commands, ready to paste into a terminal on this Pi";
+  n.copy.addEventListener("click",()=>copyTextToClipboard("DMR_1701_Gateway __VERSION__, step "+(i+1)+": "+x.name+", "+n.pill.textContent+"\n"+out(x.key).text.trim(),n.copy));
+  n.cmd.addEventListener("click",()=>copyTextToClipboard(pasteCmd(commands(out(x.key).text)),n.cmd));
+  c.append(h,n.note,a,n.pre);$("steps").append(c);cards[x.key]=n;return n;
+}
+function drawInstall(j){
+  j.steps.forEach((x,i)=>{
+    const n=cards[x.key]||stepCard(x,i),st=STEP[x.state]||STEP[""],live=j.running&&x.state==="run"&&j.progress;
+    n.pill.textContent=st[0];n.pill.className="step-pill "+st[1];n.note.textContent=x.note;
+    const draw=()=>{const text=out(x.key).text;box(n.pre,text.trimEnd()+(live?(text?"\n":"")+j.progress:""));n.copy.disabled=!text;n.cmd.disabled=!commands(text);};
+    if(tab==="radio")loadOut(x.key,x.log,draw);
+    draw();
+  });
+  const r=$("resetout"),show_=()=>{r.hidden=!out("reset").text;box(r,out("reset").text.trimEnd());};
+  if(tab==="radio")loadOut("reset",j.output,show_);
+  show_();
+  const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
+  m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
+  $("in-go").hidden=j.running||j.complete;$("in-stop").hidden=!j.running||j.action==="reset";$("in-again").hidden=j.running||!j.complete;$("in-reset").disabled=j.running;
+  $("innote").textContent=j.note;$("innote").hidden=!j.note;
+  const key=[j.complete,j.running,j.ended].join();if(key!==inKey){inKey=key;$("insteps").open=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");}
+}
+function drawHeard(d){
+  facts($("hnets"),d.nets.length?d.nets.map((n)=>[n.name,n.text,n.tone==="wait"?"warn":n.tone]):[["No networks","Turn one on, on the Edit tab","off"]]);
+  const key=JSON.stringify(d.rows);if(key===heardKey)return;heardKey=key;
+  const at=document.activeElement&&document.activeElement.dataset.row;
+  put($("heard"),d.rows.length?d.rows.map((r)=>{
+    const t=el("tr",r.live?"on":""),h=el("th","",r.from),g=el("td");h.scope="row";if(r.who)h.append(el("small","",r.who));
+    const name=r.name||tgText(r.tg),sub=(r.name?tgText(r.tg)+", ":"")+r.net;
+    if(r.can){const b=el("button","tgb",name);b.type="button";b.append(el("small","",sub));b.dataset.row=[r.net,r.from,r.tg].join("|");b.addEventListener("click",()=>heardGo(b,r));g.append(b);}else g.append(name,el("small","",sub));
+    t.append(el("td","",clock24(r.at)),h,g,el("td","",r.live?"Now":r.secs===null?"":clip(r.secs)));return t;}):[(()=>{const r=el("tr"),c=el("td","off",heardAll?"Nothing heard yet.":"Nothing heard on your talkgroups yet.");c.colSpan=4;r.append(c);return r;})()]);
+  if(at){const b=[...document.querySelectorAll("#heard .tgb")].find((x)=>x.dataset.row===at);if(b)b.focus({preventScroll:true});}
+}
+async function heardGo(b,r){if(await ask("Connect to "+tgText(r.tg)+"?",(r.name?r.name+" on ":"")+r.net+" goes on TG 9 of your handheld.","Connect","blue"))go(b,r.net,r.tg);}
+function drawHeardPick(){pickRow($("hpick"),[[false,"My talkgroups"],[true,"Everything"]],heardAll,(v)=>{heardAll=v;drawHeardPick();tick();});}
+async function loadHeard(){const all=heardAll,d=await api("/api/heard"+(all?"?all=1":""));if(all===heardAll&&tab==="heard")drawHeard(d);}
 const gb=(n)=>(n/1e9).toFixed(1)+" GB";
 function meter(name,value,sub,pct,cls){const m=el("div","meter"),b=el("div","bar"),i=el("i");i.style.width=Math.max(0,Math.min(100,pct||0))+"%";if(cls)i.style.background="var(--"+cls+")";b.append(i);m.append(el("div","",name),el("b","",value),b,el("small","",sub));return m;}
 const heat=(p,a,b)=>p>=b?"red":p>=a?"amber":"";
@@ -4348,13 +6631,13 @@ async function tick(){
   clearTimeout(timer);
   if($("app").hidden)return;
   if(!document.hidden){
-    try{drawStatus(await api("/api/status"));if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}}
+    try{drawStatus(await api("/api/status"));if(tab==="system"){drawSystem(await api("/api/system"));await loadLog(false);}if(tab==="heard")await loadHeard();}
     catch(e){if($("app").hidden)return;$("next").textContent=e.message+" Trying again.";$("next").hidden=false;}
   }
-  clearTimeout(timer);timer=setTimeout(tick,tab==="system"?5000:tab==="gateway"?2000:3000);
+  clearTimeout(timer);timer=setTimeout(tick,tab==="system"?5000:tab==="gateway"||tab==="heard"||(status&&status.install.running)?2000:3000);
 }
-const TABS=["gateway","radio","system","edit"];
-function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}tick();}
+const TABS=["gateway","heard","radio","system","edit"];
+function show(name){tab=name;for(const n of TABS){$("p-"+n).hidden=n!==name;$("tab-"+n).setAttribute("aria-selected",String(n===name));$("tab-"+n).tabIndex=n===name?0:-1;}if(name==="system"){drawLogPick();$("logtext").textContent="";}if(name==="heard")drawHeardPick();tick();}
 TABS.forEach((n,i)=>{$("tab-"+n).addEventListener("click",()=>show(n));$("tab-"+n).addEventListener("keydown",(e)=>{const step=e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0;if(step){const o=TABS[(i+step+TABS.length)%TABS.length];show(o);$("tab-"+o).focus();}});});
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 digits("tnum");digits("fnum");
@@ -4383,11 +6666,13 @@ $("rform").addEventListener("submit",(e)=>{e.preventDefault();act($("rsave"),asy
 $("rundo").addEventListener("click",()=>{if(saved)showRadio();});
 const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
 $("in-go").addEventListener("click",()=>job($("in-go"),"install"));
-$("in-check").addEventListener("click",()=>act($("in-check"),async()=>{drawStatus(await api("/api/status"));return{message:status.radio?"Checked. The radio is there.":"Checked. No radio found."};}));
 $("in-stop").addEventListener("click",async()=>{const again=status&&status.install.action==="rebuild";if(await ask(again?"Stop the build?":"Stop the install?",again?"The programs that are installed now stay as they are.":"The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
 $("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It downloads and builds both programs from the start. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
-$("in-reset").addEventListener("click",async()=>{const whole=status&&status.install.complete;if(await ask("Reset the install?",whole?"It removes what the last build left behind. The installed programs and your settings stay.":"It removes the half-built programs and their services, and sets the steps back to Not run. Your settings stay.","Reset","red"))job($("in-reset"),"reset");});
-$("inout").addEventListener("toggle",()=>{outOpen=false;if($("inout").open)loadOut();});
+const listed=(rows)=>rows.map((x)=>"\u2022 "+x).join("\n");
+$("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/install/plan");}catch(e){toast(e.message,true);return;}
+  if(!p.remove.length){toast(p.message);return;}
+  if(await ask("Reset the install?","It removes:\n"+listed(p.remove)+"\n\nIt keeps:\n"+listed(p.keep),"Reset","red"))job($("in-reset"),"reset");});
+$("logcopy").addEventListener("click",()=>copyTextToClipboard($("logtext").textContent,$("logcopy")));
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
 $("p-reboot").addEventListener("click",async()=>{if(await ask("Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"))act($("p-reboot"),()=>api("/api/power",{action:"reboot",confirm:true}));});
 $("p-off").addEventListener("click",async()=>{if(await ask("Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down","red"))act($("p-off"),()=>api("/api/power",{action:"shutdown",confirm:true}));});
@@ -4539,6 +6824,7 @@ def run_server(port):
     scheme = "https" if httpd.ssl_ctx is not None else "http"
     tool_announce("dmrgate", port, scheme, VERSION)
     threading.Thread(target=keeper_loop, daemon=True, name="keeper").start()
+    threading.Thread(target=heard_loop, daemon=True, name="heard").start()
     log_event("%s v%s on %s port %d" % (APP_NAME, VERSION, scheme, port), "ok")
     sd_notify("READY=1")
 

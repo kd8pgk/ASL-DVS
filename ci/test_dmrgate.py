@@ -964,14 +964,21 @@ class Status(Base):
 
 
 STUB_MAKE = """#!/bin/sh
+all="$*"
+while [ $# -gt 0 ]; do case "$1" in -C) cd "$2"; shift;; -n) plan=1;; esac; shift; done
 name=$(basename "$PWD")
+echo "c++ -O2 -c -o one.o one.cpp"
+echo "c++ -O2 -c -o two.o two.cpp"
+echo "c++ one.o two.o -o $name"
+if [ "$plan" ]; then exit 0; fi
+if [ -e "$DG_TMP/wait-$name" ]; then sleep 2.5; fi
 if [ -e "$DG_TMP/fail-$name" ]; then echo "error: no"; exit 2; fi
 if [ -e "$DG_TMP/oom-$name" ]; then echo "c++: fatal error: Killed signal terminated program cc1plus"; exit 2; fi
 if [ -e "$DG_TMP/slow-$name" ]; then sleep 60; fi
 [ -e DMRNetwork.cpp ] && cat DMRNetwork.cpp >> "$DG_TMP/made"
 printf '#!/bin/sh\\necho "%s version 1"\\n' "$name" > "$name"
 chmod +x "$name"
-echo "$name $*" >> "$DG_TMP/made"
+echo "$name $all" >> "$DG_TMP/made"
 """
 STUB_DPKG_TOOL = """#!/bin/sh
 case "$*" in
@@ -1019,6 +1026,9 @@ class Install(Base):
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
 
+    def out(self, step):
+        return self.m._job_log(self.m.step_log(step))
+
     def steps(self):
         return {x["key"]: x["state"] for x in self.m.job_steps(self.m.job_now(), self.m.find_radio(), {})}
 
@@ -1036,7 +1046,75 @@ class Install(Base):
         self.assertEqual(self.m.job_start("install")[0], 409)
         self.assertEqual(self.m.job_start("reset")[0], 409)
         made = read(self.path("made"))
-        self.assertIn("DMRGateway -j%d CFLAGS=-O2" % self.m.build_jobs(), made)
+        self.assertIn("--no-print-directory -j%d CFLAGS=-O2" % self.m.build_jobs(), made)
+        for step, line in (("radio", "Radio: not found"), ("tools", "Every package is already here."), ("host", "$ "), ("net", "fetch --progress --depth 1 origin " + self.commits["net"]),
+                           ("boot", "Finished. The hotspot programs are installed.")):
+            self.assertIn(line, self.out(step), step)
+        self.assertNotIn("DMRGateway", self.out("host"))
+        self.assertEqual(self.m._job_log(self.m.PROGRESS_PATH), "")
+
+    def test_progress_bars(self):
+        git = self.m.GitProgress()
+        self.assertEqual(git.text(0), "")
+        self.assertTrue(git.feed("Receiving objects:  42% (42/100), 1.10 MiB | 900.00 KiB/s", 0))
+        self.assertRegex(git.text(0), "^\u25b6 Receiving objects \u2588+\u2591+ 42%$")
+        self.assertFalse(git.feed("Receiving objects: 100% (100/100), 2.10 MiB | 900.00 KiB/s, done.", 0))
+        self.assertFalse(git.feed("From https://github.com/x/y", 0))
+        make = self.m.MakeProgress(4)
+        self.assertEqual(make.text(0), "")
+        for _ in range(3):
+            self.assertFalse(make.feed("c++ -O2 -c -o a.o a.cpp", 0))
+        self.assertFalse(make.feed("c++ a.o -o prog", 0))
+        self.assertRegex(make.text(0), "^\u25b6 Building \u2588+\u2591+ 50%  file 3 of 4$")
+        make.feed("c++ -c b.cpp", 0)
+        make.feed("c++ -c c.cpp", 0)
+        self.assertIn("file 4 of 4", make.text(0))
+
+    def test_progress_reaches_the_page(self):
+        write(self.path("wait-MMDVM-Host"), "")
+        seen, end = set(), time.time() + 20
+        self.m._pid_is_job = lambda pid: bool(pid)
+
+        def watch():
+            while time.time() < end and not (seen and not self.m.job_load()["running"]):
+                seen.add(self.m.job_progress(self.m.job_now()))
+                time.sleep(0.05)
+        eye = threading.Thread(target=watch)
+        eye.start()
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        eye.join()
+        self.assertTrue([text for text in seen if "Building" in text and "file 2 of 2" in text], seen)
+        self.assertEqual(self.m.job_progress(self.m.job_now()), "")
+
+    def test_a_new_run_starts_with_empty_steps(self):
+        write(self.path("fail-DMRGateway"), "")
+        self.m.hotspot_job("install")
+        self.assertIn("did not build", self.out("net"))
+        self.assertEqual(self.out("boot"), "")
+        stamps = {x["key"]: x["log"] for x in self.m.job_steps(self.m.job_now(), None, {})}
+        self.assertEqual([key for key, stamp in stamps.items() if not stamp], ["boot"])
+        self.assertEqual(self.m.hotspot_job("reset"), 0)
+        self.assertEqual([self.out(key) for key in self.m.STEPS], [""] * 5)
+        self.assertIn("Reset done.", self.out("reset"))
+
+    def test_reset_says_what_it_would_remove(self):
+        self.assertEqual((self.m.reset_plan()["remove"], self.m.reset_plan()["message"]), ([], self.m.NO_RESET))
+        write(self.path("fail-DMRGateway"), "")
+        self.m.hotspot_job("install")
+        plan = self.m.reset_plan()
+        self.assertEqual(plan["remove"], [self.m.PROGRAM_DIR, self.m.BUILD_DIR, "The results and output of the last install"])
+        self.assertEqual(plan["keep"], ["Your settings, networks and favorites", "The Debian packages"])
+        self.m.hotspot_job("reset")
+        for path in plan["remove"][:2]:
+            self.assertFalse(os.path.exists(path))
+        os.remove(self.path("fail-DMRGateway"))
+        self.m.hotspot_job("install")
+        self.assertEqual(self.m.reset_plan()["remove"], [])
+        write(self.path("fail-MMDVM-Host"), "")
+        self.m.hotspot_job("rebuild")
+        plan = self.m.reset_plan()
+        self.assertEqual(plan["remove"], [self.m.BUILD_DIR, "The results and output of the last install"])
+        self.assertEqual(plan["keep"][0], "The installed programs and their services")
 
     def test_the_first_sign_in_is_made_quick(self):
         self.assertEqual(self.m.hotspot_job("install"), 0)
@@ -1044,13 +1122,13 @@ class Install(Base):
         for old, new in self.m.PROGRAMS["net"]["edits"][1]:
             self.assertNotIn(old, made)
             self.assertIn(new, made)
-        self.assertIn("Changed two lines of DMRNetwork.cpp", self.m._job_log(self.m.JOB_LOG))
+        self.assertIn("Changed two lines of DMRNetwork.cpp", self.out("net"))
 
     def test_other_source_is_built_as_it_is(self):
         self.m.PROGRAMS["net"]["edits"] = ("DMRNetwork.cpp", (("// one", "// two"), ("not there", "x")))
         self.assertEqual(self.m.hotspot_job("install"), 0)
         self.assertIn("// one", read(self.path("made")))
-        self.assertIn("DMRGateway is built as it is", self.m._job_log(self.m.JOB_LOG))
+        self.assertIn("DMRGateway is built as it is", self.out("net"))
 
     def test_starts_when_the_settings_are_there(self):
         self.fill()
@@ -1136,7 +1214,7 @@ class Install(Base):
 
         def later():
             end = time.time() + 20
-            while time.time() < end and "Building MMDVM-Host" not in self.m._job_log(self.m.JOB_LOG):
+            while time.time() < end and "Building MMDVM-Host" not in self.out("host"):
                 time.sleep(0.05)
             time.sleep(0.3)
             os.kill(main, signal.SIGTERM)
@@ -1165,9 +1243,146 @@ class Install(Base):
         self.assertEqual(self.m.job_now()["message"], "The job could not be started: nope")
 
 
+def fake_feed(m):
+    class Fake(m.Feed):
+        def run(self):
+            self.status("live", "Live")
+            now = int(time.time())
+            for n, (tg, call, ago, secs) in enumerate((("91", "KA1QRM", 3, None), ("31665", "W4QSO", 40, 21), ("26229", "DL9XYZ", 60, 5))):
+                self.emit({"k": str(n), "t": now - ago, "call": call, "name": "Pat", "id": 1, "tg": tg, "tgname": "", "dur": secs, "via": "", "live": secs is None})
+    m.FEED_CLASSES = dict.fromkeys(m.FEED_CLASSES, Fake)
+
+
+HEARD_CONSTANTS = ("AIR_KEEP FEED_MAX FEED_MIN KERCHUNK_SEC LIVE_SWEEP_SEC BOARD_TYPES LOW_EVERY ASL_KEYED_EVERY CALLERS_ASK_SEC CALLERS_KEEP CALLERS_NODES "
+                   "HTML_MIN_EVERY HU_LIVE_SEC FDMR_LOG_RE FDMR_INFLATE_MAX CALL_KEYS TG_KEYS TIME_KEYS NAME_KEYS ID_KEYS DUR_KEYS STOP_KEYS VIA_KEYS "
+                   "TGNAME_KEYS HEAD_MAP HU_WORDS KNOWN_NETS GROUP_FEEDS").split()
+
+
+class Heard(Base):
+    def setUp(self):
+        super().setUp()
+        import test_lastheard
+        self.stand = test_lastheard
+        self.two()
+        self.addCleanup(self.quiet)
+
+    def quiet(self):
+        with self.m.FEEDS_LOCK:
+            for feed in self.m.FEEDS.values():
+                feed.stop()
+                feed.join(5)
+            self.m.FEEDS.clear()
+
+    def serve(self, srv):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return "http://127.0.0.1:%d" % srv.server_address[1]
+
+    def rows(self, whole, count):
+        end = time.time() + 8
+        view = self.m.heard_view(whole)
+        while time.time() < end and len(view["rows"]) < count:
+            time.sleep(0.05)
+            view = self.m.heard_view(whole)
+        self.assertEqual(len(view["rows"]), count, view)
+        return view
+
+    def test_the_copied_lists_are_last_heard_s_own(self):
+        for name in HEARD_CONSTANTS:
+            mine, theirs = getattr(self.m, name), getattr(self.stand.lh, name)
+            self.assertEqual(getattr(mine, "pattern", mine), getattr(theirs, "pattern", theirs), name)
+        for name, preset in self.m.DEFAULT_NETWORKS.items():
+            self.assertEqual(preset, self.stand.lh.DEFAULT_NETWORKS[name], name)
+        for kind, cls in self.m.FEED_CLASSES.items():
+            self.assertEqual(cls.__name__, self.stand.lh.FEED_CLASSES[kind].__name__)
+
+    def test_calls_of_two_networks(self):
+        bm, tgif = self.stand.FakeSocketIO(), self.stand.FakeTgif()
+        self.m.DEFAULT_NETWORKS["brandmeister"].update(url=self.serve(bm), tg_names_url="")
+        self.m.DEFAULT_NETWORKS["tgif"].update(url=self.serve(tgif), tg_names_url="")
+        self.m.save_favs({"favs": self.m.settings_now()["favs"] + [{"num": "31665", "net": "TGIF", "label": "Mothership"}]})
+        view = self.rows(False, 5)
+        self.assertEqual({ev[1] for ev in bm.joined if ev[0] == "join"},
+                         {"dst_" + fav["num"] for fav in self.m.settings_now()["favs"] if fav["net"] == "BrandMeister" and fav["num"].isdigit()})
+        self.assertEqual({(row["net"], row["tg"]) for row in view["rows"]}, {("BrandMeister", "91"), ("BrandMeister", "3100"), ("TGIF", "31665")})
+        first = next(row for row in view["rows"] if row["net"] == "TGIF")
+        self.assertEqual((first["name"], first["can"]), ("Mothership", True))
+        self.assertEqual([(net["name"], net["tone"]) for net in view["nets"]], [("BrandMeister", "ok"), ("TGIF", "ok")])
+        self.assertNotIn(WORD, json.dumps(view))
+
+    def test_everything_joins_the_whole_network(self):
+        bm = self.stand.FakeSocketIO()
+        self.m.DEFAULT_NETWORKS["brandmeister"].update(url=self.serve(bm), tg_names_url="")
+        self.net("TGIF", on=False)
+        self.m.save_favs({"favs": [{"num": "777", "net": "BrandMeister", "label": "Quiet"}]})
+        self.assertEqual({row["from"] for row in self.rows(True, 2)["rows"]}, {"K1OLD", "W8NEW"})
+        self.assertIn(["join", "everything"], bm.joined)
+        self.assertEqual(self.m.heard_view(False)["rows"], [])
+        self.assertTrue(self.m.HUB.settings["active"]["all"])
+
+    def test_which_list_each_network_has(self):
+        s = self.m.settings_now()
+        nets = {name: self.m.heard_net(dict(s["nets"][1], name=name, address=address), ["91"], False) for name, address in (
+            ("My BM", "3102.master.brandmeister.network"), ("T", "tgif.network"), ("Star", "dmr.freestar.network"), ("Free", "dmr.freedmr.example.com"),
+            ("HU", "hamunited.com"), ("DMR+", "ipsc2.example.com"), ("Home", "192.168.1.5"))}
+        self.assertEqual({name: nd["type"] for name, nd in nets.items() if nd["enabled"]},
+                         {"My BM": "bm", "T": "tgif", "Star": "fdmr", "Free": "html", "HU": self.m.DEFAULT_NETWORKS["hamsunited"]["type"]})
+        self.assertEqual((nets["Star"]["tz"], nets["Free"]["tz"], nets["HU"]["tz"]), ("", "", self.m.DEFAULT_NETWORKS["hamsunited"]["tz"]))
+        self.assertFalse(self.m.heard_net(s["nets"][1], [], False)["enabled"])
+        self.assertTrue(self.m.heard_net(s["nets"][1], [], True)["enabled"])
+
+    def test_a_dashboard_whose_clock_is_utc(self):
+        fdmr = self.stand.FakeFdmr()
+        self.m.GROUP_FEEDS["freestar"] = ("fdmr", self.serve(fdmr) + "/dashboard")
+        self.net("TGIF", on=False)
+        self.net("FreeSTAR", was="", address="dmr.freestar.network", password="key-of-star", prefix=6)
+        self.m.save_favs({"favs": [{"num": "31777", "net": "FreeSTAR", "label": "DX"}]})
+        self.addCleanup(fdmr.out.put, None)
+        day, clock = self.stand.site_clock(0, 60)
+        fdmr.out.put(self.stand.fdmr_classic([(day, clock, "K2HZE", "3136665", "Tom", "31777", "DX-LINK", "3")]))
+        row = self.rows(False, 1)["rows"][0]
+        self.assertEqual((row["from"], row["who"], row["name"], row["secs"]), ("K2HZE", "Tom", "DX", 3))
+        self.assertAlmostEqual(row["at"], time.time() - 60, delta=6)
+
+    def test_lists_are_read_only_while_somebody_looks(self):
+        fake_feed(self.m)
+        self.assertEqual(self.m.FEEDS, {})
+        self.m.heard_step()
+        self.assertEqual(self.m.FEEDS, {})
+        self.rows(False, 1)
+        self.assertEqual(set(self.m.FEEDS), {"BrandMeister"})
+        self.assertEqual(len(self.rows(True, 6)["rows"]), 6)
+        self.assertEqual(set(self.m.FEEDS), {"BrandMeister", "TGIF"})
+        self.m.CALLERS.until = self.m.HEARD_ALL["until"] = -1e9
+        self.m.heard_step()
+        self.assertEqual(self.m.FEEDS, {})
+
+    def test_networks_with_nothing_to_show_say_why(self):
+        fake_feed(self.m)
+        self.net("Home", was="", address="192.168.1.5", password="key-of-home", prefix=7)
+        texts = {net["name"]: net["text"] for net in self.m.heard_view(False)["nets"]}
+        self.assertEqual(texts["TGIF"], "None of its talkgroups are in your favorites.")
+        self.assertEqual(texts["Home"], "This network has no public list this page can read.")
+
+    def test_no_call_sign_is_sent_to_the_sites(self):
+        self.assertEqual(self.m.USER_AGENT, "dmrgate/" + self.m.VERSION)
+
+
+class Copies(Base):
+    def test_the_copy_buttons_are_44helper_s_own(self):
+        helper = sorted(glob.glob(os.path.join(ROOT, "44helper_v*.py")), key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))[1:4]])[-1]
+        text = read(helper)
+        for name in ("askText", "copyTextToClipboard", "pasteCmd"):
+            i = text.index("\nfunction %s(" % name) + 1
+            theirs = text[i:text.index("\n}\n", i) + 2].encode("ascii").decode("unicode_escape")
+            self.assertIn("\n" + theirs + "\n", self.m.PAGE, name)
+
+
 class Web(Base):
     def setUp(self):
         super().setUp()
+        fake_feed(self.m)
         self.m._check_session = lambda token, touch=True: token == "good"
         self.httpd = self.m.Server(("127.0.0.1", 0), self.m.Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -1197,10 +1412,12 @@ class Web(Base):
             self.assertEqual(self.call("POST", path, {}, xhr=False)[0], 403, path)
 
     def test_views_answer(self):
-        for path in ("/api/status", "/api/settings", "/api/system", "/api/log?which=page", "/api/install/log"):
+        for path in ("/api/status", "/api/settings", "/api/system", "/api/log?which=page", "/api/install/log?step=host", "/api/install/plan", "/api/heard", "/api/heard?all=1"):
             code, reply = self.call("GET", path)
             self.assertEqual((code, reply["ok"]), (200, True), path)
         self.assertEqual(self.call("GET", "/api/log?which=zz")[0], 400)
+        for step in ("", "../install", "zz"):
+            self.assertEqual(self.call("GET", "/api/install/log?step=" + step)[0], 400)
         self.assertFalse([ip for ip in self.call("GET", "/api/system")[1]["net"]["ips"] if ip.startswith("127.")])
 
     def test_settings_errors_have_a_message(self):
@@ -1252,10 +1469,12 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     out.first = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
-    for (const tab of ["gateway", "radio", "edit", "system"]) {
+    for (const tab of ["gateway", "heard", "radio", "edit", "system"]) {
       await page.click("#tab-" + tab);
       if (tab === "edit") await page.click("#nets .item:nth-child(2) button");
       if (tab === "system") await page.waitForSelector(".svc");
+      if (tab === "heard") await page.waitForSelector("#heard .tgb");
+      if (tab === "radio") { await page.click("#insteps summary"); await page.waitForFunction(() => /Building/.test(document.querySelectorAll("#steps pre")[2].textContent)); }
       out.spill[w + tab] = await page.evaluate(spill);
       out.wide[w + tab] = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     }
@@ -1322,6 +1541,19 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
       await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 6);
       out.copied = await said(() => page.click("#fnode"));
+      await page.click("#tab-heard");
+      const heard = () => page.$$eval("#heard tr", (x) => x.map((n) => [...n.children].slice(1).map((c) => c.innerText.replace(/\s+/g, " ").trim()).join(" | ")));
+      await page.waitForSelector("#heard tr.on");
+      out.mine = await heard();
+      await page.click("#hpick button:nth-child(2)");
+      await page.waitForFunction(() => document.querySelectorAll("#heard tr").length === 6);
+      out.all = await heard();
+      await page.click("#heard tr:nth-child(1) .tgb");
+      out.asked = await page.textContent("#ask");
+      out.connected = await said(() => page.click("#askyes"));
+      await page.click("#tab-radio");
+      await page.click("#insteps[open] summary, #insteps:not([open]) summary");
+      out.nothing = await said(() => page.click("#in-reset"));
     }
     await page.close();
   }
@@ -1331,11 +1563,113 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+INSTALL_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [] };
+  const context = await browser.newContext({ viewport: { width: 320, height: 420 }, permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  const pre = (n) => page.textContent("#steps .step-card:nth-child(" + n + ") pre");
+  const button = (n, name) => page.locator("#steps .step-card:nth-child(" + n + ")").getByRole("button", { name, exact: true });
+  const clip = async (n, name) => { await button(n, name).click(); await page.waitForTimeout(150); return page.evaluate(() => navigator.clipboard.readText()); };
+  await page.goto(input.url);
+  await page.waitForFunction(() => /file 31/.test(document.getElementById("steps").textContent) && /File59/.test(document.getElementById("steps").textContent));
+  out.tab = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
+  out.top = await page.evaluate(() => document.getElementById("incard").previousElementSibling === null);
+  out.pills = await page.$$eval("#steps .step-pill", (x) => x.map((n) => n.textContent));
+  out.bar = await pre(3);
+  const spot = () => page.$eval("#steps .step-card:nth-child(3) pre", (p) => p.scrollHeight - p.scrollTop - p.clientHeight);
+  out.end = await spot();
+  await page.$eval("#steps .step-card:nth-child(3) pre", (p) => { p.scrollTop = 0; });
+  await page.waitForTimeout(2600);
+  out.stays = await page.$eval("#steps .step-card:nth-child(3) pre", (p) => p.scrollTop === 0);
+  out.msg = await page.textContent("#inmsg");
+  out.resetoff = await page.isDisabled("#in-reset");
+  out.emptyoff = [await button(4, "Copy").isDisabled(), await button(4, "Copy command").isDisabled()];
+  out.copy = await clip(2, "Copy");
+  out.cmd = await clip(2, "Copy command");
+  await page.click("#in-stop");
+  if (await page.$eval("#ask", (d) => d.open)) await page.click("#askyes");
+  await page.waitForFunction(() => /Stopped\./.test(document.querySelector("#steps .step-card:nth-child(3) pre").textContent));
+  out.stopped = [await page.textContent("#steps .step-card:nth-child(3) .step-pill"), await pre(3)];
+  await page.waitForSelector("#in-reset:not([disabled])");
+  await page.click("#in-reset");
+  await page.waitForSelector("#ask[open]");
+  out.ask = await page.textContent("#ask");
+  out.askbox = await page.evaluate(() => { const r = document.getElementById("ask").getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); });
+  await page.click("#askyes");
+  await page.waitForSelector("#resetout:not([hidden])");
+  out.done = [await page.textContent("#inmsg"), await page.textContent("#resetout")];
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 class Page(Web):
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_install_card_in_a_browser(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.m._pid_is_job = lambda pid: bool(pid)
+        self.m.units_state = lambda: {}
+        write(self.m.step_log("tools"), "== 12:00:00  Get the build tools\n$ apt-get update\n$ apt-get install -y g++\nSetting up g++\n")
+        write(self.m.step_log("host"), "".join("c++ -c File%d.cpp\n" % n for n in range(60)))
+        write(self.m.PROGRESS_PATH, "\u25b6 Building " + self.m._apt_bar(0.35) + "  file 31 of 85")
+        write(os.path.join(self.m.BUILD_DIR, "x"), "")
+        job = dict(self.m._job_blank(), action="install", running=True, pid=4, started=time.time() - 60, steps={"radio": "wait", "tools": "ok", "host": "run"})
+        self.m.job_save(job)
+
+        def stop():
+            write(self.m.step_log("host"), "== 12:09:00  Stopped.\n")
+            self.m.job_save(dict(job, running=False, pid=0, message="Stopped.", steps=dict(job["steps"], host="stop")))
+            return 200, "Stopped."
+
+        def spawn(action):
+            shutil.rmtree(self.m.BUILD_DIR)
+            write(self.m.step_log("reset"), "Removed the build folder\n")
+            self.m.job_save(dict(self.m._job_blank(), action=action, ok=True, message="Reset done."))
+        self.m.job_stop, self.m.job_spawn = stop, spawn
+        out = self.browse(INSTALL_JS)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["tab"], "tab-radio")
+        self.assertTrue(out["top"])
+        self.assertEqual(out["pills"], ["Waiting", "OK", "Running\u2026", "Not run", "Not run"])
+        self.assertRegex(out["bar"], "File59.cpp\n\u25b6 Building \u2588+\u2591+ 35%  file 31 of 85$")
+        self.assertLess(out["end"], 3)
+        self.assertTrue(out["stays"])
+        self.assertIn("Step 3 of 5.", out["msg"])
+        self.assertEqual((out["resetoff"], out["emptyoff"]), (True, [True, True]))
+        self.assertEqual(out["copy"], "DMR_1701_Gateway %s, step 2: Get the build tools, OK\n%s" % (self.m.VERSION, read(self.m.step_log("tools")).strip()))
+        self.assertEqual(out["cmd"], "sudo sh -c 'apt-get update\napt-get install -y g++'")
+        self.assertEqual(out["stopped"], ["Stopped", "== 12:09:00  Stopped."])
+        self.assertIn(self.m.BUILD_DIR, out["ask"])
+        self.assertIn("It keeps:\n\u2022 Your settings, networks and favorites", out["ask"])
+        self.assertGreaterEqual(min(out["askbox"]), 8, out["askbox"])
+        self.assertEqual(out["done"], ["Reset done.", "Removed the build folder"])
+
+    def browse(self, script, **more):
+        js = write(self.path("page.js"), script)
+        arg = write(self.path("page.json"), json.dumps(dict(more, url="http://127.0.0.1:%d/" % self.httpd.server_address[1],
+                                                            mod=os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or "")))
+        r = subprocess.run(["node", js, arg], capture_output=True, text=True, timeout=100)
+        self.assertEqual(r.returncode, 0, r.stderr[:2000])
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        if out.get("skip"):
+            self.skipTest(out["skip"])
+        return out
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
         self.installed()
+        write(self.m.step_log("host"), "$ make\n" + "Building one long line " * 30 + "\n")
         self.two()
         self.m.save_favs({"favs": self.m.settings_now()["favs"] + [{"num": "31665", "net": "TGIF", "label": "Mothership"}]})
         write(self.path("asl_dvs.conf"), "[DMR_SERVERS]\nTGIF|key-of-tgif|tgif.network:62031|\n[DMR_TGIF]\nFrom the node|4242\n")
@@ -1345,14 +1679,7 @@ class Page(Web):
         self.m.Watch.read = lambda watch, args: None
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
         self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
-        js = write(self.path("page.js"), PAGE_JS)
-        arg = write(self.path("page.json"), json.dumps({"url": "http://127.0.0.1:%d/" % self.httpd.server_address[1],
-                                                        "mod": os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or ""}))
-        r = subprocess.run(["node", js, arg], capture_output=True, text=True, timeout=100)
-        self.assertEqual(r.returncode, 0, r.stderr[:2000])
-        out = json.loads(r.stdout.strip().splitlines()[-1])
-        if out.get("skip"):
-            self.skipTest(out["skip"])
+        out = self.browse(PAGE_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual({k: v for k, v in out["spill"].items() if v}, {})
         self.assertEqual({k: v for k, v in out["wide"].items() if v > 0}, {})
@@ -1375,6 +1702,12 @@ class Page(Web):
         self.assertEqual(out["from"], [True, "tgif.network, from Node Controller"])
         self.assertEqual(out["copied"], "Added 1 favorite and 0 networks.")
         self.assertEqual(out["said"], "The DM-1701 covers 136-174 and 400-480 MHz.")
+        self.assertEqual(out["mine"], ["KA1QRM Pat | Worldwide TG 91, BrandMeister | Now", "W4QSO Pat | Mothership TG 31665, TGIF | 0:21"])
+        self.assertEqual(len(out["all"]), 6)
+        self.assertIn("DL9XYZ Pat | TG 26229 BrandMeister | 0:05", out["all"])
+        self.assertIn("Connect to TG 91?", out["asked"])
+        self.assertEqual(out["connected"], "TG 91 is picked. Key up once on TG 9 to start it.")
+        self.assertEqual(out["nothing"], self.m.NO_RESET)
 
 
 class Master(threading.Thread):

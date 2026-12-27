@@ -1,6 +1,23 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_3_0_20261227.py`. Newest entries first.
+Current file: `dmrgate_v0_4_0_20261227.py`. Newest entries first.
+
+## 0.4.0 (2026-12-27)
+
+A Last Heard tab, and an Install card that shows each step the way 44helper does.
+
+- **Last Heard tab:** who is talking on your DMR networks, newest first, with the time, call sign and name, talkgroup and length. A call in progress says Now.
+  - **My talkgroups** shows your favorites and the talkgroup picked now. **Everything** shows the whole of each network that is on.
+  - Press a talkgroup to connect to it; it asks first.
+  - The calls come from the networks' own public lists, read the way Last Heard reads them: BrandMeister, TGIF, FreeDMR, FreeSTAR, QuadNet, AmComm, ADN and Ham United. The tab says so for a network with no public list. Last Heard itself is not needed.
+  - The lists are read only while the tab is open, and for about 45 seconds after. Your call sign and passwords are not sent to those sites.
+- **Install card** (Radio tab, first while the hotspot is not installed): every step has its own output box that fills while it runs and follows the end unless you scroll up.
+  - **Progress bars** for the package downloads and installs, the download from GitHub, and the build ("file 31 of 85").
+  - **Copy** takes a step's commands and output, to paste into a message. **Copy command** takes only the commands, ready to paste into a terminal on the Pi. The System tab's log has Copy too.
+  - **Reset** is always there. It lists what it would remove and what it keeps, then asks. With a working install it says there is nothing to reset.
+  - **Check again** looks for the radio once more.
+  - When a build gives no output for 15 minutes, its bar says it may have stalled. **Stop** ends it.
+- **Not tested yet on a Pi, with a radio, or on the real networks and their lists.**
 
 ## 0.3.0 (2026-12-27)
 
