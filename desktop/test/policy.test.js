@@ -104,7 +104,7 @@ test('no source file turns off a Chromium or Electron protection or reaches the 
 
 test('the Update button is the only thing that asks the internet, and only when it is pressed', () => {
   const dir = path.join(__dirname, '..', 'src');
-  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n');
   const up = read('updater.js');
   assert.equal((up.match(/net\.(request|fetch)\(/g) || []).length, 1);
   assert.deepEqual([UP.REPO, UP.API, UP.WEB, UP.FILE_HOSTS], ['kd8pgk/ASL-DVS', 'https://api.github.com', 'https://github.com', ['objects.githubusercontent.com', 'release-assets.githubusercontent.com']]);
