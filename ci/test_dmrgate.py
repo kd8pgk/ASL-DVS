@@ -113,7 +113,18 @@ class Base(unittest.TestCase):
             write(self.path("units", name), text)
 
     def fill(self):
-        self.m.save_settings({"radio": GOOD_RADIO, "bm": {"password": WORD}})
+        self.m.save_settings({"radio": GOOD_RADIO})
+        self.net("BrandMeister", password=WORD)
+        self.calls.clear()
+
+    def net(self, name, action="save", was=None, **more):
+        old = self.m.find_net(self.m.settings_now()["nets"], name if was is None else was)
+        net = {"name": name, "address": old["address"] if old else "tgif.network", "prefix": old["prefix"] if old else 5}
+        return self.m.save_net({"action": action, "was": old["name"] if old else "", "net": dict(net, **more)})
+
+    def two(self):
+        self.fill()
+        self.net("TGIF", password="key-of-tgif")
         self.calls.clear()
 
 
@@ -138,25 +149,30 @@ class Settings(Base):
         self.assertEqual(self.m.settings_missing(s), ["your call sign", "your DMR ID", "your BrandMeister hotspot password"])
 
     def test_save_and_read_back(self):
-        code, said = self.m.save_settings({"radio": GOOD_RADIO, "bm": {"server": "3102.Master.BrandMeister.network.", "password": WORD}})
-        self.assertEqual((code, said), (200, "Saved."))
+        self.assertEqual(self.m.save_settings({"radio": GOOD_RADIO}), (200, "Saved."))
+        self.assertEqual(self.net("BrandMeister", address="3102.Master.BrandMeister.network", password=WORD), (200, "Saved."))
         s = self.m.load_settings()
         self.assertEqual(s["radio"], {"freq": "433.550", "cc": 3, "power": 2, "call": "N0CALL", "id": "1234567", "suffix": "07",
                                       "cwid": 15, "limit": 120})
-        self.assertEqual(s["bm"], {"server": "3102.master.brandmeister.network", "password": WORD})
+        self.assertEqual(s["nets"], [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "url": "",
+                                      "prefix": 0, "on": True}])
         self.assertEqual(self.m.settings_missing(s), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONF_PATH).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONFIG_DIR).st_mode), 0o700)
 
     def test_bad_values_are_refused_and_nothing_is_written(self):
+        for body in ({"address": "x y"}, {"address": "host\nPassword=x"}, {"address": "-bad.example"}, {"address": "a.example:99999"},
+                     {"password": "abc"}, {"password": "abc\ndef"}, {"password": " spaced "}, {"password": 12345}, {"password": "x" * 65},
+                     {"password": "with|bar"}, {"name": ""}, {"name": "x" * 25}, {"name": "a|b"}, {"name": "[x]"}, {"prefix": 10}, {"prefix": "x"}):
+            with self.subTest(body=body):
+                with self.assertRaises(self.m.SettingsError):
+                    self.net(body.pop("name", "BrandMeister"), was="BrandMeister", **body)
         for part, body in (("radio", {"freq": "500"}), ("radio", {"freq": "433.5\n[x]"}), ("radio", {"freq": "abc"}),
                            ("radio", {"freq": "174.00001"}), ("radio", {"cc": 16}), ("radio", {"cc": True}), ("radio", {"power": 5}),
                            ("radio", {"power": "x"}), ("radio", {"call": "N0 CALL"}), ("radio", {"call": "N0CALL\nId=1"}),
                            ("radio", {"call": "HELLO"}), ("radio", {"id": "123456"}), ("radio", {"id": "123456701"}),
                            ("radio", {"suffix": "00"}), ("radio", {"suffix": "100"}), ("radio", {"cwid": 7}), ("radio", {"limit": 600}),
-                           ("bm", {"server": "x y"}), ("bm", {"server": "host\nPassword=x"}), ("bm", {"server": "-bad.example"}),
-                           ("bm", {"password": "abc"}), ("bm", {"password": "abc\ndef"}), ("bm", {"password": " spaced "}),
-                           ("bm", {"password": 12345}), ("bm", {"password": "x" * 65}), ("other", {})):
+                           ("other", {})):
             with self.subTest(body=body):
                 with self.assertRaises(self.m.SettingsError):
                     self.m.save_settings({part: body})
@@ -169,29 +185,193 @@ class Settings(Base):
         write(self.m.CONF_PATH, "[1]")
         self.assertEqual(self.m.load_settings(), self.m.default_settings())
         self.assertFalse(os.path.exists(self.m.CONF_PATH))
-        write(self.m.CONF_PATH, json.dumps({"radio": {"freq": "999", "cc": 4, "call": 7}, "bm": [], "server": {"https": "no"}, "x": 1}))
+        write(self.m.CONF_PATH, json.dumps({"radio": {"freq": "999", "cc": 4, "call": 7}, "bm": [], "server": {"https": "no"}, "x": 1,
+                                             "nets": [3, {"name": "TGIF", "address": "tgif.network:62031", "password": "word", "prefix": 5},
+                                                      {"name": "tgif", "address": "x.example:1", "prefix": 6}, {"name": "ADN", "address": "x.example:1", "prefix": 5}],
+                                             "favs": [{"num": "31665", "net": "TGIF"}, {"num": "x", "net": "TGIF"}, {"num": "1", "net": "gone"}, None],
+                                             "tunes": [{"net": "TGIF", "tg": "31665", "at": 5}, {"tg": "1"}, 4]}))
         s = self.m.load_settings()
+        self.assertEqual([(n["name"], n["on"]) for n in s["nets"]], [("TGIF", True)])
+        self.assertEqual((s["favs"], s["tunes"]), ([{"label": "TG 31665", "num": "31665", "net": "TGIF"}], [{"net": "TGIF", "tg": "31665", "at": 5}]))
         self.assertEqual((s["radio"]["freq"], s["radio"]["cc"], s["radio"]["call"], s["server"]["https"]), ("438.800", 4, "", True))
 
     def test_the_page_never_gets_the_password(self):
         self.fill()
-        view = json.dumps(self.m.settings_view())
-        self.assertNotIn("pa", json.loads(view)["bm"])
-        self.assertNotIn(json.dumps(WORD)[1:-1], view)
-        self.assertTrue(json.loads(view)["bm"]["has_password"])
+        for view in (self.m.settings_view(), self.m.status_view()):
+            self.assertNotIn(json.dumps(WORD)[1:-1], json.dumps(view))
+        self.assertEqual(self.m.settings_view()["nets"], [{"name": "BrandMeister", "address": "3104.master.brandmeister.network:62031", "url": "",
+                                                           "has_password": True, "prefix": 0, "on": True}])
 
     def test_empty_password_keeps_the_saved_one_and_forget_drops_it(self):
         self.fill()
-        self.m.save_settings({"bm": {"server": "3103.master.brandmeister.network", "password": ""}})
-        self.assertEqual(self.m.settings_now()["bm"]["password"], WORD)
+        self.net("BrandMeister", address="3103.master.brandmeister.network", password="")
+        self.assertEqual(self.m.settings_now()["nets"][0]["password"], WORD)
         self.installed()
         self.m.write_hotspot_files(self.m.settings_now())
-        code, said = self.m.save_settings({"bm": {"forget": True}})
+        code, said = self.net("BrandMeister", "forget")
         self.assertEqual(code, 200)
         self.assertIn("off until you add your BrandMeister hotspot password", said)
         self.assertIn(("disable", "--now", "mmdvmhost.service", "dmrgateway.service"), self.calls)
         self.assertEqual(sorted(os.listdir(self.m.CONFIG_DIR)), ["dmrgate.json"])
         self.assertNotIn(WORD, read(self.m.CONF_PATH))
+
+
+    def test_the_first_version_s_password_is_taken_over(self):
+        write(self.m.CONF_PATH, json.dumps({"radio": {"call": "N0CALL", "id": "1234567"}, "bm": {"server": "3103.master.brandmeister.network", "password": WORD}}))
+        s = self.m.load_settings()
+        self.assertEqual((s["nets"][0]["address"], s["nets"][0]["password"], len(s["nets"])), ("3103.master.brandmeister.network:62031", WORD, 1))
+        self.assertEqual(self.m.settings_missing(s), [])
+
+
+class Networks(Base):
+    def rules(self):
+        out = {}
+        name = ""
+        for line in self.m.gateway_ini(self.m.settings_now()).splitlines():
+            key, _, value = line.partition("=")
+            if key == "Name" and value != "dmr-gateway":
+                name = value
+                out[name] = []
+            elif name and ("Rewrite" in key or "PassAll" in key):
+                out[name].append(line)
+        return out
+
+    def test_one_network_without_a_prefix_and_the_others_with_their_own(self):
+        self.two()
+        self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,5000001,2,1,999999"]})
+        for more, words in (({"prefix": 0}, "BrandMeister already uses no prefix"), ({"prefix": 5}, "TGIF already uses prefix 5"),
+                            ({"prefix": 8, "password": ""}, "Type the hotspot password for ADN")):
+            with self.assertRaisesRegex(self.m.SettingsError, words):
+                self.net("ADN", **dict({"password": "word-of-adn"}, **more))
+        with self.assertRaisesRegex(self.m.SettingsError, "tgif is already in the list"):
+            self.net("tgif", was="", password="word", prefix=8)
+        self.assertEqual(self.m.settings_view()["prefix"], 8)
+        for n, name in enumerate(("ADN", "A", "B", "C", "D", "E", "F", "G")):
+            self.net(name, password="word", prefix=(1, 2, 3, 4, 6, 7, 8, 9)[n])
+        with self.assertRaises(self.m.SettingsError):
+            self.net("H", password="word")
+
+    def test_names_that_look_alike_stay_apart(self):
+        self.fill()
+        self.net("System X", password="word", prefix=1)
+        self.net("SystemX", was="", password="word", prefix=2)
+        self.net("\u00fcber, net", was="", password="word", prefix=3)
+        self.assertEqual(list(self.rules()), ["BrandMeister", "SystemX", "SystemXx", "bernet"])
+
+    def test_tune_from_the_page(self):
+        self.two()
+        self.assertEqual(self.m.tune({"net": "TGIF", "tg": "31665"})[0], 409)
+        self.installed()
+        self.assertEqual(self.m.tune({"net": "tgif", "tg": "031665"}), (200, "TG 31665 is picked. Key up once on TG 9 to start it."))
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.assertIn("TGRewrite=2,9,2,31665,1", read(self.m.CONFIG_DIR, "DMRGateway.ini"))
+        self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,9,2,31665,1", "TGRewrite=2,5000001,2,1,999999"]})
+        self.assertEqual(self.m.tune({"net": "TGIF", "tg": "31665"})[0], 200)
+        self.assertEqual(len(self.calls), 1)
+        self.m.tune({"net": "BrandMeister", "tg": "9990#"})
+        self.assertEqual(self.rules()["BrandMeister"], ["TypeRewrite=2,9,2,9990,1", "SrcRewrite=2,9990,2,9,1", "PassAllTG=2", "PassAllPC=2"])
+        self.assertEqual(self.m.tune({"off": True}), (200, "Key up once on TG 9 to finish disconnecting."))
+        self.assertEqual(self.rules()["BrandMeister"][0], "TGRewrite=2,9,2,4000,1")
+        self.assertEqual({c[0] for c in self.calls}, {"restart"})
+        self.assertEqual({c[1:] for c in self.calls}, {("dmrgateway.service",)})
+        self.assertEqual(self.m.load_settings()["tunes"][-1]["tg"], "4000")
+
+    def test_bad_picks_are_refused(self):
+        self.two()
+        self.installed()
+        self.net("TGIF", on=False)
+        self.calls.clear()
+        for body in ({}, {"net": "TGIF", "tg": "1"}, {"net": "x", "tg": "1"}, {"net": "BrandMeister", "tg": "0"}, {"net": "BrandMeister", "tg": "16777216"},
+                     {"net": "BrandMeister", "tg": "91\nEnabled=0"}, {"net": "BrandMeister", "tg": "9#0"}, {"net": "BrandMeister", "tg": True}):
+            with self.subTest(body=body):
+                with self.assertRaises(self.m.SettingsError):
+                    self.m.tune(body)
+        self.assertEqual((self.calls, self.m.settings_now()["tunes"]), ([], []))
+
+    def test_many_picks_keep_a_short_list(self):
+        self.fill()
+        self.installed()
+        for n in range(self.m.TUNES_KEPT + 5):
+            self.m.tune({"net": "BrandMeister", "tg": n + 1})
+        self.assertEqual(len(self.m.settings_now()["tunes"]), self.m.TUNES_KEPT)
+
+    def test_only_the_network_program_restarts_and_only_when_it_has_to(self):
+        self.two()
+        self.installed()
+        self.m.write_hotspot_files(self.m.settings_now())
+        self.assertEqual(self.net("TGIF"), (200, "Saved."))
+        self.m.save_favs({"favs": [{"num": "31665", "net": "TGIF", "label": "Mothership"}]})
+        self.assertEqual(self.calls, [])
+        self.net("TGIF", on=False)
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.assertEqual(list(self.rules()), ["BrandMeister"])
+        self.calls.clear()
+        self.m.save_settings({"radio": {"cc": 5}})
+        self.assertEqual(self.calls, [("enable", "dmrgateway.service", "mmdvmhost.service"), ("restart", "dmrgateway.service", "mmdvmhost.service")])
+
+    def test_the_last_usable_network_stops_the_hotspot(self):
+        self.two()
+        self.installed()
+        self.net("BrandMeister", "remove")
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.calls.clear()
+        code, said = self.net("TGIF", on=False)
+        self.assertEqual((code, said), (200, "Saved. The hotspot is off until you add a DMR network that is turned on."))
+        self.assertEqual(self.calls, [("disable", "--now", "mmdvmhost.service", "dmrgateway.service")])
+        self.calls.clear()
+        self.assertEqual(self.net("TGIF", on=True), (200, "Saved. The hotspot is restarting."))
+        self.assertEqual(self.calls[-1], ("restart", "dmrgateway.service", "mmdvmhost.service"))
+
+    def test_a_new_name_and_a_removal_reach_the_favorites(self):
+        self.two()
+        self.installed()
+        self.m.save_favs({"favs": self.m.settings_now()["favs"] + [{"num": "31665", "net": "TGIF"}]})
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.net("TGIF prime", was="TGIF")
+        s = self.m.settings_now()
+        self.assertEqual((s["favs"][-1]["net"], self.m.tune_now(s)["net"]), ("TGIF prime", "TGIF prime"))
+        self.net("TGIF prime", "remove")
+        s = self.m.settings_now()
+        self.assertEqual(({f["net"] for f in s["favs"]}, self.m.tune_now(s)["tg"]), ({"BrandMeister"}, ""))
+        with self.assertRaisesRegex(self.m.SettingsError, "not in the list any more"):
+            self.m.save_net({"action": "remove", "was": "TGIF prime"})
+        with self.assertRaises(self.m.SettingsError):
+            self.m.save_net({"action": "zap", "was": "BrandMeister"})
+
+    def test_favorites(self):
+        self.two()
+        rows = [{"num": "0091", "net": "brandmeister", "label": "World|wide"}, {"num": "9990#", "net": "BrandMeister"}, {"num": "91", "net": "TGIF", "label": ""}]
+        self.assertEqual(self.m.save_favs({"favs": rows}), (200, "Saved."))
+        self.assertEqual(self.m.load_settings()["favs"], [{"label": "World/wide", "num": "91", "net": "BrandMeister"},
+                                                          {"label": "Private 9990", "num": "9990#", "net": "BrandMeister"}, {"label": "TG 91", "num": "91", "net": "TGIF"}])
+        for bad in (None, [{"num": "91", "net": "x"}], [{"num": "", "net": "TGIF"}], ["x"], [rows[0], rows[0]],
+                    [{"num": n + 1, "net": "TGIF"} for n in range(self.m.FAV_MAX + 1)]):
+            with self.assertRaises(self.m.SettingsError):
+                self.m.save_favs({"favs": bad})
+        self.assertEqual(len(self.m.settings_now()["favs"]), 3)
+        self.m.save_favs({"favs": []})
+        self.assertEqual(self.m.load_settings()["favs"], [])
+
+    def test_the_file_of_a_node(self):
+        self.m.save_settings({"radio": GOOD_RADIO})
+        text = "\n".join(("[CONFIG]", "callsign=N0CALL", "[DMR_SERVERS]", "BM USA|node-word|3102.master.brandmeister.network:62031|https://brandmeister.network",
+                          "TGIF|tgif-word|tgif.network:62031|", "System X|passw0rd|sysx.example.com:62031|", "ORM|passw0rd|orm.example.com:62031|",
+                          "[ASL]", "Hub|2000", "[STFU]", "Texas|3148", "[DMR_BM_USA]", "USA again|3100", "[DMR_TGIF]", "Mothership|31665|rx=3",
+                          "[DMR_SYSTEM_X]", "Odd one|notanumber", "Test|7", "[YSF]", "America|1.example.com:42000", ""))
+        said = self.m.load_conf({"text": text})
+        self.assertEqual(said, (200, "Added 3 favorites and 2 networks. 1 was already here. Left out 2 for other modes. 1 line could not be used. The log says why."))
+        s = self.m.load_settings()
+        self.assertEqual([(n["name"], n["address"], n["password"], n["prefix"], n["on"]) for n in s["nets"]],
+                         [("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, True), ("TGIF", "tgif.network:62031", "tgif-word", 5, True),
+                          ("System X", "sysx.example.com:62031", "passw0rd", 8, True)])
+        self.assertEqual([(f["label"], f["num"], f["net"]) for f in s["favs"][4:]],
+                         [("Texas", "3148", "BrandMeister"), ("Mothership", "31665", "TGIF"), ("Test", "7", "System X")])
+        self.net("BrandMeister", password=WORD)
+        self.assertIn("Added 0 favorites and 0 networks. 4 were already here.", self.m.load_conf({"text": text})[1])
+        self.assertEqual(self.m.settings_now()["nets"][0]["password"], WORD)
+        for bad in (None, "", 5, "hello", "[ASL]\nHub|2000\n"):
+            with self.assertRaises(self.m.SettingsError):
+                self.m.load_conf({"text": bad})
 
 
 class IniFiles(Base):
@@ -363,12 +543,13 @@ class Status(Base):
 
     def test_steps_from_nothing_to_running(self):
         s = self.m.status_view()
-        self.assertEqual((s["host"]["text"], s["net"]["state"], s["next"]), ("Not installed", "off", "Press Install to build the two hotspot programs."))
+        self.assertEqual((s["host"]["text"], s["nets"][0]["text"], s["next"]), ("Not installed", "Needs its password", "Press Install on the Radio tab to build the two hotspot programs."))
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "", "", "", ""])
         self.assertFalse(s["install"]["reset"])
         self.installed()
         s = self.m.status_view()
-        self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password to go on the air.")
+        self.assertEqual(s["next"], "Add your call sign, your DMR ID and your BrandMeister hotspot password to go on the air. "
+                                    "The network's password goes on the Edit tab.")
         self.assertEqual([x["state"] for x in s["install"]["steps"]], ["wait", "ok", "ok", "ok", "wait"])
         self.fill()
         self.assertIn("Plug the DM-1701 into the Pi", self.m.status_view()["next"])
@@ -385,12 +566,56 @@ class Status(Base):
         self.feed("mmdvmhost.service", *HEARD)
         s = self.m.status_view()
         self.assertEqual(s["firmware"], "RadioFoundry DM-1701 1.9.0")
-        self.assertEqual((s["now"]["way"], s["now"]["from"], s["now"]["to"]), ("out", "3112345", "TG 91"))
+        self.assertEqual((s["now"]["way"], s["now"]["from"], s["now"]["place"]), ("out", "3112345", {"net": "BrandMeister", "tg": "91", "name": "Worldwide"}))
         self.assertEqual((s["last"]["way"], s["last"]["from"], s["last"]["secs"], s["today"]["ber"]), ("in", "N0CALL", 3.6, 0.4))
         self.feed("mmdvmhost.service", ENDED)
         s = self.m.status_view()
         self.assertIsNone(s["now"])
         self.assertEqual((s["today"]["sent"], s["today"]["longest"], s["today"]["calls"], s["last"]["loss"]), (40.0, 40.0, 2, 2.0))
+        self.assertEqual([(c["from"], c["way"], c["secs"]) for c in s["calls"]], [("3112345", "out", 40.0), ("N0CALL", "in", 3.6)])
+
+    def call(self, at, way, who, to):
+        head = "M: 2026-12-27 12:00:05.000 DMR Slot 2, received %s " % way
+        self.m.WATCH.feed("mmdvmhost.service", at, head + "voice header from %s to %s" % (who, to))
+        self.m.WATCH.feed("mmdvmhost.service", at + 0.01, head + "end of voice transmission from %s to %s, 0.1 seconds" % (who, to))
+
+    def test_the_picked_talkgroup_and_the_handheld_s_own(self):
+        self.installed()
+        self.two()
+        self.plug_in()
+        self.up()
+        tune = lambda: {k: v for k, v in self.m.status_view()["tune"].items() if k in ("net", "tg", "pending", "off", "dial")}
+        self.assertEqual(tune(), {"net": "", "tg": "", "pending": False, "off": False, "dial": None})
+        self.call(time.time(), "RF", "1234567", "TG 9")
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.assertEqual(tune(), {"net": "TGIF", "tg": "31665", "pending": True, "off": False, "dial": None})
+        self.call(time.time(), "RF", "1234567", "TG 9")
+        self.assertFalse(tune()["pending"])
+        self.call(time.time(), "RF", "1234567", "TG 5000777")
+        self.assertEqual(tune()["dial"], {"net": "TGIF", "tg": "777", "name": ""})
+        self.call(time.time(), "RF", "1234567", "9990")
+        self.assertEqual(tune()["dial"], {"net": "BrandMeister", "tg": "9990#", "name": "Parrot (echo test)"})
+        self.call(time.time(), "network", "3112345", "TG 9")
+        self.m.tune({"net": "BrandMeister", "tg": "3100"})
+        self.assertEqual((tune()["pending"], tune()["dial"]), (True, None))
+        self.call(time.time(), "network", "3112345", "TG 9")
+        self.assertFalse(tune()["pending"])
+        self.assertEqual([(c["place"]["net"], c["place"]["tg"]) for c in self.m.status_view()["calls"]],
+                         [("BrandMeister", "3100"), ("TGIF", "31665"), ("BrandMeister", "9990#"), ("TGIF", "777"), ("TGIF", "31665"), ("BrandMeister", "9")])
+        self.m.tune({"off": True})
+        self.assertEqual(tune(), {"net": "BrandMeister", "tg": "4000", "pending": True, "off": True, "dial": None})
+
+    def test_transmit_off(self):
+        self.installed()
+        self.fill()
+        self.plug_in()
+        self.up()
+        self.assertTrue(self.m.status_view()["host"]["on"])
+        self.assertEqual(self.m.service_action("mmdvmhost.service", "stop"), (200, "Stopped."))
+        self.up(host="inactive")
+        s = self.m.status_view()
+        self.assertEqual((s["host"]["on"], s["nets"][0]["text"], s["next"]),
+                         (False, "Signing in", "Transmit is off. Press Transmit on on the Gateway tab to go back on the air."))
 
     def test_a_call_with_no_end_does_not_stay(self):
         self.up()
@@ -402,6 +627,7 @@ class Status(Base):
         self.assertEqual(self.m.WATCH.refresh(180)["today"]["calls"], 0)
 
     def test_sign_in_state(self):
+        self.two()
         self.up()
         stamp = "M: 2026-12-27 12:00:00.000 "
         for line, state in (("DMRGateway-20260101 is starting", "wait"), ("BrandMeister, Opening DMR Network", "wait"),
@@ -410,9 +636,17 @@ class Status(Base):
                             ("BrandMeister, Logged into the master successfully", "ok"),
                             ("BrandMeister, Connection to the master has timed out, retrying connection", "bad")):
             self.feed("dmrgateway.service", stamp + line)
-            self.assertEqual(self.m.status_view()["net"]["state"], state, line)
+            nets = self.m.status_view()["nets"]
+            self.assertEqual((nets[0]["state"], nets[1]["state"]), (state, "wait"), line)
+        self.feed("dmrgateway.service", stamp + "TGIF, Logged into the master successfully", stamp + "Elsewhere, Logged into the master successfully")
+        self.assertEqual([(n["name"], n["state"], n["used"]) for n in self.m.status_view()["nets"]], [("BrandMeister", "bad", True), ("TGIF", "ok", True)])
+        self.net("TGIF", on=False)
+        self.assertEqual(self.m.status_view()["nets"][1]["text"], "Off")
+        self.net("TGIF", on=True)
+        self.feed("dmrgateway.service", stamp + "DMRGateway-20260101 is starting")
+        self.assertEqual({n["state"] for n in self.m.status_view()["nets"]}, {"wait"})
         self.up(net="inactive")
-        self.assertEqual(self.m.status_view()["net"]["text"], "Off")
+        self.assertEqual({n["text"] for n in self.m.status_view()["nets"]}, {"Stopped"})
 
     def test_radio_unplugged_and_crashing(self):
         self.installed()
@@ -458,10 +692,11 @@ class Status(Base):
 
     def test_log_hides_the_password(self):
         self.fill()
-        row = json.dumps({"MESSAGE": "I: 2026-12-27 12:00:00.000 Password: " + WORD, "__REALTIME_TIMESTAMP": "1"})
+        self.net("TGIF", password=WORD + "-longer")
+        row = json.dumps({"MESSAGE": "I: 2026-12-27 12:00:00.000 Password: " + WORD + "-longer, Password: " + WORD, "__REALTIME_TIMESTAMP": "1"})
         self.m._run = lambda cmd, timeout=0: row
         text = self.m.log_view("networks")
-        self.assertIn("Password: (hidden)", text)
+        self.assertIn("Password: (hidden), Password: (hidden)", text)
         self.assertNotIn(WORD, text)
         self.assertIsNone(self.m.log_view("../etc/shadow"))
 
@@ -471,6 +706,7 @@ name=$(basename "$PWD")
 if [ -e "$DG_TMP/fail-$name" ]; then echo "error: no"; exit 2; fi
 if [ -e "$DG_TMP/oom-$name" ]; then echo "c++: fatal error: Killed signal terminated program cc1plus"; exit 2; fi
 if [ -e "$DG_TMP/slow-$name" ]; then sleep 60; fi
+[ -e DMRNetwork.cpp ] && cat DMRNetwork.cpp >> "$DG_TMP/made"
 printf '#!/bin/sh\\necho "%s version 1"\\n' "$name" > "$name"
 chmod +x "$name"
 echo "$name $*" >> "$DG_TMP/made"
@@ -503,6 +739,8 @@ class Install(Base):
             git = ["git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
             subprocess.run([*git, "init", "-q"], check=True)
             write(os.path.join(src, "main.cpp"), "x")
+            if "edits" in prog:
+                write(os.path.join(src, prog["edits"][0]), "/" + "/ one\n%s\n%s\n" % tuple(old for old, _new in prog["edits"][1]))
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
             subprocess.run([*git, "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
@@ -537,6 +775,20 @@ class Install(Base):
         self.assertEqual(self.m.job_start("reset")[0], 409)
         made = read(self.path("made"))
         self.assertIn("DMRGateway -j%d CFLAGS=-O2" % self.m.build_jobs(), made)
+
+    def test_the_first_sign_in_is_made_quick(self):
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        made = read(self.path("made"))
+        for old, new in self.m.PROGRAMS["net"]["edits"][1]:
+            self.assertNotIn(old, made)
+            self.assertIn(new, made)
+        self.assertIn("Changed two lines of DMRNetwork.cpp", self.m._job_log(self.m.JOB_LOG))
+
+    def test_other_source_is_built_as_it_is(self):
+        self.m.PROGRAMS["net"]["edits"] = ("DMRNetwork.cpp", (("// one", "// two"), ("not there", "x")))
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        self.assertIn("// one", read(self.path("made")))
+        self.assertIn("DMRGateway is built as it is", self.m._job_log(self.m.JOB_LOG))
 
     def test_starts_when_the_settings_are_there(self):
         self.fill()
@@ -585,7 +837,7 @@ class Install(Base):
         self.assertFalse(os.path.exists(self.m.BUILD_DIR))
         self.assertEqual(self.steps(), {"radio": "wait", "tools": "", "host": "", "net": "", "boot": ""})
         self.assertEqual(self.m.job_now()["message"], "Reset done. Your settings are kept, and so are the Debian packages.")
-        self.assertEqual(self.m.load_settings()["bm"]["password"], WORD)
+        self.assertEqual(self.m.load_settings()["nets"][0]["password"], WORD)
         self.assertFalse(self.m.job_leftovers(self.m.job_now()))
 
     def test_reset_after_a_failed_rebuild_keeps_the_working_programs(self):
@@ -693,7 +945,12 @@ class Web(Base):
         code, reply = self.call("POST", "/api/settings", {"radio": {"freq": "1"}})
         self.assertEqual((code, reply), (400, {"ok": False, "message": "Type the frequency in MHz, for example 438.800."}))
         self.assertEqual(self.call("POST", "/api/settings", "[1]")[0], 400)
-        self.assertEqual(self.call("POST", "/api/settings", "x" * 20000)[0], 400)
+        self.assertEqual(self.call("POST", "/api/settings", "x" * 70000)[0], 400)
+        for path, body in (("/api/net", {"action": "save", "net": 5}), ("/api/net", {}), ("/api/favs", {}), ("/api/favs", {"favs": [{}]}),
+                           ("/api/favorites-file", {}), ("/api/favorites-file", {"text": "x"})):
+            code, reply = self.call("POST", path, body)
+            self.assertEqual((code, reply["ok"], bool(reply["message"])), (400, False, True), path)
+        self.assertEqual(self.call("POST", "/api/tune", {"net": "BrandMeister", "tg": "91"})[0], 409)
 
     def test_power_needs_a_yes(self):
         self.assertEqual(self.call("POST", "/api/power", {"action": "reboot"})[0], 400)
@@ -727,12 +984,15 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); };
   for (const [w, h] of [[320, 300], [390, 844], [768, 900], [1280, 900]]) {
     const page = await browser.newPage({ viewport: { width: w, height: h } });
+    page.setDefaultTimeout(8000);
     page.on("pageerror", (e) => out.errors.push(String(e)));
     page.on("console", (m) => { if (m.type() === "error" && !/status of 400/.test(m.text())) out.errors.push(m.text()); });
     await page.goto(input.url);
-    await page.waitForSelector("#steps li");
-    for (const tab of ["radio", "system"]) {
+    await page.waitForSelector("#favs .fav");
+    out.first = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
+    for (const tab of ["gateway", "radio", "edit", "system"]) {
       await page.click("#tab-" + tab);
+      if (tab === "edit") await page.click("#nets .item:nth-child(2) button");
       if (tab === "system") await page.waitForSelector(".svc");
       out.spill[w + tab] = await page.evaluate(spill);
       out.wide[w + tab] = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -759,7 +1019,45 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("#rsave");
       await page.waitForFunction(() => /^Saved/.test(document.getElementById("toast").textContent));
       out.saved = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).radio.power);
-      out.pw = await page.inputValue("#bmpw");
+    }
+    if (w === 1280) {
+      const said = async (work) => { await page.evaluate(() => { document.getElementById("toast").hidden = true; }); await work(); await page.waitForSelector("#toast:not([hidden])"); return page.textContent("#toast"); };
+      const names = () => page.$$eval("#flist .item b", (x) => x.map((n) => n.textContent));
+      await page.click("#tab-gateway");
+      out.air = await page.textContent("#air");
+      out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
+      out.tuned = await said(() => page.click("#favs .fav:nth-child(5)"));
+      await page.waitForSelector("#favs .fav:nth-child(5)[aria-pressed=true]");
+      out.pend = await page.textContent("#pend");
+      await page.selectOption("#tnet", "BrandMeister");
+      await page.type("#tnum", "31x48");
+      out.typedtg = await said(() => page.press("#tnum", "Enter"));
+      out.off = await said(() => page.click("#toff"));
+      out.tx = await said(() => page.click("#txoff"));
+      await page.fill("#tnum", "3148");
+      await page.click("#tsave");
+      await page.fill("#fname", "Texas");
+      await page.click("#fadd");
+      await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 6);
+      await page.click("#flist .item:nth-child(6) button:nth-of-type(1)");
+      await page.waitForFunction(() => document.querySelector("#flist .item:nth-child(5) b").textContent === "Texas");
+      await page.click("#flist .item:nth-child(1) .red");
+      await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 5);
+      out.names = await names();
+      await page.click("#nadd");
+      out.prefix = await page.inputValue("#npre");
+      await page.fill("#nname", "FreeDMR");
+      await page.fill("#naddr", "freedmr.example.com");
+      out.nopass = await said(() => page.click("#nsave"));
+      await page.fill("#nword", "secret-word");
+      await said(() => page.click("#nsave"));
+      await page.click("#nets .item:nth-child(3) button");
+      out.pw = [await page.inputValue("#nword"), await page.getAttribute("#nword", "placeholder"), (await page.content()).includes("secret-word")];
+      await page.click("#ndrop");
+      await page.click("#askyes");
+      await page.waitForFunction(() => document.querySelectorAll("#nets .item").length === 2);
+      out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
+      await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 6);
     }
     await page.close();
   }
@@ -774,7 +1072,8 @@ class Page(Web):
     def test_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
         self.installed()
-        self.fill()
+        self.two()
+        self.m.save_favs({"favs": self.m.settings_now()["favs"] + [{"num": "31665", "net": "TGIF", "label": "Mothership"}]})
         up = {"found": True, "active": "active", "text": "Running 3 d 4 h", "tone": "ok", "enabled": True}
         self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
         self.m.Watch.read = lambda watch, args: None
@@ -795,7 +1094,18 @@ class Page(Web):
             self.assertGreaterEqual(min(edges), 8, (size, edges))
         self.assertIn("satellite segment", out["sat"])
         self.assertIn("Outside the satellite segments", out["fine"])
-        self.assertEqual((out["typed"], out["undone"], out["saved"], out["pw"]), ("146.550", "433.550", 0, ""))
+        self.assertEqual((out["typed"], out["undone"], out["saved"]), ("146.550", "433.550", 0))
+        self.assertEqual(out["first"], "tab-gateway")
+        self.assertIn("3112345", out["air"])
+        self.assertEqual([text.split("TG 9")[0] for text in out["path"][:1]], ["Your handheld"])
+        self.assertEqual((out["tuned"], out["typedtg"]), tuple("TG %s is picked. Key up once on TG 9 to start it." % tg for tg in (31665, 3148)))
+        self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Key up once on TG 9 to start it.")
+        self.assertEqual(out["off"], "Key up once on TG 9 to finish disconnecting.")
+        self.assertIn("Transmit is off", out["tx"])
+        self.assertEqual(out["names"], ["North America", "Worldwide", "Parrot (echo test)", "Texas", "Mothership"])
+        self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
+        self.assertEqual(out["pw"], ["", "Saved. Type to change it", False])
+        self.assertEqual(out["file"], "Added 1 favorite and 0 networks.")
         self.assertEqual(out["said"], "The DM-1701 covers 136-174 and 400-480 MHz.")
 
 
@@ -908,13 +1218,17 @@ class RealGateway(Base):
                 sock.bind(("127.0.0.1", 0))
             return [sock.getsockname()[1] for sock in socks]
 
-    def gateway(self, word, host_port=0):
-        self.fill()
-        self.master = Master(word)
-        self.master.start()
-        self.addCleanup(self.master.sock.close)
-        self.addCleanup(self.master.join)
-        self.addCleanup(setattr, self.master, "on", False)
+    def server(self, word):
+        master = Master(word)
+        master.start()
+        self.addCleanup(master.sock.close)
+        self.addCleanup(master.join)
+        self.addCleanup(setattr, master, "on", False)
+        return master
+
+    def gateway(self, word, host_port=0, pick=None):
+        self.two()
+        self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
         if not host_port:
             host = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -923,11 +1237,20 @@ class RealGateway(Base):
             host.settimeout(10)
             host_port = host.getsockname()[1]
         gate = self.ports(1)[0]
-        self.m.HOST_UDP, self.m.GATE_UDP, self.m.NET_PORT = host_port, gate, self.master.port
-        s = json.loads(json.dumps(self.m.settings_now()))
-        s["bm"]["server"] = "localhost"
+        self.m.HOST_UDP, self.m.GATE_UDP = host_port, gate
+        s = self.m.settings_now()
+        for net, master in zip(s["nets"], (self.master, self.second)):
+            net["address"] = "localhost:%d" % master.port
+        if pick:
+            s["tunes"] = [dict(zip(("net", "tg"), pick), at=time.time())]
         self.m.write_hotspot_files(s)
-        self.program("dmrgateway.service", GATEWAY, os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini"))
+        path = os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini")
+        text = read(path)
+        for name in ("Timeout=10", "RFTimeout=10", "NetTimeout=7"):
+            self.assertIn("\n" + name + "\n", text)
+        write(path, text.replace("RFTimeout=10", "RFTimeout=1").replace("NetTimeout=7", "NetTimeout=1"))
+        self.began = time.time()
+        self.program("dmrgateway.service", GATEWAY, path)
         return host, ("127.0.0.1", gate)
 
     def follow(self, unit, out):
@@ -948,9 +1271,70 @@ class RealGateway(Base):
 
     def wait_net(self, state):
         end = time.time() + 30
-        while time.time() < end and self.m.WATCH.net["state"] != state:
-            time.sleep(0.1)
-        self.assertEqual(self.m.WATCH.net["state"], state, self.m.WATCH.net)
+        nets = self.m.WATCH.nets
+        while time.time() < end and (nets.get("BrandMeister", {}).get("state") != state or "TGIF" not in nets):
+            time.sleep(0.05)
+            nets = self.m.WATCH.nets
+        self.assertEqual((nets["BrandMeister"]["state"], nets["TGIF"]["state"]), (state, "ok"), nets)
+
+    def heard(self, master, src=1234567, private=False):
+        end = time.time() + 3
+        while time.time() < end:
+            for data in list(master.seen):
+                if int.from_bytes(data[5:8], "big") == src and bool(data[15] & 0x40) == private:
+                    master.seen.clear()
+                    return int.from_bytes(data[8:11], "big")
+            time.sleep(0.02)
+        return None
+
+    def arrives(self, host, data, master):
+        master.sock.sendto(data, master.peer)
+        end = time.time() + 3
+        while time.time() < end:
+            got = host.recv(2048)
+            if got.startswith(b"DMRD"):
+                time.sleep(1.3)
+                return int.from_bytes(got[5:8], "big"), int.from_bytes(got[8:11], "big"), bool(got[15] & 0x40)
+        return None
+
+    def test_a_pick_on_a_network_with_a_prefix(self):
+        host, gate = self.gateway(WORD, pick=("TGIF", "31665"))
+        self.wait_net("ok")
+        quick = self.m.PROGRAMS["net"]["edits"][1][0][1]
+        source = os.path.join(os.path.dirname(GATEWAY), "DMRNetwork.cpp")
+        if os.path.isfile(source):
+            text = read(source)
+            self.assertEqual({text.count(old) + text.count(new) for old, new in self.m.PROGRAMS["net"]["edits"][1]}, {1})
+            if quick in text:
+                self.assertLess(time.time() - self.began, 3)
+        for dial, master, number in ((9, self.second, 31665), (5000777, self.second, 777), (91, self.master, 91), (31665, self.master, 31665)):
+            host.sendto(dmrd(1234567, dial), gate)
+            self.assertEqual(self.heard(master), number, dial)
+            time.sleep(1.3)
+        self.assertEqual((self.master.seen, self.second.seen), ([], []))
+        self.assertEqual(self.arrives(host, dmrd(3112345, 31665), self.second), (3112345, 9, False))
+        self.assertEqual(self.arrives(host, dmrd(3112345, 777), self.second), (3112345, 5000777, False))
+        self.assertEqual(self.arrives(host, dmrd(3112345, 91), self.master), (3112345, 91, False))
+
+    def test_a_private_pick_answers_on_the_same_channel(self):
+        host, gate = self.gateway(WORD, pick=("BrandMeister", "9990#"))
+        self.wait_net("ok")
+        host.sendto(dmrd(1234567, 9), gate)
+        self.assertEqual(self.heard(self.master, private=True), 9990)
+        time.sleep(1.3)
+        self.assertEqual(self.arrives(host, dmrd(9990, 1234567, kind=0x61), self.master), (9990, 9, False))
+        self.assertEqual(self.arrives(host, dmrd(3112345, 1234567, kind=0x61), self.master), (3112345, 1234567, True))
+        host.sendto(dmrd(1234567, 3112345, kind=0x61), gate)
+        self.assertEqual(self.heard(self.master, private=True), 3112345)
+
+    def test_a_pick_on_the_main_network(self):
+        host, gate = self.gateway(WORD, pick=("BrandMeister", "3100"))
+        self.wait_net("ok")
+        host.sendto(dmrd(1234567, 9), gate)
+        self.assertEqual(self.heard(self.master), 3100)
+        time.sleep(1.3)
+        self.assertEqual(self.arrives(host, dmrd(3112345, 3100), self.master), (3112345, 9, False))
+        self.assertEqual(self.arrives(host, dmrd(3112345, 3101), self.master), (3112345, 3101, False))
 
     def test_signs_in_and_passes_calls_both_ways(self):
         host, gate = self.gateway(WORD)
@@ -973,7 +1357,7 @@ class RealGateway(Base):
     def test_a_refused_password_is_told(self):
         self.gateway("something else")
         self.wait_net("bad")
-        self.assertIn("sign-in was refused", self.m.WATCH.net["text"])
+        self.assertIn("sign-in was refused", self.m.WATCH.nets["BrandMeister"]["text"])
 
     @unittest.skipUnless(HOST, "set ASL_TEST_MMDVMHOST to a built MMDVM-Host to run")
     def test_calls_from_the_radio_to_the_server_and_back(self):

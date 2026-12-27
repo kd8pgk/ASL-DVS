@@ -1,6 +1,23 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_1_0_20261227.py`. Newest entries first.
+Current file: `dmrgate_v0_2_0_20261227.py`. Newest entries first.
+
+## 0.2.0 (2026-12-27)
+
+More networks, favorites, and tuning from the page.
+
+- **Gateway tab**, the one the page now opens on: who is talking and for how long, the way the call takes (handheld, DM-1701, this gateway, network), the favorites, and the last 20 calls through the gateway.
+- **Tuning from the page.** Leave the handheld on TG 9, slot 2, and pick a favorite or type a talkgroup number: TG 9 now reaches it, and its calls come back on TG 9. Key up once so the network starts sending it; the page says so until you have. `9990#` picks a private call, such as the BrandMeister echo test.
+- **Any other talkgroup keyed on the handheld goes straight through**, and the page shows it. The last one used is the one the network sends.
+- **Disconnect** sends TG 9 to TG 4000, which drops the talkgroup on BrandMeister once you key up. **Transmit off** stops the program that runs the radio, and **Transmit on** starts it again. It also comes back when the Pi restarts.
+- **Up to 10 DMR networks at once**, set on the new **Edit tab**: name, server, hotspot password, prefix, and on or off. BrandMeister and TGIF have their addresses filled in. One network takes the handheld's talkgroups as they are; each of the others has a prefix digit, so with prefix 5 the handheld's 5031665 is TG 31665 on that network. The BrandMeister card moved here from the Radio tab, and the settings of 0.1.0 are taken over.
+- **Favorites:** up to 60, added, moved up and removed on the Edit tab. Four BrandMeister ones are there to start with.
+- **Copy from your node.** Load the file that Node Talker's **Favorites file, Download** button gives. It adds the DMR and STFU favorites and the networks they need, with their passwords. A network that is already set keeps its own. The file is read once and not kept.
+- **Changing the talkgroup takes about a quarter of a second.** It restarts only DMRGateway, which signs in to the networks again; the radio stays on. DMRGateway waits 10 seconds before its first sign-in, so the Install card now changes two lines of its source (`DMRNetwork.cpp`) before it builds it. **If 0.1.0 already built the programs, press Build again once.** Without it everything works, but each change takes about 10 seconds.
+- Each network has its own sign-in state, and the System tab checks each one's server. Every network's password is kept out of the page and the logs.
+- The favorites and networks are read and checked with Node Talker's own functions, copied exactly and held by the repository check.
+- Not in this version: Last Heard.
+- **Not tested yet on a Pi, with a radio, or on the real networks.** The real DMRGateway was run with the files this tool writes against two stand-in networks: picks, prefixes, private calls and their answers, and Disconnect's TG 4000.
 
 ## 0.1.0 (2026-12-27)
 
