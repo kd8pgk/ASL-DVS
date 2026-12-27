@@ -4,6 +4,40 @@ const { normalizeNode } = require('./node');
 
 const FORMAT = 'nodecontroller-desktop-nodes';
 
+function setAside(file, move) {
+  try {
+    if (move) fs.renameSync(file, `${file}.damaged`);
+    else fs.copyFileSync(file, `${file}.damaged`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readList(file, field) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { list: [], damaged: Boolean(err) && err.code !== 'ENOENT' && setAside(file, true) };
+  }
+  try {
+    const data = JSON.parse(text);
+    const list = Array.isArray(data) ? data : data[field];
+    if (Array.isArray(list)) return { list, damaged: false };
+  } catch {
+    return { list: [], damaged: setAside(file, true) };
+  }
+  return { list: [], damaged: setAside(file, true) };
+}
+
+function writeList(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { flush: true });
+  fs.renameSync(tmp, file);
+}
+
 function cleanList(list) {
   const out = [];
   const ids = new Set();
@@ -18,23 +52,20 @@ function cleanList(list) {
 }
 
 function createStore(file) {
+  let damaged = false;
+
   function load() {
-    try {
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return cleanList(Array.isArray(data) ? data : data.nodes);
-    } catch {
-      return [];
-    }
+    const r = readList(file, 'nodes');
+    const nodes = cleanList(r.list);
+    damaged = r.damaged || (nodes.length < r.list.length && setAside(file, false));
+    return nodes;
   }
 
   function save(nodes) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ format: FORMAT, version: 1, nodes }, null, 2));
-    fs.renameSync(tmp, file);
+    writeList(file, { format: FORMAT, version: 1, nodes });
   }
 
-  return { load, save };
+  return { load, save, damaged: () => damaged };
 }
 
 function exportText(nodes) {
@@ -73,4 +104,4 @@ function importText(existing, text) {
   return { nodes, added, replaced, skipped };
 }
 
-module.exports = { createStore, exportText, importText, cleanList, FORMAT };
+module.exports = { createStore, exportText, importText, cleanList, readList, writeList, setAside, FORMAT };

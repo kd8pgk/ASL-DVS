@@ -410,9 +410,7 @@
       trust.addEventListener('click', async () => {
         const r = await window.nc.trustCert(e.nodeId, e.cert.raw);
         if (r.error) return notice(r.error, true);
-        nodes = r.nodes;
-        renderPages();
-    renderFoot();
+        takeNodes(r.nodes);
       });
       row.append(trust);
     }
@@ -506,10 +504,10 @@
     });
     const zf = el('button', `zoom-pct${pane.zoomSet ? ' set' : ''}`, `${Math.round(pane.zoom * 100)}%`);
     zf.type = 'button';
-    zf.title = pane.zoomSet ? 'Fit the pane again (Ctrl+0)' : 'Scaled to fit the pane. Click to keep it as it is.';
+    zf.title = pane.zoomSet ? 'Fit the pane again (Ctrl+0)' : 'Scaled to fit the pane. Click to keep this size.';
     zf.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      window.nc.zoomTab({ key: pane.key, op: 'fit' });
+      window.nc.zoomTab({ key: pane.key, op: pane.zoomSet ? 'fit' : 'keep' });
     });
     zoom.append(zm, zf, zp);
     s.append(zoom);
@@ -657,6 +655,13 @@
     renderPanes();
   }
 
+  function takeNodes(list) {
+    nodes = list;
+    sideSig = '';
+    paneSig = '';
+    if (lay && !drag && !menuOpen) render();
+  }
+
   function onLayout(next) {
     lay = next;
     const root = document.documentElement.style;
@@ -684,13 +689,37 @@
     }
   }
 
+  function awayText(n) {
+    if (!n || !n.awayHost) return '';
+    const host = n.awayHost.includes(':') ? `[${n.awayHost}]` : n.awayHost;
+    return `${n.awayHttps ? 'https' : 'http'}://${host}${n.awayPort === (n.awayHttps ? 443 : 80) ? '' : `:${n.awayPort}`}`;
+  }
+
+  function dialogError(text) {
+    $('f-error').textContent = text;
+    $('f-error').hidden = !text;
+    if (text) $('dlg').scrollTop = $('dlg').scrollHeight;
+  }
+
+  async function once(button, fn) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await fn();
+    } catch {
+      notice('That did not work. See diagnostics.log.', true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function openDialog(n) {
     $('dlg-title').textContent = n ? 'Edit node' : 'Add node';
     $('f-name').value = n ? n.name : '';
     $('f-host').value = n ? n.host : '';
     $('f-https').checked = n ? n.https : false;
     for (const p of pages) $(`f-port-${p.id}`).value = n ? n.ports[p.id] : p.port;
-    $('f-away').value = n && n.awayHost ? `${n.awayHttps ? 'https' : 'http'}://${n.awayHost}${n.awayPort === (n.awayHttps ? 443 : 80) ? '' : `:${n.awayPort}`}` : '';
+    $('f-away').value = awayText(n);
     $('f-lan').value = n ? n.lanIp : '';
     const learned = n ? Object.entries(n.schemes || {}) : [];
     $('f-scheme-row').hidden = !learned.length;
@@ -699,7 +728,8 @@
     $('f-pin-row').hidden = !pins.length;
     $('f-pin').textContent = pins.map((p) => `${p.slice(0, 8).toUpperCase()}…`).join('  ');
     $('f-delete').hidden = !n;
-    $('f-error').hidden = true;
+    $('f-delete').textContent = 'Delete';
+    dialogError('');
     editing = n ? { ...n } : null;
     $('dlg').showModal();
     setOverlay();
@@ -711,8 +741,12 @@
     setOverlay();
   }
 
-  async function saveDialog(ev) {
+  function saveDialog(ev) {
     ev.preventDefault();
+    once($('f-save'), saveNode);
+  }
+
+  async function saveNode() {
     const raw = {
       id: editing ? editing.id : undefined,
       name: $('f-name').value,
@@ -727,40 +761,43 @@
     for (const p of pages) raw.ports[p.id] = $(`f-port-${p.id}`).value;
     const r = await window.nc.saveNode(raw);
     if (r.error) {
-      $('f-error').textContent = r.error;
-      $('f-error').hidden = false;
+      dialogError(r.error);
       return;
     }
-    nodes = r.nodes;
+    takeNodes(r.nodes);
     closeDialog();
-    renderPages();
-    renderFoot();
-    notice('Node saved.');
+    if (r.saved !== false) notice('Node saved.');
+  }
+
+  function askRemove() {
+    if (!editing) return;
+    if ($('f-delete').textContent === 'Delete') {
+      const lost = (lay ? lay.splits : []).filter((s) => s.nodes.includes(editing.id)).map((s) => s.name);
+      const more = lost.length ? ` The saved ${lost.length === 1 ? 'split' : 'splits'} that use it (${lost.join(', ')}) ${lost.length === 1 ? 'goes' : 'go'} too.` : '';
+      $('f-delete').textContent = 'Delete for good';
+      dialogError(`Delete ${nodeLabel(editing)}, with its log-ins and trusted certificates?${more} Press Delete for good.`);
+      return;
+    }
+    once($('f-delete'), removeNode);
   }
 
   async function removeNode() {
-    if (!editing) return;
     const r = await window.nc.removeNode(editing.id);
     if (!r || r.error) {
-      $('f-error').textContent = (r && r.error) || 'The node could not be deleted.';
-      $('f-error').hidden = false;
+      dialogError((r && r.error) || 'The node could not be deleted.');
       return;
     }
-    nodes = r.nodes || nodes;
+    takeNodes(r.nodes || nodes);
     closeDialog();
-    renderPages();
-    renderFoot();
-    notice('Node deleted.');
+    if (r.saved !== false) notice('Node deleted.');
   }
 
   async function importNodes() {
     const r = await window.nc.importNodes();
     if (r.canceled) return;
     if (r.error) return notice(r.error, true);
-    nodes = r.nodes;
-    renderPages();
-    renderFoot();
-    notice(`Imported ${r.added} new, ${r.replaced} updated, ${r.skipped} skipped.`);
+    takeNodes(r.nodes);
+    if (r.saved !== false) notice(`Imported ${r.added} new, ${r.replaced} updated, ${r.skipped} skipped.`);
   }
 
   async function exportNodes() {
@@ -822,15 +859,20 @@
 
   async function goPower(ev) {
     ev.preventDefault();
-    if (!powerAction) return;
+    const action = powerAction;
+    if (!action) return;
     $('p-go').disabled = true;
     $('p-error').hidden = true;
-    if (powerAction !== 'quit') {
+    if (action !== 'quit') {
       $('p-text').textContent = 'Asking the computer. It may ask for a password in its own window.';
     }
-    const r = await window.nc.power(powerAction);
+    const r = await window.nc.power(action);
     if (r && r.error) {
-      $('p-text').textContent = POWER[powerAction].text;
+      if (!$('dlg-power').open || powerAction !== action) {
+        notice(`${POWER[action].go}: the computer said no: ${r.error}`, true);
+        return;
+      }
+      $('p-text').textContent = POWER[action].text;
       $('p-error').textContent = `The computer said no: ${r.error}`;
       $('p-error').hidden = false;
       $('p-go').disabled = false;
@@ -872,8 +914,12 @@
     setOverlay();
   }
 
-  async function saveName(ev) {
+  function saveName(ev) {
     ev.preventDefault();
+    once($('n-save'), saveSplit);
+  }
+
+  async function saveSplit() {
     const r = await window.nc.saveSplit($('n-name').value);
     if (r.error) {
       $('n-error').textContent = r.error;
@@ -881,7 +927,7 @@
       return;
     }
     closeNameDialog();
-    notice('Split saved.');
+    if (r.saved !== false) notice('Split saved.');
   }
 
   let launcher = null;
@@ -912,7 +958,8 @@
     if (r.error) return notice(r.error, true);
     launcher = r.status;
     renderLauncher();
-    if (removing) notice('Removed from the app menu and the desktop.');
+    if (removing && launcher && launcher.installed) notice('Some of it could not be removed. See the files under ~/.local/share.', true);
+    else if (removing) notice('Removed from the app menu and the desktop.');
     else notice(r.shortcut ? 'Added to the app menu and the desktop.' : 'Added to the app menu.');
   }
 
@@ -937,14 +984,14 @@
     window.nc.onAskReset(openResetDialog);
     $('save-split').addEventListener('click', openNameDialog);
     $('restart-now').addEventListener('click', () => window.nc.restartApp());
-    $('launcher').addEventListener('click', launcherClick);
+    $('launcher').addEventListener('click', () => once($('launcher'), launcherClick));
     launcher = await window.nc.launcherStatus();
     renderLauncher();
     for (const b of $('views').querySelectorAll('button')) b.addEventListener('click', () => window.nc.setView(b.dataset.view));
     $('f-cancel').addEventListener('click', closeDialog);
     $('dlg').addEventListener('close', setOverlay);
     $('form').addEventListener('submit', saveDialog);
-    $('f-delete').addEventListener('click', removeNode);
+    $('f-delete').addEventListener('click', askRemove);
     $('f-scheme-clear').addEventListener('click', () => {
       if (editing) editing.schemes = {};
       $('f-scheme-row').hidden = true;
@@ -963,6 +1010,7 @@
     $('dlg-power').addEventListener('close', setOverlay);
     $('form-power').addEventListener('submit', goPower);
     document.addEventListener('mousedown', (ev) => {
+      endDrag();
       if (menuOpen && !$('menu').contains(ev.target) && ev.target !== $('power')) closeMenu();
     });
     document.addEventListener('keydown', (ev) => {

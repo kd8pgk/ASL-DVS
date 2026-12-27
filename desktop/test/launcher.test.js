@@ -96,3 +96,11 @@ test('the launcher environment: packaged uses APPIMAGE and the real home, tests 
   assert.equal(dev.homeDir(), h);
   assert.equal(LN.launcherEnv({ packaged: false, env: {}, home: h }).runningAppImage(), '');
 });
+
+test('a copy that fails leaves nothing half written', () => {
+  const { img, paths } = home();
+  fs.mkdirSync(paths.app, { recursive: true });
+  fs.writeFileSync(path.join(paths.app, 'x'), '');
+  assert.throws(() => LN.installLauncher({ paths, running: img, iconPng: Buffer.from('png'), version: '1.0.0' }));
+  assert.equal(fs.existsSync(`${paths.app}.tmp`), false);
+});

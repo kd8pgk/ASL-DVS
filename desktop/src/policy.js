@@ -105,19 +105,24 @@ function neverIdle(pageId) {
   return NEVER_IDLE.has(pageId);
 }
 
-const LAST_HEARD_NAMES = { talker: 'nt_lh', controller: 'asl_dvs_lh' };
+const LAST_HEARD_NAMES = { talker: 'nt_lh', controller: 'asl_dvs_lh', recorder: 'nt_lh' };
 
 function isLastHeardWindow(pageId, frameName) {
   return Object.prototype.hasOwnProperty.call(LAST_HEARD_NAMES, pageId) && LAST_HEARD_NAMES[pageId] === frameName;
 }
 
-function isLibraryFile(pageId, url, origin) {
-  if (pageId !== 'pibrary') return false;
+function promptRefused(message) {
+  return /^Uncaught (\(in promise\) )?Error: prompt\(\) is not supported\.$/.test(String(message));
+}
+
+function ownLink(url, origin) {
   try {
     const u = new URL(url);
-    return u.origin === new URL(origin).origin && u.pathname === '/api/lib/file';
+    if (!origin || u.origin !== new URL(origin).origin || !['http:', 'https:'].includes(u.protocol)) return '';
+    if (u.pathname.startsWith('/api/')) return 'file';
+    return u.pathname === '/' ? '' : 'page';
   } catch {
-    return false;
+    return '';
   }
 }
 
@@ -146,6 +151,14 @@ function isPrivateHost(host) {
   return false;
 }
 
+function urlHost(u) {
+  return u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+}
+
+function reachable(host, nodeHosts) {
+  return nodeHosts.includes(host) || !isPrivateHost(host.replace(/\.+$/, ''));
+}
+
 function lastHeardOk(url, nodeHosts) {
   let u;
   try {
@@ -155,8 +168,7 @@ function lastHeardOk(url, nodeHosts) {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
   if (u.username || u.password || String(url).length > 2048) return false;
-  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  return !isPrivateHost(host) || nodeHosts.includes(host);
+  return reachable(urlHost(u), nodeHosts);
 }
 
 function allowLastHeardRequest(url, nodeHosts) {
@@ -168,8 +180,7 @@ function allowLastHeardRequest(url, nodeHosts) {
   }
   if (u.protocol === 'data:' || u.protocol === 'blob:') return true;
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return false;
-  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  return !isPrivateHost(host) || nodeHosts.includes(host);
+  return reachable(urlHost(u), nodeHosts);
 }
 
 const LAST_HEARD_NAME_HOSTS = {
@@ -258,7 +269,8 @@ module.exports = {
   neverIdle,
   LAST_HEARD_NAMES,
   isLastHeardWindow,
-  isLibraryFile,
+  promptRefused,
+  ownLink,
   isPrivateHost,
   lastHeardOk,
   allowLastHeardRequest,

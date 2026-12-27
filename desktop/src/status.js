@@ -35,9 +35,10 @@ function createMonitor({ getNodes, getPages, onChange, probe = tcpProbe, interva
       const next = new Map(results);
       let changed = next.size !== up.size;
       for (const [k, v] of next) if (up.get(k) !== v) changed = true;
+      const back = results.filter(([k, v]) => v && up.get(k) === false).map(([k]) => k);
       up.clear();
       for (const [k, v] of next) up.set(k, v);
-      if (changed) onChange(snapshot());
+      if (changed) onChange(snapshot(), back);
     } finally {
       running = false;
       if (again) {

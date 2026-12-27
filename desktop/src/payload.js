@@ -38,7 +38,7 @@ function buildPayload({ ls, nodes, splits, rt, grid: g, down, overlay, restart }
     canSplit: L.canSplit(ls),
     canBack: L.canBack(ls),
     canSave: L.SLOTS.reduce((n, sl) => n + ls.slots[sl].length, 0) >= 2,
-    splits: splits.map((p) => ({ id: p.id, name: p.name, count: PR.count(p) })),
+    splits: splits.map((p) => ({ id: p.id, name: p.name, count: PR.count(p), nodes: PR.nodeIds(p) })),
     zones: L.dropZones(g.area),
     overlay,
     restart,

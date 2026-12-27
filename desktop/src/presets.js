@@ -1,8 +1,7 @@
-const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
 const L = require('./layout');
 const P = require('./policy');
+const { readList, writeList, setAside } = require('./store');
 
 const MAX = 20;
 const NAME_MAX = 40;
@@ -63,6 +62,10 @@ function count(preset) {
   return L.SLOTS.reduce((n, sl) => n + preset.slots[sl].length, 0);
 }
 
+function nodeIds(preset) {
+  return [...new Set(L.SLOTS.flatMap((sl) => preset.slots[sl].map((it) => it.nodeId)))];
+}
+
 function cleanList(list) {
   const out = [];
   const ids = new Set();
@@ -77,23 +80,20 @@ function cleanList(list) {
 }
 
 function createPresetStore(file) {
+  let damaged = false;
+
   function load() {
-    try {
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return cleanList(Array.isArray(data) ? data : data.splits);
-    } catch {
-      return [];
-    }
+    const r = readList(file, 'splits');
+    const list = cleanList(r.list);
+    damaged = r.damaged || (list.length < r.list.length && setAside(file, false));
+    return list;
   }
 
   function save(list) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 2, splits: list }, null, 2));
-    fs.renameSync(tmp, file);
+    writeList(file, { version: 2, splits: list });
   }
 
-  return { load, save };
+  return { load, save, damaged: () => damaged };
 }
 
 function fromState(s, name) {
@@ -148,4 +148,4 @@ function apply(s, preset, nodes, pages, lhOk) {
   return { state: done };
 }
 
-module.exports = { MAX, NAME_MAX, normalizePreset, count, createPresetStore, fromState, put, apply };
+module.exports = { MAX, NAME_MAX, normalizePreset, count, nodeIds, createPresetStore, fromState, put, apply };

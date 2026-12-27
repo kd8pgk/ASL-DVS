@@ -40,7 +40,7 @@ function desktopEntry({ exec, version }) {
     'Name=Node Controller Desktop',
     'Comment=Node Controller, Node Talker and the other node pages in one window',
     `Exec=${cmd}`,
-    `TryExec=${String(exec).replace(/%/g, '%%')}`,
+    `TryExec=${exec}`,
     `Icon=${APP_ID}`,
     'Terminal=false',
     'Categories=Network;HamRadio;',
@@ -86,9 +86,14 @@ function installLauncher({ paths, running, iconPng, version, desktop = true }) {
   fs.mkdirSync(paths.appDir, { recursive: true });
   if (path.resolve(running) !== path.resolve(paths.app)) {
     const tmp = `${paths.app}.tmp`;
-    fs.copyFileSync(running, tmp);
-    fs.chmodSync(tmp, 0o755);
-    fs.renameSync(tmp, paths.app);
+    try {
+      fs.copyFileSync(running, tmp);
+      fs.chmodSync(tmp, 0o755);
+      fs.renameSync(tmp, paths.app);
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err;
+    }
   }
   writeAtomic(paths.version, `${version}\n`);
   if (iconPng) writeAtomic(paths.icon, iconPng);

@@ -54,3 +54,24 @@ test('import refuses text that is not a node file', () => {
   assert.match(importText([], 'x').error, /JSON/);
   assert.match(importText([], '{"a":1}').error, /no nodes/);
 });
+
+test('a damaged file is set aside, and a file with entries that had to be dropped is copied first', () => {
+  const f = tmp();
+  const s = createStore(f);
+  s.load();
+  assert.equal(s.damaged(), false);
+  fs.writeFileSync(f, '{"nodes":[{"id"');
+  assert.deepEqual(s.load(), []);
+  assert.equal(s.damaged(), true);
+  assert.equal(fs.existsSync(f), false);
+  assert.equal(fs.readFileSync(`${f}.damaged`, 'utf8'), '{"nodes":[{"id"');
+  const a = normalizeNode({ name: 'A', host: 'a.local' }).node;
+  const text = JSON.stringify({ nodes: [a, { id: 'b', name: 'B', host: '999.1.1.1' }] });
+  fs.writeFileSync(f, text);
+  assert.deepEqual(s.load(), [a]);
+  assert.equal(s.damaged(), true);
+  assert.equal(fs.readFileSync(`${f}.damaged`, 'utf8'), text);
+  s.save([a]);
+  assert.deepEqual(s.load(), [a]);
+  assert.equal(s.damaged(), false);
+});

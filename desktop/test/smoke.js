@@ -879,8 +879,10 @@ async function main() {
   });
   await win.click('.group .head .btn');
   await win.click('#f-delete');
-  await win.waitForSelector('#f-error:not([hidden])');
-  assert.equal(await win.textContent('#f-error'), 'Not allowed.');
+  assert.match(await win.textContent('#f-error'), /^Delete .*log-ins and trusted certificates\?.*Press Delete for good\.$/, 'deleting a node asks first');
+  assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes.length, 1);
+  await win.click('#f-delete');
+  await waitFor(async () => (await win.textContent('#f-error')) === 'Not allowed.', 'the refused delete says so');
   assert.equal(await win.evaluate(() => document.getElementById('dlg').open), true, 'a failed delete keeps the dialog open');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes.length, 1);
   await win.click('#f-delete');
@@ -959,6 +961,15 @@ async function main() {
     assert.deepEqual(bus.calls.shift(), { path: '/org/freedesktop/login1', iface: 'org.freedesktop.login1.Manager', member: 'PowerOff', sig: 'b', arg: 1 });
     assert.ok(fs.existsSync(running), 'a refused shutdown keeps the app marked as running');
     assert.match(fs.readFileSync(diagFile, 'utf8'), /poweroff refused: .*InteractiveAuthorizationRequired/);
+    await win.click('#p-cancel');
+    bus.answers.push({ error: 'org.freedesktop.DBus.Error.AccessDenied', text: 'Late no.', wait: 1500 });
+    await powerPick('Restart computer');
+    await win.click('#p-go');
+    await win.click('#p-cancel');
+    await powerPick('Log out');
+    await win.waitForFunction(() => !document.getElementById('notice').hidden && /^Restart: the computer said no: Late no\.$/.test(document.getElementById('notice').textContent));
+    assert.equal(await win.locator('#p-error').isHidden(), true, 'a late refusal does not land in the box of another choice');
+    assert.equal(bus.calls.shift().member, 'Reboot');
     await win.click('#p-cancel');
   }
 

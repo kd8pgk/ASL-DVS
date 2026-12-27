@@ -194,6 +194,17 @@
   `webContents` only through `wcOf(e)`: setting device emulation on a crashed
   page crashes the whole app, and a view whose page closed itself has no
   `webContents`. `test/recover.js` (part of `npm run smoke`) holds this.
+- **Audit (0.22.0, `test/audit.js`, part of `npm run smoke`).** Every fix of
+  the audit has a check there; keep them. Addresses go through `cleanHost`
+  (`src/node.js`). A failed page loads again when `src/status.js` sees its tool
+  answer again (`retryBack`), never a crashed page or a certificate question.
+  Reload pages with `restartPages`, which also brings back a page that is never
+  idle; close only those whose target changed (`sameTargets`). A file that cannot
+  be read is set aside as `.damaged`, never written over.
+- **No `prompt()` in pages.** Electron has none, and the lockdown forbids running
+  scripts in a node's page (`executeJavaScript` is banned in `src/` by
+  `test/policy.test.js`), so the app only says to use a web browser. A tool that
+  needs text asks for it in a box of its own page.
 - **Power (0.16.0, `src/power.js`).** A **⏻ Power** button at the foot of the
   sidebar: Close Node Controller, Log out, Restart computer, Shut down
   computer, each confirmed. The app closes cleanly first (`cleanExit`: layout

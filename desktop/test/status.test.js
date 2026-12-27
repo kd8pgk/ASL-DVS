@@ -139,3 +139,17 @@ test('start looks at once and then on a timer, stop clears it, and it does not k
   real.start();
   real.stop();
 });
+
+test('the callback names the pages that were down and answer again, not the ones seen for the first time', async () => {
+  const up = new Set(['pi.local:8989']);
+  const back = [];
+  const m = createMonitor({ getNodes: () => [node()], getPages: () => PAGES, probe: async (t) => up.has(`${t.host}:${t.port}`), onChange: (snap, list) => back.push(list) });
+  await m.refresh();
+  assert.deepEqual(back, [[]]);
+  up.add('pi.local:9999');
+  await m.refresh();
+  assert.deepEqual(back[1], ['n1:sysmon']);
+  up.delete('pi.local:9999');
+  await m.refresh();
+  assert.deepEqual(back[2], []);
+});
