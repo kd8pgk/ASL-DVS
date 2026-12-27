@@ -50,7 +50,7 @@ class Reset(unittest.TestCase):
         for name, value in {"_INSTALL_DIR": os.path.join(d, "run"), "_JOBS": jobs, "_install_blocker": lambda: "",
                             "_apt_locked": lambda: False, "_volt_flag": lambda: False, "_pending": None, "_grace_until": None,
                             "_grace_start": mock.Mock(), "_run_text": lambda c, timeout=5: self.sub + "\n",
-                            "_tool_present": lambda spec: False}.items():
+                            "_tool_present": lambda spec: False, "_firewall_name": lambda: "none"}.items():
             p = mock.patch.object(wm, name, value)
             p.start()
             self.addCleanup(p.stop)
