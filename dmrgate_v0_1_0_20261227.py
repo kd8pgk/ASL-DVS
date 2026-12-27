@@ -21,6 +21,7 @@ import zlib
 from collections import OrderedDict, deque
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 VERSION = "0.1.0"
 DATE_STR = "2026-12-27"
@@ -1358,15 +1359,14 @@ def load_settings():
     try:
         with open(CONF_PATH, encoding="utf-8") as fh:
             raw = json.load(fh)
+        if not isinstance(raw, dict):
+            raise ValueError("it does not hold settings")
     except FileNotFoundError:
         raw = None
     except (OSError, ValueError) as exc:
-        log_event("Can't read %s: %s" % (CONF_PATH, exc), "warn")
+        log_event("Settings: could not read %s (%s); using defaults" % (CONF_PATH, exc), "warn")
+        settings_set_aside(CONF_PATH)
         raw = None
-        try:
-            os.replace(CONF_PATH, CONF_PATH + ".damaged")
-        except OSError:
-            pass
     return clean_settings(raw)
 
 
@@ -1375,9 +1375,20 @@ def make_config_dir():
     os.chmod(CONFIG_DIR, 0o700)
 
 
-def write_settings(settings):
-    make_config_dir()
-    atomic_write(CONF_PATH, json.dumps(settings, indent=1, sort_keys=True) + "\n", mode=0o600)
+def settings_set_aside(path):
+    kept = "%s.damaged-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    try:
+        os.replace(path, kept)
+    except OSError as e:
+        log_event("Settings: could not keep the damaged file: %s" % e, "err")
+        return
+    log_event("Settings: the damaged file is kept as %s" % kept, "warn")
+
+
+def write_settings(s):
+    body = json.dumps(s, indent=2, sort_keys=True) + "\n"
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    return atomic_write(CONF_PATH, body, mode=0o600, skip_same=True)
 
 
 def settings_now():
@@ -1401,9 +1412,9 @@ def hotspot_id(settings):
     return settings["radio"]["id"] + settings["radio"]["suffix"] if settings["radio"]["id"] else ""
 
 
-def _usb_id(path):
+def read_sys(path):
     try:
-        with open(path, encoding="ascii", errors="replace") as fh:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
             return fh.read().strip()
     except OSError:
         return ""
@@ -1414,14 +1425,14 @@ def find_radio():
         for tty in sorted(glob.glob(os.path.join(SYS_DIR, "class", "tty", pattern))):
             here = os.path.realpath(os.path.join(tty, "device"))
             for _ in range(5):
-                if (_usb_id(os.path.join(here, "idVendor")).lower(), _usb_id(os.path.join(here, "idProduct")).lower()) == RADIO_USB:
+                if (read_sys(os.path.join(here, "idVendor")).lower(), read_sys(os.path.join(here, "idProduct")).lower()) == RADIO_USB:
                     dev = os.path.basename(tty)
                     port = os.path.join(DEV_DIR, dev)
                     for link in sorted(glob.glob(os.path.join(DEV_DIR, "serial", "by-id", "*"))):
                         if os.path.realpath(link) == os.path.realpath(port):
                             port = link
                             break
-                    return {"dev": dev, "port": port, "product": _usb_id(os.path.join(here, "product"))[:60]}
+                    return {"dev": dev, "port": port, "product": read_sys(os.path.join(here, "product"))[:60]}
                 here = os.path.dirname(here)
     return None
 
@@ -1679,12 +1690,12 @@ def job_steps(job, radio, units):
     return out
 
 
-def _tail(path, size=24000):
+def _job_log(path: str) -> str:
     try:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            fh.seek(max(0, fh.tell() - size))
-            return fh.read().decode("utf-8", "replace")
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 65536))
+            return f.read().decode("utf-8", "replace")
     except OSError:
         return ""
 
@@ -1827,20 +1838,21 @@ class Job:
         self.save()
 
 
-def _mem_kb():
+def _hc_meminfo() -> dict:
     out = {}
     try:
-        with open("/proc/meminfo", encoding="ascii") as fh:
-            for line in fh:
-                key, _, rest = line.partition(":")
-                out[key] = int(rest.split()[0])
-    except (OSError, ValueError, IndexError):
+        for ln in Path("/proc/meminfo").read_text().splitlines():
+            k, _, v = ln.partition(":")
+            parts = v.split()
+            if parts and parts[0].isdigit():
+                out[k.strip()] = int(parts[0]) // 1024
+    except OSError:
         pass
     return out
 
 
 def build_jobs():
-    total = _mem_kb().get("MemTotal", 0) // 1024
+    total = _hc_meminfo().get("MemTotal", 0)
     return max(1, min(4, os.cpu_count() or 1, total // 900))
 
 
@@ -1909,7 +1921,7 @@ def step_build(job, key):
     code, _ = job.run(["make", "-j%d" % jobs, *prog["make"]], cwd=src, builder=True, timeout=4 * 3600)
     if code != 0:
         job.log.flush()
-        if re.search(r"\bKilled\b|out of memory|virtual memory exhausted", _tail(JOB_LOG, 6000)):
+        if re.search(r"\bKilled\b|out of memory|virtual memory exhausted", _job_log(JOB_LOG)[-6000:]):
             raise JobError("The Pi ran out of memory while building %s. Stop other programs, then try again." % prog["name"])
         raise JobError("%s did not build. The output says why." % prog["name"])
     made = os.path.join(src, prog["name"])
@@ -2033,24 +2045,82 @@ def _run(cmd, timeout=10):
     return done.stdout if done.returncode == 0 else None
 
 
+def svc_uptime_text(sec):
+    sec = int(max(0, sec))
+    if sec < 60:
+        return "Running"
+    if sec < 3600:
+        return f"Running {sec // 60} min"
+    if sec < 86400:
+        return f"Running {sec // 3600} h {sec % 3600 // 60} min"
+    return f"Running {sec // 86400} d {sec % 86400 // 3600} h"
+
+
+def svc_unit_info(units, run):
+    out = {}
+    text = run(["show", "-p", "Id,LoadState,ActiveState,SubState,Result,ExecMainStatus,NRestarts,ActiveEnterTimestampMonotonic",
+                *units]) or ""
+    for block in text.split("\n\n"):
+        kv = dict(ln.split("=", 1) for ln in block.splitlines() if "=" in ln)
+        if kv.get("Id"):
+            out[kv["Id"]] = kv
+    return out
+
+
+def svc_classify(kv, now_mono):
+    if not kv:
+        return "warn", "Could not read the service state", True
+    if kv.get("LoadState") == "not-found":
+        return "off", "Not installed", False
+    active, sub = kv.get("ActiveState", ""), kv.get("SubState", "")
+    try:
+        restarts = int(kv.get("NRestarts") or 0)
+    except ValueError:
+        restarts = 0
+    if active == "active":
+        try:
+            began = int(kv.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
+        except ValueError:
+            began = 0.0
+        up = now_mono - began if began > 0 else None
+        if restarts >= 3 and up is not None and up < 600.0:
+            return "warn", f"Restarting often: {restarts} restarts", True
+        return "on", svc_uptime_text(up) if up is not None else "Running", True
+    if active == "activating":
+        if sub == "auto-restart":
+            return "warn", "Restarting after a stop" + (f" ({restarts} restarts)" if restarts else ""), True
+        return "warn", "Starting...", True
+    if active == "reloading":
+        return "warn", "Reloading...", True
+    if active == "deactivating":
+        return "warn", "Stopping...", True
+    if active == "failed":
+        code = kv.get("ExecMainStatus", "")
+        nice = {"exit-code": "exited with an error", "signal": "killed by a signal", "core-dump": "crashed",
+                "timeout": "timed out", "start-limit-hit": "restarted too often", "watchdog": "watchdog timeout",
+                "oom-kill": "out of memory"}
+        why = f"exit code {code}" if code not in ("", "0") else nice.get(kv.get("Result") or "", "")
+        return "fail", "Failed" + (f": {why}" if why else ""), True
+    if active == "inactive":
+        return "fail", "Stopped", True
+    return "warn", f"State: {active or 'unknown'}", True
+
+
+SVC_TONES = {"on": "ok", "warn": "warn", "fail": "bad", "off": "off"}
+
+
 def units_state():
     out = {}
-    text = _run(["systemctl", "show", "-p", "Id,LoadState,ActiveState,SubState,ActiveEnterTimestampMonotonic,UnitFileState,NRestarts",
-                 *UNITS]) or ""
-    for block in text.split("\n\n"):
-        row = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-        if row.get("Id") not in UNITS:
-            continue
-        up = 0
-        if row.get("ActiveState") == "active" and row.get("ActiveEnterTimestampMonotonic", "0").isdigit():
-            began = int(row["ActiveEnterTimestampMonotonic"]) / 1e6
-            up = max(0, time.clock_gettime(time.CLOCK_MONOTONIC) - began) if began else 0
-        active = row.get("ActiveState", "")
-        if active == "failed" and row["Id"] in (HOST_UNIT, NET_UNIT):
-            active = "inactive"
-        out[row["Id"]] = {"found": row.get("LoadState") == "loaded", "active": active,
-                          "sub": row.get("SubState", ""), "up": int(up), "enabled": row.get("UnitFileState") == "enabled",
-                          "restarts": int(row["NRestarts"]) if row.get("NRestarts", "").isdigit() else 0}
+    info = svc_unit_info(UNITS, lambda args: _run(["systemctl", *args]))
+    now = time.clock_gettime(time.CLOCK_MONOTONIC)
+    for name in UNITS:
+        kv = info.get(name, {})
+        if kv.get("ActiveState") == "failed" and name in (HOST_UNIT, NET_UNIT):
+            kv = dict(kv, ActiveState="inactive")
+        state, text, found = svc_classify(kv, now)
+        active = kv.get("ActiveState", "")
+        out[name] = {"found": found, "active": active, "text": text, "tone": "off" if active == "inactive" else SVC_TONES[state],
+                     "enabled": os.path.islink(os.path.join(UNIT_DIR, "multi-user.target.wants", name))}
     return out
 
 
@@ -2265,7 +2335,7 @@ def status_view():
     host = host_state(complete, radio, units, seen)
     running = units.get(HOST_UNIT, {}).get("active") == "active"
     return {
-        "ok": True, "version": VERSION, "time": time.time(), "up": int(_uptime()),
+        "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
         "next": next_step(settings, job, complete, radio, units, other_hotspot()),
         "radio": radio, "host": host, "net": net, "firmware": seen["firmware"] if running else "",
@@ -2296,6 +2366,7 @@ def save_settings(body):
             new["radio"] = check_radio(radio, new["radio"])
         if isinstance(bm, dict):
             new["bm"] = check_bm(bm, new["bm"])
+        make_config_dir()
         write_settings(new)
         _SETTINGS["now"] = new
     log_event("Settings saved")
@@ -2364,86 +2435,114 @@ def service_action(unit, action):
     return 200, {"start": "Started.", "restart": "Restarting.", "stop": "Stopped."}[action]
 
 
-def power_action(action):
-    verb = {"reboot": "reboot", "poweroff": "poweroff"}.get(action)
-    if verb is None:
-        return 400, "Pick Restart or Shut down."
-    log_event("The page asked for %s" % verb, "warn")
-    done = _systemctl("--no-block", verb)
-    if done.returncode > 0:
-        return 500, "The Pi refused: %s" % (done.stderr or done.stdout).strip()[-200:]
-    return 200, "The Pi is restarting." if verb == "reboot" else "The Pi is shutting down. Wait for its light to stop before you pull the plug."
+POWER_CMDS = {"reboot": (["reboot"], "Rebooting..."), "shutdown": (["shutdown", "-h", "now"], "Shutting down...")}
 
 
-def _uptime():
+def system_power(what, who="?"):
+    if what not in POWER_CMDS:
+        return {"ok": False, "error": "Unknown action."}
+    cmd, message = POWER_CMDS[what]
+    if os.geteuid() != 0:
+        return {"ok": False, "error": f"root required for {what}"}
+    log_event(f"System {what} requested from {who}", "warn")
+
+    def go():
+        time.sleep(1)
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            log_event(f"System {what} failed: {exc}", "err")
+
+    threading.Thread(target=go, daemon=True).start()
+    return {"ok": True, "message": message}
+
+
+def _bt_uptime() -> float:
     try:
-        with open("/proc/uptime", encoding="ascii") as fh:
-            return float(fh.read().split()[0])
+        with open("/proc/uptime", "r") as f:
+            return float(f.read().split()[0])
     except (OSError, ValueError, IndexError):
         return 0.0
-
-
-def _read(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read().strip()
-    except OSError:
-        return ""
 
 
 _cpu_last = [0.0, 0, 0, None]
 _cpu_lock = threading.Lock()
 
 
-def _cpu_ticks():
-    row = _read("/proc/stat").split("\n", 1)[0].split()[1:]
-    nums = [int(n) for n in row if n.isdigit()]
-    return (sum(nums[:8]), nums[3] + nums[4]) if len(nums) >= 5 else (0, 0)
+def _read_cpu_times():
+    try:
+        with open("/proc/stat", encoding="ascii") as fh:
+            vals = [int(x) for x in fh.readline().split()[1:9]]
+    except (OSError, ValueError):
+        return None
+    if len(vals) < 5:
+        return None
+    return sum(vals), vals[3] + vals[4]
 
 
 def cpu_percent():
     with _cpu_lock:
         now = time.monotonic()
         if now - _cpu_last[0] > 30:
-            _cpu_last[1], _cpu_last[2] = _cpu_ticks()
+            _cpu_last[1], _cpu_last[2] = _read_cpu_times() or (0, 0)
             time.sleep(0.25)
         elif now - _cpu_last[0] < 1:
             return _cpu_last[3]
-        total, idle = _cpu_ticks()
+        total, idle = _read_cpu_times() or (0, 0)
         spent = total - _cpu_last[1]
         busy = round(100 * (1 - (idle - _cpu_last[2]) / spent)) if spent > 0 else _cpu_last[3]
         _cpu_last[:] = [time.monotonic(), total, idle, busy]
         return busy
 
 
-def cpu_temp():
-    raw = _read(os.path.join(SYS_DIR, "class", "thermal", "thermal_zone0", "temp"))
-    return round(int(raw) / 1000) if re.match(r"^\d{4,6}$", raw) else None
+PI_THROTTLE_NOW = {0: "under-voltage", 1: "frequency capped", 2: "throttled", 3: "soft temperature limit"}
+PI_THROTTLE_SINCE = {16: "under-voltage", 17: "frequency capped", 18: "throttled", 19: "soft temperature limit"}
+
+
+def pi_read_temp():
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp", encoding="ascii") as fh:
+            return round(int(fh.read().strip()) / 1000.0, 1)
+    except (OSError, ValueError):
+        return None
+
+
+def pi_read_throttled():
+    try:
+        r = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"0x([0-9a-fA-F]+)", r.stdout or "")
+    return int(m.group(1), 16) if m else None
+
+
+def pi_flags(bits):
+    if bits is None:
+        return [], []
+    now = [name for b, name in PI_THROTTLE_NOW.items() if bits & (1 << b)]
+    since = [name for b, name in PI_THROTTLE_SINCE.items() if bits & (1 << b)]
+    return now, since
 
 
 def supply_note():
-    out = _run(["vcgencmd", "get_throttled"], 5) or ""
-    found = re.search(r"0x([0-9a-fA-F]+)", out)
-    if not found:
-        return ""
-    bits = int(found.group(1), 16)
-    if bits & 0x1:
+    now, since = pi_flags(pi_read_throttled())
+    if "under-voltage" in now:
         return "The supply voltage is low now. Use a better power supply."
-    if bits & 0x10000:
+    if "under-voltage" in since:
         return "The supply voltage has been low since the last start."
-    if bits & 0x4:
+    if "throttled" in now:
         return "The Pi has slowed down because it is hot."
     return ""
 
 
 def wifi_state():
     iface = ""
-    for line in _read("/proc/net/route").splitlines()[1:]:
+    for line in read_sys("/proc/net/route").splitlines()[1:]:
         part = line.split()
         if len(part) > 3 and part[1] == "00000000":
             iface = part[0]
             break
-    for line in _read("/proc/net/wireless").splitlines()[2:]:
+    for line in read_sys("/proc/net/wireless").splitlines()[2:]:
         name, _, rest = line.partition(":")
         name = name.strip()
         if iface and name != iface:
@@ -2489,21 +2588,29 @@ def reach_state(host):
 
 
 SD_BAD_RE = re.compile(r"(mmcblk|mmc\d|EXT4-fs).*(error|timeout|timed out|failed|remount)|I/O error", re.I)
-_SD = {"at": 0.0, "health": None}
+_SD = {"at": 0.0, "health": None, "disk": ""}
 _SD_TEST = {"running": False, "text": "", "tone": "", "at": 0}
 _sd_lock = threading.Lock()
 
 
-def root_disk():
+def _get_boot_disk():
     try:
-        dev = os.stat("/").st_dev
-        here = os.path.realpath(os.path.join(SYS_DIR, "dev", "block", "%d:%d" % (os.major(dev), os.minor(dev))))
-        if os.path.exists(os.path.join(here, "partition")):
-            here = os.path.dirname(here)
-        name = os.path.basename(here)
-        return name if os.path.isfile(os.path.join(SYS_DIR, "block", name, "size")) else ""
-    except OSError:
-        return ""
+        result = subprocess.run(
+            ["findmnt", "-no", "SOURCE", "/"],
+            capture_output=True, text=True, timeout=5,
+        )
+        root_src = result.stdout.strip() if result.returncode == 0 else ""
+        if not root_src:
+            return None
+        result2 = subprocess.run(
+            ["lsblk", "-no", "PKNAME", root_src],
+            capture_output=True, text=True, timeout=5,
+        )
+        pkname = result2.stdout.strip() if result2.returncode == 0 else ""
+        return pkname or None
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        log_event(f"_get_boot_disk: could not resolve boot disk: {exc}", "warn")
+        return None
 
 
 def sd_state():
@@ -2511,17 +2618,17 @@ def sd_state():
         if _SD["health"] is None or time.monotonic() - _SD["at"] > 600:
             text = _run(["journalctl", "-q", "-k", "-b", "-p", "4", "-o", "cat", "-n", "3000"], 20)
             bad = [line for line in (text or "").splitlines() if SD_BAD_RE.search(line)]
-            _SD.update(at=time.monotonic(), health={"text": "Not known" if text is None else "No errors since the start" if not bad else
+            _SD.update(at=time.monotonic(), disk=_get_boot_disk() or "", health={"text": "Not known" if text is None else "No errors since the start" if not bad else
                                                     "%d error lines since the start" % len(bad),
                                                     "tone": "" if text is None else "bad" if bad else "ok"})
         health = dict(_SD["health"])
         test = dict(_SD_TEST)
-    for line in _read("/proc/mounts").splitlines():
+        disk = _SD["disk"]
+    for line in read_sys("/proc/mounts").splitlines():
         part = line.split()
         if len(part) > 3 and part[1] == "/" and "ro" in part[3].split(","):
             health = {"text": "Read-only: the Pi can't save anything", "tone": "bad"}
-    disk = root_disk()
-    stat = _read(os.path.join(SYS_DIR, "block", disk, "stat")).split() if disk else []
+    stat = read_sys(os.path.join(SYS_DIR, "block", disk, "stat")).split() if disk else []
     kept = os.path.isdir("/var/log/journal")
     return {"health": health, "written": int(stat[6]) * 512 if len(stat) > 6 and stat[6].isdigit() else None,
             "logs": "No, on the card" if kept else "Yes", "test": test, "can_test": bool(disk)}
@@ -2530,7 +2637,7 @@ def sd_state():
 def _sd_test_run(disk):
     tone, text = "bad", ""
     try:
-        size = int(_read(os.path.join(SYS_DIR, "block", disk, "size"))) * 512
+        size = int(read_sys(os.path.join(SYS_DIR, "block", disk, "size"))) * 512
         fd = os.open(os.path.join(DEV_DIR, disk), os.O_RDONLY)
         try:
             piece, count, got = 4 * 1048576, 64, 0
@@ -2552,7 +2659,7 @@ def _sd_test_run(disk):
 
 
 def sd_test_start():
-    disk = root_disk()
+    disk = _get_boot_disk()
     if not disk:
         return 409, "The card could not be found."
     with _sd_lock:
@@ -2565,16 +2672,15 @@ def sd_test_start():
 
 def system_view():
     settings = settings_now()
-    mem = _mem_kb()
+    mem = _hc_meminfo()
     disk = shutil.disk_usage("/")
     units = units_state()
     about = {HOST_UNIT: "Runs the radio", NET_UNIT: "Joins the DMR networks", SERVICE_NAME: "This page"}
     rows = []
     for name in UNITS:
-        row = units.get(name) or {"found": False, "active": "", "sub": "", "up": 0, "enabled": False, "restarts": 0}
-        rows.append(dict(row, unit=name, name=name.split(".")[0], about=about[name], actions=list(SERVICE_ACTIONS[name])))
-    load = _read("/proc/loadavg").split()
-    return {"ok": True, "cpu": cpu_percent(), "load": load[0] if load else "", "temp": cpu_temp(), "supply": supply_note(),
+        rows.append(dict(units[name], unit=name, name=name.split(".")[0], about=about[name], actions=list(SERVICE_ACTIONS[name])))
+    load = read_sys("/proc/loadavg").split()
+    return {"ok": True, "cpu": cpu_percent(), "load": load[0] if load else "", "temp": pi_read_temp(), "supply": supply_note(),
             "mem": {"total": mem.get("MemTotal", 0), "used": max(0, mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)),
                     "swap": max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0))},
             "disk": {"total": disk.total, "used": disk.used},
@@ -2875,7 +2981,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "text": text})
 
     def get_install_log(self):
-        self._json(200, {"ok": True, "text": _tail(JOB_LOG)})
+        self._json(200, {"ok": True, "text": _job_log(JOB_LOG)[-24000:]})
 
     def post_login(self, body):
         ip = self._ip()
@@ -2928,7 +3034,8 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("confirm") is not True:
             self._say(400, "Confirm it first.")
             return
-        self._say(*power_action(body.get("action")))
+        done = system_power(str(body.get("action", "")), self._ip())
+        self._say(200 if done["ok"] else 400, done.get("message") or done["error"])
 
     def post_sdtest(self, body):
         self._say(*sd_test_start())
@@ -3030,7 +3137,7 @@ summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font
 .meter .bar{height:6px;margin:8px 0 6px;border-radius:3px;background:var(--bg);overflow:hidden}
 .meter .bar i{display:block;height:6px;border-radius:3px;background:var(--green)}
 .meter small{font-size:13px;color:var(--soft)}
-.svc{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(80px,1fr) minmax(80px,1fr) 176px;gap:6px 12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
+.svc{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(150px,1.6fr) 176px;gap:6px 12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
 .svc:last-child{border-bottom:0}
 .svc .acts{flex-wrap:nowrap}.svc .acts .btn{flex:1 1 auto}
 .svc b{display:block}.svc small{font-size:13px;color:var(--soft)}
@@ -3047,7 +3154,7 @@ dialog p{margin:0 0 16px}
   .panel{padding:10px}
   nav button{flex:1 1 0;padding:0 8px}
   .meters{gap:8px}.meter{flex:1 1 130px;padding:10px 12px}.meter b{font-size:22px}
-  .svc{grid-template-columns:1fr auto auto}
+  .svc{grid-template-columns:1fr auto}
   .svc .acts{grid-column:1/-1}
 }
 @media (max-width:360px){header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
@@ -3201,20 +3308,19 @@ function drawSystem(s){
   const mp=s.mem.total?100*s.mem.used/s.mem.total:0,dp=100*s.disk.used/s.disk.total;
   put($("meters"),[meter("Processor",s.cpu===null?"-":s.cpu+"%","Load "+(s.load||"-"),s.cpu,heat(s.cpu,75,92)),
     meter("Temperature",s.temp===null?"-":s.temp+" °C",s.temp===null?"No sensor":"Slows down at 80 °C",s.temp===null?0:s.temp/0.8,heat(s.temp,70,80)),
-    meter("Memory",Math.round(s.mem.used/1024)+" MB","of "+Math.round(s.mem.total/1024)+" MB, swap "+Math.round(s.mem.swap/1024)+" MB",mp,heat(mp,80,92)),
+    meter("Memory",s.mem.used+" MB","of "+s.mem.total+" MB, swap "+s.mem.swap+" MB",mp,heat(mp,80,92)),
     meter("SD card",gb(s.disk.used),"of "+gb(s.disk.total)+" used",dp,heat(dp,80,92))]);
-  const now=JSON.stringify(s.services.map((x)=>[x.name,x.found,x.active,x.actions,span(x.up)]));if(now!==drawn){drawn=now;put($("svcs"),s.services.map(drawService));}
+  const now=JSON.stringify(s.services.map((x)=>[x.name,x.found,x.active,x.actions,x.text,x.tone]));if(now!==drawn){drawn=now;put($("svcs"),s.services.map(drawService));}
   const n=s.net;facts($("netfacts"),[[n.link.label,n.link.text,n.link.tone],["Address",n.ips.join(", ")||"None",""],["BrandMeister server",n.reach.text,n.reach.tone],["Sign-in",status?status.net.text:"-",status?(status.net.state==="wait"?"warn":status.net.state):"off"]]);
   const sd=s.sd;facts($("sdfacts"),[["Health",sd.health.text,sd.health.tone],["Written since the start",sd.written===null?"Not known":sd.written<1e9?Math.round(sd.written/1e6)+" MB":gb(sd.written),""],["Logs kept in memory",sd.logs,""]]);
   $("sdnote").textContent=sd.test.text;$("sdnote").hidden=!sd.test.text;$("sdnote").className="hint "+sd.test.tone;$("sdtest").disabled=sd.test.running||!sd.can_test;
 }
-const SVC={active:["Running","ok"],activating:["Trying again","warn"],failed:["Failed","bad"],inactive:["Stopped","off"],deactivating:["Stopping","warn"]};
 function drawService(x){
-  const row=el("div","svc"),name=el("div"),st=x.found?SVC[x.active]||[x.active||"Not known","off"]:["Not installed","off"],acts=el("div","acts");
+  const row=el("div","svc"),name=el("div"),acts=el("div","acts");
   name.append(el("b","",x.name),el("small","",x.about));
   const list=x.found?x.actions.filter((a)=>x.active==="inactive"||x.active==="failed"?a==="start"||x.name==="dmrgate":a!=="start"):[];
   for(const a of list){const b=el("button","btn small"+(a==="stop"?" red":""),a);b.type="button";b.setAttribute("aria-label",a+" "+x.name);b.addEventListener("click",()=>service(b,x,a));acts.append(b);}
-  row.append(name,el("div",st[1],st[0]),el("div","",x.active==="active"?span(x.up):""),acts);return row;
+  row.append(name,el("div",x.tone,x.text),acts);return row;
 }
 async function service(b,x,a){
   if(a==="stop"&&!await ask("Stop "+x.name+"?","The hotspot goes off the air until you start it again.","Stop","red"))return;
@@ -3251,7 +3357,7 @@ $("in-reset").addEventListener("click",async()=>{const whole=status&&status.inst
 $("inout").addEventListener("toggle",()=>{outOpen=false;if($("inout").open)loadOut();});
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
 $("p-reboot").addEventListener("click",async()=>{if(await ask("Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"))act($("p-reboot"),()=>api("/api/power",{action:"reboot",confirm:true}));});
-$("p-off").addEventListener("click",async()=>{if(await ask("Shut the Pi down?","To start it again you have to unplug it and plug it back in.","Shut down","red"))act($("p-off"),()=>api("/api/power",{action:"poweroff",confirm:true}));});
+$("p-off").addEventListener("click",async()=>{if(await ask("Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down","red"))act($("p-off"),()=>api("/api/power",{action:"shutdown",confirm:true}));});
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});}catch(e){}showLogin();});
 $("loginform").addEventListener("submit",async(e)=>{e.preventDefault();const b=$("login-btn");b.disabled=true;$("lerr").textContent="";try{await api("/api/login",{password:$("pw").value});$("pw").value="";await showApp();}catch(x){$("lerr").textContent=x.message;}b.disabled=false;});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick();});
@@ -3322,8 +3428,9 @@ def install_service():
     _replace_link(INSTALL_BIN_PATH, dest)
     print("  [+] Symlinked %s -> %s" % (INSTALL_BIN_PATH, dest))
     _write_launcher()
+    s = load_settings()
     if not os.path.exists(CONF_PATH):
-        write_settings(load_settings())
+        write_settings(s)
         print("  [+] Wrote %s" % CONF_PATH)
     atomic_write(SYSTEMD_SERVICE_PATH, service_content(INSTALL_BIN_PATH), mode=0o644)
     print("  [+] Wrote %s" % SYSTEMD_SERVICE_PATH)
@@ -3346,9 +3453,8 @@ def install_service():
         if old != dest and name.endswith(".py") and os.path.isfile(old) and not os.path.islink(old):
             os.remove(old)
             print("  [-] Removed the previous version %s" % old)
-    scheme = "https" if load_settings()["server"]["https"] else "http"
-    print("Open %s://<address of this Pi>:%d and log in with the root password." % (scheme, PORT))
-    print("The page's Install card then builds the hotspot programs.")
+    scheme = "https" if s["server"].get("https", True) else "http"
+    print("Open %s://<node-address>:%d and log in with the root password." % (scheme, PORT))
 
 
 def uninstall_service():
@@ -3383,9 +3489,10 @@ def run_server(port):
     global _TLS_NOTE
     settings = settings_now()
     try:
+        make_config_dir()
         os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
     except OSError as exc:
-        log_event("Can't create %s: %s" % (RUN_DIR, exc), "warn")
+        log_event("Can't create a folder: %s" % exc, "warn")
     try:
         httpd = Server(("0.0.0.0", port), Handler)
     except OSError as exc:
@@ -3427,6 +3534,7 @@ def main():
     args = parser.parse_args()
     if args.install:
         install_service()
+        print("The page's Install card then builds the hotspot programs.")
         return 0
     if args.uninstall:
         uninstall_service()

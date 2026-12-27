@@ -82,6 +82,8 @@ class Base(unittest.TestCase):
         os.makedirs(self.path("units"))
         self.calls = []
         self.m._systemctl = self.systemctl
+        self.power = dict(self.m.POWER_CMDS)
+        self.m.POWER_CMDS = {what: (["touch", self.path("power-" + what)], said) for what, (_cmd, said) in self.power.items()}
 
     def path(self, *parts):
         return os.path.join(self.tmp, *parts)
@@ -163,7 +165,10 @@ class Settings(Base):
     def test_a_damaged_or_odd_file_falls_back(self):
         write(self.m.CONF_PATH, "{not json")
         self.assertEqual(self.m.load_settings(), self.m.default_settings())
-        self.assertTrue(os.path.exists(self.m.CONF_PATH + ".damaged"))
+        self.assertEqual(len(glob.glob(self.m.CONF_PATH + ".damaged-*")), 1)
+        write(self.m.CONF_PATH, "[1]")
+        self.assertEqual(self.m.load_settings(), self.m.default_settings())
+        self.assertFalse(os.path.exists(self.m.CONF_PATH))
         write(self.m.CONF_PATH, json.dumps({"radio": {"freq": "999", "cc": 4, "call": 7}, "bm": [], "server": {"https": "no"}, "x": 1}))
         s = self.m.load_settings()
         self.assertEqual((s["radio"]["freq"], s["radio"]["cc"], s["radio"]["call"], s["server"]["https"]), ("438.800", 4, "", True))
@@ -271,6 +276,26 @@ class Units(Base):
         self.m._run = lambda cmd, timeout=0: "\n\n".join("Id=%s\nLoadState=loaded\nActiveState=failed\nSubState=failed\nNRestarts=0" % name for name in self.m.UNITS)
         self.assertEqual({name: unit["active"] for name, unit in self.m.units_state().items()},
                          {"mmdvmhost.service": "inactive", "dmrgateway.service": "inactive", "dmrgate.service": "failed"})
+        rows = self.m.units_state()
+        self.assertEqual([(rows[n]["text"], rows[n]["tone"]) for n in self.m.UNITS], [("Stopped", "off"), ("Stopped", "off"), ("Failed", "bad")])
+
+    def test_unit_rows(self):
+        os.makedirs(self.path("units", "multi-user.target.wants"))
+        os.symlink("../mmdvmhost.service", self.path("units", "multi-user.target.wants", "mmdvmhost.service"))
+        began = int((time.clock_gettime(time.CLOCK_MONOTONIC) - 5) * 1e6)
+        self.m._run = lambda cmd, timeout=0: ("Id=mmdvmhost.service\nLoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\n"
+                                              "ActiveEnterTimestampMonotonic=%d\n\nId=dmrgateway.service\nLoadState=not-found\nActiveState=inactive\n" % began)
+        rows = self.m.units_state()
+        self.assertEqual(rows["mmdvmhost.service"], {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True})
+        self.assertEqual(rows["dmrgateway.service"], {"found": False, "active": "inactive", "text": "Not installed", "tone": "off", "enabled": False})
+        self.assertEqual(rows["dmrgate.service"]["text"], "Could not read the service state")
+
+    def test_supply_note(self):
+        for bits, word in ((None, ""), (0, ""), (0x50005, "is low now"), (0x50000, "has been low"), (0x4, "it is hot"), (0x40000, "")):
+            self.m.pi_read_throttled = lambda bits=bits: bits
+            note = self.m.supply_note()
+            self.assertEqual(bool(note), bool(word))
+            self.assertIn(word, note)
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "no systemd-analyze")
     def test_systemd_accepts_them(self):
@@ -307,7 +332,8 @@ class Units(Base):
             time.sleep(0.05)
         self.assertEqual(self.calls, [("--no-block", "restart", "dmrgate.service")])
         self.assertEqual(self.m.service_action("ssh.service", "restart")[0], 400)
-        self.assertEqual(self.m.power_action("halt")[0], 400)
+        self.assertFalse(self.m.system_power("halt")["ok"])
+        self.assertEqual({what: cmd for what, (cmd, _said) in self.power.items()}, {"reboot": ["reboot"], "shutdown": ["shutdown", "-h", "now"]})
 
 
 HEARD = [
@@ -329,7 +355,7 @@ class Status(Base):
 
     def up(self, host="active", net="active"):
         for name, state in (("mmdvmhost.service", host), ("dmrgateway.service", net)):
-            self.units[name] = {"found": True, "active": state, "sub": "", "up": 60, "enabled": True, "restarts": 0}
+            self.units[name] = {"found": True, "active": state, "text": state, "tone": "", "enabled": True}
 
     def feed(self, unit, *lines):
         for i, line in enumerate(lines):
@@ -596,7 +622,7 @@ class Install(Base):
 
         def later():
             end = time.time() + 20
-            while time.time() < end and "Building MMDVM-Host" not in self.m._tail(self.m.JOB_LOG):
+            while time.time() < end and "Building MMDVM-Host" not in self.m._job_log(self.m.JOB_LOG):
                 time.sleep(0.05)
             time.sleep(0.3)
             os.kill(main, signal.SIGTERM)
@@ -672,8 +698,14 @@ class Web(Base):
     def test_power_needs_a_yes(self):
         self.assertEqual(self.call("POST", "/api/power", {"action": "reboot"})[0], 400)
         self.assertEqual(self.calls, [])
-        self.assertEqual(self.call("POST", "/api/power", {"action": "poweroff", "confirm": True})[0], 200)
-        self.assertEqual(self.calls, [("--no-block", "poweroff")])
+        self.assertEqual(self.call("POST", "/api/power", {"action": ["reboot"], "confirm": True})[0], 400)
+        with unittest.mock.patch("os.geteuid", return_value=0):
+            self.assertEqual(self.call("POST", "/api/power", {"action": "shutdown", "confirm": True}), (200, {"ok": True, "message": "Shutting down..."}))
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(self.path("power-shutdown")):
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(self.path("power-shutdown")))
+        self.assertFalse(os.path.exists(self.path("power-reboot")))
 
     def test_page(self):
         code, page = self.call("GET", "/", auth=False)
@@ -743,7 +775,7 @@ class Page(Web):
         self.m._check_session = lambda token, touch=True: True
         self.installed()
         self.fill()
-        up = {"found": True, "active": "active", "sub": "", "up": 274210, "enabled": True, "restarts": 0}
+        up = {"found": True, "active": "active", "text": "Running 3 d 4 h", "tone": "ok", "enabled": True}
         self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
         self.m.Watch.read = lambda watch, args: None
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])

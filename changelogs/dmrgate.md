@@ -15,6 +15,7 @@ The first version: a page that turns a Baofeng DM-1701 with RadioFoundry firmwar
 - A radio that comes back on another USB port is picked up again within half a minute.
 - The hotspot programs run without root, and get their settings files from systemd.
 - **Files in the suite's usual places, one folder each:** settings (`dmrgate.json`) and the two hotspot programs' own settings files (`MMDVM-Host.ini`, `DMRGateway.ini`) in `/etc/asl_dvs/dmrgate/` (0700), working data in `/var/lib/asl_dvs/dmrgate/`, programs in `/usr/local/lib/asl_dvs/dmrgate/`. The certificate is the suite's shared one in `/etc/asl_dvs/tls/node/`. Uninstalling keeps `dmrgate.json`.
+- **Built from the suite's own functions where one does the job.** Login, web server, install, settings files, unit states, restart and shut down, temperature, power, processor and memory readings are exact copies from the other tools, and the repository check fails a copy that differs (methods of a class too). Services on the System tab use the same words as in Node Talker and Node Controller.
 - Login, sessions, certificate, launcher and look are the suite's shared ones. Port 8988, https.
 - Not in this version: other networks, favorites, tuning from the page, and Last Heard.
 - DMR only. RadioFoundry's hotspot link refuses the other modes, YSF included.
