@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "6d4a85fb686c7ec3191ff6908d12d27a272bd4f4",
-   "commit": "0b60bf0ad67646a7f50975e2a7d76a3800c0bddb",
-   "file": "44helper_v0_1_107_20261223.py",
-   "landed": "2026-12-23T15:16:37Z",
-   "promoted": "2026-12-26T15:16:37Z",
+   "blob": "b6c75bf49c76d72ad98decc73a505a7d82905d3c",
+   "commit": "342cebb02619f66a87ad2c47f763d7a4b5548b42",
+   "file": "44helper_v0_1_112_20261224.py",
+   "landed": "2026-12-24T17:55:12Z",
+   "promoted": "2026-12-27T17:55:12Z",
    "reason": "count",
-   "version": "0.1.107"
+   "version": "0.1.112"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -92,13 +92,13 @@
    "version": "0.11.5"
   },
   "noderecorder": {
-   "blob": "b6a2b76db8ebcc6b611cf00a38de904e803262de",
-   "commit": "7cb4555850b324235280b0a82162e434f83b731d",
-   "file": "noderecorder_v0_23_2_20261215.py",
-   "landed": "2026-12-15T22:05:02Z",
-   "promoted": "2026-12-26T20:28:58Z",
+   "blob": "2076e7237d396f5023bf470455a432b521e324e4",
+   "commit": "fab0a6e15fe8d7ed3b5c75c92af8cc0459bb9aef",
+   "file": "noderecorder_v0_24_0_20261224.py",
+   "landed": "2026-12-24T15:39:32Z",
+   "promoted": "2026-12-27T15:39:32Z",
    "reason": "count",
-   "version": "0.23.2"
+   "version": "0.24.0"
   },
   "nodetalker": {
    "blob": "d9a9fae5bfed9427b7af3ae63f3a4c891ac2d6d2",
@@ -119,13 +119,13 @@
    "version": "0.18.4"
   },
   "piper_dashboard": {
-   "blob": "50f05b4041df79adffaf9cbad89f390f99885999",
-   "commit": "f7db77d31242bd5116a8570f32318c9beca8e3d3",
-   "file": "piper_dashboard_v0_9_28_20261224.py",
-   "landed": "2026-12-24T10:49:45Z",
-   "promoted": "2026-12-27T10:49:45Z",
+   "blob": "ed18320d5372b069573e4b404c50aebb7aa1132f",
+   "commit": "23b20200341436a9a62475a87ed83d4284d8d16c",
+   "file": "piper_dashboard_v0_10_3_20261224.py",
+   "landed": "2026-12-24T20:20:28Z",
+   "promoted": "2026-12-27T20:20:28Z",
    "reason": "count",
-   "version": "0.9.28"
+   "version": "0.10.3"
   },
   "routerflasher": {
    "blob": "2f86d5da8ae16be6505b3f798db65cfbf7fba682",
