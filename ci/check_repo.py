@@ -116,7 +116,15 @@ PY_COPIES = (
         "Handler.log_message", "Handler._peer", "Handler._proxied", "Handler._wan", "Handler._ip",
         "Handler._secure", "Handler._tokens", "Handler._cookie", "Handler._head", "Handler._zipped",
         "Handler._read_json", "Handler.do_GET", "Handler.do_POST", "Handler.get_page", "Handler.get_health",
-        "_write_launcher", "_systemctl", "_replace_link", "install_service")),
+        "_write_launcher", "_systemctl", "_replace_link", "install_service",
+        "_deepcopy", "low_bw", "pace", "echo_node", "own_tgs", "split_list", "kerchunk", "ActiveFeed", "Callers",
+        "Hub._keep", "Hub._passes", "Hub.wants_air", "Hub.ingest_air", "Hub.ingest", "Hub.ingest_many", "Hub._mark",
+        "Hub._stale", "Hub.sweep_live", "Hub.set_status", "unzip_body", "http_get_text", "WSClosed", "WSClient", "Feed",
+        "_int", "_ct", "bm_row", "decode_payload", "_strip_tags", "_first_digits", "_pick", "parse_time", "generic_row",
+        "SocketIOFeed", "no_unknown", "tgif_row", "TgifFeed", "_Tables", "head_field", "parse_html", "table_records",
+        "HtmlTableFeed", "_Rows", "fdmr_parse", "_is_date", "_is_clock", "fdmr_rows", "fdmr_active", "fdmr_log_line",
+        "fdmr_inflate", "fdmr_ws_urls", "zone_of", "FdmrFeed", "hu_records", "HamUnitedFeed", "friendly", "_srv_host",
+        "net_group", "group_feed", "nc_network", "start_feeds", "apply_settings")),
     ("dmrgate", "nodetalker", (
         "_read_cpu_times", "pi_read_temp", "pi_read_throttled", "pi_flags", "_label", "_server_key", "_mode_of",
         "_clean_tg", "dstar_tune_str", "_norm_m17_fav", "_norm_gain", "_norm_gain_opt", "_norm_fav",
@@ -130,7 +138,9 @@ PY_COPIES = (
     ("dmrgate", "wifimon", (
         "_job_log",)),
     ("dmrgate", "44helper", (
-        "_bt_uptime",)),
+        "_bt_uptime", "_apt_bytes", "_apt_size_text", "_apt_bar", "_AptProgress")),
+    ("dmrgate", "termon", (
+        "_proc_table",)),
     ("dmrgate", "kindleflasher", (
         "read_sys",)),
 )
