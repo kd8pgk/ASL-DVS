@@ -45,13 +45,33 @@ async function main() {
     ports[n] = s.address().port;
     servers.push(s);
   }
+  const outside = [];
+  const proxy = http.createServer((req, res) => {
+    outside.push(req.url);
+    res.statusCode = 502;
+    res.end();
+  });
+  proxy.on('connect', (req, sock) => {
+    outside.push(req.url);
+    sock.end('HTTP/1.1 502 no\r\n\r\n');
+  });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  servers.push(proxy);
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+  const viaProxy = {};
+  for (const k of ['http_proxy', 'https_proxy']) {
+    viaProxy[k] = proxyUrl;
+    viaProxy[k.toUpperCase()] = proxyUrl;
+  }
+  viaProxy.no_proxy = '127.0.0.1,localhost';
+  viaProxy.NO_PROXY = viaProxy.no_proxy;
   const data = path.join(tmp, 'data');
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, 'nodes.json'), JSON.stringify({ version: 1, nodes: [{ id: 'n1', name: 'Stub', host: '127.0.0.1', ports }] }));
   const launch = () => _electron.launch({
     executablePath: require('electron'),
     args: [root, '--no-sandbox'],
-    env: { ...process.env, NODECONTROLLER_DATA: data, NODECONTROLLER_PROBE_MS: '400', NODECONTROLLER_LOAD_MS: '4000', NODECONTROLLER_TEST_HOME: tmp },
+    env: { ...process.env, ...viaProxy, NODECONTROLLER_DATA: data, NODECONTROLLER_PROBE_MS: '400', NODECONTROLLER_LOAD_MS: '4000', NODECONTROLLER_TEST_HOME: tmp },
   });
   let app = await launch();
   let win = await app.firstWindow();
@@ -212,6 +232,7 @@ async function main() {
   await win.click('#r-restart');
   await waitFor(() => app.evaluate(() => Boolean(globalThis.relaunched && globalThis.quitAsked)), 'Restart app starts the app again');
   assert.equal(fs.existsSync(path.join(data, 'running.json')), false, 'as a clean exit, so the pages come back');
+  assert.deepEqual(outside, [], 'the app contacts nothing but the node');
   proc.kill('SIGKILL');
   await waitFor(() => !alive(), 'the second run ends');
   for (const s of servers) {

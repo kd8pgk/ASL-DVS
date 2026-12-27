@@ -54,6 +54,9 @@ function fakeSessions(fail = '') {
         setPermissionCheckHandler() {},
         setDevicePermissionHandler() {},
         setSpellCheckerEnabled() {},
+        setSpellCheckerLanguages(list) {
+          log.push(`${name} spelling ${list.length}`);
+        },
         webRequest: { onBeforeRequest() {} },
         closeAllConnections: () => step(name, 'connections'),
         clearHostResolverCache: () => step(name, 'names'),
@@ -74,6 +77,7 @@ test('a reset clears the connections and the cache of every node, and never the 
     for (const w of ['connections', 'names', 'cache']) assert.ok(log.includes(`${p} ${w}`), `${p} ${w}`);
   }
   assert.equal(log.some((l) => l.endsWith('storage')), false);
+  assert.deepEqual(log.filter((l) => / spelling /.test(l)).map((l) => l.split(' ')[2]), ['0', '0', '0'], 'and no spelling list is fetched');
 });
 
 test('a step that fails or never ends does not hold the reset', async () => {

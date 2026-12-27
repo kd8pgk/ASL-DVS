@@ -60,6 +60,7 @@ function createSessions({ session, getNodes, log }) {
     });
     ses.setDevicePermissionHandler(() => false);
     ses.setSpellCheckerEnabled(false);
+    ses.setSpellCheckerLanguages([]);
     ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
       let ok;
       if (kind === 'node') ok = P.allowRequest(details.url, hostsFor());

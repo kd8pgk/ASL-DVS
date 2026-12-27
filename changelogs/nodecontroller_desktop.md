@@ -19,9 +19,10 @@ Current version: `0.21.0`. The app is in `desktop/`; its version is `version` in
 - If the app's own window stops four times in a minute, the app asks to restart instead of loading it again without end.
 - Linux: when the shared memory (`/dev/shm`) is almost full at the start, the pages use the temp folder instead. A full `/dev/shm` closed the whole app.
 - `diagnostics.log` now has a line for each start (app and Electron version), and says how much memory was free when something stopped.
+- Fixed: the app asked a Google server for a spelling list at every start and for each node. It no longer contacts anything but your nodes (and the public Last Heard pages you open).
 - Ctrl+Shift+R used to reload one page, the same as Ctrl+R; it now opens **Reset**.
 - The Windows exe gets the same, except the `/dev/shm` part, which is Linux only.
-- Tests: a new recovery test (`test/recover.js`, part of `npm run smoke`) crashes a page in a slot and resizes, lets a page close itself, has a node that never answers, and checks Reset, the log-ins, the slots, a stuck window and **Restart app**.
+- Tests: a new recovery test (`test/recover.js`, part of `npm run smoke`) crashes a page in a slot and resizes, lets a page close itself, has a node that never answers, and checks Reset, the log-ins, the slots, a stuck window, **Restart app**, and that nothing outside the node is contacted.
 
 ## 0.20.0 (2026-12-26)
 
