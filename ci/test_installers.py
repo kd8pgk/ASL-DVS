@@ -351,12 +351,13 @@ class OptionalToolTests(InstallerBase):
         self.assertTrue(self.installed("nodemon"))
 
     def test_the_suite_installs_node_monitor_and_everything_except_terminal_monitor(self):
-        for key in ("wifimon", "nodetalker", "noderecorder", "pibrary", "nodemon", "termon"):
+        for key in ("wifimon", "nodetalker", "lastheard", "noderecorder", "pibrary", "nodemon", "termon"):
             self.put(key)
         rc, out = self.run_installer("--non-interactive", "--offline", "--suite")
         self.assertEqual(rc, 0, out[-1500:])
         self.assertTrue(self.installed("nodemon"))
-        self.assertIn("Pibrary and Node Monitor", out)
+        self.assertTrue(self.installed("lastheard"))
+        self.assertIn("Node Talker, Last Heard, Node Recorder, Pibrary, Node Monitor and Pi-Piper", out)
 
     def test_the_suite_installs_everything_except_terminal_monitor(self):
         for key in ("wifimon", "nodetalker", "noderecorder", "pibrary", "termon"):
