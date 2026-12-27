@@ -115,6 +115,20 @@ class Base(unittest.TestCase):
         self.calls.clear()
 
 
+class Places(unittest.TestCase):
+    def test_everything_is_in_the_folders_of_this_tool(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DMRGATE_")}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            m = load({})
+        self.assertEqual(m.CONF_PATH, "/etc/asl_dvs/dmrgate/dmrgate.json")
+        self.assertEqual(m.TLS_DIR, "/etc/asl_dvs/dmrgate/tls")
+        self.assertEqual((m.STATE_DIR, m.RUN_DIR), ("/var/lib/asl_dvs/dmrgate", "/run/asl_dvs/dmrgate"))
+        self.assertEqual((m.INSTALL_DIR, m.PROGRAM_DIR), ("/usr/local/lib/asl_dvs/dmrgate", "/usr/local/lib/asl_dvs/dmrgate/hotspot"))
+        units = m.hotspot_units()
+        self.assertIn("LoadCredential=MMDVM-Host.ini:/etc/asl_dvs/dmrgate/MMDVM-Host.ini\n", units["mmdvmhost.service"])
+        self.assertIn("LoadCredential=DMRGateway.ini:/etc/asl_dvs/dmrgate/DMRGateway.ini\n", units["dmrgateway.service"])
+
+
 class Settings(Base):
     def test_defaults_are_not_ready(self):
         s = self.m.load_settings()
@@ -130,6 +144,7 @@ class Settings(Base):
         self.assertEqual(s["bm"], {"server": "3102.master.brandmeister.network", "password": WORD})
         self.assertEqual(self.m.settings_missing(s), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONF_PATH).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.m.CONFIG_DIR).st_mode), 0o700)
 
     def test_bad_values_are_refused_and_nothing_is_written(self):
         for part, body in (("radio", {"freq": "500"}), ("radio", {"freq": "433.5\n[x]"}), ("radio", {"freq": "abc"}),
@@ -170,7 +185,7 @@ class Settings(Base):
         self.assertEqual(code, 200)
         self.assertIn("off until you add your BrandMeister hotspot password", said)
         self.assertIn(("disable", "--now", "mmdvmhost.service", "dmrgateway.service"), self.calls)
-        self.assertFalse(os.path.exists(self.m.INI_DIR))
+        self.assertEqual(sorted(os.listdir(self.m.CONFIG_DIR)), ["dmrgate.json"])
         self.assertNotIn(WORD, read(self.m.CONF_PATH))
 
 
@@ -179,10 +194,10 @@ class IniFiles(Base):
         self.fill()
         self.plug_in()
         self.m.write_hotspot_files(self.m.settings_now())
-        for name in ("MMDVM.ini", "DMRGateway.ini"):
-            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.m.INI_DIR, name)).st_mode), 0o600)
-        host = ini(read(self.m.INI_DIR, "MMDVM.ini"))
-        gate = ini(read(self.m.INI_DIR, "DMRGateway.ini"))
+        for name in ("MMDVM-Host.ini", "DMRGateway.ini"):
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.m.CONFIG_DIR, name)).st_mode), 0o600)
+        host = ini(read(self.m.CONFIG_DIR, "MMDVM-Host.ini"))
+        gate = ini(read(self.m.CONFIG_DIR, "DMRGateway.ini"))
         self.assertEqual((host["General"]["Callsign"], host["General"]["Id"], host["General"]["Timeout"], host["General"]["Duplex"]),
                          ("N0CALL", "123456707", "120", "0"))
         self.assertEqual((host["Modem"]["RXFrequency"], host["Modem"]["TXFrequency"]), ("433550000", "433550000"))
@@ -502,7 +517,7 @@ class Install(Base):
         self.plug_in()
         self.assertEqual(self.m.hotspot_job("install"), 0)
         self.assertEqual(self.calls[-2:], [("enable", "dmrgateway.service", "mmdvmhost.service"), ("restart", "dmrgateway.service", "mmdvmhost.service")])
-        self.assertTrue(os.path.exists(os.path.join(self.m.INI_DIR, "MMDVM.ini")))
+        self.assertTrue(os.path.exists(os.path.join(self.m.CONFIG_DIR, "MMDVM-Host.ini")))
 
     def test_missing_packages_are_installed(self):
         write(self.path("no-packages"), "")
@@ -880,7 +895,7 @@ class RealGateway(Base):
         s = json.loads(json.dumps(self.m.settings_now()))
         s["bm"]["server"] = "localhost"
         self.m.write_hotspot_files(s)
-        self.program("dmrgateway.service", GATEWAY, os.path.join(self.m.INI_DIR, "DMRGateway.ini"))
+        self.program("dmrgateway.service", GATEWAY, os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini"))
         return host, ("127.0.0.1", gate)
 
     def follow(self, unit, out):
@@ -937,7 +952,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, radio, "on", False)
         udp, modem = self.ports(2)
         self.gateway(WORD, udp)
-        ini_file = os.path.join(self.m.INI_DIR, "MMDVM.ini")
+        ini_file = os.path.join(self.m.CONFIG_DIR, "MMDVM-Host.ini")
         text = read(ini_file)
         self.assertIn("Protocol=uart\n", text)
         write(ini_file, text.replace("Protocol=uart\n", "Protocol=udp\nModemAddress=127.0.0.1\nModemPort=%d\nLocalAddress=127.0.0.1\nLocalPort=%d\n"
@@ -989,7 +1004,7 @@ class RealGateway(Base):
     @unittest.skipUnless(HOST, "set ASL_TEST_MMDVMHOST to a built MMDVM-Host to run")
     def test_a_missing_radio_is_told(self):
         self.fill()
-        path = write(self.path("MMDVM.ini"), self.m.mmdvm_ini(self.m.settings_now(), self.path("dev", "ttyACM0")))
+        path = write(self.path("MMDVM-Host.ini"), self.m.mmdvm_ini(self.m.settings_now(), self.path("dev", "ttyACM0")))
         self.assertEqual(self.program("mmdvmhost.service", HOST, path).wait(20), 1)
         self.until(lambda: self.m.WATCH.error)
         self.assertEqual(self.m.WATCH.error["text"], "The radio's USB port could not be opened.")

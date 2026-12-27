@@ -33,12 +33,13 @@ SERVICE_NAME = "dmrgate.service"
 SYSTEMD_SERVICE_PATH = "/etc/systemd/system/dmrgate.service"
 _SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 
-CONFIG_DIR = os.environ.get("DMRGATE_CONFIG_DIR", "/etc/asl_dvs")
+CONFIG_DIR = os.environ.get("DMRGATE_CONFIG_DIR", "/etc/asl_dvs/dmrgate")
 CONF_PATH = os.path.join(CONFIG_DIR, "dmrgate.json")
-INI_DIR = os.path.join(CONFIG_DIR, "dmrgate")
+HOST_INI = "MMDVM-Host.ini"
+NET_INI = "DMRGateway.ini"
 RUN_DIR = os.environ.get("DMRGATE_RUN_DIR", "/run/asl_dvs/dmrgate")
 STATE_DIR = os.environ.get("DMRGATE_STATE_DIR", "/var/lib/asl_dvs/dmrgate")
-PROGRAM_DIR = os.environ.get("DMRGATE_PROGRAM_DIR", "/usr/local/lib/asl_dvs/dmrgate_hotspot")
+PROGRAM_DIR = os.environ.get("DMRGATE_PROGRAM_DIR", "/usr/local/lib/asl_dvs/dmrgate/hotspot")
 UNIT_DIR = os.environ.get("DMRGATE_UNIT_DIR", _SYSTEMD_UNIT_DIR)
 UNIT_DIRS = (UNIT_DIR, "/lib/systemd/system", "/usr/lib/systemd/system")
 JOB_PATH = os.path.join(STATE_DIR, "install.json")
@@ -46,7 +47,7 @@ JOB_LOG = os.path.join(STATE_DIR, "install.log")
 BUILD_DIR = os.path.join(STATE_DIR, "build")
 NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", "/etc/asl_dvs/tls/node")
 TLS_SOURCES = ("/etc/asl_dvs/nodetalker_tls",)
-TLS_DIR = os.path.join(CONFIG_DIR, "dmrgate_tls")
+TLS_DIR = os.path.join(CONFIG_DIR, "tls")
 SYS_DIR = "/sys"
 DEV_DIR = "/dev"
 MAX_CONN_GLOBAL = 32
@@ -1369,8 +1370,13 @@ def load_settings():
     return clean_settings(raw)
 
 
+def make_config_dir():
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+    os.chmod(CONFIG_DIR, 0o700)
+
+
 def write_settings(settings):
-    os.makedirs(CONFIG_DIR, mode=0o755, exist_ok=True)
+    make_config_dir()
     atomic_write(CONF_PATH, json.dumps(settings, indent=1, sort_keys=True) + "\n", mode=0o600)
 
 
@@ -1484,7 +1490,7 @@ def program_path(key):
 
 def hotspot_units():
     def unit(text, after, key, ini):
-        path = os.path.join(INI_DIR, ini)
+        path = os.path.join(CONFIG_DIR, ini)
         return """%s
 [Unit]
 Description=%s
@@ -1514,8 +1520,8 @@ WantedBy=multi-user.target
 """ % (UNIT_MARK, text, after, after, path, "SupplementaryGroups=dialout\n" if key == "host" else "", ini, path,
             program_path(key), ini)
     return OrderedDict([
-        (NET_UNIT, unit("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "", "net", "DMRGateway.ini")),
-        (HOST_UNIT, unit("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", " " + NET_UNIT, "host", "MMDVM.ini")),
+        (NET_UNIT, unit("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "", "net", NET_INI)),
+        (HOST_UNIT, unit("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", " " + NET_UNIT, "host", HOST_INI)),
     ])
 
 
@@ -1545,15 +1551,26 @@ def write_hotspot_files(settings, port=None):
     if port is None:
         radio = find_radio()
         port = radio["port"] if radio else _last_port()
-    os.makedirs(INI_DIR, mode=0o700, exist_ok=True)
-    os.chmod(INI_DIR, 0o700)
-    atomic_write(os.path.join(INI_DIR, "MMDVM.ini"), mmdvm_ini(settings, port), mode=0o600, skip_same=True)
-    atomic_write(os.path.join(INI_DIR, "DMRGateway.ini"), gateway_ini(settings), mode=0o600, skip_same=True)
+    make_config_dir()
+    atomic_write(os.path.join(CONFIG_DIR, HOST_INI), mmdvm_ini(settings, port), mode=0o600, skip_same=True)
+    atomic_write(os.path.join(CONFIG_DIR, NET_INI), gateway_ini(settings), mode=0o600, skip_same=True)
+
+
+def drop_hotspot_files():
+    gone = []
+    for name in (HOST_INI, NET_INI):
+        path = os.path.join(CONFIG_DIR, name)
+        try:
+            os.remove(path)
+            gone.append(path)
+        except FileNotFoundError:
+            pass
+    return gone
 
 
 def _last_port():
     try:
-        with open(os.path.join(INI_DIR, "MMDVM.ini"), encoding="utf-8") as fh:
+        with open(os.path.join(CONFIG_DIR, HOST_INI), encoding="utf-8") as fh:
             found = re.search(r"^UARTPort=(/dev/\S+)$", fh.read(), re.M)
         if found:
             return found.group(1)
@@ -1981,10 +1998,12 @@ def remove_hotspot(say):
             os.remove(os.path.join(UNIT_DIR, name))
             say("Removed %s" % os.path.join(UNIT_DIR, name))
         _systemctl("daemon-reload")
-    for path in (PROGRAM_DIR, BUILD_DIR, INI_DIR):
+    for path in (PROGRAM_DIR, BUILD_DIR):
         if os.path.isdir(path):
             shutil.rmtree(path)
             say("Removed %s" % path)
+    for path in drop_hotspot_files():
+        say("Removed %s" % path)
 
 
 def hotspot_reset(job):
@@ -2287,8 +2306,7 @@ def save_settings(body):
     missing = settings_missing(new)
     if missing:
         done = _systemctl("disable", "--now", HOST_UNIT, NET_UNIT)
-        if os.path.isdir(INI_DIR):
-            shutil.rmtree(INI_DIR, ignore_errors=True)
+        drop_hotspot_files()
         if done.returncode != 0:
             return 500, "Saved, but the hotspot could not be stopped: " + (done.stderr or done.stdout).strip()[-200:]
         return 200, "Saved. The hotspot is off until you add %s." % _spell(missing)
