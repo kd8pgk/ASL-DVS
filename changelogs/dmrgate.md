@@ -1,6 +1,35 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_4_0_20261227.py`. Newest entries first.
+Current file: `dmrgate_v0_4_1_20261227.py`. Newest entries first.
+
+## 0.4.1 (2026-12-27)
+
+The first run on a real radio showed two problems. Both are looked at here.
+
+- **One network at a time on the radio.** With two or more networks on, the radio
+  now gets the calls of one: the one you picked, or the one you keyed up on last
+  with the handheld. The others stay signed in and quiet. Before, BrandMeister
+  went on sending TG 91 after a pick on TGIF, because BrandMeister keeps a
+  hotspot on its last talkgroup. While it was busy, DMRGateway gave the slot to
+  TG 91, so TGIF 9050 was not heard and a key-up on TG 9 did not reach TGIF.
+  This was repeated in a test with the real DMRGateway, and the same test passes
+  now.
+- **Any other talkgroup still works from the handheld.** Key up on it and its
+  network becomes the one in use after a few seconds, while the networks sign in
+  again. Key up on TG 9 to go back to the pick. With no pick and nothing keyed
+  yet, all networks come through as before. Private calls to you on the network
+  without a prefix always come through.
+- **The page says which network is in use**: in the signal path on the Gateway
+  tab and in the DM-1701 card on the Radio tab.
+- **A connection that keeps dropping is explained.** When a network loses its
+  sign-in three times in 15 minutes, the page says that another hotspot or node
+  may be using the same DMR ID and hotspot number.
+- **Logs.** The Logs card on the System tab has the same terminal box as the
+  install steps. The Reset output and the Networks card on the Last Heard tab
+  have their own **Copy** button. **Copy all** takes the three logs, the state of
+  each network and the pick in one go; the passwords are left out.
+- An update brings the running gateway to the new rules by itself; nothing has to
+  be built again.
 
 ## 0.4.0 (2026-12-27)
 

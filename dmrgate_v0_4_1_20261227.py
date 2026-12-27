@@ -30,7 +30,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 DATE_STR = "2026-12-27"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -87,6 +87,10 @@ DMR_NET_MAX = 10
 TUNES_KEPT = 20
 CALLS_KEPT = 20
 OFF_TG = "4000"
+TG_LAST = 16777215
+DROPS_SEC = 900
+DROPS_TOLD = 3
+KEEP_SEC = 3
 POWERS = ("250 mW", "500 mW", "1 W", "2.5 W", "5 W")
 RF_LEVELS = (0, 26, 51, 76, 99)
 CW_MINUTES = (0, 5, 10, 15, 30)
@@ -1556,7 +1560,7 @@ def default_settings():
             "nets": [bm_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": [], "node_skip": []}
+            "tunes": [], "open": "", "node_skip": []}
 
 
 def _text(value, limit=200):
@@ -1725,6 +1729,7 @@ def clean_settings(raw):
     names = [net["name"] for net in out["nets"]]
     out["favs"] = [fav for fav in out["favs"] if fav["net"] in names]
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
+    out["open"] = _text(raw.get("open"), 24)
     skip = raw.get("node_skip")
     out["node_skip"] = [name for name in (_text(item, 24) for item in skip[:50]) if name] if isinstance(skip, list) else []
     return out
@@ -1796,6 +1801,11 @@ def tune_now(settings):
     if settings["tunes"] and find_net(used_nets(settings), settings["tunes"][-1]["net"]):
         return settings["tunes"][-1]
     return {"net": "", "tg": "", "at": 0}
+
+
+def open_net(settings):
+    net = find_net(used_nets(settings), settings["open"] or tune_now(settings)["net"])
+    return net["name"] if net else ""
 
 
 def net_tags(nets):
@@ -1871,8 +1881,8 @@ def mmdvm_ini(settings, port):
     ] + off)
 
 
-def net_rules(net, tune):
-    rows = []
+def net_rules(net, tune, quiet):
+    rows = [("TGRewrite", "1,1,2,1,%d" % TG_LAST)] if quiet else []
     tg = tune["tg"]
     if tune["net"] == net["name"] and tg.endswith("#"):
         rows += [("TypeRewrite", "2,9,2,%s,1" % tg[:-1]), ("SrcRewrite", "2,%s,2,9,1" % tg[:-1])]
@@ -1886,9 +1896,10 @@ def net_rules(net, tune):
 def net_sections(settings):
     out = []
     nets = used_nets(settings)
+    in_use = open_net(settings)
     for n, (net, tag) in enumerate(zip(nets, net_tags(nets)), 1):
         host, _, port = net["address"].rpartition(":")
-        out.append(("DMR Network %d" % n, [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, tune_now(settings)) +
+        out.append(("DMR Network %d" % n, [("Enabled", 1), ("Name", tag), ("Address", host), ("Port", port)] + net_rules(net, tune_now(settings), in_use not in ("", net["name"])) +
                     [("Password", '"%s"' % net["password"]), ("Location", 0), ("Debug", 0)]))
     return out
 
@@ -2100,6 +2111,14 @@ def host_file_old(settings):
     try:
         with open(os.path.join(CONFIG_DIR, HOST_INI), encoding="utf-8") as fh:
             return fh.read() != mmdvm_ini(settings, _last_port())
+    except OSError:
+        return False
+
+
+def net_file_old(settings):
+    try:
+        with open(os.path.join(CONFIG_DIR, NET_INI), encoding="utf-8") as fh:
+            return fh.read() != gateway_ini(settings)
     except OSError:
         return False
 
@@ -2992,6 +3011,7 @@ NET_SAYS = (
     ("Master is closing down", "bad", "The server closed the connection. Trying again."),
     ("Socket has failed", "bad", "The connection broke. Trying again."),
 )
+DROPS_SAYS = "The connection keeps dropping. Another hotspot or node may be using the same DMR ID and hotspot number. Try another hotspot number on the Radio tab."
 HOST_SAYS = (
     ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
     ("No reply from the modem", "The radio stopped answering. Trying again."),
@@ -3016,6 +3036,7 @@ class Watch:
         self.last = None
         self.error = None
         self.nets = {}
+        self.drops = {}
         self.net_since = 0
         self.calls = deque(maxlen=CALLS_KEPT)
         self.day = ""
@@ -3050,6 +3071,8 @@ class Watch:
         for words, state, shown in NET_SAYS:
             if rest.startswith(words):
                 was = self.nets.get(name)
+                if was and was["state"] == "ok" and state == "bad":
+                    self.drops[name] = self.drops.get(name, [])[1 - DROPS_TOLD:] + [ts]
                 if not was or (state, shown) != (was["state"], was["text"]):
                     self.nets[name] = {"state": state, "text": shown, "since": ts}
                 return
@@ -3132,7 +3155,7 @@ class Watch:
                 self.now = None
             return {"firmware": self.firmware, "ready": self.ready, "now": dict(self.now) if self.now else None,
                     "last": dict(self.last) if self.last else None, "error": dict(self.error) if self.error else None,
-                    "nets": {name: dict(net) for name, net in self.nets.items()}, "net_since": self.net_since,
+                    "nets": {name: dict(net) for name, net in self.nets.items()}, "drops": {name: list(at) for name, at in self.drops.items()}, "net_since": self.net_since,
                     "calls": [dict(call) for call in self.calls], "today": dict(self.today)}
 
 
@@ -3211,6 +3234,7 @@ def net_states(settings, units, seen):
     used = used_nets(settings)
     tags = dict(zip([net["name"] for net in used], net_tags(used)))
     active = units.get(NET_UNIT, {}).get("active")
+    in_use = open_net(settings)
     out = []
     for net in settings["nets"]:
         now = seen["nets"].get(tags.get(net["name"]))
@@ -3220,7 +3244,10 @@ def net_states(settings, units, seen):
             now = {"state": "wait", "text": "Needs its password", "since": 0}
         elif active in (None, "", "inactive") or (active != "active" and (not now or now["state"] != "bad")):
             now = {"state": "off", "text": "Stopped", "since": 0}
-        out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags))
+        elif len([at for at in seen["drops"].get(tags.get(net["name"]), []) if time.time() - at < DROPS_SEC]) >= DROPS_TOLD:
+            now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
+        out.append(dict(now or {"state": "wait", "text": "Signing in", "since": seen["net_since"]}, name=net["name"], used=net["name"] in tags,
+                        quiet=net["name"] in tags and in_use not in ("", net["name"])))
     return out
 
 
@@ -3246,7 +3273,7 @@ def status_view():
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
         "next": next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else ""),
         "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
-        "nets": net_states(settings, units, seen), "tune": tune, "main": main_net(settings),
+        "nets": net_states(settings, units, seen), "tune": tune, "main": main_net(settings), "open": open_net(settings),
         "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
@@ -3333,6 +3360,8 @@ def save_net(body):
             for row in (new["favs"] + new["tunes"]) if old else ():
                 if row["net"] == old["name"]:
                     row["net"] = net["name"]
+            if old and new["open"] == old["name"]:
+                new["open"] = net["name"]
             return
         if old is None:
             raise SettingsError("%s is not in the list any more." % (was or "That network"))
@@ -3532,6 +3561,7 @@ def tune(body):
         if net not in used_nets(new):
             raise SettingsError("%s %s on the Edit tab first." % ("Type the password for" if net["on"] else "Turn on", net["name"]))
         new["tunes"] = (new["tunes"] + [{"net": net["name"], "tg": tg, "at": time.time()}])[-TUNES_KEPT:]
+        new["open"] = net["name"]
     old = change_settings(edit)
     log_event("Talkgroup: %s on %s" % (tg_text(tg), name))
     return hotspot_apply(old, "Key up once on TG 9 to finish disconnecting." if off else "%s is picked. Key up once on TG 9 to start it." % tg_text(tg))
@@ -3551,14 +3581,46 @@ def keep_port():
     return True
 
 
+def keyed_net(settings, calls):
+    since = tune_now(settings)["at"]
+    keyed = [call for call in calls if call["way"] == "in" and call["to"] and call["at"] >= since]
+    return place(settings, keyed[-1]["to"], keyed[-1]["at"])["net"] if keyed else ""
+
+
+def keep_net():
+    settings, job = settings_now(), job_now()
+    if len(used_nets(settings)) < 2 or not hotspot_complete() or settings_missing(settings) or (job["running"] and job["action"] == "reset"):
+        return False
+    seen = WATCH.refresh(settings["radio"]["limit"])
+    if seen["now"] and seen["now"]["way"] == "in":
+        return False
+    name = keyed_net(settings, seen["calls"])
+    if name and name != open_net(settings):
+        change_settings(lambda new: new.update(open=name))
+        log_event("The handheld keyed up on %s. The other networks are quiet now." % name)
+    if not net_file_old(settings_now()) or units_state()[NET_UNIT]["active"] not in ("active", "activating"):
+        return False
+    bad = networks_restart()
+    if bad:
+        log_event("The networks could not be restarted: %s" % bad, "err")
+    return True
+
+
 def keeper_loop():
+    beat, said = 0, {}
     while True:
-        for what, check in (("Node Controller's networks", node_sync), ("Port check", keep_port)):
+        for what, check, every in (("Network in use", keep_net, 1), ("Node Controller's networks", node_sync, 10), ("Port check", keep_port, 10)):
+            if beat % every:
+                continue
             try:
                 check()
+                said.pop(what, None)
             except Exception as exc:
-                log_event("%s: %s" % (what, exc), "warn")
-        time.sleep(30)
+                if said.get(what) != str(exc):
+                    said[what] = str(exc)
+                    log_event("%s: %s" % (what, exc), "warn")
+        beat += 1
+        time.sleep(KEEP_SEC)
 
 
 SERVICE_ACTIONS = {HOST_UNIT: ("start", "restart", "stop"), NET_UNIT: ("start", "restart", "stop"), SERVICE_NAME: ("restart",)}
@@ -3845,7 +3907,25 @@ def system_view():
 LOG_VIEWS = {"radio": HOST_UNIT, "networks": NET_UNIT}
 
 
+def log_all():
+    s = status_view()
+    clock = lambda at: time.strftime("%H:%M:%S", time.localtime(at))
+    tune = s["tune"]
+    rows = ["%s %s, %s, system up %d minutes" % (APP_NAME, VERSION, time.strftime("%Y-%m-%d %H:%M:%S"), s["up"] // 60),
+            "Hotspot: %s" % ". ".join(text for text in (s["host"]["text"], s["host"].get("note")) if text),
+            "Radio: %s" % ("%s, %s" % (s["radio"]["dev"], s["firmware"] or "firmware not known yet") if s["radio"] else "not plugged in"),
+            "TG 9 is %s" % ("%s on %s, picked at %s" % (tg_text(tune["tg"]), tune["net"], clock(tune_now(settings_now())["at"])) if tune["tg"] else "not set"),
+            "Network in use: %s" % (s["open"] or "all of them")]
+    parts = [("Network states", ["%s: %s%s%s" % (net["name"], net["text"], " since " + clock(net["since"]) if net["state"] == "ok" and net["since"] else "",
+                                                ", quiet" if net["quiet"] and net["state"] == "ok" else "") for net in s["nets"]]),
+             ("Last Heard states", ["%s: %s" % (net["name"], net["text"]) for net in heard_nets()] if CALLERS.on() else ["Read only while the Last Heard tab is open."])]
+    parts += [(name, [log_view(which) or "No lines yet."]) for which, name in (("radio", "Radio log"), ("networks", "Networks log"), ("page", "This page's log"))]
+    return "\n".join(rows + ["\n== %s ==\n%s" % (name, "\n".join(lines) or "None") for name, lines in parts])
+
+
 def log_view(which):
+    if which == "all":
+        return log_all()
     if which == "page":
         with _log_lock:
             rows = [(stamp[11:], text) for stamp, _level, text in list(_log)[-200:]]
@@ -5635,6 +5715,20 @@ def heard_loop():
 HEARD_TONES = {"live": "ok", "error": "bad"}
 
 
+def heard_nets():
+    with HUB.lock:
+        rows = [(nid, nd, dict(HUB.status.get(nid) or {"state": "", "msg": ""})) for nid, nd in HUB.settings["networks"].items()]
+    shown = []
+    for nid, nd, now in rows:
+        state, text = HEARD_TONES.get(now["state"], "wait"), now["msg"]
+        if not nd["url"]:
+            state, text = "off", "This network has no public list this page can read."
+        elif not nd["enabled"]:
+            state, text = "off", "None of its talkgroups are in your favorites."
+        shown.append({"name": nid, "tone": state, "text": text or "Connecting"})
+    return shown
+
+
 def heard_view(whole):
     if whole:
         HEARD_ALL["until"] = time.monotonic() + CALLERS_ASK_SEC
@@ -5644,18 +5738,8 @@ def heard_view(whole):
     used = [net["name"] for net in used_nets(settings)]
     names = {(fav["net"], fav["num"]): fav["label"] for fav in settings["favs"]}
     with HUB.lock:
-        nets = HUB.settings["networks"]
-        status = {nid: dict(HUB.status.get(nid) or {"state": "", "msg": ""}) for nid in nets}
         rows = [(item["n"], item["r"]) for item in HUB.active.list() if whole or HUB._passes(item["n"], item["r"])][:HEARD_SHOWN]
-    shown = []
-    for nid, nd in nets.items():
-        state, text = HEARD_TONES.get(status[nid]["state"], "wait"), status[nid]["msg"]
-        if not nd["url"]:
-            state, text = "off", "This network has no public list this page can read."
-        elif not nd["enabled"]:
-            state, text = "off", "None of its talkgroups are in your favorites."
-        shown.append({"name": nid, "tone": state, "text": text or "Connecting"})
-    return {"ok": True, "nets": shown, "rows": [
+    return {"ok": True, "nets": heard_nets(), "rows": [
         {"net": nid, "at": r["t"], "from": r["call"], "who": r.get("name") or "", "tg": r["tg"], "secs": r.get("dur"), "live": bool(r.get("live")),
          "name": names.get((nid, r["tg"])) or r.get("tgname") or "", "can": nid in used} for nid, r in rows]}
 
@@ -6132,7 +6216,6 @@ tr.on>*{color:#ffd700}tr.in>*{color:var(--green)}
 .icon{flex:none;width:44px;min-width:44px;padding:0;display:grid;place-items:center}
 .icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
 pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;color:#e8f0fa;white-space:pre-wrap;overflow-wrap:anywhere}
-#logtext{min-height:176px;max-height:420px}
 .step-card{border:1px solid var(--border2);border-radius:6px;background:var(--surface2);padding:.8rem .95rem;margin-bottom:.6rem}
 .step-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
 .step-title{font-size:16px;color:var(--text-bright)}
@@ -6144,10 +6227,12 @@ pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;colo
 .step-pill.danger{color:var(--red);border-color:var(--red);background:rgba(255,61,90,.10)}
 .step-body{font-size:14px;color:var(--soft);margin-top:.3rem;overflow-wrap:anywhere}
 .step-actions{margin-top:.55rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.cardhead .step-actions,#resetbox .step-actions{margin-top:0}
 .steps-reset{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem}
 .steps-reset .hint{flex:1 1 200px}
 .asl3-console{font-size:13px;color:#ffffff;background:#05080f;border:1px solid var(--border2);border-radius:4px;padding:.5rem .6rem;margin-top:.5rem;white-space:pre-wrap;max-height:260px;overflow-y:auto}
 .asl3-console.placeholder{font-style:italic}
+#logtext{min-height:176px;max-height:420px;margin:0}
 #insteps{border:1px solid var(--border);border-radius:5px}
 #insteps summary{border-top:0}
 #steps{padding:0 12px 2px}
@@ -6218,7 +6303,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <form class="line" id="tform" autocomplete="off"><select id="tnet" aria-label="Network" style="flex:1 1 150px;width:auto"></select><input id="tnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9" style="flex:1 1 110px;width:auto"><button class="btn blue" type="submit" id="tgo">Connect</button><button class="btn" type="button" id="tsave">Save</button></form>
 <div id="favs"></div></section>
 <section class="card col side" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
-<p class="hint" style="padding:12px 16px;color:var(--text)">Leave the handheld on TG 9 to use this page's pick. Any other talkgroup you key up on goes straight through and shows here.</p></section>
+<p class="hint" style="padding:12px 16px;color:var(--text)">Leave the handheld on TG 9 to use this page's pick. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p></section>
 </div>
 <div class="acts"><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 </div>
@@ -6226,13 +6311,13 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="cols">
 <section class="card col wide" style="gap:0"><div class="cardhead"><h2>Last heard</h2><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
 <table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></section>
-<section class="card col side" style="gap:0"><h2>Networks</h2><dl id="hnets"></dl>
+<section class="card col side" style="gap:0"><div class="cardhead"><h2>Networks</h2><button class="btn small" type="button" id="hcopy" aria-label="Copy the network states">Copy</button></div><dl id="hnets"></dl>
 <p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
 </div></div>
 <div class="panel" id="p-radio" role="tabpanel" aria-labelledby="tab-radio" hidden>
 <section class="card" id="incard"><h2>Install</h2><div class="body">
 <div class="steps-reset"><button class="btn small red" type="button" id="in-reset">Reset</button><p class="hint">For a failed or stopped install. Shows what it would remove and asks first.</p></div>
-<pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output" style="margin:0" hidden></pre>
+<div id="resetbox" hidden><div class="step-actions"><span class="step-title">Reset output</span><button class="btn small" type="button" id="resetcopy" aria-label="Copy the Reset output">Copy</button></div><pre class="asl3-console" id="resetout" tabindex="0" aria-label="Reset output"></pre></div>
 <p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p>
 <div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
 <details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
@@ -6260,7 +6345,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="cols">
 <div class="col wide">
 <section class="card"><h2>Services</h2><div id="svcs"></div></section>
-<section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div><button class="btn small" type="button" id="logcopy">Copy</button></div><pre id="logtext" tabindex="0" aria-label="Log lines"></pre></section>
+<section class="card"><div class="cardhead"><h2>Logs</h2><div class="pick" id="logpick" role="group" aria-label="Log"></div><div class="step-actions"><button class="btn small" type="button" id="logcopy" title="Copies the log shown here">Copy</button><button class="btn small" type="button" id="logall" title="Copies the three logs and the state of each network">Copy all</button></div></div><div class="body"><pre class="asl3-console" id="logtext" tabindex="0" aria-label="Log lines"></pre></div></section>
 </div>
 <div class="col side">
 <section class="card"><h2>Network</h2><dl id="netfacts"></dl></section>
@@ -6294,7 +6379,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 (function(){
 "use strict";
 const $=(id)=>document.getElementById(id);
-let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",netKey="",first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",inKey="";
+let tab="gateway",drawn="",saved=null,power=0,editing="",favAt=-1,favKey="",netKey="",first=true,status=null,timer=0,logWhich="radio",busy=false,skew=0,heardAll=false,heardKey="",heardNets=[],inKey="";
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function put(node,kids){node.replaceChildren(...kids);}
 let toastTimer=0,_copyCmdOnly=false;
@@ -6484,12 +6569,12 @@ function drawAir(s){
 }
 function stop(name,dot,line,sub){const d=el("div","stop"),b=el("b"),o=el("span","dot "+dot);o.setAttribute("aria-hidden","true");b.append(o,name);d.append(b,el("div","",line),el("small","",sub));return d;}
 function drawPath(s){
-  const t=s.tune,picked=t.tg&&!t.off,name=t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),up=used.filter((n)=>n.state==="ok").length,c=s.now;
+  const t=s.tune,picked=t.tg&&!t.off,name=s.open||t.net||s.main,net=s.nets.find((n)=>n.name===name),used=s.nets.filter((n)=>n.used),still=used.filter((n)=>n.quiet),up=used.filter((n)=>n.state==="ok").length,c=s.now;
   const hops=[
     stop("Your handheld",c?"ok":"",t.dial?tgText(t.dial.tg):"TG 9, slot 2",c?c.way==="in"?"Talking":t.dial&&(t.dial.tg!==c.place.tg||t.dial.net!==c.place.net)?"Last keyed there":"Hears this call":t.dial?"Last keyed there":"Leave it on this talkgroup"),
     stop("DM-1701",!s.host.on?"":s.host.tone!=="ok"?s.host.tone:c&&c.way==="out"?"bad":"ok",s.host.tone!=="ok"?s.host.on||!s.install.complete?s.host.text:"Transmit is off":c?c.way==="out"?"Sending, "+s.power:"Receiving":"Ready",saved.radio.freq+" MHz, color code "+saved.radio.cc),
     stop("This gateway",picked?"ok":"",picked?"TG 9 is "+(t.tg.endsWith("#")?"private call "+t.tg.slice(0,-1):"TG "+t.tg):"TG 9 is not set",picked?t.name||"Typed on this page":"Pick a favorite"),
-    stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1?up+" of "+used.length+" networks signed in":"")];
+    stop(name||"No network",net?net.state==="ok"?"ok":tone(net):"",net?net.state==="bad"?"Not signed in":net.text:"Set one up on the Edit tab",net&&net.state==="bad"?net.text:used.length>1?up+" of "+used.length+" networks signed in"+(still.length?", "+(still.length>1?"the others are":still[0].name+" is")+" quiet":""):"")];
   const names=[saved.radio.freq,"USB","Internet"];
   put($("path"),hops.flatMap((h,i)=>i?[el("div","hop",names[i-1]),h]:[h]));
   const p=$("pend");let text="",soft=true;
@@ -6540,7 +6625,7 @@ function drawStatus(s){
   rows.push(["Firmware",s.firmware||"Not known yet",s.firmware?"":"off"]);
   const n=nowText(s);rows.push(["Now",n[0],n[1]]);
   if(s.last)rows.push(["Last call",[(s.last.way==="in"?"From ":"Sent ")+(s.last.from||"unknown"),placeText(s.last.place)].filter(Boolean).join(", ")+", "+talk(s.last.secs)+", "+clock(s.last.at),""]);
-  for(const x of s.nets)if(x.state!=="off"||x.used)rows.push([x.name,x.text+(x.state==="ok"&&x.since?" since "+clock(x.since):""),tone(x)]);
+  for(const x of s.nets)if(x.state!=="off"||x.used)rows.push([x.name,x.text+(x.state==="ok"&&x.since?" since "+clock(x.since):"")+(x.state==="ok"&&x.quiet?", quiet while "+s.open+" is in use":""),tone(x)]);
   rows.push(["Sent today",talk(s.today.sent),""],["Longest call sent",talk(s.today.longest),""]);
   rows.push(["Handheld error rate",s.today.ber===null?"No call yet today":s.today.ber+"%",s.today.ber===null?"off":s.today.ber<3?"ok":"warn"]);
   facts($("facts"),rows);
@@ -6575,7 +6660,7 @@ function drawInstall(j){
     if(tab==="radio")loadOut(x.key,x.log,draw);
     draw();
   });
-  const r=$("resetout"),show_=()=>{r.hidden=!out("reset").text;box(r,out("reset").text.trimEnd());};
+  const r=$("resetout"),show_=()=>{$("resetbox").hidden=!out("reset").text;box(r,out("reset").text.trimEnd());};
   if(tab==="radio")loadOut("reset",j.output,show_);
   show_();
   const at=j.steps.findIndex((x)=>x.state==="run"),m=$("inmsg"),t=j.running?(j.action==="reset"?"Resetting.":"Running for "+span(Date.now()/1000+skew-j.started)+"."+(at<0?"":" Step "+(at+1)+" of "+j.steps.length+".")):j.message;
@@ -6585,6 +6670,7 @@ function drawInstall(j){
   const key=[j.complete,j.running,j.ended].join();if(key!==inKey){inKey=key;$("insteps").open=j.running||!j.complete||j.steps.some((x)=>x.state==="fail"||x.state==="stop");}
 }
 function drawHeard(d){
+  heardNets=d.nets;
   facts($("hnets"),d.nets.length?d.nets.map((n)=>[n.name,n.text,n.tone==="wait"?"warn":n.tone]):[["No networks","Turn one on, on the Edit tab","off"]]);
   const key=JSON.stringify(d.rows);if(key===heardKey)return;heardKey=key;
   const at=document.activeElement&&document.activeElement.dataset.row;
@@ -6626,7 +6712,7 @@ async function service(b,x,a){
 }
 const LOGS=[["radio","Radio"],["networks","Networks"],["page","This page"]];
 function drawLogPick(){pickRow($("logpick"),LOGS,logWhich,(v)=>{logWhich=v;drawLogPick();loadLog(true);});}
-async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;p.textContent=d.text||"No lines yet.";if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
+async function loadLog(jump){try{const which=logWhich,p=$("logtext"),end=jump||p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/log?which="+which);if(which!==logWhich)return;p.textContent=d.text||"No lines yet.";p.classList.toggle("placeholder",!d.text);if(end)p.scrollTop=p.scrollHeight;}catch(e){}}
 async function tick(){
   clearTimeout(timer);
   if($("app").hidden)return;
@@ -6672,7 +6758,11 @@ const listed=(rows)=>rows.map((x)=>"\u2022 "+x).join("\n");
 $("in-reset").addEventListener("click",async()=>{let p;try{p=await api("/api/install/plan");}catch(e){toast(e.message,true);return;}
   if(!p.remove.length){toast(p.message);return;}
   if(await ask("Reset the install?","It removes:\n"+listed(p.remove)+"\n\nIt keeps:\n"+listed(p.keep),"Reset","red"))job($("in-reset"),"reset");});
-$("logcopy").addEventListener("click",()=>copyTextToClipboard($("logtext").textContent,$("logcopy")));
+const said=()=>"DMR_1701_Gateway __VERSION__, ";
+$("logcopy").addEventListener("click",()=>copyTextToClipboard(said()+LOGS.find((x)=>x[0]===logWhich)[1]+" log\n"+$("logtext").textContent,$("logcopy")));
+$("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=true;try{copyTextToClipboard((await api("/api/log?which=all")).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
+$("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
+$("hcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Last Heard states\n"+heardNets.map((n)=>n.name+": "+n.text).join("\n"),$("hcopy")));
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
 $("p-reboot").addEventListener("click",async()=>{if(await ask("Restart the Pi?","The hotspot and this page are off for a minute or two.","Restart"))act($("p-reboot"),()=>api("/api/power",{action:"reboot",confirm:true}));});
 $("p-off").addEventListener("click",async()=>{if(await ask("Shut the Pi down?","Wait for its light to stop before you pull the plug. To start it again, plug it back in.","Shut down","red"))act($("p-off"),()=>api("/api/power",{action:"shutdown",confirm:true}));});

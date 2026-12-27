@@ -225,6 +225,9 @@ class Settings(Base):
         self.assertEqual(self.m.settings_missing(s), [])
 
 
+QUIET = "TGRewrite=1,1,2,1,16777215"
+
+
 class Networks(Base):
     def rules(self):
         out = {}
@@ -267,16 +270,82 @@ class Networks(Base):
         self.assertEqual(self.m.tune({"net": "tgif", "tg": "031665"}), (200, "TG 31665 is picked. Key up once on TG 9 to start it."))
         self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
         self.assertIn("TGRewrite=2,9,2,31665,1", read(self.m.CONFIG_DIR, "DMRGateway.ini"))
-        self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,9,2,31665,1", "TGRewrite=2,5000001,2,1,999999"]})
+        self.assertEqual(self.rules(), {"BrandMeister": [QUIET, "PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,9,2,31665,1", "TGRewrite=2,5000001,2,1,999999"]})
         self.assertEqual(self.m.tune({"net": "TGIF", "tg": "31665"})[0], 200)
         self.assertEqual(len(self.calls), 1)
         self.m.tune({"net": "BrandMeister", "tg": "9990#"})
-        self.assertEqual(self.rules()["BrandMeister"], ["TypeRewrite=2,9,2,9990,1", "SrcRewrite=2,9990,2,9,1", "PassAllTG=2", "PassAllPC=2"])
+        self.assertEqual(self.rules(), {"BrandMeister": ["TypeRewrite=2,9,2,9990,1", "SrcRewrite=2,9990,2,9,1", "PassAllTG=2", "PassAllPC=2"],
+                                        "TGIF": [QUIET, "TGRewrite=2,5000001,2,1,999999"]})
         self.assertEqual(self.m.tune({"off": True}), (200, "Key up once on TG 9 to finish disconnecting."))
         self.assertEqual(self.rules()["BrandMeister"][0], "TGRewrite=2,9,2,4000,1")
         self.assertEqual({c[0] for c in self.calls}, {"restart"})
         self.assertEqual({c[1:] for c in self.calls}, {("dmrgateway.service",)})
         self.assertEqual(self.m.load_settings()["tunes"][-1]["tg"], "4000")
+
+    def follow(self, calls=(), now=None, active="active"):
+        self.m.WATCH.refresh = lambda limit: {"now": now, "calls": [{"way": way, "from": "1234567", "to": to, "at": at, "secs": 2.0, "loss": None} for way, to, at in calls]}
+        self.m.units_state = lambda: {"dmrgateway.service": {"active": active}}
+        self.calls.clear()
+        return self.m.keep_net()
+
+    def test_the_network_keyed_up_on_last_is_the_one_in_use(self):
+        self.two()
+        self.installed()
+        self.m.write_hotspot_files(self.m.settings_now())
+        self.assertEqual((self.m.open_net(self.m.settings_now()), self.follow(), self.calls), ("", False, []))
+        self.m.tune({"net": "TGIF", "tg": "9050"})
+        self.m.settings_now()["tunes"][-1]["at"] -= 100
+        at = self.m.settings_now()["tunes"][-1]["at"]
+        self.assertEqual(self.m.open_net(self.m.settings_now()), "TGIF")
+        for calls, now in (((("in", "TG 91", at - 5),), None), ((("out", "TG 91", at + 5),), None), ((("in", "TG 9", at + 5),), None),
+                           ((("in", "TG 5000777", at + 5),), None), ((("in", "", at + 5),), None), ((("in", "TG 91", at + 5),), {"way": "in"})):
+            with self.subTest(calls=calls, now=now):
+                self.assertEqual((self.follow(calls, now), self.calls), (False, []))
+        dialed = (("in", "TG 9", at + 5), ("in", "TG 91", at + 9))
+        self.assertTrue(self.follow(dialed, {"way": "out"}))
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": [QUIET, "TGRewrite=2,9,2,9050,1", "TGRewrite=2,5000001,2,1,999999"]})
+        self.assertEqual((self.follow(dialed), self.calls), (False, []))
+        self.assertEqual(self.m.load_settings()["open"], "BrandMeister")
+        self.assertTrue(self.follow((*dialed, ("in", "TG 9", at + 20))))
+        self.assertEqual(self.m.open_net(self.m.settings_now()), "TGIF")
+        self.assertTrue(self.follow(dialed))
+        self.m.tune({"net": "TGIF", "tg": "9050"})
+        self.assertEqual((self.follow(dialed), self.m.open_net(self.m.settings_now())), (False, "TGIF"))
+
+    def test_an_update_brings_the_running_gateway_to_the_new_rules(self):
+        self.two()
+        self.installed()
+        self.m.tune({"net": "TGIF", "tg": "9050"})
+        path = self.path("etc", "DMRGateway.ini")
+        new = read(path)
+        write(path, new.replace(QUIET + "\n", ""))
+        self.assertEqual((self.follow(active="inactive"), self.calls), (False, []))
+        for active in ("active", "activating"):
+            write(path, new.replace(QUIET + "\n", ""))
+            self.assertTrue(self.follow(active=active))
+            self.assertEqual((read(path), self.calls), (new, [("restart", "dmrgateway.service")]))
+        os.remove(path)
+        self.assertEqual((self.follow(), self.calls, os.path.exists(path)), (False, [], False))
+
+    def test_one_network_is_never_quiet_and_never_followed(self):
+        self.fill()
+        self.installed()
+        self.m.tune({"net": "BrandMeister", "tg": "91"})
+        self.m.WATCH.refresh = unittest.mock.Mock(side_effect=AssertionError("read"))
+        self.assertFalse(self.m.keep_net())
+        self.assertNotIn(QUIET, self.m.gateway_ini(self.m.settings_now()))
+
+    def test_the_network_in_use_keeps_its_new_name_and_falls_back_when_it_goes(self):
+        self.two()
+        self.installed()
+        self.m.tune({"net": "TGIF", "tg": "9050"})
+        self.net("Mothership", was="TGIF", password="")
+        self.assertEqual(self.m.settings_now()["open"], "Mothership")
+        self.assertIn(QUIET, self.rules()["BrandMeister"])
+        self.net("Mothership", on=False)
+        self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"]})
+        self.assertEqual(self.m.open_net(self.m.settings_now()), "")
 
     def test_bad_picks_are_refused(self):
         self.two()
@@ -952,6 +1021,47 @@ class Status(Base):
         self.m.WATCH.refresh(180)
         self.assertIn("--after-cursor=c1", asked[-1])
 
+    def test_a_connection_that_keeps_dropping_says_why(self):
+        self.two()
+        self.m.units_state = lambda: {"dmrgateway.service": {"active": "active"}}
+        now = time.time()
+
+        def text(name="TGIF"):
+            return next(net["text"] for net in self.m.net_states(self.m.settings_now(), self.m.units_state(), self.m.WATCH.refresh(180)) if net["name"] == name)
+        self.m.WATCH.read = lambda args: None
+        for n in range(self.m.DROPS_TOLD):
+            self.m.WATCH.feed("dmrgateway.service", now - 1000 + n, "M: 2026-12-27 12:00:00.000 TGIF, Logged into the master successfully")
+            self.m.WATCH.feed("dmrgateway.service", now - 1000 + n, "W: 2026-12-27 12:00:00.000 TGIF, Login to the master has failed, retrying login ...")
+        self.assertIn("refused", text())
+        for n in range(self.m.DROPS_TOLD):
+            self.m.WATCH.feed("dmrgateway.service", now - 60 + n, "M: 2026-12-27 12:00:00.000 DMRGateway-20260101 is starting")
+            self.m.WATCH.feed("dmrgateway.service", now - 60 + n, "M: 2026-12-27 12:00:00.000 TGIF, Logged into the master successfully")
+            self.m.WATCH.feed("dmrgateway.service", now - 60 + n, "M: 2026-12-27 12:00:00.000 BrandMeister, Logged into the master successfully")
+            self.assertEqual(text(), "Signed in")
+            self.m.WATCH.feed("dmrgateway.service", now - 60 + n, "W: 2026-12-27 12:00:00.000 TGIF, Connection to the master has timed out, retrying connection")
+        self.assertIn("same DMR ID and hotspot number", text())
+        self.assertEqual((text("BrandMeister"), len(self.m.WATCH.drops["TGIF"])), ("Signed in", self.m.DROPS_TOLD))
+
+    def test_copy_all_has_the_three_logs_and_the_network_states(self):
+        self.two()
+        self.installed()
+        self.m.tune({"net": "TGIF", "tg": "9050"})
+        said = {"mmdvmhost.service": "DMR Slot 2, received RF voice header", "dmrgateway.service": "Password: " + WORD}
+        self.m._run = lambda cmd, timeout=0: json.dumps({"MESSAGE": said[cmd[cmd.index("-u") + 1]], "__REALTIME_TIMESTAMP": "1"}) if cmd[0] == "journalctl" else ""
+        self.m.units_state = lambda: {name: {"active": "active"} for name in ("mmdvmhost.service", "dmrgateway.service")}
+        self.m.WATCH.read = lambda args: None
+        self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-27 12:00:00.000 BrandMeister, Logged into the master successfully")
+        text = self.m.log_view("all")
+        heads = [line for line in text.splitlines() if line.startswith("== ")]
+        self.assertEqual(heads, ["== Network states ==", "== Last Heard states ==", "== Radio log ==", "== Networks log ==", "== This page's log =="])
+        for words in ("DMR_1701_Gateway " + self.m.VERSION, "TG 9 is TG 9050 on TGIF, picked at ", "Network in use: TGIF", "BrandMeister: Signed in since ", ", quiet\n",
+                      "TGIF: Signing in\n", "received RF voice header", "Password: (hidden)", "Talkgroup: TG 9050 on TGIF", "Read only while the Last Heard tab is open."):
+            self.assertIn(words, text)
+        self.assertNotIn(WORD, text)
+        with unittest.mock.patch.object(self.m.CALLERS, "on", lambda: True), unittest.mock.patch.object(self.m, "start_feeds"):
+            self.m.heard_step()
+            self.assertIn("== Last Heard states ==\nBrandMeister: Connecting\nTGIF: Connecting\n", self.m.log_view("all"))
+
     def test_log_hides_the_password(self):
         self.fill()
         self.net("TGIF", password=WORD + "-longer")
@@ -1510,6 +1620,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.tuned = await said(() => page.click("#favs .fav:nth-child(5)"));
       await page.waitForSelector("#favs .fav:nth-child(5)[aria-pressed=true]");
       out.pend = await page.textContent("#pend");
+      out.quiet = await page.textContent("#path");
       await page.selectOption("#tnet", "BrandMeister");
       await page.type("#tnum", "31x48");
       out.typedtg = await said(() => page.press("#tnum", "Enter"));
@@ -1607,6 +1718,20 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.click("#askyes");
   await page.waitForSelector("#resetout:not([hidden])");
   out.done = [await page.textContent("#inmsg"), await page.textContent("#resetout")];
+  const copied = async (id) => { await page.click(id); await page.waitForFunction((i) => document.querySelector(i).textContent === "Copied!", id); return page.evaluate(() => navigator.clipboard.readText()); };
+  const terminal = (id) => page.$eval(id, (p) => p.classList.contains("asl3-console") && getComputedStyle(p).backgroundColor === "rgb(5, 8, 15)");
+  out.resetcopy = await copied("#resetcopy");
+  await page.click("#tab-heard");
+  await page.waitForFunction(() => document.getElementById("hnets").children.length === 1);
+  out.heardcopy = await copied("#hcopy");
+  await page.click("#tab-system");
+  await page.waitForFunction(() => /Hotspot allowed/.test(document.getElementById("logtext").textContent));
+  out.logcopy = [await copied("#logcopy")];
+  await page.click("#logpick button:nth-child(2)");
+  await page.waitForFunction(() => document.getElementById("logtext").textContent === "No lines yet.");
+  out.empty = await page.$eval("#logtext", (p) => p.classList.contains("placeholder"));
+  out.logall = await copied("#logall");
+  out.terminals = [await terminal("#resetout"), await terminal("#logtext")];
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -1618,7 +1743,10 @@ class Page(Web):
     def test_the_install_card_in_a_browser(self):
         self.m._check_session = lambda token, touch=True: True
         self.m._pid_is_job = lambda pid: bool(pid)
-        self.m.units_state = lambda: {}
+        off = {"found": False, "active": "", "text": "Not installed", "tone": "off", "enabled": False}
+        self.m.units_state = lambda: {name: dict(off) for name in self.m.UNITS}
+        self.m._run = lambda cmd, timeout=0: json.dumps({"MESSAGE": "Hotspot allowed", "__REALTIME_TIMESTAMP": "1"}) if cmd[0] == "journalctl" and "mmdvmhost.service" in cmd else ""
+        self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
         write(self.m.step_log("tools"), "== 12:00:00  Get the build tools\n$ apt-get update\n$ apt-get install -y g++\nSetting up g++\n")
         write(self.m.step_log("host"), "".join("c++ -c File%d.cpp\n" % n for n in range(60)))
         write(self.m.PROGRESS_PATH, "\u25b6 Building " + self.m._apt_bar(0.35) + "  file 31 of 85")
@@ -1653,6 +1781,13 @@ class Page(Web):
         self.assertIn("It keeps:\n\u2022 Your settings, networks and favorites", out["ask"])
         self.assertGreaterEqual(min(out["askbox"]), 8, out["askbox"])
         self.assertEqual(out["done"], ["Reset done.", "Removed the build folder"])
+        name = "DMR_1701_Gateway " + self.m.VERSION
+        self.assertEqual(out["resetcopy"], name + ", Reset\nRemoved the build folder")
+        self.assertRegex(out["heardcopy"], "^" + re.escape(name) + ", Last Heard states\nBrandMeister: .+$")
+        self.assertRegex(out["logcopy"][0], "^" + re.escape(name) + r", Radio log\n\d\d:\d\d:\d\d  Hotspot allowed$")
+        self.assertEqual((out["empty"], out["terminals"]), (True, [True, True]))
+        for words in ("== Network states ==\nBrandMeister: Needs its password", "== Radio log ==\n", "Hotspot allowed", "== Networks log ==\nNo lines yet.", "== This page's log ==\n"):
+            self.assertIn(words, out["logall"])
 
     def browse(self, script, **more):
         js = write(self.path("page.js"), script)
@@ -1695,6 +1830,7 @@ class Page(Web):
         self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Key up once on TG 9 to start it.")
         self.assertEqual(out["off"], "Key up once on TG 9 to finish disconnecting.")
         self.assertIn("Transmit is off", out["tx"])
+        self.assertIn("networks signed in, BrandMeister is quiet", out["quiet"])
         self.assertEqual(out["names"], ["North America", "Worldwide", "Parrot (echo test)", "Texas", "Mothership"])
         self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["", "Saved. Type to change it", False])
@@ -1827,7 +1963,7 @@ class RealGateway(Base):
         self.addCleanup(setattr, master, "on", False)
         return master
 
-    def gateway(self, word, host_port=0, pick=None):
+    def gateway(self, word, host_port=0, pick=None, dialed=""):
         self.two()
         self.master, self.second = self.server(word), self.server("key-of-tgif")
         host = None
@@ -1844,6 +1980,7 @@ class RealGateway(Base):
             net["address"] = "localhost:%d" % master.port
         if pick:
             s["tunes"] = [dict(zip(("net", "tg"), pick), at=time.time())]
+            s["open"] = dialed
         self.m.write_hotspot_files(s)
         path = os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini")
         text = read(path)
@@ -1893,7 +2030,7 @@ class RealGateway(Base):
         end = time.time() + 3
         while time.time() < end:
             got = host.recv(2048)
-            if got.startswith(b"DMRD"):
+            if got.startswith(b"DMRD") and got[15] & 0x80:
                 time.sleep(1.3)
                 return int.from_bytes(got[5:8], "big"), int.from_bytes(got[8:11], "big"), bool(got[15] & 0x40)
         return None
@@ -1915,7 +2052,45 @@ class RealGateway(Base):
         self.assertEqual((self.master.seen, self.second.seen), ([], []))
         self.assertEqual(self.arrives(host, dmrd(3112345, 31665), self.second), (3112345, 9, False))
         self.assertEqual(self.arrives(host, dmrd(3112345, 777), self.second), (3112345, 5000777, False))
+
+    def test_a_busy_network_that_is_not_in_use_takes_nothing_from_the_one_that_is(self):
+        host, gate = self.gateway(WORD, pick=("TGIF", "9050"))
+        self.wait_net("ok")
+        busy = threading.Event()
+
+        def chat():
+            for n in range(1000):
+                if busy.wait(0.02):
+                    return
+                self.master.sock.sendto(dmrd(3112345, 91, count=n % 256), self.master.peer)
+        talk = threading.Thread(target=chat, daemon=True)
+        talk.start()
+        self.addCleanup(talk.join)
+        self.addCleanup(busy.set)
+        time.sleep(0.5)
+        for n in range(10):
+            host.sendto(dmrd(1234567, 9, count=n), gate)
+            time.sleep(0.03)
+        self.until(lambda: len(self.second.seen) == 10, 3)
+        self.assertEqual({int.from_bytes(data[8:11], "big") for data in self.second.seen}, {9050})
+        time.sleep(1.3)
+        self.assertEqual(self.arrives(host, dmrd(3222222, 9050), self.second), (3222222, 9, False))
+        self.second.seen.clear()
+        for dial, master, number in ((91, self.master, 91), (5000777, self.second, 777)):
+            host.sendto(dmrd(1234567, dial), gate)
+            self.assertEqual(self.heard(master), number)
+            time.sleep(1.3)
+        busy.set()
+        talk.join()
+        self.assertEqual(self.arrives(host, dmrd(3112345, 1234567, kind=0x61), self.master), (3112345, 1234567, True))
+
+    def test_the_network_keyed_up_on_last_answers_and_the_pick_goes_quiet(self):
+        host, gate = self.gateway(WORD, pick=("TGIF", "9050"), dialed="BrandMeister")
+        self.wait_net("ok")
+        self.second.sock.sendto(dmrd(3222222, 9050), self.second.peer)
         self.assertEqual(self.arrives(host, dmrd(3112345, 91), self.master), (3112345, 91, False))
+        host.sendto(dmrd(1234567, 9), gate)
+        self.assertEqual(self.heard(self.second), 9050)
 
     def test_a_private_pick_answers_on_the_same_channel(self):
         host, gate = self.gateway(WORD, pick=("BrandMeister", "9990#"))
@@ -2010,6 +2185,12 @@ class RealGateway(Base):
         self.assertIsNotNone(watch.last["loss"])
         self.assertIsNone(watch.now)
         self.until(lambda: len(radio.sends) > 20)
+        time.sleep(1.5)
+        radio.sends.clear()
+        for n in range(20):
+            self.master.sock.sendto(dmrd(3112345, 3100, kind=0x21 if n == 0 else (n - 1) % 6 or 0x10, count=n, slot=1, voice=NET_HEAD if n == 0 else SILENCE), self.master.peer)
+            time.sleep(0.03)
+        self.assertEqual((len(radio.sends), watch.now), (0, None))
         radio.answers = False
         self.until(lambda: not watch.ready)
         self.assertIn("stopped answering", watch.error["text"])
