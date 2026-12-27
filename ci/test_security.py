@@ -47,6 +47,8 @@ EXPECT = {
                 "proxy_loopback": True, "after_login": ("/api/logout", "xhr")},
     "lastheard": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
                   "proxy_loopback": True, "local_api": ("/api/local/callers",), "after_login": ("/api/settings", "xhr")},
+    "dmrgate": {"xfo": "DENY", "referrer": "no-referrer", "csp": True, "login_guard": "xhr",
+                "proxy_loopback": True, "after_login": ("/api/settings", "xhr")},
 }
 
 KNOWN_GAPS = {}

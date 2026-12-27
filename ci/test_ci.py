@@ -616,10 +616,10 @@ class CheckTests(unittest.TestCase):
         self.shared("\n\ndef helper():\n    return 2\n")
         self.assertCheck(False, "differs from shared/confio.py")
 
-    def pair(self, talker_def, recorder_def):
-        t = self.r.build("nodetalker", "1.0.0", None)
+    def pair(self, talker_def, recorder_def, ref="nodetalker", copy="noderecorder"):
+        t = self.r.build(ref, "1.0.0", None)
         self.r.write(t, tool_text("1.0.0") + talker_def)
-        r = self.r.build("noderecorder", "1.0.0", None)
+        r = self.r.build(copy, "1.0.0", None)
         self.r.write(r, tool_text("1.0.0") + recorder_def)
         self.r.commit("pair", T0 + DAY)
 
@@ -634,6 +634,11 @@ class CheckTests(unittest.TestCase):
     def test_py_copy_reference_lost(self):
         self.pair("", "\n\ndef log_event():\n    return 1\n")
         self.assertCheck(False, "update PY_COPIES")
+
+    def test_py_copy_method_drift(self):
+        text = "\n\nclass Handler:\n    def _peer(self):\n        return %d\n"
+        self.pair(text % 1, text % 2, "lastheard", "dmrgate")
+        self.assertCheck(False, "Handler._peer differs from lastheard_v1_0_0")
 
     def test_shared_copy_missing(self):
         self.shared("")

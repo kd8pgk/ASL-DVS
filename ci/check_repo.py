@@ -109,6 +109,28 @@ PY_COPIES = (
     ("sysmon", "44helper", (
         "_cfgr_managed_mask", "_cfgr_id_parse", "_cfgr_id_render", "_cfgr_setcall_new", "_cfgr_setcall_file",
         "_cfgr_set_callsign_value")),
+    ("dmrgate", "lastheard", (
+        "log_event", "log", "_verify_root_password", "_pw_stamp", "_auth_warn", "_issue_session",
+        "_check_session", "_revoke_all_sessions", "_lockout_remaining", "_record_failure", "_record_success",
+        "_is_lan", "SettingsError", "settings_set_aside", "write_settings", "render_page", "Server",
+        "Handler.log_message", "Handler._peer", "Handler._proxied", "Handler._wan", "Handler._ip",
+        "Handler._secure", "Handler._tokens", "Handler._cookie", "Handler._head", "Handler._zipped",
+        "Handler._read_json", "Handler.do_GET", "Handler.do_POST", "Handler.get_page", "Handler.get_health",
+        "_write_launcher", "_systemctl", "_replace_link", "install_service")),
+    ("dmrgate", "nodetalker", (
+        "_read_cpu_times", "pi_read_temp", "pi_read_throttled", "pi_flags")),
+    ("dmrgate", "nodemon", (
+        "system_power",)),
+    ("dmrgate", "sysmon_pi02w", (
+        "_hc_meminfo",)),
+    ("dmrgate", "instmon", (
+        "_get_boot_disk",)),
+    ("dmrgate", "wifimon", (
+        "_job_log",)),
+    ("dmrgate", "44helper", (
+        "_bt_uptime",)),
+    ("dmrgate", "kindleflasher", (
+        "read_sys",)),
 )
 KT_SRC = "app/src/main/java/io/github/kd8pgk/"
 KT_COPIES = (
@@ -418,7 +440,7 @@ def check_shell_comments(path, text):
         return
 
 
-SHARED_LOOK_TOOLS = {"nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "instmon", "44helper", "wifimon", "pibrary", "routerflasher", "kindleflasher", "lastheard"}
+SHARED_LOOK_TOOLS = {"nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "instmon", "44helper", "wifimon", "pibrary", "routerflasher", "kindleflasher", "lastheard", "dmrgate"}
 SHARED_LOOK_LINES = (
     '@font-face{font-family:"Readex Pro";',
     '--sans:"Readex Pro",Arial,Helvetica,sans-serif;',
@@ -464,6 +486,15 @@ def top_functions(text, names=None):
     tree = ast.parse(text)
     return {n.name: ast.get_source_segment(text, n) for n in tree.body
             if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and (names is None or n.name in names)}
+
+
+def copy_units(text, names):
+    out = top_functions(text, names)
+    for cls in ast.parse(text).body:
+        if isinstance(cls, ast.ClassDef):
+            out.update({f"{cls.name}.{n.name}": ast.get_source_segment(text, n) for n in cls.body
+                        if isinstance(n, ast.FunctionDef) and f"{cls.name}.{n.name}" in names})
+    return out
 
 
 def check_shared_code(rev, head_tools):
@@ -760,12 +791,12 @@ def check_py_copies(rev, head_tools):
     for copy, ref, names in PY_COPIES:
         for ref_path in head_tools.get(ref, [])[-1:]:
             try:
-                theirs = top_functions(show(rev, ref_path) or "")
+                theirs = copy_units(show(rev, ref_path) or "", names)
             except SyntaxError:
                 continue
             for path in head_tools.get(copy, []):
                 try:
-                    mine = top_functions(show(rev, path) or "")
+                    mine = copy_units(show(rev, path) or "", names)
                 except SyntaxError:
                     continue
                 for name in names:

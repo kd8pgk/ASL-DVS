@@ -36,11 +36,13 @@ PAGE_CASES = {
     "noderecorder": {"title": "Node Recorder", "tabs": None, "click": []},
     "nodemon": {"title": "Node Monitor", "tabs": None, "click": []},
     "lastheard": {"title": "Last Heard", "tabs": None, "click": []},
+    "dmrgate": {"title": "DMR_1701_Gateway", "tabs": None, "click": []},
     "nodecontrol_login": {"server": "nodecontrol", "title": "Node Controller", "tabs": NC_FULL_TABS, "click": [], "login": True},
     "nodecontrol_pi02w_login": {"server": "nodecontrol_pi02w", "title": "Node Controller", "tabs": NC_PI02W_TABS, "click": [], "login": True},
     "nodetalker_login": {"server": "nodetalker", "title": "Node Talker", "tabs": NT_TABS, "click": [], "login": True},
     "noderecorder_login": {"server": "noderecorder", "title": "Node Recorder", "tabs": NR_TABS, "click": [], "login": True},
     "nodemon_login": {"server": "nodemon", "title": "Node Monitor", "tabs": NM_TABS, "click": [], "login": True},
+    "dmrgate_login": {"server": "dmrgate", "title": "DMR_1701_Gateway", "tabs": {"tab-radio", "tab-system"}, "click": [], "login": True},
 }
 
 
@@ -55,6 +57,8 @@ LOGIN_FORMS = {
                      "readySelector": "#nav:not(.hidden)", "tabSelector": "#nav button, #nav a"},
     "nodemon": {"passwordSelector": "#pw", "submitSelector": "#login-btn",
                 "readySelector": "#app:not(.hidden)", "tabSelector": '.tabs .tab[id^="tab-"]'},
+    "dmrgate": {"passwordSelector": "#pw", "submitSelector": "#login-btn",
+                "readySelector": "#app:not([hidden])", "tabSelector": 'nav [role="tab"]'},
 }
 
 
