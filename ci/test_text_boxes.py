@@ -15,6 +15,10 @@ WORK = os.path.realpath(tempfile.mkdtemp(prefix="text_boxes_"))
 TOOLS = ("pibrary", "nodemon", "44helper", "instmon", "sysmon_pi02w", "sysmon")
 os.environ["PIBRARY_CONFIG_DIR"] = os.path.join(WORK, "pib")
 os.environ["PIBRARY_STAGE_DIR"] = os.path.join(WORK, "staged")
+for key, sub in (("INSTMON_CONFIG_DIR", "config"), ("INSTMON_LIBRARY_DIR", "library"), ("INSTMON_SUITELOG", "run/suitelog.jsonl"),
+                 ("INSTMON_SUITELOG_FLAG", "run/suitelog.on")):
+    os.environ[key] = os.path.join(WORK, sub)
+os.environ["INSTMON_RECORDER_STATUS_URL"] = "http://127.0.0.1:9/x"
 os.makedirs(os.environ["PIBRARY_CONFIG_DIR"])
 
 
