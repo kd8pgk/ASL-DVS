@@ -1,6 +1,14 @@
 # instmon changelog
 
-Current file: `instmon_v2_132_0_20261227.py`.
+Current file: `instmon_v2_133_0_20261227.py`.
+
+## 2.133.0 (2026-12-27)
+
+DMR_1701_Gateway is one of the tools. This is a release: a new component.
+
+- **DMR_1701_Gateway** (`dmrgate_v*.py`, port 8988, https) has its row, its library folder, GitHub updates, Full Update (only where it is installed), the home folder scan, the USB import and the suite log, like the other tools.
+- On the **Available, not installed** card it has its own **Install** and says it needs a Baofeng DM-1701 with RadioFoundry firmware on USB. It has no tick box, so **Select all** and **Install selected** never put it on a node; the server refuses it there too.
+- The suite log also reads the hotspot's two services, `mmdvmhost` and `dmrgateway`.
 
 ## 2.132.0 (2026-12-27)
 

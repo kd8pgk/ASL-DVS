@@ -31,7 +31,7 @@ By KD8PGK, written with Claude (Anthropic).
 | Node Monitor (nodemon) | `nodemon_v*.py` | 7777 | Allmon3-style status page for the node: an Overview of every node and links to the node's other tools, its ASL3 registration, every link on the main public node and on each private node (state, mode, direction, time connected), and what the DVSwitch, M17 and SvxLink gateways are tuned to, each read from the service's own status. Link state is polled from Asterisk's manager interface (AMI). Link commands (every ilink operation) from drop-down menus. Installed by the installer or instmon. |
 | Last Heard | `lastheard_v*.py` | 8992 | Live last-heard lists from several networks at once, updating as stations key up: four columns on Overview (AllStar Favorites, STFU, TGIF and YSF to start with), a tab per network with time, callsign, name, talkgroup, duration and via (your favorites' talkgroups, or All), M17, YSF, D-STAR, P25 and NXDN tabs that show, for each favorite reflector, whether its reflector is on the air and the last callsign heard there (read from the reflector's own dashboard), and a Settings tab to pick the networks, their feeds (a live socket.io feed, a JSON address or a web page's table) and callsign filters. HTTPS with the node's certificate, root password login, LAN only; "View without login" lets the lists (not Settings) be watched without it. Last Heard Mobile (`lastheard-android/`) shows it on a phone, and Node Controller Desktop lists it with the node's other pages. |
 | Last Heard Mobile | `lastheard-android/` (APK under Releases) | - | Last Heard on your phone, with the look of Node Talker Mobile: a list of your nodes (address, port 8992 and HTTPS by default), tap one to open its Last Heard page. Trusts each node's own certificate by its fingerprint and warns if it changes; callsign and node links open in your browser; Retry when the node can't be reached; Keep the screen on. Needs only the network permission. Sideload test builds for now. |
-| DMR_1701_Gateway | `dmrgate_v*.py` | 8988 | Turns a Baofeng DM-1701 with RadioFoundry firmware, plugged into a Pi of its own by USB, into a DMR hotspot on BrandMeister that a second DMR handheld talks through. The Radio tab sets frequency, color code, power, call sign, DMR ID and the BrandMeister hotspot password, shows the radio and the call going on, and builds MMDVM-Host and DMRGateway from its Install card. The System tab has the Pi's readings, services, logs, network, SD card and power. No AllStarLink or DVSwitch, and not for a node that runs them. Install: `sudo python3 dmrgate_v*.py --install`. New: not tested on a Pi or with a radio yet |
+| DMR_1701_Gateway | `dmrgate_v*.py` | 8988 | Turns a Baofeng DM-1701 with RadioFoundry firmware, plugged into a Pi by USB, into a DMR hotspot that a second DMR handheld talks through, on BrandMeister, TGIF and other DMR networks at once. The Gateway tab shows who is talking and the way the call takes, and tunes: leave the handheld on TG 9 and pick a favorite or type a talkgroup, or key any other talkgroup on the handheld; Disconnect and Transmit off are there too. The Radio tab sets frequency, color code, power, call sign and DMR ID, and builds MMDVM-Host and DMRGateway from its Install card. The System tab has the Pi's readings, services, logs, network, SD card and power. The Edit tab holds the networks, their hotspot passwords and the favorites, and loads the favorites file of a node's Node Talker. It works alone. When Node Controller is on the same Pi, its DMR networks are used and followed (0.3.0 and later). When DVSwitch is on the same Pi, its services are turned off when the hotspot starts, and back on when DMR_1701_Gateway is uninstalled; AllStarLink is left alone. A Pi of its own is the usual place. Install: `sudo python3 dmrgate_v*.py --install`. New: not tested on a Pi or with a radio yet |
 | Pi-Piper TTS | `piper_dashboard_v*.py` | 8765 | Text-to-speech dashboard for a Piper TTS install: pick a voice, run a file or pasted text, stream or save WAV, export 8 kHz audio, and optionally play on the node or store output in a Pibrary drive. Installs its own engine and voices from the Config tab. The Talk tab writes incoming audio as text, with the call sign that keyed up beside the time (from Node Talker or Node Recorder, and from Last Heard when it runs). The Transcripts tab turns Node Recorder's recordings, from this computer or from a Pi, into text and a PDF with the call signs heard, and can clean up the text with Claude (your own API key). On a PC (not a Pi) a Learning tab checks the incoming text against Node Recorder's recordings and tests the noise filters, Settings offers two better speech engines (Whisper small.en and Parakeet), and the Run tab offers Kokoro, a more natural voice for proofreading text files. Stands alone. |
 | Terminal Monitor (termon) | `termon_v*.py` | 7878 | LAN-only web terminal and process monitor: top, htop or btop, and a root bash shell in the browser (xterm.js). HTTPS with a self-signed certificate, audit lines in the journal and syslog. The web page runs as an unprivileged user and asks a small root helper for terminals; the shell can run as a normal user with sudo instead of root (Setup card). Installs its own two services with `--install`; not yet managed by instmon or the installer. |
 | RouterFlasher | `routerflasher_v*.py` | 5555 | Run on a Debian 13 or Windows 11 PC, not on a node (on Windows: Python 3.10+ and the OpenSSH Client, start it from Terminal opened as administrator, sign in with the access code it prints; on Debian start it with `sudo`, sign in with the access code it prints or the root password, and **Check this PC** offers to `apt install` anything missing). Flashes new firmware (GL.iNet or OpenWrt) onto a GL.iNet GL-AR300M16 router as a checklist of tests: finds the router, looks up and checks the firmware, backs up the flash partitions, then flashes by ssh and sysupgrade or by U-Boot recovery mode, and verifies the result. Listens on 127.0.0.1 only. `sudo python3 routerlab/run.py` runs every step against a test router (network namespaces, busybox, dropbear, a U-Boot page); `routerlab/run.py ui` clicks through the page in Chromium. |
@@ -39,9 +39,9 @@ By KD8PGK, written with Claude (Anthropic).
 
 Scripts:
 
-- `install_all_v*.sh`: installs or updates the Dashboard, SysMon, wifimon and 44helper, and Node Talker, Node Recorder, Pibrary, Node Monitor and Terminal Monitor when you ask for them, and Pi-Piper TTS (on by default; set `INSTALL_PIPER_DASHBOARD=0` to skip it) (`INSTALL_NODETALKER=1`, `INSTALL_NODERECORDER=1`, `INSTALL_PIBRARY=1`, `INSTALL_NODEMON=1`, `INSTALL_TERMON=1` or `--with-termon`; `--suite` asks for all of them except Terminal Monitor, which is a root shell and always needs its own yes). On a node with none of these tools installed (7.6.0 and later) the whole suite is the default: one question, Enter for yes, and `--core` keeps it to the Dashboard, SysMon, wifimon and 44helper. From 7.7.0 an interactive run starts with a menu: [1] full first install (the whole suite and the manuals), [2] full upgrade (default on an installed node: installed tools to the newest build, never older, nothing added), [3] full replace (reinstall every tool, complete the suite, refresh the manuals; the reset is required), [4] component install, [5] reset only. It shows the Pi it runs on and installs the Pi Zero 2 W builds on a Pi Zero 2 W. Each run shows its plan as steps [A] back up, [B] install, [C] manuals, [D] reset (stop the tools, clear failed marks and sign-ins), [E] check (file, port and config before each start) and [F] start, and prints the line that repeats it without questions (`--non-interactive --action=first|upgrade|replace|components`, `--tools=`, `--build=pi02w|full`, `--reset`/`--no-reset`, `--no-manuals`). `--reset-only` restarts the services and signs everyone out without installing anything. Without a terminal and without these flags it runs as 7.6.0 did. It also installs instmon when it is missing, and downloads from GitHub any file it can't find on the Pi. `--download-only` fetches the files of tools that are not installed into the library and installs nothing. A service you stopped yourself (Stop in instmon, or disabled) is updated but left stopped.
+- `install_all_v*.sh`: installs or updates the Dashboard, SysMon, wifimon and 44helper, and Node Talker, Last Heard, Node Recorder, Pibrary, Node Monitor and Terminal Monitor when you ask for them, and Pi-Piper TTS (on by default; set `INSTALL_PIPER_DASHBOARD=0` to skip it) (`INSTALL_NODETALKER=1`, `INSTALL_LASTHEARD=1` (7.12.0 and later), `INSTALL_NODERECORDER=1`, `INSTALL_PIBRARY=1`, `INSTALL_NODEMON=1`, `INSTALL_TERMON=1` or `--with-termon`; `--suite` asks for all of them except Terminal Monitor, which is a root shell and always needs its own yes). DMR_1701_Gateway (7.12.0 and later) is never part of the suite, because it needs its own radio: install it with `--tools=dmrgate` or [4]. Once installed it is updated with the rest, and a Pi that has only DMR_1701_Gateway does not get the node tools. On a node with none of these tools installed (7.6.0 and later) the whole suite is the default: one question, Enter for yes, and `--core` keeps it to the Dashboard, SysMon, wifimon and 44helper. From 7.7.0 an interactive run starts with a menu: [1] full first install (the whole suite and the manuals), [2] full upgrade (default on an installed node: installed tools to the newest build, never older, nothing added), [3] full replace (reinstall every tool, complete the suite, refresh the manuals; the reset is required), [4] component install, [5] reset only. It shows the Pi it runs on and installs the Pi Zero 2 W builds on a Pi Zero 2 W. Each run shows its plan as steps [A] back up, [B] install, [C] manuals, [D] reset (stop the tools, clear failed marks and sign-ins), [E] check (file, port and config before each start) and [F] start, and prints the line that repeats it without questions (`--non-interactive --action=first|upgrade|replace|components`, `--tools=`, `--build=pi02w|full`, `--reset`/`--no-reset`, `--no-manuals`). `--reset-only` restarts the services and signs everyone out without installing anything. Without a terminal and without these flags it runs as 7.6.0 did. It also installs instmon when it is missing, and downloads from GitHub any file it can't find on the Pi. `--download-only` fetches the files of tools that are not installed into the library and installs nothing. A service you stopped yourself (Stop in instmon, or disabled) is updated but left stopped.
 - `bootstrap.sh`: the one-line install. It downloads the installer (the stable one, or the newest when the stable one is older than 7.6.0 or `ASL_DVS_CHANNEL=testing` is set), checks it and runs it. Its file name never changes, so the line below always works.
-- `uninstall_all_v*.sh`: removes the Dashboard, SysMon, wifimon, 44helper, Node Talker, Node Monitor and Terminal Monitor (and the Config getter and putter links), and leaves instmon and configs in place.
+- `uninstall_all_v*.sh`: removes the Dashboard, SysMon, wifimon, 44helper, Node Talker, Last Heard, Node Recorder, Pi-Piper TTS, Pibrary, Node Monitor, Terminal Monitor and DMR_1701_Gateway (and the Config getter and putter links), and leaves instmon, configs, recordings and media in place.
 - `wifi_menu_v3_1_20261011.sh`: a text menu for WiFi status and switching networks (uses `nmcli`).
 
 Pages that ask for a login use the Pi's root password.
@@ -63,7 +63,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_7_20261227.py` | `sysmon_pi02w_v6_13_117_20261227.py` | `instmon_v2_132_0_20261227.py` |
+| File name | `sysmon_v6_14_7_20261227.py` | `sysmon_pi02w_v6_13_117_20261227.py` | `instmon_v2_133_0_20261227.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -123,19 +123,19 @@ To rebuild a PDF from its source: `cd docs/src/<folder> && node build.mjs` (need
 curl -fsSL https://raw.githubusercontent.com/kd8pgk/ASL-DVS/main/bootstrap.sh | sudo bash
 ```
 
-This downloads the installer and runs it. On a node with nothing installed, the installer offers the whole suite (Dashboard, SysMon, wifimon, 44helper, Node Talker, Node Recorder and Pibrary, plus instmon), downloads it and installs it; Terminal Monitor is asked about on its own. Options go after `bash -s --`, for example `| sudo bash -s -- --with-termon`. For the testing channel: `| sudo ASL_DVS_CHANNEL=testing bash`.
+This downloads the installer and runs it. On a node with nothing installed, the installer offers the whole suite (Dashboard, SysMon, wifimon, 44helper, Node Talker, Last Heard, Node Recorder, Pibrary, Node Monitor and Pi-Piper TTS, plus instmon), downloads it and installs it; Terminal Monitor is asked about on its own. Options go after `bash -s --`, for example `| sudo bash -s -- --with-termon`. For the testing channel: `| sudo ASL_DVS_CHANNEL=testing bash`.
 
 **By hand:**
 
 1. Copy the files you want onto the Pi, all in one folder.
 2. Install instmon first:
    ```
-   sudo python3 instmon_v2_132_0_20261227.py --install
+   sudo python3 instmon_v2_133_0_20261227.py --install
    ```
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
    ```
-   sudo bash install_all_v7_11_0_20261224.sh
+   sudo bash install_all_v7_12_0_20261227.sh
    ```
    - The installer (7.3.0 and later) only needs its own file. A tool with no file on the Pi is downloaded from this repo (stable channel; set `ASL_DVS_CHANNEL=testing` for `main`). It also installs instmon when it isn't installed.
    - **Menu (7.7.0 and later):** an interactive run asks `Choose [1-5/q]`: 1 full first install, 2 full upgrade, 3 full replace, 4 component install, 5 reset only. Enter is 1 on a fresh node and 2 on an installed one; the old keys `c`, `i` and `u` still work. Before anything changes it shows the plan and asks `Go ahead?`; type `C` or `D` there to leave out the manuals or the reset (a replace needs `skip` typed to drop the reset). `--reset-only` is the quick repair. Without a terminal and without `--action` or `--reset-only` the run is the same as 7.6.0.
@@ -540,7 +540,7 @@ memory settles from the next restart on.
 ## Removing everything
 
 ```
-sudo bash uninstall_all_v1_12_0_20261211.sh
+sudo bash uninstall_all_v1_13_0_20261227.sh
 ```
 
 This removes every tool except instmon. It leaves `/etc/asl_dvs/`,
@@ -558,7 +558,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `nodecontrol_pi02w_v9_3_135_20261223.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_7_20261227.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_117_20261227.py` | SysMon, Pi Zero 2 W (current) |
-| `instmon_v2_132_0_20261227.py` | common |
+| `instmon_v2_133_0_20261227.py` | common |
 | `wifimon_v5_71_0_20261226.py` | common |
 | `44helper_v0_1_120_20261227.py` | common |
 | `nodetalker_v0_17_23_20261226.py` | common |
@@ -568,12 +568,12 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `termon_v0_2_11_20261224.py` | common (stands alone for now) |
 | `nodemon_v0_12_1_20261227.py` | common |
 | `lastheard_v0_84_0_20261226.py` | common |
-| `dmrgate_v0_1_0_20261227.py` | common |
+| `dmrgate_v0_3_0_20261227.py` | common |
 | `piper_dashboard_v0_19_0_20261226.py` | common |
 | `routerflasher_v0_2_11_20261226.py` | PC only (not installed on a node) |
 | `kindleflasher_v0_2_0_20261226.py` | PC only (not installed on a node) |
-| `install_all_v7_11_0_20261224.sh` | common |
-| `uninstall_all_v1_12_0_20261211.sh` | common |
+| `install_all_v7_12_0_20261227.sh` | common |
+| `uninstall_all_v1_13_0_20261227.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
 | `confputter_v1_0_0_20261027.py` | common |
 | `wifi_menu_v3_1_20261011.sh` | common |

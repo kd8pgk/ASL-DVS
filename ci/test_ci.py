@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -3941,6 +3942,93 @@ class InstmonLastheardTests(unittest.TestCase):
         self.assertIn("lastheard", self.m.SL_UNITS)
 
 
+class InstmonDmrgateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp0 = tempfile.mkdtemp()
+        cls.m = load_instmon({"INSTMON_LIBRARY_DIR": os.path.join(cls.tmp0, "lib"),
+                              "INSTMON_CONFIG_DIR": os.path.join(cls.tmp0, "cfg")})
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp0, True)
+
+    def dmrgate(self):
+        return next(c for c in self.m.COMPONENTS if c["category"] == "dmrgate")
+
+    def dmrgate_file(self):
+        import glob
+        return sorted(glob.glob(os.path.join(HERE, "..", "dmrgate_v*.py")))[-1]
+
+    def test_registry_entry_is_complete(self):
+        m, c = self.m, self.dmrgate()
+        self.assertEqual((c["name"], c["service"], c["port"], c.get("scheme", "http")), ("DMR_1701_Gateway", "dmrgate", 8988, "https"))
+        self.assertEqual(c["install_link"], "/usr/local/bin/dmrgate.py")
+        self.assertEqual(c["unit_paths"], {"dmrgate": ("/usr/local/bin/dmrgate.py", "/usr/local/lib/asl_dvs/dmrgate")})
+        for table in (m.LIB_SUBDIRS, m.ALLOWED_EXT, m._FU_DEFAULT_STEM):
+            self.assertIn("dmrgate", table)
+        self.assertIn("dmrgate", m.INSTALLABLE_CATEGORIES)
+        self.assertIn("dmrgate", m.GH_CATEGORIES)
+        self.assertIn(("DMR_1701_Gateway", "dmrgate", "install"), m._LIBRARY_GROUPS)
+        self.assertLess(m.FU_ORDER.index("dmrgate"), m.FU_ORDER.index("instmon"))
+        self.assertEqual(m.ALLOWED_EXT["dmrgate"], (".py",))
+        with open(m.__file__, encoding="utf-8") as fh:
+            self.assertIn('<option value="dmrgate">DMR_1701_Gateway (.py)</option>', fh.read())
+
+    def test_port_and_cookie_match_the_tool(self):
+        with open(self.dmrgate_file(), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertRegex(src, r"(?m)^PORT = 8988$")
+        self.assertIn('_SESSION_COOKIE_NAME = "asl_dvs_session"', src)
+        self.assertIn("asl_dvs_session", self.m._PURGE_COOKIES)
+
+    def test_its_files_are_recognised_by_name_and_by_content(self):
+        m = self.m
+        path = self.dmrgate_file()
+        name = os.path.basename(path)
+        self.assertEqual(m._gh_kind_for_name(name), ("dmrgate", "dmrgate*.py"))
+        self.assertEqual(m._fu_stem_of_name(name), "dmrgate")
+        with open(path, encoding="utf-8") as fh:
+            version, self_install, self_uninstall = m._scan_header_text(fh.read())
+        self.assertRegex(version, r"^\d+\.\d+\.\d+(\.\d+)?$")
+        self.assertTrue(self_install)
+        self.assertTrue(self_uninstall)
+
+    def test_nothing_else_claims_its_files(self):
+        for name in ("sysmon_v1_0_0_20261101.py", "lastheard_v0_84_0_20261226.py", "nodetalker_v0_1_0_20261101.py"):
+            self.assertNotEqual(self.m._gh_kind_for_name(name)[0], "dmrgate")
+
+    def test_home_scan_and_unit_logs(self):
+        self.assertIn(("dmrgate", ["dmrgate*.py"]), self.m.HOME_SCAN_PATTERN_MAP)
+        for unit in ("dmrgate", "mmdvmhost", "dmrgateway"):
+            self.assertIn(unit, self.m.SL_UNITS)
+
+    def row(self, category, name):
+        return {"name": name, "service": category, "port": 8988, "category": category, "installed": False,
+                "state": "inactive", "listening": False, "version": "?"}
+
+    def test_the_available_card_offers_its_own_install_and_no_tick_box(self):
+        m = self.m
+        lib = {"dmrgate": [{"name": "dmrgate_v1.py", "version": "1.0", "installed": False}]}
+        html = m.render_available_card_html([self.row("dmrgate", "DMR_1701_Gateway")], lib)
+        self.assertIn('data-action="install" data-category="dmrgate" data-name="dmrgate_v1.py"', html)
+        self.assertIn("Needs a Baofeng DM-1701", html)
+        self.assertNotIn("suite-cb", html)
+        self.assertNotIn('data-action="install_suite"', html)
+        lib["pibrary"] = [{"name": "pibrary_v1.py", "version": "1.0", "installed": False}]
+        html = m.render_available_card_html([self.row("dmrgate", "DMR_1701_Gateway"), self.row("pibrary", "Pibrary")], lib)
+        self.assertEqual(html.count('class="suite-cb"'), 1)
+        self.assertIn('data-action="install_suite"', html)
+
+    def test_install_selected_refuses_it(self):
+        sent = []
+        fake = types.SimpleNamespace(_error_json=lambda code, msg: sent.append((code, msg)),
+                                     _send_json=lambda code, obj: sent.append((code, obj)))
+        with mock.patch.object(self.m, "_diskimg_busy_reason", lambda: ""):
+            self.m.InstmonHandler._action_install_suite(fake, {"confirm": True, "items": [{"category": "dmrgate", "name": "dmrgate_v1.py"}]})
+        self.assertEqual(sent, [(400, "DMR_1701_Gateway is not part of Install selected. Use its own Install.")])
+
+
 class InstmonTermonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -3986,7 +4074,7 @@ class InstmonTermonTests(unittest.TestCase):
         for other in m.COMPONENTS:
             if other is not c:
                 self.assertEqual(other.get("scheme", "http"),
-                                 "https" if other["name"] in ("SysMon", "Node Talker", "Node Recorder", "Terminal Monitor", "Node Monitor", "Last Heard") else "http", other["name"])
+                                 "https" if other["name"] in ("SysMon", "Node Talker", "Node Recorder", "Terminal Monitor", "Node Monitor", "Last Heard", "DMR_1701_Gateway") else "http", other["name"])
 
     def test_termon_files_are_recognised_by_name_and_by_content(self):
         m = self.m

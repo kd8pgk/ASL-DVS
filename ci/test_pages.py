@@ -42,7 +42,7 @@ PAGE_CASES = {
     "nodetalker_login": {"server": "nodetalker", "title": "Node Talker", "tabs": NT_TABS, "click": [], "login": True},
     "noderecorder_login": {"server": "noderecorder", "title": "Node Recorder", "tabs": NR_TABS, "click": [], "login": True},
     "nodemon_login": {"server": "nodemon", "title": "Node Monitor", "tabs": NM_TABS, "click": [], "login": True},
-    "dmrgate_login": {"server": "dmrgate", "title": "DMR_1701_Gateway", "tabs": {"tab-radio", "tab-system"}, "click": [], "login": True},
+    "dmrgate_login": {"server": "dmrgate", "title": "DMR_1701_Gateway", "tabs": {"tab-gateway", "tab-radio", "tab-system", "tab-edit"}, "click": [], "login": True},
 }
 
 

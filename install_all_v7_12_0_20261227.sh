@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install_all.sh  v7.11.0  (2026-12-24)
+# install_all.sh  v7.12.0  (2026-12-27)
 
 set -euo pipefail
 
@@ -152,12 +152,14 @@ if [[ -n "${TOOLS_LIST}" ]]; then
         case "${_t}" in
             instmon|dashboard|sysmon|wifimon|44helper|manuals|none) ;;
             nodetalker) INSTALL_NODETALKER=1 ;;
+            lastheard) INSTALL_LASTHEARD=1 ;;
             noderecorder) INSTALL_NODERECORDER=1 ;;
             pibrary) INSTALL_PIBRARY=1 ;;
             nodemon) INSTALL_NODEMON=1 ;;
             piper_dashboard) INSTALL_PIPER_DASHBOARD=1 ;;
             termon) INSTALL_TERMON=1 ;;
-            *) echo "--tools: unknown item '${_t}' (use instmon, dashboard, sysmon, wifimon, 44helper, nodetalker, noderecorder, pibrary, nodemon, piper_dashboard, termon, manuals)" >&2; exit 1 ;;
+            dmrgate) ;;
+            *) echo "--tools: unknown item '${_t}' (use instmon, dashboard, sysmon, wifimon, 44helper, nodetalker, lastheard, noderecorder, pibrary, nodemon, piper_dashboard, termon, dmrgate, manuals)" >&2; exit 1 ;;
         esac
     done
     [[ -z "${ACTION}" ]] && ACTION="components"
@@ -983,20 +985,22 @@ hold_end() {
     return 0
 }
 
-OPT_KEYS=(noderecorder pibrary nodemon piper_dashboard termon)
-declare -A OPT_LABEL=([noderecorder]="Node Recorder" [pibrary]="Pibrary" [nodemon]="Node Monitor" [piper_dashboard]="Pi-Piper TTS" [termon]="Terminal Monitor")
-declare -A OPT_BIN=([noderecorder]="/usr/local/bin/noderecorder.py" [pibrary]="/usr/local/bin/pibrary.py" [nodemon]="/usr/local/bin/nodemon.py" [piper_dashboard]="/usr/local/bin/piper_dashboard.py" [termon]="/usr/local/bin/termon.py")
-declare -A OPT_SERVICE=([noderecorder]="noderecorder" [pibrary]="pibrary" [nodemon]="nodemon" [piper_dashboard]="piper_dashboard" [termon]="termon")
-declare -A OPT_PORT=([noderecorder]=8995 [pibrary]=9000 [nodemon]=7777 [piper_dashboard]=8765 [termon]=7878)
-declare -A OPT_SCHEME=([noderecorder]="https" [pibrary]="http" [nodemon]="http" [piper_dashboard]="http" [termon]="https")
-declare -A OPT_PATTERN=([noderecorder]="noderecorder*.py" [pibrary]="pibrary*.py" [nodemon]="nodemon*.py" [piper_dashboard]="piper_dashboard*.py" [termon]="termon*.py")
-declare -A OPT_LIB=([noderecorder]="${INSTMON_LIBRARY_DIR}/noderecorder" [pibrary]="${INSTMON_LIBRARY_DIR}/pibrary" [nodemon]="${INSTMON_LIBRARY_DIR}/nodemon" [piper_dashboard]="${INSTMON_LIBRARY_DIR}/piper_dashboard" [termon]="${INSTMON_LIBRARY_DIR}/termon")
+OPT_KEYS=(lastheard noderecorder pibrary nodemon piper_dashboard termon dmrgate)
+declare -A OPT_LABEL=([lastheard]="Last Heard" [noderecorder]="Node Recorder" [pibrary]="Pibrary" [nodemon]="Node Monitor" [piper_dashboard]="Pi-Piper TTS" [termon]="Terminal Monitor" [dmrgate]="DMR_1701_Gateway")
+declare -A OPT_BIN=([lastheard]="/usr/local/bin/lastheard.py" [noderecorder]="/usr/local/bin/noderecorder.py" [pibrary]="/usr/local/bin/pibrary.py" [nodemon]="/usr/local/bin/nodemon.py" [piper_dashboard]="/usr/local/bin/piper_dashboard.py" [termon]="/usr/local/bin/termon.py" [dmrgate]="/usr/local/bin/dmrgate.py")
+declare -A OPT_SERVICE=([lastheard]="lastheard" [noderecorder]="noderecorder" [pibrary]="pibrary" [nodemon]="nodemon" [piper_dashboard]="piper_dashboard" [termon]="termon" [dmrgate]="dmrgate")
+declare -A OPT_PORT=([lastheard]=8992 [noderecorder]=8995 [pibrary]=9000 [nodemon]=7777 [piper_dashboard]=8765 [termon]=7878 [dmrgate]=8988)
+declare -A OPT_SCHEME=([lastheard]="https" [noderecorder]="https" [pibrary]="http" [nodemon]="http" [piper_dashboard]="http" [termon]="https" [dmrgate]="https")
+declare -A OPT_PATTERN=([lastheard]="lastheard*.py" [noderecorder]="noderecorder*.py" [pibrary]="pibrary*.py" [nodemon]="nodemon*.py" [piper_dashboard]="piper_dashboard*.py" [termon]="termon*.py" [dmrgate]="dmrgate*.py")
+declare -A OPT_LIB=([lastheard]="${INSTMON_LIBRARY_DIR}/lastheard" [noderecorder]="${INSTMON_LIBRARY_DIR}/noderecorder" [pibrary]="${INSTMON_LIBRARY_DIR}/pibrary" [nodemon]="${INSTMON_LIBRARY_DIR}/nodemon" [piper_dashboard]="${INSTMON_LIBRARY_DIR}/piper_dashboard" [termon]="${INSTMON_LIBRARY_DIR}/termon" [dmrgate]="${INSTMON_LIBRARY_DIR}/dmrgate")
 declare -A OPT_ASK=(
+    [lastheard]="Last Heard is optional: live lists of who is talking on your networks, in the browser (port 8992)."
     [noderecorder]="Node Recorder is optional: it records this node's audio on a schedule (port 8995)."
     [pibrary]="Pibrary is optional: a media library for a USB or SD drive (port 9000)."
     [nodemon]="Node Monitor is optional: the node's registration and links on one page, with link commands (port 7777). Anyone on your LAN who knows the root password can link and unlink the node."
     [piper_dashboard]="Pi-Piper TTS is on by default: text-to-speech in the browser (port 8765). It needs the root password to sign in."
     [termon]="Terminal Monitor is optional: top, htop or btop and a shell in the browser (port 7878). It gives a root shell to anyone on your LAN who knows the password."
+    [dmrgate]="DMR_1701_Gateway is optional: a DMR hotspot (port 8988). It needs a Baofeng DM-1701 with RadioFoundry firmware on this Pi's USB."
 )
 declare -A OPT_EXISTS=() OPT_CHOSEN=()
 
@@ -1008,10 +1012,21 @@ opt_is_installed() {
     svc_active "${OPT_SERVICE[${key}]}"
 }
 
+by_name_only() {
+    [[ "$1" == "dmrgate" ]]
+}
+
 opt_wanted() {
     local key="$1" var="INSTALL_${1^^}"
+    if by_name_only "${key}"; then
+        [[ ",${TOOLS_LIST}," == *",${key},"* ]]
+        return
+    fi
     if [[ "${!var:-}" =~ ^([1yY]|yes|YES|true|TRUE)$ ]]; then
         return 0
+    fi
+    if [[ "${key}" == "piper_dashboard" && "${!var:-}" =~ ^(0|n|no|false)$ ]]; then
+        return 1
     fi
     if [[ "${SUITE}" == "true" && "${key}" != "termon" ]]; then
         return 0
@@ -1036,11 +1051,20 @@ discover_optional() {
         exists=true
     fi
     OPT_EXISTS["${key}"]="${exists}"
+    OPT_CHOSEN["${key}"]=""
+    if [[ "${exists}" != "true" ]] && by_name_only "${key}" && ! opt_wanted "${key}" \
+        && [[ "${ACTION}" != "components" || "${NONINTERACTIVE}" == "true" ]]; then
+        return 0
+    fi
     hdr "${label} — file discovery"
     CHOSEN=""
     if [[ "${exists}" != "true" ]]; then
         if opt_wanted "${key}"; then
-            info "${label} was asked for (INSTALL_${key^^}=1, --suite or --with-termon)"
+            if by_name_only "${key}"; then
+                info "${label} was asked for (--tools)"
+            else
+                info "${label} was asked for (INSTALL_${key^^}=1, --suite or --with-termon)"
+            fi
         elif [[ "${key}" == "piper_dashboard" && "${CORE}" == "true" ]]; then
             want=false
             info "${label} is not part of --core: skipped"
@@ -1082,9 +1106,10 @@ discover_optional() {
     return 0
 }
 
-REG_KEYS=(dashboard sysmon wifimon 44helper pibrary nodetalker noderecorder nodemon termon instmon)
+REG_KEYS=(dashboard sysmon wifimon 44helper pibrary nodetalker lastheard noderecorder piper_dashboard nodemon termon dmrgate instmon)
 LEGACY=false
 ONLY_INSTALLED=false
+DMR_ONLY=false
 STEP_C=false
 STEP_D=false
 RESET_DONE=false
@@ -1113,7 +1138,7 @@ reg_label() {
         44helper) echo "44helper" ;;
         nodetalker) echo "Node Talker" ;;
         instmon) echo "instmon" ;;
-        noderecorder|pibrary|nodemon|piper_dashboard|termon) echo "${OPT_LABEL[$1]}" ;;
+        lastheard|noderecorder|pibrary|nodemon|piper_dashboard|termon|dmrgate) echo "${OPT_LABEL[$1]}" ;;
     esac
 }
 
@@ -1132,7 +1157,7 @@ reg_svc() {
             fi
             ;;
         instmon) echo "${INSTMON_SERVICE}" ;;
-        noderecorder|pibrary|nodemon|piper_dashboard|termon) echo "${OPT_SERVICE[$1]}" ;;
+        lastheard|noderecorder|pibrary|nodemon|piper_dashboard|termon|dmrgate) echo "${OPT_SERVICE[$1]}" ;;
     esac
 }
 
@@ -1144,7 +1169,7 @@ reg_bin() {
         44helper) echo "${HELPER_BIN}" ;;
         nodetalker) echo "${NODELISTEN_BIN}" ;;
         instmon) echo "${INSTMON_BIN}" ;;
-        noderecorder|pibrary|nodemon|piper_dashboard|termon) echo "${OPT_BIN[$1]}" ;;
+        lastheard|noderecorder|pibrary|nodemon|piper_dashboard|termon|dmrgate) echo "${OPT_BIN[$1]}" ;;
     esac
 }
 
@@ -1176,7 +1201,7 @@ reg_port() {
             p="$(conf_port "${ASL_DVS_ETC}/piper_dashboard.conf")"
             echo "${p:-${OPT_PORT[piper_dashboard]}}"
             ;;
-        noderecorder|pibrary) echo "${OPT_PORT[$1]}" ;;
+        lastheard|noderecorder|pibrary|dmrgate) echo "${OPT_PORT[$1]}" ;;
     esac
 }
 
@@ -1204,7 +1229,7 @@ reg_chosen() {
         44helper) echo "${HELPER_CHOSEN:-}" ;;
         nodetalker) echo "${NODELISTEN_CHOSEN:-}" ;;
         instmon) echo "${INSTMON_CHOSEN:-}" ;;
-        noderecorder|pibrary|nodemon|piper_dashboard|termon) echo "${OPT_CHOSEN[$1]:-}" ;;
+        lastheard|noderecorder|pibrary|nodemon|piper_dashboard|termon|dmrgate) echo "${OPT_CHOSEN[$1]:-}" ;;
     esac
 }
 
@@ -1216,7 +1241,7 @@ reg_unchoose() {
         44helper) HELPER_CHOSEN="" ;;
         nodetalker) NODELISTEN_CHOSEN="" ;;
         instmon) INSTMON_CHOSEN="" ;;
-        noderecorder|pibrary|nodemon|piper_dashboard|termon) OPT_CHOSEN["$1"]="" ;;
+        lastheard|noderecorder|pibrary|nodemon|piper_dashboard|termon|dmrgate) OPT_CHOSEN["$1"]="" ;;
     esac
 }
 
@@ -1235,6 +1260,10 @@ tool_allowed() {
             return 0
         fi
         info "$(reg_label "${key}"): not in --tools — left out"
+        return 1
+    fi
+    if [[ "${ONLY_INSTALLED}" == "true" && "${exists}" != "true" && "${DMR_ONLY}" == "true" ]]; then
+        info "$(reg_label "${key}") is not installed — this Pi is a DMR gateway, so it is not added (use Component install or --tools)"
         return 1
     fi
     if [[ "${ONLY_INSTALLED}" == "true" && "${exists}" != "true" ]]; then
@@ -1747,6 +1776,9 @@ plan_left_out() {
     local k out=""
     for k in "${REG_KEYS[@]}"; do
         [[ -z "$(reg_chosen "${k}")" ]] || continue
+        if by_name_only "${k}" && ! reg_installed "${k}"; then
+            continue
+        fi
         out+="${out:+, }$(reg_label "${k}")"
     done
     echo "${out}"
@@ -1910,11 +1942,16 @@ show_menu() {
     echo
     echo "  ${BLD}[1]${RST}  Full first install   ${CYN}the whole suite and the manuals$([[ "${def}" == 1 ]] && echo '  (default)')${RST}"
     echo "  ${BLD}[2]${RST}  Full upgrade         ${CYN}installed tools to the newest build; config kept, nothing added$([[ "${def}" == 2 ]] && echo '  (default)')${RST}"
-    echo "  ${BLD}[3]${RST}  Full replace         ${CYN}reinstall every tool, complete the suite, refresh the manuals, reset${RST}"
+    if [[ "${DMR_ONLY}" == "true" ]]; then
+        echo "  ${BLD}[3]${RST}  Full replace         ${CYN}reinstall the tools on this Pi, refresh the manuals, reset${RST}"
+    else
+        echo "  ${BLD}[3]${RST}  Full replace         ${CYN}reinstall every tool, complete the suite, refresh the manuals, reset${RST}"
+    fi
     echo "  ${BLD}[4]${RST}  Component install    ${CYN}choose tool by tool${RST}"
     echo "  ${BLD}[5]${RST}  Reset only           ${CYN}restart the services and sign everyone out; nothing installed${RST}"
     echo "  ${BLD}[q]${RST}  Quit"
     echo "  Terminal Monitor is never part of a full install; it is asked about on its own."
+    echo "  DMR_1701_Gateway needs its own radio, so it is only in [4]."
     echo
     while true; do
         read -r -p "  Choose [1-5/q] (Enter = ${def}): " ans </dev/tty
@@ -1973,7 +2010,11 @@ apply_action() {
         replace)
             MODE="install"
             ACTION_LABEL="Full replace"
-            [[ "${CORE}" == "true" ]] || SUITE=true
+            if [[ "${DMR_ONLY}" == "true" ]]; then
+                ONLY_INSTALLED=true
+            elif [[ "${CORE}" != "true" ]]; then
+                SUITE=true
+            fi
             AUTO_PICK=true
             FORCE_FETCH=true
             REINSTALL=true
@@ -2060,6 +2101,9 @@ if [[ "${DOWNLOAD_ONLY}" == "true" ]]; then
     download_row "44helper" "44helper" "${HELPER_BIN}" "${HELPER_SERVICE}" "44helper*.py|asl_dvs_m17_44helper*.py" "" "${HELPER_LIB_DIR}" ""
     download_row "nodetalker" "Node Talker" "${NODELISTEN_BIN}" "${NODELISTEN_SERVICE}" "${NODELISTEN_PATTERN}" "" "${NODELISTEN_LIB_DIR}" ""
     for _k in "${OPT_KEYS[@]}"; do
+        if by_name_only "${_k}"; then
+            continue
+        fi
         download_row "${_k}" "${OPT_LABEL[${_k}]}" "${OPT_BIN[${_k}]}" "${OPT_SERVICE[${_k}]}" "${OPT_PATTERN[${_k}]}" "" "${OPT_LIB[${_k}]}" ""
     done
     echo
@@ -2110,6 +2154,10 @@ if [[ "${_dash_exists}" == "true" || "${_sysmon_exists}" == "true" \
     _any_installed=true
     FRESH=false
 fi
+if [[ "${SUITE}" != "true" && "${CORE}" != "true" && "${_dash_exists}" != "true" && "${_sysmon_exists}" != "true" \
+      && "${_helper_exists}" != "true" && "${_nodelisten_exists}" != "true" ]] && opt_is_installed dmrgate; then
+    DMR_ONLY=true
+fi
 if [[ -n "${ACTION}" ]]; then
     if [[ "${ACTION}" == "first" && "${FRESH}" != "true" ]]; then
         die "--action=first: tools are already installed here — use --action=upgrade or --action=replace"
@@ -2138,11 +2186,14 @@ if [[ "${FRESH}" != "true" ]]; then
     if [[ "${LEGACY}" == "true" ]]; then
         MODE="update"
         info "Non-interactive: existing installation detected — defaulting to 'update' (config preserved, services restarted)"
+        if [[ "${DMR_ONLY}" == "true" ]]; then
+            ONLY_INSTALLED=true
+        fi
     fi
 elif [[ "${LEGACY}" == "true" ]]; then
     info "No existing installation found — proceeding with fresh install"
     MODE="install"
-    _suite_list="Dashboard, SysMon, wifimon, 44helper, Node Talker, Node Recorder, Pibrary and Node Monitor"
+    _suite_list="Dashboard, SysMon, wifimon, 44helper, Node Talker, Last Heard, Node Recorder, Pibrary, Node Monitor and Pi-Piper"
     if [[ "${CORE}" == "true" ]]; then
         SUITE=false
         info "--core: the Dashboard, SysMon, wifimon and 44helper; the optional tools only when asked for"
@@ -2363,11 +2414,11 @@ fi
 if [[ -z "${INSTMON_CHOSEN}" && -z "${DASH_CHOSEN}" && -z "${SYSMON_CHOSEN}" \
       && -z "${WIFIMON_CHOSEN}" && -z "${HELPER_CHOSEN}" && -z "${NODELISTEN_CHOSEN}" ]] && ! opt_any_chosen; then
     if [[ "${DOWNLOAD}" != "true" ]]; then
-        die "Nothing to install — no instmon, dashboard, sysmon, wifimon, 44helper, Node Talker, Node Recorder, Pibrary, Node Monitor or Terminal Monitor files found (offline: nothing downloaded)."
+        die "Nothing to install — no instmon, dashboard, sysmon, wifimon, 44helper, Node Talker, Last Heard, Node Recorder, Pibrary, Node Monitor, Pi-Piper, Terminal Monitor or DMR_1701_Gateway files found (offline: nothing downloaded)."
     elif [[ "${FETCH_STATE}" == "failed" ]]; then
         die "Nothing to install — no files found here, and the download from GitHub failed."
     fi
-    die "Nothing to install — no instmon, dashboard, sysmon, wifimon, 44helper, Node Talker, Node Recorder, Pibrary, Node Monitor or Terminal Monitor files found."
+    die "Nothing to install — no instmon, dashboard, sysmon, wifimon, 44helper, Node Talker, Last Heard, Node Recorder, Pibrary, Node Monitor, Pi-Piper, Terminal Monitor or DMR_1701_Gateway files found."
 fi
 
 hdr "Up-to-date check"

@@ -118,7 +118,9 @@ PY_COPIES = (
         "Handler._read_json", "Handler.do_GET", "Handler.do_POST", "Handler.get_page", "Handler.get_health",
         "_write_launcher", "_systemctl", "_replace_link", "install_service")),
     ("dmrgate", "nodetalker", (
-        "_read_cpu_times", "pi_read_temp", "pi_read_throttled", "pi_flags")),
+        "_read_cpu_times", "pi_read_temp", "pi_read_throttled", "pi_flags", "_label", "_server_key", "_mode_of",
+        "_clean_tg", "dstar_tune_str", "_norm_m17_fav", "_norm_gain", "_norm_gain_opt", "_norm_fav",
+        "_norm_fav_core", "_norm_net", "nets_public", "fav_target", "fav_name", "parse_fav_conf")),
     ("dmrgate", "nodemon", (
         "system_power",)),
     ("dmrgate", "sysmon_pi02w", (
