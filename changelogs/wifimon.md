@@ -1,6 +1,20 @@
 # wifimon changelog
 
-Current file: `wifimon_v5_70_0_20261224.py`. Newest entries first.
+Current file: `wifimon_v5_71_0_20261226.py`. Newest entries first.
+
+## 5.71.0 (2026-12-26)
+
+- **Aim the antenna** (Status tab). Start shows the signal once a second in large figures while an antenna is turned, with a bar, a mark at the best reading so far, the band and channel, and the receive and send speed. When the node is not connected it shows the strongest saved network it hears, starting with the last good one, and updates every few seconds. It stops when you leave the tab, and nothing is kept.
+- **5 GHz** (Networks tab). A switch, off by default, that moves the link from 2.4 GHz to 5 GHz when 5 GHz is strong enough here: -65, -70 (default) or -75 dBm. The 5 GHz network can have the same name as now or be another saved network.
+  - It listens every 5 minutes, and only while nothing but light traffic is passing. After 3 good checks a minute apart it waits for a quiet moment, moves, and tests the link for a minute.
+  - It goes back to 2.4 GHz when 5 GHz does not join, is slower, loses checks, or fades 10 dB below the chosen level for 30 seconds. The next try waits 30 minutes, doubling up to 4 hours.
+  - The saved networks are not changed. The move uses a temporary copy of the NetworkManager profile that is kept in memory, does not join by itself, and is gone after a reboot; if anything goes wrong NetworkManager uses the saved profile. The copies are left out of the list of saved networks.
+  - A network set to 2.4 GHz only in its Options is left alone. It keeps out of the way of a connect, a reconnect, a change waiting to be kept, the hotspot and aiming.
+  - **Check now** only listens, and says what it hears.
+  - It needs NetworkManager and an adapter that can use 5 GHz. The Pi Zero 2 W's own WiFi is 2.4 GHz only, and there the card says so.
+- **Reset** on the System tools and Driver check cards, shown when an install or a driver job failed or was cut off. It asks first, finishes or removes what was left half done, deletes partly downloaded packages and clears the output. Installed tools stay, and a firmware package is never removed. Before this, a broken install made every later one refuse to start.
+- The two package jobs share one runner and one watcher.
+- New tests: `ci/test_wifimon_band.py` and `ci/test_wifimon_reset.py`.
 
 ## 5.70.0 (2026-12-24)
 

@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import unquote as urllib_unquote, urlsplit
 
-APP_VERSION = "5.70.0"
+APP_VERSION = "5.71.0"
 
 INTERFACE                 = "wlan0"
 PING_TARGET               = "8.8.8.8"
@@ -86,6 +86,21 @@ HW_WATCHDOG_SECS      = 15
 LOOP_STALL_SECS       = 180
 
 DEVMODE_CHECK_SECS    = 10
+
+BAND_TICK_SECS        = 5
+BAND_LISTEN_SECS      = 300
+BAND_GOOD_SECS        = 60
+BAND_GOOD_CHECKS      = 3
+BAND_JOIN_SECS        = 30
+BAND_TEST_CHECKS      = 12
+BAND_LOST_LIMIT       = 3
+BAND_FADE_DB          = 10
+BAND_WEAK_TICKS       = 6
+BAND_RETRY_SECS       = 1800
+BAND_RETRY_MAX_SECS   = 4 * 3600
+BAND_QUIET_SECS       = 10
+BAND_QUIET_PPS        = 8
+BAND_BURST            = 10
 
 CONFIG_DIR  = "/etc/asl_dvs/wifimon"
 LEGACY_CONFIG_DIR = "/etc/wifimon"
@@ -3709,6 +3724,7 @@ def _build_status() -> Dict[str, object]:
         "log_seq": _activity_since(1 << 62)["seq"],
         "reports_stamp": _reports_stamp(),
         "hotspot": _hotspot_public(),
+        "band5": _band_public(),
         "last_report": _last_report_banner(),
         "alerts": _alerts_public(),
         "tunnel_guard": _tg_public(),
@@ -4460,7 +4476,8 @@ def _nm_wifi_profiles() -> List[Dict[str, object]]:
             cur["powersave"] = _powersave_code(value)
         elif key in _OPTION_KEYS:
             cur[key] = "" if value.strip() == "--" else value.strip()
-    return [p for p in out if p.get("ssid") and p.get("uuid") and p.get("802-11-wireless.mode") != "ap"]
+    return [p for p in out if p.get("ssid") and p.get("uuid") and p.get("802-11-wireless.mode") != "ap"
+            and p.get("name") not in _BAND_COPIES.values()]
 
 def _scan_from_lines(lines: List[List[str]]) -> List[Dict[str, object]]:
     best: Dict[str, Dict[str, object]] = {}
@@ -5969,6 +5986,420 @@ def _has_5ghz() -> Optional[bool]:
     _has_5ghz_cache[INTERFACE] = result
     return result
 
+_BAND_COPIES = {"a": "WifiMon 5 GHz", "bg": "WifiMon 2.4 GHz"}
+_BAND_LEVELS = (-65, -70, -75)
+_band_cfg: Dict[str, object] = {"on": False, "at": -70, "net": "", "back": ""}
+_band: Dict[str, object] = {"state": "idle", "note": "", "heard": None, "hits": 0, "due": 0.0, "retry": 0.0,
+                            "fails": 0, "weak": 0, "lost": 0, "since": 0.0}
+_band_traffic: Dict[str, object] = {"at": None, "packets": None, "busy_at": 0.0}
+_band_ask = threading.Event()
+_band_wake = threading.Event()
+_aim_at: Dict[str, float] = {"read": -1e9, "scan": -1e9}
+
+def _pct_to_dbm(pct: int) -> int:
+    return int(round(-40 - (100 - max(0, min(100, pct))) * 0.6))
+
+def _air_list() -> List[Dict[str, object]]:
+    lines = _nm_scan_lines() if _nm_on() else _wpa_scan_lines(None) if _wifi_backend() == "wpa_cli" else []
+    exact: Dict[str, float] = {}
+    mac = ""
+    for line in _run_text(["iw", "dev", INTERFACE, "scan", "dump"], timeout=8).splitlines():
+        m = re.match(r"BSS ([0-9a-fA-F:]{17})", line)
+        if m:
+            mac = m.group(1).lower()
+        elif mac and line.strip().startswith("signal:"):
+            level = _first_num(line.partition(":")[2])
+            if level is not None and level < 0:
+                exact[mac] = level
+            mac = ""
+    out: List[Dict[str, object]] = []
+    for f in lines:
+        band, channel = _freq_band_channel(_first_int(f[4]))
+        bssid = f[2].strip().lower()
+        if band and (not exact or bssid in exact):
+            out.append({"ssid": f[1], "bssid": bssid, "band": band, "channel": channel,
+                        "signal": int(round(exact[bssid])) if bssid in exact else _pct_to_dbm(_first_int(f[5]) or 0)})
+    return sorted(out, key=lambda a: -int(a["signal"]))
+
+def _link_now() -> Dict[str, object]:
+    iw = _parse_iw_link(_run_text(["iw", "dev", INTERFACE, "link"]))
+    proc = _parse_proc_wireless(_read_text("/proc/net/wireless") or "", INTERFACE)
+    linked = iw.get("linked")
+    if linked is None:
+        linked = _has_carrier()
+    band, channel = _freq_band_channel(iw.get("freq_mhz"))
+    signal_dbm = iw.get("signal_dbm")
+    if signal_dbm is None:
+        signal_dbm = proc.get("proc_signal_dbm")
+    return {"linked": bool(linked), "ssid": iw.get("ssid_iw"), "band": band if linked else None,
+            "channel": channel if linked else None,
+            "signal": int(round(float(signal_dbm))) if linked and signal_dbm is not None else None,
+            "rx": iw.get("rx_bitrate"), "tx": iw.get("tx_bitrate"),
+            "speed": max(float(iw.get("rx_bitrate") or 0), float(iw.get("tx_bitrate") or 0))}
+
+def _aim_public() -> Dict[str, object]:
+    _aim_at["read"] = time.monotonic()
+    link = _link_now()
+    if link["linked"]:
+        if link["signal"] is None:
+            return {"ok": False, "message": "The WiFi driver doesn't report a signal."}
+        return dict(link, ok=True, joined=True, ssid=link["ssid"] or _current_ssid())
+    if _wifi_backend() is None:
+        return {"ok": False, "message": "Not connected. Aiming without a connection needs NetworkManager or wpa_supplicant."}
+    if time.monotonic() - _aim_at["scan"] > 4 and _action_lock.acquire(blocking=False):
+        try:
+            _aim_at["scan"] = time.monotonic()
+            if _nm_on():
+                _nmcli_ok(["device", "wifi", "rescan", "ifname", INTERFACE], timeout=10)
+            else:
+                _wpa_cli_ok(["scan"])
+        finally:
+            _action_lock.release()
+    saved = {str(n["ssid"]) for n in _conf_networks()}
+    if _nm_on():
+        saved |= {str(p["ssid"]) for p in _nm_wifi_profiles()}
+    with _state_lock:
+        last = _wd["last_good_ssid"]
+    heard = [a for a in _air_list() if a["ssid"] in saved]
+    best = next((a for a in heard if a["ssid"] == last), None) or (heard[0] if heard else None)
+    if best is None:
+        return {"ok": False, "message": "Not connected, and no saved network is heard in this direction."}
+    return {"ok": True, "joined": False, "ssid": best["ssid"], "signal": best["signal"], "band": best["band"],
+            "channel": best["channel"], "rx": None, "tx": None}
+
+def _band_note(text: str, say: bool = False) -> None:
+    _band["note"] = text
+    if say:
+        log.info("5 GHz: %s", text)
+
+def _band_save(**changes: object) -> None:
+    _band_cfg.update(changes)
+    try:
+        _save_state({"band5": dict(_band_cfg)})
+    except OSError as e:
+        log.warning("Couldn't save the 5 GHz settings: %s", e)
+
+def _band_load() -> None:
+    try:
+        data = json.loads(_section_text("settings", STATE_FILE) or "{}")
+    except ValueError:
+        return
+    saved = data.get("band5") if isinstance(data, dict) else None
+    if not isinstance(saved, dict):
+        return
+    if isinstance(saved.get("on"), bool):
+        _band_cfg["on"] = saved["on"]
+    if saved.get("at") in _BAND_LEVELS:
+        _band_cfg["at"] = saved["at"]
+    for key in ("net", "back"):
+        if isinstance(saved.get(key), str) and len(saved[key]) <= 64:
+            _band_cfg[key] = saved[key]
+
+def _band_public() -> Dict[str, object]:
+    why = ""
+    if not _nm_on():
+        why = "Moving between 2.4 and 5 GHz needs NetworkManager (nmcli), which isn't running on this node."
+    elif _has_5ghz_cache.get(INTERFACE) is False:
+        why = (f"{INTERFACE} can't use 5 GHz. The Pi Zero 2 W's own WiFi is 2.4 GHz only; a dual-band USB adapter "
+               "can be picked on the Devices tab.")
+    left = float(_band["retry"]) - time.monotonic()
+    return {"available": not why, "why": why, "on": _band_cfg["on"], "at": _band_cfg["at"], "net": _band_cfg["net"],
+            "levels": list(_BAND_LEVELS), "state": _band["state"], "note": _band["note"], "heard": _band["heard"],
+            "busy": _band_ask.is_set() or _band["state"] in ("try", "back"), "retry_in": round(left) if left > 0 else None}
+
+def _band_copies() -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for line in _run_text(["nmcli", "-t", "-f", "UUID,NAME,TYPE,ACTIVE", "connection", "show"]).splitlines():
+        f = _nmcli_split(line)
+        if len(f) >= 4 and f[2] == "802-11-wireless" and f[1] in _BAND_COPIES.values():
+            out.append((f[0], f[3]))
+    return out
+
+def _band_tidy() -> None:
+    for con_uuid, active in _band_copies():
+        if active != "yes":
+            _nmcli_ok(["connection", "delete", "uuid", con_uuid])
+
+def _band_copy(ssid: str, band: str) -> Tuple[Optional[str], str]:
+    profiles = _profiles_for(ssid)
+    if not profiles:
+        return None, f"{ssid} has no NetworkManager profile"
+    before = {u for u, _active in _band_copies()}
+    ok, msg = _nmcli_ok(["connection", "clone", "--temporary", "uuid", str(profiles[0]["uuid"]), _BAND_COPIES[band]])
+    fresh = next((u for u, _active in _band_copies() if u not in before), None)
+    if not ok or fresh is None:
+        return None, msg or "NetworkManager couldn't copy the profile"
+    args = ["connection", "modify", "--temporary", "uuid", fresh, "connection.autoconnect", "no",
+            "802-11-wireless.band", band, "802-11-wireless.bssid", ""]
+    mac = _read_sys("address") or ""
+    if ssid == _current_ssid() and re.match(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", mac):
+        args += ["802-11-wireless.cloned-mac-address", mac]
+    ok, msg = _nmcli_ok(args)
+    if not ok:
+        _nmcli_ok(["connection", "delete", "uuid", fresh])
+        return None, msg
+    return fresh, ""
+
+def _band_up(con_uuid: str) -> Tuple[bool, str]:
+    return _nmcli_ok(["--wait", str(BAND_JOIN_SECS), "connection", "up", "uuid", con_uuid, "ifname", INTERFACE],
+                     timeout=BAND_JOIN_SECS + 10)
+
+def _band_answers() -> bool:
+    if _ping_once(PING_TARGET)[0]:
+        return True
+    gateway = _get_gateway()
+    return bool(gateway) and _ping_once(str(gateway))[0]
+
+def _band_burst() -> Tuple[bool, float]:
+    host = _get_gateway()
+    if host:
+        _run_text(["ping", "-q", "-c", str(BAND_BURST), "-i", "0.2", "-s", "1400", "-W", str(PING_TIMEOUT),
+                   "-I", INTERFACE, str(host)], timeout=PING_TIMEOUT + 5)
+    link = _link_now()
+    return link["band"] == "5 GHz" and _band_answers(), float(link["speed"])
+
+def _band_quiet(now: float) -> bool:
+    rx, tx = _to_int(_read_sys("statistics/rx_packets")), _to_int(_read_sys("statistics/tx_packets"))
+    packets = (None if rx is None else rx - (_to_int(_read_sys("statistics/multicast")) or 0), tx)
+    at, old = _band_traffic["at"], _band_traffic["packets"]
+    _band_traffic.update(at=now, packets=packets)
+    if None in packets or at is None or old is None or now <= float(at):
+        _band_traffic["busy_at"] = now
+        return False
+    pace = max((packets[i] - old[i]) / (now - float(at)) for i in (0, 1))
+    if pace >= BAND_QUIET_PPS or pace < 0:
+        _band_traffic["busy_at"] = now
+    return now - float(_band_traffic["busy_at"]) >= BAND_QUIET_SECS
+
+def _band_free() -> bool:
+    with _change_lock:
+        waiting = _pending is not None or (_job is not None and _job["state"] == "running")
+    aiming = time.monotonic() - _aim_at["read"] < 2 * BAND_TICK_SECS
+    return not (waiting or aiming or _reconnecting or _hotspot_active() or _grace_remaining() > 0)
+
+def _band_listen(ssid: str, count: bool) -> Optional[Dict[str, object]]:
+    _nmcli_ok(["device", "wifi", "rescan", "ifname", INTERFACE], timeout=15)
+    _shutdown_event.wait(6)
+    five = [a for a in _air_list() if a["band"] == "5 GHz"]
+    best = next((a for a in five if a["ssid"] == ssid), None)
+    _band["heard"] = best["signal"] if best else None
+    if best is None:
+        _band["hits"] = 0
+        _band_note(f'"{ssid}" is not heard on 5 GHz. ' + (
+            f"{len(five)} other 5 GHz signal(s) are, so the adapter and antenna do receive it." if five else
+            "No 5 GHz signal is heard at all: the antenna or the adapter may be for 2.4 GHz only."))
+        return None
+    heard = f'"{ssid}" is heard on 5 GHz at {best["signal"]} dBm'
+    if int(best["signal"]) < int(_band_cfg["at"]):
+        _band["hits"] = 0
+        _band_note(f'{heard}. It moves at {_band_cfg["at"]} or better.')
+    elif not count:
+        _band_note(f"{heard}: strong enough.")
+    else:
+        _band["hits"] = int(_band["hits"]) + 1
+        _band_note(f'{heard}: strong enough, {min(BAND_GOOD_CHECKS, int(_band["hits"]))} of {BAND_GOOD_CHECKS} checks.')
+    return best
+
+def _band_return(why: str) -> None:
+    now = time.monotonic()
+    long_stay = _band["state"] == "on" and now - float(_band["since"]) >= BAND_RETRY_SECS
+    _band["fails"] = 1 if long_stay else int(_band["fails"]) + 1
+    wait = min(BAND_RETRY_MAX_SECS, BAND_RETRY_SECS * 2 ** (int(_band["fails"]) - 1))
+    back = str(_band_cfg["back"])
+    _band.update(state="back", hits=0, weak=0, lost=0, retry=now + wait)
+    _band_note(f'Going back to "{back}" on 2.4 GHz: {why}.', True)
+    _grace_start("going back to 2.4 GHz")
+    con_uuid, msg = _band_copy(back, "bg")
+    ok = False
+    if con_uuid:
+        ok, msg = _band_up(con_uuid)
+    if not ok:
+        log.warning("5 GHz: 2.4 GHz only didn't work (%s), using the saved profile as it is", msg)
+        profiles = _profiles_for(back)
+        if profiles:
+            ok, msg = _band_up(str(profiles[0]["uuid"]))
+    _band["state"] = "idle"
+    after = f"Not trying 5 GHz again for {wait // 60} minutes."
+    if ok and _link_now()["band"] == "5 GHz":
+        _band_note(f'Still on "{back}" at 5 GHz: {why}, but 2.4 GHz did not join. Leaving it alone for {wait // 60} minutes.', True)
+    elif ok:
+        _band_note(f'Back on "{back}": {why}. {after}', True)
+    else:
+        _band_note(f'Could not go back to "{back}" ({msg}). The WiFi watchdog takes it from here. {after}', True)
+    _band_tidy()
+
+def _band_test(before: float) -> str:
+    lost, speed = 0, 0.0
+    for _i in range(BAND_TEST_CHECKS):
+        if _shutdown_event.wait(BAND_TICK_SECS - 2):
+            return ""
+        answers, now_speed = _band_burst()
+        speed = max(speed, now_speed)
+        if not answers:
+            lost += 1
+            if lost >= BAND_LOST_LIMIT:
+                return "checks were lost on 5 GHz"
+    if speed and speed < before:
+        return f"5 GHz was slower, {speed:g} Mbit/s against {before:g}"
+    _band_note(f"On 5 GHz since {time.strftime('%H:%M')}" + (
+        f": {speed:g} Mbit/s, it was {before:g} on 2.4 GHz." if speed and before else "."), True)
+    return ""
+
+def _band_move(target: str, back: str, best: Dict[str, object], link: Dict[str, object]) -> None:
+    _band.update(state="try", hits=0, weak=0, lost=0, since=time.monotonic())
+    _band_save(back=back)
+    _band_note(f'Moving to "{target}" on 5 GHz ({best["signal"]} dBm; 2.4 GHz was {link["signal"]} dBm).', True)
+    before = max(_band_burst()[1] for _i in range(3))
+    _grace_start("moving to 5 GHz")
+    con_uuid, msg = _band_copy(target, "a")
+    if con_uuid is None:
+        _band.update(state="idle", retry=time.monotonic() + BAND_RETRY_SECS)
+        _band_note(f"Couldn't move to 5 GHz: {msg}. The link stays on 2.4 GHz.", True)
+        return
+    ok, msg = _band_up(con_uuid)
+    why = _band_test(before) if ok else "it did not join" + (f" ({msg})" if msg else "")
+    if why:
+        _band_return(why)
+    else:
+        _band.update(state="on", since=time.monotonic())
+        _band_tidy()
+
+def _band_locked(work) -> None:
+    if not _action_lock.acquire(blocking=False):
+        return
+    if not _band_free():
+        _action_lock.release()
+        return
+    try:
+        work()
+    except Exception:
+        log.exception("Changing the WiFi band failed")
+        _band.update(state="idle", hits=0, retry=time.monotonic() + BAND_RETRY_SECS)
+        _band_note("The change hit an unexpected error. The log on the System & log tab says more.")
+    finally:
+        if _grace_remaining() > 0:
+            _grace_clear()
+        _action_lock.release()
+        _slow_refresh.set()
+
+def _band_watch(link: Dict[str, object]) -> None:
+    if not _band_cfg["on"]:
+        _band.update(state="idle", weak=0, lost=0)
+        _band_note("Off. The link stays on 5 GHz until it reconnects." if link["band"] == "5 GHz" else "")
+        return
+    if not _band_free():
+        _band.update(weak=0, lost=0)
+        return
+    if link["linked"] and link["band"] in ("2.4 GHz", "6 GHz"):
+        _band.update(state="idle", hits=0, weak=0, lost=0, retry=time.monotonic() + BAND_RETRY_SECS)
+        _band_note(f"NetworkManager went back to {link['band']} by itself.", True)
+        _band_tidy()
+        return
+    with _state_lock:
+        answers = _wd["connected"] is not False
+    _band["lost"] = 0 if link["linked"] and answers else int(_band["lost"]) + 1
+    faded = link["signal"] is not None and int(link["signal"]) < int(_band_cfg["at"]) - BAND_FADE_DB
+    _band["weak"] = int(_band["weak"]) + 1 if faded else 0
+    if int(_band["lost"]) >= BAND_LOST_LIMIT:
+        _band_locked(lambda: _band_return("the connection was lost"))
+    elif int(_band["weak"]) >= BAND_WEAK_TICKS:
+        _band_locked(lambda: _band_return(f"the signal faded to {link['signal']} dBm"))
+
+def _band_adopt(ssid: str) -> None:
+    saved = {str(p["ssid"]) for p in _nm_wifi_profiles() if p.get("802-11-wireless.band") != "a"}
+    back = str(_band_cfg["back"])
+    if back not in saved or not any(active == "yes" for _u, active in _band_copies()):
+        low = [a for a in _air_list() if a["band"] == "2.4 GHz" and a["ssid"] in saved]
+        back = str((next((a for a in low if a["ssid"] == ssid), None) or (low[0] if low else {"ssid": ""}))["ssid"])
+    if not back:
+        _band["due"] = time.monotonic() + BAND_LISTEN_SECS
+        _band_note("On 5 GHz already. No saved network is heard on 2.4 GHz to go back to.")
+        return
+    _band.update(state="on", hits=0, weak=0, lost=0, since=time.monotonic())
+    if back != _band_cfg["back"]:
+        _band_save(back=back)
+    _band_note(f'On 5 GHz already. It goes back to "{back}" on 2.4 GHz if this fades.', True)
+
+def _band_hunt(target: str, ssid: str, ask: bool, link: Dict[str, object]) -> None:
+    profiles = _profiles_for(target)
+    if not profiles or profiles[0].get("802-11-wireless.band") == "bg":
+        _band["hits"] = 0
+        _band_note(f'"{target}" is set to 2.4 GHz only in its Options.' if profiles else
+                   f'"{target}" has no NetworkManager profile, so WifiMon can\'t move it.')
+        return
+    best = _band_listen(target, count=not ask)
+    if best is None or ask or not _band_cfg["on"] or int(_band["hits"]) < BAND_GOOD_CHECKS:
+        return
+    left = float(_band["retry"]) - time.monotonic()
+    if left > 0:
+        _band_note(f'"{target}" is strong enough on 5 GHz ({best["signal"]} dBm). '
+                   f"The next try is in {int(left) // 60 + 1} minutes.")
+    elif not _band_quiet(time.monotonic()):
+        _band_note(f'"{target}" is strong enough on 5 GHz. Waiting for a quiet moment to move.')
+    else:
+        _band_move(target, ssid, best, link)
+
+def _band_tick() -> None:
+    now = time.monotonic()
+    ask = _band_ask.is_set()
+    if _band["state"] != "on" and not _band_cfg["on"] and not ask:
+        return
+    if not _nm_on() or _has_5ghz() is False:
+        _band_ask.clear()
+        return
+    quiet = _band_quiet(now)
+    link = _link_now()
+    if _band["state"] == "on":
+        _band_ask.clear()
+        _band_watch(link)
+        return
+    if not _band_free():
+        _band_ask.clear()
+        return
+    with _state_lock:
+        answers = _wd["connected"] is not False
+    ssid = str(_current_ssid() or "") if link["linked"] else ""
+    if not ssid or not answers or link["band"] != "2.4 GHz":
+        _band["hits"] = 0
+        _band_ask.clear()
+        if not ssid or not answers:
+            if ask:
+                _band_note("Connect on 2.4 GHz first.")
+        elif link["band"] is None:
+            _band_note("Can't tell which band the link is on. This needs iw (System tools card).")
+        elif not _band_cfg["on"] or link["band"] != "5 GHz":
+            _band_note(f"The link is on {link['band']} already.")
+        elif now >= max(float(_band["due"]), float(_band["retry"])):
+            _band_adopt(ssid)
+        elif ask:
+            _band_note("The link is on 5 GHz already.")
+        return
+    if not ask and now < float(_band["due"]):
+        return
+    if not ask and not quiet:
+        if int(_band["hits"]) >= BAND_GOOD_CHECKS:
+            _band_note(f'"{_band_cfg["net"] or ssid}" is strong enough on 5 GHz. Waiting for a quiet moment to move.')
+        return
+    _band_locked(lambda: _band_hunt(str(_band_cfg["net"]) or ssid, ssid, ask, link))
+    _band_ask.clear()
+    _band["due"] = time.monotonic() + (BAND_GOOD_SECS if int(_band["hits"]) else BAND_LISTEN_SECS)
+
+def _band_loop() -> None:
+    try:
+        if _nm_on():
+            _band_tidy()
+    except Exception:
+        log.exception("Couldn't tidy the temporary band profiles")
+    while not _shutdown_event.is_set():
+        _band_wake.wait(BAND_TICK_SECS)
+        _band_wake.clear()
+        if _shutdown_event.is_set():
+            return
+        try:
+            _band_tick()
+        except Exception:
+            log.exception("5 GHz pass failed -- continuing with the next pass")
+
 def _split_list(value: str) -> List[str]:
     return [v for v in re.split(r"[,\s]+", value or "") if v]
 
@@ -6062,9 +6493,11 @@ def _changed_options(prof: Dict[str, object], props: Dict[str, str]) -> Dict[str
     return {k: v for k, v in props.items() if _norm_opt(k, prof.get(k)) != _norm_opt(k, v)}
 
 def _nm_active_uuid() -> Optional[str]:
-    for line in _run_text(["nmcli", "-t", "-f", "UUID,DEVICE", "connection", "show", "--active"]).splitlines():
+    for line in _run_text(["nmcli", "-t", "-f", "UUID,DEVICE,NAME", "connection", "show", "--active"]).splitlines():
         f = _nmcli_split(line)
-        if len(f) >= 2 and f[1] == INTERFACE:
+        if len(f) >= 3 and f[1] == INTERFACE:
+            if f[2] in _BAND_COPIES.values():
+                return next((str(p["uuid"]) for p in _profiles_for(str(_current_ssid() or ""))), None)
             return f[0]
     return None
 
@@ -6112,6 +6545,7 @@ def _country_apply(code: str) -> Tuple[bool, str, Optional[str]]:
                                                 f"options cfg80211 ieee80211_regdom={code}\n")
         except OSError as e:
             return False, f"set for now, but couldn't save it for the next boot: {e}", _reg_country()
+    _has_5ghz_cache.clear()
     if _wifi_backend() == "wpa_cli":
         for conf in WPA_CONFS:
             txt = _read_text(conf)
@@ -6726,7 +7160,6 @@ def _log_safe(text: object) -> str:
 import ipaddress
 
 _INSTALL_DIR = "/run/wifimon"
-_INSTALL_LOG = os.path.join(_INSTALL_DIR, "install.log")
 _INSTALL_TIMEOUT = 1800
 _NM_WARN = ("Installing NetworkManager on a node that gets its network another way (ifupdown, dhcpcd or "
             "systemd-networkd) can change how the node joins WiFi and may cut you off.")
@@ -6760,7 +7193,6 @@ _INSTALL_TOOLS: Dict[str, Dict[str, object]] = {
 _INSTALL_GROUPS = ("required", "manager", "recommended", "optional")
 _INSTALL_ALL_GROUPS = ("required", "recommended")
 _fw_cache: Dict[str, object] = {"at": -1e9, "name": "none"}
-_INSTALL_STATE_LOCK = threading.Lock()
 _INSTALL_STATE: Dict[str, object] = {"tool": None, "running": False, "rc": None,
                                      "started": 0.0, "message": ""}
 LANSCAN_PORTS = (
@@ -7041,11 +7473,13 @@ def _drv_public() -> Dict[str, object]:
             _DRV_CACHE["at"] = now
         return dict(_DRV_CACHE["data"])
 
-_DRVJ_LOG = os.path.join(_INSTALL_DIR, "drivers.log")
-_DRVJ_UNIT = "wifimon-drivers"
-_DRVJ_TIMEOUT = 1800
-_DRVJ_LOCK = threading.Lock()
 _DRVJ: Dict[str, object] = {"mode": None, "running": False, "rc": None, "started": 0.0, "message": ""}
+_JOB_LOCK = threading.Lock()
+_JOB_NEW = "Packages: "
+_JOBS: Dict[str, Dict[str, object]] = {
+    "install": {"log": os.path.join(_INSTALL_DIR, "install.log"), "unit": "wifimon-install", "state": _INSTALL_STATE},
+    "drivers": {"log": os.path.join(_INSTALL_DIR, "drivers.log"), "unit": "wifimon-drivers", "state": _DRVJ},
+}
 _DRV_ALLOWED = frozenset(p for _, pkgs in DRV_FIRMWARE for p in pkgs)
 
 _APT_STATUS_RE = re.compile(r"^(?:dlstatus|pmstatus):[^:]*:(\d+)(?:\.\d+)?:")
@@ -7076,15 +7510,122 @@ def _job_view(path: str, job: Dict[str, object], raw: str) -> Tuple[Dict[str, ob
     job["bar"] = bar
     return job, "\n".join(lines)[-16000:]
 
-def _drvj_read_log() -> str:
+def _job_log(path: str) -> str:
     try:
-        with open(_DRVJ_LOG, "rb") as f:
+        with open(path, "rb") as f:
             f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - 65536))
+            f.seek(max(0, f.tell() - 65536))
             return f.read().decode("utf-8", "replace")
     except OSError:
         return ""
+
+def _job_new_log(path: str, first: str) -> None:
+    os.makedirs(_INSTALL_DIR, mode=0o700, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(first + "\n")
+
+def _job_spawn(kind: str, cmd: str) -> str:
+    path, unit = _JOBS[kind]["log"], _JOBS[kind]["unit"]
+    subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
+    subprocess.run(["systemctl", "reset-failed", unit], capture_output=True, timeout=30)
+    start = subprocess.run(["systemd-run", f"--unit={unit}", "-p", "RemainAfterExit=yes",
+                            "-p", f"StandardOutput=append:{path}", "-p", f"StandardError=append:{path}",
+                            "--setenv=DEBIAN_FRONTEND=noninteractive", "/bin/sh", "-c", cmd + "; echo WIFIMON_RC=$?"],
+                           capture_output=True, text=True, timeout=30)
+    return "" if start.returncode == 0 else "Could not start the job: " + (start.stderr or start.stdout).strip()
+
+def _job_watch(kind: str, reset: bool = False) -> None:
+    path, unit, state = _JOBS[kind]["log"], _JOBS[kind]["unit"], _JOBS[kind]["state"]
+    rc = None
+    message = ""
+    t0 = time.time()
+    try:
+        while True:
+            time.sleep(2)
+            if reset or kind == "drivers":
+                _grace_start("package job running")
+            found = re.findall(r"WIFIMON_RC=(\d+)", _job_log(path))
+            if found:
+                rc = int(found[-1])
+                message = "Finished OK." if rc == 0 else f"Failed (exit {rc}). See the output."
+                break
+            if time.time() - t0 > 10:
+                st = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", unit],
+                                    capture_output=True, text=True, timeout=10).stdout.strip()
+                if st in ("inactive", "failed"):
+                    message = "The job ended without a result."
+                    break
+            if time.time() - t0 > _INSTALL_TIMEOUT:
+                subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
+                message = "Timed out. The job was stopped."
+                break
+        if reset and rc == 0:
+            open(path, "w").close()
+            message = "Reset done. You can start again."
+        elif reset:
+            message = "The reset could not finish. The output says what is left."
+    except Exception as exc:
+        message = f"Package job watcher error: {exc}"
+    finally:
+        with _DRV_LOCK:
+            _DRV_CACHE["data"] = None
+        with _JOB_LOCK:
+            state.update(running=False, rc=rc, message=message)
+        _action_lock.release()
+
+def _job_failed(kind: str) -> bool:
+    with _JOB_LOCK:
+        if _JOBS[kind]["state"]["running"]:
+            return False
+    raw = _job_log(_JOBS[kind]["log"])
+    found = re.findall(r"WIFIMON_RC=(\d+)", raw)
+    return bool(raw.strip()) and (not found or found[-1] != "0")
+
+def _job_reset(kind: str) -> Tuple[int, Dict[str, object]]:
+    path, unit, state = _JOBS[kind]["log"], _JOBS[kind]["unit"], _JOBS[kind]["state"]
+    blocker = _install_blocker()
+    if blocker:
+        return 409, {"error": blocker}
+    if not _job_failed(kind):
+        return 409, {"error": "There is no failed job to reset, or it is still running."}
+    sub = _run_text(["systemctl", "show", "-p", "SubState", "--value", unit]).strip()
+    if sub == "running" or _apt_locked():
+        return 409, {"error": "A package job is still running. Try again when it finishes."}
+    if _volt_flag() is True:
+        return 409, {"error": "Refused: the supply voltage is low. Fix the power first."}
+    first = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            first = f.readline().strip()
+    except OSError:
+        pass
+    known = {str(t["pkg"]) for t in _INSTALL_TOOLS.values()}
+    new = [x for x in first[len(_JOB_NEW):].split() if x in known] if first.startswith(_JOB_NEW) else []
+    cmd = "dpkg --force-confdef --force-confold --configure -a; "
+    for pkg in new:
+        cmd += (f'if dpkg -s {pkg} 2>/dev/null | grep -Eq "^Status: [a-z]+ [a-z]+ (unpacked|half)"; '
+                f"then dpkg --force-remove-reinstreq --remove {pkg}; fi; ")
+    cmd += "rm -f /var/cache/apt/archives/partial/* /var/lib/apt/lists/partial/*; ! dpkg --audit | grep ."
+    if not _action_lock.acquire(blocking=False):
+        return 409, {"error": "Another change is running. Try again when it finishes."}
+    try:
+        with _change_lock:
+            busy = _pending is not None
+        bad = "A change is still waiting to be kept or undone. Finish that one first." if busy else ""
+        if not bad:
+            _job_new_log(path, first if new else "Reset")
+            bad = _job_spawn(kind, cmd)
+    except Exception as exc:
+        bad = f"Could not start the reset: {exc}"
+    if bad:
+        _action_lock.release()
+        return 409, {"error": bad}
+    with _JOB_LOCK:
+        state.update(running=True, rc=None, started=time.time(), message="Resetting...")
+    _grace_start("resetting a failed install")
+    threading.Thread(target=_job_watch, args=(kind, True), daemon=True, name="jobreset").start()
+    log.info("Reset of the failed %s job started", kind)
+    return 200, {"ok": True, "message": "Resetting. Installed tools and your files stay."}
 
 def _apt_locked() -> bool:
     for path in ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock"):
@@ -7153,72 +7694,40 @@ def _drvj_start(mode: str, device: Optional[str], link_ok: bool) -> Tuple[int, D
         if busy:
             _action_lock.release()
             return 409, {"error": "A change is still waiting to be kept or undone. Finish that one first."}
-        os.makedirs(_INSTALL_DIR, mode=0o700, exist_ok=True)
-        open(_DRVJ_LOG, "w").close()
-        subprocess.run(["systemctl", "stop", _DRVJ_UNIT], capture_output=True, timeout=30)
-        subprocess.run(["systemctl", "reset-failed", _DRVJ_UNIT], capture_output=True, timeout=30)
         if mode == "refresh":
-            cmd = "apt-get -o APT::Status-Fd=1 update; echo WIFIMON_RC=$?"
+            cmd = "apt-get -o APT::Status-Fd=1 update"
         else:
-            cmd = ("DEBIAN_FRONTEND=noninteractive apt-get -o APT::Status-Fd=1 install -y --only-upgrade "
-                   "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
-                   + " ".join(packages) + "; echo WIFIMON_RC=$?")
-        start = subprocess.run(["systemd-run", f"--unit={_DRVJ_UNIT}", "-p", "RemainAfterExit=yes",
-                                "-p", f"StandardOutput=append:{_DRVJ_LOG}",
-                                "-p", f"StandardError=append:{_DRVJ_LOG}",
-                                "--setenv=DEBIAN_FRONTEND=noninteractive", "/bin/sh", "-c", cmd],
-                               capture_output=True, text=True, timeout=30)
-        if start.returncode != 0:
+            cmd = ("apt-get -o APT::Status-Fd=1 install -y --only-upgrade "
+                   "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " + " ".join(packages))
+        _job_new_log(_JOBS["drivers"]["log"], "Update: " + (" ".join(packages) or "package lists"))
+        bad = _job_spawn("drivers", cmd)
+        if bad:
             _action_lock.release()
-            return 409, {"error": "Could not start the job: " + (start.stderr or start.stdout).strip()}
+            return 409, {"error": bad}
     except Exception as exc:
         _action_lock.release()
         return 409, {"error": "Could not start the job: %s" % exc}
     label = "Refreshing the package lists..." if mode == "refresh" else "Updating " + ", ".join(packages) + "..."
-    with _DRVJ_LOCK:
+    with _JOB_LOCK:
         _DRVJ.update(mode=mode, running=True, rc=None, started=time.time(), message=label)
     _grace_start("driver " + mode)
-    threading.Thread(target=_drvj_watch, args=(_DRVJ_UNIT,), daemon=True, name="driverjob").start()
+    threading.Thread(target=_job_watch, args=("drivers",), daemon=True, name="driverjob").start()
     log.info("Driver job started: %s %s", mode, " ".join(packages))
     return 200, {"ok": True, "message": label}
 
-def _drvj_watch(unit: str) -> None:
-    rc = None
-    message = ""
-    t0 = time.time()
-    try:
-        while True:
-            time.sleep(2)
-            _grace_start("driver job running")
-            found = re.findall(r"WIFIMON_RC=(\d+)", _drvj_read_log())
-            if found:
-                rc = int(found[-1])
-                message = "Finished OK." if rc == 0 else "Failed (exit %d). See the output." % rc
-                break
-            if time.time() - t0 > 10:
-                st = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", unit],
-                                    capture_output=True, text=True, timeout=10).stdout.strip()
-                if st in ("inactive", "failed"):
-                    message = "The job ended without a result."
-                    break
-            if time.time() - t0 > _DRVJ_TIMEOUT:
-                subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
-                message = "Timed out. The job was stopped."
-                break
-    except Exception as exc:
-        message = "Driver job watcher error: %s" % exc
-    finally:
-        with _DRV_LOCK:
-            _DRV_CACHE["data"] = None
-        with _DRVJ_LOCK:
-            _DRVJ.update(running=False, rc=rc, message=message)
-        _action_lock.release()
-
 def _drvj_status() -> Dict[str, object]:
-    with _DRVJ_LOCK:
+    with _JOB_LOCK:
         job = dict(_DRVJ)
-    job, output = _job_view(_DRVJ_LOG, job, _drvj_read_log())
-    return {"job": job, "output": output}
+    path = _JOBS["drivers"]["log"]
+    job, output = _job_view(path, job, _job_log(path))
+    return {"job": job, "output": output, "can_reset": _job_failed("drivers")}
+
+def _handle_job_reset(h, body: Dict[str, object], kind: str) -> None:
+    if body.get("confirm") is not True:
+        h._json(400, {"error": "This reset needs confirmation."})
+        return
+    code, obj = _job_reset(kind)
+    h._json(code, obj)
 
 def _handle_drivers_start(h, body: Dict[str, object]) -> None:
     if body.get("confirm") is not True:
@@ -7236,8 +7745,9 @@ _PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X
                   "Forwarded", "Via", "Cf-Connecting-Ip", "Cf-Ray", "Cf-Visitor", "Cf-Ipcountry")
 _CONTROL_PATHS = frozenset({"/api/radio", "/api/device/disconnect", "/api/device/switch",
                             "/api/device/mode", "/api/device/forget", "/api/service/restart",
-                            "/api/install/start", "/api/lanscan/start", "/api/drivers/start",
-                            "/api/tidy/clean", "/api/netwait/fix", "/api/netwait/undo"})
+                            "/api/install/start", "/api/install/reset", "/api/lanscan/start",
+                            "/api/drivers/start", "/api/drivers/reset",
+                            "/api/tidy/clean", "/api/netwait/fix", "/api/netwait/undo", "/api/band5"})
 
 def _source_allowed(ip: str) -> bool:
     try:
@@ -7256,16 +7766,6 @@ def _control_gate(h) -> bool:
         h._json(403, {"error": "Changes only work from this machine or the local network, not through a proxy."})
         return False
     return True
-
-def _install_read_log() -> str:
-    try:
-        with open(_INSTALL_LOG, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - 65536))
-            return f.read().decode("utf-8", "replace")
-    except OSError:
-        return ""
 
 def _tool_present(spec: Dict[str, object]) -> bool:
     return any(shutil.which(b) for b in spec.get("bins", ())) or any(os.path.exists(p) for p in spec.get("paths", ()))
@@ -7351,70 +7851,30 @@ def _install_start(tools: List[str]) -> Tuple[bool, str]:
         if busy:
             _action_lock.release()
             return False, "A change is still waiting to be kept or undone. Finish that one first."
-        os.makedirs(_INSTALL_DIR, mode=0o700, exist_ok=True)
-        open(_INSTALL_LOG, "w").close()
-        unit = "wifimon-install"
-        subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
-        subprocess.run(["systemctl", "reset-failed", unit], capture_output=True, timeout=30)
-        cmd = ("apt-get -o APT::Status-Fd=1 update && DEBIAN_FRONTEND=noninteractive "
-               "apt-get -o APT::Status-Fd=1 install -y "
-               "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
-               + packages + "; echo WIFIMON_RC=$?")
-        start = subprocess.run(["systemd-run", f"--unit={unit}", "-p", "RemainAfterExit=yes",
-                                "-p", f"StandardOutput=append:{_INSTALL_LOG}",
-                                "-p", f"StandardError=append:{_INSTALL_LOG}",
-                                "--setenv=DEBIAN_FRONTEND=noninteractive",
-                                "/bin/sh", "-c", cmd],
-                               capture_output=True, text=True, timeout=30)
-        if start.returncode != 0:
+        _job_new_log(_JOBS["install"]["log"], _JOB_NEW + packages)
+        bad = _job_spawn("install", "apt-get -o APT::Status-Fd=1 update && apt-get -o APT::Status-Fd=1 install -y "
+                         "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " + packages)
+        if bad:
             _action_lock.release()
-            return False, "Could not start the install job: " + (start.stderr or start.stdout).strip()
+            return False, bad
     except Exception as exc:
         _action_lock.release()
         return False, f"Could not start the install job: {exc}"
-    with _INSTALL_STATE_LOCK:
+    with _JOB_LOCK:
         _INSTALL_STATE.update(tool=labels, running=True, rc=None, started=time.time(),
                               message="Installing " + labels + "...")
-    threading.Thread(target=_install_watch, args=(unit,), daemon=True).start()
+    threading.Thread(target=_job_watch, args=("install",), daemon=True).start()
     log.info("Install started: %s", packages)
     return True, "Installing " + labels + ". Output appears below."
 
-def _install_watch(unit: str) -> None:
-    rc = None
-    message = ""
-    t0 = time.time()
-    try:
-        while True:
-            time.sleep(2)
-            found = re.findall(r"WIFIMON_RC=(\d+)", _install_read_log())
-            if found:
-                rc = int(found[-1])
-                message = "Finished OK." if rc == 0 else f"Failed (exit {rc}). See the output."
-                break
-            if time.time() - t0 > 10:
-                st = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", unit],
-                                    capture_output=True, text=True, timeout=10).stdout.strip()
-                if st in ("inactive", "failed"):
-                    message = "The job ended without a result."
-                    break
-            if time.time() - t0 > _INSTALL_TIMEOUT:
-                subprocess.run(["systemctl", "stop", unit], capture_output=True, timeout=30)
-                message = "Timed out. The job was stopped."
-                break
-    except Exception as exc:
-        message = f"Install watcher error: {exc}"
-    finally:
-        with _INSTALL_STATE_LOCK:
-            _INSTALL_STATE.update(running=False, rc=rc, message=message)
-        _action_lock.release()
-
 def _install_status() -> Dict[str, object]:
-    with _INSTALL_STATE_LOCK:
+    with _JOB_LOCK:
         job = dict(_INSTALL_STATE)
     blocker = _install_blocker()
-    job, output = _job_view(_INSTALL_LOG, job, _install_read_log())
+    path = _JOBS["install"]["log"]
+    job, output = _job_view(path, job, _job_log(path))
     return {"tools": _install_rows(), "can_install": not blocker, "reason": blocker, "job": job,
-            "output": output}
+            "output": output, "can_reset": not blocker and _job_failed("install")}
 
 def _handle_install_start(h, body: Dict[str, object]) -> None:
     if body.get("confirm") is not True:
@@ -7536,9 +7996,9 @@ class _Handler(BaseHTTPRequestHandler):
             query = dict(p.split("=", 1) for p in urlsplit(self.path).query.split("&") if "=" in p)
             which = query.get("which", "activity")
             if which == "drivers":
-                tool, title, sources = "wifimon-drivers", "driver check", [("file", _DRVJ_LOG, "driver check")]
+                tool, title, sources = "wifimon-drivers", "driver check", [("file", _JOBS["drivers"]["log"], "driver check")]
             elif which == "install":
-                tool, title, sources = "wifimon-install", "install output", [("file", _INSTALL_LOG, "install output")]
+                tool, title, sources = "wifimon-install", "install output", [("file", _JOBS["install"]["log"], "install output")]
             else:
                 with _activity_lock:
                     mem = "\n".join(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["at"])) + "  " + str(e["level"]).upper() + "  " + str(e["msg"]) for e in _activity)
@@ -7632,6 +8092,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, _install_status())
         elif path == "/api/install/start":
             _handle_install_start(self, body)
+        elif path == "/api/install/reset":
+            _handle_job_reset(self, body, "install")
         elif path == "/api/radio":
             self._handle_radio(body)
         elif path == "/api/device/disconnect":
@@ -7648,6 +8110,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._handle_undo(body)
         elif path == "/api/scan":
             self._handle_scan(body)
+        elif path == "/api/aim":
+            self._json(200, _aim_public())
+        elif path == "/api/band5":
+            self._handle_band(body)
+        elif path == "/api/band5/check":
+            self._handle_band_check()
         elif path == "/api/lanscan/start":
             code, obj = _lanscan_start()
             self._json(code, obj)
@@ -7659,6 +8127,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, _drvj_status())
         elif path == "/api/drivers/start":
             _handle_drivers_start(self, body)
+        elif path == "/api/drivers/reset":
+            _handle_job_reset(self, body, "drivers")
         elif path == "/api/network/connect":
             self._handle_net_connect(body)
         elif path == "/api/network/add":
@@ -8662,6 +9132,52 @@ class _Handler(BaseHTTPRequestHandler):
             "on" if now["wifi"] else "off", "on" if now["voltage"] else "off")
         self._json(200, {"ok": True, "message": msg, "watchdogs": now})
 
+    def _handle_band(self, body: Dict[str, object]) -> None:
+        if body.get("confirm") is not True:
+            self._json(400, {"error": "This change needs confirmation."})
+            return
+        on, at, net = body.get("on"), body.get("at"), body.get("net")
+        if on is None and at is None and net is None:
+            self._json(400, {"error": "Say what to change."})
+            return
+        if (on is not None and not isinstance(on, bool)) or isinstance(at, bool) or \
+                (at is not None and at not in _BAND_LEVELS) or (net is not None and not isinstance(net, str)):
+            self._json(400, {"error": "Bad 5 GHz setting."})
+            return
+        if net and not _profiles_for(net):
+            self._json(409, {"error": f"{net} has no NetworkManager profile. Save it first."})
+            return
+        public = _band_public()
+        if on and not public["available"]:
+            self._json(409, {"error": public["why"]})
+            return
+        was = dict(_band_cfg)
+        _band_save(**{k: v for k, v in (("on", on), ("at", at), ("net", net)) if v is not None})
+        if _band_cfg != was:
+            _band.update(hits=0, due=0.0)
+            if _band["state"] == "idle":
+                _band["note"] = ""
+        log.info("Dashboard: move to 5 GHz %s by %s (at %s dBm, network %s)", "on" if _band_cfg["on"] else "off",
+                 self.client_address[0], _band_cfg["at"], _band_cfg["net"] or "same name")
+        _band_wake.set()
+        self._json(200, {"ok": True, "message": "Moving to 5 GHz is " + ("on." if _band_cfg["on"] else "off."),
+                         "band5": _band_public()})
+
+    def _handle_band_check(self) -> None:
+        public = _band_public()
+        if not public["available"]:
+            self._json(409, {"error": public["why"]})
+            return
+        if public["state"] in ("try", "back"):
+            self._json(409, {"error": "It is changing bands right now. Try again in a minute."})
+            return
+        if not _band_free():
+            self._json(409, {"error": "Another change is running, or the antenna is being aimed. Try again in a minute."})
+            return
+        _band_ask.set()
+        _band_wake.set()
+        self._json(200, {"ok": True, "message": "Listening for 5 GHz. It takes about 10 seconds."})
+
     def _handle_alerts(self, body: Dict[str, object]) -> None:
         if body.get("confirm") is not True:
             self._json(400, {"error": "This change needs confirmation."})
@@ -9021,6 +9537,12 @@ main{max-width:1100px;margin:0 auto;padding:16px}
 .pw-field{display:flex;gap:6px}
 .pw-field input{flex:1;min-width:0}
 .check{display:flex;gap:8px;align-items:center;font-weight:400}
+.aim-n{font-size:clamp(44px,14vw,72px);font-weight:700;line-height:1.1;margin-top:12px;font-variant-numeric:tabular-nums}
+.aim-best{position:absolute;top:0;bottom:0;width:3px;margin-left:-1px;background:var(--text);z-index:1}
+.wd-sw #bd-btn{white-space:nowrap;flex:none}
+.bd-row{display:grid;gap:4px;margin-top:10px}
+.bd-row select{font:inherit;padding:8px 10px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);
+  color:var(--text);width:100%;min-width:0}
 .sig{display:inline-block;width:52px;height:8px;border-radius:4px;background:var(--bg);
   border:1px solid var(--border2);overflow:hidden;vertical-align:middle}
 .sig span{display:block;height:100%}
@@ -9144,6 +9666,22 @@ a.btnlink:hover{border-color:var(--blue)}
       </div>
       <div class="details" id="details" hidden></div>
     </section>
+    <section class="card wide" id="card-aim" aria-labelledby="aim-h">
+      <div class="card-head">
+        <h2 id="aim-h">Aim the antenna</h2>
+        <button type="button" id="aim-btn">Start</button>
+      </div>
+      <p class="muted" style="margin:0">Shows the signal every second while you turn the antenna. Turn it a little, wait 3 seconds, then read it. Closer to zero is stronger.</p>
+      <div id="aim-box" hidden>
+        <div class="aim-n" id="aim-n" aria-live="off">…</div>
+        <div class="meter" role="img" id="aim-meter" aria-label="Signal while aiming">
+          <div class="meter-track"><div class="meter-fill" id="aim-fill"></div><div class="aim-best" id="aim-mark" hidden></div></div>
+          <div class="meter-scale"><span>-90</span><span>-80</span><span>-70</span><span>-60</span><span>-50</span><span>-40</span><span>-30 dBm</span></div>
+        </div>
+        <p class="muted" id="aim-text" style="margin:8px 0 0"></p>
+        <div class="actions"><button type="button" id="aim-reset">Forget the best</button></div>
+      </div>
+    </section>
     </div>
     <div class="tabp" id="tabp-networks" data-tab="networks" role="tabpanel" aria-label="Networks">
     <section class="card wide" id="card-saved" aria-labelledby="sn-h">
@@ -9204,6 +9742,21 @@ a.btnlink:hover{border-color:var(--blue)}
       <p class="rules" id="sc-age"></p>
       <div id="sc-list"><p class="muted">Loading…</p></div>
     </section>
+    <section class="card" id="card-band" aria-labelledby="bd-h">
+      <div class="card-head">
+        <h2 id="bd-h">5 GHz</h2>
+        <button type="button" id="bd-check">Check now</button>
+      </div>
+      <p class="note" id="bd-why" hidden></p>
+      <div id="bd-box">
+        <div class="wd-sw"><span>Move to 5 GHz when it is strong enough<span class="st" id="bd-st"></span></span>
+          <button type="button" id="bd-btn">…</button></div>
+        <p class="note" id="bd-note" style="margin-top:10px"></p>
+        <div class="bd-row"><label for="bd-at">Strong enough means</label><select id="bd-at"></select></div>
+        <div class="bd-row"><label for="bd-net">5 GHz network</label><select id="bd-net"></select></div>
+        <p class="rules">While it is on, it listens every 5 minutes. After 3 good checks in a row it waits until no audio or other traffic is passing, moves, and tests the link for a minute. It goes back to 2.4 GHz if 5 GHz does not join, is slower, loses checks or fades 10 dB, and then waits 30 minutes before the next try, longer each time, up to 4 hours. Each move drops the WiFi for a few seconds. Your saved networks are not changed. <b>Check now</b> only listens.</p>
+      </div>
+    </section>
     </div>
     <div class="tabp" id="tabp-devices" data-tab="devices" role="tabpanel" aria-label="Devices">
     <section class="card" id="card-radio" aria-labelledby="rd-h">
@@ -9232,7 +9785,7 @@ a.btnlink:hover{border-color:var(--blue)}
       <div id="dr-out"></div>
       <p class="note" id="dr-job" hidden></p>
       <pre class="pre" id="dr-log" role="log" aria-live="polite" hidden style="max-height:240px;overflow:auto"></pre>
-      <div class="actions" id="dr-log-act" hidden><button type="button" id="dr-log-down">Download log</button><button type="button" id="dr-log-copy">Copy last 200</button></div>
+      <div class="actions" id="dr-log-act" hidden><button type="button" id="dr-log-down">Download log</button><button type="button" id="dr-log-copy">Copy last 200</button><button type="button" id="dr-reset" hidden>Reset</button></div>
     </section>
     <section class="card" id="card-tidy" aria-labelledby="td-h">
       <h2 id="td-h">Network tidy-up</h2>
@@ -9399,7 +9952,7 @@ a.btnlink:hover{border-color:var(--blue)}
       <h3>Install output</h3>
       <p class="muted" id="in-state"></p>
       <pre class="pre" id="in-out" role="log" aria-live="polite"></pre>
-      <div class="actions"><button type="button" id="in-out-down">Download log</button><button type="button" id="in-out-copy">Copy last 200</button></div>
+      <div class="actions"><button type="button" id="in-out-down">Download log</button><button type="button" id="in-out-copy">Copy last 200</button><button type="button" id="in-reset" hidden>Reset</button></div>
     </section>
     <section class="card wide" id="card-log" aria-labelledby="lg-h">
       <div class="card-head">
@@ -9519,6 +10072,7 @@ a.btnlink:hover{border-color:var(--blue)}
   // ── Login ────────────────────────────────────────────────────────────
   function showLogin(msg) {
     stopPolling();
+    if (aimTimer) aimStop();
     logEntries = []; logSeq = 0;
     $("app").hidden = true;
     $("login").hidden = false;
@@ -10736,6 +11290,96 @@ a.btnlink:hover{border-color:var(--blue)}
     setTimeout(tick, 4000);
   });
 
+  let aimTimer = null, aimBest = null, aimBusy = false;
+  const aimPlace = (dbm) => Math.max(0, Math.min(100, (dbm + 90) / 60 * 100)) + "%";
+  function aimStop() {
+    clearInterval(aimTimer);
+    aimTimer = null;
+    $("aim-btn").textContent = "Start";
+    $("aim-box").hidden = true;
+  }
+  async function aimRead() {
+    if (aimBusy || document.hidden) return;
+    aimBusy = true;
+    let r = null;
+    try { r = await api("/api/aim", {}); } catch (e) {}
+    aimBusy = false;
+    if (!aimTimer) return;
+    if (r && r.status === 401) { showLogin("Your session ended. Log in again."); return; }
+    const a = r && r.status === 200 ? r.data : { ok: false, message: "Lost contact with the node." };
+    const n = $("aim-n"), fill = $("aim-fill"), mark = $("aim-mark");
+    if (!a.ok) {
+      n.textContent = "n/a"; n.className = "aim-n"; fill.style.width = "0";
+      $("aim-text").textContent = a.message;
+      return;
+    }
+    if (aimBest === null || a.signal > aimBest) aimBest = a.signal;
+    const s = sigInfo(a.signal);
+    n.textContent = a.signal + " dBm"; n.className = "aim-n " + s.cls;
+    fill.style.width = aimPlace(a.signal); fill.className = "meter-fill " + s.cls;
+    mark.hidden = false; mark.style.left = aimPlace(aimBest);
+    $("aim-meter").setAttribute("aria-label", "Signal " + a.signal + " dBm, best " + aimBest + " dBm");
+    const parts = ["Best " + aimBest + " dBm" + (a.signal < aimBest ? " (" + (aimBest - a.signal) + " dB below it now)" : ""), val(a.ssid)];
+    if (has(a.band)) parts.push(a.band + (has(a.channel) ? ", channel " + a.channel : ""));
+    if (!a.joined) parts.push("not connected, so it updates every few seconds");
+    else if (has(a.tx) || has(a.rx)) parts.push([has(a.rx) ? "receive " + mbit(a.rx) : "", has(a.tx) ? "send " + mbit(a.tx) : ""].filter(Boolean).join(", "));
+    $("aim-text").textContent = parts.join(" · ");
+  }
+  $("aim-btn").addEventListener("click", () => {
+    if (aimTimer) { aimStop(); return; }
+    aimBest = null;
+    $("aim-n").textContent = "…"; $("aim-n").className = "aim-n"; $("aim-text").textContent = ""; $("aim-mark").hidden = true;
+    $("aim-fill").style.width = "0";
+    $("aim-btn").textContent = "Stop"; $("aim-box").hidden = false;
+    aimTimer = setInterval(aimRead, 1000);
+    aimRead();
+  });
+  $("aim-reset").addEventListener("click", () => { aimBest = null; aimRead(); });
+
+  const BAND_WORDS = { "-65": "-65 dBm (strict)", "-70": "-70 dBm", "-75": "-75 dBm (weaker is fine)" };
+  let bandQuick = null;
+  function fillSelect(sel, items, value) {
+    if (document.activeElement === sel) return;
+    const want = JSON.stringify(items);
+    if (sel.dataset.items !== want) {
+      sel.textContent = "";
+      items.forEach(([v, t]) => { const o = el("option", "", t); o.value = v; sel.appendChild(o); });
+      sel.dataset.items = want;
+    }
+    sel.value = value;
+  }
+  function renderBand(d) {
+    const b = d.band5 || {}, w = d.wifi || {};
+    $("bd-why").hidden = b.available !== false;
+    $("bd-why").textContent = b.why || "";
+    $("bd-box").hidden = b.available === false;
+    $("bd-check").hidden = b.available === false;
+    if (b.available === false) return;
+    $("bd-st").textContent = b.on ? "On" : "Off";
+    $("bd-st").className = "st " + (b.on ? "good" : "muted");
+    $("bd-btn").textContent = b.on ? "Turn off" : "Turn on";
+    $("bd-btn").disabled = busy;
+    $("bd-check").disabled = busy || b.busy;
+    $("bd-check").textContent = b.busy ? "Working…" : "Check now";
+    const idle = b.on ? "On. The first check runs as soon as nothing is passing." : "Off. Check now shows whether 5 GHz is heard here.";
+    $("bd-note").textContent = b.busy && b.state === "idle" ? "Listening…" : b.note || idle;
+    fillSelect($("bd-at"), (b.levels || []).map((x) => [String(x), BAND_WORDS[x] || x + " dBm"]), String(b.at));
+    const nets = ((d.saved || {}).networks || []).filter((n) => n.in_nm).map((n) => n.ssid);
+    if (b.net && !nets.includes(b.net)) nets.push(b.net);
+    fillSelect($("bd-net"), [["", "Same name as now" + (has(w.ssid) ? " (" + w.ssid + ")" : "")]].concat(nets.map((n) => [n, n])), b.net || "");
+    clearTimeout(bandQuick);
+    if (b.busy) bandQuick = setTimeout(() => { if (polling) tick(); }, 1500);
+  }
+  $("bd-btn").addEventListener("click", async () => {
+    const b = (lastData || {}).band5 || {};
+    if (!b.on && !confirm("Move to 5 GHz when it is strong enough?\n\nEach move drops the WiFi for a few seconds. It waits until no audio or other traffic is passing, "
+      + "and goes back to 2.4 GHz by itself if 5 GHz is worse.")) return;
+    await post("/api/band5", { confirm: true, on: !b.on });
+  });
+  $("bd-check").addEventListener("click", () => post("/api/band5/check", { confirm: true }));
+  $("bd-at").addEventListener("change", (ev) => { ev.target.blur(); post("/api/band5", { confirm: true, at: Number(ev.target.value) }); });
+  $("bd-net").addEventListener("change", (ev) => { ev.target.blur(); post("/api/band5", { confirm: true, net: ev.target.value }); });
+
   // Connect job progress + its result, shown once per job.
   const ROLE = { target: "", "return": " (going back)", fallback: " (known good)" };
   const RESULT = { trying: "trying…", ok: "connected", failed: "didn't connect", skipped: "skipped, not in range" };
@@ -11090,15 +11734,14 @@ a.btnlink:hover{border-color:var(--blue)}
     drBusy = !!job.running;
     $("dr-start").disabled = drBusy;
     $("dr-refresh").disabled = drBusy;
-    const note = $("dr-job"), log = $("dr-log");
-    if (job.mode) {
-      note.hidden = false;
-      note.textContent = (job.message || "") + (job.bar ? "  " + job.bar : "");
-      log.hidden = false;
-      $("dr-log-act").hidden = false;
-      log.textContent = r.output || "";
-      log.scrollTop = log.scrollHeight;
-    }
+    const note = $("dr-job"), log = $("dr-log"), told = (job.message || "") + (job.bar ? "  " + job.bar : "");
+    const shown = !!(job.mode || r.can_reset);
+    note.hidden = !shown || !told;
+    note.textContent = told;
+    log.hidden = $("dr-log-act").hidden = !shown || !r.output;
+    log.textContent = r.output || "";
+    log.scrollTop = log.scrollHeight;
+    $("dr-reset").hidden = !r.can_reset;
   }
   async function drJobPoll() {
     clearTimeout(drTimer);
@@ -11112,6 +11755,13 @@ a.btnlink:hover{border-color:var(--blue)}
     if (running) drWasRunning = true;
   }
   let drWasRunning = false;
+  const askReset = (what) => confirm("Reset the failed " + what + "?\n\nIt finishes or removes what was left half done, deletes partly downloaded packages and clears the output. "
+    + "Tools that work and your own files stay.");
+  $("dr-reset").addEventListener("click", async () => {
+    if (!askReset("driver job")) return;
+    const r = await post("/api/drivers/reset", { confirm: true });
+    if (r && r.status < 300) drJobPoll();
+  });
   async function drUpdate(a, linkOk) {
     const names = (a.firmware || []).filter((f) => f.pending).map((f) => f.package + " " + f.installed + " to " + f.available);
     if (!linkOk && !confirm("Update the firmware for " + a.device + " with apt?\n\n" + names.join("\n") + "\n\nThis changes system software on this node. A reboot is needed to load new firmware.")) return;
@@ -11251,6 +11901,7 @@ a.btnlink:hover{border-color:var(--blue)}
       b.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll(".tabp").forEach((p) => { p.hidden = p.getAttribute("data-tab") !== name; });
+    if (name !== "status" && aimTimer) aimStop();
     try { localStorage.setItem("wifimon.tab", name); } catch (e) {}
     if (lastData) render(lastData);
     if (name === "system" && lastInstall && lastInstall.tools) renderInstall(lastInstall);
@@ -11286,7 +11937,7 @@ a.btnlink:hover{border-color:var(--blue)}
     renderBanner(d);
     renderJob(d);
     renderStatus(d);
-    if (tabOn("networks")) { renderSaved(d); renderScan(d); }
+    if (tabOn("networks")) { renderSaved(d); renderScan(d); renderBand(d); }
     if (tabOn("devices")) renderRadio(d);
     renderHotspot(d);
     if (tabOn("watchdogs")) { renderWatchdog(d); renderAlerts(d); renderTunnelGuard(d); }
@@ -11418,6 +12069,8 @@ a.btnlink:hover{border-color:var(--blue)}
         tools.append(row);
       });
     }
+    $("in-reset").hidden = !s.can_reset;
+    $("in-reset").disabled = busy;
     $("in-state").textContent = (job.message || "") + (job.bar ? "  " + job.bar : "");
     const out = $("in-out");
     out.textContent = installOutputText(s.output);
@@ -11428,6 +12081,9 @@ a.btnlink:hover{border-color:var(--blue)}
     if (!todo.length) return;
     if (!confirm("Install these with apt?\n\n" + todo.map((t) => t.pkg).join(", ") + "\n\nThis changes system software on this node. A WiFi manager is never installed from here; use its own Install button.")) return;
     post("/api/install/start", { missing: true, confirm: true }).then(() => pollInstall());
+  });
+  $("in-reset").addEventListener("click", () => {
+    if (askReset("install")) post("/api/install/reset", { confirm: true }).then(() => pollInstall());
   });
   async function pollInstall() {
     if (installPolling) return;
@@ -11581,6 +12237,7 @@ def run() -> None:
     _keepoff_sync()
     _load_saved_settings()
     _load_watchdogs()
+    _band_load()
     _apply_login_page_detection(DETECT_LOGIN_PAGES)
     _apply_keep_powersave_off(KEEP_POWERSAVE_OFF)
     _apply_hw_watchdog(HW_WATCHDOG_ON)
@@ -11604,6 +12261,7 @@ def run() -> None:
     threading.Thread(target=_kmsg_loop, name="kmsg", daemon=True).start()
     threading.Thread(target=_nm_monitor_loop, name="nm-monitor", daemon=True).start()
     threading.Thread(target=_devmode_loop, name="dev-mode", daemon=True).start()
+    threading.Thread(target=_band_loop, name="band", daemon=True).start()
     _nm_sync_wanted.set()
 
     httpd = _start_web()

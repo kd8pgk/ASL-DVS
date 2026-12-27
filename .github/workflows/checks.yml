@@ -201,6 +201,10 @@ jobs:
         run: python3 ci/test_wifimon_tidy.py
       - name: wifimon settings stay set, dots instead of popups
         run: python3 ci/test_wifimon_settings.py
+      - name: wifimon antenna aiming and the 5 GHz switch
+        run: python3 ci/test_wifimon_band.py
+      - name: wifimon reset of a failed install
+        run: python3 ci/test_wifimon_reset.py
       - name: SysMon health check on its own address
         run: python3 ci/test_sysmon_health_probe.py
       - name: Login screen (shared look and eye)
