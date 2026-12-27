@@ -22,6 +22,7 @@ import unittest.mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = sorted(glob.glob(os.path.join(ROOT, "dmrgate_v*.py")))[-1]
 GATEWAY = os.environ.get("ASL_TEST_DMRGATEWAY", "")
+HOST = os.environ.get("ASL_TEST_MMDVMHOST", "")
 GOOD_RADIO = {"freq": "433.550", "cc": 3, "power": 2, "call": "n0call", "id": "1234567", "suffix": "7", "cwid": 15, "limit": 120}
 WORD = 'pa"ss #1;=x'
 
@@ -184,14 +185,16 @@ class IniFiles(Base):
         gate = ini(read(self.m.INI_DIR, "DMRGateway.ini"))
         self.assertEqual((host["General"]["Callsign"], host["General"]["Id"], host["General"]["Timeout"], host["General"]["Duplex"]),
                          ("N0CALL", "123456707", "120", "0"))
-        self.assertEqual((host["Info"]["RXFrequency"], host["Info"]["TXFrequency"]), ("433550000", "433550000"))
+        self.assertEqual((host["Modem"]["RXFrequency"], host["Modem"]["TXFrequency"]), ("433550000", "433550000"))
         self.assertEqual((host["Modem"]["Protocol"], host["Modem"]["UARTSpeed"], host["Modem"]["RFLevel"]), ("uart", "115200", "51"))
         self.assertEqual(host["Modem"]["UARTPort"], self.path("dev", "serial", "by-id", "usb-RadioFoundry_DM-1701-if00"))
         self.assertEqual((host["DMR"]["Enable"], host["DMR"]["ColorCode"]), ("1", "3"))
         self.assertEqual((host["DMR Network"]["Slot1"], host["DMR Network"]["Slot2"]), ("0", "1"))
         self.assertEqual((host["CW Id"]["Enable"], host["CW Id"]["Time"]), ("1", "15"))
-        for mode in ("D-Star", "System Fusion", "P25", "NXDN", "M17", "POCSAG", "FM"):
+        for mode in ("D-Star", "System Fusion", "P25", "NXDN", "POCSAG", "FM"):
             self.assertEqual(host[mode], {"Enable": "0"})
+            self.assertEqual(host[mode + " Network"], {"Enable": "0"})
+        self.assertEqual((host["MQTT"]["Host"], host["Log"]), ("127.0.0.1", {"DisplayLevel": "2", "MQTTLevel": "0"}))
         self.assertEqual((host["DMR Network"]["LocalPort"], host["DMR Network"]["GatewayPort"]),
                          (gate["General"]["RptPort"], gate["General"]["LocalPort"]))
         self.assertEqual(gate["General"]["Id"], host["General"]["Id"])
@@ -243,10 +246,16 @@ class Units(Base):
         for name, text in units.items():
             self.assertTrue(text.startswith(self.m.UNIT_MARK + "\n[Unit]\n"))
             self.assertIn("DynamicUser=yes", text)
+            self.assertIn("TimeoutStopSec=10\n", text)
             self.assertNotIn(WORD, text)
         self.assertIn("SupplementaryGroups=dialout", units["mmdvmhost.service"])
         self.assertNotIn("SupplementaryGroups", units["dmrgateway.service"])
         self.assertIn("After=network-online.target mosquitto.service dmrgateway.service", units["mmdvmhost.service"])
+
+    def test_a_forced_stop_counts_as_stopped(self):
+        self.m._run = lambda cmd, timeout=0: "\n\n".join("Id=%s\nLoadState=loaded\nActiveState=failed\nSubState=failed\nNRestarts=0" % name for name in self.m.UNITS)
+        self.assertEqual({name: unit["active"] for name, unit in self.m.units_state().items()},
+                         {"mmdvmhost.service": "inactive", "dmrgateway.service": "inactive", "dmrgate.service": "failed"})
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "no systemd-analyze")
     def test_systemd_accepts_them(self):
@@ -287,12 +296,13 @@ class Units(Base):
 
 
 HEARD = [
-    "M: 2026-12-27 12:00:00.000 MMDVM protocol version: 1, description: RadioFoundry DM-1701 1.9.0",
-    "M: 2026-12-27 12:00:05.000 DMR Slot 2, received RF voice header from N0CALL to TG 91",
-    "M: 2026-12-27 12:00:09.000 DMR Slot 2, received RF end of voice transmission from N0CALL to TG 91, 3.6 seconds, BER: 0.4%",
-    "M: 2026-12-27 12:00:12.000 DMR Slot 2, received network voice header from W1AW to TG 91",
+    "I: 2026-12-27 12:00:00.000 MMDVM protocol version: 1, description: RadioFoundry DM-1701 1.9.0",
+    "M: 2026-12-27 12:00:05.000 DMR Slot 2, received RF voice header from 1234567 to TG 91",
+    "M: 2026-12-27 12:00:09.000 DMR Slot 2, received RF end of voice transmission from 1234567 to TG 91, 3.6 seconds, BER: 0.4%",
+    "M: 2026-12-27 12:00:12.000 DMR Slot 2, received network voice header from 3112345 to TG 91",
 ]
-ENDED = "M: 2026-12-27 12:00:52.000 DMR Slot 2, received network end of voice transmission from W1AW to TG 91, 40.0 seconds, 2% packet loss, BER: 0.0%"
+ENDED = "M: 2026-12-27 12:00:52.000 DMR Slot 2, received network end of voice transmission from 3112345 to TG 91, 40.0 seconds, 2% packet loss, BER: 0.0%"
+STARTING = "I: 2026-12-27 12:00:00.000 MMDVM-Host-20261028 is starting"
 
 
 class Status(Base):
@@ -334,8 +344,8 @@ class Status(Base):
         self.feed("mmdvmhost.service", *HEARD)
         s = self.m.status_view()
         self.assertEqual(s["firmware"], "RadioFoundry DM-1701 1.9.0")
-        self.assertEqual((s["now"]["way"], s["now"]["from"], s["now"]["to"]), ("out", "W1AW", "TG 91"))
-        self.assertEqual((s["last"]["way"], s["last"]["secs"], s["today"]["ber"]), ("in", 3.6, 0.4))
+        self.assertEqual((s["now"]["way"], s["now"]["from"], s["now"]["to"]), ("out", "3112345", "TG 91"))
+        self.assertEqual((s["last"]["way"], s["last"]["from"], s["last"]["secs"], s["today"]["ber"]), ("in", "N0CALL", 3.6, 0.4))
         self.feed("mmdvmhost.service", ENDED)
         s = self.m.status_view()
         self.assertIsNone(s["now"])
@@ -369,9 +379,29 @@ class Status(Base):
         self.up(host="activating")
         self.assertEqual(self.m.status_view()["host"]["text"], "Radio not found")
         self.plug_in()
-        self.feed("mmdvmhost.service", "E: 2026-12-27 12:00:00.000 Unable to open the modem")
+        self.feed("mmdvmhost.service", "E: 2026-12-27 12:00:00.000 Cannot open device - /dev/ttyACM0")
         host = self.m.status_view()["host"]
-        self.assertEqual((host["text"], host["note"]), ("Not running, trying again", "Unable to open the modem"))
+        self.assertEqual((host["text"], host["note"]), ("Not running, trying again", "The radio's USB port could not be opened."))
+        self.feed("mmdvmhost.service", "E: 2026-12-27 12:00:00.000 Something new")
+        self.assertEqual(self.m.status_view()["host"]["note"], "Something new")
+
+    def test_running_only_once_the_radio_answers(self):
+        self.installed()
+        self.fill()
+        self.plug_in()
+        self.up()
+        stamp = "E: 2026-12-27 12:00:00.000 "
+        for line, text, note in ((STARTING, "Waiting for the radio", ""), (HEARD[0], "Hotspot running", None), (HEARD[1], "Hotspot running", None),
+                                 (stamp + "No reply from the modem for some time, resetting it", "Waiting for the radio", "stopped answering"),
+                                 (HEARD[0], "Hotspot running", None), (STARTING, "Waiting for the radio", ""),
+                                 (stamp + "Unable to read the firmware version after six attempts", "Waiting for the radio", "Hotspot allowed"),
+                                 (STARTING, "Waiting for the radio", "Hotspot allowed"), (HEARD[0], "Hotspot running", None)):
+            self.feed("mmdvmhost.service", line)
+            s = self.m.status_view()
+            self.assertEqual(s["host"]["text"], text, line)
+            self.assertIn(note or "", s["host"].get("note", ""))
+            self.assertEqual("note" in s["host"], note is not None)
+            self.assertEqual(bool(s["now"]), line == HEARD[1])
 
     def test_journal_lines_that_are_not_text(self):
         del self.m.Watch.read
@@ -380,7 +410,7 @@ class Status(Base):
                 {"MESSAGE": None, "__REALTIME_TIMESTAMP": "x"}]
         asked = []
         self.m._run = lambda cmd, timeout=0: asked.append(cmd) or "\n".join([json.dumps(r) for r in rows] + ["{broken"])
-        self.assertEqual(self.m.WATCH.refresh(180)["now"]["from"], "N0CALL")
+        self.assertEqual(self.m.WATCH.refresh(180)["now"]["from"], "1234567")
         self.m.WATCH.polled = 0
         self.m.WATCH.refresh(180)
         self.assertIn("--after-cursor=c1", asked[-1])
@@ -442,7 +472,8 @@ class Install(Base):
                 for folder, _dirs, files in os.walk(src):
                     for name in [folder] + [os.path.join(folder, f) for f in files]:
                         os.chown(name, who.pw_uid, who.pw_gid)
-        self.m.PROGRAMS["net"]["commit"] = self.commits["net"]
+            self.assertRegex(prog["commit"], "^[0-9a-f]{40}$")
+            prog["commit"] = self.commits[key]
         self.m.RETRY_SEC = 0
         self.signals = [(s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT)]
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in self.signals])
@@ -502,7 +533,7 @@ class Install(Base):
         os.remove(self.path("fail-DMRGateway"))
         write(self.path("made"), "", 0o666)
         self.assertEqual(self.m.hotspot_job("install"), 0)
-        self.assertNotIn("MMDVMHost", read(self.path("made")))
+        self.assertNotIn("MMDVM-Host", read(self.path("made")))
 
     def test_reset_clears_a_failed_install_only(self):
         self.fill()
@@ -519,7 +550,7 @@ class Install(Base):
     def test_reset_after_a_failed_rebuild_keeps_the_working_programs(self):
         self.assertEqual(self.m.hotspot_job("install"), 0)
         before = os.stat(self.m.program_path("net")).st_mtime_ns
-        write(self.path("fail-MMDVMHost"), "")
+        write(self.path("fail-MMDVM-Host"), "")
         self.assertEqual(self.m.hotspot_job("rebuild"), 1)
         self.assertTrue(self.m.hotspot_complete())
         self.assertTrue(self.m.job_leftovers(self.m.job_now()))
@@ -529,9 +560,9 @@ class Install(Base):
         self.assertEqual(self.m.job_now()["commits"], self.commits)
 
     def test_out_of_memory_is_named(self):
-        write(self.path("oom-MMDVMHost"), "")
+        write(self.path("oom-MMDVM-Host"), "")
         self.assertEqual(self.m.hotspot_job("install"), 1)
-        self.assertIn("ran out of memory while building MMDVMHost", self.m.job_now()["message"])
+        self.assertIn("ran out of memory while building MMDVM-Host", self.m.job_now()["message"])
 
     def test_wrong_version_is_refused(self):
         self.m.PROGRAMS["net"]["commit"] = "0" * 40
@@ -545,12 +576,12 @@ class Install(Base):
         self.assertIn("MB free on the SD card", self.m.job_now()["message"])
 
     def test_stop_in_the_middle(self):
-        write(self.path("slow-MMDVMHost"), "")
+        write(self.path("slow-MMDVM-Host"), "")
         main = os.getpid()
 
         def later():
             end = time.time() + 20
-            while time.time() < end and "Building MMDVMHost" not in self.m._tail(self.m.JOB_LOG):
+            while time.time() < end and "Building MMDVM-Host" not in self.m._tail(self.m.JOB_LOG):
                 time.sleep(0.05)
             time.sleep(0.3)
             os.kill(main, signal.SIGTERM)
@@ -758,40 +789,115 @@ class Master(threading.Thread):
                 self.seen.append(data)
 
 
-def dmrd(src, dst, slot=2):
-    return (b"DMRD\x00" + src.to_bytes(3, "big") + dst.to_bytes(3, "big") + (123456707).to_bytes(4, "big") +
-            bytes([0x80 | 0x21 if slot == 2 else 0x21]) + b"\x11\x22\x33\x44" + bytes(33) + b"\x00\x00")
+def dmrd(src, dst, slot=2, kind=0x21, count=0, voice=bytes(33)):
+    return (b"DMRD" + bytes([count]) + src.to_bytes(3, "big") + dst.to_bytes(3, "big") + (123456707).to_bytes(4, "big") +
+            bytes([0x80 | kind if slot == 2 else kind]) + b"\x11\x22\x33\x44" + voice + b"\x00\x00")
+
+
+RF_HEAD = bytes.fromhex("0222096c13e40e98500077c0446d5d7f77fd757e334c1530121008805401968289")
+RF_TAIL = bytes.fromhex("024d09b813540ee05070776044ad5d7f77fd757966581608157004c05c018f82ba")
+NET_HEAD = bytes.fromhex("0f830f9e1c2c058811001a81446d5d7f77fd757e31bc2b58782038a05740248587")
+NET_TAIL = bytes.fromhex("0fec0f4a1c9c05f011701a2144ad5d7f77fd757964a828607f4034e05f403d85b4")
+SILENCE = bytes.fromhex("b9e881526173002a6bb9e881526000000000000173002a6bb9e881526173002a6b")
+
+
+class Dm1701(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.host = None
+        self.set = {}
+        self.sends = []
+        self.on = True
+        self.answers = True
+
+    def say(self, kind, body=b""):
+        self.sock.sendto(bytes([0xE0, 3 + len(body), kind]) + body, self.host)
+
+    def run(self):
+        while self.on:
+            try:
+                data, self.host = self.sock.recvfrom(2048)
+            except (socket.timeout, OSError):
+                continue
+            if data[0] != 0xE0 or not self.answers:
+                continue
+            kind, body = data[2], data[3:]
+            if kind == 0x00:
+                self.say(0x00, b"\x01RadioFoundry DM-1701 1.9.0")
+            elif kind == 0x01:
+                self.say(0x01, b"\x02\x00\x00\x00\x00\x0a\x00\x00\x00")
+            elif kind == 0x1A:
+                self.sends.append(body)
+            else:
+                self.set[kind] = body
+                self.say(0x70, bytes([kind]))
+
+    def talk(self, frames):
+        self.say(0x1A, b"\x41" + RF_HEAD)
+        for n in range(frames):
+            time.sleep(0.03)
+            self.say(0x1A, bytes([n % 6 or 0x20]) + SILENCE)
+        self.say(0x1A, b"\x42" + RF_TAIL)
 
 
 @unittest.skipUnless(GATEWAY, "set ASL_TEST_DMRGATEWAY to a built DMRGateway to run")
 class RealGateway(Base):
-    def gateway(self, word):
+    def program(self, unit, *cmd):
+        run = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(run.stdout.close)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)
+        threading.Thread(target=self.follow, args=(unit, run.stdout), daemon=True).start()
+        return run
+
+    def ports(self, count):
+        with contextlib.ExitStack() as stack:
+            socks = [stack.enter_context(contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))) for _ in range(count)]
+            for sock in socks:
+                sock.bind(("127.0.0.1", 0))
+            return [sock.getsockname()[1] for sock in socks]
+
+    def gateway(self, word, host_port=0):
         self.fill()
         self.master = Master(word)
         self.master.start()
+        self.addCleanup(self.master.sock.close)
+        self.addCleanup(self.master.join)
         self.addCleanup(setattr, self.master, "on", False)
-        host = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.addCleanup(host.close)
-        host.bind(("127.0.0.1", 0))
-        host.settimeout(10)
-        with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as free:
-            free.bind(("127.0.0.1", 0))
-            gate = free.getsockname()[1]
-        self.m.HOST_UDP, self.m.GATE_UDP, self.m.NET_PORT = host.getsockname()[1], gate, self.master.port
+        host = None
+        if not host_port:
+            host = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.addCleanup(host.close)
+            host.bind(("127.0.0.1", 0))
+            host.settimeout(10)
+            host_port = host.getsockname()[1]
+        gate = self.ports(1)[0]
+        self.m.HOST_UDP, self.m.GATE_UDP, self.m.NET_PORT = host_port, gate, self.master.port
         s = json.loads(json.dumps(self.m.settings_now()))
         s["bm"]["server"] = "localhost"
         self.m.write_hotspot_files(s)
-        run = subprocess.Popen([GATEWAY, os.path.join(self.m.INI_DIR, "DMRGateway.ini")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        self.addCleanup(run.stdout.close)
-        self.addCleanup(run.wait)
-        self.addCleanup(run.terminate)
-        threading.Thread(target=self.follow, args=(run.stdout,), daemon=True).start()
+        self.program("dmrgateway.service", GATEWAY, os.path.join(self.m.INI_DIR, "DMRGateway.ini"))
         return host, ("127.0.0.1", gate)
 
-    def follow(self, out):
+    def follow(self, unit, out):
         with contextlib.suppress(ValueError):
             for line in out:
-                self.m.WATCH.feed("dmrgateway.service", time.time(), line.rstrip("\n"))
+                self.lines.append(line.rstrip("\n"))
+                self.m.WATCH.feed(unit, time.time(), line.rstrip("\n"))
+
+    def setUp(self):
+        super().setUp()
+        self.lines = []
+
+    def until(self, what, limit=15):
+        end = time.time() + limit
+        while time.time() < end and not what():
+            time.sleep(0.05)
+        self.assertTrue(what(), "\n".join(self.lines[-25:]))
 
     def wait_net(self, state):
         end = time.time() + 30
@@ -821,6 +927,73 @@ class RealGateway(Base):
         self.gateway("something else")
         self.wait_net("bad")
         self.assertIn("sign-in was refused", self.m.WATCH.net["text"])
+
+    @unittest.skipUnless(HOST, "set ASL_TEST_MMDVMHOST to a built MMDVM-Host to run")
+    def test_calls_from_the_radio_to_the_server_and_back(self):
+        radio = Dm1701()
+        radio.start()
+        self.addCleanup(radio.sock.close)
+        self.addCleanup(radio.join)
+        self.addCleanup(setattr, radio, "on", False)
+        udp, modem = self.ports(2)
+        self.gateway(WORD, udp)
+        ini_file = os.path.join(self.m.INI_DIR, "MMDVM.ini")
+        text = read(ini_file)
+        self.assertIn("Protocol=uart\n", text)
+        write(ini_file, text.replace("Protocol=uart\n", "Protocol=udp\nModemAddress=127.0.0.1\nModemPort=%d\nLocalAddress=127.0.0.1\nLocalPort=%d\n"
+                                     % (radio.port, modem)))
+        run = self.program("mmdvmhost.service", HOST, ini_file)
+        watch = self.m.WATCH
+        self.until(lambda: any(line.endswith("is starting") and "MMDVM-Host-" in line for line in self.lines))
+        self.until(lambda: watch.ready and watch.firmware)
+        self.assertEqual(watch.firmware, "RadioFoundry DM-1701 1.9.0")
+        self.until(lambda: any("Starting protocol handlers" in line for line in self.lines))
+        freq, conf = radio.set[0x04], radio.set[0x02]
+        self.assertEqual((int.from_bytes(freq[1:5], "little"), int.from_bytes(freq[5:9], "little"), freq[9]), (433550000, 433550000, 130))
+        self.assertEqual((conf[0] & 0x80, conf[1], conf[6]), (0x80, 0x02, 3))
+        said = "\n".join(self.lines)
+        for line in ("Callsign: N0CALL", "Id: 123456707", "Timeout: 120s", "Color Code: 3", "Slot 1: disabled", "Slot 2: enabled", "Time: 15 mins"):
+            self.assertIn("    " + line, said)
+        for mode in ("D-Star", "YSF", "P25", "NXDN", "POCSAG", "FM"):
+            self.assertIn("    %s: disabled" % mode, said)
+        self.wait_net("ok")
+        radio.talk(24)
+        self.until(lambda: watch.last)
+        self.assertEqual((watch.last["way"], watch.last["from"], watch.last["to"]), ("in", "1234567", "TG 91"))
+        self.assertAlmostEqual(watch.last["secs"], 25 / 16.667, delta=0.2)
+        self.assertIsNotNone(watch.today["ber"])
+        self.until(lambda: any(data[15] == 0xA2 for data in self.master.seen))
+        self.assertEqual({(int.from_bytes(d[5:8], "big"), int.from_bytes(d[8:11], "big"), d[15] & 0x80) for d in self.master.seen}, {(1234567, 91, 0x80)})
+        self.assertGreater(len(self.master.seen), 20)
+        radio.sends.clear()
+        for n in range(32):
+            kind, voice = (0x21, NET_HEAD) if n == 0 else (0x22, NET_TAIL) if n == 31 else ((n - 1) % 6 or 0x10, SILENCE)
+            self.master.sock.sendto(dmrd(3112345, 3100, kind=kind, count=n, voice=voice), self.master.peer)
+            time.sleep(0.05)
+            if n == 10:
+                self.assertEqual((watch.now["way"], watch.now["from"], watch.now["to"]), ("out", "3112345", "TG 3100"))
+        self.until(lambda: watch.last["way"] == "out")
+        self.assertEqual((watch.last["from"], watch.last["to"]), ("3112345", "TG 3100"))
+        self.assertGreater(watch.today["sent"], 1)
+        self.assertIsNotNone(watch.last["loss"])
+        self.assertIsNone(watch.now)
+        self.until(lambda: len(radio.sends) > 20)
+        radio.answers = False
+        self.until(lambda: not watch.ready)
+        self.assertIn("stopped answering", watch.error["text"])
+        radio.answers = True
+        self.until(lambda: watch.ready, 25)
+        run.terminate()
+        self.assertEqual(run.wait(15), 0)
+
+    @unittest.skipUnless(HOST, "set ASL_TEST_MMDVMHOST to a built MMDVM-Host to run")
+    def test_a_missing_radio_is_told(self):
+        self.fill()
+        path = write(self.path("MMDVM.ini"), self.m.mmdvm_ini(self.m.settings_now(), self.path("dev", "ttyACM0")))
+        self.assertEqual(self.program("mmdvmhost.service", HOST, path).wait(20), 1)
+        self.until(lambda: self.m.WATCH.error)
+        self.assertEqual(self.m.WATCH.error["text"], "The radio's USB port could not be opened.")
+        self.assertFalse(self.m.WATCH.ready)
 
 
 if __name__ == "__main__":

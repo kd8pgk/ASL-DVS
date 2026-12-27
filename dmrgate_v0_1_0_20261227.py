@@ -72,7 +72,9 @@ LIMITS = (60, 120, 180)
 BANDS = ((Decimal(136), Decimal(174)), (Decimal(400), Decimal(480)))
 
 PROGRAMS = OrderedDict([
-    ("host", {"name": "MMDVMHost", "url": "https://github.com/g4klx/MMDVMHost.git", "commit": "", "make": ()}),
+    ("host", {"name": "MMDVM-Host", "url": "https://github.com/g4klx/MMDVM-Host.git",
+              "commit": "c0fde1d4252dfd75b849b92e86dd7d6a7e265b13",
+              "make": ("CFLAGS=-O2 -Wall -std=c++17 -Wno-psabi -pthread -MMD -MD", "LDFLAGS=")}),
     ("net", {"name": "DMRGateway", "url": "https://github.com/g4klx/DMRGateway.git",
              "commit": "45135141068e2f3581806c5c1600237841daa93e",
              "make": ("CFLAGS=-O2 -Wall -std=c++0x -MMD -MD -pthread", "LDFLAGS=")}),
@@ -81,7 +83,7 @@ PACKAGES = ("g++", "make", "git", "ca-certificates", "libmosquitto-dev", "nlohma
 STEPS = OrderedDict([
     ("radio", ("Find the radio", "USB ID 1FC9:0094")),
     ("tools", ("Get the build tools", "Debian packages, and the local message broker")),
-    ("host", ("Build MMDVMHost", "Runs the radio")),
+    ("host", ("Build MMDVM-Host", "Runs the radio")),
     ("net", ("Build DMRGateway", "Joins the DMR networks")),
     ("boot", ("Start at boot", "Both services on")),
 ])
@@ -1434,24 +1436,21 @@ def freq_hz(settings):
 def mmdvm_ini(settings, port):
     r = settings["radio"]
     hz = freq_hz(settings)
-    off = [(name, [("Enable", 0)]) for name in ("D-Star", "System Fusion", "P25", "NXDN", "M17", "POCSAG", "FM", "AX.25",
-                                                 "D-Star Network", "System Fusion Network", "P25 Network", "NXDN Network",
-                                                 "M17 Network", "POCSAG Network", "FM Network", "AX.25 Network")]
+    off = [(name, [("Enable", 0)]) for name in ("Transparent Data", "D-Star", "DMR Trunking", "System Fusion", "P25", "NXDN",
+                                                 "POCSAG", "FM", "D-Star Network", "System Fusion Network", "P25 Network",
+                                                 "NXDN Network", "POCSAG Network", "FM Network", "Lock File", "Remote Control")]
     return "# Written by DMR_1701_Gateway from its settings page. Changes here are replaced.\n" + _ini([
         ("General", [("Callsign", r["call"]), ("Id", hotspot_id(settings)), ("Timeout", r["limit"]), ("Duplex", 0),
-                     ("RFModeHang", 10), ("NetModeHang", 3), ("Display", "None"), ("Daemon", 0)]),
-        ("Info", [("RXFrequency", hz), ("TXFrequency", hz), ("Power", 1), ("Latitude", "0.0"), ("Longitude", "0.0"),
-                  ("Height", 0), ("Location", "Hotspot"), ("Description", "DMR_1701_Gateway")]),
-        ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("MQTTLevel", 0)]),
-        ("MQTT", [("Address", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "mmdvm")]),
+                     ("RFModeHang", 10), ("NetModeHang", 3), ("Daemon", 0)]),
+        ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
+        ("MQTT", [("Host", "127.0.0.1"), ("Port", 1883), ("Keepalive", 60), ("Auth", 0), ("Name", "mmdvm")]),
         ("CW Id", [("Enable", 1 if r["cwid"] else 0), ("Time", r["cwid"] or 10), ("Callsign", r["call"])]),
-        ("Modem", [("Protocol", "uart"), ("UARTPort", port), ("UARTSpeed", 115200), ("RFLevel", RF_LEVELS[r["power"]]),
-                   ("Trace", 0), ("Debug", 0)]),
+        ("Modem", [("Protocol", "uart"), ("UARTPort", port), ("UARTSpeed", 115200), ("RXFrequency", hz),
+                   ("TXFrequency", hz), ("RFLevel", RF_LEVELS[r["power"]]), ("Trace", 0), ("Debug", 0)]),
         ("DMR", [("Enable", 1), ("Beacons", 0), ("ColorCode", r["cc"]), ("SelfOnly", 0), ("EmbeddedLCOnly", 0),
                  ("DumpTAData", 0), ("CallHang", 3), ("TXHang", 4)]),
-        ("DMR Network", [("Enable", 1), ("Type", "Gateway"), ("LocalAddress", "127.0.0.1"), ("LocalPort", HOST_UDP),
-                         ("GatewayAddress", "127.0.0.1"), ("GatewayPort", GATE_UDP), ("RemoteAddress", "127.0.0.1"),
-                         ("RemotePort", GATE_UDP), ("Jitter", 360), ("Slot1", 0), ("Slot2", 1), ("ModeHang", 3), ("Debug", 0)]),
+        ("DMR Network", [("Enable", 1), ("LocalAddress", "127.0.0.1"), ("LocalPort", HOST_UDP),
+                         ("GatewayAddress", "127.0.0.1"), ("GatewayPort", GATE_UDP), ("Jitter", 360), ("Slot1", 0), ("Slot2", 1), ("ModeHang", 3), ("Debug", 0)]),
     ] + off)
 
 
@@ -1501,6 +1500,7 @@ DynamicUser=yes
 ExecStart=%s ${CREDENTIALS_DIRECTORY}/%s
 Restart=always
 RestartSec=10
+TimeoutStopSec=10
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectKernelTunables=yes
@@ -1515,7 +1515,7 @@ WantedBy=multi-user.target
             program_path(key), ini)
     return OrderedDict([
         (NET_UNIT, unit("DMRGateway: joins the DMR networks (DMR_1701_Gateway)", "", "net", "DMRGateway.ini")),
-        (HOST_UNIT, unit("MMDVMHost: runs the DM-1701 hotspot (DMR_1701_Gateway)", " " + NET_UNIT, "host", "MMDVM.ini")),
+        (HOST_UNIT, unit("MMDVM-Host: runs the DM-1701 hotspot (DMR_1701_Gateway)", " " + NET_UNIT, "host", "MMDVM.ini")),
     ])
 
 
@@ -2026,14 +2026,17 @@ def units_state():
         if row.get("ActiveState") == "active" and row.get("ActiveEnterTimestampMonotonic", "0").isdigit():
             began = int(row["ActiveEnterTimestampMonotonic"]) / 1e6
             up = max(0, time.clock_gettime(time.CLOCK_MONOTONIC) - began) if began else 0
-        out[row["Id"]] = {"found": row.get("LoadState") == "loaded", "active": row.get("ActiveState", ""),
+        active = row.get("ActiveState", "")
+        if active == "failed" and row["Id"] in (HOST_UNIT, NET_UNIT):
+            active = "inactive"
+        out[row["Id"]] = {"found": row.get("LoadState") == "loaded", "active": active,
                           "sub": row.get("SubState", ""), "up": int(up), "enabled": row.get("UnitFileState") == "enabled",
                           "restarts": int(row["NRestarts"]) if row.get("NRestarts", "").isdigit() else 0}
     return out
 
 
 STAMP_RE = re.compile(r"^([DMIWEF]): \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ")
-CALL_START_RE = re.compile(r"DMR Slot \d, received (RF|network) (?:voice header|late entry) from (\S+) to (TG )?(\d+)")
+CALL_START_RE = re.compile(r"DMR Slot \d, received (RF|network) (?:voice header|late entry) from (\S+) to (TG )?(\w+)")
 CALL_END_RE = re.compile(r"DMR Slot \d, (?:received )?(RF|network) (?:end of voice transmission|voice transmission lost|"
                          r"watchdog has expired)(.*)")
 SECONDS_RE = re.compile(r"([\d.]+) seconds")
@@ -2048,6 +2051,13 @@ NET_SAYS = (
     ("Master is closing down", "bad", "The server closed the connection. Trying again."),
     ("Socket has failed", "bad", "The connection broke. Trying again."),
 )
+HOST_SAYS = (
+    ("Unable to read the firmware version", "The radio does not answer. On the radio, turn on Settings > Connections > Hotspot allowed."),
+    ("No reply from the modem", "The radio stopped answering. Trying again."),
+    ("Cannot open device", "The radio's USB port could not be opened."),
+    ("Received a NAK to the SET_FREQ command", "The radio refused the frequency."),
+    ("Received a NAK to the SET_CONFIG command", "The radio refused the hotspot settings."),
+)
 
 
 def _day(ts):
@@ -2060,6 +2070,7 @@ class Watch:
         self.cursor = ""
         self.polled = 0.0
         self.firmware = ""
+        self.ready = True
         self.now = None
         self.last = None
         self.error = None
@@ -2102,10 +2113,15 @@ class Watch:
 
     def feed_host(self, ts, level, said):
         if level in ("E", "F"):
-            self.error = {"text": said[:300], "at": ts}
+            self.error = {"text": next((text for words, text in HOST_SAYS if said.startswith(words)), said[:300]), "at": ts}
+        if said.startswith("No reply from the modem") or (said.startswith("MMDVM-Host-") and said.endswith("is starting")):
+            self.ready = False
+            self.now = None
+            return
         found = FIRMWARE_RE.search(said)
         if found:
             self.firmware = found.group(1).strip()[:80]
+            self.ready = True
             self.error = None
             self.now = None
             return
@@ -2166,7 +2182,7 @@ class Watch:
             self.roll(now)
             if self.now and now - self.now["at"] > limit + 15:
                 self.now = None
-            return {"firmware": self.firmware, "now": dict(self.now) if self.now else None,
+            return {"firmware": self.firmware, "ready": self.ready, "now": dict(self.now) if self.now else None,
                     "last": dict(self.last) if self.last else None, "error": dict(self.error) if self.error else None,
                     "net": dict(self.net), "today": dict(self.today)}
 
@@ -2197,15 +2213,17 @@ def next_step(settings, job, complete, radio, units, blocked):
 
 def host_state(complete, radio, units, seen):
     unit = units.get(HOST_UNIT, {})
+    note = (seen["error"] or {}).get("text", "")
     if not complete:
         return {"tone": "off", "text": "Not installed"}
     if unit.get("active") == "active" and radio:
-        return {"tone": "ok", "text": "Hotspot running"}
+        if seen["ready"]:
+            return {"tone": "ok", "text": "Hotspot running"}
+        return {"tone": "warn", "text": "Waiting for the radio", "note": note}
     if unit.get("active") in ("inactive", "", None):
         return {"tone": "off", "text": "Stopped"}
     if not radio:
         return {"tone": "bad", "text": "Radio not found"}
-    note = (seen["error"] or {}).get("text", "")
     return {"tone": "bad", "text": "Not running, trying again", "note": note}
 
 
@@ -2216,6 +2234,9 @@ def status_view():
     job = job_now()
     complete = hotspot_complete()
     seen = WATCH.refresh(settings["radio"]["limit"])
+    for call in (seen["now"], seen["last"]):
+        if call and settings["radio"]["call"] and call["from"] == settings["radio"]["id"]:
+            call["from"] = settings["radio"]["call"]
     net = seen["net"]
     active = units.get(NET_UNIT, {}).get("active")
     if active in (None, "", "inactive") or (active != "active" and net["state"] != "bad"):
@@ -3207,7 +3228,7 @@ const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));
 $("in-go").addEventListener("click",()=>job($("in-go"),"install"));
 $("in-check").addEventListener("click",()=>act($("in-check"),async()=>{drawStatus(await api("/api/status"));return{message:status.radio?"Checked. The radio is there.":"Checked. No radio found."};}));
 $("in-stop").addEventListener("click",async()=>{const again=status&&status.install.action==="rebuild";if(await ask(again?"Stop the build?":"Stop the install?",again?"The programs that are installed now stay as they are.":"The finished steps are kept. Install carries on from there.","Stop"))job($("in-stop"),"stop");});
-$("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It gets the newest MMDVMHost and builds both programs. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
+$("in-again").addEventListener("click",async()=>{if(await ask("Build the programs again?","It downloads and builds both programs from the start. It takes a while. The hotspot keeps running until the new build is ready.","Build again"))job($("in-again"),"rebuild");});
 $("in-reset").addEventListener("click",async()=>{const whole=status&&status.install.complete;if(await ask("Reset the install?",whole?"It removes what the last build left behind. The installed programs and your settings stay.":"It removes the half-built programs and their services, and sets the steps back to Not run. Your settings stay.","Reset","red"))job($("in-reset"),"reset");});
 $("inout").addEventListener("toggle",()=>{outOpen=false;if($("inout").open)loadOut();});
 $("sdtest").addEventListener("click",()=>act($("sdtest"),()=>api("/api/sdtest",{})));
