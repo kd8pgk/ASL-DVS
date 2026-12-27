@@ -46,7 +46,7 @@ from typing import Callable
 
 APP_TITLE = "ASL-DVS-M17 44 Helper"
 APP_HEADER = "44 Helper"
-APP_VERSION = "0.1.119"
+APP_VERSION = "0.1.120"
 APP_STAGE = "v0.0.221: Full config replacement uses the shared secret resolver; history in changelogs/44helper.md"
 CONFIG_DIR = Path("/etc/asl_dvs/44helper")
 LEGACY_CONFIG_DIR = "/etc/44helper"
@@ -7169,6 +7169,122 @@ def _add_purge_cleanup() -> None:
                 st["num"] = i
 
 _add_purge_cleanup()
+
+_RESET_PATHS: dict[str, list[tuple[str, str, str]]] = {
+    "asl3": [("/tmp/asl-apt-repos.deb1[23]_all.deb", "", "")],
+    "dv": [("/tmp/bookworm", "", "")],
+    "svx": [(_SVX_USRP_SRC_DIR, "usrp", _SVX_USRP_PREFIX + "/bin/svxlink")],
+    "m17": [("/tmp/USRP2M17-Selector", "", ""),
+            ("~/git/MMDVM_CM", "", "/usr/lib/systemd/system/usrp2m17.service")],
+    "amp": [("/tmp/amp", "server", ""), ("/tmp/amp-[0-9]*-*", "server", ""), ("/tmp/amp-hub-[0-9]*-*", "hub", "")],
+    "cf": [("/tmp/cloudflare-main.gpg", "", ""),
+           ("/etc/apt/sources.list.d/cloudflared.list", "", "/usr/bin/cloudflared"),
+           ("/usr/share/keyrings/cloudflare-main.gpg", "", "/usr/bin/cloudflared")],
+    "cr": [("/tmp/node-cr.tar.xz", "", ""), (_CR_NODE_DIR + "-linux-*", "", ""),
+           (_CR_NODE_DIR, "", _CR_NODE_DIR + "/bin/node")],
+    "ra": [],
+    "zl": [("/opt/asl-zello-bridge", "", "/etc/systemd/system/asl-zello-bridge.service")],
+}
+
+def _reset_catalog(tab: str) -> dict:
+    return {"asl3": _ASL3_SCRIPTS, "dv": _DVSWITCH_SCRIPTS, "svx": _SVXLINK_SCRIPTS, "m17": _M17_SCRIPTS, "amp": _AMP_SCRIPTS,
+            "cf": _CF_SCRIPTS, "cr": _CR_SCRIPTS, "ra": _RA_SCRIPTS, "zl": _ZL_SCRIPTS}.get(tab, {}).get("install", {})
+
+def _reset_packages(tab: str) -> tuple[list[str], list[str], int]:
+    regex = _PURGE_CLEANUP_SPEC[tab][0] if tab in _PURGE_CLEANUP_SPEC else r"(?!)"
+    try:
+        r = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}|${Package}|${Config-Version}\n"],
+                           capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return [], [], 0
+    fresh, worked, others = [], [], 0
+    for line in (r.stdout or "").splitlines():
+        state, _, rest = line.partition("|")
+        name, _, before = rest.partition("|")
+        if len(state) < 2 or state[1] not in "UFH":
+            continue
+        if not re.search(regex, name):
+            others += 1
+        else:
+            (worked if before.strip() else fresh).append(name)
+    return fresh, worked, others
+
+def _reset_leftovers(tab: str, distro: str) -> list[str]:
+    out = []
+    for pattern, only, keep in _RESET_PATHS[tab]:
+        if (only and only != distro) or (keep and os.path.exists(keep)):
+            continue
+        for path in sorted(glob.glob(os.path.expanduser(pattern))):
+            if path == "/tmp/bookworm":
+                try:
+                    if "dvswitch" not in Path(path).read_text(errors="replace").lower():
+                        continue
+                except OSError:
+                    continue
+            out.append(path)
+    return out
+
+def _reset_busy(tab: str) -> bool:
+    with _JOBS_LOCK:
+        if any(k.startswith((f"{tab}_", f"reset_{tab}_")) and v["status"] == "running" for k, v in _JOBS.items()):
+            return True
+    return any(u.startswith(_UNIT_JOB_PREFIX + tab + "_") for u in _unit_jobs_present())
+
+def _reset_run(tab: str, distro: str) -> dict:
+    fresh, _worked, _others = _reset_packages(tab)
+    lines = []
+    if fresh:
+        r = _run_argv(["env", "DEBIAN_FRONTEND=noninteractive", "dpkg", "--remove", "--force-remove-reinstreq"] + fresh, timeout=600)
+        lines.append(r["output"].strip())
+        if not r["success"]:
+            lines.append("The unfinished packages could not be removed, so nothing else was changed.")
+            return {"success": False, "output": "\n".join(lines)}
+    failed = False
+    for path in _reset_leftovers(tab, distro):
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            lines.append(f"Removed {path}")
+        except OSError as exc:
+            failed = True
+            lines.append(f"Could not remove {path}: {exc}")
+    if failed:
+        return {"success": False, "output": "\n".join(lines)}
+    with _JOBS_LOCK:
+        for key in [k for k, v in _JOBS.items() if k.startswith(f"{tab}_install_{distro}_") and v["status"] != "running"]:
+            del _JOBS[key]
+    _ev_notify()
+    lines.append("Reset. Every step is back to Not run.")
+    return {"success": True, "output": "\n".join(lines)}
+
+def _dispatch_steps_reset(payload: dict) -> dict:
+    tab, distro = str(payload.get("tab", "")), str(payload.get("distro", ""))
+    if distro not in _reset_catalog(tab):
+        return {"success": False, "status": "done", "output": f"Unknown install: {tab} {distro}"}
+    err = _require_root()
+    if err:
+        err["status"] = "done"
+        return err
+    if _reset_busy(tab):
+        return {"success": False, "status": "done", "output": "A step of this tab is still running. Wait for it to end, then press Reset."}
+    if payload.get("confirm") is True:
+        return _start_python_job(f"reset_{tab}_{distro}", lambda: _reset_run(tab, distro))
+    fresh, worked, others = _reset_packages(tab)
+    paths = _reset_leftovers(tab, distro)
+    lines = ["Sets every step back to Not run and clears its output."]
+    if fresh:
+        lines += ["", "Removes these packages, which never finished installing:"] + ["  " + n for n in fresh]
+    if paths:
+        lines += ["", "Deletes what the install downloaded:"] + ["  " + p for p in paths]
+    if not fresh and not paths:
+        lines += ["", "It left nothing behind to remove."]
+    lines += ["", "Installed programs and your settings are not touched."]
+    if worked or others:
+        lines += ["", "Left alone: " + ", ".join(worked + ([f"{others} unfinished package(s) not from this tab"] if others else [])) +
+                  ". Step 2 on the Update tab finishes them."]
+    return {"success": True, "status": "done", "output": "\n".join(lines)}
 
 _TERM_ENABLE_FILE = CONFIG_DIR / "terminal.enable"
 _TERM_ALLOW: dict[str, tuple[str, str]] = {
@@ -19154,6 +19270,18 @@ _CSS_COMPONENTS = """
 .step-body { font-family: var(--sans); font-size:var(--fs-base); color: var(--text-bright); margin-top: .5rem; line-height: 1.6; }
 .step-body a { color: var(--amber); text-decoration: underline; }
 .step-body a:hover { color: var(--text-bright); }
+.ask-box { position: fixed; inset: 0; margin: auto; box-sizing: border-box; width: min(34rem, calc(100vw - 16px)); height: fit-content;
+  max-width: none; max-height: calc(100vh - 16px); overflow: auto; padding: 1rem 1.2rem; background: var(--surface); color: #fff;
+  border: 1px solid var(--border2); border-radius: 8px; font-family: var(--sans); font-size: var(--fs-base); overflow-wrap: anywhere; }
+.ask-box::backdrop { background: rgba(0,0,0,.6); }
+.ask-text { white-space: pre-wrap; line-height: 1.45; }
+.ask-box label { display: block; margin-top: .8rem; }
+.ask-box input, .ask-box textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .4rem; padding: .5rem; background: #05080f;
+  color: #fff; border: 1px solid var(--border2); border-radius: 4px; font: inherit; }
+.ask-row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+.asl3-console.reset-out { margin-bottom: .6rem; }
+.asl3-console.reset-out:empty { display: none; }
+.steps-reset { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .6rem; }
 .step-actions { margin-top: .55rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .btn-run {
   font-family: var(--sans);
@@ -24628,12 +24756,11 @@ function cfgRetake(btn) {
   lines.push('');
   lines.push('Will you install more of ASL3 / DVSwitch / USRP2M17 / SvxLink USRP on this node? If yes, cancel and wait until after the last install. A phone set up later is added with Save Restore point.');
   lines.push('The old Restore point is kept as a Config Save named restore_replaced_<date>.');
-  lines.push('');
-  lines.push('Type RETAKE to confirm:');
-  var typed = prompt(lines.join('\n'), '');
-  if (typed === null) return;
-  if (typed !== 'RETAKE') { alert('Not retaken: you must type RETAKE.'); return; }
-  cfgPost({action: 'retake_restore', confirm: 'RETAKE'}, 'cfg-restore-out', btn);
+  askText(lines.join('\n'), {label: 'Type RETAKE to confirm:', go: 'Retake'}).then(function(typed) {
+    if (typed === null) return;
+    if (typed.trim() !== 'RETAKE') { alert('Not retaken: you must type RETAKE.'); return; }
+    cfgPost({action: 'retake_restore', confirm: 'RETAKE'}, 'cfg-restore-out', btn);
+  });
 }
 
 function cfgCreatePoint(btn) {
@@ -26523,6 +26650,11 @@ function stepCardsHtml(c) {
   var p = c.pfx;
   var esc = c.esc;
   var html = '';
+  if (c.mode === 'install' && steps.length) {
+    html += '<div class="steps-reset"><button type="button" class="btn-copy" id="' + p + '-reset" onclick="stepsReset(this,\\'' + p + '\\',\\'' + c.distro + '\\')">Reset</button>' +
+      '<span class="term-label">For a failed or stopped install. Shows what it would remove and asks first.</span></div>' +
+      '<div class="asl3-console reset-out" id="' + p + '-reset-out"></div>';
+  }
   steps.forEach(function(step) {
     var stateKey = c.mode + '_' + c.distro + '_' + step.id;
     var st = (c.state || {})[stateKey] || {};
@@ -26599,6 +26731,54 @@ function stepCardsHtml(c) {
   return html || '<div class="step-body">(no steps defined)</div>';
 }
 
+function stepsResetOut(p, text, cls) {
+  var out = document.getElementById(p + '-reset-out');
+  if (!out) return;
+  out.className = 'asl3-console reset-out shown' + (cls ? ' ' + cls : '');
+  out.textContent = text;
+}
+
+function stepsResetPost(p, distro, sure) {
+  return fetch('/api/steps/reset', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    body: JSON.stringify({tab: p === 'zs' ? 'zl' : p, distro: distro, confirm: sure})
+  }).then(function(r) { return r.json(); });
+}
+
+function stepsReset(btn, p, distro) {
+  btn.disabled = true;
+  stepsResetOut(p, 'Looking for what the install left behind\u2026');
+  stepsResetPost(p, distro, false).then(function(plan) {
+    if (!plan.success) { stepsResetOut(p, plan.output || 'It failed.', 'fail'); btn.disabled = false; return; }
+    if (!confirm('Reset this install?\\n\\n' + plan.output)) { stepsResetOut(p, 'Not reset. Nothing was changed.'); btn.disabled = false; return; }
+    stepsResetOut(p, 'Resetting\u2026');
+    return stepsResetPost(p, distro, true).then(function(start) {
+      if (start.status !== 'running') { stepsResetDone(p, distro, start); return; }
+      var timer = setInterval(function() {
+        if (!jobPollDue(null)) return;
+        fetch('/api/action_status?job_key=' + encodeURIComponent(start.job_key)).then(function(r) { return r.json(); }).then(function(st) {
+          if (st.status === 'running' || !timer) return;
+          clearInterval(timer);
+          timer = null;
+          stepsResetDone(p, distro, st.status === 'done' ? st : {success: false, output: '44helper restarted before the reset ended. Press Reset again.'});
+        }).catch(function() {});
+      }, jobPollMs(500));
+    });
+  }).catch(function(e) { stepsResetOut(p, 'Request failed: ' + e, 'fail'); btn.disabled = false; });
+}
+
+function stepsResetDone(p, distro, res) {
+  if (res.success) {
+    var state = window['_' + p + 'State'] || {};
+    Object.keys(state).forEach(function(k) { if (k.indexOf('install_' + distro + '_') === 0) delete state[k]; });
+    window[p + 'Render']();
+  }
+  var btn = document.getElementById(p + '-reset');
+  if (btn) btn.disabled = false;
+  stepsResetOut(p, res.output || '(no output)', res.success ? 'ok' : 'fail');
+}
+
 function renderStepWarn(html) {
   return '<div class="step-warn-box"><button type="button" class="step-warn-toggle" ' +
     'onclick="toggleStepWarn(this)" aria-expanded="false" title="Show note">&#9660;</button>' +
@@ -26621,9 +26801,49 @@ function toggleStepWarn(btn) {
 // hidden-textarea + execCommand('copy') since this dashboard is normally
 // reached over plain http://<pi-ip>:port rather than https/localhost,
 // where the Clipboard API is unavailable in most browsers; falls back to
-// prompt() (pre-filled, select-all-and-copy by hand) as a last resort so
+// askText() (the text selected, copied by hand) as a last resort so
 // it always works somehow. btn is optional — pass it to get the brief
 // "Copied!" label flip.
+function askText(text, opt) {
+  var box = document.createElement('dialog'), form = document.createElement('form'), said = null;
+  var p = document.createElement('div'), row = document.createElement('div'), inp;
+  box.className = 'ask-box';
+  p.className = 'ask-text'; p.textContent = text;
+  form.appendChild(p);
+  if (opt.show) {
+    inp = document.createElement('textarea');
+    inp.readOnly = true; inp.rows = 8; inp.value = opt.show;
+    inp.setAttribute('aria-label', 'Text to copy');
+    form.appendChild(inp);
+  } else {
+    var lab = document.createElement('label');
+    inp = document.createElement('input');
+    inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false;
+    lab.textContent = opt.label;
+    lab.appendChild(inp);
+    form.appendChild(lab);
+  }
+  row.className = 'ask-row';
+  var no = document.createElement('button');
+  no.type = 'button'; no.className = 'btn-copy'; no.textContent = opt.show ? 'Close' : 'Cancel';
+  no.onclick = function() { box.close(); };
+  row.appendChild(no);
+  if (!opt.show) {
+    var go = document.createElement('button');
+    go.type = 'submit'; go.className = 'btn-run'; go.textContent = opt.go;
+    row.appendChild(go);
+  }
+  form.onsubmit = function(e) { e.preventDefault(); if (!opt.show) said = inp.value; box.close(); };
+  form.appendChild(row);
+  box.appendChild(form);
+  document.body.appendChild(box);
+  return new Promise(function(done) {
+    box.onclose = function() { box.remove(); done(said); };
+    box.showModal();
+    inp.focus();
+    inp.select();
+  });
+}
 var _copyCmdOnly = false;
 function pasteCmd(cmd) {
   var c = String(cmd || '').trim();
@@ -26703,7 +26923,7 @@ function copyTextToClipboard(text, btn) {
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
     document.body.removeChild(ta);
     if (ok) { flip(true); } else {
-      window.prompt('Copy failed automatically \u2014 copy manually:', text);
+      askText('Copy failed automatically \u2014 copy manually:', {show: text});
       flip(false);
     }
   }
@@ -30179,7 +30399,7 @@ function svxTogglePurge() {
   }
   var distro = svxCurrentDistro();
   if (distro === 'custom') { alert('Select Bookworm or Trixie first \u2014 Purge is not defined for Custom mode.'); return; }
-  if (!confirm('This will run the purge steps for removing a previous DVSwitch install (' + distro + '). Continue?')) return;
+  if (!confirm('This will run the purge steps for removing a previous SvxLink install (' + distro + '). Continue?')) return;
   if (!confirm('Are you sure? Purge steps are destructive and cannot be undone automatically. Confirm again to run them.')) return;
   document.getElementById('svx-purge-steps').innerHTML =
     '<div class="step-warn" id="svx-purge-summary">Starting purge\u2026</div>' + svxRenderStepList('purge', distro);
@@ -31019,7 +31239,7 @@ function crTogglePurge() {
     return;
   }
   var distro = crCurrentDistro();
-  if (!confirm('This will run the purge steps for removing a previous Ampersand install (' + distro + '). Continue?')) return;
+  if (!confirm('This will run the purge steps for removing a previous Claude Code install (' + distro + '). Continue?')) return;
   if (!confirm('Are you sure? Purge steps are destructive and cannot be undone automatically. Confirm again to run them.')) return;
   document.getElementById('cr-purge-steps').innerHTML =
     '<div class="step-warn" id="cr-purge-summary">Starting purge\u2026</div>' + crRenderStepList('purge', distro);
@@ -31031,7 +31251,7 @@ function crTogglePurge() {
 
 def _js_remote() -> str:
     text = _JS_AMP[_JS_AMP.index("function crCurrentDistro()"):]
-    for old, new in (("'claude'", "'xrdp'"), ("a previous Ampersand install", "xrdp"), ("/api/cr/", "/api/remote/"),
+    for old, new in (("'claude'", "'xrdp'"), ("a previous Claude Code install", "xrdp"), ("/api/cr/", "/api/remote/"),
                      ("refreshCr(", "refreshRemote("), ("    crRender();\n", "    raRender();\n    refreshRaInfo();\n"),
                      ("  if (btn) btn.disabled = false;\n", "  if (btn) btn.disabled = false;\n  raInfoSoon();\n")):
         text = text.replace(old, new)
@@ -40790,6 +41010,7 @@ _POST_JSON: dict[str, Callable[[dict, "Handler"], dict]] = {
     "/api/bluetooth/action": _post_dict_only(lambda p: _dispatch_bt_action(p)),
     "/api/repair/action": _post_dict_only(lambda p: _dispatch_repair_action(p)),
     "/api/guard/action": _post_dict_only(lambda p: _dispatch_guard_action(p)),
+    "/api/steps/reset": _post_dict_only(lambda p: _dispatch_steps_reset(p)),
     "/api/quiet/action": lambda p, h: _dispatch_quiet_action(p),
     "/api/update/lookup_installed": lambda p, h: action_update_lookup_installed(),
     "/api/update/lookup_policy": lambda p, h: action_update_lookup_policy(str(p.get("pkg", ""))),

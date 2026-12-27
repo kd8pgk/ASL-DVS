@@ -904,7 +904,8 @@ class NodeDiscon(AmiCase):
         self.assertIn("/api/node-discon", body)
         self.assertIn("'Disconnect All'", js)
         bar = js.split("async function sysAction(kind) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertLess(bar.index("disconNode(node)"), bar.index("window.confirm"))
+        self.assertLess(bar.index("disconNode(node)"), bar.index("askPassword(kind)"))
+        self.assertNotIn("confirm(", bar)
         self.assertIn(".r{text-align:right}", nm._CSS)
 
     def test_the_reason_is_in_the_state_and_notes_show_only_outside_connections(self):

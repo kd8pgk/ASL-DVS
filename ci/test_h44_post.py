@@ -30,6 +30,7 @@ PATHS = {
     "/api/nodes/save_snippet", "/api/nodes/set_ext_node", "/api/asl3/action", "/api/dvswitch/action", "/api/svxlink/action", "/api/m17/action", "/api/amp/action",
     "/api/cr/action", "/api/cf/action", "/api/zello/settings", "/api/zello/account", "/api/zello/action", "/api/zello/node", "/api/update/action", "/api/repair/action", "/api/guard/action", "/api/quiet/action",
     "/api/update/lookup_installed", "/api/update/lookup_policy", "/api/appauth/action", "/api/bluetooth/action", "/api/remote/action",
+    "/api/steps/reset",
 }
 
 
@@ -56,6 +57,16 @@ class Table(unittest.TestCase):
 
 
 class Guards(unittest.TestCase):
+    def test_reset_needs_a_login_and_our_own_page(self):
+        with mock.patch.object(h44, "_dispatch_steps_reset", return_value={"success": True}) as d:
+            body = {"tab": "asl3", "distro": "bookworm", "confirm": True}
+            post("/api/steps/reset", body, auth=False)
+            post("/api/steps/reset", body, csrf=False)
+            d.assert_not_called()
+            post("/api/steps/reset", body)
+            d.assert_called_once_with(body)
+        self.assertIn(b"Unknown install", post("/api/steps/reset", [body])[0][2])
+
     def test_no_login_means_nothing_runs(self):
         with mock.patch.object(h44, "_dispatch_build_action") as d:
             self.assertEqual(post("/api/build/action", auth=False), [])

@@ -1,6 +1,16 @@
 # Pibrary changelog
 
-Current file: `pibrary_v0_19_0_20261226.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+Current file: `pibrary_v0_20_0_20261227.py`. Before 0.14.0 Pibrary was kept outside this repo; its earlier entries are below. Newest entries first.
+
+## 0.20.0 (2026-12-27)
+
+**New folder and Rename ask in a box on the page.** They used the browser's own question, which Node Controller Desktop does not have, so the buttons did nothing there.
+
+- **New folder** and **Rename** open a text box in the page. Enter or the button sends it, Cancel or Escape changes nothing.
+- **Rename** selects the name without its ending, so typing keeps `.mp3` and the like.
+- **Copy link**, when the browser does not allow copying, shows the link in a box, selected, to copy by hand.
+- The box stays 8 px inside the window.
+- Tests: new `ci/test_text_boxes.py`, the page at 900 by 560, 360 by 640 and 320 by 300.
 
 ## 0.19.0 (2026-12-26)
 

@@ -62,7 +62,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_6_20261225.py` | `sysmon_pi02w_v6_13_116_20261225.py` | `instmon_v2_131_0_20261226.py` |
+| File name | `sysmon_v6_14_6_20261225.py` | `sysmon_pi02w_v6_13_117_20261227.py` | `instmon_v2_132_0_20261227.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -129,7 +129,7 @@ This downloads the installer and runs it. On a node with nothing installed, the 
 1. Copy the files you want onto the Pi, all in one folder.
 2. Install instmon first:
    ```
-   sudo python3 instmon_v2_131_0_20261226.py --install
+   sudo python3 instmon_v2_132_0_20261227.py --install
    ```
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
@@ -399,7 +399,7 @@ over a USB drive or the SD card, with resume positions, played markers, a restor
 trash, a duplicate finder, drive health and an optional import from a plugged-in
 drive. It is one stdlib-only file, `pibrary_v*.py`, and a common tool.
 
-- Install: `sudo python3 pibrary_v0_19_0_20261226.py --install`, or from instmon.
+- Install: `sudo python3 pibrary_v0_20_0_20261227.py --install`, or from instmon.
   It listens on port 9000 (the port in `/etc/pibrary/pibrary.conf`). Install opens
   the port in `ufw` or `firewalld` and uninstall closes it.
 - Login is on by default: sign in with the Pibrary password, or the node's root password
@@ -556,16 +556,16 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `nodecontrol_v9_3_132_20261218.py` | Dashboard, full (current) |
 | `nodecontrol_pi02w_v9_3_135_20261223.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_6_20261225.py` | SysMon, full (current) |
-| `sysmon_pi02w_v6_13_116_20261225.py` | SysMon, Pi Zero 2 W (current) |
-| `instmon_v2_131_0_20261226.py` | common |
+| `sysmon_pi02w_v6_13_117_20261227.py` | SysMon, Pi Zero 2 W (current) |
+| `instmon_v2_132_0_20261227.py` | common |
 | `wifimon_v5_71_0_20261226.py` | common |
-| `44helper_v0_1_119_20261225.py` | common |
+| `44helper_v0_1_120_20261227.py` | common |
 | `nodetalker_v0_17_23_20261226.py` | common |
 | `noderecorder_v0_27_0_20261226.py` | common |
 | `amp_nodetalker_v0_3_7_20261101.py` | AMP nodes only (stands alone). Archived 2026-11-13: no development for now |
-| `pibrary_v0_19_0_20261226.py` | common |
+| `pibrary_v0_20_0_20261227.py` | common |
 | `termon_v0_2_11_20261224.py` | common (stands alone for now) |
-| `nodemon_v0_11_7_20261224.py` | common |
+| `nodemon_v0_12_0_20261227.py` | common |
 | `lastheard_v0_84_0_20261226.py` | common |
 | `piper_dashboard_v0_19_0_20261226.py` | common |
 | `routerflasher_v0_2_11_20261226.py` | PC only (not installed on a node) |

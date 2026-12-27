@@ -1,6 +1,16 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_11_7_20261224.py`. Newest entries first.
+Current file: `nodemon_v0_12_0_20261227.py`. Newest entries first.
+
+## 0.12.0 (2026-12-27)
+
+**Reboot and Shutdown ask for the password in a box on the page.** They used the browser's own question, which Node Controller Desktop does not have, so the buttons did nothing there.
+
+- **One box** in place of two questions: it says what will happen and asks for the root password.
+- **The password is hidden** while it is typed. The browser's own question showed it. It is cleared when the box closes, and the box closes when you are logged out.
+- **Login focus.** The cursor goes to the password box whenever the login screen shows (shared `login_focus_inject`).
+- The box stays 8 px inside the window.
+- Tests: new `ci/test_text_boxes.py`.
 
 ## 0.11.7 (2026-12-24)
 
