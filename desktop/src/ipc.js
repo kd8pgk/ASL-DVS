@@ -1,8 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, ipcMain, dialog } = require('electron');
+const { app, ipcMain } = require('electron');
 const { PAGES, MAX_PINS, normalizeNode, sameTargets } = require('./node');
-const { exportText, importText } = require('./store');
 const L = require('./layout');
 const PR = require('./presets');
 const LN = require('./launcher');
@@ -14,12 +13,13 @@ function registerIpc(ctx) {
     S, SES, refused, router, monitor,
     fromShell, payload, persist, persistSplits, push, sync, update, focusView, closeRt, restartPages, failedKeys, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
-    cleanExit, resumeRun, powerBus,
+    cleanExit, resumeRun, powerBus, updater,
   } = ctx;
   let powerBusy = false;
   let shellReady = false;
   const str = (v) => typeof v === 'string';
   const launcherState = () => {
+    if (updater.ready()) return { available: false };
     try {
       return winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion());
     } catch (err) {
@@ -84,39 +84,6 @@ function registerIpc(ctx) {
       return { nodes: snapshot(), saved };
     }
     return { nodes: snapshot(), saved };
-  });
-  ipcMain.handle('nodes:export', async (e) => {
-    if (!fromShell(e)) return { error: 'Not allowed.' };
-    const r = await dialog.showSaveDialog(S.win, {
-      defaultPath: 'nodecontroller-nodes.json',
-      filters: [{ name: 'JSON', extensions: ['json'] }],
-    });
-    if (r.canceled || !r.filePath) return { canceled: true };
-    try {
-      fs.writeFileSync(r.filePath, exportText(S.nodes));
-    } catch (err) {
-      logLine(`export failed: ${err && err.code ? err.code : err}`);
-      return { error: 'The node list could not be written there. Pick another folder.' };
-    }
-    return { path: r.filePath };
-  });
-  ipcMain.handle('nodes:import', async (e) => {
-    if (!fromShell(e)) return { error: 'Not allowed.' };
-    const r = await dialog.showOpenDialog(S.win, { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
-    if (r.canceled || !r.filePaths.length) return { canceled: true };
-    let text;
-    try {
-      text = fs.readFileSync(r.filePaths[0], 'utf8');
-    } catch {
-      return { error: 'That file could not be read.' };
-    }
-    const res = importText(S.nodes, text);
-    if (res.error) return res;
-    const before = S.nodes;
-    S.nodes = res.nodes;
-    const saved = persist();
-    await nodesChanged(before);
-    return { nodes: snapshot(), added: res.added, replaced: res.replaced, skipped: res.skipped, saved };
   });
   ipcMain.handle('tabs:open', (e, nodeId, pageId) => {
     if (!fromShell(e) || !str(nodeId) || !str(pageId)) return { ok: false };
@@ -258,6 +225,17 @@ function registerIpc(ctx) {
     restartApp('asked by the user');
     return { ok: true };
   });
+  ipcMain.handle('update:status', (e) => (fromShell(e) ? updater.status() : null));
+  ipcMain.handle('update:start', (e) => {
+    if (!fromShell(e)) return { ok: false };
+    updater.start();
+    return { ok: true };
+  });
+  ipcMain.handle('update:stop', (e) => {
+    if (!fromShell(e)) return { ok: false };
+    updater.stop();
+    return { ok: true };
+  });
   ipcMain.handle('power:choices', (e) => (fromShell(e) ? PW.choices(process.platform) : []));
   ipcMain.handle('power:act', async (e, action) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
@@ -286,7 +264,7 @@ function registerIpc(ctx) {
     return fromShell(e) ? launcherState() : null;
   });
   ipcMain.handle('launcher:install', (e) => {
-    if (!fromShell(e)) return { error: 'Not allowed.' };
+    if (!fromShell(e) || updater.ready()) return { error: 'Not allowed.' };
     let r;
     try {
       let icon = null;
@@ -305,7 +283,7 @@ function registerIpc(ctx) {
     return { ok: true, shortcut: Boolean(r.shortcut), status: launcherState() };
   });
   ipcMain.handle('launcher:remove', (e) => {
-    if (!fromShell(e)) return { error: 'Not allowed.' };
+    if (!fromShell(e) || updater.ready()) return { error: 'Not allowed.' };
     if (winLauncher) winLauncher.remove();
     else LN.removeLauncher({ paths: launcherPaths() });
     logLine('launcher removed');

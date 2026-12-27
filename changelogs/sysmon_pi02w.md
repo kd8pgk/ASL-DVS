@@ -1,6 +1,17 @@
 # SysMon, Pi Zero 2 W build changelog
 
-Current file: `sysmon_pi02w_v6_13_116_20261225.py`. Newest entries first.
+Current file: `sysmon_pi02w_v6_13_117_20261227.py`. Newest entries first.
+
+## 6.13.117-pi02w (2026-12-27)
+
+A box for the new group name, and a Reset for the name announcer's install. This is a release: page logic and what a button does changed.
+
+- **New group** (Overview, pin a service) asks for the name in a box on the page. It used the browser's own question, which Node Controller Desktop does not have, so nothing happened there.
+- **Reset** on the **Hostname & name announcer** card (Net tab). It shows only when the last activation failed or was stopped and the announcer is not running. It asks first, then takes back what that activation added: the packages, the start at boot and the firewall opening.
+- What was on the node before is kept: an announcer that was already installed, its settings, and a firewall opening that was already there. A running announcer is never touched.
+- To know the difference, **Activate name announcer** notes what is missing in `/etc/asl_dvs/sysmon_announcer_install` before it starts, and removes the note when it works. A failed activation from an older version has no note, so no Reset shows for it.
+- Not yet tried on a real Pi.
+- Tests: new `ci/test_text_boxes.py` and `ci/test_install_reset.py`.
 
 ## 6.13.116-pi02w (2026-12-25)
 

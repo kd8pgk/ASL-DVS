@@ -1,6 +1,20 @@
 # 44helper changelog
 
-Current file: `44helper_v0_1_119_20261225.py`. Newest entries first.
+Current file: `44helper_v0_1_120_20261227.py`. Newest entries first.
+
+## 0.1.120 (2026-12-27)
+
+A Reset on every install list, and text boxes on the page. This is a release: a new route and page logic.
+
+- **Reset** at the top of the install steps on ASL3, DVSwitch, SVXLink, M17, Ampersand, Cloudflare, Zello, Remote Access and Claude Remote, for a failed or stopped install. It first lists what it would remove and asks.
+- **It removes** packages of that tab that never finished installing, and what the install downloaded (temporary files, an unfinished source folder, an unfinished Node.js). Then every step is back to Not run.
+- **It keeps** installed programs, your settings and other tabs' packages. A package that worked before and failed during an update is kept too; Step 2 on the Update tab finishes it.
+- It refuses while a step of that tab is running, and stops if the packages cannot be removed.
+- **Retake Restore point** asks for RETAKE in a box on the page, and a copy that the browser does not allow shows the text in a box to copy by hand. Both used the browser's own question, which Node Controller Desktop does not have, so nothing happened there.
+- The question before Uninstall named the wrong program on two tabs: SVXLink said DVSwitch, and Claude Remote said Ampersand.
+- New route `POST /api/steps/reset` (login and root required).
+- Not yet tried on a real node.
+- Tests: new `ci/test_text_boxes.py` and `ci/test_install_reset.py`.
 
 ## 0.1.119 (2026-12-25)
 

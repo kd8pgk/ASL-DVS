@@ -25,8 +25,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.11.7"
-DATE_STR = "2026-11-23"
+VERSION = "0.12.0"
+DATE_STR = "2026-12-27"
 APP_NAME = "Node Monitor"
 PORT = 7777
 
@@ -1495,6 +1495,28 @@ def launcher_write(path, code):
     print(f"  [+] Wrote launcher {path}")
 
 
+def login_focus_inject(html, input_id, nonce=""):
+    import json
+    attr = ' nonce="%s"' % nonce if nonce else ""
+    js = (
+        "(function(){var ID=" + json.dumps(input_id).replace("</", "<\\/") + ";"
+        "function go(){var input=document.getElementById(ID);if(!input||input.getAttribute('data-lg-focus'))return;"
+        "input.setAttribute('data-lg-focus','1');var shown=false;"
+        "function check(){var vis=input.getClientRects().length>0&&!input.disabled;"
+        "if(vis&&!shown&&document.activeElement!==input){try{input.focus({preventScroll:true});}catch(e){input.focus();}}"
+        "shown=vis;}"
+        "var o=new MutationObserver(check);"
+        "for(var el=input;el&&el.nodeType===1;el=el.parentElement)"
+        "o.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});"
+        "window.addEventListener('pageshow',function(){shown=false;check();});check();}"
+        "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();"
+    )
+    head, sep, tail = html.rpartition("</body>")
+    if not sep:
+        return html
+    return head + "<script%s>%s</script>" % (attr, js) + sep + tail
+
+
 def _write_launcher():
     launcher_write(_LAUNCHER_PATH, _LAUNCHER_CODE)
 
@@ -2859,6 +2881,12 @@ details.others summary{cursor:pointer;color:var(--blue);font-size:var(--fs-xs);l
 .act-bar .btn{flex:1;min-width:8rem;text-align:center}
 .sysmsg{font-size:var(--fs-sm);min-height:1.2em;margin-top:.3rem}
 .sysmsg.ok{color:var(--green)}
+#ask{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(24rem,calc(100vw - 16px));height:fit-content;max-width:none;max-height:calc(100vh - 16px);overflow:auto;padding:1rem 1.1rem;background:var(--surface);color:#fff;border:1px solid var(--border2);border-radius:8px;overflow-wrap:anywhere}
+#ask::backdrop{background:rgba(0,0,0,.6)}
+#ask h2{font-size:var(--fs-md);color:var(--amber);margin-bottom:.4rem}
+#ask p{margin-bottom:.6rem}
+#ask-pw{width:100%;box-sizing:border-box;padding:.5rem .6rem;background:var(--bg);color:#fff;border:1px solid var(--border2);border-radius:4px;font:inherit}
+.ask-row{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:.6rem;margin-top:.8rem}
 .sysmsg.err{color:var(--red)}
 @media (max-width:560px){.act-bar{flex-direction:column}.act-bar .btn{min-width:0}}
 .ql-row{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px}
@@ -2942,6 +2970,14 @@ __CSS__</style>
 <div class="sysmsg" id="sysmsg" role="status"></div>
 </div>
 </main>
+<dialog id="ask" aria-labelledby="ask-title">
+<form id="ask-form">
+<h2 id="ask-title"></h2>
+<p id="ask-text"></p>
+<input type="password" id="ask-pw" autocomplete="current-password" aria-labelledby="ask-text" required>
+<div class="ask-row"><button class="btn btn-muted" id="ask-cancel" type="button">Cancel</button><button class="btn btn-red" id="ask-go" type="submit"></button></div>
+</form>
+</dialog>
 <script nonce="__NONCE__">__JS__</script>
 </body>
 </html>
@@ -2980,6 +3016,7 @@ function render() {
   $('login-screen').classList.toggle('open', !authed);
   $('app').classList.toggle('hidden', !authed);
   $('logout').classList.toggle('hidden', !authed);
+  if (!authed && $('ask').open) $('ask').close('');
   if (!authed && !wasOpen) $('pw').focus();
   if (authed) poll(); else stopPoll();
 }
@@ -3423,6 +3460,8 @@ $('log-copy').addEventListener('click', logCopy);
 $('sys-disc').addEventListener('click', () => sysAction('disc'));
 $('sys-reboot').addEventListener('click', () => sysAction('reboot'));
 $('sys-shutdown').addEventListener('click', () => sysAction('shutdown'));
+$('ask-form').addEventListener('submit', (ev) => { ev.preventDefault(); $('ask').close('go'); });
+$('ask-cancel').addEventListener('click', () => $('ask').close(''));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') poll(); else stopPoll(); });
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingPaint && !isBusy()) { pendingPaint = false; paintAll(); } }, 0));
 setInterval(() => {
@@ -3430,13 +3469,33 @@ setInterval(() => {
   if (current === 'log') pollLog();
   if (disconMsg && Date.now() - disconMsg.at >= 15000) { disconMsg = null; stale.ov = true; paintTab(current); }
 }, 2000);
+function askPassword(kind) {
+  const box = $('ask');
+  if (box.open) return Promise.resolve('');
+  if (box.onclose) box.onclose();
+  const what = kind === 'reboot' ? 'reboot' : 'shut down';
+  $('ask-title').textContent = kind === 'reboot' ? 'Reboot the system?' : 'Shut down the system?';
+  $('ask-text').textContent = 'Type the root password to ' + what + ' the node.';
+  $('ask-go').textContent = kind === 'reboot' ? 'Reboot' : 'Shut down';
+  $('ask-pw').value = '';
+  box.returnValue = '';
+  return new Promise((done) => {
+    box.onclose = () => {
+      if (box.open) return;
+      box.onclose = null;
+      const pw = box.returnValue === 'go' ? $('ask-pw').value : '';
+      $('ask-pw').value = '';
+      done(pw);
+    };
+    box.showModal();
+    $('ask-pw').focus();
+  });
+}
 async function sysAction(kind) {
   const node = status && status.main ? status.main.node : '';
   if (kind === 'disc') { disconNode(node); return; }
-  const ask = {reboot: 'Reboot the system?', shutdown: 'Shut down the system?'};
   const path = {reboot: '/api/system/reboot', shutdown: '/api/system/shutdown'};
-  if (!window.confirm(ask[kind])) return;
-  const pw = window.prompt('Type the root password to ' + (kind === 'reboot' ? 'reboot' : 'shut down') + ' the node:');
+  const pw = await askPassword(kind);
   if (!pw) return;
   const msg = $('sysmsg');
   ['sys-disc', 'sys-reboot', 'sys-shutdown'].forEach((id) => { $(id).disabled = true; });
@@ -3481,7 +3540,7 @@ def render_page(nonce, packed):
         html = _HTML_TEMPLATE
         for key, val in (("__FONTS__", _FONTS), ("__CSS__", _CSS), ("__JS__", _JS), ("__VERSION__", VERSION)):
             html = html.replace(key, val)
-        html = login_ui_inject(html, "pw", "__NONCE__")
+        html = login_focus_inject(login_ui_inject(html, "pw", "__NONCE__"), "pw", "__NONCE__")
         _page_cache["html"] = html
     body = html.replace("__NONCE__", nonce).encode("utf-8")
     return gzip.compress(body, 4, mtime=0) if packed else body

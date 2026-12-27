@@ -107,7 +107,8 @@ class Net(unittest.TestCase):
             self.assertEqual(SM._net_announced("pocket"), "pocket.local")
 
     def test_the_full_build_opens_and_checks_the_firewall_the_same_way(self):
-        self.assertEqual(FULL._NET_HOST_AVAHI_SCRIPT, SM._NET_HOST_AVAHI_SCRIPT)
+        for name in ("_NET_HOST_AVAHI_SCRIPT", "_NET_AVAHI_NOTE", "_NET_AVAHI_BEFORE_SCRIPT", "_NET_AVAHI_AFTER_SCRIPT", "_NET_AVAHI_RESET_SCRIPT"):
+            self.assertEqual(getattr(FULL, name), getattr(SM, name), name)
 
         def fake(argv, timeout=5, **kw):
             line = " ".join(argv)
@@ -119,7 +120,14 @@ class Net(unittest.TestCase):
                 mock.patch.object(FULL, "_net_start_job", lambda *a, **k: started.append(a) or {"ok": True}):
             self.assertEqual(FULL._net_blocked(FULL._net_lan_devs()), ["wlan0"])
             self.assertTrue(FULL._net_dispatch("host_avahi")["ok"])
+            self.assertTrue(FULL._net_dispatch("host_reset")["ok"])
+            self.assertTrue(FULL._net_dispatch("mtr_reset")["ok"])
         self.assertEqual(started[0][2][4:], ["wlan0"])
+        self.assertEqual(started[0][2][2], SM._NET_AVAHI_BEFORE_SCRIPT + SM._NET_HOST_AVAHI_SCRIPT + SM._NET_AVAHI_AFTER_SCRIPT)
+        self.assertEqual([s[2][2] for s in started[1:]], [FULL._NET_AVAHI_RESET_SCRIPT, FULL._NET_MTR_RESET_SCRIPT])
+        with mock.patch.object(FULL.os, "geteuid", lambda: 1000):
+            for action in ("host_reset", "mtr_reset"):
+                self.assertFalse(FULL._net_dispatch(action)["ok"], action)
 
 
 if __name__ == "__main__":

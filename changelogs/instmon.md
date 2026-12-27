@@ -1,6 +1,17 @@
 # instmon changelog
 
-Current file: `instmon_v2_131_0_20261226.py`.
+Current file: `instmon_v2_132_0_20261227.py`.
+
+## 2.132.0 (2026-12-27)
+
+A Reset for a failed install, and the first-run questions in a box on the page. This is a release: a new action and page logic.
+
+- **Reset** on the **Available, not installed** card, next to Install. It shows when the last install of that tool failed, or when its service is left without its program. It asks first, then runs the tool's own uninstall from the library file. The tool's settings and the library copies are kept.
+- It refuses when the tool is installed, running or being installed, and while Node Recorder is recording.
+- A failed install is remembered until instmon restarts; after that only a service left without its program shows Reset.
+- **First-run setup** (running an installer from the Scripts library) asks for the callsign and the node number together in one box. Cancel stops the run. It used the browser's own questions, which Node Controller Desktop does not have, so nothing ran there.
+- A question opened right after another one closed could be answered "Cancel" by the one before it. Fixed.
+- Tests: new `ci/test_text_boxes.py` and `ci/test_install_reset.py`.
 
 ## 2.131.0 (2026-12-26)
 

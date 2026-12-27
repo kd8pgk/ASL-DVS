@@ -30,8 +30,8 @@ import urllib.request
 from collections import deque
 from datetime import datetime
 
-VERSION = "0.19.0"
-DATE_STR = "2026-12-26"
+VERSION = "0.20.0"
+DATE_STR = "2026-12-27"
 APP_NAME = "Pibrary"
 
 INSTALL_BIN_PATH = "/usr/local/bin/pibrary.py"
@@ -6966,7 +6966,7 @@ function copyText(text, okMsg, what) {
     try { ok = document.execCommand('copy'); } catch (e) {}
     document.body.removeChild(ta);
     if (ok) popup(okMsg, 'ok');
-    else if (text.length < 2000) window.prompt('Copy this ' + what + ':', text);
+    else if (text.length < 2000) askText('Copy this ' + what + ':', text, '', false);
     else popup('Copy failed in this browser; use Download instead.', 'warn');
   }
   if (navigator.clipboard && window.isSecureContext) {
@@ -8565,7 +8565,7 @@ async function edAfter(kind) {
 async function edMkdir(kind) {
   const st = _M[kind];
   const where = upDirRel(kind) || (st.flat ? '' : '');
-  const name = prompt('New folder in ' + tabLabel(kind) + (where ? '/' + where : '') + ':', '');
+  const name = await askText('New folder in ' + tabLabel(kind) + (where ? '/' + where : '') + ':', '', 'Create', false);
   if (!name || !name.trim()) return;
   const res = await apiPost('/api/lib/mkdir', {type: kind, dir: where, name: name.trim()});
   edReport(res, 'Created folder ' + name.trim());
@@ -8577,7 +8577,7 @@ async function edRename(kind) {
   if (!key) return;
   const rel = key.slice(2);
   const cur = rel.split('/').pop();
-  const name = prompt('Rename "' + cur + '" to:', cur);
+  const name = await askText('Rename "' + cur + '" to:', cur, 'Rename', key[0] === 'f');
   if (!name || !name.trim() || name.trim() === cur) return;
   const res = await apiPost('/api/lib/rename', {type: kind, rel: rel, name: name.trim()});
   if (res.ok) remapAfterMove(kind, res.data.moved);
@@ -8621,6 +8621,33 @@ async function edDeleteFolder(kind, rel, count, size) {
   const d = res.data || {};
   edReport(res, d.removed ? 'Empty folder removed.' : 'Folder "' + rel + '" moved to the trash.', !(d.trashed || d.removed));
   if (res.ok) await edAfter(kind);
+}
+
+let _askDone = null;
+let _askBack = null;
+function askText(title, value, go, stem) {
+  if (_askDone) askClose(null);
+  _askBack = document.activeElement;
+  $('ask-title').textContent = title;
+  const inp = $('ask-input');
+  inp.value = value;
+  inp.readOnly = !go;
+  $('ask-go').textContent = go;
+  $('ask-go').style.display = go ? '' : 'none';
+  $('ask-cancel').textContent = go ? 'Cancel' : 'Close';
+  $('askbox').style.display = '';
+  inp.focus();
+  const dot = stem ? value.lastIndexOf('.') : -1;
+  inp.setSelectionRange(0, dot > 0 ? dot : value.length);
+  return new Promise(function(done) { _askDone = done; });
+}
+function askClose(val) {
+  const done = _askDone;
+  _askDone = null;
+  $('askbox').style.display = 'none';
+  if (_askBack && _askBack.isConnected) _askBack.focus();
+  _askBack = null;
+  if (done) done(val);
 }
 
 let _pick = null;
@@ -8984,6 +9011,10 @@ document.addEventListener('keydown', function(ev) {
   const t = ev.target && ev.target.tagName;
   const typing = t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT';
   const kind = _curTab;
+  if (_askDone) {
+    if (ev.key === 'Escape') { ev.preventDefault(); askClose(null); }
+    return;
+  }
   if (ev.key === 'Escape' && $('viewpanel').style.display !== 'none') { $('viewpanel').style.display = 'none'; return; }
   if (ev.key === 'Escape' && $('queuepanel').style.display !== 'none') { $('queuepanel').style.display = 'none'; return; }
   if (ev.key === 'Escape' && $('keyhelp').style.display !== 'none') { toggleKeys(false); return; }
@@ -9043,6 +9074,11 @@ $('pk-list').addEventListener('click', function(ev) {
   cb(dest);
 });
 $('picker').addEventListener('click', function(ev) { if (ev.target === this) closePicker(); });
+$('ask-form').addEventListener('submit', function(ev) {
+  ev.preventDefault();
+  if (!$('ask-input').readOnly) askClose($('ask-input').value);
+});
+$('ask-cancel').addEventListener('click', function() { askClose(null); });
 $('fmt-cancel').addEventListener('click', fmtClose);
 ['left', 'right'].forEach(function(s) {
   document.getElementById('cfg-side-' + s).addEventListener('change', function() {
@@ -9221,6 +9257,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <input type="text" id="pk-filter" placeholder="Filter folders" autocomplete="off">
     <div id="pk-list" class="pklist"></div>
   </div>
+</div>
+<div id="askbox" class="pickov" style="display:none">
+  <form id="ask-form" class="pickbox" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+    <span class="etitle" id="ask-title" style="overflow-wrap:anywhere"></span>
+    <input type="text" id="ask-input" aria-labelledby="ask-title" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row"><span style="flex:1"></span>
+      <button type="button" id="ask-cancel">Cancel</button>
+      <button type="submit" id="ask-go">OK</button></div>
+  </form>
 </div>
 <div id="mini" class="mini" style="display:none">
   <div class="mini-row">

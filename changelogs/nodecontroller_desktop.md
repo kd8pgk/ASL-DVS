@@ -1,6 +1,20 @@
 # Node Controller Desktop changelog
 
-Current version: `0.22.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.23.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.23.0 (2026-12-27)
+
+**An Update button in place of Import and Export.** This is a release: new behaviour. The Linux AppImage and the Windows exe have the same button.
+
+- **Update** (sidebar, next to **Add node**): one press looks for a newer version on GitHub, downloads it with a progress bar, checks it and puts it in place of the old one. Then **Restart now** or **Later**. Nodes, pages, splits and log-ins stay.
+- **No newer version:** nothing is downloaded or changed. A short note says this is the newest one.
+- **Nothing happens on its own.** The app asks GitHub only when Update is pressed. It asks only this project's own releases, sends no cookies, and refuses a download that leads anywhere else.
+- **Slow lines:** a dropped connection is tried again from where it stopped. **Stop** keeps what is here, and the next press goes on from it, also after a restart of the app.
+- **Checked before anything is replaced:** the size, the kind of file and the SHA-256 that GitHub lists. A file that does not match is thrown away and the old version stays. This shows that the file is the one on GitHub; the builds are still not signed.
+- **What is replaced:** the file the app was started from (the version in its name changes too) and the copy the app menu starts, if you used **Add to menu**. The old version is removed.
+- **Windows:** the running exe cannot be deleted while it is open, so the old one is cleared away at the next start. Tested in the build checks only, not yet on a real Windows machine.
+- **Import and Export are gone.** To move your nodes to another computer, copy `nodes.json` from the app's data folder (`~/.config/Node Controller/` on Linux).
+- This version still has to be downloaded by hand. The button works from here on.
 
 ## 0.22.0 (2026-12-27)
 

@@ -138,6 +138,21 @@ def collect():
     return got
 
 
+def reset_row(key):
+    pfx, mode, distro = key.split(":")
+    if mode != "install" or distro == "empty":
+        return ""
+    return (f'<div class="steps-reset"><button type="button" class="btn-copy" id="{pfx}-reset" '
+            f'onclick="stepsReset(this,\'{pfx}\',\'{distro.replace(" (fresh)", "")}\')">Reset</button>'
+            '<span class="term-label">For a failed or stopped install. Shows what it would remove and asks first.</span></div>'
+            f'<div class="asl3-console reset-out" id="{pfx}-reset-out"></div>')
+
+
+def cards(key, html):
+    row = reset_row(key)
+    return html[len(row):] if html.startswith(row) else html
+
+
 def digest(html):
     return {"sha256": hashlib.sha256(html.encode("utf-8")).hexdigest(), "length": len(html)}
 
@@ -149,7 +164,7 @@ class Golden(unittest.TestCase):
         cls.got = collect()
         if os.environ.get("H44_WRITE_GOLDEN") == "1":
             with open(GOLDEN, "w", encoding="utf-8") as f:
-                json.dump({k: digest(v) for k, v in sorted(cls.got.items())}, f, indent=1)
+                json.dump({k: digest(cards(k, v)) for k, v in sorted(cls.got.items())}, f, indent=1)
                 f.write("\n")
             if os.environ.get("H44_DUMP_DIR"):
                 os.makedirs(os.environ["H44_DUMP_DIR"], exist_ok=True)
@@ -163,8 +178,14 @@ class Golden(unittest.TestCase):
         self.assertEqual(sorted(self.got), sorted(self.want))
 
     def test_every_step_list_is_byte_for_byte_what_was_recorded(self):
-        bad = [k for k in sorted(self.want) if digest(self.got[k]) != self.want[k]]
+        bad = [k for k in sorted(self.want) if digest(cards(k, self.got[k])) != self.want[k]]
         self.assertEqual(bad, [])
+
+    def test_reset_is_once_on_each_install_list_and_on_no_other(self):
+        for key, html in self.got.items():
+            row = reset_row(key)
+            self.assertTrue(html.startswith(row), key)
+            self.assertEqual(html.count("stepsReset("), 1 if row else 0, key)
 
     def test_the_lists_hold_real_cards(self):
         for key, html in self.got.items():

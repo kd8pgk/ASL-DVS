@@ -37,7 +37,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.13.116-pi02w"
+VERSION      = "6.13.117-pi02w"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/asl_dvs/sysmon/sysmon.conf")
@@ -2498,6 +2498,8 @@ body.tab-edit #zone-content{
 #modal-msg{font-family:var(--sans);font-size:var(--fs-md);
   color:var(--text-bright);line-height:1.55;margin-bottom:1.2rem}
 #modal-btns{display:flex;justify-content:flex-end;gap:.55rem}
+#modal-input{width:100%;box-sizing:border-box;margin-bottom:1.2rem;padding:.5rem .6rem;background:var(--bg);
+  color:var(--text-bright);border:1px solid var(--border2);border-radius:4px;font-family:var(--sans);font-size:var(--fs-md)}
 
 .ast-row{display:grid;grid-template-columns:1fr auto;
   align-items:center;gap:.55rem;padding:.42rem .9rem;
@@ -3533,6 +3535,8 @@ body.tab-edit #zone-content{
         <div class="net-step-body">Installs avahi-daemon (the name announcer) if it's missing, turns it on at boot, and lets its announcements through the firewall.</div>
         <div class="net-step-actions">
           <button class="btn btn-blue btn-sm net-root-btn" onclick="netRun('host_avahi')">Activate name announcer</button>
+          <button class="btn btn-muted btn-sm net-root-btn" id="net-reset" style="display:none" onclick="netRun('host_reset')"
+                  title="Takes away what a failed or stopped install left behind">Reset</button>
         </div>
         <pre class="net-console" id="net-console-host_avahi">(not run yet)</pre>
       </div>
@@ -4434,6 +4438,7 @@ body.tab-edit #zone-content{
 <div id="modal-overlay">
   <div id="modal-box">
     <div id="modal-msg">Are you sure?</div>
+    <input type="text" id="modal-input" aria-labelledby="modal-msg" maxlength="60" autocomplete="off" spellcheck="false" style="display:none">
     <div id="modal-btns">
       <button class="btn btn-muted" onclick="modalCancel()">Cancel</button>
       <button class="btn btn-red"   id="modal-ok">Confirm</button>
@@ -5576,7 +5581,7 @@ async function dpRenderPinZone(unit) {
 async function dpPinService(unit, sel, btn) {
   let group = sel.value;
   if (group === "__new__") {
-    group = prompt("New group name:");
+    group = await askText("New group name:", "Add");
     if (!group || !group.trim()) return;
     group = group.trim();
   }
@@ -6235,6 +6240,26 @@ function confirm(msg) {
   });
 }
 
+function askText(msg, go) {
+  if (_modalResolve) modalCancel();
+  const inp = document.getElementById("modal-input"), okBtn = document.getElementById("modal-ok");
+  const back = document.activeElement;
+  inp.value = "";
+  inp.style.display = "";
+  okBtn.textContent = go;
+  okBtn.classList.replace("btn-red", "btn-blue");
+  const done = confirm(msg).then(ok => {
+    const text = inp.value;
+    inp.style.display = "none";
+    okBtn.textContent = "Confirm";
+    okBtn.classList.replace("btn-blue", "btn-red");
+    if (back && back.isConnected) back.focus();
+    return ok ? text : null;
+  });
+  inp.focus();
+  return done;
+}
+
 function modalCancel() {
   document.getElementById("modal-overlay").classList.remove("open");
   _resetModalAlertUI();
@@ -6272,6 +6297,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const ov = document.getElementById("modal-overlay");
   if (ov) ov.addEventListener("click", e => {
     if (e.target === ov) modalCancel();
+  });
+  const inp = document.getElementById("modal-input");
+  if (inp) inp.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); modalConfirm(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); modalCancel(); }
   });
 });
 
@@ -6687,10 +6717,13 @@ function netButtons(job) {
   document.querySelectorAll("#panel-net .net-root-btn").forEach(function(b) { b.disabled = _netBusy || !_netHost.root; });
   netPill("host_set", _netHost.hosts_ok ? "done" : "", _netHost.hosts_ok ? "OK" : "Not run");
   if (_netHost.active) netPill("host_avahi", _netHost.blocked.length ? "danger" : "done", _netHost.blocked.length ? "Firewall" : "OK");
-  else netPill("host_avahi", "", _netHost.installed ? "Off" : "Not run");
+  else netPill("host_avahi", "", _netHost.installed && !_netHost.left ? "Off" : "Not run");
+  const bad = !!job && job.status === "done" && !job.success && ["host_avahi", "host_reset"].indexOf(job.action) >= 0;
+  netEl("net-reset").style.display = !_netHost.active && (_netHost.left || bad) ? "" : "none";
   netPill("host_test", _netProbed === null ? "" : _netProbed ? "done" : "danger", _netProbed === null ? "Not run" : _netProbed ? "OK" : "Failed");
-  if (job && job.status === "running") netPill(job.action, "running", "Running\u2026");
-  else if (job && job.status === "done" && !job.success) netPill(job.action, "danger", "Failed");
+  const step = job && job.action === "host_reset" ? "host_avahi" : job && job.action;
+  if (job && job.status === "running") netPill(step, "running", "Running\u2026");
+  else if (job && job.status === "done" && !job.success) netPill(step, "danger", "Failed");
 }
 
 async function netRun(action) {
@@ -6704,7 +6737,8 @@ async function netRun(action) {
     if (!await confirm("Set this node's name to \u201c" + body.name + "\u201d?\n\nLinks and bookmarks with the old name stop working. The addresses keep working.")) return;
   }
   if (action === "host_avahi" && !await confirm("Activate the name announcer?\n\nInstalls avahi-daemon and libnss-mdns if missing, turns the announcer on at boot, and allows local name lookups (mDNS) in the firewall.")) return;
-  if (action === "host_test") _netProbed = null;
+  if (action === "host_reset" && !await confirm("Reset the name announcer install?\n\nTakes away only what the failed or stopped install added: its packages, and its firewall opening. Programs that were here before stay, and so does the hostname.")) return;
+  if (action === "host_test" || action === "host_reset") _netProbed = null;
   const d = await api("/api/net/run", "POST", body);
   if (!d || !d.ok) { toast((d && d.message) || "Could not start", "err"); return; }
   netJobPoll();
@@ -6713,9 +6747,9 @@ async function netRun(action) {
 async function netJobPoll() {
   if (_netJobTimer) { clearTimeout(_netJobTimer); _netJobTimer = null; }
   const j = await api("/api/net/job");
-  if (!j || ["host_set", "host_avahi", "host_test"].indexOf(j.action) < 0) return;
+  if (!j || ["host_set", "host_avahi", "host_reset", "host_test"].indexOf(j.action) < 0) return;
   _netBusy = j.status === "running";
-  const con = netEl("net-console-" + j.action);
+  const con = netEl("net-console-" + (j.action === "host_reset" ? "host_avahi" : j.action));
   if (j.action !== "host_test" || _netProbed === null) {
     con.textContent = (j.lines || []).filter(function(l) { return !l.startsWith("$ bash -c "); }).join("\n") || (_netBusy ? "\u2026" : "(no output)");
     con.scrollTop = con.scrollHeight;
@@ -6728,6 +6762,7 @@ async function netJobPoll() {
   if (j.finished_key === _netSeenKey) return;
   _netSeenKey = j.finished_key;
   if (j.action === "host_set") _netEdited = false;
+  if (j.action === "host_reset") netEl("net-console-host_test").textContent = "(not run yet)";
   await netRefresh();
   netButtons(j);
 }
@@ -24140,6 +24175,71 @@ systemctl is-active --quiet avahi-daemon || { echo "The name announcer did not s
 echo "The name announcer is running."
 """
 
+_NET_AVAHI_NOTE = "/etc/asl_dvs/sysmon_announcer_install"
+
+_NET_AVAHI_BEFORE_SCRIPT = r"""NOTE=@NOTE@
+note() { grep -qxF "$1" "$NOTE" 2>/dev/null || echo "$1" >> "$NOTE"; }
+mkdir -p "${NOTE%/*}"
+for P in avahi-daemon libnss-mdns; do
+  case "$(dpkg-query -W -f='${db:Status-Abbrev}' "$P" 2>/dev/null)" in
+    "" | un*) note "package $P" ;;
+    rc*) note "program $P" ;;
+  esac
+done
+if ! grep -qxE "(package|program) avahi-daemon" "$NOTE" 2>/dev/null && ! systemctl is-enabled --quiet avahi-daemon 2>/dev/null; then
+  note "enabled"
+fi
+if [ "$(firewall-cmd --state 2>/dev/null)" = running ]; then
+  for IF in "$@"; do
+    ZONE=$(firewall-cmd --get-zone-of-interface="$IF" 2>/dev/null) || ZONE=$(firewall-cmd --get-default-zone)
+    firewall-cmd -q --zone="$ZONE" --query-service=mdns >/dev/null 2>&1 || note "zone $ZONE"
+  done
+elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw status | grep -qF 224.0.0.251 || note "ufw"
+fi
+""".replace("@NOTE@", _NET_AVAHI_NOTE)
+
+_NET_AVAHI_AFTER_SCRIPT = f"rm -f {_NET_AVAHI_NOTE}\n"
+
+_NET_AVAHI_RESET_SCRIPT = r"""NOTE=@NOTE@
+if systemctl is-active --quiet avahi-daemon; then
+  rm -f "$NOTE"
+  echo "The name announcer is running, so nothing was removed."
+  exit 0
+fi
+if ! grep -q . "$NOTE" 2>/dev/null; then
+  rm -f "$NOTE"
+  echo "The install left nothing behind. Ready to run again."
+  exit 0
+fi
+here() { sed -n "s/^$1 //p" "$NOTE" | while read -r P; do
+  case "$(dpkg-query -W -f='${db:Status-Abbrev}' "$P" 2>/dev/null)" in "" | un* | $2) ;; *) echo "$P" ;; esac
+done; }
+PKGS=$(here package none)
+OLD=$(here program 'rc*')
+if grep -qx enabled "$NOTE"; then
+  echo "Turning the name announcer off again..."
+  systemctl disable --now avahi-daemon avahi-daemon.socket
+fi
+if [ -n "$PKGS$OLD" ]; then
+  echo "Removing what the install added:" $PKGS $OLD
+  { [ -z "$OLD" ] || dpkg --remove --force-remove-reinstreq $OLD; } &&
+    { [ -z "$PKGS" ] || dpkg --purge --force-remove-reinstreq $PKGS; } ||
+    { echo "Could not remove them. The firewall was not changed."; exit 1; }
+fi
+sed -n 's/^zone //p' "$NOTE" | while read -r ZONE; do
+  echo "Closing the firewall opening it made in zone $ZONE"
+  firewall-cmd -q --zone="$ZONE" --remove-service=mdns >/dev/null 2>&1
+  firewall-cmd -q --permanent --zone="$ZONE" --remove-service=mdns >/dev/null 2>&1
+done
+if grep -qx ufw "$NOTE"; then
+  ufw delete allow in proto udp to 224.0.0.251 port 5353
+fi
+systemctl reset-failed avahi-daemon 2>/dev/null
+rm -f "$NOTE"
+echo "Reset. Ready to run again."
+""".replace("@NOTE@", _NET_AVAHI_NOTE)
+
 _NET_HOST_TEST_SCRIPT = r"""NAME="$1"
 echo "Looking up $NAME on the node..."
 if ! getent hosts "$NAME"; then
@@ -24238,7 +24338,8 @@ def _net_info() -> dict:
     addrs = _net_addrs()
     return {"ok": True, "hostname": host, "name": _net_announced(host) if active else host + ".local",
             "hosts_ok": any(r and r[0] == "127.0.1.1" and host in [x.lower() for x in r[1:]] for r in rows),
-            "installed": installed, "active": active, "root": os.geteuid() == 0, "addrs": addrs, "tools": _net_tools(),
+            "installed": installed, "active": active, "left": Path(_NET_AVAHI_NOTE).exists(),
+            "root": os.geteuid() == 0, "addrs": addrs, "tools": _net_tools(),
             "blocked": _net_blocked([a["dev"] for a in addrs if a["lan"]]) if active else []}
 
 def _route_net_get(h: "Handler") -> None:
@@ -24249,7 +24350,7 @@ def _route_net_seen_get(h: "Handler") -> None:
         h.send_json({"ok": True, "seen": _net_seen.get(h.client_address[0], 0)})
 
 def _net_dispatch(action: str, name: str = "") -> dict:
-    if action not in ("host_set", "host_avahi", "host_test"):
+    if action not in ("host_set", "host_avahi", "host_reset", "host_test"):
         return {"ok": False, "message": f"Unknown action '{action}'"}
     if action == "host_test":
         info = _socket.gethostname().split(".")[0].lower()
@@ -24262,8 +24363,12 @@ def _net_dispatch(action: str, name: str = "") -> dict:
         if not _NET_HOST_RE.fullmatch(name):
             return {"ok": False, "message": "Name must be letters, numbers and dashes, 1-63 characters, no dash at either end"}
         return _net_start_job(action, f"Set hostname to {name}", ["bash", "-c", _NET_HOST_SET_SCRIPT, action, name], 60)
+    if action == "host_reset":
+        return _net_start_job(action, "Reset the name announcer install", ["bash", "-c", _NET_AVAHI_RESET_SCRIPT, action],
+                              300, env=_net_apt_env())
     devs = [a["dev"] for a in _net_addrs() if a["lan"]]
-    return _net_start_job(action, "Activate name announcer", ["bash", "-c", _NET_HOST_AVAHI_SCRIPT, action, *devs],
+    script = _NET_AVAHI_BEFORE_SCRIPT + _NET_HOST_AVAHI_SCRIPT + _NET_AVAHI_AFTER_SCRIPT
+    return _net_start_job(action, "Activate name announcer", ["bash", "-c", script, action, *devs],
                           _NET_INSTALL_TIMEOUT, env=_net_apt_env())
 
 def _route_net_run_post(h: "Handler", data: dict) -> None:

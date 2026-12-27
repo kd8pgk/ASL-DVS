@@ -42,8 +42,8 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.131.0"
-DATE_STR ="2026-12-26"
+VERSION ="2.132.0"
+DATE_STR ="2026-12-27"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
 UNINSTALLER_SCRIPT_GLOBS =("uninstall_all*.sh","uninstall_asl_dvs*.sh")
@@ -7538,7 +7538,7 @@ _FU_NO_STOP_PHASES = ("instmon", "recovering")
 RECORDER_STATUS_URL = os.environ.get("INSTMON_RECORDER_STATUS_URL", "http://127.0.0.1:8995/api/recorder/status")
 _recorder_cache = {"t": -1e9, "v": None}
 _RECORDING_BLOCKED_ACTIONS = frozenset((
-    "install", "install_suite", "uninstall", "start", "stop", "install_config", "run_script", "rpiclone_install", "save_alternate",
+    "install", "install_reset", "install_suite", "uninstall", "start", "stop", "install_config", "run_script", "rpiclone_install", "save_alternate",
     "comms_restart", "reboot", "shutdown", "gh_update", "gh_update_group", "quiet", "restore", "full_update", "install_confgetter",
     "cg_run", "cg_uninstall", "install_confputter", "cp_uninstall", "cp_apply", "cp_undo"))
 SUITELOG_PATH = os.environ.get("INSTMON_SUITELOG", "/run/asl_dvs/suitelog.jsonl")
@@ -9969,6 +9969,8 @@ def run_self_install_bg (script_path ,script_name ,comp ):
         log_event (f"Install failed to run: {script_name } ({comp ['name']}): {exc }","err")
     finally :
         _xfer_finish (comp ["category"],False ,"install did not finish")
+        if not os .path .isfile (resolve_installed_target (comp )):
+            _install_failed .add (comp ["category"])
         with _running_installs_lock :
             _running_installs .discard (comp ["service"])
 
@@ -10007,9 +10009,33 @@ def stage_installed_copy_if_missing (comp ):
     log_event (f"Staged installed {comp ['name']} file into the library as {candidate } before uninstall","info")
     return True ,candidate ,f"staged a library copy as {candidate }",None 
 
-def run_self_uninstall_bg (comp ):
+_install_failed = set()
 
-    script_path =installed_link (comp )
+def _unit_lost_its_script(comp):
+    try:
+        with open(os.path.join(_SYSTEMD_UNIT_DIR, unit_of(comp) + ".service"), errors="replace") as fh:
+            starts = [ln for ln in fh if ln.startswith("ExecStart=")]
+    except OSError:
+        return False
+    scripts = [w for ln in starts for w in ln.split() if w.endswith(".py") and not w.endswith("asl_dvs_launch.py")]
+    return bool(scripts) and not any(os.path.isfile(w.split("=", 1)[-1]) for w in scripts)
+
+def install_left(category, state=""):
+    comp = next((c for c in COMPONENTS if c["category"] == category), None)
+    if comp is None or os.path.isfile(resolve_installed_target(comp)):
+        _install_failed.discard(category)
+        return False
+    return state != "active" and (category in _install_failed or _unit_lost_its_script(comp))
+
+def reset_install_bg(comp, script_path):
+    if run_self_uninstall_bg(comp, script_path):
+        _install_failed.discard(comp["category"])
+        log_event(f"{comp['name']}: install reset, ready to install again", "ok")
+
+def run_self_uninstall_bg (comp ,script_path =None ):
+
+    script_path =script_path or installed_link (comp )
+    done =False 
     log_event (f"Uninstalling {comp ['name']} -- running its own --uninstall...","info")
     try :
         proc =subprocess .Popen (
@@ -10021,6 +10047,7 @@ def run_self_uninstall_bg (comp ):
             log_event (line .rstrip ("\n"),"info")
         proc .wait (timeout =SCRIPT_TIMEOUT_SEC )
         if proc .returncode ==0 :
+            done =True 
             log_event (f"Uninstall finished OK: {comp ['name']}","ok")
             quiet_forget (comp ["service"])
             user_stopped_clear (comp ["service"])
@@ -10034,6 +10061,7 @@ def run_self_uninstall_bg (comp ):
     finally :
         with _running_installs_lock :
             _running_installs .discard (comp ["service"])
+    return done 
 
 BADGE_BY_STATE ={
 "active":("RUNNING","b-run"),
@@ -10200,6 +10228,10 @@ def render_available_card_html(components, library=None):
                     f'data-name="{esc(best["name"])}"{root} title="Tick to install with Install selected">')
             btn = (f'<button data-action="install" data-category="{c["category"]}" data-name="{esc(best["name"])}">'
                    f'Install</button>')
+            if install_left(c["category"], c.get("state", "")):
+                note = "The last install did not finish. Reset takes away what it left behind. " + note
+                btn = (f'<span class="avail-acts">{btn}<button data-action="install_reset" data-category="{c["category"]}" '
+                       f'data-name="{esc(best["name"])}" data-title="{esc(c["name"])}">Reset</button></span>')
             downloadable += 1
         else:
             tick = "<span></span>"
@@ -10971,6 +11003,9 @@ _CSS_LOG = """#log{background:#070b10;border:1px solid var(--border2);border-rad
 #ask-box::backdrop{background:rgba(0,0,0,.6)}
 #ask-title{font-weight:700; margin-bottom:.4rem}
 #ask-text{white-space:pre-line}
+#ask-fields label{display:block; margin-top:.6rem}
+#ask-fields input{display:block; width:100%; box-sizing:border-box; margin-top:.2rem; padding:.45rem .6rem; background:var(--bg); color:#fff; border:1px solid var(--border2); border-radius:4px; font:inherit}
+.avail-acts{display:flex; flex-wrap:wrap; gap:.4rem}
 .popup-ok{border-color:var(--green-dim); color:var(--grn); box-shadow:0 0 24px rgba(0,255,176,.25)}
 .popup-warn{border-color:var(--amber-dim); color:var(--yel); box-shadow:0 0 24px rgba(255,208,64,.25)}
 .popup-err{border-color:var(--red-dim); color:var(--red); box-shadow:0 0 24px rgba(255,61,90,.25)}
@@ -11394,11 +11429,11 @@ function renderQuietFullUpdate(quiet, fu) {
 }
 
 let recBusy = null;
-const REC_UI = ['start', 'stop', 'uninstall', 'install', 'install_suite', 'run_script', 'install_config', 'install_confgetter', 'install_confputter', 'cg_run',
+const REC_UI = ['start', 'stop', 'uninstall', 'install', 'install_reset', 'install_suite', 'run_script', 'install_config', 'install_confgetter', 'install_confputter', 'cg_run',
   'cg_uninstall', 'cp_apply', 'cp_undo', 'cp_uninstall', 'restore', 'quiet', 'reboot', 'shutdown', 'comms_restart', 'gh_update', 'gh_update_group', 'full_update',
   'save_alternate', 'rpiclone_install', 'diskimg_backup_start', 'diskimg_format_start', 'diskimg_clone_start', 'diskimg_restore_start',
   'diskimg_mount', 'diskimg_unmount', 'diskimg_eject', 'diskimg_schedule_save'];
-const REC_API = ['install', 'install_suite', 'uninstall', 'start', 'stop', 'install_config', 'run_script', 'rpiclone_install', 'save_alternate', 'comms_restart',
+const REC_API = ['install', 'install_reset', 'install_suite', 'uninstall', 'start', 'stop', 'install_config', 'run_script', 'rpiclone_install', 'save_alternate', 'comms_restart',
   'reboot', 'shutdown', 'gh_update', 'gh_update_group', 'quiet', 'restore', 'full_update', 'install_confgetter', 'cg_run', 'cg_uninstall', 'install_confputter',
   'cp_uninstall', 'cp_apply', 'cp_undo'];
 const REC_PATHS = ['/api/file', '/api/confputter/upload', '/api/diskimg/backup/start', '/api/diskimg/format/start', '/api/diskimg/clone/start',
@@ -12459,9 +12494,18 @@ function showPopup(message, level) {
   }, /recording is in progress/.test(message) ? 9000 : 2500);
 }
 
-function askBox(title, text, choices) {
+function askBox(title, text, choices, fields) {
   const box = document.getElementById('ask-box'), row = document.getElementById('ask-actions');
+  const form = document.getElementById('ask-fields'), inputs = {};
   if (box.open) return Promise.resolve('');
+  if (box.onclose) box.onclose();
+  form.textContent = '';
+  (fields || []).forEach(([key, label]) => {
+    const wrap = document.createElement('label'), inp = document.createElement('input');
+    inp.type = 'text'; inp.maxLength = 32; inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); row.firstChild.click(); } };
+    wrap.append(label, inp); form.appendChild(wrap); inputs[key] = inp;
+  });
   document.getElementById('ask-title').textContent = title;
   document.getElementById('ask-text').textContent = text;
   row.textContent = '';
@@ -12473,9 +12517,15 @@ function askBox(title, text, choices) {
       b.onclick = () => { picked = value; box.close(); };
       row.appendChild(b);
     });
-    box.onclose = () => resolve(picked);
+    box.onclose = () => {
+      if (box.open) return;
+      box.onclose = null;
+      const said = {};
+      Object.keys(inputs).forEach(k => { said[k] = inputs[k].value.trim(); });
+      resolve(picked && fields ? said : picked);
+    };
     box.showModal();
-    row.firstChild.focus();
+    (form.querySelector('input') || row.firstChild).focus();
   });
 }
 
@@ -13098,6 +13148,9 @@ function wireButtons() {
           const how = await askInstall(`Install ${btn.dataset.name}?`, 'This restarts its service.');
           if (!how) { btn.disabled = false; return; }
           await postAction({action: 'install', category: btn.dataset.category, name: btn.dataset.name, confirm: true});
+        } else if (action === 'install_reset') {
+          if (!confirm(`Reset the ${btn.dataset.title} install? This runs its own uninstall to take away what the failed install left behind. Its settings and the copies in its library are kept.`)) { btn.disabled = false; return; }
+          await postAction({action: 'install_reset', category: btn.dataset.category, name: btn.dataset.name, confirm: true});
         } else if (action === 'uninstall') {
           // Asks first (2.101.0). Stops and removes the service (unit,
           // symlink, and installed files); the library copies stay.
@@ -13179,15 +13232,14 @@ function wireButtons() {
             // Only needed for a bare node with no existing config and
             // no legacy dvswitch.conf to migrate -- leave blank for
             // an update or a migratable config and the script won't
-            // touch them. Cancelling either prompt aborts the whole
-            // run; leaving a prompt blank just omits that one var.
-            const callsign = prompt('Callsign for first-run setup (leave blank if not needed):', '');
-            if (callsign === null) { btn.disabled = false; return; }
-            const node = prompt('Node number for first-run setup (leave blank if not needed):', '');
-            if (node === null) { btn.disabled = false; return; }
+            // touch them. Cancel aborts the whole run; leaving a box
+            // blank just omits that one var.
+            const first = await askBox('First-run setup', 'Only for a new node with no settings yet. Leave a box empty when it is not needed.',
+              [['go', 'Run', 'b-start'], ['', 'Cancel', '']], [['callsign', 'Callsign'], ['node', 'Node number']]);
+            if (!first) { btn.disabled = false; return; }
             const body = {action: 'run_script', name: btn.dataset.name, confirm: true};
-            if (callsign.trim()) body.auto_callsign = callsign.trim();
-            if (node.trim()) body.auto_node = node.trim();
+            if (first.callsign) body.auto_callsign = first.callsign;
+            if (first.node) body.auto_node = first.node;
             await postAction(body);
           } else {
             if (!confirm(`Run ${btn.dataset.name}? This executes the script with instmon's own privileges.`)) { btn.disabled = false; return; }
@@ -15047,7 +15099,7 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
 </div>
 
 <div id="popup-overlay"><div id="popup-box" class="popup-box"></div></div>
-<dialog id="ask-box" aria-labelledby="ask-title"><div id="ask-title"></div><div id="ask-text"></div><div class="popup-actions" id="ask-actions"></div></dialog>
+<dialog id="ask-box" aria-labelledby="ask-title"><div id="ask-title"></div><div id="ask-text"></div><div id="ask-fields"></div><div class="popup-actions" id="ask-actions"></div></dialog>
 
 <!-- Editor Overlay (Stage 8/9, Library Card Rework Plan) -- replaces
      the old centered-dialog editor with the full-screen uf-overlay/
@@ -15080,6 +15132,7 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
 _ACTION_HANDLERS ={
 "install":lambda self ,body :self ._action_install (body ),
 "install_suite":lambda self ,body :self ._action_install_suite (body ),
+"install_reset":lambda self ,body :self ._action_install_reset (body ),
 "uninstall":lambda self ,body :self ._action_uninstall (body ),
 "start":lambda self ,body :self ._action_start (body ),
 "stop":lambda self ,body :self ._action_stop (body ),
@@ -16758,6 +16811,38 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
         "started":len (plan ),"skipped":skipped ,
         "message":f"Full quieting, then installing {len (plan )} tool(s) one after another -- watch the log below.","level":"info",
         })
+
+    def _action_install_reset(self, body):
+        if not body.get("confirm"):
+            self._error_json(400, "Reset runs the file's own --uninstall and requires confirm:true in the request body")
+            return
+        busy = _diskimg_busy_reason()
+        if busy:
+            self._send_json(409, {"error": busy, "message": f"Not now: {busy}", "level": "warn"})
+            return
+        category = body.get("category")
+        comp = next((c for c in COMPONENTS if c["category"] == category), None)
+        if comp is None or category == "instmon":
+            self._error_json(400, f"No installable component for category '{category}'")
+            return
+        if os.path.isfile(resolve_installed_target(comp)) or systemctl_is_active(unit_of(comp)) == "active":
+            self._error_json(409, f"{comp['name']} is installed, so there is nothing to reset. Use Uninstall to remove it.")
+            return
+        src = safe_join(LIB_SUBDIRS[category], body.get("name") or "")
+        if src is None or not os.path.isfile(src):
+            self._error_json(404, f"Library file not found: {body.get('name')}")
+            return
+        if not script_has_self_uninstall(src):
+            self._error_json(400, f"{body.get('name')} has no --uninstall of its own, so nothing was run.")
+            return
+        with _running_installs_lock:
+            if comp["service"] in _running_installs:
+                msg = f"An install or uninstall of {comp['name']} is still running. Wait for it to finish."
+                self._send_json(409, {"error": msg, "message": msg, "level": "warn"})
+                return
+            _running_installs.add(comp["service"])
+        threading.Thread(target=reset_install_bg, args=(comp, src), daemon=True).start()
+        self._send_json(200, {"message": f"Resetting the {comp['name']} install. Watch the log below.", "level": "info"})
 
     def _action_uninstall (self ,body ):
         busy =_diskimg_busy_reason ()

@@ -68,40 +68,4 @@ function createStore(file) {
   return { load, save, damaged: () => damaged };
 }
 
-function exportText(nodes) {
-  const copy = nodes.map((n) => ({ ...n }));
-  return JSON.stringify({ format: FORMAT, version: 1, nodes: copy }, null, 2);
-}
-
-function importText(existing, text) {
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return { error: 'That file is not valid JSON.' };
-  }
-  const list = Array.isArray(data) ? data : data && data.nodes;
-  if (!Array.isArray(list)) return { error: 'That file has no nodes in it.' };
-  const nodes = existing.map((n) => ({ ...n }));
-  let added = 0;
-  let replaced = 0;
-  let skipped = 0;
-  for (const raw of list) {
-    const r = normalizeNode(raw);
-    if (!r.node) {
-      skipped += 1;
-      continue;
-    }
-    const i = nodes.findIndex((n) => n.id === r.node.id);
-    if (i >= 0) {
-      nodes[i] = r.node;
-      replaced += 1;
-    } else {
-      nodes.push(r.node);
-      added += 1;
-    }
-  }
-  return { nodes, added, replaced, skipped };
-}
-
-module.exports = { createStore, exportText, importText, cleanList, readList, writeList, setAside, FORMAT };
+module.exports = { createStore, cleanList, readList, writeList, setAside, FORMAT };

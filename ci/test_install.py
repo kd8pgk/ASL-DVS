@@ -96,6 +96,38 @@ class InstallUninstall(unittest.TestCase):
                 self.assertEqual(os.path.exists(LAUNCHER), not last,
                                  "the launcher stays while another unit uses it, and goes with the last one")
 
+    def settings(self):
+        out = {}
+        for top in ("/etc/asl_dvs", "/etc/44helper", "/etc/wifimon", "/var/lib/asl_dvs"):
+            for base, _dirs, names in os.walk(top):
+                for name in names:
+                    path = os.path.join(base, name)
+                    with open(path, "rb") as f:
+                        out[path] = f.read()
+        return out
+
+    def test_uninstall_clears_a_half_done_install_and_keeps_the_settings(self):
+        for file, unit, link in TOOLS:
+            if unit == "instmon":
+                continue
+            unit_path = os.path.join(UNIT_DIR, unit + ".service")
+            with self.subTest(half=unit):
+                self.run_cli(file, "--install")
+                before = self.settings()
+                real = os.path.realpath(link)
+                for path in {link, real}:
+                    if os.path.lexists(path) and not path.startswith(ROOT):
+                        os.remove(path)
+                self.assertTrue(os.path.isfile(unit_path))
+                self.run_cli(file, "--uninstall")
+                self.assertFalse(os.path.exists(unit_path))
+                self.assertFalse(os.path.lexists(link))
+                self.assertEqual(self.settings(), before)
+            with self.subTest(nothing=unit):
+                self.run_cli(file, "--uninstall")
+                self.assertFalse(os.path.exists(unit_path))
+                self.assertEqual(self.settings(), before)
+
     def test_termon_install_then_uninstall(self):
         import pwd
         file = ts.SERVERS["termon"]["file"]

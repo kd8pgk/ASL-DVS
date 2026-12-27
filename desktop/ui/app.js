@@ -792,19 +792,51 @@
     if (r.saved !== false) notice('Node deleted.');
   }
 
-  async function importNodes() {
-    const r = await window.nc.importNodes();
-    if (r.canceled) return;
-    if (r.error) return notice(r.error, true);
-    takeNodes(r.nodes);
-    if (r.saved !== false) notice(`Imported ${r.added} new, ${r.replaced} updated, ${r.skipped} skipped.`);
+  const mb = (n) => (n / 1e6).toFixed(0);
+  let updateState = null;
+
+  function renderUpdate(u, first) {
+    if (!u) return;
+    const was = updateState;
+    updateState = u;
+    const busy = ['looking', 'downloading', 'checking-file'].includes(u.state);
+    const pct = u.size ? Math.min(100, Math.floor((u.got / u.size) * 100)) : 0;
+    const texts = {
+      looking: 'Looking for a newer version\u2026',
+      downloading: `Getting version ${u.version}: ${pct}%`,
+      'checking-file': 'Checking the download\u2026',
+      ready: `Version ${u.version} is in place. Restart to use it. Your nodes, pages and log-ins stay.${u.note ? ` ${u.note}` : ''}`,
+      stopped: u.size ? `Stopped at ${pct}%. Press Update to carry on from there.` : '',
+      failed: u.text,
+    };
+    const text = texts[u.state] || '';
+    $('update').hidden = !u.available;
+    $('update').disabled = busy;
+    $('update').textContent = u.state === 'ready' ? 'Restart to update' : 'Update';
+    $('update-box').hidden = !text;
+    $('update-box').className = `notice update${u.state === 'failed' ? ' bad' : ''}${u.state === 'ready' ? ' done' : ''}`;
+    $('update-text').textContent = text;
+    const meter = busy || (u.size > 0 && u.state !== 'ready');
+    $('update-meter').hidden = !meter;
+    const fill = u.state === 'checking-file' ? 100 : pct;
+    $('update-meter').setAttribute('aria-valuenow', fill);
+    $('update-fill').style.width = `${fill}%`;
+    $('update-size').hidden = !u.size;
+    $('update-size').textContent = u.size ? `${mb(u.got)} of ${mb(u.size)} MB${u.waiting ? '. No connection, trying again\u2026' : ''}` : '';
+    $('update-restart').hidden = u.state !== 'ready';
+    $('update-again').hidden = u.state !== 'failed';
+    $('update-stop').hidden = !['looking', 'downloading'].includes(u.state);
+    $('update-close').hidden = busy;
+    $('update-close').textContent = u.state === 'ready' ? 'Later' : 'Close';
+    if (first === true) return;
+    if (u.state === 'newest') notice(`This is the newest version (${u.version}).`);
+    if (u.state === 'ready' && (!was || was.state !== 'ready')) showLauncher();
   }
 
-  async function exportNodes() {
-    const r = await window.nc.exportNodes();
-    if (r.canceled) return;
-    if (r.error) return notice(r.error, true);
-    notice('Nodes exported.');
+  function updateClick() {
+    $('notice').hidden = true;
+    if (updateState && updateState.state === 'ready') $('update-box').hidden = false;
+    else window.nc.startUpdate();
   }
 
   const POWER = {
@@ -951,6 +983,11 @@
     }
   }
 
+  async function showLauncher() {
+    launcher = await window.nc.launcherStatus();
+    renderLauncher();
+  }
+
   async function launcherClick() {
     if (!launcher) return;
     const removing = launcher.installed && launcher.fromInstalled;
@@ -970,8 +1007,13 @@
     nodes = await window.nc.listNodes();
     buildPortInputs();
     $('add').addEventListener('click', () => openDialog(null));
-    $('import').addEventListener('click', importNodes);
-    $('export').addEventListener('click', exportNodes);
+    $('update').addEventListener('click', updateClick);
+    $('update-again').addEventListener('click', updateClick);
+    $('update-stop').addEventListener('click', () => window.nc.stopUpdate());
+    $('update-close').addEventListener('click', () => { $('update-box').hidden = true; });
+    $('update-restart').addEventListener('click', () => window.nc.restartApp());
+    window.nc.onUpdate(renderUpdate);
+    renderUpdate(await window.nc.updateStatus(), true);
     $('reload').addEventListener('click', () => {
       const t = lay && lay.tabs.find((x) => x.focused);
       if (t) window.nc.reloadTab(t.key);
@@ -985,8 +1027,7 @@
     $('save-split').addEventListener('click', openNameDialog);
     $('restart-now').addEventListener('click', () => window.nc.restartApp());
     $('launcher').addEventListener('click', () => once($('launcher'), launcherClick));
-    launcher = await window.nc.launcherStatus();
-    renderLauncher();
+    await showLauncher();
     for (const b of $('views').querySelectorAll('button')) b.addEventListener('click', () => window.nc.setView(b.dataset.view));
     $('f-cancel').addEventListener('click', closeDialog);
     $('dlg').addEventListener('close', setOverlay);

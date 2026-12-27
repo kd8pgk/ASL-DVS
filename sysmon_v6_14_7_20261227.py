@@ -41,7 +41,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-VERSION      = "6.14.6"
+VERSION      = "6.14.7"
 BUILD_DATE   = "20261121"
 
 CONFIG_FILE  = Path("/etc/sysmon/sysmon.conf")
@@ -2280,6 +2280,8 @@ body.tab-edit #zone-content{
   box-shadow:0 24px 80px rgba(0,0,0,.9);padding:1.5rem 1.5rem 1.1rem}
 #modal-msg{font-family:var(--sans);font-size:var(--fs-md);
   color:var(--text-bright);line-height:1.55;margin-bottom:1.2rem}
+#modal-input{width:100%;box-sizing:border-box;margin-bottom:1.2rem;padding:.5rem .6rem;background:var(--bg);
+  color:var(--text-bright);border:1px solid var(--border2);border-radius:4px;font-family:var(--sans);font-size:var(--fs-md)}
 #modal-btns{display:flex;justify-content:flex-end;gap:.55rem}
 
 .ast-row{display:grid;grid-template-columns:1fr auto;
@@ -3642,6 +3644,8 @@ body.tab-edit #zone-content{
         <div class="net-step-actions">
           <button class="btn btn-blue btn-sm net-host-run" onclick="netHostRun('host_avahi')">Activate name announcer</button>
           <button class="btn btn-muted btn-sm" onclick="netHostCopy('host_avahi')">&#9106; Copy</button>
+          <button class="btn btn-muted btn-sm net-host-run" id="net-reset" style="display:none" onclick="netHostReset()"
+                  title="Takes away what a failed or stopped install left behind">Reset</button>
         </div>
         <pre class="net-console" id="net-host-console-host_avahi">(not run yet)</pre>
       </div>
@@ -3688,6 +3692,8 @@ body.tab-edit #zone-content{
                 onclick="netRun('install_mtr')">Install mtr-tiny</button>
         <button class="btn btn-muted btn-sm"
                 onclick="netCopy('sudo apt install mtr-tiny')">&#9106; Copy</button>
+        <button class="btn btn-muted btn-sm net-fixed" id="net-mtr-reset" style="display:none" onclick="netMtrReset()"
+                title="Takes away what a failed or stopped install left behind">Reset</button>
         <button class="btn btn-red btn-sm net-stop" disabled
                 onclick="netCancel()">Stop</button>
       </div>
@@ -4779,6 +4785,7 @@ body.tab-edit #zone-content{
 <div id="modal-overlay">
   <div id="modal-box">
     <div id="modal-msg">Are you sure?</div>
+    <input type="text" id="modal-input" aria-labelledby="modal-msg" maxlength="60" autocomplete="off" spellcheck="false" style="display:none">
     <div id="modal-btns">
       <button class="btn btn-muted" onclick="modalCancel()">Cancel</button>
       <button class="btn btn-red"   id="modal-ok">Confirm</button>
@@ -5828,7 +5835,7 @@ async function dpRenderPinZone(unit) {
 async function dpPinService(unit, sel, btn) {
   let group = sel.value;
   if (group === "__new__") {
-    group = prompt("New group name:");
+    group = await askText("New group name:", "Add");
     if (!group || !group.trim()) return;
     group = group.trim();
   }
@@ -6497,6 +6504,26 @@ function confirm(msg) {
   });
 }
 
+function askText(msg, go) {
+  if (_modalResolve) modalCancel();
+  const inp = document.getElementById("modal-input"), okBtn = document.getElementById("modal-ok");
+  const back = document.activeElement;
+  inp.value = "";
+  inp.style.display = "";
+  okBtn.textContent = go;
+  okBtn.classList.replace("btn-red", "btn-blue");
+  const done = confirm(msg).then(ok => {
+    const text = inp.value;
+    inp.style.display = "none";
+    okBtn.textContent = "Confirm";
+    okBtn.classList.replace("btn-blue", "btn-red");
+    if (back && back.isConnected) back.focus();
+    return ok ? text : null;
+  });
+  inp.focus();
+  return done;
+}
+
 function modalCancel() {
   document.getElementById("modal-overlay").classList.remove("open");
   _resetModalAlertUI();
@@ -6534,6 +6561,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const ov = document.getElementById("modal-overlay");
   if (ov) ov.addEventListener("click", e => {
     if (e.target === ov) modalCancel();
+  });
+  const inp = document.getElementById("modal-input");
+  if (inp) inp.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); modalConfirm(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); modalCancel(); }
   });
 });
 
@@ -6926,6 +6958,7 @@ let _netBusy = false;
 
 window.loadTab_net = function() { netLoad(); };
 
+let _netMtrLeft = false;
 let _netHost = {};
 let _netLastJob = {};
 let _netHostSeenKey = null;
@@ -10660,7 +10693,7 @@ async function netRefreshMeta() {
   netHostRender(d.host || {});
   netRenderWifi(d.wifi || {});
   _netTargets = d.targets || {};
-  netRenderInstall(!!d.mtr_installed);
+  netRenderInstall(!!d.mtr_installed, !!d.mtr_left);
   netRenderTargets();
   netRenderReflectors(d.reflectors || {});
 }
@@ -10726,20 +10759,32 @@ function netRenderTargets() {
   }
 }
 
-function netRenderInstall(installed) {
+function netRenderInstall(installed, left) {
   _netMtrInstalled = installed;
+  _netMtrLeft = left;
   const card = document.getElementById("net-mtr-install-card");
-  if (card) card.style.display = installed ? "none" : "";
+  if (card) card.style.display = installed && !left ? "none" : "";
   const hint = document.getElementById("net-mtr-hint");
   if (hint) hint.style.display = installed ? "none" : "";
+  netResetButtons();
   netApplyRefButtons();
+}
+
+function netResetButtons() {
+  const j = _netLastJob || {};
+  const bad = function(a) { return j.status === "done" && !j.success && a.indexOf(j.action) >= 0; };
+  document.getElementById("net-reset").style.display =
+    !_netHost.avahi_active && (_netHost.avahi_left || bad(["host_avahi", "host_reset"])) ? "" : "none";
+  document.getElementById("net-mtr-reset").style.display =
+    _netMtrLeft || bad(["install_mtr", "mtr_reset"]) ? "" : "none";
 }
 
 function netConsoleFor(action) {
   if (action === "host_set" || action === "host_avahi" || action === "host_test") {
     return document.getElementById("net-host-console-" + action);
   }
-  if (action === "install_mtr") return document.getElementById("net-install-console");
+  if (action === "host_reset") return document.getElementById("net-host-console-host_avahi");
+  if (action === "install_mtr" || action === "mtr_reset") return document.getElementById("net-install-console");
   if (action === "mtr")         return document.getElementById("net-mtr-console");
   if (action === "ping_google" || action === "ping_asl" || action === "ping_dv") {
     return document.getElementById("net-ping-console");
@@ -10778,12 +10823,10 @@ function netApplyJob(j) {
       con.scrollTop = con.scrollHeight;
     }
   }
-  if (!running && j && j.action === "install_mtr" && j.success) {
-    netRefreshMeta();
-  }
-  if (!running && j && (j.action === "host_set" || j.action === "host_avahi") &&
+  if (!running && j && ["host_set", "host_avahi", "host_reset", "install_mtr", "mtr_reset"].indexOf(j.action) >= 0 &&
       j.finished_key !== _netHostSeenKey) {
     _netHostSeenKey = j.finished_key;
+    if (j.action === "host_reset") netConsoleFor("host_test").textContent = "(not run yet)";
     netRefreshMeta();
   }
 }
@@ -10839,12 +10882,13 @@ function netHostRender(h) {
 
 function netHostPills() {
   const j = _netLastJob || {};
+  const step = j.action === "host_reset" ? "host_avahi" : j.action;
   ["host_set", "host_avahi", "host_test"].forEach(function(a) {
     const el = document.getElementById("net-host-pill-" + a);
     if (!el) return;
     let cls = "", label = "Not run";
-    if (j.action === a && j.status === "running") { cls = "running"; label = "Running\u2026"; }
-    else if (j.action === a && j.status === "done") {
+    if (step === a && j.status === "running") { cls = "running"; label = "Running\u2026"; }
+    else if (step === a && j.status === "done" && !(j.action === "host_reset" && j.success)) {
       cls = j.success ? "done" : "danger"; label = j.success ? "OK" : "Failed";
     } else if (a === "host_set" && _netHost.hosts_ok) { cls = "done"; label = "OK"; }
     else if (a === "host_avahi" && _netHost.avahi_active) { cls = "done"; label = "OK"; }
@@ -10852,6 +10896,15 @@ function netHostPills() {
     el.className = "net-step-pill" + (cls ? " " + cls : "");
     el.textContent = label;
   });
+  netResetButtons();
+}
+
+async function netHostReset() {
+  if (await confirm("Reset the name announcer install?\n\nTakes away only what the failed or stopped install added: its packages, and its firewall opening. Programs that were here before stay, and so does the hostname.")) netRun("host_reset");
+}
+
+async function netMtrReset() {
+  if (await confirm("Reset the mtr install?\n\nTakes away the half-installed mtr-tiny package. Nothing else is changed.")) netRun("mtr_reset");
 }
 
 async function netHostRun(action) {
@@ -24159,6 +24212,81 @@ fi
 ping -c 2 -W 2 -- "$NAME.local"
 """
 
+_NET_AVAHI_NOTE = "/etc/asl_dvs/sysmon_announcer_install"
+
+_NET_AVAHI_BEFORE_SCRIPT = r"""NOTE=@NOTE@
+note() { grep -qxF "$1" "$NOTE" 2>/dev/null || echo "$1" >> "$NOTE"; }
+mkdir -p "${NOTE%/*}"
+for P in avahi-daemon libnss-mdns; do
+  case "$(dpkg-query -W -f='${db:Status-Abbrev}' "$P" 2>/dev/null)" in
+    "" | un*) note "package $P" ;;
+    rc*) note "program $P" ;;
+  esac
+done
+if ! grep -qxE "(package|program) avahi-daemon" "$NOTE" 2>/dev/null && ! systemctl is-enabled --quiet avahi-daemon 2>/dev/null; then
+  note "enabled"
+fi
+if [ "$(firewall-cmd --state 2>/dev/null)" = running ]; then
+  for IF in "$@"; do
+    ZONE=$(firewall-cmd --get-zone-of-interface="$IF" 2>/dev/null) || ZONE=$(firewall-cmd --get-default-zone)
+    firewall-cmd -q --zone="$ZONE" --query-service=mdns >/dev/null 2>&1 || note "zone $ZONE"
+  done
+elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  ufw status | grep -qF 224.0.0.251 || note "ufw"
+fi
+""".replace("@NOTE@", _NET_AVAHI_NOTE)
+
+_NET_AVAHI_AFTER_SCRIPT = f"rm -f {_NET_AVAHI_NOTE}\n"
+
+_NET_AVAHI_RESET_SCRIPT = r"""NOTE=@NOTE@
+if systemctl is-active --quiet avahi-daemon; then
+  rm -f "$NOTE"
+  echo "The name announcer is running, so nothing was removed."
+  exit 0
+fi
+if ! grep -q . "$NOTE" 2>/dev/null; then
+  rm -f "$NOTE"
+  echo "The install left nothing behind. Ready to run again."
+  exit 0
+fi
+here() { sed -n "s/^$1 //p" "$NOTE" | while read -r P; do
+  case "$(dpkg-query -W -f='${db:Status-Abbrev}' "$P" 2>/dev/null)" in "" | un* | $2) ;; *) echo "$P" ;; esac
+done; }
+PKGS=$(here package none)
+OLD=$(here program 'rc*')
+if grep -qx enabled "$NOTE"; then
+  echo "Turning the name announcer off again..."
+  systemctl disable --now avahi-daemon avahi-daemon.socket
+fi
+if [ -n "$PKGS$OLD" ]; then
+  echo "Removing what the install added:" $PKGS $OLD
+  { [ -z "$OLD" ] || dpkg --remove --force-remove-reinstreq $OLD; } &&
+    { [ -z "$PKGS" ] || dpkg --purge --force-remove-reinstreq $PKGS; } ||
+    { echo "Could not remove them. The firewall was not changed."; exit 1; }
+fi
+sed -n 's/^zone //p' "$NOTE" | while read -r ZONE; do
+  echo "Closing the firewall opening it made in zone $ZONE"
+  firewall-cmd -q --zone="$ZONE" --remove-service=mdns >/dev/null 2>&1
+  firewall-cmd -q --permanent --zone="$ZONE" --remove-service=mdns >/dev/null 2>&1
+done
+if grep -qx ufw "$NOTE"; then
+  ufw delete allow in proto udp to 224.0.0.251 port 5353
+fi
+systemctl reset-failed avahi-daemon 2>/dev/null
+rm -f "$NOTE"
+echo "Reset. Ready to run again."
+""".replace("@NOTE@", _NET_AVAHI_NOTE)
+
+_NET_MTR_RESET_SCRIPT = r"""case "$(dpkg-query -W -f='${db:Status-Abbrev}' mtr-tiny 2>/dev/null)" in
+  ?[HUF]*) ;;
+  ?[iWt]*) echo "mtr is installed, so nothing was removed."; exit 0 ;;
+  *) echo "The install left nothing behind. Ready to run again."; exit 0 ;;
+esac
+echo "Removing what the install added: mtr-tiny"
+dpkg --purge --force-remove-reinstreq mtr-tiny || { echo "Could not remove it."; exit 1; }
+echo "Reset. Ready to run again."
+"""
+
 def _net_host_valid(name: str) -> bool:
     return bool(_NET_HOST_RE.match(name or ""))
 
@@ -24218,6 +24346,7 @@ def _net_host_info() -> dict:
         "hosts_ok": hosts_ok,
         "avahi_installed": installed,
         "avahi_active": active,
+        "avahi_left": Path(_NET_AVAHI_NOTE).exists(),
         "avahi_blocked": _net_blocked(_net_lan_devs()) if active else [],
         "avahi_enabled": _unit("is-enabled") if installed else False,
         "root": os.geteuid() == 0,
@@ -24267,6 +24396,9 @@ def _net_targets() -> dict:
 
 def _net_mtr_installed() -> bool:
     return bool(shutil.which("mtr"))
+
+def _net_mtr_left() -> bool:
+    return _run(["dpkg-query", "-W", "-f=${db:Status-Abbrev}", "mtr-tiny"])[1:2] in ("H", "U", "F")
 
 _NET_WLAN_RE = re.compile(r"^\s*Interface\s+(\S+)", re.M)
 
@@ -24338,7 +24470,7 @@ def _net_cancel_job() -> dict:
 
 def _net_dispatch(action: str, target: str = "", mode: str = "", idx: str = "",
                   name: str = "") -> dict:
-    if action in ("host_set", "host_avahi", "host_test"):
+    if action in ("host_set", "host_avahi", "host_reset", "host_test"):
         if action != "host_test" and os.geteuid() != 0:
             return {"ok": False, "message": "sysmon is not running as root"}
         if action == "host_set":
@@ -24351,18 +24483,28 @@ def _net_dispatch(action: str, target: str = "", mode: str = "", idx: str = "",
                                   _NET_HOST_SET_TIMEOUT)
         if action == "host_avahi":
             return _net_start_job("host_avahi", "Activate name announcer",
-                                  ["bash", "-c", _NET_HOST_AVAHI_SCRIPT, "host_avahi", *_net_lan_devs()],
+                                  ["bash", "-c", _NET_AVAHI_BEFORE_SCRIPT + _NET_HOST_AVAHI_SCRIPT + _NET_AVAHI_AFTER_SCRIPT,
+                                   "host_avahi", *_net_lan_devs()],
                                   _NET_INSTALL_TIMEOUT, env=_net_apt_env())
+        if action == "host_reset":
+            return _net_start_job("host_reset", "Reset the name announcer install",
+                                  ["bash", "-c", _NET_AVAHI_RESET_SCRIPT, "host_reset"], 300, env=_net_apt_env())
         return _net_start_job("host_test", "Test .local name",
                               ["bash", "-c", _NET_HOST_TEST_SCRIPT, "host_test"],
                               _NET_HOST_TEST_TIMEOUT)
 
     if action == "install_mtr":
-        if _net_mtr_installed():
+        if _net_mtr_installed() and not _net_mtr_left():
             return {"ok": False, "message": "mtr is already installed"}
         return _net_start_job("install_mtr", "Installing mtr-tiny",
                               ["apt-get", "-o", "APT::Status-Fd=1", "install", "-y", "mtr-tiny"],
                               _NET_INSTALL_TIMEOUT, env=_net_apt_env())
+
+    if action == "mtr_reset":
+        if os.geteuid() != 0:
+            return {"ok": False, "message": "sysmon is not running as root"}
+        return _net_start_job("mtr_reset", "Reset the mtr install",
+                              ["bash", "-c", _NET_MTR_RESET_SCRIPT, "mtr_reset"], 300, env=_net_apt_env())
 
     if action == "ping_google":
         return _net_start_job("ping_google", f"ping {_NET_PING_GOOGLE}",
@@ -24415,6 +24557,7 @@ def _route_net_get(h: "Handler") -> None:
         "wifi": _net_wifi_info(),
         "targets": _net_targets(),
         "mtr_installed": _net_mtr_installed(),
+        "mtr_left": _net_mtr_left(),
         "reflectors": _net_reflector_payload(),
     })
 
