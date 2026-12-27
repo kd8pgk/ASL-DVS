@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('nc', {
   activateTab: (key) => ipcRenderer.invoke('tabs:activate', key),
   closeTab: (key) => ipcRenderer.invoke('tabs:close', key),
   reloadTab: (key) => ipcRenderer.invoke('tabs:reload', key),
+  resetPages: () => ipcRenderer.invoke('pages:reset'),
+  resetAsked: () => ipcRenderer.invoke('pages:reset-asked'),
   dropTab: (arg) => ipcRenderer.invoke('tabs:drop', arg),
   addNext: (arg) => ipcRenderer.invoke('tabs:next', arg),
   showAlone: (arg) => ipcRenderer.invoke('tabs:alone', arg),
@@ -41,4 +43,5 @@ contextBridge.exposeInMainWorld('nc', {
   removeLauncher: () => ipcRenderer.invoke('launcher:remove'),
   onLayout: (cb) => listen('layout', cb),
   onNotice: (cb) => listen('notice', cb),
+  onAskReset: (cb) => listen('ask-reset', cb),
 });

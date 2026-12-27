@@ -45,6 +45,7 @@
     </div>
     <button id="save-split" type="button" title="Save this split" disabled>Save split</button>
     <button id="reload" type="button" title="Reload (Ctrl+R)" disabled>Reload</button>
+    <button id="reset" type="button" title="Load every page again, or restart the app (Ctrl+Shift+R)">Reset</button>
   </header>
 </main>
 <div id="panes"></div>
@@ -97,6 +98,21 @@
       <div class="spacer"></div>
       <button id="p-cancel" type="button">Cancel</button>
       <button id="p-go" type="submit" class="danger">Shut down</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="dlg-reset">
+  <form id="form-reset" method="dialog">
+    <h2>Reset</h2>
+    <p>For pages that will not load or are stuck.</p>
+    <p><b>Reset pages</b> closes every page, clears old connections and loads the pages again.</p>
+    <p><b>Restart app</b> closes Node Controller Desktop and starts it again with the same pages.</p>
+    <p>Text you typed in a page and did not save is lost. Your nodes, slots, saved splits, log-ins and trusted certificates are kept.</p>
+    <div class="row end">
+      <button id="r-restart" type="button">Restart app</button>
+      <div class="spacer"></div>
+      <button id="r-cancel" type="button">Cancel</button>
+      <button id="r-go" type="submit" class="primary">Reset pages</button>
     </div>
   </form>
 </dialog>

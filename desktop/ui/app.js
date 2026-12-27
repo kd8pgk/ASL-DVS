@@ -46,7 +46,7 @@
   }
 
   function wantsOverlay() {
-    return Boolean(drag) || menuOpen || $('dlg').open || $('dlg-name').open || $('dlg-power').open;
+    return Boolean(drag) || menuOpen || $('dlg').open || $('dlg-name').open || $('dlg-power').open || $('dlg-reset').open;
   }
 
   function setOverlay() {
@@ -420,6 +420,12 @@
     retry.type = 'button';
     retry.addEventListener('click', () => window.nc.reloadTab(key));
     row.append(retry);
+    if (e.restart) {
+      const again = el('button', 'primary', 'Restart app');
+      again.type = 'button';
+      again.addEventListener('click', () => window.nc.restartApp());
+      row.append(again);
+    }
     box.append(row);
     return box;
   }
@@ -831,6 +837,28 @@
     }
   }
 
+  function openResetDialog() {
+    window.nc.resetAsked();
+    if ($('dlg-reset').open) return;
+    closeMenu();
+    endDrag();
+    $('r-go').disabled = false;
+    $('dlg-reset').showModal();
+    setOverlay();
+    $('r-cancel').focus();
+  }
+
+  function closeResetDialog() {
+    $('dlg-reset').close();
+    setOverlay();
+  }
+
+  function goReset(ev) {
+    ev.preventDefault();
+    $('r-go').disabled = true;
+    window.nc.resetPages();
+  }
+
   function openNameDialog() {
     $('n-name').value = '';
     $('n-error').hidden = true;
@@ -901,6 +929,12 @@
       const t = lay && lay.tabs.find((x) => x.focused);
       if (t) window.nc.reloadTab(t.key);
     });
+    $('reset').addEventListener('click', openResetDialog);
+    $('r-cancel').addEventListener('click', closeResetDialog);
+    $('r-restart').addEventListener('click', () => window.nc.restartApp());
+    $('dlg-reset').addEventListener('close', setOverlay);
+    $('form-reset').addEventListener('submit', goReset);
+    window.nc.onAskReset(openResetDialog);
     $('save-split').addEventListener('click', openNameDialog);
     $('restart-now').addEventListener('click', () => window.nc.restartApp());
     $('launcher').addEventListener('click', launcherClick);

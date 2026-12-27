@@ -187,6 +187,13 @@
   removes it on a normal quit; if it is there at the next start the last run
   did not exit cleanly and the layout is not restored (nodes, saved splits,
   certificates and learned schemes are kept). One copy runs at a time.
+- **Reset and dead pages (0.21.0, `resetPages`/`lose`/`wcOf` in `src/main.js`,
+  `src/health.js`).** The **Reset** button (Ctrl+Shift+R) asks, then rebuilds
+  every page and clears connections and cache, or restarts the app; nodes,
+  slots, saved splits, log-ins and certificates are kept. Reach a page's
+  `webContents` only through `wcOf(e)`: setting device emulation on a crashed
+  page crashes the whole app, and a view whose page closed itself has no
+  `webContents`. `test/recover.js` (part of `npm run smoke`) holds this.
 - **Power (0.16.0, `src/power.js`).** A **⏻ Power** button at the foot of the
   sidebar: Close Node Controller, Log out, Restart computer, Shut down
   computer, each confirmed. The app closes cleanly first (`cleanExit`: layout
