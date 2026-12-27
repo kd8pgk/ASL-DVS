@@ -119,13 +119,13 @@
    "version": "0.18.4"
   },
   "piper_dashboard": {
-   "blob": "c858836498452c6208b7b93f3ce31ad23f9e5396",
-   "commit": "abb546d1625965f46bf2e80b27f90d5f0f308050",
-   "file": "piper_dashboard_v0_9_26_20261224.py",
-   "landed": "2026-12-24T05:34:34Z",
-   "promoted": "2026-12-27T05:34:34Z",
+   "blob": "50f05b4041df79adffaf9cbad89f390f99885999",
+   "commit": "f7db77d31242bd5116a8570f32318c9beca8e3d3",
+   "file": "piper_dashboard_v0_9_28_20261224.py",
+   "landed": "2026-12-24T10:49:45Z",
+   "promoted": "2026-12-27T10:49:45Z",
    "reason": "count",
-   "version": "0.9.26"
+   "version": "0.9.28"
   },
   "routerflasher": {
    "blob": "2f86d5da8ae16be6505b3f798db65cfbf7fba682",
