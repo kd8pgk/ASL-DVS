@@ -74,21 +74,30 @@ function createSessions({ session, getNodes, log }) {
     return partitions.get(id) || session.fromPartition(`persist:node-${id}`);
   }
 
-  async function refresh(ms = REFRESH_MS) {
-    const all = getNodes().map((n) => nodeSession(n)).concat(lastHeardSession());
-    const jobs = all.flatMap((ses) => [() => ses.closeAllConnections(), () => ses.clearHostResolverCache(), () => ses.clearCache()].map(async (job) => job()));
+  async function within(jobs, ms) {
     let timer = null;
     const late = new Promise((resolve) => {
       timer = setTimeout(() => resolve(null), ms);
     });
-    const done = await Promise.race([Promise.allSettled(jobs), late]);
+    const done = await Promise.race([Promise.allSettled(jobs.map(async (job) => job())), late]);
     clearTimeout(timer);
+    return done;
+  }
+
+  async function disconnect(node, ms = REFRESH_MS) {
+    const ses = nodeSession(node);
+    await within([() => ses.closeAllConnections()], ms);
+  }
+
+  async function refresh(ms = REFRESH_MS) {
+    const all = getNodes().map((n) => nodeSession(n)).concat(lastHeardSession());
+    const done = await within(all.flatMap((ses) => [() => ses.closeAllConnections(), () => ses.clearHostResolverCache(), () => ses.clearCache()]), ms);
     if (!done) return 'no answer';
     const bad = done.filter((r) => r.status === 'rejected').length;
     return bad ? `${bad} of ${done.length} steps failed` : 'ok';
   }
 
-  return { nodeSession, lastHeardSession, harden, allNodeHosts, nodePartition, refresh };
+  return { nodeSession, lastHeardSession, harden, allNodeHosts, nodePartition, disconnect, refresh };
 }
 
 module.exports = { createSessions, LH_PARTITION };

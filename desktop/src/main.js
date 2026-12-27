@@ -2,7 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { app, BrowserWindow, WebContentsView, Menu, dialog, session, shell, screen, powerMonitor } = require('electron');
-const { PAGES, flipDecision, otherScheme, originOf, sameOrigin, homeTarget, lanTarget, awayTarget, matchPage } = require('./node');
+const { PAGES, SCHEME_FLIP_CODES, certError, flipDecision, otherScheme, originOf, sameOrigin, homeTarget, lanTarget, awayTarget, matchPage } = require('./node');
 const { createRouter } = require('./route');
 const { createMonitor } = require('./status');
 const { createSessionMarker } = require('./session');
@@ -62,7 +62,10 @@ const probeMs = !app.isPackaged && Number(process.env.NODECONTROLLER_PROBE_MS) >
 const monitor = createMonitor({
   getNodes: () => S.nodes,
   getPages: () => PAGES,
-  onChange: () => push(),
+  onChange: (snap, back) => {
+    retryBack(back);
+    push();
+  },
   interval: probeMs,
 });
 
@@ -82,9 +85,11 @@ if (crashedLast) {
     S.ls = L.emptyState();
   }
 }
-S.notice = crashedLast
-  ? 'The app closed unexpectedly last time, so it started with no pages open. Your nodes, saved splits and trusted certificates are kept.'
-  : '';
+S.notice = [
+  crashedLast ? 'The app closed unexpectedly last time, so it started with no pages open. Your nodes, saved splits and trusted certificates are kept.' : '',
+  store.damaged() ? `Part of the node list could not be read. The old file is kept as ${path.join(userData, 'nodes.json.damaged')}.` : '',
+  presetStore.damaged() ? `Part of the saved splits could not be read. The old file is kept as ${path.join(userData, 'splits.json.damaged')}.` : '',
+].filter(Boolean).join(' ');
 
 function plainOrigins() {
   const out = new Set();
@@ -181,7 +186,7 @@ function wcOf(e) {
 
 function applyScale(e, rect) {
   const wc = wcOf(e);
-  if (!wc) return;
+  if (!wc || (!wc.getURL() && !wc.isLoadingMainFrame())) return;
   const z = e.zoom;
   const tag = z === 1 ? 'off' : `${rect.w}x${rect.h}@${z}`;
   if (e.emu === tag) return;
@@ -213,6 +218,7 @@ function zoomKey(key, op) {
   if (!key || !S.ls.tabs.some((t) => t.key === key)) return;
   const v = viewRectOf(key);
   if (op === 'fit') S.ls = L.fitZoom(S.ls, key);
+  else if (op === 'keep') S.ls = L.setZoom(S.ls, key, L.zoomFor(S.ls, key, v.w, v.h));
   else if (op === 'in' || op === 'out') S.ls = L.stepZoom(S.ls, key, op === 'in' ? 1 : -1, v.w, v.h);
   else return;
   sync();
@@ -318,6 +324,32 @@ function closeRt(key) {
   if (e) dropView(e);
 }
 
+function keepsRunning(key) {
+  return rt.has(key) && S.ls.tabs.some((t) => t.key === key && P.neverIdle(t.pageId));
+}
+
+function restartPages(keys) {
+  const again = keys.filter(keepsRunning);
+  for (const key of keys) closeRt(key);
+  for (const key of again) ensureView(key);
+  sync();
+}
+
+function failedKeys(nodeId) {
+  return S.ls.tabs.filter((t) => t.nodeId === nodeId && t.kind !== 'lh' && rt.has(t.key) && rt.get(t.key).status === 'failed').map((t) => t.key);
+}
+
+function retryBack(back) {
+  const keys = back.filter((key) => {
+    const e = rt.get(key);
+    return Boolean(e) && e.status === 'failed' && !e.lost && Boolean(e.error) && !e.error.cert;
+  });
+  if (!keys.length) return;
+  logLine(`answering again: ${keys.join(', ')}`);
+  for (const key of keys) router.forget(key.slice(0, key.lastIndexOf(':')));
+  restartPages(keys);
+}
+
 function lose(key, e, error) {
   if (rt.get(key) !== e || e.lost) return;
   const tab = S.ls.tabs.find((t) => t.key === key);
@@ -337,9 +369,10 @@ async function resetPages(why, hung = false) {
   if (resetting || !alive()) return;
   resetting = true;
   logLine(`pages reset: ${why}, ${rt.size} running, ${H.roomNote()}`);
-  const keep = [...rt.keys()].filter((key) => S.ls.tabs.some((t) => t.key === key && P.neverIdle(t.pageId)));
+  const keep = [...rt.keys()].filter(keepsRunning);
   for (const key of [...rt.keys()]) closeRt(key);
   flips.clear();
+  confirmed.clear();
   refused.clear();
   for (const n of S.nodes) router.forget(n.id);
   let result = 'failed';
@@ -388,8 +421,9 @@ function onKey(event, input) {
   const k = String(input.key).toLowerCase();
   const shift = Boolean(input.shift);
   if (!['1', '2', 'w', '=', '+', '-', '0', 'r', 'tab'].includes(k)) return;
-  if (k === 'r' && shift && input.isAutoRepeat) return event.preventDefault();
   event.preventDefault();
+  if (input.isAutoRepeat && (k === 'r' || k === 'w')) return;
+  if (S.overlay && !(k === 'r' && shift)) return;
   setImmediate(() => runKey(k, shift));
 }
 
@@ -565,9 +599,16 @@ async function startPage(key, e, tab) {
     },
   });
   e.bar = TB.createBar(wc, TB.barCss(page.id));
+  wc.on('console-message', (ev) => {
+    if (!P.promptRefused(ev.message)) return;
+    logLine(`${key} asked for a text box (prompt), which the app does not have`);
+    emitNotice(`That button in ${labelOfKey(key)} asks for text in a way this app cannot show. Use it in a web browser: ${e.origin || ''}`, true);
+  });
   wc.setWindowOpenHandler(({ url, frameName }) => {
+    const own = P.ownLink(url, e.origin);
     if (P.isLastHeardWindow(page.id, frameName)) openLastHeard(node.id, url);
-    else if (P.isLibraryFile(page.id, url, e.origin)) wc.downloadURL(url);
+    else if (own === 'file') wc.downloadURL(url);
+    else if (own === 'page') openInside(wc, url, page.label);
     else openLink(url);
     return { action: 'deny' };
   });
@@ -599,7 +640,10 @@ async function startPage(key, e, tab) {
     router.forget(node.id);
     const last = flips.get(key);
     const recent = Boolean(last && Date.now() - last.at < FLIP_WINDOW_MS);
-    const decision = flipDecision({ code, via: target.via, recent, confirmed: confirmed.has(`${key} ${originOf(target)}`) });
+    const known = `${key} ${originOf(target)}`;
+    const decision = flipDecision({ code, via: target.via, recent, confirmed: confirmed.has(known) });
+    if (SCHEME_FLIP_CODES.includes(code)) confirmed.delete(known);
+    if (certError(code)) flips.delete(key);
     if (decision !== 'none') {
       const idx = S.nodes.findIndex((n) => n.id === node.id);
       if (idx >= 0 && decision === 'flip') {
@@ -611,9 +655,7 @@ async function startPage(key, e, tab) {
         flips.set(key, { at: Date.now(), from: now });
         emitNotice(`${page.label} on ${node.name || node.host} answers on ${next}, not ${now}. That is what will be used for it from now on.`, false);
         setImmediate(() => {
-          if (rt.get(key) !== e) return;
-          closeRt(key);
-          sync();
+          if (rt.get(key) === e) restartPages([key]);
         });
         return;
       }
@@ -624,7 +666,7 @@ async function startPage(key, e, tab) {
         flips.delete(key);
       }
     }
-    const hit = refused.get(refusedKey(target.host, target.port, target.https));
+    const hit = certError(code) ? refused.get(refusedKey(target.host, target.port, target.https)) : null;
     e.status = 'failed';
     e.error = {
       message: desc,
@@ -635,8 +677,18 @@ async function startPage(key, e, tab) {
     };
     sync();
   });
-  wc.loadURL(`${originOf(target)}/`).catch(() => {});
+  wc.loadURL(`${originOf(target)}/`).catch((err) => {
+    if (err && err.code === 'ERR_INVALID_URL') lose(key, e, { message: 'The address of this node is not valid. Press Edit beside its name.' });
+  });
   sync();
+}
+
+function openInside(wc, url, label) {
+  setImmediate(() => {
+    if (wc.isDestroyed()) return;
+    wc.loadURL(url).catch(() => {});
+    emitNotice(`Opened in place of ${label}. Press Reload to go back to it.`, false);
+  });
 }
 
 function closeTab(key) {
@@ -658,8 +710,23 @@ function snapshot() {
   return S.nodes.map((n) => ({ ...n }));
 }
 
+function trySave(what, save) {
+  try {
+    save();
+    return true;
+  } catch (err) {
+    logLine(`${what} could not be saved: ${err && err.code ? err.code : err}`);
+    emitNotice(`The ${what} could not be saved: the disk is full or cannot be written. The change is lost when the app closes.`, true);
+    return false;
+  }
+}
+
 function persist() {
-  store.save(S.nodes);
+  return trySave('node list', () => store.save(S.nodes));
+}
+
+function persistSplits() {
+  return trySave('saved splits', () => presetStore.save(S.splits));
 }
 
 let closing = false;
@@ -808,8 +875,8 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   harden(session.defaultSession, 'shell');
   registerIpc({
-    S, SES, refused, router, monitor, presetStore,
-    fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
+    S, SES, refused, router, monitor,
+    fromShell, payload, persist, persistSplits, push, sync, update, focusView, closeRt, restartPages, failedKeys, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
     cleanExit, resumeRun, powerBus,
   });

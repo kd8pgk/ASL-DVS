@@ -21,15 +21,34 @@ const PIN_RE = /^[0-9a-f]{64}$/;
 const MAX_PINS = 8;
 const SCHEME_FLIP_CODES = [-107, -113, -101, -324];
 
+function certError(code) {
+  return code <= -200 && code > -300;
+}
+
 function flipDecision({ code, via, recent, confirmed }) {
-  if (via === 'away' || code === -3) return 'none';
+  if (via === 'away' || code === -3 || certError(code)) return 'none';
   if (recent) return 'revert';
   if (confirmed || !SCHEME_FLIP_CODES.includes(code)) return 'none';
   return 'flip';
 }
 
+function cleanHost(h) {
+  if (typeof h !== 'string' || !HOST_RE.test(h) || h.includes('..')) return '';
+  let t = h;
+  if (/^[\d.]+$/.test(t)) {
+    if (!IPV4_RE.test(t)) return '';
+    t = t.split('.').map(Number).join('.');
+  }
+  try {
+    const name = new URL(`http://${t.includes(':') ? `[${t}]` : t}/`).hostname.replace(/^\[|\]$/g, '');
+    return name === t.toLowerCase() ? t : name;
+  } catch {
+    return '';
+  }
+}
+
 function validHost(h) {
-  return typeof h === 'string' && HOST_RE.test(h);
+  return cleanHost(h) !== '';
 }
 
 function parseAddress(text) {
@@ -108,7 +127,7 @@ function normalizeNode(raw) {
   const addr = parseAddress(r.host);
   if (!validHost(addr.host)) return { error: 'Enter a valid host name or address.' };
   if (addr.explicit) return { error: 'Set ports on the page lines, not in the address.' };
-  out.host = addr.host;
+  out.host = cleanHost(addr.host);
   out.https = addr.https !== null ? addr.https : Boolean(r.https);
 
   for (const page of PAGES) {
@@ -134,15 +153,15 @@ function normalizeNode(raw) {
 
   const lan = String(r.lanIp == null ? '' : r.lanIp).trim();
   if (lan) {
-    if (!IPV4_RE.test(lan) || !lan.split('.').every((o) => Number(o) <= 255)) return { error: 'LAN address must be an IPv4 address.' };
-    out.lanIp = lan;
+    if (!IPV4_RE.test(lan) || !validHost(lan)) return { error: 'LAN address must be an IPv4 address.' };
+    out.lanIp = cleanHost(lan);
   }
 
   const away = String(r.awayHost == null ? '' : r.awayHost).trim();
   if (away) {
     const a = parseAddress(away);
     if (!validHost(a.host)) return { error: 'Away address is not valid.' };
-    out.awayHost = a.host;
+    out.awayHost = cleanHost(a.host);
     out.awayHttps = a.https !== null ? a.https : r.awayHttps !== false;
     out.awayPort = a.port !== null ? a.port : toPort(r.awayPort) || (out.awayHttps ? 443 : 80);
   }
@@ -191,6 +210,11 @@ function awayTarget(node, page) {
   return { host: node.awayHost, port: node.awayPort, https: node.awayHttps, pins: [], via: 'away' };
 }
 
+function sameTargets(a, b, page) {
+  const key = (n) => JSON.stringify([homeTarget(n, page), lanTarget(n, page), awayTarget(n, page)].map((t) => t && { ...t, pins: t.https ? t.pins : [] }));
+  return key(a) === key(b);
+}
+
 function hostPortOf(url) {
   try {
     const u = new URL(url);
@@ -219,9 +243,11 @@ module.exports = {
   PAGES,
   MAX_PINS,
   SCHEME_FLIP_CODES,
+  certError,
   flipDecision,
   schemeOf,
   otherScheme,
+  cleanHost,
   validHost,
   parseAddress,
   normalizePin,
@@ -231,5 +257,6 @@ module.exports = {
   homeTarget,
   lanTarget,
   awayTarget,
+  sameTargets,
   matchPage,
 };

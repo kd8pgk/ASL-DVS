@@ -35,12 +35,12 @@ test('one open page: a single pane, the tab shown and focused, loading until the
 });
 
 test('the view state, errors, splits and flags pass through', () => {
-  const b = base({ overlay: true, restart: true, down: ['a:sysmon'], splits: [{ id: 's1', name: 'Mine', slots: { left: [{}], right: [{}], lower: [] } }] });
+  const b = base({ overlay: true, restart: true, down: ['a:sysmon'], splits: [{ id: 's1', name: 'Mine', slots: { left: [{ nodeId: 'a' }], right: [{ nodeId: 'a' }], lower: [] } }] });
   const key = b.ls.tabs[0].key;
   b.rt.set(key, { status: 'failed', idle: false, via: 'lan', error: { message: 'nope' } });
   const p = buildPayload(b);
   assert.deepEqual([p.overlay, p.restart, p.down], [true, true, ['a:sysmon']]);
-  assert.deepEqual(p.splits, [{ id: 's1', name: 'Mine', count: 2 }]);
+  assert.deepEqual(p.splits, [{ id: 's1', name: 'Mine', count: 2, nodes: ['a'] }]);
   assert.deepEqual([p.tabs[0].status, p.tabs[0].idle, p.tabs[0].via], ['failed', false, 'lan']);
   assert.deepEqual(p.panes[0].error, { message: 'nope' });
 });

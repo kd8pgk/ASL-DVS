@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, ipcMain, dialog } = require('electron');
-const { PAGES, MAX_PINS, normalizeNode } = require('./node');
+const { PAGES, MAX_PINS, normalizeNode, sameTargets } = require('./node');
 const { exportText, importText } = require('./store');
 const L = require('./layout');
 const PR = require('./presets');
@@ -9,18 +9,39 @@ const LN = require('./launcher');
 const P = require('./policy');
 const PW = require('./power');
 
-const CONNECTION_FIELDS = ['host', 'https', 'schemes', 'ports', 'pins', 'lanIp', 'awayHost', 'awayPort', 'awayHttps'];
-
 function registerIpc(ctx) {
   const {
-    S, SES, refused, router, monitor, presetStore,
-    fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
+    S, SES, refused, router, monitor,
+    fromShell, payload, persist, persistSplits, push, sync, update, focusView, closeRt, restartPages, failedKeys, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
     cleanExit, resumeRun, powerBus,
   } = ctx;
   let powerBusy = false;
   let shellReady = false;
   const str = (v) => typeof v === 'string';
+  const launcherState = () => {
+    try {
+      return winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion());
+    } catch (err) {
+      logLine(`launcher status failed: ${err && err.message ? err.message : err}`);
+      return { available: false };
+    }
+  };
+  const nodesChanged = async (before) => {
+    const stale = [];
+    for (const old of before) {
+      const now = S.nodes.find((n) => n.id === old.id);
+      if (!now) continue;
+      router.forget(now.id);
+      for (const t of S.ls.tabs) {
+        const page = t.nodeId === now.id && t.kind !== 'lh' ? PAGES.find((p) => p.id === t.pageId) : null;
+        if (page && !sameTargets(old, now, page)) stale.push(t.key);
+      }
+      if (old.pins.some((p) => !now.pins.includes(p))) await SES.disconnect(now);
+    }
+    restartPages(stale);
+    monitor.refresh();
+  };
   ipcMain.handle('app:info', (e) => (fromShell(e) ? { version: app.getVersion(), pages: PAGES } : null));
   ipcMain.handle('layout:get', (e) => {
     if (!fromShell(e)) return null;
@@ -36,25 +57,15 @@ function registerIpc(ctx) {
     return payload();
   });
   ipcMain.handle('nodes:list', (e) => (fromShell(e) ? snapshot() : []));
-  ipcMain.handle('nodes:save', (e, raw) => {
+  ipcMain.handle('nodes:save', async (e, raw) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
     const r = normalizeNode(raw);
     if (!r.node) return { error: r.error };
-    const i = S.nodes.findIndex((n) => n.id === r.node.id);
-    let changed = false;
-    if (i >= 0) {
-      const old = S.nodes[i];
-      changed = CONNECTION_FIELDS.some((f) => JSON.stringify(old[f]) !== JSON.stringify(r.node[f]));
-      S.nodes[i] = r.node;
-      router.forget(r.node.id);
-    } else {
-      S.nodes.push(r.node);
-    }
-    persist();
-    if (changed) for (const t of S.ls.tabs) if (t.nodeId === r.node.id && t.kind !== 'lh') closeRt(t.key);
-    sync();
-    monitor.refresh();
-    return { node: r.node, nodes: snapshot() };
+    const before = S.nodes;
+    S.nodes = before.some((n) => n.id === r.node.id) ? before.map((n) => (n.id === r.node.id ? r.node : n)) : [...before, r.node];
+    const saved = persist();
+    await nodesChanged(before);
+    return { node: r.node, nodes: snapshot(), saved };
   });
   ipcMain.handle('nodes:remove', async (e, id) => {
     if (!fromShell(e) || !str(id)) return { error: 'Not allowed.' };
@@ -62,17 +73,17 @@ function registerIpc(ctx) {
     S.ls = L.closeNode(S.ls, id);
     S.nodes = S.nodes.filter((n) => n.id !== id);
     S.splits = S.splits.filter((p) => !L.SLOTS.some((sl) => p.slots[sl].some((it) => it.nodeId === id)));
-    presetStore.save(S.splits);
+    persistSplits();
     router.forget(id);
-    persist();
+    const saved = persist();
     sync();
     monitor.refresh();
     try {
       await SES.nodePartition(id).clearStorageData();
     } catch {
-      return { nodes: snapshot() };
+      return { nodes: snapshot(), saved };
     }
-    return { nodes: snapshot() };
+    return { nodes: snapshot(), saved };
   });
   ipcMain.handle('nodes:export', async (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
@@ -101,12 +112,11 @@ function registerIpc(ctx) {
     }
     const res = importText(S.nodes, text);
     if (res.error) return res;
+    const before = S.nodes;
     S.nodes = res.nodes;
-    for (const n of S.nodes) router.forget(n.id);
-    persist();
-    sync();
-    monitor.refresh();
-    return { nodes: snapshot(), added: res.added, replaced: res.replaced, skipped: res.skipped };
+    const saved = persist();
+    await nodesChanged(before);
+    return { nodes: snapshot(), added: res.added, replaced: res.replaced, skipped: res.skipped, saved };
   });
   ipcMain.handle('tabs:open', (e, nodeId, pageId) => {
     if (!fromShell(e) || !str(nodeId) || !str(pageId)) return { ok: false };
@@ -202,9 +212,9 @@ function registerIpc(ctx) {
     const r = PR.put(S.splits, made.preset);
     if (r.error) return { error: r.error };
     S.splits = r.list;
-    presetStore.save(S.splits);
+    const saved = persistSplits();
     push();
-    return { ok: true };
+    return { ok: true, saved };
   });
   ipcMain.handle('splits:apply', (e, id) => {
     if (!fromShell(e) || !str(id)) return { error: 'Not allowed.' };
@@ -224,7 +234,7 @@ function registerIpc(ctx) {
   ipcMain.handle('splits:remove', (e, id) => {
     if (!fromShell(e) || !str(id)) return { error: 'Not allowed.' };
     S.splits = S.splits.filter((p) => p.id !== id);
-    presetStore.save(S.splits);
+    persistSplits();
     push();
     return { ok: true };
   });
@@ -273,8 +283,7 @@ function registerIpc(ctx) {
     return { error: r.error };
   });
   ipcMain.handle('launcher:status', (e) => {
-    if (!fromShell(e)) return null;
-    return winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion());
+    return fromShell(e) ? launcherState() : null;
   });
   ipcMain.handle('launcher:install', (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
@@ -293,14 +302,14 @@ function registerIpc(ctx) {
     }
     if (r.error) return r;
     logLine(`launcher added${r.shortcut ? ' with a desktop icon' : ''}`);
-    return { ok: true, shortcut: Boolean(r.shortcut), status: winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) };
+    return { ok: true, shortcut: Boolean(r.shortcut), status: launcherState() };
   });
   ipcMain.handle('launcher:remove', (e) => {
     if (!fromShell(e)) return { error: 'Not allowed.' };
     if (winLauncher) winLauncher.remove();
     else LN.removeLauncher({ paths: launcherPaths() });
     logLine('launcher removed');
-    return { ok: true, status: winLauncher ? winLauncher.status() : LN.launcherStatus(launcherPaths(), runningAppImage(), app.getVersion()) };
+    return { ok: true, status: launcherState() };
   });
   ipcMain.handle('ui:overlay', (e, on) => {
     if (!fromShell(e)) return { ok: false };
@@ -319,10 +328,9 @@ function registerIpc(ctx) {
     for (const [k, r] of refused) if (r.fingerprint === hit.fingerprint) refused.delete(k);
     router.forget(nodeId);
     persist();
-    for (const t of S.ls.tabs) if (t.nodeId === nodeId && t.kind !== 'lh') closeRt(t.key);
-    sync();
+    restartPages(failedKeys(nodeId));
     return { nodes: snapshot() };
   });
 }
 
-module.exports = { registerIpc, CONNECTION_FIELDS };
+module.exports = { registerIpc };

@@ -1,14 +1,14 @@
 {
   "name": "nodecontroller-desktop",
   "productName": "Node Controller Desktop",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Desktop client for Node Controller and Node Talker pages",
   "private": true,
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
-    "smoke": "node test/smoke.js && node test/recover.js",
+    "smoke": "node test/smoke.js && node test/recover.js && node test/audit.js",
     "dist": "electron-builder --linux AppImage --publish never",
     "check-package": "node test/package.js",
     "dist:win": "electron-builder --win portable --publish never",

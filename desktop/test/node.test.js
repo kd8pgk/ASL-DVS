@@ -222,3 +222,37 @@ test('scheme flips: wrong-scheme errors flip, any failure right after a flip rev
   assert.equal(N.flipDecision({ code: -105, via: 'home', recent: false, confirmed: false }), 'none');
   assert.equal(N.flipDecision({ code: -107, via: 'away', recent: false, confirmed: false }), 'none');
 });
+
+test('an address is saved the way the browser engine writes it, or refused', () => {
+  const host = (h) => (N.normalizeNode({ host: h }).node || {}).host;
+  assert.equal(host('127.000.000.001'), '127.0.0.1');
+  assert.equal(host('192.168.1.010'), '192.168.1.10');
+  assert.equal(host('0:0:0:0:0:0:0:1'), '::1');
+  assert.equal(host('Pi.Local'), 'Pi.Local');
+  for (const h of ['999.1.1.1', '1.2.3', '127.1', '::::', '...', 'a..b', '256.1.1.1']) assert.equal(host(h), undefined, h);
+  assert.equal(N.normalizeNode({ host: 'pi.local', lanIp: '192.168.001.005' }).node.lanIp, '192.168.1.5');
+  assert.match(N.normalizeNode({ host: 'pi.local', lanIp: '192.168.1.256' }).error, /LAN/);
+  assert.match(N.normalizeNode({ host: 'pi.local', awayHost: 'https://300.1.1.1' }).error, /away/i);
+});
+
+test('a certificate error is an answer on the right scheme: no switch and no way back', () => {
+  for (const recent of [true, false]) for (const code of [-200, -202, -207]) assert.equal(N.flipDecision({ code, via: 'home', recent, confirmed: false }), 'none');
+  assert.equal(N.certError(-202), true);
+  assert.equal(N.certError(-102), false);
+  assert.equal(N.certError(-324), false);
+});
+
+test('two versions of a node differ for a page only when that page is reached another way', () => {
+  const by = (id) => N.PAGES.find((p) => p.id === id);
+  const a = N.normalizeNode({ id: 'a', host: 'pi.local' }).node;
+  assert.equal(N.sameTargets(a, { ...a, name: 'Renamed' }, by('sysmon')), true);
+  const b = { ...a, ports: { ...a.ports, sysmon: 1234 } };
+  assert.equal(N.sameTargets(a, b, by('sysmon')), false);
+  assert.equal(N.sameTargets(a, b, by('talker')), true);
+  const pinned = { ...a, pins: ['ab'.repeat(32)], schemes: { sysmon: 'https' } };
+  assert.equal(N.sameTargets(pinned, { ...pinned, pins: [] }, by('sysmon')), false);
+  assert.equal(N.sameTargets(pinned, { ...pinned, pins: [] }, by('nodemon')), true);
+  const away = { ...a, awayHost: 'x.example', awayPort: 443, awayHttps: true };
+  assert.equal(N.sameTargets(a, away, by('talker')), false);
+  assert.equal(N.sameTargets(a, away, by('sysmon')), true);
+});

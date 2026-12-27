@@ -102,7 +102,9 @@ function fakeBus(socketPath) {
         calls.push({ path: m.path, iface: m.iface, member: m.member, sig: m.sig || '', arg });
         const a = answers.shift() || {};
         if (a.silent) continue;
-        sock.write(reply(serial++, m.serial, a.error, a.text));
+        const answer = reply(serial++, m.serial, a.error, a.text);
+        if (a.wait) setTimeout(() => sock.write(answer), a.wait);
+        else sock.write(answer);
       }
     });
   });

@@ -140,3 +140,14 @@ test('the file keeps splits across a restart and ignores a broken file or entrie
   fs.writeFileSync(f, JSON.stringify({ version: 1, splits: [{ id: 'x', name: 'old', mode: 'cols', items: [it('a', 'x'), it('a', 'y')], ratio: 0.5 }] }));
   assert.equal(s.load()[0].slots.right.length, 1);
 });
+
+test('a damaged splits file is set aside, and a split names the nodes it uses', () => {
+  const f = tmp();
+  const s = P.createPresetStore(f);
+  fs.writeFileSync(f, '{nope');
+  assert.deepEqual(s.load(), []);
+  assert.equal(s.damaged(), true);
+  assert.equal(fs.readFileSync(`${f}.damaged`, 'utf8'), '{nope');
+  const preset = P.fromState(built(), 'Keep').preset;
+  assert.deepEqual(P.nodeIds(preset), [...new Set(Object.values(preset.slots).flat().map((x) => x.nodeId))]);
+});

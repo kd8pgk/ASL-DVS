@@ -171,6 +171,8 @@ test('each page has its own Last Heard window name', () => {
   assert.equal(P.isLastHeardWindow('controller', 'asl_dvs_lh'), true);
   assert.equal(P.isLastHeardWindow('controller', 'nt_lh'), false);
   assert.equal(P.isLastHeardWindow('talker', 'asl_dvs_lh'), false);
+  assert.equal(P.isLastHeardWindow('recorder', 'nt_lh'), true);
+  assert.equal(P.isLastHeardWindow('sysmon', 'nt_lh'), false);
   assert.equal(P.isLastHeardWindow('talker', ''), false);
   assert.equal(P.isLastHeardWindow('constructor', 'nt_lh'), false);
   assert.equal(P.isLastHeardWindow('__proto__', 'nt_lh'), false);
@@ -248,10 +250,27 @@ test('a restart picks the AppImage on Linux and the portable exe on Windows, and
   assert.equal(P.relaunchExec({ PORTABLE_EXECUTABLE_FILE: exe }, 'win32', true, () => false), '');
 });
 
-test('only Pibrary files from its own node are downloaded', () => {
-  const P = require('../src/policy');
-  assert.equal(P.isLibraryFile('pibrary', 'http://pi.local:9000/api/lib/file?type=pdf&id=1', 'http://pi.local:9000'), true);
-  assert.equal(P.isLibraryFile('pibrary', 'http://other.local:9000/api/lib/file?id=1', 'http://pi.local:9000'), false);
-  assert.equal(P.isLibraryFile('piper', 'http://pi.local:9000/api/lib/file?id=1', 'http://pi.local:9000'), false);
+test('a link to the same tool opens in place, its files download, and nothing else counts as its own', () => {
+  const o = 'http://pi.local:9000';
+  assert.equal(P.ownLink('http://pi.local:9000/api/lib/file?type=pdf&id=1', o), 'file');
+  assert.equal(P.ownLink('http://pi.local:9000/api/docs/file?name=x.pdf', o), 'file');
+  assert.equal(P.ownLink('http://pi.local:9000/suitelog', o), 'page');
+  for (const u of ['http://pi.local:9000/', 'http://other.local:9000/api/lib/file?id=1', 'http://pi.local:9001/suitelog', 'https://pi.local:9000/suitelog', 'blob:http://pi.local:9000/x', 'javascript:1', 'file:///etc/passwd', 'x', '']) assert.equal(P.ownLink(u, o), '', u);
+  assert.equal(P.ownLink('http://pi.local:9000/suitelog', ''), '');
   assert.equal(P.neverIdle('piper') && P.neverIdle('pibrary'), true);
+});
+
+test('only the engine saying it has no prompt box counts as a refused prompt', () => {
+  assert.equal(P.promptRefused('Uncaught Error: prompt() is not supported.'), true);
+  assert.equal(P.promptRefused('Uncaught (in promise) Error: prompt() is not supported.'), true);
+  for (const m of ['prompt() is not supported.', 'x Uncaught Error: prompt() is not supported.', '', undefined, null]) assert.equal(P.promptRefused(m), false);
+});
+
+test('a private name with a dot at its end is still private for Last Heard', () => {
+  for (const h of ['localhost.', 'nas.lan.', 'pi.local.', '192.168.0.1', 'printer']) {
+    assert.equal(P.lastHeardOk(`http://${h}/x`, []), false, h);
+    assert.equal(P.allowLastHeardRequest(`http://${h}/x`, []), false, h);
+  }
+  assert.equal(P.lastHeardOk('https://tgif.network./x', []), true);
+  assert.equal(P.lastHeardOk('http://192.168.0.9/x', ['192.168.0.9']), true);
 });

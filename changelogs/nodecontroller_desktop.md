@@ -1,6 +1,53 @@
 # Node Controller Desktop changelog
 
-Current version: `0.21.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.22.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.22.0 (2026-12-27)
+
+**An audit of every function of the app, with the bugs it found fixed.** This is a release: new behaviour. The Linux AppImage and the Windows exe have the same changes; the one about the menu copy is Linux only.
+
+Pages that would not open or come back:
+
+- Fixed: a tool that moved from http to https (or back) while the app was running could not be opened again until the app was restarted; **Try again** and **Reset** both failed. The second try now uses the other one.
+- Fixed: a page that failed because its tool was stopped stayed failed after the tool came back. It now loads again by itself. A crashed page and a certificate question still wait for you.
+- Fixed: opening a page of a node with an impossible address (`999.1.1.1`) closed the whole app. Such an address is refused when you save it, and a page that has no address can no longer take the app down.
+- Fixed: an address in an unusual form (`127.000.000.001`, `0:0:0:0:0:0:0:1`) was saved, but nothing on it would load. It is now saved in the usual form. A short form such as `127.1` is refused.
+- Fixed: **Import** did not reach pages that were already open; they stayed on the old address. Only the pages whose address changed load again.
+
+Certificates:
+
+- Fixed: trusting one tool's certificate closed every page of that node, and stopped a Node Talker playing in the background. Only pages that had failed load again.
+- Fixed: **Forget all** had no effect until a Reset or a restart.
+- Fixed: a stopped tool could still be shown as a certificate problem.
+- Fixed: a tool found to answer on https went back to http when its certificate was not trusted yet.
+
+Links and buttons in the pages:
+
+- Fixed: a link to another page of the same tool that opens a new window did nothing (Install Monitor's log viewer). It opens in place of the tool; **Reload** goes back. A file of the same tool (a manual) downloads.
+- Fixed: Node Recorder's Last Heard button opened the web browser. It opens a Last Heard tile, as in Node Talker.
+- A button that asks for text in a browser box (Pibrary's New folder and Rename, SysMon's New group, Node Monitor's reboot and shut down, 44helper's Retake, and one script in Install Monitor) still does not work in the app, because the app has no such box. It did nothing at all; now a message says to use the web browser, with the address.
+
+The window:
+
+- Fixed: Ctrl+W and the other shortcuts acted on the page behind an open box; typing Ctrl+W in Add node closed Node Talker. Only Ctrl+Shift+R works there now. Holding Ctrl+W no longer closes one page after another.
+- Fixed: a double click on **Save** added the node twice.
+- Fixed: Edit and Save damaged an IPv6 away address that has a port.
+- Fixed: the size button of a pane said it kept the size, and did nothing.
+- Fixed: when the end of a drag was lost, the page area stayed on the drop zones. A click ends it.
+- **Delete** on a node asks first, and names the saved splits that go with it.
+- A power request that the computer refuses is shown even if you closed its box, and not in the box of another choice.
+
+Files:
+
+- Fixed: when the node list or the saved splits could not be written (a full disk), nothing was said. A message says so.
+- Fixed: a damaged `nodes.json` or `splits.json` was treated as empty and written over at the next save. It is kept as `nodes.json.damaged` or `splits.json.damaged`, and the app says so.
+- Linux: an **Add to menu** that fails leaves no half copy behind, and **Remove from menu** says when something could not be removed.
+
+The lockdown:
+
+- Fixed: a private name with a dot at its end (`localhost.`, `nas.lan.`) passed the Last Heard check for private addresses.
+
+**Tests.** `test/audit.js` (part of `npm run smoke`) drives the real window through most of these; `smoke.js` and the unit tests hold the rest. 28 fixes were taken out one at a time, and a test failed each time. The message when **Remove from menu** leaves something behind has no test. New unit tests for addresses, certificate errors, damaged files and pages that come back. Three random runs with 1,600 actions (nodes, imports, splits, tools stopping and changing to https, certificates, crashes) ended with every page opening. Not checked on a real Windows machine.
 
 ## 0.21.0 (2026-12-27)
 
