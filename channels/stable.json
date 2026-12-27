@@ -101,13 +101,13 @@
    "version": "0.23.2"
   },
   "nodetalker": {
-   "blob": "d48a3d53a99a6a0302aabc2a380cab96d11dd70a",
-   "commit": "060afdcc1de3b42750874b624012d9a5a0e6d215",
-   "file": "nodetalker_v0_17_17_20261223.py",
-   "landed": "2026-12-23T22:59:52Z",
-   "promoted": "2026-12-26T22:59:52Z",
+   "blob": "d9a9fae5bfed9427b7af3ae63f3a4c891ac2d6d2",
+   "commit": "4d3d96e13d62f98d3f0c8fea5a1c6ff2130555e8",
+   "file": "nodetalker_v0_17_18_20261224.py",
+   "landed": "2026-12-24T01:13:15Z",
+   "promoted": "2026-12-27T01:13:15Z",
    "reason": "count",
-   "version": "0.17.17"
+   "version": "0.17.18"
   },
   "pibrary": {
    "blob": "50a98f0a52f329672ce44f82cf6d3af315d35785",
@@ -119,13 +119,13 @@
    "version": "0.18.3"
   },
   "piper_dashboard": {
-   "blob": "a3a16fe6bde54daeba10902b2fbfb1aaa102ad29",
-   "commit": "060afdcc1de3b42750874b624012d9a5a0e6d215",
-   "file": "piper_dashboard_v0_9_14_20261223.py",
-   "landed": "2026-12-23T22:59:52Z",
-   "promoted": "2026-12-26T22:59:52Z",
+   "blob": "f784936f55ab0d6c80878fd5b007a4cadca1510b",
+   "commit": "4d3d96e13d62f98d3f0c8fea5a1c6ff2130555e8",
+   "file": "piper_dashboard_v0_9_20_20261224.py",
+   "landed": "2026-12-24T01:13:15Z",
+   "promoted": "2026-12-27T01:13:15Z",
    "reason": "count",
-   "version": "0.9.14"
+   "version": "0.9.20"
   },
   "routerflasher": {
    "blob": "2f86d5da8ae16be6505b3f798db65cfbf7fba682",
@@ -182,13 +182,13 @@
    "version": "3.1"
   },
   "wifimon": {
-   "blob": "d4d7bea54ebec9b136bbebf693ce50a6e44b12a9",
-   "commit": "8f5d925ecf13ecf078246059a5921ccd45c77b47",
-   "file": "wifimon_v5_66_0_20261211.py",
-   "landed": "2026-12-11T05:03:20Z",
-   "promoted": "2026-12-24T15:39:32Z",
+   "blob": "3bbb200cff711197e885ff4473652a652410286b",
+   "commit": "b238855172cf058f6b479100364100289134d6f7",
+   "file": "wifimon_v5_67_0_20261212.py",
+   "landed": "2026-12-12T13:48:10Z",
+   "promoted": "2026-12-27T00:52:40Z",
    "reason": "count",
-   "version": "5.66.0"
+   "version": "5.67.0"
   }
  }
 }
