@@ -2,13 +2,13 @@
  "channel": "stable",
  "tools": {
   "44helper": {
-   "blob": "b6c75bf49c76d72ad98decc73a505a7d82905d3c",
-   "commit": "342cebb02619f66a87ad2c47f763d7a4b5548b42",
-   "file": "44helper_v0_1_112_20261224.py",
-   "landed": "2026-12-24T17:55:12Z",
-   "promoted": "2026-12-27T17:55:12Z",
+   "blob": "2540d44e2f9b006036b73d43f601df6158b76032",
+   "commit": "e769f7fad88060b0fe722f865dfae1391d054b87",
+   "file": "44helper_v0_1_113_20261224.py",
+   "landed": "2026-12-24T22:58:54Z",
+   "promoted": "2026-12-27T22:58:54Z",
    "reason": "count",
-   "version": "0.1.112"
+   "version": "0.1.113"
   },
   "amp_nodetalker": {
    "blob": "3f4ef9e0f36caefae42108e6f439e2b949a0a246",
@@ -47,13 +47,13 @@
    "version": "7.9.0"
   },
   "instmon": {
-   "blob": "a21a98a5e666476cbb971b91d49f14738face546",
-   "commit": "8bc7aa3e55adf4f715246c8b1f2ec54e155b313b",
-   "file": "instmon_v2_128_0_20261222.py",
-   "landed": "2026-12-23T00:27:43Z",
-   "promoted": "2026-12-27T04:11:22Z",
+   "blob": "07b9b751214109667ef6fffe0d50a43eb789b744",
+   "commit": "fab0a6e15fe8d7ed3b5c75c92af8cc0459bb9aef",
+   "file": "instmon_v2_129_0_20261224.py",
+   "landed": "2026-12-24T15:39:32Z",
+   "promoted": "2026-12-27T23:00:00Z",
    "reason": "count",
-   "version": "2.128.0"
+   "version": "2.129.0"
   },
   "lastheard": {
    "blob": "b4e105ace62d911d585eb5b2c585b89d0956d76f",
@@ -119,13 +119,13 @@
    "version": "0.18.4"
   },
   "piper_dashboard": {
-   "blob": "ed18320d5372b069573e4b404c50aebb7aa1132f",
-   "commit": "23b20200341436a9a62475a87ed83d4284d8d16c",
-   "file": "piper_dashboard_v0_10_3_20261224.py",
-   "landed": "2026-12-24T20:20:28Z",
-   "promoted": "2026-12-27T20:20:28Z",
+   "blob": "bf4ed03bb6842ff5b2fecf99970c74974ed26f41",
+   "commit": "0d20f406cd4bf2ab9b0ee003d74121bb98002cfd",
+   "file": "piper_dashboard_v0_10_4_20261224.py",
+   "landed": "2026-12-24T22:14:50Z",
+   "promoted": "2026-12-27T22:14:50Z",
    "reason": "count",
-   "version": "0.10.3"
+   "version": "0.10.4"
   },
   "routerflasher": {
    "blob": "2f86d5da8ae16be6505b3f798db65cfbf7fba682",
