@@ -23,7 +23,7 @@ from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 DATE_STR = "2026-12-27"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -45,7 +45,12 @@ UNIT_DIR = os.environ.get("DMRGATE_UNIT_DIR", _SYSTEMD_UNIT_DIR)
 UNIT_DIRS = (UNIT_DIR, "/lib/systemd/system", "/usr/lib/systemd/system")
 JOB_PATH = os.path.join(STATE_DIR, "install.json")
 JOB_LOG = os.path.join(STATE_DIR, "install.log")
+DVS_PATH = os.path.join(STATE_DIR, "dvswitch.json")
+DVS_UNITS = ("analog_bridge.service", "Analog_Bridge.service", "mmdvm_bridge.service", "MMDVM_Bridge.service",
+             "md380-emu.service", "stfu.service", "STFU.service", "ysfgateway.service", "ysfparrot.service", "p25gateway.service",
+             "nxdngateway.service", "ircddbgatewayd.service", "webproxy.service")
 BUILD_DIR = os.path.join(STATE_DIR, "build")
+NODE_CONF = os.environ.get("DMRGATE_NODE_CONF", "/etc/asl_dvs/asl_dvs.conf")
 NODE_TLS_DIR = os.environ.get("ASL_DVS_NODE_TLS", "/etc/asl_dvs/tls/node")
 TLS_SOURCES = ("/etc/asl_dvs/nodetalker_tls",)
 TLS_DIR = os.path.join(CONFIG_DIR, "tls")
@@ -63,8 +68,8 @@ UNITS = (HOST_UNIT, NET_UNIT, SERVICE_NAME)
 UNIT_MARK = "# Written by DMR_1701_Gateway. Changes here are replaced."
 JOB_UNIT = "dmrgate-install"
 NET_PORT = 62031
-HOST_UDP = 62032
-GATE_UDP = 62031
+HOST_UDP = 62052
+GATE_UDP = 62051
 BM_NAME = "BrandMeister"
 BM_SERVERS = ("3102.master.brandmeister.network", "3103.master.brandmeister.network", "3104.master.brandmeister.network")
 KNOWN_NETS = ((BM_NAME, BM_SERVERS[2]), ("TGIF", "tgif.network"), ("FreeDMR", ""), ("FreeSTAR", ""), ("ADN", ""), ("QuadNet", ""),
@@ -1534,7 +1539,7 @@ def parse_fav_conf(text, fav_limit=FAV_MAX, net_limit=DMR_NET_MAX):
 
 
 def bm_net():
-    return {"name": BM_NAME, "password": "", "address": "%s:%d" % (BM_SERVERS[2], NET_PORT), "url": "", "prefix": 0, "on": True}
+    return {"name": BM_NAME, "password": "", "address": "%s:%d" % (BM_SERVERS[2], NET_PORT), "url": "", "prefix": 0, "on": True, "node": ""}
 
 
 def default_settings():
@@ -1543,7 +1548,7 @@ def default_settings():
             "nets": [bm_net()],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
-            "tunes": []}
+            "tunes": [], "node_skip": []}
 
 
 def _text(value, limit=200):
@@ -1644,7 +1649,7 @@ def put_net(nets, raw, was=""):
         net = _norm_net({"name": raw.get("name"), "address": address, "password": word or "-", "url": raw.get("url")})
     except ValueError as exc:
         raise SettingsError("%s." % exc)
-    net.update(password=word, prefix=_pick(raw.get("prefix", 0), range(10), "the prefix"), on=raw.get("on") is not False)
+    net.update(password=word, prefix=_pick(raw.get("prefix", 0), range(10), "the prefix"), on=raw.get("on") is not False, node=_text(raw.get("node"), 24))
     others = [n for n in nets if n is not old]
     if find_net(others, net["name"]):
         raise SettingsError("%s is already in the list." % net["name"])
@@ -1712,6 +1717,8 @@ def clean_settings(raw):
     names = [net["name"] for net in out["nets"]]
     out["favs"] = [fav for fav in out["favs"] if fav["net"] in names]
     out["tunes"] = out["tunes"][-TUNES_KEPT:]
+    skip = raw.get("node_skip")
+    out["node_skip"] = [name for name in (_text(item, 24) for item in skip[:50]) if name] if isinstance(skip, list) else []
     return out
 
 
@@ -1957,9 +1964,84 @@ def unit_owner(name):
 def other_hotspot():
     for name in (HOST_UNIT, NET_UNIT):
         if unit_owner(name) == "other":
-            return "Another program on this Pi already has a service called %s. DMR_1701_Gateway needs a Pi of its own." % name
-    if any(os.path.lexists(os.path.join(folder, "mmdvm_bridge.service")) for folder in UNIT_DIRS):
-        return "DVSwitch is on this Pi and uses the same ports. DMR_1701_Gateway needs a Pi of its own."
+            return "Another program on this Pi already has a service called %s, so the hotspot programs can't be installed next to it." % name
+    return ""
+
+
+def dvs_now():
+    names = [name for name in DVS_UNITS if any(os.path.lexists(os.path.join(folder, name)) for folder in UNIT_DIRS)]
+    if not names:
+        return {}
+    info = svc_unit_info(names, lambda args: _run(["systemctl", *args]))
+    return {name: {"enabled": bool(glob.glob(os.path.join(glob.escape(UNIT_DIR), "*.wants", name))),
+                   "active": info.get(name, {}).get("ActiveState", "") in ("active", "activating", "reloading")} for name in names}
+
+
+def dvs_kept():
+    try:
+        with open(DVS_PATH, encoding="utf-8") as fh:
+            kept = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    return {name: {key: kept[name].get(key) is True for key in ("enabled", "active")}
+            for name in DVS_UNITS if isinstance(kept.get(name), dict)}
+
+
+def dvs_off(say):
+    rows = {name: row for name, row in dvs_now().items() if row["enabled"] or row["active"]}
+    if not rows:
+        return
+    kept = dvs_kept()
+    for name, row in rows.items():
+        old = kept.get(name, {})
+        kept[name] = {key: row[key] or old.get(key, False) for key in row}
+    os.makedirs(STATE_DIR, exist_ok=True)
+    atomic_write(DVS_PATH, json.dumps(kept, indent=2, sort_keys=True) + "\n")
+    done = _systemctl("disable", "--now", *rows)
+    DVS_SEEN["at"] = 0
+    names = ", ".join(name.split(".")[0] for name in rows)
+    if done.returncode == 0:
+        say("Turned off DVSwitch: %s" % names)
+    else:
+        say("DVSwitch could not be turned off (%s): %s" % (names, (done.stderr or done.stdout).strip()[-200:]))
+
+
+def dvs_back(say):
+    kept, there = dvs_kept(), dvs_now()
+    for verb, key in (("enable", "enabled"), ("start", "active")):
+        names = [name for name in kept if name in there and kept[name][key]]
+        if names:
+            done = _systemctl(verb, *names)
+            text = ", ".join(name.split(".")[0] for name in names)
+            say("DVSwitch: %s %s" % (verb, text) if done.returncode == 0 else
+                "DVSwitch could not be turned back on (%s %s): %s" % (verb, text, (done.stderr or done.stdout).strip()[-200:]))
+    DVS_SEEN["at"] = 0
+    try:
+        os.remove(DVS_PATH)
+    except FileNotFoundError:
+        pass
+
+
+DVS_SEEN = {"at": 0, "running": False, "on": False, "off": False}
+DVS_AGAIN = "DVSwitch is running on this Pi again. Restart mmdvmhost on the System tab to turn it off."
+
+
+def dvs_state(running):
+    now = time.monotonic()
+    if not DVS_SEEN["at"] or now - DVS_SEEN["at"] > 10 or running != DVS_SEEN["running"]:
+        DVS_SEEN.update(at=now, running=running, on=any(row["enabled"] or row["active"] for row in dvs_now().values()), off=bool(dvs_kept()))
+    return DVS_SEEN
+
+
+def dvs_note(running):
+    seen = dvs_state(running)
+    if seen["on"]:
+        return (DVS_AGAIN if running else
+                "DVSwitch is on this Pi. When the hotspot starts, its services are turned off, and this node's DMR, YSF, P25, NXDN and D-Star stop. AllStarLink keeps working.")
+    if seen["off"]:
+        return "DVSwitch is turned off while the hotspot is installed. Uninstalling DMR_1701_Gateway turns it back on."
     return ""
 
 
@@ -2006,16 +2088,30 @@ def hotspot_complete():
 HOTSPOT_LOCK = threading.Lock()
 
 
+def host_file_old(settings):
+    try:
+        with open(os.path.join(CONFIG_DIR, HOST_INI), encoding="utf-8") as fh:
+            return fh.read() != mmdvm_ini(settings, _last_port())
+    except OSError:
+        return False
+
+
 def networks_restart():
     with HOTSPOT_LOCK:
+        both = host_file_old(settings_now())
+        if both:
+            write_hotspot_files(settings_now(), _last_port())
         make_config_dir()
         atomic_write(os.path.join(CONFIG_DIR, NET_INI), gateway_ini(settings_now()), mode=0o600, skip_same=True)
         done = _systemctl("restart", NET_UNIT)
+        if both and done.returncode == 0:
+            done = _systemctl("try-restart", HOST_UNIT)
         WATCH.hurry()
     return "" if done.returncode == 0 else (done.stderr or done.stdout).strip()[-300:] or "systemctl restart failed"
 
 
-def hotspot_start(settings):
+def hotspot_start(settings, say=None):
+    dvs_off(say or (lambda text: log_event(text, "warn")))
     write_hotspot_files(settings)
     for args in (("enable", NET_UNIT, HOST_UNIT), ("restart", NET_UNIT, HOST_UNIT)):
         done = _systemctl(*args)
@@ -2395,7 +2491,7 @@ def step_boot(job):
     if settings_missing(settings):
         job.mark("boot", "wait")
         return
-    bad = hotspot_start(settings)
+    bad = hotspot_start(settings, job.say)
     if bad:
         raise JobError("The hotspot could not be started: " + bad)
 
@@ -2454,6 +2550,7 @@ def remove_hotspot(say):
             say("Removed %s" % path)
     for path in drop_hotspot_files():
         say("Removed %s" % path)
+    dvs_back(say)
 
 
 def hotspot_reset(job):
@@ -2820,6 +2917,7 @@ def status_view():
     running = units.get(HOST_UNIT, {}).get("active") == "active"
     if not running:
         seen["now"] = None
+    note = dvs_note(running)
     tune = tune_view(settings, seen["calls"] + ([seen["now"]] if seen["now"] else []))
     for call in (seen["now"], seen["last"], *seen["calls"]):
         if call:
@@ -2829,21 +2927,22 @@ def status_view():
     return {
         "ok": True, "version": VERSION, "time": time.time(), "up": int(_bt_uptime()),
         "call": settings["radio"]["call"], "id": hotspot_id(settings),
-        "next": next_step(settings, job, complete, radio, units, other_hotspot()),
+        "next": next_step(settings, job, complete, radio, units, other_hotspot()) or (note if note == DVS_AGAIN else ""),
         "radio": radio, "host": dict(host_state(complete, radio, units, seen), on=running), "firmware": seen["firmware"] if running else "",
         "nets": net_states(settings, units, seen), "tune": tune, "main": main_net(settings),
         "now": seen["now"], "last": seen["last"], "calls": seen["calls"][::-1], "today": seen["today"],
         "power": POWERS[settings["radio"]["power"]],
         "install": {"running": job["running"], "action": job["action"], "ok": job["ok"], "message": job["message"],
                     "started": job["started"], "ended": job["ended"], "complete": complete, "reset": job_leftovers(job),
+                    "note": note,
                     "steps": job_steps(job, radio, units)},
     }
 
 
 def settings_view():
     settings = settings_now()
-    return {"ok": True, "radio": dict(settings["radio"]),
-            "nets": [dict(shown, prefix=net["prefix"], on=net["on"]) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
+    return {"ok": True, "radio": dict(settings["radio"]), "node": bool(node_conf()),
+            "nets": [dict(shown, prefix=net["prefix"], on=net["on"], node=bool(net["node"])) for shown, net in zip(nets_public(settings["nets"]), settings["nets"])],
             "favs": settings["favs"], "known": [list(row) for row in KNOWN_NETS], "prefix": free_prefix(settings["nets"]),
             "powers": list(POWERS), "cwid": list(CW_MINUTES), "limits": list(LIMITS), "servers": list(BM_SERVERS),
             "installed": hotspot_complete()}
@@ -2909,14 +3008,20 @@ def save_net(body):
             net = new["nets"][at]
             if old is None and not net["password"]:
                 raise SettingsError("Type the hotspot password for %s." % net["name"])
+            if old and old["node"]:
+                if (net["address"], net["password"]) == (old["address"], old["password"]):
+                    net["node"] = old["node"]
+                else:
+                    node_leave(new, old)
             for row in (new["favs"] + new["tunes"]) if old else ():
                 if row["net"] == old["name"]:
                     row["net"] = net["name"]
             return
         if old is None:
             raise SettingsError("%s is not in the list any more." % (was or "That network"))
+        node_leave(new, old)
         if action == "forget":
-            old["password"] = ""
+            old.update(password="", node="")
             return
         new["nets"].remove(old)
         new["favs"] = [fav for fav in new["favs"] if fav["net"] != old["name"]]
@@ -2937,6 +3042,90 @@ def save_favs(body):
         new["favs"] = favs
     change_settings(edit)
     return 200, "Saved."
+
+
+def node_leave(new, net):
+    name = net["node"] or net["name"]
+    if name.lower() not in [skip.lower() for skip in new["node_skip"]]:
+        new["node_skip"] = (new["node_skip"] + [name])[-50:]
+
+
+def node_conf():
+    try:
+        with open(NODE_CONF, encoding="utf-8", errors="replace") as fh:
+            return fh.read(1048576)
+    except OSError:
+        return ""
+
+
+def node_nets(text):
+    found = parse_fav_conf(text, fav_limit=5000, net_limit=50)
+    used = {fav["net"] for fav in found["favs"] if fav["mode"] == "DMR"}
+    out = []
+    for net in found["nets"]:
+        host = net["address"].rsplit(":", 1)[0].lower()
+        if host in ("example.com", "host") or host.endswith(".example.com"):
+            continue
+        out.append(dict(net, on=net["name"] in used))
+    return out
+
+
+def merge_node(new, text):
+    skip = [name.lower() for name in new["node_skip"]]
+    added, changed, left = [], [], []
+    for source in node_nets(text):
+        name = source["name"]
+        if name.lower() in skip:
+            continue
+        mine = next((net for net in new["nets"] if net["node"].lower() == name.lower()), None)
+        if mine is None:
+            mine = find_net(new["nets"], name) or next((net for net in new["nets"] if is_bm(net) and is_bm(source)), None)
+            if mine and (mine["node"] or mine["password"]):
+                continue
+        try:
+            if mine is None:
+                new["nets"] = put_net(new["nets"], dict(source, prefix=free_prefix(new["nets"]), node=name))
+                added.append(name)
+            elif (mine["node"], mine["address"], mine["password"]) != (name, source["address"].lower(), source["password"]):
+                new["nets"] = put_net(new["nets"], dict(mine, address=source["address"], password=source["password"], node=name), mine["name"])
+                changed.append(mine["name"])
+        except SettingsError as exc:
+            left.append("%s: %s" % (name, exc))
+    return added, changed, left
+
+
+NODE_SEEN = {"stamp": None, "left": []}
+
+
+def node_stamp():
+    try:
+        st = os.stat(NODE_CONF)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def node_sync(force=False):
+    stamp = node_stamp()
+    if stamp is None or (stamp == NODE_SEEN["stamp"] and not force):
+        return False
+    text = node_conf()
+    if not text:
+        return False
+    NODE_SEEN["stamp"] = stamp
+    added, changed, left = merge_node(json.loads(json.dumps(settings_now())), text)
+    if left and left != NODE_SEEN["left"]:
+        log_event("Node Controller's networks: left out %s" % " ".join(left), "warn")
+    NODE_SEEN["left"] = left
+    if not added and not changed:
+        return False
+    old = change_settings(lambda new: merge_node(new, text))
+    log_event("Node Controller's networks: %s" % "; ".join(
+        "%s %s" % (what, ", ".join(names)) for what, names in (("added", added), ("updated", changed)) if names))
+    code, said = hotspot_apply(old)
+    if code != 200:
+        log_event(said, "err")
+    return True
 
 
 def import_net(nets, source):
@@ -2979,15 +3168,23 @@ def _count(number, one, many):
 
 
 def load_conf(body):
-    text = body.get("text")
+    node = body.get("node") is True
+    text = node_conf() if node else body.get("text")
     if not isinstance(text, str) or not text.strip():
-        raise SettingsError("That file is empty.")
+        raise SettingsError("Node Controller's settings are not on this Pi." if node else "That file is empty.")
     count = {}
 
     def edit(new):
+        before = len(new["nets"])
+        if node:
+            new["node_skip"] = []
+            merge_node(new, text)
+        before = len(new["nets"]) - before
         count.update(import_conf(new, text))
+        count["nets"] += before
         if not count["new"] and not count["same"]:
-            raise SettingsError("That file has no DMR favorites. Load nodetalker_favorites.conf or asl_dvs.conf from your node.")
+            raise SettingsError("Node Controller has no DMR talkgroups saved." if node else
+                                "That file has no DMR favorites. Load nodetalker_favorites.conf or asl_dvs.conf from your node.")
     old = change_settings(edit)
     said = "Added %s and %s." % (_count(count["new"], "favorite", "favorites"), _count(count["nets"], "network", "networks"))
     if count["same"]:
@@ -3039,11 +3236,12 @@ def keep_port():
 
 def keeper_loop():
     while True:
+        for what, check in (("Node Controller's networks", node_sync), ("Port check", keep_port)):
+            try:
+                check()
+            except Exception as exc:
+                log_event("%s: %s" % (what, exc), "warn")
         time.sleep(30)
-        try:
-            keep_port()
-        except Exception as exc:
-            log_event("Port check: %s" % exc, "warn")
 
 
 SERVICE_ACTIONS = {HOST_UNIT: ("start", "restart", "stop"), NET_UNIT: ("start", "restart", "stop"), SERVICE_NAME: ("restart",)}
@@ -3062,6 +3260,8 @@ def service_action(unit, action):
         missing = settings_missing(settings_now())
         if missing:
             return 409, "Add %s first." % _spell(missing)
+        if unit == HOST_UNIT:
+            dvs_off(lambda text: log_event(text, "warn"))
         write_hotspot_files(settings_now())
     done = _systemctl(action, unit)
     log_event("%s: %s" % (unit, action))
@@ -3896,7 +4096,7 @@ dialog p{margin:0 0 16px}
 </div>
 <div class="col side">
 <section class="card"><h2>DM-1701</h2><dl id="facts"></dl><p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">The hotspot connection doesn't report battery or temperature. Check those on the radio.</p></section>
-<section class="card"><h2>Install</h2><ol id="steps"></ol><div class="body"><p class="hint" id="inmsg" role="status" hidden></p><div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn blue" type="button" id="in-check">Check again</button><button class="btn" type="button" id="in-again">Build again</button><button class="btn red" type="button" id="in-reset">Reset</button></div></div>
+<section class="card"><h2>Install</h2><ol id="steps"></ol><div class="body"><p class="hint" id="innote" hidden></p><p class="hint" id="inmsg" role="status" hidden></p><div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn blue" type="button" id="in-check">Check again</button><button class="btn" type="button" id="in-again">Build again</button><button class="btn red" type="button" id="in-reset">Reset</button></div></div>
 <details id="inout"><summary>Output</summary><pre id="injob" tabindex="0" aria-label="Install output"></pre></details></section>
 </div></div></div>
 <div class="panel" id="p-system" role="tabpanel" aria-labelledby="tab-system" hidden>
@@ -3930,7 +4130,7 @@ dialog p{margin:0 0 16px}
 <div class="col side">
 <section class="card"><h2>Favorites</h2><div id="flist"></div>
 <form class="line" id="fform" autocomplete="off" style="border-top:1px solid var(--border);border-bottom:0"><input id="fnum" aria-label="Talkgroup number" placeholder="TG number" inputmode="numeric" maxlength="9" style="flex:1 1 100px;width:auto"><input id="fname" aria-label="Name" placeholder="Name" maxlength="40" style="flex:3 1 120px;width:auto"><select id="fnet" aria-label="Network" style="flex:1 1 150px;width:auto"></select><button class="btn blue" type="submit" id="fadd" style="flex:1 1 130px">Add favorite</button></form></section>
-<section class="card"><h2>Copy from your node</h2><div class="body"><p class="hint">In Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
+<section class="card"><h2>Copy from your node</h2><div class="body"><div class="body" id="fhere" style="padding:0" hidden><p class="hint">Node Controller is on this Pi. Its DMR networks are in the list on this page and follow what you change there. Copy talkgroups adds its DMR and STFU talkgroups to the favorites.</p><button class="btn blue" type="button" id="fnode">Copy talkgroups</button></div><p class="hint">From another Pi: in Node Talker on the node, open Favorites, then Favorites file, and press Download. Load that file here. It adds the DMR and STFU favorites, and the networks they need with their passwords. Nothing on the node changes.</p><button class="btn blue" type="button" id="ffile">Load the file</button><input type="file" id="ffin" accept=".conf,.txt,text/plain" hidden></div></section>
 </div></div></div>
 </main>
 <div id="toast" role="status" hidden></div>
@@ -3996,11 +4196,11 @@ function showLists(){
   if(!saved.favs.length)$("flist").firstChild.style.padding="12px 16px";
   favKey=netKey="";if(status){drawFavs(status);drawNets(status);}
 }
-async function reload(){saved=await api("/api/settings");showLists();}
+async function reload(){saved=await api("/api/settings");$("fhere").hidden=!saved.node;showLists();}
 function saveFavs(button,list,focus){return act(button,async()=>{const d=await api("/api/favs",{favs:list});await reload();const n=focus&&document.querySelector(focus);if(n)n.focus();return focus?null:d;});}
 const host=(a)=>a.replace(/:62031$/,"");
 function preNote(){const p=$("npre").value,n=$("nname").value.trim()||"this network";$("prenote").textContent=p==="0"?"Talkgroups you dial on the handheld go to "+n+" as they are, and so do private calls. One network can work this way.":"On the handheld, "+p+" goes in front: "+p+"031665 reaches TG 31665 on "+n+". Calls from it show the same way. On this page you type the plain number.";}
-function wordNote(){const n=$("nname").value.trim().toLowerCase();$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n==="tgif"?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi and is never shown again.";}
+function wordNote(){const n=$("nname").value.trim().toLowerCase(),from=editing&&saved.nets.some((x)=>x.name===editing&&x.node);$("wordnote").textContent=(n.startsWith("brandmeister")?"You set this password in BrandMeister SelfCare, under Hotspot Security. It is not your SelfCare login password.":n==="tgif"?"Your TGIF hotspot security key, from your profile on tgif.network.":"The network's own site gives the server and the hotspot password.")+" It is kept on this Pi and is never shown again."+(from?" This network comes from Node Controller on this Pi and follows it. If you change the server or the password here, this page keeps yours.":"");}
 function openNet(n){
   editing=n?n.name:"";$("ncard").hidden=false;$("nhead").textContent=n?n.name:"Add a network";
   $("nname").value=n?n.name:"";$("naddr").value=n?host(n.address):"";$("nword").value="";$("nword").placeholder=n&&n.has_password?"Saved. Type to change it":"";
@@ -4016,7 +4216,7 @@ async function loadSettings(){
   fill($("limit"),saved.limits.map((s)=>[s,s/60+(s===60?" minute":" minutes")]));
   put($("known"),saved.known.map(([n])=>{const o=el("option");o.value=n;return o;}));
   put($("servers"),saved.servers.concat(saved.known.map(([,a])=>a).filter((a)=>a&&!saved.servers.includes(a))).map((s)=>{const o=el("option");o.value=s;return o;}));
-  showRadio();showLists();saveNames();closeNet();
+  $("fhere").hidden=!saved.node;showRadio();showLists();saveNames();closeNet();
 }
 async function act(button,work){
   if(busy)return false;let ok=false;busy=true;button.disabled=true;
@@ -4077,7 +4277,7 @@ function drawCalls(s){
 function drawNets(s){
   const key=JSON.stringify([s.nets,saved.nets]);if(key===netKey)return;netKey=key;
   put($("nets"),saved.nets.length?saved.nets.map((n)=>{const x=s.nets.find((y)=>y.name===n.name)||{state:"off",text:""},d=el("div","item"),w=el("div"),b=el("button","btn small","Change");
-    w.append(el("b","",n.name),el("small","",host(n.address)),el("div",tone(x),x.text),el("small","",n.prefix?"Prefix "+n.prefix+": "+n.prefix+"031665 is TG 31665":"No prefix, talkgroups as they are"));
+    w.append(el("b","",n.name),el("small","",host(n.address)+(n.node?", from Node Controller":"")),el("div",tone(x),x.text),el("small","",n.prefix?"Prefix "+n.prefix+": "+n.prefix+"031665 is TG 31665":"No prefix, talkgroups as they are"));
     b.type="button";b.setAttribute("aria-label","Change "+n.name);b.addEventListener("click",()=>{openNet(n);$("ncard").scrollIntoView({block:"nearest"});$("naddr").focus();});d.append(w,b);return d;}):[el("p","hint","No networks yet.")]);
   if(!saved.nets.length)$("nets").firstChild.style.padding="12px 16px";
 }
@@ -4111,6 +4311,7 @@ function drawInstall(j){
   const m=$("inmsg"),t=j.running?"Running for "+span(Date.now()/1000+skew-j.started)+".":j.message;
   m.textContent=t;m.hidden=!t;m.className="hint "+(j.running?"warn":j.ok?"ok":"bad");
   $("in-go").hidden=j.running||j.complete;$("in-stop").hidden=!j.running||j.action==="reset";$("in-check").hidden=j.running;$("in-again").hidden=j.running||!j.complete;$("in-reset").hidden=!j.reset;
+  $("innote").textContent=j.note;$("innote").hidden=!j.note;
   if($("inout").open)loadOut();
 }
 async function loadOut(){try{const p=$("injob"),end=p.scrollHeight-p.scrollTop-p.clientHeight<30,d=await api("/api/install/log");p.textContent=d.text||"Nothing yet.";if(end||!outOpen)p.scrollTop=p.scrollHeight;outOpen=true;}catch(e){}}
@@ -4172,6 +4373,7 @@ $("nform").addEventListener("submit",(e)=>{e.preventDefault();act($("nsave"),asy
 $("nforget").addEventListener("click",async()=>{const n=editing;if(await ask("Forget the password?","This Pi deletes the hotspot password for "+n+" and leaves that network.","Forget","red"))act($("nforget"),async()=>{const d=await api("/api/net",{action:"forget",was:n});await reload();closeNet();return d;});});
 $("ndrop").addEventListener("click",async()=>{const n=editing,c=saved.favs.filter((f)=>f.net===n).length;if(await ask("Remove "+n+"?","This Pi forgets the network and its password"+(c?", and "+(c===1?"its favorite":"its "+c+" favorites")+" too.":"."),"Remove","red"))act($("ndrop"),async()=>{const d=await api("/api/net",{action:"remove",was:n});await reload();closeNet();return d;});});
 $("ffile").addEventListener("click",()=>$("ffin").click());
+$("fnode").addEventListener("click",()=>act($("fnode"),async()=>{const d=await api("/api/favorites-file",{node:true});await reload();return d;}));
 $("ffin").addEventListener("change",()=>{const f=$("ffin").files[0];if(!f)return;act($("ffile"),async()=>{try{if(f.size>48000)throw new Error("That file is too big for a favorites file.");const d=await api("/api/favorites-file",{text:await f.text()});await reload();return d;}finally{$("ffin").value="";}});});
 $("freq").addEventListener("input",()=>{$("freq").value=$("freq").value.replace(/[^0-9.]/g,"");freqNote();});
 for(const i of ["did","suffix"])$(i).addEventListener("input",()=>{$(i).value=$(i).value.replace(/\D/g,"");});

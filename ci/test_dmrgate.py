@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ast
 import contextlib
 import glob
 import hashlib
@@ -7,6 +8,7 @@ import importlib.util
 import json
 import os
 import pwd
+import re
 import shutil
 import signal
 import socket
@@ -75,7 +77,7 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         self.m = load({"DMRGATE_CONFIG_DIR": self.path("etc"), "DMRGATE_RUN_DIR": self.path("run"),
                        "DMRGATE_STATE_DIR": self.path("state"), "DMRGATE_PROGRAM_DIR": self.path("prog"),
-                       "DMRGATE_UNIT_DIR": self.path("units")})
+                       "DMRGATE_UNIT_DIR": self.path("units"), "DMRGATE_NODE_CONF": self.path("asl_dvs.conf")})
         self.m.UNIT_DIRS = (self.path("units"),)
         self.m.SYS_DIR = self.path("sys")
         self.m.DEV_DIR = self.path("dev")
@@ -155,7 +157,7 @@ class Settings(Base):
         self.assertEqual(s["radio"], {"freq": "433.550", "cc": 3, "power": 2, "call": "N0CALL", "id": "1234567", "suffix": "07",
                                       "cwid": 15, "limit": 120})
         self.assertEqual(s["nets"], [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "url": "",
-                                      "prefix": 0, "on": True}])
+                                      "prefix": 0, "on": True, "node": ""}])
         self.assertEqual(self.m.settings_missing(s), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONF_PATH).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONFIG_DIR).st_mode), 0o700)
@@ -200,7 +202,7 @@ class Settings(Base):
         for view in (self.m.settings_view(), self.m.status_view()):
             self.assertNotIn(json.dumps(WORD)[1:-1], json.dumps(view))
         self.assertEqual(self.m.settings_view()["nets"], [{"name": "BrandMeister", "address": "3104.master.brandmeister.network:62031", "url": "",
-                                                           "has_password": True, "prefix": 0, "on": True}])
+                                                           "has_password": True, "prefix": 0, "on": True, "node": False}])
 
     def test_empty_password_keeps_the_saved_one_and_forget_drops_it(self):
         self.fill()
@@ -374,6 +376,264 @@ class Networks(Base):
                 self.m.load_conf({"text": bad})
 
 
+NODE_CONF = """# asl_dvs.conf
+[CONFIG]
+callsign=N0CALL
+[ASL]
+Hub|2000
+[STFU]
+Texas|3148
+[DMR_SERVERS]
+BM USA|node-word|3102.master.brandmeister.network:62031|https://brandmeister.network
+TGIF|tgif-word|tgif.network:62031|
+DMR+|passw0rd|87.98.234.22:62030|
+AmComm|passw0rd|amcomm.example.com:62031|
+[DMR_BM_USA]
+USA again|3100
+[DMR_TGIF]
+Mothership|31665
+[DMR_DMRPLUS]
+blank|000000
+"""
+
+
+class NodeController(Base):
+    def conf(self, *swaps):
+        text = NODE_CONF
+        for old, new in swaps:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        write(self.path("asl_dvs.conf"), text)
+
+    def nets(self):
+        return [(n["name"], n["address"], n["password"], n["prefix"], n["on"], n["node"]) for n in self.m.load_settings()["nets"]]
+
+    def test_without_node_controller_nothing_changes(self):
+        self.assertFalse(self.m.node_sync())
+        self.assertFalse(os.path.exists(self.m.CONF_PATH))
+        self.assertFalse(self.m.settings_view()["node"])
+        with self.assertRaisesRegex(self.m.SettingsError, "not on this Pi"):
+            self.m.load_conf({"node": True})
+
+    def test_its_networks_are_taken_over(self):
+        self.conf()
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual(self.nets(), [
+            ("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, True, "BM USA"),
+            ("TGIF", "tgif.network:62031", "tgif-word", 5, True, "TGIF"),
+            ("DMR+", "87.98.234.22:62030", "passw0rd", 8, False, "DMR+")])
+        self.assertTrue(self.m.settings_view()["node"])
+        self.assertEqual([n["node"] for n in self.m.settings_view()["nets"]], [True, True, True])
+        self.assertNotIn("tgif-word", json.dumps(self.m.settings_view()))
+        self.assertEqual(len(self.m.settings_now()["favs"]), 4)
+        self.assertFalse(self.m.node_sync())
+        self.assertFalse(self.m.node_sync(force=True))
+
+    def test_a_change_there_is_followed(self):
+        self.conf()
+        self.m.node_sync()
+        self.net("TGIF", prefix=7)
+        self.net("DMR+", on=True)
+        self.conf(("tgif-word|tgif.network", "new-word|prime.tgif.network"), ("DMR+|passw0rd|87.98.234.22:62030|\n", ""))
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual(self.nets()[1:], [("TGIF", "prime.tgif.network:62031", "new-word", 7, True, "TGIF"),
+                                           ("DMR+", "87.98.234.22:62030", "passw0rd", 8, True, "DMR+")])
+
+    def test_your_own_networks_and_changes_win(self):
+        self.net("TGIF", password="my-own-word")
+        self.conf()
+        self.m.node_sync()
+        self.assertEqual(self.nets()[1], ("TGIF", "tgif.network:62031", "my-own-word", 5, True, ""))
+        self.net("BrandMeister", password=WORD)
+        self.conf(("node-word", "other-word"))
+        self.m.node_sync()
+        self.assertEqual(self.nets()[0][2::3], (WORD, ""))
+
+    def test_forgotten_and_removed_networks_stay_away(self):
+        self.conf()
+        self.m.node_sync()
+        self.net("BrandMeister", "forget")
+        self.net("TGIF", "remove")
+        self.conf(("Hub", "Hub 2"))
+        self.assertFalse(self.m.node_sync())
+        self.assertEqual([row[0::2] for row in self.nets()], [("BrandMeister", "", True), ("DMR+", "passw0rd", False)])
+        self.assertEqual(self.m.load_settings()["node_skip"], ["BM USA", "TGIF"])
+
+    def test_a_new_name_keeps_following(self):
+        self.conf()
+        self.m.node_sync()
+        self.net("My TGIF", was="TGIF")
+        self.conf(("tgif-word", "new-word"))
+        self.m.node_sync()
+        self.assertEqual([row[0::2] for row in self.nets()][1:], [("My TGIF", "new-word", True), ("DMR+", "passw0rd", False)])
+
+    def test_two_brandmeister_networks_do_not_take_turns(self):
+        self.conf(("TGIF|tgif-word", "BM UK|uk-word|2341.master.brandmeister.network:62031|\nTGIF|tgif-word"))
+        self.m.node_sync()
+        self.assertEqual(self.nets()[0][1:3], ("3102.master.brandmeister.network:62031", "node-word"))
+        self.assertFalse(self.m.node_sync(force=True))
+
+    def test_its_talkgroups_are_copied_on_request(self):
+        self.conf()
+        self.m.node_sync()
+        self.net("TGIF", "remove")
+        self.assertEqual(self.m.load_conf({"node": True}), (200, "Added 2 favorites and 1 network. 1 was already here. Left out 1 for other modes."))
+        self.assertEqual([(f["label"], f["num"], f["net"]) for f in self.m.load_settings()["favs"][4:]],
+                         [("Texas", "3148", "BrandMeister"), ("Mothership", "31665", "TGIF")])
+        self.assertEqual([row[5] for row in self.nets()], ["BM USA", "DMR+", "TGIF"])
+        self.assertEqual(self.m.load_settings()["node_skip"], [])
+
+    def test_only_a_change_that_matters_restarts_the_networks(self):
+        self.fill()
+        self.installed()
+        self.m.write_hotspot_files(self.m.settings_now())
+        self.conf()
+        self.m.node_sync()
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.calls.clear()
+        self.conf(("Hub", "Another hub"), ("DMR+|passw0rd", "DMR+|other"))
+        self.assertTrue(self.m.node_sync())
+        self.assertEqual(self.calls, [])
+
+    def test_the_old_ports_are_replaced_without_ending_transmit_off(self):
+        self.two()
+        self.installed()
+        self.m.write_hotspot_files(self.m.settings_now())
+        path = os.path.join(self.m.CONFIG_DIR, "MMDVM-Host.ini")
+        write(path, read(path).replace("=%d\n" % self.m.HOST_UDP, "=62032\n").replace("=%d\n" % self.m.GATE_UDP, "=62031\n"))
+        self.m.tune({"net": "TGIF", "tg": "31665"})
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service"), ("try-restart", "mmdvmhost.service")])
+        self.assertIn("LocalPort=%d\n" % self.m.HOST_UDP, read(path))
+
+    def test_the_networks_stop_at_ten(self):
+        self.conf(("TGIF|tgif-word", "".join("Net %d|word-%d|n%d.example.org:62031|\n" % (n, n, n) for n in range(14)) + "TGIF|tgif-word"))
+        self.m.node_sync()
+        self.assertEqual(len(self.nets()), 10)
+        self.assertFalse(self.m.node_sync(force=True))
+
+
+class Dvswitch(Base):
+    def setUp(self):
+        super().setUp()
+        self.live = {"analog_bridge.service": "active", "mmdvm_bridge.service": "active", "md380-emu.service": "active", "p25gateway.service": "inactive"}
+        for name in self.live:
+            write(self.path("units", name), "[Unit]\n")
+        os.makedirs(self.path("units", "multi-user.target.wants"))
+        for name in ("analog_bridge.service", "mmdvm_bridge.service"):
+            os.symlink("../" + name, self.path("units", "multi-user.target.wants", name))
+        self.m._run = self.show
+        self.m._systemctl = self.systemd
+
+    def show(self, args, timeout=10):
+        return "\n\n".join("Id=%s\nActiveState=%s" % (name, self.live.get(name, "inactive")) for name in args[4:])
+
+    def systemd(self, *args, timeout=0):
+        self.calls.append(args)
+        for name in args[1:]:
+            link = self.path("units", "multi-user.target.wants", name)
+            if args[0] == "disable" and os.path.lexists(link):
+                os.unlink(link)
+            if args[0] == "enable" and name in self.live:
+                os.symlink("../" + name, link)
+            if name in self.live:
+                self.live[name] = {"disable": "inactive", "start": "active"}.get(args[0], self.live[name])
+        return done()
+
+    def ready(self):
+        self.fill()
+        self.installed()
+        self.m.DVS_SEEN["at"] = 0
+
+    OFF = ("disable", "--now", "analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service")
+
+    def test_it_is_left_alone_until_the_hotspot_starts(self):
+        self.fill()
+        self.m.save_settings({"radio": {"cc": 2}})
+        self.m.save_favs({"favs": []})
+        self.assertIn("When the hotspot starts, its services are turned off", self.m.status_view()["install"]["note"])
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.exists(self.m.DVS_PATH))
+
+    def test_the_start_turns_it_off_and_removing_the_hotspot_turns_it_back_on(self):
+        self.ready()
+        self.m.save_settings({"radio": {"cc": 2}})
+        self.assertEqual(self.calls, [self.OFF, ("enable", "dmrgateway.service", "mmdvmhost.service"), ("restart", "dmrgateway.service", "mmdvmhost.service")])
+        self.assertEqual(json.loads(read(self.m.DVS_PATH)), {
+            "analog_bridge.service": {"enabled": True, "active": True}, "mmdvm_bridge.service": {"enabled": True, "active": True},
+            "md380-emu.service": {"enabled": False, "active": True}})
+        self.assertIn("is turned off while", self.m.status_view()["install"]["note"])
+        self.calls.clear()
+        self.m.save_settings({"radio": {"cc": 3}})
+        self.assertNotIn("disable", [args[0] for args in self.calls])
+        self.calls.clear()
+        self.m.remove_hotspot(lambda text: None)
+        self.assertEqual(self.calls[-2:], [("enable", "analog_bridge.service", "mmdvm_bridge.service"),
+                                           ("start", "analog_bridge.service", "mmdvm_bridge.service", "md380-emu.service")])
+        self.assertFalse(os.path.exists(self.m.DVS_PATH))
+        self.calls.clear()
+        self.m.remove_hotspot(lambda text: None)
+        self.assertEqual(self.calls, [])
+
+    def test_transmit_on_turns_it_off_too_and_a_pick_does_not(self):
+        self.ready()
+        self.m.tune({"net": "BrandMeister", "tg": "93"})
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+        self.calls.clear()
+        self.m.service_action("mmdvmhost.service", "stop")
+        self.assertEqual(self.calls, [("stop", "mmdvmhost.service")])
+        self.calls.clear()
+        self.m.service_action("mmdvmhost.service", "start")
+        self.assertEqual(self.calls, [self.OFF, ("start", "mmdvmhost.service")])
+
+    def test_it_says_when_dvswitch_is_back(self):
+        self.ready()
+        self.m.save_settings({"radio": {"cc": 2}})
+        self.live["mmdvm_bridge.service"] = "active"
+        self.m.DVS_SEEN["at"] = 0
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
+        self.plug_in()
+        self.assertEqual(self.m.status_view()["next"], self.m.DVS_AGAIN)
+        self.calls.clear()
+        self.m.service_action("mmdvmhost.service", "restart")
+        self.assertEqual(self.calls, [("disable", "--now", "mmdvm_bridge.service"), ("restart", "mmdvmhost.service")])
+        self.assertTrue(json.loads(read(self.m.DVS_PATH))["mmdvm_bridge.service"]["enabled"])
+        self.assertEqual(self.m.status_view()["next"], "")
+
+    def test_an_install_that_turned_it_off_is_seen_at_once(self):
+        self.ready()
+        self.assertIn("When the hotspot starts", self.m.dvs_note(False))
+        for name in self.live:
+            self.live[name] = "inactive"
+        for name in ("analog_bridge.service", "mmdvm_bridge.service"):
+            os.unlink(self.path("units", "multi-user.target.wants", name))
+        write(self.m.DVS_PATH, '{"analog_bridge.service": {"enabled": true, "active": true}}')
+        self.assertIn("is turned off while", self.m.dvs_note(True))
+
+    def test_a_failure_is_told_and_the_hotspot_still_starts(self):
+        self.ready()
+        real = self.m._systemctl
+        self.m._systemctl = lambda *args, **more: (self.calls.append(args), done(1, "", "no way"))[1] if args[0] == "disable" else real(*args, **more)
+        said = []
+        self.assertEqual(self.m.hotspot_start(self.m.settings_now(), said.append), "")
+        self.assertIn("could not be turned off", said[0])
+        self.assertEqual(self.calls[-1], ("restart", "dmrgateway.service", "mmdvmhost.service"))
+
+    def test_a_damaged_list_is_no_reason_to_fail(self):
+        for text in ("{", "[]", '{"analog_bridge.service": 5, "sshd.service": {"enabled": true, "active": true}}'):
+            write(self.m.DVS_PATH, text)
+            self.assertEqual(self.m.dvs_kept(), {})
+            self.m.dvs_back(lambda text: None)
+            self.assertEqual(self.calls, [])
+
+    def test_the_list_is_the_suite_s_own(self):
+        newest = sorted(glob.glob(os.path.join(ROOT, "44helper_v*.py")), key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))[1:4]])[-1]
+        found = re.search(r"^_OV_DVS_UNITS = (\([^)]*\))", read(newest), re.M)
+        self.assertEqual(ast.literal_eval(found.group(1)), self.m.DVS_UNITS)
+        self.assertNotIn("asterisk.service", self.m.DVS_UNITS)
+        self.assertNotIn("mosquitto.service", self.m.DVS_UNITS)
+
+
 class IniFiles(Base):
     def test_both_files_agree(self):
         self.fill()
@@ -493,9 +753,11 @@ class Units(Base):
         self.assertTrue(os.path.exists(self.path("units", "mmdvmhost.service")))
         self.assertEqual(self.m.service_action("mmdvmhost.service", "stop")[0], 409)
 
-    def test_dvswitch_is_refused(self):
+    def test_it_installs_next_to_dvswitch_on_ports_of_its_own(self):
         write(self.path("units", "mmdvm_bridge.service"), "[Unit]\n")
-        self.assertIn("DVSwitch", self.m.other_hotspot())
+        self.assertEqual(self.m.other_hotspot(), "")
+        self.assertFalse({self.m.HOST_UDP, self.m.GATE_UDP} & {62030, 62031, 62032, 31100, 31103, 34001, 32001})
+        self.assertNotEqual(self.m.HOST_UDP, self.m.GATE_UDP)
 
     def test_service_actions(self):
         self.installed()
@@ -1056,8 +1318,10 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("#ndrop");
       await page.click("#askyes");
       await page.waitForFunction(() => document.querySelectorAll("#nets .item").length === 2);
+      out.from = [await page.isVisible("#fnode"), await page.textContent("#nets .item:nth-child(2) small")];
       out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
       await page.waitForFunction(() => document.querySelectorAll("#flist .item").length === 6);
+      out.copied = await said(() => page.click("#fnode"));
     }
     await page.close();
   }
@@ -1074,6 +1338,8 @@ class Page(Web):
         self.installed()
         self.two()
         self.m.save_favs({"favs": self.m.settings_now()["favs"] + [{"num": "31665", "net": "TGIF", "label": "Mothership"}]})
+        write(self.path("asl_dvs.conf"), "[DMR_SERVERS]\nTGIF|key-of-tgif|tgif.network:62031|\n[DMR_TGIF]\nFrom the node|4242\n")
+        self.m.settings_now()["nets"][1]["node"] = "TGIF"
         up = {"found": True, "active": "active", "text": "Running 3 d 4 h", "tone": "ok", "enabled": True}
         self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
         self.m.Watch.read = lambda watch, args: None
@@ -1106,6 +1372,8 @@ class Page(Web):
         self.assertEqual((out["prefix"], out["nopass"]), ("8", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["", "Saved. Type to change it", False])
         self.assertEqual(out["file"], "Added 1 favorite and 0 networks.")
+        self.assertEqual(out["from"], [True, "tgif.network, from Node Controller"])
+        self.assertEqual(out["copied"], "Added 1 favorite and 0 networks.")
         self.assertEqual(out["said"], "The DM-1701 covers 136-174 and 400-480 MHz.")
 
 

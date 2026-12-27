@@ -1,6 +1,21 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_2_0_20261227.py`. Newest entries first.
+Current file: `dmrgate_v0_3_0_20261227.py`. Newest entries first.
+
+## 0.3.0 (2026-12-27)
+
+It works with Node Controller when that is on the same Pi. It still works alone: nothing here is needed to run it.
+
+- **Node Controller's DMR networks are used.** When `/etc/asl_dvs/asl_dvs.conf` is on this Pi, its DMR networks are added to the Edit tab with their servers and passwords, and marked "from Node Controller". A change made in Node Controller is followed within half a minute. The file is only read, never changed.
+  - A network that has talkgroups in Node Controller is on; the others are added turned off. Example addresses (`example.com`) are left out.
+  - A network you set up here yourself keeps its own server and password. So does one whose server or password you change here. One you remove, or whose password you forget, does not come back by itself.
+  - The list still holds 10 networks. The log names any that did not fit.
+- **Copy talkgroups** (Edit tab, shown when Node Controller is there) adds its DMR and STFU talkgroups to the favorites. It also brings back networks you removed. Loading a file works as before.
+- **DVSwitch is turned off when the hotspot starts.** Before, the install refused a Pi with DVSwitch. Now its services (Analog_Bridge, MMDVM_Bridge, md380-emu, STFU and the YSF, P25, NXDN and D-Star gateways) are stopped and no longer start at boot, so the node's digital modes stop. The Install card says so before you press Install. AllStarLink, M17, SVXLink and Zello are left alone.
+  - Uninstalling DMR_1701_Gateway, or **Reset** after a failed install, turns back on what was on.
+  - If something starts DVSwitch again, the page says so. The next start of the hotspot turns it off.
+- **Other local ports:** MMDVM-Host and DMRGateway talk to each other on UDP 62051 and 62052 (they were 62031 and 62032, which MMDVM_Bridge uses). An installed hotspot moves to them at its next change.
+- **Not tested yet on a Pi, with a radio, or on the real networks.** The whole install was run in a sealed Linux system with the real programs, a stand-in radio, stand-in DVSwitch services and Node Controller settings.
 
 ## 0.2.0 (2026-12-27)
 
