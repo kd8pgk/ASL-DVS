@@ -3855,7 +3855,7 @@ dialog p{margin:0 0 16px}
   .svc{grid-template-columns:1fr auto}
   .svc .acts{grid-column:1/-1}
 }
-@media (max-width:360px){th,td{font-size:12px;padding:9px 3px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
+@media (max-width:360px){th,td{font-size:12px;padding:9px 2px}header .up{display:none}.btn{padding:0 10px;letter-spacing:.02em}}
 </style>
 </head>
 <body>
