@@ -1,6 +1,16 @@
 # SysMon, full build changelog
 
-Current file: `sysmon_v6_14_6_20261225.py`. Newest entries first.
+Current file: `sysmon_v6_14_7_20261227.py`. Newest entries first.
+
+## 6.14.7 (2026-12-27)
+
+The **New group** button works in Node Controller Desktop, and failed installs have a **Reset**. This is a release: new buttons and actions.
+
+- **Pin to a new group** asks for the name in a box on the page. It used the browser's own `prompt()`, which Node Controller Desktop does not have, so the button did nothing there. Enter adds, Escape or Cancel leaves everything as it was.
+- **Reset** for the name announcer (Net tab), the same as in SysMon for the Pi Zero 2 W 6.13.117. Shown after a failed or stopped install. It asks first, then takes away only what that install added: its packages, its start at boot and its firewall opening. A running announcer, programs that were there before and the hostname are left alone.
+- **Reset** for **Install mtr**. It takes away a half-installed `mtr-tiny` and nothing else. The card also stays in view while mtr is only half installed, and **Install** can be pressed again.
+- `POST /api/net/run` takes `host_reset` and `mtr_reset` (login and root needed, as for the installs).
+- Not yet tried on a real node.
 
 ## 6.14.6 (2026-12-25)
 

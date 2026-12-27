@@ -33,6 +33,7 @@ def load(tool, name):
 
 
 SM = load("sysmon_pi02w", "reset_sysmon")
+FULL = load("sysmon", "reset_sysmon_full")
 H44 = load("44helper", "reset_h44")
 IM = load("instmon", "reset_instmon")
 
@@ -127,8 +128,11 @@ class Announcer(unittest.TestCase):
 
     def run_script(self, text, *args):
         self.assertIn(SM._NET_AVAHI_NOTE, text)
+        return self.sh(text.replace(SM._NET_AVAHI_NOTE, self.note), *args)
+
+    def sh(self, text, *args):
         env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], STUB_STATE=self.state)
-        return subprocess.run(["bash", "-c", text.replace(SM._NET_AVAHI_NOTE, self.note), "x"] + list(args), env=env,
+        return subprocess.run(["bash", "-c", text, "x"] + list(args), env=env,
                               capture_output=True, text=True, timeout=60)
 
     def install(self):
@@ -190,6 +194,25 @@ class Announcer(unittest.TestCase):
         self.assertTrue(self.now()["ufw_rule"])
         self.reset()
         self.assertFalse(self.now()["ufw_rule"])
+
+    def test_a_half_installed_mtr_is_taken_back_and_a_good_one_stays(self):
+        for code, gone in (("iU ", True), ("iHR", True), ("iF ", True), ("ii ", False), ("hi ", False), ("rc ", False), ("", False)):
+            pkgs = {"mtr-tiny": code} if code else {}
+            self.start(pkgs=dict(pkgs))
+            r = self.sh(FULL._NET_MTR_RESET_SCRIPT)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(self.now()["pkgs"], {} if gone else pkgs, code)
+            with mock.patch.object(FULL, "_run", lambda *a, **k: code.strip()):
+                self.assertEqual(FULL._net_mtr_left(), gone, code)
+
+    def test_a_half_installed_mtr_can_be_installed_again(self):
+        started = []
+        with mock.patch.object(FULL, "_net_start_job", lambda *a, **k: started.append(a[0]) or {"ok": True}), \
+                mock.patch.object(FULL, "_net_mtr_installed", lambda: True):
+            for left in (True, False):
+                with mock.patch.object(FULL, "_net_mtr_left", lambda: left):
+                    self.assertEqual(FULL._net_dispatch("install_mtr")["ok"], left)
+        self.assertEqual(started, ["install_mtr"])
 
     def test_the_page_offers_it_only_when_it_is_needed(self):
         page = SM._HTML_BYTES.decode()
@@ -538,7 +561,81 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+FULL_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { sent: [], errors: [], seen: {} };
+  const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
+  const host = { hostname: "n", hosts_ok: true, avahi_installed: true, avahi_active: false, avahi_left: false, avahi_blocked: [], root: true };
+  const net = { ok: true, host, wifi: {}, targets: {}, mtr_installed: false, mtr_left: false, reflectors: {} };
+  let job = { status: "idle", action: "", lines: [] };
+  page.on("pageerror", (e) => out.errors.push(e.message));
+  await page.route("**/*", (r) => {
+    const u = new URL(r.request().url()).pathname, json = (o) => r.fulfill({ contentType: "application/json", body: JSON.stringify(o) });
+    if (u === "/") return r.fulfill({ contentType: "text/html", body: input.page });
+    if (u === "/api/net") return json(net);
+    if (u === "/api/net/job") return json(job);
+    if (u === "/api/net/run") { const b = JSON.parse(r.request().postData()); out.sent.push(b); if (b.action === "host_reset") { host.avahi_left = false; host.avahi_installed = false; } else net.mtr_left = false; job = { status: "done", action: b.action, success: true, lines: ["Reset. Ready to run again."], finished_key: "k" + out.sent.length }; return json({ ok: true, message: "x", action: b.action }); }
+    return r.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("http://node.test/");
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { for (const id of ["login-screen", "login-overlay"]) { const e = document.getElementById(id); if (e) e.style.display = "none"; } });
+  const look = async (name) => {
+    await page.evaluate(async () => { document.querySelectorAll(".panel.active").forEach((p) => p.classList.remove("active")); document.getElementById("panel-net").classList.add("active"); await netLoad(); });
+    await page.waitForTimeout(250);
+    out.seen[name] = await page.evaluate(() => { const on = (id) => document.getElementById(id).style.display !== "none"; return [on("net-reset"), on("net-mtr-reset"), on("net-mtr-install-card"), document.getElementById("net-host-pill-host_avahi").textContent]; });
+  };
+  const press = async (id, sure) => { await page.click(id); await page.click(sure ? "#modal-ok" : "#modal-btns .btn-muted"); await page.waitForTimeout(400); };
+  await look("fresh");
+  job = { status: "done", action: "host_avahi", success: false, lines: ["E: failed"], finished_key: "a" };
+  host.avahi_left = true;
+  await look("announcer failed");
+  if (input.shot) { await page.locator("#net-reset").scrollIntoViewIfNeeded(); await page.screenshot({ path: input.shot + "full_net.png" }); }
+  await press("#net-reset", false);
+  out.refused = out.sent.length;
+  await press("#net-reset", true);
+  await look("announcer reset");
+  out.console = await page.evaluate(() => document.getElementById("net-host-console-host_avahi").textContent);
+  job = { status: "done", action: "install_mtr", success: false, lines: ["E: failed"], finished_key: "b" };
+  Object.assign(net, { mtr_installed: true, mtr_left: true });
+  await look("mtr half there");
+  await press("#net-mtr-reset", true);
+  net.mtr_installed = false;
+  await look("mtr reset");
+  job = { status: "idle", action: "", lines: [] };
+  Object.assign(host, { avahi_active: true, avahi_left: true });
+  net.mtr_installed = true;
+  await look("both work");
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 class Page(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_reset_on_the_full_sysmon_page(self):
+        js, arg = os.path.join(WORK, "f.js"), os.path.join(WORK, "f.json")
+        with open(js, "w") as fh:
+            fh.write(FULL_JS)
+        with open(arg, "w") as fh:
+            json.dump({"page": FULL._HTML_BYTES.decode(), "mod": os.environ.get("ASL_TEST_PLAYWRIGHT_MODULE") or "", "shot": os.environ.get("ASL_TEST_SHOT") or ""}, fh)
+        r = subprocess.run(["node", js, arg], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[:2000])
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        if out.get("skip"):
+            self.skipTest(out["skip"])
+        self.assertEqual((out["errors"], out["refused"], out["sent"]), ([], 0, [{"action": "host_reset"}, {"action": "mtr_reset"}]))
+        self.assertEqual(out["console"], "Reset. Ready to run again.")
+        self.assertEqual(out["seen"], {"fresh": [False, False, True, "Not run"], "announcer failed": [True, False, True, "Failed"],
+                                       "announcer reset": [False, False, True, "Not run"], "mtr half there": [False, True, True, "Not run"],
+                                       "mtr reset": [False, False, True, "Not run"], "both work": [False, False, False, "OK"]})
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_reset_on_the_install_monitor_and_sysmon_pages(self):
         js, arg = os.path.join(WORK, "c.js"), os.path.join(WORK, "c.json")

@@ -12,7 +12,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.realpath(tempfile.mkdtemp(prefix="text_boxes_"))
-TOOLS = ("pibrary", "nodemon", "44helper", "instmon", "sysmon_pi02w")
+TOOLS = ("pibrary", "nodemon", "44helper", "instmon", "sysmon_pi02w", "sysmon")
 os.environ["PIBRARY_CONFIG_DIR"] = os.path.join(WORK, "pib")
 os.environ["PIBRARY_STAGE_DIR"] = os.path.join(WORK, "staged")
 os.makedirs(os.environ["PIBRARY_CONFIG_DIR"])
@@ -43,7 +43,8 @@ def pages():
             "nodemon": load("nodemon").render_page("n0nce", False).decode("utf-8"),
             "44helper": h44.render_page(configparser.ConfigParser()),
             "instmon": im.render_page(),
-            "sysmon_pi02w": load("sysmon_pi02w")._HTML_BYTES.decode("utf-8")}
+            "sysmon_pi02w": load("sysmon_pi02w")._HTML_BYTES.decode("utf-8"),
+            "sysmon": load("sysmon")._HTML_BYTES.decode("utf-8")}
 
 
 JS = r"""
@@ -69,6 +70,8 @@ const CASES = {
     start: "const b = document.createElement('button'); b.dataset.action = 'run_script'; b.dataset.installer = '1'; b.dataset.name = 'installer.sh'; document.getElementById('components').appendChild(b); wireButtons(); b.click();",
     post: "/api/action", type: "n0call" },
   "sysmon group": { tool: "sysmon_pi02w", box: "#modal-box", input: "#modal-input", go: "#modal-ok", no: "#modal-btns .btn-muted",
+    start: "dpPinService('x.service', {value: '__new__'}, null);", post: "/api/pinned", type: "Radio" },
+  "sysmon full group": { tool: "sysmon", box: "#modal-box", input: "#modal-input", go: "#modal-ok", no: "#modal-btns .btn-muted",
     start: "dpPinService('x.service', {value: '__new__'}, null);", post: "/api/pinned", type: "Radio" },
 };
 (async () => {
@@ -182,7 +185,8 @@ class Boxes(unittest.TestCase):
                  "nodemon reboot": {"password": "pass word"}, "nodemon shutdown": {"password": "pass word"},
                  "44helper retake": {"action": "retake_restore", "confirm": "RETAKE"},
                  "instmon first run": {"action": "run_script", "name": "installer.sh", "auto_callsign": "n0call", "confirm": True},
-                 "sysmon group": {"action": "pin", "unit": "x.service", "group": "Radio"}}
+                 "sysmon group": {"action": "pin", "unit": "x.service", "group": "Radio"},
+                 "sysmon full group": {"action": "pin", "unit": "x.service", "group": "Radio"}}
         for name, want in wants.items():
             got = out[name]
             with self.subTest(name):
