@@ -114,7 +114,8 @@ function winLauncher({ app, shell, env }) {
   });
   return {
     status: () => winStatus(paths(), running(), app.getVersion()),
-    install: () => winInstall({ paths: paths(), running: running(), version: app.getVersion(), shell }),
+    running,
+    install: (o = {}) => winInstall({ paths: paths(), running: o.running || running(), version: o.version || app.getVersion(), shell, desktop: o.desktop !== false }),
     remove: () => winRemove({ paths: paths() }),
   };
 }

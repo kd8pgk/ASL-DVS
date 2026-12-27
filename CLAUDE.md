@@ -250,7 +250,8 @@
   speaker choice and clipboard writes, and only from their node; they may
   request only their own node; Last Heard is the one tile that may use the
   public internet, never private addresses unless a saved node. No devtools,
-  remote debugging, updater, telemetry or crash reporter; the Chromium sandbox
+  remote debugging, telemetry or crash reporter, and **updates only when the user
+  presses Update** (see below): nothing is checked or downloaded on its own; the Chromium sandbox
   stays on (where the AppImage's start script turns it off because the system
   blocks unprivileged user namespaces, the app still starts, as the owner
   chose, and writes a WARNING line to `diagnostics.log`, since 0.12.1); the packaged app refuses debugging switches. The file protocol
@@ -260,6 +261,20 @@
   and a change that strengthens it updates them in the same pull request.
   `check-package` must see the packaged window report `shell-ready`: running
   from the source does not prove the AppImage works.
+- **Update (0.23.0, `src/updater.js`; the owner's rule of 2026-12-27, which
+  replaced "no updater" for this app only).** The **Update** button took the
+  place of Import and Export. One press looks up the newest `desktop-vX.Y.Z`
+  (Windows `desktop-win-vX.Y.Z`) tag, and if it is newer gets that release's
+  file, checks its size, first bytes and the SHA-256 GitHub lists, puts it in
+  place of the running AppImage or exe (and of the menu copy when there is one)
+  and asks for a restart. No newer version: nothing is downloaded or changed.
+  `net.request` stands once in `src/`, in this file, with no cookies, and may ask
+  only this repository on `api.github.com` and `github.com` and GitHub's two file
+  hosts, redirects included. A stopped download goes on from its part in
+  `<data folder>/update/`. On Windows an open old exe is renamed or kept, and
+  cleared at the next start (`leftovers.json`). `test/updater.test.js` and
+  `test/update.js` (part of `npm run smoke`, with a fake GitHub) hold this. The
+  release file names and tags are what the button looks for, so they never change.
 - **Layout.** The sidebar is 15% of the window width, never under 176 px
   (since 0.11.8/0.11.10; it was 3 of 15 units), the pages take the rest, and
   the header is a thin fixed bar (44 px, since 0.11.7). The window opens inside
@@ -271,7 +286,7 @@
   every page of every node as a single page by default, hides a page whose
   tool is stopped (unless it is open), keeps a node's open pages listed when its
   list is hidden (since 0.19.0; a page in a slot is listed only there), and keeps Install Monitor at the bottom,
-  always shown and never hideable, with Add node, Import, Export and the menu button below it and
+  always shown and never hideable, with Add node, Update and the menu button below it and
   the version and Power last (since 0.20.0; the lists above scroll, so these are always in view). Every page opens as a single page first. The sidebar has three slots, Left, Right and Lower, each a
   stacked list of pages (any page in any slot, one selected per slot); the
   slots decide what the page area shows: one slot is one page, Left and Right

@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, WebContentsView, Menu, dialog, session, shell, screen, powerMonitor } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, dialog, net, session, shell, screen, powerMonitor } = require('electron');
 const { PAGES, SCHEME_FLIP_CODES, certError, flipDecision, otherScheme, originOf, sameOrigin, homeTarget, lanTarget, awayTarget, matchPage } = require('./node');
 const { createRouter } = require('./route');
 const { createMonitor } = require('./status');
@@ -20,6 +20,7 @@ const { registerIpc } = require('./ipc');
 const PW = require('./power');
 const TB = require('./titlebar');
 const H = require('./health');
+const UP = require('./updater');
 
 const S = { ls: null, nodes: [], splits: [], win: null, overlay: false, shellHung: false, notice: '', noticeBad: true };
 
@@ -117,7 +118,8 @@ function needsRestart() {
   return need;
 }
 
-const SES = createSessions({ session, getNodes: () => S.nodes, log: (t) => logLine(t) });
+const updateTest = !app.isPackaged && process.env.NODECONTROLLER_TEST_UPDATE ? process.env.NODECONTROLLER_TEST_UPDATE : '';
+const SES = createSessions({ session, getNodes: () => S.nodes, log: (t) => logLine(t), updateTest });
 const { nodeSession, lastHeardSession, harden, allNodeHosts } = SES;
 const lhOk = (url) => P.lastHeardOk(url, allNodeHosts());
 S.ls = L.dropLastHeard(S.ls, (t) => lhOk(t.url));
@@ -752,9 +754,51 @@ const powerBus = !app.isPackaged && process.env.NODECONTROLLER_TEST_BUS ? proces
 const { runningAppImage, launcherPaths } = LN.launcherEnv({ packaged: app.isPackaged, env: process.env, home: os.homedir() });
 const winLauncher = process.platform === 'win32' ? WL.winLauncher({ app, shell, env: process.env }) : null;
 
+function updateMenuCopy({ file, version }) {
+  if (winLauncher) {
+    const st = winLauncher.status();
+    return st.installed ? winLauncher.install({ running: file, version, desktop: st.shortcut }) : null;
+  }
+  const paths = launcherPaths();
+  const st = LN.launcherStatus(paths, file, version);
+  return st.installed ? LN.installLauncher({ paths, running: file, iconPng: null, version, desktop: st.shortcut }) : null;
+}
+
+const updateTestLimits = { minSize: 1000, idleMs: 1500, retryMs: 300 };
+const updater = UP.createUpdater({
+  platform: process.platform,
+  version: app.getVersion(),
+  dir: path.join(userData, 'update'),
+  getRunning: () => (winLauncher ? winLauncher.running() : runningAppImage()),
+  get: UP.createRequester({
+    net,
+    getSession: () => SES.updateSession(),
+    allow: (url) => UP.allowUpdateRequest(url, updateTest),
+    idleMs: updateTest ? updateTestLimits.idleMs : UP.LIMITS.idleMs,
+  }),
+  menuCopy: updateMenuCopy,
+  onState: (u) => {
+    if (alive()) S.win.webContents.send('update', u);
+  },
+  log: logLine,
+  test: updateTest,
+  limits: updateTest ? updateTestLimits : {},
+});
+
+function sweepUpdate(tries = 4) {
+  let left = 0;
+  try {
+    left = updater.sweep();
+  } catch (err) {
+    logLine(`update: the old version could not be cleared away: ${err && err.code ? err.code : err}`);
+  }
+  if (left && tries > 1) setTimeout(() => sweepUpdate(tries - 1), 10000).unref();
+}
+
 function restartApp(why) {
   logLine(`restarting: ${why}`);
-  const execPath = P.relaunchExec(process.env, process.platform, app.isPackaged, (f) => {
+  const updated = updater.ready();
+  const execPath = updated ? updated.file : P.relaunchExec(process.env, process.platform, app.isPackaged, (f) => {
     try {
       return fs.statSync(f).isFile();
     } catch {
@@ -878,7 +922,7 @@ app.whenReady().then(() => {
     S, SES, refused, router, monitor,
     fromShell, payload, persist, persistSplits, push, sync, update, focusView, closeRt, restartPages, failedKeys, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
-    cleanExit, resumeRun, powerBus,
+    cleanExit, resumeRun, powerBus, updater,
   });
   powerMonitor.on('shutdown', () => {
     cleanExit('the system is shutting down');
@@ -886,6 +930,7 @@ app.whenReady().then(() => {
   });
   createWindow();
   monitor.start();
+  if (primary) sweepUpdate();
 });
 
 app.on('child-process-gone', (ev, details) => {
@@ -903,6 +948,7 @@ process.on('unhandledRejection', (err) => {
 app.on('before-quit', () => {
   logLine('quitting');
   cleanExit('quit');
+  updater.stop();
   monitor.stop();
 });
 

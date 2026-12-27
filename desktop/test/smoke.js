@@ -254,16 +254,6 @@ async function main() {
   assert.deepEqual(await pageNames(), ['Node Controller', 'Node Talker', 'SysMon', 'Node Monitor', 'Last Heard', 'Node Recorder', 'WifiMon', '44helper', 'Terminal Monitor', 'Pi-Piper', 'Pibrary']);
   assert.deepEqual(await win.locator('#side-foot .entry-main').allTextContents(), ['Install Monitor']);
 
-  const exportFile = path.join(tmp, 'exported.json');
-  await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, exportFile);
-  await win.click('#export');
-  await win.waitForFunction(() => /Nodes exported/.test(document.getElementById('notice').textContent));
-  assert.equal(JSON.parse(fs.readFileSync(exportFile, 'utf8')).nodes.length, 1);
-  await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, tmp);
-  await win.click('#export');
-  await win.waitForFunction(() => /could not be written/.test(document.getElementById('notice').textContent));
-  assert.match(await win.getAttribute('#notice', 'class'), /bad/);
-
   const tabsBefore = (await win.evaluate(() => window.nc.getLayout())).tabs.length;
   assert.deepEqual(await win.evaluate(() => window.nc.dropTab({ nodeId: 'nope', pageId: 'sysmon', slot: 'left' })), { ok: false });
   const nodeId0 = JSON.parse(fs.readFileSync(path.join(data, 'nodes.json'), 'utf8')).nodes[0].id;
@@ -706,7 +696,7 @@ async function main() {
   assert.equal(await openCount(), 10);
 
   {
-    assert.deepEqual(await win.locator('#side > *').evaluateAll((l) => l.map((e) => e.id || e.className)), ['brand', 'side-top', 'side-mid', 'splits-box', 'side-foot', 'notice', 'restart', 'bar', 'ver']);
+    assert.deepEqual(await win.locator('#side > *').evaluateAll((l) => l.map((e) => e.id || e.className)), ['brand', 'side-top', 'side-mid', 'splits-box', 'side-foot', 'notice', 'restart', 'update-box', 'bar', 'ver']);
     const was = await contentSize(app);
     const resize = (w, h) => app.evaluate(({ BrowserWindow }, s) => {
       const b = BrowserWindow.getAllWindows()[0];
@@ -718,7 +708,7 @@ async function main() {
     await waitFor(async () => (await contentSize(app))[1] === 560, 'the smallest window');
     await win.waitForFunction(() => window.innerHeight === 560);
     await win.evaluate(() => { document.getElementById('restart').hidden = false; });
-    for (const id of ['#add', '#import', '#export', '#launcher', '#power', '#side-foot .entry']) assert.ok(await fits(win, id), `${id} is on screen at the smallest window`);
+    for (const id of ['#add', '#update', '#launcher', '#power', '#side-foot .entry']) assert.ok(await fits(win, id), `${id} is on screen at the smallest window`);
     await win.evaluate(() => { document.getElementById('restart').hidden = true; });
     const tops = await win.evaluate(() => ['side-foot', 'add', 'launcher', 'power'].map((id) => document.getElementById(id).getBoundingClientRect().top));
     assert.deepEqual([...tops].sort((a, b) => a - b), tops, 'Install Monitor, then the buttons, then Power');
@@ -855,7 +845,7 @@ async function main() {
   await win.waitForSelector('.pane-msg h2');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes[0].schemes.nodemon, 'https', 'a reset on a page that loaded keeps its scheme');
   resetTls2 = 0;
-  await win.click('text=Try again');
+  await win.click('#panes >> text=Try again');
   await waitFor(async () => (await visible()).some((v) => v.url === `https://127.0.0.1:${tlsPort2}/`), 'after the reset the page loads on https again');
   await closeAll();
 

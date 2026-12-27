@@ -141,13 +141,8 @@ async function main() {
   await start('nodemon');
   await ready('nodemon');
 
-  const moved = path.join(tmp, 'moved.json');
-  fs.writeFileSync(moved, JSON.stringify({ nodes: [{ ...row, ports: { ...ports, talker: ports.wifimon, nodemon: ports.recorder } }] }));
-  await app.evaluate(({ dialog }, f) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] });
-  }, moved);
-  await win.click('#import');
-  await waitFor(async () => (await urls()).sort().join(' ') === [ports.sysmon, ports.wifimon, ports.recorder].map((p) => `http://127.0.0.1:${p}/`).sort().join(' '), 'an import reaches the open pages, the talker in the background too');
+  await call('saveNode', { ...row, ports: { ...ports, talker: ports.wifimon, nodemon: ports.recorder } });
+  await waitFor(async () => (await urls()).sort().join(' ') === [ports.sysmon, ports.wifimon, ports.recorder].map((p) => `http://127.0.0.1:${p}/`).sort().join(' '), 'a changed node reaches the open pages, the talker in the background too');
   await call('saveNode', row);
 
   await call('openTab', 'n1', 'instmon');

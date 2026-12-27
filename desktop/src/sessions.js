@@ -1,9 +1,11 @@
 const P = require('./policy');
+const { allowUpdateRequest } = require('./updater');
 
 const LH_PARTITION = 'lasthard';
+const UPDATE_PARTITION = 'update';
 const REFRESH_MS = 3000;
 
-function createSessions({ session, getNodes, log }) {
+function createSessions({ session, getNodes, log, updateTest = '' }) {
   const hardened = new WeakSet();
   const partitions = new Map();
 
@@ -26,6 +28,12 @@ function createSessions({ session, getNodes, log }) {
   function lastHeardSession() {
     const ses = session.fromPartition(LH_PARTITION);
     harden(ses, 'lh');
+    return ses;
+  }
+
+  function updateSession() {
+    const ses = session.fromPartition(UPDATE_PARTITION);
+    harden(ses, 'update');
     return ses;
   }
 
@@ -65,6 +73,7 @@ function createSessions({ session, getNodes, log }) {
       let ok;
       if (kind === 'node') ok = P.allowRequest(details.url, hostsFor());
       else if (kind === 'lh') ok = P.allowLastHeardRequest(details.url, allNodeHosts());
+      else if (kind === 'update') ok = allowUpdateRequest(details.url, updateTest);
       else ok = P.allowShellRequest(details.url);
       callback({ cancel: !ok });
     });
@@ -97,7 +106,7 @@ function createSessions({ session, getNodes, log }) {
     return bad ? `${bad} of ${done.length} steps failed` : 'ok';
   }
 
-  return { nodeSession, lastHeardSession, harden, allNodeHosts, nodePartition, disconnect, refresh };
+  return { nodeSession, lastHeardSession, updateSession, harden, allNodeHosts, nodePartition, disconnect, refresh };
 }
 
 module.exports = { createSessions, LH_PARTITION };

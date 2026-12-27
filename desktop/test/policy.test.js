@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const P = require('../src/policy');
+const UP = require('../src/updater');
 const { normalizeNode } = require('../src/node');
 
 const hosts = P.hostsOfNode(normalizeNode({ host: 'Pi.local', lanIp: '192.168.1.5', awayHost: 'node.example.com' }).node);
@@ -95,9 +96,29 @@ test('no source file turns off a Chromium or Electron protection or reaches the 
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
     for (const re of banned) {
       if (f === 'policy.js' && listed.test(re.source)) continue;
+      if (f === 'updater.js' && re.source === 'net\\.request|net\\.fetch') continue;
       assert.doesNotMatch(text, re, `${f} contains ${re}`);
     }
   }
+});
+
+test('the Update button is the only thing that asks the internet, and only when it is pressed', () => {
+  const dir = path.join(__dirname, '..', 'src');
+  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const up = read('updater.js');
+  assert.equal((up.match(/net\.(request|fetch)\(/g) || []).length, 1);
+  assert.deepEqual([UP.REPO, UP.API, UP.WEB, UP.FILE_HOSTS], ['kd8pgk/ASL-DVS', 'https://api.github.com', 'https://github.com', ['objects.githubusercontent.com', 'release-assets.githubusercontent.com']]);
+  assert.match(up, /if \(hops > MAX_HOPS \|\| !allow\(to\)\)/);
+  assert.match(up, /credentials: 'omit'/);
+  const calls = fs.readdirSync(dir).flatMap((f) => (read(f).match(/updater\.start\(/g) || []).map(() => f));
+  assert.deepEqual(calls, ['ipc.js']);
+  assert.match(read('ipc.js'), /ipcMain\.handle\('update:start', \(e\) => \{\n    if \(!fromShell\(e\)\) return \{ ok: false \};\n    updater\.start\(\);/);
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'app.js'), 'utf8');
+  assert.equal((ui.match(/startUpdate\(/g) || []).length, 1);
+  assert.equal((ui.match(/updateClick/g) || []).length, 3, 'the Update and Try again buttons');
+  const main = read('main.js');
+  assert.match(main, /const updateTest = !app\.isPackaged && process\.env\.NODECONTROLLER_TEST_UPDATE \? process\.env\.NODECONTROLLER_TEST_UPDATE : '';/);
+  assert.equal((main.match(/NODECONTROLLER_TEST_UPDATE/g) || []).length, 2);
 });
 
 test('only the route probe and the power calls open sockets', () => {

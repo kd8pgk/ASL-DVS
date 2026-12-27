@@ -101,6 +101,14 @@ input:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 1px v
 .bar button { flex: 1 1 auto; padding: .2rem .45rem; font-size: var(--fs-xs); }
 .notice { margin: .3rem .5rem; padding: .35rem .55rem; border-radius: 4px; background: var(--bg); border: 1px solid var(--green-dim); color: var(--green); flex: none; }
 .notice.bad { color: var(--red); border-color: var(--red-dim); }
+.notice.update { color: var(--text); border-color: var(--blue-dim); display: flex; flex-direction: column; gap: .35rem; max-height: 40vh; overflow-y: auto; }
+.notice.update.bad { color: var(--red); border-color: var(--red-dim); }
+.notice.update.done { color: var(--green); border-color: var(--green-dim); }
+.notice.update .small { color: var(--muted); font-size: var(--fs-xs); }
+.notice.update .acts { display: flex; flex-wrap: wrap; gap: .3rem; }
+.notice.update .acts button { padding: .2rem .45rem; font-size: var(--fs-xs); }
+.meter { height: .55rem; border-radius: 4px; background: var(--bg); border: 1px solid var(--border2); overflow: hidden; flex: none; }
+.meter > div { height: 100%; width: 0; background: var(--blue); }
 .notice.restart { color: var(--amber); border-color: var(--amber-dim); display: flex; flex-direction: column; gap: .35rem; }
 .notice.restart[hidden] { display: none; }
 .notice.restart button { align-self: flex-start; }
