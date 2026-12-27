@@ -14,13 +14,12 @@ const CONNECTION_FIELDS = ['host', 'https', 'schemes', 'ports', 'pins', 'lanIp',
 function registerIpc(ctx) {
   const {
     S, SES, refused, router, monitor, presetStore,
-    fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
+    fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
     cleanExit, resumeRun, powerBus,
   } = ctx;
   let powerBusy = false;
   let shellReady = false;
-  let startupNotice = ctx.startupNotice || '';
   const str = (v) => typeof v === 'string';
   ipcMain.handle('app:info', (e) => (fromShell(e) ? { version: app.getVersion(), pages: PAGES } : null));
   ipcMain.handle('layout:get', (e) => {
@@ -28,11 +27,11 @@ function registerIpc(ctx) {
     if (!shellReady) {
       shellReady = true;
       process.stderr.write('shell-ready\n');
-      if (startupNotice) {
-        const text = startupNotice;
-        startupNotice = '';
-        setTimeout(() => emitNotice(text, true), 400);
-      }
+    }
+    if (S.notice) {
+      const { notice, noticeBad } = S;
+      S.notice = '';
+      setTimeout(() => emitNotice(notice, noticeBad), 400);
     }
     return payload();
   });
@@ -128,6 +127,15 @@ function registerIpc(ctx) {
   });
   ipcMain.handle('tabs:reload', (e, key) => {
     if (fromShell(e) && str(key)) reloadTab(key);
+    return { ok: true };
+  });
+  ipcMain.handle('pages:reset-asked', (e) => {
+    if (fromShell(e)) resetAsked();
+    return { ok: true };
+  });
+  ipcMain.handle('pages:reset', (e) => {
+    if (!fromShell(e)) return { ok: false };
+    resetPages('asked by the user');
     return { ok: true };
   });
   const resolveKey = (arg) => {
@@ -237,17 +245,7 @@ function registerIpc(ctx) {
   });
   ipcMain.handle('app:restart', (e) => {
     if (!fromShell(e)) return { ok: false };
-    logLine('restarting at the user\'s request');
-    const execPath = P.relaunchExec(process.env, process.platform, app.isPackaged, (f) => {
-      try {
-        return fs.statSync(f).isFile();
-      } catch {
-        return false;
-      }
-    });
-    if (execPath) app.relaunch({ execPath, args: process.argv.slice(1) });
-    else app.relaunch();
-    app.quit();
+    restartApp('asked by the user');
     return { ok: true };
   });
   ipcMain.handle('power:choices', (e) => (fromShell(e) ? PW.choices(process.platform) : []));

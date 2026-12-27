@@ -1,6 +1,7 @@
 const P = require('./policy');
 
 const LH_PARTITION = 'lasthard';
+const REFRESH_MS = 3000;
 
 function createSessions({ session, getNodes, log }) {
   const hardened = new WeakSet();
@@ -59,6 +60,7 @@ function createSessions({ session, getNodes, log }) {
     });
     ses.setDevicePermissionHandler(() => false);
     ses.setSpellCheckerEnabled(false);
+    ses.setSpellCheckerLanguages([]);
     ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
       let ok;
       if (kind === 'node') ok = P.allowRequest(details.url, hostsFor());
@@ -72,7 +74,21 @@ function createSessions({ session, getNodes, log }) {
     return partitions.get(id) || session.fromPartition(`persist:node-${id}`);
   }
 
-  return { nodeSession, lastHeardSession, harden, allNodeHosts, nodePartition };
+  async function refresh(ms = REFRESH_MS) {
+    const all = getNodes().map((n) => nodeSession(n)).concat(lastHeardSession());
+    const jobs = all.flatMap((ses) => [() => ses.closeAllConnections(), () => ses.clearHostResolverCache(), () => ses.clearCache()].map(async (job) => job()));
+    let timer = null;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), ms);
+    });
+    const done = await Promise.race([Promise.allSettled(jobs), late]);
+    clearTimeout(timer);
+    if (!done) return 'no answer';
+    const bad = done.filter((r) => r.status === 'rejected').length;
+    return bad ? `${bad} of ${done.length} steps failed` : 'ok';
+  }
+
+  return { nodeSession, lastHeardSession, harden, allNodeHosts, nodePartition, refresh };
 }
 
 module.exports = { createSessions, LH_PARTITION };

@@ -1,6 +1,28 @@
 # Node Controller Desktop changelog
 
-Current version: `0.20.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.21.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.21.0 (2026-12-27)
+
+**A crashed page no longer takes the app down or blocks the other pages, and there is a Reset button.** This is a release: new behaviour.
+
+- Fixed: when a page stopped working in a slot, the next change of its size (moving a line, resizing the window, adding a page to a slot) closed the whole app. The app still set the scale of a page that was no longer there.
+- Fixed: a page that closed itself blocked every page after it. Nothing opened or reloaded, and the pages in the slots stayed on screen. Now only that page says so, with **Try again**.
+- **Reset** (at the top, by **Reload**, or Ctrl+Shift+R). It asks first, then:
+  - **Reset pages** closes every page, clears old connections and cached copies, and loads the pages again in their slots. Node Talker, Pi-Piper and Pibrary come back in the background too if they were open.
+  - **Restart app** closes the app and starts it again with the same pages.
+  - Nodes, slots, saved splits, log-ins and trusted certificates are kept. Text typed in a page and not saved is lost.
+  - If the app's own window is stuck, Ctrl+Shift+R resets it by itself after a moment.
+- A page that gets no answer from its node for 45 seconds now says so and offers **Try again**; it used to stay blank with no end.
+- A page that hangs is named in the sidebar message.
+- When the computer can start no more pages, the page says so and offers **Restart app**.
+- If the app's own window stops four times in a minute, the app asks to restart instead of loading it again without end.
+- Linux: when the shared memory (`/dev/shm`) is almost full at the start, the pages use the temp folder instead. A full `/dev/shm` closed the whole app.
+- `diagnostics.log` now has a line for each start (app and Electron version), and says how much memory was free when something stopped.
+- Fixed: the app asked a Google server for a spelling list at every start and for each node. It no longer contacts anything but your nodes (and the public Last Heard pages you open).
+- Ctrl+Shift+R used to reload one page, the same as Ctrl+R; it now opens **Reset**.
+- The Windows exe gets the same, except the `/dev/shm` part, which is Linux only.
+- Tests: a new recovery test (`test/recover.js`, part of `npm run smoke`) crashes a page in a slot and resizes, lets a page close itself, has a node that never answers, and checks Reset, the log-ins, the slots, a stuck window, **Restart app**, and that nothing outside the node is contacted.
 
 ## 0.20.0 (2026-12-26)
 

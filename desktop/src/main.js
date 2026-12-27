@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, WebContentsView, Menu, session, shell, screen, powerMonitor } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, dialog, session, shell, screen, powerMonitor } = require('electron');
 const { PAGES, flipDecision, otherScheme, originOf, sameOrigin, homeTarget, lanTarget, awayTarget, matchPage } = require('./node');
 const { createRouter } = require('./route');
 const { createMonitor } = require('./status');
@@ -14,15 +14,18 @@ const { createStore } = require('./store');
 const L = require('./layout');
 const P = require('./policy');
 const PR = require('./presets');
-const { buildPayload } = require('./payload');
+const { buildPayload, labelOf } = require('./payload');
 const { createSessions } = require('./sessions');
 const { registerIpc } = require('./ipc');
 const PW = require('./power');
 const TB = require('./titlebar');
+const H = require('./health');
 
-const S = { ls: null, nodes: [], splits: [], win: null, overlay: false };
+const S = { ls: null, nodes: [], splits: [], win: null, overlay: false, shellHung: false, notice: '', noticeBad: true };
 
 const FLIP_WINDOW_MS = 30000;
+const LOAD_MS = !app.isPackaged && Number(process.env.NODECONTROLLER_LOAD_MS) >= 500 ? Number(process.env.NODECONTROLLER_LOAD_MS) : 45000;
+const ASK_MS = 1500;
 
 app.setName('Node Controller');
 
@@ -36,6 +39,8 @@ if (app.isPackaged) {
 
 app.commandLine.appendSwitch('disable-features', P.DISABLED_FEATURES.join(','));
 for (const sw of P.SWITCHES) app.commandLine.appendSwitch(sw);
+const shmAtStart = H.shmFreeMb();
+if (H.lowShm(shmAtStart)) app.commandLine.appendSwitch('disable-dev-shm-usage');
 
 const userData = process.env.NODECONTROLLER_DATA || app.getPath('userData');
 if (process.env.NODECONTROLLER_DATA) app.setPath('userData', userData);
@@ -77,7 +82,7 @@ if (crashedLast) {
     S.ls = L.emptyState();
   }
 }
-const startupNotice = crashedLast
+S.notice = crashedLast
   ? 'The app closed unexpectedly last time, so it started with no pages open. Your nodes, saved splits and trusted certificates are kept.'
   : '';
 
@@ -169,10 +174,14 @@ function saveNow() {
   }
 }
 
+function wcOf(e) {
+  const wc = e && e.view && !e.lost ? e.wc : null;
+  return wc && !wc.isDestroyed() && !wc.isCrashed() ? wc : null;
+}
+
 function applyScale(e, rect) {
-  if (!e.view) return;
-  const wc = e.view.webContents;
-  if (wc.isDestroyed()) return;
+  const wc = wcOf(e);
+  if (!wc) return;
   const z = e.zoom;
   const tag = z === 1 ? 'off' : `${rect.w}x${rect.h}@${z}`;
   if (e.emu === tag) return;
@@ -210,34 +219,42 @@ function zoomKey(key, op) {
 }
 
 function setIdle(e, idle) {
-  if (!e.view || e.idle === idle) return;
-  const wc = e.view.webContents;
-  if (wc.isDestroyed()) return;
+  const wc = wcOf(e);
+  if (!wc || e.idle === idle) return;
   e.idle = idle;
   wc.setBackgroundThrottling(idle);
   wc.setAudioMuted(idle);
+}
+
+function place(key, e, vis, r) {
+  const i = vis.indexOf(key);
+  const tab = S.ls.tabs.find((t) => t.key === key);
+  setIdle(e, i < 0 && !(tab && P.neverIdle(tab.pageId)));
+  if (e.bar) e.bar.set(L.barHidden(S.ls, key));
+  if (i < 0 || !r.panes[i]) {
+    e.view.setVisible(false);
+    return;
+  }
+  const p = L.viewRect(S.ls, r.panes[i]);
+  e.view.setBounds({ x: p.x, y: p.y, width: p.w, height: p.h });
+  e.zoom = L.zoomFor(S.ls, key, p.w, p.h);
+  e.rect = p;
+  applyScale(e, p);
+  e.view.setVisible(!S.overlay && e.status !== 'failed');
 }
 
 function sync() {
   if (!alive()) return;
   const r = L.rects(S.ls, area());
   const vis = L.shown(S.ls);
-  for (const key of vis) if (key) ensureView(key);
-  for (const [key, e] of rt) {
+  if (!resetting) for (const key of vis) if (key) ensureView(key);
+  for (const [key, e] of [...rt]) {
     if (!e.view) continue;
-    const i = vis.indexOf(key);
-    const tab = S.ls.tabs.find((t) => t.key === key);
-    setIdle(e, i < 0 && !(tab && P.neverIdle(tab.pageId)));
-    if (e.bar) e.bar.set(L.barHidden(S.ls, key));
-    if (i >= 0 && r.panes[i]) {
-      const p = L.viewRect(S.ls, r.panes[i]);
-      e.view.setBounds({ x: p.x, y: p.y, width: p.w, height: p.h });
-      e.zoom = L.zoomFor(S.ls, key, p.w, p.h);
-      e.rect = p;
-      applyScale(e, p);
-      e.view.setVisible(!S.overlay && e.status !== 'failed');
-    } else {
-      e.view.setVisible(false);
+    try {
+      place(key, e, vis, r);
+    } catch (err) {
+      logLine(`page view failed: ${key} ${err && err.message ? err.message : err}`);
+      lose(key, e, { message: 'The page stopped working. Try again to reload it.' });
     }
   }
   push();
@@ -252,7 +269,8 @@ function update(next) {
 function focusView() {
   const key = L.focusedKey(S.ls);
   const e = key ? rt.get(key) : null;
-  if (e && e.view && !e.view.webContents.isDestroyed() && e.status !== 'failed') e.view.webContents.focus();
+  const wc = wcOf(e);
+  if (wc && e.status !== 'failed') wc.focus();
 }
 
 function externalOpen(url) {
@@ -279,13 +297,90 @@ function openLink(url) {
   focusView();
 }
 
+function dropView(e) {
+  const { view, wc } = e;
+  clearTimeout(e.timer);
+  e.view = null;
+  e.wc = null;
+  e.bar = null;
+  if (!view) return;
+  try {
+    if (alive()) S.win.contentView.removeChildView(view);
+    if (wc && !wc.isDestroyed()) wc.close();
+  } catch (err) {
+    logLine(`a page view could not be closed: ${err && err.message ? err.message : err}`);
+  }
+}
+
 function closeRt(key) {
   const e = rt.get(key);
   rt.delete(key);
-  if (e && e.view) {
-    if (alive()) S.win.contentView.removeChildView(e.view);
-    if (!e.view.webContents.isDestroyed()) e.view.webContents.close();
+  if (e) dropView(e);
+}
+
+function lose(key, e, error) {
+  if (rt.get(key) !== e || e.lost) return;
+  const tab = S.ls.tabs.find((t) => t.key === key);
+  e.lost = true;
+  e.status = 'failed';
+  e.error = { message: '', code: 0, via: e.via, nodeId: tab ? tab.nodeId : '', cert: null, restart: false, ...error };
+  clearTimeout(e.timer);
+  setImmediate(() => {
+    dropView(e);
+    if (rt.get(key) === e) sync();
+  });
+}
+
+let resetting = false;
+
+async function resetPages(why, hung = false) {
+  if (resetting || !alive()) return;
+  resetting = true;
+  logLine(`pages reset: ${why}, ${rt.size} running, ${H.roomNote()}`);
+  const keep = [...rt.keys()].filter((key) => S.ls.tabs.some((t) => t.key === key && P.neverIdle(t.pageId)));
+  for (const key of [...rt.keys()]) closeRt(key);
+  flips.clear();
+  refused.clear();
+  for (const n of S.nodes) router.forget(n.id);
+  let result = 'failed';
+  try {
+    result = await SES.refresh();
+  } catch (err) {
+    result = `failed: ${err && err.message ? err.message : err}`;
   }
+  resetting = false;
+  logLine(`connections and cache cleared: ${result}`);
+  if (!alive()) return;
+  S.notice = 'The pages were reset and loaded again.';
+  S.noticeBad = false;
+  S.overlay = false;
+  for (const key of keep) if (S.ls.tabs.some((t) => t.key === key)) ensureView(key);
+  sync();
+  const wc = S.win.webContents;
+  if (hung && !wc.isCrashed()) wc.forcefullyCrashRenderer();
+  else wc.reload();
+  monitor.refresh();
+}
+
+let askTimer = null;
+
+function askReset() {
+  if (!alive() || askTimer) return;
+  const wc = S.win.webContents;
+  if (wc.isCrashed() || S.shellHung) {
+    resetPages('the window did not answer', true);
+    return;
+  }
+  askTimer = setTimeout(() => {
+    askTimer = null;
+    resetPages('the window did not answer', true);
+  }, ASK_MS);
+  wc.send('ask-reset');
+}
+
+function resetAsked() {
+  clearTimeout(askTimer);
+  askTimer = null;
 }
 
 function onKey(event, input) {
@@ -293,6 +388,7 @@ function onKey(event, input) {
   const k = String(input.key).toLowerCase();
   const shift = Boolean(input.shift);
   if (!['1', '2', 'w', '=', '+', '-', '0', 'r', 'tab'].includes(k)) return;
+  if (k === 'r' && shift && input.isAutoRepeat) return event.preventDefault();
   event.preventDefault();
   setImmediate(() => runKey(k, shift));
 }
@@ -311,6 +407,8 @@ function runKey(k, shift) {
     zoomKey(key, 'out');
   } else if (k === '0' && key) {
     zoomKey(key, 'fit');
+  } else if (k === 'r' && shift) {
+    askReset();
   } else if (k === 'r' && key) {
     reloadTab(key);
   } else if (k === 'tab' && S.ls.tabs.length > 1) {
@@ -334,6 +432,11 @@ function openLastHeard(nodeId, frameUrl) {
   focusView();
 }
 
+function labelOfKey(key) {
+  const tab = S.ls.tabs.find((t) => t.key === key);
+  return tab ? labelOf(tab, S.nodes) : 'The page';
+}
+
 function makeView(key, e, ses, { via, nodeId, onOk }) {
   const view = new WebContentsView({
     webPreferences: {
@@ -345,12 +448,19 @@ function makeView(key, e, ses, { via, nodeId, onOk }) {
       spellcheck: false,
     },
   });
-  e.view = view;
-  S.win.contentView.addChildView(view);
   const wc = view.webContents;
+  e.view = view;
+  e.wc = wc;
+  S.win.contentView.addChildView(view);
+  e.timer = setTimeout(() => {
+    logLine(`no answer: ${key} after ${Math.round(LOAD_MS / 1000)} s via=${via}`);
+    router.forget(nodeId);
+    lose(key, e, { message: `The page did not answer within ${Math.round(LOAD_MS / 1000)} seconds.` });
+  }, LOAD_MS);
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   wc.on('before-input-event', onKey);
   wc.on('did-navigate', () => {
+    clearTimeout(e.timer);
     if (e.bar) e.bar.loaded();
     e.emu = '';
     if (e.rect) applyScale(e, e.rect);
@@ -375,18 +485,23 @@ function makeView(key, e, ses, { via, nodeId, onOk }) {
     }
   });
   wc.on('render-process-gone', (ev, details) => {
-    logLine(`page process gone: ${key} reason=${details.reason} exit=${details.exitCode}`);
-    if (rt.get(key) !== e) return;
-    e.status = 'failed';
-    e.error = { message: `The page stopped working (${details.reason}). Try again to reload it.`, code: 0, via, nodeId, cert: null };
-    sync();
+    logLine(`page process gone: ${key} reason=${details.reason} exit=${details.exitCode}, ${H.roomNote()}`);
+    lose(key, e, H.goneError(details.reason));
   });
+  wc.once('destroyed', () => {
+    if (e.wc !== wc || closing || cleanedUp) return;
+    logLine(`page closed itself: ${key}`);
+    lose(key, e, { message: 'The page closed itself. Try again to open it.' });
+  });
+  wc.on('unresponsive', () => {
+    logLine(`page not answering: ${key}, ${H.roomNote()}`);
+    emitNotice(`${labelOfKey(key)} is not answering. Wait for it, or press Reload.`, true);
+  });
+  wc.on('responsive', () => logLine(`page answering again: ${key}`));
   return wc;
 }
 
-async function ensureLastHeard(key, tab) {
-  const e = { view: null, status: 'loading', error: null, via: 'home', origin: '' };
-  rt.set(key, e);
+function startLastHeard(key, e, tab) {
   const wc = makeView(key, e, lastHeardSession(), { via: 'home', nodeId: tab.nodeId });
   wc.setWindowOpenHandler(({ url }) => {
     externalOpen(url);
@@ -405,25 +520,37 @@ async function ensureLastHeard(key, tab) {
   wc.on('did-fail-load', (ev, code, desc, url, isMain) => {
     if (!isMain || code === -3 || rt.get(key) !== e) return;
     logLine(`load failed: ${key} ${desc} (${code}) ${url}`);
+    clearTimeout(e.timer);
     e.status = 'failed';
     e.error = { message: desc, code, via: 'home', nodeId: tab.nodeId, cert: null };
     sync();
   });
-  wc.loadURL(tab.url);
+  wc.loadURL(tab.url).catch(() => {});
   sync();
 }
 
 async function ensureView(key) {
   if (rt.has(key)) return;
   const tab = S.ls.tabs.find((t) => t.key === key);
-  if (tab && tab.kind === 'lh') {
-    await ensureLastHeard(key, tab);
-    return;
+  if (!tab) return;
+  const e = { view: null, wc: null, bar: null, timer: null, lost: false, status: 'loading', error: null, via: 'home', origin: '' };
+  try {
+    if (tab.kind === 'lh') {
+      rt.set(key, e);
+      startLastHeard(key, e, tab);
+    } else {
+      await startPage(key, e, tab);
+    }
+  } catch (err) {
+    logLine(`page could not be started: ${key} ${err && err.stack ? err.stack : err}`);
+    lose(key, e, { message: 'The page could not be started. Try again.' });
   }
-  const node = tab && S.nodes.find((n) => n.id === tab.nodeId);
-  const page = tab && PAGES.find((p) => p.id === tab.pageId);
+}
+
+async function startPage(key, e, tab) {
+  const node = S.nodes.find((n) => n.id === tab.nodeId);
+  const page = PAGES.find((p) => p.id === tab.pageId);
   if (!node || !page) return;
-  const e = { view: null, status: 'loading', error: null, via: 'home', origin: '' };
   rt.set(key, e);
   const target = await router.pick(node, page);
   if (rt.get(key) !== e || !alive()) return;
@@ -468,6 +595,7 @@ async function ensureView(key) {
   wc.on('did-fail-load', (ev, code, desc, url, isMain) => {
     if (!isMain || code === -3 || rt.get(key) !== e) return;
     logLine(`load failed: ${key} ${desc} (${code}) ${url} via=${target.via} scheme=${target.https ? 'https' : 'http'}`);
+    clearTimeout(e.timer);
     router.forget(node.id);
     const last = flips.get(key);
     const recent = Boolean(last && Date.now() - last.at < FLIP_WINDOW_MS);
@@ -534,6 +662,7 @@ function persist() {
   store.save(S.nodes);
 }
 
+let closing = false;
 let cleanedUp = false;
 
 function cleanExit(why) {
@@ -555,6 +684,47 @@ const powerBus = !app.isPackaged && process.env.NODECONTROLLER_TEST_BUS ? proces
 
 const { runningAppImage, launcherPaths } = LN.launcherEnv({ packaged: app.isPackaged, env: process.env, home: os.homedir() });
 const winLauncher = process.platform === 'win32' ? WL.winLauncher({ app, shell, env: process.env }) : null;
+
+function restartApp(why) {
+  logLine(`restarting: ${why}`);
+  const execPath = P.relaunchExec(process.env, process.platform, app.isPackaged, (f) => {
+    try {
+      return fs.statSync(f).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (execPath) app.relaunch({ execPath, args: process.argv.slice(1) });
+  else app.relaunch();
+  cleanExit(why);
+  app.quit();
+  setTimeout(() => app.exit(0), 3000).unref();
+}
+
+const shellLimit = H.createLimit();
+
+async function shellGone(details) {
+  logLine(`window process gone: reason=${details.reason} exit=${details.exitCode}, ${H.roomNote()}`);
+  if (!alive()) return;
+  if (!shellLimit.hit()) {
+    setImmediate(() => {
+      if (alive()) S.win.webContents.reload();
+    });
+    return;
+  }
+  const r = await dialog.showMessageBox({
+    type: 'error',
+    title: 'Node Controller Desktop',
+    message: 'The window keeps stopping.',
+    detail: 'Restart the app: your open pages come back.',
+    buttons: ['Restart', 'Close'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (r.response === 0) restartApp('the window kept stopping');
+  else app.quit();
+}
 
 function createWindow() {
   const size = L.windowSize(screen.getPrimaryDisplay().workAreaSize);
@@ -583,13 +753,25 @@ function createWindow() {
     process.stderr.write(`Failed to load the window: ${desc}\n`);
     app.exit(3);
   });
-  S.win.webContents.once('did-finish-load', () => sync());
-  S.win.on('resize', sync);
-  S.win.webContents.on('render-process-gone', (ev, details) => {
-    logLine(`window process gone: reason=${details.reason} exit=${details.exitCode}`);
-    if (alive()) S.win.webContents.reload();
+  S.win.webContents.on('did-finish-load', () => {
+    S.shellHung = false;
+    S.overlay = false;
+    sync();
   });
-  S.win.on('close', () => logLine('window closed by the user or the system'));
+  S.win.webContents.on('unresponsive', () => {
+    S.shellHung = true;
+    logLine(`the window is not answering, ${H.roomNote()}`);
+  });
+  S.win.webContents.on('responsive', () => {
+    S.shellHung = false;
+    logLine('the window is answering again');
+  });
+  S.win.on('resize', sync);
+  S.win.webContents.on('render-process-gone', (ev, details) => shellGone(details));
+  S.win.on('close', () => {
+    closing = true;
+    logLine('window closed by the user or the system');
+  });
   S.win.on('session-end', () => cleanExit('the Windows session is ending'));
   S.win.on('closed', () => {
     S.win = null;
@@ -617,6 +799,8 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 app.whenReady().then(() => {
+  logLine(`started: version ${app.getVersion()}, Electron ${process.versions.electron}, ${process.platform} ${process.arch}, ${H.roomNote()}`);
+  if (H.lowShm(shmAtStart)) logLine('/dev/shm is almost full, so the pages use the temp folder instead');
   if (crashedLast) logLine('the last run did not exit cleanly: the open pages were not restored');
   if (P.sandboxOff(process.argv.slice(1)) || app.commandLine.hasSwitch('no-sandbox')) {
     logLine('WARNING: running without the Chromium sandbox (--no-sandbox). The AppImage turns it off by itself when this system does not allow unprivileged user namespaces; the pages are less isolated from this computer than they should be.');
@@ -624,8 +808,8 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   harden(session.defaultSession, 'shell');
   registerIpc({
-    S, SES, refused, router, monitor, presetStore, startupNotice,
-    fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, zoomKey,
+    S, SES, refused, router, monitor, presetStore,
+    fromShell, payload, persist, push, sync, update, focusView, closeRt, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
     cleanExit, resumeRun, powerBus,
   });
@@ -638,7 +822,7 @@ app.whenReady().then(() => {
 });
 
 app.on('child-process-gone', (ev, details) => {
-  logLine(`helper process gone: type=${details.type} name=${details.name || ''} reason=${details.reason} exit=${details.exitCode}`);
+  logLine(`helper process gone: type=${details.type} name=${details.name || ''} reason=${details.reason} exit=${details.exitCode}, ${H.roomNote()}`);
 });
 
 process.on('uncaughtException', (err) => {
