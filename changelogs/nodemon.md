@@ -1,6 +1,16 @@
 # Node Monitor (nodemon) changelog
 
-Current file: `nodemon_v0_12_0_20261227.py`. Newest entries first.
+Current file: `nodemon_v0_12_1_20261227.py`. Newest entries first.
+
+## 0.12.1 (2026-12-27)
+
+**The log no longer shows normal things as errors.** This is a release: what is logged changed.
+
+- **A page that is closed** while it waits for the next status was logged in red (`Request GET /api/status?since=… failed: SSLEOFError`). It is no longer logged. A real error in a request still is.
+- **The certificate line in plain words.** `[SSL: SSLV3_ALERT_CERTIFICATE_UNKNOWN]` is now an information line that says which device it was and that it is normal: a browser or Node Controller Desktop causes one each time it starts, also when the certificate is already trusted there.
+- A device that asks with http where the page is https is said in plain words too.
+- The wording is in `shared/confio.py` (`tls_refusal_text`), for the other tools to take in their next releases.
+- Tests: `ci/test_nodemon.py`, over a real TLS connection.
 
 ## 0.12.0 (2026-12-27)
 
