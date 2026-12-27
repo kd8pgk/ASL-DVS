@@ -4,7 +4,19 @@ Current file: `install_all_v7_12_0_20261227.sh`. Newest entries first.
 
 ## 7.12.0 (2026-12-27)
 
-DMR_1701_Gateway can be installed and is kept up to date. This is a release: a new tool, and a rule for a Pi that has only this tool.
+Last Heard and DMR_1701_Gateway can be installed and are kept up to date. This is a release: two new tools, and a rule for a Pi that has only DMR_1701_Gateway.
+
+**Last Heard**
+
+- It is part of the whole suite, like Node Recorder and Pibrary: a first install, a replace and `--suite` install it. So [3] Full replace adds it to a node that does not have it.
+- On its own: `--tools=lastheard`, `INSTALL_LASTHEARD=1`, or [4] Component install, which asks (no is the default). An upgrade updates it when it is installed and does not add it. `--download-only` fetches its file.
+
+**Pi-Piper**
+
+- The plan, the backup, the reset, the start check and the line that repeats a run now include Pi-Piper. It was installed and updated before, but left out of these.
+- `INSTALL_PIPER_DASHBOARD=0` now also leaves it out of the whole suite. It was ignored there.
+
+**DMR_1701_Gateway**
 
 - **Install:** `--tools=dmrgate`, or [4] Component install, which asks (no is the default). It needs its own radio, so it is never part of a first install, `--suite`, a replace or `--download-only`, and those do not mention it.
 - **Update:** once installed, it is updated with the other tools.

@@ -32,6 +32,10 @@ COMPONENTS=(
     "wifimon|/usr/local/bin/wifimon.py|python3"
     "44helper|${HELPER_PATH}|python3"
     "nodetalker|${TALKER_PATH}|python3"
+    "lastheard|/usr/local/bin/lastheard.py|python3"
+    "noderecorder|/usr/local/bin/noderecorder.py|python3"
+    "piper_dashboard|/usr/local/bin/piper_dashboard.py|python3"
+    "pibrary|/usr/local/bin/pibrary.py|python3"
     "termon|/usr/local/bin/termon.py|python3"
     "nodemon|/usr/local/bin/nodemon.py|python3"
     "dmrgate|/usr/local/bin/dmrgate.py|python3"
@@ -139,6 +143,8 @@ echo "Untouched by design: instmon (and /usr/local/lib/asl_dvs/instmon), /etc/as
 echo "wifimon, 44helper and pibrary), /var/lib/asl_dvs/ (working data and the instmon library). Terminal Monitor's settings, certificate (/etc/asl_dvs/termon_tls)"
 echo "and its 'termon' system user also stay. So do Node Monitor's settings (/etc/asl_dvs/nodemon.conf)"
 echo "and DMR_1701_Gateway's (/etc/asl_dvs/dmrgate/dmrgate.json), with its DMR network passwords."
+echo "Last Heard's settings (/etc/asl_dvs/lastheard.json), Node Recorder's recordings, Pibrary's media library"
+echo "and Pi-Piper's voices and files (/srv/piper_dashboard) stay too."
 if grep -q -e 'nodelisten' -e 'nodetalker' /etc/asterisk/rpt.conf 2>/dev/null; then
     warn "rpt.conf still has Node Talker lines (nodelisten / nodetalker) — check /etc/asterisk/rpt.conf"
 fi

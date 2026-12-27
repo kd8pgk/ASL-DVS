@@ -21,10 +21,10 @@ UNINSTALLER = sorted(glob.glob(os.path.join(ROOT, "uninstall_all_v*.sh")))[-1]
 
 NAMES = {"wifimon": "wifimon", "nodetalker": "nodetalker", "noderecorder": "noderecorder",
          "pibrary": "pibrary", "termon": "termon", "44helper": "44helper", "nodemon": "nodemon",
-         "dmrgate": "dmrgate"}
+         "dmrgate": "dmrgate", "lastheard": "lastheard", "piper_dashboard": "piper_dashboard"}
 LIB = {"wifimon": "wifimon", "nodetalker": "nodelisten", "noderecorder": "noderecorder",
        "pibrary": "pibrary", "termon": "termon", "44helper": "44helper", "nodemon": "nodemon",
-         "dmrgate": "dmrgate"}
+       "dmrgate": "dmrgate", "lastheard": "lastheard", "piper_dashboard": "piper_dashboard"}
 
 
 def skip_reason():
@@ -157,7 +157,7 @@ class InstallerBase(unittest.TestCase):
                     ASL_DVS_ETC=self.etc, ASL_DVS_RUN_DIR=self.run_dir, ASL_DVS_BACKUP_DIR=self.backup,
                     ASL_DVS_MODEL_FILE=self.model, ASL_DVS_START_WAIT="2", ASL_DVS_HEAVY_PAUSE="0")
         for var in ("INSTALL_TERMON", "INSTALL_NODETALKER", "INSTALL_NODELISTEN", "INSTALL_NODERECORDER",
-                    "INSTALL_PIBRARY", "ASL_DVS_CHANNEL", "ASL_DVS_GIT_URL", "ASL_DVS_RAW_URL", "ASL_DVS_REPO",
+                    "INSTALL_PIBRARY", "INSTALL_LASTHEARD", "INSTALL_NODEMON", "INSTALL_PIPER_DASHBOARD", "ASL_DVS_CHANNEL", "ASL_DVS_GIT_URL", "ASL_DVS_RAW_URL", "ASL_DVS_REPO",
                     "ASL_DVS_CALLER"):
             full.pop(var, None)
         full.update(env or {})
@@ -625,8 +625,76 @@ class DmrGatewayTests(InstallerBase):
         self.assertEqual(self.library("dmrgate"), [])
 
 
+class LastHeardTests(InstallerBase):
+    def test_the_tools_list_installs_it_and_nothing_else(self):
+        for key in ("wifimon", "nodetalker", "lastheard"):
+            self.put(key)
+        rc, out = self.run_installer("--non-interactive", "--offline", "--tools=lastheard")
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertTrue(self.installed("lastheard"))
+        self.assertFalse(self.installed("wifimon"))
+        self.assertFalse(self.installed("nodetalker"))
+        self.assertIn("https://localhost:8992", out)
+
+    def test_an_update_keeps_it_current_and_does_not_add_it(self):
+        self.install_old("wifimon")
+        self.put("wifimon")
+        self.put("lastheard")
+        rc, out = self.run_installer("--non-interactive", "--offline")
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertFalse(self.installed("lastheard"))
+        self.assertIn("set INSTALL_LASTHEARD=1 to install it", out)
+        self.install_old("lastheard")
+        self.state("lastheard", "active", "enabled")
+        rc, out = self.run_installer("--non-interactive", "--offline", "--action=upgrade")
+        self.assertEqual(rc, 0, out[-1500:])
+        with open("/usr/local/bin/lastheard.py", encoding="utf-8") as fh:
+            self.assertIn('VERSION = "9.9.9"', fh.read())
+
+    def test_the_variable_adds_it_to_an_update(self):
+        self.install_old("wifimon")
+        self.put("lastheard")
+        rc, out = self.run_installer("--non-interactive", "--offline", env={"INSTALL_LASTHEARD": "1"})
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertTrue(self.installed("lastheard"))
+
+
+class PiPiperTests(InstallerBase):
+    def test_the_plan_the_backup_and_the_repeat_line_name_it(self):
+        self.install_old("piper_dashboard")
+        self.state("piper_dashboard", "active", "enabled")
+        self.put("piper_dashboard")
+        rc, out = self.run_installer("--non-interactive", "--offline", "--action=upgrade")
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertIn("Pi-Piper TTS (piper_dashboard_v9_9_9", out)
+        self.assertIn("Backed up 1 installed file(s)", out)
+        self.assertIn("piper_dashboard is RUNNING", out)
+
+    def test_the_repeat_line_of_a_component_install_names_it(self):
+        self.put("piper_dashboard")
+        rc, out = self.run_tty("--offline", "--tools=piper_dashboard", answers=[("Select Pi-Piper TTS version [a]: ", ""), (GO, "")])
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertIn("--tools=piper_dashboard", out)
+
+    def test_a_reset_restarts_it(self):
+        self.install_old("piper_dashboard")
+        self.state("piper_dashboard", "active", "enabled")
+        rc, out = self.run_installer("--non-interactive", "--reset-only")
+        self.assertIn("Stopping piper_dashboard", out)
+
+    def test_zero_leaves_it_out_of_the_suite(self):
+        for args in ((), ("--suite",), ("--action=first",)):
+            self.put("wifimon")
+            self.put("piper_dashboard")
+            rc, out = self.run_installer("--non-interactive", "--offline", *args, env={"INSTALL_PIPER_DASHBOARD": "0"})
+            self.assertEqual(rc, 0, out[-1500:])
+            self.assertTrue(self.installed("wifimon"))
+            self.assertFalse(self.installed("piper_dashboard"), args)
+            os.unlink("/usr/local/bin/wifimon.py")
+
+
 class FreshInstallTests(InstallerBase):
-    SUITE = ("wifimon", "44helper", "nodetalker", "noderecorder", "pibrary")
+    SUITE = ("wifimon", "44helper", "nodetalker", "lastheard", "noderecorder", "pibrary", "piper_dashboard")
 
     def stage_all(self):
         for key in self.SUITE + ("termon",):
@@ -648,7 +716,7 @@ class FreshInstallTests(InstallerBase):
         self.assertEqual(rc, 0, out[-1500:])
         self.assertTrue(self.installed("wifimon"))
         self.assertTrue(self.installed("44helper"))
-        for key in ("nodetalker", "noderecorder", "pibrary", "termon"):
+        for key in ("nodetalker", "lastheard", "noderecorder", "pibrary", "piper_dashboard", "termon"):
             self.assertFalse(self.installed(key), key)
 
     def test_a_node_with_only_an_optional_tool_is_not_fresh(self):
@@ -951,6 +1019,20 @@ class UninstallerTests(InstallerBase):
         self.assertIn("dmrgate uninstalled", out)
         self.assertFalse(self.installed("dmrgate"))
         self.assertIn("/etc/asl_dvs/dmrgate/dmrgate.json", out)
+
+    def test_the_talk_and_record_tools_are_uninstalled_with_their_own_command(self):
+        order = ("nodetalker", "lastheard", "noderecorder", "piper_dashboard", "pibrary")
+        for key in order:
+            self.install_old(key, "9.9.0")
+            self.state(key, "active", "enabled")
+        rc, out = self.run_installer()
+        self.assertEqual(rc, 0, out[-1500:])
+        for key in order:
+            self.assertIn(f"{key} uninstalled", out)
+            self.assertFalse(self.installed(key), key)
+        self.assertEqual(sorted(order, key=lambda key: out.index(f"-- {key} --")), list(order))
+        for kept in ("/etc/asl_dvs/lastheard.json", "Node Recorder's recordings", "Pibrary's media library", "/srv/piper_dashboard"):
+            self.assertIn(kept, out)
 
     def test_it_says_when_node_monitor_is_not_installed(self):
         rc, out = self.run_installer()
