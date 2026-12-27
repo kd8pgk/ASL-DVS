@@ -20,9 +20,11 @@ BOOTSTRAP = os.path.join(ROOT, "bootstrap.sh")
 UNINSTALLER = sorted(glob.glob(os.path.join(ROOT, "uninstall_all_v*.sh")))[-1]
 
 NAMES = {"wifimon": "wifimon", "nodetalker": "nodetalker", "noderecorder": "noderecorder",
-         "pibrary": "pibrary", "termon": "termon", "44helper": "44helper", "nodemon": "nodemon"}
+         "pibrary": "pibrary", "termon": "termon", "44helper": "44helper", "nodemon": "nodemon",
+         "dmrgate": "dmrgate"}
 LIB = {"wifimon": "wifimon", "nodetalker": "nodelisten", "noderecorder": "noderecorder",
-       "pibrary": "pibrary", "termon": "termon", "44helper": "44helper", "nodemon": "nodemon"}
+       "pibrary": "pibrary", "termon": "termon", "44helper": "44helper", "nodemon": "nodemon",
+         "dmrgate": "dmrgate"}
 
 
 def skip_reason():
@@ -536,6 +538,93 @@ class DownloadOnlyTests(InstallerBase):
         self.assertIn("needs the network", out)
 
 
+class DmrGatewayTests(InstallerBase):
+    def test_a_fresh_node_and_the_suite_leave_it_out(self):
+        for args in ((), ("--suite",), ("--suite", "--with-termon")):
+            for key in ("wifimon", "dmrgate"):
+                self.put(key)
+            rc, out = self.run_installer("--non-interactive", "--offline", *args)
+            self.assertEqual(rc, 0, out[-1500:])
+            self.assertTrue(self.installed("wifimon"))
+            self.assertFalse(self.installed("dmrgate"), args)
+            self.assertNotIn("DMR_1701_Gateway", out)
+            os.unlink("/usr/local/bin/wifimon.py")
+
+    def test_the_tools_list_installs_it_and_nothing_else(self):
+        for key in ("wifimon", "nodetalker", "dmrgate"):
+            self.put(key)
+        rc, out = self.run_installer("--non-interactive", "--offline", "--tools=dmrgate")
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertTrue(self.installed("dmrgate"))
+        self.assertFalse(self.installed("wifimon"))
+        self.assertFalse(self.installed("nodetalker"))
+        self.assertEqual(self.read_state("dmrgate"), "active")
+        self.assertIn("DMR_1701_Gateway was asked for (--tools)", out)
+        self.assertIn("https://localhost:8988", out)
+
+    def test_it_is_updated_once_it_is_installed(self):
+        for action in ((), ("--action=upgrade",), ("--action=replace", "--no-reset")):
+            self.install_old("wifimon")
+            self.install_old("dmrgate")
+            self.state("dmrgate", "active", "enabled")
+            self.put("wifimon")
+            self.put("dmrgate")
+            rc, out = self.run_installer("--non-interactive", "--offline", *action)
+            self.assertEqual(rc, 0, out[-1500:])
+            with open("/usr/local/bin/dmrgate.py", encoding="utf-8") as fh:
+                self.assertIn('VERSION = "9.9.9"', fh.read(), action)
+
+    def test_a_pi_with_only_the_gateway_does_not_get_the_node_tools(self):
+        for action in ((), ("--action=upgrade",), ("--action=replace", "--no-reset")):
+            self.install_old("dmrgate")
+            self.state("dmrgate", "active", "enabled")
+            for key in ("44helper", "wifimon", "nodetalker", "pibrary", "dmrgate"):
+                self.put(key)
+            rc, out = self.run_installer("--non-interactive", "--offline", *action)
+            self.assertEqual(rc, 0, out[-1500:])
+            for key in ("44helper", "wifimon", "nodetalker", "pibrary"):
+                self.assertFalse(self.installed(key), (action, key))
+            with open("/usr/local/bin/dmrgate.py", encoding="utf-8") as fh:
+                self.assertIn('VERSION = "9.9.9"', fh.read(), action)
+            self.assertIn("this Pi is a DMR gateway, so it is not added", out)
+
+    def test_the_suite_can_still_be_asked_for_next_to_the_gateway(self):
+        self.install_old("dmrgate")
+        for key in ("wifimon", "nodetalker"):
+            self.put(key)
+        rc, out = self.run_installer("--non-interactive", "--offline", "--suite")
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertTrue(self.installed("wifimon"))
+        self.assertTrue(self.installed("nodetalker"))
+
+    def test_a_component_install_asks_and_no_is_the_default(self):
+        self.put("dmrgate")
+        for answer, there in (("", False), ("y", True)):
+            answers = [(MENU_FRESH, "4"), ("Install DMR_1701_Gateway? [y/N]: ", answer)]
+            if there:
+                answers += [("Select DMR_1701_Gateway version [a]: ", ""), (GO, "")]
+            rc, out = self.run_tty("--offline", answers=answers)
+            self.assertEqual("Nothing to install" in out, not there, out[-2500:])
+            self.assertEqual(rc, 0 if there else 1, out[-2500:])
+            self.assertEqual(self.unanswered, [])
+            self.assertIn("needs a Baofeng DM-1701", out)
+            self.assertEqual(self.installed("dmrgate"), there)
+
+    def test_the_menu_says_where_it_is(self):
+        rc, out = self.run_tty("--offline", answers=[(MENU_FRESH, "q")])
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertIn("DMR_1701_Gateway needs its own radio, so it is only in [4].", out)
+
+    def test_download_only_leaves_it_alone(self):
+        files = self.files()
+        files["dmrgate_v9_9_9_20990101.py"] = fake_tool("dmrgate", "9.9.9")
+        url = self.make_repo(files, {"pibrary": "pibrary_v9_9_9_20990101.py", "dmrgate": "dmrgate_v9_9_9_20990101.py"})
+        rc, out = self.run_installer("--non-interactive", "--download-only", env={"ASL_DVS_GIT_URL": url})
+        self.assertEqual(rc, 0, out[-2500:])
+        self.assertEqual(self.library("pibrary"), ["pibrary_v9_9_9_20990101.py"])
+        self.assertEqual(self.library("dmrgate"), [])
+
+
 class FreshInstallTests(InstallerBase):
     SUITE = ("wifimon", "44helper", "nodetalker", "noderecorder", "pibrary")
 
@@ -852,6 +941,16 @@ class UninstallerTests(InstallerBase):
         self.assertIn("nodemon uninstalled", out)
         self.assertFalse(self.installed("nodemon"))
         self.assertIn("nodemon.conf", out)
+
+    def test_the_dmr_gateway_is_uninstalled_with_its_own_command(self):
+        self.install_old("dmrgate", "9.9.0")
+        self.state("dmrgate", "active", "enabled")
+        rc, out = self.run_installer()
+        self.assertEqual(rc, 0, out[-1500:])
+        self.assertIn("-- dmrgate --", out)
+        self.assertIn("dmrgate uninstalled", out)
+        self.assertFalse(self.installed("dmrgate"))
+        self.assertIn("/etc/asl_dvs/dmrgate/dmrgate.json", out)
 
     def test_it_says_when_node_monitor_is_not_installed(self):
         rc, out = self.run_installer()

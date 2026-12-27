@@ -39,9 +39,9 @@ By KD8PGK, written with Claude (Anthropic).
 
 Scripts:
 
-- `install_all_v*.sh`: installs or updates the Dashboard, SysMon, wifimon and 44helper, and Node Talker, Node Recorder, Pibrary, Node Monitor and Terminal Monitor when you ask for them, and Pi-Piper TTS (on by default; set `INSTALL_PIPER_DASHBOARD=0` to skip it) (`INSTALL_NODETALKER=1`, `INSTALL_NODERECORDER=1`, `INSTALL_PIBRARY=1`, `INSTALL_NODEMON=1`, `INSTALL_TERMON=1` or `--with-termon`; `--suite` asks for all of them except Terminal Monitor, which is a root shell and always needs its own yes). On a node with none of these tools installed (7.6.0 and later) the whole suite is the default: one question, Enter for yes, and `--core` keeps it to the Dashboard, SysMon, wifimon and 44helper. From 7.7.0 an interactive run starts with a menu: [1] full first install (the whole suite and the manuals), [2] full upgrade (default on an installed node: installed tools to the newest build, never older, nothing added), [3] full replace (reinstall every tool, complete the suite, refresh the manuals; the reset is required), [4] component install, [5] reset only. It shows the Pi it runs on and installs the Pi Zero 2 W builds on a Pi Zero 2 W. Each run shows its plan as steps [A] back up, [B] install, [C] manuals, [D] reset (stop the tools, clear failed marks and sign-ins), [E] check (file, port and config before each start) and [F] start, and prints the line that repeats it without questions (`--non-interactive --action=first|upgrade|replace|components`, `--tools=`, `--build=pi02w|full`, `--reset`/`--no-reset`, `--no-manuals`). `--reset-only` restarts the services and signs everyone out without installing anything. Without a terminal and without these flags it runs as 7.6.0 did. It also installs instmon when it is missing, and downloads from GitHub any file it can't find on the Pi. `--download-only` fetches the files of tools that are not installed into the library and installs nothing. A service you stopped yourself (Stop in instmon, or disabled) is updated but left stopped.
+- `install_all_v*.sh`: installs or updates the Dashboard, SysMon, wifimon and 44helper, and Node Talker, Node Recorder, Pibrary, Node Monitor and Terminal Monitor when you ask for them, and Pi-Piper TTS (on by default; set `INSTALL_PIPER_DASHBOARD=0` to skip it) (`INSTALL_NODETALKER=1`, `INSTALL_NODERECORDER=1`, `INSTALL_PIBRARY=1`, `INSTALL_NODEMON=1`, `INSTALL_TERMON=1` or `--with-termon`; `--suite` asks for all of them except Terminal Monitor, which is a root shell and always needs its own yes). DMR_1701_Gateway (7.12.0 and later) is never part of the suite, because it needs its own radio: install it with `--tools=dmrgate` or [4]. Once installed it is updated with the rest, and a Pi that has only DMR_1701_Gateway does not get the node tools. On a node with none of these tools installed (7.6.0 and later) the whole suite is the default: one question, Enter for yes, and `--core` keeps it to the Dashboard, SysMon, wifimon and 44helper. From 7.7.0 an interactive run starts with a menu: [1] full first install (the whole suite and the manuals), [2] full upgrade (default on an installed node: installed tools to the newest build, never older, nothing added), [3] full replace (reinstall every tool, complete the suite, refresh the manuals; the reset is required), [4] component install, [5] reset only. It shows the Pi it runs on and installs the Pi Zero 2 W builds on a Pi Zero 2 W. Each run shows its plan as steps [A] back up, [B] install, [C] manuals, [D] reset (stop the tools, clear failed marks and sign-ins), [E] check (file, port and config before each start) and [F] start, and prints the line that repeats it without questions (`--non-interactive --action=first|upgrade|replace|components`, `--tools=`, `--build=pi02w|full`, `--reset`/`--no-reset`, `--no-manuals`). `--reset-only` restarts the services and signs everyone out without installing anything. Without a terminal and without these flags it runs as 7.6.0 did. It also installs instmon when it is missing, and downloads from GitHub any file it can't find on the Pi. `--download-only` fetches the files of tools that are not installed into the library and installs nothing. A service you stopped yourself (Stop in instmon, or disabled) is updated but left stopped.
 - `bootstrap.sh`: the one-line install. It downloads the installer (the stable one, or the newest when the stable one is older than 7.6.0 or `ASL_DVS_CHANNEL=testing` is set), checks it and runs it. Its file name never changes, so the line below always works.
-- `uninstall_all_v*.sh`: removes the Dashboard, SysMon, wifimon, 44helper, Node Talker, Node Monitor and Terminal Monitor (and the Config getter and putter links), and leaves instmon and configs in place.
+- `uninstall_all_v*.sh`: removes the Dashboard, SysMon, wifimon, 44helper, Node Talker, Node Monitor, Terminal Monitor and DMR_1701_Gateway (and the Config getter and putter links), and leaves instmon and configs in place.
 - `wifi_menu_v3_1_20261011.sh`: a text menu for WiFi status and switching networks (uses `nmcli`).
 
 Pages that ask for a login use the Pi's root password.
@@ -63,7 +63,7 @@ All the other tools are **common**, with one build for every node.
 
 | | Full build | Pi Zero 2 W fork | Common tool |
 |---|---|---|---|
-| File name | `sysmon_v6_14_7_20261227.py` | `sysmon_pi02w_v6_13_117_20261227.py` | `instmon_v2_132_0_20261227.py` |
+| File name | `sysmon_v6_14_7_20261227.py` | `sysmon_pi02w_v6_13_117_20261227.py` | `instmon_v2_133_0_20261227.py` |
 | `VERSION` | `6.13.116` | `6.13.101-pi02w` | `2.85.0` |
 
 The `-pi02w` suffix on `VERSION` marks the fork; the installer and instmon
@@ -130,12 +130,12 @@ This downloads the installer and runs it. On a node with nothing installed, the 
 1. Copy the files you want onto the Pi, all in one folder.
 2. Install instmon first:
    ```
-   sudo python3 instmon_v2_132_0_20261227.py --install
+   sudo python3 instmon_v2_133_0_20261227.py --install
    ```
    Then open `http://<pi-address>:8990`.
 3. Install the rest with the installer:
    ```
-   sudo bash install_all_v7_11_0_20261224.sh
+   sudo bash install_all_v7_12_0_20261227.sh
    ```
    - The installer (7.3.0 and later) only needs its own file. A tool with no file on the Pi is downloaded from this repo (stable channel; set `ASL_DVS_CHANNEL=testing` for `main`). It also installs instmon when it isn't installed.
    - **Menu (7.7.0 and later):** an interactive run asks `Choose [1-5/q]`: 1 full first install, 2 full upgrade, 3 full replace, 4 component install, 5 reset only. Enter is 1 on a fresh node and 2 on an installed one; the old keys `c`, `i` and `u` still work. Before anything changes it shows the plan and asks `Go ahead?`; type `C` or `D` there to leave out the manuals or the reset (a replace needs `skip` typed to drop the reset). `--reset-only` is the quick repair. Without a terminal and without `--action` or `--reset-only` the run is the same as 7.6.0.
@@ -540,7 +540,7 @@ memory settles from the next restart on.
 ## Removing everything
 
 ```
-sudo bash uninstall_all_v1_12_0_20261211.sh
+sudo bash uninstall_all_v1_13_0_20261227.sh
 ```
 
 This removes every tool except instmon. It leaves `/etc/asl_dvs/`,
@@ -558,7 +558,7 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `nodecontrol_pi02w_v9_3_135_20261223.py` | Dashboard, Pi Zero 2 W (current) |
 | `sysmon_v6_14_7_20261227.py` | SysMon, full (current) |
 | `sysmon_pi02w_v6_13_117_20261227.py` | SysMon, Pi Zero 2 W (current) |
-| `instmon_v2_132_0_20261227.py` | common |
+| `instmon_v2_133_0_20261227.py` | common |
 | `wifimon_v5_71_0_20261226.py` | common |
 | `44helper_v0_1_120_20261227.py` | common |
 | `nodetalker_v0_17_23_20261226.py` | common |
@@ -572,8 +572,8 @@ the video driver or lowered GPU memory, it puts `/boot/firmware/config.txt` back
 | `piper_dashboard_v0_19_0_20261226.py` | common |
 | `routerflasher_v0_2_11_20261226.py` | PC only (not installed on a node) |
 | `kindleflasher_v0_2_0_20261226.py` | PC only (not installed on a node) |
-| `install_all_v7_11_0_20261224.sh` | common |
-| `uninstall_all_v1_12_0_20261211.sh` | common |
+| `install_all_v7_12_0_20261227.sh` | common |
+| `uninstall_all_v1_13_0_20261227.sh` | common |
 | `confgetter_v1_0_3_20261116.sh` | common |
 | `confputter_v1_0_0_20261027.py` | common |
 | `wifi_menu_v3_1_20261011.sh` | common |

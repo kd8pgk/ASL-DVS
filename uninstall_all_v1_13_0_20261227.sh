@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# uninstall_all.sh  v1.12.0  (2026-12-11)
+# uninstall_all.sh  v1.13.0  (2026-12-27)
 set -u
 
 RED=$'\033[0;31m'; GRN=$'\033[0;32m'; YEL=$'\033[0;33m'; CYN=$'\033[0;36m'; RST=$'\033[0m'
@@ -34,6 +34,7 @@ COMPONENTS=(
     "nodetalker|${TALKER_PATH}|python3"
     "termon|/usr/local/bin/termon.py|python3"
     "nodemon|/usr/local/bin/nodemon.py|python3"
+    "dmrgate|/usr/local/bin/dmrgate.py|python3"
 )
 
 for entry in "${COMPONENTS[@]}"; do
@@ -136,7 +137,8 @@ echo
 echo "== Done =="
 echo "Untouched by design: instmon (and /usr/local/lib/asl_dvs/instmon), /etc/asl_dvs/ (config, including sysmon,"
 echo "wifimon, 44helper and pibrary), /var/lib/asl_dvs/ (working data and the instmon library). Terminal Monitor's settings, certificate (/etc/asl_dvs/termon_tls)"
-echo "and its 'termon' system user also stay. So do Node Monitor's settings (/etc/asl_dvs/nodemon.conf)."
+echo "and its 'termon' system user also stay. So do Node Monitor's settings (/etc/asl_dvs/nodemon.conf)"
+echo "and DMR_1701_Gateway's (/etc/asl_dvs/dmrgate/dmrgate.json), with its DMR network passwords."
 if grep -q -e 'nodelisten' -e 'nodetalker' /etc/asterisk/rpt.conf 2>/dev/null; then
     warn "rpt.conf still has Node Talker lines (nodelisten / nodetalker) — check /etc/asterisk/rpt.conf"
 fi

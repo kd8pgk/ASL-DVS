@@ -42,7 +42,7 @@ from collections import deque
 from datetime import datetime 
 
 PORT =8990 
-VERSION ="2.132.0"
+VERSION ="2.133.0"
 DATE_STR ="2026-12-27"
 
 INSTALLER_SCRIPT_GLOBS =("install_all*.sh","install_asl_dvs*.sh")
@@ -3076,6 +3076,7 @@ LIB_SUBDIRS ={
 "nodemon":os .path .join (LIBRARY_DIR ,"nodemon"),
 "piper_dashboard":os .path .join (LIBRARY_DIR ,"piper_dashboard"),
 "lastheard":os .path .join (LIBRARY_DIR ,"lastheard"),
+"dmrgate":os .path .join (LIBRARY_DIR ,"dmrgate"),
 "instmon":os .path .join (LIBRARY_DIR ,"instmon"),
 "scripts":os .path .join (LIBRARY_DIR ,"scripts"),
 "config":os .path .join (LIBRARY_DIR ,"config"),
@@ -3095,6 +3096,7 @@ ALLOWED_EXT ={
 "nodemon":(".py",),
 "piper_dashboard":(".py",),
 "lastheard":(".py",),
+"dmrgate":(".py",),
 "instmon":(".py",),
 "scripts":(".sh",),
 "config":(".conf",),
@@ -3207,6 +3209,15 @@ COMPONENTS =[
 "category":"lastheard",
 },
 {
+"name":"DMR_1701_Gateway",
+"service":"dmrgate",
+"port":8988 ,
+"scheme":"https",
+"install_link":"/usr/local/bin/dmrgate.py",
+"unit_paths":{"dmrgate":("/usr/local/bin/dmrgate.py","/usr/local/lib/asl_dvs/dmrgate")},
+"category":"dmrgate",
+},
+{
 "name":"instmon",
 "service":"instmon",
 "port":PORT ,
@@ -3218,6 +3229,8 @@ COMPONENTS =[
 INSTALLABLE_CATEGORIES ={c ["category"]for c in COMPONENTS }
 
 NO_CARD_CATEGORIES =()
+
+HARDWARE_NOTES = {"dmrgate": "Needs a Baofeng DM-1701 with RadioFoundry firmware on USB."}
 
 HOME_SCAN_PATTERN_MAP =[
 ("dashboard",["nodecontrol*.py","asl_dvs_dashboard*.py"]),
@@ -3231,6 +3244,7 @@ HOME_SCAN_PATTERN_MAP =[
 ("nodemon",["nodemon*.py"]),
 ("piper_dashboard",["piper_dashboard*.py"]),
 ("lastheard",["lastheard*.py"]),
+("dmrgate",["dmrgate*.py"]),
 ("instmon",["instmon*.py"]),
 ("config",["asl_dvs*.conf","sysmon*.conf","wifimon*.conf","nodetalker*.conf","nodelisten*.conf"]),
 ("scripts",["install_all*.sh","uninstall_all*.sh","install_asl_dvs*.sh","uninstall_asl_dvs*.sh","wifi_menu*.sh","wifi-menu*.sh","asl_dvs*.sh"]),
@@ -7501,7 +7515,7 @@ def _build_wanted_variant():
         return None
     return BUILD_PI02W_SUFFIX if build_pref_get() == "fork" else ""
 
-FU_ORDER = ("44helper", "wifimon", "nodelisten", "noderecorder", "pibrary", "termon", "nodemon", "piper_dashboard", "lastheard", "dashboard", "sysmon", "instmon")
+FU_ORDER = ("44helper", "wifimon", "nodelisten", "noderecorder", "pibrary", "termon", "nodemon", "piper_dashboard", "lastheard", "dmrgate", "dashboard", "sysmon", "instmon")
 FU_START_TIMEOUT_SEC = int(os.environ.get("INSTMON_FU_START_TIMEOUT_SEC", "60"))
 FU_SELF_GUARD_SEC = 90
 _FU_STATE_PATH = os.path.join(CONFIG_DIR, "instmon_full_update.json")
@@ -7518,6 +7532,7 @@ _FU_DEFAULT_STEM = {
     "nodemon": "nodemon",
     "piper_dashboard": "piper_dashboard",
     "lastheard": "lastheard",
+    "dmrgate": "dmrgate",
     "instmon": "instmon",
 }
 _FU_STEM_RE = re.compile(r"^(?P<stem>.+?)_v\d+(?:[._]\d+)*(?:_\d{8})?(?:[._-].*)?\.(?:py|sh)$", re.IGNORECASE)
@@ -7545,7 +7560,7 @@ SUITELOG_PATH = os.environ.get("INSTMON_SUITELOG", "/run/asl_dvs/suitelog.jsonl"
 SUITELOG_FLAG = os.environ.get("INSTMON_SUITELOG_FLAG", "/run/asl_dvs/suitelog.on")
 SUITELOG_SEG = 10000000
 SL_UNITS = ("nodetalker", "nodelisten", "amp_nodetalker", "amp-server", "amp-hub", "wifimon", "instmon", "nodecontrol",
-            "asl_dvs_dashboard", "sysmon", "44helper", "44helper-netready", "noderecorder", "pibrary", "termon", "termon-helper", "nodemon", "piper_dashboard", "lastheard", "usrp2m17",
+            "asl_dvs_dashboard", "sysmon", "44helper", "44helper-netready", "noderecorder", "pibrary", "termon", "termon-helper", "nodemon", "piper_dashboard", "lastheard", "dmrgate", "mmdvmhost", "dmrgateway", "usrp2m17",
             "stfu", "svxlink-usrp", "asl-zello-bridge", "mmdvm_bridge", "analog_bridge", "asterisk", "allmon3",
             "asl_dvs_*", "wg-quick@*")
 SL_FILES = ("/var/log/asterisk/full", "/var/log/asterisk/messages", "/var/log/asterisk/messages.log",
@@ -10232,7 +10247,11 @@ def render_available_card_html(components, library=None):
                 note = "The last install did not finish. Reset takes away what it left behind. " + note
                 btn = (f'<span class="avail-acts">{btn}<button data-action="install_reset" data-category="{c["category"]}" '
                        f'data-name="{esc(best["name"])}" data-title="{esc(c["name"])}">Reset</button></span>')
-            downloadable += 1
+            if c["category"] in HARDWARE_NOTES:
+                tick = "<span></span>"
+                note = f'{esc(HARDWARE_NOTES[c["category"]])} {note}'
+            else:
+                downloadable += 1
         else:
             tick = "<span></span>"
             note = esc(_available_note(c["category"]))
@@ -10567,6 +10586,7 @@ _LIBRARY_GROUPS: list [tuple [str ,str ,str ]]=[
     ("Node Monitor","nodemon","install"),
     ("Pi-Piper TTS","piper_dashboard","install"),
     ("Last Heard","lastheard","install"),
+    ("DMR_1701_Gateway","dmrgate","install"),
     ("instmon","instmon","install"),
     ("Scripts (.sh)","scripts","run_script"),
     ("Configuration","config","install_config"),
@@ -14656,6 +14676,7 @@ HTML_TEMPLATE ="""<!DOCTYPE html>
       <option value="nodemon">Node Monitor (.py)</option>
       <option value="piper_dashboard">Pi-Piper TTS (.py)</option>
       <option value="lastheard">Last Heard (.py)</option>
+      <option value="dmrgate">DMR_1701_Gateway (.py)</option>
       <option value="instmon">InstMon (.py)</option>
       <option value="confgetter">Config getter (.sh)</option>
       <option value="confputter">Config putter (.py)</option>
@@ -16784,6 +16805,9 @@ class InstmonHandler (http .server .BaseHTTPRequestHandler ):
             if comp is None or category =="instmon":
                 self ._error_json (400 ,f"No installable component for category '{category }'")
                 return 
+            if category in HARDWARE_NOTES:
+                self._error_json(400, f"{comp['name']} is not part of Install selected. Use its own Install.")
+                return
             if os .path .isfile (resolve_installed_target (comp )):
                 skipped .append (f"{comp ['name']} is already installed")
                 continue 

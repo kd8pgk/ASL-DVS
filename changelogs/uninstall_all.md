@@ -1,6 +1,11 @@
 # Uninstaller (uninstall_all) changelog
 
-Current file: `uninstall_all_v1_12_0_20261211.sh`. Newest entries first.
+Current file: `uninstall_all_v1_13_0_20261227.sh`. Newest entries first.
+
+## 1.13.0 (2026-12-27)
+
+- **DMR_1701_Gateway is removed too.** If `/usr/local/bin/dmrgate.py` is there, its own `--uninstall` runs. Its settings (`/etc/asl_dvs/dmrgate/dmrgate.json`), with the DMR network passwords, stay, and the closing text says so.
+- Nothing else changes.
 
 ## 1.12.0 (2026-12-11)
 
