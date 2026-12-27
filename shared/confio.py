@@ -90,6 +90,7 @@ USED_BY = {
     "login_ui_html": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "kindleflasher", "lastheard"),
     "login_ui_inject": ("nodetalker", "noderecorder", "instmon", "nodecontrol", "nodecontrol_pi02w", "sysmon", "sysmon_pi02w", "pibrary", "wifimon", "44helper", "nodemon", "piper_dashboard", "routerflasher", "kindleflasher", "lastheard"),
     "login_focus_inject": ("lastheard", "nodetalker", "piper_dashboard", "instmon", "routerflasher", "kindleflasher", "wifimon", "noderecorder", "sysmon_pi02w", "sysmon", "termon", "44helper", "pibrary", "nodemon"),
+    "tls_refusal_text": ("nodemon",),
     "tls_lan_ips": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_ensure_cert": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "sysmon", "nodemon", "lastheard"),
     "tls_node_dir": ("nodetalker", "noderecorder", "sysmon_pi02w", "nodecontrol_pi02w", "nodemon", "lastheard"),
@@ -1522,6 +1523,16 @@ def login_ui_inject(html, input_id, nonce=""):
     if not sep:
         return html
     return head + login_ui_html(input_id, nonce) + sep + tail
+
+
+def tls_refusal_text(exc):
+    reason = str(getattr(exc, "reason", "") or "").upper()
+    if any(w in reason for w in ("CERTIFICATE_UNKNOWN", "UNKNOWN_CA", "BAD_CERTIFICATE")):
+        return ("did not know this page's certificate at first. This is normal each time a browser or the desktop app "
+                "starts: the node made the certificate itself")
+    if reason == "HTTP_REQUEST":
+        return "asked with http, and this page answers only https"
+    return ""
 
 
 def login_focus_inject(html, input_id, nonce=""):

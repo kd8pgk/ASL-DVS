@@ -82,13 +82,33 @@ def get(srv, tls, path="/", headers=None):
 
 class Standalone(unittest.TestCase):
     def test_every_function_runs_with_only_the_tls_functions_around_it(self):
-        self.assertEqual(len(NAMES), 9)
+        self.assertEqual(len(NAMES), 10)
 
     def test_used_by_lists_them_all(self):
         used = next(ast.literal_eval(n.value) for n in _tree.body if isinstance(n, ast.Assign)
                     and any(getattr(t, "id", "") == "USED_BY" for t in n.targets))
         for name in NAMES:
             self.assertIn(name, used, name)
+
+
+class Refusal(unittest.TestCase):
+    def error(self, reason):
+        exc = ssl.SSLError(1, "[SSL: %s] x" % reason)
+        exc.reason = reason
+        return ns["tls_refusal_text"](exc)
+
+    def test_a_certificate_the_other_side_does_not_know_is_normal(self):
+        for reason in ("SSLV3_ALERT_CERTIFICATE_UNKNOWN", "TLSV1_ALERT_UNKNOWN_CA", "SSLV3_ALERT_BAD_CERTIFICATE"):
+            self.assertIn("This is normal", self.error(reason), reason)
+
+    def test_http_on_the_https_port(self):
+        self.assertEqual(self.error("HTTP_REQUEST"), "asked with http, and this page answers only https")
+
+    def test_anything_else_is_left_to_the_caller(self):
+        for reason in ("NO_SHARED_CIPHER", "UNSUPPORTED_PROTOCOL", None):
+            self.assertEqual(self.error(reason), "", reason)
+        for exc in (ValueError("x"), OSError(104, "reset"), None):
+            self.assertEqual(ns["tls_refusal_text"](exc), "")
 
 
 class Certificate(unittest.TestCase):

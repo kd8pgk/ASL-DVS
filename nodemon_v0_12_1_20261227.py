@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-VERSION = "0.12.0"
+VERSION = "0.12.1"
 DATE_STR = "2026-12-27"
 APP_NAME = "Node Monitor"
 PORT = 7777
@@ -71,6 +71,7 @@ POLL_MIN_SEC = 1
 EXIT_NO_TLS = 78
 POLL_MAX_SEC = 30
 LONGPOLL_SEC = 20.0
+PAGE_CLOSED = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError, ssl.SSLZeroReturnError)
 PARK_SEC = 900.0
 FRESH_WAIT_SEC = 0.6
 WARM_SEC = 1.0
@@ -1493,6 +1494,16 @@ def close_firewall_port(port, proto="tcp"):
 def launcher_write(path, code):
     atomic_write(path, code, 0o755)
     print(f"  [+] Wrote launcher {path}")
+
+
+def tls_refusal_text(exc):
+    reason = str(getattr(exc, "reason", "") or "").upper()
+    if any(w in reason for w in ("CERTIFICATE_UNKNOWN", "UNKNOWN_CA", "BAD_CERTIFICATE")):
+        return ("did not know this page's certificate at first. This is normal each time a browser or the desktop app "
+                "starts: the node made the certificate itself")
+    if reason == "HTTP_REQUEST":
+        return "asked with http, and this page answers only https"
+    return ""
 
 
 def login_focus_inject(html, input_id, nonce=""):
@@ -3744,6 +3755,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _fail(self, exc):
         import traceback
+        if isinstance(exc, PAGE_CLOSED):
+            self.close_connection = True
+            return
         frame = traceback.extract_tb(exc.__traceback__)[-1] if exc.__traceback__ else None
         where = "%s:%s" % (os.path.basename(frame.filename), frame.lineno) if frame else "?"
         log_event("Request %s %s failed: %s: %s (%s)" % (self.command, self.path, type(exc).__name__, exc, where), "err")
@@ -3910,9 +3924,14 @@ class Server(ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]
-        if isinstance(exc, (BrokenPipeError, ConnectionResetError, socket.timeout)):
+        if isinstance(exc, PAGE_CLOSED + (socket.timeout,)):
             return
-        log_event(f"Request error from {client_address[0] if client_address else '?'}: {exc}", "warn")
+        who = client_address[0] if client_address else "?"
+        plain = tls_refusal_text(exc)
+        if plain:
+            log_event(f"{who} {plain}", "info")
+            return
+        log_event(f"Request error from {who}: {exc}", "warn")
 
 
 def _watchdog_loop(port):

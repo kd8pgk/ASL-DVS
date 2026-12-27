@@ -5,6 +5,8 @@ import json
 import os
 import socket
 import socketserver
+import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1242,6 +1244,117 @@ class Caches(unittest.TestCase):
         mon._put(loaded=["1"])
         self.assertEqual(a["loaded"], [])
         self.assertEqual(mon.state()["loaded"], ["1"])
+
+
+class QuietLog(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cert, key = os.path.join(cls.tmp.name, "c.crt"), os.path.join(cls.tmp.name, "c.key")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", key, "-out", cert, "-subj", "/CN=localhost"],
+                       check=True, capture_output=True)
+        cls.httpd = nm.Server(("127.0.0.1", 0), nm.Handler)
+        cls.port = cls.httpd.server_address[1]
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        cls.httpd.socket = ctx.wrap_socket(cls.httpd.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.lines = []
+        for target, value in ((nm, {"log_event": lambda m, level="info": self.lines.append((level, m))}),
+                              (nm.Handler, {"_authed": lambda h: True, "log_message": lambda *a: None}),
+                              (nm.MON, {"hold": lambda: None, "release": lambda: None})):
+            p = unittest.mock.patch.multiple(target, **value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def connect(self, verify=False):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        if not verify:
+            ctx.verify_mode = ssl.CERT_NONE
+        return ctx.wrap_socket(socket.create_connection(("127.0.0.1", self.port), timeout=5))
+
+    def wait_for(self, done, what):
+        end = time.monotonic() + 8
+        while not done():
+            self.assertLess(time.monotonic(), end, what)
+            time.sleep(0.02)
+
+    def close_while_waiting(self):
+        served = threading.Event()
+        real = nm.Handler._do_get
+
+        def run(handler):
+            try:
+                real(handler)
+            finally:
+                served.set()
+
+        with unittest.mock.patch.object(nm.Handler, "_do_get", run):
+            s = self.connect()
+            s.sendall(b"GET /api/status?since=%d HTTP/1.1\r\nHost: x\r\n\r\n" % nm.HUB.seq)
+            s.settimeout(0.6)
+            with self.assertRaises(TimeoutError):
+                s.recv(100)
+            s.close()
+            self.assertTrue(served.wait(8), "the request is over")
+            time.sleep(0.2)
+
+    def test_a_page_closed_while_it_waits_is_not_logged(self):
+        self.close_while_waiting()
+        self.assertEqual(self.lines, [])
+
+    def test_every_way_a_page_can_go_away_is_quiet(self):
+        for exc in (ssl.SSLEOFError(8, "EOF occurred in violation of protocol"), ssl.SSLZeroReturnError(6, "closed"), BrokenPipeError(32, "x"), ConnectionResetError(104, "x")):
+            for name in ("_do_get", "_do_post"):
+                with unittest.mock.patch.object(nm.Handler, name, side_effect=exc):
+                    handler = nm.Handler.__new__(nm.Handler)
+                    handler.close_connection, handler.command, handler.path = False, "GET", "/api/status"
+                    getattr(handler, name.replace("_do_get", "do_GET").replace("_do_post", "do_POST"))()
+                    self.assertTrue(handler.close_connection)
+        self.assertEqual(self.lines, [])
+
+    def test_a_real_error_is_still_logged(self):
+        with unittest.mock.patch.object(nm, "_status_view", side_effect=RuntimeError("boom")):
+            s = self.connect()
+            s.sendall(b"GET /api/status HTTP/1.1\r\nHost: x\r\n\r\n")
+            self.assertIn(b" 500 ", s.recv(4000))
+            s.close()
+        self.assertEqual([(lv, m.split(" (")[0]) for lv, m in self.lines], [("err", "Request GET /api/status failed: RuntimeError: boom")])
+
+    def test_a_certificate_that_is_not_known_yet_is_said_in_plain_words(self):
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.connect(verify=True)
+        self.wait_for(lambda: self.lines, "the line")
+        self.assertEqual(len(self.lines), 1)
+        level, text = self.lines[0]
+        self.assertEqual(level, "info")
+        self.assertTrue(text.startswith("127.0.0.1 did not know this page's certificate at first. This is normal"), text)
+        self.assertNotIn("SSL", text)
+
+    def test_http_on_the_https_port_is_said_in_plain_words(self):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.wait_for(lambda: self.lines, "the line")
+        s.close()
+        self.assertEqual(self.lines, [("info", "127.0.0.1 asked with http, and this page answers only https")])
+
+    def test_any_other_connection_error_keeps_its_words(self):
+        for exc in (ssl.SSLError(1, "[SSL: NO_SHARED_CIPHER] no shared cipher"), ValueError("odd")):
+            self.lines.clear()
+            try:
+                raise exc
+            except Exception:
+                self.httpd.handle_error(None, ("192.0.2.7", 1))
+            self.assertEqual(self.lines, [("warn", "Request error from 192.0.2.7: %s" % exc)])
 
 
 class PageSpeed(unittest.TestCase):
