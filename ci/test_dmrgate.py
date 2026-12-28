@@ -78,7 +78,8 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         self.m = load({"DMRGATE_CONFIG_DIR": self.path("etc"), "DMRGATE_RUN_DIR": self.path("run"),
                        "DMRGATE_STATE_DIR": self.path("state"), "DMRGATE_PROGRAM_DIR": self.path("prog"),
-                       "DMRGATE_UNIT_DIR": self.path("units"), "DMRGATE_NODE_CONF": self.path("asl_dvs.conf")})
+                       "DMRGATE_UNIT_DIR": self.path("units"), "DMRGATE_NODE_CONF": self.path("asl_dvs.conf"),
+                       "INSTMON_LIBRARY_DIR": self.path("library"), "INSTMON_CONFIG_DIR": self.path("suite")})
         self.m.UNIT_DIRS = (self.path("units"),)
         self.m.SYS_DIR = self.path("sys")
         self.m.DEV_DIR = self.path("dev")
@@ -2058,6 +2059,353 @@ class Copies(Base):
             self.assertIn("\n" + self.theirs("sysmon_pi02w", name) + "\n", self.m.PAGE, name)
 
 
+def version(number, extra=""):
+    return ("#!/usr/bin/env python3\nVERSION = \"%s\"\nSERVICE_NAME = \"dmrgate.service\"\n\n\ndef install_service():\n    pass\n\n\n"
+            "def options(parser):\n    parser.add_argument(\"--install\")\n%s" % (number, extra)).encode()
+
+
+class Updated(Base):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.m.LIB_SUBDIRS["dmrgate"]
+        self.asked = []
+        self.git = {}
+        self.stable = {}
+        self.runs = write(self.path("prog", "dmrgate_v0_9_0_20261228.py"), version("0.9.0").decode())
+        self.m.COMP["install_link"] = self.runs
+        self.m._gh_fetch_impl = self.fetch
+        self.m.units_state = lambda: {}
+        self.offer("0.8.0", "0.9.0", "1.0.0")
+
+    def offer(self, *numbers):
+        self.git = {self.name(number): version(number) for number in numbers}
+
+    @staticmethod
+    def name(number):
+        return "dmrgate_v%s_20261228.py" % number.replace(".", "_")
+
+    def fetch(self, url, _limit, head=None):
+        self.asked.append(url.rsplit("/", 1)[-1] + (" head" if head else ""))
+        if url == self.m.GITHUB_API_LIST_URL:
+            return json.dumps([{"type": "file", "name": name, "size": len(data), "sha": self.m._git_blob_id(data)} for name, data in self.git.items()] +
+                              [{"type": "file", "name": "instmon_v2_133_0_20261227.py", "size": 5, "sha": "a" * 40}]).encode()
+        if url == self.m.GITHUB_STABLE_URL:
+            return json.dumps({"tools": self.stable}).encode()
+        data = self.git[url.rsplit("/", 1)[-1]]
+        return data[:head] if head else data
+
+    def do(self, action, **more):
+        code, said = self.m.update_do(dict(more, action=action))
+        end = time.time() + 10
+        while self.m.UPDATE["busy"] and time.time() < end:
+            time.sleep(0.01)
+        return code, self.m.UPDATE["said"] if action in ("check", "update") and code == 200 else said
+
+    def names(self):
+        return [row["name"] for row in self.m.lib_files()]
+
+    def testing(self):
+        self.assertEqual(self.m.update_do({"action": "channel", "channel": "testing"}), (200, "Channel: Testing. Press Check GitHub."))
+
+
+ID_LIST = ("RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n"
+           "3112345,ka1qrm,Dana,Doe,Hartford,Connecticut,United States\n"
+           "1023007,VA3BOC,Hans,,Cornwall,Ontario,Canada\n"
+           "2221234,IK2XYZ,\"Maria, Rosa\",,,,Italy\n"
+           "3112345,W1AW,Again,,,,\n"
+           "0,BAD,,,,,\nabc,BAD1,,,,,\n3112346,<b>x</b>,,,,,\n3112347,W1AB\n"
+           "16777000,ZL9ZZ,\tKiri \u00c4  Q,,Bluff,,New Zealand\n").encode()
+
+
+HOST_LIST = ("#\tDMR_Hosts.txt\n# Name\tDMR-ID\tIP/Hostname\tPassword\tPort #\n"
+             "DMRGateway\t\t\t0000\t127.0.0.1\t\t\t\tnone\t\t62031\nXLX_307\t0000\t72.21.76.154\tpassw0rd\t62030\n"
+             "BM_3102_United_States\t3102\t3102.master.brandmeister.network\tpassw0rd\t62031\nBM_2022_Greece\t2022\t2022.master.brandmeister.network\tpassw0rd\t62031\n"
+             "TGIF_Network\t0000\ttgif.network\tpassw0rd\t62031\nFreeDMR_EU\t2349\tFreeDMReu.gb7fr.org.uk\tpassw0rd\t62031\n"
+             "FD_AmComm_Arkansas       \t31051\t31051.amcomm.network\tPassw0rd\t62031\nHB_IT_ARI-RE_FVG_75\t0000\thblink.arifvg.it\tPASSWORD\t55575\n"
+             "DMR+_IPSC2-SWISS\t335555\t195.225.116.246\tabc\t55555\n"
+             "FD_BAD_PORT\t0\tx.example\tpassw0rd\t99999\nFD_BAD_HOST\t0\t<b>\tpassw0rd\t1\nFD_SHORT\t0\tx.example\n").encode()
+HOST_ROWS = [["3102.master.brandmeister.network:62031", "BrandMeister", "3102 United States", ""], ["2022.master.brandmeister.network:62031", "BrandMeister", "2022 Greece", ""],
+             ["tgif.network:62031", "TGIF", "Network", ""], ["freedmreu.gb7fr.org.uk:62031", "FreeDMR", "EU", "passw0rd"], ["31051.amcomm.network:62031", "AmComm", "Arkansas", "Passw0rd"],
+             ["hblink.arifvg.it:55575", "", "IT ARI-RE FVG 75", "PASSWORD"], ["195.225.116.246:55555", "DMR+", "SWISS", ""]]
+
+
+class Ids(Updated):
+    def setUp(self):
+        super().setUp()
+        self.m.IDS_LEAST = self.m.HOSTS_LEAST = 3
+        self.data, self.hosts = ID_LIST, HOST_LIST
+        self.m._gh_fetch_impl = lambda url, limit, head=None: self.asked.append(url) or (self.hosts if url == self.m.HOSTS_URL else self.data)
+        self.m.Watch.read = lambda watch, args: None
+
+    def ids(self, **body):
+        said = self.m.ids_do(body)
+        end = time.time() + 10
+        while self.m.IDS["busy"] and time.time() < end:
+            time.sleep(0.01)
+        return said
+
+    def test_the_list_is_sorted_and_every_id_is_found(self):
+        self.assertEqual((self.m.ids_find(3112345), self.m.ids_view()["count"], self.m.ids_view()["at"]), (None, 0, 0))
+        self.assertEqual(self.ids(action="get"), (200, "Getting the lists from pistar.uk and radioid.net."))
+        self.assertEqual((self.m.ids_view()["said"], self.m.ids_view()["count"], self.asked), ("7 servers and 4 user IDs are here.", 4, ["https://www.pistar.uk/downloads/DMR_Hosts.txt", "https://radioid.net/static/user.csv"]))
+        self.assertEqual([self.m.ids_find(number) for number in (1023007, 2221234, 3112345, 16777000, 1, 3112346, 16777215)],
+                         [("VA3BOC", "Hans", "Cornwall, Ontario"), ("IK2XYZ", "Maria, Rosa", "Italy"), ("KA1QRM", "Dana", "Hartford, Connecticut"), ("ZL9ZZ", "Kiri \u00c4 Q", "Bluff"), None, None, None])
+        self.data = b"RADIO_ID,CALLSIGN,FIRST_NAME,CITY,STATE,COUNTRY\n" + b"".join(b"%d,W%dAB,N%d,,,\n" % (n * 7, n % 10, n) for n in range(100, 1500))
+        self.ids(action="get")
+        self.assertEqual([n for n in range(100, 1500) if self.m.ids_find(n * 7) != ("W%dAB" % (n % 10), "N%d" % n, "") or self.m.ids_find(n * 7 + 1)], [])
+        self.assertEqual(os.stat(self.m.IDS_PATH).st_mode & 0o777, 0o644)
+
+    def test_a_wrong_answer_leaves_the_old_list(self):
+        self.ids(action="get")
+        for data in (b"", b"<html>busy</html>", ID_LIST.replace(b"CALLSIGN", b"NAME"), ID_LIST[:120], b"\x00" * 50):
+            self.data = data
+            self.ids(action="get")
+            self.assertEqual((self.m.ids_view()["said"], self.m.ids_view()["tone"], self.m.ids_view()["count"]), ("7 servers are here. Not updated, radioid.net: what arrived is not the list of user IDs.", "bad", 4))
+
+        self.hosts = b"<html>busy</html>"
+        self.data = ID_LIST
+        self.ids(action="get")
+        self.assertEqual((self.m.ids_view()["said"], self.m.hosts_now()), ("4 user IDs are here. Not updated, pistar.uk: what arrived is not the list of servers.", HOST_ROWS))
+
+        def fail(url, _limit, head=None):
+            raise self.m.GhRejected("%s was not found on GitHub (HTTP 404) -- check the repo name and branch" % url.rsplit("/", 1)[-1])
+        self.m._gh_fetch_impl = fail
+        self.ids(action="get")
+        self.assertEqual(self.m.ids_view()["said"], "Not updated, pistar.uk: DMR_Hosts.txt was not found on pistar.uk (HTTP 404). Not updated, radioid.net: user.csv was not found on radioid.net (HTTP 404).")
+        self.assertEqual(self.m.ids_find(1023007)[0], "VA3BOC")
+
+    def test_the_servers_of_each_network(self):
+        self.fill()
+        mark = self.m.lists_mark(self.m.settings_now())
+        self.assertEqual((self.m.settings_view()["hosts"], self.m.ids_view()["hosts"], self.m.ids_view()["nets"]), ([], 0, []))
+        self.ids(action="get")
+        self.assertEqual(self.m.settings_view()["hosts"], HOST_ROWS)
+        self.assertEqual((self.m.ids_view()["hosts"], self.m.ids_view()["nets"]), (7, [("BrandMeister", 2), ("AmComm", 1), ("DMR+", 1), ("FreeDMR", 1), ("TGIF", 1), ("Others", 1)]))
+        self.assertNotEqual(self.m.lists_mark(self.m.settings_now()), mark)
+        for address, _net, label, word in HOST_ROWS[3:6]:
+            self.assertEqual(self.m.save_net({"action": "save", "net": {"name": label[:24], "address": address, "password": word, "prefix": self.m.free_prefix(self.m.settings_now()["nets"])}})[0], 200)
+        self.ids(action="remove")
+        self.assertEqual((self.m.settings_view()["hosts"], self.m.lists_mark(dict(self.m.settings_now(), nets=[])) != mark), ([], True))
+
+    def test_calls_show_their_call_sign_and_name(self):
+        self.fill()
+        self.ids(action="get")
+        self.m.units_state = lambda: {"mmdvmhost.service": {"active": "active", "found": True, "text": "Running", "tone": "ok"}}
+        self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
+        now = self.m.status_view()["now"]
+        self.assertEqual((now["from"], now["id"], now["name"], now["where"]), ("KA1QRM", "3112345", "Dana", "Hartford, Connecticut"))
+        self.assertEqual([self.m.ids_who(text) for text in ("311234501", "W1AW", "12", "", "999999999")], [("KA1QRM", "Dana", "Hartford, Connecticut"), None, None, None, None])
+        self.assertEqual(self.ids(action="remove"), (200, "The lists are removed."))
+        now = self.m.status_view()["now"]
+        self.assertEqual((now["from"], "id" in now, self.m.ids_view()["count"]), ("3112345", False, 0))
+        self.assertEqual(self.ids(action="remove")[0], 200)
+
+    def test_the_daily_update_waits_for_the_night_and_for_quiet(self):
+        due, hour = self.m.ids_due, [3]
+        self.fill()
+        self.m.time = unittest.mock.Mock(wraps=time, localtime=lambda now=None: time.struct_time((2026, 12, 28, hour[0], 0, 0, 0, 1, 0)))
+        self.assertFalse(due())
+        self.ids(action="get")
+        self.assertFalse(due())
+        self.m.IDS["tried"] = float("-inf")
+        aged = lambda hours: os.utime(self.m.IDS_PATH, (time.time() - hours * 3600,) * 2)
+        self.assertFalse(due())
+        aged(21)
+        self.assertTrue(due())
+        hour[0] = 14
+        self.assertFalse(due())
+        aged(37)
+        self.assertTrue(due())
+        self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
+        self.assertFalse(due())
+        self.m.WATCH.feed("mmdvmhost.service", time.time(), ENDED)
+        self.assertFalse(due())
+        self.m.IDS_QUIET_SEC = 0
+        self.assertTrue(due())
+        self.assertEqual(self.ids(action="daily", on=False), (200, "The lists stay as they are until you press Update."))
+        self.assertEqual((due(), json.loads(read(self.m.CONF_PATH))["ids_daily"], self.m.ids_view()["daily"]), (False, False, False))
+        self.ids(action="daily", on=True)
+        self.asked.clear()
+        self.m.ids_keep()
+        self.assertEqual((bool(self.asked) or self.m.IDS["busy"], due()), (True, False))
+        for body in ({}, {"action": "daily"}, {"action": "daily", "on": 1}, {"action": "x"}):
+            self.assertEqual(self.m.ids_do(body), (400, "Unknown action."))
+
+    def test_one_download_at_a_time(self):
+        self.m.IDS["busy"] = True
+        try:
+            self.assertEqual([self.m.ids_do({"action": what})[0] for what in ("get", "remove")], [409, 409])
+        finally:
+            self.m.IDS["busy"] = False
+
+
+class Updates(Updated):
+    def test_stable_is_the_start_and_says_when_there_is_nothing(self):
+        view = self.m.update_view()
+        self.assertEqual((view["channel"], view["follows"], view["found"], view["files"], view["bar"], view["swap"]["running"]), ("stable", False, None, [], None, False))
+        self.assertEqual(self.do("check"), (200, "No stable version on GitHub yet. The Testing channel has the newest one."))
+        self.assertEqual(self.do("update")[1], "No stable version on GitHub yet. The Testing channel has the newest one.")
+        self.assertEqual((self.names(), set(self.asked)), ([], {"stable.json"}))
+        data = self.git[self.name("0.8.0")]
+        self.stable = {"dmrgate": {"file": self.name("0.8.0"), "blob": self.m._git_blob_id(data), "commit": "b" * 40}}
+        self.assertEqual(self.do("update"), (200, "Downloaded version 0.8.0. Press Install on it to use it."))
+
+    def test_the_channel_is_install_monitor_s_when_it_is_here(self):
+        self.testing()
+        self.assertIn("channel", read(self.m.INSTMON_CONF))
+        self.assertEqual(self.m.update_do({"action": "channel", "channel": "nightly"})[0], 400)
+        write(self.path("units", "instmon.service"), "")
+        self.assertEqual(self.m.update_view()["follows"], True)
+        self.assertEqual(self.m.update_do({"action": "channel", "channel": "stable"}), (409, "Install Monitor is on this Pi. Change the channel there."))
+        self.assertEqual(self.m.channel_get(), "testing")
+
+    def test_update_gets_the_newest_and_clears_old_copies(self):
+        self.testing()
+        for number in ("0.6.0", "0.7.0", "0.9.0"):
+            write(os.path.join(self.folder, self.name(number)), version(number).decode())
+        self.assertEqual(self.m.update_do({"action": "lock", "name": self.name("0.6.0"), "locked": True})[0], 200)
+        self.assertEqual(self.do("check"), (200, "Version 1.0.0 is the newest on GitHub."))
+        self.assertEqual(self.m.update_view()["found"], {"version": "1.0.0", "text": "Update available", "tone": "warn"})
+        self.asked.clear()
+        self.assertEqual(self.do("update"), (200, "Downloaded version 1.0.0. Press Install on it to use it. Deleted the old copy %s." % self.name("0.7.0")))
+        self.assertEqual(self.asked, [self.name("1.0.0")])
+        self.assertEqual([(row["version"], row["installed"], row["locked"], row["old"]) for row in self.m.lib_files()],
+                         [("1.0.0", False, False, False), ("0.9.0", True, False, False), ("0.6.0", False, True, True)])
+        self.assertEqual(self.m.update_view()["found"], {"version": "1.0.0", "text": "In the library, not installed", "tone": "warn"})
+        self.assertEqual(self.do("update"), (200, "Version 1.0.0 is in the library already. Press Install on it to use it."))
+        self.assertEqual(len(self.asked), 1)
+        self.m.UPDATE["fresh"] -= self.m.GH_FRESH_SEC
+        self.do("update")
+        self.assertEqual(self.asked[1], self.m.GITHUB_API_LIST_URL.rsplit("/", 1)[-1])
+        os.rename(os.path.join(self.folder, self.name("1.0.0")), os.path.join(self.folder, self.name("1.1.0")))
+        write(os.path.join(self.folder, self.name("1.1.0")), version("1.1.0").decode())
+        self.assertEqual(self.do("update"), (200, "The library has version 1.1.0, newer than GitHub's 1.0.0. Nothing was replaced."))
+
+    def test_a_wrong_download_is_not_kept(self):
+        self.testing()
+        name = self.name("1.0.0")
+        for data, why in ((version("1.0.0", "print(\n"), r"line 12: SyntaxError: .* was never closed\.$"), (version("1.0.0").replace(b"dmrgate.service", b"instmon.service"), "it is not a version of DMR_1701_Gateway")):
+            self.git[name] = data
+            self.assertRegex(self.do("update")[1], "^Not updated: .*" + why)
+            self.assertEqual((self.names(), self.m.UPDATE["tone"]), ([], "bad"))
+        for data, why in ((b"\xff" + version("1.0.0"), "it is not a text file"), (version("1.1.0"), "it says it is version 1.1.0")):
+            with self.assertRaisesRegex(self.m.GhRejected, why):
+                self.m.file_checked(name, data, {"blob": self.m._git_blob_id(data), "version": "1.0.0"})
+        self.git[name] = version("1.0.0")
+        self.do("check")
+        real, self.fetch = self.fetch, None
+        self.m._gh_fetch_impl = lambda url, limit, head=None: real(url, limit, head) + b"#"
+        self.assertEqual(self.do("update"), (200, "Not updated: the download does not match the file GitHub listed. Press Check GitHub again."))
+
+        def down(_url, _limit, head=None):
+            raise self.m.GhRejected("could not reach GitHub")
+        self.m._gh_fetch_impl = down
+        self.assertEqual(self.do("check"), (200, "Not updated: could not reach GitHub."))
+        self.assertEqual(self.names(), [])
+
+    def test_only_one_thing_at_a_time(self):
+        self.m.UPDATE["busy"] = "check"
+        try:
+            for body in ({"action": "check"}, {"action": "update"}, {"action": "channel", "channel": "testing"}):
+                self.assertEqual(self.m.update_do(body), (409, "GitHub is being read already."))
+        finally:
+            self.m.UPDATE["busy"] = ""
+        self.assertEqual(self.m.update_do({"action": "x"}), (400, "Unknown action."))
+
+    def test_lock_and_delete(self):
+        name = self.name("0.7.0")
+        write(os.path.join(self.folder, name), version("0.7.0").decode())
+        self.assertEqual(self.do("lock", name=name, locked=True)[0], 200)
+        self.assertEqual(self.do("delete", name=name), (409, "%s is locked." % name))
+        self.assertEqual(self.do("lock", name=name, locked=False)[0], 400)
+        self.assertEqual(self.do("lock", name=name, locked=False, confirm=True)[0], 200)
+        for bad in ("../" + name + "x", "", None, 5, "/etc/passwd", "dmrgate.json"):
+            self.assertEqual(self.do("delete", name=bad), (404, self.m.NO_FILE))
+        self.assertEqual(self.do("delete", name=name), (200, "Deleted %s." % name))
+        self.assertEqual(self.names(), [])
+
+    def test_a_file_is_changed_by_hand(self):
+        name = self.name("0.7.0")
+        path = write(os.path.join(self.folder, name), version("0.7.0").decode())
+        seen = self.m.lib_view(name)
+        self.assertEqual((seen["text"], seen["path"], seen["exists"]), (version("0.7.0").decode(), path, True))
+        new = version("0.7.0", "    pass\n")
+        self.assertEqual(self.m.lib_save(name, new, seen["mark"])[0], 200)
+        for data, mark, why in ((new, seen["mark"], "changed after you opened it"), (new + b"(", self.m.lib_view(name)["mark"], r"^Line \d+: SyntaxError: .*\. Nothing was saved\.$")):
+            with self.assertRaisesRegex(self.m.SettingsError, why):
+                self.m.lib_save(name, data, mark)
+        self.do("lock", name=name, locked=True)
+        with self.assertRaisesRegex(self.m.SettingsError, "is locked"):
+            self.m.lib_save(name, version("0.7.0"), self.m.lib_view(name)["mark"])
+        self.assertEqual(read(path), new.decode())
+        self.assertEqual(self.m.lib_save("notes.py", b"x", "")[0], 400)
+        self.assertEqual(self.m.lib_save(name, b"x", "")[0], 409)
+        self.assertEqual(self.m.lib_save(self.name("0.5.0"), version("0.5.0"), "")[0], 200)
+
+    def test_an_install_is_a_job_of_its_own(self):
+        name = self.name("1.0.0")
+        path = write(os.path.join(self.folder, name), version("1.0.0").decode())
+        write(os.path.join(self.folder, self.name("0.2.0")), "VERSION = \"0.2.0\"\n")
+        asked = []
+        self.m.unit_spawn = lambda *args: asked.append(args) or ""
+        self.assertEqual(self.do("install", name="nothing.py"), (404, self.m.NO_FILE))
+        self.assertEqual(self.do("install", name=self.name("0.2.0")), (409, "%s was not installed: it is not a version of DMR_1701_Gateway." % self.name("0.2.0")))
+        self.m.job_save(dict(self.m._job_blank(), running=True, pid=os.getpid(), started=time.time()))
+        real, self.m._pid_is_job = self.m._pid_is_job, lambda _pid, _word=b"": True
+        self.assertIn("being built", self.do("install", name=name)[1])
+        self.m.job_save(self.m._job_blank())
+        self.assertEqual(asked, [])
+        self.assertEqual(self.do("install", name=name), (200, "Installing version 1.0.0. This page restarts."))
+        self.assertEqual(asked, [("dmrgate-update", "--swap", path)])
+        self.assertEqual(self.do("install", name=name), (409, "An install is running."))
+        self.assertEqual(self.m.job_start("install"), (409, "This page is being updated. Try again in a minute or two."))
+        self.m._pid_is_job = real
+        self.m.swap_save(dict(self.m.swap_now(), running=True, pid=1))
+        self.assertEqual((self.m.swap_now()["running"], self.m.swap_now()["message"]), (False, "The install stopped before it finished."))
+        self.m.unit_spawn = lambda *args: "no systemd-run"
+        self.assertEqual((self.do("install", name=name), self.m.swap_now()["running"]), ((500, "no systemd-run"), False))
+
+    def swap(self, *results):
+        path = write(os.path.join(self.folder, self.name("1.0.0")), version("1.0.0").decode())
+        self.m.swap_save(dict(self.m.swap_blank(), running=True, version="1.0.0"))
+        ran, left = [], list(results)
+        self.m.stream_job = lambda argv, say, _status, timeout=0: ran.append(argv[1:]) or say("installer output") or left[0][0]
+        self.m.page_steady = lambda: left.pop(0)[1]
+        if results[0][0]:
+            self.m.page_steady = lambda: ""
+            self.m.stream_job = lambda argv, say, _status, timeout=0: ran.append(argv[1:]) or left.pop(0)[0]
+        code = self.m.swap_job(path)
+        return code, [os.path.basename(argv[0]) + " " + argv[1] for argv in ran], self.m.swap_now()
+
+    def test_a_good_version_stays(self):
+        code, ran, now = self.swap((0, ""))
+        self.assertEqual((code, ran, now["ok"], now["running"], now["message"]), (0, [self.name("1.0.0") + " --install"], True, False, "Version 1.0.0 is installed and running."))
+        self.assertIn(self.name("0.9.0"), self.names())
+        self.assertIn("installer output", read(self.m.step_log("update")))
+
+    def test_a_bad_version_is_put_back(self):
+        both = [self.name("1.0.0") + " --install", self.name("0.9.0") + " --install"]
+        code, ran, now = self.swap((0, "the page stopped again"), (0, ""))
+        self.assertEqual((code, ran, now["message"]), (1, both, "Version 1.0.0 did not work: the page stopped again. The old version is back."))
+        code, ran, now = self.swap((3, ""), (0, ""))
+        self.assertEqual((code, ran, now["message"]), (1, both, "Version 1.0.0 did not work: its installer ended with error 3. The old version is back."))
+        code, ran, now = self.swap((0, "the page did not come up"), (0, "the page did not come up"))
+        self.assertIn("the old version did not come back either", now["message"])
+
+    def test_steady_means_the_same_program_goes_on_answering(self):
+        clock = [0]
+        self.m.time = unittest.mock.Mock(wraps=time, monotonic=lambda: clock[0], sleep=lambda secs: clock.__setitem__(0, clock[0] + secs))
+        pids, answers = ["7"], [True]
+        self.m.service_pid = lambda: pids[0] if len(pids) == 1 else pids.pop(0)
+        self.m.page_answers = lambda: answers[0]
+        self.assertEqual((self.m.page_steady(), clock[0]), ("", self.m.SWAP_STEADY_SEC))
+        pids[:] = ["7", "7", "7", "8"]
+        self.assertEqual(self.m.page_steady(), "the page stopped again")
+        answers[0] = False
+        self.assertEqual(self.m.page_steady(), "the page did not come up")
+        self.assertEqual(self.m._systemctl("show", "x").returncode, 0)
+
+
 class Web(Base):
     def setUp(self):
         super().setUp()
@@ -2090,8 +2438,30 @@ class Web(Base):
                 self.assertEqual(self.call("POST", path, {}, auth=False)[0], 401, path)
             self.assertEqual(self.call("POST", path, {}, xhr=False)[0], 403, path)
 
+    def test_the_library_routes(self):
+        name = Updated.name("0.7.0")
+        up = "/api/library/upload?name=" + name
+        self.assertEqual(self.call("POST", up, version("0.7.0"), auth=False)[0], 401)
+        self.assertEqual(self.call("POST", up, version("0.7.0"), xhr=False)[0], 403)
+        self.assertEqual(self.call("POST", up, b"")[0], 400)
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=20)) as conn:
+            conn.putrequest("POST", up)
+            for key, value in (("Cookie", "asl_dvs_session=good"), ("X-Requested-With", "XMLHttpRequest"), ("Content-Length", str(self.m.MAX_UPLOAD_BYTES + 1))):
+                conn.putheader(key, value)
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 400)
+        self.assertEqual(self.m.lib_files(), [])
+        self.assertEqual(self.call("POST", up, version("0.7.0"))[1]["ok"], True)
+        self.assertEqual(self.call("GET", "/api/library/download?name=" + name), (200, version("0.7.0")))
+        self.assertEqual(self.call("GET", "/api/library/file?name=" + name)[1]["text"], version("0.7.0").decode())
+        for bad in ("", "../../etc/passwd", "x.py", "%00"):
+            self.assertEqual(self.call("GET", "/api/library/download?name=" + bad)[0], 404)
+            self.assertEqual(self.call("GET", "/api/library/file?name=" + bad)[0], 400)
+        self.assertEqual(self.call("POST", "/api/update", {"action": "delete", "name": name})[1], {"ok": True, "message": "Deleted %s." % name})
+        self.assertEqual(self.call("GET", "/api/install/log?step=update")[0], 200)
+
     def test_views_answer(self):
-        for path in ("/api/status", "/api/settings", "/api/system", "/api/log?which=page", "/api/install/log?step=host", "/api/install/plan", "/api/heard", "/api/heard?all=1", "/api/files", "/api/file?name=dmrgate.json"):
+        for path in ("/api/status", "/api/settings", "/api/system", "/api/log?which=page", "/api/install/log?step=host", "/api/install/plan", "/api/heard", "/api/heard?all=1", "/api/files", "/api/ids", "/api/file?name=dmrgate.json"):
             code, reply = self.call("GET", path)
             self.assertEqual((code, reply["ok"]), (200, True), path)
         self.assertEqual(self.call("GET", "/api/log?which=zz")[0], 400)
@@ -2154,7 +2524,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     const page = await browser.newPage({ viewport: { width: w, height: h } });
     page.setDefaultTimeout(8000);
     page.on("pageerror", (e) => out.errors.push(String(e)));
-    page.on("console", (m) => { if (m.type() === "error" && !/status of 400/.test(m.text())) out.errors.push(m.text()); });
+    page.on("console", (m) => { if (m.type() === "error" && !/status of 400/.test(m.text()) && !(/status of 409/.test(m.text()) && /tune$/.test(m.location().url))) out.errors.push(m.text()); });
     await page.goto(input.url);
     await page.waitForSelector("#favs .fav");
     out.first = await page.evaluate(() => document.querySelector("nav [aria-selected=true]").id);
@@ -2199,15 +2569,19 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.saved = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).radio.power);
     }
     if (w === 1280) {
-      const said = async (work) => { await page.evaluate(() => { document.getElementById("toast").hidden = true; }); await work(); await page.waitForSelector("#toast:not([hidden])"); return page.textContent("#toast"); };
+      const said = async (work) => { await page.evaluate(() => { document.getElementById("toast").hidden = true; }); await work(); await page.waitForFunction(() => { const t = document.getElementById("toast"); return !t.hidden && !/^(Tuning|Disconnecting)/.test(t.textContent); }); return page.textContent("#toast"); };
       const card = (name) => page.locator("#nets .card", { has: page.locator("[data-net='" + name + "']") });
       const names = (name) => card(name).locator(".slot:not(.blank)").evaluateAll((x) => x.map((r) => [...r.querySelectorAll("input")].map((n) => n.value).join(" ")));
       const field = (what) => page.getByLabel(what, { exact: true });
       await page.click("#tab-gateway");
       out.air = await page.textContent("#air");
       out.path = await page.$$eval(".stop", (x) => x.map((n) => n.textContent));
-      const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > *", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
+      const list = async () => [await page.inputValue("#tnet"), ...await page.$$eval("#favs > :not(.blank)", (x) => x.map((n) => n.className === "fav" ? n.textContent : "(" + n.textContent + ")"))];
       out.lists = [await list()];
+      out.favrows = await page.evaluate(() => {
+        const box = document.getElementById("favs"), cards = [...document.querySelectorAll("#picks > *")].map((n) => n.getBoundingClientRect()), rows = [...box.children].map((n) => n.getBoundingClientRect());
+        return [rows.length, new Set(rows.map((r) => r.width + "x" + r.height)).size, Math.abs(cards[0].height - cards[1].height) < 1, cards[0].top === cards[1].top, box.scrollHeight > box.clientHeight, getComputedStyle(box).overflowY === "scroll"];
+      });
       await page.selectOption("#tnet", "TGIF");
       out.lists.push(await list());
       await page.waitForTimeout(3500);
@@ -2217,8 +2591,11 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.pend = await page.textContent("#pend");
       out.quiet = await page.textContent("#path");
       await page.selectOption("#tnet", "BrandMeister");
+      await page.evaluate(() => { document.getElementById("favs").scrollTop = 60; document.getElementById("favs").firstChild.id = "olddrawing"; });
       await page.type("#tnum", "31x48");
       out.typedtg = await said(() => page.press("#tnum", "Enter"));
+      await page.waitForSelector("#olddrawing", { state: "detached" });
+      out.favstay = await page.evaluate(() => document.getElementById("favs").scrollTop);
       out.start = [await said(() => page.click("#tstart")), await page.textContent("#tstart"), await page.isHidden("#pend")];
       const size = page.viewportSize();
       await page.setViewportSize({ width: size.width, height: await page.evaluate(() => Math.ceil(document.getElementById("tstart").getBoundingClientRect().bottom + scrollY) + 20) });
@@ -2226,7 +2603,19 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await said(() => page.click("#tstart"));
       out.clear = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(), t = at("toast"), b = at("tstart"); return [b.top > 0 && b.bottom < innerHeight, t.bottom <= b.top && t.top >= 8, innerHeight - b.bottom < 60]; });
       await page.setViewportSize(size);
-      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); return at("tstart").bottom <= at("toff").top; });
+      out.above = await page.evaluate(() => { const at = (id) => document.getElementById(id).getBoundingClientRect(); const off = at("toff"), net = at("tnet"); return [off.top >= net.bottom && off.top - net.bottom < 12, Math.abs(off.left - net.left) < 1 && Math.abs(off.width - net.width) < 1, off.bottom <= at("favs").top]; });
+      const off = (is) => page.waitForFunction((want) => document.getElementById("toff").disabled === want, is);
+      await page.click("#tnet");
+      await off(true);
+      await page.waitForTimeout(1200);
+      out.listopen = await page.isDisabled("#toff");
+      await page.keyboard.press("Escape");
+      await off(false);
+      await page.focus("#tnet");
+      await page.keyboard.press("Space");
+      await off(true);
+      await page.keyboard.press("Enter");
+      await off(false);
       await page.click("#toff");
       await page.waitForFunction(() => document.querySelector("#toast").textContent === "Keyed up." && /^Disconnected/.test(document.querySelector("#pend").textContent));
       out.off = [await page.textContent("#pend"), await page.textContent("#path")];
@@ -2569,6 +2958,150 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 """
 
 
+IDS_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], spill: {} };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForFunction(() => document.querySelector("#airwho").textContent === "3112345");
+  await page.click("#tab-edit");
+  await page.waitForSelector("#idfacts dd");
+  const facts = () => page.$$eval("#idfacts div", (x) => x.map((n) => n.children[0].textContent + ": " + n.children[1].textContent));
+  const saidIs = (text) => page.waitForFunction((t) => document.querySelector("#idsaid").textContent.includes(t), text);
+  out.start = [await facts(), await page.textContent("#idget"), await page.isDisabled("#iddrop")];
+  out.order = await page.$$eval("#p-edit > section h2", (x) => x.map((n) => n.textContent));
+  await page.click("#idget");
+  await page.waitForSelector("#idbar:not([hidden])");
+  out.bar = [await page.textContent("#idbar p"), await page.isDisabled("#idget")];
+  await saidIs("7 servers and 4 user IDs are here.");
+  out.have = [(await facts()).slice(0, 3).join("; "), await page.textContent("#idget"), await page.isDisabled("#iddrop")];
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    out.spill[width] = await page.evaluate(() => { const c = document.querySelector("#idcard").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#idcard *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.right > c.right + 1 || b.left < c.left - 1); }).length]; });
+  }
+  await page.waitForFunction(() => document.querySelectorAll("#servers option").length > 5);
+  const options = () => page.$$eval("#servers option", (x) => x.map((n) => n.value + " " + n.label));
+  const form = () => page.evaluate(() => [document.querySelector("#nname").value, document.querySelector("#nword").value, /came with the server list/.test(document.querySelector("#wordnote").textContent)]);
+  await page.click("#nadd");
+  out.all = (await options()).length;
+  await page.fill("#nname", "BrandMeister 2");
+  out.bm = await options();
+  await page.fill("#naddr", "2022.master.brandmeister.network");
+  out.form = [await form()];
+  await page.fill("#nname", "");
+  await page.fill("#naddr", "freedmreu.gb7fr.org.uk");
+  out.form.push(await form());
+  await page.fill("#nname", "");
+  await page.fill("#naddr", "hblink.arifvg.it:55575");
+  out.form.push(await form());
+  await page.fill("#nword", "my own word");
+  await page.fill("#naddr", "31051.amcomm.network");
+  out.form.push(await form());
+  await page.click("#nclose");
+  await page.click("#iddaily button:nth-child(2)");
+  await page.waitForSelector("#iddaily button:nth-child(2)[aria-pressed=true]");
+  out.daily = await page.textContent("#toast");
+  await page.click("#tab-gateway");
+  await page.waitForFunction(() => document.querySelector("#airwho").textContent === "KA1QRM");
+  out.air = [await page.textContent("#airname"), await page.textContent("#calls tr th")];
+  await page.click("#tab-edit");
+  await page.click("#iddrop");
+  await page.click("#askyes");
+  await page.waitForFunction(() => /No list yet/.test(document.querySelector("#idfacts").textContent));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+UPDATES_JS = r"""
+const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+let chromium;
+try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] }); } catch (e) { console.log(JSON.stringify({ skip: "no browser" })); return; }
+  const out = { errors: [], spill: {} };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  page.setDefaultTimeout(9000);
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error" && !/status of 40[09]/.test(m.text())) out.errors.push(m.text()); });
+  await page.goto(input.url);
+  await page.waitForSelector("#favs > *");
+  await page.click("#tab-system");
+  await page.waitForSelector("#upfacts dd");
+  const lib = (what) => page.locator("[data-lib='" + what + "']");
+  const facts = () => page.$$eval("#upfacts div", (x) => x.map((n) => n.children[0].textContent + ": " + n.children[1].textContent));
+  const saidIs = (text) => page.waitForFunction((t) => document.querySelector("#upsaid").textContent.includes(t), text);
+  out.order = await page.$$eval("#p-system .side h2", (x) => x.map((n) => n.textContent));
+  out.start = [await facts(), await page.isVisible("#uplib"), await page.$$eval("#upchan button", (x) => x.map((n) => n.textContent + " " + n.getAttribute("aria-pressed")))];
+  await page.click("#upchan button:nth-child(2)");
+  await page.click("#askyes");
+  await page.waitForSelector("#upchan button:nth-child(2)[aria-pressed=true]");
+  await page.click("#upcheck");
+  await saidIs("Version 1.0.0 is the newest on GitHub.");
+  out.found = (await facts()).slice(0, 3);
+  await page.click("#upget");
+  await saidIs("Downloaded version 1.0.0");
+  await page.waitForSelector("#uplib", { state: "visible" });
+  const rows = () => page.$$eval("#uprows .lib", (x) => x.map((n) => [...n.querySelectorAll("b, .step-actions > *")].map((b) => b.textContent + (b.disabled ? " off" : "")).join("|")));
+  out.rows = [await rows()];
+  await lib("Lock " + input.file).click();
+  await page.waitForSelector("[data-lib='Unlock " + input.file + "']");
+  out.rows.push(await rows());
+  await lib("Unlock " + input.file).click();
+  await page.click("#askyes");
+  await page.waitForSelector("[data-lib='Lock " + input.file + "']");
+  const [got] = await Promise.all([page.waitForEvent("download"), page.click("a[download='" + input.file + "']")]);
+  out.got = [got.suggestedFilename(), require("fs").statSync(await got.path()).size];
+  await lib("Edit " + input.file).click();
+  await page.waitForSelector("#uf-overlay:not([hidden])");
+  const text = await page.inputValue("#uf-textarea");
+  await page.fill("#uf-textarea", text + "print(\n");
+  await page.click("#uf-save");
+  await page.click("#askyes");
+  await page.waitForSelector("#uf-status.bad");
+  out.edit = [await page.textContent("#uf-status"), await page.evaluate(() => document.activeElement.id)];
+  await page.fill("#uf-textarea", text + "    pass\n");
+  await page.click("#uf-save");
+  out.ask = await page.textContent("#askp");
+  await page.click("#askyes");
+  await page.waitForFunction(() => /^Saved dmrgate/.test(document.querySelector("#toast").textContent));
+  await page.click("#uf-close");
+  out.back = await page.evaluate(() => document.activeElement.dataset.lib);
+  await page.setInputFiles("#upfin", { name: "dmrgate_v0_2_0_20261228.py", mimeType: "text/x-python", buffer: Buffer.from("VERSION = \"0.2.0\"\n") });
+  await page.waitForSelector("[data-lib='Delete dmrgate_v0_2_0_20261228.py']");
+  await page.setInputFiles("#upfin", { name: "notes.py", mimeType: "text/x-python", buffer: Buffer.from("x") }).catch((e) => out.errors.push(String(e)));
+  await page.waitForFunction(() => /look like a dmrgate file/.test(document.querySelector("#toast").textContent));
+  await lib("Delete dmrgate_v0_2_0_20261228.py").click();
+  await page.click("#askyes");
+  await page.waitForFunction(() => document.querySelectorAll("#uprows .lib").length === 1);
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    out.spill[width] = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#upcard *")].filter((n) => { const b = n.getBoundingClientRect(), c = document.querySelector("#upcard").getBoundingClientRect(); return b.width && (b.right > c.right + 1 || b.left < c.left - 1); }).length]);
+  }
+  await lib("Install " + input.file).click();
+  out.warn = await page.textContent("#askp");
+  await page.click("#askyes");
+  await saidIs("Installing version 1.0.0.");
+  await page.waitForFunction(() => /installer output/.test(document.querySelector("#upout").textContent));
+  out.busy = [await page.isDisabled("#upget"), (await rows())[0]];
+  await page.waitForFunction(() => /Version 1\.0\.0 is installed and running\./.test(document.querySelector("#upsaid").textContent));
+  out.path = await page.evaluate(() => [location.pathname + location.hash, document.querySelector("#p-system").hidden, performance.getEntriesByType("navigation")[0].type]);
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 FILES_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
 let chromium;
@@ -2645,6 +3178,78 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
 
 
 class Page(Web):
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_user_ids_card(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m.IDS_LEAST = self.m.HOSTS_LEAST = 3
+        self.m.units_state = lambda: {name: {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True} for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
+        self.m.Watch.read = lambda watch, args: None
+        self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
+
+        def fetch(url, _limit, head=None):
+            if url == self.m.HOSTS_URL:
+                return HOST_LIST
+            self.m._xfer_begin("ids", "user.csv", "downloading")
+            for part in (1, 2):
+                self.m._xfer_bytes(part * 4000000, 17000000)
+                time.sleep(1)
+            self.m._xfer_finish("ids", True)
+            return ID_LIST
+        self.m._gh_fetch_impl = fetch
+        out = self.browse(IDS_JS)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["start"], [["User IDs: No list yet", "Servers: No list yet", "Updated: Never"], "Download", True])
+        self.assertEqual(out["order"][-2:], ["User IDs and servers", "Config files"])
+        self.assertRegex(out["bar"][0], r"^[0-9.]+ MB of 16\.2 MB")
+        self.assertEqual((out["bar"][1], out["have"]), (True, ["User IDs: 4; Servers: 7; Networks: BrandMeister 2, AmComm 1, DMR+ 1, FreeDMR 1, TGIF 1, Others 1", "Update", False]))
+        self.assertGreaterEqual(out["all"], 7)
+        self.assertEqual(out["bm"], ["3102.master.brandmeister.network BrandMeister, 3102 United States", "2022.master.brandmeister.network BrandMeister, 2022 Greece"])
+        self.assertEqual(out["form"], [["BrandMeister 2", "", False], ["FreeDMR", "passw0rd", True], ["IT ARI-RE FVG 75", "PASSWORD", True], ["IT ARI-RE FVG 75", "my own word", False]])
+        self.assertEqual({width: got for width, got in out["spill"].items() if got[0] > 0 or got[1]}, {})
+        self.assertEqual(out["daily"], "The lists stay as they are until you press Update.")
+        self.assertEqual(out["air"], ["Dana, Hartford, Connecticut", "KA1QRM"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_updates_card(self):
+        self.m._check_session = lambda token, touch=True: True
+        self.installed()
+        self.two()
+        self.m._gh_fetch_impl = Updated.fetch.__get__(self)
+        self.asked, self.stable, name = [], {}, Updated.name("1.0.0")
+        self.git = {name: version("1.0.0")}
+        real = self.m.status_view
+
+        def spawn(_unit, _option, _path):
+            write(self.m.step_log("update"), "installer output\n")
+            threading.Thread(target=swap, daemon=True).start()
+            return ""
+
+        def swap():
+            time.sleep(3)
+            self.m._page_cache.clear()
+            self.m.VERSION = "1.0.0"
+            time.sleep(2)
+            self.m.swap_save(dict(self.m.swap_now(), running=False, ok=True, ended=int(time.time()), message="Version 1.0.0 is installed and running."))
+        self.m.unit_spawn = spawn
+        self.m._pid_is_job = lambda pid, word=b"": True
+        self.m.status_view = lambda: dict(real(), version=self.m.VERSION)
+        out = self.browse(UPDATES_JS, file=name)
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(out["order"], ["Network", "SD card", "Updates", "Library", "Power"])
+        self.assertEqual(out["start"], [["This page: Version 0.10.0", "On GitHub: Not checked yet", "Channel: Stable"], False, ["Stable true", "Testing false"]])
+        self.assertEqual(out["found"][1:], ["On GitHub: Version 1.0.0. Not in the library", "Channel: Testing"])
+        self.assertEqual(out["rows"], [["Version 1.0.0|Install|Edit|Download|Delete|Lock"], ["Version 1.0.0Locked|Install|Edit|Download|Delete off|Unlock"]])
+        self.assertEqual(out["got"], [name, len(version("1.0.0"))])
+        self.assertRegex(out["edit"][0], r"^Line \d+: SyntaxError")
+        self.assertEqual((out["edit"][1], out["back"]), ("uf-textarea", "Edit " + name))
+        self.assertIn("does not change until you press Install", out["ask"])
+        self.assertEqual({width: got for width, got in out["spill"].items() if got[0] > 0 or got[1]}, {})
+        self.assertIn("The hotspot stays on the air.", out["warn"])
+        self.assertEqual(out["busy"], [True, "Version 1.0.0|Install off|Edit off|Download|Delete off|Lock off"])
+        self.assertEqual(out["path"], ["/", False, "reload"])
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_every_open_page_follows_a_change_and_shows_node_controller_s_colors(self):
         self.m._check_session = lambda token, touch=True: True
@@ -2848,7 +3453,9 @@ class Page(Web):
         self.m.WATCH.feed("mmdvmhost.service", time.time(), HEARD[3])
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 BrandMeister, Logged into the master successfully")
         self.m.reach_state = lambda host: {"text": "Reachable, 38 ms", "tone": "ok"}
-        self.m.start = lambda body: self.m.KEYED.update(at=time.time()) or (200, "Keyed up.")
+        self.m.key_up = lambda _settings, number=9: sent.append(number)
+        self.m.key_pick = lambda pick: (409, "Nothing was sent: TGIF is not signed in yet.") if pick["net"] == "TGIF" else self.m.KEYED.update(at=time.time()) or (200, "Keyed up.")
+        sent = []
         out = self.browse(PAGE_JS)
         self.assertEqual(out["errors"], [])
         self.assertEqual({k: v for k, v in out["spill"].items() if v}, {})
@@ -2861,7 +3468,7 @@ class Page(Web):
         self.assertEqual(out["first"], "tab-gateway")
         self.assertIn("3112345", out["air"])
         self.assertEqual([text.split("TG 9")[0] for text in out["path"][:1]], ["Your handheld"])
-        self.assertEqual((out["tuned"], out["typedtg"]), tuple("TG %s is picked. Press Start, or key up once on TG 9, to start it." % tg for tg in (31665, 3148)))
+        self.assertEqual((out["tuned"], out["typedtg"], sent), ("Nothing was sent: TGIF is not signed in yet.", "Keyed up.", []))
         self.assertEqual(out["pend"], "TG 31665 Mothership on TGIF is picked. Press Start, or key up once on TG 9, to start it.")
         self.assertEqual(out["off"][0], "Disconnected. This Pi plays nothing from the networks until you pick a talkgroup, or key up on one.")
         self.assertIn("1 of 2 networks signed in, silent until you pick a talkgroup", out["off"][1])
@@ -2869,8 +3476,9 @@ class Page(Web):
         self.assertIn("1 of 2 networks signed in, BrandMeister is quiet", out["quiet"])
         self.assertTrue(out["gap"][0] and out["gap"][1] >= 0, out["gap"])
         self.assertEqual(out["lists"], [["BrandMeister", "3100USA", "93North America", "91Worldwide", "9990Parrot (echo test)"], ["TGIF", "31665Mothership"], ["TGIF", "31665Mothership"]])
+        self.assertEqual((out["favrows"], out["favstay"]), ([10, 1, True, True, True, True], 60))
         self.assertEqual(out["clear"], [True, True, True])
-        self.assertEqual((out["start"], out["above"]), (["Keyed up.", "Start", True], True))
+        self.assertEqual((out["start"], out["above"], out["listopen"]), (["Keyed up.", "Start", True], [True, True, True], True))
         self.assertEqual(out["shut"], [False, "Show"])
         self.assertEqual(out["name"], ["Give it a name, then press Save.", "BrandMeister favorite 5, name"])
         self.assertEqual(out["dirty"], ["Changes not saved yet.", False, "sticky"])
@@ -2901,7 +3509,7 @@ class Page(Web):
         self.assertEqual(len(out["all"]), 6)
         self.assertIn("DL9XYZ Pat | TG 26229 BrandMeister | 0:05", out["all"])
         self.assertIn("Connect to TG 91?", out["asked"])
-        self.assertEqual(out["connected"], "TG 91 is picked. Press Start, or key up once on TG 9, to start it.")
+        self.assertEqual(out["connected"], "Nothing was sent: TGIF is not signed in yet.")
         self.assertEqual(out["nothing"], self.m.NO_RESET)
 
 
@@ -3007,6 +3615,59 @@ class Start(Base):
         for body, said in (({"off": True}, "The disconnect is sent to TGIF."), ({"net": "TGIF", "tg": "31665"}, "Keyed up on TG 31665 on TGIF for you. Leave the handheld on TG 9 to hear it.")):
             self.m.tune(body)
             self.assertEqual(self.m.start({}), (200, said))
+
+    def cycle(self, **body):
+        self.sent.clear()
+        self.calls.clear()
+        self.m._systemctl = lambda *args, timeout=0: self.sent.append(args[0]) or done()
+        code, said = self.m.tune_cycle(dict(body, key=True))
+        return code, said, [step for step in self.sent if step != "show"]
+
+    def test_a_tune_is_disconnect_switch_and_key_up_in_one_press(self):
+        self.pick()
+        self.signed_in()
+        self.assertEqual(self.cycle(net="TGIF", tg="9050"), (200, "Keyed up on TG 9050 on TGIF for you. Leave the handheld on TG 9 to hear it.", [5004000, 9]))
+        self.assertEqual(self.cycle(net="BrandMeister", tg="91"), (200, "Keyed up on TG 91 on BrandMeister for you. Leave the handheld on TG 9 to hear it.", [5004000, "restart", 4000, 9]))
+        self.assertEqual(self.cycle(net="BrandMeister", tg="3100")[2], ["restart", 4000, 9])
+        self.assertEqual(self.cycle(net="TGIF", tg="31665")[2], [4000, "restart", 5004000, 9])
+        self.assertEqual(self.cycle(off=True), (200, "The disconnect is sent to TGIF.", ["restart", 9]))
+        self.assertEqual(self.cycle(net="BrandMeister", tg="91")[2], ["restart", 4000, 9])
+        self.assertFalse(self.m.status_view()["tune"]["pending"])
+
+    def test_a_network_the_handheld_used_is_left_too(self):
+        self.pick()
+        self.net("FreeDMR", password=WORD, prefix=8)
+        self.signed_in()
+        self.says("dmrgateway.service", "FreeDMR, Logged into the master successfully")
+        self.cycle(net="TGIF", tg="9050")
+        self.key("TG 91")
+        self.assertTrue(self.m.keep_net())
+        self.assertEqual(self.cycle(net="FreeDMR", tg="777")[2], [4000, "restart", 5004000, 8004000, 9])
+        self.assertEqual(self.cycle(net="FreeDMR", tg="778")[2], ["restart", 8004000, 9])
+
+    def test_a_tune_that_can_t_key_up_is_still_a_pick(self):
+        self.pick()
+        self.signed_in()
+        for body in ({"net": "TGIF", "tg": "x"}, {"net": "No such", "tg": "91"}, {"net": None, "tg": "91"}, {"net": ["TGIF"], "tg": "91"}):
+            with self.assertRaises(self.m.SettingsError):
+                self.cycle(**body)
+            self.assertEqual(self.sent, [])
+        with self.m.KEY_LOCK:
+            self.assertEqual(self.cycle(net="TGIF", tg="91"), (409, "A start is already on its way.", []))
+        self.on = "inactive"
+        self.assertEqual(self.cycle(net="TGIF", tg="91"), (200, "TG 91 is picked. Press Start, or key up once on TG 9, to start it.", ["restart"]))
+        self.on = "active"
+        self.m.WATCH.nets.clear()
+        self.assertEqual(self.cycle(net="BrandMeister", tg="91")[::2], (409, ["restart"]))
+        self.assertEqual(self.m.tune_now(self.m.settings_now())["tg"], "91")
+        self.sent.clear()
+        self.assertEqual((self.m.tune_cycle({"net": "TGIF", "tg": "9050"})[0], self.sent), (200, ["restart"]))
+
+    def test_a_talkgroup_that_is_busy_already_is_connected(self):
+        self.pick()
+        self.signed_in()
+        self.m.networks_restart = lambda: self.key("TG 9", "received network", end=False) or ""
+        self.assertEqual(self.cycle(net="TGIF", tg="31665")[:2], (200, "TG 31665 on TGIF is connected. Someone is talking on it now."))
 
     def test_a_disconnect_silences_this_pi_until_a_talkgroup_is_used(self):
         self.pick()
@@ -3413,6 +4074,62 @@ class RealGateway(Base):
                 if data.startswith(b"DMRD"):
                     slots.add(data[15] & 0x80)
         self.assertEqual(slots, {0})
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_one_press_is_disconnect_switch_and_key_up_during_a_call(self):
+        host, _gate = self.gateway(WORD, pick=("BrandMeister", "91"))
+        self.wait_net("ok")
+        self.installed()
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in ("mmdvmhost.service", "dmrgateway.service", "dmrgate.service")}
+        over = threading.Event()
+
+        def chat():
+            for n in range(1000):
+                if over.wait(0.06):
+                    return
+                self.master.sock.sendto(dmrd(3112345, 91, count=n % 256), self.master.peer)
+
+        def restart(*args, timeout=0):
+            self.calls.append(args)
+            if args == ("restart", "dmrgateway.service"):
+                self.gate_run.kill()
+                self.gate_run.wait()
+                self.gate_run = self.program("dmrgateway.service", GATEWAY, os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini"))
+            return done()
+        self.m._systemctl = restart
+        self.calls.clear()
+        talk = threading.Thread(target=chat, daemon=True)
+        talk.start()
+        self.addCleanup(talk.join)
+        self.addCleanup(over.set)
+        time.sleep(0.5)
+        self.assertEqual(self.m.tune_cycle({"net": "TGIF", "tg": "9050", "key": True}), (200, "Keyed up on TG 9050 on TGIF for you. Leave the handheld on TG 9 to hear it."))
+        self.until(lambda: len(self.second.seen) == 40, 3)
+        said = [[(int.from_bytes(data[8:11], "big"), data[15] & 0xC0) for data in master.seen] for master in (self.master, self.second)]
+        self.assertEqual(said, [[(4000, 0x80)] * 20, [(4000, 0x80)] * 20 + [(9050, 0x80)] * 20])
+        self.assertEqual([args for args in self.calls if args[0] == "restart"], [("restart", "dmrgateway.service")])
+        time.sleep(1)
+        host.settimeout(0.3)
+        with contextlib.suppress(TimeoutError):
+            while True:
+                host.recv(2048)
+                if over.is_set():
+                    continue
+                over.set()
+        self.assertEqual(self.arrives(host, dmrd(3222222, 9050), self.second), (3222222, 9, False))
+
+    @unittest.skipUnless(os.geteuid() == 0, "needs root")
+    def test_every_network_gets_its_own_disconnect(self):
+        self.gateway(WORD, pick=("TGIF", "9050"))
+        self.wait_net("ok")
+        nets = self.m.settings_now()["nets"]
+        for net, master, other in ((nets[1], self.second, self.master), (nets[0], self.master, self.second)):
+            self.m.send_off(self.m.settings_now(), net)
+            self.until(lambda master=master: len(master.seen) == 20, 3)
+            self.assertEqual(({(int.from_bytes(data[8:11], "big"), data[15] & 0xC0) for data in master.seen}, other.seen), ({(4000, 0x80)}, []))
+            master.seen.clear()
+            time.sleep(1.5)
 
     @unittest.skipUnless(os.geteuid() == 0, "needs root")
     def test_start_is_a_whole_call_on_the_picked_talkgroup(self):

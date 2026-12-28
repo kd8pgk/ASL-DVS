@@ -1,6 +1,61 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_8_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_10_0_20261228.py`. Newest entries first.
+
+## 0.10.0 (2026-12-28)
+
+A **User IDs and servers** card on the Edit tab: calls show who is talking, and a new
+network's server can be picked from a list.
+
+- **Download** gets two lists: the user IDs of radioid.net (about 17 MB, 320,000 IDs), with a
+  progress bar, and the DMR host file of Pi-Star (pistar.uk, 80 KB). A download that stops
+  goes on where it was.
+- **Call signs and names instead of numbers.** The Gateway tab shows the call sign for each
+  DMR ID, and for the call on the air also the name and place. The Last Heard tab fills in
+  the names the networks leave out.
+- **Servers to pick from.** The Server box of Add a network offers about 340 servers, and
+  only the picked network's when the Name box holds one of BrandMeister, TGIF, FreeDMR,
+  FreeSTAR, ADN, AmComm, Ham United, QuadNet or DMR+. Picking one fills in its port, its name
+  if that is empty, and the network's shared password if the list has one. BrandMeister and
+  TGIF always need your own password. XLX reflectors are left out.
+- **Update daily** is on: once the lists are here, they are renewed once a day, at night between 2
+  and 6 and only while nobody talks. A Pi that is off at night gets it later. **Only when I
+  press** turns this off.
+- **Remove** deletes both lists. The page shows DMR IDs as numbers again; your networks stay.
+- An answer that is not the list is refused and the old list stays. If one list fails, the
+  other is still renewed, and the card says why.
+- The user IDs are kept sorted in `/var/lib/asl_dvs/dmrgate/radioid.txt` and read from the card,
+  so they take no memory. The servers are in `DMR_Hosts.txt` in the same folder.
+
+## 0.9.0 (2026-12-28)
+
+One press tunes a talkgroup, Disconnect moved into the Favorites card, the card shows its
+empty places, and an **Updates** card on the System tab.
+
+- **Connect does the whole tune.** Pressing Connect, a favorite or a call on the Last Heard
+  tab sends a disconnect (a call to TG 4000) to the network in use, switches this Pi to the
+  new talkgroup, sends the new network a disconnect and keys up on the talkgroup. Start is
+  no longer needed after a pick. It stays, to do the key-up again.
+- The other networks used since the last disconnect, for example by keying up on them with
+  the handheld, get a disconnect too, one after the other. Each of those takes about 10
+  seconds longer, because the gateway holds its radio side on one network after a call.
+- If the key-up can't be sent (transmit off, the network not signed in), the talkgroup is
+  still picked and the message says what to do. If someone already talks on the new
+  talkgroup, the page says that it is connected and sends nothing.
+- **Disconnect is under the network list** in the Favorites card. It is off while that list
+  is open, so a press next to the list does not disconnect.
+- **The Favorites card shows its empty places** as blank rows of the same size, 10 for each
+  network or as many as the Edit tab has. It is as tall as the Through this gateway card,
+  and its list scrolls, with a scroll bar at the side.
+- **Updates card**, between SD card and Power. It works like this page's card in Install
+  Monitor, with Install Monitor's own functions: **Check GitHub**, **Update** (downloads the
+  newest version into the library), and in the library **Install**, **Edit**, **Download**,
+  **Delete** and **Lock** for each version, and **Upload a file**. Both tools use the same
+  library, `/var/lib/asl_dvs/instmon/library/dmrgate`.
+- **Install puts the old version back** if the new one does not start or stops again within
+  15 seconds. The hotspot stays on the air, and the page reloads by itself afterwards.
+- The Stable or Testing channel follows Install Monitor when it is on the Pi. Without it,
+  the card has its own switch.
 
 ## 0.8.0 (2026-12-28)
 
