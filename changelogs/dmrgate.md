@@ -1,6 +1,33 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_15_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_16_0_20261228.py`. Newest entries first.
+
+## 0.16.0 (2026-12-28)
+
+**DMR2NXDN: NXDN rooms on your DMR handheld.** It is a card on the Edit tab below DMR2YSF, turned off until you
+press Turn on, and it works the same way: search a room, save it as a favorite, then pick it on the Gateway tab.
+
+- **Turning it on** gets the room list (about 230 KB) and the NXDN IDs (about 1.1 MB). Its two programs,
+  NXDNGateway and DMR2NXDN, are built when you press Update on the Install card (about 150 KB of source); the
+  programs that are there already are not built again. The Slow internet switch covers these downloads too.
+- **It uses prefix 9.** Room 22022 is 9022022 on the handheld, and 9000000 leaves the room. A network of yours that
+  had prefix 9 moves to a free one, and the page log says so. With no free prefix it keeps 9, and DMR2NXDN can't
+  be turned on until a network is removed.
+- **The rooms see your NXDN ID** when your call sign is in the public list. Without one they see the last five
+  digits of your DMR ID. The card says which.
+- **DMR2YSF and DMR2NXDN can both be on.** Connect leaves the room you are in and joins the other one.
+- **The page says how the room is doing:** calling, linked, or not answering (told after about a minute; it
+  is called again every 5 seconds).
+- **A caller without a DMR ID** shows with the call sign or number the room sent, not with your own ID.
+- **The System tab** has an NXDN log with Copy, and the two services. Reset and Remove cover NXDN as well.
+- Four small changes are made to the source of the two programs before they are built: NXDNGateway writes in its
+  log when a room is linked and when it stops answering, and tells the room when it stops; DMR2NXDN gives
+  the room's number for an unknown caller, and is signed in again within seconds when it is restarted alone.
+
+**DMR2YSF is as it was.** Its files, services and programs do not change with this version, so a linked room stays
+linked while the page updates.
+
+**The limit of 20 networks** no longer counts DMR2YSF and DMR2NXDN.
 
 ## 0.15.0 (2026-12-28)
 

@@ -25,7 +25,7 @@ import unittest.mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILE = sorted(glob.glob(os.path.join(ROOT, "dmrgate_v*.py")))[-1]
 GATEWAY = os.environ.get("ASL_TEST_DMRGATEWAY", "")
-ROOMS, LINK = os.environ.get("ASL_TEST_YSFGATEWAY", ""), os.environ.get("ASL_TEST_DMR2YSF", "")
+BUILT = {key: os.environ.get(name, "") for key, name in (("ysf", "ASL_TEST_YSFGATEWAY"), ("link", "ASL_TEST_DMR2YSF"), ("nxdn", "ASL_TEST_NXDNGATEWAY"), ("nxlink", "ASL_TEST_DMR2NXDN"))}
 HOST = os.environ.get("ASL_TEST_MMDVMHOST", "")
 GOOD_RADIO = {"freq": "433.550", "cc": 3, "power": 2, "call": "n0call", "id": "1234567", "suffix": "7", "cwid": 15, "limit": 120}
 WORD = 'pa"ss #1;=x'
@@ -119,7 +119,7 @@ class Base(unittest.TestCase):
 
     def older(self):
         self.fresh = self.m.default_settings
-        self.m.default_settings = lambda: dict(self.fresh(), nets=[self.m.bm_net(), self.m.ysf_net(False)])
+        self.m.default_settings = lambda: dict(self.fresh(), nets=[self.m.bm_net(), *[self.m.bridge_net(bridge, False) for bridge in self.m.BRIDGES]])
 
     def fill(self):
         self.m.save_settings({"radio": GOOD_RADIO})
@@ -166,7 +166,7 @@ class Settings(Base):
                                       "cwid": 15, "limit": 120})
         self.assertEqual(s["nets"], [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "url": "",
                                       "prefix": 0, "on": True, "node": ""},
-                                     {"name": "TGIF", "address": "tgif.network:62031", "password": "", "url": "", "prefix": 5, "on": True, "node": ""}, self.m.ysf_net()])
+                                     {"name": "TGIF", "address": "tgif.network:62031", "password": "", "url": "", "prefix": 5, "on": True, "node": ""}, self.m.bridge_net(self.m.YSF), self.m.bridge_net(self.m.NXDN, False)])
         self.assertEqual(self.m.settings_missing(s), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONF_PATH).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.CONFIG_DIR).st_mode), 0o700)
@@ -202,7 +202,7 @@ class Settings(Base):
                                              "favs": [{"num": "31665", "net": "TGIF"}, {"num": "x", "net": "TGIF"}, {"num": "1", "net": "gone"}, None],
                                              "tunes": [{"net": "TGIF", "tg": "31665", "at": 5}, {"tg": "1"}, 4, {"net": "TGIF", "tg": "1", "at": float("nan")}]}))
         s = self.m.load_settings()
-        self.assertEqual([(n["name"], n["on"]) for n in s["nets"]], [("TGIF", True), ("DMR2YSF", False)])
+        self.assertEqual([(n["name"], n["on"]) for n in s["nets"]], [("TGIF", True), ("DMR2YSF", False), ("DMR2NXDN", False)])
         self.assertEqual((s["favs"], s["tunes"]), ([{"label": "TG 31665", "num": "31665", "net": "TGIF"}], [{"net": "TGIF", "tg": "31665", "at": 5}]))
         self.assertEqual((s["radio"]["freq"], s["radio"]["cc"], s["radio"]["call"], s["radio"]["power"], s["server"]["https"]), ("438.800", 4, "", 0, True))
 
@@ -210,9 +210,10 @@ class Settings(Base):
         self.fill()
         self.assertNotIn(json.dumps(WORD)[1:-1], json.dumps(self.m.status_view()))
         rows = self.m.settings_view()["nets"]
-        self.assertEqual([(row["name"], row["ysf"], row["ready"], row["on"], row["has_password"]) for row in rows[1:]], [("TGIF", False, True, True, False), ("DMR2YSF", True, False, True, True)])
+        self.assertEqual([(row["name"], row["rooms"] and row["rooms"]["mode"], row["ready"], row["on"], row["has_password"]) for row in rows[1:]],
+                         [("TGIF", None, True, True, False), ("DMR2YSF", "YSF", False, True, True), ("DMR2NXDN", "NXDN", False, False, True)])
         self.assertEqual(rows[:1], [{"name": "BrandMeister", "address": "3104.master.brandmeister.network:62031", "url": "",
-                                                           "has_password": True, "password": WORD, "prefix": 0, "on": True, "node": False, "ysf": False, "ready": True}])
+                                                           "has_password": True, "password": WORD, "prefix": 0, "on": True, "node": False, "rooms": None, "ready": True}])
 
     def test_empty_password_keeps_the_saved_one_and_forget_drops_it(self):
         self.fill()
@@ -231,7 +232,7 @@ class Settings(Base):
     def test_the_first_version_s_password_is_taken_over(self):
         write(self.m.CONF_PATH, json.dumps({"radio": {"call": "N0CALL", "id": "1234567"}, "bm": {"server": "3103.master.brandmeister.network", "password": WORD}}))
         s = self.m.load_settings()
-        self.assertEqual((s["nets"][0]["address"], s["nets"][0]["password"], len(s["nets"])), ("3103.master.brandmeister.network:62031", WORD, 2))
+        self.assertEqual((s["nets"][0]["address"], s["nets"][0]["password"], len(s["nets"])), ("3103.master.brandmeister.network:62031", WORD, 3))
         self.assertEqual(self.m.settings_missing(s), [])
 
 
@@ -254,16 +255,16 @@ class Networks(Base):
     def test_one_network_without_a_prefix_and_the_others_with_their_own(self):
         self.two()
         self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,5000001,2,1,999999"]})
-        for more, words in (({"prefix": 0}, "BrandMeister already uses no prefix"), ({"prefix": 5}, "Prefix 5 is kept for TGIF"), ({"prefix": 7}, "Prefix 7 is kept for DMR2YSF"),
+        for more, words in (({"prefix": 0}, "BrandMeister already uses no prefix"), ({"prefix": 5}, "Prefix 5 is kept for TGIF"), ({"prefix": 7}, "Prefix 7 is kept for DMR2YSF"), ({"prefix": 9}, "Prefix 9 is kept for DMR2NXDN"),
                             ({"prefix": 8, "password": ""}, "Type the hotspot password for ADN")):
             with self.assertRaisesRegex(self.m.SettingsError, words):
                 self.net("ADN", **dict({"password": "word-of-adn"}, **more))
         with self.assertRaisesRegex(self.m.SettingsError, "tgif is already in the list"):
             self.net("tgif", was="", password="word", prefix=8)
         self.assertEqual(self.m.settings_view()["prefix"], 8)
-        for n, name in enumerate(("ADN", "A", "B", "C", "D", "E", "F")):
-            self.net(name, password="word", prefix=(1, 2, 3, 4, 6, 8, 9)[n])
-        with self.assertRaisesRegex(self.m.SettingsError, "Every prefix is in use.*Prefix 5 is kept for TGIF and 7 for YSF"):
+        for n, name in enumerate(("ADN", "A", "B", "C", "D", "E")):
+            self.net(name, password="word", prefix=(1, 2, 3, 4, 6, 8)[n])
+        with self.assertRaisesRegex(self.m.SettingsError, "Every prefix is in use.*Prefix 5 is kept for TGIF, 7 is kept for DMR2YSF and 9 is kept for DMR2NXDN"):
             self.net("H", password="word")
 
     def three(self):
@@ -277,7 +278,7 @@ class Networks(Base):
 
     def test_the_same_server_has_one_prefix_and_one_sign_in(self):
         self.three()
-        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 5, "TGIF 2": 5, "BM 2": 0, "DMR2YSF": 7})
+        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 5, "TGIF 2": 5, "BM 2": 0, "DMR2YSF": 7, "DMR2NXDN": 9})
         self.assertEqual(self.rules(), {"BrandMeister": ["PassAllTG=2", "PassAllPC=2"], "TGIF": ["TGRewrite=2,5000001,2,1,999999"]})
         self.assertEqual(self.m.settings_view()["prefix"], 8)
         self.installed()
@@ -294,11 +295,11 @@ class Networks(Base):
     def test_a_new_prefix_goes_to_every_network_on_that_server(self):
         self.three()
         self.net("TGIF 2", prefix=8)
-        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 8, "TGIF 2": 8, "BM 2": 0, "DMR2YSF": 7})
+        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 8, "TGIF 2": 8, "BM 2": 0, "DMR2YSF": 7, "DMR2NXDN": 9})
         with self.assertRaisesRegex(self.m.SettingsError, "BrandMeister already uses no prefix. Each server needs its own"):
             self.net("TGIF", prefix=0)
         self.net("TGIF 2", address="prime.example")
-        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 8, "TGIF 2": 5, "BM 2": 0, "DMR2YSF": 7})
+        self.assertEqual(self.prefixes(), {"BrandMeister": 0, "TGIF": 8, "TGIF 2": 5, "BM 2": 0, "DMR2YSF": 7, "DMR2NXDN": 9})
         self.net("TGIF 2", address="tgif.network:62031")
         self.assertEqual(self.prefixes()["TGIF 2"], 8)
         self.net("TGIF 2", address="tgif.network:62030")
@@ -309,22 +310,22 @@ class Networks(Base):
             ("BM Canada", "3104.master.brandmeister.network:62031", 4), ("TGIF", "tgif.network:62031", 5), ("BrandMeister", "3102.master.brandmeister.network:62031", 0),
             ("TGIF 2", "tgif.network:62031", 8), ("ADN", "adn.example:62031", 7))]
         write(self.m.CONF_PATH, json.dumps({"nets": nets, "favs": [{"num": "9050", "net": "TGIF 2", "label": "ECR"}]}))
-        self.assertEqual(self.prefixes(), {"BM Canada": 0, "TGIF": 5, "BrandMeister": 0, "TGIF 2": 5, "ADN": 4, "DMR2YSF": 7})
+        self.assertEqual(self.prefixes(), {"BM Canada": 0, "TGIF": 5, "BrandMeister": 0, "TGIF 2": 5, "ADN": 4, "DMR2YSF": 7, "DMR2NXDN": 9})
         self.assertIn("ADN was moved to prefix 4: prefix 7 is kept for DMR2YSF", self.m.log_view("page"))
         self.assertEqual(self.m.load_settings()["favs"][0]["net"], "TGIF 2")
 
     def test_every_prefix_and_twenty_networks_fit(self):
         self.fill()
         self.net("TGIF", password="word", prefix=5)
-        for n, prefix in enumerate((1, 2, 3, 4, 6, 8, 9)):
+        for n, prefix in enumerate((1, 2, 3, 4, 6, 8)):
             self.net("Net %d" % n, password="word", prefix=prefix)
         with self.assertRaisesRegex(self.m.SettingsError, "Every prefix is in use"):
             self.net("One more", password="word", prefix=0)
-        for n in range(10):
-            self.net("Copy %d" % n, was="", address="net%d.example" % (n % 7), password="word", prefix=0)
+        for n in range(12):
+            self.net("Copy %d" % n, was="", address="net%d.example" % (n % 6), password="word", prefix=0)
         self.assertEqual(self.prefixes()["Copy 3"], 4)
         with self.assertRaisesRegex(self.m.SettingsError, "holds 20 networks"):
-            self.net("Copy 10", was="", address="net1.example", password="word")
+            self.net("Copy 12", was="", address="net1.example", password="word")
 
     def test_a_server_counts_once_on_the_page(self):
         self.three()
@@ -335,7 +336,7 @@ class Networks(Base):
         self.m.WATCH.feed("dmrgateway.service", time.time(), "M: 2026-12-28 12:00:00.000 TGIF, Logged into the master successfully")
         s = self.m.settings_now()
         rows = {net["name"]: (net["state"], net["quiet"], net["shares"]) for net in self.m.net_states(s, up, self.m.WATCH.refresh(180))}
-        self.assertEqual(rows, {"BrandMeister": ("wait", True, ""), "TGIF": ("ok", False, ""), "TGIF 2": ("ok", False, "TGIF"), "BM 2": ("wait", True, "BrandMeister"), "DMR2YSF": ("wait", False, "")})
+        self.assertEqual(rows, {"BrandMeister": ("wait", True, ""), "TGIF": ("ok", False, ""), "TGIF 2": ("ok", False, "TGIF"), "BM 2": ("wait", True, "BrandMeister"), "DMR2YSF": ("wait", False, ""), "DMR2NXDN": ("off", False, "")})
         self.assertEqual(self.m.place(s, "TG 5009050", time.time()), {"net": "TGIF 2", "tg": "9050", "name": "ECR"})
         self.assertEqual(self.m.place(s, "TG 91", time.time())["net"], "BrandMeister")
         self.m.tune({"net": "BM 2", "tg": "3100"})
@@ -625,7 +626,7 @@ class Networks(Base):
         s = self.m.load_settings()
         self.assertEqual([(n["name"], n["address"], n["password"], n["prefix"], n["on"]) for n in s["nets"]],
                          [("BrandMeister", "3102.master.brandmeister.network:62031", "node-word", 0, True), ("TGIF", "tgif.network:62031", "tgif-word", 5, True),
-                          ("System X", "sysx.example.com:62031", "passw0rd", 8, True), ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True)])
+                          ("System X", "sysx.example.com:62031", "passw0rd", 8, True), ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True), ("DMR2NXDN", "127.0.0.1:62058", "not-needed", 9, False)])
         self.assertEqual([(f["label"], f["num"], f["net"]) for f in s["favs"][4:]],
                          [("Texas", "3148", "BrandMeister"), ("Mothership", "31665", "TGIF"), ("Test", "7", "System X")])
         self.net("BrandMeister", password=WORD)
@@ -662,7 +663,7 @@ class NewInstall(Base):
         s = self.m.load_settings()
         self.assertEqual([(net["name"], net["address"], net["password"], net["prefix"], net["on"]) for net in s["nets"]],
                          [("BrandMeister", "3104.master.brandmeister.network:62031", "", 0, True), ("TGIF", "tgif.network:62031", "", 5, True),
-                          ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True)])
+                          ("DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True), ("DMR2NXDN", "127.0.0.1:62058", "not-needed", 9, False)])
         self.assertEqual(self.m.settings_missing(s), ["your call sign", "your DMR ID", "your BrandMeister hotspot password"])
         self.installed()
         self.assertEqual(self.m.save_settings({"radio": GOOD_RADIO})[0], 200)
@@ -670,21 +671,21 @@ class NewInstall(Base):
         self.net("TGIF", password="key-of-tgif")
         self.assertEqual(self.m.settings_missing(self.m.settings_now()), [])
         self.assertEqual(self.calls[-1], ("restart", "dmrgateway.service", "mmdvmhost.service"))
-        for key in self.m.YSF_KEYS:
+        for key in self.m.YSF.keys:
             write(self.m.program_path(key), "x", 0o755)
-        for name, text in self.m.ysf_units().items():
+        for name, text in self.m.bridge_units(self.m.YSF).items():
             write(self.path("units", name), text)
         self.calls.clear()
         self.net("BrandMeister", password=WORD)
-        self.assertEqual({name for call in self.calls if call[0] == "restart" for name in call[1:]} & set(self.m.YSF_UNITS), set(self.m.YSF_UNITS))
+        self.assertEqual({name for call in self.calls if call[0] == "restart" for name in call[1:]} & set(self.m.YSF.units), set(self.m.YSF.units))
 
     def test_a_node_that_is_set_up_keeps_its_own_list(self):
         write(self.m.CONF_PATH, json.dumps({"radio": GOOD_RADIO, "nets": [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "prefix": 0}]}))
-        self.assertEqual([(net["name"], net["on"]) for net in self.m.load_settings()["nets"]], [("BrandMeister", True), ("DMR2YSF", False)])
+        self.assertEqual([(net["name"], net["on"]) for net in self.m.load_settings()["nets"]], [("BrandMeister", True), ("DMR2YSF", False), ("DMR2NXDN", False)])
 
     def test_a_removed_network_stays_away(self):
         self.net("TGIF", "remove")
-        self.assertEqual([net["name"] for net in self.m.load_settings()["nets"]], ["BrandMeister", "DMR2YSF"])
+        self.assertEqual([net["name"] for net in self.m.load_settings()["nets"]], ["BrandMeister", "DMR2YSF", "DMR2NXDN"])
 
 
 class NodeController(Base):
@@ -697,7 +698,7 @@ class NodeController(Base):
 
     def nets(self):
         nets = self.m.load_settings()["nets"]
-        self.assertEqual(nets.pop(), self.m.ysf_net())
+        self.assertEqual([nets.pop(), nets.pop()], [self.m.bridge_net(self.m.NXDN, False), self.m.bridge_net(self.m.YSF)])
         return [(n["name"], n["address"], n["password"], n["prefix"], n["on"], n["node"]) for n in nets]
 
     def test_without_node_controller_nothing_changes(self):
@@ -715,7 +716,7 @@ class NodeController(Base):
             ("TGIF", "tgif.network:62031", "tgif-word", 5, True, "TGIF"),
             ("DMR+", "87.98.234.22:62030", "passw0rd", 8, False, "DMR+")])
         self.assertTrue(self.m.settings_view()["node"])
-        self.assertEqual([n["node"] for n in self.m.settings_view()["nets"]], [True, True, True, False])
+        self.assertEqual([n["node"] for n in self.m.settings_view()["nets"]], [True, True, True, False, False])
         self.assertNotIn("tgif-word", json.dumps(self.m.status_view()))
         self.assertEqual(len(self.m.settings_now()["favs"]), 4)
         self.assertFalse(self.m.node_sync())
@@ -733,11 +734,11 @@ class NodeController(Base):
     def test_a_change_there_is_followed(self):
         self.conf()
         self.m.node_sync()
-        self.net("TGIF", prefix=9)
+        self.net("TGIF", prefix=6)
         self.net("DMR+", on=True)
         self.conf(("tgif-word|tgif.network", "new-word|prime.tgif.network"), ("DMR+|passw0rd|87.98.234.22:62030|\n", ""))
         self.assertTrue(self.m.node_sync())
-        self.assertEqual(self.nets()[1:], [("TGIF", "prime.tgif.network:62031", "new-word", 9, True, "TGIF"),
+        self.assertEqual(self.nets()[1:], [("TGIF", "prime.tgif.network:62031", "new-word", 6, True, "TGIF"),
                                            ("DMR+", "87.98.234.22:62030", "passw0rd", 8, True, "DMR+")])
 
     def test_your_own_networks_and_changes_win(self):
@@ -827,7 +828,7 @@ class NodeController(Base):
     def test_the_networks_stop_when_every_prefix_is_used(self):
         self.conf(("TGIF|tgif-word", "".join("Net %d|word-%d|n%d.example.org:62031|\n" % (n, n, n) for n in range(14)) + "TGIF|tgif-word"))
         self.m.node_sync()
-        self.assertEqual((len(self.nets()), len({row[3] for row in self.nets()} | {7})), (9, 10))
+        self.assertEqual((len(self.nets()), len({row[3] for row in self.nets()} | {7, 9})), (8, 10))
         self.assertFalse(self.m.node_sync(force=True))
 
 
@@ -1471,14 +1472,14 @@ class Status(Base):
             nets = self.m.status_view()["nets"]
             self.assertEqual((nets[0]["state"], nets[1]["state"]), (state, "wait"), line)
         self.feed("dmrgateway.service", stamp + "TGIF, Logged into the master successfully", stamp + "Elsewhere, Logged into the master successfully")
-        self.assertEqual([(n["name"], n["state"], n["used"]) for n in self.m.status_view()["nets"]], [("BrandMeister", "bad", True), ("TGIF", "ok", True), ("DMR2YSF", "off", False)])
+        self.assertEqual([(n["name"], n["state"], n["used"]) for n in self.m.status_view()["nets"]], [("BrandMeister", "bad", True), ("TGIF", "ok", True), ("DMR2YSF", "off", False), ("DMR2NXDN", "off", False)])
         self.net("TGIF", on=False)
         self.assertEqual(self.m.status_view()["nets"][1]["text"], "Off")
         self.net("TGIF", on=True)
         self.feed("dmrgateway.service", stamp + "DMRGateway-20260101 is starting")
         self.assertEqual({n["state"] for n in self.m.status_view()["nets"][:2]}, {"wait"})
         self.up(net="inactive")
-        self.assertEqual([n["text"] for n in self.m.status_view()["nets"]], ["Stopped", "Stopped", "Off"])
+        self.assertEqual([n["text"] for n in self.m.status_view()["nets"]], ["Stopped", "Stopped", "Off", "Off"])
 
     def test_radio_unplugged_and_crashing(self):
         self.installed()
@@ -1614,7 +1615,7 @@ class Status(Base):
                 now[0] += step
                 watch.polled = 0
                 watch.refresh(180)
-            self.assertEqual([args[0] for args in asked], ["-b", "-b", "-b", "-n", "--since=@1000000", "--since=@1000000", "--since=@999506"])
+            self.assertEqual([args[0] for args in asked], ["-b", "-b", "-n", "--since=@1000000", "--since=@1000000", "--since=@999506"])
             rows.append(json.dumps({"MESSAGE": STARTING, "_SYSTEMD_UNIT": "mmdvmhost.service", "__REALTIME_TIMESTAMP": "999507000000", "__CURSOR": "s=1"}))
             for want in ("--since=@999506", "--after-cursor=s=1"):
                 watch.polled = 0
@@ -1628,7 +1629,7 @@ class Status(Base):
         for _ in range(2):
             watch.polled = 0
             watch.refresh(180)
-        self.assertEqual([args[0] for args in asked], ["-b", "-b", "-b", "-n"] * 2)
+        self.assertEqual([args[0] for args in asked], ["-b", "-b", "-n"] * 2)
         self.assertEqual(self.m.log_view("radio"), "The system log could not be read.")
 
     def test_a_line_that_is_not_plain_text_is_shown(self):
@@ -1737,7 +1738,7 @@ class Install(Base):
                         os.chown(name, who.pw_uid, who.pw_gid)
             self.assertRegex(prog["commit"], "^[0-9a-f]{40}$")
             prog["commit"] = self.commits[key]
-        for key in ("net", "ysf", "link"):
+        for key in self.commits:
             self.commits[key] += self.m.edits_id(self.m.PROGRAMS[key])
         self.both = {key: self.commits[key] for key in self.m.HOTSPOT_KEYS}
         self.m.RETRY_SEC, self.m.SLOW_WAITS = 0, (0,)
@@ -1754,10 +1755,24 @@ class Install(Base):
     def test_a_new_install_builds_all_four_programs(self):
         self.m.default_settings = self.fresh
         self.assertEqual(self.m.hotspot_job("install"), 0)
-        self.assertEqual(self.m.job_now()["commits"], self.commits)
+        self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys})
         self.assertEqual(self.steps(), {"radio": "wait", "tools": "ok", "host": "ok", "net": "ok", "ysf": "ok", "link": "ok", "boot": "wait"})
-        self.assertTrue(self.m.hotspot_complete() and self.m.ysf_ready())
-        self.assertEqual(sorted(os.listdir(self.path("units"))), sorted(self.m.HOTSPOT_UNITS + self.m.YSF_UNITS))
+        self.assertTrue(self.m.hotspot_complete() and self.m.bridge_ready(self.m.YSF))
+        self.assertEqual(sorted(os.listdir(self.path("units"))), sorted(self.m.HOTSPOT_UNITS + self.m.YSF.units))
+
+    def test_nxdn_turned_on_later_builds_only_its_own_programs(self):
+        self.m.default_settings = self.fresh
+        self.assertEqual(self.m.hotspot_job("install"), 0)
+        made = {key: os.stat(self.m.program_path(key)).st_mtime_ns for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys}
+        self.assertIn("DMR2NXDN is on.", self.m.save_net({"action": "save", "was": "DMR2NXDN", "net": {"on": True}})[1])
+        self.assertTrue(self.m.status_view()["install"]["update"])
+        self.assertEqual(self.m.hotspot_job("update"), 0)
+        self.assertEqual(self.m.job_now()["commits"], self.commits)
+        self.assertEqual(self.steps(), {"radio": "wait", "tools": "ok", "host": "ok", "net": "ok", "ysf": "ok", "link": "ok", "nxdn": "ok", "nxlink": "ok", "boot": "wait"})
+        self.assertEqual({key: os.stat(self.m.program_path(key)).st_mtime_ns for key in made}, made)
+        self.assertEqual(sorted(os.listdir(self.path("units"))), sorted(self.m.HOTSPOT_UNITS + self.m.YSF.units + self.m.NXDN.units))
+        self.assertTrue(self.m.bridge_ready(self.m.NXDN))
+        self.assertFalse(self.m.status_view()["install"]["update"])
 
     def test_builds_and_waits_for_settings(self):
         self.assertEqual(self.m.hotspot_job("install"), 0)
@@ -1822,7 +1837,7 @@ class Install(Base):
         stamps = {x["key"]: x["log"] for x in self.m.job_steps(self.m.job_now(), None, {})}
         self.assertEqual([key for key, stamp in stamps.items() if not stamp], ["boot"])
         self.assertEqual(self.m.hotspot_job("reset"), 0)
-        self.assertEqual([self.out(key) for key in self.m.STEPS], [""] * 7)
+        self.assertEqual([self.out(key) for key in self.m.STEPS], [""] * 9)
         self.assertIn("Reset done.", self.out("reset"))
 
     def test_reset_says_what_it_would_remove(self):
@@ -1978,7 +1993,7 @@ class Install(Base):
         self.m.default_settings = self.fresh
         self.slow_line(drops=3)
         self.assertEqual((self.m.hotspot_job("install"), self.m.job_now()["message"]), (0, "Finished. The hotspot programs are installed."))
-        self.assertEqual(self.m.job_now()["commits"], self.commits)
+        self.assertEqual(self.m.job_now()["commits"], {key: self.commits[key] for key in self.m.HOTSPOT_KEYS + self.m.YSF.keys})
         self.assertEqual(self.out("host").count("The download broke off. Carrying on in 0 s."), 3)
         self.assertEqual(self.m.job_now()["line"], "")
 
@@ -3036,7 +3051,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.fill("#naddr", "TGIF.network:62031");
       await page.fill("#nword", "key-of-tgif");
       out.same.push(await said(() => page.click("#nsave")));
-      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 4);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 5);
       out.twin = await card("TGIF 2").locator("small").textContent();
       await page.click("[data-net='TGIF 2']");
       await page.selectOption("#npre", "8");
@@ -3049,7 +3064,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       await page.click("[data-net='TGIF 2']");
       await page.click("#ndrop");
       await page.click("#askyes");
-      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 3);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 4);
       await page.click("#nadd");
       await page.selectOption("#nnet", "FreeDMR");
       await page.fill("#naddr", "freedmr.example.com");
@@ -3064,7 +3079,7 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
       out.pw.push(await said(() => page.click("#nsave")));
       await page.click("#ndrop");
       await page.click("#askyes");
-      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 3);
+      await page.waitForFunction(() => document.querySelectorAll("#nets .card").length === 4);
       out.from = [await page.isVisible("#fnode"), await card("TGIF").locator("small").textContent()];
       out.file = await said(() => page.setInputFiles("#ffin", { name: "nodetalker_favorites.conf", mimeType: "text/plain", buffer: Buffer.from("[DMR_SERVERS]\nTGIF|x|tgif.network:62031|\n[DMR_TGIF]\nNew one|77\n") }));
       await page.waitForFunction(() => document.querySelectorAll("#nets .slot:not(.blank)").length === 7);
@@ -3494,16 +3509,17 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await saved();
   out.nets = await page.evaluate(async () => (await (await fetch("/api/settings")).json()).nets.map((n) => [n.name, n.address, n.password, n.prefix, n.on]));
   await page.click("[data-fold=eds-TGS-DMR2YSF]");
-  await page.focus("#rq");
-  await page.waitForFunction(() => /^[0-9]+ rooms/.test(document.querySelector("#rnote").textContent));
+  await page.focus("#rq-YSF");
+  await page.waitForFunction(() => /^[0-9]+ rooms/.test(document.querySelector("#rq-YSF-note").textContent));
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
 
-YSF_JS = r"""
+ROOMS_JS = r"""
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+const B = input.name, Q = "#rq-" + input.mode, L = `#eds-TGS-${B} .rlist button`;
 let chromium;
 try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console.log(JSON.stringify({ skip: "no playwright" })); process.exit(0); }
 (async () => {
@@ -3520,49 +3536,49 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
     return page;
   };
   const page = await open(1280, 900, false);
-  const card = page.locator("#nets .card", { has: page.locator("#eds-TGS-DMR2YSF") });
+  const card = page.locator("#nets .card", { has: page.locator(`#eds-TGS-${B}`) });
   const said = (text) => page.waitForFunction((x) => { const n = document.querySelector("#toast"); return !n.hidden && n.textContent.includes(x); }, text).then(() => page.textContent("#toast"));
-  const note = (text) => page.waitForFunction((x) => document.querySelector("#rnote").textContent.includes(x), text).then(() => page.textContent("#rnote"));
+  const note = (text) => page.waitForFunction((x) => document.querySelector(x[0] + "-note").textContent.includes(x[1]), [Q, text]).then(() => page.textContent(Q + "-note"));
   const logs = () => page.$$eval("#logpick button", (x) => x.map((n) => n.textContent));
   await page.click("#tab-edit");
   await page.waitForSelector("#idfacts dd", { state: "attached" });
-  out.before = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible("#eds-TGS-DMR2YSF"), await page.isVisible("#rfind"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
+  out.before = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible(`#eds-TGS-${B}`), await page.isVisible(Q), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
   await card.getByRole("button", { name: "Turn on" }).click();
-  out.on = await said("DMR2YSF is on.");
-  await note("5 rooms.");
-  out.after = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible("#eds-TGS-DMR2YSF"), await page.textContent("#rnote"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
+  out.on = await said(B + " is on.");
+  await note(input.count + " rooms.");
+  out.after = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible(`#eds-TGS-${B}`), await page.textContent(Q + "-note"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
   out.hint = await card.locator(".hint.under").textContent();
   out.rooms = await page.$$eval("#idfacts div", (x) => x.map((n) => n.textContent));
-  await page.fill("#rq", "zzz");
+  await page.fill(Q, "zzz");
   out.notes = [await note("No room")];
-  await page.fill("#rq", "PARROT");
+  await page.fill(Q, "PARROT");
   out.notes.push(await note("2 rooms."));
-  out.found = await page.$$eval("#rlist button", (x) => x.map((n) => n.textContent));
-  await page.click("#rlist button:nth-child(1)");
-  out.added = [await page.textContent("#toast"), await page.evaluate(() => document.activeElement.dataset.save), await page.inputValue("[aria-label='DMR2YSF favorite 1, name']"), await page.inputValue("[aria-label='DMR2YSF favorite 1, room number']"), await page.inputValue("#rq")];
-  await page.click("#rlist button:nth-child(1)");
+  out.found = await page.$$eval(L, (x) => x.map((n) => n.textContent));
+  await page.click(L + ":nth-child(1)");
+  out.added = [await page.textContent("#toast"), await page.evaluate(() => document.activeElement.dataset.save), await page.inputValue(`[aria-label='${B} favorite 1, name']`), await page.inputValue(`[aria-label='${B} favorite 1, room number']`), await page.inputValue(Q)];
+  await page.click(L + ":nth-child(1)");
   out.twice = await said("already");
-  await page.click("[data-save=DMR2YSF]");
+  await page.click(`[data-save=${B}]`);
   await said("Saved.");
-  await page.fill("[aria-label='DMR2YSF favorite 2, name']", "Echo");
-  await page.fill("[aria-label='DMR2YSF favorite 2, room number']", "7000052");
-  await page.click("[data-save=DMR2YSF]");
-  out.number = await said("52 is its number");
+  await page.fill(`[aria-label='${B} favorite 2, name']`, "Echo");
+  await page.fill(`[aria-label='${B} favorite 2, room number']`, input.dial);
+  await page.click(`[data-save=${B}]`);
+  out.number = await said(input.dialled);
   await page.click("#nadd");
   out.pre = await page.$$eval("#npre option", (x) => x.map((n) => n.value).join(""));
   await page.click("#nclose");
   for (const [width, height] of [[320, 480], [390, 844], [768, 900], [1280, 900]]) {
     await page.setViewportSize({ width, height });
-    out.sizes[width] = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#eds-TGS-DMR2YSF *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.left < 0 || b.right > innerWidth + 0.5); }).length]);
+    out.sizes[width] = await page.evaluate((B) => [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll(`#eds-TGS-${B} *`)].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.left < 0 || b.right > innerWidth + 0.5); }).length], B);
   }
   await page.click("#tab-gateway");
-  await page.selectOption("#tnet", "DMR2YSF");
+  await page.selectOption("#tnet", B);
   out.favs = await page.$$eval("#favs .fav", (x) => x.map((n) => n.textContent));
   out.hold = await page.getAttribute("#tnum", "placeholder");
   await page.click("#favs .fav:nth-child(1)");
   out.tuned = await said("Keyed up");
   await page.waitForSelector("#favs .fav:nth-child(1)[aria-pressed=true]");
-  await page.fill("#tnum", "53");
+  await page.fill("#tnum", input.wrong);
   await page.press("#tnum", "Enter");
   out.refused = await said("not in the room list").catch(() => page.textContent("#toast"));
   await page.selectOption("#tnet", "TGIF");
@@ -3579,21 +3595,21 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   const phone = async (width, height) => {
     const at = await open(width, height, true);
     await at.click("#tab-edit");
-    await at.waitForSelector("#rfind", { state: "attached" });
-    if (!await at.isVisible("#rfind")) await at.click("[data-fold=eds-TGS-DMR2YSF]");
-    await at.fill("#rq", "us");
-    await at.waitForSelector("#rlist button");
-    out.sizes["app" + width] = await at.evaluate(() => { const nav = document.querySelector("nav").getBoundingClientRect(), panel = document.querySelector(".panel:not([hidden])").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("#eds-TGS-DMR2YSF *")].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.left < 0 || b.right > innerWidth + 0.5); }).length + Number(panel.bottom > nav.top + 1)]; });
-    const row = at.locator("#rlist button").last();
+    await at.waitForSelector(Q, { state: "attached" });
+    if (!await at.isVisible(Q)) await at.click(`[data-fold=eds-TGS-${B}]`);
+    await at.fill(Q, "us");
+    await at.waitForSelector(L);
+    out.sizes["app" + width] = await at.evaluate((B) => { const nav = document.querySelector("nav").getBoundingClientRect(), panel = document.querySelector(".panel:not([hidden])").getBoundingClientRect(); return [document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll(`#eds-TGS-${B} *`)].filter((n) => { const b = n.getBoundingClientRect(); return b.width && (b.left < 0 || b.right > innerWidth + 0.5); }).length + Number(panel.bottom > nav.top + 1)]; }, B);
+    const row = at.locator(L).last();
     await row.scrollIntoViewIfNeeded();
     await row.click();
     await at.waitForFunction(() => /is in the list/.test(document.querySelector("#toast").textContent));
-    out.sizes["added" + width] = await at.evaluate(() => { const n = document.activeElement, b = n.getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(); return [n.dataset.save === "DMR2YSF" ? 0 : 1, b.top >= 0 && b.bottom <= nav.top + 1 ? 0 : 1]; });
+    out.sizes["added" + width] = await at.evaluate((B) => { const n = document.activeElement, b = n.getBoundingClientRect(), nav = document.querySelector("nav").getBoundingClientRect(); return [n.dataset.save === B ? 0 : 1, b.top >= 0 && b.bottom <= nav.top + 1 ? 0 : 1]; }, B);
   };
   await Promise.all([phone(390, 844), phone(320, 480)]);
   await page.click("#tab-edit");
   await card.getByRole("button", { name: "Turn off" }).click();
-  out.off = [await said("DMR2YSF is off."), await page.isVisible("#eds-TGS-DMR2YSF"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
+  out.off = [await said(B + " is off."), await page.isVisible(`#eds-TGS-${B}`), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -3854,11 +3870,12 @@ ROOM_LIST = b"""# YSF rooms
 """
 
 
-class Ysf(Base):
+class Rooms(Base):
     def setUp(self):
         super().setUp()
+        self.b = self.m.YSF
         self.older()
-        self.m.ROOMS_LEAST = 5
+        self.m.YSF.least = 5
         run = self.m._run
         self.m._run = lambda cmd, *more: "" if cmd[0] == "systemctl" else run(cmd, *more)
         self.asked = []
@@ -3866,38 +3883,41 @@ class Ysf(Base):
         self.m.Watch.read = lambda watch, args: None
         self.m.find_radio = lambda: {"dev": "ttyACM0", "port": "/dev/ttyACM0", "product": "x"}
 
-    def switch(self, on=True):
-        said = self.m.save_net({"action": "save", "was": "DMR2YSF", "net": {"on": on}})
+    def switch(self, on=True, name="DMR2YSF"):
+        said = self.m.save_net({"action": "save", "was": name, "net": {"on": on}})
         end = time.time() + 10
         while self.m.IDS["busy"] and time.time() < end:
             time.sleep(0.01)
         return said
 
-    def built(self):
-        for key in self.m.YSF_KEYS:
+    def built(self, bridge):
+        for key in bridge.keys:
             write(self.m.program_path(key), "x", 0o755)
-        for name, text in self.m.ysf_units().items():
+        for name, text in self.m.bridge_units(bridge).items():
             write(self.path("units", name), text)
 
-    def ready(self, *rooms):
+    def ready(self, *rooms, bridge=None):
+        bridge = bridge or self.b
         self.two()
         self.installed()
-        self.built()
-        self.switch()
-        self.m.save_favs({"favs": [{"num": num, "net": "DMR2YSF", "label": label} for num, label in rooms]})
+        self.built(bridge)
+        self.switch(name=bridge.name)
+        self.m.save_favs({"favs": [{"num": num, "net": bridge.name, "label": label} for num, label in rooms]})
         self.calls.clear()
 
-    def row(self):
-        return next(net for net in self.m.status_view()["nets"] if net["name"] == "DMR2YSF")
+    def row(self, name="DMR2YSF"):
+        return next(net for net in self.m.status_view()["nets"] if net["name"] == name)
 
     def say(self, unit, text, at=None):
         self.m.WATCH.feed(unit, at or time.time(), "M: 2026-12-28 12:00:00.000 " + text)
 
+
+class Ysf(Rooms):
     def test_it_is_there_off_and_changes_nothing(self):
         self.two()
         self.installed()
         s = self.m.settings_now()
-        self.assertEqual((s["nets"][-1], self.m.ysf_ready(), self.m.hotspot_complete()), (self.m.ysf_net(False), False, True))
+        self.assertEqual((s["nets"][-2], self.m.bridge_ready(self.m.YSF), self.m.hotspot_complete()), (self.m.bridge_net(self.m.YSF, False), False, True))
         self.assertEqual([net["name"] for net in self.m.used_nets(s)], ["BrandMeister", "TGIF"])
         self.assertNotIn("YSF", self.m.gateway_ini(s))
         view = self.m.status_view()
@@ -3916,33 +3936,33 @@ class Ysf(Base):
                 self.m.save_net(body)
         self.switch()
         raw = json.loads(read(self.m.CONF_PATH))
-        raw["nets"][-1].update(name="Other", password="x", prefix=3, url="http://x")
+        raw["nets"][-2].update(name="Other", password="x", prefix=3, url="http://x")
         raw["nets"].insert(0, raw["nets"].pop())
         write(self.m.CONF_PATH, json.dumps(raw))
-        self.assertEqual([(net["name"], net["prefix"], net["on"]) for net in self.m.load_settings()["nets"]], [("BrandMeister", 0, True), ("DMR2YSF", 7, True)])
-        self.assertEqual(self.m.load_settings()["nets"][-1], self.m.ysf_net(True))
+        self.assertEqual([(net["name"], net["prefix"], net["on"]) for net in self.m.load_settings()["nets"]], [("BrandMeister", 0, True), ("DMR2YSF", 7, True), ("DMR2NXDN", 9, False)])
+        self.assertEqual(self.m.load_settings()["nets"][-2:], [self.m.bridge_net(self.m.YSF, True), self.m.bridge_net(self.m.NXDN, False)])
         self.net("TGIF", password="key-of-tgif")
-        self.assertEqual([net["name"] for net in self.m.settings_now()["nets"]], ["BrandMeister", "TGIF", "DMR2YSF"])
+        self.assertEqual([net["name"] for net in self.m.settings_now()["nets"]], ["BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN"])
 
     def test_an_older_network_makes_room_for_it(self):
         nets = [{"name": name, "address": address, "password": "word", "prefix": prefix} for name, address, prefix in (
             ("BrandMeister", "3102.master.brandmeister.network:62031", 0), ("TGIF", "tgif.network:62031", 7), ("ADN", "adn.example:62031", 5))]
         write(self.m.CONF_PATH, json.dumps({"nets": nets, "favs": [{"num": "9050", "net": "TGIF", "label": "ECR"}, {"num": "7", "net": "ADN", "label": "Seven"}]}))
         s = self.m.load_settings()
-        self.assertEqual({net["name"]: net["prefix"] for net in s["nets"]}, {"BrandMeister": 0, "TGIF": 5, "ADN": 8, "DMR2YSF": 7})
+        self.assertEqual({net["name"]: net["prefix"] for net in s["nets"]}, {"BrandMeister": 0, "TGIF": 5, "ADN": 8, "DMR2YSF": 7, "DMR2NXDN": 9})
         self.assertEqual([fav["label"] for fav in s["favs"]], ["ECR", "Seven"])
         write(self.m.CONF_PATH, json.dumps({"nets": nets[:2]}))
-        self.assertEqual({net["name"]: net["prefix"] for net in self.m.load_settings()["nets"]}, {"BrandMeister": 0, "TGIF": 5, "DMR2YSF": 7})
+        self.assertEqual({net["name"]: net["prefix"] for net in self.m.load_settings()["nets"]}, {"BrandMeister": 0, "TGIF": 5, "DMR2YSF": 7, "DMR2NXDN": 9})
 
     def test_turned_on_it_asks_for_its_programs_and_the_rooms(self):
         self.two()
         self.installed()
-        self.assertEqual(self.switch(), (200, "DMR2YSF is on. The room list is on its way. " + self.m.YSF_BUILD))
-        self.assertEqual((self.asked, self.m.ids_view()["said"], self.m.ids_view()["rooms"]), ([self.m.ROOMS_URL], "5 YSF rooms are here.", 5))
+        self.assertEqual(self.switch(), (200, "DMR2YSF is on. The room list is on its way. " + self.m.BRIDGE_BUILD))
+        self.assertEqual((self.asked, self.m.ids_view()["said"], self.m.ids_view()["rooms"]), ([self.m.YSF.url], "5 YSF rooms are here.", [["YSF", 5]]))
         view = self.m.status_view()
-        self.assertEqual((view["install"]["complete"], view["install"]["update"], view["next"]), (True, True, "DMR2YSF: " + self.m.YSF_BUILD))
+        self.assertEqual((view["install"]["complete"], view["install"]["update"], view["next"]), (True, True, "DMR2YSF: " + self.m.BRIDGE_BUILD))
         self.assertEqual([(step["key"], step["state"]) for step in view["install"]["steps"]][4:6], [("ysf", ""), ("link", "")])
-        self.assertEqual((self.row()["state"], self.row()["text"], self.row()["used"]), ("wait", self.m.YSF_BUILD, False))
+        self.assertEqual((self.row()["state"], self.row()["text"], self.row()["used"]), ("wait", self.m.BRIDGE_BUILD, False))
         self.assertNotIn("DMR2YSF", self.m.gateway_ini(self.m.settings_now()))
         with self.assertRaisesRegex(self.m.SettingsError, "Its two programs are not built yet"):
             self.m.tune({"net": "DMR2YSF", "tg": "52"})
@@ -3961,15 +3981,15 @@ class Ysf(Base):
             self.assertIn("\n" + line + "\n", part + "\n")
         self.assertNotIn("PassAll", part)
         ysf, link = (read(os.path.join(self.m.CONFIG_DIR, name)) for name in ("YSFGateway.ini", "DMR2YSF.ini"))
-        for line in ("Callsign=N0CALL", "RptPort=62055", "LocalPort=62056", "Port=62057", "Hosts=" + self.m.ROOMS_RUN, "InactivityTimeout=0"):
+        for line in ("Callsign=N0CALL", "RptPort=62055", "LocalPort=62056", "Port=62057", "Hosts=" + self.m.YSF.run, "InactivityTimeout=0"):
             self.assertIn("\n" + line + "\n", ysf)
         for line in ("GatewayPort=62056", "LocalPort=62055", "RptPort=62054", "LocalPort=62053", "TGUnlink=4000", "Id=1234567", "File=" + self.m.OWN_ID_PATH):
             self.assertIn("\n" + line + "\n", link)
         self.assertEqual(read(self.m.OWN_ID_PATH), "1234567\tN0CALL\n")
-        rooms = json.loads(read(self.m.ROOMS_JSON))["reflectors"]
+        rooms = json.loads(read(self.m.YSF.json))["reflectors"]
         self.assertEqual([(r["designator"], r["country"] + "-" + r["name"], r["ipv4"], r["port"]) for r in rooms],
                          [("00052", "GB-CQ-UK-ECHO", "192.0.2.52", 42000), ("32888", "US-FireSideRadio", "rooms.example", 42000), ("99999", "DE-Parrot", "192.0.2.99", 42000)])
-        self.assertEqual([oct(os.stat(path).st_mode & 0o777) for path in (self.m.ROOMS_JSON, self.m.OWN_ID_PATH, os.path.join(self.m.CONFIG_DIR, "DMR2YSF.ini"))], ["0o644", "0o644", "0o600"])
+        self.assertEqual([oct(os.stat(path).st_mode & 0o777) for path in (self.m.YSF.json, self.m.OWN_ID_PATH, os.path.join(self.m.CONFIG_DIR, "DMR2YSF.ini"))], ["0o644", "0o644", "0o600"])
         self.assertEqual([call for call in self.calls if "dmrgate-ysf.service" in call], [("enable", "dmrgate-ysf.service", "dmrgate-dmr2ysf.service"), ("restart", "dmrgate-ysf.service", "dmrgate-dmr2ysf.service")])
         self.assertLess(self.calls.index(("restart", "dmrgate-ysf.service", "dmrgate-dmr2ysf.service")), self.calls.index(("restart", "dmrgateway.service")))
         self.calls.clear()
@@ -3981,36 +4001,36 @@ class Ysf(Base):
         self.assertIn("\nDescription=Home\n", read(os.path.join(self.m.CONFIG_DIR, "YSFGateway.ini")))
 
     def test_the_units(self):
-        units = self.m.ysf_units()
+        units = self.m.bridge_units(self.m.YSF)
         self.assertEqual(list(units), ["dmrgate-ysf.service", "dmrgate-dmr2ysf.service"])
         for text in units.values():
             self.assertTrue(text.startswith(self.m.UNIT_MARK + "\n[Unit]\n"))
             self.assertIn("DynamicUser=yes", text)
         self.assertIn("\nPartOf=dmrgate-ysf.service\n", units["dmrgate-dmr2ysf.service"])
         self.assertNotIn("PartOf", units["dmrgate-ysf.service"])
-        self.assertIn("\nLoadCredential=ysf_rooms.json:%s\nRuntimeDirectory=dmrgate-ysf\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json\nExecStart=" % self.m.ROOMS_JSON, units["dmrgate-ysf.service"])
+        self.assertIn("\nLoadCredential=ysf_rooms.json:%s\nRuntimeDirectory=dmrgate-ysf\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/ysf_rooms.json /run/dmrgate-ysf/rooms.json\nExecStart=" % self.m.YSF.json, units["dmrgate-ysf.service"])
         self.assertNotIn("ExecStartPre", units["dmrgate-dmr2ysf.service"] + "".join(self.m.hotspot_units().values()))
         self.assertFalse(set(units) & set(self.m.DVS_UNITS))
-        self.assertEqual(len({self.m.HOST_UDP, self.m.GATE_UDP, self.m.LINK_UDP, self.m.LINK_BACK, self.m.LINK_YSF, self.m.YSF_UDP, self.m.YSF_OUT}), 7)
+        self.assertEqual(len({self.m.HOST_UDP, self.m.GATE_UDP, *[getattr(bridge, port) for bridge in self.m.BRIDGES for port in ("udp", "back", "link", "gate", "out")]}), 12)
         if shutil.which("systemd-analyze"):
             self.installed()
-            self.built()
+            self.built(self.b)
             for name in units:
                 got = subprocess.run(["systemd-analyze", "verify", self.path("units", name)], capture_output=True, text=True, timeout=60)
                 self.assertEqual([line for line in (got.stderr + got.stdout).splitlines() if self.path("units", name) in line], [])
 
     def test_the_room_list(self):
-        self.assertEqual(self.m.rooms_view("echo"), {"ok": True, "total": 0, "found": 0, "rooms": []})
-        write(self.m.ROOMS_PATH, ROOM_LIST.decode())
-        self.assertEqual(list(self.m.rooms_now()), ["52", "74", "3100", "32888", "99999"])
-        find = lambda text: [row[0] for row in self.m.rooms_view(text)["rooms"]]
+        self.assertEqual(self.m.rooms_view("echo", self.m.YSF), {"ok": True, "total": 0, "found": 0, "rooms": []})
+        write(self.m.YSF.path, ROOM_LIST.decode())
+        self.assertEqual(list(self.m.rooms_now(self.m.YSF)), ["52", "74", "3100", "32888", "99999"])
+        find = lambda text: [row[0] for row in self.m.rooms_view(text, self.m.YSF)["rooms"]]
         self.assertEqual([find(text) for text in ("parrot", "PARROT de", "us", "52", "3100", "00052", "", "  ", "nothing", ";")], [["74", "99999"], ["99999"], ["3100", "32888"], ["52"], ["3100"], ["52"], [], [], [], []])
-        self.assertEqual(self.m.rooms_view("echo")["rooms"], [["52", "GB-CQ-UK-ECHO", "Echo"]])
+        self.assertEqual(self.m.rooms_view("echo", self.m.YSF)["rooms"], [["52", "GB-CQ-UK-ECHO", "Echo"]])
         self.m.ROOMS_SHOWN = 1
-        self.assertEqual((self.m.rooms_view("us")["found"], len(self.m.rooms_view("us")["rooms"])), (2, 1))
+        self.assertEqual((self.m.rooms_view("us", self.m.YSF)["found"], len(self.m.rooms_view("us", self.m.YSF)["rooms"])), (2, 1))
         self.m._gh_fetch_impl = lambda url, limit, head=None: b"<html>busy</html>"
-        self.assertRaisesRegex(self.m.GhRejected, "not the list of YSF rooms", self.m.rooms_get)
-        self.assertEqual(len(self.m.rooms_now()), 5)
+        self.assertRaisesRegex(self.m.GhRejected, "not the list of YSF rooms", self.m.rooms_get, self.m.YSF)
+        self.assertEqual(len(self.m.rooms_now(self.m.YSF)), 5)
 
     def test_picking_a_room(self):
         self.ready(("52", ""))
@@ -4025,7 +4045,7 @@ class Ysf(Base):
         for num in ("123456", "4000", "52#"):
             with self.assertRaisesRegex(self.m.SettingsError, "up to 5 digits"):
                 self.m.save_favs({"favs": [{"num": num, "net": "DMR2YSF", "label": "x"}]})
-        os.remove(self.m.ROOMS_PATH)
+        os.remove(self.m.YSF.path)
         with self.assertRaisesRegex(self.m.SettingsError, "The room list is not on this Pi yet"):
             self.m.tune({"net": "DMR2YSF", "tg": "52"})
         s = self.m.settings_now()
@@ -4061,7 +4081,7 @@ class Ysf(Base):
         self.assertEqual(self.row()["text"], "Ready, no room linked")
         self.say("dmrgate-ysf.service", "Unable to load/parse JSON file /var/lib/asl_dvs/dmrgate/ysf_rooms.json")
         self.say("dmrgate-ysf.service", "YSFGateway-20261028 is starting")
-        self.assertEqual((self.row()["state"], self.row()["text"]), ("warn", self.m.ROOMS_UNREAD))
+        self.assertEqual((self.row()["state"], self.row()["text"]), ("warn", self.m.ROOMS_UNREAD % ("YSFGateway", "YSF")))
         self.say("dmrgate-ysf.service", "YSFGateway-20261028 exited on receipt of SIGTERM")
         self.say("dmrgate-ysf.service", "YSFGateway-20261028 is starting")
         self.assertEqual(self.row()["text"], "Ready, no room linked")
@@ -4111,8 +4131,8 @@ class Ysf(Base):
         self.assertEqual(self.calls, [])
         self.say("dmrgate-ysf.service", "Disconnect has been requested by N0CALL    ")
         self.assertTrue(self.m.keep_rooms())
-        self.assertEqual(self.calls, [("enable", *self.m.YSF_UNITS), ("restart", *self.m.YSF_UNITS)])
-        self.assertEqual([room["designator"] for room in json.loads(read(self.m.ROOMS_JSON))["reflectors"]], ["00074"])
+        self.assertEqual(self.calls, [("enable", *self.m.YSF.units), ("restart", *self.m.YSF.units)])
+        self.assertEqual([room["designator"] for room in json.loads(read(self.m.YSF.json))["reflectors"]], ["00074"])
 
     def test_services_of_an_older_version_are_updated(self):
         self.ready(("52", "UK echo"))
@@ -4128,7 +4148,7 @@ class Ysf(Base):
         self.say("dmrgate-ysf.service", "Trying to find non existent YSF reflector with an id of 00052")
         self.assertTrue(self.m.keep_rooms())
         self.assertEqual((read(unit), told), (new, ["The YSF services are updated."]))
-        self.assertEqual(self.calls, [("daemon-reload",), ("enable", *self.m.YSF_UNITS), ("restart", *self.m.YSF_UNITS)])
+        self.assertEqual(self.calls, [("daemon-reload",), ("enable", *self.m.YSF.units), ("restart", *self.m.YSF.units)])
         self.assertFalse(self.m.keep_rooms())
         write(unit, "[Unit]\nDescription=not ours\n")
         self.assertFalse(self.m.keep_rooms())
@@ -4139,7 +4159,7 @@ class Ysf(Base):
         self.m.tune({"net": "DMR2YSF", "tg": "52"})
         self.calls.clear()
         self.assertEqual(self.switch(False), (200, "DMR2YSF is off."))
-        self.assertEqual(self.calls, [("disable", "--now", *self.m.YSF_UNITS), ("restart", "dmrgateway.service")])
+        self.assertEqual(self.calls, [("disable", "--now", *self.m.YSF.units), ("restart", "dmrgateway.service")])
         self.assertFalse(os.path.exists(os.path.join(self.m.CONFIG_DIR, "DMR2YSF.ini")))
         self.assertNotIn("DMR2YSF", read(os.path.join(self.m.CONFIG_DIR, "DMRGateway.ini")))
         self.assertEqual([fav["num"] for fav in self.m.settings_now()["favs"]], ["52"])
@@ -4167,27 +4187,27 @@ class Ysf(Base):
         self.m.hotspot_start(self.m.settings_now())
         os.remove(self.m.program_path("host"))
         gone = self.m.reset_plan()["remove"]
-        for path in (*[self.path("units", name) for name in self.m.YSF_UNITS], os.path.join(self.m.CONFIG_DIR, "DMR2YSF.ini"), self.m.ROOMS_JSON):
+        for path in (*[self.path("units", name) for name in self.m.YSF.units], os.path.join(self.m.CONFIG_DIR, "DMR2YSF.ini"), self.m.YSF.json):
             self.assertIn(path, gone)
         self.calls.clear()
         self.m.remove_hotspot(lambda text: None)
         self.assertEqual([path for path in gone if os.path.exists(path)], [])
-        self.assertIn(("disable", "--now", "mmdvmhost.service", "dmrgateway.service", *self.m.YSF_UNITS), self.calls)
-        self.assertTrue(os.path.exists(self.m.ROOMS_PATH))
+        self.assertIn(("disable", "--now", "mmdvmhost.service", "dmrgateway.service", *self.m.YSF.units), self.calls)
+        self.assertTrue(os.path.exists(self.m.YSF.path))
 
     def test_the_lists_are_kept_fresh(self):
         self.ready()
         self.m.HOSTS_LEAST = self.m.IDS_LEAST = 3
-        self.m._gh_fetch_impl = lambda url, limit, head=None: self.asked.append(url) or {self.m.ROOMS_URL: ROOM_LIST, self.m.HOSTS_URL: HOST_LIST}.get(url, ID_LIST)
+        self.m._gh_fetch_impl = lambda url, limit, head=None: self.asked.append(url) or {self.m.YSF.url: ROOM_LIST, self.m.HOSTS_URL: HOST_LIST}.get(url, ID_LIST)
         done = lambda: [time.sleep(0.01) for _ in range(1000) if self.m.IDS["busy"]]
         self.assertFalse(self.m.ids_due())
         self.m.IDS["tried"] = float("-inf")
-        os.utime(self.m.ROOMS_PATH, (time.time() - 40 * 3600,) * 2)
+        os.utime(self.m.YSF.path, (time.time() - 40 * 3600,) * 2)
         self.assertTrue(self.m.ids_due())
         self.asked.clear()
         self.m.ids_keep()
         done()
-        self.assertEqual(self.asked, [self.m.ROOMS_URL])
+        self.assertEqual(self.asked, [self.m.YSF.url])
         self.asked.clear()
         self.m.ids_do({"action": "get"})
         done()
@@ -4197,6 +4217,247 @@ class Ysf(Base):
         self.switch(False)
         self.m.ids_do({"action": "remove"})
         self.assertEqual(self.m.lists_here(), [])
+
+
+NXDN_LIST = {"reflectors": [
+    {"designator": 22022, "name": "PA Parrot - Echo", "ipv4": "192.0.2.22", "ipv6": None, "port": 41400, "sponsor": "W3TEST", "country": "US"},
+    {"designator": 10200, "name": "NXDN North America", "ipv4": "192.0.2.10", "ipv6": "2001:db8::1", "port": 42400, "sponsor": "Net", "country": "US"},
+    {"designator": 137, "name": None, "ipv4": "192.0.2.37", "ipv6": None, "port": 41400, "sponsor": "W3TEST", "country": "US"},
+    {"designator": 28600, "name": "NXDN T\u00dcRK\u0130YE | [x]", "ipv4": "192.0.2.86", "ipv6": None, "port": 41400, "sponsor": None, "country": "TR"},
+    {"designator": 46001, "name": None, "ipv4": "192.0.2.46", "ipv6": None, "port": 41400, "sponsor": None, "country": "CN"},
+    {"designator": 4000, "name": "Unlink", "ipv4": "192.0.2.40", "ipv6": None, "port": 41400, "sponsor": None, "country": "US"},
+    {"designator": 70000, "name": "Too high", "ipv4": "192.0.2.70", "ipv6": None, "port": 41400, "sponsor": None, "country": "US"},
+    {"designator": 11, "name": "No address", "ipv4": None, "ipv6": "2001:db8::2", "port": 41400, "sponsor": None, "country": "US"},
+    {"designator": 12, "name": "Odd address", "ipv4": "x; y", "ipv6": None, "port": 41400}, {"designator": "13", "port": 1}, "text"]}
+NXDN_IDS = "RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n11738,N0CALL,A,,B,C,D\n77,W9NOID,A,,B,C,D\n70000000,K1BAD,A,,B,C,D\n"
+
+
+class Nxdn(Rooms):
+    def setUp(self):
+        super().setUp()
+        self.b = self.m.NXDN
+        self.b.least = 5
+        self.m.NXIDS_LEAST = 2
+        self.m._gh_fetch_impl = lambda url, limit, head=None: self.asked.append(url) or {self.b.url: json.dumps(NXDN_LIST).encode(), self.m.NXIDS_URL: NXDN_IDS.encode()}.get(url, ROOM_LIST)
+
+    def ini(self, name):
+        return read(os.path.join(self.m.CONFIG_DIR, name))
+
+    def test_nxdn_turned_on_asks_for_its_programs_and_lists(self):
+        self.two()
+        self.installed()
+        self.assertEqual((self.row("DMR2NXDN")["state"], self.m.settings_view()["nets"][-1]["rooms"]["count"]), ("off", 0))
+        self.assertEqual(self.switch(name="DMR2NXDN"), (200, "DMR2NXDN is on. The room list is on its way. " + self.m.BRIDGE_BUILD))
+        self.assertEqual((self.asked, self.m.ids_view()["said"], self.m.ids_view()["rooms"]), ([self.b.url, self.m.NXIDS_URL], "5 NXDN rooms and 2 NXDN IDs are here.", [["NXDN", 5]]))
+        view = self.m.status_view()
+        self.assertEqual((view["install"]["update"], view["next"]), (True, "DMR2NXDN: " + self.m.BRIDGE_BUILD))
+        self.assertEqual([step["key"] for step in view["install"]["steps"]], ["radio", "tools", "host", "net", "nxdn", "nxlink", "boot"])
+        with self.assertRaisesRegex(self.m.SettingsError, "DMR2NXDN: Its two programs are not built yet"):
+            self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
+        self.assertEqual(self.calls, [])
+        about = self.m.settings_view()["nets"][-1]["rooms"]
+        self.assertEqual((about["mode"], about["count"], about["list"], about["own"]), ("NXDN", 5, "nxrooms", {"id": 11738, "listed": True}))
+        self.assertEqual(self.m.nx_own({"call": "K1TEST", "id": "3134567"}), {"id": 34567, "listed": False})
+        self.assertEqual([self.m.nx_own({"call": "K1TEST", "id": did})["id"] for did in ("3165520", "3100000")], [65519, 65519])
+        self.assertIsNone(self.m.nx_own({"call": "", "id": ""}))
+        self.assertEqual(self.m.ids_do({"action": "want", "name": "nxrooms"}), (200, "The list is here."))
+        self.m.ids_do({"action": "remove"})
+        self.assertEqual(self.m.lists_here(), ["nxrooms", "nxids"])
+        self.switch(False, "DMR2NXDN")
+        self.m.ids_do({"action": "remove"})
+        self.assertEqual((self.m.lists_here(), self.m.ids_view()["rooms"]), ([], []))
+
+    def test_the_nxdn_room_list(self):
+        write(self.b.path, json.dumps(NXDN_LIST))
+        self.assertEqual(self.m.rooms_now(self.b), {
+            "22022": ("22022", "PA Parrot - Echo", "W3TEST, US", "192.0.2.22", 41400, "us"), "10200": ("10200", "NXDN North America", "Net, US", "192.0.2.10", 42400, "us"),
+            "137": ("137", "W3TEST", "US", "192.0.2.37", 41400, "us"), "28600": ("28600", "NXDN TURKIYE x", "TR", "192.0.2.86", 41400, "tr"),
+            "46001": ("46001", "Room 46001", "CN", "192.0.2.46", 41400, "cn")})
+        find = lambda text: [row[0] for row in self.m.rooms_view(text, self.b)["rooms"]]
+        self.assertEqual([find(text) for text in ("parrot", "north america", "w3test", "tr", "22022", "137", "nothing")], [["22022"], ["10200"], ["22022", "137"], ["28600"], ["22022"], ["137"], []])
+        for text in ("[]", "{", '{"reflectors": 5}', '{"reflectors": {}}', "<html>"):
+            self.assertEqual(self.m.nxdn_rooms(text), {})
+            self.m._gh_fetch_impl = lambda url, limit, head=None, text=text: text.encode()
+            self.assertRaisesRegex(self.m.GhRejected, "not the list of NXDN rooms", self.m.rooms_get, self.b)
+            self.assertRaisesRegex(self.m.GhRejected, "not the list of NXDN IDs", self.m.nxids_get)
+        self.assertEqual(len(self.m.rooms_now(self.b)), 5)
+
+    def test_picking_an_nxdn_room(self):
+        self.ready(("22022", ""), ("137", "Mine"))
+        self.assertEqual([fav["label"] for fav in self.m.settings_now()["favs"]], ["Room 22022", "Mine"])
+        self.assertIn("Room 137 is picked.", self.m.tune({"net": "DMR2NXDN", "tg": "9000137"})[1])
+        for num, words in (("138", "Room 138 is not in the room list"), ("65536", "from 1 to 65535"), ("22022#", "from 1 to 65535")):
+            with self.assertRaisesRegex(self.m.SettingsError, words):
+                self.m.tune({"net": "DMR2NXDN", "tg": num})
+        s = self.m.settings_now()
+        self.assertEqual([self.m.place(s, to, time.time())["tg"] for to in ("TG 9", "TG 9022022", "TG 9000000")], ["137", "22022", "4000"])
+        self.assertEqual(self.m.spot(s, "DMR2NXDN", "10200")["name"], "NXDN North America")
+
+    def test_the_files_nxdn_writes(self):
+        self.ready(("22022", "Parrot"))
+        self.m.tune({"net": "DMR2NXDN", "tg": "10200"})
+        part = next(part for part in self.ini("DMRGateway.ini").split("\n\n") if "\nName=DMR2NXDN\n" in part)
+        for line in ("Address=127.0.0.1", "Port=62058", "Local=62059", "TGRewrite=2,9,2,10200,1", "TGRewrite=2,9000001,2,1,999999", "TGRewrite=2,9000000,2,4000,1"):
+            self.assertIn("\n" + line + "\n", part + "\n")
+        gate, link = self.ini("NXDNGateway.ini"), self.ini("DMR2NXDN.ini")
+        for line in ("Callsign=N0CALL", "RptProtocol=Icom", "RptPort=62060", "LocalPort=62061", "Port=62062", "HostsFile1=" + self.b.run, "RFHangTime=0", "Name=" + self.m.NXIDS_PATH):
+            self.assertIn("\n" + line + "\n", gate)
+        for line in ("GatewayPort=62061", "LocalPort=62060", "RptPort=62059", "LocalPort=62058", "Id=1234567", "File=" + self.m.OWN_ID_PATH, "File=" + self.m.NXIDS_PATH):
+            self.assertIn("\n" + line + "\n", link)
+        self.assertEqual(json.loads(read(self.b.json))["reflectors"], [{"designator": 10200, "name": "NXDN North America", "port": 42400, "ipv4": "192.0.2.10", "ipv6": None},
+                                                                       {"designator": 22022, "name": "PA Parrot - Echo", "port": 41400, "ipv4": "192.0.2.22", "ipv6": None}])
+        self.assertEqual([oct(os.stat(path).st_mode & 0o777) for path in (self.b.json, self.m.NXIDS_PATH, self.m.ini_path("DMR2NXDN.ini"))], ["0o644", "0o644", "0o600"])
+        self.assertEqual([call for call in self.calls if self.b.units[0] in call], [("enable", *self.b.units), ("restart", *self.b.units)])
+        self.assertFalse(any(self.m.YSF.units[0] in call for call in self.calls))
+        self.assertFalse(os.path.exists(self.m.ini_path("YSFGateway.ini")))
+        self.assertEqual([row["name"] for row in self.m.files_view()["files"]], ["DMRGateway.ini", "MMDVM-Host.ini", "NXDNGateway.ini", "DMR2NXDN.ini", "dmrgate.json"])
+        self.calls.clear()
+        self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
+        self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+
+    def test_the_nxdn_ids_that_come_later_are_used(self):
+        self.ready(("22022", "Parrot"))
+        os.remove(self.m.NXIDS_PATH)
+        self.assertTrue(self.m.keep_rooms())
+        self.assertIn("\nFile=/dev/null\n", self.ini("DMR2NXDN.ini"))
+        write(self.m.NXIDS_PATH, NXDN_IDS)
+        self.say(self.b.units[0], "Linked to reflector 22022")
+        self.assertFalse(self.m.keep_rooms())
+        self.say(self.b.units[0], "Unlinking from reflector 22022 by N0CALL")
+        self.calls.clear()
+        self.assertTrue(self.m.keep_rooms())
+        self.assertIn("\nFile=%s\n" % self.m.NXIDS_PATH, self.ini("DMR2NXDN.ini"))
+        self.assertEqual(self.calls, [("enable", *self.b.units), ("restart", *self.b.units)])
+
+    def test_the_nxdn_units(self):
+        units = self.m.bridge_units(self.b)
+        self.assertEqual(list(units), ["dmrgate-nxdn.service", "dmrgate-dmr2nxdn.service"])
+        self.assertIn("\nPartOf=dmrgate-nxdn.service\n", units["dmrgate-dmr2nxdn.service"])
+        self.assertIn("\nLoadCredential=nxdn_rooms.json:%s\nRuntimeDirectory=dmrgate-nxdn\nExecStartPre=/usr/bin/install -m 600 ${CREDENTIALS_DIRECTORY}/nxdn_rooms.json /run/dmrgate-nxdn/rooms.json\nExecStart=" % self.b.json, units["dmrgate-nxdn.service"])
+        self.assertFalse(set(units) & set(self.m.DVS_UNITS))
+        self.assertIn("After=network-online.target mosquitto.service dmrgate-dmr2ysf.service dmrgate-dmr2nxdn.service\n", self.m.hotspot_units()["dmrgateway.service"])
+        if shutil.which("systemd-analyze"):
+            self.installed()
+            self.built(self.b)
+            for name in units:
+                got = subprocess.run(["systemd-analyze", "verify", self.path("units", name)], capture_output=True, text=True, timeout=60)
+                self.assertEqual([line for line in (got.stderr + got.stdout).splitlines() if self.path("units", name) in line], [])
+
+    def test_the_state_of_the_nxdn_room(self):
+        self.ready()
+        up = {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True}
+        self.m.units_state = lambda: {name: dict(up) for name in self.m.shown_units()}
+        self.say("dmrgateway.service", "DMR2NXDN, Logged into the master successfully")
+        self.assertEqual((self.row("DMR2NXDN")["state"], self.row("DMR2NXDN")["text"]), ("ok", "Ready, no room linked"))
+        for said, state, text in (("Switched to reflector 22022 due to RF activity from N0CALL", "warn", "Calling PA Parrot - Echo"), ("Linked to reflector 22022", "ok", "Linked to PA Parrot - Echo"),
+                                  ("No answer from reflector 22022", "warn", "The room does not answer. It is called again every 5 seconds."), ("Linked to reflector 22022", "ok", "Linked to PA Parrot - Echo"),
+                                  ("Unlinking from reflector 22022 by N0CALL", "ok", "Ready, no room linked"), ("Unable to find reflector 4000 requested by RF activity", "ok", "Ready, no room linked"),
+                                  ("Linked to reflector 10200", "ok", "Linked to NXDN North America"), ("Linked to reflector 55", "ok", "Linked to Room 55"),
+                                  ("Switched to reflector 56 due to RF activity from N0CALL", "warn", "Calling Room 56"),
+                                  ("Unable to find reflector 137 requested by RF activity", "warn", "Room 137 is not loaded. Pick it on the Gateway tab.")):
+            self.say(self.b.units[0], said)
+            self.assertEqual((self.row("DMR2NXDN")["state"], self.row("DMR2NXDN")["text"]), (state, text))
+        self.say(self.b.units[0], "Switched to reflector 22022 due to RF activity from N0CALL", time.time() - 70)
+        self.assertEqual((self.row("DMR2NXDN")["state"], self.row("DMR2NXDN")["text"]), ("warn", "The room does not answer. It is called again every 5 seconds."))
+        self.say(self.b.units[0], "Unable to load/parse JSON file /run/x")
+        self.say(self.b.units[0], "NXDNGateway-20261223 is starting")
+        self.assertEqual(self.row("DMR2NXDN")["text"], "No room can be linked: NXDNGateway could not read its room list. Copy the NXDN log on the System tab.")
+        self.say(self.b.units[0], "NXDNGateway-20261223 exited on receipt of SIGTERM")
+        self.say(self.b.units[0], "NXDNGateway-20261223 is starting")
+        self.assertEqual(self.row("DMR2NXDN")["text"], "Ready, no room linked")
+        self.m.units_state = lambda: {name: dict(up, active="failed" if name == self.b.units[0] else "active") for name in self.m.shown_units()}
+        self.assertEqual((self.row("DMR2NXDN")["state"], self.row("DMR2NXDN")["text"]), ("bad", "NXDNGateway is not running. Restart it on the System tab."))
+
+    def test_an_nxdn_caller_without_a_dmr_id_shows_a_call_sign(self):
+        self.ready()
+        self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
+        self.m.units_state = lambda: {"mmdvmhost.service": {"active": "active", "found": True, "text": "Running", "tone": "ok"}}
+        now = time.time()
+        call = lambda src, at: self.say("mmdvmhost.service", "DMR Slot 2, received network voice header from %s to TG 9" % src, at)
+        for n, (said, src, shown) in enumerate((("Received NXDN header from W9NOID to TG 22022", "22022", "W9NOID"), ("Received NXDN late entry from 34567 to TG 22022", "22022", "34567"),
+                                                ("Received NXDN header from K1TEST to TG 22022", "3112345", "3112345"), ("NXDN ID of N0CALL: 11738", "22022", "22022"))):
+            self.say(self.b.units[1], said, now + 20 * n)
+            call(src, now + 20 * n + 0.3)
+            self.assertEqual([self.m.status_view()["now"][key] for key in ("from", "place")], [shown, {"net": "DMR2NXDN", "tg": "22022", "name": "PA Parrot - Echo"}])
+        self.say(self.m.YSF.units[1], "Received YSF Header: Src: W9NOID     Dst: ALL       ", now + 100)
+        call("22022", now + 100.3)
+        self.assertEqual(self.m.status_view()["now"]["from"], "22022")
+
+    def test_both_bridges_are_on_together(self):
+        self.ready(("52", "UK echo"), bridge=self.m.YSF)
+        self.m.keep_rooms()
+        self.built(self.b)
+        self.calls.clear()
+        self.assertEqual(self.switch(name="DMR2NXDN"), (200, "DMR2NXDN is on. The room list is on its way."))
+        self.assertEqual(self.calls, [("enable", *self.b.units), ("restart", *self.b.units), ("restart", "dmrgateway.service")])
+        s = self.m.settings_now()
+        self.assertEqual([net["name"] for net in self.m.used_nets(s)], ["BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN"])
+        self.assertEqual(self.m.shown_units()[2:6], self.m.YSF.units + self.b.units)
+        self.calls.clear()
+        self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
+        self.assertEqual(self.calls, [("enable", *self.b.units), ("restart", *self.b.units), ("restart", "dmrgateway.service")])
+        rules = lambda name: [line for line in next(part for part in self.ini("DMRGateway.ini").split("\n\n") if "\nName=%s\n" % name in part).splitlines() if "Rewrite" in line]
+        self.assertEqual(rules("DMR2YSF"), ["TGRewrite=1,1,2,1,16777215", "TGRewrite=2,7000001,2,1,999999", "TGRewrite=2,7000000,2,4000,1"])
+        self.assertEqual(rules("DMR2NXDN"), ["TGRewrite=2,9,2,22022,1", "TGRewrite=2,9000001,2,1,999999", "TGRewrite=2,9000000,2,4000,1"])
+        self.m.tune({"net": "DMR2YSF", "tg": "52"})
+        self.assertEqual((rules("DMR2YSF")[0], rules("DMR2NXDN")[0]), ("TGRewrite=2,9,2,52,1", "TGRewrite=1,1,2,1,16777215"))
+        self.say(self.m.YSF.units[0], "Linked to GB-CQ-UK-ECHO   ")
+        self.m.save_favs({"favs": [{"num": "10200", "net": "DMR2NXDN", "label": "NA"}, {"num": "74", "net": "DMR2YSF", "label": "Spain"}]})
+        self.calls.clear()
+        self.assertTrue(self.m.keep_rooms())
+        self.assertEqual(self.calls, [("enable", *self.b.units), ("restart", *self.b.units)])
+        self.m.job_spawn = lambda action: ""
+        self.m.reach_state = lambda host: {"text": host, "tone": "ok"}
+        self.assertEqual([row["about"] for row in self.m.system_view()["services"]][2:6], ["Joins the YSF rooms", "Turns DMR into YSF and back", "Joins the NXDN rooms", "Turns DMR into NXDN and back"])
+        self.m.journal_rows = lambda units, args: [(units[0], time.time(), "M: 2026-12-28 12:00:00.000 %s" % " ".join(units), "")]
+        self.assertIn("== YSF log ==", self.m.log_view("all"))
+        self.assertIn("== NXDN log ==", self.m.log_view("all"))
+        self.assertIn("dmrgate-nxdn.service dmrgate-dmr2nxdn.service", self.m.log_view("nxdn"))
+        self.calls.clear()
+        self.assertEqual(self.switch(False), (200, "DMR2YSF is off."))
+        self.assertEqual(self.calls, [("disable", "--now", *self.m.YSF.units), ("restart", "dmrgateway.service")])
+        self.assertTrue(os.path.exists(self.m.ini_path("DMR2NXDN.ini")) and os.path.exists(self.m.OWN_ID_PATH))
+        self.assertEqual(self.m.service_action("dmrgate-ysf.service", "start"), (409, "Turn DMR2YSF on first, on the Edit tab."))
+        self.assertEqual(self.m.service_action("dmrgate-nxdn.service", "restart"), (200, "Restarting."))
+
+    def full(self):
+        self.fill()
+        self.net("TGIF", password="word", prefix=5)
+        for n, prefix in enumerate((1, 2, 3, 4, 6, 8)):
+            self.net("Net %d" % n, password="word", prefix=prefix)
+        raw = json.loads(read(self.m.CONF_PATH))
+        raw["nets"] = [net for net in raw["nets"] if net["name"] != "DMR2NXDN"]
+        return raw
+
+    def test_a_network_on_its_prefix_moves(self):
+        raw = self.full()
+        raw["nets"] = [net for net in raw["nets"] if net["name"] != "Net 0"]
+        next(net for net in raw["nets"] if net["name"] == "Net 5")["prefix"] = 9
+        write(self.m.CONF_PATH, json.dumps(raw))
+        self.m._SETTINGS["now"] = None
+        self.assertEqual({net["name"]: net["prefix"] for net in self.m.settings_now()["nets"]}["Net 5"], 8)
+        self.assertIn("Net 5 was moved to prefix 8: prefix 9 is kept for DMR2NXDN", self.m.log_view("page"))
+
+    def test_with_every_prefix_in_use_no_network_is_lost(self):
+        raw = self.full()
+        raw["nets"].insert(2, {"name": "Last", "address": "last.example:62031", "password": "word", "prefix": 9})
+        raw["favs"] = [{"num": "77", "net": "Last", "label": "Mine"}]
+        write(self.m.CONF_PATH, json.dumps(raw))
+        self.m._SETTINGS["now"] = None
+        s = self.m.settings_now()
+        self.assertEqual(({net["name"]: net["prefix"] for net in s["nets"]}["Last"], s["favs"][0]["net"], self.m.bridge_row(s, self.b)["on"]), (9, "Last", False))
+        self.assertIn("Name=Last", self.m.gateway_ini(s))
+        with self.assertRaisesRegex(self.m.SettingsError, "DMR2NXDN stays off: Last uses its prefix, 9, and no other prefix is free. Remove a network first."):
+            self.switch(name="DMR2NXDN")
+        self.net("Last", password="other", address="last.example:62031")
+        self.assertEqual((self.m.find_net(self.m.settings_now()["nets"], "Last")["prefix"], self.m.find_net(self.m.load_settings()["nets"], "Last")["password"]), (9, "other"))
+        raw["nets"].append(self.m.bridge_net(self.b, True))
+        write(self.m.CONF_PATH, json.dumps(raw))
+        self.assertFalse(self.m.bridge_row(self.m.load_settings(), self.b)["on"])
+        self.net("Net 0", "remove")
+        self.m._SETTINGS["now"] = self.m.load_settings()
+        self.assertEqual(self.m.find_net(self.m.settings_now()["nets"], "Last")["prefix"], 1)
+        self.assertEqual(self.switch(name="DMR2NXDN")[0], 200)
 
 
 class Page(Web):
@@ -4236,7 +4497,7 @@ class Page(Web):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_networks_of_a_new_install(self):
         self.m._check_session = lambda token, touch=True: True
-        self.m.HOSTS_LEAST, self.m.ROOMS_LEAST = 3, 5
+        self.m.HOSTS_LEAST, self.m.YSF.least = 3, 5
         self.m.Watch.read = lambda watch, args: None
         asked = []
 
@@ -4249,7 +4510,7 @@ class Page(Web):
         self.m._gh_fetch_impl = fetch
         out = self.browse(NET_JS)
         self.assertEqual(out["errors"], [])
-        self.assertEqual([row.split(",")[0] for row in out["start"]], ["BrandMeister: Needs its password", "TGIF: Needs its password", "DMR2YSF: Not installed yet"])
+        self.assertEqual([row.split(",")[0] for row in out["start"]], ["BrandMeister: Needs its password", "TGIF: Needs its password", "DMR2YSF: Not installed yet", "DMR2NXDN: Off"])
         self.assertEqual(out["need"], [True, "Hide", "438.800 MHz, color code 1, needs your call sign and DMR ID", False])
         self.assertIn("pistar.uk: no answer", out["failed"][0])
         main = ["BrandMeister", "TGIF", "FreeDMR", "FreeSTAR", "ADN", "AmComm", "Ham United", "QuadNet", "DMR+"]
@@ -4271,44 +4532,68 @@ class Page(Web):
         self.assertEqual(out["again"], [["|", "DVSPh-M", None, "78.129.135.58:55555", "PASSWORD", "8", ""], ["TGIF", "My key", "tgif.network", None, "key-of-tgif", "5", "tgif"]])
         self.assertEqual(out["typed"], [["|", "AmComm club", "", None, "", "4", ""], ["|", "AmComm club", "31051.amcomm.network", None, "Passw0rd", "4", "list"]])
         self.assertEqual(out["nets"], [["BrandMeister", "3104.master.brandmeister.network:62031", "", 0, True], ["My key", "tgif.network:62031", "key-of-tgif", 5, True],
-                                       ["DVSPh-M", "78.129.135.58:55555", "PASSWORD", 8, True], ["AmComm club", "31051.amcomm.network:62031", "Passw0rd", 4, True], ["DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True]])
-        self.assertEqual(asked, [self.m.HOSTS_URL, self.m.HOSTS_URL, self.m.ROOMS_URL])
+                                       ["DVSPh-M", "78.129.135.58:55555", "PASSWORD", 8, True], ["AmComm club", "31051.amcomm.network:62031", "Passw0rd", 4, True], ["DMR2YSF", "127.0.0.1:62053", "not-needed", 7, True], ["DMR2NXDN", "127.0.0.1:62058", "not-needed", 9, False]])
+        self.assertEqual(asked, [self.m.HOSTS_URL, self.m.HOSTS_URL, self.m.YSF.url])
 
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_the_ysf_rooms(self):
+    def rooms(self, bridge, lists, **more):
         self.m._check_session = lambda token, touch=True: True
         self.older()
-        self.m.ROOMS_LEAST = 5
-        self.m._gh_fetch_impl = lambda url, limit, head=None: ROOM_LIST
+        self.m.YSF.least = self.m.NXDN.least = 5
+        self.m.NXIDS_LEAST = 2
+        self.m._gh_fetch_impl = lambda url, limit, head=None: lists[url]
         self.m.Watch.read = lambda watch, args: None
         self.m.key_pick = lambda pick: (200, "Keyed up on %s." % self.m.pick_text(pick["tg"], pick["net"]))
         self.m.send_off = lambda settings, net: None
         self.two()
         self.installed()
-        for key in self.m.YSF_KEYS:
-            write(self.m.program_path(key), "x", 0o755)
-        for name, text in self.m.ysf_units().items():
-            write(self.path("units", name), text)
+        for one in self.m.BRIDGES:
+            for key in one.keys:
+                write(self.m.program_path(key), "x", 0o755)
+            for name, text in self.m.bridge_units(one).items():
+                write(self.path("units", name), text)
         self.m.units_state = lambda: {name: {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True} for name in self.m.shown_units()}
-        out = self.browse(YSF_JS)
+        out = self.browse(ROOMS_JS, name=bridge.name, mode=bridge.mode, **more)
         self.assertEqual(out["errors"], ["Failed to load resource: the server responded with a status of 400 (Bad Request)"])
+        self.assertEqual({size: got for size, got in out["sizes"].items() if got[0] > 0 or got[1]}, {})
+        self.assertEqual((len(out["sizes"]), out["notes"], out["hold"], out["pre"]), (8, ["No room matches.", "2 rooms. Press one to add it."], "Room number/TG number", "123468"))
+        return out
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_ysf_rooms(self):
+        out = self.rooms(self.m.YSF, {self.m.YSF.url: ROOM_LIST}, dial="7000052", dialled="52 is its number", wrong="53", count=5)
         self.assertEqual(out["before"], [["Show", "Turn on"], False, False, ["BrandMeister", "TGIF"]])
         self.assertEqual(out["on"], "DMR2YSF is on. The room list is on its way.")
         self.assertEqual(out["after"], [["Hide", "Turn off"], True, "5 rooms. Type a name, a number, or a country such as US.", ["BrandMeister", "TGIF", "DMR2YSF"]])
         self.assertIn("On the handheld it is 7000052, and 7000000 leaves the room.", out["hint"])
         self.assertIn("YSF rooms5", out["rooms"])
-        self.assertEqual(out["notes"], ["No room matches.", "2 rooms. Press one to add it."])
         self.assertEqual(out["found"], ["00074ES-PARROT-QB, Parrot", "99999DE-Parrot"])
         self.assertEqual(out["added"], ["ES-PARROT-QB is in the list. Press Save to keep it.", "DMR2YSF", "ES-PARROT-QB", "74", "PARROT"])
         self.assertEqual((out["twice"], out["number"]), ("Room 00074 is already under DMR2YSF.", "Saved as Room 00052. 7000052 is its number on the handheld."))
-        self.assertEqual(out["pre"], "1234689")
-        self.assertEqual({size: got for size, got in out["sizes"].items() if got[0] > 0 or got[1]}, {})
-        self.assertEqual(len(out["sizes"]), 8)
-        self.assertEqual((out["favs"][:3], out["hold"]), (["74ES-PARROT-QB", "52Echo", ""], "Room number/TG number"))
+        self.assertEqual(out["favs"][:3], ["74ES-PARROT-QB", "52Echo", ""])
         self.assertEqual((out["tuned"], out["refused"]), ("Keyed up on Room 00074.", "Room 00053 is not in the room list."))
         self.assertEqual(out["logs"], ["Radio", "Networks", "YSF", "This page"])
         self.assertEqual(out["steps"][-3:], ["5Build YSFGateway", "6Build DMR2YSF", "7Start at boot"])
         self.assertEqual(out["off"], ["DMR2YSF is off.", False, ["BrandMeister", "TGIF"]])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_nxdn_rooms_beside_ysf(self):
+        more = dict(NXDN_LIST, reflectors=NXDN_LIST["reflectors"] + [{"designator": 65000, "name": "A room with a long name | Parrot of the whole world", "ipv4": "192.0.2.65", "port": 41400, "sponsor": "x", "country": "US"}])
+        lists = {self.m.YSF.url: ROOM_LIST, self.m.NXDN.url: json.dumps(more).encode(), self.m.NXIDS_URL: NXDN_IDS.encode()}
+        bridge_net = self.m.bridge_net
+        self.m.bridge_net = lambda bridge, on=True: bridge_net(bridge, on or bridge is self.m.YSF)
+        write(self.m.YSF.path, ROOM_LIST.decode())
+        out = self.rooms(self.m.NXDN, lists, dial="9010200", dialled="10200 is its number", wrong="55", count=6)
+        self.assertEqual(out["before"], [["Show", "Turn on"], False, False, ["BrandMeister", "TGIF", "DMR2YSF"]])
+        self.assertEqual((out["on"], out["off"]), ("DMR2NXDN is on. The room list is on its way.", ["DMR2NXDN is off.", False, ["BrandMeister", "TGIF", "DMR2YSF"]]))
+        self.assertEqual(out["after"], [["Hide", "Turn off"], True, "6 rooms. Type a name, a number, or a country such as US.", ["BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN"]])
+        self.assertIn("Type the room's number, 10200. On the handheld it is 9010200, and 9000000 leaves the room. The rooms see your NXDN ID, 11738.", out["hint"])
+        self.assertEqual(out["rooms"][2:4], ["YSF rooms5", "NXDN rooms6"])
+        self.assertEqual(out["found"], ["22022PA Parrot - Echo, W3TEST, US", "65000A room with a long name Parrot of the whole world, x, US"])
+        self.assertEqual(out["added"], ["PA Parrot - Echo is in the list. Press Save to keep it.", "DMR2NXDN", "PA Parrot - Echo", "22022", "PARROT"])
+        self.assertEqual((out["twice"], out["number"]), ("Room 22022 is already under DMR2NXDN.", "Saved as Room 10200. 9010200 is its number on the handheld."))
+        self.assertEqual((out["favs"][:3], out["tuned"], out["refused"]), (["22022PA Parrot - Echo", "10200Echo", ""], "Keyed up on Room 22022.", "Room 55 is not in the room list."))
+        self.assertEqual(out["logs"], ["Radio", "Networks", "YSF", "NXDN", "This page"])
+        self.assertEqual(out["steps"][-5:], ["5Build YSFGateway", "6Build DMR2YSF", "7Build NXDNGateway", "8Build DMR2NXDN", "9Start at boot"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_the_phone_app(self):
@@ -4341,7 +4626,7 @@ class Page(Web):
         self.assertEqual(out["plainBack"], ["undefined", ""])
         self.assertEqual(out["gateway"], {"tabs": ["Gateway", "Last Heard", "Edit"], "cards": ["air", "Favorites"], "buttons": ["Connect", "Disconnect", "Transmit off"]})
         self.assertEqual((out["heard"]["cards"], out["off"]), (["Last heard"], "Transmit off"))
-        self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "Copy from your node", "User IDs and servers", "Config files", "Install"])
+        self.assertEqual(out["edit"], ["Hotspot settings", "DM-1701", "BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN", "Copy from your node", "User IDs and servers", "Config files", "Install"])
         self.assertEqual(out["back"], [False, True, "true", True, False, True, True, True, "The favorites on the Edit tab are not saved yet. Go back once more to leave without saving.", False])
         for size, got in out["sizes"].items():
             self.assertEqual(got, [[0, 0, 0, 0, True]] * 3 + [True, [2, True, True, False]], size)
@@ -4668,15 +4953,15 @@ class Page(Web):
         self.assertEqual(out["kept"], [bm, ["Mothership 31665", " 5009050"]])
         self.assertTrue(out["under"])
         self.assertEqual(out["row"], {width: [["Start", "Disconnect", "Transmit off"], True, True] for width in ("320", "390", "768", "1280")})
-        self.assertEqual(out["folds"], [[["Show", "false", False]] * 9, [["Hide", "true", True]] * 9] * 4)
+        self.assertEqual(out["folds"], [[["Show", "false", False]] * 10, [["Hide", "true", True]] * 10] * 4)
         self.assertEqual(out["lines"][:2], ["433.550 MHz, color code 3, N0CALL, 1234567-07", "Not plugged in"])
         copied = out["lines"][2].split("\n")
         self.assertEqual((copied[:1], len(copied) - 1), (["DMR_1701_Gateway %s, DM-1701" % self.m.VERSION], out["lines"][3]))
         self.assertIn("Connection: Not plugged in", copied)
         self.assertEqual(out["held"], ["Save your favorites first, or press Reload to drop the changes."] * 2)
-        self.assertEqual(out["saves"], [[[name, done, True] for name in ("BrandMeister", "TGIF", "DMR2YSF")] for done in (False, True)])
+        self.assertEqual(out["saves"], [[[name, done, True] for name in ("BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN")] for done in (False, True)])
         self.assertEqual(out["esaid"], "Saved as TG 9050. 5009050 is its number on the handheld.")
-        self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "3 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
+        self.assertEqual(out["names"], [bm, ["Mothership 31665", "TG 9050 9050"], "4 networks, 6 favorites: 4 on BrandMeister, 2 on TGIF."])
         self.assertEqual(out["flat"], ["BrandMeister North America", "BrandMeister Worldwide", "BrandMeister Texas", "BrandMeister Parrot (echo test)", "TGIF Mothership", "TGIF TG 9050"])
         self.assertEqual((out["stays"], out["open"]), ("Mothership now", True))
         self.assertEqual(out["renamed"], [["Mothership now 31665", "TG 9050 9050"], "Favorites not saved yet.", True])
@@ -4684,7 +4969,7 @@ class Page(Web):
         self.assertEqual(out["hid"], [False, "false", "Show"])
         self.assertEqual(out["rows"], [20, "TGIF favorite 11, name", 10])
         shared = " %s is on the same server, so they share this prefix and one sign-in."
-        self.assertEqual(out["same"], [["5", "5", shared % "TGIF"], ["0", "0"], ["1234689", "8", " 5 is kept for TGIF and 7 for DMR2YSF."], "Saved.", ["12345689", "8", shared % "TGIF 2"]])
+        self.assertEqual(out["same"], [["5", "5", shared % "TGIF"], ["0", "0"], ["123468", "8", " 5 is kept for TGIF, 7 for DMR2YSF and 9 for DMR2NXDN."], "Saved.", ["1234568", "8", shared % "TGIF 2"]])
         self.assertEqual(out["twin"], "Signing in, prefix 5, 0 favorites, shares TGIF's sign-in")
         self.assertEqual((out["prefix"], out["most"], out["nopass"]), ("8", "passw0rd", "Type the hotspot password for FreeDMR."))
         self.assertEqual(out["pw"], ["secret-word", "text", "off", 0, "Type the password, or press Forget password."])
@@ -4861,7 +5146,7 @@ class Start(Base):
         self.pick()
         self.signed_in()
         self.m.tune({"off": True})
-        quiet = lambda: [net["quiet"] for net in self.m.status_view()["nets"] if net["name"] != "DMR2YSF"]
+        quiet = lambda: [net["quiet"] for net in self.m.status_view()["nets"] if not self.m.bridge_named(net["name"])]
         self.assertEqual((quiet(), self.m.status_view()["tune"]["silent"]), ([True, True], True))
         self.assertTrue(self.m.silent(self.m.load_settings()))
         self.assertIn("\nNetwork in use: none, disconnected\n", self.m.log_view("all"))
@@ -5456,12 +5741,12 @@ class Room(threading.Thread):
                 continue
             if not self.answers:
                 continue
-            if data[:4] == b"YSFU":
+            if data[:4] == b"YSFU" or data[:5] == b"NXDNU":
                 self.gone += 1
-            if data[:4] == b"YSFP":
-                self.peer = peer
-                self.sock.sendto(b"YSFPROOM      ", peer)
-            if data[:4] == b"YSFD":
+            if data[:4] == b"YSFP" or data[:5] == b"NXDNP":
+                self.peer, self.asked = peer, data
+                self.sock.sendto(b"YSFPROOM      " if data[:1] == b"Y" else data, peer)
+            if data[:4] == b"YSFD" or data[:5] == b"NXDND":
                 self.heard.append(data)
 
     def say(self, frames):
@@ -5470,27 +5755,31 @@ class Room(threading.Thread):
             time.sleep(0.09)
 
 
-@unittest.skipUnless(GATEWAY and ROOMS and LINK, "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
-class RealYsf(Base):
+class RealRooms(Base):
     program, ports, server, follow, until = (RealGateway.__dict__[name] for name in ("program", "ports", "server", "follow", "until"))
+    names = ("YSF",)
 
     def setUp(self):
         super().setUp()
         self.lines, self.runs, self.heard, self.told = [], {}, [], ""
         m = self.m
+        self.on = [getattr(m, name) for name in self.names]
+        self.b = self.on[0]
         self.host = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.addCleanup(self.host.close)
         self.host.bind(("127.0.0.1", 0))
         self.host.settimeout(0.2)
         m.HOST_UDP = self.host.getsockname()[1]
-        m.GATE_UDP, m.LINK_UDP, m.LINK_BACK, m.LINK_YSF, m.YSF_UDP, m.YSF_OUT, broker = self.ports(7)
-        m.YSF_ADDRESS = "127.0.0.1:%d" % m.LINK_UDP
-        m.ROOMS_LEAST = 1
-        m.ROOMS_RUN = self.path("run", "ysf", "rooms.json")
+        m.GATE_UDP, broker, *more = self.ports(12)
+        for bridge in m.BRIDGES:
+            bridge.udp, bridge.back, bridge.link, bridge.gate, bridge.out, *more = more
+            bridge.least = 1
+            bridge.run = self.path("run", bridge.mode, "rooms.json")
+        m.NXIDS_LEAST = 1
         self.older()
         self.two()
         self.masters = [self.server(word) for word in (WORD, "key-of-tgif")]
-        self.rooms = [Room(), Room()]
+        self.rooms = [Room() for _ in range(4)]
         for room in self.rooms:
             room.start()
             self.addCleanup(room.sock.close)
@@ -5498,14 +5787,18 @@ class RealYsf(Base):
             self.addCleanup(setattr, room, "on", False)
         for name, master in zip(("BrandMeister", "TGIF"), self.masters):
             self.net(name, address="127.0.0.1:%d" % master.port)
-        write(m.ROOMS_PATH, "".join("%05d;%s;%s;127.0.0.1;%d;000;\n" % (num, name, name, room.port) for num, name, room in zip((52, 74), ("GB-Echo", "ES-Parrot"), self.rooms)))
+        write(m.YSF.path, "".join("%05d;%s;%s;127.0.0.1;%d;000;\n" % (num, name, name, room.port) for num, name, room in zip((52, 74), ("GB-Echo", "ES-Parrot"), self.rooms)))
+        write(m.NXDN.path, json.dumps({"reflectors": [{"designator": num, "name": name, "ipv4": "127.0.0.1", "ipv6": None, "port": room.port, "sponsor": None, "country": "US"}
+                                                      for num, name, room in zip((22022, 10200), ("PA Parrot", "NXDN NA"), self.rooms[2:])]}))
+        write(m.NXIDS_PATH, "RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY\n11738,N0CALL,A,,B,C,D\n77,W9NOID,A,,B,C,D\n")
         write(self.path("mosquitto.conf"), "listener %d 127.0.0.1\nallow_anonymous true\n" % broker)
         self.program("broker", shutil.which("mosquitto") or "/usr/sbin/mosquitto", "-c", self.path("mosquitto.conf"))
         self.installed()
-        for key in m.YSF_KEYS:
-            write(m.program_path(key), "x", 0o755)
-        for name, text in m.ysf_units().items():
-            write(self.path("units", name), text)
+        for bridge in self.on:
+            for key in bridge.keys:
+                write(m.program_path(key), "x", 0o755)
+            for name, text in m.bridge_units(bridge).items():
+                write(self.path("units", name), text)
         plain = m.ini_text
         m.ini_text = lambda *args: plain(*args).replace("\nPort=1883\n", "\nPort=%d\n" % broker)
         m.units_state = lambda: {name: {"found": True, "active": "active" if name not in self.runs or self.runs[name].poll() is None else "failed", "text": "Running", "tone": "ok", "enabled": True} for name in m.shown_units()}
@@ -5513,11 +5806,14 @@ class RealYsf(Base):
         m._systemctl = self.unit
         threading.Thread(target=self.handheld, daemon=True).start()
         self.addCleanup(setattr, self, "host", None)
-        self.assertIn("DMR2YSF is on.", self.m.save_net({"action": "save", "was": "DMR2YSF", "net": {"on": True}})[1])
-        self.until(lambda: self.row()["text"] == "Ready, no room linked")
+        for bridge in self.on:
+            self.assertIn(bridge.name + " is on.", self.m.save_net({"action": "save", "was": bridge.name, "net": {"on": True}})[1])
+        self.until(lambda: all(self.row(bridge)["text"] == "Ready, no room linked" for bridge in self.on))
 
     def unit(self, verb, *names, timeout=0):
-        cmds = {"dmrgateway.service": (GATEWAY, "DMRGateway.ini"), "dmrgate-ysf.service": (ROOMS, "YSFGateway.ini"), "dmrgate-dmr2ysf.service": (LINK, "DMR2YSF.ini")}
+        cmds = {"dmrgateway.service": (GATEWAY, "DMRGateway.ini")}
+        for bridge in self.m.BRIDGES:
+            cmds.update({unit: (BUILT[key], ini) for unit, key, ini in zip(bridge.units, bridge.keys, bridge.inis)})
         for name in names if verb in ("restart", "disable") else ():
             run = self.runs.pop(name, None)
             if run:
@@ -5529,16 +5825,17 @@ class RealYsf(Base):
 
     def service(self, name, built, ini):
         text, keys = read(self.path("units", name)), self.path("run", name)
+        run = os.path.dirname(next((bridge.run for bridge in self.m.BRIDGES if name in bridge.units), self.m.YSF.run))
         who = {"user": 65534, "group": 65534, "extra_groups": []} if os.geteuid() == 0 else {}
         shutil.rmtree(keys, True)
-        for folder in (keys, os.path.dirname(self.m.ROOMS_RUN)):
+        for folder in (keys, run):
             os.makedirs(folder, exist_ok=True)
         for key, path in re.findall(r"^LoadCredential=([^:]+):(.+)$", text, re.M):
             shutil.copy(path, os.path.join(keys, key))
             os.chmod(os.path.join(keys, key), 0o400)
         if who:
             os.chmod(self.tmp, 0o711)
-            for path in (keys, os.path.dirname(self.m.ROOMS_RUN), *(os.path.join(keys, key) for key in os.listdir(keys))):
+            for path in (keys, run, *(os.path.join(keys, key) for key in os.listdir(keys))):
                 os.chown(path, 65534, 65534)
         shutil.copy(built, os.path.join(keys, "program"))
         for cmd in re.findall(r"^ExecStartPre=(.+)$", text, re.M):
@@ -5564,8 +5861,8 @@ class RealYsf(Base):
             elif not data[15] & 0x20 and self.heard:
                 self.heard[-1][2] += 1
 
-    def row(self):
-        return next(net for net in self.m.status_view()["nets"] if net["name"] == "DMR2YSF")
+    def row(self, bridge=None):
+        return next(net for net in self.m.status_view()["nets"] if net["name"] == (bridge or self.b).name)
 
     def talk(self, dial, count=18):
         gate = ("127.0.0.1", self.m.GATE_UDP)
@@ -5580,8 +5877,48 @@ class RealYsf(Base):
         self.m.KEY_WAIT = 20
         return self.m.tune_cycle({"net": net, "tg": tg, "key": True})
 
+    def back_alone(self, room):
+        self.unit("restart", self.b.units[1])
+        began = time.time()
+        time.sleep(1)
+        while time.time() - began < 40:
+            room.heard.clear()
+            self.talk(9)
+            time.sleep(0.5)
+            if len(room.heard) >= 10:
+                break
+        print("Back %.1f s after a restart of %s alone" % (time.time() - began, self.b.name))
+        self.assertGreaterEqual(len(room.heard), 10, "\n".join(self.lines[-20:]))
+
+    def leave_and_come_back(self, room, num, linked):
+        dial, off = int("%d%06d" % (self.b.prefix, num)), self.b.prefix * 1000000
+        self.until(lambda: self.row()["text"] == linked)
+        self.talk(off, 6)
+        self.until(lambda: self.row()["text"] == "Ready, no room linked" and room.gone)
+        self.talk(dial, 6)
+        self.until(lambda: self.row()["text"] == linked)
+        room.gone = 0
+        time.sleep(3)
+        self.talk(off, 6)
+        self.until(lambda: self.row()["text"] == "Ready, no room linked" and room.gone)
+        self.talk(dial, 6)
+        self.until(lambda: self.row()["text"] == linked)
+
+    def goes_and_comes(self, room, linked):
+        self.until(lambda: self.row()["text"] == linked)
+        room.answers = False
+        began = time.time()
+        self.until(lambda: self.row()["state"] == "warn", 150)
+        print("Told after %.0f s: %s" % (time.time() - began, self.row()["text"]))
+        room.answers = True
+        self.until(lambda: self.row()["text"] == linked, 180)
+        print("Linked again after %.0f s" % (time.time() - began))
+
+
+@unittest.skipUnless(GATEWAY and BUILT["ysf"] and BUILT["link"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_YSFGATEWAY and ASL_TEST_DMR2YSF to built programs to run")
+class RealYsf(RealRooms):
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
-        one, two = self.rooms
+        one, two = self.rooms[:2]
         began = time.time()
         self.assertEqual(self.pick("DMR2YSF", "52"), (200, "Keyed up on Room 00052 on DMR2YSF for you. Leave the handheld on TG 9 to hear it."))
         self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
@@ -5612,44 +5949,92 @@ class RealYsf(Base):
     def test_a_restart_alone_signs_in_again(self):
         self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
         self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
-        self.unit("restart", "dmrgate-dmr2ysf.service")
-        began = time.time()
-        room = self.rooms[0]
-        time.sleep(1)
-        while time.time() - began < 40:
-            room.heard.clear()
-            self.talk(9)
-            time.sleep(0.5)
-            if len(room.heard) >= 10:
-                break
-        print("Back %.1f s after a restart of DMR2YSF alone" % (time.time() - began))
-        self.assertGreaterEqual(len(room.heard), 10, "\n".join(self.lines[-20:]))
+        self.back_alone(self.rooms[0])
 
     def test_the_handheld_can_leave_and_come_back(self):
         self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
-        self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
-        self.talk(7000000, 6)
-        self.until(lambda: self.row()["text"] == "Ready, no room linked" and self.rooms[0].gone)
-        self.talk(7000052, 6)
-        self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
-        self.rooms[0].gone = 0
-        time.sleep(3)
-        self.talk(7000000, 6)
-        self.until(lambda: self.row()["text"] == "Ready, no room linked" and self.rooms[0].gone)
-        self.talk(7000052, 6)
-        self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
+        self.leave_and_come_back(self.rooms[0], 52, "Linked to GB-Echo")
 
     @unittest.skipUnless(os.environ.get("ASL_TEST_SLOW"), "set ASL_TEST_SLOW=1 for the test that takes 4 minutes")
     def test_a_room_that_goes_away_is_called_again(self):
         self.assertEqual(self.pick("DMR2YSF", "52")[0], 200)
-        self.until(lambda: self.row()["text"] == "Linked to GB-Echo")
-        self.rooms[0].answers = False
-        began = time.time()
-        self.until(lambda: self.row()["state"] == "warn", 150)
-        print("Told after %.0f s: %s" % (time.time() - began, self.row()["text"]))
-        self.rooms[0].answers = True
-        self.until(lambda: self.row()["text"] == "Linked to GB-Echo", 180)
-        print("Linked again after %.0f s" % (time.time() - began))
+        self.goes_and_comes(self.rooms[0], "Linked to GB-Echo")
+
+
+def nxdn_frames(src, room, count=8):
+    ids = src.to_bytes(2, "big") + room.to_bytes(2, "big")
+    ends = [b"NXDND" + ids + bytes.fromhex(flag + "0f%s0020" % kind) + ids + bytes(7) + bytes.fromhex(kind + "0020") + ids + bytes(7) for flag, kind in (("0581011000", "01"), ("0981011000", "08"))]
+    speech = [b"NXDND" + ids + bytes.fromhex("01ac" + part + "00042c000000000216000000000000042c0000000002160000000000") for part in ("c101002e", "8180b745", "41a56066", "01800000")]
+    return ends[:1] + [speech[n % 4] for n in range(count)] + ends[1:]
+
+
+@unittest.skipUnless(GATEWAY and BUILT["nxdn"] and BUILT["nxlink"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_NXDNGATEWAY and ASL_TEST_DMR2NXDN to built programs to run")
+class RealNxdn(RealRooms):
+    names = ("NXDN",)
+
+    def test_the_tune_cycle_through_two_rooms_and_tgif(self):
+        one, two = self.rooms[2:]
+        self.assertEqual(self.pick("DMR2NXDN", "22022"), (200, "Keyed up on Room 22022 on DMR2NXDN for you. Leave the handheld on TG 9 to hear it."))
+        self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
+        self.assertEqual(one.asked, b"NXDNPN0CALL    \x56\x06")
+        for src, heard, shown in ((11738, 1234567, "N0CALL"), (77, 22022, "W9NOID"), (34567, 22022, "34567")):
+            time.sleep(4)
+            self.heard.clear()
+            one.say(nxdn_frames(src, 22022))
+            self.until(lambda: self.heard and not self.told)
+            self.assertEqual((self.heard[0][:2], len(self.heard), self.heard[0][2] >= 6), ([heard, 9], 1, True))
+            self.assertEqual([self.m.status_view()["last"][key] for key in ("from", "place")], [shown, {"net": "DMR2NXDN", "tg": "22022", "name": "PA Parrot"}])
+        one.heard.clear()
+        self.talk(9)
+        self.until(lambda: len(one.heard) >= 10)
+        self.assertEqual({data[5:9] for data in one.heard}, {b"\x2d\xda\x56\x06"})
+        one.gone = 0
+        self.assertEqual(self.pick("DMR2NXDN", "10200")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to NXDN NA")
+        self.assertGreater(one.gone, 0)
+        self.assertEqual(self.pick("TGIF", "9050")[0], 200)
+        self.until(lambda: self.row()["text"] == "Ready, no room linked" and two.gone)
+        self.until(lambda: any(int.from_bytes(data[8:11], "big") == 9050 for data in self.masters[1].seen))
+        self.assertFalse([data for data in self.masters[0].seen if int.from_bytes(data[8:11], "big") > 999999])
+
+    def test_a_restart_alone_signs_in_again(self):
+        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
+        self.back_alone(self.rooms[2])
+
+    def test_the_handheld_can_leave_and_come_back(self):
+        self.assertEqual(self.pick("DMR2NXDN", "10200")[0], 200)
+        self.leave_and_come_back(self.rooms[3], 10200, "Linked to NXDN NA")
+
+    @unittest.skipUnless(os.environ.get("ASL_TEST_SLOW"), "set ASL_TEST_SLOW=1 for the test that takes 4 minutes")
+    def test_a_room_that_goes_away_is_called_again(self):
+        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        self.goes_and_comes(self.rooms[2], "Linked to PA Parrot")
+
+
+@unittest.skipUnless(GATEWAY and all(BUILT.values()), "set ASL_TEST_DMRGATEWAY and the names of all four room programs to built programs to run")
+class RealBoth(RealRooms):
+    names = ("YSF", "NXDN")
+
+    def test_from_ysf_to_nxdn_and_back(self):
+        ysf, nxdn = self.rooms[0], self.rooms[2]
+        for net, tg, name, room, other, left in (("DMR2YSF", "52", "GB-Echo", ysf, "NXDN", None), ("DMR2NXDN", "22022", "PA Parrot", nxdn, "YSF", ysf), ("DMR2YSF", "52", "GB-Echo", ysf, "NXDN", nxdn)):
+            for one in (ysf, nxdn):
+                one.gone = 0
+            self.assertEqual(self.pick(net, tg)[0], 200)
+            self.until(lambda net=net, name=name: self.row(self.m.bridge_named(net))["text"] == "Linked to " + name)
+            self.until(lambda other=other, left=left: self.row(getattr(self.m, other))["text"] == "Ready, no room linked" and (left is None or left.gone))
+            time.sleep(4)
+            for one in (ysf, nxdn):
+                one.heard.clear()
+            self.heard.clear()
+            self.talk(9)
+            self.until(lambda room=room: len(room.heard) >= 10)
+            self.assertEqual([len(one.heard) for one in (ysf, nxdn) if one is not room], [0])
+            time.sleep(3)
+            room.say(YSF_FRAMES if room is ysf else nxdn_frames(77, 22022))
+            self.until(lambda: self.heard and not self.told)
+            self.assertEqual([self.m.status_view()["last"][key] for key in ("from", "place")], ["W9NOID", {"net": net, "tg": tg, "name": name}])
 
 
 if __name__ == "__main__":
