@@ -64,6 +64,7 @@ function buildPayload({ ls, nodes, splits, rt, grid: g, down, overlay, restart }
         status: e ? e.status : 'idle',
         idle: e ? e.idle === true : true,
         via: e ? e.via : 'home',
+        out: Boolean(e && e.out),
       };
     }),
     panes: list.map((p, i) => {

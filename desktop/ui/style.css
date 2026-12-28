@@ -51,7 +51,7 @@ button:active:not(:disabled) { transform: scale(.96); }
 button:disabled { opacity: .35; cursor: default; }
 button.primary { color: var(--green); border-color: var(--green-dim); }
 button.danger { color: var(--red); border-color: var(--red-dim); }
-input[type="text"], input[type="number"] {
+input[type="text"], input[type="number"], input[type="password"] {
   width: 100%;
   font-family: var(--sans);
   font-size: var(--fs-base);
@@ -187,12 +187,15 @@ dialog { background: var(--surface); color: var(--text); border: 1px solid var(-
 dialog::backdrop { background: rgba(0,0,0,.65); }
 dialog h2 { margin: 0 0 .7rem; font-size: var(--fs-lg); color: var(--amber); letter-spacing: .1em; text-transform: uppercase; }
 dialog label { display: block; margin-bottom: .6rem; color: var(--muted); font-size: var(--fs-xs); letter-spacing: .1em; text-transform: uppercase; }
-dialog label input[type="text"], dialog label input[type="number"] { margin-top: .2rem; }
+dialog label input[type="text"], dialog label input[type="number"], dialog label input[type="password"] { margin-top: .2rem; }
 dialog label.check { display: flex; align-items: center; gap: .4rem; color: var(--text); font-size: var(--fs-base); letter-spacing: 0; text-transform: none; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .pin { display: flex; align-items: center; gap: .5rem; margin-bottom: .6rem; color: var(--muted); font-size: var(--fs-xs); }
 .pin .mono { flex: 1; color: var(--text); }
 .error { color: var(--red); margin: .4rem 0 0; }
+#dlg-login p { margin: 0 0 .7rem; }
+#dlg-login .hint-line { color: var(--muted); font-size: var(--fs-sm); }
+#dlg-login .error, #dlg-login #l-status { margin-bottom: 0; }
 
 #title { flex: 1; min-width: 0; display: flex; align-items: center; gap: .6rem; overflow: hidden; }
 .title-text { font-size: var(--fs-md); font-weight: bold; letter-spacing: .06em; text-transform: uppercase; color: var(--amber); text-shadow: 0 0 10px rgba(255,208,64,.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

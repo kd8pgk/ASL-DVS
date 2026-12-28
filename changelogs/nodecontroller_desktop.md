@@ -1,6 +1,20 @@
 # Node Controller Desktop changelog
 
-Current version: `0.23.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+Current version: `0.24.0`. The app is in `desktop/`; its version is `version` in `desktop/package.json`. Newest entries first.
+
+## 0.24.0 (2026-12-28)
+
+**One log-in for the pages of a node, kept in this computer's keyring if you want.** This is a release: new behaviour. The Linux AppImage and the Windows exe have the same button.
+
+- **Log in** (top bar) shows when the page in front needs a log-in. Type the node's root password once and every running page of that node that uses it is logged in: Node Controller, SysMon, Node Monitor, Node Talker, Last Heard, Node Recorder, WifiMon, Pi-Piper and Pibrary. Only the pages that were logged out load again.
+- **Remember it on this computer** is off by default. With it, the next log-in is one press.
+- **44helper, Install Monitor and Terminal Monitor are left out.** They keep their own log-in on the page.
+- **Where the password is kept:** encrypted in `logins.json` in the app's data folder, with the key in the computer's keyring (GNOME Keyring or KWallet; on Windows, your Windows account). The app checks how the password was really protected. On a Linux computer without an unlocked keyring it keeps nothing and says so.
+- **Forget** is in the node's **Edit** box. Deleting the node, or logging in with Remember unticked, removes the password too. So does a new address, for a node without a trusted certificate.
+- **Wrong passwords:** one try, on one page, then it stops and asks. A saved password that stopped working is never sent again. A page with its own password (Pibrary can have one) is named and then left alone.
+- **Where the password may go:** only to the log-in address of the pages of that node, with the certificates you trust. A page without https gets it only after a page with your trusted certificate answered at the same address, if the node has one. Node Talker's internet address gets it only over https.
+- **Keyring messages:** if the keyring is locked when the app starts, the app says that the pages wait for its question. If you cancel that question, the app says that you have to log in to your nodes again.
+- Tried with GNOME Keyring and KWallet 5 on Linux, not yet with KDE 6. The Windows exe is tested in the build checks only, not yet on a real Windows machine.
 
 ## 0.23.0 (2026-12-27)
 

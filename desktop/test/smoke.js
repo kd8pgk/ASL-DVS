@@ -869,7 +869,7 @@ async function main() {
   });
   await win.click('.group .head .btn');
   await win.click('#f-delete');
-  assert.match(await win.textContent('#f-error'), /^Delete .*log-ins and trusted certificates\?.*Press Delete for good\.$/, 'deleting a node asks first');
+  assert.match(await win.textContent('#f-error'), /^Delete .*log-ins, saved password and trusted certificates\?.*Press Delete for good\.$/, 'deleting a node asks first');
   assert.equal(JSON.parse(fs.readFileSync(nodesFile, 'utf8')).nodes.length, 1);
   await win.click('#f-delete');
   await waitFor(async () => (await win.textContent('#f-error')) === 'Not allowed.', 'the refused delete says so');

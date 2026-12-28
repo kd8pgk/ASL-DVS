@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { app, BrowserWindow, WebContentsView, Menu, dialog, net, session, shell, screen, powerMonitor } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, dialog, net, safeStorage, session, shell, screen, powerMonitor } = require('electron');
 const { PAGES, SCHEME_FLIP_CODES, certError, flipDecision, otherScheme, originOf, sameOrigin, homeTarget, lanTarget, awayTarget, matchPage } = require('./node');
 const { createRouter } = require('./route');
 const { createMonitor } = require('./status');
@@ -21,6 +21,8 @@ const PW = require('./power');
 const TB = require('./titlebar');
 const H = require('./health');
 const UP = require('./updater');
+const LG = require('./logins');
+const KR = require('./keyring');
 
 const S = { ls: null, nodes: [], splits: [], win: null, overlay: false, shellHung: false, notice: '', noticeBad: true };
 
@@ -54,6 +56,8 @@ const layoutFile = path.join(userData, 'layout.json');
 const presetStore = PR.createPresetStore(path.join(userData, 'splits.json'));
 S.splits = presetStore.load();
 S.nodes = store.load();
+const vault = KR.createVault(path.join(userData, 'logins.json'));
+vault.load();
 const router = createRouter();
 const refused = new Map();
 const flips = new Map();
@@ -89,6 +93,7 @@ if (crashedLast) {
 S.notice = [
   crashedLast ? 'The app closed unexpectedly last time, so it started with no pages open. Your nodes, saved splits and trusted certificates are kept.' : '',
   store.damaged() ? `Part of the node list could not be read. The old file is kept as ${path.join(userData, 'nodes.json.damaged')}.` : '',
+  vault.damaged() ? `Part of the saved passwords could not be read. The old file is kept as ${path.join(userData, 'logins.json.damaged')}.` : '',
   presetStore.damaged() ? `Part of the saved splits could not be read. The old file is kept as ${path.join(userData, 'splits.json.damaged')}.` : '',
 ].filter(Boolean).join(' ');
 
@@ -119,7 +124,7 @@ function needsRestart() {
 }
 
 const updateTest = !app.isPackaged && process.env.NODECONTROLLER_TEST_UPDATE ? process.env.NODECONTROLLER_TEST_UPDATE : '';
-const SES = createSessions({ session, getNodes: () => S.nodes, log: (t) => logLine(t), updateTest });
+const SES = createSessions({ session, getNodes: () => S.nodes, log: (t) => logLine(t), onAnswer: noteAnswer, updateTest });
 const { nodeSession, lastHeardSession, harden, allNodeHosts } = SES;
 const lhOk = (url) => P.lastHeardOk(url, allNodeHosts());
 S.ls = L.dropLastHeard(S.ls, (t) => lhOk(t.url));
@@ -151,8 +156,81 @@ function logLine(text) {
   diag.write(text);
 }
 
-function emitNotice(text, bad) {
-  if (alive()) S.win.webContents.send('notice', { text, bad: Boolean(bad) });
+function emitNotice(text, bad, stay) {
+  if (alive()) S.win.webContents.send('notice', { text, bad: Boolean(bad), stay: Boolean(stay) });
+}
+
+const KEYRING_SLOW = 'This computer\'s keyring is locked. Answer its question in its own window: the pages wait for it.';
+const keyring = KR.createKeyring({
+  safe: safeStorage,
+  onSlow: () => {
+    logLine('waiting for the keyring of this computer');
+    emitNotice(KEYRING_SLOW, true, true);
+  },
+  onEnd: () => {
+    logLine('the keyring question is over');
+    emitNotice('', false, false);
+  },
+});
+const askLogin = LG.createAsker({ net, getSession: (node) => SES.loginSession(node) });
+const logins = LG.createLogins({
+  getNodes: () => S.nodes,
+  pick: (node, page) => router.pick(node, page),
+  ask: askLogin,
+  cookiesOf: (node) => nodeSession(node).cookies,
+  isDown: (key) => monitor.isDown(key),
+  keyring,
+  vault,
+  log: logLine,
+  onState: (nodeId, pageId, out) => setOut(`${nodeId}:${pageId}`, out),
+});
+if (!store.damaged()) trySave('saved passwords', () => vault.keepOnly(S.nodes.map((n) => n.id)));
+
+function setOut(key, out) {
+  const e = rt.get(key);
+  if (!e || e.out === out) return;
+  e.out = out;
+  push();
+}
+
+function noteAnswer(node, details) {
+  const out = LG.outFrom(details);
+  if (out === null) return;
+  const hit = matchPage(details.url, [node]);
+  if (!hit || !LG.LOGIN_PAGES.includes(hit.pageId)) return;
+  setOut(`${hit.nodeId}:${hit.pageId}`, out);
+}
+
+async function checkOut(key, e, node, page, target) {
+  try {
+    const st = LG.stateOf(await logins.look(node, page.id, target));
+    if (rt.get(key) === e && st !== 'unknown') setOut(key, st === 'out');
+  } catch {
+    return;
+  }
+}
+
+async function logInNode(arg) {
+  const outside = [...rt].filter(([key, e]) => key.startsWith(`${arg.nodeId}:`) && e.out).map(([key]) => key);
+  const r = await logins.start(arg);
+  const inside = outside.filter((key) => rt.has(key) && !rt.get(key).out);
+  if (inside.length) restartPages(inside);
+  return r;
+}
+
+let keyringAsked = false;
+
+async function watchKeyring() {
+  if (keyringAsked || process.platform !== 'linux') return;
+  keyringAsked = true;
+  const r = await keyring.check();
+  if (r === 'real') trySave('saved passwords', () => vault.sawKeyring());
+  else if (vault.hadKeyring()) {
+    logLine('the keyring was not unlocked: the log-ins it protects cannot be read in this run');
+    emitNotice('This computer\'s keyring was not unlocked, so the app could not read your log-ins. Log in to your nodes again. To be asked by the keyring again, restart the app.', true, true);
+  }
+  const waited = [...rt].filter(([, e]) => e.error && e.error.keyring).map(([key]) => key);
+  if (waited.length) restartPages(waited);
 }
 
 function payload() {
@@ -491,7 +569,8 @@ function makeView(key, e, ses, { via, nodeId, onOk }) {
   e.timer = setTimeout(() => {
     logLine(`no answer: ${key} after ${Math.round(LOAD_MS / 1000)} s via=${via}`);
     router.forget(nodeId);
-    lose(key, e, { message: `The page did not answer within ${Math.round(LOAD_MS / 1000)} seconds.` });
+    if (keyring.waiting()) lose(key, e, { message: 'The page waits for this computer\'s keyring. Answer the keyring\'s question in its own window, then the page loads.', keyring: true });
+    else lose(key, e, { message: `The page did not answer within ${Math.round(LOAD_MS / 1000)} seconds.` });
   }, LOAD_MS);
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   wc.on('before-input-event', onKey);
@@ -569,7 +648,7 @@ async function ensureView(key) {
   if (rt.has(key)) return;
   const tab = S.ls.tabs.find((t) => t.key === key);
   if (!tab) return;
-  const e = { view: null, wc: null, bar: null, timer: null, lost: false, status: 'loading', error: null, via: 'home', origin: '' };
+  const e = { view: null, wc: null, bar: null, timer: null, lost: false, status: 'loading', error: null, via: 'home', origin: '', out: false };
   try {
     if (tab.kind === 'lh') {
       rt.set(key, e);
@@ -592,6 +671,7 @@ async function startPage(key, e, tab) {
   if (rt.get(key) !== e || !alive()) return;
   e.via = target.via;
   e.origin = originOf(target);
+  watchKeyring();
   const wc = makeView(key, e, nodeSession(node), {
     via: target.via,
     nodeId: node.id,
@@ -601,6 +681,12 @@ async function startPage(key, e, tab) {
     },
   });
   e.bar = TB.createBar(wc, TB.barCss(page.id));
+  if (LG.LOGIN_PAGES.includes(page.id)) {
+    wc.on('did-finish-load', () => {
+      const now = S.nodes.find((n) => n.id === node.id);
+      if (now && rt.get(key) === e) checkOut(key, e, now, page, target);
+    });
+  }
   wc.on('console-message', (ev) => {
     if (!P.promptRefused(ev.message)) return;
     logLine(`${key} asked for a text box (prompt), which the app does not have`);
@@ -922,7 +1008,7 @@ app.whenReady().then(() => {
     S, SES, refused, router, monitor,
     fromShell, payload, persist, persistSplits, push, sync, update, focusView, closeRt, restartPages, failedKeys, closeTab, reloadTab, resetPages, resetAsked, restartApp, zoomKey,
     snapshot, emitNotice, logLine, launcherPaths, runningAppImage, lhOk, winLauncher,
-    cleanExit, resumeRun, powerBus, updater,
+    cleanExit, resumeRun, powerBus, updater, logins, logInNode,
   });
   powerMonitor.on('shutdown', () => {
     cleanExit('the system is shutting down');

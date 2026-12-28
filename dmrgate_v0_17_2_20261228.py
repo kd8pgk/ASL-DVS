@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.17.1"
+VERSION = "0.17.2"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -117,7 +117,7 @@ NET_HINTS = ((BM_NAME, BM_SERVERS[::-1]), ("TGIF", ("tgif.network",)), ("FreeDMR
 MAIN_NETS = tuple(name for name, _servers in NET_HINTS)
 MOST_USE = "passw0rd"
 PREFIXES = (0, 5, 8, 4, 7, 6, 2, 1, 9, 3)
-FAV_MAX = 60
+FAV_MAX = 120
 DMR_NET_MAX = 10
 NET_MAX = 20
 TUNES_KEPT = 20
@@ -1800,7 +1800,7 @@ def bm_net():
 
 def default_settings():
     return {"server": {"https": True, "allow_wan": False},
-            "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "cwid": 10, "limit": 180},
+            "radio": {"freq": "438.800", "cc": 1, "power": 0, "call": "", "id": "", "suffix": "01", "nxid": "", "nxend": "", "cwid": 10, "limit": 180},
             "nets": [bm_net(), blank_net("TGIF", "tgif.network", TGIF_PREFIX), bridge_net(YSF), bridge_net(NXDN, False)],
             "favs": [{"label": label, "num": num, "net": BM_NAME} for label, num in (
                 ("USA", "3100"), ("North America", "93"), ("Worldwide", "91"), ("Parrot (echo test)", "9990#"))],
@@ -1866,6 +1866,18 @@ def check_radio(body, cur):
         if not re.match(r"^[0-9]{1,2}$", suffix) or not int(suffix):
             raise SettingsError("The hotspot number is 01 to 99.")
         new["suffix"] = suffix.zfill(2)
+    if "nxid" in body:
+        nxid = _text(body["nxid"], 20)
+        if nxid and (not re.match(r"^[0-9]{1,5}$", nxid) or not 0 < int(nxid) <= NX_LAST):
+            raise SettingsError("An NXDN ID is a number from 1 to %d. Leave the box empty to use the one listed for your call sign." % NX_LAST)
+        new["nxid"] = nxid and str(int(nxid))
+    if "nxend" in body:
+        end = _text(body["nxend"], 20).upper().lstrip("-")
+        if not re.match(r"^[A-Z0-9]{0,3}$", end):
+            raise SettingsError("The NXDN name ending is up to 3 letters or numbers.")
+        new["nxend"] = end
+    if new["nxend"] and len(nx_name(new)) > NX_NAME_MAX:
+        raise SettingsError("%s is too long for an NXDN room. Your call sign and the ending have room for %d characters, the dash included." % (nx_name(new), NX_NAME_MAX))
     return new
 
 
@@ -2219,7 +2231,10 @@ KEY_LOCK = threading.Lock()
 KEYED = {"at": -1.0}
 KEYS = {}
 OFFS = {}
-RF_HOLD = 10.5
+RF_TIMEOUT = 10
+NET_TIMEOUT = 7
+RF_HOLD = RF_TIMEOUT + 0.5
+NET_HOLD = NET_TIMEOUT + 0.5
 KEY_HEAD = "00200808023815002ca01460846d5d7f77fd757e30300110014003c013c11e806f"
 KEY_TAIL = "004f08dc028815782cd014c084ad5d7f77fd75796524022806200f801bc107805c"
 KEY_VOICE = ["b9e881526173002a6bb9e881526%s173002a6bb9e881526173002a6b" % mid for mid in
@@ -2262,11 +2277,23 @@ def signed_in(settings, name):
     return next((row["state"] for row in net_states(settings, units_state(), seen) if row["name"] == name), "") in SIGNED_IN
 
 
+def slot_held(settings, net, seen):
+    calls = [call for call in seen["calls"] if call["to"]]
+    if seen["now"] or not calls:
+        return 0
+    last = calls[-1]
+    end = last["at"] + last["secs"]
+    if end < seen["net_since"] or any({net, place(settings, last["to"], last["at"])["net"]} <= set(names) for _net, names in net_links(settings)):
+        return 0
+    return max(0, end + (RF_HOLD if last["way"] == "in" else NET_HOLD) - time.time())
+
+
 def leave_net(settings, target):
     held = [(net, names) for net, names in held_nets(settings, WATCH.refresh(settings["radio"]["limit"])["calls"]) if target not in names]
     now = [net for net, names in held if open_net(settings) in names]
     for net in now:
         if signed_in(settings, net["name"]):
+            time.sleep(slot_held(settings, net["name"], WATCH.refresh(settings["radio"]["limit"])))
             send_off(settings, net)
             time.sleep(0.4)
     return [net for net, _names in held if net not in now]
@@ -2305,12 +2332,13 @@ def key_pick(pick):
         if (now["net"], now["tg"]) != (net, pick["tg"]):
             return 409, "The pick changed, so nothing was sent. Press Start again."
         state = next(row for row in net_states(settings, units_state(), seen) if row["name"] == net)
-        if state["state"] in SIGNED_IN:
+        held = slot_held(settings, net, seen)
+        if state["state"] in SIGNED_IN and not held:
             break
         if time.time() > end:
-            return 409, "Nothing was sent: %s is not signed in yet. Try again when its dot is green." % net
+            return 409, "Nothing was sent: " + ("another network was in use until just now. Press Start again." if held else "%s is not signed in yet. Try again when its dot is green." % net)
         WATCH.hurry()
-        time.sleep(1)
+        time.sleep(min(held, 1) or 1)
     if held_off(settings, pick, seen["now"]):
         return 409, "Someone is talking. Press Start again when they stop."
     try:
@@ -2498,7 +2526,7 @@ def gateway_sections(settings):
     r = settings["radio"]
     hz = freq_hz(settings)
     return [
-        ("General", [("Id", hotspot_id(settings)), ("Timeout", 10), ("RFTimeout", 10), ("NetTimeout", 7),
+        ("General", [("Id", hotspot_id(settings)), ("Timeout", 10), ("RFTimeout", RF_TIMEOUT), ("NetTimeout", NET_TIMEOUT),
                      ("RptAddress", "127.0.0.1"), ("RptPort", HOST_UDP), ("LocalAddress", "127.0.0.1"),
                      ("LocalPort", GATE_UDP), ("RuleTrace", 0), ("Daemon", 0), ("Debug", 0)]),
         ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
@@ -2563,12 +2591,12 @@ def ysf_link_sections(settings):
 
 def nxdn_sections(settings):
     return [
-        ("General", [("Callsign", settings["radio"]["call"]), ("Suffix", "ND"), ("RptProtocol", "Icom"), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.link),
+        ("General", [("Callsign", nx_name(settings["radio"])), ("Suffix", "ND"), ("RptProtocol", "Icom"), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.link),
                      ("LocalPort", NXDN.gate), ("Debug", 0), ("Daemon", 0)]),
         program_info(settings),
         ("Voice", [("Enabled", 0)]),
         ("APRS", [("Enable", 0)]),
-        ("Id Lookup", [("Name", nx_ids()), ("Time", 24)]),
+        ("Id Lookup", [("Name", nx_ids(settings)), ("Time", 24)]),
         ("Log", [("DisplayLevel", 2), ("MQTTLevel", 0)]),
         program_mqtt("nxdn-gateway"),
         ("Network", [("Port", NXDN.out), ("HostsFile1", NXDN.run), ("HostsFile2", "/dev/null"), ("ReloadTime", 0), ("ParrotPort", 0), ("NXDN2DMRPort", 0),
@@ -2581,11 +2609,11 @@ def nxdn_sections(settings):
 def nxdn_link_sections(settings):
     return [
         ("NXDN Network", [("GatewayAddress", "127.0.0.1"), ("GatewayPort", NXDN.gate), ("LocalAddress", "127.0.0.1"), ("LocalPort", NXDN.link),
-                          ("DefaultID", NX_LAST), ("Daemon", 0)]),
+                          ("DefaultID", settings["radio"]["nxid"] or NX_LAST), ("Daemon", 0)]),
         ("DMR Network", [("Id", settings["radio"]["id"]), ("RptAddress", "127.0.0.1"), ("RptPort", NXDN.back), ("LocalAddress", "127.0.0.1"),
                          ("LocalPort", NXDN.udp), ("Debug", 0)]),
         ("DMR Id Lookup", [("File", link_ids(settings)), ("Time", 24)]),
-        ("NXDN Id Lookup", [("File", nx_ids()), ("Time", 24)]),
+        ("NXDN Id Lookup", [("File", nx_ids(settings)), ("Time", 24)]),
         ("Log", [("DisplayLevel", 2), ("FileLevel", 0), ("FilePath", "."), ("FileRoot", "DMR2NXDN")]),
     ]
 
@@ -3002,7 +3030,7 @@ def bridge_files(settings, bridge):
 def bridge_old(settings, bridge):
     if not bridge_used(settings, bridge):
         return False
-    if bridge_units_old(bridge):
+    if bridge_units_old(bridge) or (bridge is NXDN and settings["radio"]["nxid"] and not os.path.exists(NX_OWN_PATH)):
         return True
     for path, text in bridge_files(settings, bridge).items():
         try:
@@ -3019,6 +3047,8 @@ def write_bridge_files(settings, bridge):
     os.makedirs(STATE_DIR, mode=0o711, exist_ok=True)
     for path, text in bridge_files(settings, bridge).items():
         atomic_write(path, text, mode=0o600 if path.endswith(".ini") else 0o644, skip_same=True)
+    if bridge is NXDN:
+        nx_write(settings)
 
 
 def bridge_run(settings, bridge, force=False):
@@ -3055,7 +3085,7 @@ def drop_hotspot_files():
 
 
 def hotspot_files():
-    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH]
+    return [ini_path(name) for name in (HOST_INI, NET_INI, *BRIDGE_INIS)] + [bridge.json for bridge in BRIDGES] + [OWN_ID_PATH, NX_OWN_PATH]
 
 
 def drop_files(paths):
@@ -4572,7 +4602,7 @@ def net_states(settings, units, seen, old=False):
             now = {"state": "wait", "text": BRIDGE_BUILD if hotspot_complete() else "Not installed yet", "since": 0}
         elif active in (None, "", "inactive") or (active != "active" and (not now or now["state"] != "bad")):
             now = {"state": "off", "text": "Stopped", "since": 0}
-        elif len(own_drops(seen["drops"], tags.get(net["name"]))) >= DROPS_TOLD:
+        elif not bridge and len(own_drops(seen["drops"], tags.get(net["name"]))) >= DROPS_TOLD:
             now = {"state": "bad", "text": DROPS_SAYS, "since": 0}
         elif now and now["text"] == NAME_SAYS:
             now = dict(now, text=NAME_SAYS + NAME_AGAIN + ("" if len(links) < 2 else NAME_OLD if old else NAME_NEW))
@@ -8835,6 +8865,8 @@ NXIDS_MAX_BYTES = 8 * 1024 * 1024
 NXIDS_LEAST = 1000
 NX_ROW = re.compile(r"([1-9][0-9]{0,4}),([A-Za-z0-9]{3,10}),")
 NX_LAST = 65519
+NX_NAME_MAX = 10
+NX_OWN_PATH = os.path.join(STATE_DIR, "nxdn_ids.csv")
 NO_ROOMS = "The room list is not on this Pi yet. Press Update on the User IDs and servers card, on the Edit tab."
 IDS_LOCK = threading.Lock()
 IDS = {"busy": False, "said": "", "tone": "", "tried": float("-inf")}
@@ -9074,26 +9106,41 @@ def rooms_about(settings, bridge):
     return {"mode": bridge.mode, "what": bridge.what, "digits": bridge.digits, "count": len(rooms_now(bridge)), "list": bridge.lists[0], "sample": bridge.sample, "own": nx_own(settings["radio"]) if bridge is NXDN else None}
 
 
-def nx_ids():
-    return NXIDS_PATH if os.path.exists(NXIDS_PATH) else "/dev/null"
+def nx_name(radio):
+    return radio["call"] + ("-" + radio["nxend"] if radio["nxend"] else "")
+
+
+def nx_ids(settings):
+    return NX_OWN_PATH if settings["radio"]["nxid"] else NXIDS_PATH if os.path.exists(NXIDS_PATH) else "/dev/null"
+
+
+def nx_write(settings):
+    radio, data = settings["radio"], b""
+    if not radio["nxid"]:
+        drop_files([NX_OWN_PATH])
+        return
+    with contextlib.suppress(FileNotFoundError), open(NXIDS_PATH, "rb") as fh:
+        data = fh.read().rstrip(b"\r\n") + b"\n"
+    atomic_write(NX_OWN_PATH, data + ("%s,%s,\n" % (radio["nxid"], radio["call"])).encode(), mode=0o644, skip_same=True)
 
 
 @functools.lru_cache(maxsize=1)
-def _nx_find(call, _stamp):
+def _nx_find(call, nxid, _stamp):
     with open(NXIDS_PATH, encoding="utf-8", errors="replace") as fh:
-        return next((int(found.group(1)) for found in reversed(list(filter(None, map(NX_ROW.match, fh)))) if found.group(2).upper() == call), 0)
+        rows = [found.groups() for found in map(NX_ROW.match, fh) if found]
+    return next((int(num) for num, who in reversed(rows) if who.upper() == call), 0), next((who.upper() for num, who in reversed(rows) if num == nxid), "")
 
 
 def nx_own(radio):
-    mark = file_stamp(NXIDS_PATH)
-    if not mark or not radio["call"] or not radio["id"]:
+    mark, typed = file_stamp(NXIDS_PATH), int(radio["nxid"] or 0)
+    if not radio["call"] or not radio["id"] or not (mark or typed):
         return None
     last = int(radio["id"][-5:])
     try:
-        mine = _nx_find(radio["call"], mark)
+        mine, who = _nx_find(radio["call"], radio["nxid"], mark) if mark else (0, "")
     except OSError:
         return None
-    return {"id": mine or (last if 0 < last <= NX_LAST else NX_LAST), "listed": bool(mine)}
+    return {"id": typed or mine or (last if 0 < last <= NX_LAST else NX_LAST), "listed": bool(mine), "typed": bool(typed), "name": nx_name(radio), "taken": who if who != radio["call"] else ""}
 
 
 def nxids_get():
@@ -9103,6 +9150,8 @@ def nxids_get():
         raise GhRejected("what arrived is not the list of NXDN IDs")
     os.makedirs(STATE_DIR, exist_ok=True)
     atomic_write(NXIDS_PATH, data, mode=0o644, new_mode=0o644)
+    if settings_now()["radio"]["nxid"]:
+        nx_write(settings_now())
     return "%s NXDN IDs" % format(count, ",")
 
 
@@ -9886,6 +9935,9 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="row"><div><label for="call">Call sign</label><input id="call" maxlength="12" autocapitalize="characters" spellcheck="false"></div>
 <div><label for="did">DMR ID (7 digits)</label><input id="did" inputmode="numeric" maxlength="7"></div>
 <div><label for="suffix">Hotspot number (01 to 99)</label><input id="suffix" inputmode="numeric" maxlength="2"></div></div>
+<div id="nxset" hidden><div class="row"><div><label for="nxid">NXDN ID (empty: found by your call sign)</label><input id="nxid" inputmode="numeric" maxlength="5"></div>
+<div><label for="nxend">NXDN name ending (optional)</label><input id="nxend" maxlength="3" autocapitalize="characters" spellcheck="false" aria-describedby="nxnote"></div></div>
+<p class="hint" id="nxnote" style="margin-top:6px" role="status"></p></div>
 <div class="row"><div><label for="cwid">Send call sign in Morse</label><select id="cwid"></select></div>
 <div><label for="limit">Longest transmission</label><select id="limit"></select></div></div>
 <div class="acts"><button class="btn green" type="submit" id="rsave" style="flex-grow:2">Save</button><button class="btn" type="button" id="rundo">Undo</button></div>
@@ -10096,10 +10148,15 @@ function drawPower(){
   pickRow($("power"),saved.powers.map((t,i)=>[i,t]),power,(v)=>{power=v;drawPower();});
   const hot=power>1,n=$("pownote");n.textContent=hot?"More heat and battery use on long calls. A hotspot in the same room rarely needs it.":"Enough for a handheld in or near the house.";n.className=hot?"hint warn":"hint";
 }
-function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();}
+function showRadio(){const r=saved.radio;$("freq").value=r.freq;$("cc").value=r.cc;$("call").value=r.call;$("did").value=r.id;$("suffix").value=r.suffix;$("nxid").value=r.nxid;$("nxend").value=r.nxend;$("cwid").value=r.cwid;$("limit").value=r.limit;power=r.power;drawPower();freqNote();nxNote();}
+const nxNet=()=>saved.nets.find((n)=>n.on&&n.rooms&&n.rooms.mode==="NXDN");
+function nxNote(){
+  const n=nxNet(),own=n&&n.rooms.own,end=$("nxend").value,call=$("call").value.trim().toUpperCase()||"your call sign";$("nxset").hidden=!n;$("nxid").placeholder=own&&!own.typed?String(own.id):"";
+  $("nxnote").textContent="The rooms list this gateway as "+call+(end?"-"+end:"")+". An ending such as 2 tells it apart from your other node there. When you talk, people see your call sign and NXDN ID.";
+}
 function hotLine(){
   const r=saved.radio,need=[r.call?"":"call sign",r.id?"":"DMR ID"].filter(Boolean).join(" and ");
-  put($("hotline"),[el("span","",[r.freq+" MHz","color code "+r.cc,r.call,r.id?r.id+"-"+r.suffix:""].filter(Boolean).join(", ")),el("span","warn",need?", needs your "+need:"")]);
+  nxNote();put($("hotline"),[el("span","",[r.freq+" MHz","color code "+r.cc,r.call,r.id?r.id+"-"+r.suffix:""].filter(Boolean).join(", ")),el("span","warn",need?", needs your "+need:"")]);
 }
 function saveNames(){$("rsave").textContent=saved.installed?"Save and restart hotspot":"Save";}
 const roomsOf=(name)=>(saved&&saved.nets.find((n)=>n.name===name)||{}).rooms||null;
@@ -10176,7 +10233,7 @@ function netCard(n){
   b.addEventListener("click",()=>{const at=rows.length;while(rows.length<at+10)rows.push(blankRow());drawCards();$(id).querySelectorAll(".slot")[at].querySelector("input").focus();});
   t.append(el("span","dot"),el("span","",n.name));w.append(t,el("small"));a.append(hide,set);top.append(w,a);h.append(top);
   g.style.gridTemplateRows="repeat("+rows.length/2+",auto)";more.append(keepIt,b);rows.forEach((f,i)=>g.append(slot(n.name,rows,i,b)));if(n.rooms&&n.on)box.append(finder(n).box);box.append(g);
-  if(n.rooms){const num=(savedOn(n.name)[0]||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":own.listed?" The rooms see your NXDN ID, "+own.id+".":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")));}
+  if(n.rooms){const num=(savedOn(n.name)[0]||{num:n.rooms.sample}).num,own=n.rooms.own;box.append(el("p","hint under","These are "+n.rooms.what+" rooms, heard on your DMR handheld. Type the room's number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+", and "+n.prefix+"000000 leaves the room."+(!own||!n.on?"":(own.typed?" The rooms see the NXDN ID you typed, "+own.id+"."+(own.taken?" The list gives that number to "+own.taken+", so check it.":""):own.listed?" The rooms see your NXDN ID, "+own.id+", found by your call sign.":" Your call sign has no NXDN ID yet, so the rooms see the end of your DMR ID, "+own.id+". radioid.net gives out NXDN IDs.")+" To change it, use the Hotspot settings card.")));}
   else if(n.prefix){const num=(savedOn(n.name).find((f)=>/^\d{1,6}$/.test(f.num))||{num:"31665"}).num;box.append(el("p","hint under","Type the plain number, "+num+". On the handheld it is "+n.prefix+num.padStart(6,"0")+"; if you type that, it is saved as "+num+"."));}
   box.append(more);c.append(h,box);return c;
 }
@@ -10804,9 +10861,10 @@ $("ffile").addEventListener("click",()=>{if(settled())$("ffin").click();});
 $("fnode").addEventListener("click",()=>settled()&&act($("fnode"),async()=>{const d=await api("/api/favorites-file",{node:true});await reload();return d;}));
 $("ffin").addEventListener("change",()=>{const f=$("ffin").files[0];if(!f)return;act($("ffile"),async()=>{try{if(f.size>48000)throw new Error("That file is too big for a favorites file.");const d=await api("/api/favorites-file",{text:await f.text()});await reload();return d;}finally{$("ffin").value="";}});});
 $("freq").addEventListener("input",()=>{$("freq").value=$("freq").value.replace(/[^0-9.]/g,"");freqNote();});
-for(const i of ["did","suffix"])$(i).addEventListener("input",()=>{$(i).value=$(i).value.replace(/\D/g,"");});
+for(const i of ["nxend","call"])$(i).addEventListener("input",()=>{if(i==="nxend")$(i).value=$(i).value.toUpperCase().replace(/[^A-Z0-9]/g,"");nxNote();});
+for(const i of ["did","suffix","nxid"])$(i).addEventListener("input",()=>{$(i).value=$(i).value.replace(/\D/g,"");});
 $("rform").addEventListener("submit",(e)=>{e.preventDefault();act($("rsave"),async()=>{
-  const d=await api("/api/settings",{radio:{freq:$("freq").value,cc:$("cc").value,power:power,call:$("call").value,id:$("did").value,suffix:$("suffix").value,cwid:$("cwid").value,limit:$("limit").value}});
+  const d=await api("/api/settings",{radio:{freq:$("freq").value,cc:$("cc").value,power:power,call:$("call").value,id:$("did").value,suffix:$("suffix").value,nxid:$("nxid").value,nxend:$("nxend").value,cwid:$("cwid").value,limit:$("limit").value}});
   take(await api("/api/settings"));showRadio();showLists();return d;});});
 $("rundo").addEventListener("click",()=>{if(saved)showRadio();});
 const job=(b,action)=>act(b,()=>api("/api/install",{action:action}));

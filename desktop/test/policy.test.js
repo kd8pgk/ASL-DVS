@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const P = require('../src/policy');
 const UP = require('../src/updater');
+const LG = require('../src/logins');
 const { normalizeNode } = require('../src/node');
 
 const hosts = P.hostsOfNode(normalizeNode({ host: 'Pi.local', lanIp: '192.168.1.5', awayHost: 'node.example.com' }).node);
@@ -96,7 +97,8 @@ test('no source file turns off a Chromium or Electron protection or reaches the 
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
     for (const re of banned) {
       if (f === 'policy.js' && listed.test(re.source)) continue;
-      if (f === 'updater.js' && re.source === 'net\\.request|net\\.fetch') continue;
+      if (['updater.js', 'logins.js'].includes(f) && re.source === 'net\\.request|net\\.fetch') continue;
+      if (f === 'logins.js' && re.source === 'XMLHttpRequest') continue;
       assert.doesNotMatch(text, re, `${f} contains ${re}`);
     }
   }
@@ -119,6 +121,44 @@ test('the Update button is the only thing that asks the internet, and only when 
   const main = read('main.js');
   assert.match(main, /const updateTest = !app\.isPackaged && process\.env\.NODECONTROLLER_TEST_UPDATE \? process\.env\.NODECONTROLLER_TEST_UPDATE : '';/);
   assert.equal((main.match(/NODECONTROLLER_TEST_UPDATE/g) || []).length, 2);
+});
+
+test('the Log in button is the only thing that sends a password, and only to a saved node', () => {
+  const dir = path.join(__dirname, '..', 'src');
+  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n');
+  const lg = read('logins.js');
+  assert.equal((lg.match(/net\.(request|fetch)\(/g) || []).length, 1);
+  assert.match(lg, /net\.request\(\{ url: `\$\{originOf\(target\)\}\$\{pathName\}`, method: body \? 'POST' : 'GET', session: getSession\(node\), redirect: 'error', credentials: 'omit', cache: 'no-store' \}\)/);
+  assert.match(lg, /if \(!PATHS\.includes\(pathName\)\)/);
+  assert.deepEqual(lg.match(/.*XMLHttpRequest.*/g), ["      req.setHeader('X-Requested-With', 'XMLHttpRequest');"], 'the header every tool asks for, never the object');
+  assert.deepEqual([...LG.PATHS].sort(), ['/api/login', '/api/status', '/api/whoami']);
+  assert.deepEqual(LG.LOGIN_PAGES, ['controller', 'sysmon', 'nodemon', 'talker', 'lastheard', 'recorder', 'wifimon', 'piper', 'pibrary']);
+  for (const id of ['h44', 'instmon', 'termon']) assert.equal(LG.LOGIN_PAGES.includes(id), false, id);
+  const users = (re) => fs.readdirSync(dir).filter((f) => re.test(read(f)));
+  assert.deepEqual(users(/logins\.start\(/), ['main.js']);
+  assert.deepEqual(users(/logInNode\(/).sort(), ['ipc.js', 'main.js']);
+  assert.match(read('ipc.js'), /ipcMain\.handle\('login:start', \(e, arg\) => \{\n    if \(!fromShell\(e\)/);
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'app.js'), 'utf8');
+  assert.equal((ui.match(/nc\.logIn\(/g) || []).length, 2, 'the Log in button and the box it opens');
+  const ses = read('sessions.js');
+  assert.equal((ses.match(/setCertificateVerifyProc/g) || []).length, 1);
+  assert.match(ses, /callback\(ok \? 0 : -3\);/);
+});
+
+test('a log-in request reaches only the log-in addresses of that node', () => {
+  const own = ['pi.local', '192.168.1.5'];
+  for (const u of ['https://pi.local:9999/api/login', 'http://192.168.1.5:8989/api/whoami', 'http://pi.local:8765/api/status']) assert.equal(LG.allowLoginRequest(u, own), true, u);
+  for (const u of ['https://pi.local:9999/', 'https://pi.local/api/login?x=1', 'https://pi.local/api/logout', 'https://a:b@pi.local/api/login', 'https://evil.example/api/login', 'ws://pi.local/api/login', 'file:///api/login', 'x', '']) assert.equal(LG.allowLoginRequest(u, own), false, u);
+});
+
+test('a saved password goes only through the keyring, and never into the log or the node list', () => {
+  const dir = path.join(__dirname, '..', 'src');
+  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => /safeStorage/.test(read(f))), ['main.js']);
+  assert.equal((read('main.js').match(/safeStorage/g) || []).length, 2, 'taken from Electron and handed to the keyring');
+  assert.doesNotMatch(read('keyring.js') + read('logins.js'), /encryptString\(|decryptString\(|getSelectedStorageBackend|setUsePlainTextEncryption/);
+  for (const f of ['main.js', 'logins.js', 'ipc.js', 'keyring.js']) for (const m of read(f).match(/(log|logLine)\(.*/g) || []) assert.doesNotMatch(m, /\$\{password|\$\{pw|\.password|entry\.pw/, `${f}: ${m}`);
+  assert.doesNotMatch(read('store.js') + read('node.js'), /password/);
 });
 
 test('only the route probe and the power calls open sockets', () => {

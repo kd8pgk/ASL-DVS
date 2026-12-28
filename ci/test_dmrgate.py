@@ -163,7 +163,7 @@ class Settings(Base):
         self.assertEqual(self.net("BrandMeister", address="3102.Master.BrandMeister.network", password=WORD), (200, "Saved."))
         s = self.m.load_settings()
         self.assertEqual(s["radio"], {"freq": "433.550", "cc": 3, "power": 2, "call": "N0CALL", "id": "1234567", "suffix": "07",
-                                      "cwid": 15, "limit": 120})
+                                      "nxid": "", "nxend": "", "cwid": 15, "limit": 120})
         self.assertEqual(s["nets"], [{"name": "BrandMeister", "address": "3102.master.brandmeister.network:62031", "password": WORD, "url": "",
                                       "prefix": 0, "on": True, "node": ""},
                                      {"name": "TGIF", "address": "tgif.network:62031", "password": "", "url": "", "prefix": 5, "on": True, "node": ""}, self.m.bridge_net(self.m.YSF), self.m.bridge_net(self.m.NXDN, False)])
@@ -607,6 +607,13 @@ class Networks(Base):
             with self.assertRaises(self.m.SettingsError):
                 self.m.save_favs({"favs": bad})
         self.assertEqual(len(self.m.settings_now()["favs"]), 3)
+        self.assertEqual(self.m.FAV_MAX, 120)
+        full = [{"num": n + 1, "net": ("BrandMeister", "TGIF")[n % 2], "label": "x" * 60} for n in range(120)]
+        self.assertLess(len(json.dumps({"favs": full})), self.m.MAX_JSON_BYTES)
+        self.assertEqual(self.m.save_favs({"favs": full}), (200, "Saved."))
+        self.assertEqual(len(self.m.load_settings()["favs"]), 120)
+        with self.assertRaisesRegex(self.m.SettingsError, "120 favorites"):
+            self.m.save_favs({"favs": full + [{"num": 500, "net": "TGIF"}]})
         self.m.save_favs({"favs": [{"num": n, "net": net} for n, net in ((7, "TGIF"), (91, "BrandMeister"), (5, "TGIF"), (3100, "BrandMeister"))]})
         self.assertEqual([(fav["net"], fav["num"]) for fav in self.m.load_settings()["favs"]],
                          [("BrandMeister", "91"), ("BrandMeister", "3100"), ("TGIF", "7"), ("TGIF", "5")])
@@ -3598,11 +3605,24 @@ try { ({ chromium } = require(input.mod || "playwright")); } catch (e) { console
   await page.click("#tab-edit");
   await page.waitForSelector("#idfacts dd", { state: "attached" });
   out.before = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible(`#eds-TGS-${B}`), await page.isVisible(Q), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
+  await page.click("[data-fold=rform]");
+  out.nx = [await page.isVisible("#nxid")];
   await card.getByRole("button", { name: "Turn on" }).click();
   out.on = await said(B + " is on.");
   await note(input.count + " rooms.");
   out.after = [await card.locator(".acts").first().locator("button").allTextContents(), await page.isVisible(`#eds-TGS-${B}`), await page.textContent(Q + "-note"), await page.$$eval("#tnet option", (x) => x.map((n) => n.value))];
   out.hint = await card.locator(".hint.under").textContent();
+  out.nx.push(await page.isVisible("#nxid"));
+  if (out.nx[1]) {
+    out.nx.push(await page.getAttribute("#nxid", "placeholder"));
+    await page.fill("#nxid", "7x7");
+    await page.fill("#nxend", "b-");
+    out.nx.push(await page.inputValue("#nxid"), await page.inputValue("#nxend"), await page.textContent("#nxnote"));
+    await page.click("#rsave");
+    await said("Saved.");
+    await page.waitForFunction((x) => document.querySelector(x + " .hint.under").textContent.includes("you typed"), `#eds-TGS-${B}`);
+    out.nx.push(await card.locator(".hint.under").textContent());
+  }
   out.rooms = await page.$$eval("#idfacts div", (x) => x.map((n) => n.textContent));
   await page.fill(Q, "zzz");
   out.notes = [await note("No room")];
@@ -4311,10 +4331,13 @@ class Nxdn(Rooms):
             self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
         self.assertEqual(self.calls, [])
         about = self.m.settings_view()["nets"][-1]["rooms"]
-        self.assertEqual((about["mode"], about["count"], about["list"], about["own"]), ("NXDN", 5, "nxrooms", {"id": 11738, "listed": True}))
-        self.assertEqual(self.m.nx_own({"call": "K1TEST", "id": "3134567"}), {"id": 34567, "listed": False})
-        self.assertEqual([self.m.nx_own({"call": "K1TEST", "id": did})["id"] for did in ("3165520", "3100000")], [65519, 65519])
-        self.assertIsNone(self.m.nx_own({"call": "", "id": ""}))
+        self.assertEqual((about["mode"], about["count"], about["list"], about["own"]), ("NXDN", 5, "nxrooms", {"id": 11738, "listed": True, "typed": False, "name": "N0CALL", "taken": ""}))
+        own = lambda **radio: self.m.nx_own(dict({"call": "K1TEST", "nxid": "", "nxend": ""}, **radio))
+        self.assertEqual(own(id="3134567"), {"id": 34567, "listed": False, "typed": False, "name": "K1TEST", "taken": ""})
+        self.assertEqual([own(id=did)["id"] for did in ("3165520", "3100000")], [65519, 65519])
+        self.assertEqual([own(id="3134567", nxid=num, nxend="2") for num in ("500", "77")],
+                         [{"id": num, "listed": False, "typed": True, "name": "K1TEST-2", "taken": who} for num, who in ((500, ""), (77, "W9NOID"))])
+        self.assertIsNone(own(call="", id=""))
         self.assertEqual(self.m.ids_do({"action": "want", "name": "nxrooms"}), (200, "The list is here."))
         self.m.ids_do({"action": "remove"})
         self.assertEqual(self.m.lists_here(), ["nxrooms", "nxids"])
@@ -4369,6 +4392,48 @@ class Nxdn(Rooms):
         self.calls.clear()
         self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
         self.assertEqual(self.calls, [("restart", "dmrgateway.service")])
+
+    def test_a_typed_nxdn_id_and_name_ending_reach_the_programs(self):
+        self.ready(("22022", "Parrot"))
+        self.m.tune({"net": "DMR2NXDN", "tg": "22022"})
+        for body, words in (({"nxid": "0"}, "from 1 to 65519"), ({"nxid": "65520"}, "from 1 to 65519"), ({"nxid": "11738-2"}, "from 1 to 65519"), ({"nxend": "TOOBIG"}, "up to 3 letters"),
+                            ({"nxend": "2\nId=1"}, "up to 3 letters"), ({"nxend": "ABC", "call": "KD8XYZ/P"}, "KD8XYZ/P-ABC is too long for an NXDN room")):
+            with self.assertRaisesRegex(self.m.SettingsError, words):
+                self.m.save_settings({"radio": body})
+        self.calls.clear()
+        self.m.save_settings({"radio": {"nxid": "04242", "nxend": "-b"}})
+        self.assertIn(("restart", *self.b.units), self.calls)
+        self.assertEqual([self.m.load_settings()["radio"][key] for key in ("nxid", "nxend")], ["4242", "B"])
+        gate, link = self.ini("NXDNGateway.ini"), self.ini("DMR2NXDN.ini")
+        self.assertIn("\nCallsign=N0CALL-B\n", gate)
+        self.assertIn("\nName=%s\n" % self.m.NX_OWN_PATH, gate)
+        self.assertIn("\nDefaultID=4242\n", link)
+        self.assertIn("\nFile=%s\n" % self.m.NX_OWN_PATH, link)
+        self.assertEqual((read(self.m.NX_OWN_PATH), oct(os.stat(self.m.NX_OWN_PATH).st_mode & 0o777)), (NXDN_IDS + "4242,N0CALL,\n", "0o644"))
+        self.assertFalse(self.m.keep_rooms())
+        self.m._gh_fetch_impl = lambda url, limit, head=None: (NXDN_IDS + "78,K1NEW,A,,B,C,D\n").encode()
+        self.m.nxids_get()
+        self.assertEqual(read(self.m.NX_OWN_PATH), NXDN_IDS + "78,K1NEW,A,,B,C,D\n4242,N0CALL,\n")
+        self.assertFalse(self.m.keep_rooms())
+        os.remove(self.m.NX_OWN_PATH)
+        os.remove(self.m.NXIDS_PATH)
+        self.assertTrue(self.m.keep_rooms())
+        self.assertEqual((read(self.m.NX_OWN_PATH), self.m.settings_view()["nets"][-1]["rooms"]["own"]["id"]), ("4242,N0CALL,\n", 4242))
+        self.m.save_settings({"radio": {"nxid": "", "nxend": ""}})
+        self.assertFalse(os.path.exists(self.m.NX_OWN_PATH))
+        self.assertIn("\nFile=/dev/null\n", self.ini("DMR2NXDN.ini"))
+        self.assertIn("\nCallsign=N0CALL\n", self.ini("NXDNGateway.ini"))
+
+    def test_room_changes_are_not_blamed_on_another_node(self):
+        self.ready(("22022", "Parrot"))
+        self.m.units_state = lambda: {name: {"found": True, "active": "active", "text": "Running", "tone": "ok", "enabled": True} for name in self.m.shown_units()}
+        for _ in range(self.m.DROPS_TOLD + 1):
+            self.say("dmrgateway.service", "DMR2NXDN, Logged into the master successfully")
+            self.say("dmrgateway.service", "DMR2NXDN, Master is closing down")
+        self.assertEqual(len(self.m.WATCH.drops["DMR2NXDN"]), self.m.DROPS_TOLD)
+        self.assertEqual(self.row("DMR2NXDN")["text"], "The server closed the connection. Trying again.")
+        self.say("dmrgateway.service", "DMR2NXDN, Logged into the master successfully")
+        self.assertEqual(self.row("DMR2NXDN")["text"], "Ready, no room linked")
 
     def test_the_nxdn_ids_that_come_later_are_used(self):
         self.ready(("22022", "Parrot"))
@@ -4620,6 +4685,7 @@ class Page(Web):
         self.assertEqual(out["on"], "DMR2YSF is on. The room list is on its way.")
         self.assertEqual(out["after"], [["Hide", "Turn off"], True, "5 rooms. Type a name, a number, or a country such as US.", ["BrandMeister", "TGIF", "DMR2YSF"]])
         self.assertIn("On the handheld it is 7000052, and 7000000 leaves the room.", out["hint"])
+        self.assertEqual(out["nx"], [False, False])
         self.assertIn("YSF rooms5", out["rooms"])
         self.assertEqual(out["found"], ["00074ES-PARROT-QB, Parrot", "99999DE-Parrot"])
         self.assertEqual(out["added"], ["ES-PARROT-QB is in the list. Press Save to keep it.", "DMR2YSF", "ES-PARROT-QB", "74", "PARROT"])
@@ -4641,7 +4707,11 @@ class Page(Web):
         self.assertEqual(out["before"], [["Show", "Turn on"], False, False, ["BrandMeister", "TGIF", "DMR2YSF"]])
         self.assertEqual((out["on"], out["off"]), ("DMR2NXDN is on. The room list is on its way.", ["DMR2NXDN is off.", False, ["BrandMeister", "TGIF", "DMR2YSF"]]))
         self.assertEqual(out["after"], [["Hide", "Turn off"], True, "6 rooms. Type a name, a number, or a country such as US.", ["BrandMeister", "TGIF", "DMR2YSF", "DMR2NXDN"]])
-        self.assertIn("Type the room's number, 10200. On the handheld it is 9010200, and 9000000 leaves the room. The rooms see your NXDN ID, 11738.", out["hint"])
+        self.assertIn("Type the room's number, 10200. On the handheld it is 9010200, and 9000000 leaves the room. The rooms see your NXDN ID, 11738, found by your call sign. To change it, use the Hotspot settings card.", out["hint"])
+        self.assertEqual(out["nx"][:5], [False, True, "11738", "77", "B"])
+        self.assertIn("The rooms list this gateway as N0CALL-B.", out["nx"][5])
+        self.assertIn("The rooms see the NXDN ID you typed, 77. The list gives that number to W9NOID, so check it.", out["nx"][6])
+        self.assertEqual([self.m.load_settings()["radio"][key] for key in ("nxid", "nxend")], ["77", "B"])
         self.assertEqual(out["rooms"][2:4], ["YSF rooms5", "NXDN rooms6"])
         self.assertEqual(out["found"], ["22022PA Parrot - Echo, W3TEST, US", "65000A room with a long name Parrot of the whole world, x, US"])
         self.assertEqual(out["added"], ["PA Parrot - Echo is in the list. Press Save to keep it.", "DMR2NXDN", "PA Parrot - Echo", "22022", "PARROT"])
@@ -5105,6 +5175,8 @@ class Start(Base):
         self.sent = []
         self.on = "active"
         self.m.units_state = lambda: {name: {"active": self.on} for name in ("mmdvmhost.service", "dmrgateway.service")}
+        restart = self.m.networks_restart
+        self.m.networks_restart = lambda rooms=True: setattr(self.m.WATCH, "net_since", time.time() + 1) or restart(rooms)
 
     def pick(self, net="TGIF", tg="9050"):
         self.installed()
@@ -5286,6 +5358,33 @@ class Start(Base):
         self.m.WATCH.nets.clear()
         self.m.time.sleep = lambda _secs: self.m.tune({"net": "BrandMeister", "tg": "91"})
         self.refused("The pick changed")
+
+    def test_a_call_to_another_network_is_waited_out(self):
+        self.pick()
+        self.signed_in()
+        self.m.KEY_WAIT = 20
+        late = [0]
+        self.m.time = unittest.mock.Mock(wraps=time, sleep=lambda secs: late.append(late.pop() + secs), time=lambda: time.time() + late[0])
+
+        def waited(send, sent):
+            late[0] = self.m.WATCH.net_since = 0
+            self.sent.clear()
+            self.assertEqual(send()[0], 200)
+            self.assertEqual(self.sent, sent)
+            return late[0]
+        self.assertLess(waited(lambda: self.m.start({}), [5004000, 9]), 1)
+        self.key("TG 4000")
+        self.assertTrue(10.4 < waited(lambda: self.m.start({}), [5004000, 9]) < 12)
+        self.key("TG 5031665")
+        self.assertLess(waited(lambda: self.m.start({}), [5004000, 9]), 1)
+        self.key("TG 4000")
+        self.assertTrue(10.4 < waited(lambda: self.m.tune_cycle({"net": "BrandMeister", "tg": "91", "key": True}), [5004000, 4000, 9]) < 13)
+        self.m.WATCH.net_since = late[0] = 0
+        self.key("TG 5004000")
+        self.m.KEY_WAIT = -1
+        self.assertEqual(self.m.start({}), (409, "Nothing was sent: another network was in use until just now. Press Start again."))
+        self.m.WATCH.net_since = time.time() + 1
+        self.assertEqual(self.m.start({})[0], 200)
 
     def test_a_send_that_fails_is_told(self):
         self.pick()
@@ -5883,6 +5982,8 @@ class RealRooms(Base):
         for bridge in self.m.BRIDGES:
             cmds.update({unit: (BUILT[key], ini) for unit, key, ini in zip(bridge.units, bridge.keys, bridge.inis)})
         for name in names if verb in ("restart", "disable") else ():
+            if name not in cmds:
+                continue
             run = self.runs.pop(name, None)
             if run:
                 run.terminate()
@@ -6039,6 +6140,41 @@ def nxdn_frames(src, room, count=8):
 @unittest.skipUnless(GATEWAY and BUILT["nxdn"] and BUILT["nxlink"], "set ASL_TEST_DMRGATEWAY, ASL_TEST_NXDNGATEWAY and ASL_TEST_DMR2NXDN to built programs to run")
 class RealNxdn(RealRooms):
     names = ("NXDN",)
+
+    def test_a_typed_id_and_name_ending_reach_the_room(self):
+        self.assertEqual(self.m.save_settings({"radio": {"nxid": "4242", "nxend": "2"}})[0], 200)
+        self.until(lambda: self.row()["text"] == "Ready, no room linked")
+        one = self.rooms[2]
+        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
+        self.assertEqual(one.asked, b"NXDNPN0CALL-2  \x56\x06")
+        time.sleep(1)
+        one.heard.clear()
+        self.talk(9)
+        self.until(lambda: len(one.heard) >= 10)
+        self.assertEqual({data[5:9] for data in one.heard}, {b"\x10\x92\x56\x06"})
+
+    def test_a_pick_right_after_a_call_to_another_network(self):
+        def call():
+            time.sleep(self.m.RF_HOLD)
+            got = len(self.masters[0].seen)
+            for words in ("voice header from 1234567 to TG 4000", "end of voice transmission from 1234567 to TG 4000, 1.1 seconds, BER: 0.0%"):
+                self.m.WATCH.feed("mmdvmhost.service", time.time(), "M: 2026-12-28 12:00:00.000 DMR Slot 2, received RF " + words)
+                if words.startswith("voice"):
+                    self.talk(4000)
+            self.assertGreater(len(self.masters[0].seen), got)
+            one.gone = 0
+        one = self.rooms[2]
+        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        self.until(lambda: self.row()["text"] == "Linked to PA Parrot")
+        call()
+        with unittest.mock.patch.object(self.m, "slot_held", lambda *_: 0):
+            self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        time.sleep(1)
+        self.assertEqual(one.gone, 0)
+        call()
+        self.assertEqual(self.pick("DMR2NXDN", "22022")[0], 200)
+        self.until(lambda: one.gone and self.row()["text"] == "Linked to PA Parrot")
 
     def test_the_tune_cycle_through_two_rooms_and_tgif(self):
         one, two = self.rooms[2:]
