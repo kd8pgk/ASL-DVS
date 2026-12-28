@@ -45,7 +45,7 @@ from itertools import takewhile, zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 DATE_STR = "2026-12-28"
 APP_NAME = "DMR_1701_Gateway"
 PORT = 8988
@@ -9652,10 +9652,8 @@ dl:last-child>div:last-child{border-bottom:0}
 .fav{display:grid;grid-template-columns:86px 10px minmax(0,1fr);align-items:center;gap:10px;width:100%;min-height:50px;padding:6px 16px;font-size:15px;text-align:left;color:var(--text);cursor:pointer;border:0;border-bottom:1px solid var(--border);background:transparent}
 .fav:last-child{border-bottom:0}
 .fav.blank{cursor:default}.fav.blank:hover{background:transparent}
-#picks{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);grid-auto-rows:1fr;gap:16px}
-#favs{flex:1 1 0;min-height:200px;overflow-y:scroll;overscroll-behavior:contain}
+#favs{height:clamp(250px,50vh,600px);overflow-y:scroll;overscroll-behavior:contain}
 #favs::-webkit-scrollbar{width:12px}#favs::-webkit-scrollbar-track{background:var(--head);border-left:1px solid var(--border)}#favs::-webkit-scrollbar-thumb{background:var(--soft);border:3px solid var(--head);border-radius:6px}
-@media (max-width:900px){#picks{grid-template-columns:minmax(0,1fr)}}
 .fav:hover:not(:disabled){background:rgba(255,255,255,.05)}
 .fav:disabled{cursor:default;opacity:.6}
 .fav span:first-child{text-align:right;font-variant-numeric:tabular-nums}
@@ -9744,6 +9742,9 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 #heard tr.on small{color:inherit}
 #heard td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
 .ht th:nth-child(4),.ht td:nth-child(4){white-space:nowrap}
+#hlist{max-height:max(320px,60vh);overflow:auto;overscroll-behavior:contain}#hlist thead th{position:sticky;top:0;background:var(--bg)}
+#hbad,#hhint{padding:12px 16px}#hbad{white-space:pre-line;border-bottom:1px solid var(--border)}
+.cred{margin:0}.cred dt{color:var(--amber);font-weight:700;margin-top:14px}.cred dd{margin:2px 0 0;font-size:14px;text-align:left;overflow-wrap:anywhere}.cred a{color:var(--blue)}#crbody h3{margin:8px 0 -14px;font-size:15px}
 .tgb{display:block;width:100%;min-height:44px;padding:0;text-align:left;font-size:inherit;color:var(--blue);background:transparent;border:0;cursor:pointer}
 .tgb:hover{text-decoration:underline}
 summary{cursor:pointer;padding:12px 16px;border-top:1px solid var(--border);font-size:14px;color:var(--soft)}
@@ -9800,7 +9801,7 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;padding:0 4px;font-size:13px;letter-spacing:.08em;color:var(--muted);background:transparent}
 .phone nav button[aria-selected=true]{color:var(--blue);background:rgba(34,212,255,.12);box-shadow:0 0 10px rgba(34,212,255,.35)}
 .phone .ti{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.phone.typing nav,.phone #path,.phone #tstart,.phone #keyhint,.phone #tsave,.phone #picks>.card+.card,.phone #p-heard .side{display:none}
+.phone.typing nav,.phone #path,.phone #tstart,.phone #keyhint,.phone #tsave,.phone #hbad,.phone #hhint,.phone #callcard{display:none}
 .phone .panel{flex:1 1 0;gap:10px;padding:0;border:0;background:none;overflow:auto;overscroll-behavior:contain}
 .phone .panel>*{flex-shrink:0}
 .phone #pend{order:1}
@@ -9810,9 +9811,9 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 .phone #picks{flex:1 0 auto;display:flex}
 .phone #picks>.card{flex:1 1 0}
 .phone #tform{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}.phone #tgo{padding:0 10px;letter-spacing:0}.phone #tform input,.phone #tform select{padding:0 8px}
-.phone #favs{min-height:150px}
+.phone #favs{flex:1 1 0;height:auto;min-height:150px}
 .phone #p-heard{overflow:hidden}
-.phone #p-heard .cols{flex:1 1 0;flex-wrap:nowrap}
+.phone #hlist{max-height:none;overflow:visible}
 .phone #p-heard .card{flex:1 1 0;max-height:100%;overflow:auto;overscroll-behavior:contain}
 .phone #p-heard .cardhead{position:sticky;top:0;z-index:1}
 .phone #toast{bottom:80px}.phone.typing #toast{bottom:8px}
@@ -9845,18 +9846,17 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div id="trow"><button class="btn green" type="button" id="tstart">Start</button><button class="btn red" type="button" id="toff">Disconnect</button><button class="btn amber" type="button" id="txoff">Transmit off</button></div>
 <p class="hint" id="keyhint">Connect and the favorites key up by themselves. Start does the key-up again: one second of silence, sent to the network only.</p></form>
 <div id="favs"></div></section>
-<section class="card col" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
-<p class="hint" style="padding:12px 16px;color:var(--text)">Leave the handheld on TG 9 to use this page's pick. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p></section>
 </div>
 <section id="path" aria-label="Signal path"></section>
 </div>
 <div class="panel" id="p-heard" role="tabpanel" aria-labelledby="tab-heard" hidden>
-<div class="cols">
-<section class="card col wide" style="gap:0"><div class="cardhead"><h2>Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
-<table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></section>
-<section class="card col side" style="gap:0"><div class="cardhead"><h2>Networks</h2><button class="btn small" type="button" id="hcopy" aria-label="Copy the network states">Copy</button></div><dl id="hnets"></dl>
-<p class="hint" style="padding:12px 16px;border-top:1px solid var(--border)">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
-</div></div>
+<section class="card col" id="hcard" style="gap:0"><div class="cardhead"><h2>Last heard</h2><span id="hnew" hidden></span><button class="btn small" type="button" id="hhold" aria-pressed="false" aria-label="Pause: stop new entries moving the list" title="Pause: stop new entries moving the list">Pause</button><div class="pick" id="hpick" role="group" aria-label="Which calls"></div></div>
+<p class="hint bad" id="hbad" role="status" hidden></p>
+<div id="hlist" tabindex="0" role="region" aria-label="Last heard list"><table class="ht"><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">Talkgroup</th><th scope="col">Length</th></tr></thead><tbody id="heard"></tbody></table></div>
+<p class="hint" id="hhint">My talkgroups are your favorites and the one picked now. The calls come from each network's own website, so they show who is talking anywhere on the network, not only what this gateway sent. They are read while this tab is open. Press a talkgroup to connect to it.</p></section>
+<section class="card col" id="callcard" style="gap:0"><h2>Through this gateway</h2><table><thead><tr><th scope="col">Time</th><th scope="col">Call sign</th><th scope="col">TG</th><th scope="col">From</th><th scope="col">Length</th></tr></thead><tbody id="calls"></tbody></table>
+<p class="hint" style="padding:12px 16px">Leave the handheld on TG 9 to use the pick on the Gateway tab. Any other talkgroup you key up on goes straight through and shows here. The radio gets the calls of one network at a time: the one you picked or keyed up on last. The others stay signed in and quiet.</p></section>
+</div>
 <div class="panel" id="p-system" role="tabpanel" aria-labelledby="tab-system" hidden>
 <p class="warn" id="supply" role="status" style="margin:0" hidden></p>
 <section class="meters" id="meters" aria-label="Readings"></section>
@@ -9912,6 +9912,40 @@ dialog p{margin:0 0 16px;white-space:pre-line;overflow-wrap:anywhere}
 <div class="acts" id="inacts"><button class="btn green" type="button" id="in-go">Install</button><button class="btn amber" type="button" id="in-stop">Stop</button><button class="btn" type="button" id="in-again">Build again</button></div>
 <div><div class="lab" id="slowlab">Slow internet</div><div class="pick" id="in-slow" role="group" aria-labelledby="slowlab" aria-describedby="slownote"></div><p class="hint" id="slownote" style="margin-top:6px"></p></div>
 <details id="insteps"><summary>Steps</summary><div id="steps"></div></details></div></section>
+<section class="card" id="crcard"><div class="cardhead"><h2 id="crhead">Credits</h2><button class="btn small" type="button" data-fold="crbody" aria-controls="crbody" aria-describedby="crhead" aria-expanded="false">Show</button></div><div class="body" id="crbody" style="display:none">
+<p class="hint">This gateway uses the work of the people below. Each part keeps its own license. Changed here means that the gateway changes a few lines of the source before it builds the program on this Pi. The changes are part of this page's own source.</p>
+<dl class="cred">
+<dt>DMR_1701_Gateway</dt><dd>This page and its service. &copy; 2026 KD8PGK. <a href="https://github.com/kd8pgk/ASL-DVS" target="_blank" rel="noopener noreferrer">Source</a>. CC BY-NC 4.0: <a href="https://github.com/kd8pgk/ASL-DVS/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+<dt>Claude AI</dt><dd>The code was written with <a href="https://claude.ai/" target="_blank" rel="noopener noreferrer">Claude</a>, the AI assistant by Anthropic.</dd>
+</dl>
+<h3>The radio</h3>
+<dl class="cred">
+<dt>RadioFoundry</dt><dd>The firmware in the DM-1701. By Spencer Fowler N4NQV and Alan Barrow KM4BA (maintainers), with AF, Gonzalo Avila Alterach, icivon, Joshua Fuller, Phillip Hunter and Stress5094. &copy; 2026 The RadioFoundry Authors. <a href="https://github.com/RadioFoundry/RadioFoundry" target="_blank" rel="noopener noreferrer">Source</a>. MIT: <a href="https://github.com/RadioFoundry/RadioFoundry/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+</dl>
+<h3>The hotspot programs</h3>
+<dl class="cred">
+<dt>MMDVM-Host</dt><dd>Runs the radio. &copy; Jonathan Naylor G4KLX and others: Bryan Biedenkapp N2PLL, Thomas Sailer HB9JNX, SASANO Takayoshi JG1UAA, Ian Wraith, Chip Cuccio W0CHP, Adrian Musceac YO8RZZ, Simon Rune G7RZU, Shawn Chain BG5HHP, Geoffrey Merck F4FXL KC3FRA, Andrei Shcherbakov R2BMP, Patrick Maier DK5MP, Mathias Weyland HB9FRV, Robert H. Morelos-Zaragoza and Hard Consulting Corporation. <a href="https://github.com/g4klx/MMDVM-Host" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/MMDVM-Host/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+<dt>DMRGateway</dt><dd>Joins the DMR networks. &copy; Jonathan Naylor G4KLX, Adrian Musceac YO8RZZ and Ian Wraith. <a href="https://github.com/g4klx/DMRGateway" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/DMRGateway/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
+<dt>YSFGateway</dt><dd>Joins the YSF rooms. &copy; Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Robert H. Morelos-Zaragoza and DV Developer Group DJ0ABR. <a href="https://github.com/g4klx/YSFClients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/YSFClients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
+<dt>NXDNGateway</dt><dd>Joins the NXDN rooms. &copy; Jonathan Naylor G4KLX. <a href="https://github.com/g4klx/NXDNClients" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/g4klx/NXDNClients/blob/master/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Changed here.</dd>
+<dt>DMR2YSF</dt><dd>Between DMR and YSF. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza, with Doug McLain AD8DP. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2YSF/LICENCE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here.</dd>
+<dt>DMR2NXDN</dt><dd>Between DMR and NXDN. &copy; Andy Uribe CA6JAU, Jonathan Naylor G4KLX, Mathias Weyland HB9FRV, Ian Wraith and Robert H. Morelos-Zaragoza. <a href="https://github.com/juribeparada/MMDVM_CM" target="_blank" rel="noopener noreferrer">Source</a>. GNU GPL version 2: <a href="https://github.com/juribeparada/MMDVM_CM/blob/master/DMR2NXDN/LICENSE" target="_blank" rel="noopener noreferrer">license text</a>. Its page adds: amateur and educational use only. Changed here.</dd>
+</dl>
+<h3>Used by these programs</h3>
+<dl class="cred">
+<dt>Eclipse Mosquitto</dt><dd>Carries messages between the programs. &copy; Roger Light and others. <a href="https://github.com/eclipse-mosquitto/mosquitto" target="_blank" rel="noopener noreferrer">Source</a>. EPL 2.0 or EDL 1.0: <a href="https://github.com/eclipse-mosquitto/mosquitto/blob/master/LICENSE.txt" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+<dt>JSON for Modern C++</dt><dd>&copy; 2013-2026 Niels Lohmann. <a href="https://github.com/nlohmann/json" target="_blank" rel="noopener noreferrer">Source</a>. MIT: <a href="https://github.com/nlohmann/json/blob/develop/LICENSE.MIT" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+<dt>Readex Pro</dt><dd>The font of this page. By Thomas Jockin, Nadine Chahine, Bonnie Shaver-Troup and others. &copy; 2018 The Readex Pro Project Authors. <a href="https://github.com/ThomasJockin/readexpro" target="_blank" rel="noopener noreferrer">Source</a>. SIL OFL 1.1: <a href="https://github.com/ThomasJockin/readexpro/blob/master/OFL.txt" target="_blank" rel="noopener noreferrer">license text</a>.</dd>
+<dt>System</dt><dd>Debian or Raspberry Pi OS, Python, Git, GNU make and the GNU compiler, each under its own license: see /usr/share/doc on this Pi.</dd>
+</dl>
+<h3>Lists and data</h3>
+<dl class="cred">
+<dt>Pi-Star host files</dt><dd>DMR servers, YSF and NXDN rooms, and NXDN IDs. &copy; Andy Taylor MW0MWZ, <a href="https://www.pistar.uk/" target="_blank" rel="noopener noreferrer">pistar.uk</a>. The DMR list is from an idea by M0GLJ. No license is stated.</dd>
+<dt>DVRef</dt><dd>Reflector data in the YSF and NXDN lists provided by <a href="https://dvref.com/" target="_blank" rel="noopener noreferrer">DVRef</a>: <a href="https://dvref.com/aup/" target="_blank" rel="noopener noreferrer">terms of use</a>.</dd>
+<dt>radioid.net</dt><dd>The DMR user IDs, from <a href="https://radioid.net/" target="_blank" rel="noopener noreferrer">RadioID.net</a>. No license was found.</dd>
+<dt>Last heard</dt><dd>From the public pages of BrandMeister, TGIF, FreeDMR, FreeSTAR, QuadNet, AmComm, ADN and Ham United. Each network owns its data.</dd>
+</dl>
+</div></section>
 </div>
 </main>
 <div id="toast" role="status" hidden></div>
@@ -10552,7 +10586,7 @@ function drawStatus(s){
   facts($("facts"),rows);
   put($("dmline"),[el("span",s.radio?s.host.tone:"bad",s.radio?"Connected by USB, "+s.host.text.charAt(0).toLowerCase()+s.host.text.slice(1):"Not plugged in")]);
   drawInstall(s.install);drawGate(s);
-  if(first){first=false;$("p-edit")[s.install.complete&&!s.install.update?"append":"prepend"]($("incard"));if(!s.install.complete&&tab==="gateway")show("edit");}
+  if(first){first=false;if(s.install.complete&&!s.install.update)$("crcard").before($("incard"));else $("p-edit").prepend($("incard"));if(!s.install.complete&&tab==="gateway")show("edit");}
   if(saved&&saved.installed!==s.install.complete){saved.installed=s.install.complete;saveNames();}
 }
 const cards={},outs={};let slowNow=null;
@@ -10609,7 +10643,8 @@ function syncHold(){
 function holdHeard(on){heardHeld=on;heardNew=new Set();syncHold();if(!on&&heardLast)drawHeard(heardLast);}
 function drawHeard(d){
   heardNets=d.nets;heardLast=d;
-  facts($("hnets"),d.nets.length?d.nets.map((n)=>[n.name,n.text,n.tone==="wait"?"warn":n.tone]):[["No networks","Turn one on, on the Edit tab","off"]]);
+  const bad=d.nets.length?d.nets.filter((n)=>n.tone==="bad"||n.tone==="off"&&!d.rows.length).map((n)=>n.name+": "+n.text).join("\n"):"No network is on. Turn one on, on the Edit tab.",line=$("hbad");
+  if(line.textContent!==bad)line.textContent=bad;line.hidden=!bad;line.className="hint "+(d.nets.some((n)=>n.tone==="bad")?"bad":"");
   if(heardHeld){for(const r of d.rows)if(!heardSeen.has(heardId(r)))heardNew.add(heardId(r));syncHold();return;}
   const key=JSON.stringify(d.rows);if(key===heardKey)return;heardKey=key;heardSeen=new Set(d.rows.map(heardId));
   const at=document.activeElement&&document.activeElement.dataset.row;
@@ -10725,7 +10760,7 @@ if(phone){
 setInterval(()=>{if(tab==="gateway"&&!document.hidden)airTime();},1000);
 digits("tnum");
 document.addEventListener("click",(e)=>{const b=e.target.closest("[data-fold]");if(b){toggleEdSection(b.dataset.fold);foldMarks();if(b.dataset.fold==="fbody")loadFiles();}});
-for(const id of ["dmbody","cpbody","idbody","fbody","uplib"])fold(id,true);
+for(const id of ["dmbody","cpbody","idbody","fbody","uplib","crbody"])fold(id,true);
 $("uf-textarea").addEventListener("input",()=>{const d=ufDirty();$("uf-save").disabled=!d;ufStatus(d?"Not saved yet.":"","warn");});
 $("uf-find-inp").addEventListener("input",()=>findStart("uf"));$("uf-find-inp").addEventListener("keydown",(e)=>findKey(e,"uf"));
 const ufStep=(way)=>{findStep("uf",way);if(matchMedia("(hover:hover)").matches)$("uf-textarea").focus({preventScroll:true});};
@@ -10786,7 +10821,6 @@ $("dmcopy").addEventListener("click",()=>copyTextToClipboard(said()+"DM-1701\n"+
 $("logall").addEventListener("click",async()=>{const b=$("logall");b.disabled=true;try{copyTextToClipboard((await api("/api/log?which=all")).text,b);}catch(e){toast(e.message,true);}b.disabled=false;});
 $("resetcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Reset\n"+out("reset").text.trim(),$("resetcopy")));
 $("hhold").addEventListener("click",()=>holdHeard(!heardHeld));
-$("hcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Last Heard states\n"+heardNets.map((n)=>n.name+": "+n.text).join("\n"),$("hcopy")));
 $("upcheck").addEventListener("click",()=>upAct($("upcheck"),"check"));
 $("upget").addEventListener("click",async()=>{if(await upAct($("upget"),"update"))upOpen=true;});
 $("upcopy").addEventListener("click",()=>copyTextToClipboard(said()+"Install output\n"+out("update").text.trim(),$("upcopy")));

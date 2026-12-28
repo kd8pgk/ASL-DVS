@@ -1,6 +1,28 @@
 # DMR_1701_Gateway changelog
 
-Current file: `dmrgate_v0_16_0_20261228.py`. Newest entries first.
+Current file: `dmrgate_v0_17_0_20261228.py`. Newest entries first.
+
+## 0.17.0 (2026-12-28)
+
+**Credits.** A new card at the bottom of the Edit tab names everything the gateway uses and the people who made it:
+RadioFoundry, the hotspot programs, the libraries and the font, the lists the page reads, and Claude AI.
+
+- Each entry has its copyright line, a link to the source and a link to the license text. Where no license was found,
+  the entry says so.
+- It says which programs the gateway changes before it builds them.
+- It starts hidden, like the other cards. Show opens it.
+
+**Gateway tab:** the Favorites card has the full width. It shows about half a window of favorites, and scrolls.
+
+**Last Heard tab:**
+
+- The Last heard card has the full width. Its list scrolls inside the card, and the column names stay in view.
+- The Networks card is gone; the System tab has one. When a network's list can't be read, a line above the list says so.
+  With an empty list, that line also names the networks without one.
+- The Through this gateway card is here now, below Last heard.
+- The Copy button of the Networks card is gone with it. Copy all on the System tab still has the Last Heard states.
+
+The phone app shows the same cards as before, with Credits added on Edit.
 
 ## 0.16.0 (2026-12-28)
 
